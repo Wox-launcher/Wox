@@ -27,23 +27,54 @@ const (
 	portalRequestIFace                  = "org.freedesktop.portal.Request"
 	portalSessionIFace                  = "org.freedesktop.portal.Session"
 	portalRequestResponseSignal         = portalRequestIFace + ".Response"
+	portalSessionClosedSignal           = portalSessionIFace + ".Closed"
 	portalSelectionOwnerChangedSignal   = portalClipboardIFace + ".SelectionOwnerChanged"
 	portalSelectionTransferSignal       = portalClipboardIFace + ".SelectionTransfer"
+	dbusIFace                           = "org.freedesktop.DBus"
+	dbusNameOwnerChangedSignal          = dbusIFace + ".NameOwnerChanged"
+	gnomeScreenSaverBusName             = "org.gnome.ScreenSaver"
+	gnomeScreenSaverObjectPath          = dbus.ObjectPath("/org/gnome/ScreenSaver")
+	gnomeScreenSaverIFace               = "org.gnome.ScreenSaver"
+	freedesktopScreenSaverBusName       = "org.freedesktop.ScreenSaver"
+	freedesktopScreenSaverObjectPath    = dbus.ObjectPath("/org/freedesktop/ScreenSaver")
+	freedesktopScreenSaverLegacyPath    = dbus.ObjectPath("/ScreenSaver")
+	freedesktopScreenSaverIFace         = "org.freedesktop.ScreenSaver"
 	portalClipboardRequestTimeout       = 30 * time.Second
+	portalClipboardProbeTimeout         = 2 * time.Second
 	portalClipboardUnsupportedLogPrefix = "clipboard: Linux portal"
+	portalReconnectMaxTransientAttempts = 3
+)
+
+type linuxPortalAuthState int
+
+const (
+	linuxPortalAuthPending linuxPortalAuthState = iota
+	linuxPortalAuthActive
+	linuxPortalAuthReconnecting
+	linuxPortalAuthNeedsReconnect
+	linuxPortalAuthDisabled
 )
 
 type linuxPortalClipboard struct {
-	conn          *dbus.Conn
-	sessionPath   dbus.ObjectPath
-	signals       chan *dbus.Signal
-	latest        portalClipboardOffer
-	lastNoData    time.Time
-	writePayloads map[string][]byte
+	generation       uint64
+	conn             *dbus.Conn
+	sessionPath      dbus.ObjectPath
+	signals          chan *dbus.Signal
+	lifecycleSignals chan *dbus.Signal
+	latest           portalClipboardOffer
+	lastNoData       time.Time
+	writePayloads    map[string][]byte
 	// ownsSelection gates local reads; payloads remain available for pending transfers after ownership changes.
-	ownsSelection bool
-	initialized   bool
-	openErr       error
+	ownsSelection  bool
+	initialized    bool
+	authorizedOnce bool
+	authState      linuxPortalAuthState
+	openErr        error
+}
+
+type linuxPortalDisconnectAction struct {
+	oldConn         *dbus.Conn
+	shouldReconnect bool
 }
 
 type portalClipboardOffer struct {
@@ -53,9 +84,21 @@ type portalClipboardOffer struct {
 
 var (
 	errLinuxPortalClipboardInactive = errors.New("clipboard: portal session is inactive")
+	errLinuxPortalAuthDeclined      = errors.New("clipboard: portal authorization declined")
 	linuxPortalMu                   sync.Mutex
 	linuxClipboardPortal            linuxPortalClipboard
 	linuxPortalCounter              uint64
+	linuxPortalGeneration           uint64
+	linuxPortalWakeCh               = make(chan struct{}, 1)
+
+	// Seam hooks for isolated lifecycle tests.
+	connectLinuxPortalSessionFn   = connectLinuxPortalClipboard
+	isLinuxScreenLockedFn         = isLinuxScreenLocked
+	waitLinuxScreenUnlockFn       = waitLinuxScreenUnlock
+	isLinuxPortalSessionAliveFn   = isLinuxPortalSessionAlive
+	portalReconnectSettleDelay    = 500 * time.Millisecond
+	portalReconnectUnlockDelay    = 500 * time.Millisecond
+	portalReconnectRetryBaseDelay = time.Second
 )
 
 func portalReady() bool {
@@ -74,6 +117,10 @@ func portalReadContentType() Type {
 }
 
 func portalReadText() (string, error) {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
@@ -85,6 +132,7 @@ func portalReadText() (string, error) {
 	}
 	data, err := readLinuxPortalSelectionLocked(mimeType)
 	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "selection read failed")
 		return "", err
 	}
 	text := strings.TrimRight(string(data), "\x00")
@@ -95,6 +143,10 @@ func portalReadText() (string, error) {
 }
 
 func portalReadFilePaths() ([]string, error) {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
@@ -105,6 +157,7 @@ func portalReadFilePaths() ([]string, error) {
 	}
 	data, err := readLinuxPortalSelectionLocked(portalMimeURIList)
 	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "selection read failed")
 		return nil, err
 	}
 	paths := parsePortalURIList(string(data))
@@ -115,6 +168,10 @@ func portalReadFilePaths() ([]string, error) {
 }
 
 func portalReadImageSnapshot() (*ImageSnapshot, error) {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
@@ -125,19 +182,24 @@ func portalReadImageSnapshot() (*ImageSnapshot, error) {
 	}
 	data, err := readLinuxPortalSelectionLocked(portalMimePNG)
 	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "selection read failed")
 		return nil, err
 	}
 	return encodedImageSnapshot(data)
 }
 
 func portalWriteText(text string) error {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
 		return errLinuxPortalClipboardInactive
 	}
 	payload := []byte(text)
-	return setLinuxPortalSelectionLocked(
+	err := setLinuxPortalSelectionLocked(
 		ClipboardTypeText,
 		[]string{portalMimeTextUTF8, portalMimeTextPlain},
 		map[string][]byte{
@@ -145,6 +207,10 @@ func portalWriteText(text string) error {
 			portalMimeTextPlain: payload,
 		},
 	)
+	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "set selection failed")
+	}
+	return err
 }
 
 func portalWriteFilePaths(filePaths []string) error {
@@ -152,67 +218,310 @@ func portalWriteFilePaths(filePaths []string) error {
 	if err != nil {
 		return err
 	}
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
 		return errLinuxPortalClipboardInactive
 	}
-	return setLinuxPortalSelectionLocked(
+	err = setLinuxPortalSelectionLocked(
 		ClipboardTypeFile,
 		[]string{portalMimeURIList},
 		map[string][]byte{portalMimeURIList: payload},
 	)
+	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "set selection failed")
+	}
+	return err
 }
 
 func portalWriteImageBytes(pngData []byte) error {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
 		return errLinuxPortalClipboardInactive
 	}
-	return setLinuxPortalSelectionLocked(
+	err := setLinuxPortalSelectionLocked(
 		ClipboardTypeImage,
 		[]string{portalMimePNG},
 		map[string][]byte{portalMimePNG: pngData},
 	)
+	if err != nil {
+		disconnectAction = maybeDetachPortalOnCallErrorLocked(err, "set selection failed")
+	}
+	return err
 }
 
 func portalIsChanged() bool {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
 	if !linuxClipboardPortal.initialized {
 		return false
 	}
-	return drainLinuxPortalClipboardSignalsLocked()
+	var changed bool
+	changed, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
+	return changed
 }
 
 func portalWatchSnapshot() string {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
-	if linuxClipboardPortal.openErr != nil {
-		return fmt.Sprintf("backend=portal error=%s", diagnostic.ErrorKind(linuxClipboardPortal.openErr))
+	if linuxClipboardPortal.initialized {
+		return fmt.Sprintf("backend=portal type=%s mimes=%s", linuxClipboardPortal.latest.contentType, strings.Join(linuxClipboardPortal.latest.mimeTypes, ","))
 	}
-	if !linuxClipboardPortal.initialized {
+	switch linuxClipboardPortal.authState {
+	case linuxPortalAuthReconnecting:
+		return "backend=portal reconnecting"
+	case linuxPortalAuthNeedsReconnect:
+		if linuxClipboardPortal.openErr != nil {
+			return fmt.Sprintf("backend=portal disconnected error=%s", diagnostic.ErrorKind(linuxClipboardPortal.openErr))
+		}
+		return "backend=portal disconnected"
+	default:
+		if linuxClipboardPortal.openErr != nil {
+			return fmt.Sprintf("backend=portal error=%s", diagnostic.ErrorKind(linuxClipboardPortal.openErr))
+		}
 		return "backend=portal pending authorization"
 	}
-	return fmt.Sprintf("backend=portal type=%s mimes=%s", linuxClipboardPortal.latest.contentType, strings.Join(linuxClipboardPortal.latest.mimeTypes, ","))
 }
 
 // openLinuxPortalClipboard publishes the session only after the user has granted access.
 func openLinuxPortalClipboard() {
-	session, err := connectLinuxPortalClipboard()
+	session, err := connectLinuxPortalSessionFn()
 	if err != nil {
 		linuxPortalMu.Lock()
 		linuxClipboardPortal.openErr = err
+		linuxClipboardPortal.authState = linuxPortalAuthDisabled
 		linuxPortalMu.Unlock()
 		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("%s unavailable: %s", portalClipboardUnsupportedLogPrefix, err.Error()))
 		return
 	}
 
+	generation := activateLinuxPortalSession(session)
+	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(string(session.sessionPath))))
+	startLinuxPortalSessionMonitor(generation, session)
+}
+
+// portalCheckAfterWake nudges any pending unlock waiter and checks whether an active
+// session survived suspend/resume. Users who never authorized or declined re-authorization
+// are left untouched.
+func portalCheckAfterWake() {
+	linuxPortalMu.Lock()
+	state := linuxClipboardPortal.authState
+	authorizedOnce := linuxClipboardPortal.authorizedOnce
+	generation := linuxClipboardPortal.generation
+	conn := linuxClipboardPortal.conn
+	sessionPath := linuxClipboardPortal.sessionPath
+	shouldReconnect := false
+	if authorizedOnce && state == linuxPortalAuthNeedsReconnect {
+		linuxClipboardPortal.authState = linuxPortalAuthReconnecting
+		shouldReconnect = true
+	}
+	linuxPortalMu.Unlock()
+
+	if !authorizedOnce || state == linuxPortalAuthDisabled {
+		return
+	}
+
+	switch state {
+	case linuxPortalAuthReconnecting:
+		select {
+		case linuxPortalWakeCh <- struct{}{}:
+		default:
+		}
+	case linuxPortalAuthNeedsReconnect:
+		if shouldReconnect {
+			util.GetLogger().Info(util.NewTraceContext(), "clipboard: retrying Linux portal re-authorization after wake")
+			go reconnectLinuxPortalClipboard()
+		}
+	case linuxPortalAuthActive:
+		if sessionPath != "" {
+			go func() {
+				if !isLinuxPortalSessionAliveFn(conn, sessionPath) {
+					handleLinuxPortalDisconnected(generation, "session absent after wake")
+				}
+			}()
+		}
+	}
+}
+
+// activateLinuxPortalSession publishes a newly authorized session and records that
+// the user has granted portal clipboard access during this Wox run.
+func activateLinuxPortalSession(session linuxPortalClipboard) uint64 {
+	generation := atomic.AddUint64(&linuxPortalGeneration, 1)
+	session.generation = generation
+	session.initialized = true
+	session.authorizedOnce = true
+	session.authState = linuxPortalAuthActive
+	session.openErr = nil
+
 	linuxPortalMu.Lock()
 	linuxClipboardPortal = session
 	linuxPortalMu.Unlock()
-	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(string(session.sessionPath))))
+	return generation
+}
+
+// startLinuxPortalSessionMonitor watches session teardown signals even when no clipboard
+// history watcher is polling portalIsChanged.
+func startLinuxPortalSessionMonitor(generation uint64, session linuxPortalClipboard) {
+	if session.lifecycleSignals == nil && session.conn == nil {
+		return
+	}
+	var connDone <-chan struct{}
+	if session.conn != nil {
+		connDone = session.conn.Context().Done()
+	}
+	go monitorLinuxPortalSession(generation, session.sessionPath, session.lifecycleSignals, connDone)
+}
+
+func monitorLinuxPortalSession(generation uint64, sessionPath dbus.ObjectPath, lifecycleSignals <-chan *dbus.Signal, connDone <-chan struct{}) {
+	for {
+		select {
+		case signal, open := <-lifecycleSignals:
+			if !open {
+				handleLinuxPortalDisconnected(generation, "dbus signal channel closed")
+				return
+			}
+			if reason, disconnected := linuxPortalDisconnectSignalReason(signal, sessionPath); disconnected {
+				handleLinuxPortalDisconnected(generation, reason)
+				return
+			}
+		case <-connDone:
+			handleLinuxPortalDisconnected(generation, "dbus connection closed")
+			return
+		}
+	}
+}
+
+func handleLinuxPortalDisconnected(generation uint64, reason string) {
+	linuxPortalMu.Lock()
+	action := detachLinuxPortalSessionLocked(generation, reason)
+	linuxPortalMu.Unlock()
+	completeLinuxPortalDisconnect(action)
+}
+
+// detachLinuxPortalSessionLocked invalidates the active session when generation matches.
+// Callers must invoke completeLinuxPortalDisconnect after releasing linuxPortalMu.
+func detachLinuxPortalSessionLocked(generation uint64, reason string) linuxPortalDisconnectAction {
+	if !linuxClipboardPortal.initialized || linuxClipboardPortal.generation != generation {
+		return linuxPortalDisconnectAction{}
+	}
+
+	oldConn := linuxClipboardPortal.conn
+	shouldReconnect := linuxClipboardPortal.authorizedOnce && linuxClipboardPortal.authState == linuxPortalAuthActive
+
+	linuxClipboardPortal.conn = nil
+	linuxClipboardPortal.sessionPath = ""
+	linuxClipboardPortal.signals = nil
+	linuxClipboardPortal.lifecycleSignals = nil
+	linuxClipboardPortal.latest = portalClipboardOffer{}
+	linuxClipboardPortal.writePayloads = nil
+	linuxClipboardPortal.ownsSelection = false
+	linuxClipboardPortal.initialized = false
+	linuxClipboardPortal.openErr = errLinuxPortalClipboardInactive
+	if shouldReconnect {
+		linuxClipboardPortal.authState = linuxPortalAuthReconnecting
+		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal session disconnected (%s), scheduling re-authorization", reason))
+	} else {
+		if linuxClipboardPortal.authState == linuxPortalAuthActive {
+			linuxClipboardPortal.authState = linuxPortalAuthDisabled
+		}
+		util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal session disconnected (%s)", reason))
+	}
+	return linuxPortalDisconnectAction{oldConn: oldConn, shouldReconnect: shouldReconnect}
+}
+
+func completeLinuxPortalDisconnect(action linuxPortalDisconnectAction) {
+	if action.oldConn != nil {
+		_ = action.oldConn.Close()
+	}
+	if action.shouldReconnect {
+		go reconnectLinuxPortalClipboard()
+	}
+}
+
+// reconnectLinuxPortalClipboard waits until the desktop is unlocked, then opens a fresh
+// portal session so GNOME prompts the user to re-authorize clipboard access.
+func reconnectLinuxPortalClipboard() {
+	if portalReconnectSettleDelay > 0 {
+		time.Sleep(portalReconnectSettleDelay)
+	}
+
+	transientAttempts := 0
+	for {
+		if isLinuxScreenLockedFn() {
+			util.GetLogger().Info(util.NewTraceContext(), "clipboard: Linux portal waiting for screen unlock before re-authorization")
+			if !waitLinuxScreenUnlockFn() {
+				markLinuxPortalNeedsReconnect(errors.New("clipboard: screen unlock watcher stopped"))
+				return
+			}
+		}
+
+		session, err := connectLinuxPortalSessionFn()
+		if err == nil {
+			generation := activateLinuxPortalSession(session)
+			util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend re-authorized session=%s", diagnostic.PathKind(string(session.sessionPath))))
+			startLinuxPortalSessionMonitor(generation, session)
+			return
+		}
+
+		// If the screen locked while the authorization dialog was open or starting,
+		// wait for the next unlock instead of treating it as a user cancellation.
+		if isLinuxScreenLockedFn() {
+			util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal re-authorization deferred while screen is locked: %s", diagnostic.ErrorKind(err)))
+			continue
+		}
+
+		if errors.Is(err, errLinuxPortalAuthDeclined) {
+			markLinuxPortalDisabled(err)
+			util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal re-authorization declined: %s", err.Error()))
+			return
+		}
+
+		transientAttempts++
+		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal re-authorization attempt %d/%d failed: %s", transientAttempts, portalReconnectMaxTransientAttempts, err.Error()))
+		if transientAttempts >= portalReconnectMaxTransientAttempts {
+			markLinuxPortalNeedsReconnect(err)
+			return
+		}
+
+		backoff := portalReconnectRetryBaseDelay << (transientAttempts - 1)
+		if backoff > 0 {
+			timer := time.NewTimer(backoff)
+			select {
+			case <-timer.C:
+			case <-linuxPortalWakeCh:
+				timer.Stop()
+			}
+		}
+	}
+}
+
+func markLinuxPortalDisabled(err error) {
+	linuxPortalMu.Lock()
+	linuxClipboardPortal.openErr = err
+	linuxClipboardPortal.authState = linuxPortalAuthDisabled
+	linuxPortalMu.Unlock()
+}
+
+func markLinuxPortalNeedsReconnect(err error) {
+	linuxPortalMu.Lock()
+	linuxClipboardPortal.openErr = err
+	if linuxClipboardPortal.authorizedOnce && linuxClipboardPortal.authState != linuxPortalAuthDisabled {
+		linuxClipboardPortal.authState = linuxPortalAuthNeedsReconnect
+	}
+	linuxPortalMu.Unlock()
 }
 
 // connectLinuxPortalClipboard opens a clipboard-only session and installs the signal
@@ -238,9 +547,25 @@ func connectLinuxPortalClipboard() (linuxPortalClipboard, error) {
 	}
 
 	signals := make(chan *dbus.Signal, 32)
+	lifecycleSignals := make(chan *dbus.Signal, 64)
 	conn.Signal(signals)
+	conn.Signal(lifecycleSignals)
 	if err := conn.AddMatchSignal(dbus.WithMatchInterface(portalClipboardIFace)); err != nil {
 		return linuxPortalClipboard{}, fmt.Errorf("clipboard: failed to subscribe to portal clipboard signals: %w", err)
+	}
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchInterface(portalSessionIFace),
+		dbus.WithMatchMember("Closed"),
+	); err != nil {
+		return linuxPortalClipboard{}, fmt.Errorf("clipboard: failed to subscribe to portal session close signals: %w", err)
+	}
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender(dbusIFace),
+		dbus.WithMatchInterface(dbusIFace),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, portalBusName),
+	); err != nil {
+		return linuxPortalClipboard{}, fmt.Errorf("clipboard: failed to subscribe to portal owner signals: %w", err)
 	}
 
 	sessionPath, err = createLinuxPortalClipboardSession(conn)
@@ -255,11 +580,17 @@ func connectLinuxPortalClipboard() (linuxPortalClipboard, error) {
 		return linuxPortalClipboard{}, err
 	}
 	if !clipboardEnabled {
-		return linuxPortalClipboard{}, errors.New("clipboard: portal session did not enable clipboard access")
+		return linuxPortalClipboard{}, fmt.Errorf("%w: portal session did not enable clipboard access", errLinuxPortalAuthDeclined)
 	}
 
 	connected = true
-	return linuxPortalClipboard{conn: conn, sessionPath: sessionPath, signals: signals, initialized: true}, nil
+	return linuxPortalClipboard{
+		conn:             conn,
+		sessionPath:      sessionPath,
+		signals:          signals,
+		lifecycleSignals: lifecycleSignals,
+		initialized:      true,
+	}, nil
 }
 
 func verifyLinuxPortalClipboardVersion(conn *dbus.Conn) error {
@@ -350,7 +681,7 @@ func startLinuxPortalClipboardSession(conn *dbus.Conn, sessionPath dbus.ObjectPa
 		return false, fmt.Errorf("clipboard: failed waiting for portal start response: %w", err)
 	}
 	if responseCode != 0 {
-		return false, fmt.Errorf("clipboard: portal start request failed with response code %d", responseCode)
+		return false, fmt.Errorf("%w: portal start request failed with response code %d", errLinuxPortalAuthDeclined, responseCode)
 	}
 
 	clipboardEnabledVariant, ok := results["clipboard_enabled"]
@@ -455,16 +786,19 @@ func closeLinuxPortalSession(conn *dbus.Conn, sessionPath dbus.ObjectPath) {
 	_ = conn.Object(portalBusName, sessionPath).Call(portalSessionIFace+".Close", 0).Err
 }
 
-func drainLinuxPortalClipboardSignalsLocked() bool {
+func drainLinuxPortalClipboardSignalsLocked() (bool, linuxPortalDisconnectAction) {
 	changed := false
 	for {
 		select {
 		case signal, open := <-linuxClipboardPortal.signals:
 			if !open {
-				return changed
+				return changed, detachLinuxPortalSessionLocked(linuxClipboardPortal.generation, "dbus signal channel closed")
 			}
 			if signal == nil {
 				continue
+			}
+			if reason, disconnected := linuxPortalDisconnectSignalReason(signal, linuxClipboardPortal.sessionPath); disconnected {
+				return changed, detachLinuxPortalSessionLocked(linuxClipboardPortal.generation, reason)
 			}
 			switch signal.Name {
 			case portalSelectionOwnerChangedSignal:
@@ -472,13 +806,15 @@ func drainLinuxPortalClipboardSignalsLocked() bool {
 					changed = true
 				}
 			case portalSelectionTransferSignal:
-				handleLinuxPortalSelectionTransferLocked(signal)
+				if action := handleLinuxPortalSelectionTransferLocked(signal); !linuxClipboardPortal.initialized {
+					return changed, action
+				}
 			}
 		default:
 			if linuxClipboardPortal.latest.contentType == "" {
 				logLinuxPortalNoDataLocked(noDataErr)
 			}
-			return changed
+			return changed, linuxPortalDisconnectAction{}
 		}
 	}
 }
@@ -523,39 +859,43 @@ func handleLinuxPortalSelectionOwnerChangedLocked(signal *dbus.Signal) bool {
 	return contentType != ""
 }
 
-func handleLinuxPortalSelectionTransferLocked(signal *dbus.Signal) {
+func handleLinuxPortalSelectionTransferLocked(signal *dbus.Signal) linuxPortalDisconnectAction {
 	if len(signal.Body) != 3 {
-		return
+		return linuxPortalDisconnectAction{}
 	}
 	sessionPath, ok := signal.Body[0].(dbus.ObjectPath)
 	if !ok || sessionPath != linuxClipboardPortal.sessionPath {
-		return
+		return linuxPortalDisconnectAction{}
 	}
 	mimeType, ok := signal.Body[1].(string)
 	if !ok {
-		return
+		return linuxPortalDisconnectAction{}
 	}
 	serial, ok := signal.Body[2].(uint32)
 	if !ok {
-		return
+		return linuxPortalDisconnectAction{}
 	}
 	payload, ok := linuxClipboardPortal.writePayloads[mimeType]
 	if !ok {
 		finishLinuxPortalSelectionWriteLocked(serial, false)
-		return
+		return linuxPortalDisconnectAction{}
 	}
 
 	fd, err := createLinuxPortalSelectionWriteFDLocked(serial)
 	if err != nil {
 		util.GetLogger().Warn(util.NewTraceContext(), err.Error())
+		action := maybeDetachPortalOnCallErrorLocked(err, "selection write failed")
+		if !linuxClipboardPortal.initialized {
+			return action
+		}
 		finishLinuxPortalSelectionWriteLocked(serial, false)
-		return
+		return linuxPortalDisconnectAction{}
 	}
 
 	file := os.NewFile(uintptr(fd), "portal-clipboard-write")
 	if file == nil {
 		finishLinuxPortalSelectionWriteLocked(serial, false)
-		return
+		return linuxPortalDisconnectAction{}
 	}
 	written, writeErr := file.Write(payload)
 	closeErr := file.Close()
@@ -571,6 +911,7 @@ func handleLinuxPortalSelectionTransferLocked(signal *dbus.Signal) {
 		))
 	}
 	finishLinuxPortalSelectionWriteLocked(serial, success)
+	return linuxPortalDisconnectAction{}
 }
 
 // setLinuxPortalSelectionLocked advertises MIME types and stores the bytes served later by SelectionTransfer.
@@ -708,4 +1049,182 @@ func portalVariantStringSlice(value dbus.Variant) []string {
 
 func nextLinuxPortalToken(prefix string) string {
 	return fmt.Sprintf("wox_%s_%d", prefix, atomic.AddUint64(&linuxPortalCounter, 1))
+}
+
+func linuxPortalDisconnectSignalReason(signal *dbus.Signal, sessionPath dbus.ObjectPath) (string, bool) {
+	if signal == nil {
+		return "", false
+	}
+	switch signal.Name {
+	case portalSessionClosedSignal:
+		if signal.Path == sessionPath {
+			return "session closed", true
+		}
+	case dbusNameOwnerChangedSignal:
+		if len(signal.Body) == 3 {
+			name, okName := signal.Body[0].(string)
+			oldOwner, okOld := signal.Body[1].(string)
+			newOwner, okNew := signal.Body[2].(string)
+			if okName && okOld && okNew && name == portalBusName && oldOwner != "" && oldOwner != newOwner {
+				return "portal owner changed", true
+			}
+		}
+	}
+	return "", false
+}
+
+func maybeDetachPortalOnCallErrorLocked(err error, reason string) linuxPortalDisconnectAction {
+	if isLinuxPortalSessionLostError(err) {
+		return detachLinuxPortalSessionLocked(linuxClipboardPortal.generation, reason)
+	}
+	var dbusErr dbus.Error
+	if errors.As(err, &dbusErr) && linuxClipboardPortal.conn != nil && !isLinuxPortalSessionAliveFn(linuxClipboardPortal.conn, linuxClipboardPortal.sessionPath) {
+		return detachLinuxPortalSessionLocked(linuxClipboardPortal.generation, reason)
+	}
+	return linuxPortalDisconnectAction{}
+}
+
+// isLinuxPortalSessionLostError identifies D-Bus errors that mean the portal session itself
+// is gone rather than a transient per-transfer or missing-MIME failure.
+func isLinuxPortalSessionLostError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, dbus.ErrClosed) {
+		return true
+	}
+	var dbusErr dbus.Error
+	if !errors.As(err, &dbusErr) {
+		return false
+	}
+	switch dbusErr.Name {
+	case "org.freedesktop.DBus.Error.UnknownObject",
+		"org.freedesktop.DBus.Error.ServiceUnknown",
+		"org.freedesktop.DBus.Error.NameHasNoOwner",
+		"org.freedesktop.DBus.Error.Disconnected":
+		return true
+	case "org.freedesktop.DBus.Error.InvalidArgs",
+		"org.freedesktop.DBus.Error.Failed",
+		"org.freedesktop.portal.Error.InvalidArgument",
+		"org.freedesktop.portal.Error.NotAllowed":
+		msg := strings.ToLower(dbusErr.Error())
+		return strings.Contains(msg, "session") || strings.Contains(msg, "clipboard not enabled")
+	default:
+		return false
+	}
+}
+
+// isLinuxPortalSessionAlive probes whether xdg-desktop-portal still exports sessionPath.
+func isLinuxPortalSessionAlive(conn *dbus.Conn, sessionPath dbus.ObjectPath) bool {
+	if conn == nil || sessionPath == "" || conn.Context().Err() != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(conn.Context(), portalClipboardProbeTimeout)
+	defer cancel()
+	call := conn.Object(portalBusName, sessionPath).CallWithContext(
+		ctx,
+		"org.freedesktop.DBus.Properties.GetAll",
+		0,
+		portalSessionIFace,
+	)
+	if call.Err == nil {
+		return true
+	}
+	return !isLinuxPortalSessionLostError(call.Err)
+}
+
+func isLinuxScreenLocked() bool {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	locked, available := queryLinuxScreenLocked(conn)
+	return available && locked
+}
+
+// waitLinuxScreenUnlock blocks until GNOME/freedesktop ScreenSaver reports the session
+// unlocked, returning false if the session D-Bus connection closes first.
+func waitLinuxScreenUnlock() bool {
+	conn, err := dbus.ConnectSessionBus()
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+
+	signals := make(chan *dbus.Signal, 8)
+	conn.Signal(signals)
+	_ = conn.AddMatchSignal(
+		dbus.WithMatchInterface(gnomeScreenSaverIFace),
+		dbus.WithMatchMember("ActiveChanged"),
+	)
+	_ = conn.AddMatchSignal(
+		dbus.WithMatchInterface(freedesktopScreenSaverIFace),
+		dbus.WithMatchMember("ActiveChanged"),
+	)
+
+	locked, available := queryLinuxScreenLocked(conn)
+	if !available || !locked {
+		return true
+	}
+
+	for {
+		select {
+		case signal, open := <-signals:
+			if !open {
+				return false
+			}
+			if isScreenSaverUnlockedSignal(signal) {
+				if stillLocked, avail := queryLinuxScreenLocked(conn); !avail || !stillLocked {
+					if portalReconnectUnlockDelay > 0 {
+						time.Sleep(portalReconnectUnlockDelay)
+					}
+					return true
+				}
+			}
+		case <-linuxPortalWakeCh:
+			if stillLocked, avail := queryLinuxScreenLocked(conn); !avail || !stillLocked {
+				if portalReconnectUnlockDelay > 0 {
+					time.Sleep(portalReconnectUnlockDelay)
+				}
+				return true
+			}
+		case <-conn.Context().Done():
+			return false
+		}
+	}
+}
+
+func queryLinuxScreenLocked(conn *dbus.Conn) (locked bool, available bool) {
+	targets := []struct {
+		busName string
+		path    dbus.ObjectPath
+		iface   string
+	}{
+		{gnomeScreenSaverBusName, gnomeScreenSaverObjectPath, gnomeScreenSaverIFace},
+		{freedesktopScreenSaverBusName, freedesktopScreenSaverObjectPath, freedesktopScreenSaverIFace},
+		{freedesktopScreenSaverBusName, freedesktopScreenSaverLegacyPath, freedesktopScreenSaverIFace},
+	}
+	for _, target := range targets {
+		ctx, cancel := context.WithTimeout(conn.Context(), portalClipboardProbeTimeout)
+		var active bool
+		err := conn.Object(target.busName, target.path).CallWithContext(ctx, target.iface+".GetActive", 0).Store(&active)
+		cancel()
+		if err == nil {
+			return active, true
+		}
+	}
+	return false, false
+}
+
+func isScreenSaverUnlockedSignal(signal *dbus.Signal) bool {
+	if signal == nil || len(signal.Body) != 1 {
+		return false
+	}
+	if signal.Name != gnomeScreenSaverIFace+".ActiveChanged" &&
+		signal.Name != freedesktopScreenSaverIFace+".ActiveChanged" {
+		return false
+	}
+	active, ok := signal.Body[0].(bool)
+	return ok && !active
 }

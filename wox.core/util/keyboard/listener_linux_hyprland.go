@@ -146,6 +146,13 @@ func hyprlandKeyName(key Key) string {
 	}
 }
 
+// hasHyprlandHotkeyBindings reports the last successful registration until teardown.
+func hasHyprlandHotkeyBindings() bool {
+	hyprlandMu.Lock()
+	defer hyprlandMu.Unlock()
+	return hyprlandBindsActive
+}
+
 // registerGlobalHotkeysLinuxHyprland binds all Wox shortcuts via Hyprland's Lua
 // config API (hl.bind + hl.dsp.exec_cmd) by generating a Lua file and loading
 // it with hyprctl eval dofile().

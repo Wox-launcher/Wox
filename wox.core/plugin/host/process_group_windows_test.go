@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 	"wox/plugin"
@@ -92,6 +93,10 @@ plugin=Fixture()`, &PythonHost{}},
 			require.NoError(t, err)
 			var pids []int
 			for _, m := range members {
+				// CREATE_NO_WINDOW spawns a headless conhost.exe inside the job for the host interpreter.
+				if strings.EqualFold(m.Name, "conhost.exe") {
+					continue
+				}
 				pids = append(pids, m.ProcessID)
 			}
 			require.Contains(t, pids, int(response.Output.Helper))

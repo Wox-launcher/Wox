@@ -29,7 +29,10 @@ import (
 
 var browserIcon = icons.Get(icons.PluginBrowser)
 
-const browserConnectionSetting = "connectBrowserExtension"
+const (
+	browserConnectionSetting       = "connectBrowserExtension"
+	browserConnectionStatusSetting = "connectBrowserExtensionStatus"
+)
 
 func init() {
 	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &BrowserPlugin{})
@@ -156,6 +159,12 @@ func (c *BrowserPlugin) GetMetadata() plugin.Metadata {
 					Tooltip:      "i18n:plugin_browser_connect_extension_tooltip",
 				},
 			},
+			{
+				Type: definition.PluginSettingDefinitionTypeDynamic,
+				Value: &definition.PluginSettingValueDynamic{
+					Key: browserConnectionStatusSetting,
+				},
+			},
 		},
 	}
 }
@@ -172,6 +181,7 @@ func (c *BrowserPlugin) Init(ctx context.Context, initParams plugin.InitParams) 
 	if startErr != nil {
 		c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_browser_connection_error"), startErr)})
 	}
+	c.api.OnGetDynamicSetting(ctx, c.connectionStatus)
 	c.api.OnUnload(ctx, func(callbackCtx context.Context) {
 		c.serverMu.Lock()
 		defer c.serverMu.Unlock()
@@ -193,6 +203,26 @@ func (c *BrowserPlugin) Init(ctx context.Context, initParams plugin.InitParams) 
 			util.GetLogger().Warn(callbackCtx, "could not unregister browser integration: "+diagnostic.ErrorKind(err))
 		}
 	})
+}
+
+// connectionStatus explains why automatic native messaging registration cannot cover detected browsers.
+func (c *BrowserPlugin) connectionStatus(ctx context.Context, key string) definition.PluginSettingDefinitionItem {
+	if key != browserConnectionStatusSetting {
+		return definition.PluginSettingDefinitionItem{}
+	}
+	if enabled, _ := c.GetSettingOverride(ctx, browserConnectionSetting); enabled != "true" {
+		return definition.PluginSettingDefinitionItem{}
+	}
+	issue := bridge.InspectRegistration()
+	if issue == bridge.RegistrationIssueNone {
+		return definition.PluginSettingDefinitionItem{}
+	}
+	return definition.PluginSettingDefinitionItem{
+		Type: definition.PluginSettingDefinitionTypeLabel,
+		Value: &definition.PluginSettingValueLabel{
+			Content: "i18n:plugin_browser_connection_status_" + string(issue),
+		},
+	}
 }
 
 // The opt-in belongs to this Wox installation, including when the plugin is disabled.

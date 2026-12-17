@@ -232,8 +232,7 @@ func buildNewYearSpriteSheet() *ui.Image {
 			}
 		}
 	}
-	img, _ := ui.NewImage(pixels)
-	return img
+	return freezeImage(pixels)
 }
 
 // buildNewYearReflectionSheet pre-renders horizontal rim reflections:
@@ -285,8 +284,7 @@ func buildNewYearReflectionSheet() *ui.Image {
 			}
 		}
 	}
-	img, _ := ui.NewImage(pixels)
-	return img
+	return freezeImage(pixels)
 }
 
 func (e *newYearEffect) updateQuietMix(frame Frame) {

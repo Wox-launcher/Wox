@@ -76,6 +76,59 @@ func unixBrowserTargets(home, base, goos string) []unixBrowserTarget {
 	}
 }
 
+func linuxSandboxedBrowserDirs(home string) []string {
+	return []string{
+		filepath.Join(home, ".var/app/com.google.Chrome/config/google-chrome"),
+		filepath.Join(home, ".var/app/org.chromium.Chromium/config/chromium"),
+		filepath.Join(home, ".var/app/com.microsoft.Edge/config/microsoft-edge"),
+		filepath.Join(home, ".var/app/com.brave.Browser/config/BraveSoftware/Brave-Browser"),
+		filepath.Join(home, ".var/app/com.opera.Opera/config/opera"),
+		filepath.Join(home, ".var/app/org.mozilla.firefox/.mozilla"),
+		filepath.Join(home, ".var/app/org.mozilla.firefox/config/mozilla"),
+		filepath.Join(home, "snap/chromium/common/chromium"),
+		filepath.Join(home, "snap/firefox/common/.mozilla"),
+		filepath.Join(home, "snap/firefox/common/.config/mozilla"),
+		filepath.Join(home, "snap/brave/current/.config/BraveSoftware/Brave-Browser"),
+		filepath.Join(home, "snap/opera/current/.config/opera"),
+	}
+}
+
+// inspectPlatform reports whether native browser targets exist or sandboxed Linux packages were detected.
+func inspectPlatform() RegistrationIssue {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return RegistrationIssueNone
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return RegistrationIssueNone
+	}
+
+	hasNative := false
+	for _, target := range unixBrowserTargets(home, base, runtime.GOOS) {
+		if exists, _ := anyDirExists(target.detectDirs); exists {
+			hasNative = true
+			break
+		}
+	}
+
+	hasSandboxed := false
+	if runtime.GOOS == "linux" {
+		hasSandboxed, _ = anyDirExists(linuxSandboxedBrowserDirs(home))
+	}
+
+	if hasNative {
+		if hasSandboxed {
+			return RegistrationIssueSandboxedSkipped
+		}
+		return RegistrationIssueNone
+	}
+	if hasSandboxed {
+		return RegistrationIssueSandboxedOnly
+	}
+	return RegistrationIssueNoSupportedBrowser
+}
+
 func anyDirExists(dirs []string) (bool, error) {
 	var firstErr error
 	for _, dir := range dirs {

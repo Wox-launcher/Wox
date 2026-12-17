@@ -232,8 +232,7 @@ func buildLunarSpriteSheet() *ui.Image {
 			}
 		}
 	}
-	img, _ := ui.NewImage(sheet)
-	return img
+	return freezeImage(sheet)
 }
 
 func buildLunarReflectionSheet() *ui.Image {
@@ -280,8 +279,7 @@ func buildLunarReflectionSheet() *ui.Image {
 			}
 		}
 	}
-	img, _ := ui.NewImage(sheet)
-	return img
+	return freezeImage(sheet)
 }
 
 func formatLunarGreeting(tpl string) string {

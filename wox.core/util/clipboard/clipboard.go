@@ -318,6 +318,7 @@ var wakeCheck = make(chan struct{}, 1)
 
 // CheckAfterWake asks the existing listener to poll without waiting for its next tick.
 func CheckAfterWake() {
+	checkPlatformAfterWake()
 	watchMutex.Lock()
 	active := len(watchList) != 0
 	watchMutex.Unlock()

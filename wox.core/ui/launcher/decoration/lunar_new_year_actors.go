@@ -566,7 +566,7 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				}
 			}
 		}
-		out, _ := ui.NewImage(img)
+		out := freezeImage(img)
 		return out
 	}
 
@@ -599,9 +599,9 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 		}
 	}
 
-	atlasImg, _ := ui.NewImage(bodyAtlas)
-	headImg, _ := ui.NewImage(headAtlas)
-	midUIImg, _ := ui.NewImage(midImg)
+	atlasImg := freezeImage(bodyAtlas)
+	headImg := freezeImage(headAtlas)
+	midUIImg := freezeImage(midImg)
 	return lunarLionSprites{
 		scale:        scale,
 		density:      density,

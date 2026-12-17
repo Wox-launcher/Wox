@@ -203,6 +203,12 @@ func buildWatchSnapshot() string {
 	return linuxClipboardBackend().watchSnapshot()
 }
 
+func checkPlatformAfterWake() {
+	if wakeable, ok := linuxClipboardBackend().(interface{ checkAfterWake() }); ok {
+		wakeable.checkAfterWake()
+	}
+}
+
 func dataControlReadContentType() Type {
 	selection, err := readDataControlSelectionLocked(true)
 	if err != nil {

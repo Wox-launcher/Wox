@@ -52,6 +52,25 @@ func (a *LinuxRetriever) GetPlatform() string {
 
 func (a *LinuxRetriever) GetAppDirectories(ctx context.Context) []appDirectory {
 	_ = ctx
+	roots := linuxAppSearchRoots()
+	directories := make([]appDirectory, 0, len(roots))
+	for _, root := range roots {
+		// Bug fix: the previous Linux retriever returned an empty root, so the app plugin
+		// never scanned any launcher directories and always indexed zero apps. Linux apps
+		// are advertised through .desktop launchers, so index the standard XDG locations.
+		directories = append(directories, appDirectory{
+			Path:           root,
+			Recursive:      true,
+			RecursiveDepth: 4,
+			trackChanges:   true,
+		})
+	}
+
+	return directories
+}
+
+// linuxAppSearchRoots returns standard Linux application directories in XDG precedence order.
+func linuxAppSearchRoots() []string {
 	homeDir, _ := os.UserHomeDir()
 	xdgDataHome := strings.TrimSpace(os.Getenv("XDG_DATA_HOME"))
 	if xdgDataHome == "" && homeDir != "" {
@@ -63,13 +82,18 @@ func (a *LinuxRetriever) GetAppDirectories(ctx context.Context) []appDirectory {
 		xdgDataDirs = []string{"/usr/local/share", "/usr/share"}
 	}
 
-	roots := []string{
-		filepath.Join(xdgDataHome, "applications"),
-		filepath.Join(homeDir, ".local", "share", "flatpak", "exports", "share", "applications"),
+	roots := []string{}
+	if xdgDataHome != "" {
+		roots = append(roots, filepath.Join(xdgDataHome, "applications"))
+	}
+	if homeDir != "" {
+		roots = append(roots, filepath.Join(homeDir, ".local", "share", "flatpak", "exports", "share", "applications"))
+	}
+	roots = append(roots,
 		"/var/lib/flatpak/exports/share/applications",
 		"/var/lib/snapd/desktop/applications",
 		"/snap/applications",
-	}
+	)
 	for _, dir := range xdgDataDirs {
 		dir = strings.TrimSpace(dir)
 		if dir == "" {
@@ -78,7 +102,7 @@ func (a *LinuxRetriever) GetAppDirectories(ctx context.Context) []appDirectory {
 		roots = append(roots, filepath.Join(dir, "applications"))
 	}
 
-	directories := make([]appDirectory, 0, len(roots))
+	cleanRoots := make([]string, 0, len(roots))
 	seen := map[string]struct{}{}
 	for _, root := range roots {
 		root = strings.TrimSpace(root)
@@ -90,19 +114,9 @@ func (a *LinuxRetriever) GetAppDirectories(ctx context.Context) []appDirectory {
 			continue
 		}
 		seen[cleanRoot] = struct{}{}
-
-		// Bug fix: the previous Linux retriever returned an empty root, so the app plugin
-		// never scanned any launcher directories and always indexed zero apps. Linux apps
-		// are advertised through .desktop launchers, so index the standard XDG locations.
-		directories = append(directories, appDirectory{
-			Path:           cleanRoot,
-			Recursive:      true,
-			RecursiveDepth: 4,
-			trackChanges:   true,
-		})
+		cleanRoots = append(cleanRoots, cleanRoot)
 	}
-
-	return directories
+	return cleanRoots
 }
 
 func (a *LinuxRetriever) GetAppExtensions(ctx context.Context) []string {
@@ -170,10 +184,11 @@ func (a *LinuxRetriever) OpenAppFolder(ctx context.Context, app appInfo) error {
 	return shell.OpenFileInFolder(app.Path)
 }
 
-func parseLinuxDesktopEntry(desktopPath string) (linuxDesktopEntry, error) {
+// readLinuxDesktopEntryValues parses key/value pairs from the [Desktop Entry] section.
+func readLinuxDesktopEntryValues(desktopPath string) (map[string]string, error) {
 	file, err := os.Open(desktopPath)
 	if err != nil {
-		return linuxDesktopEntry{}, err
+		return nil, err
 	}
 	defer file.Close()
 
@@ -186,6 +201,9 @@ func parseLinuxDesktopEntry(desktopPath string) (linuxDesktopEntry, error) {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			if inDesktopEntry {
+				break
+			}
 			inDesktopEntry = strings.EqualFold(line, "[Desktop Entry]")
 			continue
 		}
@@ -202,6 +220,14 @@ func parseLinuxDesktopEntry(desktopPath string) (linuxDesktopEntry, error) {
 		values[key] = unescapeLinuxDesktopValue(value)
 	}
 	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return values, nil
+}
+
+func parseLinuxDesktopEntry(desktopPath string) (linuxDesktopEntry, error) {
+	values, err := readLinuxDesktopEntryValues(desktopPath)
+	if err != nil {
 		return linuxDesktopEntry{}, err
 	}
 

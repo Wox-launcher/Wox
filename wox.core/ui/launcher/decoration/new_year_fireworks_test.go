@@ -637,6 +637,26 @@ func TestNewYearQueryActiveDimming(t *testing.T) {
 	}
 }
 
+// Measure first-frame allocations separately from the pixels retained for playback.
+func BenchmarkNewYearEffectColdStart(b *testing.B) {
+	frame := Frame{
+		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 1000, Height: newYearSkyHeight}, Scale: 2},
+		Now:       time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC),
+		Density:   1, CornerRadius: 14, DarkTheme: true,
+	}
+	b.ReportAllocs()
+	var effect *newYearEffect
+	for i := 0; i < b.N; i++ {
+		effect = newNewYearEffect()
+		var list ui.DisplayList
+		effect.Draw(&list, frame)
+	}
+	pixels := effect.sprites.PixelBytes() + effect.reflections.PixelBytes() +
+		effect.scenery.mountains.PixelBytes() + effect.scenery.foreground.PixelBytes() +
+		effect.train.atlas.PixelBytes() + effect.fish.atlas.PixelBytes()
+	b.ReportMetric(float64(pixels), "cached-B")
+}
+
 func BenchmarkNewYearEffectDrawActive(b *testing.B) {
 	effect := newNewYearEffect()
 	frame := Frame{

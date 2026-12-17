@@ -74,14 +74,15 @@ func (p *UpdatePlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 		return p.managedUpdateResult(command)
 	}
 
-	info := updater.GetUpdateInfo()
 	autoUpdateEnabled := true
 	releaseChannel := string(setting.ReleaseChannelStable)
 	if woxSetting := setting.GetSettingManager().GetWoxSetting(ctx); woxSetting != nil {
 		autoUpdateEnabled = woxSetting.EnableAutoUpdate.Get()
 		releaseChannel = string(setting.NormalizeReleaseChannel(string(woxSetting.ReleaseChannel.Get())))
 	}
-	channelVersions := p.getActionChannelVersions(ctx)
+	channelVersionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	info, channelVersions := updater.GetUpdatePreview(channelVersionCtx, setting.ReleaseChannel(releaseChannel))
 
 	preview := plugin.WoxPreview{
 		PreviewType:    plugin.WoxPreviewTypeUpdate,
@@ -150,13 +151,6 @@ func (p *UpdatePlugin) buildPreviewData(info updater.UpdateInfo, autoUpdateEnabl
 	return string(b)
 }
 
-// getActionChannelVersions keeps action labels responsive when remote manifests are slow or unavailable.
-func (p *UpdatePlugin) getActionChannelVersions(ctx context.Context) []updater.UpdateChannelVersion {
-	channelVersionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return updater.GetUpdateChannelVersions(channelVersionCtx)
-}
-
 func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo, autoUpdateEnabled bool, releaseChannel string, channelVersions []updater.UpdateChannelVersion) []plugin.QueryResultAction {
 	actions := []plugin.QueryResultAction{}
 
@@ -195,10 +189,7 @@ func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo
 				Icon:                   icons.Get(icons.ActionInstall),
 				PreventHideAfterAction: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					latest := updater.GetUpdateInfo()
-					if latest.DownloadUrl != "" {
-						_ = shell.Open(latest.DownloadUrl)
-					}
+					_ = shell.Open(info.DownloadUrl)
 				},
 			})
 		}
@@ -227,10 +218,7 @@ func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo
 			Icon:                   icons.Get(icons.ActionInstall),
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				latest := updater.GetUpdateInfo()
-				if latest.DownloadUrl != "" {
-					_ = shell.Open(latest.DownloadUrl)
-				}
+				_ = shell.Open(info.DownloadUrl)
 			},
 		})
 	}

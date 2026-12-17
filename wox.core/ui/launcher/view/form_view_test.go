@@ -551,6 +551,20 @@ func TestFormStaticFieldHeadUsesSectionHeader(t *testing.T) {
 	}
 }
 
+func TestFormStaticFieldLabelWrapsWhenHeightUnset(t *testing.T) {
+	theme := woxcomponent.ControlTheme{TextSecondary: woxui.Color{R: 140, G: 146, B: 154, A: 255}}
+	field := FormStaticField(FormStaticFieldProps{
+		Width: 400, Value: "Flatpak and Snap browsers are sandboxed.", Kind: "label", Theme: theme,
+	}).(woxwidget.Container)
+	if field.Width != 400 || field.Height != 0 {
+		t.Fatalf("label container = %#v, want intrinsic height for wrapping", field)
+	}
+	block, ok := field.Child.(woxwidget.TextBlock)
+	if !ok || block.Width != 400 || block.Value != "Flatpak and Snap browsers are sandboxed." {
+		t.Fatalf("label child = %#v, want wrapping TextBlock", field.Child)
+	}
+}
+
 func TestFormStatsFieldUsesQuietCardLayout(t *testing.T) {
 	theme := woxcomponent.ControlTheme{
 		InputBackground: woxui.Color{R: 40, G: 40, B: 44, A: 255},

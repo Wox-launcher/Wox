@@ -462,6 +462,19 @@ func TestLunarNewYearOpeningSaluteAndQueryDimming(t *testing.T) {
 	}
 }
 
+// Include the one-time atlas allocations excluded from steady-state drawing.
+func BenchmarkLunarNewYearColdStart(b *testing.B) {
+	frame := Frame{
+		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 1000, Height: lunarNewYearSkyHeight}, Scale: 2},
+		Density:   1, CornerRadius: 14, DarkTheme: true,
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		effect := newLunarNewYearEffect()
+		effect.ensureCaches(frame)
+	}
+}
+
 func BenchmarkLunarNewYearDrawActive(b *testing.B) {
 	effect := newLunarNewYearEffect()
 	frame := Frame{

@@ -131,3 +131,43 @@ func TestUpdatePlatformFailsWhenAllDetectedBrowsersFail(t *testing.T) {
 		t.Fatal("expected error when all detected browsers fail")
 	}
 }
+
+func TestInspectRegistration(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+
+	if got := InspectRegistration(); got != RegistrationIssueNoSupportedBrowser {
+		t.Fatalf("empty env issue = %q, want %q", got, RegistrationIssueNoSupportedBrowser)
+	}
+
+	chromeDir, _, _, _ := testBrowserPaths(t, root)
+	if runtime.GOOS == "linux" {
+		flatpakChrome := filepath.Join(root, ".var/app/com.google.Chrome/config/google-chrome")
+		if err := os.MkdirAll(flatpakChrome, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if got := InspectRegistration(); got != RegistrationIssueSandboxedOnly {
+			t.Fatalf("flatpak-only issue = %q, want %q", got, RegistrationIssueSandboxedOnly)
+		}
+
+		if err := os.MkdirAll(chromeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if got := InspectRegistration(); got != RegistrationIssueSandboxedSkipped {
+			t.Fatalf("native+flatpak issue = %q, want %q", got, RegistrationIssueSandboxedSkipped)
+		}
+
+		if err := os.RemoveAll(filepath.Join(root, ".var")); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.MkdirAll(chromeDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := InspectRegistration(); got != RegistrationIssueNone {
+		t.Fatalf("native-only issue = %q, want %q", got, RegistrationIssueNone)
+	}
+}

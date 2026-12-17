@@ -556,6 +556,8 @@ func buildWatchSnapshot() string {
 	return string(buf[:int(n)])
 }
 
+func checkPlatformAfterWake() {}
+
 func logClipboardDiagnostic(message string) {
 	if !shouldEmitClipboardDiagLog() {
 		return

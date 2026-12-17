@@ -304,3 +304,5 @@ func readClipboardSequenceNumber() uint64 {
 func buildWatchSnapshot() string {
 	return ""
 }
+
+func checkPlatformAfterWake() {}

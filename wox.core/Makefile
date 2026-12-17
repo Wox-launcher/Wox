@@ -53,7 +53,7 @@ help:
 	@echo "  make build         - Build Wox with the embedded Go UI for current platform ($(PLATFORM))"
 	@echo "  make ui-resources  - Prepare platform resources used by the embedded Go UI"
 	@echo "  File Search performance reports run in the root make smoke target (launcher/plugin/filesearch)."
-	@echo "  make woxmr-build   - Build and install WoxMR.bundle for current platform ($(PLATFORM))"
+	@echo "  make woxmr-build   - Build and install libwoxmr.dylib for current platform ($(PLATFORM))"
 
 clean:
 	rm -rf $(RELEASE_DIR) .build/assets
@@ -261,21 +261,22 @@ endif
 # -----------------------------
 # MediaRemote XS (Perl) builder
 # -----------------------------
-# Build and install WoxMR.pm + WoxMR.bundle into resource/others so that
-# resource/others/mediaremote_adapter.pl can `use WoxMR` at runtime.
+# Build libwoxmr.dylib into .build/woxmr (outside go:embed) so _bundle_mac_app can
+# place it in Wox.app/Contents/Frameworks for signing and notarization, and
+# local dev/smoke builds can load it from .build/woxmr.
 # Only meaningful on macOS.
 
 WOXMR_DIR := plugin/system/mediaplayer/woxmr
-WOXMR_INSTALL_DIR := resource/others/woxmr
-WOXMR_OUT_BUNDLE := $(WOXMR_INSTALL_DIR)/woxmr.bundle
-WOXMR_OUT_PM := $(WOXMR_INSTALL_DIR)/WoxMR.pm
+WOXMR_INSTALL_DIR := .build/woxmr
+WOXMR_OUT_DYLIB := $(WOXMR_INSTALL_DIR)/libwoxmr.dylib
 
 woxmr-clean:
 	@echo "Cleaning WoxMR build artifacts..."
 	rm -rf $(WOXMR_DIR)/build_arm64 $(WOXMR_DIR)/build_x86_64
 	rm -rf $(WOXMR_INSTALL_DIR)
+	rm -rf resource/others/woxmr
 
-# Auto-detect current machine arch and build single-arch bundle
+# Auto-detect current machine arch and build single-arch dylib
 woxmr-build:
 ifeq ($(PLATFORM),macos)
 	$(MAKE) woxmr-clean
@@ -284,54 +285,44 @@ else
 	@echo "woxmr-build is only supported on macOS" && exit 0
 endif
 
-# Build arm64 bundle (Apple Silicon)
+# Build arm64 dylib (Apple Silicon)
 woxmr-arm64:
 ifeq ($(PLATFORM),macos)
 	@echo "Building WoxMR (arm64)..."
-	rm -rf $(WOXMR_DIR)/build_arm64
-	mkdir -p $(WOXMR_DIR)/build_arm64
-	cp $(WOXMR_DIR)/WoxMR.pm $(WOXMR_DIR)/WoxMR.xs $(WOXMR_DIR)/wox_mr.m $(WOXMR_DIR)/Makefile.PL $(WOXMR_DIR)/build_arm64/
-	cd $(WOXMR_DIR)/build_arm64 && ARCHFLAGS="-arch arm64" perl Makefile.PL
-	cd $(WOXMR_DIR)/build_arm64 && ARCHFLAGS="-arch arm64" make
 	mkdir -p $(WOXMR_INSTALL_DIR)
-	cp -f $(WOXMR_DIR)/WoxMR.pm $(WOXMR_OUT_PM)
-	cp -f $(WOXMR_DIR)/adapter.pl $(WOXMR_INSTALL_DIR)/adapter.pl
-	cp -f $(WOXMR_DIR)/build_arm64/blib/arch/auto/WoxMR/WoxMR.bundle $(WOXMR_OUT_BUNDLE)
+	clang -dynamiclib -fobjc-arc -fPIC -arch arm64 -mmacosx-version-min=13.0 \
+		-install_name @rpath/libwoxmr.dylib \
+		-framework Foundation -framework Cocoa \
+		$(WOXMR_DIR)/wox_mr.m -o $(WOXMR_OUT_DYLIB)
 	$(MAKE) woxmr-sign
-	rm -rf $(WOXMR_DIR)/build_arm64
 else
 	@echo "woxmr-arm64 is only supported on macOS" && exit 0
 endif
 
-# Build x86_64 bundle (Intel Macs)
+# Build x86_64 dylib (Intel Macs)
 woxmr-x86_64:
 ifeq ($(PLATFORM),macos)
 	@echo "Building WoxMR (x86_64)..."
-	rm -rf $(WOXMR_DIR)/build_x86_64
-	mkdir -p $(WOXMR_DIR)/build_x86_64
-	cp $(WOXMR_DIR)/WoxMR.pm $(WOXMR_DIR)/WoxMR.xs $(WOXMR_DIR)/wox_mr.m $(WOXMR_DIR)/Makefile.PL $(WOXMR_DIR)/build_x86_64/
-	cd $(WOXMR_DIR)/build_x86_64 && ARCHFLAGS="-arch x86_64" perl Makefile.PL
-	cd $(WOXMR_DIR)/build_x86_64 && ARCHFLAGS="-arch x86_64" make
 	mkdir -p $(WOXMR_INSTALL_DIR)
-	cp -f $(WOXMR_DIR)/WoxMR.pm $(WOXMR_OUT_PM)
-	cp -f $(WOXMR_DIR)/adapter.pl $(WOXMR_INSTALL_DIR)/adapter.pl
-	cp -f $(WOXMR_DIR)/build_x86_64/blib/arch/auto/WoxMR/WoxMR.bundle $(WOXMR_OUT_BUNDLE)
+	clang -dynamiclib -fobjc-arc -fPIC -arch x86_64 -mmacosx-version-min=13.0 \
+		-install_name @rpath/libwoxmr.dylib \
+		-framework Foundation -framework Cocoa \
+		$(WOXMR_DIR)/wox_mr.m -o $(WOXMR_OUT_DYLIB)
 	$(MAKE) woxmr-sign
-	rm -rf $(WOXMR_DIR)/build_x86_64
 else
 	@echo "woxmr-x86_64 is only supported on macOS" && exit 0
 endif
 
-# Codesign WoxMR.bundle (always, with default identity if not overridden)
+# Codesign libwoxmr.dylib with hardened runtime and timestamp when identity is set
 woxmr-sign:
 ifeq ($(PLATFORM),macos)
 	@if [ -z "$(MACOS_SIGN_IDENTITY)" ]; then \
 		echo "MACOS_SIGN_IDENTITY is empty; skip signing"; \
-	elif [ -f "$(WOXMR_OUT_BUNDLE)" ]; then \
+	elif [ -f "$(WOXMR_OUT_DYLIB)" ]; then \
 		echo "Signing with identity: $(MACOS_SIGN_IDENTITY)"; \
-		codesign --force --sign "$(MACOS_SIGN_IDENTITY)" --timestamp=none "$(WOXMR_OUT_BUNDLE)"; \
+		codesign --force --options=runtime --timestamp --sign "$(MACOS_SIGN_IDENTITY)" "$(WOXMR_OUT_DYLIB)"; \
 	else \
-		echo "$(WOXMR_OUT_BUNDLE) not found, skip signing"; \
+		echo "$(WOXMR_OUT_DYLIB) not found, skip signing"; \
 		exit 1; \
 	fi
 else

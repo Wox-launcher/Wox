@@ -243,6 +243,21 @@ func FormStaticField(props FormStaticFieldProps) woxwidget.Widget {
 		style = woxui.TextStyle{Size: props.Theme.Scaled(11)}
 		padding.Top = 10
 	}
+	if props.Kind == "label" && props.Height <= 0 {
+		// Allow dynamic status labels in plugin settings to wrap instead of overflowing horizontally.
+		padding.Bottom = 4
+		return woxwidget.Container{
+			Width:   props.Width,
+			Padding: padding,
+			Child: woxwidget.TextBlock{
+				Value:         props.Value,
+				Width:         props.Width,
+				MinLineHeight: props.Theme.Scaled(18),
+				Style:         style,
+				Color:         color,
+			},
+		}
+	}
 	height := props.Height
 	if height <= 0 {
 		height = 34

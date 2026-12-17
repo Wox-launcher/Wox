@@ -93,6 +93,9 @@ type appInfo struct {
 	shortcutTarget string
 	// Derived when rebuilding query entries; filtering must not query the shell while typing.
 	launchpadHidden bool
+	// Hidden for the active desktop environment (e.g. Linux OnlyShowIn/NotShowIn).
+	// Kept in a.apps/cache so switching desktop sessions does not leave stale cache misses.
+	desktopHidden bool
 	// IsDefaultIcon is persisted so launchpad can hide entries whose icon fell
 	// back to a generic/default asset after a restart. Normal app search still
 	// keeps these entries visible.
@@ -108,6 +111,7 @@ func (info appInfo) equals(other appInfo) bool {
 		info.launchKey == other.launchKey &&
 		info.shortcutTarget == other.shortcutTarget &&
 		info.launchpadHidden == other.launchpadHidden &&
+		info.desktopHidden == other.desktopHidden &&
 		slices.Equal(info.SearchableNames, other.SearchableNames) &&
 		info.Identity == other.Identity &&
 		info.Path == other.Path &&

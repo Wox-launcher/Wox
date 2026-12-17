@@ -42,3 +42,7 @@ func updatePlatform(dataDir, exe string, enabled bool) ([]error, error) {
 	}
 	return nil, errors.Join(errs...)
 }
+
+func inspectPlatform() RegistrationIssue {
+	return RegistrationIssueNone
+}

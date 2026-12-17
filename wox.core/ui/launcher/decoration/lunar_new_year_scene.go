@@ -99,9 +99,8 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 
 	stageL, stageR, ok := lunarStageBounds(key.width, key.density, key.radius)
 	if !ok {
-		emptyA, _ := ui.NewImage(image.NewNRGBA(image.Rect(0, 0, pw, ph)))
-		emptyB, _ := ui.NewImage(image.NewNRGBA(image.Rect(0, 0, pw, ph)))
-		return lunarScenery{backdrop: emptyA, foreground: emptyB, height: sceneH, density: key.density}
+		empty := freezeImage(image.NewNRGBA(image.Rect(0, 0, pw, ph)))
+		return lunarScenery{backdrop: empty, foreground: empty, height: sceneH, density: key.density}
 	}
 
 	sL := float64(stageL)
@@ -539,8 +538,8 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 		fillRect(foreground, float64(px)-4.2*d, plazaY-0.2*d, float64(px)+4.2*d, plazaY+1.2*d, 10, 12, 18, 0.38)
 	}
 
-	out.backdrop, _ = ui.NewImage(backdrop)
-	out.foreground, _ = ui.NewImage(foreground)
+	out.backdrop = freezeImage(backdrop)
+	out.foreground = freezeImage(foreground)
 	return out
 }
 
@@ -643,7 +642,7 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 		}
 	}
 
-	uiImg, _ := ui.NewImage(c.img)
+	uiImg := freezeImage(c.img)
 	return lunarPoleSprites{
 		scale:   scale,
 		density: density,
