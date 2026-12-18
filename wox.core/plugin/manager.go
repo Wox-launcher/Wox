@@ -97,6 +97,7 @@ type Manager struct {
 	queryScheduler             *queryScheduler
 	autoQueryHistory           *autoQueryHistoryRecorder
 	snapshotRefreshStates      *util.HashMap[string, snapshotRefreshState]
+	snapshotRefreshWG          sync.WaitGroup
 	externalSnapshotRefreshSem chan struct{}
 	activeBrowserUrl           atomic.Value // Active browser URL before Wox is activated.
 

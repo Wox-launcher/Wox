@@ -139,6 +139,9 @@ func initPluginManagerLoadTest(t *testing.T) {
 		t.Fatalf("init test database: %v", err)
 	}
 	t.Cleanup(func() {
+		if m := getLoadedPluginManager(); m != nil {
+			m.waitDynamicSnapshotRefreshes()
+		}
 		db := database.GetDB()
 		if db == nil {
 			return

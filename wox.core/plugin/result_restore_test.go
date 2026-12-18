@@ -623,6 +623,7 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 	}
 	require.Len(t, pending, 3)
 
+	t.Cleanup(manager.waitDynamicSnapshotRefreshes)
 	manager.scheduleDynamicSnapshotRefreshes(pending)
 
 	require.Eventually(t, func() bool {
@@ -634,6 +635,7 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 		_ = db.Model(&database.HomepageRecord{}).Where("hash = ?", "bg-del").Count(&delCount).Error
 		return aapl.Title == "Apple Live" && delCount == 0 && !inst.Host.IsStarted(t.Context())
 	}, 5*time.Second, 20*time.Millisecond)
+	manager.waitDynamicSnapshotRefreshes()
 
 	require.Equal(t, int32(1), pluginImpl.initCount.Load(), "multiple dynamic items for one plugin should share a single process wake")
 	pluginImpl.mu.Lock()
@@ -1255,6 +1257,7 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 	t.Cleanup(func() {
 		manager.ensureSnapshotRefreshStates().Delete(staged[idx].Hash)
 	})
+	t.Cleanup(manager.waitDynamicSnapshotRefreshes)
 	require.NoError(t, db.Exec("DELETE FROM oplogs").Error)
 
 	aliasQuery := Query{Id: "q-alias-local", SessionId: "main", Type: QueryTypeInput, Search: "nvda", RawQuery: "nvda"}
@@ -1267,6 +1270,7 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 		bIdx := slices.IndexFunc(updatedBindings, func(b setting.ResultBinding) bool { return b.Hash == staged[idx].Hash })
 		return bIdx >= 0 && updatedBindings[bIdx].Title == "NVDA Live"
 	}, 3*time.Second, 20*time.Millisecond)
+	manager.waitDynamicSnapshotRefreshes()
 
 	updatedBindings := woxSetting.ResultBindings.Get()
 	bIdx := slices.IndexFunc(updatedBindings, func(b setting.ResultBinding) bool { return b.Hash == staged[idx].Hash })
@@ -1421,6 +1425,7 @@ func TestQueryHomepageIdentityKeyDedupeAndCanceledAliasClaim(t *testing.T) {
 	ui := &dynamicSnapshotTestUI{}
 	manager.AttachUI(ui)
 	t.Cleanup(func() { manager.AttachUI(nil) })
+	t.Cleanup(manager.waitDynamicSnapshotRefreshes)
 
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -1443,6 +1448,7 @@ func TestQueryHomepageIdentityKeyDedupeAndCanceledAliasClaim(t *testing.T) {
 		state, ok := manager.ensureSnapshotRefreshStates().Load(aliasHash)
 		return updated && ok && !state.inFlight && !state.lastRefreshedAt.IsZero() && !dynInst.Host.IsStarted(t.Context())
 	}, 3*time.Second, 20*time.Millisecond)
+	manager.waitDynamicSnapshotRefreshes()
 }
 
 func TestRefreshDynamicTitleTagsNoDataRace(t *testing.T) {
