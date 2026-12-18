@@ -2593,6 +2593,8 @@
   "plugin_doctor_gnome_tray_ok": "O host GNOME AppIndicator está disponível. O ícone de bandeja do Wox pode ser exibido.",
   "plugin_doctor_gnome_tray_missing": "O GNOME não mostra ícones de bandeja por padrão. Instale e habilite AppIndicator and KStatusNotifierItem support. No Arch Linux: sudo pacman -S --needed gnome-shell-extension-appindicator, depois execute: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com. Se ainda não aparecer no Wayland, encerre a sessão e entre novamente.",
   "plugin_doctor_gnome_tray_open_extension": "Abrir página da extensão GNOME",
+  "plugin_doctor_wayland_layer_shell": "Janela do inicializador no Wayland",
+  "plugin_doctor_wayland_layer_shell_missing": "Não foi possível carregar gtk-layer-shell. Instale ou atualize gtk-layer-shell (libgtk-layer-shell0 no Debian/Ubuntu) e reinicie o Wox.",
   "plugin_doctor_wayland_desktop_launch": "Portal de atalhos do Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "O Wox registrou os atalhos globais no Wayland.",

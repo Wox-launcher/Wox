@@ -27,6 +27,7 @@ const (
 	DoctorCheckDatabase               DoctorCheckType = "database"
 	DoctorCheckTriggerKeywordConflict DoctorCheckType = "triggerKeywordConflict"
 	DoctorCheckGnomeTrayIndicator     DoctorCheckType = "gnomeTrayIndicator"
+	DoctorCheckWaylandLayerShell      DoctorCheckType = "waylandLayerShell"
 	DoctorCheckWaylandDesktopLaunch   DoctorCheckType = "waylandDesktopLaunch"
 	DoctorCheckLinuxInputGroup        DoctorCheckType = "linuxInputGroup"
 	DoctorCheckLinuxUinputGroup       DoctorCheckType = "linuxUinputGroup"
@@ -77,6 +78,13 @@ func RunDoctorChecks(ctx context.Context) []DoctorCheckResult {
 	}
 	if result, ok := checkGnomeTrayIndicator(ctx); ok {
 		results = append(results, result)
+	}
+	if diagnostic.LayerShellLoadFailed.Load() {
+		results = append(results, DoctorCheckResult{
+			Name:        "i18n:plugin_doctor_wayland_layer_shell",
+			Type:        DoctorCheckWaylandLayerShell,
+			Description: "i18n:plugin_doctor_wayland_layer_shell_missing",
+		})
 	}
 	if result, ok := checkWaylandDesktopLaunch(ctx); ok {
 		results = append(results, result)

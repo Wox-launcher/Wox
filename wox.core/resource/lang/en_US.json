@@ -2797,6 +2797,8 @@
   "plugin_doctor_gnome_tray_ok": "GNOME AppIndicator host is available. Wox tray icon can be shown.",
   "plugin_doctor_gnome_tray_missing": "GNOME does not provide tray icons by default. Install and enable AppIndicator and KStatusNotifierItem support. On Arch Linux: sudo pacman -S --needed gnome-shell-extension-appindicator, then run: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com. If it still does not appear on Wayland, log out and back in.",
   "plugin_doctor_gnome_tray_open_extension": "Open GNOME extension page",
+  "plugin_doctor_wayland_layer_shell": "Wayland launcher window",
+  "plugin_doctor_wayland_layer_shell_missing": "Wox could not load gtk-layer-shell. Install or update gtk-layer-shell (libgtk-layer-shell0 on Debian/Ubuntu), then restart Wox.",
   "plugin_doctor_wayland_desktop_launch": "Wayland shortcut portal",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox registered global shortcuts on Wayland.",

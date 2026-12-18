@@ -2779,6 +2779,8 @@
   "plugin_doctor_gnome_tray_ok": "GNOME AppIndicator ホストが利用可能です。Wox トレイアイコンを表示できます。",
   "plugin_doctor_gnome_tray_missing": "GNOME はデフォルトではトレイアイコンを提供しません。AppIndicator と KStatusNotifierItem のサポートをインストールして有効にしてください。Arch Linux の場合 : sudo pacman -S --needed gnome-shell-extension-appindicator、次に実行 : gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com。Wayland でまだ表示されない場合は、ログアウトして再ログインしてください。",
   "plugin_doctor_gnome_tray_open_extension": "GNOME 拡張機能ページを開く",
+  "plugin_doctor_wayland_layer_shell": "Wayland のランチャーウィンドウ",
+  "plugin_doctor_wayland_layer_shell_missing": "gtk-layer-shell を読み込めません。gtk-layer-shell（Debian/Ubuntu では libgtk-layer-shell0）をインストールまたは更新し、Wox を再起動してください。",
   "plugin_doctor_wayland_desktop_launch": "Wayland ショートカットポータル",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox は安定したデスクトップ ID で起動されました。Wayland グローバルショートカットポータルの権限を Wox に一致させることができます。",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox は Wayland でグローバルショートカットを登録しました。",

@@ -2594,6 +2594,8 @@
   "plugin_doctor_gnome_tray_ok": "Хост GNOME AppIndicator доступен. Значок Wox в трее может отображаться.",
   "plugin_doctor_gnome_tray_missing": "GNOME по умолчанию не показывает значки трея. Установите и включите AppIndicator and KStatusNotifierItem support. В Arch Linux: sudo pacman -S --needed gnome-shell-extension-appindicator, затем выполните: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com. Если в Wayland значок все еще не появился, выйдите из сеанса и войдите снова.",
   "plugin_doctor_gnome_tray_open_extension": "Открыть страницу расширения GNOME",
+  "plugin_doctor_wayland_layer_shell": "Окно запуска в Wayland",
+  "plugin_doctor_wayland_layer_shell_missing": "Не удалось загрузить gtk-layer-shell. Установите или обновите gtk-layer-shell (libgtk-layer-shell0 в Debian/Ubuntu) и перезапустите Wox.",
   "plugin_doctor_wayland_desktop_launch": "Портал сочетаний клавиш Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox was started with its stable desktop identity. Wayland global shortcut portal permissions can be matched to Wox.",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox зарегистрировал глобальные сочетания клавиш в Wayland.",

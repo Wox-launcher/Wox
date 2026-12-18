@@ -39,6 +39,7 @@ extern void woxGoLinuxFrame(uintptr_t context, float width, float height, int32_
 extern void woxGoLinuxRenderTrace(const char *message);
 extern void woxGoLinuxInfo(const char *message);
 extern int32_t woxGoLinuxWindowUsesLayerShell(int32_t wayland);
+extern void woxGoLinuxLayerShellLoadFailed(const char *reason);
 extern char *woxGoLinuxWindowLayerNamespace(int32_t wayland);
 extern void woxGoLinuxFocus(uintptr_t context, uint64_t epoch, int32_t active);
 extern void woxGoLinuxDestroyed(uintptr_t context, uint64_t epoch, int32_t active);
@@ -2470,16 +2471,27 @@ static bool resolve_layer_shell(void) {
   checked = true;
   library = dlopen("libgtk-layer-shell.so.0", RTLD_LAZY | RTLD_LOCAL);
   if (library == NULL) {
+    woxGoLinuxLayerShellLoadFailed(dlerror());
     return false;
   }
 #define RESOLVE_LAYER_SYMBOL(target, name) *(void **)(&target) = dlsym(library, name)
-  RESOLVE_LAYER_SYMBOL(layer_is_supported, "gtk_layer_is_supported");
-  RESOLVE_LAYER_SYMBOL(layer_init_for_window, "gtk_layer_init_for_window");
-  RESOLVE_LAYER_SYMBOL(layer_set_layer, "gtk_layer_set_layer");
-  RESOLVE_LAYER_SYMBOL(layer_set_keyboard_mode, "gtk_layer_set_keyboard_mode");
-  RESOLVE_LAYER_SYMBOL(layer_set_anchor, "gtk_layer_set_anchor");
-  RESOLVE_LAYER_SYMBOL(layer_set_monitor, "gtk_layer_set_monitor");
-  RESOLVE_LAYER_SYMBOL(layer_set_margin, "gtk_layer_set_margin");
+#define REQUIRE_LAYER_SYMBOL(target, name) \
+  do { \
+    RESOLVE_LAYER_SYMBOL(target, name); \
+    if (target == NULL) { \
+      woxGoLinuxLayerShellLoadFailed("missing required symbol " name); \
+      dlclose(library); \
+      return false; \
+    } \
+  } while (0)
+  REQUIRE_LAYER_SYMBOL(layer_is_supported, "gtk_layer_is_supported");
+  REQUIRE_LAYER_SYMBOL(layer_init_for_window, "gtk_layer_init_for_window");
+  REQUIRE_LAYER_SYMBOL(layer_set_layer, "gtk_layer_set_layer");
+  REQUIRE_LAYER_SYMBOL(layer_set_keyboard_mode, "gtk_layer_set_keyboard_mode");
+  REQUIRE_LAYER_SYMBOL(layer_set_anchor, "gtk_layer_set_anchor");
+  REQUIRE_LAYER_SYMBOL(layer_set_monitor, "gtk_layer_set_monitor");
+  REQUIRE_LAYER_SYMBOL(layer_set_margin, "gtk_layer_set_margin");
+#undef REQUIRE_LAYER_SYMBOL
   // Optional. Older layer-shell builds still place the window; without this
   // symbol a panel's exclusive zone keeps the screenshot mask below the bar.
   RESOLVE_LAYER_SYMBOL(layer_set_exclusive_zone, "gtk_layer_set_exclusive_zone");
@@ -2490,11 +2502,7 @@ static bool resolve_layer_shell(void) {
   // The GL present path below also commits directly; see commit_layer_shell_before_swap.
   RESOLVE_LAYER_SYMBOL(layer_try_force_commit, "gtk_layer_try_force_commit");
 #undef RESOLVE_LAYER_SYMBOL
-  available = layer_is_supported != NULL && layer_init_for_window != NULL && layer_set_layer != NULL && layer_set_keyboard_mode != NULL && layer_set_anchor != NULL && layer_set_monitor != NULL && layer_set_margin != NULL;
-  if (!available) {
-    dlclose(library);
-    library = NULL;
-  }
+  available = true;
   return available;
 }
 

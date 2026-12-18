@@ -2778,6 +2778,8 @@
   "plugin_doctor_gnome_tray_ok": "GNOME AppIndicator 호스트를 사용할 수 있습니다. Wox 트레이 아이콘을 표시할 수 있습니다.",
   "plugin_doctor_gnome_tray_missing": "GNOME은 기본적으로 트레이 아이콘을 제공하지 않습니다. AppIndicator 및 KStatusNotifierItem 지원을 설치하고 활성화하세요. Arch Linux의 경우: sudo pacman -S --needed gnome-shell-extension-appindicator, 그 다음 실행: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com. Wayland에서 여전히 표시되지 않으면 로그아웃 후 다시 로그인하세요.",
   "plugin_doctor_gnome_tray_open_extension": "GNOME 확장 페이지 열기",
+  "plugin_doctor_wayland_layer_shell": "Wayland 런처 창",
+  "plugin_doctor_wayland_layer_shell_missing": "gtk-layer-shell을 불러올 수 없습니다. gtk-layer-shell(Debian/Ubuntu에서는 libgtk-layer-shell0)을 설치하거나 업데이트한 후 Wox를 다시 시작하세요.",
   "plugin_doctor_wayland_desktop_launch": "Wayland 단축키 포털",
   "plugin_doctor_wayland_desktop_launch_ok": "Wox가 안정적인 데스크톱 ID로 시작되었습니다. Wayland 전역 단축키 포털 권한을 Wox와 일치시킬 수 있습니다.",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "Wox가 Wayland에서 전역 단축키를 등록했습니다.",
