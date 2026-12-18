@@ -162,7 +162,7 @@ func TestStagedOutOfProcessCompactionLifecycle(t *testing.T) {
 	projection := &recordingProjection{}
 	store.SetQueryProjection(projection)
 
-	b := NewBuilder(`C:\`, 5)
+	b := NewBuilder(t.TempDir(), 5)
 	for _, rec := range []Record{
 		{ID: 10, ParentID: 5, Name: "keep", Flags: Directory, Version: 1},
 		{ID: 11, ParentID: 10, Name: "old.txt", Version: 1},
@@ -303,7 +303,7 @@ func TestDeferredStartupJournalCompactsOutOfProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewBuilder(`C:\`, 5)
+	b := NewBuilder(t.TempDir(), 5)
 	for _, rec := range []Record{
 		{ID: 10, ParentID: 5, Name: "Docs", Flags: Directory, Version: 1},
 		{ID: 11, ParentID: 10, Name: "base.txt", Version: 1},
@@ -419,7 +419,7 @@ func TestDeferredStartupJournalInProcessFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := NewBuilder(`C:\`, 5)
+	b := NewBuilder(t.TempDir(), 5)
 	if err := b.Add(Record{ID: 10, ParentID: 5, Name: "base.txt", Version: 1}); err != nil {
 		t.Fatal(err)
 	}
