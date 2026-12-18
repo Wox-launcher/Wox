@@ -15,6 +15,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
+	"wox/util/diagnostic"
 	"wox/util/filesearch"
 )
 
@@ -163,6 +164,29 @@ func TestColorPlugin(t *testing.T) {
 	}
 	if findResultByTitle(invalidResults, "FF00ZZ") != nil {
 		t.Fatalf("invalid HEX should not return a color result, got %#v", invalidResults)
+	}
+}
+
+// TestDoctorLayerShellLoadFailure checks that only an actual loader failure raises a translated warning.
+func TestDoctorLayerShellLoadFailure(t *testing.T) {
+	suite := NewTestSuite(t)
+	original := diagnostic.LayerShellLoadFailed.Load()
+	t.Cleanup(func() { diagnostic.LayerShellLoadFailed.Store(original) })
+	for _, failed := range []bool{false, true} {
+		diagnostic.LayerShellLoadFailed.Store(failed)
+		found := false
+		for _, check := range plugin.RunDoctorChecks(suite.ctx) {
+			if check.Type != plugin.DoctorCheckWaylandLayerShell {
+				continue
+			}
+			found = true
+			if check.Passed || !strings.Contains(check.Description, "gtk-layer-shell") {
+				t.Fatalf("unexpected layer-shell check: %+v", check)
+			}
+		}
+		if found != failed {
+			t.Fatalf("load failed = %v, Doctor warning = %v", failed, found)
+		}
 	}
 }
 

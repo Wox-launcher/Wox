@@ -49,6 +49,7 @@ func TestDoctorDiagnosticExportsExcludePrivateSourceData(t *testing.T) {
 	builtin := &DoctorPlugin{}
 	report := buildDoctorDiagnosticReport(ctx, []plugin.DoctorCheckResult{
 		{Type: plugin.DoctorCheckDatabase, Passed: false, Ignored: true, Name: secrets[0], Description: strings.Join(secrets, " ")},
+		{Type: plugin.DoctorCheckWaylandLayerShell},
 		{Type: plugin.DoctorCheckType(secrets[2])},
 	}, []system.DiagnosticRuntimeStatus{
 		failedHost,
@@ -92,7 +93,7 @@ func TestDoctorDiagnosticExportsExcludePrivateSourceData(t *testing.T) {
 	if err := json.Unmarshal(body, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.SchemaVersion != 1 || len(decoded.Checks) != 1 || len(decoded.Hosts) != 1 || decoded.Hosts[0].StartFailure != "" ||
+	if decoded.SchemaVersion != 1 || len(decoded.Checks) != 2 || decoded.Checks[1].Type != plugin.DoctorCheckWaylandLayerShell || len(decoded.Hosts) != 1 || decoded.Hosts[0].StartFailure != "" ||
 		len(decoded.PluginQueries) != 3 || decoded.PluginQueries[0].P95Millis != 27 || decoded.LinuxEnvironment == nil ||
 		decoded.LinuxEnvironment.DisplayProtocol != system.LinuxDisplayWayland {
 		t.Fatalf("report lost diagnostic data: %+v", decoded)

@@ -2716,6 +2716,8 @@
   "plugin_doctor_gnome_tray_ok": "مضيف AppIndicator في GNOME متاح. يمكن عرض أيقونة Wox في علبة النظام.",
   "plugin_doctor_gnome_tray_missing": "لا توفّر GNOME أيقونات علبة النظام افتراضيًا. ثبّت وفعّل دعم AppIndicator وKStatusNotifierItem. على Arch Linux: sudo pacman -S --needed gnome-shell-extension-appindicator، ثم شغّل: gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com. إذا لم تظهر الأيقونة على Wayland، فسجّل الخروج ثم الدخول مرة أخرى.",
   "plugin_doctor_gnome_tray_open_extension": "فتح صفحة إضافة GNOME",
+  "plugin_doctor_wayland_layer_shell": "نافذة المشغّل على Wayland",
+  "plugin_doctor_wayland_layer_shell_missing": "تعذّر تحميل gtk-layer-shell. ثبّت حزمة gtk-layer-shell (حزمة libgtk-layer-shell0 على Debian/Ubuntu) أو حدّثها، ثم أعد تشغيل Wox.",
   "plugin_doctor_wayland_desktop_launch": "بوابة الاختصارات على Wayland",
   "plugin_doctor_wayland_desktop_launch_ok": "تم تشغيل Wox بهويته الثابتة على سطح المكتب. يمكن مطابقة أذونات بوابة اختصارات Wayland العامة مع Wox.",
   "plugin_doctor_wayland_desktop_launch_shortcuts_bound": "سجّل Wox اختصارات لوحة المفاتيح العامة على Wayland.",

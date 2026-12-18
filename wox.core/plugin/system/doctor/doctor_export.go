@@ -143,7 +143,7 @@ func buildDoctorDiagnosticReport(ctx context.Context, checks []plugin.DoctorChec
 		switch check.Type {
 		case plugin.DoctorCheckUpdate, plugin.DoctorCheckAccessibility, plugin.DoctorCheckDatabase,
 			plugin.DoctorCheckTriggerKeywordConflict, plugin.DoctorCheckGnomeTrayIndicator,
-			plugin.DoctorCheckWaylandDesktopLaunch, plugin.DoctorCheckLinuxInputGroup, plugin.DoctorCheckLinuxUinputGroup:
+			plugin.DoctorCheckWaylandLayerShell, plugin.DoctorCheckWaylandDesktopLaunch, plugin.DoctorCheckLinuxInputGroup, plugin.DoctorCheckLinuxUinputGroup:
 			report.Checks = append(report.Checks, doctorCheckHealth{check.Type, check.Passed, check.Ignored})
 		}
 	}

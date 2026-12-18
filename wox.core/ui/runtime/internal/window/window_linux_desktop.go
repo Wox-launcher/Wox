@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 // linuxWindowPolicy describes desktop policy, not protocol availability. GTK still
@@ -54,6 +55,14 @@ func woxGoLinuxWindowUsesLayerShell(wayland C.int32_t) C.int32_t {
 		return 1
 	}
 	return 0
+}
+
+// woxGoLinuxLayerShellLoadFailed records the cached loader failure, not a compositor without layer-shell support.
+//
+//export woxGoLinuxLayerShellLoadFailed
+func woxGoLinuxLayerShellLoadFailed(reason *C.char) {
+	diagnostic.LayerShellLoadFailed.Store(true)
+	util.GetLogger().Warn(util.NewTraceContext(), "failed to load libgtk-layer-shell.so.0, falling back to a regular GTK window: "+C.GoString(reason))
 }
 
 // woxGoLinuxWindowLayerNamespace returns a desktop role override; the native caller owns the string.

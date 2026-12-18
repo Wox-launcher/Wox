@@ -662,3 +662,22 @@ func TestMarkdownEscapedCaretOffsets(t *testing.T) {
 		}
 	}
 }
+
+// The writer emits <u>…</u> for an underline span, so reading it back has to restore the span
+// instead of dropping the tag and the formatting with it.
+func TestMarkdownRoundTripKeepsUnderline(t *testing.T) {
+	for _, spans := range [][]Span{
+		{{Start: 0, End: 10, Underline: true}},
+		{{Start: 0, End: 10, Underline: true, Bold: true}},
+	} {
+		document := Document{Blocks: []Block{{Type: BlockParagraph, Text: "underlined", Spans: spans}}}
+		markdown := ToMarkdown(document)
+		reparsed := ParseMarkdown(markdown)
+		if len(reparsed.Blocks) != 1 || reparsed.Blocks[0].Text != "underlined" {
+			t.Fatalf("%v -> %q -> %#v", spans, markdown, reparsed.Blocks)
+		}
+		if got := reparsed.Blocks[0].Spans; len(got) != 1 || !got[0].Underline || got[0].Start != 0 || got[0].End != 10 || got[0].Bold != spans[0].Bold {
+			t.Fatalf("%v -> %q -> spans %#v", spans, markdown, got)
+		}
+	}
+}
