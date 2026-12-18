@@ -407,6 +407,9 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 			value = noteFileMarkdown(block.File)
 		default:
 			ordered = [MaximumIndent + 1]int{1, 1, 1}
+			escaped, inserted := escapeMarkdownBlockStart(value, block.Text)
+			value = escaped
+			prefix = inserted
 		}
 		if noteBlankParagraph(block) {
 			ordered = [MaximumIndent + 1]int{1, 1, 1}
@@ -489,6 +492,45 @@ func markdownCodeCaretBlocks(indexes []int, start int, value string) []MarkdownC
 		spans[len(spans)-1].End = start + utf8.RuneCountInString(value)
 	}
 	return spans
+}
+
+// escapeMarkdownBlockStart escapes the character that would make a paragraph line read back
+// as a heading, quote, list, fence or table. It returns the line and how many characters were
+// inserted before the text starts.
+func escapeMarkdownBlockStart(value, text string) (string, int) {
+	line, plain := []rune(value), []rune(text)
+	if len(line) == 0 || len(plain) == 0 || line[0] != plain[0] {
+		return value, 0
+	}
+	switch line[0] {
+	case '#', '>', '|':
+		return "\\" + value, 1
+	case '-', '+', '*', '_':
+		if len(line) == 1 || line[1] == ' ' || line[1] == '\t' || line[1] == line[0] {
+			return "\\" + value, 1
+		}
+		return value, 0
+	case '`', '~':
+		if len(line) >= 3 && line[1] == line[0] && line[2] == line[0] {
+			return "\\" + value, 1
+		}
+		return value, 0
+	}
+	if line[0] < '0' || line[0] > '9' {
+		return value, 0
+	}
+	index := 0
+	for index < len(line) && line[index] >= '0' && line[index] <= '9' {
+		index++
+	}
+	if index >= len(line) || (line[index] != '.' && line[index] != ')') {
+		return value, 0
+	}
+	if index+1 < len(line) && line[index+1] != ' ' && line[index+1] != '\t' {
+		return value, 0
+	}
+	// A digit cannot be escaped, but the delimiter after it can.
+	return string(line[:index]) + "\\" + string(line[index:]), 0
 }
 
 // keepTightMarkdown leaves adjacent list items without a blank line between them.
@@ -1090,10 +1132,9 @@ func appendMarkdownInline(node ast.Node, source []byte, style inlineStyle, outpu
 	current := style
 	switch value := node.(type) {
 	case *ast.Text:
-		content := value.Segment.Value(source)
-		if filepath.IsAbs(current.link) {
-			content = goldmarkutil.UnescapePunctuations(content)
-		}
+		// A backslash escapes the punctuation after it, so the text holds the character
+		// itself: "\\#" is "#", and "\\\\" is "\\".
+		content := goldmarkutil.UnescapePunctuations(value.Segment.Value(source))
 		appendParsedText(output, spans, string(content), current)
 		if value.HardLineBreak() || value.SoftLineBreak() {
 			output.WriteRune('\n')

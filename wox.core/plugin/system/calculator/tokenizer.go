@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 	"wox/util/calc"
 
 	"github.com/shopspring/decimal"
@@ -34,12 +35,15 @@ func (e *invalidTokenError) Error() string {
 	curr := ""
 	pos := e.position
 	for _, line := range strings.Split(e.input, "\n") {
-		len := len(line)
+		lineLen := utf8.RuneCountInString(line)
 		curr += line + "\n"
-		if pos < len {
+		if pos < lineLen {
+			if pos < 0 {
+				return ""
+			}
 			return curr + strings.Repeat(" ", pos) + "^ invalid token"
 		}
-		pos -= len + 1
+		pos -= lineLen + 1
 	}
 	return ""
 }

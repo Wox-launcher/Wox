@@ -360,6 +360,9 @@ func DecryptBlobV1(masterKey []byte, keyVersion int, syncGeneration int, blobID 
 	if err != nil {
 		return BlobInnerMeta{}, nil, err
 	}
+	if len(wrapNonce) != masterGCM.NonceSize() {
+		return BlobInnerMeta{}, nil, fmt.Errorf("invalid wrap nonce length: %d", len(wrapNonce))
+	}
 	dek, err := masterGCM.Open(nil, wrapNonce, wrappedCt, buildWrappedDekAAD(syncGeneration, blobID, keyVersion))
 	if err != nil {
 		return BlobInnerMeta{}, nil, fmt.Errorf("failed to unwrap blob dek: %w", err)

@@ -323,6 +323,22 @@ func TestTokenize(t *testing.T) {
 				{kind: eosToken},
 			},
 		},
+		// A separator followed by more than 3 digits is not a thousands
+		// separator, so the comma separates the arguments here.
+		{
+			input:        "pow(2,1000)",
+			thousandsSep: ",",
+			decimalSep:   ".",
+			expected: []token{
+				{kind: identToken, str: "pow"},
+				{kind: reservedToken, str: "("},
+				{kind: numberToken, val: decimal.RequireFromString("2")},
+				{kind: reservedToken, str: ","},
+				{kind: numberToken, val: decimal.RequireFromString("1000")},
+				{kind: reservedToken, str: ")"},
+				{kind: eosToken},
+			},
+		},
 		{
 			input:        "1e",
 			thousandsSep: ",",
@@ -396,5 +412,16 @@ func TestTokenize(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestInvalidTokenErrorMultilineMultibyte(t *testing.T) {
+	_, err := tokenize("1+\u3000\n1$", ",", ".")
+	if err == nil {
+		t.Fatal("expected invalid token error")
+	}
+	want := "1+\u3000\n1$\n ^ invalid token"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
 	}
 }

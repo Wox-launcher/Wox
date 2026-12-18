@@ -564,3 +564,37 @@ func TestFileBlockRoundTripAndImportLimit(t *testing.T) {
 		t.Fatal("expected ImportAttachmentFile to reject > 10 MiB file")
 	}
 }
+
+// A backslash escapes the punctuation after it, so the note holds the character itself and
+// saving it does not add another backslash.
+func TestMarkdownRoundTripKeepsEscapedPunctuation(t *testing.T) {
+	for _, tt := range []struct{ raw, want string }{
+		{raw: `a \# b`, want: `a # b`},
+		{raw: `C:\Users\fran`, want: `C:\Users\fran`},
+		{raw: `\# heading`, want: `# heading`},
+		{raw: `1\. not a list`, want: `1. not a list`},
+		{raw: `\# ñ`, want: `# ñ`},
+	} {
+		document := ParseMarkdown(tt.raw)
+		if len(document.Blocks) != 1 || document.Blocks[0].Text != tt.want {
+			t.Fatalf("ParseMarkdown(%q) = %#v, want text %q", tt.raw, document.Blocks, tt.want)
+		}
+		markdown := ToMarkdown(document)
+		if reparsed := ParseMarkdown(markdown); len(reparsed.Blocks) != 1 || reparsed.Blocks[0].Text != tt.want {
+			t.Fatalf("%q -> %q -> %#v, want text %q", tt.raw, markdown, reparsed.Blocks, tt.want)
+		}
+	}
+}
+
+// A paragraph whose text starts with a block marker stays that paragraph when it is written
+// back, instead of turning into a heading, quote, list or code fence.
+func TestMarkdownParagraphKeepsBlockMarkerText(t *testing.T) {
+	for _, text := range []string{"# not a heading", "- not a list", "> not a quote", "1. not a list", "``` not code", "* x", "# ñ"} {
+		document := Document{Blocks: []Block{{Type: BlockParagraph, Text: text}}}
+		markdown := ToMarkdown(document)
+		reparsed := ParseMarkdown(markdown)
+		if len(reparsed.Blocks) != 1 || reparsed.Blocks[0].Type != BlockParagraph || reparsed.Blocks[0].Text != text {
+			t.Fatalf("%q -> %q -> %#v", text, markdown, reparsed.Blocks)
+		}
+	}
+}

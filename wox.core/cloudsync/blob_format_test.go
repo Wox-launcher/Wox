@@ -3,6 +3,7 @@ package cloudsync
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -130,4 +131,18 @@ func TestBlobCompressionAndZipBombGuard(t *testing.T) {
 	hugeZst := enc.EncodeAll(huge, nil)
 	_, err = DecompressBlobBody(hugeZst, BlobCompressionZstd, 4096)
 	require.Error(t, err)
+}
+
+func TestDecryptBlobV1RejectsInvalidWrapNonceLength(t *testing.T) {
+	wire := make([]byte, BlobHeaderBytes)
+	copy(wire[0:4], "WOXB")
+	binary.BigEndian.PutUint16(wire[4:6], BlobFormatVersion)
+	masterKey := make([]byte, 32)
+
+	for _, nonceB64 := range []string{"", "AA==", base64.StdEncoding.EncodeToString(make([]byte, 16))} {
+		wrapped := `{"nonce":"` + nonceB64 + `","ciphertext":"AA=="}`
+		_, _, err := DecryptBlobV1(masterKey, 1, 1, "blob-1", wrapped, wire)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid wrap nonce length")
+	}
 }

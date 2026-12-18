@@ -495,6 +495,9 @@ func parseColor(value string) (color.Color, error) {
 	}
 	if strings.HasPrefix(lower, "rgb(") || strings.HasPrefix(lower, "rgba(") {
 		open := strings.IndexByte(value, '(')
+		if open < 0 || !strings.HasSuffix(value, ")") || open+1 > len(value)-1 {
+			return nil, fmt.Errorf("invalid SVG color %q", value)
+		}
 		components := strings.FieldsFunc(value[open+1:len(value)-1], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
 		if len(components) != 3 && len(components) != 4 {
 			return nil, fmt.Errorf("invalid SVG color %q", value)
@@ -812,7 +815,25 @@ func parseLength(value string) (float64, error) {
 	if value == "" {
 		return 0, nil
 	}
-	for _, suffix := range []string{"px", "pt", "pc", "cm", "mm", "in", "em", "ex"} {
+	// Absolute units are converted to the px the renderer works in. em and ex are relative
+	// to the font size, which the renderer has none of, so they stay unitless.
+	for _, unit := range []struct {
+		suffix string
+		scale  float64
+	}{
+		{"px", 1},
+		{"in", 96},
+		{"cm", 96 / 2.54},
+		{"mm", 96 / 25.4},
+		{"pt", 96.0 / 72.0},
+		{"pc", 16},
+	} {
+		if strings.HasSuffix(value, unit.suffix) {
+			parsed, err := strconv.ParseFloat(strings.TrimSuffix(value, unit.suffix), 64)
+			return parsed * unit.scale, err
+		}
+	}
+	for _, suffix := range []string{"em", "ex"} {
 		value = strings.TrimSuffix(value, suffix)
 	}
 	return strconv.ParseFloat(value, 64)

@@ -55,13 +55,20 @@ func NumberPrefix(chars []rune, i *int, n int, thousandsSep, decimalSep string) 
 		// Only allowed before decimal point
 		if !seenDecimal && thousandsSep != "" && strings.HasPrefix(string(chars[current:]), thousandsSep) {
 			sepLen := len(thousandsSep)
-			// Must be followed by 3 digits
+			// Must be followed by exactly 3 digits. A fourth digit means the
+			// separator is not grouping this number, e.g. the comma in pow(2,1000).
 			if current+sepLen+3 <= n {
 				validGroup := true
 				for k := 0; k < 3; k++ {
 					if chars[current+sepLen+k] < '0' || chars[current+sepLen+k] > '9' {
 						validGroup = false
 						break
+					}
+				}
+				if validGroup && current+sepLen+3 < n {
+					next := chars[current+sepLen+3]
+					if next >= '0' && next <= '9' {
+						validGroup = false
 					}
 				}
 				if validGroup {
