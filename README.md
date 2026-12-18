@@ -128,7 +128,7 @@ Choose from **22+ themes**—dark, light, translucent glass, and custom borders�
 
 ## Install
 
-[**Download the latest release for Windows, macOS, or Linux**](https://github.com/Wox-launcher/Wox/releases/latest)
+[**Download the latest release for Windows, macOS, or Linux**](https://github.com/Wox-launcher/Wox/releases/latest) · Latest: v2.5.2 · Dec 2026
 
 ### Package managers
 
