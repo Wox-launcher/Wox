@@ -3979,6 +3979,8 @@
   "ui_cloud_sync_backups_loading": "Загрузка резервных копий плагинов...",
   "ui_cloud_sync_backups_empty": "Резервных копий настроек плагинов пока нет.",
   "ui_cloud_sync_backups_uninstalled": "Не установлен",
+  "ui_cloud_sync_backups_uninstalled_tips": "Установите эти плагины на этом устройстве, чтобы восстановить их резервные настройки.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "В резервных копиях сохраняется только ID плагина. Плагины, которые не установлены локально и отсутствуют в магазине, отображаются по ID до повторной установки.",
   "ui_cloud_sync_backups_item_detail": "{count} настроек · {time}",
   "ui_cloud_sync_backups_restore": "Восстановить",
   "ui_cloud_sync_backups_delete": "Удалить",

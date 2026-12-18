@@ -4122,6 +4122,8 @@
   "ui_cloud_sync_backups_loading": "جارٍ تحميل النسخ الاحتياطية للإضافات...",
   "ui_cloud_sync_backups_empty": "لا توجد نسخ احتياطية لإعدادات الإضافات بعد.",
   "ui_cloud_sync_backups_uninstalled": "غير مثبتة",
+  "ui_cloud_sync_backups_uninstalled_tips": "ثبّت هذه الإضافات على هذا الجهاز لاستعادة إعداداتها الاحتياطية.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "تحتفظ النسخ الاحتياطية بمعرّف الإضافة فقط. الإضافات غير المثبتة محليًا وغير المدرجة في المتجر تظهر بمعرّفها حتى إعادة تثبيتها.",
   "ui_cloud_sync_backups_item_detail": "{count} إعدادات · {time}",
   "ui_cloud_sync_backups_restore": "استعادة",
   "ui_cloud_sync_backups_delete": "حذف",

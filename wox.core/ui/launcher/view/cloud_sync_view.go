@@ -184,31 +184,33 @@ type CloudStoragePluginItemProps struct {
 
 // CloudPluginBackupsProps contains the daily plugin configuration backup summary and dialog state.
 type CloudPluginBackupsProps struct {
-	ActionWidth        float32
-	Visible            bool
-	SectionLabel       string
-	Tips               string
-	ViewLabel          string
-	ViewIcon           *woxui.Image
-	ViewEnabled        bool
-	CloseLabel         string
-	Loaded             bool
-	Loading            bool
-	LoadingLabel       string
-	Error              string
-	RetryLabel         string
-	EmptyLabel         string
-	StatusMessage      string
-	StatusColor        woxui.Color
-	Items              []CloudPluginBackupItemProps
-	ConfirmTitle       string
-	ConfirmMessage     string
-	ConfirmButtonLabel string
-	CancelButtonLabel  string
-	OnOpen             func()
-	OnRefresh          func()
-	OnConfirm          func()
-	OnCancel           func()
+	ActionWidth             float32
+	Visible                 bool
+	SectionLabel            string
+	Tips                    string
+	ViewLabel               string
+	ViewIcon                *woxui.Image
+	ViewEnabled             bool
+	CloseLabel              string
+	Loaded                  bool
+	Loading                 bool
+	LoadingLabel            string
+	Error                   string
+	RetryLabel              string
+	EmptyLabel              string
+	StatusMessage           string
+	StatusColor             woxui.Color
+	UninstalledSectionLabel string
+	UninstalledSectionTips  string
+	Items                   []CloudPluginBackupItemProps
+	ConfirmTitle            string
+	ConfirmMessage          string
+	ConfirmButtonLabel      string
+	CancelButtonLabel       string
+	OnOpen                  func()
+	OnRefresh               func()
+	OnConfirm               func()
+	OnCancel                func()
 }
 
 // CloudPluginBackupItemProps represents one plugin's daily cloud backup row.
@@ -216,6 +218,7 @@ type CloudPluginBackupItemProps struct {
 	PluginID       string
 	Name           string
 	Detail         string
+	DetailTooltip  string
 	Icon           *woxui.Image
 	Installed      bool
 	RestoreLabel   string
@@ -1316,12 +1319,41 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 		headerHeight += s(4) + s(18)
 	}
 
-	var listContent woxwidget.Widget
 	var listHeight float32
 	if !storage.Loaded && storage.Error != "" {
-		listHeight = s(52)
+		listHeight = s(48)
+	} else if !storage.Loaded || len(storage.Plugins) == 0 {
+		listHeight = s(42)
+	} else {
+		rowHeight := s(56)
+		listHeight = float32(len(storage.Plugins))*rowHeight + float32(len(storage.Plugins)-1)
+	}
+
+	bodyHeight := listHeight
+	if storage.Loaded && storage.Error != "" {
+		bodyHeight += s(26)
+	}
+	chromeHeight := pad*2 + headerHeight + actionsHeight + bodyGap*2
+	maxBodyHeight := max(s(64), min(s(340), props.Height-s(64)-chromeHeight))
+	scrollable := bodyHeight > maxBodyHeight
+	scrollProps := woxcomponent.ScrollViewProps{
+		Key:                   "cloud-storage-details-scroll",
+		Width:                 innerWidth,
+		Height:                maxBodyHeight,
+		ReserveScrollbarSpace: true,
+		Theme:                 theme,
+		ThumbColor:            theme.TextSecondary,
+	}
+	listWidth := innerWidth
+	if scrollable {
+		listWidth = scrollProps.ContentViewportWidth()
+	}
+
+	var listContent woxwidget.Widget
+	if !storage.Loaded && storage.Error != "" {
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(12)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(8), Bottom: s(8)},
 			Child: woxwidget.Flex{
 				Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter,
 				Children: []woxwidget.Widget{
@@ -1334,9 +1366,9 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 			},
 		}
 	} else if !storage.Loaded {
-		listHeight = s(48)
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(14)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(12), Bottom: s(12)},
 			Child: woxwidget.Text{
 				Value: storage.LoadingLabel,
 				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
@@ -1344,9 +1376,9 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 			},
 		}
 	} else if len(storage.Plugins) == 0 {
-		listHeight = s(48)
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(14)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(12), Bottom: s(12)},
 			Child: woxwidget.Text{
 				Value: storage.EmptyLabel,
 				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
@@ -1354,12 +1386,10 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 			},
 		}
 	} else {
-		rowHeight := s(58)
 		rows := make([]woxwidget.Widget, 0, len(storage.Plugins)*2)
 		for idx, item := range storage.Plugins {
 			if idx > 0 {
-				rows = append(rows, woxwidget.Container{Width: innerWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
-				listHeight += 1
+				rows = append(rows, woxwidget.Container{Width: listWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
 			}
 			cleanIconColor := theme.TextSecondary
 			if cleanIconColor.A == 0 {
@@ -1377,8 +1407,8 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 				cleanHoverBg = cloudAlpha(theme.Text, 20)
 			}
 			rows = append(rows, woxwidget.Container{
-				Width:   innerWidth,
-				Padding: woxwidget.Insets{Left: s(12), Right: s(12), Top: s(10), Bottom: s(10)},
+				Width:   listWidth,
+				Padding: woxwidget.Insets{Top: s(10), Bottom: s(10)},
 				Child: woxwidget.Flex{
 					Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter,
 					Children: []woxwidget.Widget{
@@ -1411,39 +1441,24 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 					},
 				},
 			})
-			listHeight += rowHeight
 		}
 		listContent = woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}
 	}
 
-	framedList := woxwidget.Container{
-		Width:       innerWidth,
-		Radius:      s(8),
-		BorderColor: theme.Border,
-		BorderWidth: 1,
-		Child:       listContent,
-	}
-
-	bodyHeight := listHeight
-	var bodyWidget woxwidget.Widget = framedList
+	bodyWidget := listContent
 	if storage.Loaded && storage.Error != "" {
 		errBanner := woxwidget.TextBlock{
-			Value: storage.Error, Width: innerWidth, LineHeight: s(18),
+			Value: storage.Error, Width: listWidth, LineHeight: s(18),
 			Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error,
 		}
-		bodyHeight += s(26)
-		bodyWidget = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(8), Children: []woxwidget.Widget{errBanner, framedList}}
+		bodyWidget = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(8), Children: []woxwidget.Widget{errBanner, listContent}}
 	}
 
-	chromeHeight := pad*2 + headerHeight + actionsHeight + bodyGap*2
-	maxBodyHeight := max(s(64), min(s(340), props.Height-s(64)-chromeHeight))
 	visibleBodyHeight := bodyHeight
-	if bodyHeight > maxBodyHeight {
+	if scrollable {
 		visibleBodyHeight = maxBodyHeight
-		bodyWidget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: "cloud-storage-details-scroll", Width: innerWidth, Height: maxBodyHeight, ContentHeight: bodyHeight,
-			Content: bodyWidget, Theme: theme, ThumbColor: theme.TextSecondary,
-		})
+		scrollProps.Content = bodyWidget
+		bodyWidget = woxcomponent.WoxScrollView(scrollProps)
 	}
 	panelHeight := chromeHeight + visibleBodyHeight
 
@@ -1560,12 +1575,66 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 		headerHeight += s(4) + s(18)
 	}
 
-	var listContent woxwidget.Widget
+	installedItems := make([]CloudPluginBackupItemProps, 0, len(backups.Items))
+	uninstalledItems := make([]CloudPluginBackupItemProps, 0)
+	for _, item := range backups.Items {
+		if item.Installed {
+			installedItems = append(installedItems, item)
+		} else {
+			uninstalledItems = append(uninstalledItems, item)
+		}
+	}
+
 	var listHeight float32
 	if !backups.Loaded && backups.Error != "" {
-		listHeight = s(52)
+		listHeight = s(48)
+	} else if (backups.Loading && !backups.Loaded) || len(backups.Items) == 0 {
+		listHeight = s(42)
+	} else {
+		rowHeight := s(56)
+		listHeight = float32(len(backups.Items)) * rowHeight
+		if len(installedItems) > 1 {
+			listHeight += float32(len(installedItems) - 1)
+		}
+		if len(uninstalledItems) > 1 {
+			listHeight += float32(len(uninstalledItems) - 1)
+		}
+		if len(uninstalledItems) > 0 {
+			listHeight += s(24)
+			if len(installedItems) > 0 {
+				listHeight += s(16)
+			}
+			if backups.UninstalledSectionTips != "" {
+				listHeight += s(40)
+			}
+		}
+	}
+
+	statusHeight := float32(0)
+	if backups.StatusMessage != "" {
+		statusHeight = s(26)
+	}
+	chromeHeight := pad*2 + headerHeight + actionsHeight + bodyGap*2
+	maxListHeight := max(s(64), min(s(360), props.Height-s(64)-chromeHeight)-statusHeight)
+	scrollable := listHeight > maxListHeight
+	scrollProps := woxcomponent.ScrollViewProps{
+		Key:                   "cloud-backups-scroll",
+		Width:                 innerWidth,
+		Height:                maxListHeight,
+		ReserveScrollbarSpace: true,
+		Theme:                 theme,
+		ThumbColor:            theme.TextSecondary,
+	}
+	listWidth := innerWidth
+	if scrollable {
+		listWidth = scrollProps.ContentViewportWidth()
+	}
+
+	var listContent woxwidget.Widget
+	if !backups.Loaded && backups.Error != "" {
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(12)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(8), Bottom: s(8)},
 			Child: woxwidget.Flex{
 				Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter,
 				Children: []woxwidget.Widget{
@@ -1578,9 +1647,9 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 			},
 		}
 	} else if backups.Loading && !backups.Loaded {
-		listHeight = s(48)
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(14)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(12), Bottom: s(12)},
 			Child: woxwidget.Text{
 				Value: backups.LoadingLabel,
 				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
@@ -1588,9 +1657,9 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 			},
 		}
 	} else if len(backups.Items) == 0 {
-		listHeight = s(48)
 		listContent = woxwidget.Container{
-			Padding: woxwidget.UniformInsets(s(14)),
+			Width:   listWidth,
+			Padding: woxwidget.Insets{Top: s(12), Bottom: s(12)},
 			Child: woxwidget.Text{
 				Value: backups.EmptyLabel,
 				Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
@@ -1598,13 +1667,7 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 			},
 		}
 	} else {
-		rowHeight := s(58)
-		rows := make([]woxwidget.Widget, 0, len(backups.Items)*2)
-		for idx, item := range backups.Items {
-			if idx > 0 {
-				rows = append(rows, woxwidget.Container{Width: innerWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
-				listHeight += 1
-			}
+		buildRow := func(item CloudPluginBackupItemProps) woxwidget.Widget {
 			delIconColor := theme.TextSecondary
 			if delIconColor.A == 0 {
 				delIconColor = theme.Text
@@ -1662,9 +1725,19 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 				}),
 			})
 
-			rows = append(rows, woxwidget.Container{
-				Width:   innerWidth,
-				Padding: woxwidget.Insets{Left: s(12), Right: s(12), Top: s(10), Bottom: s(10)},
+			var detailWidget woxwidget.Widget = woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary}
+			if item.DetailTooltip != "" {
+				detailWidget = woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+					Key:     woxwidget.Key("cloud-backup-detail-" + item.PluginID + "/hint"),
+					Message: item.DetailTooltip,
+					Theme:   theme,
+					Child:   detailWidget,
+				})
+			}
+
+			return woxwidget.Container{
+				Width:   listWidth,
+				Padding: woxwidget.Insets{Top: s(10), Bottom: s(10)},
 				Child: woxwidget.Flex{
 					Axis: woxwidget.Horizontal, Gap: s(10), CrossAxisAlignment: woxwidget.CrossAxisCenter,
 					Children: []woxwidget.Widget{
@@ -1673,29 +1746,79 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 							Axis: woxwidget.Vertical, Gap: s(2),
 							Children: []woxwidget.Widget{
 								woxwidget.TextBlock{Value: item.Name, MaxLines: 1, ShrinkWrap: true, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-								woxwidget.Text{Value: item.Detail, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+								detailWidget,
 							},
 						}},
 						restoreWidget,
 						deleteBtn,
 					},
 				},
+			}
+		}
+
+		rows := make([]woxwidget.Widget, 0, len(backups.Items)*2+4)
+		for idx, item := range installedItems {
+			if idx > 0 {
+				rows = append(rows, woxwidget.Container{Width: listWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
+			}
+			rows = append(rows, buildRow(item))
+		}
+		if len(uninstalledItems) > 0 {
+			sectionTop := float32(0)
+			if len(installedItems) > 0 {
+				rows = append(rows, woxwidget.Container{Width: listWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
+				sectionTop = s(14)
+			}
+			sectionLabel := backups.UninstalledSectionLabel
+			if sectionLabel == "" {
+				sectionLabel = "Not installed"
+			}
+			chromeLabel, chromeSize := woxcomponent.SettingsChromeLabel(sectionLabel)
+			sectionHeaderChildren := []woxwidget.Widget{
+				woxwidget.Text{
+					Value: chromeLabel,
+					Style: woxui.TextStyle{Size: s(chromeSize), Weight: woxui.FontWeightSemibold},
+					Color: theme.TextSecondary,
+				},
+			}
+			if backups.UninstalledSectionTips != "" {
+				sectionHeaderChildren = append(sectionHeaderChildren, woxwidget.TextBlock{
+					Value:      backups.UninstalledSectionTips,
+					Width:      listWidth,
+					LineHeight: s(18),
+					Style:      woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)},
+					Color:      theme.TextSecondary,
+				})
+			}
+			rows = append(rows, woxwidget.Semantics{
+				Role:        woxui.AccessibilityRoleHeading,
+				Label:       chromeLabel,
+				Description: backups.UninstalledSectionTips,
+				Child: woxwidget.Container{
+					Width:   listWidth,
+					Padding: woxwidget.Insets{Top: sectionTop, Bottom: s(6)},
+					Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: sectionHeaderChildren},
+				},
 			})
-			listHeight += rowHeight
+			for idx, item := range uninstalledItems {
+				if idx > 0 {
+					rows = append(rows, woxwidget.Container{Width: listWidth, Height: 1, Color: cloudAlpha(theme.ChromeText, 24)})
+				}
+				rows = append(rows, buildRow(item))
+			}
 		}
 		listContent = woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}
 	}
 
-	framedList := woxwidget.Container{
-		Width:       innerWidth,
-		Radius:      s(8),
-		BorderColor: theme.Border,
-		BorderWidth: 1,
-		Child:       listContent,
+	listWidget := listContent
+	visibleListHeight := listHeight
+	if scrollable {
+		visibleListHeight = maxListHeight
+		scrollProps.Content = listContent
+		listWidget = woxcomponent.WoxScrollView(scrollProps)
 	}
 
-	bodyHeight := listHeight
-	var bodyWidget woxwidget.Widget = framedList
+	bodyWidget := listWidget
 	if backups.StatusMessage != "" {
 		statusColor := backups.StatusColor
 		if statusColor.A == 0 {
@@ -1705,20 +1828,10 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 			Value: backups.StatusMessage, Width: innerWidth, LineHeight: s(18),
 			Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: statusColor,
 		}
-		bodyHeight += s(26)
-		bodyWidget = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(8), Children: []woxwidget.Widget{statusBanner, framedList}}
+		bodyWidget = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(8), Children: []woxwidget.Widget{statusBanner, listWidget}}
 	}
 
-	chromeHeight := pad*2 + headerHeight + actionsHeight + bodyGap*2
-	maxBodyHeight := max(s(64), min(s(360), props.Height-s(64)-chromeHeight))
-	visibleBodyHeight := bodyHeight
-	if bodyHeight > maxBodyHeight {
-		visibleBodyHeight = maxBodyHeight
-		bodyWidget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: "cloud-backups-scroll", Width: innerWidth, Height: maxBodyHeight, ContentHeight: bodyHeight,
-			Content: bodyWidget, Theme: theme, ThumbColor: theme.TextSecondary,
-		})
-	}
+	visibleBodyHeight := statusHeight + visibleListHeight
 	panelHeight := chromeHeight + visibleBodyHeight
 
 	actions := woxwidget.Align{

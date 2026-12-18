@@ -13,6 +13,7 @@ import (
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/notifier"
 )
 
 // cloudSettingsSnapshot is the immutable Cloud tab state consumed by the view layer.
@@ -96,6 +97,7 @@ type cloudSettingsController struct {
 	setSettingChoiceTooltip func(inside bool, text string, anchor woxui.Rect)
 	// reloadSettings refreshes every Settings page after a cloud bootstrap replaces local data.
 	reloadSettings func() error
+	showToast      func(ctx context.Context, message string)
 
 	account         cloudAccountStatus
 	sync            cloudSyncStatus
@@ -179,6 +181,9 @@ func (a *App) bindCloudSettings() {
 	c.updateSettingsText = a.updateSettingsTextInput
 	c.setSettingChoiceTooltip = a.settingsWindow.setSettingChoiceTooltip
 	c.reloadSettings = a.reloadSettings
+	c.showToast = func(ctx context.Context, message string) {
+		notifier.ShowToastAsync(ctx, notifier.Toast{Message: message, DisplaySeconds: 4})
+	}
 }
 
 func (c *cloudSettingsController) Account() cloudAccountStatus {
@@ -996,8 +1001,11 @@ func (c *cloudSettingsController) ConfirmRestorePluginBackup(ctx context.Context
 			msg := c.translateBlobError("i18n:ui_cloud_sync_backups_restored")
 			msg = strings.ReplaceAll(msg, "{name}", name)
 			msg = strings.ReplaceAll(msg, "{count}", fmt.Sprint(res.Applied))
-			c.backupsStatusMessage = msg
+			c.backupsStatusMessage = ""
 			c.backupsStatusIsError = false
+			if c.showToast != nil {
+				c.showToast(ctx, msg)
+			}
 		}
 		c.deps.Invalidate()
 	})
@@ -1043,8 +1051,11 @@ func (c *cloudSettingsController) ConfirmDeletePluginBackup(ctx context.Context,
 				c.backups = backups
 				c.backupsLoaded = true
 			}
-			c.backupsStatusMessage = c.translateBlobError("i18n:ui_cloud_sync_backups_deleted")
+			c.backupsStatusMessage = ""
 			c.backupsStatusIsError = false
+			if c.showToast != nil {
+				c.showToast(ctx, c.translateBlobError("i18n:ui_cloud_sync_backups_deleted"))
+			}
 		}
 		c.deps.Invalidate()
 	})

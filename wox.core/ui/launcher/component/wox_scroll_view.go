@@ -279,7 +279,12 @@ func buildWoxScrollView(context woxwidget.StateContext, props ScrollViewProps, s
 		scroll.Controller = props.Controller
 		scroll.OnOffsetChanged = func(offset float32) {
 			if state != nil && !props.HideScrollbar {
-				state.show(context)
+				// Always invalidate the outer scroll surface on offset changes so the
+				// scrollbar gutter repaints even when ReserveScrollbarSpace places
+				// the thumb outside the inner viewport's paint bounds.
+				state.visible = true
+				state.scheduleHide(context)
+				context.Invalidate()
 			}
 			if props.OnOffsetChanged != nil {
 				props.OnOffsetChanged(offset)

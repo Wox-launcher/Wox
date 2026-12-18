@@ -4350,6 +4350,8 @@
   "ui_cloud_sync_backups_loading": "正在加载插件配置备份...",
   "ui_cloud_sync_backups_empty": "暂无插件配置备份。",
   "ui_cloud_sync_backups_uninstalled": "未安装",
+  "ui_cloud_sync_backups_uninstalled_tips": "在本设备安装这些插件后即可恢复其备份配置。",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "云端备份仅保存插件 ID。未在本地安装且不在插件商店中的插件会显示为 ID，重新安装后即可显示名称并恢复。",
   "ui_cloud_sync_backups_item_detail": "{count} 项配置 · {time}",
   "ui_cloud_sync_backups_restore": "恢复",
   "ui_cloud_sync_backups_delete": "删除",

@@ -4232,6 +4232,8 @@
   "ui_cloud_sync_backups_loading": "플러그인 백업 불러오는 중...",
   "ui_cloud_sync_backups_empty": "아직 플러그인 설정 백업이 없습니다.",
   "ui_cloud_sync_backups_uninstalled": "설치되지 않음",
+  "ui_cloud_sync_backups_uninstalled_tips": "백업된 설정을 복원하려면 이 기기에 해당 플러그인을 설치하세요.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "백업에는 플러그인 ID만 저장됩니다. 로컬에 설치되어 있지 않고 스토어에도 없는 플러그인은 다시 설치할 때까지 ID로 표시됩니다.",
   "ui_cloud_sync_backups_item_detail": "{count}개 설정 · {time}",
   "ui_cloud_sync_backups_restore": "복원",
   "ui_cloud_sync_backups_delete": "삭제",

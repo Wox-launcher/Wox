@@ -4225,6 +4225,8 @@
   "ui_cloud_sync_backups_loading": "Cargando copias de seguridad de complementos...",
   "ui_cloud_sync_backups_empty": "Aún no hay copias de seguridad de configuración de complementos.",
   "ui_cloud_sync_backups_uninstalled": "No instalado",
+  "ui_cloud_sync_backups_uninstalled_tips": "Instala estos complementos en este dispositivo para restaurar su configuración respaldada.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "Las copias de seguridad solo guardan el ID del complemento. Los complementos que no están instalados localmente ni en la tienda se muestran por ID hasta que se reinstalen.",
   "ui_cloud_sync_backups_item_detail": "{count} ajustes · {time}",
   "ui_cloud_sync_backups_restore": "Restaurar",
   "ui_cloud_sync_backups_delete": "Eliminar",

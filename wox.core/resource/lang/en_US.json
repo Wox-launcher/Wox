@@ -4350,6 +4350,8 @@
   "ui_cloud_sync_backups_loading": "Loading plugin backups...",
   "ui_cloud_sync_backups_empty": "No plugin config backups yet.",
   "ui_cloud_sync_backups_uninstalled": "Not installed",
+  "ui_cloud_sync_backups_uninstalled_tips": "Install these plugins on this device to restore their backed-up settings.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "Backups only store plugin IDs. Plugins that are not installed locally or listed in the store are shown by ID until reinstalled.",
   "ui_cloud_sync_backups_item_detail": "{count} settings · {time}",
   "ui_cloud_sync_backups_restore": "Restore",
   "ui_cloud_sync_backups_delete": "Delete",

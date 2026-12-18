@@ -707,6 +707,10 @@ func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
 	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}
 	c.sync = cloudSyncStatus{Enabled: true, KeyStatus: cloudSyncKeyStatus{Available: true, Version: 1}, State: &cloudSyncState{Bootstrapped: true}}
 	c.plugins = []pluginSettingsPlugin{{ID: "crypto-portfolio", Name: "Crypto Portfolio"}}
+	var toasts []string
+	c.showToast = func(_ context.Context, message string) {
+		toasts = append(toasts, message)
+	}
 
 	service := &cloudFakeService{
 		backups: []cloudsync.CloudSyncPluginBackupSummary{
@@ -731,16 +735,22 @@ func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
 	c.RequestRestorePluginBackup("crypto-portfolio", "Crypto Portfolio")
 	c.ConfirmRestorePluginBackup(context.Background(), service, "s1", "crypto-portfolio", "Crypto Portfolio")
 	snap = c.Snapshot()
-	if service.restoreCalls != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "Restored 9 settings for Crypto Portfolio" {
+	if service.restoreCalls != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "" {
 		t.Fatalf("unexpected restore outcome calls=%d msg=%q err=%v", service.restoreCalls, snap.BackupsStatusMessage, snap.BackupsStatusIsError)
+	}
+	if len(toasts) != 1 || toasts[0] != "Restored 9 settings for Crypto Portfolio" {
+		t.Fatalf("unexpected restore toasts=%v", toasts)
 	}
 
 	service.backups = service.backups[1:]
 	c.RequestDeletePluginBackup("crypto-portfolio", "Crypto Portfolio")
 	c.ConfirmDeletePluginBackup(context.Background(), service, "s1", "crypto-portfolio")
 	snap = c.Snapshot()
-	if service.deleteCalls != 1 || len(snap.Backups) != 1 || snap.BackupsStatusMessage != "Deleted cloud backup" {
-		t.Fatalf("unexpected delete outcome calls=%d len=%d msg=%q", service.deleteCalls, len(snap.Backups), snap.BackupsStatusMessage)
+	if service.deleteCalls != 1 || len(snap.Backups) != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "" {
+		t.Fatalf("unexpected delete outcome calls=%d len=%d msg=%q err=%v", service.deleteCalls, len(snap.Backups), snap.BackupsStatusMessage, snap.BackupsStatusIsError)
+	}
+	if len(toasts) != 2 || toasts[1] != "Deleted cloud backup" {
+		t.Fatalf("unexpected delete toasts=%v", toasts)
 	}
 
 	// 404 from older wox-sync server produces unsupported hint.
@@ -772,5 +782,116 @@ func TestCloudAccountHasPaidProForPluginBackups(t *testing.T) {
 		if cloudAccountHasPaidPro(cloudAccountStatus{SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: status}}) {
 			t.Fatalf("expected %s not to have paid Pro backup access", status)
 		}
+	}
+}
+
+func TestFormatCloudBackupTime(t *testing.T) {
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.FixedZone("CST", 8*3600))
+	catalogs := []struct {
+		name         string
+		translations map[string]string
+		nowText      string
+		minText      string
+		hrText       string
+		dayText      string
+	}{
+		{
+			name: "en_US",
+			translations: map[string]string{
+				"snapshot_age_now":     "just now",
+				"snapshot_age_minutes": "%d min ago",
+				"snapshot_age_hours":   "%d hr ago",
+				"snapshot_age_days":    "%d d ago",
+			},
+			nowText: "just now",
+			minText: "15 min ago",
+			hrText:  "3 hr ago",
+			dayText: "2 d ago",
+		},
+		{
+			name: "zh_CN",
+			translations: map[string]string{
+				"snapshot_age_now":     "刚刚",
+				"snapshot_age_minutes": "%d 分钟前",
+				"snapshot_age_hours":   "%d 小时前",
+				"snapshot_age_days":    "%d 天前",
+			},
+			nowText: "刚刚",
+			minText: "15 分钟前",
+			hrText:  "3 小时前",
+			dayText: "2 天前",
+		},
+	}
+
+	for _, cat := range catalogs {
+		t.Run(cat.name, func(t *testing.T) {
+			c := &cloudSettingsController{language: &languageCatalog{translations: cat.translations}}
+			cases := []struct {
+				name        string
+				ts          int64
+				wantDisplay string
+				wantExact   string
+			}{
+				{name: "zero", ts: 0, wantDisplay: "-", wantExact: ""},
+				{name: "skew_ahead_20s", ts: now.Add(20 * time.Second).UnixMilli(), wantDisplay: cat.nowText, wantExact: "2026-12-18 12:00"},
+				{name: "30s_ago", ts: now.Add(-30 * time.Second).UnixMilli(), wantDisplay: cat.nowText, wantExact: "2026-12-18 11:59"},
+				{name: "15m_ago", ts: now.Add(-15 * time.Minute).UnixMilli(), wantDisplay: cat.minText, wantExact: "2026-12-18 11:45"},
+				{name: "3h_ago", ts: now.Add(-3 * time.Hour).UnixMilli(), wantDisplay: cat.hrText, wantExact: "2026-12-18 09:00"},
+				{name: "2d_ago", ts: now.Add(-48 * time.Hour).UnixMilli(), wantDisplay: cat.dayText, wantExact: "2026-12-16 12:00"},
+				{name: "10d_same_year", ts: now.Add(-10 * 24 * time.Hour).UnixMilli(), wantDisplay: "12-08 12:00", wantExact: "2026-12-08 12:00"},
+				{name: "previous_year", ts: time.Date(2025, 11, 5, 8, 30, 0, 0, now.Location()).UnixMilli(), wantDisplay: "2025-11-05 08:30", wantExact: ""},
+				{name: "future_10m", ts: now.Add(10 * time.Minute).UnixMilli(), wantDisplay: "2026-12-18 12:10", wantExact: ""},
+			}
+			for _, tc := range cases {
+				gotDisplay, gotExact := c.formatCloudBackupTime(tc.ts, now)
+				if gotDisplay != tc.wantDisplay || gotExact != tc.wantExact {
+					t.Errorf("%s: got (%q, %q), want (%q, %q)", tc.name, gotDisplay, gotExact, tc.wantDisplay, tc.wantExact)
+				}
+			}
+		})
+	}
+}
+
+func TestCloudPluginBackupsGroupsUninstalledBelowInstalled(t *testing.T) {
+	deps, _ := newCloudControllerDeps()
+	c := newCloudSettingsController(deps)
+	c.language = &languageCatalog{
+		translations: map[string]string{
+			"ui_cloud_sync_backups_title":                       "Plugin Config Backups",
+			"ui_cloud_sync_backups_uninstalled":                 "Not installed",
+			"ui_cloud_sync_backups_uninstalled_tips":            "Install tips",
+			"ui_cloud_sync_backups_uninstalled_tips_unknown_id": "Backups only store plugin IDs.",
+			"ui_cloud_sync_backups_item_detail":                 "{count} settings · {time}",
+			"ui_cloud_sync_backups_restore":                     "Restore",
+			"ui_cloud_sync_backups_delete":                      "Delete",
+			"ui_cloud_sync_backups_install_required":            "Install first",
+		},
+	}
+	c.account = cloudAccountStatus{LoggedIn: true, SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}
+	c.plugins = []pluginSettingsPlugin{{ID: "unsplash", Name: "Unsplash"}}
+	c.backupsLoaded = true
+	c.backups = []cloudsync.CloudSyncPluginBackupSummary{
+		{PluginID: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", RecordCount: 2, UpdatedAt: 1797514292000},
+		{PluginID: "unsplash", RecordCount: 4, UpdatedAt: 1797514292000},
+	}
+
+	props := c.cloudPluginBackupsViewProps(settingsSnapshot{cloud: c.Snapshot()}, 1)
+	if len(props.Items) != 2 {
+		t.Fatalf("expected 2 items, got %d", len(props.Items))
+	}
+	if props.Items[0].PluginID != "unsplash" || !props.Items[0].Installed {
+		t.Fatalf("expected installed plugin first, got %+v", props.Items[0])
+	}
+	if props.Items[1].PluginID != "07c69ebf-fac8-439b-b77a-55e3ccf4249e" || props.Items[1].Installed {
+		t.Fatalf("expected uninstalled unknown-ID plugin second, got %+v", props.Items[1])
+	}
+	if props.Items[1].Name != "07c69ebf-fac8-439b-b77a-55e3ccf4249e" {
+		t.Fatalf("expected plain plugin ID as Name, got %q", props.Items[1].Name)
+	}
+	if props.UninstalledSectionLabel != "Not installed" {
+		t.Fatalf("UninstalledSectionLabel = %q, want %q", props.UninstalledSectionLabel, "Not installed")
+	}
+	if props.UninstalledSectionTips != "Backups only store plugin IDs." {
+		t.Fatalf("UninstalledSectionTips = %q, want unknown-ID explanation", props.UninstalledSectionTips)
 	}
 }

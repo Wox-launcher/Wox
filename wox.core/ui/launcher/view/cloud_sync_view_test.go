@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -1041,7 +1042,7 @@ func TestCloudPluginBackupsDialogRendersStatesAndConfirmation(t *testing.T) {
 		Visible: true, SectionLabel: "Plugin Config Backups", Tips: "Daily backup", ViewLabel: "View Backups", ViewEnabled: true,
 		CloseLabel: "Close", Loaded: true,
 		Items: []CloudPluginBackupItemProps{
-			{PluginID: "crypto", Name: "Crypto Portfolio", Detail: "9 settings · 2026-12-17 03:00", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
+			{PluginID: "crypto", Name: "Crypto Portfolio", Detail: "9 settings · 3 hr ago", DetailTooltip: "2026-12-17 03:00", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
 		},
 		ConfirmTitle: "Restore?", ConfirmMessage: "Restore Crypto Portfolio?", ConfirmButtonLabel: "Restore", CancelButtonLabel: "Cancel",
 	}
@@ -1054,5 +1055,143 @@ func TestCloudPluginBackupsDialogRendersStatesAndConfirmation(t *testing.T) {
 		if _, ok := dHost.BoundsForKey(woxwidget.Key(id)); !ok {
 			t.Fatalf("expected %q in CloudPluginBackupsDialog", id)
 		}
+	}
+}
+
+func TestCloudPluginBackupsDialogGroupsUninstalledSection(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	const tips = "Backups only store plugin IDs."
+	props := CloudPluginBackupsProps{
+		Visible: true, SectionLabel: "Plugin Config Backups", CloseLabel: "Close", Loaded: true,
+		UninstalledSectionLabel: "Not installed",
+		UninstalledSectionTips:  tips,
+		Items: []CloudPluginBackupItemProps{
+			{PluginID: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", Name: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", Detail: "2 settings · 1 hr ago", Installed: false, RestoreLabel: "Restore", RestoreEnabled: false, DeleteLabel: "Delete", DeleteEnabled: true},
+			{PluginID: "unsplash", Name: "Unsplash", Detail: "4 settings · 1 hr ago", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
+		},
+	}
+	dialog := CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: props, Theme: theme})
+	dHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
+	dHost.AttachServices(translatedLabelHostServices{})
+	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
+	defer dHost.Dispose()
+
+	installedBounds, ok := dHost.BoundsForKey(woxwidget.Key("cloud-backup-restore-unsplash"))
+	if !ok {
+		t.Fatal("expected installed restore button")
+	}
+	uninstalledBounds, ok := dHost.BoundsForKey(woxwidget.Key("cloud-backup-restore-07c69ebf-fac8-439b-b77a-55e3ccf4249e"))
+	if !ok {
+		t.Fatal("expected uninstalled restore button")
+	}
+	if installedBounds.Y >= uninstalledBounds.Y {
+		t.Fatalf("expected installed item above uninstalled item: installed Y=%v uninstalled Y=%v", installedBounds.Y, uninstalledBounds.Y)
+	}
+	wantLabel, _ := woxcomponent.SettingsChromeLabel("Not installed")
+	var foundHeader bool
+	for _, node := range dHost.Snapshot().Tree.Nodes {
+		if node.Role == woxui.AccessibilityRoleHeading && node.Label == wantLabel && node.Description == tips {
+			foundHeader = true
+			break
+		}
+	}
+	if !foundHeader {
+		t.Fatalf("expected uninstalled heading %q with description %q in accessibility tree", wantLabel, tips)
+	}
+}
+
+func TestCloudDialogsOmitInnerListBorderAndUseMeasuredScroll(t *testing.T) {
+	theme := woxcomponent.ControlTheme{}
+	assertNoBorderedContainer := func(t *testing.T, name string, w woxwidget.Widget) {
+		t.Helper()
+		if container, ok := w.(woxwidget.Container); ok && container.BorderWidth > 0 {
+			t.Fatalf("%s unexpectedly wrapped list in a bordered container (BorderWidth=%v)", name, container.BorderWidth)
+		}
+	}
+	extractBody := func(t *testing.T, name string, dialog woxwidget.Widget) woxwidget.Widget {
+		t.Helper()
+		stateful, ok := dialog.(woxwidget.Stateful)
+		if !ok {
+			t.Fatalf("%s expected Stateful dialog, got %T", name, dialog)
+		}
+		dp, ok := stateful.Widget.(woxcomponent.DialogProps)
+		if !ok {
+			t.Fatalf("%s expected DialogProps, got %T", name, stateful.Widget)
+		}
+		flex, ok := dp.Child.(woxwidget.Flex)
+		if !ok || len(flex.Children) != 3 {
+			t.Fatalf("%s expected 3-part vertical Flex child, got %T (len=%d)", name, dp.Child, len(flex.Children))
+		}
+		return flex.Children[1]
+	}
+
+	// Non-scrolling states for both dialogs must not wrap the list in a bordered container.
+	for _, st := range []CloudPluginBackupsProps{
+		{Visible: true, SectionLabel: "Plugin Config Backups", Loading: true, LoadingLabel: "Loading...", CloseLabel: "Close"},
+		{Visible: true, SectionLabel: "Plugin Config Backups", Error: "Failed", RetryLabel: "Retry", CloseLabel: "Close"},
+		{Visible: true, SectionLabel: "Plugin Config Backups", Loaded: true, EmptyLabel: "Empty", CloseLabel: "Close"},
+		{
+			Visible: true, SectionLabel: "Plugin Config Backups", Loaded: true, CloseLabel: "Close",
+			Items: []CloudPluginBackupItemProps{{PluginID: "apps", Name: "Apps", Detail: "3 settings", RestoreLabel: "Restore", DeleteLabel: "Delete"}},
+		},
+	} {
+		body := extractBody(t, "CloudPluginBackupsDialog", CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: st, Theme: theme}))
+		assertNoBorderedContainer(t, "CloudPluginBackupsDialog", body)
+	}
+	for _, st := range []CloudStorageProps{
+		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", LoadingLabel: "Loading...", CloseLabel: "Close"},
+		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Error: "Failed", RetryLabel: "Retry", CloseLabel: "Close"},
+		{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Loaded: true, EmptyLabel: "Empty", CloseLabel: "Close"},
+		{
+			Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Loaded: true, CloseLabel: "Close",
+			Plugins: []CloudStoragePluginItemProps{{PluginID: "notes", Name: "Notes", Detail: "10 MB", CleanupLabel: "Clean"}},
+		},
+	} {
+		body := extractBody(t, "CloudStorageDetailsDialog", CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{Width: 900, Height: 700, Storage: st, Theme: theme}))
+		assertNoBorderedContainer(t, "CloudStorageDetailsDialog", body)
+	}
+
+	// Overflowing lists must use WoxScrollView with ReserveScrollbarSpace=true and ContentHeight=0.
+	backupItems := make([]CloudPluginBackupItemProps, 0, 10)
+	storageItems := make([]CloudStoragePluginItemProps, 0, 10)
+	for i := range 10 {
+		id := fmt.Sprintf("plugin-%d", i)
+		backupItems = append(backupItems, CloudPluginBackupItemProps{PluginID: id, Name: id, Detail: "3 settings", RestoreLabel: "Restore", DeleteLabel: "Delete"})
+		storageItems = append(storageItems, CloudStoragePluginItemProps{PluginID: id, Name: id, Detail: "10 MB", CleanupLabel: "Clean"})
+	}
+	for _, tc := range []struct {
+		name string
+		body woxwidget.Widget
+	}{
+		{
+			name: "CloudPluginBackupsDialog-scroll",
+			body: extractBody(t, "CloudPluginBackupsDialog-scroll", CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{
+				Width: 900, Height: 700, Theme: theme,
+				Backups: CloudPluginBackupsProps{Visible: true, SectionLabel: "Plugin Config Backups", Loaded: true, CloseLabel: "Close", Items: backupItems},
+			})),
+		},
+		{
+			name: "CloudStorageDetailsDialog-scroll",
+			body: extractBody(t, "CloudStorageDetailsDialog-scroll", CloudStorageDetailsDialog(CloudStorageDetailsDialogProps{
+				Width: 900, Height: 700, Theme: theme,
+				Storage: CloudStorageProps{Visible: true, Eligible: true, SectionLabel: "Cloud Storage", Loaded: true, CloseLabel: "Close", Plugins: storageItems},
+			})),
+		},
+	} {
+		scrollStateful, ok := tc.body.(woxwidget.Stateful)
+		if !ok {
+			t.Fatalf("%s expected WoxScrollView Stateful widget, got %T", tc.name, tc.body)
+		}
+		scrollProps, ok := scrollStateful.Widget.(woxcomponent.ScrollViewProps)
+		if !ok {
+			t.Fatalf("%s expected ScrollViewProps, got %T", tc.name, scrollStateful.Widget)
+		}
+		if !scrollProps.ReserveScrollbarSpace {
+			t.Fatalf("%s expected ReserveScrollbarSpace=true", tc.name)
+		}
+		if scrollProps.ContentHeight != 0 {
+			t.Fatalf("%s expected ContentHeight=0 so scroll range uses measured height, got %v", tc.name, scrollProps.ContentHeight)
+		}
+		assertNoBorderedContainer(t, tc.name+".Content", scrollProps.Content)
 	}
 }

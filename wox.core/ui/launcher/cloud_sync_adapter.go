@@ -1042,30 +1042,33 @@ func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsS
 		fallbackIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginWPM)), iconSize, snapshot.palette.Surface)
 	}
 
-	items := make([]launcherview.CloudPluginBackupItemProps, 0, len(snapshot.cloud.Backups))
+	now := time.Now()
+	installedItems := make([]launcherview.CloudPluginBackupItemProps, 0, len(snapshot.cloud.Backups))
+	uninstalledNamed := make([]launcherview.CloudPluginBackupItemProps, 0)
+	uninstalledUnknown := make([]launcherview.CloudPluginBackupItemProps, 0)
 	for _, b := range snapshot.cloud.Backups {
 		lowerID := strings.ToLower(b.PluginID)
-		displayName := b.PluginID + " · " + c.language.translate("i18n:ui_cloud_sync_backups_uninstalled")
+		displayName := b.PluginID
 		icon := fallbackIcon
 		installed := false
+		nameResolved := false
 		if inst, ok := installedByID[lowerID]; ok {
 			installed = true
 			if strings.TrimSpace(inst.Name) != "" {
 				displayName = inst.Name
+				nameResolved = true
 			}
 			if inst.Icon.ImageData != "" && c.imageForSurface != nil {
 				icon = c.imageForSurface(inst.Icon, iconSize, snapshot.palette.Surface)
 			}
 		} else if storeMgr := plugin.GetStoreManager(); storeMgr != nil {
 			if manifest, err := storeMgr.GetStorePluginManifestById(context.Background(), b.PluginID); err == nil && strings.TrimSpace(manifest.Name) != "" {
-				displayName = manifest.GetName(context.Background()) + " · " + c.language.translate("i18n:ui_cloud_sync_backups_uninstalled")
+				displayName = manifest.GetName(context.Background())
+				nameResolved = true
 			}
 		}
 
-		updatedText := "-"
-		if b.UpdatedAt > 0 {
-			updatedText = time.UnixMilli(b.UpdatedAt).Local().Format("2006-01-02 15:04")
-		}
+		updatedText, detailTooltip := c.formatCloudBackupTime(b.UpdatedAt, now)
 		detail := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_backups_item_detail"), "{count}", fmt.Sprint(b.RecordCount))
 		detail = strings.ReplaceAll(detail, "{time}", updatedText)
 
@@ -1081,10 +1084,11 @@ func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsS
 		pluginID := b.PluginID
 		pluginName := displayName
 		deleteEnabled := snapshot.cloud.BackupActionBusyPluginID == ""
-		items = append(items, launcherview.CloudPluginBackupItemProps{
+		item := launcherview.CloudPluginBackupItemProps{
 			PluginID:       pluginID,
 			Name:           pluginName,
 			Detail:         detail,
+			DetailTooltip:  detailTooltip,
 			Icon:           icon,
 			Installed:      installed,
 			RestoreLabel:   c.language.translate("i18n:ui_cloud_sync_backups_restore"),
@@ -1094,7 +1098,30 @@ func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsS
 			DeleteEnabled:  deleteEnabled,
 			OnRestore:      func() { c.RequestRestorePluginBackup(pluginID, pluginName) },
 			OnDelete:       func() { c.RequestDeletePluginBackup(pluginID, pluginName) },
-		})
+		}
+		switch {
+		case installed:
+			installedItems = append(installedItems, item)
+		case nameResolved:
+			uninstalledNamed = append(uninstalledNamed, item)
+		default:
+			uninstalledUnknown = append(uninstalledUnknown, item)
+		}
+	}
+	items := make([]launcherview.CloudPluginBackupItemProps, 0, len(snapshot.cloud.Backups))
+	items = append(items, installedItems...)
+	items = append(items, uninstalledNamed...)
+	items = append(items, uninstalledUnknown...)
+
+	uninstalledSectionLabel := ""
+	uninstalledSectionTips := ""
+	if len(uninstalledNamed)+len(uninstalledUnknown) > 0 {
+		uninstalledSectionLabel = c.language.translate("i18n:ui_cloud_sync_backups_uninstalled")
+		if len(uninstalledUnknown) > 0 {
+			uninstalledSectionTips = c.language.translate("i18n:ui_cloud_sync_backups_uninstalled_tips_unknown_id")
+		} else {
+			uninstalledSectionTips = c.language.translate("i18n:ui_cloud_sync_backups_uninstalled_tips")
+		}
 	}
 
 	confirmTitle := ""
@@ -1137,27 +1164,29 @@ func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsS
 
 	viewEnabled := cloudSyncReady(snapshot) && cloudAccountHasPaidPro(acct) && !snapshot.cloud.Account.SessionExpired && snapshot.cloud.Busy == ""
 	return launcherview.CloudPluginBackupsProps{
-		Visible:            cloudAccountHasPaidPro(acct) && cloudSyncReady(snapshot),
-		SectionLabel:       c.language.translate("i18n:ui_cloud_sync_backups_title"),
-		Tips:               c.language.translate("i18n:ui_cloud_sync_backups_tips"),
-		ViewLabel:          c.language.translate("i18n:ui_cloud_sync_backups_view"),
-		ViewIcon:           viewIcon,
-		ViewEnabled:        viewEnabled,
-		CloseLabel:         c.language.translate("i18n:ui_close"),
-		Loaded:             snapshot.cloud.BackupsLoaded,
-		Loading:            snapshot.cloud.BackupsLoading,
-		LoadingLabel:       c.language.translate("i18n:ui_cloud_sync_backups_loading"),
-		Error:              snapshot.cloud.BackupsError,
-		RetryLabel:         c.language.translate("i18n:ui_cloud_storage_retry"),
-		EmptyLabel:         c.language.translate("i18n:ui_cloud_sync_backups_empty"),
-		StatusMessage:      snapshot.cloud.BackupsStatusMessage,
-		StatusColor:        statusColor,
-		Items:              items,
-		ConfirmTitle:       confirmTitle,
-		ConfirmMessage:     confirmMessage,
-		ConfirmButtonLabel: confirmButtonLabel,
-		CancelButtonLabel:  c.language.translate("i18n:ui_cancel"),
-		OnOpen:             c.openCloudPluginBackupsDialog,
+		Visible:                 cloudAccountHasPaidPro(acct) && cloudSyncReady(snapshot),
+		SectionLabel:            c.language.translate("i18n:ui_cloud_sync_backups_title"),
+		Tips:                    c.language.translate("i18n:ui_cloud_sync_backups_tips"),
+		ViewLabel:               c.language.translate("i18n:ui_cloud_sync_backups_view"),
+		ViewIcon:                viewIcon,
+		ViewEnabled:             viewEnabled,
+		CloseLabel:              c.language.translate("i18n:ui_close"),
+		Loaded:                  snapshot.cloud.BackupsLoaded,
+		Loading:                 snapshot.cloud.BackupsLoading,
+		LoadingLabel:            c.language.translate("i18n:ui_cloud_sync_backups_loading"),
+		Error:                   snapshot.cloud.BackupsError,
+		RetryLabel:              c.language.translate("i18n:ui_cloud_storage_retry"),
+		EmptyLabel:              c.language.translate("i18n:ui_cloud_sync_backups_empty"),
+		StatusMessage:           snapshot.cloud.BackupsStatusMessage,
+		StatusColor:             statusColor,
+		UninstalledSectionLabel: uninstalledSectionLabel,
+		UninstalledSectionTips:  uninstalledSectionTips,
+		Items:                   items,
+		ConfirmTitle:            confirmTitle,
+		ConfirmMessage:          confirmMessage,
+		ConfirmButtonLabel:      confirmButtonLabel,
+		CancelButtonLabel:       c.language.translate("i18n:ui_cancel"),
+		OnOpen:                  c.openCloudPluginBackupsDialog,
 		OnRefresh: func() {
 			util.Go(c.lifecycleCtx, "retry cloud plugin backups", func() {
 				c.RefreshCloudPluginBackups(context.Background(), c.services, c.sessionID)
@@ -1276,6 +1305,41 @@ func (c *cloudSettingsController) formatCloudActivityTime(timestamp int64, now t
 		return date.Format("01-02 15:04")
 	}
 	return date.Format("2006-01-02 15:04")
+}
+
+// formatCloudBackupTime prioritizes relative age for recent backups and exposes the exact timestamp for tooltip display.
+func (c *cloudSettingsController) formatCloudBackupTime(timestamp int64, now time.Time) (display, exact string) {
+	if timestamp <= 0 {
+		return "-", ""
+	}
+	updatedAt := time.UnixMilli(timestamp).In(now.Location())
+	exact = updatedAt.Format("2006-01-02 15:04")
+	age := now.Sub(updatedAt)
+	if age < -time.Minute {
+		return exact, ""
+	}
+	switch {
+	case age < time.Minute:
+		if label := c.language.translate("i18n:snapshot_age_now"); label != "snapshot_age_now" {
+			return label, exact
+		}
+	case age < time.Hour:
+		if tmpl := c.language.translate("i18n:snapshot_age_minutes"); strings.Contains(tmpl, "%d") {
+			return fmt.Sprintf(tmpl, int(age/time.Minute)), exact
+		}
+	case age < 24*time.Hour:
+		if tmpl := c.language.translate("i18n:snapshot_age_hours"); strings.Contains(tmpl, "%d") {
+			return fmt.Sprintf(tmpl, int(age/time.Hour)), exact
+		}
+	case age < 7*24*time.Hour:
+		if tmpl := c.language.translate("i18n:snapshot_age_days"); strings.Contains(tmpl, "%d") {
+			return fmt.Sprintf(tmpl, int(age/(24*time.Hour))), exact
+		}
+	}
+	if updatedAt.Year() == now.Year() {
+		return updatedAt.Format("01-02 15:04"), exact
+	}
+	return exact, ""
 }
 
 // buildCloudFormOverlay maps account form state into typed view props.

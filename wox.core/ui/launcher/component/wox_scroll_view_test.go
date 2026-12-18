@@ -52,10 +52,23 @@ func TestScrollContentGutter(t *testing.T) {
 type scrollDamageServices struct {
 	hotkeyRecorderHostServices
 	full, local int
+	rect        woxui.Rect
 }
 
-func (s *scrollDamageServices) Invalidate() error               { s.full++; return nil }
-func (s *scrollDamageServices) InvalidateRect(woxui.Rect) error { s.local++; return nil }
+func (s *scrollDamageServices) Invalidate() error { s.full++; return nil }
+func (s *scrollDamageServices) InvalidateRect(r woxui.Rect) error {
+	s.local++
+	if s.rect.Width <= 0 || s.rect.Height <= 0 {
+		s.rect = r
+	} else {
+		left := min(s.rect.X, r.X)
+		top := min(s.rect.Y, r.Y)
+		right := max(s.rect.X+s.rect.Width, r.X+r.Width)
+		bottom := max(s.rect.Y+s.rect.Height, r.Y+r.Height)
+		s.rect = woxui.Rect{X: left, Y: top, Width: right - left, Height: bottom - top}
+	}
+	return nil
+}
 
 // Moving within a result row must not repeatedly invalidate an already-visible scrollbar.
 func TestScrollPointerMoveKeepsDamageLocal(t *testing.T) {
@@ -83,6 +96,34 @@ func TestScrollPointerMoveKeepsDamageLocal(t *testing.T) {
 	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{Y: -30}})
 	if services.full != 0 || services.local == 0 {
 		t.Fatalf("wheel invalidations: full=%d local=%d", services.full, services.local)
+	}
+}
+
+// Subsequent wheel scrolls with ReserveScrollbarSpace must still damage the right-hand scrollbar gutter.
+func TestScrollWithReservedSpaceDamagesScrollbarGutterOnSubsequentScrolls(t *testing.T) {
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return WoxScrollView(ScrollViewProps{
+			Key: "reserved-results", Width: 200, Height: 100, ReserveScrollbarSpace: true,
+			Content: woxwidget.Container{Width: 182, Height: 400},
+		})
+	})
+	defer host.Dispose()
+	services := &scrollDamageServices{}
+	host.AttachServices(services)
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 600}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{Y: -30}})
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	services.full, services.local, services.rect = 0, 0, woxui.Rect{}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 20, Y: 20}, Scroll: woxui.Point{Y: -30}})
+	if services.full != 0 {
+		t.Fatalf("expected local damage on subsequent scroll, got full=%d", services.full)
+	}
+	if services.rect.X+services.rect.Width < 200 {
+		t.Fatalf("expected damage rect to cover scrollbar gutter (>= 200), got %+v", services.rect)
 	}
 }
 

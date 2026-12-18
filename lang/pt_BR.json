@@ -3978,6 +3978,8 @@
   "ui_cloud_sync_backups_loading": "Carregando backups de plugins...",
   "ui_cloud_sync_backups_empty": "Ainda não há backups de configuração de plugins.",
   "ui_cloud_sync_backups_uninstalled": "Não instalado",
+  "ui_cloud_sync_backups_uninstalled_tips": "Instale estes plugins neste dispositivo para restaurar suas configurações em backup.",
+  "ui_cloud_sync_backups_uninstalled_tips_unknown_id": "Os backups armazenam apenas o ID do plugin. Plugins não instalados localmente e ausentes da loja aparecem pelo ID até serem reinstalados.",
   "ui_cloud_sync_backups_item_detail": "{count} configurações · {time}",
   "ui_cloud_sync_backups_restore": "Restaurar",
   "ui_cloud_sync_backups_delete": "Excluir",
