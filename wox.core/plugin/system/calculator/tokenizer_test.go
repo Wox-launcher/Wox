@@ -414,3 +414,14 @@ func TestTokenize(t *testing.T) {
 		}
 	}
 }
+
+func TestInvalidTokenErrorMultilineMultibyte(t *testing.T) {
+	_, err := tokenize("1+\u3000\n1$", ",", ".")
+	if err == nil {
+		t.Fatal("expected invalid token error")
+	}
+	want := "1+\u3000\n1$\n ^ invalid token"
+	if got := err.Error(); got != want {
+		t.Fatalf("Error() = %q, want %q", got, want)
+	}
+}
