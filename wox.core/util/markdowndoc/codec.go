@@ -1060,10 +1060,37 @@ func markdownTask(value string) (bool, bool) {
 func markdownInlineContent(parent ast.Node, source []byte) (string, []Span) {
 	var output strings.Builder
 	var spans []Span
+	style := inlineStyle{}
 	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		appendMarkdownInline(child, source, inlineStyle{}, &output, &spans)
+		if underline, ok := noteUnderlineTag(child, source); ok {
+			style.underline = underline
+			continue
+		}
+		appendMarkdownInline(child, source, style, &output, &spans)
 	}
 	return output.String(), normalizeSpans(output.String(), spans)
+}
+
+// noteUnderlineTag reads the <u> and </u> the writer emits for an underline span. They are
+// siblings of the text they cover rather than a parent node, so the caller keeps the state
+// between children. Any other inline HTML is left to appendMarkdownInline.
+func noteUnderlineTag(node ast.Node, source []byte) (bool, bool) {
+	raw, ok := node.(*ast.RawHTML)
+	if !ok {
+		return false, false
+	}
+	var value strings.Builder
+	for index := 0; index < raw.Segments.Len(); index++ {
+		segment := raw.Segments.At(index)
+		value.Write(segment.Value(source))
+	}
+	switch strings.ToLower(strings.TrimSpace(value.String())) {
+	case "<u>":
+		return true, true
+	case "</u>":
+		return false, true
+	}
+	return false, false
 }
 
 // markdownInlineBlocks splits a paragraph that contains pictures into text and image blocks.
@@ -1182,6 +1209,10 @@ func appendMarkdownInline(node ast.Node, source []byte, style inlineStyle, outpu
 		return
 	}
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
+		if underline, ok := noteUnderlineTag(child, source); ok {
+			current.underline = underline
+			continue
+		}
 		appendMarkdownInline(child, source, current, output, spans)
 	}
 }
