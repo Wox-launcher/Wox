@@ -495,6 +495,9 @@ func parseColor(value string) (color.Color, error) {
 	}
 	if strings.HasPrefix(lower, "rgb(") || strings.HasPrefix(lower, "rgba(") {
 		open := strings.IndexByte(value, '(')
+		if open < 0 || !strings.HasSuffix(value, ")") || open+1 > len(value)-1 {
+			return nil, fmt.Errorf("invalid SVG color %q", value)
+		}
 		components := strings.FieldsFunc(value[open+1:len(value)-1], func(r rune) bool { return r == ',' || r == ' ' || r == '/' })
 		if len(components) != 3 && len(components) != 4 {
 			return nil, fmt.Errorf("invalid SVG color %q", value)
