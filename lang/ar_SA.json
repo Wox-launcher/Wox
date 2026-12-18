@@ -1258,7 +1258,7 @@
   "ui_cloud_sync_account_error_exists": "هذا البريد الإلكتروني مسجّل بالفعل. يُرجى تسجيل الدخول بدلًا من ذلك.",
   "ui_cloud_sync_account_verified": "موثّق",
   "ui_cloud_sync_account_unverified": "غير موثّق",
-  "ui_cloud_sync_account_session_expired": "انتهت صلاحية الجلسة",
+  "ui_cloud_sync_account_session_expired": "انتهت صلاحية الجلسة. يُرجى تسجيل الدخول مجددًا.",
   "ui_cloud_sync_account_resend": "إعادة إرسال رمز التحقق",
   "ui_cloud_sync_account_verify": "التحقق من البريد الإلكتروني",
   "ui_cloud_sync_account_verify_message": "أرسلنا بريدًا إلكترونيًا يحتوي على رمز التحقق إلى {0}. استخدم هذا الرمز لتفعيل حسابك.",

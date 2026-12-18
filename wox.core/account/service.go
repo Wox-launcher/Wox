@@ -46,6 +46,8 @@ type Service struct {
 	baseURLMu        sync.RWMutex
 	keyring          cloudsync.KeyringStore
 	mu               sync.Mutex
+	verifyMu         sync.Mutex
+	verifiedAccess   [sha256.Size]byte
 	refreshLoopOnce  sync.Once
 	refreshWake      chan struct{}
 	onStateChangedMu sync.RWMutex
@@ -87,6 +89,10 @@ type Status struct {
 	AutoSyncAllowed bool         `json:"auto_sync_allowed"`
 	// Entitlement is nil when talking to an older server that does not report it.
 	Entitlement *Entitlement `json:"entitlement,omitempty"`
+}
+
+func (s Status) HasActiveSession() bool {
+	return s.LoggedIn && !s.SessionExpired
 }
 
 type User struct {
@@ -338,7 +344,7 @@ func GetService() *Service {
 // SyncIdentity scopes local keys to the service and canonical email exposed by the account API.
 func (s *Service) SyncIdentity(ctx context.Context) string {
 	state, err := loadAccountState(ctx)
-	if err != nil || !s.isLoggedIn(ctx, state) || strings.TrimSpace(state.Email) == "" {
+	if err != nil || !state.LoggedIn || state.SessionExpired || strings.TrimSpace(state.Email) == "" {
 		return ""
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(s.BaseURL()+"\x00"+strings.ToLower(strings.TrimSpace(state.Email)))))
@@ -347,7 +353,7 @@ func (s *Service) SyncIdentity(ctx context.Context) string {
 func (s *Service) Status(ctx context.Context) Status {
 	state := s.loadState(ctx)
 	return Status{
-		LoggedIn:        s.isLoggedIn(ctx, state),
+		LoggedIn:        state.LoggedIn,
 		Email:           state.Email,
 		SyncEligible:    state.SyncEligible,
 		Plan:            normalizeSyncPlan(state.SyncPlan),
@@ -458,20 +464,24 @@ func (s *Service) updateActiveUser(ctx context.Context, user User) error {
 	if err != nil {
 		return err
 	}
-	if !s.isLoggedIn(ctx, state) || !strings.EqualFold(strings.TrimSpace(state.Email), strings.TrimSpace(user.Email)) {
+	if !state.LoggedIn || state.SessionExpired || !strings.EqualFold(strings.TrimSpace(state.Email), strings.TrimSpace(user.Email)) {
 		return fmt.Errorf("account session changed")
 	}
 	return s.saveState(ctx, user, state.SyncEnabled, false)
 }
 
+// RefreshAccount also verifies the keyring token when settings opens before sync starts.
 func (s *Service) RefreshAccount(ctx context.Context) error {
-	var resp struct {
-		User User `json:"user"`
-	}
-	if err := s.getAuthenticated(ctx, "/v1/account/me", &resp); err != nil {
+	var user User
+	_, err := s.verifiedToken(ctx, &user)
+	if errors.Is(err, errAccountUnauthorized) || errors.Is(err, cloudsync.ErrKeyNotFound) {
+		_, err = s.RefreshAccessToken(ctx)
 		return err
 	}
-	return s.updateActiveUser(ctx, resp.User)
+	if err != nil {
+		return err
+	}
+	return s.updateActiveUser(ctx, user)
 }
 
 // CreateCheckoutSession starts hosted checkout for offerID. An empty offerID lets the server pick its default offer.
@@ -544,12 +554,9 @@ func (s *Service) Logout(ctx context.Context) error {
 			return err
 		}
 	}
-	token, _ := s.AccessToken(ctx)
-	logoutBody := map[string]any{}
-	if refreshToken, err := s.keyring.Get(ctx, refreshTokenKey); err == nil && strings.TrimSpace(refreshToken) != "" {
-		logoutBody["refresh_token"] = refreshToken
+	if token, err := s.verifiedToken(ctx, nil); err == nil {
+		_ = s.post(ctx, "/v1/account/logout", map[string]any{}, nil, token)
 	}
-	_ = s.post(ctx, "/v1/account/logout", logoutBody, nil, token)
 	if err := s.clearTokens(ctx); err != nil {
 		return err
 	}
@@ -644,7 +651,7 @@ func (s *Service) runTokenRefreshLoop(ctx context.Context) {
 			continue
 		}
 		state := s.loadState(ctx)
-		if !s.isLoggedIn(ctx, state) || state.SessionExpired {
+		if !state.LoggedIn || state.SessionExpired {
 			continue
 		}
 		if _, err := s.RefreshAccessToken(ctx); err != nil && !network.IsOffline() {
@@ -659,7 +666,7 @@ func (s *Service) nextTokenRefreshDelay(ctx context.Context) time.Duration {
 		return tokenRefreshIdleDelay
 	}
 	state := s.loadState(ctx)
-	if !s.isLoggedIn(ctx, state) || state.SessionExpired {
+	if !state.LoggedIn || state.SessionExpired {
 		return tokenRefreshIdleDelay
 	}
 
@@ -700,21 +707,94 @@ func (s *Service) tokenExpiresAt(ctx context.Context, key string) (time.Time, er
 	return time.Unix(timestamp, 0), nil
 }
 
+// AccessToken checks the token owner before releasing a credential to any cloud client.
 func (s *Service) AccessToken(ctx context.Context) (string, error) {
+	token, err := s.verifiedToken(ctx, nil)
+	if errors.Is(err, errAccountUnauthorized) || errors.Is(err, cloudsync.ErrKeyNotFound) {
+		return s.RefreshAccessToken(ctx)
+	}
+	return token, err
+}
+
+// verifiedToken serializes first use without taking the login lock, since logout waits for sync to stop.
+// The keyring survives profile restores. Only reuse a successful lookup for the exact server, email and token.
+func (s *Service) verifiedToken(ctx context.Context, profile *User) (string, error) {
 	if s == nil {
 		return "", fmt.Errorf("account service not configured")
+	}
+	s.verifyMu.Lock()
+	defer s.verifyMu.Unlock()
+	state, err := activeAccount(ctx)
+	if err != nil {
+		return "", err
 	}
 	token, err := s.keyring.Get(ctx, accessTokenKey)
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(token) == "" {
+		return "", cloudsync.ErrKeyNotFound
+	}
+	server := s.BaseURL()
+	fingerprint := sha256.Sum256([]byte(server + "\x00" + state.Email + "\x00" + token))
+	if profile == nil && fingerprint == s.verifiedAccess {
+		return token, nil
+	}
+	var resp struct {
+		User User `json:"user"`
+	}
+	if err := s.get(ctx, "/v1/account/me", &resp, token); err != nil {
+		return "", err
+	}
+	current, err := activeAccount(ctx)
+	if err != nil {
+		return "", err
+	}
+	if current.Email != state.Email || server != s.BaseURL() {
+		return "", fmt.Errorf("account session changed")
+	}
+	if err := checkTokenOwner(ctx, state, resp.User); err != nil {
+		return "", err
+	}
+	s.verifiedAccess = fingerprint
+	if profile != nil {
+		*profile = resp.User
+	}
 	return token, nil
+}
+
+// activeAccount requires a local login. A pending registration email cannot claim a stored session.
+func activeAccount(ctx context.Context) (database.AccountState, error) {
+	state, err := loadAccountState(ctx)
+	if err == nil && (!state.LoggedIn || state.SessionExpired || strings.TrimSpace(state.Email) == "") {
+		err = fmt.Errorf("no active account session")
+	}
+	return state, err
+}
+
+// checkTokenOwner expires only the affected profile and leaves the other account's keyring intact.
+func checkTokenOwner(ctx context.Context, state database.AccountState, user User) error {
+	if strings.TrimSpace(user.Email) == "" {
+		return fmt.Errorf("missing account identity")
+	}
+	if strings.EqualFold(strings.TrimSpace(state.Email), strings.TrimSpace(user.Email)) {
+		return nil
+	}
+	util.GetLogger().Warn(ctx, "cloud account credential owner mismatch, sign in again")
+	if err := database.GetDB().Model(&database.AccountState{}).Where("id = ? AND email = ? AND logged_in = ?", accountStateID, state.Email, true).Update("session_expired", true).Error; err != nil {
+		return err
+	}
+	return fmt.Errorf("account credential owner mismatch")
 }
 
 func (s *Service) RefreshAccessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	previous, err := activeAccount(ctx)
+	if err != nil {
+		return "", err
+	}
 	refreshToken, err := s.keyring.Get(ctx, refreshTokenKey)
 	if err != nil {
 		if errors.Is(err, cloudsync.ErrKeyNotFound) {
@@ -730,17 +810,23 @@ func (s *Service) RefreshAccessToken(ctx context.Context) (string, error) {
 		}
 		return "", err
 	}
-	previous, err := loadAccountState(ctx)
+	current, err := activeAccount(ctx)
 	if err != nil {
 		return "", err
 	}
-	if previous.Email != "" && !strings.EqualFold(strings.TrimSpace(previous.Email), strings.TrimSpace(resp.User.Email)) {
-		return "", fmt.Errorf("refresh account identity changed")
+	if current.Email != previous.Email {
+		return "", fmt.Errorf("account session changed")
+	}
+	if err := checkTokenOwner(ctx, current, resp.User); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(resp.AccessToken) == "" {
+		return "", fmt.Errorf("missing account access token")
 	}
 	if err := s.saveRefreshedTokens(ctx, resp, refreshToken); err != nil {
 		return "", fmt.Errorf("failed to save refreshed account tokens: %w", err)
 	}
-	if err := s.saveState(ctx, resp.User, previous.SyncEnabled, false); err != nil {
+	if err := s.saveState(ctx, resp.User, current.SyncEnabled, false); err != nil {
 		return "", err
 	}
 	return resp.AccessToken, nil
@@ -857,24 +943,6 @@ func (s *Service) loadState(ctx context.Context) database.AccountState {
 	return state
 }
 
-func (s *Service) isLoggedIn(ctx context.Context, state database.AccountState) bool {
-	if state.LoggedIn {
-		return true
-	}
-	if strings.TrimSpace(state.Email) == "" {
-		return false
-	}
-	return s.hasStoredRefreshToken(ctx)
-}
-
-func (s *Service) hasStoredRefreshToken(ctx context.Context) bool {
-	if s == nil || s.keyring == nil {
-		return false
-	}
-	token, err := s.keyring.Get(ctx, refreshTokenKey)
-	return err == nil && strings.TrimSpace(token) != ""
-}
-
 func (s *Service) post(ctx context.Context, path string, body any, target any, accessToken string) error {
 	return s.postWithHeaders(ctx, path, body, target, accessToken, nil)
 }
@@ -898,13 +966,7 @@ func (s *Service) postAuthenticated(ctx context.Context, path string, body any, 
 func (s *Service) postAuthenticatedWithHeaders(ctx context.Context, path string, body any, target any, headers map[string]string) error {
 	token, err := s.AccessToken(ctx)
 	if err != nil {
-		if !errors.Is(err, cloudsync.ErrKeyNotFound) {
-			return err
-		}
-		token, err = s.RefreshAccessToken(ctx)
-		if err != nil {
-			return err
-		}
+		return err
 	}
 	err = s.postWithHeaders(ctx, path, body, target, token, headers)
 	if !errors.Is(err, errAccountUnauthorized) {
@@ -934,28 +996,6 @@ func (s *Service) get(ctx context.Context, path string, target any, accessToken 
 		return err
 	}
 	return decodeEnvelopeData(envelope, target)
-}
-
-func (s *Service) getAuthenticated(ctx context.Context, path string, target any) error {
-	token, err := s.AccessToken(ctx)
-	if err != nil {
-		if !errors.Is(err, cloudsync.ErrKeyNotFound) {
-			return err
-		}
-		token, err = s.RefreshAccessToken(ctx)
-		if err != nil {
-			return err
-		}
-	}
-	err = s.get(ctx, path, target, token)
-	if !errors.Is(err, errAccountUnauthorized) {
-		return err
-	}
-	token, refreshErr := s.RefreshAccessToken(ctx)
-	if refreshErr != nil {
-		return refreshErr
-	}
-	return s.get(ctx, path, target, token)
 }
 
 func (s *Service) postEnvelope(ctx context.Context, path string, body any, accessToken string) (responseEnvelope, error) {
@@ -1064,7 +1104,7 @@ func (s *Service) actionResultFromEnvelope(ctx context.Context, envelope respons
 
 func (s *Service) savePendingEmail(ctx context.Context, email string) error {
 	state := s.loadState(ctx)
-	if s.isLoggedIn(ctx, state) {
+	if state.LoggedIn {
 		return nil
 	}
 	state.LoggedIn = false

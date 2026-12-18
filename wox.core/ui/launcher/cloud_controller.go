@@ -401,7 +401,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if err == nil {
 			syncStatus = cloudSyncStatusFromContract(loadedStatus)
 		}
-		if accountStatus.LoggedIn {
+		if accountStatus.LoggedIn && !accountStatus.SessionExpired {
 			if accountStatus.SyncEligible {
 				loadedDevices, err := service.CloudDevices(timeoutCtx, sessionID)
 				devicesErr = err
@@ -459,13 +459,13 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if statusErr == nil {
 			c.sync = syncStatus
 		}
-		if !accountStatus.LoggedIn || (prevEmail != "" && accountStatus.Email != prevEmail) {
+		if !accountStatus.LoggedIn || accountStatus.SessionExpired || (prevEmail != "" && accountStatus.Email != prevEmail) {
 			c.storageDialogOpen = false
 			c.pendingCleanupPluginID = ""
 			c.pendingCleanupName = ""
 			c.pendingCleanupAccountEmail = ""
 		}
-		if !accountStatus.LoggedIn {
+		if !accountStatus.LoggedIn || accountStatus.SessionExpired {
 			c.devices = cloudDeviceList{}
 			c.plugins = nil
 			c.blobUsage = cloudsync.BlobUsageResponse{}
@@ -501,7 +501,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 				}
 			}
 		}
-		if accountStatus.LoggedIn && pluginsErr == nil {
+		if accountStatus.LoggedIn && !accountStatus.SessionExpired && pluginsErr == nil {
 			c.plugins = plugins
 		}
 		c.loaded = accountErr == nil && statusErr == nil

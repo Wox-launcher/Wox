@@ -1274,7 +1274,7 @@
   "ui_cloud_sync_account_error_exists": "This email is already registered. Please sign in instead.",
   "ui_cloud_sync_account_verified": "Подтверждено",
   "ui_cloud_sync_account_unverified": "Не подтверждено",
-  "ui_cloud_sync_account_session_expired": "Сессия истекла",
+  "ui_cloud_sync_account_session_expired": "Сессия истекла. Войдите снова.",
   "ui_cloud_sync_account_resend": "Отправить подтверждение",
   "ui_cloud_sync_account_verify": "Подтвердить e-mail",
   "ui_cloud_sync_account_verify_message": "Мы отправили письмо с кодом подтверждения на {0}. Используйте этот код, чтобы активировать учетную запись.",

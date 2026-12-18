@@ -1313,7 +1313,7 @@
   "ui_cloud_sync_account_error_exists": "Este correo electrónico ya está registrado. Por favor inicie sesión en su lugar.",
   "ui_cloud_sync_account_verified": "Verificado",
   "ui_cloud_sync_account_unverified": "No verificado",
-  "ui_cloud_sync_account_session_expired": "Sesión caducada",
+  "ui_cloud_sync_account_session_expired": "La sesión ha caducado. Vuelve a iniciar sesión.",
   "ui_cloud_sync_account_resend": "Reenviar verificación",
   "ui_cloud_sync_account_verify": "Verificar el correo electrónico",
   "ui_cloud_sync_account_verify_message": "Hemos enviado un correo electrónico con un código de verificación a {0}. Utilice este código para activar su cuenta.",

@@ -1327,7 +1327,7 @@
   "ui_cloud_sync_account_error_exists": "该邮箱已注册，请直接登录",
   "ui_cloud_sync_account_verified": "已验证",
   "ui_cloud_sync_account_unverified": "未验证",
-  "ui_cloud_sync_account_session_expired": "登录已过期",
+  "ui_cloud_sync_account_session_expired": "登录已过期，请重新登录。",
   "ui_cloud_sync_account_resend": "重发验证邮件",
   "ui_cloud_sync_account_verify": "验证邮箱",
   "ui_cloud_sync_account_verify_message": "我们已向 {0} 发送一封包含验证码的邮件，请使用此验证码激活您的账户。",
