@@ -352,7 +352,7 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 	for index := 0; index < len(document.Blocks); index++ {
 		block := document.Blocks[index]
 		indent := max(0, min(MaximumIndent, block.Indent))
-		value := markdownInline(block.Text, block.Spans)
+		value := markdownInline(block.Text, block.Spans, nil)
 		prefix := 0
 		codeIndexes := []int{index}
 		switch block.Type {
@@ -407,7 +407,7 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 			value = noteFileMarkdown(block.File)
 		default:
 			ordered = [MaximumIndent + 1]int{1, 1, 1}
-			escaped, inserted := escapeMarkdownBlockStart(value, block.Text)
+			escaped, inserted := escapeMarkdownBlockStart(value, block.Text, nil)
 			value = escaped
 			prefix = inserted
 		}
@@ -495,9 +495,9 @@ func markdownCodeCaretBlocks(indexes []int, start int, value string) []MarkdownC
 }
 
 // escapeMarkdownBlockStart escapes the character that would make a paragraph line read back
-// as a heading, quote, list, fence or table. It returns the line and how many characters were
+// as a heading, quote, list or table. It returns the line and how many characters were
 // inserted before the text starts.
-func escapeMarkdownBlockStart(value, text string) (string, int) {
+func escapeMarkdownBlockStart(value, text string, carets []int) (string, int) {
 	line, plain := []rune(value), []rune(text)
 	if len(line) == 0 || len(plain) == 0 || line[0] != plain[0] {
 		return value, 0
@@ -505,13 +505,8 @@ func escapeMarkdownBlockStart(value, text string) (string, int) {
 	switch line[0] {
 	case '#', '>', '|':
 		return "\\" + value, 1
-	case '-', '+', '*', '_':
+	case '-', '+':
 		if len(line) == 1 || line[1] == ' ' || line[1] == '\t' || line[1] == line[0] {
-			return "\\" + value, 1
-		}
-		return value, 0
-	case '`', '~':
-		if len(line) >= 3 && line[1] == line[0] && line[2] == line[0] {
 			return "\\" + value, 1
 		}
 		return value, 0
@@ -529,7 +524,12 @@ func escapeMarkdownBlockStart(value, text string) (string, int) {
 	if index+1 < len(line) && line[index+1] != ' ' && line[index+1] != '\t' {
 		return value, 0
 	}
-	// A digit cannot be escaped, but the delimiter after it can.
+	// The escape is inside the text, so only carets past the delimiter move.
+	for i, offset := range carets {
+		if offset > index {
+			carets[i]++
+		}
+	}
 	return string(line[:index]) + "\\" + string(line[index:]), 0
 }
 
@@ -551,42 +551,81 @@ type inlineStyle struct {
 	link                                  string
 }
 
-// markdownInline emits minimal Markdown markers for each contiguous style run.
-func markdownInline(value string, spans []Span) string {
-	return encodeInline(value, spans, encodeMarkdownInlineRun)
+// markdownInline optionally records rune offsets while emitting the same escapes used on disk.
+func markdownInline(value string, spans []Span, carets []int) string {
+	index, offset := 0, 0
+	return encodeInline(value, spans, func(text string, style inlineStyle) string {
+		prefix, suffix := markdownRunMarkers(text, style)
+		var out strings.Builder
+		out.WriteString(prefix)
+		offset += utf8.RuneCountInString(prefix)
+		for _, r := range text {
+			if carets != nil {
+				carets[index] = offset
+			}
+			if !style.code && strings.ContainsRune("\\`*_~[]", r) {
+				out.WriteByte('\\')
+				offset++
+			}
+			out.WriteRune(r)
+			offset++
+			index++
+		}
+		out.WriteString(suffix)
+		offset += utf8.RuneCountInString(suffix)
+		if carets != nil {
+			carets[index] = offset
+		}
+		return out.String()
+	})
 }
 
-// encodeMarkdownInlineRun wraps one contiguous style run in GFM markers.
-func encodeMarkdownInlineRun(text string, style inlineStyle) string {
-	text = strings.ReplaceAll(text, "\\", "\\\\")
+// markdownRunMarkers keeps generated formatting separate from literal text.
+func markdownRunMarkers(text string, style inlineStyle) (string, string) {
+	prefix, suffix := "", ""
 	if style.code {
-		text = "`" + strings.ReplaceAll(text, "`", "\\`") + "`"
-	}
-	if style.bold {
-		text = "**" + text + "**"
-	}
-	if style.italic {
-		text = "*" + text + "*"
-	}
-	if style.underline {
-		text = "<u>" + text + "</u>"
-	}
-	if style.strike {
-		text = "~~" + text + "~~"
-	}
-	if style.link != "" {
-		if filepath.IsAbs(style.link) {
-			// Angle destinations preserve spaces; slash separators avoid Markdown backslash escaping on Windows.
-			destination := filepath.ToSlash(style.link)
-			destination = strings.ReplaceAll(destination, `\`, `\\`)
-			destination = strings.ReplaceAll(destination, ">", `\>`)
-			label := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(text)
-			text = "[" + label + "](<" + destination + ">)"
-		} else {
-			text = "[" + text + "](" + strings.ReplaceAll(style.link, ")", "%29") + ")"
+		// Code spans have no backslash escapes. Use a longer delimiter than any run in the code.
+		longest, run := 0, 0
+		for _, r := range text {
+			if r == '`' {
+				run++
+				longest = max(longest, run)
+			} else {
+				run = 0
+			}
+		}
+		prefix = strings.Repeat("`", longest+1)
+		suffix = prefix
+		// The parser trims one space on each side unless the entire span is blank.
+		padded := strings.HasPrefix(text, " ") && strings.HasSuffix(text, " ") && strings.Trim(text, " ") != ""
+		if padded || strings.HasPrefix(text, "`") || strings.HasSuffix(text, "`") {
+			prefix += " "
+			suffix = " " + suffix
 		}
 	}
-	return text
+	if style.bold {
+		prefix, suffix = "**"+prefix, suffix+"**"
+	}
+	if style.italic {
+		prefix, suffix = "*"+prefix, suffix+"*"
+	}
+	if style.underline {
+		prefix, suffix = "<u>"+prefix, suffix+"</u>"
+	}
+	if style.strike {
+		prefix, suffix = "~~"+prefix, suffix+"~~"
+	}
+	if style.link != "" {
+		destination := strings.ReplaceAll(style.link, ")", "%29")
+		if filepath.IsAbs(style.link) {
+			// Angle destinations preserve spaces and literal parentheses in local paths.
+			destination = filepath.ToSlash(style.link)
+			destination = strings.ReplaceAll(destination, "\\", "\\\\")
+			destination = "<" + strings.ReplaceAll(destination, ">", "\\>") + ">"
+		}
+		prefix, suffix = "["+prefix, suffix+"]("+destination+")"
+	}
+	return prefix, suffix
 }
 
 // MarkdownTextOffset maps a caret inside one block's Markdown (after the marker) onto document.Text.
@@ -595,7 +634,7 @@ func MarkdownTextOffset(block Block, markdownOff int) int {
 	if textLen == 0 || markdownOff <= 0 || block.IsStructural() || block.Type == BlockCode || block.Type == BlockDivider {
 		return min(textLen, max(0, markdownOff))
 	}
-	table := mapInlineCarets(block.Text, block.Spans)
+	table := mapInlineCarets(block)
 	for index := 0; index < len(table)-1; index++ {
 		if markdownOff >= table[index+1] {
 			continue
@@ -615,54 +654,17 @@ func MarkdownSourceOffset(block Block, textOff int) int {
 	if textLen == 0 || block.IsStructural() || block.Type == BlockCode || block.Type == BlockDivider {
 		return textOff
 	}
-	table := mapInlineCarets(block.Text, block.Spans)
+	table := mapInlineCarets(block)
 	return table[textOff]
 }
 
 // mapInlineCarets records the Markdown rune offset of each document.Text caret.
-func mapInlineCarets(value string, spans []Span) []int {
-	runes := []rune(value)
-	table := make([]int, len(runes)+1)
-	if len(runes) == 0 {
-		return table
+func mapInlineCarets(block Block) []int {
+	table := make([]int, utf8.RuneCountInString(block.Text)+1)
+	value := markdownInline(block.Text, block.Spans, table)
+	if block.Type == BlockParagraph {
+		escapeMarkdownBlockStart(value, block.Text, table)
 	}
-	spans = normalizeSpans(value, spans)
-	md := 0
-	for start := 0; start < len(runes); {
-		style := styleAt(start, spans)
-		end := start + 1
-		for end < len(runes) && styleAt(end, spans) == style {
-			end++
-		}
-		chunk := string(runes[start:end])
-		encoded := encodeMarkdownInlineRun(chunk, style)
-		inner := strings.ReplaceAll(chunk, "\\", "\\\\")
-		if style.code {
-			inner = strings.ReplaceAll(inner, "`", "\\`")
-		}
-		innerIdx := strings.Index(encoded, inner)
-		if innerIdx < 0 {
-			for index := start; index <= end && index < len(table); index++ {
-				table[index] = md
-			}
-			md += utf8.RuneCountInString(encoded)
-			start = end
-			continue
-		}
-		prefix := utf8.RuneCountInString(encoded[:innerIdx])
-		innerAt := 0
-		for index := start; index < end; index++ {
-			table[index] = md + prefix + innerAt
-			if runes[index] == '\\' || (style.code && runes[index] == '`') {
-				innerAt += 2
-			} else {
-				innerAt++
-			}
-		}
-		md += utf8.RuneCountInString(encoded)
-		start = end
-	}
-	table[len(runes)] = md
 	return table
 }
 
@@ -1132,9 +1134,10 @@ func appendMarkdownInline(node ast.Node, source []byte, style inlineStyle, outpu
 	current := style
 	switch value := node.(type) {
 	case *ast.Text:
-		// A backslash escapes the punctuation after it, so the text holds the character
-		// itself: "\\#" is "#", and "\\\\" is "\\".
-		content := goldmarkutil.UnescapePunctuations(value.Segment.Value(source))
+		content := value.Segment.Value(source)
+		if !current.code {
+			content = goldmarkutil.UnescapePunctuations(content)
+		}
 		appendParsedText(output, spans, string(content), current)
 		if value.HardLineBreak() || value.SoftLineBreak() {
 			output.WriteRune('\n')
@@ -1465,7 +1468,7 @@ func markdownTableRow(row []TableCell, columns int) string {
 	for index := 0; index < columns; index++ {
 		value := ""
 		if index < len(row) {
-			value = markdownInline(row[index].Text, row[index].Spans)
+			value = markdownInline(row[index].Text, row[index].Spans, nil)
 		}
 		cells[index] = " " + strings.ReplaceAll(value, "|", "\\|") + " "
 	}

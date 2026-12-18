@@ -156,3 +156,19 @@ func TestMarkdownSessionFileBlockFocusDeleteAndUndo(t *testing.T) {
 		t.Fatalf("expected BlockFile and focus restored on undo, got blocks=%+v focus=%d", session.Document.Blocks, session.FocusedFileBlock)
 	}
 }
+
+// Toggling source must keep both ends of a selection across an escaped list delimiter.
+func TestMarkdownSessionEscapedListSelection(t *testing.T) {
+	session := NewSession()
+	session.Load(markdowndoc.ParseMarkdown("1\\. 中文"))
+	preview := woxui.TextSelection{Anchor: 1, Focus: 5}
+	session.setEditorSelection(preview, 5)
+	session.ToggleMarkdownView()
+	if got := session.Editor.State().Selection; got.Anchor != 1 || got.Focus != 6 || session.Editor.Text() != "1\\. 中文" {
+		t.Fatalf("source %q selection %+v", session.Editor.Text(), got)
+	}
+	session.ToggleMarkdownView()
+	if got := session.Editor.State().Selection; got.Anchor != preview.Anchor || got.Focus != preview.Focus || session.Editor.Text() != "1. 中文" {
+		t.Fatalf("preview %q selection %+v", session.Editor.Text(), got)
+	}
+}

@@ -598,3 +598,67 @@ func TestMarkdownParagraphKeepsBlockMarkerText(t *testing.T) {
 		}
 	}
 }
+
+// Inline code preserves literal backslashes and delimiters across repeated saves.
+func TestMarkdownLiteralCodeRoundTrip(t *testing.T) {
+	for _, tt := range []struct{ source, want string }{
+		{"`a\\.b`", "a\\.b"},
+		{"`\\\\server\\share`", "\\\\server\\share"},
+		{"`` a`b` ``", "a`b`"},
+		{"`  padded  `", " padded "},
+		{"`a``b`", "a``b"},
+	} {
+		d := ParseMarkdown(tt.source)
+		for i := 0; i < 3; i++ {
+			if len(d.Blocks) != 1 || d.Blocks[0].Text != tt.want || len(d.Blocks[0].Spans) != 1 || !d.Blocks[0].Spans[0].Code {
+				t.Errorf("%q after %d saves: %#v", tt.source, i, d.Blocks)
+				break
+			}
+			d = ParseMarkdown(ToMarkdown(d))
+		}
+	}
+}
+
+// Literal punctuation must not turn into emphasis, code, links or images on save.
+func TestMarkdownLiteralInlineRoundTrip(t *testing.T) {
+	for _, source := range []string{`\*literal\*`, `\_中文\_`, `\~\~strike\~\~`, `\[x\](url)`, `\!\[x\](url)`, "\\`code\\`"} {
+		d := ParseMarkdown(source)
+		want := strings.ReplaceAll(source, `\`, "")
+		for i := 0; i < 3; i++ {
+			if len(d.Blocks) != 1 || d.Blocks[0].Type != BlockParagraph || d.Blocks[0].Text != want || len(d.Blocks[0].Spans) != 0 {
+				t.Errorf("%q after %d saves: %#v", source, i, d.Blocks)
+				break
+			}
+			d = ParseMarkdown(ToMarkdown(d))
+		}
+	}
+}
+
+// Both directions must account for escapes inside the text, not just a leading marker.
+func TestMarkdownEscapedCaretOffsets(t *testing.T) {
+	for _, tt := range []struct {
+		text, source string
+		offsets      []int
+	}{
+		{"1. abc", `1\. abc`, []int{0, 1, 3, 4, 5, 6, 7}},
+		{"12) 中", `12\) 中`, []int{0, 1, 2, 4, 5, 6}},
+		{"# 中", `\# 中`, []int{1, 2, 3, 4}},
+		{"*中*", `\*中\*`, []int{0, 2, 3, 5}},
+	} {
+		b := Block{Type: BlockParagraph, Text: tt.text}
+		m := MapMarkdown(Document{Blocks: []Block{b}})
+		if m.Markdown != tt.source {
+			t.Errorf("source %q want %q", m.Markdown, tt.source)
+			continue
+		}
+		start := m.Blocks[0].TextStart
+		for i, want := range tt.offsets {
+			if got := start + MarkdownSourceOffset(b, i); got != want {
+				t.Errorf("%q text %d => %d want %d", tt.text, i, got, want)
+			}
+			if got := MarkdownTextOffset(b, want-start); got != i {
+				t.Errorf("%q source %d => %d want %d", tt.text, want, got, i)
+			}
+		}
+	}
+}
