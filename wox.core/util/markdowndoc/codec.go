@@ -559,6 +559,7 @@ func markdownInline(value string, spans []Span) string {
 // encodeMarkdownInlineRun wraps one contiguous style run in GFM markers.
 func encodeMarkdownInlineRun(text string, style inlineStyle) string {
 	text = strings.ReplaceAll(text, "\\", "\\\\")
+	text = strings.NewReplacer("*", `\*`, "_", `\_`, "~", `\~`, "[", `\[`, "]", `\]`).Replace(text)
 	if style.code {
 		text = "`" + strings.ReplaceAll(text, "`", "\\`") + "`"
 	}

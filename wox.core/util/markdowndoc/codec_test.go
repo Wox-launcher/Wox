@@ -598,3 +598,19 @@ func TestMarkdownParagraphKeepsBlockMarkerText(t *testing.T) {
 		}
 	}
 }
+
+// A literal metacharacter in the note text stays literal: it is escaped when the note is
+// written, so it does not come back as emphasis, strikethrough or a link.
+func TestMarkdownRoundTripKeepsLiteralMetacharacters(t *testing.T) {
+	for _, text := range []string{"*x*", "_x_", "~~x~~", "[x](y)", "a [b] c"} {
+		document := Document{Blocks: []Block{{Type: BlockParagraph, Text: text}}}
+		markdown := ToMarkdown(document)
+		reparsed := ParseMarkdown(markdown)
+		if len(reparsed.Blocks) != 1 || reparsed.Blocks[0].Text != text {
+			t.Fatalf("%q -> %q -> %#v", text, markdown, reparsed.Blocks)
+		}
+		if len(reparsed.Blocks[0].Spans) != 0 {
+			t.Fatalf("%q -> %q -> spans %#v, want none", text, markdown, reparsed.Blocks[0].Spans)
+		}
+	}
+}
