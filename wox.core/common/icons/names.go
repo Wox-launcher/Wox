@@ -346,6 +346,7 @@ const (
 	UsageTrophy                = "usage.trophy"
 	UsageMedal                 = "usage.medal"
 	BrandLMStudio              = "brand.lmstudio"
+	BrandRapidMLX              = "brand.rapidmlx"
 	RuntimePython              = "runtime.python"
 	RuntimeNodejs              = "runtime.nodejs"
 	RuntimeScript              = "runtime.script"

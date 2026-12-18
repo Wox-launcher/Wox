@@ -24,6 +24,7 @@ const (
 )
 
 const ProviderNameLMStudio ProviderName = "lmstudio"
+const ProviderNameRapidMLX ProviderName = "rapid-mlx"
 
 // IsInstalledCLI identifies providers that reuse a locally authenticated command.
 func (p ProviderName) IsInstalledCLI() bool {
