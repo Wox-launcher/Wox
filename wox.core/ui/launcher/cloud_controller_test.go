@@ -40,11 +40,13 @@ type cloudFakeService struct {
 	release <-chan struct{}
 	pathSel string
 
-	cleanupCalls int
-	cleanupErr   error
-	clearErr     error
-	blobStatsErr error
-	blobStats    cloudsync.BlobLocalCacheStats
+	cleanupCalls   int
+	cleanupErr     error
+	clearErr       error
+	blobUsageCalls int
+	blobUsage      cloudsync.BlobUsageResponse
+	blobStatsErr   error
+	blobStats      cloudsync.BlobLocalCacheStats
 }
 
 func (f *cloudFakeService) operation(path string) {
@@ -77,11 +79,16 @@ func (f *cloudFakeService) BillingPlan(_ context.Context, _ string) (account.Bil
 }
 
 func (f *cloudFakeService) CloudBlobUsage(_ context.Context, _ string, _ bool) (cloudsync.BlobUsageResponse, cloudsync.BlobLocalCacheStats, error) {
+	f.mu.Lock()
+	f.blobUsageCalls++
+	usage := f.blobUsage
 	stats := f.blobStats
+	err := f.blobStatsErr
+	f.mu.Unlock()
 	if stats.LimitBytes == 0 {
 		stats.LimitBytes = cloudsync.DefaultBlobCacheMaxBytes
 	}
-	return cloudsync.BlobUsageResponse{}, stats, f.blobStatsErr
+	return usage, stats, err
 }
 
 func (f *cloudFakeService) CleanupCloudBlobs(_ context.Context, _ string, _ cloudsync.BlobCleanupScope, _ string) (int, error) {
@@ -659,4 +666,181 @@ func TestCloudControllerStorageDialogLifecycle(t *testing.T) {
 	if storageProps.CloseLabel != "Close" {
 		t.Fatalf("expected CloseLabel from ui_close, got %q", storageProps.CloseLabel)
 	}
+}
+
+func TestCloudStorageHiddenForIneligibleAndLegacyFreeAccounts(t *testing.T) {
+	t.Run("legacy_free skips blob usage fetch, keeps devices, clears stale blob state, and hides section", func(t *testing.T) {
+		deps, _ := newCloudControllerDeps()
+		c := newCloudSettingsController(deps)
+		c.language = &languageCatalog{}
+		c.blobLoaded = true
+		c.blobError = "stale error"
+		c.storageDialogOpen = true
+
+		service := &cloudFakeService{
+			account: account.Status{
+				LoggedIn:     true,
+				Email:        "legacy@example.com",
+				SyncEligible: true,
+				Plan:         "free",
+				Entitlement:  &account.Entitlement{Status: account.EntitlementStatusLegacyFree},
+			},
+			devices: cloudsync.CloudSyncDeviceListResponse{
+				DeviceCount: 1,
+				Devices:     []cloudsync.CloudSyncDevice{{DeviceID: "dev-1", DeviceName: "Mac"}},
+			},
+			blobStatsErr: errors.New("blob_not_eligible"),
+		}
+
+		c.ReloadCloudSync(context.Background(), service, "session", nil, true)
+		snap := c.Snapshot()
+		if service.blobUsageCalls != 0 {
+			t.Fatalf("expected CloudBlobUsage not called for legacy_free, got %d", service.blobUsageCalls)
+		}
+		if len(snap.Devices.Devices) != 1 || snap.Devices.DeviceCount != 1 {
+			t.Fatalf("expected devices preserved for legacy_free, got %+v", snap.Devices)
+		}
+		if snap.BlobLoaded || snap.BlobError != "" || snap.StorageDialogOpen {
+			t.Fatalf("expected stale blob state cleared, got loaded=%v err=%q dialog=%v", snap.BlobLoaded, snap.BlobError, snap.StorageDialogOpen)
+		}
+
+		props := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
+		if props.Visible {
+			t.Fatalf("expected Cloud Storage hidden for legacy_free, got %+v", props)
+		}
+	})
+
+	t.Run("none skips blob usage fetch and hides section", func(t *testing.T) {
+		deps, _ := newCloudControllerDeps()
+		c := newCloudSettingsController(deps)
+		c.language = &languageCatalog{}
+
+		service := &cloudFakeService{
+			account: account.Status{
+				LoggedIn:     true,
+				Email:        "none@example.com",
+				SyncEligible: false,
+				Plan:         "free",
+				Entitlement:  &account.Entitlement{Status: account.EntitlementStatusNone},
+			},
+		}
+
+		c.ReloadCloudSync(context.Background(), service, "session", nil, true)
+		snap := c.Snapshot()
+		if service.blobUsageCalls != 0 {
+			t.Fatalf("expected CloudBlobUsage not called for none, got %d", service.blobUsageCalls)
+		}
+		props := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
+		if props.Visible {
+			t.Fatalf("expected Cloud Storage hidden for none, got %+v", props)
+		}
+	})
+
+	t.Run("expired outside grace probes blob usage, ignores error, and hides section", func(t *testing.T) {
+		deps, _ := newCloudControllerDeps()
+		c := newCloudSettingsController(deps)
+		c.language = &languageCatalog{}
+
+		service := &cloudFakeService{
+			account: account.Status{
+				LoggedIn:     true,
+				Email:        "expired@example.com",
+				SyncEligible: false,
+				Plan:         "free",
+				Entitlement:  &account.Entitlement{Status: account.EntitlementStatusExpired},
+			},
+			blobStatsErr: errors.New("blob_not_eligible"),
+		}
+
+		c.ReloadCloudSync(context.Background(), service, "session", nil, true)
+		snap := c.Snapshot()
+		if service.blobUsageCalls != 1 {
+			t.Fatalf("expected CloudBlobUsage probed once for expired, got %d", service.blobUsageCalls)
+		}
+		if snap.BlobLoaded || snap.BlobError != "" {
+			t.Fatalf("expected no BlobLoaded/BlobError for expired outside grace, got loaded=%v err=%q", snap.BlobLoaded, snap.BlobError)
+		}
+		props := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
+		if props.Visible {
+			t.Fatalf("expected Cloud Storage hidden for expired outside grace, got %+v", props)
+		}
+	})
+
+	t.Run("expired inside grace loads read-only storage with grace banner", func(t *testing.T) {
+		deps, _ := newCloudControllerDeps()
+		c := newCloudSettingsController(deps)
+		c.language = &languageCatalog{
+			translations: map[string]string{
+				"ui_cloud_storage_grace_banner": "Grace {days} days",
+			},
+		}
+		graceExp := time.Now().Add(10 * 24 * time.Hour).UnixMilli()
+		service := &cloudFakeService{
+			account: account.Status{
+				LoggedIn:     true,
+				Email:        "grace@example.com",
+				SyncEligible: false,
+				Plan:         "free",
+				Entitlement:  &account.Entitlement{Status: account.EntitlementStatusExpired},
+			},
+			blobUsage: cloudsync.BlobUsageResponse{
+				Plan:           cloudsync.BlobPlanExpiredGrace,
+				GraceExpiresAt: &graceExp,
+				QuotaBytes:     1024 * 1024 * 1024,
+				MaxObjects:     3000,
+			},
+		}
+
+		c.ReloadCloudSync(context.Background(), service, "session", nil, true)
+		snap := c.Snapshot()
+		if !snap.BlobLoaded || snap.BlobError != "" {
+			t.Fatalf("expected BlobLoaded=true and empty BlobError for expired_grace, got loaded=%v err=%q", snap.BlobLoaded, snap.BlobError)
+		}
+		props := c.cloudStorageViewProps(settingsSnapshot{cloud: snap}, 1)
+		if !props.Visible || !props.Eligible || props.GraceBanner == "" {
+			t.Fatalf("expected visible eligible Cloud Storage with grace banner, got %+v", props)
+		}
+	})
+
+	t.Run("active_pass, active_subscription, trial visible; legacy server free plan hidden", func(t *testing.T) {
+		deps, _ := newCloudControllerDeps()
+		c := newCloudSettingsController(deps)
+		c.language = &languageCatalog{}
+
+		for _, status := range []account.EntitlementStatusKind{
+			account.EntitlementStatusActivePass,
+			account.EntitlementStatusActiveSubscription,
+			account.EntitlementStatusTrial,
+		} {
+			snap := settingsSnapshot{
+				cloud: cloudSettingsSnapshot{
+					Account: cloudAccountStatus{
+						LoggedIn:     true,
+						SyncEligible: true,
+						Plan:         "pro",
+						Entitlement:  &cloudEntitlement{Status: status},
+					},
+				},
+			}
+			props := c.cloudStorageViewProps(snap, 1)
+			if !props.Visible || !props.Eligible {
+				t.Fatalf("expected visible eligible Cloud Storage for %q, got %+v", status, props)
+			}
+		}
+
+		legacyServerFree := settingsSnapshot{
+			cloud: cloudSettingsSnapshot{
+				Account: cloudAccountStatus{
+					LoggedIn:     true,
+					SyncEligible: true,
+					Plan:         "free",
+					Entitlement:  nil,
+				},
+			},
+		}
+		props := c.cloudStorageViewProps(legacyServerFree, 1)
+		if props.Visible {
+			t.Fatalf("expected Cloud Storage hidden when Entitlement is nil and Plan is free, got %+v", props)
+		}
+	})
 }
