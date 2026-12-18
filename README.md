@@ -62,12 +62,12 @@ https://github.com/user-attachments/assets/15ad1370-bbc0-4f96-8729-56fcc769c41c
     <td width="50%" valign="top">
       <strong>Clipboard &amp; screenshot history with OCR</strong>
       <p>Type <code>cb</code> or <code>screenshot</code> to search copied links, text, and images—even text inside images via OCR—then press <kbd>Enter</kbd> to paste directly.</p>
-      <img src="./screenshots/readme-clipboard.webp" alt="Clipboard history with an image preview, OCR badge, and direct paste action">
+      <img src="./screenshots/readme-clipboard.webp" alt="Clipboard history showing images, text, and a rich link preview card for GitHub">
     </td>
     <td width="50%" valign="top">
       <strong>Bring-your-own-key AI chat</strong>
       <p>Type <code>chat</code> to talk to OpenAI, Claude, Gemini, DeepSeek, or local models—use <code>/</code> for skills and <code>@</code> to attach files or invoke plugins.</p>
-      <img src="./screenshots/readme-chat.webp" alt="Wox AI chat with controls to choose models, skills, plugins, or file attachments">
+      <img src="./screenshots/readme-chat.webp" alt="Wox AI chat answering a live weather query for London with formatted Markdown">
     </td>
   </tr>
   <tr>
