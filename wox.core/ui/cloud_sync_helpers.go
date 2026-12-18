@@ -130,7 +130,7 @@ func ensureSyncBootstrapAllowed(ctx context.Context) error {
 	if accountService != nil {
 		accountStatus = accountService.Status(ctx)
 	}
-	if accountService == nil || !accountStatus.LoggedIn {
+	if accountService == nil || !accountStatus.HasActiveSession() {
 		return fmt.Errorf("account is not logged in")
 	}
 	if !accountStatus.SyncEligible {
@@ -154,7 +154,7 @@ func startCloudSyncManagerIfSyncEnabled(ctx context.Context, service *cloudsync.
 		return
 	}
 	accountStatus := accountService.Status(ctx)
-	if !accountStatus.LoggedIn || !accountStatus.SyncEligible || !accountStatus.SyncEnabled {
+	if !accountStatus.HasActiveSession() || !accountStatus.SyncEligible || !accountStatus.SyncEnabled {
 		return
 	}
 	if service.KeyManager == nil || !service.KeyManager.GetStatus(ctx).Available {

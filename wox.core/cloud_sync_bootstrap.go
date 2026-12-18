@@ -107,7 +107,7 @@ func cloudSyncAutoSyncAllowedFromAccount(ctx context.Context) bool {
 		return false
 	}
 	status := accountService.Status(ctx)
-	if !status.LoggedIn || !status.SyncEligible || !status.SyncEnabled {
+	if !status.HasActiveSession() || !status.SyncEligible || !status.SyncEnabled {
 		return false
 	}
 	// Servers older than the entitlement rollout only report the plan name.

@@ -1274,7 +1274,7 @@
   "ui_cloud_sync_account_error_exists": "This email is already registered. Please sign in instead.",
   "ui_cloud_sync_account_verified": "Verificado",
   "ui_cloud_sync_account_unverified": "Não verificado",
-  "ui_cloud_sync_account_session_expired": "Sessão expirada",
+  "ui_cloud_sync_account_session_expired": "Sessão expirada. Entre novamente.",
   "ui_cloud_sync_account_resend": "Reenviar verificação",
   "ui_cloud_sync_account_verify": "Verificar e-mail",
   "ui_cloud_sync_account_verify_message": "Enviamos um e-mail com um código de verificação para {0}. Use este código para ativar sua conta.",

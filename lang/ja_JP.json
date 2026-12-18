@@ -1313,7 +1313,7 @@
   "ui_cloud_sync_account_error_exists": "このメールアドレスはすでに登録されています。サインインしてください。",
   "ui_cloud_sync_account_verified": "確認済み",
   "ui_cloud_sync_account_unverified": "未確認",
-  "ui_cloud_sync_account_session_expired": "セッションの有効期限が切れました",
+  "ui_cloud_sync_account_session_expired": "セッションの有効期限が切れました。再度ログインしてください。",
   "ui_cloud_sync_account_resend": "確認メールを再送信",
   "ui_cloud_sync_account_verify": "メールを確認",
   "ui_cloud_sync_account_verify_message": "確認コードを含むメールを {0} に送信しました。このコードを使用してアカウントを有効化してください。",

@@ -1313,7 +1313,7 @@
   "ui_cloud_sync_account_error_exists": "이 이메일은 이미 등록되어 있습니다. 대신 로그인하세요.",
   "ui_cloud_sync_account_verified": "인증됨",
   "ui_cloud_sync_account_unverified": "미인증",
-  "ui_cloud_sync_account_session_expired": "세션이 만료되었습니다",
+  "ui_cloud_sync_account_session_expired": "세션이 만료되었습니다. 다시 로그인해 주세요.",
   "ui_cloud_sync_account_resend": "인증 메일 다시 보내기",
   "ui_cloud_sync_account_verify": "이메일 인증",
   "ui_cloud_sync_account_verify_message": "{0}으로 인증 코드가 포함된 이메일을 보냈습니다. 이 코드를 사용하여 계정을 활성화하세요.",

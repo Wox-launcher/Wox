@@ -319,6 +319,35 @@ func cloudCanManageBilling(status cloudAccountStatus) bool {
 	return strings.EqualFold(status.Plan, "pro")
 }
 
+// cloudAccountHasActiveBlobEntitlement reports whether the account currently has active blob storage access.
+// Legacy free, expired, and unentitled accounts do not have active blob storage even if settings sync is eligible.
+func cloudAccountHasActiveBlobEntitlement(status cloudAccountStatus) bool {
+	if !status.LoggedIn || !status.SyncEligible {
+		return false
+	}
+	if status.Entitlement != nil {
+		switch status.Entitlement.Status {
+		case account.EntitlementStatusActivePass, account.EntitlementStatusActiveSubscription, account.EntitlementStatusTrial:
+			return true
+		default:
+			return false
+		}
+	}
+	return !strings.EqualFold(strings.TrimSpace(status.Plan), "free")
+}
+
+// cloudAccountShouldFetchBlobUsage reports whether CloudBlobUsage should be queried for the account.
+// Expired accounts are still probed so read-only expired_grace accounts can view and recover attachments.
+func cloudAccountShouldFetchBlobUsage(status cloudAccountStatus) bool {
+	if !status.LoggedIn {
+		return false
+	}
+	if cloudAccountHasActiveBlobEntitlement(status) {
+		return true
+	}
+	return status.Entitlement != nil && status.Entitlement.Status == account.EntitlementStatusExpired
+}
+
 // openCloudBilling opens the billing portal, or starts the default checkout when there is no portal yet.
 func (c *cloudSettingsController) openCloudBilling() {
 	if cloudCanManageBilling(c.Account()) {

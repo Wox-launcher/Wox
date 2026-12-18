@@ -450,7 +450,7 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if err == nil {
 			syncStatus = cloudSyncStatusFromContract(loadedStatus)
 		}
-		if accountStatus.LoggedIn {
+		if accountStatus.LoggedIn && !accountStatus.SessionExpired {
 			if accountStatus.SyncEligible {
 				loadedDevices, err := service.CloudDevices(timeoutCtx, sessionID)
 				devicesErr = err
@@ -458,8 +458,8 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 					deviceList = cloudDeviceListFromContract(loadedDevices)
 				}
 			}
-			// Always check blob usage when logged in so expired_grace accounts can view/recover attachments.
-			if accountStatus.SyncEligible || (accountStatus.Entitlement != nil && accountStatus.Entitlement.Status == account.EntitlementStatusExpired) {
+			// Probe blob usage only for active blob entitlements or expired accounts (which may be in read-only expired_grace).
+			if cloudAccountShouldFetchBlobUsage(accountStatus) {
 				loadedUsage, loadedCache, err := service.CloudBlobUsage(timeoutCtx, sessionID, false)
 				blobErr = err
 				blobCache = loadedCache
@@ -508,40 +508,49 @@ func (c *cloudSettingsController) ReloadCloudSync(ctx context.Context, service c
 		if statusErr == nil {
 			c.sync = syncStatus
 		}
-		if !accountStatus.LoggedIn || (prevEmail != "" && accountStatus.Email != prevEmail) {
+		if !accountStatus.LoggedIn || accountStatus.SessionExpired || (prevEmail != "" && accountStatus.Email != prevEmail) {
 			c.storageDialogOpen = false
 			c.pendingCleanupPluginID = ""
 			c.pendingCleanupName = ""
 			c.pendingCleanupAccountEmail = ""
 		}
-		if !accountStatus.LoggedIn {
+		if !accountStatus.LoggedIn || accountStatus.SessionExpired {
 			c.devices = cloudDeviceList{}
 			c.plugins = nil
 			c.blobUsage = cloudsync.BlobUsageResponse{}
 			c.blobLoaded = false
 			c.blobError = ""
-		} else if !accountStatus.SyncEligible && (blobErr != nil || blobUsage.Plan != cloudsync.BlobPlanExpiredGrace) {
-			c.devices = cloudDeviceList{}
-			c.blobUsage = cloudsync.BlobUsageResponse{}
-			c.blobLoaded = false
-			c.blobError = ""
 		} else {
-			if accountStatus.SyncEligible && devicesErr == nil {
-				c.devices = deviceList
-			} else if !accountStatus.SyncEligible {
+			if accountStatus.SyncEligible {
+				if devicesErr == nil {
+					c.devices = deviceList
+				}
+			} else {
 				c.devices = cloudDeviceList{}
 			}
-			c.blobCache = blobCache
-			if blobErr == nil {
-				c.blobUsage = blobUsage
-				c.blobLoaded = true
+			hasActiveBlob := cloudAccountHasActiveBlobEntitlement(accountStatus)
+			isGraceReadonly := !hasActiveBlob && accountStatus.Entitlement != nil && accountStatus.Entitlement.Status == account.EntitlementStatusExpired && blobErr == nil && blobUsage.Plan == cloudsync.BlobPlanExpiredGrace
+			if !hasActiveBlob && !isGraceReadonly {
+				c.blobUsage = cloudsync.BlobUsageResponse{}
+				c.blobLoaded = false
 				c.blobError = ""
+				c.storageDialogOpen = false
+				c.pendingCleanupPluginID = ""
+				c.pendingCleanupName = ""
+				c.pendingCleanupAccountEmail = ""
 			} else {
-				util.GetLogger().Warn(ctx, "failed to load cloud blob usage: "+blobErr.Error())
-				c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+				c.blobCache = blobCache
+				if blobErr == nil {
+					c.blobUsage = blobUsage
+					c.blobLoaded = true
+					c.blobError = ""
+				} else {
+					util.GetLogger().Warn(ctx, "failed to load cloud blob usage: "+blobErr.Error())
+					c.blobError = c.translateBlobError("i18n:ui_cloud_storage_error_load")
+				}
 			}
 		}
-		if accountStatus.LoggedIn && pluginsErr == nil {
+		if accountStatus.LoggedIn && !accountStatus.SessionExpired && pluginsErr == nil {
 			c.plugins = plugins
 		}
 		c.loaded = accountErr == nil && statusErr == nil

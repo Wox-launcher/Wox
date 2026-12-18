@@ -1,6 +1,11 @@
-<h1 align="center"><img src="./www/docs/public/logo.png" width="26" height="26" alt=""> Wox</h1>
+<h1 align="center"><img src="./www/docs/public/logo.png" width="28" height="28" alt=""> Wox</h1>
 
 <p align="center"><strong>Your desktop, one shortcut away.</strong></p>
+
+<p align="center">
+  An open-source, cross-platform alternative to Raycast and Alfred for <strong>Windows</strong>, <strong>macOS</strong>, and <strong>Linux</strong>.<br>
+  Native GPU rendering · ~150 MB typical memory · 100+ plugins with WebAssembly sandboxing
+</p>
 
 <p align="center">
   <a href="https://trendshift.io/repositories/746?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-746" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/746" alt="Wox on Trendshift" width="168" height="37"/></a>
@@ -12,90 +17,106 @@
   <a href="https://github.com/Wox-launcher/Wox/releases"><img src="https://img.shields.io/github/downloads/Wox-launcher/Wox/total.svg" alt="Downloads"></a>
 </p>
 
-<p align="center">A native, open-source launcher for Windows, macOS, and Linux.</p>
-
 <p align="center">
   <strong><a href="https://github.com/Wox-launcher/Wox/releases/latest">Download Wox</a></strong> ·
-  <a href="https://www.woxlauncher.com/store/plugins">Explore plugins</a> ·
+  <a href="#install">Quick install</a> ·
+  <a href="https://www.woxlauncher.com/store/plugins">Explore 100+ plugins</a> ·
   <a href="https://www.woxlauncher.com/">Documentation</a>
 </p>
 
 <p align="center">
-  <img src="./screenshots/readme-launcher.webp" width="840" alt="Wox showing matching plugin projects for the query wox in a snow-topped launcher">
+  <strong>English</strong> · <a href="./README.zh_CN.md">简体中文</a> · <a href="./README.ja_JP.md">日本語</a>
 </p>
-
-## Try it in 30 seconds
-
-Open Wox and type `time in new york` to check the local time before a call. Press <kbd>Enter</kbd> to copy the result.
-
-<p align="center">
-  <img src="./screenshots/readme-time.webp" width="840" alt="Wox showing the current time in New York and its UTC offset">
-</p>
-
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Find and preview images</strong>
-      <p>Type <code>f *.jpeg</code> and use the arrow keys to preview each match.</p>
-      <img src="./screenshots/readme-file-preview.webp" alt="JPEG search results with a preview of the selected blue wallpaper">
-    </td>
-    <td width="50%" valign="top">
-      <strong>Start an AI chat</strong>
-      <p>Once you’ve set up an AI provider, type <code>chat</code> and ask a question.</p>
-      <img src="./screenshots/readme-chat.webp" alt="A new Wox chat with controls to select a model or attach a file">
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Launch an app</strong>
-      <p>Type <code>app</code> to search only applications, then press Enter to open one.</p>
-      <img src="./screenshots/readme-app.webp" alt="Wox showing CPU and memory usage for running apps on macOS">
-    </td>
-    <td width="50%" valign="top">
-      <strong>Find an emoji</strong>
-      <p>Type <code>emoji</code> to browse the grid, or try <code>emoji smile</code> to narrow it down.</p>
-      <img src="./screenshots/readme-emoji.webp" alt="Wox emoji picker with frequently used emoji above the full grid">
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Find something you copied</strong>
-      <p>Type <code>cb</code> to browse recent images, links, and text. Press Enter to paste.</p>
-      <img src="./screenshots/readme-clipboard.webp" alt="Clipboard history with a preview of a copied image">
-    </td>
-    <td width="50%" valign="top">
-      <strong>Reuse a screenshot</strong>
-      <p>Type <code>screenshot</code> to preview recent captures. Press Enter to copy one.</p>
-      <img src="./screenshots/readme-screenshots.webp" alt="Wox showing recent captures and a preview of the selected screenshot">
-    </td>
-  </tr>
-</table>
-
-## Homepage widgets
-
-Check a teammate’s local time, pause your music, or scan Hacker News before you type a query. Search for `widgets` in Wox to [customize your homepage](https://www.woxlauncher.com/blog/homepage-widgets).
 
 <p align="center">
   <img src="./screenshots/readme-widgets.webp" width="840" alt="Wox homepage with stock charts, music controls, AI usage gauges, a world clock, and Hacker News">
 </p>
 
-## Extend Wox with plugins
-
-Plugins bring your tools into Wox with searchable results, previews, and keyboard actions. Type `wpm install` to explore the [plugin store](https://www.woxlauncher.com/store/plugins).
-
-**Look for the green Sandboxed shield.** These plugins run in Wox’s built-in WebAssembly sandbox with no direct access to your files or network by default. Before installing, you can review required permissions and choose which optional ones to grant.
-
-For example, the [GitHub plugin](https://github.com/Wox-launcher/Wox.Plugin.Github) can fetch issues from `api.github.com` and write a link to your clipboard. Wox blocks requests to domains outside the plugin’s allowed list.
-
 <p align="center">
-  <img src="./screenshots/readme-github-issues.webp" width="720" alt="The GitHub plugin in Wox showing assigned issues and actions to reply, copy a link, or close an issue">
+  <sub>Customize your start page with live <a href="https://www.woxlauncher.com/blog/homepage-widgets.html">Homepage Widgets</a> — check stocks, media, AI usage, world clocks, or Hacker News before you even type.</sub>
 </p>
 
-Open a sandboxed plugin’s **Privacy** settings to review allowed domains and revoke access to websites or folders you added.
+## Why Wox
 
-[How the sandbox works](https://www.woxlauncher.com/blog/wasm-plugins.html) · [Build your own plugin](https://www.woxlauncher.com/development/)
+- **True cross-platform, native speed** — One consistent keyboard-first launcher across Windows, macOS, and Linux, built with native GPU rendering (~150 MB typical memory, no Electron overhead).
+- **Live Homepage Widgets** — Pin a customizable grid of live cards (stocks, system load, media controls, AI usage gauges, world clocks, and third-party plugin cards) right above your frequent results.
+- **Power tools built in, no paywalls** — Search 2M+ files with native previews, browse clipboard & screenshot history with OCR, run an interactive terminal inline, and chat with any AI model using your own keys.
+- **100+ plugins with a WebAssembly sandbox** — Review every domain and capability a sandboxed plugin can access before installing, with on-demand execution and per-plugin CPU/memory monitoring.
+
+## See Wox in action
+
+https://github.com/user-attachments/assets/15ad1370-bbc0-4f96-8729-56fcc769c41c
+
+## Everyday workflows
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Search 2M+ files with native preview</strong>
+      <p>Type <code>f *.jpeg</code> and arrow through matches with instant previews for images, PDFs, audio, and video.</p>
+      <img src="./screenshots/readme-file-preview.webp" alt="Instant search across 2.39 million files with a live preview of the selected wallpaper">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Run an interactive terminal inline</strong>
+      <p>Type <code>&gt; htop</code> (or Bash, Zsh, PowerShell, Python, Node) to run live sessions right in the preview pane with saved history.</p>
+      <img src="./screenshots/interactive_shell.webp" alt="Interactive htop terminal session running live inside the Wox preview pane">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Clipboard &amp; screenshot history with OCR</strong>
+      <p>Type <code>cb</code> or <code>screenshot</code> to search copied links, text, and images—even text inside images via OCR—then press <kbd>Enter</kbd> to paste directly.</p>
+      <img src="./screenshots/readme-clipboard.webp" alt="Clipboard history showing images, text, and a rich link preview card for GitHub">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Bring-your-own-key AI chat</strong>
+      <p>Type <code>chat</code> to talk to OpenAI, Claude, Gemini, DeepSeek, or local models—use <code>/</code> for skills and <code>@</code> to attach files or invoke plugins.</p>
+      <img src="./screenshots/readme-chat.webp" alt="Wox AI chat answering a live weather query for London with formatted Markdown">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Launch &amp; monitor apps</strong>
+      <p>Type <code>app</code> to switch or open apps with live CPU and memory badges, or type <code>time in new york</code> and <code>100 usd to eur</code> for instant answers.</p>
+      <img src="./screenshots/readme-app.webp" alt="Wox showing live CPU and memory usage for running apps on macOS">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Emoji picker &amp; instant utilities</strong>
+      <p>Type <code>emoji</code> for a fast visual grid, alongside built-in calculator, unit &amp; currency converter, and file-dialog Quick Jump.</p>
+      <img src="./screenshots/readme-emoji.webp" alt="Wox emoji picker with frequently used emoji above the full grid">
+    </td>
+  </tr>
+</table>
+
+> **Also built in:** Snippets, Window Management, Screenshot & screen recording with OCR, AI Commands on selected text, and optional end-to-end encrypted Cloud Sync.
+
+## Extend Wox with 100+ sandboxed plugins
+
+Bring your everyday tools—GitHub, 1Password, Obsidian, Todoist, Raindrop.io, Notes, Translate, and more—into one keyboard workflow. Type `wpm install` to browse the [plugin store](https://www.woxlauncher.com/store/plugins).
+
+**Look for the green Sandboxed shield.** Sandboxed plugins run in Wox’s built-in WebAssembly runtime with no direct access to your files, environment variables, or raw network sockets by default. Review required permissions before installing, inspect or revoke allowed domains anytime in **Privacy** settings, and let idle plugins sleep automatically to save memory.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Rich plugin workflows</strong>
+      <p>Search GitHub issues, inspect Markdown previews, and reply or close issues from the keyboard—while Wox enforces the plugin’s allowed domains.</p>
+      <img src="./screenshots/readme-github-issues.webp" alt="The GitHub plugin in Wox showing assigned issues and actions to reply, copy a link, or close an issue">
+    </td>
+    <td width="50%" valign="top">
+      <strong>Visible permissions &amp; resource control</strong>
+      <p>Spot sandboxed WASM plugins by the green shield, monitor live CPU and memory per plugin, and stop idle processes automatically.</p>
+      <img src="./screenshots/plugin_processes.png" alt="Wox Plugin Processes settings showing the green Sandboxed shield, per-plugin CPU and memory usage, and idle exit timeout">
+    </td>
+  </tr>
+</table>
+
+Build plugins in **Rust (WebAssembly)**, **Node.js**, or **Python**:
+[How the sandbox works](https://www.woxlauncher.com/blog/wasm-plugins.html) · [Explore 100+ plugins](https://www.woxlauncher.com/store/plugins) · [Build your own plugin](https://www.woxlauncher.com/development/)
 
 ## Themes
+
+Choose from **22+ themes**—dark, light, translucent glass, and custom borders—or craft your own.
 
 <p align="center">
   <img src="./screenshots/readme-theme-green.webp" width="31.5%" alt="Dark green theme with mint borders">
@@ -105,17 +126,11 @@ Open a sandboxed plugin’s **Privacy** settings to review allowed domains and r
 
 [Browse themes](https://www.woxlauncher.com/store/themes)
 
-## See Wox in action
-
-https://github.com/user-attachments/assets/15ad1370-bbc0-4f96-8729-56fcc769c41c
-
 ## Install
 
-[**Download Wox for Windows, macOS, or Linux**](https://github.com/Wox-launcher/Wox/releases/latest) · Latest: v2.5.2 · Dec 2026
+[**Download the latest release for Windows, macOS, or Linux**](https://github.com/Wox-launcher/Wox/releases/latest) · Latest: v2.5.2 · Dec 2026
 
-Wox is an open-source alternative to Raycast and Alfred. It uses native GPU rendering on all three platforms and typically uses around 150 MB of memory in everyday use.
-
-<details><summary>Install with a package manager</summary>
+### Package managers
 
 | Platform | Method | Command |
 | --- | --- | --- |
@@ -124,8 +139,6 @@ Wox is an open-source alternative to Raycast and Alfred. It uses native GPU rend
 | Windows | Scoop | `scoop install extras/wox` |
 | Windows | Chocolatey | `choco install wox` |
 | Arch Linux | AUR | `yay -S wox-bin` |
-
-</details>
 
 <details><summary>Install with a script</summary>
 

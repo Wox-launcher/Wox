@@ -123,10 +123,17 @@ func (m *Manager) scheduleDynamicSnapshotRefreshes(pending []pendingSnapshotRefr
 	}
 	for _, pluginID := range order {
 		items := grouped[pluginID]
+		m.snapshotRefreshWG.Add(1)
 		util.Go(util.NewTraceContext(), "refresh dynamic snapshots", func() {
+			defer m.snapshotRefreshWG.Done()
 			m.refreshDynamicSnapshotGroup(util.NewTraceContext(), items[0].pluginInstance, items)
 		})
 	}
+}
+
+// waitDynamicSnapshotRefreshes blocks until all scheduled background snapshot refresh goroutines exit.
+func (m *Manager) waitDynamicSnapshotRefreshes() {
+	m.snapshotRefreshWG.Wait()
 }
 
 func (m *Manager) refreshDynamicSnapshotGroup(ctx context.Context, inst *Instance, pending []pendingSnapshotRefresh) {

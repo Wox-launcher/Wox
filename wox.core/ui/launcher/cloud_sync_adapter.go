@@ -682,13 +682,8 @@ func (c *cloudSettingsController) cloudStorageViewProps(snapshot settingsSnapsho
 	theme := snapshot.palette
 
 	isGraceReadonly := snapshot.cloud.BlobLoaded && snapshot.cloud.BlobUsage.Plan == cloudsync.BlobPlanExpiredGrace
-	if !snapshot.cloud.Account.SyncEligible && !isGraceReadonly {
-		return launcherview.CloudStorageProps{
-			Visible:          true,
-			Eligible:         false,
-			SectionLabel:     c.language.translate("i18n:ui_cloud_storage_title"),
-			IneligiblePrompt: c.language.translate("i18n:ui_cloud_storage_ineligible"),
-		}
+	if !cloudAccountHasActiveBlobEntitlement(snapshot.cloud.Account) && !isGraceReadonly {
+		return launcherview.CloudStorageProps{Visible: false}
 	}
 
 	usage := snapshot.cloud.BlobUsage

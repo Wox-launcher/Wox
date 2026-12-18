@@ -150,7 +150,7 @@ func (p *CloudSyncPlugin) resolveSearchableStatus(ctx context.Context) (account.
 		return account.Status{}, cloudsync.ServiceStatus{}, false
 	}
 	accountStatus := accountService.Status(ctx)
-	if !accountStatus.LoggedIn {
+	if !accountStatus.HasActiveSession() {
 		return account.Status{}, cloudsync.ServiceStatus{}, false
 	}
 
@@ -457,6 +457,10 @@ func (p *CloudSyncPlugin) syncNow(ctx context.Context) {
 	util.Go(ctx, "cloud sync manual sync", func() {
 		if accountService := account.GetService(); accountService != nil {
 			accountStatus := accountService.Status(ctx)
+			if !accountStatus.HasActiveSession() {
+				p.notify(ctx, "ui_cloud_sync_account_session_expired")
+				return
+			}
 			autoSync := accountStatus.AutoSyncAllowed || (accountStatus.Entitlement == nil && accountStatus.Plan == "pro")
 			if accountStatus.SyncEligible && accountStatus.SyncEnabled && autoSync {
 				service.StartManager(ctx)
