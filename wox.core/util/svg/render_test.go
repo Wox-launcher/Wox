@@ -2,6 +2,7 @@ package svg
 
 import (
 	"image/color"
+	"math"
 	"testing"
 )
 
@@ -207,5 +208,30 @@ func TestParseColorRejectsUnclosedRGB(t *testing.T) {
 	}
 	if _, err := Render(`<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb("/></svg>`, 10, 10); err == nil {
 		t.Fatal("Render with unclosed rgb( succeeded, want error")
+	}
+}
+
+// A length in an absolute unit is converted to the px the renderer works in. The unit
+// used to be dropped, so width="1in" was read as one unit instead of 96.
+func TestParseLengthConvertsAbsoluteUnits(t *testing.T) {
+	for _, tt := range []struct {
+		raw  string
+		want float64
+	}{
+		{raw: "96", want: 96},
+		{raw: "96px", want: 96},
+		{raw: "1in", want: 96},
+		{raw: "2.54cm", want: 96},
+		{raw: "25.4mm", want: 96},
+		{raw: "72pt", want: 96},
+		{raw: "6pc", want: 96},
+	} {
+		got, err := parseLength(tt.raw)
+		if err != nil {
+			t.Fatalf("parseLength(%q): %v", tt.raw, err)
+		}
+		if math.Abs(got-tt.want) > 0.01 {
+			t.Fatalf("parseLength(%q) = %v, want %v", tt.raw, got, tt.want)
+		}
 	}
 }
