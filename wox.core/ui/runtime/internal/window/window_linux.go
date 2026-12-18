@@ -225,7 +225,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	if run == nil {
 		return nil, errors.New("woxui: Open must be called from Run's start callback or a UI callback on Linux")
 	}
-	// Install before the surface is mapped so the first result resize is instant.
+	// Install before the surface is mapped so the first resize is instant and chrome is absent.
 	ensureHyprlandLayerNoAnim()
 
 	window := &platformWindow{options: options}

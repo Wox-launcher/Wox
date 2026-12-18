@@ -17,7 +17,11 @@ import (
 	"wox/util"
 )
 
-const hyprlandLayerNoAnimRule = "wox-no-layer-anim"
+const (
+	hyprlandLayerNoAnimRule    = "wox-no-layer-anim"
+	hyprlandWindowNoBorderRule = "wox-no-border"
+	hyprlandWindowNoBarRule    = "wox-no-hyprbars"
+)
 
 // linuxHyprlandWindowPolicy uses layer-shell for utility placement and focus.
 func linuxHyprlandWindowPolicy() linuxWindowPolicy {
@@ -35,10 +39,12 @@ var hyprlandLayerRule struct {
 	logOnce  sync.Once
 }
 
-// ensureHyprlandLayerNoAnim stops Hyprland's layer geometry animation for Wox.
-// Omarchy enables the layers animation, so each launcher height change eases
-// for several hundred milliseconds. Theme switches run hyprctl reload, which
-// drops this runtime rule, so the event socket installs it again.
+// ensureHyprlandLayerNoAnim stops Hyprland's layer geometry animation and host
+// window chrome for Wox. Omarchy enables the layers animation, so each launcher
+// height change eases for several hundred milliseconds. Its hyprbars plugin and
+// compositor border also frame the undecorated toplevel Wox uses when GTK layer
+// shell is unavailable. Theme switches run hyprctl reload, which drops these
+// runtime rules, so the event socket installs them again.
 func ensureHyprlandLayerNoAnim() {
 	if !util.IsHyprlandSession() {
 		return
@@ -46,7 +52,7 @@ func ensureHyprlandLayerNoAnim() {
 	startHyprlandLayerRuleWatch()
 	if err := ensureHyprlandLayerNoAnimWith(hyprctlEval); err != nil {
 		hyprlandLayerRule.logOnce.Do(func() {
-			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to disable Hyprland layer animation: %s", err.Error()))
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("failed to install Hyprland runtime rules: %s", err.Error()))
 		})
 	}
 }
@@ -94,11 +100,11 @@ func watchHyprlandConfigReloads() {
 	for {
 		err := readHyprlandConfigReloads(func(reason string) {
 			if restoreErr := restoreHyprlandLayerNoAnim(hyprctlEval); restoreErr != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to restore Hyprland layer animation rule: %s", restoreErr.Error()))
+				util.GetLogger().Warn(ctx, fmt.Sprintf("failed to restore Hyprland runtime rules: %s", restoreErr.Error()))
 				return
 			}
 			if reason == "config reload" {
-				util.GetLogger().Info(ctx, "restored Hyprland layer animation rule after config reload")
+				util.GetLogger().Info(ctx, "restored Hyprland runtime rules after config reload")
 			}
 		})
 		if err != nil && !logged {
@@ -155,26 +161,47 @@ func hyprlandConfigReloaded(line string) bool {
 	return found && name == "configreloaded"
 }
 
-// hyprlandLayerNoAnimScript installs one compositor-side layer rule. The Lua
-// global keeps later Wox processes from appending another no_anim effect.
-// A Hyprland reload drops the global and the rule together.
+// hyprlandLayerNoAnimScript installs the layer animation rule and the window
+// rules that keep host chrome off Wox. Lua globals prevent duplicate effects;
+// a Hyprland reload drops the globals and rules together. Plugin rule fields
+// are only used while that plugin is loaded, because Hyprland validates them
+// when the rule is created.
 func hyprlandLayerNoAnimScript(namespace string) string {
-	return fmt.Sprintf(`if wox_layer_no_anim ~= nil then return "exists" end
-wox_layer_no_anim = hl.layer_rule({ name = %q, match = { namespace = [[%s]] }, no_anim = true })
-return "installed"`, hyprlandLayerNoAnimRule, hyprlandNamespacePattern(namespace))
+	return fmt.Sprintf(`local class = [[%s]]
+if wox_layer_no_anim == nil then
+  wox_layer_no_anim = hl.layer_rule({ name = %q, match = { namespace = [[%s]] }, no_anim = true })
+end
+if wox_no_border == nil then
+  wox_no_border = hl.window_rule({ name = %q, match = { class = class }, border_size = 0, no_shadow = true })
+end
+if wox_no_hyprbars == nil and hl.plugin ~= nil and hl.plugin.hyprbars ~= nil then
+  wox_no_hyprbars = hl.window_rule({ name = %q, match = { class = class }, ["hyprbars:no_bar"] = true })
+end
+return "ready"`, hyprlandClassPattern(util.LinuxDesktopAppID, util.LinuxDesktopWMClass), hyprlandLayerNoAnimRule, hyprlandNamespacePattern(namespace), hyprlandWindowNoBorderRule, hyprlandWindowNoBarRule)
 }
 
 // hyprlandNamespacePattern anchors a layer namespace for Hyprland's RE2 match.
 func hyprlandNamespacePattern(namespace string) string {
+	return "^" + hyprlandEscapePattern(namespace) + "$"
+}
+
+// hyprlandClassPattern anchors an alternation of Wayland app id and X11 WM class.
+func hyprlandClassPattern(classes ...string) string {
+	escaped := make([]string, 0, len(classes))
+	for _, class := range classes {
+		escaped = append(escaped, hyprlandEscapePattern(class))
+	}
+	return "^(" + strings.Join(escaped, "|") + ")$"
+}
+
+func hyprlandEscapePattern(value string) string {
 	var pattern strings.Builder
-	pattern.WriteByte('^')
-	for _, r := range namespace {
+	for _, r := range value {
 		if strings.ContainsRune(`\.+*?()|[]{}^$`, r) {
 			pattern.WriteByte('\\')
 		}
 		pattern.WriteRune(r)
 	}
-	pattern.WriteByte('$')
 	return pattern.String()
 }
 

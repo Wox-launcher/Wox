@@ -12,14 +12,23 @@ import (
 
 func TestHyprlandLayerNoAnimScriptMatchesDesktopID(t *testing.T) {
 	script := hyprlandLayerNoAnimScript(util.LinuxDesktopAppID)
-	if !strings.Contains(script, `namespace = [[^io\.github\.WoxLauncher\.Wox$]]`) {
-		t.Fatalf("script missing anchored namespace:\n%s", script)
+	if got := hyprlandClassPattern(util.LinuxDesktopAppID, util.LinuxDesktopWMClass); got != `^(io\.github\.WoxLauncher\.Wox|wox)$` {
+		t.Fatalf("class pattern = %q", got)
 	}
-	if !strings.Contains(script, `name = "wox-no-layer-anim"`) || !strings.Contains(script, "no_anim = true") {
-		t.Fatalf("script missing named no_anim rule:\n%s", script)
-	}
-	if !strings.Contains(script, `if wox_layer_no_anim ~= nil then return "exists" end`) {
-		t.Fatalf("script missing compositor-side guard:\n%s", script)
+	for _, want := range []string{
+		`if wox_layer_no_anim == nil then`,
+		`namespace = [[^io\.github\.WoxLauncher\.Wox$]]`,
+		`name = "wox-no-layer-anim"`,
+		`no_anim = true`,
+		`name = "wox-no-border"`,
+		`border_size = 0, no_shadow = true`,
+		`if wox_no_hyprbars == nil and hl.plugin ~= nil and hl.plugin.hyprbars ~= nil then`,
+		`name = "wox-no-hyprbars"`,
+		`["hyprbars:no_bar"] = true`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("script missing %q:\n%s", want, script)
+		}
 	}
 }
 
