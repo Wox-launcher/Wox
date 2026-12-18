@@ -198,3 +198,14 @@ func TestRenderStyleSheetCascade(t *testing.T) {
 		})
 	}
 }
+
+func TestParseColorRejectsUnclosedRGB(t *testing.T) {
+	for _, raw := range []string{"rgb(", "rgba(", "rgb(1,2,34", "rgba(1,2,3,0.5"} {
+		if _, err := parseColor(raw); err == nil {
+			t.Fatalf("parseColor(%q) succeeded, want error", raw)
+		}
+	}
+	if _, err := Render(`<svg viewBox="0 0 10 10"><rect width="10" height="10" fill="rgb("/></svg>`, 10, 10); err == nil {
+		t.Fatal("Render with unclosed rgb( succeeded, want error")
+	}
+}
