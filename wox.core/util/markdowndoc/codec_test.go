@@ -681,3 +681,49 @@ func TestMarkdownRoundTripKeepsUnderline(t *testing.T) {
 		}
 	}
 }
+
+// Splitting a paragraph around an image must retain styles and restart text offsets.
+func TestMarkdownUnderlineAroundImage(t *testing.T) {
+	for _, source := range []string{
+		"<u>左</u>![pic](https://example.com/i.png)<u>右</u>尾",
+		"<u>左![pic](https://example.com/i.png)右</u>尾",
+	} {
+		doc := ParseMarkdown(source)
+		for pass := 0; pass < 2; pass++ {
+			var blocks []Block
+			for _, block := range doc.Blocks {
+				if !noteBlankParagraph(block) {
+					blocks = append(blocks, block)
+				}
+			}
+			if len(blocks) != 3 || blocks[1].Type != BlockImage || blocks[0].Text != "左" || blocks[2].Text != "右尾" {
+				t.Fatalf("%q: unexpected blocks %#v", source, blocks)
+			}
+			for _, i := range []int{0, 2} {
+				if spans := blocks[i].Spans; len(spans) != 1 || spans[0] != (Span{Start: 0, End: 1, Underline: true}) {
+					t.Errorf("%q pass %d block %d: spans %+v", source, pass, i, spans)
+				}
+			}
+			doc = ParseMarkdown(ToMarkdown(doc))
+		}
+	}
+}
+
+// Closing the inner tag must not end the outer underline or extend it past its close.
+func TestMarkdownNestedUnderline(t *testing.T) {
+	for _, source := range []string{"<u>甲<u>乙</u>丙</u>丁", "<u>甲<u>**乙**</u>丙</u>丁"} {
+		doc := ParseMarkdown(source)
+		for pass := 0; pass < 2; pass++ {
+			if len(doc.Blocks) != 1 || doc.Blocks[0].Text != "甲乙丙丁" {
+				t.Fatalf("%q: unexpected blocks %#v", source, doc.Blocks)
+			}
+			for i := 0; i < 4; i++ {
+				style := styleAt(i, doc.Blocks[0].Spans)
+				if style.underline != (i < 3) || style.bold != (i == 1 && strings.Contains(source, "**")) {
+					t.Errorf("%q pass %d rune %d: style %+v", source, pass, i, style)
+				}
+			}
+			doc = ParseMarkdown(ToMarkdown(doc))
+		}
+	}
+}

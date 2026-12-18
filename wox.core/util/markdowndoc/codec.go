@@ -1058,41 +1058,22 @@ func markdownTask(value string) (bool, bool) {
 	return value[1] == ' ' || value[1] == 'x' || value[1] == 'X', value[1] == 'x' || value[1] == 'X'
 }
 
-// markdownInlineContent collects plain text and rune-based styles from inline AST nodes.
-func markdownInlineContent(parent ast.Node, source []byte) (string, []Span) {
-	var output strings.Builder
-	var spans []Span
-	style := inlineStyle{}
-	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
-		if underline, ok := noteUnderlineTag(child, source); ok {
-			style.underline = underline
-			continue
-		}
-		appendMarkdownInline(child, source, style, &output, &spans)
-	}
-	return output.String(), normalizeSpans(output.String(), spans)
+// Raw underline tags are siblings, unlike Markdown's nested style nodes.
+// Their depth belongs to the paragraph and survives text flushes around images.
+type markdownInlineReader struct {
+	output         strings.Builder
+	spans          []Span
+	underlineDepth int
 }
 
-// noteUnderlineTag reads the <u> and </u> the writer emits for an underline span. They are
-// siblings of the text they cover rather than a parent node, so the caller keeps the state
-// between children. Any other inline HTML is left to appendMarkdownInline.
-func noteUnderlineTag(node ast.Node, source []byte) (bool, bool) {
-	raw, ok := node.(*ast.RawHTML)
-	if !ok {
-		return false, false
+// markdownInlineContent collects plain text and rune-based styles from inline AST nodes.
+func markdownInlineContent(parent ast.Node, source []byte) (string, []Span) {
+	var reader markdownInlineReader
+	for child := parent.FirstChild(); child != nil; child = child.NextSibling() {
+		reader.appendNode(child, source, inlineStyle{})
 	}
-	var value strings.Builder
-	for index := 0; index < raw.Segments.Len(); index++ {
-		segment := raw.Segments.At(index)
-		value.Write(segment.Value(source))
-	}
-	switch strings.ToLower(strings.TrimSpace(value.String())) {
-	case "<u>":
-		return true, true
-	case "</u>":
-		return false, true
-	}
-	return false, false
+	value := reader.output.String()
+	return value, normalizeSpans(value, reader.spans)
 }
 
 // markdownInlineBlocks splits a paragraph that contains pictures into text and image blocks.
@@ -1109,17 +1090,14 @@ func markdownInlineBlocks(parent ast.Node, source []byte) []Block {
 		spans []Span
 	}
 	var parts []part
-	var output strings.Builder
-	var spans []Span
+	var reader markdownInlineReader
 	flushText := func() {
-		value := strings.TrimSuffix(output.String(), "\n")
-		output.Reset()
-		if value == "" {
-			spans = nil
-			return
+		value := strings.TrimSuffix(reader.output.String(), "\n")
+		if value != "" {
+			parts = append(parts, part{text: value, spans: normalizeSpans(value, reader.spans)})
 		}
-		parts = append(parts, part{text: value, spans: normalizeSpans(value, spans)})
-		spans = nil
+		reader.output.Reset()
+		reader.spans = nil
 	}
 	sawImage := false
 	skipLeadingBreak := false
@@ -1140,7 +1118,7 @@ func markdownInlineBlocks(parent ast.Node, source []byte) []Block {
 			}
 			skipLeadingBreak = false
 		}
-		appendMarkdownInline(child, source, inlineStyle{}, &output, &spans)
+		reader.appendNode(child, source, inlineStyle{})
 	}
 	if !sawImage {
 		return nil
@@ -1157,21 +1135,29 @@ func markdownInlineBlocks(parent ast.Node, source []byte) []Block {
 	return blocks
 }
 
-func appendMarkdownInline(node ast.Node, source []byte, style inlineStyle, output *strings.Builder, spans *[]Span) {
-	current := style
+// appendNode scopes Markdown styles to their subtree while tracking HTML tags in source order.
+func (r *markdownInlineReader) appendNode(node ast.Node, source []byte, current inlineStyle) {
 	switch value := node.(type) {
+	case *ast.RawHTML:
+		switch strings.ToLower(strings.TrimSpace(string(value.Segments.Value(source)))) {
+		case "<u>":
+			r.underlineDepth++
+		case "</u>":
+			r.underlineDepth = max(0, r.underlineDepth-1)
+		}
+		return
 	case *ast.Text:
 		content := value.Segment.Value(source)
 		if !current.code {
 			content = goldmarkutil.UnescapePunctuations(content)
 		}
-		appendParsedText(output, spans, string(content), current)
+		r.appendText(string(content), current)
 		if value.HardLineBreak() || value.SoftLineBreak() {
-			output.WriteRune('\n')
+			r.output.WriteRune('\n')
 		}
 		return
 	case *ast.String:
-		appendParsedText(output, spans, string(value.Value), current)
+		r.appendText(string(value.Value), current)
 		return
 	case *ast.Emphasis:
 		if value.Level >= 2 {
@@ -1193,41 +1179,39 @@ func appendMarkdownInline(node ast.Node, source []byte, style inlineStyle, outpu
 		if strings.TrimSpace(alt) == "" {
 			alt = current.link
 		}
-		appendParsedText(output, spans, alt, current)
+		r.appendText(alt, current)
 		return
 	case *ast.AutoLink:
 		// GFM bare URLs are AutoLink nodes. They do not expose a child Text
 		// segment, so skipping this case drops the pasted URL entirely.
 		current.link = string(value.URL(source))
-		appendParsedText(output, spans, string(value.Label(source)), current)
+		r.appendText(string(value.Label(source)), current)
 		return
 	case *extast.Strikethrough:
 		current.strike = true
 	case *extast.TaskCheckBox:
 		if value.IsChecked {
-			output.WriteString("[x] ")
+			r.output.WriteString("[x] ")
 		} else {
-			output.WriteString("[ ] ")
+			r.output.WriteString("[ ] ")
 		}
 		return
 	}
 	for child := node.FirstChild(); child != nil; child = child.NextSibling() {
-		if underline, ok := noteUnderlineTag(child, source); ok {
-			current.underline = underline
-			continue
-		}
-		appendMarkdownInline(child, source, current, output, spans)
+		r.appendNode(child, source, current)
 	}
 }
 
-func appendParsedText(output *strings.Builder, spans *[]Span, value string, style inlineStyle) {
-	start := utf8.RuneCountInString(output.String())
-	output.WriteString(value)
+// appendText records styles relative to the current text block.
+func (r *markdownInlineReader) appendText(value string, style inlineStyle) {
+	style.underline = r.underlineDepth > 0
+	start := utf8.RuneCountInString(r.output.String())
+	r.output.WriteString(value)
 	end := start + utf8.RuneCountInString(value)
 	if start == end || style == (inlineStyle{}) {
 		return
 	}
-	*spans = append(*spans, Span{
+	r.spans = append(r.spans, Span{
 		Start: start, End: end, Bold: style.bold, Italic: style.italic, Underline: style.underline,
 		Strike: style.strike, Code: style.code, Link: style.link,
 	})
