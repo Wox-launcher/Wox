@@ -25,6 +25,10 @@
 </p>
 
 <p align="center">
+  <strong>English</strong> · <a href="./README.zh_CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <img src="./screenshots/readme-widgets.webp" width="840" alt="Wox homepage with stock charts, music controls, AI usage gauges, a world clock, and Hacker News">
 </p>
 
@@ -83,6 +87,8 @@ https://github.com/user-attachments/assets/15ad1370-bbc0-4f96-8729-56fcc769c41c
     </td>
   </tr>
 </table>
+
+> **Also built in:** Snippets, Window Management, Screenshot & screen recording with OCR, AI Commands on selected text, and optional end-to-end encrypted Cloud Sync.
 
 ## Extend Wox with 100+ sandboxed plugins
 
