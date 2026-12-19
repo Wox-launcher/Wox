@@ -4062,7 +4062,7 @@
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
     "Name": "Argus",
     "Author": "dragonish",
-    "Version": "1.2.1",
+    "Version": "1.3.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
@@ -4076,7 +4076,7 @@
       "Windows"
     ],
     "DateCreated": "2026-12-14 23:08:36",
-    "DateUpdated": "2026-12-19 09:18:39",
+    "DateUpdated": "2026-12-19 14:38:25",
     "I18n": {
       "en_US": {
         "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items",
@@ -4120,7 +4120,7 @@
     "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
     "Name": "Gofer",
     "Author": "dragonish",
-    "Version": "1.2.0",
+    "Version": "1.2.1",
     "MinWoxVersion": "2.5.3",
     "Runtime": "wasm",
     "Description": "i18n:plugin_desc",
@@ -4137,7 +4137,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-15 19:22:10",
-    "DateUpdated": "2026-12-19 11:54:00",
+    "DateUpdated": "2026-12-19 12:21:51",
     "Permissions": {
       "AllowCustomNetwork": true,
       "Capabilities": [
