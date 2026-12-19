@@ -364,6 +364,20 @@ func TestGetLatestPluginMetadataExtractsPackageWidgetsAndLangFiles(t *testing.T)
 	}
 }
 
+func TestFormatStoreJSONKeepsOneTrailingNewline(t *testing.T) {
+	raw := []byte("[]\n\n\n")
+	for i := 1; i <= 2; i++ {
+		formatted, err := formatStoreJSON(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(formatted) != "[]\n" {
+			t.Fatalf("pass %d: expected one trailing newline, got %q", i, formatted)
+		}
+		raw = formatted
+	}
+}
+
 func TestFormatStoreJSONExpandsSjsonFields(t *testing.T) {
 	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","Custom":true}]`
 	metadata := storePluginManifest{

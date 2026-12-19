@@ -95,7 +95,8 @@ func checkPluginNewVersion() error {
 // formatStoreJSON normalizes indentation after sjson edits so new fields do not stay on a single line.
 func formatStoreJSON(raw []byte) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := json.Indent(&buf, raw, "", "  "); err != nil {
+	// json.Indent preserves trailing whitespace, so strip it before adding the final newline.
+	if err := json.Indent(&buf, bytes.TrimRight(raw, " \t\r\n"), "", "  "); err != nil {
 		return nil, fmt.Errorf("indent store json: %w", err)
 	}
 	buf.WriteByte('\n')
