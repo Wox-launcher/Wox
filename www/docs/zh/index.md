@@ -25,6 +25,12 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
 
   <SystemPluginCarousel />
 
+  <section class="wox-section wox-closing">
+    <h2>用 Wox 能少装哪些软件？</h2>
+    <p>用 Ditto 找回复制过的文字，或用 Rectangle 排列窗口？看看这些操作在 Wox 里怎么做。</p>
+    <a class="wox-button" href="./alternatives/">查看替代方案</a>
+  </section>
+
   <ThemeShowcase />
 
   <section class="wox-section wox-split-section">

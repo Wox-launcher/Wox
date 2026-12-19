@@ -66,7 +66,7 @@ html {
 }
 
 /* The full navigation no longer fits at VitePress's default tablet breakpoint. */
-@media (min-width: 768px) and (max-width: 959px) {
+@media (min-width: 768px) and (max-width: 1119px) {
   .VPNavBar .VPNavBarMenu,
   .VPNavBar .VPNavBarExtra {
     display: none;

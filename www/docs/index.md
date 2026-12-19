@@ -25,6 +25,12 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
 
   <SystemPluginCarousel />
 
+  <section class="wox-section wox-closing">
+    <h2>Which apps can Wox replace?</h2>
+    <p>Using Ditto to find copied text or Rectangle to arrange windows? See how to do both in Wox.</p>
+    <a class="wox-button" href="./alternatives/">Explore alternatives</a>
+  </section>
+
   <ThemeShowcase />
 
   <section class="wox-section wox-split-section">

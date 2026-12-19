@@ -1,0 +1,429 @@
+[
+  {
+    "apps": {
+      "Paste": ["macOS"],
+      "Ditto": ["Windows"],
+      "CopyQ": ["Windows", "macOS", "Linux"],
+      "Maccy": ["macOS"],
+      "EcoPaste": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "Clipboard history", "zh": "剪贴板历史" },
+    "task": { "en": "Find copied text and images, then paste them again.", "zh": "找回复制过的文字和图片，直接粘贴到当前应用。" },
+    "detail": { "en": "Search by text or favorite items you reuse. Enable OCR to find images by the words inside them.", "zh": "输入关键词搜索历史，收藏常用内容。开启 OCR 后，还能通过图片里的文字找到图片。" },
+    "query": "cb",
+    "guide": "/features/clipboard-history",
+    "image": "clipboard.png"
+  },
+  {
+    "apps": {
+      "Rectangle": ["macOS"],
+      "Magnet": ["macOS"],
+      "FancyZones": ["Windows"],
+      "BetterSnapTool": ["macOS"],
+      "Moom": ["macOS"]
+    },
+    "title": { "en": "Window layouts", "zh": "窗口布局" },
+    "task": { "en": "Snap windows to halves or quarters. Linux requires Hyprland.", "zh": "半屏或四分之一屏排列窗口。Linux 仅支持 Hyprland。" },
+    "detail": { "en": "Choose a layout from the list. Windows and macOS also support saving and restoring groups of windows. On Linux, window commands require Hyprland.", "zh": "从列表中选择布局。Windows 和 macOS 还支持保存和恢复一组窗口的位置。Linux 上的窗口命令需要 Hyprland。" },
+    "query": "window",
+    "guide": "/features/window-layouts",
+    "image": "window_manager.png"
+  },
+  {
+    "apps": {
+      "Snipaste": ["Windows", "macOS", "Linux"],
+      "Shottr": ["macOS"],
+      "Flameshot": ["Windows", "macOS", "Linux"],
+      "CleanShot X": ["macOS"],
+      "ShareX": ["Windows"],
+      "PixPin": ["Windows", "macOS"]
+    },
+    "title": { "en": "Screenshots", "zh": "截图与贴图" },
+    "task": { "en": "Capture a region, mark it up and pin it on screen.", "zh": "截取屏幕区域，添加标注，再把截图钉在桌面上。" },
+    "detail": { "en": "Drag to select a region. To revisit a capture, search for screenshot in Wox. On Wayland outside Hyprland, select a display or region manually.", "zh": "拖动鼠标框选区域。之后在 Wox 搜索「截图」即可查看历史。Hyprland 以外的 Wayland 桌面需要手动选择屏幕或区域。" },
+    "query": "screenshot new",
+    "guide": "/features/screenshot",
+    "image": "screenshot.png"
+  },
+  {
+    "apps": {
+      "Everything": ["Windows"],
+      "FSearch": ["Linux"]
+    },
+    "title": { "en": "File search", "zh": "文件搜索" },
+    "task": { "en": "Find local files and folders by name.", "zh": "按名称查找本地文件和文件夹。" },
+    "detail": { "en": "Select folders to index first. Once indexing finishes, type a filename after f. Fast Index for NTFS is available on Windows.", "zh": "先选择要索引的目录。索引完成后，在 f 后输入文件名。Windows 还支持 NTFS 快速索引。" },
+    "query": "f report",
+    "guide": "/features/file-search",
+    "image": "file.png"
+  },
+  {
+    "apps": {
+      "Alfred": ["macOS"],
+      "LaunchBar": ["macOS"],
+      "Flow Launcher": ["Windows"],
+      "Ulauncher": ["Linux"],
+      "Raycast": ["macOS", "Windows"],
+      "Listary": ["Windows"],
+      "uTools": ["Windows", "macOS", "Linux"],
+      "PowerToys Run": ["Windows"]
+    },
+    "title": { "en": "App launcher", "zh": "应用启动" },
+    "task": { "en": "Launch an app or switch to an open window.", "zh": "打开应用或切换到已打开的窗口。" },
+    "detail": { "en": "Type an app name and press Enter. Use app to narrow the list to applications. Workflows from other launchers do not transfer automatically.", "zh": "输入应用名后按回车。用 app 可以只看应用结果。其他启动器的工作流无法自动迁移。" },
+    "query": "app",
+    "guide": "/guide/plugins/system/application",
+    "image": "app.png"
+  },
+  {
+    "apps": {
+      "TextExpander": ["Windows", "macOS"],
+      "Espanso": ["Windows", "macOS", "Linux"],
+      "aText": ["Windows", "macOS"],
+      "PhraseExpress": ["Windows", "macOS"]
+    },
+    "title": { "en": "Text expansion", "zh": "文本片段" },
+    "task": { "en": "Save reusable text and expand keywords as you type.", "zh": "保存常用文本，输入关键词时自动展开。" },
+    "detail": { "en": "Create snippets with variables such as {wox:date}, {wox:clipboard_text}, and {wox:uuid}. Type snip to search and copy, or enable automatic expansion per device (requires keyboard/accessibility permissions).", "zh": "支持 {wox:date}、{wox:clipboard_text} 和 {wox:uuid} 等动态变量。输入 snip 可搜索复制；在对应设备开启自动展开后（需授予键盘/辅助功能权限），键入关键词即可替换。" },
+    "query": "snip",
+    "guide": "/guide/plugins/system/snippets"
+  },
+  {
+    "apps": {
+      "Default Folder X": ["macOS"],
+      "Quick Access Popup": ["Windows"]
+    },
+    "title": { "en": "File dialog quick jump", "zh": "文件对话框快速跳转" },
+    "task": { "en": "Jump to open, recent, or saved folders in file dialogs.", "zh": "在打开/保存对话框和文件管理器中快速跳转目录。" },
+    "detail": { "en": "Works in Finder, File Explorer, and Open/Save dialogs on Windows and macOS. Save favorite paths with jump add, or switch a dialog straight to the folder you were already browsing.", "zh": "支持 Windows 和 macOS 的 Finder、文件资源管理器及打开/保存对话框。用 jump add 收藏常用路径，也可直接跳转到当前正在浏览的目录。" },
+    "query": "jump",
+    "guide": "/guide/plugins/system/explorer",
+    "image": "quickjump.png"
+  },
+  {
+    "apps": {
+      "PCalc": ["macOS"],
+      "SpeedCrunch": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "Calculator", "zh": "计算器" },
+    "task": { "en": "Calculate an expression and copy the result.", "zh": "输入算式，复制计算结果。" },
+    "detail": { "en": "Press Shift+Tab on a result to use it in the next calculation.", "zh": "选中结果后按 Shift+Tab，把结果带回输入框继续计算。" },
+    "query": "128 * 1.2",
+    "guide": "/guide/plugins/system/calculator",
+    "image": "calculator.png"
+  },
+  {
+    "apps": {
+      "Numi": ["macOS"],
+      "Soulver": ["macOS"]
+    },
+    "title": { "en": "Unit conversion", "zh": "单位换算" },
+    "task": { "en": "Convert units and currencies in a single line.", "zh": "用一行表达式换算单位和货币。" },
+    "detail": { "en": "Enter a value and its target unit. This covers quick conversions without a multi-line worksheet.", "zh": "输入数值、原单位和目标单位。适合单行换算，不提供多行计算工作表。" },
+    "query": "100lb to kg",
+    "guide": "/guide/plugins/system/converter",
+    "image": "converter.png"
+  },
+  {
+    "apps": {
+      "Rocket": ["macOS"],
+      "WinMoji": ["Windows"]
+    },
+    "title": { "en": "Emoji picker", "zh": "表情搜索" },
+    "task": { "en": "Search by keyword and insert an emoji.", "zh": "按关键词查找并插入表情。" },
+    "detail": { "en": "Press Enter to paste the selected emoji. You can change the default action to copy in settings.", "zh": "按回车将选中的表情粘贴到当前应用。可以在设置里将默认操作改为复制。" },
+    "query": "emoji smile",
+    "guide": "/guide/plugins/system/emoji",
+    "image": "emoji.jpg"
+  },
+  {
+    "apps": {
+      "Sip": ["macOS"],
+      "ColorSlurp": ["macOS"],
+      "PowerToys Color Picker": ["Windows"]
+    },
+    "title": { "en": "Color conversion & picker", "zh": "颜色转换与取色" },
+    "task": { "en": "Preview HEX colors and convert to RGB/HSL, or pick from screen.", "zh": "预览 HEX 颜色并转换 RGB/HSL，搭配插件可屏幕取色。" },
+    "detail": { "en": "Built-in Color previews six-digit HEX values and outputs RGB or HSL; use color to revisit recent colors. For an on-screen eyedropper, install the Color Picker plugin.", "zh": "内置颜色插件支持六位 HEX 预览与 RGB/HSL 转换，输入 color 查看最近记录。如需屏幕取色吸管，可额外安装 Color Picker 插件。" },
+    "query": "#3B82F6",
+    "guide": "/guide/plugins/system/color",
+    "plugins": [
+      { "id": "9014abc5-7a57-46c4-8961-abf3d8f1b008", "name": "Color Picker" }
+    ],
+    "image": "color.jpg"
+  },
+  {
+    "apps": {
+      "Sleeve": ["macOS"],
+      "NepTunes": ["macOS"],
+      "ModernFlyouts": ["Windows"]
+    },
+    "title": { "en": "Media playback control", "zh": "媒体播放控制" },
+    "task": { "en": "See what is playing and control playback from the launcher.", "zh": "查看当前播放的曲目并直接控制播放/暂停/切歌。" },
+    "detail": { "en": "Type media or invoke Wox while audio or video is playing to view artwork, progress, and controls. Uses MPRIS on Linux and system media sessions on Windows and macOS.", "zh": "在播放音视频时唤起 Wox 或输入 media，即可查看封面、进度与控制项。Linux 使用 MPRIS，Windows 和 macOS 使用系统媒体会话。" },
+    "query": "media",
+    "guide": "/guide/plugins/system/mediaplayer",
+    "image": "media.jpg"
+  },
+  {
+    "apps": {
+      "PopClip": ["macOS"],
+      "Quicker": ["Windows"]
+    },
+    "title": { "en": "Selection quick actions", "zh": "选中内容快捷动作" },
+    "task": { "en": "Run saved AI commands or shell presets on selected text and files.", "zh": "用快捷键对选中文本或文件执行自定义 AI 命令或脚本。" },
+    "detail": { "en": "Invoke Wox with the selection hotkey to pass {wox:selected_text} or {wox:selected_file} into reusable AI Commands or Shell presets. Covers text/file actions without a floating toolbar.", "zh": "通过选中快捷键唤起 Wox，把 {wox:selected_text} 或 {wox:selected_file} 传给预设的 AI 命令或 Shell 脚本。不含鼠标旁的悬浮工具栏。" },
+    "query": "ai",
+    "guide": "/guide/ai/commands",
+    "image": "aicommand.jpg"
+  },
+  {
+    "apps": {
+      "ChatGPT Desktop": ["Windows", "macOS"],
+      "Claude Desktop": ["Windows", "macOS"]
+    },
+    "title": { "en": "AI chat", "zh": "AI 对话" },
+    "task": { "en": "Ask a question and continue the conversation in Wox.", "zh": "在 Wox 里提问并继续多轮对话。" },
+    "detail": { "en": "Configure an AI provider first. Provider fees may apply. Your existing conversations in other apps stay there.", "zh": "需要先配置 AI 服务，服务商可能收取费用。其他应用中的聊天记录不会自动导入。" },
+    "query": "chat",
+    "guide": "/guide/plugins/system/chat",
+    "image": "chat.jpg"
+  },
+  {
+    "apps": {
+      "Stickies": ["macOS"],
+      "Sticky Notes": ["Windows"]
+    },
+    "title": { "en": "Floating notes", "zh": "浮动笔记" },
+    "task": { "en": "Keep a checklist or reference image on your desktop.", "zh": "在桌面上随手记下清单，或放一张参考图。" },
+    "detail": { "en": "Starting with v2.5.2-beta.1, install and enable Notes first. Create a note with note new, then use note to find it again.", "zh": "从 v2.5.2-beta.1 起，请先安装并启用笔记插件。用 note new 新建笔记，之后用 note 搜索。" },
+    "plugin": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
+    "query": "note new",
+    "guide": "/features/notes",
+    "image": "notes.png"
+  },
+  {
+    "apps": {
+      "Amphetamine": ["macOS"],
+      "KeepingYouAwake": ["macOS"],
+      "PowerToys Awake": ["Windows"]
+    },
+    "title": { "en": "Keep awake", "zh": "防止电脑休眠" },
+    "task": { "en": "Prevent your computer from sleeping when you need it on.", "zh": "需要长时间运行时，一键阻止电脑进入休眠。" },
+    "detail": { "en": "Install the Awake plugin to toggle keep-awake mode directly from Wox on Windows, macOS, and Linux.", "zh": "安装 Awake 插件后，可在 Windows、macOS 和 Linux 上直接从 Wox 开关防休眠。" },
+    "plugin": "6dd42f91-009d-4d14-909c-97f25454eea7",
+    "query": "wpm install Awake",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Awake/main/screenshot.png"
+  },
+  {
+    "apps": {
+      "Yoink": ["macOS"],
+      "Dropover": ["macOS"],
+      "Dropzone": ["macOS"]
+    },
+    "title": { "en": "File drop shelf", "zh": "文件暂存盒" },
+    "task": { "en": "Stash files temporarily and drag them out somewhere else.", "zh": "把文件临时拖进暂存盒，稍后再拖到目标位置。" },
+    "detail": { "en": "Install the Droppy plugin for a lightweight drag-and-drop shelf across Windows, macOS, and Linux.", "zh": "安装 Droppy 插件即可获得跨平台的文件暂存盒，方便跨窗口拖拽文件。" },
+    "plugin": "7c3e9a14-6b2d-4f81-9e5a-1d8c4b0f2a67",
+    "query": "wpm install Droppy",
+    "image": "https://gist.github.com/user-attachments/assets/a65aaf7b-0f59-4301-8484-1a5af63892fd"
+  },
+  {
+    "apps": {
+      "LocalSend": ["Windows", "macOS", "Linux"],
+      "LANDrop": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "LAN file sharing", "zh": "局域网文件互传" },
+    "task": { "en": "Send files to nearby devices over the LocalSend protocol.", "zh": "通过 LocalSend 协议把文件发送给局域网内的其他设备。" },
+    "detail": { "en": "Install the LocalSend plugin to discover nearby devices and share files from Wox without keeping a separate window open.", "zh": "安装 LocalSend 插件后，可直接在 Wox 中发现局域网设备并发送文件，无需单独常驻客户端。" },
+    "plugin": "407fdbba-bdab-4bc1-aa09-b46e811155a6",
+    "query": "wpm install LocalSend",
+    "image": "https://github.com/qianlifeng/Wox.Plugin.LocalSend/raw/main/images/screenshot.png"
+  },
+  {
+    "apps": {
+      "Bob": ["macOS"],
+      "Easydict": ["macOS"],
+      "Pot": ["Windows", "macOS", "Linux"],
+      "DeepL": ["Windows", "macOS"]
+    },
+    "title": { "en": "Quick translation", "zh": "快捷翻译" },
+    "task": { "en": "Translate text using no-setup providers, DeepL, or LLMs.", "zh": "使用免配置翻译源、DeepL 或大模型即时翻译文本。" },
+    "detail": { "en": "Install LuxTranslate for built-in translation sources and LLM support, or choose DeepL translator or MultiTranslate from the store.", "zh": "安装 LuxTranslate 可直接用免配置翻译源和大模型翻译，也可选择商店中的 DeepL translator 或 MultiTranslate。" },
+    "plugin": "263fa95c-db99-4dc8-be68-784b5ae421f8",
+    "plugins": [
+      { "id": "09ea2847-929c-440a-aa2c-9b74bcaae69f", "name": "DeepL translator" },
+      { "id": "e1dfeb8d-6469-4762-8f3e-7c739f54cc12", "name": "MultiTranslate" }
+    ],
+    "query": "wpm install LuxTranslate",
+    "image": "https://raw.githubusercontent.com/stmluyuer/Wox.Plugin.LuxTranslate/main/screenshots/query-result.jpg"
+  },
+  {
+    "apps": {
+      "Superwhisper": ["macOS"],
+      "MacWhisper": ["macOS"],
+      "Wispr Flow": ["Windows", "macOS"]
+    },
+    "title": { "en": "Offline voice dictation", "zh": "离线语音听写" },
+    "task": { "en": "Transcribe speech locally with optional AI refinement.", "zh": "在本地离线识别语音，并支持用 AI 润色结果。" },
+    "detail": { "en": "Install the Dictation plugin for offline speech recognition, AI polishing, and custom actions across Windows, macOS, and Linux.", "zh": "安装 Dictation 听写插件，可在 Windows、macOS 和 Linux 上使用离线语音识别、AI 润色和自定义动作。" },
+    "plugin": "eaadbcea-c907-4efe-b09b-dfc56e1dc758",
+    "query": "wpm install Dictation",
+    "image": "dictation.png"
+  },
+  {
+    "apps": {
+      "Endel": ["Windows", "macOS"],
+      "Noizio": ["macOS"]
+    },
+    "title": { "en": "Focus ambient sounds", "zh": "专注白噪音" },
+    "task": { "en": "Mix rain, wind, and ambient sounds to stay focused.", "zh": "混合雨声、风声等环境音，帮助专注或放松。" },
+    "detail": { "en": "Install the Moodist WASM plugin for ambient sound mixing and saved mixes on Windows and macOS.", "zh": "安装 Moodist（WASM 免环境）插件，可在 Windows 和 macOS 上播放和保存白噪音混音。" },
+    "plugin": "b5f1cd20-c38f-4c5f-8450-fdd066928e98",
+    "query": "wpm install Moodist",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/main/snipaste.png"
+  },
+  {
+    "apps": {
+      "Gestimer": ["macOS"],
+      "Session": ["macOS"]
+    },
+    "title": { "en": "Timers & Pomodoro", "zh": "倒计时与番茄钟" },
+    "task": { "en": "Start countdown timers, stopwatches, or Pomodoro focus sessions.", "zh": "快速开启倒计时、秒表或番茄专注计时。" },
+    "detail": { "en": "Install Timer for quick countdowns, Stopwatch for lap timing, or Manasikāra for Pomodoro and meditation sessions.", "zh": "安装 Timer 管理倒计时，也可搭配 Stopwatch 秒表或 Manasikāra 番茄钟插件使用。" },
+    "plugin": "b18d674a-0ae0-4d20-bd11-c5268b069306",
+    "plugins": [
+      { "id": "1a1827d1-63ef-463b-8741-1cb2bf0ad10e", "name": "Stopwatch" },
+      { "id": "ad468a1d-fdb5-4fb0-88a9-d6778bb11d96", "name": "Manasikāra" }
+    ],
+    "query": "wpm install Timer",
+    "image": "timer.png"
+  },
+  {
+    "apps": {
+      "Authy": ["Windows", "macOS", "Linux"],
+      "Ente Auth": ["Windows", "macOS", "Linux"],
+      "Step Two": ["macOS"]
+    },
+    "title": { "en": "2FA authenticator codes", "zh": "两步验证码" },
+    "task": { "en": "Look up and copy TOTP codes stored locally.", "zh": "快速查找并复制本地保存的 TOTP 动态验证码。" },
+    "detail": { "en": "Install TOTP Codes to query and copy 2FA codes with local storage and otpauth:// URI import. Does not sync with cloud authenticator accounts.", "zh": "安装 TOTP Codes 插件可本地保存并复制验证码，支持导入 otpauth:// 链接；不与云端验证器账号同步。" },
+    "plugin": "ef529aa0-1288-4a8c-b061-b98389491b4e",
+    "query": "wpm install TOTP Codes",
+    "image": "https://raw.githubusercontent.com/sqlwwx/Wox.Plugin.Totp/master/images/screenshot1.jpg"
+  },
+  {
+    "apps": {
+      "NetNewsWire": ["macOS"],
+      "Reeder": ["macOS"],
+      "Fluent Reader": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "RSS reader", "zh": "RSS 订阅阅读" },
+    "task": { "en": "Browse unread RSS articles without opening a dedicated reader.", "zh": "无需单独打开阅读器，直接在 Wox 中浏览未读 RSS 文章。" },
+    "detail": { "en": "Install the RSS Reader WASM plugin to check feeds and view unread articles right on your Wox homepage widget.", "zh": "安装 RSS Reader（WASM）插件后，可直接查看订阅更新，还支持在 Wox 首页展示未读文章小组件。" },
+    "plugin": "9575a1fc-d81b-4947-bcce-bd075f118f3e",
+    "query": "wpm install RSS Reader",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.RSSReader/main/prev.png"
+  },
+  {
+    "apps": {
+      "KeyboardCleanTool": ["macOS"],
+      "KeyFreeze": ["Windows"]
+    },
+    "title": { "en": "Keyboard lock for cleaning", "zh": "锁定键盘防误触" },
+    "task": { "en": "Temporarily lock your keyboard so you can wipe it safely.", "zh": "临时锁定键盘按键，方便擦拭键盘不误触。" },
+    "detail": { "en": "Install the Lock Keybord plugin to lock keyboard input on Windows, macOS, and Linux.", "zh": "安装 Lock Keybord 插件即可在 Windows、macOS 和 Linux 上快速锁定键盘。" },
+    "plugin": "b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47",
+    "query": "wpm install Lock Keybord",
+    "image": "https://gist.github.com/user-attachments/assets/12eea724-e736-49cc-96ea-0853bda76a02"
+  },
+  {
+    "apps": {
+      "SoundSwitch": ["Windows"],
+      "SoundSource": ["macOS"]
+    },
+    "title": { "en": "Audio device switcher", "zh": "音频设备切换" },
+    "task": { "en": "Switch audio input and output devices from the keyboard.", "zh": "用键盘快速切换麦克风和扬声器/耳机等音频设备。" },
+    "detail": { "en": "Install Sound Switch to toggle input and output devices on Windows and macOS. Covers device switching rather than per-app volume mixing.", "zh": "安装 Sound Switch 插件可在 Windows 和 macOS 上快速切换输入/输出设备；不包含单应用音量混音。" },
+    "plugin": "a7f3b2c1-9d4e-4f6a-8b2c-1e5d9a3f7b24",
+    "query": "wpm install Sound Switch",
+    "image": "https://gist.github.com/user-attachments/assets/b6b87d42-d712-4e6d-83e4-5f75362028de"
+  },
+  {
+    "apps": {
+      "ImageOptim": ["macOS"],
+      "Caesium": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "Image compression", "zh": "图片压缩" },
+    "task": { "en": "Compress selected images quickly using rimage.", "zh": "调用 rimage 快速压缩选中的图片文件。" },
+    "detail": { "en": "Install the RImage plugin to shrink images from Wox across Windows, macOS, and Linux.", "zh": "安装 RImage 插件后，可在 Windows、macOS 和 Linux 上直接压缩选中的图片。" },
+    "plugin": "ea521bb8-4414-44be-bf42-4b2851ae32ad",
+    "query": "wpm install RImage",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Rimage/main/screenshot.png"
+  },
+  {
+    "apps": {
+      "Downie": ["macOS"],
+      "4K Video Downloader": ["Windows", "macOS", "Linux"]
+    },
+    "title": { "en": "Video downloader", "zh": "视频下载" },
+    "task": { "en": "Download video and audio from 1000+ sites with yt-dlp.", "zh": "基于 yt-dlp 从 1000+ 网站下载视频和音频。" },
+    "detail": { "en": "Install the Video Downloader plugin to paste a link and save media from Wox on Windows, macOS, and Linux.", "zh": "安装 Video Downloader 插件后，粘贴链接即可通过 yt-dlp 下载音视频。" },
+    "plugin": "b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16",
+    "query": "wpm install Video Downloader",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.VideoDownloader/main/screenshot.png"
+  },
+  {
+    "apps": {
+      "DeskPins": ["Windows"],
+      "PowerToys Always on Top": ["Windows"]
+    },
+    "title": { "en": "Always-on-top window pin", "zh": "窗口置顶" },
+    "task": { "en": "Keep a Windows application pinned above other windows.", "zh": "在 Windows 上把指定窗口固定在其他窗口最前面。" },
+    "detail": { "en": "Install the Window Pin plugin to pin and unpin windows quickly. Available on Windows only.", "zh": "安装 Window Pin 插件可快速切换窗口置顶状态，仅支持 Windows。" },
+    "plugin": "c5dfb872-03a5-413a-96e3-438339e4d238",
+    "query": "wpm install Window Pin",
+    "image": "https://gist.github.com/user-attachments/assets/0db10cf1-18f5-46e1-a05f-337df6ec1539"
+  },
+  {
+    "apps": {
+      "DevToys": ["Windows", "macOS", "Linux"],
+      "DevUtils": ["macOS"]
+    },
+    "title": { "en": "Developer utilities", "zh": "开发者小工具" },
+    "task": { "en": "Format JSON, convert timestamps, generate UUIDs/QR codes, and kill ports.", "zh": "格式化 JSON、转换时间戳、生成 UUID/二维码、查杀占用端口。" },
+    "detail": { "en": "Pick only the tools you need from the store: JSON Formatter, Timestamp, UUID Generator, QRCode, and portkill.", "zh": "按需安装对应插件即可：JSON Formatter、Timestamp、UUID Generator、QRCode 和 portkill。" },
+    "plugin": "955c78fd-35f4-470c-975c-474e1dc96d5a",
+    "plugins": [
+      { "id": "c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70", "name": "Timestamp" },
+      { "id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1", "name": "UUID Generator" },
+      { "id": "84a696e0-e250-4cf4-b9cc-e45115bb4119", "name": "QRCode" },
+      { "id": "fcbabbac-21ce-4c2c-b848-9d09926575cc", "name": "portkill" }
+    ],
+    "query": "wpm install JSON Formatter",
+    "image": "https://gist.github.com/user-attachments/assets/9437d6d7-44d4-4229-ae9c-9623419de0b5"
+  },
+  {
+    "apps": {
+      "Unsplash Wallpapers": ["macOS"]
+    },
+    "title": { "en": "Wallpaper switcher", "zh": "壁纸切换" },
+    "task": { "en": "Search Unsplash photos and set them as your desktop wallpaper.", "zh": "搜索 Unsplash 图片并一键设置为桌面壁纸。" },
+    "detail": { "en": "Install the Unsplash plugin to browse and apply wallpapers from Wox on Windows, macOS, and Linux.", "zh": "安装 Unsplash 壁纸插件后，可在 Windows、macOS 和 Linux 上直接搜索并更换桌面壁纸。" },
+    "plugin": "0057ebd4-1a85-4653-8bfa-d51557c0c7a1",
+    "query": "wpm install Unsplash",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Unsplash/main/screenshot.png"
+  },
+  {
+    "apps": {
+      "CleanMyMac": ["macOS"],
+      "Pearcleaner": ["macOS"]
+    },
+    "title": { "en": "Mac cleanup & optimization", "zh": "Mac 清理与优化" },
+    "task": { "en": "Run lightweight Mac cleanup and maintenance from Wox.", "zh": "在 Wox 中快速执行 macOS 轻量清理与优化。" },
+    "detail": { "en": "Install the Mole plugin on macOS for quick cleanup tasks. Covers core cleanup rather than full antivirus or monitoring suites.", "zh": "在 macOS 上安装 Mole 插件可快速执行清理与优化任务；仅覆盖轻量清理，不包含完整杀毒或监控套件。" },
+    "plugin": "36fa2371-144c-4f53-98bb-874f77b21849",
+    "query": "wpm install Mole",
+    "image": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Mole/refs/heads/main/screenshot.png"
+  }
+]

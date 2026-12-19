@@ -27,7 +27,7 @@ export function applySeo(pageData: PageData): void {
   const description = String(pageData.description || pageData.frontmatter.description || "");
 
   pageData.frontmatter.head ??= [];
-  const head = pageData.frontmatter.head as Array<[string, Record<string, string>]>;
+  const head = pageData.frontmatter.head as Array<[string, Record<string, string>, string?]>;
   head.push(["link", { rel: "canonical", href: canonical }]);
   if (/^(?:zh\/)?store\/(?:plugin|theme)\.md$/.test(pageData.relativePath)) {
     head.push(["meta", { name: "robots", content: "noindex, follow" }]);
@@ -66,6 +66,79 @@ export function applySeo(pageData: PageData): void {
   head.push(["link", { rel: "alternate", hreflang: "en-US", href: englishUrl }]);
   head.push(["link", { rel: "alternate", hreflang: "zh-CN", href: chineseUrl }]);
   head.push(["link", { rel: "alternate", hreflang: "x-default", href: englishUrl }]);
+
+  if (pageData.relativePath === "alternatives/index.md" || pageData.relativePath === "zh/alternatives/index.md") {
+    applyAlternativesJsonLd(head, pageData.relativePath.startsWith("zh/"), canonical, title, description);
+  }
+}
+
+interface AlternativeCatalogEntry {
+  apps: Record<string, string[]>;
+  title: { en: string; zh: string };
+  task: { en: string; zh: string };
+}
+
+// Emit CollectionPage + ItemList + SoftwareApplication JSON-LD so search engines
+// can associate Wox directly with every replaceable utility category and app name.
+function applyAlternativesJsonLd(
+  head: Array<[string, Record<string, string>, string?]>,
+  isZh: boolean,
+  canonical: string,
+  title: string,
+  description: string,
+): void {
+  const catalogPath = path.resolve(DOCS_ROOT, ".vitepress/theme/components/alternatives.json");
+  const entries = JSON.parse(fs.readFileSync(catalogPath, "utf8")) as AlternativeCatalogEntry[];
+  const locale = isZh ? "zh" : "en";
+  const woxId = `${SITE}/#wox`;
+
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": woxId,
+        name: "Wox",
+        applicationCategory: "UtilitiesApplication",
+        operatingSystem: "Windows, macOS, Linux",
+        url: `${SITE}/`,
+        license: "https://github.com/Wox-launcher/Wox/blob/master/LICENSE",
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+      },
+      {
+        "@type": "CollectionPage",
+        name: title,
+        description,
+        url: canonical,
+        inLanguage: isZh ? "zh-CN" : "en-US",
+        about: { "@id": woxId },
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: entries.length,
+          itemListElement: entries.map((entry, index) => {
+            const slug = entry.title.en.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+            return {
+              "@type": "ListItem",
+              position: index + 1,
+              name: `${entry.title[locale]} (${Object.keys(entry.apps).join(", ")})`,
+              description: entry.task[locale],
+              url: `${canonical}#${slug}`,
+            };
+          }),
+        },
+      },
+    ],
+  };
+
+  head.push([
+    "script",
+    { type: "application/ld+json" },
+    JSON.stringify(graph).replace(/</g, "\\u003c"),
+  ]);
 }
 
 function alternateRelativePath(relativePath: string): string | null {
