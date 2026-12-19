@@ -1,5 +1,58 @@
 # Changelog
 
+## v2.5.3 - 2026-12-19
+
+现在可以把[实时小组件](https://www.woxlauncher.com/zh/blog/homepage-widgets.html)放在 Wox 首页，也可以直接在预览面板里使用交互式终端。云同步支持通过端到端加密同步收藏的剪贴板图片和笔记附件。
+
+![Wox v2.5.3 Homepage Widgets cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.3-homepage-widgets.png)
+
+- Add
+  - [`Homepage Widgets`] 在启动器首页常用结果上方编排实时卡片网格（最多 5 行、20 张卡片），也可关闭常用结果打造纯粹的小组件起始页。在 **设置 > 通用 > 起始页**（或直接搜索 `widgets`）中拖拽、调整大小和配置卡片，内置系统负载、内存、世界时钟、汇率、目标日期、剪贴板收藏、媒体控制、已保存 Shell 命令与插件进程小组件，同时支持第三方插件小组件、键盘导航与自动翻页。
+    ![Homepage Widgets](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/homepage_widgets.webp)
+  - [`Interactive Shell`] 在 Shell 预览（`> `）中直接运行交互式终端，支持 Bash、Zsh、PowerShell 以及 Python、Node.js 等交互式解释器。浏览结果时会话持续保持运行，历史记录按日期分组保存，可重新打开继续操作，并支持文本搜索、选择与全屏查看。
+    ![Interactive Shell](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/interactive_shell.webp)
+  - [`Local API`] 在设置中可选开启带访问令牌保护的本地 API，方便脚本和本地工具向 Wox 发起查询、执行操作或安装插件，且不会污染启动器历史与剪贴板记录。 [#4813](https://github.com/Wox-launcher/Wox/issues/4813)
+
+- Improve
+  - [`Wox Doctor`] 在 Linux 上显示 `gtk-layer-shell` 加载失败的原因。
+  - [`Cloud Sync`] 支持对收藏的剪贴板图片及插件附件（如笔记附件）进行端到端加密同步与按需下载，并可在设置的 **云空间** 中查看用量和按插件清理文件。云同步设置现已支持试用、一次性时长通行证与兑换码，进一步强化同步加密与本地隐私边界，并将跨平台快捷键同步拆分为启动、查询/结果、启动器内三个独立开关。
+    ![Cloud Storage](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/cloud_sync_storage.webp)
+  - [`AI`] 支持为每个 AI 命令配置自定义 JSON 请求参数，在 OpenAI 官方接口上支持 Responses 格式，并在 AI 聊天中显示模型能力与上下文用量估算，支持手动和自动压缩对话历史。 [#4814](https://github.com/Wox-launcher/Wox/issues/4814)
+  - [`Plugin Store`] 在 `wpm install` 中可按运行环境或 **小组件** 筛选插件，支持一键重置已选筛选条件，并在插件详情中展示星标数、下载量、运行环境与小组件标识及小组件布局预览；`wpm update` 升级完成后会立即显示完成勾选标记。
+  - [`Preview`] 原生支持预览 PDF、音频和视频文件，并在 Markdown 笔记与文档中以卡片形式展示文件附件。
+  - [`Quick Jump`] 在文件对话框中可独立关闭输入即搜或隐藏搜索提示栏，同时保留 Quick Jump 快捷键功能。 [#4837](https://github.com/Wox-launcher/Wox/issues/4837)
+  - [`Converter`] 新增默认单位制设置（**自动**、**公制**、**英制**），未指定目标单位时自动按首选单位制换算。 [#4826](https://github.com/Wox-launcher/Wox/issues/4826)
+  - [`Calculator`] 支持科学计数法表达式，例如 `2.7e4` 和 `1.5e-3`。 [#4843](https://github.com/Wox-launcher/Wox/issues/4843)
+  - [`Browser`] 通过浏览器原生消息机制直接连接扩展，在 macOS 和 Linux 上仅向已安装的浏览器注册，并在浏览器不受支持或处于沙盒环境时显示清晰的状态提示。
+  - [`Feedback`] 提交问题反馈时可预览并附带脱敏后的崩溃摘要，无需分享原始日志或内存转储文件。 [#4769](https://github.com/Wox-launcher/Wox/issues/4769)
+  - [`Settings`] 可在 **设置 > 关于 > 开源许可** 中离线查看内置开源许可协议，并加宽设置窗口，为插件和主题列表提供更充裕的展示空间。
+  - [`Performance`] 降低 Linux 启动器输入与结果重绘延迟，并消除 Windows 上 Shell 预览历史较长时的输入卡顿。
+  - [`macOS`] macOS 最低系统版本要求提升至 macOS 13。
+
+- Fix
+  - [`Notes`] 重新打开笔记时，保留下划线、转义标点和网址中带括号的链接。 [#4857](https://github.com/Wox-launcher/Wox/pull/4857) [#4861](https://github.com/Wox-launcher/Wox/pull/4861) [#4863](https://github.com/Wox-launcher/Wox/pull/4863) [@FranprzDev](https://github.com/FranprzDev)
+  - [`Calculator`] 正确识别 `pow(2,1000)` 等表达式中用于分隔参数的逗号，修复中文等字符后方的报错位置偏移。 [#4850](https://github.com/Wox-launcher/Wox/pull/4850) [@farisbasha](https://github.com/farisbasha) [#4852](https://github.com/Wox-launcher/Wox/pull/4852) [@751836594](https://github.com/751836594)
+  - [`Cloud Sync`] 登录过期后暂停同步，对无权限的账户隐藏云空间管理入口，并避免读取损坏的加密附件时崩溃。 [#4854](https://github.com/Wox-launcher/Wox/pull/4854) [@751836594](https://github.com/751836594)
+  - [`SVG`] 修复使用磅、厘米等单位的图标尺寸显示错误，并忽略不完整的 RGB 颜色值。 [#4855](https://github.com/Wox-launcher/Wox/pull/4855) [@FranprzDev](https://github.com/FranprzDev) [#4853](https://github.com/Wox-launcher/Wox/pull/4853) [@751836594](https://github.com/751836594)
+  - [`macOS`] 恢复安装包中的媒体播放控制功能，减少已授予「完全磁盘访问权限」时的误报。
+  - [`Homepage Widgets`] 修复点击添加按钮时误拖动小组件的问题。
+  - [`Updater`] 恢复获取版本信息后，及时刷新更新预览。
+  - [`Quick Jump`] 提升 macOS 打开/保存对话框路径跳转的可靠性，确认前先校验目标路径并加固对话框检测以防崩溃。 [#4830](https://github.com/Wox-launcher/Wox/issues/4830) [#4844](https://github.com/Wox-launcher/Wox/issues/4844)
+  - [`Windows`] 移除 Windows 快捷方式图标周围多余的资源管理器边框，在系统占用时仍支持将 `Ctrl+Esc` 设为快捷键，防止后台命令闪烁空白控制台窗口，并修复 Windows 上笔记本地 Markdown 图片的预览与打开问题。 [#4836](https://github.com/Wox-launcher/Wox/issues/4836)
+  - [`Linux`] 在断连或休眠恢复后自动重新授权 GNOME 剪贴板门户，修复 KDE Wayland 快捷键重启丢失并清理过期项，在 Wox Doctor 中识别原生 Hyprland 快捷键，按当前桌面会话合并去重应用入口，停止反复重复扫描应用，并及时回收退出的辅助进程。 [#4817](https://github.com/Wox-launcher/Wox/issues/4817) [#4819](https://github.com/Wox-launcher/Wox/issues/4819) [#4835](https://github.com/Wox-launcher/Wox/issues/4835) [#4841](https://github.com/Wox-launcher/Wox/issues/4841)
+  - [`Hotkey`] 保存查询快捷键前先验证是否可成功注册，并允许重新录制当前已绑定的快捷键而不误报冲突。
+  - [`UI`] 消除小组件图表与仪表盘中的绘制接缝，将节日装饰限制在主启动器窗口内，并修复交互式预览中按 `Esc` 后焦点恢复异常的问题。
+  - [`Plugin`] 允许插件自动将其关注事项标记为已读，修复本地插件在启动阶段偶发安装失败的问题，并限制操作历史记录上限以避免超出云同步单条记录限制。
+
+- Store
+  - Plugin
+    - [Raindrop.io](https://github.com/YeeChak/wox-plugins) 毫秒级本地索引搜索、浏览、星标并收藏网页到 Raindrop.io。 [#4828](https://github.com/Wox-launcher/Wox/pull/4828) [@YeeChak](https://github.com/YeeChak)
+    - [Window Walker](https://github.com/YeeChak/wox-plugins) 极速窗口切换：拼音搜索、UWP 识别、快捷槽位、原生筛选器、就地窗口操作、DWM 实时预览及跨虚拟桌面。 [#4828](https://github.com/Wox-launcher/Wox/pull/4828) [@YeeChak](https://github.com/YeeChak)
+    - [智能路由](https://github.com/YeeChak/wox-plugins) 使用 SubQ 和 Liquid 识别自然语言指令，支持全局路由、dr 与 ask 触发词，以及可选的上下文识别。 [#4828](https://github.com/Wox-launcher/Wox/pull/4828) [@YeeChak](https://github.com/YeeChak)
+    - [Memos 本地增强版](https://github.com/YeeChak/wox-plugins) 本地秒搜、零阻力速记与轻量编辑的 Memos 插件。 [#4828](https://github.com/Wox-launcher/Wox/pull/4828) [@YeeChak](https://github.com/YeeChak)
+    - [Argus](https://github.com/dragonish/Wox.Plugin.Argus) 查询 Argus 任务管理器：系统概览、进程、历史记录、服务和启动项。 [#4833](https://github.com/Wox-launcher/Wox/pull/4833) [@dragonish](https://github.com/dragonish)
+    - [Gofer](https://github.com/dragonish/Wox.Plugin.Gofer) 查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。 [#4838](https://github.com/Wox-launcher/Wox/pull/4838) [@dragonish](https://github.com/dragonish)
+
 ## v2.5.3-beta.1 - 2026-12-17
 
 Wox 现已支持在启动器顶部编排实时「首页小组件」，并在预览面板内置交互式终端。云同步也新增了加密附件与图片同步及云空间管理，同时带来可选的本地 API 与 AI 聊天升级。了解更多请查看[《介绍首页小组件》](https://www.woxlauncher.com/zh/blog/homepage-widgets.html)。
