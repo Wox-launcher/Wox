@@ -582,8 +582,12 @@ func encodeMarkdownInlineRun(text string, style inlineStyle) string {
 			destination = strings.ReplaceAll(destination, ">", `\>`)
 			label := strings.NewReplacer("[", `\[`, "]", `\]`).Replace(text)
 			text = "[" + label + "](<" + destination + ">)"
+		} else if strings.ContainsAny(style.link, "()") {
+			// A destination that holds parentheses stays unambiguous only inside angle brackets.
+			destination := strings.NewReplacer(`\`, `\\`, ">", `\>`).Replace(style.link)
+			text = "[" + text + "](<" + destination + ">)"
 		} else {
-			text = "[" + text + "](" + strings.ReplaceAll(style.link, ")", "%29") + ")"
+			text = "[" + text + "](" + style.link + ")"
 		}
 	}
 	return text
