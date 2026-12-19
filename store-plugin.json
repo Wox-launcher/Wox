@@ -4062,7 +4062,7 @@
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
     "Name": "Argus",
     "Author": "dragonish",
-    "Version": "1.2.0",
+    "Version": "1.2.1",
     "MinWoxVersion": "2.5.3",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
@@ -4076,7 +4076,7 @@
       "Windows"
     ],
     "DateCreated": "2026-12-14 23:08:36",
-    "DateUpdated": "2026-12-19 09:03:02",
+    "DateUpdated": "2026-12-19 09:18:39",
     "I18n": {
       "en_US": {
         "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items",
@@ -4120,8 +4120,8 @@
     "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
     "Name": "Gofer",
     "Author": "dragonish",
-    "Version": "1.1.0",
-    "MinWoxVersion": "2.5.2",
+    "Version": "1.2.0",
+    "MinWoxVersion": "2.5.3",
     "Runtime": "wasm",
     "Description": "i18n:plugin_desc",
     "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Gofer/main/images/app.svg",
@@ -4137,7 +4137,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-15 19:22:10",
-    "DateUpdated": "2026-12-18 15:16:16",
+    "DateUpdated": "2026-12-19 11:54:00",
     "Permissions": {
       "AllowCustomNetwork": true,
       "Capabilities": [
@@ -4149,12 +4149,34 @@
     },
     "I18n": {
       "en_US": {
-        "plugin_desc": "Unread mail, search and new-mail attention items from your Gofer server."
+        "plugin_desc": "Unread mail, search and new-mail attention items from your Gofer server.",
+        "widget_summary_desc": "Unread counts across your Gofer accounts",
+        "widget_summary_name": "Unread overview",
+        "widget_unread_desc": "Latest unread messages from your Gofer server",
+        "widget_unread_name": "Unread mail"
       },
       "zh_CN": {
-        "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。"
+        "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。",
+        "widget_summary_desc": "按账号统计 Gofer 未读邮件数量",
+        "widget_summary_name": "未读概览",
+        "widget_unread_desc": "来自 Gofer 服务器的最近未读邮件",
+        "widget_unread_name": "未读邮件"
       }
-    }
+    },
+    "Widgets": [
+      {
+        "Id": "unread-mail",
+        "Name": "i18n:widget_unread_name",
+        "Description": "i18n:widget_unread_desc",
+        "Template": "list"
+      },
+      {
+        "Id": "unread-summary",
+        "Name": "i18n:widget_summary_name",
+        "Description": "i18n:widget_summary_desc",
+        "Template": "stats"
+      }
+    ]
   },
   {
     "Id": "deee78c7-082a-4538-b547-797feaa27060",
