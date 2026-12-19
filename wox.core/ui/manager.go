@@ -657,10 +657,43 @@ func (m *Manager) openSecondaryInstance(ctx context.Context, instanceName string
 	})
 }
 
+func isPreviewQueryHotkey(queryHotkey setting.QueryHotkey) bool {
+	return !queryHotkey.IsSilentExecution && queryHotkey.HideQueryBox && queryHotkey.HideToolbar
+}
+
+func previewQueryHotkeyInstanceName(hotkey string) string {
+	return "query-hotkey:" + normalizeHotkeyForCompare(hotkey)
+}
+
+// toggleVisibleSecondaryInstance handles Quake-style toggle for an already-visible named secondary.
+func (m *Manager) toggleVisibleSecondaryInstance(ctx context.Context, instanceName string, focusIfUnfocused bool) (contract.InstanceToggleResult, error) {
+	if util.IsHeadlessSession(util.GetContextSessionId(ctx)) {
+		return contract.InstanceToggleResultOpen, nil
+	}
+	view := m.getView()
+	if view == nil {
+		return contract.InstanceToggleResultOpen, nil
+	}
+	return view.ToggleVisibleInstance(ctx, instanceName, focusIfUnfocused)
+}
+
 // triggerQueryHotkey builds and executes a query hotkey action.
 func (m *Manager) triggerQueryHotkey(ctx context.Context, queryHotkey setting.QueryHotkey) error {
 	queryCtx := util.WithCoreSessionContext(ctx)
 	queryCtx = util.WithShowSourceContext(queryCtx, string(common.ShowSourceQueryHotkey))
+	if isPreviewQueryHotkey(queryHotkey) {
+		result, err := m.toggleVisibleSecondaryInstance(
+			queryCtx,
+			previewQueryHotkeyInstanceName(queryHotkey.Hotkey),
+			!plugin.HasDynamicQueryVariable(queryHotkey.Query),
+		)
+		if err != nil {
+			return err
+		}
+		if result == contract.InstanceToggleResultHidden || result == contract.InstanceToggleResultFocused {
+			return nil
+		}
+	}
 	plainQuery := plugin.GetPluginManager().ReplaceQueryVariable(queryCtx, queryHotkey.Query)
 	plainQuery.QueryId = uuid.NewString()
 
@@ -695,7 +728,7 @@ func (m *Manager) triggerQueryHotkey(ctx context.Context, queryHotkey setting.Qu
 	// Preview-only hotkeys (e.g. webview panels) reuse the same chrome as selection quick look.
 	if queryHotkey.HideQueryBox && queryHotkey.HideToolbar {
 		showContext.ShowPreviewTitleBar = true
-		m.openSecondaryInstance(queryCtx, "query-hotkey:"+normalizeHotkeyForCompare(queryHotkey.Hotkey), plainQuery, showContext)
+		m.openSecondaryInstance(queryCtx, previewQueryHotkeyInstanceName(queryHotkey.Hotkey), plainQuery, showContext)
 		return nil
 	}
 

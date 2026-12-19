@@ -122,6 +122,21 @@ func Test012LauncherShellPreviewQuery(t *testing.T) {
 		// Plain Esc dismisses the preview-only terminal window.
 		dismissShellPreviewQueryWithEscape(t, ctx, client)
 
+		// Triggering the same preview query hotkey again hides/closes it, and a third trigger reopens it cleanly.
+		triggerShellPreviewQuery(t, ctx, client)
+		waitForShellPreviewScreen(t, ctx, client, screenID, true)
+		if err := client.TriggerQueryHotkey(ctx, shellPreviewHotkeyChord); err != nil {
+			t.Fatalf("toggle off preview query hotkey %q: %v", shellPreviewHotkeyChord, err)
+		}
+		if _, err := client.WaitForWindowState(ctx, shellPreviewHotkeyInstance, func(state automationdriver.WindowState) bool {
+			return !state.Visible
+		}); err != nil {
+			t.Fatalf("wait for preview query window %q to close on second hotkey press: %v", shellPreviewHotkeyInstance, err)
+		}
+		if err := client.FocusInstance(ctx, "primary"); err != nil {
+			t.Fatalf("restore automation focus to primary after hotkey toggle off: %v", err)
+		}
+
 		// Enable Hide Preview Tags through Hotkey settings, verify persistence on reopen, and confirm tags disappear.
 		enableHidePreviewTagsInSettings(t, ctx, client)
 		triggerShellPreviewQuery(t, ctx, client)

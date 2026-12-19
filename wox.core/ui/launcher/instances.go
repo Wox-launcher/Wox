@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 	"wox/util/diagnostic"
@@ -18,6 +19,10 @@ type appInstanceRegistry struct {
 	primary       *App
 	bySessionID   map[string]*App
 	sessionByName map[string]string
+
+	isLiveHook func(*App) bool
+	hideHook   func(*App) error
+	focusHook  func(*App) (bool, error)
 }
 
 // newAppInstanceRegistry creates the process-local launcher session index.
@@ -161,6 +166,115 @@ func (a *App) OpenInstance(ctx context.Context, options contract.OpenInstanceOpt
 		return errors.New("launcher instance registry is unavailable")
 	}
 	return a.instances.open(ctx, options)
+}
+
+// ToggleVisibleInstance hides a focused named secondary or raises an unfocused one in place.
+func (a *App) ToggleVisibleInstance(ctx context.Context, instanceName string, focusIfUnfocused bool) (contract.InstanceToggleResult, error) {
+	if a.instances == nil {
+		return contract.InstanceToggleResultOpen, errors.New("launcher instance registry is unavailable")
+	}
+	return a.instances.toggleVisible(ctx, instanceName, focusIfUnfocused)
+}
+
+// toggleVisible checks a named secondary instance without holding the registry lock across UI or close calls.
+func (r *appInstanceRegistry) toggleVisible(_ context.Context, instanceName string, focusIfUnfocused bool) (contract.InstanceToggleResult, error) {
+	if r == nil || strings.TrimSpace(instanceName) == "" {
+		return contract.InstanceToggleResultOpen, nil
+	}
+	r.mu.Lock()
+	sessionID := r.sessionByName[instanceName]
+	var existing *App
+	if sessionID != "" {
+		existing = r.bySessionID[sessionID]
+	}
+	isLiveHook := r.isLiveHook
+	hideHook := r.hideHook
+	focusHook := r.focusHook
+	r.mu.Unlock()
+	if existing == nil {
+		return contract.InstanceToggleResultOpen, nil
+	}
+
+	live := false
+	if isLiveHook != nil {
+		live = isLiveHook(existing)
+	} else {
+		live = existing.isLive()
+	}
+	if !live {
+		r.mu.Lock()
+		if r.sessionByName[instanceName] == sessionID {
+			delete(r.sessionByName, instanceName)
+		}
+		if r.bySessionID[sessionID] == existing {
+			delete(r.bySessionID, sessionID)
+		}
+		r.mu.Unlock()
+		return contract.InstanceToggleResultOpen, nil
+	}
+
+	visible := false
+	blurred := false
+	if err := existing.runOnUI("inspect secondary toggle state", func() {
+		visible = existing.visible
+		blurred = existing.blurredSinceShow
+	}); err != nil || !visible {
+		return contract.InstanceToggleResultOpen, nil
+	}
+
+	if blurred {
+		if !focusIfUnfocused {
+			return contract.InstanceToggleResultOpen, nil
+		}
+		var focused bool
+		var err error
+		if focusHook != nil {
+			focused, err = focusHook(existing)
+		} else {
+			focused, err = existing.focusVisibleInstance()
+		}
+		if err != nil {
+			return contract.InstanceToggleResultOpen, err
+		}
+		if !focused {
+			return contract.InstanceToggleResultOpen, nil
+		}
+		return contract.InstanceToggleResultFocused, nil
+	}
+
+	var hideErr error
+	if hideHook != nil {
+		hideErr = hideHook(existing)
+	} else {
+		hideErr = existing.hideWindow(true)
+	}
+	return contract.InstanceToggleResultHidden, hideErr
+}
+
+// focusVisibleInstance raises an already-visible unfocused secondary window and restores preview focus.
+func (a *App) focusVisibleInstance() (bool, error) {
+	focused := false
+	var showErr error
+	if err := a.runOnUI("focus visible launcher instance", func() {
+		if !a.visible || a.launcher == nil || a.isDestroyed() {
+			return
+		}
+		wasBlurred := a.blurredSinceShow
+		a.blurredSinceShow = false
+		if _, showErr = a.launcher.Show(); showErr != nil {
+			a.blurredSinceShow = wasBlurred
+			return
+		}
+		focused = true
+		if a.webView.isWebViewFullPreviewWindow() && a.webView.isGlobalWebViewPreview() {
+			a.webView.beginWebViewKeyboardFocus()
+		} else if a.isPreviewOnlyWindow() && a.shellPreviewHasLiveInput() && !a.shellPreview.searchOpen {
+			a.focusLiveShellPreview()
+		}
+	}); err != nil {
+		return false, err
+	}
+	return focused, showErr
 }
 
 // destroySecondary releases session subscriptions, core caches, and transport ownership exactly once.

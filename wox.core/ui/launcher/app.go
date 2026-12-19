@@ -521,6 +521,7 @@ type App struct {
 	requestedWindowBounds woxui.Rect
 
 	visible             bool
+	blurredSinceShow    bool
 	cancelIdleImageTrim context.CancelFunc
 	show                showAppParams
 	// permissionFlow remembers which Wox windows the macOS permission guide hid so
@@ -904,12 +905,14 @@ func (a *App) showWindow(params showAppParams) error {
 		}
 		a.resultDrag.releaseResultFileDragHold()
 		wasVisible := a.visible
+		wasBlurred := a.blurredSinceShow
 		if !wasVisible {
 			a.querySession.clipboardImagePasteGeneration++
 		}
 		defer func() {
 			if showErr != nil {
 				a.setLauncherVisible(wasVisible)
+				a.blurredSinceShow = wasBlurred
 			}
 		}()
 		a.show = params
@@ -936,6 +939,7 @@ func (a *App) showWindow(params showAppParams) error {
 		}
 		a.actions.clearActionPanelStateLocked()
 		a.forms.form = nil
+		a.blurredSinceShow = false
 		a.setLauncherVisible(true)
 		a.stopIdleImageTrim()
 		a.webView.keepQueryFocusOnWebViewActivate = true
@@ -1100,6 +1104,7 @@ func (a *App) hideWindow(notify bool) error {
 		// Clear visible before native Hide so synchronous focus-out callbacks do not
 		// re-enter hide, and unmap the toplevel before detaching any embedded top accessory.
 		a.visible = false
+		a.blurredSinceShow = false
 		a.wakeMetrics.cancel(time.Time{})
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
@@ -1219,6 +1224,7 @@ func saveLastWindowOrigin(position setting.SavedWindowPosition) error {
 
 func (a *App) onFocus(event woxui.FocusEvent) {
 	if event.Active {
+		a.blurredSinceShow = false
 		a.releaseTrayQueryKeyboardGrab()
 		a.notifyQueryBoxFocusOnWindowActivation()
 		return
@@ -1246,6 +1252,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		a.resultList.refinementPicker = refinementPicker{}
 		a.resultList.refinementFocusPending = ""
 		a.visible = false
+		a.blurredSinceShow = false
 		a.bottomAnchorY = 0
 		a.glance.stopGlanceLocked(false)
 		if !retainSecondary {
@@ -1266,6 +1273,8 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 		a.setLauncherVisible(false)
 		a.chat.resetChatPreview()
 		a.webView.clearWebViewPreviewModeLocked()
+	} else {
+		a.blurredSinceShow = true
 	}
 	if saveLast {
 		if err := saveLastWindowOrigin(lastPosition); err != nil {

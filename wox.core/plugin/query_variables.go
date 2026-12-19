@@ -61,6 +61,15 @@ func (m *Manager) captureQueryVariables(ctx context.Context, template string) (m
 	return values, selected
 }
 
+// HasDynamicQueryVariable reports whether template references any live environment placeholder.
+func HasDynamicQueryVariable(template string) bool {
+	return strings.Contains(template, QueryVariableSelectedText) ||
+		strings.Contains(template, QueryVariableSelectedFile) ||
+		strings.Contains(template, QueryVariableClipboardText) ||
+		strings.Contains(template, QueryVariableActiveBrowserUrl) ||
+		strings.Contains(template, QueryVariableFileExplorerPath)
+}
+
 // CaptureQueryVariables gathers only non-selection context referenced by enabled plugins before Wox takes focus.
 // Selection variables are excluded because reading OS selection can simulate Copy and stall up to 500ms when nothing
 // is selected; selection context belongs to selection queries and explicit query hotkeys.

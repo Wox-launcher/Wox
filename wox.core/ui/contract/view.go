@@ -54,6 +54,18 @@ type OpenInstanceOptions struct {
 	Show         ShowOptions
 }
 
+// InstanceToggleResult reports how an existing named secondary instance handled a toggle trigger.
+type InstanceToggleResult string
+
+const (
+	// InstanceToggleResultOpen indicates no visible instance handled the trigger, so the caller should open or refresh it.
+	InstanceToggleResultOpen InstanceToggleResult = "open"
+	// InstanceToggleResultHidden indicates a focused visible instance was hidden or closed.
+	InstanceToggleResultHidden InstanceToggleResult = "hidden"
+	// InstanceToggleResultFocused indicates an unfocused visible instance was raised and focused in place.
+	InstanceToggleResultFocused InstanceToggleResult = "focused"
+)
+
 // View is the typed boundary used by core to update the embedded UI.
 type View interface {
 	SessionID() string
@@ -61,6 +73,7 @@ type View interface {
 	Hide(ctx context.Context) error
 	Toggle(ctx context.Context, options ShowOptions) error
 	OpenInstance(ctx context.Context, options OpenInstanceOptions) error
+	ToggleVisibleInstance(ctx context.Context, instanceName string, focusIfUnfocused bool) (InstanceToggleResult, error)
 	ChangeQuery(ctx context.Context, query common.PlainQuery) error
 	RefreshQuery(ctx context.Context, options common.RefreshQueryOptions) error
 	RefreshGlance(ctx context.Context, pluginID string, ids []string) error
