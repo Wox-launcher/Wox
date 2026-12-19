@@ -501,7 +501,7 @@ func TestSyncInstalledPluginLockTimeoutReturnsPromptlyAndSchedulesAsyncFallback(
 	// Releasing pullMu allows the async fallback goroutine to replay the parked setting.
 	manager.pullMu.Unlock()
 	require.Eventually(t, func() bool {
-		return applier.plugins["async-plugin:token"] == "async-val"
+		return applier.appliedPluginSetting("async-plugin", "token") == "async-val"
 	}, 3*time.Second, 20*time.Millisecond)
 }
 
