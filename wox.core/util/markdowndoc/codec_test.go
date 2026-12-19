@@ -783,3 +783,17 @@ func TestMarkdownImageDestinationRepeatedSaves(t *testing.T) {
 		}
 	}
 }
+
+func TestMarkdownRoundTripKeepsImageGapsStable(t *testing.T) {
+	source := "before\n\n![img](https://example.com/i.png)\n\nafter"
+
+	markdown := ToMarkdown(ParseMarkdown(source))
+	if markdown != source {
+		t.Fatalf("first save changed the note: %q", markdown)
+	}
+
+	// Every save used to add one empty line on each side of the image.
+	if again := ToMarkdown(ParseMarkdown(markdown)); again != markdown {
+		t.Fatalf("second save grew the note: %q", again)
+	}
+}
