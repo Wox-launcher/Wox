@@ -418,10 +418,17 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 				for next < len(document.Blocks) && noteBlankParagraph(document.Blocks[next]) {
 					next++
 				}
-				if next < len(document.Blocks) && (!noteMarkdownProse(document.Blocks[index-1].Type) || !noteMarkdownProse(document.Blocks[next].Type)) {
-					// The parser consumes one separator around non-prose blocks; preserve explicit empty blocks after it.
-					lineStarts = append(lineStarts, markdownJoinOffset(lines))
-					lines = append(lines, "")
+				if next < len(document.Blocks) {
+					previousType := document.Blocks[index-1].Type
+					nextType := document.Blocks[next].Type
+					// An image or file block keeps the empty paragraphs around it, so those
+					// blank lines already round-trip. Adding the separator here grows the
+					// note by one empty line on every save.
+					if !isNoteAttachmentBlock(previousType) && !isNoteAttachmentBlock(nextType) && (!noteMarkdownProse(previousType) || !noteMarkdownProse(nextType)) {
+						// The parser consumes one separator around non-prose blocks; preserve explicit empty blocks after it.
+						lineStarts = append(lineStarts, markdownJoinOffset(lines))
+						lines = append(lines, "")
+					}
 				}
 			}
 			lineStarts = append(lineStarts, markdownJoinOffset(lines))

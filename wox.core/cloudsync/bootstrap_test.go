@@ -551,6 +551,7 @@ func (p testCloudSyncDeviceProvider) DeviceID(ctx context.Context) (string, erro
 }
 
 type testCloudSyncApplier struct {
+	mu          sync.Mutex
 	wox         map[string]string
 	plugins     map[string]string
 	err         error
@@ -580,11 +581,19 @@ func (a *testCloudSyncApplier) ApplyPluginSetting(ctx context.Context, pluginID 
 	if a.err != nil {
 		return a.err
 	}
+	a.mu.Lock()
 	if a.plugins == nil {
 		a.plugins = map[string]string{}
 	}
 	a.plugins[pluginID+":"+key] = rawValue
+	a.mu.Unlock()
 	return nil
+}
+
+func (a *testCloudSyncApplier) appliedPluginSetting(pluginID string, key string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.plugins[pluginID+":"+key]
 }
 
 func (a *testCloudSyncApplier) ApplyInstalledPlugin(ctx context.Context, pluginID string, op string, rawValue string) error {
