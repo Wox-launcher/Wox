@@ -4125,6 +4125,35 @@
         "plugin_desc": "查看 Gofer 未读邮件、搜索邮件，新邮件推送到关注事项。"
       }
     }
+  },
+  {
+    "Id": "deee78c7-082a-4538-b547-797feaa27060",
+    "Name": "SoundSwitch",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.0.4",
+    "Runtime": "python",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.SoundSwitch/main/images/app.png",
+    "Website": "https://github.com/dragonish/Wox.Plugin.SoundSwitch",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.SoundSwitch/releases/latest/download/wox.plugin.soundswitch.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.SoundSwitch/main/screenshots/screenshot.jpg",
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.SoundSwitch/main/screenshots/help.jpg"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-19 16:29:35",
+    "DateUpdated": "2026-12-19 16:29:35",
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Switch playback and recording devices, toggle microphone mute and trigger SoundSwitch profiles"
+      },
+      "zh_CN": {
+        "plugin_description": "切换播放和录音设备、切换麦克风静音、触发 SoundSwitch 配置"
+      }
+    }
   }
 ]
 
