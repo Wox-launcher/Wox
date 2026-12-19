@@ -9,7 +9,7 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
 <main class="wox-home wox-home-zh">
   <section class="wox-hero">
     <div class="wox-hero-copy">
-      <h1><span>你的桌面，</span><span>几次按键就能直达。</span></h1>
+      <h1><span>你的桌面，</span><span>一键直达。</span></h1>
       <p class="wox-hero-lede">打开应用、查找文件、执行命令。<br />适用于 Windows、macOS 和 Linux 的原生开源启动器。</p>
       <HomeInstall>
         <a class="wox-button" href="https://www.reddit.com/r/WoxLauncher/"><span class="wox-button-icon wox-reddit-icon" aria-hidden="true"></span><span>Reddit</span></a>

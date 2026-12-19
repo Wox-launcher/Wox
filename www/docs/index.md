@@ -9,7 +9,7 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
 <main class="wox-home">
   <section class="wox-hero">
     <div class="wox-hero-copy">
-      <h1><span>Your desktop,</span><span>a few keystrokes away.</span></h1>
+      <h1><span>Your desktop,</span> <span>one shortcut away.</span></h1>
       <p class="wox-hero-lede">Open apps, find files, and run commands with Wox.<br /> A native, open-source Raycast / Alfred alternative for Windows, macOS, and Linux.</p>
       <HomeInstall>
         <a class="wox-button" href="https://www.reddit.com/r/WoxLauncher/"><span class="wox-button-icon wox-reddit-icon" aria-hidden="true"></span><span>Reddit</span></a>
