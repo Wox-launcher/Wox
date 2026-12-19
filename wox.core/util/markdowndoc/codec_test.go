@@ -743,3 +743,43 @@ func TestMarkdownRoundTripKeepsLinkWithParentheses(t *testing.T) {
 		}
 	}
 }
+
+// Each save must escape the original destination exactly once.
+func TestMarkdownLinkDestinationRepeatedSaves(t *testing.T) {
+	for _, link := range []string{"docs\\a(b).md", "docs\\_draft.md", "docs\\(x).md", "https://example.test/a(b)>z", "https://example.test/a(b)\\z", "https://example.test/a%28b%29"} {
+		doc := Document{Blocks: []Block{{Type: BlockParagraph, Text: "标签", Spans: []Span{{Start: 0, End: 2, Link: link, Bold: true}}}}}
+		for pass := 1; pass <= 3; pass++ {
+			md := ToMarkdown(doc)
+			doc = ParseMarkdown(md)
+			if len(doc.Blocks) != 1 || doc.Blocks[0].Text != "标签" {
+				t.Errorf("%q pass %d: %q lost label", link, pass, md)
+				break
+			}
+			if spans := doc.Blocks[0].Spans; len(spans) != 1 || spans[0].Link != link || !spans[0].Bold {
+				t.Errorf("%q pass %d: %q yielded %+v", link, pass, md, spans)
+				break
+			}
+		}
+	}
+}
+
+// Parentheses in a picture URL must survive Markdown parsing with its display metadata.
+func TestMarkdownImageDestinationRepeatedSaves(t *testing.T) {
+	for _, want := range []Image{
+		{URL: "https://example.test/a(b).png", FileName: "pic"},
+		{URL: "https://example.test/a)b.png", FileName: "pic"},
+		{URL: "https://example.test/a(b(c)).png?v=1", FileName: "pic", Width: 120, Height: 90, Scale: 60},
+		{URL: "https://example.test/a.png?z=2&crop=(1,2)#frame(3)", FileName: "pic", Width: 120, Height: 90, Scale: 60},
+		{ID: "local(1).png", FileName: "pic", Scale: 60},
+	} {
+		doc := Document{Blocks: []Block{{Type: BlockImage, Image: &want}}}
+		for pass := 1; pass <= 3; pass++ {
+			md := ToMarkdown(doc)
+			doc = ParseMarkdown(md)
+			if got := noteTestImageBlock(doc); got == nil || *got != want {
+				t.Errorf("want %+v, pass %d: %q yielded %+v", want, pass, md, got)
+				break
+			}
+		}
+	}
+}

@@ -616,19 +616,33 @@ func markdownRunMarkers(text string, style inlineStyle) (string, string) {
 		prefix, suffix = "~~"+prefix, suffix+"~~"
 	}
 	if style.link != "" {
-		destination := style.link
-		local := filepath.IsAbs(destination)
-		if local {
-			destination = filepath.ToSlash(destination)
-		}
-		if local || strings.ContainsAny(destination, "()") {
-			// Angle destinations preserve spaces in paths and literal parentheses in links.
-			destination = strings.ReplaceAll(destination, "\\", "\\\\")
-			destination = "<" + strings.ReplaceAll(destination, ">", "\\>") + ">"
-		}
+		destination := markdownDestination(style.link)
 		prefix, suffix = "["+prefix, suffix+"]("+destination+")"
 	}
 	return prefix, suffix
+}
+
+var markdownDestinationEscaper = strings.NewReplacer("\\", "\\\\", "<", "\\<", ">", "\\>")
+var markdownDestinationUnescaper = strings.NewReplacer("\\\\", "\\", "\\<", "<", "\\>", ">")
+
+// Angle destinations keep literal parentheses and spaces out of Markdown link syntax.
+func markdownDestination(value string) string {
+	if filepath.IsAbs(value) {
+		value = filepath.ToSlash(value)
+	} else if !strings.ContainsAny(value, "()<>\\ \t") {
+		return value
+	}
+	return "<" + markdownDestinationEscaper.Replace(value) + ">"
+}
+
+// Goldmark leaves escapes in destinations. Only undo the writer's escapes for
+// non-local links so existing relative paths such as docs\_draft keep their separator.
+func readMarkdownDestination(raw []byte) string {
+	value := string(raw)
+	if filepath.IsAbs(value) {
+		return filepath.FromSlash(string(goldmarkutil.UnescapePunctuations(raw)))
+	}
+	return markdownDestinationUnescaper.Replace(value)
 }
 
 // MarkdownTextOffset maps a caret inside one block's Markdown (after the marker) onto document.Text.
@@ -1171,13 +1185,10 @@ func (r *markdownInlineReader) appendNode(node ast.Node, source []byte, current 
 	case *ast.CodeSpan:
 		current.code = true
 	case *ast.Link:
-		current.link = string(value.Destination)
-		if filepath.IsAbs(current.link) {
-			current.link = filepath.FromSlash(string(goldmarkutil.UnescapePunctuations(value.Destination)))
-		}
+		current.link = readMarkdownDestination(value.Destination)
 	case *ast.Image:
 		// Pictures that are not promoted to image blocks keep their destination as a link.
-		current.link = strings.TrimSpace(string(value.Destination))
+		current.link = strings.TrimSpace(readMarkdownDestination(value.Destination))
 		alt, _ := markdownInlineContent(value, source)
 		if strings.TrimSpace(alt) == "" {
 			alt = current.link
@@ -1713,13 +1724,14 @@ func noteImageMarkdown(image *Image) string {
 	}
 	alt := noteImagePlainLabel(image)
 	alt = strings.ReplaceAll(alt, "]", "")
-	if remote := NoteImageRemoteURL(*image); remote != "" {
-		return fmt.Sprintf("![%s](%s)", alt, strings.ReplaceAll(noteImageDestinationWithParams(remote, image), ")", "%29"))
+	base := NoteImageRemoteURL(*image)
+	if base == "" {
+		if SanitizeNoteImageID(image.ID) == "" {
+			return ""
+		}
+		base = notesImageRefPrefix + image.ID
 	}
-	if SanitizeNoteImageID(image.ID) == "" {
-		return ""
-	}
-	return fmt.Sprintf("![%s](%s)", alt, noteImageDestinationWithParams(notesImageRefPrefix+image.ID, image))
+	return fmt.Sprintf("![%s](%s)", alt, markdownDestination(noteImageDestinationWithParams(base, image)))
 }
 
 // noteImageQueryParams writes portable scale and intrinsic size for Markdown destinations.
@@ -1740,11 +1752,16 @@ func noteImageDestinationWithParams(base string, image *Image) string {
 	if len(params) == 0 {
 		return base
 	}
+	path, fragment, _ := strings.Cut(base, "#")
 	sep := "?"
-	if strings.Contains(base, "?") {
+	if strings.Contains(path, "?") {
 		sep = "&"
 	}
-	return base + sep + strings.Join(params, "&")
+	result := path + sep + strings.Join(params, "&")
+	if fragment != "" {
+		result += "#" + fragment
+	}
+	return result
 }
 
 func noteImageHTML(image *Image) string {
@@ -1903,7 +1920,7 @@ func standaloneMarkdownImage(node ast.Node, source []byte) (Image, bool) {
 
 // noteImageFromAST maps a Markdown image destination onto a local attachment or a remote URL.
 func noteImageFromAST(image *ast.Image, source []byte) (Image, bool) {
-	dest := strings.TrimSpace(string(image.Destination))
+	dest := strings.TrimSpace(readMarkdownDestination(image.Destination))
 	alt, _ := markdownInlineContent(image, source)
 	alt = strings.TrimSpace(alt)
 	ref := parseNoteImageDestination(dest)
@@ -1948,7 +1965,17 @@ func parseRemoteNoteImage(dest string) (Image, bool) {
 			query.Del("height")
 		}
 	}
-	parsed.RawQuery = query.Encode()
+	// Preserve the raw spelling and order of unrelated query values, including parentheses.
+	var kept []string
+	for _, part := range strings.Split(parsed.RawQuery, "&") {
+		key, _, _ := strings.Cut(part, "=")
+		name, err := url.QueryUnescape(key)
+		if err == nil && (name == "scale" || name == "width" || name == "height") && !query.Has(name) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	parsed.RawQuery = strings.Join(kept, "&")
 	image.URL = parsed.String()
 	return image, true
 }
