@@ -202,6 +202,7 @@ const (
 	PositionBottomRight        = "position.bottom-right"
 	SystemWindows              = "system.windows"
 	SystemMacOS                = "system.macos"
+	SystemIOS                  = "system.ios"
 	SystemLinux                = "system.linux"
 	SystemDevice               = "system.device"
 	SystemBrowser              = "system.browser"

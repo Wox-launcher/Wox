@@ -184,9 +184,43 @@ func TestCloudDeviceInactiveHidesStaleDevices(t *testing.T) {
 
 // TestCloudDevicePlatformIcons keeps aliases and unknown devices distinct from known platforms.
 func TestCloudDevicePlatformIcons(t *testing.T) {
-	for platform, want := range map[string]string{"windows": icons.SystemWindows, " win32 ": icons.SystemWindows, "WIN": icons.SystemWindows, "darwin": icons.SystemMacOS, "macOS": icons.SystemMacOS, "mac": icons.SystemMacOS, "Linux": icons.SystemLinux, "": icons.SystemDevice, "other": icons.SystemDevice} {
+	for platform, want := range map[string]string{
+		"windows": icons.SystemWindows,
+		" win32 ": icons.SystemWindows,
+		"WIN":     icons.SystemWindows,
+		"darwin":  icons.SystemMacOS,
+		"macOS":   icons.SystemMacOS,
+		"mac":     icons.SystemMacOS,
+		"ios":     icons.SystemIOS,
+		" iOS ":   icons.SystemIOS,
+		"iphone":  icons.SystemIOS,
+		"ipad":    icons.SystemIOS,
+		"ipados":  icons.SystemIOS,
+		"Linux":   icons.SystemLinux,
+		"":        icons.SystemDevice,
+		"other":   icons.SystemDevice,
+	} {
 		if got := cloudDevicePlatformIcon(platform); got != want || icons.Get(got).IsEmpty() {
 			t.Errorf("platform %q icon = %q, want registered %q", platform, got, want)
+		}
+	}
+}
+
+// TestCloudDevicePlatformLabels keeps user-facing platform labels consistent across desktop and iOS.
+func TestCloudDevicePlatformLabels(t *testing.T) {
+	language := &languageCatalog{translations: map[string]string{"ui_cloud_sync_devices_unknown_platform": "Unknown platform"}}
+	for platform, want := range map[string]string{
+		"darwin":  "macOS",
+		"ios":     "iOS",
+		"iPhone":  "iOS",
+		"iPadOS":  "iOS",
+		"windows": "Windows",
+		"linux":   "Linux",
+		"":        "Unknown platform",
+		"other":   "Unknown platform",
+	} {
+		if got := cloudDevicePlatform(language, platform); got != want {
+			t.Errorf("platform %q label = %q, want %q", platform, got, want)
 		}
 	}
 }

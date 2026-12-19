@@ -859,6 +859,8 @@ func cloudDevicePlatformIcon(platform string) string {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case "darwin", "macos", "mac":
 		return icons.SystemMacOS
+	case "ios", "iphone", "ipad", "ipados":
+		return icons.SystemIOS
 	case "windows", "win32", "win":
 		return icons.SystemWindows
 	case "linux":
@@ -873,6 +875,8 @@ func cloudDevicePlatform(language *languageCatalog, platform string) string {
 	switch strings.ToLower(strings.TrimSpace(platform)) {
 	case "darwin", "macos", "mac":
 		return "macOS"
+	case "ios", "iphone", "ipad", "ipados":
+		return "iOS"
 	case "windows", "win32", "win":
 		return "Windows"
 	case "linux":
