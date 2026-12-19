@@ -9,6 +9,8 @@ import (
 
 // HotkeyRecorderProps describes the display state of a tappable hotkey recorder.
 type HotkeyRecorderProps struct {
+	// Subtle uses theme keycaps and only outlines the recorder during interaction.
+	Subtle        bool
 	ID            string
 	Labels        []string
 	Placeholder   string
@@ -32,6 +34,9 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 	props.Theme.Text = props.Paint.foreground(props.Theme.Text)
 	props.Theme.ControlText = props.Paint.foreground(props.Theme.ControlText)
 	border := withAlpha(props.Theme.Text, 140)
+	if props.Subtle && !props.Focused {
+		border = woxui.Color{}
+	}
 	if props.Error {
 		border = props.Theme.Error
 	}
@@ -59,12 +64,18 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 			Value: label, Style: woxui.TextStyle{Size: labelSize, Weight: woxui.FontWeightSemibold}, Color: props.Theme.ControlText,
 		}}
 	} else if len(props.Labels) > 0 {
-		content, contentWidth = WoxHotkey(HotkeyProps{
+		keycaps := HotkeyProps{
 			// Flutter's recorder uses the app's default Material canvas rather than the launcher theme,
 			// so key legends stay light and keyboard-like on both light and dark Wox surfaces.
 			Labels: props.Labels, Foreground: props.Paint.foreground(woxui.Color{R: 33, G: 33, B: 33, A: 255}), Background: woxui.Color{R: 250, G: 250, B: 250, A: 255},
 			Border: woxui.Color{R: 0, G: 0, B: 0, A: 31}, Compact: true, FontSize: keycapFont, DensityScale: props.Theme.DensityScale, Window: props.Window,
-		})
+		}
+		if props.Subtle {
+			keycaps.Foreground = props.Theme.Text
+			keycaps.Background = props.Theme.Hover
+			keycaps.Border = props.Theme.Border
+		}
+		content, contentWidth = WoxHotkey(keycaps)
 	}
 
 	width := contentWidth + padX + padX

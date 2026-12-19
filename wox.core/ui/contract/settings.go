@@ -229,6 +229,8 @@ type GeneralSettings struct {
 	ShowPerformanceTailUIReceived         bool
 	DebugHolidayDecoration                string
 	DebugHomepageHighlight                string
+	DisableQueryHotkeySuggestions         bool
+	DebugQueryShortcuts                   bool
 }
 
 // GeneralSettingsServices exposes the shared settings snapshot and language catalog.
@@ -672,4 +674,14 @@ type SettingsServices interface {
 	CloudSettingsServices
 	CloudAccountOperationSettingsServices
 	CloudSyncOperationSettingsServices
+}
+
+// MaxQueryShortcuts limits both hotkey probes and the number of editable suggestions.
+const MaxQueryShortcuts = 3
+
+// QueryShortcutServices is an internal launcher capability, independent of plugin SDKs.
+type QueryShortcutServices interface {
+	QueryShortcuts(context.Context) []plugin.QueryHotkeyRecommendation
+	AddQueryShortcut(context.Context, plugin.QueryHotkeyRecommendation) ([]setting.QueryHotkey, error)
+	DismissQueryShortcut(context.Context, setting.QueryEntrance) error
 }

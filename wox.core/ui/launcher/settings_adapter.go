@@ -408,6 +408,11 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			focus: a.hotkeySettings.focusHotkeySettingsField, openTable: a.hotkeySettings.openHotkeySettingsTable, recordKey: a.hotkeySettings.recordHotkeySettingsField,
 		}
 		for index, definition := range hotkeyForm.definitions {
+			if definition.Value.Key == "QueryHotkeys" {
+				if hint := a.shortcutHint(snapshot, contentWidth, imageScale); hint != nil {
+					children = append(children, hint)
+				}
+			}
 			if definition.Value.Key == "ActionPanelHotkey" {
 				children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_in_app_hotkeys"), contentWidth, snapshot.palette))
 			}
@@ -443,6 +448,13 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				children = append(children, navigationHotkeyRow)
 			}
 		}
+	}
+	if snapshot.tab == "hotkey" && a.hotkeySettings.shortcuts.disabled {
+		children = append(children, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "query-shortcuts-enable", Label: a.language.translate("i18n:ui_shortcut_enable"), Variant: woxcomponent.ButtonText,
+			Disabled: snapshot.saving, Theme: snapshot.palette, Height: snapshot.palette.Scaled(32),
+			OnTap: func() { a.hotkeySettings.setShortcutSuggestionsDisabled(false) },
+		}))
 	}
 	if snapshot.tab == "general" && snapshot.general.Form != nil {
 		generalForm := *snapshot.general.Form
@@ -567,6 +579,7 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowPerformanceTailBackendPrepared": {"ui_debug_show_performance_tail_backend_prepared", "ui_debug_show_performance_tail_backend_prepared_tips"}, "ShowPerformanceTailUiReceived": {"ui_debug_show_performance_tail_ui_received", "ui_debug_show_performance_tail_ui_received_tips"},
 		"DebugHolidayDecoration": {"ui_debug_holiday_decoration", "ui_debug_holiday_decoration_tips"},
 		"DebugHomepageHighlight": {"ui_debug_homepage_highlight", "ui_debug_homepage_highlight_tips"},
+		"DebugQueryShortcuts":    {"ui_debug_query_shortcuts", "ui_debug_query_shortcuts_tips"},
 		"EnableOfflineMode":      {"ui_offline_title", "ui_offline_description"},
 		"EnableAutoUpdate":       {"ui_enable_auto_update", "ui_enable_auto_update_tips"}, "ReleaseChannel": {"ui_release_channel", "ui_release_channel_tips"},
 	}

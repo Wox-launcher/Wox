@@ -82,4 +82,6 @@ type WoxSettingDto struct {
 	ShowPerformanceTailUiReceived      bool
 	DebugHolidayDecoration             string
 	DebugHomepageHighlight             string
+	DisableQueryHotkeySuggestions      bool
+	DebugQueryShortcuts                bool
 }

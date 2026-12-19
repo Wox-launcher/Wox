@@ -81,6 +81,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	ControlTerminal:          newMonochromeUIIcon(`<path d="m5 7 5 5-5 5M12 17h7"/>`),
 	ControlPlayArrow:         common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="var(--wox-theme-icon-color)" d="M8 5v14l11-7z"/></svg>`),
 	ControlHourglassEmpty:    newMonochromeUIIcon(`<path d="M6 2h12M6 22h12M7 2c0 5 2 7 5 10-3 3-5 5-5 10M17 2c0 5-2 7-5 10 3 3 5 5 5 10"/>`),
+	ControlLightbulb:         newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M9 16c0-3-4-3.5-4-7a7 7 0 0 1 14 0c0 3.5-4 4-4 7H9ZM10 9l2 2 2-2m-2 2v5M9 19h6m-5 3h4"/>`),
 	ControlSparkles:          newMonochromeUIIcon(`<path d="m12 3 1.15 3.1L16 7.25l-2.85 1.15L12 11.5l-1.15-3.1L8 7.25l2.85-1.15z"/><path d="m18 12 .85 2.15L21 15l-2.15.85L18 18l-.85-2.15L15 15l2.15-.85zM6 13l.65 1.85L8.5 15.5l-1.85.65L6 18l-.65-1.85-1.85-.65 1.85-.65z"/>`),
 	ControlWaveform:          newMonochromeUIIcon(`<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10v4"/>`),
 	ControlMultitrackAudio:   newMonochromeUIIcon(`<path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/>`),

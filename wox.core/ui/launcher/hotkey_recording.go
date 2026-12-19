@@ -498,6 +498,10 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 		editor.status = ""
 	}
 	c.invalidate()
+	if strings.HasPrefix(state.idPrefix, "shortcut-") {
+		c.stopHotkeyRecording()
+		return
+	}
 	if c.onboarding.isOpen() && state.idPrefix == "onboarding-query-hotkey" {
 		c.onboarding.saveOnboardingQueryHotkey(value)
 		c.stopHotkeyRecording()

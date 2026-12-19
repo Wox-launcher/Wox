@@ -324,10 +324,14 @@ func TestQueryHotkeyEditorHeaderUsesFourEqualPresets(t *testing.T) {
 	selected := ""
 	demoKind := ""
 	openedLink := ""
+	theme := woxcomponent.ControlTheme{
+		Accent: woxui.Color{A: 255}, AccentText: woxui.Color{R: 22, A: 255},
+		InputBackground: woxui.Color{A: 10}, ControlText: woxui.Color{R: 240, A: 255},
+	}
 	header := QueryHotkeyEditorHeader(QueryHotkeyEditorHeaderProps{
 		Width: 700, Title: "Add Query Hotkey", Selected: "web-panel", Description: "Open the launcher. [Learn more](https://example.com)",
 		NormalLabel: "Normal", WebPanelLabel: "Preview", SilentLabel: "Silent", CustomLabel: "Custom",
-		DemoIcon: &woxui.Image{}, Theme: woxcomponent.ControlTheme{}, OnSelect: func(value string) { selected = value },
+		DemoIcon: &woxui.Image{}, Theme: theme, OnSelect: func(value string) { selected = value },
 		OnOpenLink: func(target string) { openedLink = target },
 		OnDemoHover: func(value string, inside bool, _ woxui.Rect) {
 			if inside {
@@ -351,10 +355,18 @@ func TestQueryHotkeyEditorHeaderUsesFourEqualPresets(t *testing.T) {
 	if selected != "web-panel" {
 		t.Fatalf("selected preset = %q", selected)
 	}
-	for _, button := range buttons.Children {
-		content := focusedControlGesture(button).Child.(woxwidget.Container).Child.(woxwidget.Align).Child
-		if _, hasTrailing := content.(woxwidget.Flex); hasTrailing {
-			t.Fatal("preset button should not contain a demo trigger")
+	for index, button := range buttons.Children {
+		frame := focusedControlGesture(button).Child.(woxwidget.Container)
+		label, ok := frame.Child.(woxwidget.Align).Child.(woxwidget.TextBlock)
+		if !ok {
+			t.Fatal("preset button should contain only a label")
+		}
+		background, foreground, weight := theme.InputBackground, theme.ControlText, woxui.FontWeightRegular
+		if index == 1 {
+			background, foreground, weight = theme.Accent, theme.AccentText, woxui.FontWeightSemibold
+		}
+		if frame.BorderWidth != 0 || frame.Color != background || label.Color != foreground || label.Style.Weight != weight {
+			t.Fatalf("preset %d: border %v, background %v, text %v, weight %v", index, frame.BorderWidth, frame.Color, label.Color, label.Style.Weight)
 		}
 	}
 	description := content.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)

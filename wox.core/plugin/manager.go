@@ -2208,7 +2208,7 @@ func (m *Manager) NewQuery(ctx context.Context, plainQuery common.PlainQuery) (Q
 		// A handoff already supplies the recipient's actual trigger keyword.
 		if contextData[QueryContextDataRecipientKey] == "" && len(woxSetting.QueryAliases.Get()) > 0 {
 			originQuery := plainQuery.QueryText
-			expandedQuery := m.expandQueryAlias(ctx, plainQuery.QueryText, woxSetting.QueryAliases.Get())
+			expandedQuery := m.expandQueryAlias(ctx, plainQuery.QueryText, slices.Clone(woxSetting.QueryAliases.Get()))
 			if originQuery != expandedQuery {
 				logger.Info(ctx, "expanded query alias")
 				newQuery = expandedQuery
@@ -2415,6 +2415,10 @@ func (m *Manager) postExecuteAction(ctx context.Context, resultCache *QueryResul
 	meta := resultCache.PluginInstance.Metadata
 	if isResultBindingMaintenanceAction(actionId) {
 		return
+	}
+
+	if key, ok := recommendationUsage(resultCache); ok && actionId != systemActionPinInQueryID && actionId != systemActionUnpinInQueryID {
+		recordEntrance(ctx, key, time.Now(), strings.TrimSpace(resultCache.Query.Search) == "")
 	}
 
 	// Ranking history describes how often a result is used, so maintenance actions

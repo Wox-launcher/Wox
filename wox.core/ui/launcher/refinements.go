@@ -202,6 +202,7 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 		a.resultList.clearRows()
 	}
 	a.beginQueryGenerationLocked()
+	a.querySession.editedQueryID = a.querySession.query.QueryID
 	a.resultList.resultScrollDetached = false
 	a.querySession.beginQueryTransitionLocked(preservePluginLayout)
 	// Preserve the visible global accessory until the backend classifies the new query.

@@ -364,3 +364,8 @@ func (s *CoreServices) BeginSessionQuery(ctx context.Context, sessionID, queryID
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	return GetUIManager().replaceSessionQuery(ctx, sessionID, queryID)
 }
+
+// RecordQuerySelection is separate from selected-result ownership, which includes automatic focus.
+func (*CoreServices) RecordQuerySelection(ctx context.Context, sessionID, queryID, resultID string) {
+	plugin.GetPluginManager().RecordQuerySelection(ctx, sessionID, queryID, resultID)
+}

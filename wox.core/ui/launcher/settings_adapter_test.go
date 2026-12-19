@@ -278,6 +278,40 @@ func TestHotkeySettingsTablesKeepFlutterOuterGap(t *testing.T) {
 	}
 }
 
+// Wheel input over a long query table must move the page, even when its columns overflow.
+func TestQueryHotkeysScrollWithSettingsPage(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	data := settingsData{QueryHotkeys: make([]queryHotkeySetting, 20)}
+	form := newHotkeySettingsForm(data)
+	fields := snapshotFormFieldsLocked(&form)
+	index := slices.IndexFunc(fields.definitions, func(d formDefinition) bool { return d.Value.Key == "QueryHotkeys" })
+	if index < 0 {
+		t.Fatal("missing query hotkey table")
+	}
+	for _, width := range []float32{480, 960} {
+		callbacks := formFieldCallbacks{idPrefix: "hotkey-settings", settingsLayout: true, imageScale: 2}
+		props := app.formTables.formTableFieldProps(fields, callbacks, settingsPalette(), index, fields.definitions[index], launcherview.SettingsPageContentWidth(width), 0)
+		page := woxwidget.NewScrollController(0)
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return launcherview.SettingsPage(launcherview.SettingsPageProps{
+				Width: width, Height: 400, ScrollController: page, Children: []woxwidget.Widget{launcherview.FormTableField(props)},
+			})
+		})
+		host.AttachServices(formTableHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, PixelSize: woxui.PixelSize{Width: int(width * 2), Height: 800}, Scale: 2})
+		body, ok := host.BoundsForKey(woxwidget.Key(props.ID + "-columns-body"))
+		if !ok || body.Height != 40*float32(len(data.QueryHotkeys)) {
+			t.Errorf("width %v: expected all query rows in the page, got %+v", width, body)
+		}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: body.X + 10, Y: body.Y + 10}, Scroll: woxui.Point{Y: -60}})
+		if page.Offset() <= 0 {
+			t.Errorf("width %v: table consumed vertical wheel input", width)
+		}
+		host.Dispose()
+	}
+}
+
 func TestHotkeyNavigationSettingFollowsActionHotkey(t *testing.T) {
 	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer app.cancel()

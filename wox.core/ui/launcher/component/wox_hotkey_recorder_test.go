@@ -268,3 +268,27 @@ func (s *hotkeyRecorderHostServices) SetPointerCursor(cursor woxui.PointerCursor
 func (s *hotkeyRecorderHostServices) UpdateAccessibility(tree woxui.AccessibilityTree, handler woxui.AccessibilityActionHandler) error {
 	return nil
 }
+
+// Subtle recorders keep the standard keyboard focus and validation affordances.
+func TestWoxHotkeyRecorderSubtle(t *testing.T) {
+	theme := ControlTheme{Text: woxui.Color{A: 255}, Hover: woxui.Color{A: 20}, Error: woxui.Color{R: 255, A: 255}}
+	props := HotkeyRecorderProps{ID: "preview", Labels: []string{"Ctrl", "C"}, Subtle: true, Theme: theme}
+	recorder, _ := WoxHotkeyRecorder(props)
+	box := hotkeyRecorderBox(recorder)
+	row := box.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	keycap := row.Children[0].(woxwidget.Stack).Children[0].Child.(woxwidget.Container)
+	if box.BorderColor.A != 0 || keycap.Color != theme.Hover {
+		t.Fatal("expected quiet keycaps without an idle outline")
+	}
+	props.Focused = true
+	recorder, _ = WoxHotkeyRecorder(props)
+	if hotkeyRecorderBox(recorder).BorderColor.A == 0 {
+		t.Fatal("missing focus outline")
+	}
+	props.Error = true
+	props.Focused = false
+	recorder, _ = WoxHotkeyRecorder(props)
+	if hotkeyRecorderBox(recorder).BorderColor != theme.Error {
+		t.Fatal("missing error outline")
+	}
+}

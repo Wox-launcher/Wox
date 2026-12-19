@@ -549,6 +549,7 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 
 	newQueryStart := util.GetSystemTimestamp()
 	query, ownerPlugin, queryErr := plugin.GetPluginManager().NewQuery(ctx, changedQuery)
+	query.UserEdited = request.UserEdited && query.RawQuery == changedQuery.QueryText && ownerPlugin != nil
 	if ctx.Err() != nil {
 		return
 	}

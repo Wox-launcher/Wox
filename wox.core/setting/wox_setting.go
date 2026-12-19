@@ -62,11 +62,13 @@ type WoxSetting struct {
 	// OnboardingFinished records whether this user data directory has already
 	// seen the first-run guide. This is independent of account age because old
 	// users who never saw the guide should still get one skippable pass.
-	OnboardingFinished *WoxSettingValue[bool]
-	HideOnLostFocus    *WoxSettingValue[bool]
-	ShowTray           *WoxSettingValue[bool]
-	LangCode           *WoxSettingValue[i18n.LangCode]
-	QueryHotkeys       *PlatformValue[[]QueryHotkey]
+	OnboardingFinished            *WoxSettingValue[bool]
+	HideOnLostFocus               *WoxSettingValue[bool]
+	ShowTray                      *WoxSettingValue[bool]
+	LangCode                      *WoxSettingValue[i18n.LangCode]
+	QueryHotkeyUsage              *WoxSettingValue[[]QueryHotkeyUsage]
+	DisableQueryHotkeySuggestions *WoxSettingValue[bool]
+	QueryHotkeys                  *PlatformValue[[]QueryHotkey]
 	// ResultBindings stores result-level hotkeys and aliases independently of
 	// homepage MRU. PlatformValue keeps same-OS Cloud Sync. Sync apply must
 	// persist the payload as-is and must not restore-validate or drop failed
@@ -144,6 +146,7 @@ type WoxSetting struct {
 	HomepageHighlightState             *WoxSettingValue[HomepageHighlightState]
 	DismissedHomepageHighlights        *WoxSettingValue[[]string]
 	DebugHomepageHighlight             *WoxSettingValue[string]
+	DebugQueryShortcuts                *WoxSettingValue[bool]
 
 	// LastWindowPosition is a local, atomic origin for last-location mode.
 	LastWindowPosition *WoxSettingValue[SavedWindowPosition]
@@ -605,6 +608,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		HomepageHighlightState:                NewLocalWoxSettingValue(store, "HomepageHighlightState", HomepageHighlightState{}),
 		DismissedHomepageHighlights:           NewWoxSettingValue(store, "DismissedHomepageHighlights", []string{}),
 		DebugHomepageHighlight:                NewLocalWoxSettingValue(store, "DebugHomepageHighlight", ""),
+		DebugQueryShortcuts:                   NewLocalWoxSettingValue(store, "DebugQueryShortcuts", false),
 		EnableAutostart:                       NewPlatformValue(store, "EnableAutostart", false, false, false),
 		HttpProxyEnabled:                      NewLocalPlatformValue(store, "HttpProxyEnabled", false, false, false),
 		HttpProxyUrl:                          NewLocalPlatformValue(store, "HttpProxyUrl", "", "", ""),
@@ -624,6 +628,8 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		LastWindowPosition:                    NewLocalWoxSettingValue(store, "LastWindowPosition", SavedWindowPosition{}),
 		LastWindowX:                           NewLocalWoxSettingValue(store, "LastWindowX", -1),
 		LastWindowY:                           NewLocalWoxSettingValue(store, "LastWindowY", -1),
+		QueryHotkeyUsage:                      NewLocalWoxSettingValue(store, "QueryHotkeyUsage", []QueryHotkeyUsage{}),
+		DisableQueryHotkeySuggestions:         NewLocalWoxSettingValue(store, "DisableQueryHotkeySuggestions", false),
 		QueryHotkeys:                          NewPlatformValue(store, "QueryHotkeys", []QueryHotkey{}, []QueryHotkey{}, []QueryHotkey{}),
 		ResultBindings:                        NewPlatformValue(store, "ResultBindings", []ResultBinding{}, []ResultBinding{}, []ResultBinding{}),
 		QueryAliases:                          NewWoxSettingValue(store, "QueryAliases", []QueryAlias{}),

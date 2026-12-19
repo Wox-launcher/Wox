@@ -232,6 +232,7 @@ const (
 	ControlTerminal            = "control.terminal"
 	ControlPlayArrow           = "control.play-arrow"
 	ControlHourglassEmpty      = "control.hourglass-empty"
+	ControlLightbulb           = "control.lightbulb"
 	ControlSparkles            = "control.sparkles"
 	ControlWaveform            = "control.waveform"
 	ControlMultitrackAudio     = "control.multitrack-audio"

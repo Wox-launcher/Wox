@@ -57,6 +57,8 @@ const (
 
 // Query from Wox. See "Doc/Query.md" for details.
 type Query struct {
+	// UserEdited excludes automatic launches and restored input from shortcut suggestions.
+	UserEdited bool `json:"-"`
 	// Id identifies the current query session from UI.
 	// It can be used to correlate async updates with the active query.
 	Id string

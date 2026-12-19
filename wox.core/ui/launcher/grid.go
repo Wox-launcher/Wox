@@ -95,7 +95,7 @@ func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale,
 				item.Icon = a.imageForResultRow(result.ID, result.Icon, physicalImageSize(int(math.Ceil(float64(max(visualWidth, visualHeight)))), imageScale), snapshot.palette, index == snapshot.selected)
 			}
 			item.OnHover = func(inside bool) { a.hoverResult(index, inside) }
-			item.OnSelect = func() { a.selectResult(index) }
+			item.OnSelect = func() { a.selectManualResult(index) }
 			item.OnSecondaryTapDown = func() { a.openResultActionPanel(index) }
 			item.OnActivate = func() { a.activateResult(index) }
 			item.OnDragStart = func() { a.resultDrag.startResultDrag(index) }

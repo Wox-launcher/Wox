@@ -2416,6 +2416,7 @@ func (a *App) moveSelection(delta int) {
 	if target != a.resultList.selected {
 		a.resultList.selected = target
 		a.notifySelectedResult()
+		a.recordManualSelection()
 		a.resultList.resultScrollDetached = false
 		a.actions.clearActionPanelStateLocked()
 		a.chat.chatFullscreen = false
@@ -2443,6 +2444,7 @@ func (a *App) moveSelectionByGroup(direction int) {
 	if target != a.resultList.selected {
 		a.resultList.selected = target
 		a.notifySelectedResult()
+		a.recordManualSelection()
 		a.resultList.resultScrollDetached = false
 		a.actions.clearActionPanelStateLocked()
 		a.chat.chatFullscreen = false
@@ -2751,5 +2753,27 @@ func (a *App) notifySelectedResult() {
 	}
 	if services, ok := a.services.(contract.QuerySelectionServices); ok {
 		services.SelectedResultChanged(a.lifecycleCtx, a.sessionID, a.querySession.query.QueryID, id)
+	}
+}
+
+// Only direct pointer selection counts. Programmatic selection also calls selectResult.
+func (a *App) selectManualResult(index int) {
+	previous := a.resultList.selected
+	a.selectResult(index)
+	if a.resultList.selected != previous {
+		a.recordManualSelection()
+	}
+}
+
+// Never attribute rows kept on screen during the query grace period to newer input.
+func (a *App) recordManualSelection() {
+	list := &a.resultList
+	if !a.querySession.editedSinceShow || list.resultsQueryID != a.querySession.editedQueryID || list.resultsQueryID != a.querySession.query.QueryID || list.selected < 0 || list.selected >= len(list.results) {
+		return
+	}
+	if s, ok := a.services.(interface {
+		RecordQuerySelection(context.Context, string, string, string)
+	}); ok {
+		s.RecordQuerySelection(a.lifecycleCtx, a.sessionID, list.resultsQueryID, list.results[list.selected].ID)
 	}
 }

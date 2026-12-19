@@ -18,6 +18,7 @@ type Services interface {
 
 // QueryRequest contains one already-decoded query from the launcher.
 type QueryRequest struct {
+	UserEdited         bool
 	RequestID          string
 	SessionID          string
 	Query              common.PlainQuery

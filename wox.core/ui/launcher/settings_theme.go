@@ -44,9 +44,10 @@ func settingsPalette() woxcomponent.ControlTheme {
 		SelectionBackground: woxui.Color{R: 255, G: 255, B: 255, A: 32}, SelectionText: white,
 		// Active controls need an opaque fill distinct from the translucent row selection.
 		Accent: text, AccentText: woxui.Color{R: 22, G: 22, B: 26, A: 255},
-		Info:    woxui.Color{R: 64, G: 196, B: 255, A: 255},
-		Success: woxui.Color{R: 74, G: 222, B: 128, A: 255},
-		Warning: woxui.Color{R: 253, G: 186, B: 116, A: 255},
-		Border:  woxui.Color{R: 255, G: 255, B: 255, A: 40}, Error: woxui.Color{R: 232, G: 95, B: 95, A: 255},
+		Info:     woxui.Color{R: 64, G: 196, B: 255, A: 255},
+		HintIcon: woxui.Color{R: 255, G: 213, B: 116, A: 255},
+		Success:  woxui.Color{R: 74, G: 222, B: 128, A: 255},
+		Warning:  woxui.Color{R: 253, G: 186, B: 116, A: 255},
+		Border:   woxui.Color{R: 255, G: 255, B: 255, A: 40}, Error: woxui.Color{R: 232, G: 95, B: 95, A: 255},
 	}
 }

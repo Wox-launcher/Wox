@@ -91,6 +91,7 @@ type FormTableFieldProps struct {
 	Height          float32
 	LabelWidth      float32
 	MaxHeight       int
+	ExpandRows      bool // Size to all rows and leave vertical scrolling to the enclosing page.
 	InlineTitle     bool
 	ReadOnly        bool
 	Invalid         bool
@@ -183,6 +184,9 @@ func formTableGridHeight(rowCount, maximumHeight int) float32 {
 
 func formTableSurfaceHeight(props FormTableFieldProps) float32 {
 	if len(props.Rows) > 0 {
+		if props.ExpandRows {
+			return tableSurfaceHeaderHeight + float32(len(props.Rows))*tableSurfaceRowHeight
+		}
 		return formTableGridHeight(len(props.Rows), props.MaxHeight)
 	}
 	if formTableShowsEmptyCopy(props) {
@@ -487,11 +491,13 @@ func buildFormTableGrid(props FormTableFieldProps, width, height float32, state 
 	if len(operationRows) > 0 {
 		bodyChildren = append(bodyChildren, woxwidget.Flex{Axis: woxwidget.Vertical, Children: operationRows})
 	}
-	bodyContent := woxwidget.Flex{Axis: woxwidget.Horizontal, Children: bodyChildren}
-	body := woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-		Key: woxwidget.Key(props.ID + "-rows"), Width: width, Height: bodyHeight,
-		ContentHeight: contentHeight, Controller: state.verticalBody, Content: bodyContent, Theme: props.Theme, ThumbColor: props.Theme.Text,
-	})
+	var body woxwidget.Widget = woxwidget.Flex{Axis: woxwidget.Horizontal, Children: bodyChildren}
+	if !props.ExpandRows {
+		body = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: woxwidget.Key(props.ID + "-rows"), Width: width, Height: bodyHeight,
+			ContentHeight: contentHeight, Controller: state.verticalBody, Content: body, Theme: props.Theme, ThumbColor: props.Theme.Text,
+		})
+	}
 	return formTableGridChrome(props, width, height, woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{header, body}})
 }
 
@@ -1811,13 +1817,14 @@ func QueryHotkeyEditorHeader(props QueryHotkeyEditorHeaderProps) woxwidget.Widge
 	buttons := make([]woxwidget.Widget, 0, len(presets))
 	for _, item := range presets {
 		item := item
-		variant := woxcomponent.ButtonOutlinedSurface
-		if item.id == props.Selected {
-			variant = woxcomponent.ButtonSelected
+		selected := item.id == props.Selected
+		variant, weight := woxcomponent.ButtonSecondary, woxui.FontWeightRegular
+		if selected {
+			variant, weight = woxcomponent.ButtonPrimary, woxui.FontWeightSemibold
 		}
 		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID: "query-hotkey-preset-" + item.id, Label: item.label, Width: buttonWidth, Radius: 8, FontSize: 12,
-			Variant: variant, Selected: item.id == props.Selected, OnTap: func() { props.OnSelect(item.id) }, Theme: props.Theme,
+			Variant: variant, FontWeight: weight, Selected: selected, OnTap: func() { props.OnSelect(item.id) }, Theme: props.Theme,
 		}))
 	}
 	var demo woxwidget.Widget

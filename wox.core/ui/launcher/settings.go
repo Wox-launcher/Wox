@@ -129,6 +129,8 @@ type settingsData struct {
 	ShowPerformanceTailUIReceived         bool `json:"ShowPerformanceTailUiReceived"`
 	DebugHolidayDecoration                string
 	DebugHomepageHighlight                string
+	DisableQueryHotkeySuggestions         bool
+	DebugQueryShortcuts                   bool
 }
 
 type queryHotkeySetting struct {
@@ -664,6 +666,9 @@ func (a *App) rebuildSettingsFormsOnUI(data settingsData) {
 	generalForm.active = a.settingsWindow.open && a.settingsWindow.tab == "general"
 	a.aiSettings.SetForm(&aiForm)
 	a.hotkeySettings.SetForm(&hotkeyForm)
+	if hotkeyForm.active && !a.onboarding.isOpen() {
+		a.hotkeySettings.loadShortcuts(data)
+	}
 	a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
 	a.generalSettings.SetForm(&generalForm)
 }
@@ -788,6 +793,8 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		ShowPerformanceTailUIReceived:         loaded.ShowPerformanceTailUIReceived,
 		DebugHolidayDecoration:                loaded.DebugHolidayDecoration,
 		DebugHomepageHighlight:                loaded.DebugHomepageHighlight,
+		DebugQueryShortcuts:                   loaded.DebugQueryShortcuts,
+		DisableQueryHotkeySuggestions:         loaded.DisableQueryHotkeySuggestions,
 	}, nil
 }
 
@@ -998,6 +1005,9 @@ func (a *App) selectSettingTab(tab string) {
 			}
 		}
 		a.settingsWindow.selectTabLocked(tab)
+		if tab == "hotkey" {
+			a.hotkeySettings.loadShortcuts(a.generalSettings.Data())
+		}
 		a.generalSettings.EndEdit()
 		a.cloudSettings.SetForm(nil)
 		a.cloudSettings.SetPluginDialog(nil)
@@ -1844,6 +1854,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
 			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
 			debugHomepageHighlightSettingItem(data.DebugHomepageHighlight),
+			{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
 		}
 	case "updates":
 		if data.ManagedUpdateCommand != "" {

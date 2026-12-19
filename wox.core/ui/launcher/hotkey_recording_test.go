@@ -442,15 +442,23 @@ func TestApplyRecordedHotkeyShowsCandidateBeforeAvailability(t *testing.T) {
 		release:                     make(chan struct{}),
 	}
 	app := newActionFormHotkeyTestApp(services)
+	// Serialize capability and availability updates as the native UI loop would.
+	updates := make(chan func(), 1)
+	app.hotkeyRecording.runOnUI = func(_ string, fn func()) error { updates <- fn; return nil }
+	applyUpdate := func() {
+		t.Helper()
+		select {
+		case fn := <-updates:
+			fn()
+		case <-time.After(time.Second):
+			t.Fatal("missing recorder update")
+		}
+	}
 	app.forms.openFormAction(queryResult{ID: "settings", QueryID: "q"}, resultAction{
 		ID:   "__system_set_result_hotkey__",
 		Form: []formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "hotkey"}}},
 	})
-	select {
-	case <-services.kinds:
-	case <-time.After(time.Second):
-		t.Fatal("opening a hotkey form did not start the recorder")
-	}
+	applyUpdate()
 	if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: "ctrl+shift+p", Kind: "normalCombo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +472,7 @@ func TestApplyRecordedHotkeyShowsCandidateBeforeAvailability(t *testing.T) {
 		t.Fatal("availability check did not start")
 	}
 	close(services.release)
+	applyUpdate()
 }
 
 type actionFormSubmitServices struct {

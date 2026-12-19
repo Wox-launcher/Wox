@@ -150,6 +150,9 @@ func (a *App) saveSettingsTable(state *formTableEditorState, key, value, previou
 				a.aiSettings.applyAISettingsRawLocked(key, value)
 			} else if state.target == a.hotkeySettings.Form() || state.target == a.generalQuerySettingsForm() {
 				a.hotkeySettings.applyHotkeySettingsRawLocked(key, coreValue)
+				if key == "QueryHotkeys" {
+					a.hotkeySettings.loadShortcuts(a.generalSettings.Data())
+				}
 			}
 			if a.formTables.settingsEditor == state {
 				state.saving = false

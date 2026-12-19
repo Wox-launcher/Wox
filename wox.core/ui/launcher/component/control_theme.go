@@ -32,6 +32,7 @@ type ControlTheme struct {
 	AccentText                woxui.Color
 	Border                    woxui.Color
 	Info                      woxui.Color
+	HintIcon                  woxui.Color
 	Success                   woxui.Color
 	Warning                   woxui.Color
 	WarningText               woxui.Color

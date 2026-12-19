@@ -29,7 +29,8 @@ type hotkeySettingsSnapshot struct {
 // bindHotkeySettings. Cross-domain readers (hotkeyRecordingTargetCurrentLocked, form_table helpers)
 // read the live form pointer through Form().
 type hotkeySettingsController struct {
-	deps CommonDeps
+	deps      CommonDeps
+	shortcuts shortcutSuggestions
 
 	services        contract.HotkeySettingsServices
 	sessionID       string
@@ -146,6 +147,7 @@ func (c *hotkeySettingsController) SetAppsError(msg string) {
 
 // ReleaseWindowMemory drops settings-only form and application-picker state.
 func (c *hotkeySettingsController) ReleaseWindowMemory() {
+	c.shortcuts = shortcutSuggestions{revision: c.shortcuts.revision + 1}
 	c.form = nil
 	c.focused = false
 	c.appCandidates = nil

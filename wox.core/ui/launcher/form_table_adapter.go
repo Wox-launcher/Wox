@@ -231,6 +231,7 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 	return launcherview.FormTableFieldProps{
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Title: c.language.translate(formTableTitle(definition)), Description: c.language.translate(definition.Value.Tooltip),
 		Width: width, Height: height, LabelWidth: callbacks.labelWidth, MaxHeight: definition.Value.MaxHeight, InlineTitle: definition.Value.InlineTable, Invalid: err != nil, Disabled: callbacks.serviceBusy,
+		ExpandRows:   callbacks.idPrefix == "hotkey-settings" && definition.Value.Key == "QueryHotkeys",
 		HeaderWeight: formTableHeaderWeight(callbacks.idPrefix),
 		EnableSearch: definition.Value.EnableSearch, SearchColumnKey: definition.Value.SearchColumnKey, UsePinYin: c.usePinYin(),
 		StateKey:    callbacks.idPrefix + ":" + c.selectedPluginID() + ":" + definition.Value.Key,

@@ -125,6 +125,8 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		ShowPerformanceTailUIReceived:         woxSetting.ShowPerformanceTailUiReceived.Get(),
 		DebugHolidayDecoration:                woxSetting.DebugHolidayDecoration.Get(),
 		DebugHomepageHighlight:                woxSetting.DebugHomepageHighlight.Get(),
+		DebugQueryShortcuts:                   woxSetting.DebugQueryShortcuts.Get(),
+		DisableQueryHotkeySuggestions:         woxSetting.DisableQueryHotkeySuggestions.Get(),
 	}, nil
 }
 
@@ -440,6 +442,14 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.ShowPerformanceTailUiReceived.Set(boolValue)
 	case "DebugHolidayDecoration":
 		woxSetting.DebugHolidayDecoration.Set(strings.TrimSpace(value))
+	case "DisableQueryHotkeySuggestions":
+		if err := woxSetting.DisableQueryHotkeySuggestions.Set(boolValue); err != nil {
+			return err
+		}
+	case "DebugQueryShortcuts":
+		if err := woxSetting.DebugQueryShortcuts.Set(boolValue); err != nil {
+			return err
+		}
 	case "DebugHomepageHighlight":
 		woxSetting.DebugHomepageHighlight.Set(strings.TrimSpace(value))
 	case "EnableAnonymousUsageStats":

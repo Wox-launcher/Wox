@@ -62,7 +62,13 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		if err := GetUIManager().RegisterQueryHotkeys(ctx, queryHotkeys); err != nil {
 			return err
 		}
-		return settings.QueryHotkeys.Set(queryHotkeys)
+		previous := settings.QueryHotkeys.Get()
+		if err := settings.QueryHotkeys.Set(queryHotkeys); err != nil {
+			// Registration precedes storage. Do not leave an unsaved global binding active.
+			return errors.Join(err, GetUIManager().RegisterQueryHotkeys(ctx, previous))
+		}
+		plugin.GetPluginManager().DismissRemovedQueryHotkeys(ctx, previous, queryHotkeys)
+		return nil
 	case "ResultBindings":
 		bindings, err := parseResultBindingsSettingValue(value)
 		if err != nil {

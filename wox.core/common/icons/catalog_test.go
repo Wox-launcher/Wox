@@ -430,7 +430,7 @@ func TestTextFormatGlyphLetterGap(t *testing.T) {
 }
 
 func TestControlIconsUseThemeColor(t *testing.T) {
-	for _, name := range []string{ControlFullscreen, ControlClock} {
+	for _, name := range []string{ControlFullscreen, ControlClock, ControlLightbulb} {
 		t.Run(name, func(t *testing.T) {
 			checkThemeIconStroke(t, Get(name).ImageData)
 		})

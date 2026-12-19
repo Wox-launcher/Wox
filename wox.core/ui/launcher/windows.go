@@ -254,6 +254,7 @@ func (a *App) hotkeyRecordingTargetCurrentLocked(target *formFieldsState) bool {
 	pluginForm := a.pluginSettings.Form()
 	tableEditor := a.formTables.activeFormTableEditor()
 	return target != nil && (((a.onboarding.isOpen() || (a.settingsWindow.open && a.settingsWindow.tab == "hotkey")) && target == a.hotkeySettings.Form()) ||
+		(a.settingsWindow.open && a.settingsWindow.tab == "hotkey" && a.hotkeySettings.ownsShortcut(target)) ||
 		a.onboarding.ownsHotkeyTarget(target) ||
 		(tableEditor != nil && tableEditor.rowForm == target) ||
 		(a.forms.form != nil && target == &a.forms.form.formFieldsState) ||
@@ -266,7 +267,7 @@ func (a *App) hotkeyRecordingUsesSettingsWindow() bool {
 	usesSettings := false
 	if state != nil {
 		pluginForm := a.pluginSettings.Form()
-		usesSettings = (!a.onboarding.isOpen() && state.target == a.hotkeySettings.Form()) || (pluginForm != nil && state.target == &pluginForm.formFieldsState)
+		usesSettings = (!a.onboarding.isOpen() && (state.target == a.hotkeySettings.Form() || a.hotkeySettings.ownsShortcut(state.target))) || (pluginForm != nil && state.target == &pluginForm.formFieldsState)
 		if !usesSettings && a.formTables.settingsEditor != nil && a.formTables.settingsEditor.rowForm == state.target {
 			usesSettings = true
 		}

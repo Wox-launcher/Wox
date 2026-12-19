@@ -71,6 +71,7 @@ func (a *App) submitQueryOnUI(extra common.ContextData) error {
 	// calling the service and never clear a newer generation on failure.
 	c.startQueryLoadingLocked()
 	err := a.services.StartQuery(a.lifecycleCtx, contract.QueryRequest{
+		UserEdited:         a.isPrimary && c.editedSinceShow && c.editedQueryID == query.QueryId,
 		RequestID:          newID(),
 		SessionID:          a.sessionID,
 		Query:              query,
