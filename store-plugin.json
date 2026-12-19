@@ -4062,8 +4062,8 @@
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
     "Name": "Argus",
     "Author": "dragonish",
-    "Version": "1.1.0",
-    "MinWoxVersion": "2.0.4",
+    "Version": "1.2.0",
+    "MinWoxVersion": "2.5.3",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Argus/main/images/app.svg",
@@ -4076,15 +4076,45 @@
       "Windows"
     ],
     "DateCreated": "2026-12-14 23:08:36",
-    "DateUpdated": "2026-12-18 05:28:01",
+    "DateUpdated": "2026-12-19 09:03:02",
     "I18n": {
       "en_US": {
-        "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items"
+        "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items",
+        "widget_history_name": "Usage History",
+        "widget_overview_name": "System Load",
+        "widget_stats_name": "System Readings",
+        "widget_top_processes_name": "Top Processes"
       },
       "zh_CN": {
-        "plugin_description": "查询 Argus 任务管理器：系统概览、进程、历史记录、服务和启动项"
+        "plugin_description": "查询 Argus 任务管理器：系统概览、进程、历史记录、服务和启动项",
+        "widget_history_name": "使用历史",
+        "widget_overview_name": "系统负载",
+        "widget_stats_name": "系统读数",
+        "widget_top_processes_name": "高占用进程"
       }
-    }
+    },
+    "Widgets": [
+      {
+        "Id": "argus-overview",
+        "Name": "i18n:widget_overview_name",
+        "Template": "gauges"
+      },
+      {
+        "Id": "argus-stats",
+        "Name": "i18n:widget_stats_name",
+        "Template": "stats"
+      },
+      {
+        "Id": "argus-top-processes",
+        "Name": "i18n:widget_top_processes_name",
+        "Template": "list"
+      },
+      {
+        "Id": "argus-history",
+        "Name": "i18n:widget_history_name",
+        "Template": "charts"
+      }
+    ]
   },
   {
     "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
@@ -4156,6 +4186,7 @@
     }
   }
 ]
+
 
 
 
