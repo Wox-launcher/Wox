@@ -727,3 +727,19 @@ func TestMarkdownNestedUnderline(t *testing.T) {
 		}
 	}
 }
+
+// A destination that holds parentheses has to come back as a link. The writer escaped only the
+// closing one, which left the destination unbalanced and turned the whole line into plain text.
+func TestMarkdownRoundTripKeepsLinkWithParentheses(t *testing.T) {
+	for _, link := range []string{"https://example.test/a(b)", "https://example.test/a)b", "https://example.test/a(b)c(d)"} {
+		document := Document{Blocks: []Block{{Type: BlockParagraph, Text: "label", Spans: []Span{{Start: 0, End: 5, Link: link}}}}}
+		markdown := ToMarkdown(document)
+		reparsed := ParseMarkdown(markdown)
+		if len(reparsed.Blocks) != 1 || reparsed.Blocks[0].Text != "label" {
+			t.Fatalf("%q -> %q -> %#v", link, markdown, reparsed.Blocks)
+		}
+		if got := reparsed.Blocks[0].Spans; len(got) != 1 || got[0].Link != link {
+			t.Fatalf("%q -> %q -> spans %#v", link, markdown, got)
+		}
+	}
+}

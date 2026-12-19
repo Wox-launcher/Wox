@@ -616,10 +616,13 @@ func markdownRunMarkers(text string, style inlineStyle) (string, string) {
 		prefix, suffix = "~~"+prefix, suffix+"~~"
 	}
 	if style.link != "" {
-		destination := strings.ReplaceAll(style.link, ")", "%29")
-		if filepath.IsAbs(style.link) {
-			// Angle destinations preserve spaces and literal parentheses in local paths.
-			destination = filepath.ToSlash(style.link)
+		destination := style.link
+		local := filepath.IsAbs(destination)
+		if local {
+			destination = filepath.ToSlash(destination)
+		}
+		if local || strings.ContainsAny(destination, "()") {
+			// Angle destinations preserve spaces in paths and literal parentheses in links.
 			destination = strings.ReplaceAll(destination, "\\", "\\\\")
 			destination = "<" + strings.ReplaceAll(destination, ">", "\\>") + ">"
 		}
