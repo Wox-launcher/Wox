@@ -24,8 +24,9 @@ var logInstance *Log
 var logOnce sync.Once
 
 const (
-	logRetentionDays = 5
-	logFileBaseName  = "wox.log"
+	logRetentionDays        = 5
+	logFileBaseName         = "wox.log"
+	closeMaintenanceTimeout = 2 * time.Second
 )
 
 type Log struct {
@@ -35,6 +36,10 @@ type Log struct {
 	fileWriter  *Lumberjack
 	logFolder   string
 	clearLogMux sync.Mutex
+
+	lifecycleMux      sync.Mutex
+	maintenanceCancel context.CancelFunc
+	maintenanceDone   chan struct{}
 }
 
 func GetLogger() *Log {
@@ -108,7 +113,23 @@ func (w externalOutputWriter) Write(p []byte) (int, error) {
 }
 
 // CloseFile releases the current log file. A later log entry can reopen it.
-func (l *Log) CloseFile() error { return l.fileWriter.Close() }
+func (l *Log) CloseFile() error {
+	l.lifecycleMux.Lock()
+	cancel := l.maintenanceCancel
+	done := l.maintenanceDone
+	l.lifecycleMux.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(closeMaintenanceTimeout):
+		}
+	}
+	return l.fileWriter.Close()
+}
 
 func (l *Log) CurrentLogPath() string {
 	if l.fileWriter == nil {
@@ -225,15 +246,27 @@ func clearHostLogs(hostsDir string) {
 }
 
 func (l *Log) startMaintenanceRoutine() {
-	ctx := NewTraceContext()
+	ctx, cancel := context.WithCancel(NewTraceContext())
+	done := make(chan struct{})
+
+	l.lifecycleMux.Lock()
+	l.maintenanceCancel = cancel
+	l.maintenanceDone = done
+	l.lifecycleMux.Unlock()
 
 	Go(ctx, "log maintenance", func() {
+		defer close(done)
 		l.runMaintenance(ctx)
 
 		for {
 			timer := time.NewTimer(durationUntilNextLocalMidnight(currentTime()))
-			<-timer.C
-			l.runMaintenance(NewTraceContext())
+			select {
+			case <-timer.C:
+				l.runMaintenance(NewTraceContext())
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			}
 		}
 	})
 }
