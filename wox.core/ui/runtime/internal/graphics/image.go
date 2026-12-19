@@ -76,11 +76,12 @@ func DecodeImageMax(reader io.Reader, maxDimension int) (*Image, error) {
 	if isGIFSignature(header) {
 		return decodeAnimatedGIF(buffered, maxDimension)
 	}
-	source, _, err := image.Decode(buffered)
+	orientation, decodeReader := readJPEGEXIFOrientation(buffered)
+	source, _, err := image.Decode(decodeReader)
 	if err != nil {
 		return nil, err
 	}
-	decoded := constrainDecodedImage(source, maxDimension)
+	decoded := applyEXIFOrientation(constrainDecodedImage(source, maxDimension), orientation)
 	if rgba, ok := decoded.(*image.RGBA); ok {
 		// This packed buffer is local to decoding, so the renderer can retain it directly.
 		if packed, packedErr := NewImageFromPackedRGBA(rgba); packedErr == nil {

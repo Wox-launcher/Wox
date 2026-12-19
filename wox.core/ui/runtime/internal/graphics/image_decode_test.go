@@ -2,10 +2,12 @@ package graphics
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
 	"image/gif"
+	"image/jpeg"
 	"image/png"
 	"testing"
 	"time"
@@ -268,4 +270,108 @@ func solidPaletted(width, height int, fill color.RGBA) *image.Paletted {
 		}
 	}
 	return img
+}
+
+func TestDecodeImageHonorsJPEGEXIFOrientation(t *testing.T) {
+	// Use a 32x16 image (16x8 quadrants aligned with JPEG 4:2:0 MCUs) so colors stay pure across compression.
+	src := image.NewRGBA(image.Rect(0, 0, 32, 16))
+	fill := func(x0, y0, x1, y1 int, c color.RGBA) {
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				src.SetRGBA(x, y, c)
+			}
+		}
+	}
+	red := color.RGBA{R: 255, G: 0, B: 0, A: 255}
+	green := color.RGBA{R: 0, G: 255, B: 0, A: 255}
+	blue := color.RGBA{R: 0, G: 0, B: 255, A: 255}
+	yellow := color.RGBA{R: 255, G: 255, B: 0, A: 255}
+	fill(0, 0, 16, 8, red)
+	fill(16, 0, 32, 8, green)
+	fill(0, 8, 16, 16, blue)
+	fill(16, 8, 32, 16, yellow)
+
+	var raw bytes.Buffer
+	if err := jpeg.Encode(&raw, src, &jpeg.Options{Quality: 100}); err != nil {
+		t.Fatalf("encode jpeg: %v", err)
+	}
+
+	injectEXIF := func(base []byte, orientation uint16, bo binary.ByteOrder) []byte {
+		var app1 bytes.Buffer
+		app1.WriteString("Exif\x00\x00")
+		if bo == binary.LittleEndian {
+			app1.WriteString("II")
+		} else {
+			app1.WriteString("MM")
+		}
+		_ = binary.Write(&app1, bo, uint16(42))
+		_ = binary.Write(&app1, bo, uint32(8)) // IFD0 offset
+		_ = binary.Write(&app1, bo, uint16(1)) // entry count
+		_ = binary.Write(&app1, bo, uint16(exifTagOrientation))
+		_ = binary.Write(&app1, bo, uint16(3)) // SHORT
+		_ = binary.Write(&app1, bo, uint32(1)) // count
+		_ = binary.Write(&app1, bo, orientation)
+		_ = binary.Write(&app1, bo, uint16(0)) // padding
+		_ = binary.Write(&app1, bo, uint32(0)) // next IFD
+
+		payload := app1.Bytes()
+		var out bytes.Buffer
+		out.Write(base[:2]) // SOI
+		out.Write([]byte{0xFF, 0xE1})
+		_ = binary.Write(&out, binary.BigEndian, uint16(len(payload)+2))
+		out.Write(payload)
+		out.Write(base[2:])
+		return out.Bytes()
+	}
+
+	dominant := func(img *Image, x, y int) string {
+		off := (y*img.Width + x) * 4
+		r, g, b := int(img.pixels[off]), int(img.pixels[off+1]), int(img.pixels[off+2])
+		switch {
+		case r > 180 && g > 180 && b < 80:
+			return "yellow"
+		case r > 180 && g < 80 && b < 80:
+			return "red"
+		case g > 180 && r < 80 && b < 80:
+			return "green"
+		case b > 180 && r < 80 && g < 80:
+			return "blue"
+		default:
+			return "other"
+		}
+	}
+
+	cases := []struct {
+		name        string
+		orientation uint16
+		bo          binary.ByteOrder
+		wantW       int
+		wantH       int
+		wantTL      string
+		wantTR      string
+	}{
+		{name: "normal", orientation: 1, bo: binary.LittleEndian, wantW: 32, wantH: 16, wantTL: "red", wantTR: "green"},
+		{name: "rotate180_LE", orientation: 3, bo: binary.LittleEndian, wantW: 32, wantH: 16, wantTL: "yellow", wantTR: "blue"},
+		{name: "rotate90CW_BE", orientation: 6, bo: binary.BigEndian, wantW: 16, wantH: 32, wantTL: "blue", wantTR: "red"},
+		{name: "rotate270CW_LE", orientation: 8, bo: binary.LittleEndian, wantW: 16, wantH: 32, wantTL: "green", wantTR: "yellow"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := injectEXIF(raw.Bytes(), tc.orientation, tc.bo)
+			decoded, err := DecodeImage(bytes.NewReader(data))
+			if err != nil {
+				t.Fatalf("DecodeImage: %v", err)
+			}
+			if decoded.Width != tc.wantW || decoded.Height != tc.wantH {
+				t.Fatalf("size = %dx%d, want %dx%d", decoded.Width, decoded.Height, tc.wantW, tc.wantH)
+			}
+			if got := dominant(decoded, 0, 0); got != tc.wantTL {
+				t.Fatalf("top-left color = %s, want %s", got, tc.wantTL)
+			}
+			if got := dominant(decoded, decoded.Width-1, 0); got != tc.wantTR {
+				t.Fatalf("top-right color = %s, want %s", got, tc.wantTR)
+			}
+		})
+	}
 }

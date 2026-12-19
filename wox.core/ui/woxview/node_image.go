@@ -337,10 +337,6 @@ func decodeImage(source ImageSource, rasterSize, remainingBytes int) (*woxui.Ima
 	if config.Width*config.Height*4 > remainingBytes {
 		return nil, false, errImageFrameBudget
 	}
-	decoded, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, false, err
-	}
-	converted, err := woxui.NewImage(decoded)
+	converted, err := woxui.DecodeImage(bytes.NewReader(data))
 	return converted, false, err
 }
