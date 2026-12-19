@@ -3635,7 +3635,7 @@
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
     "Name": "i18n:plugin_name",
     "Author": "Tyarel8",
-    "Version": "1.5.0",
+    "Version": "1.6.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -3651,7 +3651,7 @@
       "Linux"
     ],
     "DateCreated": "2026-12-13 17:56:25",
-    "DateUpdated": "2026-12-17 23:22:14",
+    "DateUpdated": "2026-12-18 15:42:27",
     "I18n": {
       "en_US": {
         "plugin_name": "Lua Scripts",
@@ -4111,7 +4111,7 @@
     "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
     "Name": "Gofer",
     "Author": "dragonish",
-    "Version": "1.0.0",
+    "Version": "1.1.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_desc",
@@ -4128,7 +4128,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-15 19:22:10",
-    "DateUpdated": "2026-12-15 19:22:10",
+    "DateUpdated": "2026-12-18 15:16:16",
     "Permissions": {
       "AllowCustomNetwork": true,
       "Capabilities": [
@@ -4148,6 +4148,7 @@
     }
   }
 ]
+
 
 
 
