@@ -4216,5 +4216,68 @@
         "plugin_description": "切换播放和录音设备、切换麦克风静音、触发 SoundSwitch 配置"
       }
     }
+  },
+  {
+    "Id": "471c79ad-287b-49ea-81fa-f33fbbb6a264",
+    "Name": "i18n:plugin_name",
+    "Author": "dragonish",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.3",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_desc",
+    "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Qinglong/main/images/app.png",
+    "Website": "https://github.com/dragonish/Wox.Plugin.Qinglong",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.Qinglong/releases/latest/download/wox.plugin.qinglong.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Qinglong/main/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-20 19:05:50",
+    "DateUpdated": "2026-12-20 19:05:50",
+    "Permissions": {
+      "AllowCustomNetwork": true,
+      "Capabilities": [
+        "alarm",
+        "open_url",
+        "clipboard_write",
+        "window"
+      ]
+    },
+    "Widgets": [
+      {
+        "Id": "task-list",
+        "Name": "i18n:widget_task_list_name",
+        "Description": "i18n:widget_task_list_desc",
+        "Template": "list"
+      },
+      {
+        "Id": "task-summary",
+        "Name": "i18n:widget_task_summary_name",
+        "Description": "i18n:widget_task_summary_desc",
+        "Template": "stats"
+      }
+    ],
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Qinglong",
+        "plugin_desc": "View, run, and manage scheduled tasks for the self-hosted Qinglong in Wox.",
+        "widget_task_list_name": "Task list",
+        "widget_task_list_desc": "Tasks that are running or queued, followed by the tasks that will run soonest",
+        "widget_task_summary_name": "Task summary",
+        "widget_task_summary_desc": "Counts of running, queued, idle, and disabled tasks"
+      },
+      "zh_CN": {
+        "plugin_name": "青龙",
+        "plugin_desc": "在 Wox 中查看、运行和管理自托管青龙的定时任务。",
+        "widget_task_list_name": "任务列表",
+        "widget_task_list_desc": "展示正在运行、排队中以及最近将要运行的任务",
+        "widget_task_summary_name": "任务概览",
+        "widget_task_summary_desc": "当前运行中、排队中、空闲与已禁用任务的数量"
+      }
+    }
   }
 ]
