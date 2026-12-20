@@ -701,6 +701,8 @@ func (pluginHealthUI) OpenSettingWindow(context.Context, common.SettingWindowCon
 
 func (pluginHealthUI) OpenOnboardingWindow(context.Context) {}
 
+func (pluginHealthUI) OpenWrappedWindow(context.Context, int) {}
+
 func (pluginHealthUI) OpenMacOSPermissionFlow(context.Context, string) {}
 
 func (pluginHealthUI) PickFiles(context.Context, common.PickFilesParams) []string { return nil }
