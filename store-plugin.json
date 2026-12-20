@@ -3,7 +3,7 @@
     "Id": "47b92e1d-fe3a-455f-a70f-c231a3e4c43e",
     "Name": "Obsidian",
     "Author": "qianlifeng",
-    "Version": "1.2.0",
+    "Version": "1.3.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "WASM",
     "Description": "Wox plugin to manage obsidian vault notes",
@@ -18,7 +18,7 @@
       "Darwin"
     ],
     "DateCreated": "2023-08-29 00:00:00",
-    "DateUpdated": "2026-12-18 06:07:03",
+    "DateUpdated": "2026-12-20 11:45:49",
     "StarCount": 5,
     "DownloadCount": 3383,
     "Permissions": {
@@ -41,14 +41,24 @@
         "Name": "i18n:widget_recent_notes_name",
         "Description": "i18n:widget_recent_notes_description",
         "Template": "list"
+      },
+      {
+        "Id": "favorite-notes",
+        "Name": "i18n:widget_favorite_notes_name",
+        "Description": "i18n:widget_favorite_notes_description",
+        "Template": "list"
       }
     ],
     "I18n": {
       "en_US": {
+        "widget_favorite_notes_description": "Show your favorited Markdown notes from your Obsidian vaults",
+        "widget_favorite_notes_name": "Favorite Obsidian Notes",
         "widget_recent_notes_description": "Show recently modified Markdown notes from your Obsidian vaults",
         "widget_recent_notes_name": "Recent Obsidian Notes"
       },
       "zh_CN": {
+        "widget_favorite_notes_description": "显示 Obsidian 笔记库中已收藏的 Markdown 笔记",
+        "widget_favorite_notes_name": "Obsidian 收藏笔记",
         "widget_recent_notes_description": "显示 Obsidian 笔记库中最近修改的 Markdown 笔记",
         "widget_recent_notes_name": "Obsidian 最近笔记"
       }
@@ -4062,7 +4072,7 @@
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
     "Name": "Argus",
     "Author": "dragonish",
-    "Version": "1.3.0",
+    "Version": "1.3.1",
     "MinWoxVersion": "2.5.3",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
@@ -4076,7 +4086,7 @@
       "Windows"
     ],
     "DateCreated": "2026-12-14 23:08:36",
-    "DateUpdated": "2026-12-19 14:38:25",
+    "DateUpdated": "2026-12-20 12:00:28",
     "I18n": {
       "en_US": {
         "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items",
@@ -4090,7 +4100,7 @@
         "widget_history_name": "使用历史",
         "widget_overview_name": "系统负载",
         "widget_stats_name": "系统读数",
-        "widget_top_processes_name": "高占用进程"
+        "widget_top_processes_name": "进程排行"
       }
     },
     "Widgets": [
