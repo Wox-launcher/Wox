@@ -800,6 +800,104 @@ impl CopyParams {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PasteOption {
+    #[serde(rename = "Type")]
+    pub copy_type: CopyType,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wox_image: Option<WoxImage>,
+}
+
+impl PasteOption {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            copy_type: CopyType::PlainText,
+            text: text.into(),
+            wox_image: None,
+        }
+    }
+
+    pub fn image(image: WoxImage) -> Self {
+        Self {
+            copy_type: CopyType::Image,
+            text: String::new(),
+            wox_image: Some(image),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PasteResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PluginQueryHotkey {
+    pub name: String,
+    pub hotkey: String,
+    pub query: String,
+    pub is_silent_execution: bool,
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetTriggerKeywordsOption {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetTriggerKeywordsResult {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub trigger_keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListQueryHotkeysOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListQueryHotkeysResult {
+    pub success: bool,
+    pub err_msg: String,
+    pub hotkeys: Vec<PluginQueryHotkey>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PromptQueryHotkeyOption {
+    pub name: String,
+    pub query: String,
+    pub is_silent_execution: bool,
+}
+
+impl PromptQueryHotkeyOption {
+    pub fn new(name: impl Into<String>, query: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            query: query.into(),
+            is_silent_execution: false,
+        }
+    }
+
+    pub fn silent(mut self, silent: bool) -> Self {
+        self.is_silent_execution = silent;
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PromptQueryHotkeyResult {
+    pub success: bool,
+    pub err_msg: String,
+}
+
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]

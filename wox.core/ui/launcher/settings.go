@@ -515,6 +515,15 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 	}
+	if tab == "hotkey" {
+		if prefill, ok := queryHotkeyPrefillFromParam(windowContext.Param); ok {
+			if err := a.runOnUI("open query hotkey editor", func() {
+				a.openPrefilledQueryHotkeyEditor(prefill)
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	if rowIndex, ok := trayQueryRowIndexFromParam(windowContext.Param); ok {
 		if err := a.runOnUI("open tray query editor", func() {
 			a.hotkeySettings.openTrayQueryEditor(rowIndex)
@@ -536,6 +545,71 @@ func (a *App) focusHotkeySetting(key string) {
 			}
 		}
 	}
+}
+
+type queryHotkeyPrefill struct {
+	Name              string `json:"name"`
+	Query             string `json:"query"`
+	IsSilentExecution bool   `json:"isSilentExecution"`
+}
+
+func queryHotkeyPrefillFromParam(param string) (queryHotkeyPrefill, bool) {
+	if !strings.HasPrefix(param, "queryHotkey:") {
+		return queryHotkeyPrefill{}, false
+	}
+	raw := strings.TrimPrefix(param, "queryHotkey:")
+	var prefill queryHotkeyPrefill
+	if err := json.Unmarshal([]byte(raw), &prefill); err != nil {
+		return queryHotkeyPrefill{}, false
+	}
+	prefill.Query = strings.TrimSpace(prefill.Query)
+	prefill.Name = strings.TrimSpace(prefill.Name)
+	if prefill.Query == "" {
+		return queryHotkeyPrefill{}, false
+	}
+	return prefill, true
+}
+
+func (a *App) openPrefilledQueryHotkeyEditor(prefill queryHotkeyPrefill) {
+	form := a.hotkeySettings.Form()
+	if form == nil {
+		return
+	}
+	idx := -1
+	for index, field := range form.definitions {
+		if field.Value.Key == "QueryHotkeys" {
+			idx = index
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	a.settingsSearch.SetFocused(false)
+	a.formTables.openFormTableLocked(form, idx)
+	state := a.formTables.activeFormTableEditor()
+	if state == nil || state.invalid {
+		return
+	}
+	existing := -1
+	for i, row := range state.rows {
+		q, _ := row["Query"].(string)
+		if strings.EqualFold(strings.TrimSpace(q), prefill.Query) {
+			existing = i
+			break
+		}
+	}
+	if existing >= 0 {
+		state.selected = existing
+		a.formTables.beginFormTableRowEdit(existing, true, false)
+	} else {
+		a.formTables.beginPrefilledFormTableRow(map[string]any{
+			"Name":              prefill.Name,
+			"Query":             prefill.Query,
+			"IsSilentExecution": prefill.IsSilentExecution,
+		}, true)
+	}
+	a.formTables.focusFormTableRowFieldByKey("Hotkey")
 }
 
 func (a *App) reloadSettings() error {

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"wox/plugin"
 	ui "wox/ui/runtime"
+	"wox/util/mouse"
+	"wox/util/overlay"
 )
 
 // TestWindowPresentation preserves overlay defaults and explicit application-window options.
@@ -209,5 +211,63 @@ func TestSessionHandleKeyCloseShortcuts(t *testing.T) {
 	}
 	if nonClosable.handleKey(ui.KeyEvent{Key: ui.KeyEscape, Down: true}, closeWindow) || closed != 2 {
 		t.Fatalf("expected escape not to close non-closable window, closed=%d", closed)
+	}
+}
+
+func TestWindowAnchorCursorValidationAndPlacement(t *testing.T) {
+	if err := validateGeometry(420, 180, plugin.WindowAnchorCursor, 18, 18); err != nil {
+		t.Fatalf("validateGeometry rejected cursor anchor: %v", err)
+	}
+
+	origCursor := cursorPosition
+	t.Cleanup(func() { cursorPosition = origCursor })
+
+	area := ui.Rect{X: 0, Y: 0, Width: 1200, Height: 800}
+	s := &session{
+		options: plugin.WindowOptions{Anchor: plugin.WindowAnchorCursor},
+		placement: overlay.WindowOptions{
+			Width:    420,
+			Height:   180,
+			Anchor:   overlay.AnchorTopLeft,
+			OffsetX:  18,
+			OffsetY:  18,
+			WorkArea: &area,
+		},
+	}
+
+	// Normal placement near cursor.
+	cursorPosition = func() (mouse.Point, bool) { return mouse.Point{X: 200, Y: 150}, true }
+	_, got := s.resolvePlacementBounds(ui.Rect{}, false)
+	if got.X != 218 || got.Y != 168 || got.Width != 420 || got.Height != 180 || !s.absolutePlacement {
+		t.Fatalf("unexpected cursor bounds: %+v abs=%v", got, s.absolutePlacement)
+	}
+
+	// Clamped inside right/bottom edge.
+	cursorPosition = func() (mouse.Point, bool) { return mouse.Point{X: 1100, Y: 750}, true }
+	_, got = s.resolvePlacementBounds(ui.Rect{}, false)
+	if got.X != 780 || got.Y != 620 {
+		t.Fatalf("expected edge-clamped bounds (780,620), got (%v,%v)", got.X, got.Y)
+	}
+
+	// Relative offsets are not mutated across calls.
+	if s.placement.OffsetX != 18 || s.placement.OffsetY != 18 {
+		t.Fatalf("relative offsets mutated: (%v,%v)", s.placement.OffsetX, s.placement.OffsetY)
+	}
+
+	// Size-only update preserves position.
+	current := ui.Rect{X: 300, Y: 250, Width: 420, Height: 180}
+	s.placement.Height = 260
+	_, got = s.resolvePlacementBounds(current, true)
+	if got.X != 300 || got.Y != 250 || got.Height != 260 {
+		t.Fatalf("preserve=true moved window: %+v", got)
+	}
+
+	// Unavailable cursor falls back to center.
+	cursorPosition = func() (mouse.Point, bool) { return mouse.Point{}, false }
+	_, got = s.resolvePlacementBounds(ui.Rect{}, false)
+	wantX := (area.Width - 420) / 2
+	wantY := (area.Height - 260) / 2
+	if got.X != wantX || got.Y != wantY || s.absolutePlacement {
+		t.Fatalf("expected centered fallback (%v,%v) abs=false, got (%v,%v) abs=%v", wantX, wantY, got.X, got.Y, s.absolutePlacement)
 	}
 }

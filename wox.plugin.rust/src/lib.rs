@@ -696,4 +696,53 @@ mod tests {
             .expect("callback id should invoke registered closure");
         assert_eq!(cb_res.title, "cb:MSFT");
     }
+
+    #[test]
+    fn paste_cursor_and_query_hotkey_types_roundtrip() {
+        let paste = PasteOption::text("你好世界");
+        let paste_json = serde_json::to_value(&paste).unwrap();
+        assert_eq!(paste_json["Type"], "text");
+        assert_eq!(paste_json["Text"], "你好世界");
+
+        let paste_res: PasteResult =
+            serde_json::from_str(r#"{"Success":true,"ErrMsg":""}"#).unwrap();
+        assert!(paste_res.success);
+
+        let anchor_json = serde_json::to_value(&WindowAnchor::Cursor).unwrap();
+        assert_eq!(anchor_json, "cursor");
+
+        let win_opt = WindowOptions {
+            anchor: Some(WindowAnchor::Cursor),
+            close_on_blur: Some(true),
+            ..Default::default()
+        };
+        let win_json = serde_json::to_value(&win_opt).unwrap();
+        assert_eq!(win_json["Anchor"], "cursor");
+        assert_eq!(win_json["CloseOnBlur"], true);
+
+        let list_res: ListQueryHotkeysResult = serde_json::from_str(
+            r#"{"Success":true,"Hotkeys":[{"Name":"Popup","Hotkey":"alt+t","Query":"deepl show {wox:selected_text}","IsSilentExecution":true,"Disabled":false}]}"#,
+        )
+        .unwrap();
+        assert!(list_res.success);
+        assert_eq!(list_res.hotkeys.len(), 1);
+        assert!(list_res.hotkeys[0].is_silent_execution);
+
+        let prompt = PromptQueryHotkeyOption::new("Popup", "deepl show {wox:selected_text}").silent(true);
+        let prompt_json = serde_json::to_value(&prompt).unwrap();
+        assert_eq!(prompt_json["Name"], "Popup");
+        assert_eq!(prompt_json["Query"], "deepl show {wox:selected_text}");
+        assert_eq!(prompt_json["IsSilentExecution"], true);
+
+        let kw_res: GetTriggerKeywordsResult =
+            serde_json::from_str(r#"{"TriggerKeywords":["deepl","fy"]}"#).unwrap();
+        assert_eq!(kw_res.trigger_keywords, vec!["deepl", "fy"]);
+
+        let kw_null: GetTriggerKeywordsResult =
+            serde_json::from_str(r#"{"TriggerKeywords":null}"#).unwrap();
+        assert!(kw_null.trigger_keywords.is_empty());
+
+        let kw_empty: GetTriggerKeywordsResult = serde_json::from_str(r#"{}"#).unwrap();
+        assert!(kw_empty.trigger_keywords.is_empty());
+    }
 }

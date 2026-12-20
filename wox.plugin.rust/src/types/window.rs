@@ -48,6 +48,8 @@ pub enum WindowAnchor {
     BottomCenter,
     #[serde(rename = "bottom-right")]
     BottomRight,
+    #[serde(rename = "cursor")]
+    Cursor,
     #[serde(other)]
     Unknown,
 }
@@ -123,6 +125,8 @@ pub struct WindowOptions {
     pub transparent: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pass_through_transparent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_on_blur: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -213,6 +217,8 @@ pub struct WindowSetOptionsOption {
     pub offset_y: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topmost: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close_on_blur: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

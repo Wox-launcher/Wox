@@ -73,8 +73,9 @@ Set `DragContent: true` together with `Movable: true` to drag from non-interacti
 WoxView content, including ordinary text. The gesture starts after pointer movement;
 interactive descendants retain their own clicks, selection, scrolling and drag
 gestures. It works with or without the control strip and defaults to false.
-`SetOptions` patches size, anchor, offsets and topmost status; omitted fields stay
-unchanged, including explicit false/zero values. Size-only updates preserve the
+Set `CloseOnBlur: true` to automatically close the window when it loses focus after having received focus. It can be toggled dynamically via `SetOptions({ CloseOnBlur })` (for example, implementing a pin button).
+Set `Anchor: "cursor"` to place the window near the current mouse pointer on the pointer's display work area, clamped inside screen edges. With `Anchor: "cursor"`, `OffsetX` and `OffsetY` default to `0` (instead of `-80`). If the pointer position is unavailable, placement falls back to `center`. Size-only `SetOptions` updates preserve the current window position.
+`SetOptions` patches size, anchor, offsets, topmost status, and `CloseOnBlur`; omitted fields stay unchanged, including explicit false/zero values. Size-only updates preserve the
 user-dragged position. Presentation, focusability, movability, resizability and
 closability are creation options. Other options can be added in future releases.
 

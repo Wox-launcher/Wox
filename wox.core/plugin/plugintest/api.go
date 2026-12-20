@@ -362,6 +362,14 @@ func (StubAPI) RequestOSPermission(ctx context.Context, option plugin.OSPermissi
 	return plugin.OSPermissionResult{}
 }
 
+func (StubAPI) ListQueryHotkeys(context.Context, plugin.ListQueryHotkeysOption) plugin.ListQueryHotkeysResult {
+	return plugin.ListQueryHotkeysResult{Success: true}
+}
+
+func (StubAPI) PromptQueryHotkey(context.Context, plugin.PromptQueryHotkeyOption) plugin.PromptQueryHotkeyResult {
+	return plugin.PromptQueryHotkeyResult{}
+}
+
 // AlarmAPI
 
 func (StubAPI) CreateAlarm(context.Context, plugin.CreateAlarmOption) plugin.CreateAlarmResult {

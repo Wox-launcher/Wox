@@ -28,6 +28,7 @@ class WindowAnchor(str, Enum):
     BOTTOM_LEFT = "bottom-left"
     BOTTOM_CENTER = "bottom-center"
     BOTTOM_RIGHT = "bottom-right"
+    CURSOR = "cursor"
 
 
 class WindowEventType(str, Enum):
@@ -79,6 +80,7 @@ class WindowOptions:
     drag_content: Optional[bool] = None
     transparent: Optional[bool] = None
     pass_through_transparent: Optional[bool] = None
+    close_on_blur: Optional[bool] = None
     min_width: Optional[float] = None
     min_height: Optional[float] = None
     bounds: Optional[WindowBounds] = None
@@ -137,6 +139,7 @@ class WindowSetOptionsOption:
     offset_x: Optional[float] = None
     offset_y: Optional[float] = None
     topmost: Optional[bool] = None
+    close_on_blur: Optional[bool] = None
     min_width: Optional[float] = None
     min_height: Optional[float] = None
     bounds: Optional[WindowBounds] = None

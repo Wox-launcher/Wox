@@ -7,7 +7,7 @@ export type WindowEventType = "ready" | "error" | "closed" | "woxview_event" | "
 export interface WindowThemeChangedData {
   Dark: boolean
 }
-export type WindowAnchor = "top-left" | "top-center" | "top-right" | "left-center" | "center" | "right-center" | "bottom-left" | "bottom-center" | "bottom-right"
+export type WindowAnchor = "top-left" | "top-center" | "top-right" | "left-center" | "center" | "right-center" | "bottom-left" | "bottom-center" | "bottom-right" | "cursor"
 /** Serialized WoxView tree (JSON). */
 export interface WindowContent {
   Type: WindowContentType
@@ -60,6 +60,8 @@ export interface WindowOptions {
   Transparent?: boolean
   /** On Windows, pass pointer input through fully transparent pixels. Requires Transparent. */
   PassThroughTransparent?: boolean
+  /** Automatically close the window when it loses focus after being focused. */
+  CloseOnBlur?: boolean
 }
 export interface WindowEvent {
   Type: WindowEventType
@@ -97,6 +99,7 @@ export interface WindowSetOptionsOption {
   OffsetX?: number
   OffsetY?: number
   Topmost?: boolean
+  CloseOnBlur?: boolean
 }
 export interface WindowContentSetOption {
   Content: WindowContent

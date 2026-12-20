@@ -63,6 +63,24 @@ func (w *IPCHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instan
 	return pluginInstance.API.Paste(ctx, option), nil
 }
 
+func (w *IPCHost) handleListQueryHotkeys(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ListQueryHotkeysOption
+	if optionStr, exists := request.Params["option"]; exists && strings.TrimSpace(optionStr) != "" {
+		if err := json.Unmarshal([]byte(optionStr), &option); err != nil {
+			return nil, fmt.Errorf("invalid list query hotkeys option: %w", err)
+		}
+	}
+	return pluginInstance.API.ListQueryHotkeys(ctx, option), nil
+}
+
+func (w *IPCHost) handlePromptQueryHotkey(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.PromptQueryHotkeyOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("invalid prompt query hotkey option: %w", err)
+	}
+	return pluginInstance.API.PromptQueryHotkey(ctx, option), nil
+}
+
 // handleScreenshot adapts the Screenshot wire call to the plugin API.
 func (w *IPCHost) handleScreenshot(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.ScreenshotOption

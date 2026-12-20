@@ -117,6 +117,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"RefreshQuery":                (*IPCHost).handleRefreshQuery,
 	"Copy":                        (*IPCHost).handleCopy,
 	"Paste":                       (*IPCHost).handlePaste,
+	"ListQueryHotkeys":            (*IPCHost).handleListQueryHotkeys,
+	"PromptQueryHotkey":           (*IPCHost).handlePromptQueryHotkey,
 	"Screenshot":                  (*IPCHost).handleScreenshot,
 	"GetCacheFolder":              (*IPCHost).handleGetCacheFolder,
 	"GetThemeColors":              (*IPCHost).handleGetThemeColors,

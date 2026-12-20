@@ -705,6 +705,30 @@ func (c *formTableController) beginCloneFormTableRowDirect() {
 }
 
 func (c *formTableController) beginFormTableRowEdit(index int, rowEditorOnly, cloneRow bool) {
+	c.beginFormTableRowEditWithPrefill(index, rowEditorOnly, cloneRow, nil)
+}
+
+// beginPrefilledFormTableRow opens a new-row editor seeded with initial values.
+func (c *formTableController) beginPrefilledFormTableRow(prefill map[string]any, rowEditorOnly bool) {
+	c.beginFormTableRowEditWithPrefill(-1, rowEditorOnly, false, prefill)
+}
+
+// focusFormTableRowFieldByKey moves focus in the open row editor to the field matching key.
+func (c *formTableController) focusFormTableRowFieldByKey(key string) {
+	state := c.activeFormTableEditor()
+	if state == nil || state.rowForm == nil || key == "" {
+		return
+	}
+	for index, field := range state.rowForm.definitions {
+		if field.Value.Key == key && formDefinitionFocusable(field) && !formTableRowFieldCollapsed(state.definition, field, state.collapsedGroups) {
+			setFormFieldsFocusLocked(state.rowForm, index)
+			c.updateFormTableTextInput(state.rowForm.editor != nil)
+			return
+		}
+	}
+}
+
+func (c *formTableController) beginFormTableRowEditWithPrefill(index int, rowEditorOnly, cloneRow bool, prefill map[string]any) {
 	requestModels := false
 	state := c.activeFormTableEditor()
 	if state == nil || state.invalid || state.saving || state.rowForm != nil || index >= len(state.rows) {
@@ -716,6 +740,8 @@ func (c *formTableController) beginFormTableRowEdit(index int, rowEditorOnly, cl
 	base := map[string]any{}
 	if index >= 0 {
 		base = cloneFormTableRow(state.rows[index])
+	} else if len(prefill) > 0 {
+		base = cloneFormTableRow(prefill)
 	}
 	if cloneRow {
 		index = -1

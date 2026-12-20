@@ -38,6 +38,7 @@ const (
 	WindowAnchorBottomLeft   WindowAnchor = "bottom-left"
 	WindowAnchorBottomCenter WindowAnchor = "bottom-center"
 	WindowAnchorBottomRight  WindowAnchor = "bottom-right"
+	WindowAnchorCursor       WindowAnchor = "cursor"
 )
 
 type WindowEventType string
@@ -96,6 +97,7 @@ type WindowOptions struct {
 	Topmost, Focusable, Resizable, Movable, Closable *bool
 	HideChrome, DragContent, Transparent             *bool
 	PassThroughTransparent                           *bool
+	CloseOnBlur                                      *bool
 }
 type CreateWindowOption struct {
 	DataFolder string `json:"-"`
@@ -133,6 +135,7 @@ type WindowSetOptionsOption struct {
 	Anchor              WindowAnchor
 	OffsetX, OffsetY    *float64
 	Topmost             *bool
+	CloseOnBlur         *bool
 }
 type WindowContentSetOption struct{ Content WindowContent }
 

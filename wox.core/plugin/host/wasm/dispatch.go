@@ -67,6 +67,9 @@ var apiHandlers = map[string]apiHandler{
 	"GetThemeColors":    handleGetThemeColors,
 
 	"Copy":                        handleCopy,
+	"Paste":                       handlePaste,
+	"ListQueryHotkeys":            handleListQueryHotkeys,
+	"PromptQueryHotkey":           handlePromptQueryHotkey,
 	"Screenshot":                  handleScreenshot,
 	"GetOSPermissionStatus":       handleGetOSPermissionStatus,
 	"RequestOSPermission":         handleRequestOSPermission,
@@ -519,6 +522,30 @@ func handleCopy(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.Raw
 	}
 	api.Copy(ctx, params)
 	return "", nil
+}
+
+func handlePaste(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.PasteOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.Paste(ctx, option), nil
+}
+
+func handleListQueryHotkeys(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListQueryHotkeysOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.ListQueryHotkeys(ctx, option), nil
+}
+
+func handlePromptQueryHotkey(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.PromptQueryHotkeyOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.PromptQueryHotkey(ctx, option), nil
 }
 
 func handleScreenshot(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

@@ -13,17 +13,20 @@ use crate::types::{
     DbRenameResult, DeleteCacheOption, DeleteCacheResult, DeleteDataFileOption,
     DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DeletePathOption, DeletePathResult, DownloadStatus,
     FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
-    GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
+    GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult,
+    GetTriggerKeywordsOption, GetTriggerKeywordsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
     FilesystemAccessMode, FilesystemErrorCode, FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
     RevokeFilesystemPermissionOption, RevokeFilesystemPermissionResult,
     HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
     ListDataFilesOption, ListDataFilesResult, ListDirOption, ListDirResult,
-    ListNetworkPermissionsOption, ListNetworkPermissionsResult, ListSettingsOption,
+    ListNetworkPermissionsOption, ListNetworkPermissionsResult, ListQueryHotkeysOption,
+    ListQueryHotkeysResult, ListSettingsOption,
     ListSettingsResult, LogLevel, MRUData, MatchStringsOption, MatchStringsResult,
     MovePathOption, MovePathResult,
     NetworkPermissionRequestOption, NetworkPermissionRequestResult, OpenArchiveOption,
     OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
-    PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
+    PasteOption, PasteResult, PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
+    PromptQueryHotkeyOption, PromptQueryHotkeyResult,
     MarkAttentionReadOption, MarkAttentionReadResult,
     PushAttentionRequest, QueryResult, QueryResultAction, ReadCacheOption, ReadCacheResult,
     ReadDataFileOption,
@@ -523,6 +526,40 @@ impl WoxApi {
 
     pub fn copy(&self, _ctx: &Context, params: CopyParams) {
         let _: Result<String, _> = self.invoke("Copy", &params);
+    }
+
+    pub fn paste(&self, _ctx: &Context, option: PasteOption) -> PasteResult {
+        self.invoke("Paste", &option)
+            .unwrap_or_else(|e| PasteResult {
+                success: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn get_trigger_keywords(&self, _ctx: &Context) -> GetTriggerKeywordsResult {
+        self.invoke("GetTriggerKeywords", &GetTriggerKeywordsOption {})
+            .unwrap_or_default()
+    }
+
+    pub fn list_query_hotkeys(&self, _ctx: &Context) -> ListQueryHotkeysResult {
+        self.invoke("ListQueryHotkeys", &ListQueryHotkeysOption {})
+            .unwrap_or_else(|e| ListQueryHotkeysResult {
+                success: false,
+                err_msg: e,
+                hotkeys: Vec::new(),
+            })
+    }
+
+    pub fn prompt_query_hotkey(
+        &self,
+        _ctx: &Context,
+        option: PromptQueryHotkeyOption,
+    ) -> PromptQueryHotkeyResult {
+        self.invoke("PromptQueryHotkey", &option)
+            .unwrap_or_else(|e| PromptQueryHotkeyResult {
+                success: false,
+                err_msg: e,
+            })
     }
 
     pub fn show_toast_msg(

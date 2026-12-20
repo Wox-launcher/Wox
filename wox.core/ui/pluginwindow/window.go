@@ -13,11 +13,14 @@ import (
 	ui "wox/ui/runtime"
 	widget "wox/ui/widget"
 	"wox/ui/woxview"
+	"wox/util/mouse"
 	"wox/util/overlay"
 	"wox/util/screen"
 
 	"github.com/google/uuid"
 )
+
+var cursorPosition = mouse.CurrentPosition
 
 var anchors = map[plugin.WindowAnchor]int{
 	plugin.WindowAnchorTopLeft: overlay.AnchorTopLeft, plugin.WindowAnchorTopCenter: overlay.AnchorTopCenter, plugin.WindowAnchorTopRight: overlay.AnchorTopRight,
@@ -39,6 +42,7 @@ type session struct {
 	placement         overlay.WindowOptions
 	document          string
 	sequence          uint64
+	hasFocused        bool
 	view              *woxview.View
 	window            *ui.Window
 	managed           *ui.ManagedWindow
@@ -81,8 +85,10 @@ func validateGeometry(width, height float64, anchor plugin.WindowAnchor, x, y fl
 	if width <= 0 || height <= 0 || width > 16384 || height > 16384 {
 		return errors.New("window size must be between 0 and 16384 logical units")
 	}
-	if _, ok := anchors[anchor]; !ok {
-		return errors.New("unsupported window anchor")
+	if anchor != plugin.WindowAnchorCursor {
+		if _, ok := anchors[anchor]; !ok {
+			return errors.New("unsupported window anchor")
+		}
 	}
 	return nil
 }
@@ -154,12 +160,20 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 	if err != nil {
 		return nil, err
 	}
-	x, y := number(o.Window.OffsetX, 0), number(o.Window.OffsetY, -80)
+	defaultY := -80.0
+	if o.Window.Anchor == plugin.WindowAnchorCursor {
+		defaultY = 0
+	}
+	x, y := number(o.Window.OffsetX, 0), number(o.Window.OffsetY, defaultY)
 	if err := validateGeometry(width, height, o.Window.Anchor, x, y); err != nil {
 		return nil, err
 	}
 	width, height = max(width, float64(minimum.Width)), max(height, float64(minimum.Height))
-	s := &session{id: id, options: o.Window, dataFolder: o.DataFolder, emit: emit, workArea: workArea, translate: translate, placement: overlay.WindowOptions{Width: width, Height: height, Anchor: anchors[o.Window.Anchor], OffsetX: x, OffsetY: y}}
+	overlayAnchor := anchors[o.Window.Anchor]
+	if o.Window.Anchor == plugin.WindowAnchorCursor {
+		overlayAnchor = overlay.AnchorTopLeft
+	}
+	s := &session{id: id, options: o.Window, dataFolder: o.DataFolder, emit: emit, workArea: workArea, translate: translate, placement: overlay.WindowOptions{Width: width, Height: height, Anchor: overlayAnchor, OffsetX: x, OffsetY: y}}
 	var createErr error
 	dispatchErr := ui.Call(func() {
 		manager := overlay.WindowManager()
@@ -181,10 +195,16 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 				}
 			},
 			OnFocus: func(e ui.FocusEvent) {
+				if e.Active {
+					s.hasFocused = true
+				}
 				if !e.Active && s.view != nil {
 					s.view.FlushPendingEditorChanges()
 				}
 				s.host.SetWindowFocused(e.Active)
+				if !e.Active && s.hasFocused && boolValue(s.options.CloseOnBlur, false) && !s.closed {
+					_ = s.closeNative()
+				}
 			},
 			OnCloseRequested: func() {
 				if boolValue(s.options.Closable, true) {
@@ -348,16 +368,38 @@ func (s *session) Close() error {
 // layout delegates monitor selection, logical coordinates, and clamping to the shared overlay geometry.
 func (s *session) layout(preserve bool) error {
 	current, _ := s.window.Bounds()
+	_, target := s.resolvePlacementBounds(current, preserve)
+	return s.window.SetBounds(target)
+}
+
+func (s *session) resolvePlacementBounds(current ui.Rect, preserve bool) (ui.Rect, ui.Rect) {
 	o := s.placement
 	o.PreservePosition = preserve
+	useCustomWorkArea := true
+	if s.options.Anchor == plugin.WindowAnchorCursor && !preserve {
+		if pos, ok := cursorPosition(); ok {
+			o.AbsolutePosition = true
+			o.Anchor = overlay.AnchorTopLeft
+			o.OffsetX = pos.X + s.placement.OffsetX
+			o.OffsetY = pos.Y + s.placement.OffsetY
+			s.absolutePlacement = true
+			useCustomWorkArea = false
+		} else {
+			o.AbsolutePosition = false
+			o.Anchor = overlay.AnchorCenter
+			o.OffsetX = 0
+			o.OffsetY = 0
+			s.absolutePlacement = false
+		}
+	}
 	area := overlay.WorkArea(o, current)
-	if !preserve && s.workArea != nil {
+	if !preserve && useCustomWorkArea && s.workArea != nil {
 		if selected, ok := s.workArea(); ok {
 			area = selected
 		}
 	}
 	size := ui.Size{Width: min(float32(o.Width), area.Width), Height: min(float32(o.Height), area.Height)}
-	return s.window.SetBounds(overlay.Bounds(o, current, area, size))
+	return area, overlay.Bounds(o, current, area, size)
 }
 
 // SetOptions applies a patch without recreating the native window or its document.
@@ -378,7 +420,11 @@ func (s *session) SetOptions(o plugin.WindowSetOptionsOption) error {
 		}
 		if o.Anchor != "" {
 			anchor = o.Anchor
-			next.Anchor = anchors[anchor]
+			if anchor == plugin.WindowAnchorCursor {
+				next.Anchor = overlay.AnchorTopLeft
+			} else {
+				next.Anchor = anchors[anchor]
+			}
 		}
 		if o.OffsetX != nil {
 			next.OffsetX = *o.OffsetX
@@ -429,6 +475,9 @@ func (s *session) SetOptions(o plugin.WindowSetOptionsOption) error {
 			if err := s.window.SetTopmost(*o.Topmost); err != nil {
 				return err
 			}
+		}
+		if o.CloseOnBlur != nil {
+			s.options.CloseOnBlur = o.CloseOnBlur
 		}
 		if o.Bounds != nil {
 			return s.restoreFrame(*o.Bounds, minimum)

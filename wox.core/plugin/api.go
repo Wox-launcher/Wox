@@ -453,6 +453,12 @@ type SystemAPI interface {
 
 	// RequestOSPermission may prompt the user and should follow an explicit user action.
 	RequestOSPermission(ctx context.Context, option OSPermissionOption) OSPermissionResult
+
+	// ListQueryHotkeys returns Query Hotkeys whose Query targets one of this plugin's non-global trigger keywords.
+	ListQueryHotkeys(ctx context.Context, option ListQueryHotkeysOption) ListQueryHotkeysResult
+
+	// PromptQueryHotkey opens Wox Settings with a pre-filled Query Hotkey editor for one of this plugin's non-global trigger keywords.
+	PromptQueryHotkey(ctx context.Context, option PromptQueryHotkeyOption) PromptQueryHotkeyResult
 }
 
 // AlarmAPI schedules Core-managed one-shot or periodic wake-ups that invoke the plugin's alarm handler.
