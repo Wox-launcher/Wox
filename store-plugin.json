@@ -101,7 +101,7 @@
     "Name": "DeepL translator",
     "Author": "Wox-launcher",
     "Version": "1.1.0",
-    "MinWoxVersion": "2.5.2",
+    "MinWoxVersion": "2.5.4",
     "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
     "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/main/images/app.png",
