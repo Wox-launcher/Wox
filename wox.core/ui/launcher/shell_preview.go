@@ -459,9 +459,6 @@ func (a *App) returnShellFocus() {
 
 func (a *App) shellViewportProps(theme woxcomponent.Theme, width, height, scale, barHeight float32) (previewview.ShellPreviewProps, interactive.Size) {
 	style := woxui.TextStyle{Size: theme.Controls.Scaled(woxcomponent.PreviewCodeFontSize), Family: woxui.FontFamilyMonospace}
-	if strings.TrimSpace(a.generalSettings.Data().AppFontFamily) != "" {
-		style.Family = woxui.FontFamilyUI
-	}
 	var measure func(string, woxui.TextStyle) (woxui.TextMetrics, error)
 	if a.window != nil {
 		measure = a.window.MeasureText
@@ -484,22 +481,11 @@ func shellCellMetrics(style woxui.TextStyle, measure func(string, woxui.TextStyl
 	if measure == nil {
 		return width, height
 	}
-	samples := []struct {
-		text    string
-		columns float32
-	}{{"M", 1}, {"W", 1}, {"@", 1}, {"界", 2}}
-	if style.Family == woxui.FontFamilyMonospace {
-		samples = samples[:1]
-	}
-	var measuredWidth float32
-	for _, sample := range samples {
-		if metrics, err := measure(sample.text, style); err == nil {
-			measuredWidth = max(measuredWidth, metrics.Size.Width/sample.columns)
-			height = max(height, metrics.Size.Height)
+	if metrics, err := measure("M", style); err == nil {
+		if metrics.Size.Width > 0 {
+			width = max(1, metrics.Size.Width)
 		}
-	}
-	if measuredWidth > 0 {
-		width = max(1, measuredWidth)
+		height = max(height, metrics.Size.Height)
 	}
 	return width, height
 }
