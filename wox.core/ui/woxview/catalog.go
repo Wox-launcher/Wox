@@ -33,7 +33,7 @@ func init() {
 		NodeSpacer:         {newProps: func() any { return &SpacerProps{} }, build: buildSpacer},
 		NodeText:           {newProps: func() any { return &TextProps{} }, children: true, build: buildText},
 		NodeSpan:           {newProps: func() any { return &SpanProps{} }},
-		NodeMarkdown:       {newProps: func() any { return &MarkdownProps{} }, build: buildMarkdown},
+		NodeMarkdown:       {newProps: func() any { return &MarkdownProps{} }, children: true, build: buildMarkdown},
 		NodeTimer:          {newProps: func() any { return &TimerProps{} }, build: buildTimer},
 		NodeSprite:         {newProps: func() any { return &SpriteProps{} }, build: buildSprite},
 		NodeImage:          {newProps: func() any { return &ImageProps{} }, build: buildImage},
@@ -44,7 +44,7 @@ func init() {
 		NodeMorphPath:      {newProps: func() any { return &MorphPathProps{} }, build: buildMorphPath},
 		NodeButton:         {newProps: func() any { return &ButtonProps{} }, build: buildButton},
 		NodeIconButton:     {newProps: func() any { return &IconButtonProps{} }, build: buildIconButton},
-		NodeMarkdownEditor: {newProps: func() any { return &MarkdownEditorProps{} }, build: buildMarkdownEditor},
+		NodeMarkdownEditor: {newProps: func() any { return &MarkdownEditorProps{} }, children: true, build: buildMarkdownEditor},
 		NodeTextField:      {newProps: func() any { return &TextFieldProps{} }, build: buildTextField},
 		NodeSwitch:         {newProps: func() any { return &ToggleProps{} }, build: buildSwitch},
 		NodeCheckbox:       {newProps: func() any { return &ToggleProps{} }, build: buildCheckbox},
@@ -156,7 +156,23 @@ func NewTree(root *Node) (*Tree, error) {
 	if err := validateSubmitPlacement(root, false, "root/"+string(root.Type)); err != nil {
 		return nil, err
 	}
+	if err := validateEditorPlacement(root, false, "root/"+string(root.Type)); err != nil {
+		return nil, err
+	}
 	return &Tree{Version: SchemaVersion, Root: root, handlerSet: handlers}, nil
+}
+
+// validateEditorPlacement prevents nesting markdown-editor inside another markdown-editor subtree.
+func validateEditorPlacement(node *Node, inEditor bool, path string) error {
+	if node.Type == NodeMarkdownEditor && inEditor {
+		return invalid(path, "markdown-editor cannot be nested inside another markdown-editor")
+	}
+	for index, child := range node.Children {
+		if err := validateEditorPlacement(child, inEditor || node.Type == NodeMarkdownEditor, fmt.Sprintf("%s[%d]/%s", path, index, child.Type)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // validateSubmitPlacement reports the actual orphan submit node without changing its diagnostic.
@@ -235,6 +251,9 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 			}
 		}
 	}
+	if mp, ok := node.Props.(*MarkdownProps); ok {
+		mp.hasChildren = len(node.Children) > 0
+	}
 	if p, ok := node.Props.(preparer); ok {
 		if err := p.prepare(); err != nil {
 			return invalid(path+".props", "%s props: %w", path, err)
@@ -270,8 +289,8 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 		if child.Type == NodeSpan && node.Type != NodeText {
 			return invalid(fmt.Sprintf("%s[%d]/span", path, index), "span must be a direct child of text")
 		}
-		if node.Type == NodeLazyList && child.Key == "" {
-			return invalid(fmt.Sprintf("%s[%d].key", path, index), "%s[%d]: lazy-list items require a key", path, index)
+		if (node.Type == NodeLazyList || node.Type == NodeMarkdown || node.Type == NodeMarkdownEditor) && child.Key == "" {
+			return invalid(fmt.Sprintf("%s[%d].key", path, index), "%s[%d]: %s items require a key", path, index, node.Type)
 		}
 		if err := prepareNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), handlers); err != nil {
 			return err

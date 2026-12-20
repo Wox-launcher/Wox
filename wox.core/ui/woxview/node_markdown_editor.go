@@ -54,6 +54,7 @@ type MarkdownEditorProps struct {
 	ChangeDebounce      int                        `json:"changeDebounce,omitempty"`
 	AttachmentDirectory string                     `json:"attachmentDirectory,omitempty"`
 	CustomLinkSchemes   []string                   `json:"customLinkSchemes,omitempty"`
+	LinkStyles          []MarkdownLinkStyle        `json:"linkStyles,omitempty"`
 	Triggers            []MarkdownEditorTrigger    `json:"triggers,omitempty"`
 	Completions         []MarkdownEditorCompletion `json:"completions,omitempty"`
 	OnChange            *Handler                   `json:"onChange,omitempty"`
@@ -105,18 +106,11 @@ func (p *MarkdownEditorProps) prepare() error {
 	default:
 		return errors.New("toolbarAlign must be start, center or end")
 	}
-	if len(p.CustomLinkSchemes) > maxMarkdownEditorCustomLinkSchemes {
-		return fmt.Errorf("customLinkSchemes exceeds %d entries", maxMarkdownEditorCustomLinkSchemes)
+	if err := validateMarkdownCustomLinkSchemes(p.CustomLinkSchemes); err != nil {
+		return err
 	}
-	seenSchemes := make(map[string]bool, len(p.CustomLinkSchemes))
-	for _, scheme := range p.CustomLinkSchemes {
-		if err := component.ValidateCustomLinkScheme(scheme); err != nil {
-			return err
-		}
-		if seenSchemes[scheme] {
-			return fmt.Errorf("duplicate customLinkSchemes entry %q", scheme)
-		}
-		seenSchemes[scheme] = true
+	if err := validateMarkdownLinkStyles(p.LinkStyles, p.CustomLinkSchemes); err != nil {
+		return err
 	}
 	if err := validateMarkdownEditorTriggers(p.Triggers); err != nil {
 		return err
@@ -129,6 +123,8 @@ func (p *MarkdownEditorProps) prepare() error {
 
 type editorConfig struct {
 	props                                                                                                        *MarkdownEditorProps
+	node                                                                                                         *Node
+	builder                                                                                                      builder
 	id, key                                                                                                      string
 	view                                                                                                         *View
 	host                                                                                                         BuildProps
@@ -146,6 +142,7 @@ type markdownEditorState struct {
 	images                 map[editorImageKey]*editorImageEntry
 	missingNotified        map[string]bool
 	fileLocalCache         map[string]bool
+	lastCustomHeights      map[widget.Key]float32
 	imageBytes             int
 	imageSeq               uint64
 	imageInFlight          int
@@ -171,6 +168,8 @@ func buildMarkdownEditor(b *builder, n *Node, id string) widget.Widget {
 	p := n.Props.(*MarkdownEditorProps)
 	config := editorConfig{
 		props:             p,
+		node:              n,
+		builder:           *b,
 		id:                id,
 		key:               n.Key,
 		view:              b.view,
@@ -189,10 +188,23 @@ func buildMarkdownEditor(b *builder, n *Node, id string) widget.Widget {
 }
 
 func (s *markdownEditorState) activeCustomLinkSchemes() []string {
-	if s.config.link == nil || len(s.config.props.CustomLinkSchemes) == 0 {
-		return nil
+	return activeMarkdownLinkSchemes(s.config.link != nil, s.config.props.CustomLinkSchemes, s.config.props.LinkStyles)
+}
+
+func (s *markdownEditorState) resolvedLinkStyles() []component.MarkdownLinkStyle {
+	return resolveMarkdownLinkStyles(s.config.props.LinkStyles, s.config.host.Theme)
+}
+
+func (s *markdownEditorState) hasCustomBlocks() bool {
+	if s.config.node != nil && len(s.config.node.Children) > 0 {
+		return true
 	}
-	return s.config.props.CustomLinkSchemes
+	for _, block := range s.Document.Blocks {
+		if block.Type == markdowndoc.BlockCustom {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
@@ -201,6 +213,7 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.images = make(map[editorImageKey]*editorImageEntry)
 	s.missingNotified = make(map[string]bool)
 	s.fileLocalCache = make(map[string]bool)
+	s.lastCustomHeights = make(map[widget.Key]float32)
 	s.findEditor = widget.NewTextEditingController("")
 	s.linkEditor = widget.NewTextEditingController("")
 	s.findFocus, s.linkFocus = widget.NewFocusNode(), widget.NewFocusNode()
@@ -208,6 +221,8 @@ func (s *markdownEditorState) InitState(ctx widget.StateContext, value any) {
 	s.hoveredCompletion = -1
 	s.config = value.(editorConfig)
 	s.CustomLinkSchemes = s.activeCustomLinkSchemes()
+	s.LinkStyles = s.resolvedLinkStyles()
+	s.EnableCustomBlocks = s.hasCustomBlocks()
 	if s.config.view.editors == nil {
 		s.config.view.editors = map[string]*markdownEditorState{}
 	}
@@ -295,11 +310,13 @@ func (s *markdownEditorState) reset() {
 	}
 	s.MarkdownView = p.SourceMode
 	var doc markdowndoc.Document
+	enableCustom := s.config.node != nil && len(s.config.node.Children) > 0
 	if p.Document == nil {
-		doc = markdowndoc.ParseMarkdown(p.Value)
+		doc = markdowndoc.ParseMarkdownWithOptions(p.Value, markdowndoc.ParseOptions{EnableCustomBlocks: enableCustom})
 	} else {
 		doc = component.CloneMarkdownDocument(*p.Document)
 	}
+	s.EnableCustomBlocks = enableCustom || documentHasCustomBlocks(doc)
 	s.Load(markdowndoc.NormalizeDocument(doc))
 	if p.SourceMode && p.Document == nil {
 		s.Editor.SetText(p.Value, false)
@@ -308,12 +325,24 @@ func (s *markdownEditorState) reset() {
 	s.countDirty = true
 	clear(s.missingNotified)
 	clear(s.fileLocalCache)
+	clear(s.lastCustomHeights)
+}
+
+func documentHasCustomBlocks(doc markdowndoc.Document) bool {
+	for _, block := range doc.Blocks {
+		if block.Type == markdowndoc.BlockCustom {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *markdownEditorState) DidUpdateWidget(_ widget.StateContext, previous, value any) {
 	old := previous.(editorConfig).props
 	s.config = value.(editorConfig)
 	s.CustomLinkSchemes = s.activeCustomLinkSchemes()
+	s.LinkStyles = s.resolvedLinkStyles()
+	s.EnableCustomBlocks = s.hasCustomBlocks()
 	clear(s.fileLocalCache)
 	oldHandler, newHandler := HandlerID(""), HandlerID("")
 	if old.OnChange != nil {
@@ -358,6 +387,7 @@ func (s *markdownEditorState) Dispose() {
 	s.cancelPendingChange()
 	s.cancel()
 	s.images = nil
+	s.lastCustomHeights = nil
 	s.imageBytes = 0
 	delete(s.config.view.editors, s.config.id)
 }
@@ -442,7 +472,7 @@ func (s *markdownEditorState) Build(ctx widget.StateContext, _ any) widget.Widge
 				auxHeight = theme.Scaled(32)
 			}
 			bodyHeight := max(float32(1), height-bar-auxHeight)
-			bodyWidget := s.body(width, bodyHeight, revealCaret, findReveal, requestTextFocus)
+			bodyWidget := s.body(ctx, width, bodyHeight, revealCaret, findReveal, requestTextFocus)
 			if popup, ok := s.completionPopover(width, bodyHeight); ok {
 				bodyWidget = widget.Stack{
 					Width:  width,
@@ -515,7 +545,7 @@ func markdownSourceLooksWrapped(source string, offset int) bool {
 }
 
 // body hosts both representations on the same editing session and keyboard history.
-func (s *markdownEditorState) body(width, height float32, revealCaret, findReveal, requestTextFocus bool) widget.Widget {
+func (s *markdownEditorState) body(ctx widget.StateContext, width, height float32, revealCaret, findReveal, requestTextFocus bool) widget.Widget {
 	c := s.config
 	t := c.host.Theme
 	pad := s.editorContentPadding(t)
@@ -568,7 +598,40 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 			OnOffsetChanged: func(off float32) { s.scrollOffset = off },
 		})
 	}
-	return component.WoxMarkdownEditor(component.MarkdownEditorProps{
+	var renderCustom func(block int, custom markdowndoc.CustomBlock, width float32) widget.Widget
+	if c.node != nil && len(c.node.Children) > 0 {
+		slots := make(map[string]int, len(c.node.Children))
+		for i, child := range c.node.Children {
+			slots[child.Key] = i
+		}
+		renderCustom = func(_ int, custom markdowndoc.CustomBlock, _ float32) widget.Widget {
+			idx, ok := slots[custom.Key]
+			if !ok {
+				return nil
+			}
+			child := c.node.Children[idx]
+			return c.builder.node(child, nodeID(c.id, child, idx))
+		}
+	}
+	var customKeys []widget.Key
+	customBlockHeight := func(anchorKey widget.Key, child widget.Widget, w float32) float32 {
+		customKeys = append(customKeys, anchorKey)
+		if bounds, ok := ctx.HostBoundsForKey(anchorKey); ok && bounds.Height > 0 {
+			if s.lastCustomHeights != nil {
+				s.lastCustomHeights[anchorKey] = bounds.Height
+			}
+			return bounds.Height
+		}
+		if cached, ok := s.lastCustomHeights[anchorKey]; ok && cached > 0 {
+			return cached
+		}
+		measured := widget.MeasureStateless(c.host.Window, child, w).Height
+		if s.lastCustomHeights != nil && measured > 0 {
+			s.lastCustomHeights[anchorKey] = measured
+		}
+		return measured
+	}
+	editorWidget := component.WoxMarkdownEditor(component.MarkdownEditorProps{
 		ID:                 c.id,
 		Label:              label,
 		Document:           s.Document,
@@ -586,7 +649,7 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 		Controller:         s.Editor,
 		FocusNode:          s.EditorFocus,
 		Autofocus:          c.props.Autofocus,
-		Focused:            (s.EditorFocus.HasFocus() || requestTextFocus) && s.FocusedImageBlock < 0 && s.FocusedFileBlock < 0 && s.FocusedTableBlock < 0,
+		Focused:            (s.EditorFocus.HasFocus() || requestTextFocus) && s.FocusedImageBlock < 0 && s.FocusedFileBlock < 0 && s.FocusedCustomBlock < 0 && s.FocusedTableBlock < 0,
 		Selection:          s.Selection,
 		FindQuery:          query,
 		FindTarget:         target,
@@ -606,23 +669,30 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 			s.caretPoint = pt
 			s.caretLineHeight = lh
 		},
-		CustomLinkSchemes: s.CustomLinkSchemes,
-		DocumentSelected:  s.DocumentSelected,
-		OnSelectAll:       s.SelectEntireDocument,
-		OnCopy:            s.copySelection,
-		OnCut:             s.cutSelection,
-		OnKey:             s.key,
-		OnUndo:            s.UndoDocument,
-		OnRedo:            s.RedoDocument,
-		OnPaste:           s.paste,
-		OnTapOffset:       s.tap,
-		OnTapBelowText:    s.AppendParagraphBelowText,
-		CursorAtOffset:    s.EditorCursorAt,
-		FocusedTableBlock: s.FocusedTableBlock,
-		FocusedTableRow:   s.FocusedTableRow,
-		FocusedTableCol:   s.FocusedTableCol,
-		OnTableChange:     s.ReplaceTable,
-		OnTableFocus:      s.FocusTableCell,
+		CustomLinkSchemes:      s.CustomLinkSchemes,
+		LinkStyles:             s.resolvedLinkStyles(),
+		FocusedCustomBlock:     s.FocusedCustomBlock,
+		RenderCustomBlock:      renderCustom,
+		CustomBlockHeight:      customBlockHeight,
+		OnCustomBlockFocus:     s.FocusCustomBlock,
+		OnCustomBlockDelete:    s.DeleteCustomBlock,
+		CustomBlockDeleteLabel: c.translate("i18n:ui_markdown_editor_file_delete"),
+		DocumentSelected:       s.DocumentSelected,
+		OnSelectAll:            s.SelectEntireDocument,
+		OnCopy:                 s.copySelection,
+		OnCut:                  s.cutSelection,
+		OnKey:                  s.key,
+		OnUndo:                 s.UndoDocument,
+		OnRedo:                 s.RedoDocument,
+		OnPaste:                s.paste,
+		OnTapOffset:            s.tap,
+		OnTapBelowText:         s.AppendParagraphBelowText,
+		CursorAtOffset:         s.EditorCursorAt,
+		FocusedTableBlock:      s.FocusedTableBlock,
+		FocusedTableRow:        s.FocusedTableRow,
+		FocusedTableCol:        s.FocusedTableCol,
+		OnTableChange:          s.ReplaceTable,
+		OnTableFocus:           s.FocusTableCell,
 		OnTableKey: func(b, r, col int, e ui.KeyEvent) bool {
 			if e.Modifiers.HasPrimary() && (e.Key == "f" || e.Key == "k" || e.Key == "+" || e.Key == "=" || e.Key == "-" || e.Key == "0") {
 				return s.key(e)
@@ -675,6 +745,27 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 			s.OnInvalidate()
 		},
 	})
+	if len(customKeys) > 0 {
+		keys := customKeys
+		ctx.PostFrame(func() {
+			changed := false
+			for _, key := range keys {
+				if bounds, ok := ctx.HostBoundsForKey(key); ok && bounds.Height > 0 {
+					prev := s.lastCustomHeights[key]
+					if math.Abs(float64(bounds.Height-prev)) > 0.5 {
+						if s.lastCustomHeights != nil {
+							s.lastCustomHeights[key] = bounds.Height
+						}
+						changed = true
+					}
+				}
+			}
+			if changed {
+				ctx.Invalidate()
+			}
+		})
+	}
+	return editorWidget
 }
 
 // setZoom reprojects styled runs without replacing the document, caret or undo history.
@@ -705,8 +796,11 @@ func (s *markdownEditorState) tap(offset int) bool {
 		return s.ToggleTaskBlock(index)
 	}
 	var url string
-	if s.config.link != nil {
-		url = component.MarkdownCustomLinkAtOffset(s.Document, s.BlockRanges, offset, s.CustomLinkSchemes...)
+	if s.config.link != nil || len(s.LinkStyles) > 0 {
+		url = component.MarkdownInteractiveLinkAtOffset(s.Document, s.BlockRanges, offset, component.MarkdownProjectionOptions{
+			CustomLinkSchemes: s.CustomLinkSchemes,
+			LinkStyles:        s.LinkStyles,
+		})
 	} else {
 		url = component.MarkdownLinkAtOffset(s.Document, s.BlockRanges, offset)
 	}
@@ -841,6 +935,19 @@ func (s *markdownEditorState) key(e ui.KeyEvent) bool {
 		return s.ChangeListIndent(-1)
 	}
 	if e.Modifiers == 0 {
+		if s.FocusedCustomBlock >= 0 {
+			switch e.Key {
+			case ui.KeyDelete, ui.KeyBackspace:
+				s.DeleteCustomBlock(s.FocusedCustomBlock)
+				return true
+			case ui.KeyArrowUp, ui.KeyArrowLeft:
+				s.LeaveCustomBlock(s.FocusedCustomBlock, false)
+				return true
+			case ui.KeyArrowDown, ui.KeyArrowRight:
+				s.LeaveCustomBlock(s.FocusedCustomBlock, true)
+				return true
+			}
+		}
 		if s.FocusedFileBlock >= 0 {
 			switch e.Key {
 			case ui.KeyEnter:

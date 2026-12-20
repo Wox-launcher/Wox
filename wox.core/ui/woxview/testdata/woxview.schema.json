@@ -198,6 +198,91 @@
       ],
       "type": "object"
     },
+    "MarkdownInlineStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "backgroundColor": {
+          "$ref": "#/$defs/Color"
+        },
+        "borderColor": {
+          "$ref": "#/$defs/Color"
+        },
+        "borderRadius": {
+          "$ref": "#/$defs/Size"
+        },
+        "borderWidth": {
+          "$ref": "#/$defs/Size"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "fontFamily": {
+          "enum": [
+            "",
+            "ui",
+            "monospace"
+          ],
+          "type": "string"
+        },
+        "fontWeight": {
+          "enum": [
+            "",
+            "regular",
+            "semibold",
+            "bold"
+          ],
+          "type": "string"
+        },
+        "italic": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "underline": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "MarkdownLinkStyle": {
+      "additionalProperties": false,
+      "properties": {
+        "interactive": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scheme": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "style": {
+          "$ref": "#/$defs/MarkdownInlineStyle"
+        }
+      },
+      "required": [
+        "scheme"
+      ],
+      "type": "object"
+    },
     "Offset": {
       "anyOf": [
         {
@@ -5773,6 +5858,25 @@
                       "checked": {
                         "type": "boolean"
                       },
+                      "custom": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "fallbackText": {
+                                "type": "string"
+                              },
+                              "key": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "file": {
                         "anyOf": [
                           {
@@ -6012,6 +6116,13 @@
         },
         "label": {
           "type": "string"
+        },
+        "linkStyles": {
+          "items": {
+            "$ref": "#/$defs/MarkdownLinkStyle"
+          },
+          "maxItems": 19,
+          "type": "array"
         },
         "onAttachmentAdd": {
           "anyOf": [
@@ -6331,6 +6442,15 @@
           "maxItems": 500,
           "type": "array"
         },
+        "customLinkSchemes": {
+          "items": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
         "disabledStyle": {
           "anyOf": [
             {
@@ -6396,6 +6516,13 @@
         },
         "inputRegion": {
           "type": "boolean"
+        },
+        "linkStyles": {
+          "items": {
+            "$ref": "#/$defs/MarkdownLinkStyle"
+          },
+          "maxItems": 19,
+          "type": "array"
         },
         "onContextMenu": {
           "anyOf": [
@@ -7654,9 +7781,23 @@
           "properties": {
             "children": {
               "items": {
-                "$ref": "#/$defs/node"
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/node"
+                  },
+                  {
+                    "properties": {
+                      "key": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ]
+                  }
+                ]
               },
-              "maxItems": 0,
               "type": "array"
             },
             "key": {
@@ -7687,9 +7828,23 @@
           "properties": {
             "children": {
               "items": {
-                "$ref": "#/$defs/node"
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/node"
+                  },
+                  {
+                    "properties": {
+                      "key": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "key"
+                    ]
+                  }
+                ]
               },
-              "maxItems": 0,
               "type": "array"
             },
             "key": {

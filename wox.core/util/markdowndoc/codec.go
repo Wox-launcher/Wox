@@ -34,12 +34,19 @@ func NormalizeDocument(document Document) Document {
 	if len(document.Blocks) == 0 {
 		return EmptyDocument()
 	}
+	usedIDs := make(map[string]struct{}, len(document.Blocks))
+	for _, source := range document.Blocks {
+		if source.ID != "" {
+			usedIDs[source.ID] = struct{}{}
+		}
+	}
 	blocks := make([]Block, 0, len(document.Blocks))
 	for _, source := range document.Blocks {
 		block := source
 		if block.ID == "" {
 			block.ID = uuid.NewString()
 		}
+		usedIDs[block.ID] = struct{}{}
 		if !validBlockType(block.Type) {
 			block.Type = BlockParagraph
 		}
@@ -79,6 +86,7 @@ func NormalizeDocument(document Document) Document {
 			block.Spans = nil
 			block.Image = nil
 			block.File = nil
+			block.Custom = nil
 			blocks = append(blocks, block)
 			continue
 		}
@@ -87,6 +95,7 @@ func NormalizeDocument(document Document) Document {
 				block.Image = image
 				block.Table = nil
 				block.File = nil
+				block.Custom = nil
 				block.Text = ""
 				block.Spans = nil
 				blocks = append(blocks, block)
@@ -98,21 +107,42 @@ func NormalizeDocument(document Document) Document {
 				block.File = file
 				block.Table = nil
 				block.Image = nil
+				block.Custom = nil
 				block.Text = ""
 				block.Spans = nil
 				blocks = append(blocks, block)
 			}
 			continue
 		}
+		if block.Type == BlockCustom {
+			if block.Custom != nil {
+				key := strings.TrimSpace(block.Custom.Key)
+				if markdown.ValidateCustomBlockKey(key) {
+					custom := *block.Custom
+					custom.Key = key
+					block.Custom = &custom
+					block.Table = nil
+					block.Image = nil
+					block.File = nil
+					block.Text = ""
+					block.Spans = nil
+					block.Indent = 0
+					block.Checked = false
+					blocks = append(blocks, block)
+				}
+			}
+			continue
+		}
 		block.Table = nil
 		block.Image = nil
 		block.File = nil
+		block.Custom = nil
 		block.Spans = normalizeSpans(block.Text, block.Spans)
-		if block.Type == BlockCode && strings.Contains(block.Text, "\n") {
-			// Code stays line-oriented so the fence editor can remap each line.
-			// Prose soft breaks stay inside one block so Markdown source does
-			// not grow a blank line between wrapped lines.
-			blocks = append(blocks, splitNoteTextBlocks(block)...)
+		if (block.Type == BlockCode || block.Type == BlockQuote) && strings.Contains(block.Text, "\n") {
+			// Code and quotes stay line-oriented so the editor can map each line's
+			// gutter, indentation, and inline styles independently. Prose soft breaks
+			// stay inside one block so Markdown source does not grow blank lines.
+			blocks = append(blocks, splitNoteTextBlocks(block, usedIDs)...)
 			continue
 		}
 		blocks = append(blocks, block)
@@ -125,7 +155,7 @@ func NormalizeDocument(document Document) Document {
 }
 
 func isNoteAttachmentBlock(t BlockType) bool {
-	return t == BlockImage || t == BlockFile
+	return t == BlockImage || t == BlockFile || t == BlockCustom
 }
 
 // EnsureNoteImageEditGaps keeps an empty paragraph before, after, and between images/files so the caret can land there.
@@ -151,8 +181,9 @@ func EnsureNoteImageEditGaps(document Document) Document {
 }
 
 // splitNoteTextBlocks turns one block that contains newlines into one block per line
-// so the editor's line-oriented model can remap inline styles.
-func splitNoteTextBlocks(block Block) []Block {
+// so the editor's line-oriented model can remap inline styles. The first line keeps
+// block.ID and subsequent lines get deterministic derived IDs so repeated normalization is stable.
+func splitNoteTextBlocks(block Block, usedIDs map[string]struct{}) []Block {
 	lines := strings.Split(strings.ReplaceAll(block.Text, "\r\n", "\n"), "\n")
 	if len(lines) <= 1 {
 		return []Block{block}
@@ -169,7 +200,16 @@ func splitNoteTextBlocks(block Block) []Block {
 			part.Spans = nil
 		}
 		if index > 0 {
-			part.ID = uuid.NewString()
+			candidate := fmt.Sprintf("%s:line:%d", block.ID, index)
+			if usedIDs != nil {
+				suffix := 2
+				for _, exists := usedIDs[candidate]; exists; _, exists = usedIDs[candidate] {
+					candidate = fmt.Sprintf("%s:line:%d:%d", block.ID, index, suffix)
+					suffix++
+				}
+				usedIDs[candidate] = struct{}{}
+			}
+			part.ID = candidate
 		}
 		parts = append(parts, part)
 		offset += utf8.RuneCountInString(line) + 1
@@ -200,7 +240,7 @@ func validBlockType(blockType BlockType) bool {
 	switch blockType {
 	case BlockParagraph, BlockHeading1, BlockHeading2, BlockHeading3,
 		BlockQuote, BlockCode, BlockBullet, BlockOrdered,
-		BlockTask, BlockDivider, BlockTable, BlockImage, BlockFile:
+		BlockTask, BlockDivider, BlockTable, BlockImage, BlockFile, BlockCustom:
 		return true
 	default:
 		return false
@@ -244,6 +284,12 @@ func DocumentCharacterCount(document Document) int {
 	count := 0
 	for _, block := range NormalizeDocument(document).Blocks {
 		if block.Type == BlockImage {
+			continue
+		}
+		if block.Type == BlockCustom {
+			if block.Custom != nil {
+				count += noteVisibleCharacterCount(block.Custom.FallbackText)
+			}
 			continue
 		}
 		if block.Table != nil {
@@ -308,6 +354,11 @@ func ToPlainText(document Document) string {
 				lines = append(lines, name)
 			}
 			continue
+		case BlockCustom:
+			if block.Custom != nil && strings.TrimSpace(block.Custom.FallbackText) != "" {
+				lines = append(lines, block.Custom.FallbackText)
+			}
+			continue
 		default:
 			ordered = 1
 		}
@@ -366,7 +417,7 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 			value = "### " + value
 			prefix = 4
 		case BlockQuote:
-			value = "> " + value
+			value = "> " + prefixMarkdownQuoteLines(value, block.Text, nil)
 			prefix = 2
 		case BlockCode:
 			codeLines := []string{block.Text}
@@ -405,6 +456,10 @@ func MapMarkdown(document Document) MarkdownCaretMap {
 			value = noteImageMarkdown(block.Image)
 		case BlockFile:
 			value = noteFileMarkdown(block.File)
+		case BlockCustom:
+			if block.Custom != nil {
+				value = markdown.FormatCustomBlockFence(block.Custom.Key, block.Custom.FallbackText)
+			}
 		default:
 			ordered = [MaximumIndent + 1]int{1, 1, 1}
 			escaped, inserted := escapeMarkdownBlockStart(value, block.Text, nil)
@@ -533,9 +588,9 @@ func escapeMarkdownBlockStart(value, text string, carets []int) (string, int) {
 	return string(line[:index]) + "\\" + string(line[index:]), 0
 }
 
-// keepTightMarkdown leaves adjacent list items without a blank line between them.
+// keepTightMarkdown leaves adjacent list items and quote lines without a blank line between them.
 func keepTightMarkdown(previous, next BlockType) bool {
-	return noteListBlockType(previous) && noteListBlockType(next)
+	return (noteListBlockType(previous) && noteListBlockType(next)) || (previous == BlockQuote && next == BlockQuote)
 }
 
 func noteMarkdownProse(blockType BlockType) bool {
@@ -675,12 +730,39 @@ func MarkdownSourceOffset(block Block, textOff int) int {
 	return table[textOff]
 }
 
+// prefixMarkdownQuoteLines prefixes continuation lines inside a BlockQuote with "> "
+// and, when carets is non-nil, shifts subsequent rune offsets by the inserted marker width.
+func prefixMarkdownQuoteLines(value, rawText string, carets []int) string {
+	if !strings.Contains(value, "\n") {
+		return value
+	}
+	if carets != nil {
+		shift := 0
+		runeIndex := 0
+		for _, r := range rawText {
+			if runeIndex < len(carets) {
+				carets[runeIndex] += shift
+			}
+			if r == '\n' {
+				shift += 2
+			}
+			runeIndex++
+		}
+		if runeIndex < len(carets) {
+			carets[runeIndex] += shift
+		}
+	}
+	return strings.ReplaceAll(value, "\n", "\n> ")
+}
+
 // mapInlineCarets records the Markdown rune offset of each document.Text caret.
 func mapInlineCarets(block Block) []int {
 	table := make([]int, utf8.RuneCountInString(block.Text)+1)
 	value := markdownInline(block.Text, block.Spans, table)
 	if block.Type == BlockParagraph {
 		escapeMarkdownBlockStart(value, block.Text, table)
+	} else if block.Type == BlockQuote {
+		prefixMarkdownQuoteLines(value, block.Text, table)
 	}
 	return table
 }
@@ -745,6 +827,10 @@ func ToHTML(document Document) string {
 				output.WriteString(noteImageHTML(block.Image))
 			case BlockFile:
 				output.WriteString(noteFileHTML(block.File))
+			case BlockCustom:
+				if block.Custom != nil {
+					output.WriteString(`<div data-wox-block="` + html.EscapeString(block.Custom.Key) + `">` + html.EscapeString(block.Custom.FallbackText) + "</div>\n")
+				}
 			default:
 				output.WriteString("<p>" + value + "</p>\n")
 			}
@@ -832,16 +918,26 @@ func styleAt(offset int, spans []Span) inlineStyle {
 	return style
 }
 
+// ParseOptions configures optional extensions when parsing Markdown into a Document.
+type ParseOptions struct {
+	EnableCustomBlocks bool
+}
+
 // ParseMarkdown converts GFM input into the Notes block model.
 func ParseMarkdown(value string) Document {
+	return ParseMarkdownWithOptions(value, ParseOptions{})
+}
+
+// ParseMarkdownWithOptions converts GFM input with optional custom block slot parsing.
+func ParseMarkdownWithOptions(value string, opts ParseOptions) Document {
 	source := []byte(value)
 	root := noteMarkdownParser.Parse(text.NewReader(source))
-	document := Document{Version: Version, Blocks: markdownSiblingBlocks(root, source)}
+	document := Document{Version: Version, Blocks: markdownSiblingBlocks(root, source, opts)}
 	return NormalizeDocument(document)
 }
 
 // markdownBlocks maps one Goldmark block node into the line-oriented Notes model.
-func markdownBlocks(node ast.Node, source []byte) []Block {
+func markdownBlocks(node ast.Node, source []byte, opts ParseOptions) []Block {
 	block := Block{ID: uuid.NewString(), Type: BlockParagraph}
 	switch value := node.(type) {
 	case *ast.Paragraph, *ast.TextBlock:
@@ -862,18 +958,59 @@ func markdownBlocks(node ast.Node, source []byte) []Block {
 	case *ast.CodeBlock:
 		block.Type, block.Text = BlockCode, string(value.Text(source))
 	case *ast.FencedCodeBlock:
+		if opts.EnableCustomBlocks {
+			if key, fallback, ok := markdown.ExtractCustomBlock(value, source); ok {
+				return []Block{{ID: uuid.NewString(), Type: BlockCustom, Custom: &CustomBlock{Key: key, FallbackText: fallback}}}
+			}
+		}
 		block.Type, block.Text = BlockCode, strings.TrimSuffix(string(value.Text(source)), "\n")
 	case *ast.Blockquote:
-		blocks := markdownChildBlocks(value, source)
+		blocks := markdownChildBlocks(value, source, opts)
+		ordered := [MaximumIndent + 1]int{1, 1, 1}
 		for index := range blocks {
 			if noteBlankParagraph(blocks[index]) {
+				// Preserve empty lines inside one blockquote so "> a\n>\n> b" stays continuous.
+				ordered = [MaximumIndent + 1]int{1, 1, 1}
+				blocks[index].Type = BlockQuote
 				continue
+			}
+			switch blocks[index].Type {
+			case BlockBullet, BlockOrdered, BlockTask:
+				indent := max(0, min(MaximumIndent, blocks[index].Indent))
+				var marker string
+				switch blocks[index].Type {
+				case BlockBullet:
+					marker = "- "
+				case BlockOrdered:
+					marker = fmt.Sprintf("%d. ", ordered[indent])
+					ordered[indent]++
+					for level := indent + 1; level < len(ordered); level++ {
+						ordered[level] = 1
+					}
+				case BlockTask:
+					if blocks[index].Checked {
+						marker = "- [x] "
+					} else {
+						marker = "- [ ] "
+					}
+				}
+				prefix := strings.Repeat("    ", indent) + marker
+				shift := utf8.RuneCountInString(prefix)
+				blocks[index].Text = prefix + blocks[index].Text
+				for spanIndex := range blocks[index].Spans {
+					blocks[index].Spans[spanIndex].Start += shift
+					blocks[index].Spans[spanIndex].End += shift
+				}
+				blocks[index].Indent = 0
+				blocks[index].Checked = false
+			default:
+				ordered = [MaximumIndent + 1]int{1, 1, 1}
 			}
 			blocks[index].Type = BlockQuote
 		}
 		return blocks
 	case *ast.List:
-		return markdownListBlocks(value, source)
+		return markdownListBlocks(value, source, opts)
 	case *ast.ThematicBreak:
 		block.Type = BlockDivider
 	case *extast.Table:
@@ -882,28 +1019,28 @@ func markdownBlocks(node ast.Node, source []byte) []Block {
 		block.Text = tableToMarkdown(*block.Table)
 	default:
 		if node.Type() == ast.TypeBlock {
-			return markdownChildBlocks(node, source)
+			return markdownChildBlocks(node, source, opts)
 		}
 		return nil
 	}
 	return []Block{block}
 }
 
-func markdownChildBlocks(parent ast.Node, source []byte) []Block {
-	return markdownSiblingBlocks(parent, source)
+func markdownChildBlocks(parent ast.Node, source []byte, opts ParseOptions) []Block {
+	return markdownSiblingBlocks(parent, source, opts)
 }
 
 // markdownSiblingBlocks flattens sibling Goldmark nodes and keeps source blank
 // lines as empty paragraphs. Goldmark treats those lines as separators only,
 // but the Notes editor is line-oriented and needs a block to render the gap.
-func markdownSiblingBlocks(parent ast.Node, source []byte) []Block {
+func markdownSiblingBlocks(parent ast.Node, source []byte, opts ParseOptions) []Block {
 	var blocks []Block
 	var previous ast.Node
 	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
 		if previous != nil {
 			blocks = append(blocks, emptyParagraphsBetween(previous, node, source)...)
 		}
-		blocks = append(blocks, markdownBlocks(node, source)...)
+		blocks = append(blocks, markdownBlocks(node, source, opts)...)
 		previous = node
 	}
 	return blocks
@@ -1025,7 +1162,8 @@ func blankLinesInSourceGap(gap []byte) int {
 	}
 	count := 0
 	for _, line := range lines[1 : len(lines)-1] {
-		if strings.TrimSpace(line) == "" {
+		// Inside a blockquote, a line containing only quote markers and whitespace is a blank line.
+		if strings.Trim(line, " \t>") == "" {
 			count++
 		}
 	}
@@ -1033,11 +1171,11 @@ func blankLinesInSourceGap(gap []byte) int {
 }
 
 // markdownListBlocks flattens list items while preserving ordered and task semantics.
-func markdownListBlocks(list *ast.List, source []byte) []Block {
-	return markdownListBlocksAtIndent(list, source, 0)
+func markdownListBlocks(list *ast.List, source []byte, opts ParseOptions) []Block {
+	return markdownListBlocksAtIndent(list, source, 0, opts)
 }
 
-func markdownListBlocksAtIndent(list *ast.List, source []byte, indent int) []Block {
+func markdownListBlocksAtIndent(list *ast.List, source []byte, indent int, opts ParseOptions) []Block {
 	blocks := make([]Block, 0, list.ChildCount())
 	for itemNode := list.FirstChild(); itemNode != nil; itemNode = itemNode.NextSibling() {
 		item, ok := itemNode.(*ast.ListItem)
@@ -1046,10 +1184,10 @@ func markdownListBlocksAtIndent(list *ast.List, source []byte, indent int) []Blo
 		}
 		for childNode := item.FirstChild(); childNode != nil; childNode = childNode.NextSibling() {
 			if nested, ok := childNode.(*ast.List); ok {
-				blocks = append(blocks, markdownListBlocksAtIndent(nested, source, min(MaximumIndent, indent+1))...)
+				blocks = append(blocks, markdownListBlocksAtIndent(nested, source, min(MaximumIndent, indent+1), opts)...)
 				continue
 			}
-			for _, child := range markdownBlocks(childNode, source) {
+			for _, child := range markdownBlocks(childNode, source, opts) {
 				child.Type = BlockBullet
 				child.Indent = indent
 				if list.IsOrdered() {
@@ -1466,7 +1604,7 @@ func tableFromMarkdown(value string) *Table {
 	source := []byte(value)
 	root := noteMarkdownParser.Parse(text.NewReader(source))
 	for node := root.FirstChild(); node != nil; node = node.NextSibling() {
-		document.Blocks = append(document.Blocks, markdownBlocks(node, source)...)
+		document.Blocks = append(document.Blocks, markdownBlocks(node, source, ParseOptions{})...)
 	}
 	if len(document.Blocks) == 1 && document.Blocks[0].Type == BlockTable && document.Blocks[0].Table != nil {
 		return document.Blocks[0].Table

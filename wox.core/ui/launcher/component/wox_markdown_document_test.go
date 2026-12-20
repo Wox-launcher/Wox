@@ -510,3 +510,67 @@ func TestTypingBulletAndOrderedPrefixesStayLists(t *testing.T) {
 		}
 	}
 }
+
+type fixedWidthMeasurer struct {
+	charWidth float32
+}
+
+func (m fixedWidthMeasurer) MeasureText(text string, _ woxui.TextStyle) (woxui.TextMetrics, error) {
+	return woxui.TextMetrics{Size: woxui.Size{Width: float32(len([]rune(text))) * m.charWidth, Height: 16}}, nil
+}
+
+func TestLineGutterContinuationAndMultiLineIndent(t *testing.T) {
+	style := woxui.TextStyle{Size: 14}
+	gutterW := documentQuoteWidth(14)
+	measurer := fixedWidthMeasurer{charWidth: 8}
+
+	// Single quote line that wraps across 3 visual lines: line 0 has indent 0, lines 1+ have indent == gutterW.
+	// ProjectMarkdownDocument emits a LeadingBar run across [0, len] followed by body text runs starting at 2.
+	value := "│ aaaaaaaaa bbbbbbbbb ccccccccc"
+	runs := []TextFieldRichRun{
+		{Start: 0, End: len([]rune(value)), Style: style, LineGutter: true, LineGutterWidth: gutterW},
+		{Start: 2, End: len([]rune(value)), Style: style},
+	}
+	lines := textFieldRichLines(value, measurer, style, 100, true, runs)
+	if len(lines) < 3 {
+		t.Fatalf("expected >=3 wrapped lines, got %d: %+v", len(lines), lines)
+	}
+	if lines[0].indent != 0 {
+		t.Fatalf("first line indent = %v, want 0 (no double indent)", lines[0].indent)
+	}
+	for i := 1; i < len(lines); i++ {
+		if lines[i].indent != gutterW {
+			t.Fatalf("wrapped line %d indent = %v, want %v", i, lines[i].indent, gutterW)
+		}
+	}
+
+	// Un-split hard newline inside a LineGutter run (including an empty line): line 0 indent 0, later lines indent == gutterW.
+	multi := "│ first\n\nsecond"
+	multiRuns := []TextFieldRichRun{
+		{Start: 0, End: len([]rune(multi)), Style: style, LineGutter: true, LineGutterWidth: gutterW},
+		{Start: 2, End: len([]rune(multi)), Style: style},
+	}
+	multiLines := textFieldRichLines(multi, measurer, style, 200, true, multiRuns)
+	if len(multiLines) != 3 {
+		t.Fatalf("expected 3 lines for hard-break quote, got %d: %+v", len(multiLines), multiLines)
+	}
+	if multiLines[0].indent != 0 || multiLines[1].indent != gutterW || multiLines[2].indent != gutterW {
+		t.Fatalf("multi-line indents = [%v, %v, %v], want [0, %v, %v]", multiLines[0].indent, multiLines[1].indent, multiLines[2].indent, gutterW, gutterW)
+	}
+
+	// Empty quote line projected from BlockQuote keeps indent 0 (prefix "│ " reserves the gutter).
+	emptyDoc := markdowndoc.Document{Blocks: []markdowndoc.Block{{ID: "q", Type: markdowndoc.BlockQuote, Text: ""}}}
+	emptyVal, emptyRuns, _ := ProjectMarkdownDocument(emptyDoc, style, ControlTheme{})
+	emptyLines := textFieldRichLines(emptyVal, measurer, style, 200, true, MarkdownFieldRuns(emptyRuns))
+	if len(emptyLines) != 1 || emptyLines[0].indent != 0 {
+		t.Fatalf("empty quote line = %+v, want single line with indent 0", emptyLines)
+	}
+
+	// Nested blockquote parsed into adjacent BlockQuote blocks keeps indent 0 on each line (no double indent).
+	nestedDoc := markdowndoc.ParseMarkdown("> outer\n>> inner")
+	nestedVal, nestedRuns, _ := ProjectMarkdownDocument(nestedDoc, style, ControlTheme{})
+	nestedLines := textFieldRichLines(nestedVal, measurer, style, 200, true, MarkdownFieldRuns(nestedRuns))
+	if len(nestedLines) != 2 || nestedLines[0].indent != 0 || nestedLines[1].indent != 0 {
+		t.Fatalf("nested quote lines = %+v, want 2 lines with indent 0", nestedLines)
+	}
+}

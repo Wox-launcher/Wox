@@ -967,3 +967,98 @@ func TestWoxMarkdownScrollPassesRepaintDebugVerify(t *testing.T) {
 		t.Fatalf("RepaintDebugVerify diagnostics: %v", diagnostics)
 	}
 }
+
+func TestWoxMarkdownRendersItalicAndBoldItalic(t *testing.T) {
+	doc := ParseMarkdown("a *italic* and ***both***")
+	if len(doc.blocks) != 1 {
+		t.Fatalf("blocks = %d, want 1", len(doc.blocks))
+	}
+	runs := doc.blocks[0].runs
+	foundItalic, foundBoth := false, false
+	for _, run := range runs {
+		if run.text == "italic" && run.style.italic && !run.style.bold {
+			foundItalic = true
+		}
+		if run.text == "both" && run.style.italic && run.style.bold {
+			foundBoth = true
+		}
+	}
+	if !foundItalic || !foundBoth {
+		t.Fatalf("runs = %+v, want italic and bold+italic", runs)
+	}
+
+	// Verify Wrap path sets Italic on Text widgets.
+	wrapped := markdownRunsWidget(runs, MarkdownProps{ID: "md"}, 300, 12, new(int), nil).(woxwidget.Wrap)
+	wrapItalic, wrapBoth := false, false
+	for _, child := range wrapped.Children {
+		if text, ok := child.(woxwidget.Text); ok {
+			if text.Value == "italic" && text.Style.Italic && text.Style.Weight != woxui.FontWeightSemibold {
+				wrapItalic = true
+			}
+			if text.Value == "both" && text.Style.Italic && text.Style.Weight == woxui.FontWeightSemibold {
+				wrapBoth = true
+			}
+		}
+	}
+	if !wrapItalic || !wrapBoth {
+		t.Fatalf("wrap italic=%v both=%v children=%+v", wrapItalic, wrapBoth, wrapped.Children)
+	}
+
+	// Verify selectable TextField path sets Italic on TextFieldRichRun.
+	_, rich, _ := markdownRunsContent(runs, 12, ControlTheme{}, false)
+	richItalic, richBoth := false, false
+	for _, r := range rich {
+		if r.Style.Italic && r.Style.Weight != woxui.FontWeightSemibold {
+			richItalic = true
+		}
+		if r.Style.Italic && r.Style.Weight == woxui.FontWeightSemibold {
+			richBoth = true
+		}
+	}
+	if !richItalic || !richBoth {
+		t.Fatalf("rich italic=%v both=%v rich=%+v", richItalic, richBoth, rich)
+	}
+}
+
+func TestWoxMarkdownCustomBlockSlotAndFallback(t *testing.T) {
+	src := "```wox-block:slot-a\nfallback A\n```\n\n```wox-block:missing\nfallback missing\n```"
+
+	// Default ParseMarkdown leaves wox-block fences as regular code blocks.
+	defaultDoc := ParseMarkdown(src)
+	if len(defaultDoc.blocks) != 2 || defaultDoc.blocks[0].kind != markdownCode || defaultDoc.blocks[1].kind != markdownCode {
+		t.Fatalf("default parse = %+v, want code blocks", defaultDoc.blocks)
+	}
+
+	customDoc := ParseMarkdownWithOptions(src, MarkdownParseOptions{EnableCustomBlocks: true})
+	if len(customDoc.blocks) != 2 || customDoc.blocks[0].kind != markdownCustomBlock || customDoc.blocks[1].kind != markdownCustomBlock {
+		t.Fatalf("custom parse = %+v, want custom blocks", customDoc.blocks)
+	}
+	var seen []string
+	root := WoxMarkdown(MarkdownProps{
+		ID: "md", Document: customDoc, Width: 300,
+		RenderCustomBlock: func(key, fallback string, _ float32) woxwidget.Widget {
+			seen = append(seen, key)
+			if key == "slot-a" {
+				return woxwidget.Text{Value: "CUSTOM:" + fallback}
+			}
+			return nil
+		},
+	}).(woxwidget.Flex)
+	if len(seen) != 2 || seen[0] != "slot-a" || seen[1] != "missing" {
+		t.Fatalf("rendered keys = %v", seen)
+	}
+	slotContainer, ok := root.Children[0].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("slot-a widget = %T, want Container", root.Children[0])
+	}
+	if txt, ok := slotContainer.Child.(woxwidget.Text); !ok || txt.Value != "CUSTOM:fallback A" {
+		t.Fatalf("slot-a child = %#v, want CUSTOM:fallback A", slotContainer.Child)
+	}
+	missingContainer, ok := root.Children[1].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("missing fallback widget = %T, want Container", root.Children[1])
+	}
+	if tb, ok := missingContainer.Child.(woxwidget.TextBlock); !ok || tb.Value != "fallback missing" {
+		t.Fatalf("missing fallback child = %#v, want fallback missing", missingContainer.Child)
+	}
+}

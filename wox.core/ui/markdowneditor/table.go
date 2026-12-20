@@ -17,6 +17,7 @@ func (c *Session) FocusTableCell(block, row, column int) {
 	c.FocusedTableBlock, c.FocusedTableRow, c.FocusedTableCol = block, row, column
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.invalidate()
 }
 
@@ -146,13 +147,13 @@ func (c *Session) TableDeleteColumn(block int) {
 func markdownSegmentTouchesImage(document markdowndoc.Document, segment woxcomponent.MarkdownDocumentSegment) bool {
 	if segment.Start > 0 && segment.Start <= len(document.Blocks) {
 		prev := document.Blocks[segment.Start-1].Type
-		if prev == markdowndoc.BlockImage || prev == markdowndoc.BlockFile {
+		if prev == markdowndoc.BlockImage || prev == markdowndoc.BlockFile || prev == markdowndoc.BlockCustom {
 			return true
 		}
 	}
 	if segment.End < len(document.Blocks) {
 		next := document.Blocks[segment.End].Type
-		return next == markdowndoc.BlockImage || next == markdowndoc.BlockFile
+		return next == markdowndoc.BlockImage || next == markdowndoc.BlockFile || next == markdowndoc.BlockCustom
 	}
 	return false
 }

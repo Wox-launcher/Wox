@@ -29,6 +29,7 @@ const (
 	BlockTable     BlockType = "table"
 	BlockImage     BlockType = "image"
 	BlockFile      BlockType = "file"
+	BlockCustom    BlockType = "custom"
 	MaximumIndent            = 2
 )
 
@@ -170,22 +171,30 @@ func (f *File) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Block is one editable block in a Markdown document.
-type Block struct {
-	ID      string    `json:"id"`
-	Type    BlockType `json:"type"`
-	Text    string    `json:"text,omitempty"`
-	Checked bool      `json:"checked,omitempty"`
-	Indent  int       `json:"indent,omitempty"`
-	Spans   []Span    `json:"spans,omitempty"`
-	Table   *Table    `json:"table,omitempty"`
-	Image   *Image    `json:"image,omitempty"`
-	File    *File     `json:"file,omitempty"`
+// CustomBlock references a host-rendered custom slot while keeping optional
+// fallback text for character counting, plain-text export, find, and degraded display.
+type CustomBlock struct {
+	Key          string `json:"key"`
+	FallbackText string `json:"fallbackText,omitempty"`
 }
 
-// IsStructural reports blocks that sit outside the linear text field, such as tables, images, and files.
+// Block is one editable block in a Markdown document.
+type Block struct {
+	ID      string       `json:"id"`
+	Type    BlockType    `json:"type"`
+	Text    string       `json:"text,omitempty"`
+	Checked bool         `json:"checked,omitempty"`
+	Indent  int          `json:"indent,omitempty"`
+	Spans   []Span       `json:"spans,omitempty"`
+	Table   *Table       `json:"table,omitempty"`
+	Image   *Image       `json:"image,omitempty"`
+	File    *File        `json:"file,omitempty"`
+	Custom  *CustomBlock `json:"custom,omitempty"`
+}
+
+// IsStructural reports blocks that sit outside the linear text field, such as tables, images, files, and custom slots.
 func (b Block) IsStructural() bool {
-	return b.Type == BlockTable || b.Type == BlockImage || b.Type == BlockFile
+	return b.Type == BlockTable || b.Type == BlockImage || b.Type == BlockFile || b.Type == BlockCustom
 }
 
 // Document is the versioned rich-text payload exchanged with the Markdown editor.

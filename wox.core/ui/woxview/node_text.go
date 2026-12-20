@@ -2,6 +2,7 @@ package woxview
 
 import (
 	"math"
+	"strings"
 
 	component "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -18,9 +19,12 @@ type TextProps struct {
 // MarkdownProps renders GitHub-flavored Markdown with the native Markdown widgets.
 type MarkdownProps struct {
 	Styled
-	Content     string   `json:"content"`
-	OnLinkPress *Handler `json:"onLinkPress,omitempty"`
-	document    component.MarkdownDocument
+	Content           string              `json:"content"`
+	CustomLinkSchemes []string            `json:"customLinkSchemes,omitempty"`
+	LinkStyles        []MarkdownLinkStyle `json:"linkStyles,omitempty"`
+	OnLinkPress       *Handler            `json:"onLinkPress,omitempty"`
+	hasChildren       bool
+	document          component.MarkdownDocument
 }
 
 func (p *MarkdownProps) handlers() []namedHandler {
@@ -29,7 +33,17 @@ func (p *MarkdownProps) handlers() []namedHandler {
 
 // prepare parses Markdown off the UI thread; Build only lays out the parsed document.
 func (p *MarkdownProps) prepare() error {
-	p.document = component.ParseMarkdown(p.Content)
+	if err := validateMarkdownCustomLinkSchemes(p.CustomLinkSchemes); err != nil {
+		return err
+	}
+	if err := validateMarkdownLinkStyles(p.LinkStyles, p.CustomLinkSchemes); err != nil {
+		return err
+	}
+	activeSchemes := activeMarkdownLinkSchemes(p.OnLinkPress != nil, p.CustomLinkSchemes, p.LinkStyles)
+	p.document = component.ParseMarkdownWithOptions(p.Content, component.MarkdownParseOptions{
+		CustomLinkSchemes:  activeSchemes,
+		EnableCustomBlocks: p.hasChildren,
+	})
 	return p.Style.validate()
 }
 
@@ -80,7 +94,11 @@ func buildMarkdown(b *builder, node *Node, id string) widget.Widget {
 	props := node.Props.(*MarkdownProps)
 	style := props.Style.resolve(b.theme())
 	theme := b.theme()
-	openLink := b.props.OnOpenLink
+	openLink := func(url string) {
+		if b.props.OnOpenLink != nil && (strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "mailto:")) {
+			b.props.OnOpenLink(url)
+		}
+	}
 	if props.OnLinkPress != nil {
 		emit := b.emitAction(props.OnLinkPress)
 		openLink = func(url string) {
@@ -93,11 +111,27 @@ func buildMarkdown(b *builder, node *Node, id string) widget.Widget {
 		color := style.Color.resolve(theme, theme.Text)
 		theme.Text, theme.BodyText = color, color
 	}
+	linkStyles := resolveMarkdownLinkStyles(props.LinkStyles, theme)
+	var renderCustom func(key, fallbackText string, width float32) widget.Widget
+	if len(node.Children) > 0 {
+		slots := make(map[string]int, len(node.Children))
+		for i, child := range node.Children {
+			slots[child.Key] = i
+		}
+		renderCustom = func(key, _ string, _ float32) widget.Widget {
+			idx, ok := slots[key]
+			if !ok {
+				return nil
+			}
+			child := node.Children[idx]
+			return b.node(child, nodeID(id, child, idx))
+		}
+	}
 	// The decoration already subtracts width and padding, so the builder sees the content width.
 	content := widget.LayoutBuilder{Build: func(available woxui.Size) widget.Widget {
 		return component.WoxMarkdown(component.MarkdownProps{
 			ID: id, Document: props.document, Width: widthOr(resolvedStyle{}, available), FontSize: style.FontSize,
-			Theme: theme, Window: b.props.Window, OnOpenLink: openLink,
+			Theme: theme, Window: b.props.Window, OnOpenLink: openLink, LinkStyles: linkStyles, RenderCustomBlock: renderCustom,
 		})
 	}}
 	return style.decorate(theme, content)

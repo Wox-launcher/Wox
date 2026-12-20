@@ -51,10 +51,13 @@ type TextFieldRichRun struct {
 	HasColor bool
 	// LineInset positions a measured visual line without inserting backing whitespace.
 	// It is only used on zero-length runs at that line's starting rune offset.
-	LineInset  float32
-	Underline  bool
-	Strike     bool
-	Background woxui.Color
+	LineInset        float32
+	Underline        bool
+	Strike           bool
+	Background       woxui.Color
+	BackgroundRadius float32
+	BorderColor      woxui.Color
+	BorderWidth      float32
 	// DecoratePaint wraps a measured text fragment, including underline/strike.
 	// Selected is true for the selection-colored pass; decorations must preserve
 	// that highlight. It changes painting only, never text measurement or editing.
@@ -74,7 +77,9 @@ type TextFieldRichRun struct {
 	ChipLabel string
 	// ChipIcon is an optional leading glyph painted inside a token chip.
 	ChipIcon *woxui.Image
-	// LineGutter paints a leading decoration on every soft-wrapped line that intersects this run.
+	// LineGutter paints a leading decoration on every soft-wrapped line that intersects this run
+	// and reserves LineGutterWidth via line.indent on wrapped continuation lines and subsequent
+	// hard-line paragraphs inside the run.
 	LineGutter      bool
 	LineGutterWidth float32
 	PaintLineGutter func(displayList *woxui.DisplayList, bounds woxui.Rect)
@@ -1170,6 +1175,7 @@ func equalTextFieldRichRuns(a, b []TextFieldRichRun) bool {
 		if left.Start != right.Start || left.End != right.End || left.Style != right.Style ||
 			left.Color != right.Color || left.HasColor != right.HasColor || left.LineInset != right.LineInset ||
 			left.Underline != right.Underline || left.Strike != right.Strike || left.Background != right.Background ||
+			left.BackgroundRadius != right.BackgroundRadius || left.BorderColor != right.BorderColor || left.BorderWidth != right.BorderWidth ||
 			left.Advance != right.Advance || left.HideText != right.HideText ||
 			left.Dismissible != right.Dismissible || left.ChipEditable != right.ChipEditable ||
 			left.ChipLabel != right.ChipLabel || left.ChipIcon != right.ChipIcon ||
@@ -2276,10 +2282,22 @@ func textFieldRichLines(value string, window textFieldMeasurer, style woxui.Text
 			continue
 		}
 		remaining := graphemeSpansInRange(spans, paragraphStart, index)
+		gutter, hasGutter := textFieldLineGutter(textFieldLine{start: paragraphStart}, richRuns)
+		gutterIndent := float32(0)
+		if hasGutter {
+			gutterIndent = lineGutterWidth(gutter)
+		}
 		if len(remaining) == 0 {
-			lines = append(lines, textFieldLine{start: paragraphStart, end: paragraphStart})
+			lineIndent := float32(0)
+			if hasGutter && paragraphStart > gutter.Start {
+				lineIndent = gutterIndent
+			}
+			lines = append(lines, textFieldLine{start: paragraphStart, end: paragraphStart, indent: lineIndent})
 		} else {
 			hangIndent, hangSkip := textFieldHangingIndent(window, runes, paragraphStart, index, style, richRuns)
+			if hasGutter {
+				hangIndent = max(hangIndent, gutterIndent)
+			}
 			firstLine := true
 			for len(remaining) > 0 {
 				lineWidth, lineIndent := width, float32(0)
@@ -2287,6 +2305,8 @@ func textFieldRichLines(value string, window textFieldMeasurer, style woxui.Text
 				if !firstLine {
 					lineWidth, lineIndent = textFieldContinuationWidth(width, hangIndent)
 					skipBefore = remaining[0].Start
+				} else if hasGutter && paragraphStart > gutter.Start {
+					lineWidth, lineIndent = textFieldContinuationWidth(width, gutterIndent)
 				}
 				fit := fittingRichGraphemePrefix(window, runes, remaining, style, richRuns, lineWidth)
 				if fit >= len(remaining) {
@@ -3089,8 +3109,19 @@ func drawTextFieldRichRange(displayList *woxui.DisplayList, window textFieldMeas
 			segmentColor = segment.Color
 		}
 		draw := func() {
-			if segment.Background.A > 0 {
-				displayList.FillRoundedRect(bounds, 3, segment.Background)
+			// Gate run background and border on useRunColor so the selected clip pass
+			// does not paint custom backgrounds over the system selection highlight.
+			if useRunColor {
+				radius := segment.BackgroundRadius
+				if radius <= 0 {
+					radius = 3
+				}
+				if segment.Background.A > 0 {
+					displayList.FillRoundedRect(bounds, radius, segment.Background)
+				}
+				if segment.BorderWidth > 0 && segment.BorderColor.A > 0 {
+					displayList.StrokeRoundedRect(bounds, radius, segment.BorderWidth, segment.BorderColor)
+				}
 			}
 			displayList.DrawText(text, textFieldAlignedTextBounds(bounds, text, segment.Style, alignment, window), segment.Style, segmentColor)
 			if segment.Underline {

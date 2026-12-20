@@ -172,3 +172,73 @@ func TestMarkdownSessionEscapedListSelection(t *testing.T) {
 		t.Fatalf("preview %q selection %+v", session.Editor.Text(), got)
 	}
 }
+
+func TestMarkdownSessionMultiLineQuoteToggleSelection(t *testing.T) {
+	session := NewSession()
+	session.Load(markdowndoc.ParseMarkdown("> line one\n> line two"))
+	// Projected text is "│ line one\n│ line two" (21 runes).
+	// Select inside line two: "line two" starts at 13, ends at 21.
+	preview := woxui.TextSelection{Anchor: 13, Focus: 21}
+	session.setEditorSelection(preview, 21)
+	session.ToggleMarkdownView()
+	if got := session.Editor.Text(); got != "> line one\n> line two" {
+		t.Fatalf("source = %q, want %q", got, "> line one\n> line two")
+	}
+	if got := session.Editor.State().Selection; got.Anchor != 13 || got.Focus != 21 {
+		t.Fatalf("source selection = %+v, want {13 21}", got)
+	}
+	session.ToggleMarkdownView()
+	if got := session.Editor.State().Selection; got.Anchor != preview.Anchor || got.Focus != preview.Focus {
+		t.Fatalf("restored preview selection = %+v, want %+v", got, preview)
+	}
+}
+
+func TestMarkdownSessionCustomBlockFocusDeleteUndoAndSelectAll(t *testing.T) {
+	session := NewSession()
+	session.EnableCustomBlocks = true
+	session.Load(markdowndoc.Document{
+		Version: 1,
+		Blocks: []markdowndoc.Block{
+			{ID: "c1", Type: markdowndoc.BlockCustom, Custom: &markdowndoc.CustomBlock{Key: "callout-0", FallbackText: "callout text"}},
+		},
+	})
+	if len(session.Document.Blocks) != 3 || session.Document.Blocks[1].Type != markdowndoc.BlockCustom {
+		t.Fatalf("expected edit gaps around BlockCustom, got %+v", session.Document.Blocks)
+	}
+	if !session.SelectEntireDocument() || !session.DocumentSelected {
+		t.Fatal("expected SelectEntireDocument to select document with BlockCustom")
+	}
+	if !session.ClearDocumentSelection() || !markdowndoc.DocumentIsEmpty(session.Document) {
+		t.Fatalf("expected ClearDocumentSelection to clear BlockCustom document, got %+v", session.Document.Blocks)
+	}
+	if !session.UndoDocument() || len(session.Document.Blocks) != 3 || session.Document.Blocks[1].Type != markdowndoc.BlockCustom {
+		t.Fatalf("expected UndoDocument to restore BlockCustom document, got %+v", session.Document.Blocks)
+	}
+
+	session.FocusCustomBlock(1)
+	if session.FocusedCustomBlock != 1 {
+		t.Fatalf("FocusedCustomBlock = %d, want 1", session.FocusedCustomBlock)
+	}
+	session.DeleteCustomBlock(1)
+	if session.FocusedCustomBlock != -1 {
+		t.Fatalf("expected FocusedCustomBlock=-1 after delete, got %d", session.FocusedCustomBlock)
+	}
+	for _, b := range session.Document.Blocks {
+		if b.Type == markdowndoc.BlockCustom {
+			t.Fatalf("expected BlockCustom deleted, got %+v", session.Document.Blocks)
+		}
+	}
+	if !session.UndoDocument() || session.FocusedCustomBlock != 1 || session.Document.Blocks[1].Type != markdowndoc.BlockCustom {
+		t.Fatalf("expected BlockCustom and focus restored on undo, got blocks=%+v focus=%d", session.Document.Blocks, session.FocusedCustomBlock)
+	}
+
+	// Source-mode round-trip preserves BlockCustom when EnableCustomBlocks is set.
+	session.ToggleMarkdownView()
+	if got := session.Editor.Text(); got != "\n```wox-block:callout-0\ncallout text\n```\n" {
+		t.Fatalf("source markdown = %q", got)
+	}
+	session.ToggleMarkdownView()
+	if len(session.Document.Blocks) != 3 || session.Document.Blocks[1].Type != markdowndoc.BlockCustom || session.Document.Blocks[1].Custom.Key != "callout-0" {
+		t.Fatalf("round-trip blocks = %+v", session.Document.Blocks)
+	}
+}

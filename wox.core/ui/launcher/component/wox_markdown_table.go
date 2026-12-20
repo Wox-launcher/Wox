@@ -64,6 +64,7 @@ type MarkdownTableProps struct {
 	OnCut             func() bool
 	Actions           MarkdownTableActions
 	CustomLinkSchemes []string
+	LinkStyles        []MarkdownLinkStyle
 }
 
 // WoxMarkdownTable builds an editable GFM table at document editor density.
@@ -181,7 +182,10 @@ func markdownTableCellField(props MarkdownTableProps, table markdowndoc.Table, r
 		background = withAlpha(props.Theme.BodyText, 12)
 	}
 	focused := props.Focused && props.FocusRow == row && props.FocusCol == column
-	runs := MarkdownFieldRuns(markdownTableCellRuns(cell, woxui.TextStyle{Size: props.Style.Size, Weight: weight, Family: props.Style.Family}, props.CustomLinkSchemes...))
+	runs := MarkdownFieldRuns(markdownTableCellRunsWithOptions(cell, woxui.TextStyle{Size: props.Style.Size, Weight: weight, Family: props.Style.Family}, MarkdownProjectionOptions{
+		CustomLinkSchemes: props.CustomLinkSchemes,
+		LinkStyles:        props.LinkStyles,
+	}))
 	rowIndex, colIndex := row, column
 	cellHeight := markdownTableRowHeight(props.Zoom)
 	lineHeight := markdownTableLineHeight(props.Zoom)
@@ -239,6 +243,10 @@ func markdownTableCellField(props MarkdownTableProps, table markdowndoc.Table, r
 }
 
 func markdownTableCellRuns(cell markdowndoc.TableCell, base woxui.TextStyle, customLinkSchemes ...string) []MarkdownTextRun {
+	return markdownTableCellRunsWithOptions(cell, base, MarkdownProjectionOptions{CustomLinkSchemes: customLinkSchemes})
+}
+
+func markdownTableCellRunsWithOptions(cell markdowndoc.TableCell, base woxui.TextStyle, opts MarkdownProjectionOptions) []MarkdownTextRun {
 	styles := markdownDocBlockStyles(markdowndoc.Block{Text: cell.Text, Spans: cell.Spans}, cell.Text)
 	runs := make([]MarkdownTextRun, 0)
 	for offset := 0; offset < len(styles); {
@@ -256,13 +264,21 @@ func markdownTableCellRuns(cell markdowndoc.TableCell, base woxui.TextStyle, cus
 			style.Family = woxui.FontFamilyMonospace
 		}
 		color := woxui.Color{}
-		link := MarkdownCustomLink(inline.link, customLinkSchemes...)
+		underline := inline.underline
+		background := woxui.Color{}
+		bgRadius := float32(0)
+		borderColor := woxui.Color{}
+		borderWidth := float32(0)
+		link := MarkdownCustomLink(inline.link, opts.CustomLinkSchemes...)
 		if link != "" {
-			color = DocumentListMarkerColor
+			rule, hasRule := findMarkdownLinkStyle(opts.LinkStyles, link)
+			applyMarkdownLinkStyle(&style, &color, &underline, &background, &bgRadius, &borderColor, &borderWidth, rule, hasRule, DocumentListMarkerColor)
 		}
 		runs = append(runs, MarkdownTextRun{
 			Start: offset, End: end, Style: style, Color: color,
-			Underline: inline.underline || link != "", Strike: inline.strike,
+			Underline: underline, Strike: inline.strike,
+			Background: background, BackgroundRadius: bgRadius,
+			BorderColor: borderColor, BorderWidth: borderWidth,
 		})
 		offset = end
 	}

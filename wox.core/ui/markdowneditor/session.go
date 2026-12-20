@@ -22,31 +22,35 @@ type markdownUndoEntry struct {
 	tableBlock       int
 	imageBlock       int
 	fileBlock        int
+	customBlock      int
 	DocumentSelected bool
 }
 
 // Session owns document changes, selection, projection, and undo history.
 // It has no window, service, or timer dependency; effects are supplied by its host.
 type Session struct {
-	Editor            *woxwidget.TextEditingController
-	EditorFocus       *woxwidget.FocusNode
-	RequestTextFocus  bool
-	ReadOnly          bool
-	CustomLinkSchemes []string
-	HydrateImages     func(markdowndoc.Document)
-	Document          markdowndoc.Document
-	RichRuns          []woxcomponent.MarkdownTextRun
-	BlockRanges       []woxcomponent.MarkdownBlockRange
-	Selection         woxui.TextSelection
-	FocusedTableBlock int
-	FocusedTableRow   int
-	FocusedTableCol   int
-	FocusedImageBlock int
-	FocusedFileBlock  int
-	DocumentSelected  bool
-	MarkdownView      bool
-	RevealEditorCaret bool
-	ActiveTextSegment woxcomponent.MarkdownDocumentSegment
+	Editor             *woxwidget.TextEditingController
+	EditorFocus        *woxwidget.FocusNode
+	RequestTextFocus   bool
+	ReadOnly           bool
+	EnableCustomBlocks bool
+	CustomLinkSchemes  []string
+	LinkStyles         []woxcomponent.MarkdownLinkStyle
+	HydrateImages      func(markdowndoc.Document)
+	Document           markdowndoc.Document
+	RichRuns           []woxcomponent.MarkdownTextRun
+	BlockRanges        []woxcomponent.MarkdownBlockRange
+	Selection          woxui.TextSelection
+	FocusedTableBlock  int
+	FocusedTableRow    int
+	FocusedTableCol    int
+	FocusedImageBlock  int
+	FocusedFileBlock   int
+	FocusedCustomBlock int
+	DocumentSelected   bool
+	MarkdownView       bool
+	RevealEditorCaret  bool
+	ActiveTextSegment  woxcomponent.MarkdownDocumentSegment
 
 	Zoom            float32
 	undoDocuments   []markdownUndoEntry
@@ -66,7 +70,7 @@ type Session struct {
 func NewSession() *Session {
 	return &Session{
 		Editor: woxwidget.NewTextEditingController(""), EditorFocus: woxwidget.NewFocusNode(),
-		Zoom: 1, FocusedTableBlock: -1, FocusedImageBlock: -1, FocusedFileBlock: -1,
+		Zoom: 1, FocusedTableBlock: -1, FocusedImageBlock: -1, FocusedFileBlock: -1, FocusedCustomBlock: -1,
 		TaskReorderFrom: -1, TaskReorderTo: -1, TaskHover: -1,
 		ControlTheme: func() woxcomponent.ControlTheme { return woxcomponent.ControlTheme{} },
 	}
@@ -104,6 +108,7 @@ func (c *Session) Load(document markdowndoc.Document) {
 	c.FocusedTableBlock = -1
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.DocumentSelected = false
 	c.TaskReorderFrom, c.TaskReorderTo, c.TaskHover = -1, -1, -1
 	if c.MarkdownView {
@@ -163,7 +168,10 @@ func (c *Session) ProjectActiveText() (string, []woxcomponent.MarkdownTextRun, [
 		c.Document.Blocks = append(c.Document.Blocks, markdowndoc.Block{ID: uuid.NewString(), Type: markdowndoc.BlockParagraph})
 	}
 	c.ActiveTextSegment = c.resolveActiveTextSegment()
-	return woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), c.CustomLinkSchemes...)
+	return woxcomponent.ProjectMarkdownSegmentWithOptions(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), woxcomponent.MarkdownProjectionOptions{
+		CustomLinkSchemes: c.CustomLinkSchemes,
+		LinkStyles:        c.LinkStyles,
+	})
 }
 
 // resolveActiveTextSegment keeps the caret in the text run the user last entered.
@@ -199,7 +207,7 @@ func (c *Session) lastTextSegment() woxcomponent.MarkdownDocumentSegment {
 // preferredTextSegment puts the caret below a leading image or file so the large empty editor area is editable.
 func (c *Session) preferredTextSegment() woxcomponent.MarkdownDocumentSegment {
 	first := c.firstTextSegment()
-	if first.End < len(c.Document.Blocks) && (c.Document.Blocks[first.End].Type == markdowndoc.BlockImage || c.Document.Blocks[first.End].Type == markdowndoc.BlockFile) && woxcomponent.MarkdownSegmentIsEmpty(c.Document, first) {
+	if first.End < len(c.Document.Blocks) && (c.Document.Blocks[first.End].Type == markdowndoc.BlockImage || c.Document.Blocks[first.End].Type == markdowndoc.BlockFile || c.Document.Blocks[first.End].Type == markdowndoc.BlockCustom) && woxcomponent.MarkdownSegmentIsEmpty(c.Document, first) {
 		return c.lastTextSegment()
 	}
 	return first
@@ -216,10 +224,11 @@ func (c *Session) ToggleMarkdownView() {
 		mapped := markdowndoc.MapMarkdown(c.Document)
 		anchor := alignMarkdownOffset(source, mapped.Markdown, selection.Anchor)
 		focus := alignMarkdownOffset(source, mapped.Markdown, selection.Focus)
-		block, imageBlock, fileBlock, tableBlock, textOff := markdownCaretTarget(c.Document, mapped, focus)
-		anchorBlock, _, _, _, textOffAnchor := markdownCaretTarget(c.Document, mapped, anchor)
+		block, imageBlock, fileBlock, customBlock, tableBlock, textOff := markdownCaretTarget(c.Document, mapped, focus)
+		anchorBlock, _, _, _, _, textOffAnchor := markdownCaretTarget(c.Document, mapped, anchor)
 		c.FocusedImageBlock = imageBlock
 		c.FocusedFileBlock = fileBlock
+		c.FocusedCustomBlock = customBlock
 		c.FocusedTableBlock = tableBlock
 		c.ActiveTextSegment = markdownSegmentForCaretBlock(c.Document, block)
 		value, runs, ranges := c.ProjectActiveText()
@@ -235,11 +244,12 @@ func (c *Session) ToggleMarkdownView() {
 		c.setEditorSelection(next, utf8.RuneCountInString(value))
 	} else {
 		mapped := markdowndoc.MapMarkdown(c.Document)
-		next := markdownPreviewSelectionToMarkdown(c.Document, c.BlockRanges, selection, c.FocusedImageBlock, c.FocusedFileBlock, c.FocusedTableBlock, mapped)
+		next := markdownPreviewSelectionToMarkdown(c.Document, c.BlockRanges, selection, c.FocusedImageBlock, c.FocusedFileBlock, c.FocusedCustomBlock, c.FocusedTableBlock, mapped)
 		c.MarkdownView = true
 		c.FocusedTableBlock = -1
 		c.FocusedImageBlock = -1
 		c.FocusedFileBlock = -1
+		c.FocusedCustomBlock = -1
 		c.Editor.SetText(mapped.Markdown, false)
 		if visual, ok := c.visualCaret(source, selection.Focus, sourceRuns, mapped.Markdown, nil); ok {
 			next = woxui.TextSelection{Anchor: visual, Focus: visual}
@@ -268,7 +278,9 @@ func (c *Session) ApplyMarkdownToDocument() {
 	if !c.MarkdownView {
 		return
 	}
-	c.Document = markdowndoc.NormalizeDocument(markdowndoc.ParseMarkdown(c.Editor.Text()))
+	c.Document = markdowndoc.NormalizeDocument(markdowndoc.ParseMarkdownWithOptions(c.Editor.Text(), markdowndoc.ParseOptions{
+		EnableCustomBlocks: c.EnableCustomBlocks,
+	}))
 	if c.HydrateImages != nil {
 		c.HydrateImages(c.Document)
 	}
@@ -287,6 +299,7 @@ func (c *Session) FocusImage(block int) {
 	c.DocumentSelected = false
 	c.FocusedImageBlock = block
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.FocusedTableBlock = -1
 	c.invalidate()
 }
@@ -296,8 +309,24 @@ func (c *Session) FocusFile(block int) {
 	c.DocumentSelected = false
 	c.FocusedFileBlock = block
 	c.FocusedImageBlock = -1
+	c.FocusedCustomBlock = -1
 	c.FocusedTableBlock = -1
 	c.invalidate()
+}
+
+// FocusCustomBlock selects one custom block slot (for example a missing-slot fallback card).
+func (c *Session) FocusCustomBlock(block int) {
+	c.DocumentSelected = false
+	c.FocusedCustomBlock = block
+	c.FocusedImageBlock = -1
+	c.FocusedFileBlock = -1
+	c.FocusedTableBlock = -1
+	c.invalidate()
+}
+
+// LeaveCustomBlock moves the caret into the paragraph before or after the focused custom block.
+func (c *Session) LeaveCustomBlock(block int, after bool) {
+	c.FocusTextBesideImage(block, after)
 }
 
 // LeaveFile moves the caret into the paragraph before or after the focused file card.
@@ -336,7 +365,7 @@ func (c *Session) FocusTextBesideImage(block int, after bool) {
 
 // focusNoteText moves editing into a text run after the user taps it.
 func (c *Session) FocusText(segmentStart int) {
-	if c.FocusedImageBlock < 0 && c.FocusedFileBlock < 0 && c.FocusedTableBlock < 0 && c.ActiveTextSegment.Start == segmentStart && (c.EditorFocus == nil || c.EditorFocus.HasFocus()) {
+	if c.FocusedImageBlock < 0 && c.FocusedFileBlock < 0 && c.FocusedCustomBlock < 0 && c.FocusedTableBlock < 0 && c.ActiveTextSegment.Start == segmentStart && (c.EditorFocus == nil || c.EditorFocus.HasFocus()) {
 		return
 	}
 	c.BindActiveText(segmentStart, true)
@@ -347,12 +376,16 @@ func (c *Session) BindActiveText(segmentStart int, caretAtEnd bool) {
 	c.DocumentSelected = false
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.FocusedTableBlock = -1
 	c.ActiveTextSegment = woxcomponent.MarkdownSegmentAtBlock(c.Document, segmentStart)
 	if c.ActiveTextSegment.Structural() {
 		c.ActiveTextSegment = c.preferredTextSegment()
 	}
-	value, runs, ranges := woxcomponent.ProjectMarkdownSegment(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), c.CustomLinkSchemes...)
+	value, runs, ranges := woxcomponent.ProjectMarkdownSegmentWithOptions(c.Document, c.ActiveTextSegment, c.EditorStyle(), c.ControlTheme(), woxcomponent.MarkdownProjectionOptions{
+		CustomLinkSchemes: c.CustomLinkSchemes,
+		LinkStyles:        c.LinkStyles,
+	})
 	c.RichRuns, c.BlockRanges = runs, ranges
 	c.Editor.SetText(value, false)
 	if caretAtEnd {
@@ -400,6 +433,17 @@ func (c *Session) DeleteFile(block int) {
 	c.Reproject(false)
 }
 
+// DeleteCustomBlock removes the focused custom block slot from the document.
+func (c *Session) DeleteCustomBlock(block int) {
+	if block < 0 || block >= len(c.Document.Blocks) || c.Document.Blocks[block].Type != markdowndoc.BlockCustom {
+		return
+	}
+	c.RememberDocumentUndo(c.Document, false)
+	c.Document = woxcomponent.DeleteMarkdownCustomBlock(c.Document, block)
+	c.FocusedCustomBlock = -1
+	c.Reproject(false)
+}
+
 // OnEditorSelectionChanged stores the live caret and drops a whole-document selection when it shrinks.
 func (c *Session) OnEditorSelectionChanged(selection woxui.TextSelection) {
 	if selection == c.Selection {
@@ -409,6 +453,7 @@ func (c *Session) OnEditorSelectionChanged(selection woxui.TextSelection) {
 	c.FocusedTableBlock = -1
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	if c.DocumentSelected && !c.editorHasFullSelection() {
 		c.DocumentSelected = false
 	}
@@ -423,6 +468,7 @@ func (c *Session) SelectEntireDocument() bool {
 	c.DocumentSelected = true
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.FocusedTableBlock = -1
 	if c.EditorFocus != nil {
 		c.EditorFocus.RequestFocus()
@@ -447,6 +493,7 @@ func (c *Session) replaceSelectedDocument(next markdowndoc.Document) bool {
 	c.DocumentSelected = false
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	c.FocusedTableBlock = -1
 	c.Document = markdowndoc.EnsureNoteImageEditGaps(markdowndoc.NormalizeDocument(next))
 	if c.HydrateImages != nil {
@@ -610,8 +657,11 @@ func (c *Session) EditorCursorAt(offset int) woxui.PointerCursor {
 		return woxui.PointerCursorHand
 	}
 	var link string
-	if len(c.CustomLinkSchemes) > 0 {
-		link = woxcomponent.MarkdownCustomLinkAtOffset(c.Document, c.BlockRanges, offset, c.CustomLinkSchemes...)
+	if len(c.CustomLinkSchemes) > 0 || len(c.LinkStyles) > 0 {
+		link = woxcomponent.MarkdownInteractiveLinkAtOffset(c.Document, c.BlockRanges, offset, woxcomponent.MarkdownProjectionOptions{
+			CustomLinkSchemes: c.CustomLinkSchemes,
+			LinkStyles:        c.LinkStyles,
+		})
 	} else {
 		link = woxcomponent.MarkdownLinkAtOffset(c.Document, c.BlockRanges, offset)
 	}
@@ -759,6 +809,7 @@ func (c *Session) InsertPastedDocument(pasted markdowndoc.Document) bool {
 	}
 	c.FocusedImageBlock = -1
 	c.FocusedFileBlock = -1
+	c.FocusedCustomBlock = -1
 	if pasted.Blocks[0].Type == markdowndoc.BlockTable {
 		c.FocusedTableBlock, c.FocusedTableRow, c.FocusedTableCol = index+1, 0, 0
 		if index < len(c.Document.Blocks) && c.Document.Blocks[index].Type == markdowndoc.BlockTable && strings.TrimSpace(c.Document.Blocks[index].Text) == "" {
@@ -774,6 +825,11 @@ func (c *Session) InsertPastedDocument(pasted markdowndoc.Document) bool {
 			if block.Type == markdowndoc.BlockFile {
 				c.FocusedTableBlock = -1
 				c.FocusedFileBlock = insertAt + offset
+				break
+			}
+			if block.Type == markdowndoc.BlockCustom {
+				c.FocusedTableBlock = -1
+				c.FocusedCustomBlock = insertAt + offset
 				break
 			}
 		}
@@ -792,5 +848,5 @@ func markdownClipboardHasStructure(document markdowndoc.Document) bool {
 	if len(document.Blocks) != 1 {
 		return true
 	}
-	return document.Blocks[0].Type == markdowndoc.BlockTable || document.Blocks[0].Type == markdowndoc.BlockImage || document.Blocks[0].Type == markdowndoc.BlockFile
+	return document.Blocks[0].Type == markdowndoc.BlockTable || document.Blocks[0].Type == markdowndoc.BlockImage || document.Blocks[0].Type == markdowndoc.BlockFile || document.Blocks[0].Type == markdowndoc.BlockCustom
 }

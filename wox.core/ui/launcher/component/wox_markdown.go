@@ -40,10 +40,12 @@ const (
 	markdownRule
 	markdownTable
 	markdownImage
+	markdownCustomBlock
 )
 
 type markdownInlineStyle struct {
 	bold   bool
+	italic bool
 	code   bool
 	strike bool
 	link   string
@@ -55,15 +57,17 @@ type markdownRun struct {
 }
 
 type markdownBlock struct {
-	kind       markdownBlockKind
-	level      int
-	language   string
-	image      string
-	imageLabel string
-	runs       []markdownRun
-	children   []markdownBlock
-	items      []markdownListItem
-	table      markdownTableData
+	kind           markdownBlockKind
+	level          int
+	language       string
+	image          string
+	imageLabel     string
+	customKey      string
+	customFallback string
+	runs           []markdownRun
+	children       []markdownBlock
+	items          []markdownListItem
+	table          markdownTableData
 }
 
 type markdownListItem struct {
@@ -76,6 +80,7 @@ type markdownListItem struct {
 
 type markdownTableData struct {
 	rows       [][]string
+	cellRuns   [][][]markdownRun
 	headerRows int
 }
 
@@ -188,17 +193,33 @@ type MarkdownProps struct {
 	ReleaseImage func(source string)
 	OnOpenImage  func(source string)
 	OnOpenLink   func(target string)
+	// LinkStyles customizes appearance and clickability for links matching a URI scheme.
+	LinkStyles []MarkdownLinkStyle
+	// RenderCustomBlock supplies a native widget for a wox-block:<key> slot.
+	// Returning nil falls back to displaying fallbackText or the slot key.
+	RenderCustomBlock func(key, fallbackText string, width float32) woxwidget.Widget
 	// InlineTrailing appends a control to the final top-level inline paragraph.
 	InlineTrailing woxwidget.Widget
 	// strikeText paints every inline run as completed checklist text.
 	strikeText bool
 }
 
+// MarkdownParseOptions configures optional custom link schemes and custom block slots when parsing read-only Markdown.
+type MarkdownParseOptions struct {
+	CustomLinkSchemes  []string
+	EnableCustomBlocks bool
+}
+
 // ParseMarkdown parses GFM with Wox's inline formatting compatibility rules.
 func ParseMarkdown(value string) MarkdownDocument {
+	return ParseMarkdownWithOptions(value, MarkdownParseOptions{})
+}
+
+// ParseMarkdownWithOptions parses GFM with optional allowlisted custom link schemes.
+func ParseMarkdownWithOptions(value string, opts MarkdownParseOptions) MarkdownDocument {
 	source := []byte(normalizeMarkdownListIndent(normalizeMarkdownImages(value)))
 	document := markdownParser.Parse(text.NewReader(source))
-	blocks := parseMarkdownBlocks(document, source, 0)
+	blocks := parseMarkdownBlocks(document, source, 0, opts)
 	return MarkdownDocument{
 		revision:    nextMarkdownDocumentRevision.Add(1),
 		hasImages:   markdownBlocksHaveImages(blocks),
@@ -347,7 +368,7 @@ func markdownLeadingColumns(value string) int {
 }
 
 // parseMarkdownBlocks converts Goldmark nodes into a renderer-owned immutable block model.
-func parseMarkdownBlocks(parent ast.Node, source []byte, orderedDepth int) []markdownBlock {
+func parseMarkdownBlocks(parent ast.Node, source []byte, orderedDepth int, opts MarkdownParseOptions) []markdownBlock {
 	blocks := make([]markdownBlock, 0)
 	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
 		switch value := node.(type) {
@@ -355,24 +376,30 @@ func parseMarkdownBlocks(parent ast.Node, source []byte, orderedDepth int) []mar
 			if image, ok := paragraphMarkdownImage(value, source); ok {
 				blocks = append(blocks, image)
 			} else {
-				blocks = append(blocks, markdownBlock{kind: markdownParagraph, runs: collectMarkdownRuns(value, source, markdownInlineStyle{})})
+				blocks = append(blocks, markdownBlock{kind: markdownParagraph, runs: collectMarkdownRuns(value, source, markdownInlineStyle{}, opts.CustomLinkSchemes)})
 			}
 		case *ast.TextBlock:
-			blocks = append(blocks, markdownBlock{kind: markdownParagraph, runs: collectMarkdownRuns(value, source, markdownInlineStyle{})})
+			blocks = append(blocks, markdownBlock{kind: markdownParagraph, runs: collectMarkdownRuns(value, source, markdownInlineStyle{}, opts.CustomLinkSchemes)})
 		case *ast.Heading:
-			blocks = append(blocks, markdownBlock{kind: markdownHeading, level: value.Level, runs: collectMarkdownRuns(value, source, markdownInlineStyle{bold: true})})
+			blocks = append(blocks, markdownBlock{kind: markdownHeading, level: value.Level, runs: collectMarkdownRuns(value, source, markdownInlineStyle{bold: true}, opts.CustomLinkSchemes)})
 		case *ast.CodeBlock:
 			blocks = append(blocks, markdownBlock{kind: markdownCode, runs: []markdownRun{{text: string(value.Text(source))}}})
 		case *ast.FencedCodeBlock:
+			if opts.EnableCustomBlocks {
+				if key, fallback, ok := markdown.ExtractCustomBlock(value, source); ok {
+					blocks = append(blocks, markdownBlock{kind: markdownCustomBlock, customKey: key, customFallback: fallback})
+					continue
+				}
+			}
 			blocks = append(blocks, markdownBlock{kind: markdownCode, language: string(value.Language(source)), runs: []markdownRun{{text: string(value.Text(source))}}})
 		case *ast.Blockquote:
-			blocks = append(blocks, markdownBlock{kind: markdownQuote, children: parseMarkdownBlocks(value, source, orderedDepth)})
+			blocks = append(blocks, markdownBlock{kind: markdownQuote, children: parseMarkdownBlocks(value, source, orderedDepth, opts)})
 		case *ast.List:
-			blocks = append(blocks, parseMarkdownList(value, source, orderedDepth))
+			blocks = append(blocks, parseMarkdownList(value, source, orderedDepth, opts))
 		case *ast.ThematicBreak:
 			blocks = append(blocks, markdownBlock{kind: markdownRule})
 		case *extast.Table:
-			blocks = append(blocks, markdownBlock{kind: markdownTable, table: parseMarkdownTable(value, source)})
+			blocks = append(blocks, markdownBlock{kind: markdownTable, table: parseMarkdownTable(value, source, opts)})
 		case *ast.HTMLBlock:
 			text := strings.TrimSpace(string(value.Text(source)))
 			if text != "" {
@@ -380,7 +407,7 @@ func parseMarkdownBlocks(parent ast.Node, source []byte, orderedDepth int) []mar
 			}
 		default:
 			if value.Type() == ast.TypeBlock {
-				blocks = append(blocks, parseMarkdownBlocks(value, source, orderedDepth)...)
+				blocks = append(blocks, parseMarkdownBlocks(value, source, orderedDepth, opts)...)
 			}
 		}
 	}
@@ -414,7 +441,7 @@ func paragraphMarkdownImage(paragraph *ast.Paragraph, source []byte) (markdownBl
 }
 
 // parseMarkdownList keeps nested block structure while assigning visible markers.
-func parseMarkdownList(list *ast.List, source []byte, orderedDepth int) markdownBlock {
+func parseMarkdownList(list *ast.List, source []byte, orderedDepth int, opts MarkdownParseOptions) markdownBlock {
 	block := markdownBlock{kind: markdownList}
 	index := list.Start
 	if index <= 0 {
@@ -438,7 +465,7 @@ func parseMarkdownList(list *ast.List, source []byte, orderedDepth int) markdown
 		if task {
 			marker = ""
 		}
-		blocks := parseMarkdownBlocks(item, source, childDepth)
+		blocks := parseMarkdownBlocks(item, source, childDepth, opts)
 		block.items = append(block.items, markdownListItem{marker: marker, label: strings.TrimSpace(markdownPlainText(item, source)), task: task, checked: checked, blocks: blocks})
 	}
 	return block
@@ -507,8 +534,8 @@ func markdownTaskState(item *ast.ListItem) (bool, bool) {
 	return false, false
 }
 
-// parseMarkdownTable flattens cell content into the compact native table model.
-func parseMarkdownTable(table *extast.Table, source []byte) markdownTableData {
+// parseMarkdownTable flattens cell content into the compact native table model while retaining inline runs.
+func parseMarkdownTable(table *extast.Table, source []byte, opts MarkdownParseOptions) markdownTableData {
 	data := markdownTableData{}
 	for row := table.FirstChild(); row != nil; row = row.NextSibling() {
 		_, header := row.(*extast.TableHeader)
@@ -516,18 +543,21 @@ func parseMarkdownTable(table *extast.Table, source []byte) markdownTableData {
 			data.headerRows++
 		}
 		cells := make([]string, 0)
+		runsRow := make([][]markdownRun, 0)
 		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
 			cells = append(cells, strings.TrimSpace(markdownPlainText(cell, source)))
+			runsRow = append(runsRow, collectMarkdownRuns(cell, source, markdownInlineStyle{bold: header}, opts.CustomLinkSchemes))
 		}
 		if len(cells) > 0 {
 			data.rows = append(data.rows, cells)
+			data.cellRuns = append(data.cellRuns, runsRow)
 		}
 	}
 	return data
 }
 
 // collectMarkdownRuns preserves inline styles supported by the portable renderer.
-func collectMarkdownRuns(parent ast.Node, source []byte, style markdownInlineStyle) []markdownRun {
+func collectMarkdownRuns(parent ast.Node, source []byte, style markdownInlineStyle, customLinkSchemes []string) []markdownRun {
 	runs := make([]markdownRun, 0)
 	var visit func(ast.Node, markdownInlineStyle)
 	visit = func(node ast.Node, inherited markdownInlineStyle) {
@@ -548,13 +578,15 @@ func collectMarkdownRuns(parent ast.Node, source []byte, style markdownInlineSty
 		case *ast.Emphasis:
 			if value.Level >= 2 {
 				current.bold = true
+			} else {
+				current.italic = true
 			}
 		case *ast.CodeSpan:
 			current.code = true
 		case *ast.Link:
-			current.link = safeMarkdownLink(string(value.Destination))
+			current.link = safeMarkdownLinkWithSchemes(string(value.Destination), customLinkSchemes)
 		case *ast.AutoLink:
-			target := safeMarkdownLink(string(value.URL(source)))
+			target := safeMarkdownLinkWithSchemes(string(value.URL(source)), customLinkSchemes)
 			appendMarkdownRun(&runs, string(value.Label(source)), markdownInlineStyle{link: target})
 			return
 		case *extast.Strikethrough:
@@ -633,6 +665,17 @@ func safeMarkdownLink(target string) string {
 	return parsed.String()
 }
 
+// safeMarkdownLinkWithSchemes accepts safe http(s) links plus explicitly allowlisted custom schemes.
+func safeMarkdownLinkWithSchemes(target string, customLinkSchemes []string) string {
+	if link := safeMarkdownLink(target); link != "" {
+		return link
+	}
+	if len(customLinkSchemes) == 0 {
+		return ""
+	}
+	return MarkdownCustomLink(markdownText([]byte(target), false), customLinkSchemes...)
+}
+
 // renderMarkdownBlocks maps the parsed document to portable widgets.
 func renderMarkdownBlocks(blocks []markdownBlock, props MarkdownProps, width float32, linkIndex, textIndex *int) []woxwidget.Widget {
 	widgets := make([]woxwidget.Widget, 0, len(blocks))
@@ -674,6 +717,13 @@ func renderMarkdownBlock(block markdownBlock, props MarkdownProps, width float32
 		return markdownTableWidget(block.table, props, width, textIndex)
 	case markdownImage:
 		return markdownImageWidget(block, props, width, linkIndex)
+	case markdownCustomBlock:
+		if props.RenderCustomBlock != nil {
+			if child := props.RenderCustomBlock(block.customKey, block.customFallback, width); child != nil {
+				return woxwidget.Container{Width: width, Child: child}
+			}
+		}
+		return markdownCustomBlockFallbackWidget(block.customKey, block.customFallback, props, width, textIndex)
 	default:
 		return markdownRunsWidget(block.runs, props, width, fontSize, linkIndex, textIndex)
 	}
@@ -717,7 +767,7 @@ func markdownRunsWidget(runs []markdownRun, props MarkdownProps, width, fontSize
 	}
 	children := make([]woxwidget.Widget, 0, len(runs)*2)
 	for _, run := range runs {
-		style := woxui.TextStyle{Size: fontSize}
+		style := woxui.TextStyle{Size: fontSize, Italic: run.style.italic}
 		if run.style.bold {
 			style.Weight = woxui.FontWeightSemibold
 		}
@@ -734,39 +784,69 @@ func markdownRunsWidget(runs []markdownRun, props MarkdownProps, width, fontSize
 			}
 			continue
 		}
-		if run.style.link != "" && props.OnOpenLink != nil {
-			(*linkIndex)++
-			id := fmt.Sprintf("%s-link-%d", props.ID, *linkIndex)
-			target := run.style.link
-			label := strings.TrimSpace(run.text)
-			if label == "" {
+		if run.style.link != "" {
+			rule, hasRule := findMarkdownLinkStyle(props.LinkStyles, run.style.link)
+			interactive := MarkdownLinkInteractive(props.LinkStyles, run.style.link)
+			linkColor := woxui.Color{}
+			if run.style.strike {
+				linkColor = color
+			}
+			underline := false
+			background := woxui.Color{}
+			bgRadius := float32(0)
+			borderColor := woxui.Color{}
+			borderWidth := float32(0)
+			applyMarkdownLinkStyle(&style, &linkColor, &underline, &background, &bgRadius, &borderColor, &borderWidth, rule, hasRule, DocumentListMarkerColor)
+			if bgRadius <= 0 && (background.A > 0 || (borderWidth > 0 && borderColor.A > 0)) {
+				bgRadius = 3
+			}
+			wrapDecorated := func(child woxwidget.Widget) woxwidget.Widget {
+				if background.A == 0 && (borderWidth <= 0 || borderColor.A == 0) {
+					return child
+				}
+				return woxwidget.Container{Radius: bgRadius, Color: background, BorderColor: borderColor, BorderWidth: borderWidth, Child: child}
+			}
+			if !interactive || props.OnOpenLink == nil {
+				if !interactive || hasRule {
+					for _, token := range markdownTokens(run.text) {
+						children = append(children, wrapDecorated(woxwidget.Text{Value: token, Style: style, Color: linkColor, Underline: underline, Strike: run.style.strike || props.strikeText}))
+					}
+					continue
+				}
+			} else {
+				(*linkIndex)++
+				id := fmt.Sprintf("%s-link-%d", props.ID, *linkIndex)
+				target := run.style.link
+				label := strings.TrimSpace(run.text)
+				if label == "" {
+					continue
+				}
+				// The caret color can match body text; use the document accent to keep links recognizable.
+				link := woxwidget.Gesture{ID: id, Cursor: woxui.PointerCursorHand, OnTap: func() { props.OnOpenLink(target) }, Child: wrapDecorated(woxwidget.Text{Value: label, Style: style, Color: linkColor, Underline: underline, Strike: run.style.strike || props.strikeText})}
+				semantics := woxwidget.Semantics{
+					Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleLink, Label: label, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
+					OnAction: func(action woxui.AccessibilityAction, _ string) error {
+						if action == woxui.AccessibilityActionActivate {
+							props.OnOpenLink(target)
+						}
+						return nil
+					},
+					Child: link,
+				}
+				if !props.ExcludeLinkFocus {
+					semantics.Child = woxwidget.Focusable{Key: woxwidget.Key(id), FocusRingColor: props.Theme.Focus, FocusRingRadius: 2, OnKey: func(event woxui.KeyEvent) bool {
+						if event.Key != woxui.KeyEnter && event.Key != woxui.KeySpace {
+							return false
+						}
+						if event.Down {
+							props.OnOpenLink(target)
+						}
+						return true
+					}, Child: link}
+				}
+				children = append(children, semantics)
 				continue
 			}
-			// The caret color can match body text; use the document accent to keep links recognizable.
-			link := woxwidget.Gesture{ID: id, Cursor: woxui.PointerCursorHand, OnTap: func() { props.OnOpenLink(target) }, Child: woxwidget.Text{Value: label, Style: style, Color: DocumentListMarkerColor, Underline: true, Strike: run.style.strike || props.strikeText}}
-			semantics := woxwidget.Semantics{
-				Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleLink, Label: label, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
-				OnAction: func(action woxui.AccessibilityAction, _ string) error {
-					if action == woxui.AccessibilityActionActivate {
-						props.OnOpenLink(target)
-					}
-					return nil
-				},
-				Child: link,
-			}
-			if !props.ExcludeLinkFocus {
-				semantics.Child = woxwidget.Focusable{Key: woxwidget.Key(id), FocusRingColor: props.Theme.Focus, FocusRingRadius: 2, OnKey: func(event woxui.KeyEvent) bool {
-					if event.Key != woxui.KeyEnter && event.Key != woxui.KeySpace {
-						return false
-					}
-					if event.Down {
-						props.OnOpenLink(target)
-					}
-					return true
-				}, Child: link}
-			}
-			children = append(children, semantics)
-			continue
 		}
 		for _, token := range markdownTokens(run.text) {
 			children = append(children, woxwidget.Text{Value: token, Style: style, Color: color, Strike: run.style.strike || props.strikeText})
@@ -786,7 +866,7 @@ func markdownSelectableRuns(runs []markdownRun, props MarkdownProps, width, font
 	if props.Window == nil || props.InlineTrailing != nil || textIndex == nil {
 		return nil
 	}
-	value, rich, links := markdownRunsContent(runs, fontSize, props.Theme, props.strikeText)
+	value, rich, links := markdownRunsContent(runs, fontSize, props.Theme, props.strikeText, props.LinkStyles...)
 	if strings.TrimSpace(value) == "" {
 		return nil
 	}
@@ -801,7 +881,7 @@ func markdownSelectableID(id string) string {
 	return id
 }
 
-func markdownRunsContent(runs []markdownRun, fontSize float32, theme ControlTheme, strikeText bool) (string, []TextFieldRichRun, []markdownLinkRange) {
+func markdownRunsContent(runs []markdownRun, fontSize float32, theme ControlTheme, strikeText bool, linkStyles ...MarkdownLinkStyle) (string, []TextFieldRichRun, []markdownLinkRange) {
 	var builder strings.Builder
 	rich := make([]TextFieldRichRun, 0, len(runs))
 	links := make([]markdownLinkRange, 0)
@@ -813,7 +893,7 @@ func markdownRunsContent(runs []markdownRun, fontSize float32, theme ControlThem
 		start := offset
 		builder.WriteString(run.text)
 		offset += utf8.RuneCountInString(run.text)
-		style := woxui.TextStyle{Size: fontSize}
+		style := woxui.TextStyle{Size: fontSize, Italic: run.style.italic}
 		if run.style.bold {
 			style.Weight = woxui.FontWeightSemibold
 		}
@@ -822,20 +902,29 @@ func markdownRunsContent(runs []markdownRun, fontSize float32, theme ControlThem
 			color = withAlpha(color, 150)
 		}
 		underline := false
+		background := woxui.Color{}
+		bgRadius := float32(0)
+		borderColor := woxui.Color{}
+		borderWidth := float32(0)
 		if run.style.link != "" {
-			color = DocumentListMarkerColor
-			underline = true
-			links = append(links, markdownLinkRange{start: start, end: offset, target: run.style.link})
+			rule, hasRule := findMarkdownLinkStyle(linkStyles, run.style.link)
+			linkColor := woxui.Color{}
+			if run.style.strike {
+				linkColor = color
+			}
+			applyMarkdownLinkStyle(&style, &linkColor, &underline, &background, &bgRadius, &borderColor, &borderWidth, rule, hasRule, DocumentListMarkerColor)
+			color = linkColor
+			if MarkdownLinkInteractive(linkStyles, run.style.link) {
+				links = append(links, markdownLinkRange{start: start, end: offset, target: run.style.link})
+			}
 		}
 		if run.style.code {
 			style.Size = max(float32(10), fontSize-1)
-		}
-		background := woxui.Color{}
-		if run.style.code {
 			background = withAlpha(theme.BodyText, 18)
 		}
 		rich = append(rich, TextFieldRichRun{
-			Start: start, End: offset, Style: style, Color: color, Underline: underline, Strike: run.style.strike || strikeText, Background: background,
+			Start: start, End: offset, Style: style, Color: color, Underline: underline, Strike: run.style.strike || strikeText,
+			Background: background, BackgroundRadius: bgRadius, BorderColor: borderColor, BorderWidth: borderWidth,
 		})
 	}
 	return builder.String(), rich, links
@@ -1097,8 +1186,16 @@ func markdownTableWidget(table markdownTableData, props MarkdownProps, width flo
 			var cellHeight float32
 			if props.Window != nil && textIndex != nil && strings.TrimSpace(value) != "" {
 				*textIndex++
-				rich := []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(value), Style: style, Color: props.Theme.BodyText}}
-				cellText, cellHeight = markdownSelectableTextWithHeight(*textIndex, fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, nil, props, cellWidthInner, style.Size)
+				var rich []TextFieldRichRun
+				var links []markdownLinkRange
+				if rowIndex < len(table.cellRuns) && column < len(table.cellRuns[rowIndex]) && len(table.cellRuns[rowIndex][column]) > 0 {
+					var richValue string
+					richValue, rich, links = markdownRunsContent(table.cellRuns[rowIndex][column], style.Size, props.Theme, props.strikeText, props.LinkStyles...)
+					value = richValue
+				} else {
+					rich = []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(value), Style: style, Color: props.Theme.BodyText}}
+				}
+				cellText, cellHeight = markdownSelectableTextWithHeight(*textIndex, fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, links, props, cellWidthInner, style.Size)
 			} else {
 				lineHeight := max(float32(18), fontSize+6)
 				layout := woxwidget.LayoutTextBlock(props.Window, value, style, cellWidthInner, 0, lineHeight)
@@ -1126,6 +1223,36 @@ func markdownTableWidget(table markdownTableData, props MarkdownProps, width flo
 		Width: width, Height: totalHeight, ContentWidth: contentWidth, Horizontal: true,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows},
 	})
+}
+
+// markdownCustomBlockFallbackWidget renders fallback text (or the slot key) when no custom slot widget is supplied.
+func markdownCustomBlockFallbackWidget(key, fallback string, props MarkdownProps, width float32, textIndex *int) woxwidget.Widget {
+	innerWidth := max(float32(0), width-20)
+	fontSize := markdownFontSize(props)
+	style := woxui.TextStyle{Size: fontSize}
+	color := props.Theme.TextSecondary
+	if color.A == 0 {
+		color = withAlpha(props.Theme.BodyText, 180)
+	}
+	text := fallback
+	if strings.TrimSpace(text) == "" {
+		text = "[" + key + "]"
+	}
+	var content woxwidget.Widget
+	if props.Window != nil && textIndex != nil {
+		*textIndex++
+		rich := []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(text), Style: style, Color: color}}
+		content = markdownSelectableText(*textIndex, fmt.Sprintf("%s-custom-%d", markdownSelectableID(props.ID), *textIndex), text, rich, nil, props, innerWidth, fontSize)
+	} else {
+		lineHeight := max(float32(16), fontSize+4)
+		layout := woxwidget.LayoutTextBlock(props.Window, text, style, innerWidth, 0, lineHeight)
+		content = woxwidget.TextBlock{Value: text, Width: innerWidth, Height: layout.Size.Height, Layout: &layout, Style: style, LineHeight: lineHeight, Color: color}
+	}
+	return woxwidget.Container{
+		Width: width, Padding: woxwidget.UniformInsets(10), Radius: 6,
+		Color: withAlpha(props.Theme.BodyText, 10), BorderColor: withAlpha(props.Theme.Border, 90), BorderWidth: 1,
+		Child: content,
+	}
 }
 
 // Reserve enough height before decoding so the following image does not briefly enter

@@ -99,6 +99,104 @@ A README editor can start with this tree:
 
 To handle plugin-specific link schemes (such as `obsidian-wiki:`), declare `customLinkSchemes` alongside `onLinkPress`. Only explicitly allowlisted custom schemes are styled and dispatched to `onLinkPress`; unlisted schemes and dangerous schemes are rejected.
 
+Both `markdown` and `markdown-editor` accept `linkStyles` to customize paint-only link appearance (`color`, `fontWeight`, `fontFamily`, `italic`, `underline`, `backgroundColor`, `borderColor`, `borderWidth`, `borderRadius`) and clickability (`interactive: false` renders a styled non-clickable span). Every custom scheme in `linkStyles` must still be listed in `customLinkSchemes`. Colors reuse WoxView `$token` and `{light, dark}` adaptive colors.
+
+For example, a note plugin can style wikilinks, tags, and highlights:
+
+```json
+{
+  "type": "markdown",
+  "props": {
+    "content": "See [Architecture](obsidian-wiki:Arch), [#wasm](obsidian-tag:wasm), and [key point](obsidian-mark:key).",
+    "customLinkSchemes": ["obsidian-wiki", "obsidian-tag", "obsidian-mark"],
+    "linkStyles": [
+      { "scheme": "obsidian-wiki", "style": { "color": "$accent", "underline": false } },
+      { "scheme": "obsidian-tag", "style": { "color": "$accent", "backgroundColor": { "light": "#3b82f61f", "dark": "#60a5fa2e" }, "borderColor": "$border", "borderWidth": 1, "borderRadius": "$radiusSm", "underline": false } },
+      { "scheme": "obsidian-mark", "interactive": false, "style": { "backgroundColor": { "light": "#facc1555", "dark": "#eab30840" }, "borderRadius": 3, "underline": false } }
+    ],
+    "onLinkPress": { "$handler": "openLink" }
+  }
+}
+```
+
+An issue tracker plugin can reuse the same contract for ticket badges and mentions:
+
+```json
+{
+  "type": "markdown-editor",
+  "key": "comment",
+  "props": {
+    "value": "Linked [WOX-42](issue:WOX-42) and [@alice](mention:alice).",
+    "customLinkSchemes": ["issue", "mention"],
+    "linkStyles": [
+      { "scheme": "issue", "style": { "color": "$warningText", "backgroundColor": "$surface", "borderColor": "$border", "borderWidth": 1, "fontFamily": "monospace", "underline": false } },
+      { "scheme": "mention", "style": { "color": "$accent", "fontWeight": "semibold", "underline": false } }
+    ],
+    "onLinkPress": { "$handler": "openEntity" }
+  }
+}
+```
+
+### Custom block slots
+
+Both `markdown` and `markdown-editor` accept optional direct `children` where every child has a unique non-empty `key` (nesting `markdown-editor` inside `markdown-editor` is rejected; nesting `markdown` inside a custom slot is allowed). Reference a slot in Markdown using a fenced code block whose info string is `wox-block:<key>`. The fence body is optional `fallbackText`.
+
+Custom block parsing is only enabled when the node supplies `children` (or the editor receives a structured `document` containing a `type: "custom"` block), so ordinary documents containing example fences render as normal code blocks.
+
+In `markdown-editor`, custom blocks follow explicit structural semantics:
+- **Character count**: `fallbackText` contributes visible non-whitespace characters.
+- **Select all / copy**: `SelectEntireDocument` includes custom blocks; `ToMarkdown` exports the `wox-block:<key>` fence losslessly with dynamic backtick fence length.
+- **Find**: `Cmd/Ctrl+F` searches `fallbackText` and reveals the matching custom block.
+- **Source mode**: toggling to source mode lets users edit the `wox-block:<key>` fence and `fallbackText`; toggling back preserves the custom block.
+- **Missing slots**: when no child matches `key`, a degraded fallback card displays `fallbackText` (or `[key]`) and can be focused, deleted with `Backspace`/`Delete` or its delete button, and restored with undo.
+- **Live slot updates**: updating a keyed child (such as collapsing a callout) without incrementing `revision` preserves the editing session and re-measures heights so scroll ranges and caret overlays below the block converge automatically.
+
+A collapsible callout card inside `markdown-editor`:
+
+```json
+{
+  "type": "markdown-editor",
+  "key": "note",
+  "props": {
+    "value": "Intro\n\n```wox-block:callout-0\n[!tip]+ Daily\nUse curves gently\n```\n\nAfter",
+    "revision": 1,
+    "onChange": { "$handler": "save" }
+  },
+  "children": [
+    {
+      "type": "column",
+      "key": "callout-0",
+      "props": { "style": { "backgroundColor": "$surface", "borderRadius": "$radiusMd", "padding": 12, "gap": 6 } },
+      "children": [
+        { "type": "button", "key": "toggle", "props": { "label": "Daily", "variant": "text", "onPress": { "$handler": "toggleCallout" } } },
+        { "type": "markdown", "key": "body", "props": { "content": "Use curves gently" } }
+      ]
+    }
+  ]
+}
+```
+
+A read-only status summary embedding a keyed metric card:
+
+```json
+{
+  "type": "markdown",
+  "props": {
+    "content": "## Release\n\n```wox-block:build-status\nBuild green\n```"
+  },
+  "children": [
+    {
+      "type": "row",
+      "key": "build-status",
+      "props": { "style": { "gap": 8, "alignItems": "center" } },
+      "children": [
+        { "type": "badge", "key": "state", "props": { "label": "Passing" } }
+      ]
+    }
+  ]
+}
+```
+
 The structured document format is defined by [markdowndoc.Document](../../util/markdowndoc/document.go). Its version, block IDs, styles and attachment references are also used in editor events.
 
 For a rich-text notebook, supply `document` and set `attachmentDirectory` to
@@ -520,9 +618,9 @@ font features the runtime cannot consistently measure and render.
 | `lazy-list` | Container props plus required positive `itemHeight`, `stickToEnd`, `onEndReached`; each child requires a stable key |
 | `text` | `text`, `selectable`, optional direct `span` children |
 | `span` | `text`, `onPress`; inline style subset and common interactions; only allowed inside `text` |
-| `markdown` | `content`, `onLinkPress`; links open externally only when the handler is absent |
+| `markdown` | `content`, `customLinkSchemes`, `linkStyles`, `onLinkPress`, optional keyed `children` for `wox-block:<key>` slots; built-in `http`/`https`/`mailto` links open externally only when `onLinkPress` is absent |
 | `window-titlebar` | `title`, optional leading and trailing children with explicit widths |
-| `markdown-editor` | `value` or `document`, `revision`, `readOnly`, `changeDebounce` (0–60000 ms, default 0), `zoom`, `onZoomChange`, `showCharacterCount`, `sourceMode`, `showToolbar`, `showSourceToggle`, `toolbarAlign`, `contentPadding`, `edgeFade`, `attachmentDirectory`, `customLinkSchemes`, `triggers`, `completions`, `onChange`, `onLinkPress`, `onTriggerChange`, `onCompletionSelect`, `onAttachmentAdd`, `onAttachmentMissing`, `onAttachmentPress` |
+| `markdown-editor` | `value` or `document`, `revision`, `readOnly`, `changeDebounce` (0–60000 ms, default 0), `zoom`, `onZoomChange`, `showCharacterCount`, `sourceMode`, `showToolbar`, `showSourceToggle`, `toolbarAlign`, `contentPadding`, `edgeFade`, `attachmentDirectory`, `customLinkSchemes`, `linkStyles`, `triggers`, `completions`, `onChange`, `onLinkPress`, `onTriggerChange`, `onCompletionSelect`, `onAttachmentAdd`, `onAttachmentMissing`, `onAttachmentPress`, optional keyed `children` for `wox-block:<key>` slots |
 | `image` | exactly one of `icon` (Wox catalog name) or `source` (`imageType`, `imageData`); `fit`: `contain`, `cover`, `fill`. Sources support `base64`, `svg`, `absolute`; catalog icons accept `iconColorMode` |
 | `line-chart` | `values`: up to 4096 evenly spaced numbers in −1e100..1e100; optional `pointLabels` supplies one label per value for the hover readout and X axis; optional accessible `label`. `chart` configures axes, grid, fill and hover; see below. `style.color` sets the line color and `style.height` defaults to 160 logical units |
 | `bar-chart` | `values` and optional `pointLabels` describe categories. Supports positive and negative bars, a zero baseline, configurable axes, colors and local hover. |

@@ -96,13 +96,20 @@ type MarkdownEditorProps struct {
 	// RevealCaret scrolls the document so the text caret is inside the viewport.
 	RevealCaret bool
 	// DocumentSelected highlights every text run and image because select-all spans structural blocks.
-	DocumentSelected  bool
-	OnSelectAll       func() bool
-	OnCopy            func() bool
-	OnCut             func() bool
-	OnScrollOffset    func(float32)
-	OnCaretLayout     func(woxui.Point, float32)
-	CustomLinkSchemes []string
+	DocumentSelected       bool
+	OnSelectAll            func() bool
+	OnCopy                 func() bool
+	OnCut                  func() bool
+	OnScrollOffset         func(float32)
+	OnCaretLayout          func(woxui.Point, float32)
+	CustomLinkSchemes      []string
+	LinkStyles             []MarkdownLinkStyle
+	FocusedCustomBlock     int
+	RenderCustomBlock      func(block int, custom markdowndoc.CustomBlock, width float32) woxwidget.Widget
+	CustomBlockHeight      func(anchorKey woxwidget.Key, child woxwidget.Widget, width float32) float32
+	OnCustomBlockFocus     func(block int)
+	OnCustomBlockDelete    func(block int)
+	CustomBlockDeleteLabel string
 }
 
 // WoxMarkdownEditor renders linear Markdown text segments and structural table and image blocks.
@@ -115,6 +122,9 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 	}
 	if props.FocusedFileBlock < 0 {
 		props.FocusedFileBlock = -1
+	}
+	if props.FocusedCustomBlock < 0 {
+		props.FocusedCustomBlock = -1
 	}
 	if props.ActiveSegmentStart < 0 {
 		props.ActiveSegmentStart = -1
@@ -166,6 +176,44 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 			contentHeight += padding.Top + height
 			continue
 		}
+		if segment.Custom {
+			block := props.Document.Blocks[segment.Start]
+			custom := markdowndoc.CustomBlock{}
+			if block.Custom != nil {
+				custom = *block.Custom
+			}
+			padding := markdownEditorEdgePadding(props.Padding, len(children) == 0)
+			width := max(float32(0), props.Width-props.Padding.Left-props.Padding.Right)
+			customID := block.ID
+			if customID == "" {
+				customID = fmt.Sprintf("%d", segment.Start)
+			}
+			customAnchorKey := woxwidget.Key(fmt.Sprintf("%s.custom.%s", props.ID, customID))
+			var rendered woxwidget.Widget
+			if props.RenderCustomBlock != nil {
+				rendered = props.RenderCustomBlock(segment.Start, custom, width)
+			}
+			if rendered == nil {
+				rendered = markdownEditorCustomFallback(props, segment.Start, custom, customAnchorKey, width)
+			} else if props.DocumentSelected || props.FocusedCustomBlock == segment.Start || (props.FindTarget != nil && props.FindTarget.Block == segment.Start) {
+				rendered = woxwidget.Container{Width: width, Radius: 6, BorderColor: props.Theme.Focus, BorderWidth: 1.5, Child: rendered}
+			} else {
+				rendered = woxwidget.Container{Width: width, Child: rendered}
+			}
+			var height float32
+			if props.CustomBlockHeight != nil {
+				height = props.CustomBlockHeight(customAnchorKey, rendered, width)
+			} else {
+				height = woxwidget.MeasureStateless(props.Window, rendered, width).Height
+			}
+			if target := props.FindTarget; props.FindReveal && target != nil && target.Block == segment.Start {
+				top := contentHeight + padding.Top
+				caretVisible = &woxwidget.ScrollRange{Start: max(float32(0), top-props.Theme.Scaled(44)), End: top + max(height, props.LineHeight)}
+			}
+			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: woxwidget.Keyed{Key: customAnchorKey, Child: rendered}})
+			contentHeight += padding.Top + height
+			continue
+		}
 		if segment.Table {
 			block := props.Document.Blocks[segment.Start]
 			table := markdowndoc.Table{}
@@ -182,7 +230,7 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 				ID: fmt.Sprintf("%s.table.%s", props.ID, block.ID), Block: segment.Start, Table: table,
 				Width: max(float32(0), props.Width-props.Padding.Left-props.Padding.Right), ReadOnly: props.ReadOnly,
 				Theme: props.Theme, Window: props.Window, Zoom: props.Zoom, Style: props.Style,
-				FindQuery: props.FindQuery, FindTarget: props.FindTarget, CustomLinkSchemes: props.CustomLinkSchemes,
+				FindQuery: props.FindQuery, FindTarget: props.FindTarget, CustomLinkSchemes: props.CustomLinkSchemes, LinkStyles: props.LinkStyles,
 				Focused: props.FocusedTableBlock == segment.Start && !props.DocumentSelected, FocusRow: props.FocusedTableRow, FocusCol: props.FocusedTableCol,
 				OnChange: func(updated markdowndoc.Table) {
 					if props.OnTableChange != nil {
@@ -303,7 +351,10 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 
 // markdownEditorTextFieldProps projects a segment once and binds its editing callbacks.
 func markdownEditorTextFieldProps(props MarkdownEditorProps, segment MarkdownDocumentSegment, id string, primary bool, padding woxwidget.Insets) TextFieldProps {
-	value, runs, ranges := ProjectMarkdownSegment(props.Document, segment, props.Style, props.Theme, props.CustomLinkSchemes...)
+	value, runs, ranges := ProjectMarkdownSegmentWithOptions(props.Document, segment, props.Style, props.Theme, MarkdownProjectionOptions{
+		CustomLinkSchemes: props.CustomLinkSchemes,
+		LinkStyles:        props.LinkStyles,
+	})
 	controller := (*woxwidget.TextEditingController)(nil)
 	focus := (*woxwidget.FocusNode)(nil)
 	focused := false
@@ -313,7 +364,7 @@ func markdownEditorTextFieldProps(props MarkdownEditorProps, segment MarkdownDoc
 		focus = props.FocusNode
 		focused = props.Focused
 		// Reclaiming focus after a structural selection would clear it through OnTextFocus.
-		autofocus = props.Autofocus && props.FocusedImageBlock < 0 && props.FocusedFileBlock < 0 && props.FocusedTableBlock < 0
+		autofocus = props.Autofocus && props.FocusedImageBlock < 0 && props.FocusedFileBlock < 0 && props.FocusedCustomBlock < 0 && props.FocusedTableBlock < 0
 		if controller != nil {
 			value = controller.Text()
 		}
@@ -364,6 +415,70 @@ func markdownEditorTextFieldProps(props MarkdownEditorProps, segment MarkdownDoc
 		OnCopy:         props.OnCopy,
 		OnCut:          props.OnCut,
 		PaintSelection: props.DocumentSelected && !primary,
+	}
+}
+
+// markdownEditorCustomFallback renders a focusable, deletable degraded card when a custom block slot has no child widget.
+func markdownEditorCustomFallback(props MarkdownEditorProps, blockIndex int, custom markdowndoc.CustomBlock, anchorKey woxwidget.Key, width float32) woxwidget.Widget {
+	text := custom.FallbackText
+	if strings.TrimSpace(text) == "" {
+		text = "[" + custom.Key + "]"
+	}
+	fontSize := props.Style.Size
+	if fontSize <= 0 {
+		fontSize = 14
+	}
+	color := props.Theme.TextSecondary
+	if color.A == 0 {
+		color = withAlpha(props.Theme.BodyText, 180)
+	}
+	textWidth := max(float32(0), width-20)
+	var actions woxwidget.Widget
+	if !props.ReadOnly && props.OnCustomBlockDelete != nil {
+		textWidth = max(float32(0), textWidth-props.Theme.Scaled(32))
+		label := strings.TrimSpace(props.CustomBlockDeleteLabel)
+		if label == "" {
+			label = "Delete"
+		}
+		actions = WoxIconButton(IconButtonProps{
+			ID:             string(anchorKey) + ".delete",
+			Label:          label,
+			Icon:           FormatGlyph("delete", 14, color),
+			Width:          props.Theme.Scaled(24),
+			Height:         props.Theme.Scaled(24),
+			Radius:         props.Theme.Scaled(5),
+			FocusRingColor: props.Theme.Focus,
+			OnTap:          func() { props.OnCustomBlockDelete(blockIndex) },
+		})
+	}
+	lineHeight := max(float32(18), fontSize+6)
+	style := woxui.TextStyle{Size: fontSize}
+	layout := woxwidget.LayoutTextBlock(props.Window, text, style, textWidth, 0, lineHeight)
+	rowChildren := []woxwidget.Widget{
+		woxwidget.Expanded{Child: woxwidget.TextBlock{Value: text, Width: textWidth, Height: layout.Size.Height, Layout: &layout, Style: style, LineHeight: lineHeight, Color: color}},
+	}
+	if actions != nil {
+		rowChildren = append(rowChildren, actions)
+	}
+	borderColor := withAlpha(props.Theme.Border, 90)
+	borderWidth := float32(1)
+	if props.DocumentSelected || props.FocusedCustomBlock == blockIndex || (props.FindTarget != nil && props.FindTarget.Block == blockIndex) {
+		borderColor = props.Theme.Focus
+		borderWidth = 1.5
+	}
+	card := woxwidget.Container{
+		Width: width, Padding: woxwidget.UniformInsets(10), Radius: 6,
+		Color: withAlpha(props.Theme.BodyText, 10), BorderColor: borderColor, BorderWidth: borderWidth,
+		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: rowChildren},
+	}
+	if props.ReadOnly || props.OnCustomBlockFocus == nil {
+		return card
+	}
+	return woxwidget.Gesture{
+		ID:     string(anchorKey),
+		Cursor: woxui.PointerCursorHand,
+		OnTap:  func() { props.OnCustomBlockFocus(blockIndex) },
+		Child:  card,
 	}
 }
 

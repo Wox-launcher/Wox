@@ -15,7 +15,7 @@ type enumOwner interface{ enumValues() []string }
 // remain enforced by Parse; JSON Schema cannot express those recursive constraints.
 func JSONSchema() []byte {
 	definitions := schemaObject{}
-	for _, t := range []reflect.Type{reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
 	definitions["EventData"] = schemaFor(reflect.TypeFor[Event]())
@@ -42,7 +42,7 @@ func JSONSchema() []byte {
 		if kind == NodeText {
 			children["items"] = schemaObject{"$ref": "#/$defs/spanNode"}
 		}
-		if kind == NodeLazyList {
+		if kind == NodeLazyList || kind == NodeMarkdown || kind == NodeMarkdownEditor {
 			children["items"] = schemaObject{"allOf": []any{schemaObject{"$ref": "#/$defs/node"}, schemaObject{"required": []string{"key"}, "properties": schemaObject{"key": schemaObject{"type": "string", "minLength": 1}}}}}
 		}
 		node := schemaObject{
@@ -82,7 +82,7 @@ func JSONSchema() []byte {
 // schemaType references shared definitions to keep the generated contract compact.
 func schemaType(t reflect.Type) schemaObject {
 	switch t {
-	case reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
+	case reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
 		return schemaObject{"$ref": "#/$defs/" + t.Name()}
 	default:
 		return schemaFor(t)
@@ -383,6 +383,18 @@ func schemaFor(t reflect.Type) schemaObject {
 			props["columns"] = schemaObject{"type": "integer", "minimum": 1, "maximum": MaxNodes}
 			props["gap"] = schemaType(reflect.TypeFor[Size]())
 		}
+		if t == reflect.TypeFor[MarkdownProps]() {
+			props["customLinkSchemes"] = schemaObject{
+				"type":     "array",
+				"maxItems": maxMarkdownEditorCustomLinkSchemes,
+				"items":    schemaObject{"type": "string", "minLength": 1, "maxLength": 32},
+			}
+			props["linkStyles"].(schemaObject)["maxItems"] = maxMarkdownLinkStyles
+		}
+		if t == reflect.TypeFor[MarkdownLinkStyle]() {
+			result["required"] = []string{"scheme"}
+			props["scheme"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 32}
+		}
 		if t == reflect.TypeFor[MarkdownEditorProps]() {
 			props["zoom"] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0.75, "maximum": 2}, schemaObject{"type": "null"}}}
 			props["changeDebounce"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 60000}
@@ -391,6 +403,7 @@ func schemaFor(t reflect.Type) schemaObject {
 				"maxItems": maxMarkdownEditorCustomLinkSchemes,
 				"items":    schemaObject{"type": "string", "minLength": 1, "maxLength": 32},
 			}
+			props["linkStyles"].(schemaObject)["maxItems"] = maxMarkdownLinkStyles
 			props["triggers"].(schemaObject)["maxItems"] = maxMarkdownEditorTriggers
 			props["completions"].(schemaObject)["maxItems"] = maxMarkdownEditorCompletions
 		}

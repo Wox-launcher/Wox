@@ -27,18 +27,21 @@ type MarkdownBlockRange struct {
 
 // MarkdownTextRun represents a projected rich text run with document decorations.
 type MarkdownTextRun struct {
-	Start          int
-	End            int
-	Style          woxui.TextStyle
-	Color          woxui.Color
-	Underline      bool
-	Strike         bool
-	Background     woxui.Color
-	Checkbox       bool
-	Checked        bool
-	LeadingBar     bool
-	HorizontalRule bool
-	HangingIndent  bool
+	Start            int
+	End              int
+	Style            woxui.TextStyle
+	Color            woxui.Color
+	Underline        bool
+	Strike           bool
+	Background       woxui.Color
+	BackgroundRadius float32
+	BorderColor      woxui.Color
+	BorderWidth      float32
+	Checkbox         bool
+	Checked          bool
+	LeadingBar       bool
+	HorizontalRule   bool
+	HangingIndent    bool
 	// ListMarker replaces the backing prefix with the shared fixed-width list gutter.
 	ListMarker string
 	// BlockGapBefore is extra space above the visual line that starts this run.
@@ -54,18 +57,19 @@ type markdownDocInlineStyle struct {
 	link                                  string
 }
 
-// MarkdownDocumentSegment is one linear text run or one structural table/image/file block.
+// MarkdownDocumentSegment is one linear text run or one structural table/image/file/custom block.
 type MarkdownDocumentSegment struct {
-	Start int
-	End   int
-	Table bool
-	Image bool
-	File  bool
+	Start  int
+	End    int
+	Table  bool
+	Image  bool
+	File   bool
+	Custom bool
 }
 
 // Structural reports segments that render outside the linear text field.
 func (s MarkdownDocumentSegment) Structural() bool {
-	return s.Table || s.Image || s.File
+	return s.Table || s.Image || s.File || s.Custom
 }
 
 var markdownDocInlineRules = []struct {
@@ -90,11 +94,111 @@ const (
 	markdownHeading3GapBefore = float32(16)
 )
 
+// MarkdownLinkStyle holds resolved paint-only overrides for links matching Scheme.
+// This type is independent of woxview so component stays decoupled from the JSON protocol.
+type MarkdownLinkStyle struct {
+	Scheme           string
+	Color            woxui.Color
+	HasColor         bool
+	Background       woxui.Color
+	HasBackground    bool
+	BorderColor      woxui.Color
+	HasBorderColor   bool
+	BorderWidth      float32
+	BackgroundRadius float32
+	FontWeight       woxui.FontWeight
+	HasFontWeight    bool
+	FontFamily       woxui.FontFamily
+	HasFontFamily    bool
+	Italic           *bool
+	Underline        *bool
+	Interactive      *bool // nil or true means clickable; false renders as styled non-clickable span
+}
+
+// MarkdownProjectionOptions configures custom link schemes and styling during document projection.
+type MarkdownProjectionOptions struct {
+	CustomLinkSchemes []string
+	LinkStyles        []MarkdownLinkStyle
+}
+
+func markdownLinkScheme(target string) string {
+	parsed, err := url.Parse(strings.TrimSpace(target))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(parsed.Scheme)
+}
+
+func findMarkdownLinkStyle(styles []MarkdownLinkStyle, target string) (MarkdownLinkStyle, bool) {
+	if len(styles) == 0 || target == "" {
+		return MarkdownLinkStyle{}, false
+	}
+	scheme := markdownLinkScheme(target)
+	if scheme == "" {
+		return MarkdownLinkStyle{}, false
+	}
+	for _, entry := range styles {
+		if strings.EqualFold(entry.Scheme, scheme) {
+			return entry, true
+		}
+	}
+	return MarkdownLinkStyle{}, false
+}
+
+// MarkdownLinkInteractive reports whether a link target should display a hand cursor and trigger click handlers.
+func MarkdownLinkInteractive(styles []MarkdownLinkStyle, target string) bool {
+	entry, ok := findMarkdownLinkStyle(styles, target)
+	if !ok || entry.Interactive == nil {
+		return true
+	}
+	return *entry.Interactive
+}
+
+// applyMarkdownLinkStyle applies link defaults followed by any explicit overrides from linkStyle.
+func applyMarkdownLinkStyle(style *woxui.TextStyle, color *woxui.Color, underline *bool, background *woxui.Color, radius *float32, borderColor *woxui.Color, borderWidth *float32, linkStyle MarkdownLinkStyle, hasRule bool, defaultLinkColor woxui.Color) {
+	if defaultLinkColor != (woxui.Color{}) && color.A == 0 {
+		*color = defaultLinkColor
+	}
+	*underline = true
+	if !hasRule {
+		return
+	}
+	if linkStyle.HasColor {
+		*color = linkStyle.Color
+	}
+	if linkStyle.HasFontWeight {
+		style.Weight = linkStyle.FontWeight
+	}
+	if linkStyle.HasFontFamily {
+		style.Family = linkStyle.FontFamily
+	}
+	if linkStyle.Italic != nil {
+		style.Italic = *linkStyle.Italic
+	}
+	if linkStyle.Underline != nil {
+		*underline = *linkStyle.Underline
+	}
+	if linkStyle.HasBackground {
+		*background = linkStyle.Background
+	}
+	if linkStyle.BackgroundRadius > 0 {
+		*radius = linkStyle.BackgroundRadius
+	}
+	if linkStyle.HasBorderColor {
+		*borderColor = linkStyle.BorderColor
+	}
+	if linkStyle.BorderWidth > 0 {
+		*borderWidth = linkStyle.BorderWidth
+	}
+}
+
 // FieldRun converts a document decoration into a generic text-field run.
 func (run MarkdownTextRun) FieldRun() TextFieldRichRun {
 	field := TextFieldRichRun{
 		Start: run.Start, End: run.End, Style: run.Style, Color: run.Color,
-		Underline: run.Underline, Strike: run.Strike, Background: run.Background,
+		Underline: run.Underline, Strike: run.Strike,
+		Background: run.Background, BackgroundRadius: run.BackgroundRadius,
+		BorderColor: run.BorderColor, BorderWidth: run.BorderWidth,
 		BlockGapBefore: run.BlockGapBefore, BlockGap: run.BlockGap, LineBox: run.LineBox,
 	}
 	if run.Checkbox {
@@ -149,10 +253,15 @@ func MarkdownFieldRuns(runs []MarkdownTextRun) []TextFieldRichRun {
 
 // ProjectMarkdownDocument creates the editor's plain-text backing value and its non-overlapping visual runs.
 func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
-	return projectMarkdownDocument(document, base, theme, false, customLinkSchemes...)
+	return projectMarkdownDocument(document, base, theme, false, MarkdownProjectionOptions{CustomLinkSchemes: customLinkSchemes})
 }
 
-func projectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, segmentPreceded bool, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+// ProjectMarkdownDocumentWithOptions creates the editor's plain-text backing value using custom link schemes and styles.
+func ProjectMarkdownDocumentWithOptions(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, opts MarkdownProjectionOptions) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+	return projectMarkdownDocument(document, base, theme, false, opts)
+}
+
+func projectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, segmentPreceded bool, opts MarkdownProjectionOptions) (string, []MarkdownTextRun, []MarkdownBlockRange) {
 	var output strings.Builder
 	runs := make([]MarkdownTextRun, 0)
 	ranges := make([]MarkdownBlockRange, 0, len(document.Blocks))
@@ -269,9 +378,14 @@ func projectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 			if block.Type == markdowndoc.BlockTask && block.Checked {
 				color = theme.TextSecondary
 			}
-			link := MarkdownCustomLink(inline.link, customLinkSchemes...)
-			if link != "" && color == (woxui.Color{}) {
-				color = DocumentListMarkerColor
+			link := MarkdownCustomLink(inline.link, opts.CustomLinkSchemes...)
+			underline := inline.underline
+			bgRadius := float32(0)
+			borderColor := woxui.Color{}
+			borderWidth := float32(0)
+			if link != "" {
+				rule, hasRule := findMarkdownLinkStyle(opts.LinkStyles, link)
+				applyMarkdownLinkStyle(&style, &color, &underline, &background, &bgRadius, &borderColor, &borderWidth, rule, hasRule, DocumentListMarkerColor)
 			}
 			lineBox := float32(0)
 			runGapBefore := float32(0)
@@ -285,8 +399,10 @@ func projectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 			runs = append(runs, MarkdownTextRun{
 				Start: textStart + offset, End: textStart + end, Style: style,
 				LineBox: lineBox, BlockGapBefore: runGapBefore,
-				Color: color, Underline: inline.underline || link != "",
-				Strike: inline.strike || block.Type == markdowndoc.BlockTask && block.Checked, Background: background,
+				Color: color, Underline: underline,
+				Strike:     inline.strike || block.Type == markdowndoc.BlockTask && block.Checked,
+				Background: background, BackgroundRadius: bgRadius,
+				BorderColor: borderColor, BorderWidth: borderWidth,
 			})
 			offset = end
 		}
@@ -503,7 +619,7 @@ func parseMarkdownDocBlock(raw string, previous markdowndoc.BlockType, checked b
 	if raw == "---" || raw == "────────" {
 		return markdowndoc.BlockDivider, false, 0, ""
 	}
-	if previous == markdowndoc.BlockBullet || previous == markdowndoc.BlockOrdered || previous == markdowndoc.BlockTask || previous == markdowndoc.BlockQuote || previous == markdowndoc.BlockDivider || previous == markdowndoc.BlockTable || previous == markdowndoc.BlockImage || previous == markdowndoc.BlockFile {
+	if previous == markdowndoc.BlockBullet || previous == markdowndoc.BlockOrdered || previous == markdowndoc.BlockTask || previous == markdowndoc.BlockQuote || previous == markdowndoc.BlockDivider || previous == markdowndoc.BlockTable || previous == markdowndoc.BlockImage || previous == markdowndoc.BlockFile || previous == markdowndoc.BlockCustom {
 		previous = markdowndoc.BlockParagraph
 	}
 	return previous, checked && previous == markdowndoc.BlockTask, 0, raw
@@ -1176,6 +1292,18 @@ func markdownLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockR
 	return ""
 }
 
+// MarkdownInteractiveLinkAtOffset returns the openable or allowlisted custom-scheme URL under offset
+// only when its resolved MarkdownLinkStyle permits interaction.
+func MarkdownInteractiveLinkAtOffset(document markdowndoc.Document, ranges []MarkdownBlockRange, offset int, opts MarkdownProjectionOptions) string {
+	return markdownLinkAtOffset(document, ranges, offset, func(target string) string {
+		resolved := MarkdownCustomLink(target, opts.CustomLinkSchemes...)
+		if resolved == "" || !MarkdownLinkInteractive(opts.LinkStyles, resolved) {
+			return ""
+		}
+		return resolved
+	})
+}
+
 // MarkdownRangeForBlock resolves a document block index to offsets within the projected text segment.
 func MarkdownRangeForBlock(ranges []MarkdownBlockRange, block int) MarkdownBlockRange {
 	for _, blockRange := range ranges {
@@ -1482,6 +1610,10 @@ func CloneMarkdownDocument(document markdowndoc.Document) markdowndoc.Document {
 			file := *block.File
 			clone.Blocks[index].File = &file
 		}
+		if block.Custom != nil {
+			custom := *block.Custom
+			clone.Blocks[index].Custom = &custom
+		}
 	}
 	return clone
 }
@@ -1507,11 +1639,12 @@ func markdownDocumentSegments(document markdowndoc.Document) []MarkdownDocumentS
 			segments = append(segments, MarkdownDocumentSegment{Start: start, End: index})
 		}
 		segments = append(segments, MarkdownDocumentSegment{
-			Start: index,
-			End:   index + 1,
-			Table: block.Type == markdowndoc.BlockTable,
-			Image: block.Type == markdowndoc.BlockImage,
-			File:  block.Type == markdowndoc.BlockFile,
+			Start:  index,
+			End:    index + 1,
+			Table:  block.Type == markdowndoc.BlockTable,
+			Image:  block.Type == markdowndoc.BlockImage,
+			File:   block.Type == markdowndoc.BlockFile,
+			Custom: block.Type == markdowndoc.BlockCustom,
 		})
 		start = index + 1
 	}
@@ -1523,7 +1656,12 @@ func markdownDocumentSegments(document markdowndoc.Document) []MarkdownDocumentS
 
 // ProjectMarkdownSegment projects one text segment and remaps ranges onto the full document.
 func ProjectMarkdownSegment(document markdowndoc.Document, segment MarkdownDocumentSegment, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
-	value, runs, ranges := projectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme, segment.Start > 0, customLinkSchemes...)
+	return ProjectMarkdownSegmentWithOptions(document, segment, base, theme, MarkdownProjectionOptions{CustomLinkSchemes: customLinkSchemes})
+}
+
+// ProjectMarkdownSegmentWithOptions projects one text segment with custom link schemes and styles.
+func ProjectMarkdownSegmentWithOptions(document markdowndoc.Document, segment MarkdownDocumentSegment, base woxui.TextStyle, theme ControlTheme, opts MarkdownProjectionOptions) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+	value, runs, ranges := projectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme, segment.Start > 0, opts)
 	for index := range ranges {
 		ranges[index].Block += segment.Start
 	}
@@ -1590,13 +1728,23 @@ func ensureMarkdownDocumentHasTextBlock(document markdowndoc.Document) markdownd
 	return ensureMarkdownImageEditGaps(document)
 }
 
+// DeleteMarkdownCustomBlock removes one custom block slot and keeps a text block when the document would be empty.
+func DeleteMarkdownCustomBlock(document markdowndoc.Document, block int) markdowndoc.Document {
+	if block < 0 || block >= len(document.Blocks) || document.Blocks[block].Type != markdowndoc.BlockCustom {
+		return document
+	}
+	updated := CloneMarkdownDocument(document)
+	updated.Blocks = slices.Delete(updated.Blocks, block, block+1)
+	return ensureMarkdownDocumentHasTextBlock(updated)
+}
+
 // ensureMarkdownImageEditGaps keeps empty paragraphs around images and files so clicks and arrow keys can land a caret.
 func ensureMarkdownImageEditGaps(document markdowndoc.Document) markdowndoc.Document {
 	if len(document.Blocks) == 0 {
 		return document
 	}
 	isAttachment := func(t markdowndoc.BlockType) bool {
-		return t == markdowndoc.BlockImage || t == markdowndoc.BlockFile
+		return t == markdowndoc.BlockImage || t == markdowndoc.BlockFile || t == markdowndoc.BlockCustom
 	}
 	blocks := make([]markdowndoc.Block, 0, len(document.Blocks)+2)
 	if isAttachment(document.Blocks[0].Type) {

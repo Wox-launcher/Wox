@@ -34,7 +34,11 @@ func (c *markdownEditorState) findMatches() []component.MarkdownFindTarget {
 					}
 				}
 			}
-		} else if !segment.Image {
+		} else if segment.Custom {
+			if custom := c.Document.Blocks[segment.Start].Custom; custom != nil && custom.FallbackText != "" {
+				add(custom.FallbackText, segment.Start, -1, -1)
+			}
+		} else if !segment.Structural() {
 			text, _, _ := component.ProjectMarkdownSegment(c.Document, segment, c.EditorStyle(), c.ControlTheme())
 			add(text, segment.Start, -1, -1)
 		}

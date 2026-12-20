@@ -682,6 +682,192 @@ func TestMarkdownRoundTripKeepsUnderline(t *testing.T) {
 	}
 }
 
+func TestMultiLineBlockQuoteNormalizeStableIDsAndIdempotent(t *testing.T) {
+	input := Document{
+		Version: Version,
+		Blocks: []Block{
+			{
+				ID:   "q1",
+				Type: BlockQuote,
+				Text: "first bold\n\nsecond line",
+				Spans: []Span{
+					{Start: 6, End: 18, Bold: true},
+				},
+			},
+			{
+				ID:   "q1:line:1",
+				Type: BlockParagraph,
+				Text: "existing colliding id",
+			},
+		},
+	}
+	once := NormalizeDocument(input)
+	if len(once.Blocks) != 4 {
+		t.Fatalf("blocks = %d, want 4: %#v", len(once.Blocks), once.Blocks)
+	}
+	if once.Blocks[0].ID != "q1" || once.Blocks[0].Text != "first bold" || once.Blocks[0].Type != BlockQuote {
+		t.Fatalf("line 0 = %#v", once.Blocks[0])
+	}
+	if once.Blocks[1].ID == "q1:line:1" || once.Blocks[1].Text != "" || once.Blocks[1].Type != BlockQuote {
+		t.Fatalf("empty quote line = %#v", once.Blocks[1])
+	}
+	if once.Blocks[2].ID != "q1:line:2" || once.Blocks[2].Text != "second line" || once.Blocks[2].Type != BlockQuote {
+		t.Fatalf("line 2 = %#v", once.Blocks[2])
+	}
+	if len(once.Blocks[0].Spans) != 1 || once.Blocks[0].Spans[0].Start != 6 || once.Blocks[0].Spans[0].End != 10 || !once.Blocks[0].Spans[0].Bold {
+		t.Fatalf("line 0 spans = %#v", once.Blocks[0].Spans)
+	}
+	if len(once.Blocks[1].Spans) != 0 {
+		t.Fatalf("empty line spans = %#v", once.Blocks[1].Spans)
+	}
+	if len(once.Blocks[2].Spans) != 1 || once.Blocks[2].Spans[0].Start != 0 || once.Blocks[2].Spans[0].End != 6 || !once.Blocks[2].Spans[0].Bold {
+		t.Fatalf("line 2 spans = %#v", once.Blocks[2].Spans)
+	}
+
+	twice := NormalizeDocument(once)
+	if len(twice.Blocks) != len(once.Blocks) {
+		t.Fatalf("second normalize changed block count: %d -> %d", len(once.Blocks), len(twice.Blocks))
+	}
+	for i := range once.Blocks {
+		if twice.Blocks[i].ID != once.Blocks[i].ID || twice.Blocks[i].Text != once.Blocks[i].Text || twice.Blocks[i].Type != once.Blocks[i].Type {
+			t.Fatalf("block %d changed on second normalize: %#v -> %#v", i, once.Blocks[i], twice.Blocks[i])
+		}
+	}
+}
+
+func TestBlockQuoteExportTightVsSeparateAndNestedLists(t *testing.T) {
+	multi := ParseMarkdown("> first\n> second\n>\n> third")
+	if got := ToMarkdown(multi); got != "> first\n> second\n> \n> third" {
+		t.Fatalf("multi-line quote export = %q", got)
+	}
+
+	separate := ParseMarkdown("> q1\n\n> q2")
+	if got := ToMarkdown(separate); got != "> q1\n\n> q2" {
+		t.Fatalf("separate quotes export = %q", got)
+	}
+
+	withLists := ParseMarkdown("> - item\n> 1. **one**\n> 2. two\n> - [x] done")
+	for i, b := range withLists.Blocks {
+		if b.Type != BlockQuote {
+			t.Fatalf("block %d type = %s, want quote", i, b.Type)
+		}
+	}
+	if withLists.Blocks[0].Text != "- item" {
+		t.Fatalf("bullet inside quote = %q", withLists.Blocks[0].Text)
+	}
+	if withLists.Blocks[1].Text != "1. one" || len(withLists.Blocks[1].Spans) != 1 || withLists.Blocks[1].Spans[0].Start != 3 || withLists.Blocks[1].Spans[0].End != 6 || !withLists.Blocks[1].Spans[0].Bold {
+		t.Fatalf("ordered inside quote = %#v", withLists.Blocks[1])
+	}
+	if withLists.Blocks[2].Text != "2. two" {
+		t.Fatalf("ordered 2 inside quote = %q", withLists.Blocks[2].Text)
+	}
+	if withLists.Blocks[3].Text != "- [x] done" {
+		t.Fatalf("task inside quote = %q", withLists.Blocks[3].Text)
+	}
+
+	nested := ParseMarkdown("> outer\n>> inner")
+	if len(nested.Blocks) != 2 {
+		t.Fatalf("nested quote blocks = %d, want 2: %#v", len(nested.Blocks), nested.Blocks)
+	}
+	for i, b := range nested.Blocks {
+		if b.Type != BlockQuote {
+			t.Fatalf("nested block %d type = %s, want quote", i, b.Type)
+		}
+	}
+	if nested.Blocks[0].Text != "outer" || nested.Blocks[1].Text != "inner" {
+		t.Fatalf("nested quote texts = %q, %q", nested.Blocks[0].Text, nested.Blocks[1].Text)
+	}
+	if got := ToMarkdown(nested); got != "> outer\n> inner" {
+		t.Fatalf("nested quote export = %q", got)
+	}
+}
+
+func TestBlockQuoteMultiLineCaretOffsetsRoundTrip(t *testing.T) {
+	block := Block{
+		ID:   "q",
+		Type: BlockQuote,
+		Text: "hi **x**\nend",
+		Spans: []Span{
+			{Start: 0, End: 2, Bold: true},
+			{Start: 9, End: 12, Link: "https://example.com"},
+		},
+	}
+	// Expected markdown after leading "> ": "**hi** \\*\\*x\\*\\*\n> [end](https://example.com)"
+	wantAfterPrefix := "**hi** \\*\\*x\\*\\*\n> [end](https://example.com)"
+	gotAfterPrefix := prefixMarkdownQuoteLines(markdownInline(block.Text, block.Spans, nil), block.Text, nil)
+	if gotAfterPrefix != wantAfterPrefix {
+		t.Fatalf("got %q, want %q", gotAfterPrefix, wantAfterPrefix)
+	}
+	textLen := len([]rune(block.Text))
+	for i := 0; i <= textLen; i++ {
+		src := MarkdownSourceOffset(block, i)
+		back := MarkdownTextOffset(block, src)
+		if back != i {
+			t.Errorf("textOffset %d -> source %d -> text %d (want %d)", i, src, back, i)
+		}
+	}
+	// Check snapping inside the inserted "> " after '\n'.
+	nlSrc := MarkdownSourceOffset(block, 8) // '\n'
+	nextBodyText := 9                       // 'e'
+	for mid := nlSrc + 1; mid <= nlSrc+2; mid++ {
+		if got := MarkdownTextOffset(block, mid); got != nextBodyText {
+			t.Errorf("mid-prefix source offset %d snapped to %d, want %d", mid, got, nextBodyText)
+		}
+	}
+	// Verify BlockCode and BlockParagraph are unaffected by quote prefixing.
+	code := Block{Type: BlockCode, Text: "a\nb"}
+	if MarkdownSourceOffset(code, 2) != 2 || MarkdownTextOffset(code, 2) != 2 {
+		t.Fatalf("BlockCode caret offsets should stay 1:1")
+	}
+	para := Block{Type: BlockParagraph, Text: "a\nb"}
+	if MarkdownSourceOffset(para, 2) != 2 || MarkdownTextOffset(para, 2) != 2 {
+		t.Fatalf("BlockParagraph caret offsets should stay 1:1")
+	}
+}
+
+func TestBlockCustomParseExportCountAndEditGaps(t *testing.T) {
+	src := "```wox-block:callout-0\n[!tip] hi\n```"
+
+	// Default ParseMarkdown must treat wox-block fences as ordinary code blocks.
+	plain := ParseMarkdown(src)
+	if len(plain.Blocks) != 1 || plain.Blocks[0].Type != BlockCode {
+		t.Fatalf("default ParseMarkdown = %#v, want single BlockCode", plain.Blocks)
+	}
+
+	// Enabled option parses BlockCustom with edit gaps before and after.
+	doc := ParseMarkdownWithOptions(src, ParseOptions{EnableCustomBlocks: true})
+	if len(doc.Blocks) != 3 || doc.Blocks[0].Type != BlockParagraph || doc.Blocks[1].Type != BlockCustom || doc.Blocks[2].Type != BlockParagraph {
+		t.Fatalf("custom block doc = %#v, want paragraph + custom + paragraph", doc.Blocks)
+	}
+	if doc.Blocks[1].Custom == nil || doc.Blocks[1].Custom.Key != "callout-0" || doc.Blocks[1].Custom.FallbackText != "[!tip] hi" {
+		t.Fatalf("custom block payload = %#v", doc.Blocks[1].Custom)
+	}
+
+	// Character count includes non-whitespace fallback text.
+	if got := DocumentCharacterCount(doc); got != 8 {
+		t.Fatalf("DocumentCharacterCount = %d, want 8", got)
+	}
+	// Plain text export includes fallback text.
+	if got := ToPlainText(doc); !strings.Contains(got, "[!tip] hi") {
+		t.Fatalf("ToPlainText = %q, want fallback text", got)
+	}
+	// Markdown round-trip preserves key and fallback text (including nested backticks).
+	nested := Document{Blocks: []Block{{ID: "c1", Type: BlockCustom, Custom: &CustomBlock{Key: "code-card", FallbackText: "```go\nfmt.Println()\n```"}}}}
+	md := ToMarkdown(nested)
+	if !strings.Contains(md, "````wox-block:code-card") {
+		t.Fatalf("ToMarkdown did not widen fence: %q", md)
+	}
+	reparsed := ParseMarkdownWithOptions(md, ParseOptions{EnableCustomBlocks: true})
+	if len(reparsed.Blocks) != 3 || reparsed.Blocks[1].Custom == nil || reparsed.Blocks[1].Custom.FallbackText != "```go\nfmt.Println()\n```" {
+		t.Fatalf("round-trip custom block = %#v", reparsed.Blocks)
+	}
+	// Invalid custom block without key is dropped by NormalizeDocument.
+	dropped := NormalizeDocument(Document{Blocks: []Block{{ID: "bad", Type: BlockCustom, Custom: &CustomBlock{Key: "bad key"}}}})
+	if len(dropped.Blocks) != 1 || dropped.Blocks[0].Type != BlockParagraph {
+		t.Fatalf("invalid custom block should be dropped: %#v", dropped.Blocks)
+	}
+}
+
 // Splitting a paragraph around an image must retain styles and restart text offsets.
 func TestMarkdownUnderlineAroundImage(t *testing.T) {
 	for _, source := range []string{
