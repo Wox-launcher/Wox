@@ -137,9 +137,12 @@ func checkSoakDrift(t *testing.T, samples []soakSample, settled automation.SoakS
 	t.Helper()
 	const mib = 1024 * 1024
 	handlePeakBudget := 40.0
+	handleTrendBudget := 20.0
 	if runtime.GOOS == "windows" {
-		// Windows can hold extra handles across launcher cycles until idle cleanup runs.
+		// Windows steps up transient handles across active launcher cycles until idle cleanup releases them,
+		// so widen the in-run trend budget while keeping peak growth and post-cleanup retention strictly gated.
 		handlePeakBudget = 64
+		handleTrendBudget = 56
 		const settledHandleBudget = 20
 		baseline := samples[0].HandlesOrFDs
 		if growth := settled.HandlesOrFDs - baseline; growth > settledHandleBudget {
@@ -155,7 +158,7 @@ func checkSoakDrift(t *testing.T, samples []soakSample, settled automation.SoakS
 		{"go_retained_bytes", 64 * mib, 32 * mib, func(s automation.SoakStats) float64 { return float64(s.GoRetainedBytes) }},
 		{"gpu_bytes", 64 * mib, 32 * mib, func(s automation.SoakStats) float64 { return float64(s.GPU.SystemBytes + s.GPU.DedicatedBytes) }},
 		{"goroutines", 20, 10, func(s automation.SoakStats) float64 { return float64(s.Goroutines) }},
-		{"handles_or_fds", handlePeakBudget, 20, func(s automation.SoakStats) float64 { return float64(s.HandlesOrFDs) }},
+		{"handles_or_fds", handlePeakBudget, handleTrendBudget, func(s automation.SoakStats) float64 { return float64(s.HandlesOrFDs) }},
 	}
 	result := make(map[string]soakDrift, len(metrics))
 	span := float64(samples[len(samples)-1].Cycle - samples[0].Cycle)
