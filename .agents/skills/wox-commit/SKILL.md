@@ -25,6 +25,7 @@ Treat explicit invocation as permission to inspect the current Wox diff and gene
 - Cover every distinct change in the same message. Unrelated features still belong in one subject-plus-body: name each behavior so a reviewer can see all of them without reading the file list.
 - When one change dominates, put it in the subject and name the others in the body. When two or more are peer features, name both in the subject if they fit; otherwise use a broader subject and give each change its own sentence in the body.
 - Always write a body that expands the why or the non-obvious behavior. One or two sentences is enough for a single change; use one short sentence per distinct change when the tree contains more than one. Do not leave the body empty.
+- When referencing a GitHub issue, use `Refs #<id>` and do not use auto-closing keywords (`Fixes`, `Closes`, `Resolves`) unless the user explicitly asks to close the issue.
 - Do not run formatting, tests, hooks, or other validation; the caller has already completed validation before requesting the message.
 
 ## Completion
