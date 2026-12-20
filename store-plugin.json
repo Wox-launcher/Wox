@@ -6,16 +6,19 @@
     "Version": "1.3.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "WASM",
-    "Description": "Wox plugin to manage obsidian vault notes",
+    "Description": "Search, edit, and manage notes in your Obsidian vaults",
     "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/app.png",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Obsidian/releases/latest/download/wox.plugin.obsidian.wox",
     "ScreenshotUrls": [
-      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/screenshot.png"
+      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/screenshot.png",
+      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/editor-obsidian-syntax.png",
+      "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/main/images/editor-sidebar-backlinks.png"
     ],
     "SupportedOS": [
       "Windows",
-      "Darwin"
+      "Darwin",
+      "Linux"
     ],
     "DateCreated": "2023-08-29 00:00:00",
     "DateUpdated": "2026-12-20 11:45:49",
