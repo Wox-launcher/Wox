@@ -10,7 +10,7 @@ import (
 	"wox/util/markdowndoc"
 )
 
-const markdownEditorSegmentGap = float32(8)
+const markdownEditorSegmentGap = float32(10)
 
 // MarkdownEditorProps describes the editable Markdown document surface.
 type MarkdownEditorProps struct {
@@ -131,6 +131,8 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 	textIndex := 0
 	contentHeight := float32(0)
 	var caretVisible *woxwidget.ScrollRange
+	var floatingToolbar woxwidget.Widget
+	var floatingAnchorKey woxwidget.Key
 	for _, segment := range segments {
 		if len(children) > 0 {
 			contentHeight += markdownEditorSegmentGap
@@ -140,7 +142,18 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 			padding := markdownEditorEdgePadding(props.Padding, len(children) == 0)
 			width := max(float32(0), props.Width-props.Padding.Left-props.Padding.Right)
 			child, height := markdownEditorImage(props, segment.Start, block, width)
-			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: child})
+			imageID := block.ID
+			if imageID == "" {
+				imageID = fmt.Sprintf("%d", segment.Start)
+			}
+			imageAnchorKey := woxwidget.Key(fmt.Sprintf("%s.image.%s.anchor", props.ID, imageID))
+			if props.FocusedImageBlock == segment.Start && !props.DocumentSelected {
+				if bar := markdownEditorImageFloatingToolbar(props, segment.Start); bar != nil {
+					floatingToolbar = bar
+					floatingAnchorKey = imageAnchorKey
+				}
+			}
+			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: woxwidget.Keyed{Key: imageAnchorKey, Child: child}})
 			contentHeight += padding.Top + height
 			continue
 		}
@@ -159,18 +172,18 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 			if block.Table != nil {
 				table = *block.Table
 			}
-			height := markdownTableBlockHeight(table, props.Zoom, !props.ReadOnly && props.OnTableInsertRow != nil)
+			height := markdownTableBlockHeight(table, props.Zoom)
 			if target := props.FindTarget; props.FindReveal && target != nil && target.Block == segment.Start {
 				top := contentHeight + markdownEditorEdgePadding(props.Padding, len(children) == 0).Top + float32(target.Row)*markdownTableRowHeight(props.Zoom)
-				caretVisible = &woxwidget.ScrollRange{Start: max(float32(0), top-props.Theme.Scaled(44)), End: top + markdownTableRowHeight(props.Zoom) + markdownTableToolbarHeight + markdownTableToolbarGap}
+				caretVisible = &woxwidget.ScrollRange{Start: max(float32(0), top-props.Theme.Scaled(44)), End: top + markdownTableRowHeight(props.Zoom)}
 			}
 			padding := markdownEditorEdgePadding(props.Padding, len(children) == 0)
-			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: WoxMarkdownTable(MarkdownTableProps{
+			tableProps := MarkdownTableProps{
 				ID: fmt.Sprintf("%s.table.%s", props.ID, block.ID), Block: segment.Start, Table: table,
 				Width: max(float32(0), props.Width-props.Padding.Left-props.Padding.Right), ReadOnly: props.ReadOnly,
 				Theme: props.Theme, Window: props.Window, Zoom: props.Zoom, Style: props.Style,
 				FindQuery: props.FindQuery, FindTarget: props.FindTarget, CustomLinkSchemes: props.CustomLinkSchemes,
-				Focused: props.FocusedTableBlock == segment.Start, FocusRow: props.FocusedTableRow, FocusCol: props.FocusedTableCol,
+				Focused: props.FocusedTableBlock == segment.Start && !props.DocumentSelected, FocusRow: props.FocusedTableRow, FocusCol: props.FocusedTableCol,
 				OnChange: func(updated markdowndoc.Table) {
 					if props.OnTableChange != nil {
 						props.OnTableChange(segment.Start, updated)
@@ -196,7 +209,14 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 				OnUndo: props.OnUndo, OnRedo: props.OnRedo,
 				OnSelectAll: props.OnSelectAll, OnCopy: props.OnCopy, OnCut: props.OnCut,
 				Actions: markdownEditorTableActions(props, segment.Start),
-			})})
+			}
+			if tableProps.Focused {
+				if bar := markdownTableFloatingToolbar(tableProps); bar != nil {
+					floatingToolbar = bar
+					floatingAnchorKey = woxwidget.Key(tableProps.ID)
+				}
+			}
+			children = append(children, woxwidget.Container{Width: props.Width, Padding: padding, Child: WoxMarkdownTable(tableProps)})
 			contentHeight += padding.Top + height
 			continue
 		}
@@ -261,6 +281,16 @@ func WoxMarkdownEditor(props MarkdownEditorProps) woxwidget.Widget {
 	if props.Padding.Bottom > 0 {
 		// Tables sit outside the text field, so the document scroller must own the trailing inset.
 		content = woxwidget.Container{Width: props.Width, Padding: woxwidget.Insets{Bottom: props.Padding.Bottom}, Child: content}
+	}
+	if floatingToolbar != nil {
+		// Render focused table/image actions as a floating capsule so idle blocks keep zero extra gap.
+		content = woxwidget.Stack{
+			SizeToFirstChild: true,
+			Children: []woxwidget.StackChild{
+				{Child: content},
+				{AnchorKey: floatingAnchorKey, AnchorGap: markdownFloatingToolbarGap, AnchorRight: true, Child: floatingToolbar},
+			},
+		}
 	}
 	return WoxScrollView(ScrollViewProps{
 		EdgeFade: props.EdgeFade,
@@ -434,8 +464,6 @@ func markdownEditorInsertLineY(props MarkdownEditorProps, segment MarkdownDocume
 const (
 	MarkdownEditorImageMaxHeight         = float32(360)
 	markdownEditorImagePlaceholderHeight = float32(52)
-	markdownEditorImageToolbarHeight     = float32(28)
-	markdownEditorImageToolbarGap        = float32(4)
 	markdownEditorImageScaleStep         = 10
 	markdownEditorImageHighlightPad      = float32(2)
 )
@@ -455,16 +483,13 @@ func DeleteMarkdownImage(document markdowndoc.Document, block int) markdowndoc.D
 	return ensureMarkdownDocumentHasTextBlock(updated)
 }
 
-// markdownEditorImage renders one attachment with the same reserved toolbar slot as tables.
+// markdownEditorImage renders one attachment without reserving an in-flow toolbar slot.
 // The bitmap is decoded only while the block intersects the editor viewport.
 func markdownEditorImage(props MarkdownEditorProps, blockIndex int, block markdowndoc.Block, width float32) (woxwidget.Widget, float32) {
 	focused := props.FocusedImageBlock == blockIndex
 	highlight := focused || props.DocumentSelected
 	_, pictureHeight, _ := markdownEditorImagePicture(props, block, width, highlight, false, 0)
 	height := pictureHeight
-	if !props.ReadOnly && props.OnImageScale != nil && props.OnImageDelete != nil {
-		height += markdownEditorImageToolbarGap + markdownEditorImageToolbarHeight
-	}
 	id := block.ID
 	if id == "" {
 		id = fmt.Sprintf("%d", blockIndex)
@@ -477,13 +502,13 @@ func markdownEditorImage(props MarkdownEditorProps, blockIndex int, block markdo
 			}
 		},
 		Build: func(visible bool, aspect float32) (woxwidget.Widget, float32) {
-			return markdownEditorImageBlock(props, blockIndex, block, width, highlight, focused && !props.DocumentSelected, visible, aspect)
+			return markdownEditorImageBlock(props, blockIndex, block, width, highlight, visible, aspect)
 		},
 	}, height
 }
 
-// markdownEditorImageBlock is the toolbar plus picture for one visibility pass.
-func markdownEditorImageBlock(props MarkdownEditorProps, blockIndex int, block markdowndoc.Block, width float32, highlight, showActions, visible bool, knownAspect float32) (woxwidget.Widget, float32) {
+// markdownEditorImageBlock renders the picture for one visibility pass.
+func markdownEditorImageBlock(props MarkdownEditorProps, blockIndex int, block markdowndoc.Block, width float32, highlight, visible bool, knownAspect float32) (woxwidget.Widget, float32) {
 	picture, pictureHeight, image := markdownEditorImagePicture(props, block, width, highlight, visible, knownAspect)
 	drawWidth, drawHeight := markdownEditorImageSize(image, block.Image, width, props.Zoom, knownAspect)
 	aspect := float32(0)
@@ -522,15 +547,6 @@ func markdownEditorImageBlock(props MarkdownEditorProps, blockIndex int, block m
 				}
 			}, Child: picture},
 		}
-	}
-	toolbar := markdownEditorImageToolbar(props, blockIndex, width, showActions)
-	if toolbar != nil && !showActions && !props.ReadOnly && props.OnImageLeave != nil {
-		toolbar = woxwidget.Gesture{ID: fmt.Sprintf("%s.image.%s.chrome", props.ID, block.ID), OnTap: func() {
-			props.OnImageLeave(blockIndex, false)
-		}, Child: toolbar}
-	}
-	if toolbar != nil {
-		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: markdownEditorImageToolbarGap, Children: []woxwidget.Widget{toolbar, picture}}, aspect
 	}
 	return picture, aspect
 }
@@ -608,12 +624,9 @@ func markdownEditorImageMissingLabel(props MarkdownEditorProps) string {
 	return "Image"
 }
 
-func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width float32, focused bool) woxwidget.Widget {
+func markdownEditorImageFloatingToolbar(props MarkdownEditorProps, block int) woxwidget.Widget {
 	if props.ReadOnly || props.OnImageScale == nil || props.OnImageDelete == nil {
 		return nil
-	}
-	if !focused {
-		return woxwidget.Container{Width: width, Height: markdownEditorImageToolbarHeight}
 	}
 	color := props.Theme.TextSecondary
 	if color.A == 0 {
@@ -623,7 +636,7 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 	button := func(kind, label string, action func()) woxwidget.Widget {
 		btn := WoxIconButton(IconButtonProps{
 			ID: id + "." + kind, Label: label, Icon: FormatGlyph(kind, 16, color),
-			Width: markdownEditorImageToolbarHeight, Height: markdownEditorImageToolbarHeight, Radius: 6,
+			Width: markdownFloatingToolbarButtonSize, Height: markdownFloatingToolbarButtonSize, Radius: 5,
 			HoverBackground: TitleBarAlpha(color, 20), FocusRingColor: props.Theme.Focus, OnTap: action,
 			OnHoverAt: func(inside bool, bounds woxui.Rect) {
 				if props.OnImageActionHover != nil {
@@ -647,9 +660,9 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 		Label:        deleteLabel,
 		ConfirmLabel: confirmLabel,
 		IdleIcon:     FormatGlyph("image-delete", 16, color),
-		Width:        markdownEditorImageToolbarHeight,
-		Height:       markdownEditorImageToolbarHeight,
-		Radius:       6,
+		Width:        markdownFloatingToolbarButtonSize,
+		Height:       markdownFloatingToolbarButtonSize,
+		Radius:       5,
 		Tooltip:      true,
 		Theme:        props.Theme,
 		OnDelete:     func() { props.OnImageDelete(block) },
@@ -659,16 +672,11 @@ func markdownEditorImageToolbar(props MarkdownEditorProps, block int, width floa
 			}
 		},
 	})
-	return woxwidget.Container{Width: width, Height: markdownEditorImageToolbarHeight, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisSpaceBetween, CrossAxisAlignment: woxwidget.CrossAxisCenter,
-		Children: []woxwidget.Widget{
-			woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				button("image-smaller", labels.Smaller, func() { props.OnImageScale(block, -markdownEditorImageScaleStep) }),
-				button("image-larger", labels.Larger, func() { props.OnImageScale(block, markdownEditorImageScaleStep) }),
-			}},
-			deleteButton,
-		},
-	}}
+	leading := []woxwidget.Widget{
+		button("image-smaller", labels.Smaller, func() { props.OnImageScale(block, -markdownEditorImageScaleStep) }),
+		button("image-larger", labels.Larger, func() { props.OnImageScale(block, markdownEditorImageScaleStep) }),
+	}
+	return markdownFloatingToolbarCapsule(props.Theme, leading, deleteButton)
 }
 
 // markdownEditorImageSize keeps remote images at the same height after their bitmap leaves the viewport.

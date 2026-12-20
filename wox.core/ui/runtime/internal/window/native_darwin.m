@@ -146,6 +146,10 @@ struct WoxDarwinWindow {
   bool topmost;
   bool nonactivating;
   bool focus_without_activation;
+  uint64_t screenshot_focus_reclaim_until_ns;
+  uint64_t screenshot_focus_epoch;
+  pid_t screenshot_focus_front_pid;
+  uint8_t screenshot_focus_reclaims;
   CGFloat title_bar_height;
   uint8_t title_bar_controls;
   bool native_dialog_active;
@@ -323,6 +327,36 @@ static bool wox_darwin_accessory_deactivation_within_ttl(uint64_t transition_ns,
 static bool wox_darwin_can_reclaim_accessory_focus(bool pending, uint64_t transition_ns, uint64_t now_ns, bool has_other_key_window, NSUInteger pressed_mouse_buttons) {
   return pending && !has_other_key_window && pressed_mouse_buttons == 0 &&
          wox_darwin_accessory_deactivation_within_ttl(transition_ns, now_ns);
+}
+
+static const uint64_t wox_darwin_screenshot_focus_reclaim_ttl_ns = 250ULL * 1000000ULL;
+static const uint8_t wox_darwin_screenshot_focus_max_reclaims = 2;
+
+static bool wox_darwin_can_reclaim_screenshot_focus(
+    bool screenshot_window,
+    bool nonactivating,
+    bool visible,
+    bool native_dialog_active,
+    uint64_t reclaim_until_ns,
+    uint64_t now_ns,
+    uint8_t reclaims,
+    bool has_other_key_window,
+    NSUInteger pressed_mouse_buttons,
+    pid_t expected_front_pid,
+    pid_t current_front_pid) {
+  if (!screenshot_window || nonactivating || !visible || native_dialog_active) {
+    return false;
+  }
+  if (reclaim_until_ns == 0 || now_ns >= reclaim_until_ns || reclaims >= wox_darwin_screenshot_focus_max_reclaims) {
+    return false;
+  }
+  if (has_other_key_window || pressed_mouse_buttons != 0) {
+    return false;
+  }
+  if (expected_front_pid != 0 && current_front_pid != 0 && current_front_pid != expected_front_pid) {
+    return false;
+  }
+  return true;
 }
 
 // Returns true only while a Regular -> Accessory deactivation notification is still
@@ -2827,6 +2861,49 @@ static uint8_t portable_pointer_button(NSEvent *event) {
     }
     wox_darwin_pending_focus_panel = NULL;
   }
+  if (owner->screenshot_window && !owner->nonactivating) {
+    wox_darwin_log_window_state("editor_resigned_key", owner, [NSString stringWithFormat:@"reclaims=%u", (unsigned)owner->screenshot_focus_reclaims]);
+    NSRunningApplication *front_app = NSWorkspace.sharedWorkspace.frontmostApplication;
+    pid_t current_front_pid = front_app != nil ? front_app.processIdentifier : 0;
+    if (wox_darwin_can_reclaim_screenshot_focus(
+            owner->screenshot_window,
+            owner->nonactivating,
+            owner->visible,
+            owner->native_dialog_active,
+            owner->screenshot_focus_reclaim_until_ns,
+            wox_darwin_monotonic_ns(),
+            owner->screenshot_focus_reclaims,
+            NSApp.keyWindow != nil,
+            [NSEvent pressedMouseButtons],
+            owner->screenshot_focus_front_pid,
+            current_front_pid)) {
+      owner->screenshot_focus_reclaims++;
+      uint64_t expected_epoch = owner->epoch;
+      // Retain the view across the async hop because wox_darwin_window_close clears view->_owner
+      // on the main thread before freeing WoxDarwinWindow.
+      WoxRenderView *retained_view = [owner->view retain];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        WoxDarwinWindow *window = retained_view->_owner;
+        if (window != NULL && !window->closed && window->visible && window->epoch == expected_epoch &&
+            !window->window.isKeyWindow && !window->native_dialog_active &&
+            NSApp.keyWindow == nil && [NSEvent pressedMouseButtons] == 0) {
+          NSRunningApplication *now_front_app = NSWorkspace.sharedWorkspace.frontmostApplication;
+          pid_t now_front_pid = now_front_app != nil ? now_front_app.processIdentifier : 0;
+          bool same_front = window->screenshot_focus_front_pid == 0 || now_front_pid == 0 || now_front_pid == window->screenshot_focus_front_pid;
+          if (same_front) {
+            [window->window orderFrontRegardless];
+            [window->window makeKeyAndOrderFront:nil];
+            [window->window makeFirstResponder:window->view];
+            if (!window->closed && window->window.isKeyWindow) {
+              emit_focus(window, true);
+            }
+            wox_darwin_log_window_state("editor_focus_reclaimed", window, [NSString stringWithFormat:@"firstResponderView=%d reclaims=%u", window->window.firstResponder == window->view ? 1 : 0, (unsigned)window->screenshot_focus_reclaims]);
+          }
+        }
+        [retained_view release];
+      });
+    }
+  }
   emit_focus(owner, false);
   if (!owner->closed && owner->hide_on_blur && owner->visible) {
     hide_window_and_release_surfaces(owner);
@@ -3109,6 +3186,51 @@ static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
   [window->window makeFirstResponder:window->view];
 }
 
+// arm_screenshot_focus_handoff opens a short, bounded window to recover non-activating key focus
+// if WindowServer bounces focus back to the previous app while the selector panel closes.
+static void arm_screenshot_focus_handoff(WoxDarwinWindow *window) {
+  if (window == NULL || window->closed || !window->screenshot_window || window->nonactivating) {
+    return;
+  }
+  NSRunningApplication *front_app = NSWorkspace.sharedWorkspace.frontmostApplication;
+  window->screenshot_focus_reclaim_until_ns = wox_darwin_monotonic_ns() + wox_darwin_screenshot_focus_reclaim_ttl_ns;
+  window->screenshot_focus_epoch = window->epoch;
+  window->screenshot_focus_front_pid = front_app != nil ? front_app.processIdentifier : 0;
+  window->screenshot_focus_reclaims = 0;
+  uint64_t expected_epoch = window->epoch;
+  WoxRenderView *retained_view = [window->view retain];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    WoxDarwinWindow *owner = retained_view->_owner;
+    if (owner != NULL && !owner->closed && owner->visible && owner->epoch == expected_epoch) {
+      if (!owner->window.isKeyWindow) {
+        NSRunningApplication *now_front_app = NSWorkspace.sharedWorkspace.frontmostApplication;
+        pid_t now_front_pid = now_front_app != nil ? now_front_app.processIdentifier : 0;
+        if (wox_darwin_can_reclaim_screenshot_focus(
+                owner->screenshot_window,
+                owner->nonactivating,
+                owner->visible,
+                owner->native_dialog_active,
+                owner->screenshot_focus_reclaim_until_ns,
+                wox_darwin_monotonic_ns(),
+                owner->screenshot_focus_reclaims,
+                NSApp.keyWindow != nil,
+                [NSEvent pressedMouseButtons],
+                owner->screenshot_focus_front_pid,
+                now_front_pid)) {
+          owner->screenshot_focus_reclaims++;
+          [owner->window orderFrontRegardless];
+          focus_darwin_window(owner, false);
+          if (!owner->closed && owner->window.isKeyWindow) {
+            emit_focus(owner, true);
+          }
+        }
+      }
+      wox_darwin_log_window_state("editor_settled", owner, [NSString stringWithFormat:@"firstResponderView=%d reclaims=%u", owner->window.firstResponder == owner->view ? 1 : 0, (unsigned)owner->screenshot_focus_reclaims]);
+    }
+    [retained_view release];
+  });
+}
+
 uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
   if (window == NULL) {
     return 0;
@@ -3125,7 +3247,7 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
       window->active = false;
     }
     bool prepare_before_ordering = !window->visible && !window->application_window &&
-                                   !window->screenshot_window && !window->nonactivating;
+                                   (!window->nonactivating || window->screenshot_window);
     if (!window->nonactivating && !window->screenshot_window) {
       save_previous_active_app_if_needed(window);
     }
@@ -3146,6 +3268,9 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
     if (window->nonactivating) {
       [window->window orderFrontRegardless];
     } else {
+      if (window->screenshot_window) {
+        [window->window orderFrontRegardless];
+      }
       focus_darwin_window(window, !window->screenshot_window);
     }
     // Ordering a fixed-size window front can restore AppKit's disabled zoom-button frame.
@@ -3154,17 +3279,23 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window) {
     if (!window->closed && window->window.isKeyWindow) {
       emit_focus(window, true);
     }
-    if (!window->closed && window->screenshot_window) {
+    if (!window->closed && window->screenshot_window && !prepare_before_ordering) {
       // Screenshot handoff keeps native selection overlays visible until this first complete frame
       // is ready, avoiding a transparent gap between the native selector and portable editor.
       [window->view renderFrameSynchronously:YES];
-      wox_darwin_log_window_state("editor_shown", window, nil);
     } else if (!window->closed && !prepare_before_ordering) {
       // Rendering is explicit; AppKit does not reliably deliver updateLayer for the first frame.
       [window->view renderFrame];
     }
     if (prepare_before_ordering) {
       [CATransaction commit];
+      if (window->screenshot_window) {
+        [CATransaction flush];
+      }
+    }
+    if (!window->closed && window->screenshot_window && !window->nonactivating) {
+      arm_screenshot_focus_handoff(window);
+      wox_darwin_log_window_state("editor_shown", window, [NSString stringWithFormat:@"firstResponderView=%d", window->window.firstResponder == window->view ? 1 : 0]);
     }
     wox_darwin_note_main_phase("show_end");
   });
@@ -3184,6 +3315,7 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window) {
     if (wox_darwin_pending_focus_panel == window) {
       wox_darwin_pending_focus_panel = NULL;
     }
+    window->screenshot_focus_reclaim_until_ns = 0;
     // AppKit may report a key panel as active even while another app is frontmost.
     BOOL was_wox_frontmost = (!window->focus_without_activation && NSApp.isActive) ||
                              is_current_darwin_application(NSWorkspace.sharedWorkspace.frontmostApplication);
@@ -4591,6 +4723,7 @@ int32_t wox_darwin_window_close(WoxDarwinWindow *window) {
     if (wox_darwin_pending_focus_panel == window) {
       wox_darwin_pending_focus_panel = NULL;
     }
+    window->screenshot_focus_reclaim_until_ns = 0;
     window->context = 0;
     clear_previous_active_app(window);
     if (was_active && context != 0) {
@@ -5690,6 +5823,42 @@ int32_t wox_darwin_test_accessory_deactivation_guard(void) {
   return 0;
 }
 
+int32_t wox_darwin_test_screenshot_focus_reclaim_guard(void) {
+  uint64_t base_ns = 1000000000ULL;
+  uint64_t until_ns = base_ns + wox_darwin_screenshot_focus_reclaim_ttl_ns;
+  if (!wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 123)) {
+    return 1;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, until_ns, 0, false, 0, 123, 123)) {
+    return 2;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, wox_darwin_screenshot_focus_max_reclaims, false, 0, 123, 123)) {
+    return 3;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, true, 0, 123, 123)) {
+    return 4;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 1, 123, 123)) {
+    return 5;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 456)) {
+    return 6;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, true, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 123)) {
+    return 7;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, true, true, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 123)) {
+    return 8;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(true, false, false, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 123)) {
+    return 9;
+  }
+  if (wox_darwin_can_reclaim_screenshot_focus(false, false, true, false, until_ns, base_ns + 10ULL * 1000000ULL, 0, false, 0, 123, 123)) {
+    return 10;
+  }
+  return 0;
+}
+
 void wox_darwin_dispatch_sync(dispatch_block_t block) {
   run_on_main_sync(block);
 }
@@ -5726,4 +5895,31 @@ uint64_t wox_darwin_window_show_inactive(WoxDarwinWindow *window) {
     window->nonactivating = previous;
   });
   return epoch;
+}
+
+// Assert keyboard focus on an already-visible window without re-rendering its frame.
+int32_t wox_darwin_window_focus(WoxDarwinWindow *window) {
+  if (window == NULL) return -1;
+  __block int32_t result = 0;
+  run_on_main_sync(^{
+    if (window->closed) {
+      result = -1;
+      return;
+    }
+    if (!window->visible || window->nonactivating) {
+      return;
+    }
+    if (window->screenshot_window) {
+      [window->window orderFrontRegardless];
+    }
+    focus_darwin_window(window, !window->screenshot_window);
+    if (!window->closed && window->window.isKeyWindow) {
+      emit_focus(window, true);
+    }
+    if (!window->closed && window->screenshot_window) {
+      arm_screenshot_focus_handoff(window);
+      wox_darwin_log_window_state("editor_shown", window, [NSString stringWithFormat:@"firstResponderView=%d", window->window.firstResponder == window->view ? 1 : 0]);
+    }
+  });
+  return result;
 }

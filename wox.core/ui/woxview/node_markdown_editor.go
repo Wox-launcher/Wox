@@ -484,7 +484,9 @@ func (s *markdownEditorState) visualCaret(source string, offset int, sourceRuns 
 	if markdownRunsHaveParagraphGap(sourceRuns) != markdownRunsHaveParagraphGap(destRuns) {
 		return 0, false
 	}
-	lineHeight := t.Scaled(20) * s.Zoom
+	// markdownEditorBaseLineHeight is 1.5x the 14px base body size, matching Obsidian's --line-height-normal.
+	const markdownEditorBaseLineHeight = float32(21)
+	lineHeight := t.Scaled(markdownEditorBaseLineHeight) * s.Zoom
 	style := s.EditorStyle()
 	style.Size = t.Scaled(style.Size)
 	layout, ok := component.TextFieldCaretLayoutAt(source, offset, window, style, width, lineHeight, sourceRuns)
@@ -497,7 +499,7 @@ func (s *markdownEditorState) visualCaret(source string, offset int, sourceRuns 
 
 func markdownRunsHaveParagraphGap(runs []component.TextFieldRichRun) bool {
 	for _, run := range runs {
-		if run.BlockGap > 0 {
+		if run.BlockGap > 0 || run.BlockGapBefore > 0 {
 			return true
 		}
 	}
@@ -517,7 +519,8 @@ func (s *markdownEditorState) body(width, height float32, revealCaret, findRevea
 	c := s.config
 	t := c.host.Theme
 	pad := s.editorContentPadding(t)
-	line := t.Scaled(20) * s.Zoom
+	const markdownEditorBaseLineHeight = float32(21)
+	line := t.Scaled(markdownEditorBaseLineHeight) * s.Zoom
 	label := c.translate(c.props.Label)
 	query, target := s.currentFind()
 	sourceFind := &component.TextFieldFind{Query: query}

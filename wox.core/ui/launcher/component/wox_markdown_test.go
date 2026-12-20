@@ -54,15 +54,19 @@ func TestMarkdownUsesSharedDocumentDecorations(t *testing.T) {
 	if marker.Role != woxui.AccessibilityRoleCheckBox || !marker.Checked || !marker.Disabled {
 		t.Fatalf("task marker semantics = %#v, want disabled checked checkbox", marker)
 	}
-	if painter, ok := marker.Child.(woxwidget.Painter); !ok || painter.Width != documentCheckboxWidth(12) || painter.Height != 18 {
-		t.Fatalf("task marker = %#v, want shared document checkbox", marker.Child)
+	if painter, ok := marker.Child.(woxwidget.Painter); !ok || painter.Width != documentCheckboxWidth(12) || painter.Height != 15 {
+		t.Fatalf("task marker = %#v, want shared document checkbox with line height 15", marker.Child)
 	}
 	body := row.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Wrap)
 	if text := body.Children[0].(woxwidget.Text); text.Color != theme.TextSecondary || !text.Strike {
 		t.Fatalf("completed task text = %#v, want muted %#v with strikethrough", text, theme.TextSecondary)
 	}
 	bullet := renderMarkdownBlock(ParseMarkdown("- item").blocks[0], MarkdownProps{Theme: theme}, 300, new(int), new(int)).(woxwidget.Flex)
-	bulletMarker := bullet.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Text)
+	bulletAlign := bullet.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Align)
+	if bulletAlign.Vertical != 0.5 || bulletAlign.Height != 15 {
+		t.Fatalf("bullet align = %#v, want Vertical=0.5 Height=15", bulletAlign)
+	}
+	bulletMarker := bulletAlign.Child.(woxwidget.Text)
 	if bulletMarker.Value != "•" || bulletMarker.Color != DocumentListMarkerColor {
 		t.Fatalf("list marker = %#v, want fixed #1379D2", bulletMarker)
 	}
@@ -74,6 +78,71 @@ func TestMarkdownUsesSharedDocumentDecorations(t *testing.T) {
 	rule := renderMarkdownBlock(document.blocks[2], MarkdownProps{Theme: theme}, 300, new(int), new(int)).(woxwidget.Painter)
 	if rule.Width != 300 || rule.Height != documentRuleHeight {
 		t.Fatalf("rule = %.0fx%.0f, want shared full-width rule", rule.Width, rule.Height)
+	}
+}
+
+func TestMarkdownListAlignsMarkersWithFirstLine(t *testing.T) {
+	theme := ControlTheme{
+		Focus:         woxui.Color{R: 30, G: 120, B: 220, A: 255},
+		BodyText:      woxui.Color{R: 230, G: 230, B: 230, A: 255},
+		TextSecondary: woxui.Color{R: 140, G: 140, B: 140, A: 255},
+	}
+	for _, fontSize := range []float32{12, 16} {
+		props := MarkdownProps{ID: "md", FontSize: fontSize, Theme: theme, Window: &woxui.Window{}}
+
+		taskList := renderMarkdownBlock(ParseMarkdown("- [ ] task").blocks[0], props, 300, new(int), new(int)).(woxwidget.Flex)
+		taskRow := taskList.Children[0].(woxwidget.Flex)
+		taskMarkerContainer := taskRow.Children[0].(woxwidget.Container)
+		if taskMarkerContainer.Padding != (woxwidget.Insets{}) {
+			t.Fatalf("fontSize=%g task marker padding = %#v, want zero", fontSize, taskMarkerContainer.Padding)
+		}
+		taskField := taskRow.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Stateful).Widget.(TextFieldProps)
+		if taskField.TextAlignmentY != 0.5 {
+			t.Fatalf("fontSize=%g task field TextAlignmentY = %g, want 0.5", fontSize, taskField.TextAlignmentY)
+		}
+		taskPainter := taskMarkerContainer.Child.(woxwidget.Semantics).Child.(woxwidget.Painter)
+		if taskPainter.Height != taskField.LineHeight {
+			t.Fatalf("fontSize=%g task checkbox height = %g, want body line height %g", fontSize, taskPainter.Height, taskField.LineHeight)
+		}
+
+		bulletList := renderMarkdownBlock(ParseMarkdown("- bullet").blocks[0], props, 300, new(int), new(int)).(woxwidget.Flex)
+		bulletRow := bulletList.Children[0].(woxwidget.Flex)
+		bulletContainer := bulletRow.Children[0].(woxwidget.Container)
+		if bulletContainer.Padding != (woxwidget.Insets{}) {
+			t.Fatalf("fontSize=%g bullet marker padding = %#v, want zero", fontSize, bulletContainer.Padding)
+		}
+		bulletField := bulletRow.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Stateful).Widget.(TextFieldProps)
+		if bulletField.TextAlignmentY != 0.5 {
+			t.Fatalf("fontSize=%g bullet field TextAlignmentY = %g, want 0.5", fontSize, bulletField.TextAlignmentY)
+		}
+		bulletAlign := bulletContainer.Child.(woxwidget.Align)
+		if bulletAlign.Height != bulletField.LineHeight || bulletAlign.Vertical != 0.5 {
+			t.Fatalf("fontSize=%g bullet align = %#v, want Height=%g Vertical=0.5", fontSize, bulletAlign, bulletField.LineHeight)
+		}
+
+		orderedList := renderMarkdownBlock(ParseMarkdown("1. ordered").blocks[0], props, 300, new(int), new(int)).(woxwidget.Flex)
+		orderedRow := orderedList.Children[0].(woxwidget.Flex)
+		orderedContainer := orderedRow.Children[0].(woxwidget.Container)
+		if orderedContainer.Padding != (woxwidget.Insets{}) {
+			t.Fatalf("fontSize=%g ordered marker padding = %#v, want zero", fontSize, orderedContainer.Padding)
+		}
+		orderedField := orderedRow.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Stateful).Widget.(TextFieldProps)
+		if orderedField.TextAlignmentY != 0.5 {
+			t.Fatalf("fontSize=%g ordered field TextAlignmentY = %g, want 0.5", fontSize, orderedField.TextAlignmentY)
+		}
+		orderedAlign := orderedContainer.Child.(woxwidget.Align)
+		if orderedAlign.Height != orderedField.LineHeight || orderedAlign.Vertical != 0.5 {
+			t.Fatalf("fontSize=%g ordered align = %#v, want Height=%g Vertical=0.5", fontSize, orderedAlign, orderedField.LineHeight)
+		}
+	}
+
+	headingProps := MarkdownProps{ID: "md", FontSize: 12, Theme: theme, Window: &woxui.Window{}}
+	headingList := renderMarkdownBlock(ParseMarkdown("- # Heading").blocks[0], headingProps, 300, new(int), new(int)).(woxwidget.Flex)
+	headingRow := headingList.Children[0].(woxwidget.Flex)
+	headingField := headingRow.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Stateful).Widget.(TextFieldProps)
+	headingAlign := headingRow.Children[0].(woxwidget.Container).Child.(woxwidget.Align)
+	if headingAlign.Height != headingField.LineHeight || headingAlign.Vertical != 0.5 {
+		t.Fatalf("heading list marker align = %#v, want Height=%g Vertical=0.5", headingAlign, headingField.LineHeight)
 	}
 }
 
@@ -538,6 +607,49 @@ func TestChatMarkdownStartsWithoutSelection(t *testing.T) {
 	}
 }
 
+func TestMarkdownShiftClickSelectsAcrossParagraphs(t *testing.T) {
+	var selection MarkdownSelection
+	props := MarkdownProps{
+		ID: "md", Document: ParseMarkdown("First paragraph\n\nMiddle paragraph\n\nLast paragraph"),
+		Width: 300, Window: &woxui.Window{},
+		Theme: ControlTheme{BodyText: woxui.Color{R: 220, A: 255}, TextSelectionBackground: woxui.Color{B: 180, A: 255}},
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		selection.Reset()
+		props.Selection = &selection
+		return WoxMarkdown(props)
+	})
+	defer host.Dispose()
+	host.AttachServices(&hotkeyRecorderHostServices{})
+	frame := func() {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 300, Height: 160}, PixelSize: woxui.PixelSize{Width: 300, Height: 160}, Scale: 1})
+	}
+	frame()
+
+	first, ok := host.BoundsForKey("md-text-1")
+	if !ok {
+		t.Fatal("first paragraph bounds missing")
+	}
+	last, ok := host.BoundsForKey("md-text-3")
+	if !ok {
+		t.Fatal("last paragraph bounds missing")
+	}
+	start := woxui.Point{X: first.X + first.Width - 2, Y: first.Y + 5}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: start})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: start})
+	frame()
+
+	end := woxui.Point{X: last.X + last.Width - 2, Y: last.Y + 5}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: end, Modifiers: woxui.KeyModifierShift})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: end})
+	frame()
+
+	const want = "\nMiddle paragraph\nLast paragraph"
+	if got := selection.SelectedText(); got != want {
+		t.Fatalf("cross-paragraph Shift+Click selected %q, want %q", got, want)
+	}
+}
+
 // TestChatMarkdownDragCopyAndClear exercises the real pointer, scrolling and paint paths.
 func TestChatMarkdownDragCopyAndClear(t *testing.T) {
 	provider := &memoryClipboard{}
@@ -718,5 +830,140 @@ func TestMarkdownTableRowExpandsForWrappedMultiLineCells(t *testing.T) {
 	}
 	if scroll.Height != headerCell.Height+bodyCell.Height {
 		t.Fatalf("table scroll height = %v, want %v", scroll.Height, headerCell.Height+bodyCell.Height)
+	}
+}
+
+func TestWoxMarkdownScalesHeadingsAndAddsTopGap(t *testing.T) {
+	document := ParseMarkdown("# H1\n\n## H2\n\nbody\n\n### H3")
+	root := WoxMarkdown(MarkdownProps{
+		ID:       "md",
+		Document: document,
+		Width:    300,
+		FontSize: 14,
+		BlockGap: 10,
+	}).(woxwidget.Flex)
+	if len(root.Children) != 4 {
+		t.Fatalf("children = %d, want 4", len(root.Children))
+	}
+	h1 := root.Children[0].(woxwidget.Wrap)
+	if size := h1.Children[0].(woxwidget.Text).Style.Size; size != 22 {
+		t.Fatalf("h1 font size = %v, want 22", size)
+	}
+	// Consecutive heading stays unwrapped.
+	h2 := root.Children[1].(woxwidget.Wrap)
+	if size := h2.Children[0].(woxwidget.Text).Style.Size; size != 18 {
+		t.Fatalf("h2 font size = %v, want 18", size)
+	}
+	// Heading after paragraph gets extra top padding.
+	h3Container, ok := root.Children[3].(woxwidget.Container)
+	if !ok || h3Container.Padding.Top != 5 {
+		t.Fatalf("h3 wrapper = %#v, want Container with Top=5", root.Children[3])
+	}
+	h3 := h3Container.Child.(woxwidget.Wrap)
+	if size := h3.Children[0].(woxwidget.Text).Style.Size; size != 16 {
+		t.Fatalf("h3 font size = %v, want 16", size)
+	}
+}
+
+type countingMarkdownMeasurer struct {
+	calls int
+}
+
+func (m *countingMarkdownMeasurer) MeasureText(value string, style woxui.TextStyle) (woxui.TextMetrics, error) {
+	m.calls++
+	return woxui.TextMetrics{Size: woxui.Size{Width: float32(len([]rune(value))) * 7, Height: style.Size + 4}}, nil
+}
+
+func TestMarkdownSelectableTextLayoutCachesAndInvalidates(t *testing.T) {
+	cache := newMarkdownLayoutCache()
+	measurer := &countingMarkdownMeasurer{}
+	style := woxui.TextStyle{Size: 12}
+	rich := []TextFieldRichRun{{Start: 0, End: 5, Style: style}}
+	value := "Hello world"
+
+	lines1, h1 := markdownSelectableTextLayout(cache, 1, value, rich, style, 200, measurer, "Inter", nil)
+	firstCalls := measurer.calls
+	if firstCalls == 0 {
+		t.Fatal("expected initial layout to measure text")
+	}
+
+	lines2, h2 := markdownSelectableTextLayout(cache, 1, value, rich, style, 200, measurer, "Inter", nil)
+	if measurer.calls != firstCalls {
+		t.Fatalf("cache hit re-measured text: calls %d -> %d", firstCalls, measurer.calls)
+	}
+	if len(lines1) != len(lines2) || h1 != h2 {
+		t.Fatalf("cached layout mismatch: (%d, %v) vs (%d, %v)", len(lines1), h1, len(lines2), h2)
+	}
+
+	markdownSelectableTextLayout(cache, 1, value, rich, style, 120, measurer, "Inter", nil)
+	if measurer.calls == firstCalls {
+		t.Fatal("width change did not invalidate cached layout")
+	}
+	afterWidth := measurer.calls
+
+	markdownSelectableTextLayout(cache, 1, value, rich, woxui.TextStyle{Size: 14}, 120, measurer, "Inter", nil)
+	if measurer.calls == afterWidth {
+		t.Fatal("font size change did not invalidate cached layout")
+	}
+	afterSize := measurer.calls
+
+	markdownSelectableTextLayout(cache, 1, value, rich, woxui.TextStyle{Size: 14}, 120, measurer, "Menlo", nil)
+	if measurer.calls == afterSize {
+		t.Fatal("font family change did not invalidate cached layout")
+	}
+}
+
+func TestTextFieldRichSegmentsFastPathsMatchFallback(t *testing.T) {
+	base := woxui.TextStyle{Size: 12}
+	bold := woxui.TextStyle{Size: 12, Weight: woxui.FontWeightSemibold}
+
+	empty := textFieldRichSegments(2, 6, base, nil)
+	if len(empty) != 1 || empty[0].Start != 2 || empty[0].End != 6 || empty[0].Style != base {
+		t.Fatalf("empty runs = %+v", empty)
+	}
+
+	single := textFieldRichSegments(2, 6, base, []TextFieldRichRun{{Start: 0, End: 10, Style: bold}})
+	if len(single) != 1 || single[0].Start != 2 || single[0].End != 6 || single[0].Style != bold {
+		t.Fatalf("single covering run = %+v", single)
+	}
+
+	sorted := []TextFieldRichRun{
+		{Start: 1, End: 3, Style: bold},
+		{Start: 5, End: 8, Style: bold},
+	}
+	got := textFieldRichSegments(0, 10, base, sorted)
+	if len(got) != 5 || got[0].Start != 0 || got[0].End != 1 || got[1].Start != 1 || got[1].End != 3 ||
+		got[2].Start != 3 || got[2].End != 5 || got[3].Start != 5 || got[3].End != 8 || got[4].Start != 8 || got[4].End != 10 {
+		t.Fatalf("sorted non-overlapping = %+v", got)
+	}
+	if got[0].Style != base || got[1].Style != bold || got[2].Style != base || got[3].Style != bold || got[4].Style != base {
+		t.Fatalf("sorted styles = %+v", got)
+	}
+}
+
+func TestWoxMarkdownScrollPassesRepaintDebugVerify(t *testing.T) {
+	props := MarkdownProps{
+		ID:       "md-verify",
+		Width:    320,
+		Window:   &woxui.Window{},
+		Document: ParseMarkdown(strings.Repeat("Paragraph with **bold** text.\n\n- Item one\n- Item two\n\n", 8)),
+		Theme:    ControlTheme{BodyText: woxui.Color{R: 220, G: 220, B: 220, A: 255}},
+	}
+	var selection MarkdownSelection
+	offset := float32(0)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		selection.Reset()
+		props.Selection = &selection
+		return woxwidget.ScrollView{Width: 320, Height: 180, Offset: offset, Child: WoxMarkdown(props)}
+	})
+	defer host.Dispose()
+	host.AttachServices(&hotkeyRecorderHostServices{})
+	host.SetRepaintDebugMode(woxwidget.RepaintDebugVerify)
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 320, Height: 180}, PixelSize: woxui.PixelSize{Width: 320, Height: 180}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+	offset = 80
+	host.Frame(&woxui.DisplayList{}, frame)
+	if diagnostics := host.Snapshot().Diagnostics; len(diagnostics) > 0 {
+		t.Fatalf("RepaintDebugVerify diagnostics: %v", diagnostics)
 	}
 }

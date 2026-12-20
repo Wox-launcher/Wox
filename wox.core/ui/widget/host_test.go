@@ -1289,6 +1289,36 @@ func TestHostDispatchesPositionedDoubleAndTripleTap(t *testing.T) {
 	}
 }
 
+func TestHostShiftClickSelectionSkipsTapAndDoubleTap(t *testing.T) {
+	var starts, ends, taps, doubleTaps int
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		return Gesture{
+			ID:               "shift-select",
+			OnSelectionStart: func(woxui.Point, woxui.KeyModifiers) { starts++ },
+			OnSelectionEnd:   func() { ends++ },
+			OnTapAt:          func(woxui.Point) { taps++ },
+			OnDoubleTapAt:    func(woxui.Point) { doubleTaps++ },
+			Child:            Container{Width: 100, Height: 20},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+
+	point := woxui.Point{X: 10, Y: 10}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+	// Shift+Click at the same point (even if Shift is released before PointerUp) must not fire tap or double-tap.
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point, Modifiers: woxui.KeyModifierShift})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+
+	if starts != 2 || ends != 2 {
+		t.Fatalf("selection lifecycle = starts %d ends %d, want 2 and 2", starts, ends)
+	}
+	if taps != 1 || doubleTaps != 0 {
+		t.Fatalf("tap counts = single %d double %d, want 1 and 0", taps, doubleTaps)
+	}
+}
+
 func TestHostMultiTapRequiresNearbyClicks(t *testing.T) {
 	var taps, doubleTaps int
 	host := NewHost(func(frame woxui.FrameInfo) Widget {
@@ -1773,6 +1803,58 @@ func TestHostOverlayClearsWhenOwnerUnmounts(t *testing.T) {
 	}
 	if baseTaps != 1 {
 		t.Fatalf("base taps = %d, want 1 after overlay cleared from the hit-test tree", baseTaps)
+	}
+}
+
+func TestHostPassiveAndInteractiveOverlay(t *testing.T) {
+	showOwner := true
+	host := NewHost(func(frame woxui.FrameInfo) Widget {
+		if !showOwner {
+			return Container{Width: 100, Height: 40}
+		}
+		return Focusable{Key: "owner-tip", Child: Container{Width: 100, Height: 40}}
+	})
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+
+	token := host.SetPassiveOverlay("owner-tip", Container{Width: 40, Height: 20})
+	if !host.HasOverlay() {
+		t.Fatal("passive overlay must report HasOverlay() == true")
+	}
+	if host.HasInteractiveOverlay() {
+		t.Fatal("passive overlay must report HasInteractiveOverlay() == false")
+	}
+
+	// Replacing a passive overlay with an interactive one marks it interactive.
+	interactiveToken := host.SetOverlay("owner-tip", Container{Width: 40, Height: 20})
+	if !host.HasOverlay() || !host.HasInteractiveOverlay() {
+		t.Fatal("interactive overlay must report both HasOverlay and HasInteractiveOverlay true")
+	}
+
+	// Replacing back with a passive overlay clears the interactive flag.
+	passiveToken := host.SetPassiveOverlay("owner-tip", Container{Width: 40, Height: 20})
+	if !host.HasOverlay() || host.HasInteractiveOverlay() {
+		t.Fatal("replacing interactive overlay with passive overlay must clear HasInteractiveOverlay")
+	}
+	host.ClearOverlay("owner-tip", token)
+	if !host.HasOverlay() {
+		t.Fatal("clear with stale token must keep current passive overlay")
+	}
+	host.ClearOverlay("owner-tip", interactiveToken)
+	if !host.HasOverlay() {
+		t.Fatal("clear with stale interactive token must keep current passive overlay")
+	}
+	host.ClearOverlay("owner-tip", passiveToken)
+	if host.HasOverlay() || host.HasInteractiveOverlay() {
+		t.Fatal("clear must reset both HasOverlay and HasInteractiveOverlay")
+	}
+
+	// Unmounting the owner clears a passive overlay cleanly.
+	host.SetPassiveOverlay("owner-tip", Container{Width: 40, Height: 20})
+	showOwner = false
+	renderTestFrame(host)
+	if host.HasOverlay() || host.HasInteractiveOverlay() {
+		t.Fatal("unmounting owner must reset both HasOverlay and HasInteractiveOverlay")
 	}
 }
 

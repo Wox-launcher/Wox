@@ -64,7 +64,7 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 	key := widget.Key(string(p.Key) + "/trigger")
 	show := func(anchor ui.Rect) {
 		s.anchor, s.viewport, s.dirty = anchor, ctx.HostFrameSize(), false
-		s.token = ctx.SetHostOverlay(key, widget.AnchoredOverlay{Anchor: anchor, Gap: p.Theme.Scaled(4), Margin: p.Theme.Scaled(8),
+		s.token = ctx.SetPassiveHostOverlay(key, widget.AnchoredOverlay{Anchor: anchor, Gap: p.Theme.Scaled(4), Margin: p.Theme.Scaled(8),
 			Child: widget.Constrained{MaxWidth: p.Theme.Scaled(400), Child: widget.Container{
 				Floating: true, Color: p.Theme.Surface, BorderColor: p.Theme.Border, BorderWidth: 1, Radius: p.Theme.Scaled(8),
 				Padding: widget.Insets{Left: p.Theme.Scaled(8), Right: p.Theme.Scaled(8), Top: p.Theme.Scaled(8), Bottom: p.Theme.Scaled(8)},

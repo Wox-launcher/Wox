@@ -188,3 +188,5 @@ func (w *platformWindow) close() error {
 func platformConfigureSoftwareRendering(bool) {}
 
 func (w *platformWindow) showInactive() (FocusEpoch, error) { return 0, ErrPlatformUnsupported }
+
+func (w *platformWindow) focus() error { return ErrPlatformUnsupported }

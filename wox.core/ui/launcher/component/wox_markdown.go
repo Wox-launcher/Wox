@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -16,6 +17,7 @@ import (
 
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
 	"wox/util/markdown"
 )
 
@@ -77,9 +79,89 @@ type markdownTableData struct {
 	headerRows int
 }
 
+var nextMarkdownDocumentRevision atomic.Uint64
+
+type markdownLayoutConfig struct {
+	width      float32
+	fontSize   float32
+	fontFamily string
+	window     *woxui.Window
+}
+
+type markdownTextLayoutKey struct {
+	index      int
+	width      float32
+	fontSize   float32
+	fontFamily string
+	window     *woxui.Window
+}
+
+type markdownTextLayout struct {
+	value      string
+	lines      []textFieldLine
+	lineHeight float32
+}
+
+// markdownLayoutCache retains per-block wrapped lines and line heights for one parsed document.
+// Changing width, base font size, font family, or window clears the previous layout snapshot.
+type markdownLayoutCache struct {
+	config  atomic.Pointer[markdownLayoutConfig]
+	entries *util.HashMap[markdownTextLayoutKey, markdownTextLayout]
+}
+
+func newMarkdownLayoutCache() *markdownLayoutCache {
+	return &markdownLayoutCache{
+		entries: util.NewHashMap[markdownTextLayoutKey, markdownTextLayout](),
+	}
+}
+
+func (c *markdownLayoutCache) prepare(width, fontSize float32, window *woxui.Window) {
+	if c == nil || window == nil {
+		return
+	}
+	cfg := markdownLayoutConfig{width: width, fontSize: fontSize, fontFamily: window.FontFamily(), window: window}
+	if prev := c.config.Load(); prev == nil || *prev != cfg {
+		c.entries.Clear()
+		c.config.Store(&cfg)
+	}
+}
+
 // MarkdownDocument is the reusable parsed representation consumed by WoxMarkdown.
 type MarkdownDocument struct {
-	blocks []markdownBlock
+	revision    uint64
+	hasImages   bool
+	blocks      []markdownBlock
+	layoutCache *markdownLayoutCache
+}
+
+// Revision returns a unique non-zero identifier for parsed documents.
+func (d MarkdownDocument) Revision() uint64 {
+	return d.revision
+}
+
+// HasImages reports whether the document contains any standalone image block.
+func (d MarkdownDocument) HasImages() bool {
+	return d.hasImages
+}
+
+func markdownBlocksHaveImages(blocks []markdownBlock) bool {
+	for _, block := range blocks {
+		switch block.kind {
+		case markdownImage:
+			return true
+		case markdownQuote:
+			if markdownBlocksHaveImages(block.children) {
+				return true
+			}
+		case markdownList:
+			for _, item := range block.items {
+				if markdownBlocksHaveImages(item.blocks) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // MarkdownProps describes one native Markdown document and its external actions.
@@ -116,12 +198,19 @@ type MarkdownProps struct {
 func ParseMarkdown(value string) MarkdownDocument {
 	source := []byte(normalizeMarkdownListIndent(normalizeMarkdownImages(value)))
 	document := markdownParser.Parse(text.NewReader(source))
-	return MarkdownDocument{blocks: parseMarkdownBlocks(document, source, 0)}
+	blocks := parseMarkdownBlocks(document, source, 0)
+	return MarkdownDocument{
+		revision:    nextMarkdownDocumentRevision.Add(1),
+		hasImages:   markdownBlocksHaveImages(blocks),
+		blocks:      blocks,
+		layoutCache: newMarkdownLayoutCache(),
+	}
 }
 
 // WoxMarkdown builds a native Markdown widget tree without a browser surface.
 func WoxMarkdown(props MarkdownProps) woxwidget.Widget {
 	width := max(float32(0), props.Width)
+	props.Document.layoutCache.prepare(width, markdownFontSize(props), props.Window)
 	linkIndex := 0
 	blockGap := props.BlockGap
 	if blockGap <= 0 {
@@ -547,8 +636,21 @@ func safeMarkdownLink(target string) string {
 // renderMarkdownBlocks maps the parsed document to portable widgets.
 func renderMarkdownBlocks(blocks []markdownBlock, props MarkdownProps, width float32, linkIndex, textIndex *int) []woxwidget.Widget {
 	widgets := make([]woxwidget.Widget, 0, len(blocks))
-	for _, block := range blocks {
-		widgets = append(widgets, renderMarkdownBlock(block, props, width, linkIndex, textIndex))
+	blockGap := props.BlockGap
+	if blockGap <= 0 {
+		blockGap = 12
+	}
+	for index, block := range blocks {
+		child := renderMarkdownBlock(block, props, width, linkIndex, textIndex)
+		if index > 0 && block.kind == markdownHeading && blocks[index-1].kind != markdownHeading {
+			// Give non-leading headings extra top spacing so sections read as visually distinct.
+			child = woxwidget.Container{
+				Width:   width,
+				Padding: woxwidget.Insets{Top: markdownHeadingExtraTopGap(block.level, blockGap)},
+				Child:   child,
+			}
+		}
+		widgets = append(widgets, child)
 	}
 	return widgets
 }
@@ -558,7 +660,7 @@ func renderMarkdownBlock(block markdownBlock, props MarkdownProps, width float32
 	fontSize := markdownFontSize(props)
 	switch block.kind {
 	case markdownHeading:
-		return markdownRunsWidget(block.runs, props, width, fontSize, linkIndex, textIndex)
+		return markdownRunsWidget(block.runs, props, width, markdownHeadingFontSize(block.level, fontSize), linkIndex, textIndex)
 	case markdownCode:
 		return markdownCodeWidget(block, props, width, textIndex)
 	case markdownQuote:
@@ -582,6 +684,30 @@ func markdownFontSize(props MarkdownProps) float32 {
 		return props.FontSize
 	}
 	return 12
+}
+
+func markdownHeadingFontSize(level int, base float32) float32 {
+	switch level {
+	case 1:
+		return float32(math.Round(float64(base * 1.57)))
+	case 2:
+		return float32(math.Round(float64(base * 1.29)))
+	case 3:
+		return float32(math.Round(float64(base * 1.14)))
+	default:
+		return base
+	}
+}
+
+func markdownHeadingExtraTopGap(level int, blockGap float32) float32 {
+	switch level {
+	case 1:
+		return blockGap * 1.2
+	case 2:
+		return blockGap * 0.8
+	default:
+		return blockGap * 0.5
+	}
 }
 
 // markdownRunsWidget wraps inline text while retaining native link actions.
@@ -665,7 +791,7 @@ func markdownSelectableRuns(runs []markdownRun, props MarkdownProps, width, font
 		return nil
 	}
 	*textIndex++
-	return markdownSelectableText(fmt.Sprintf("%s-text-%d", markdownSelectableID(props.ID), *textIndex), value, rich, links, props, width, fontSize)
+	return markdownSelectableText(*textIndex, fmt.Sprintf("%s-text-%d", markdownSelectableID(props.ID), *textIndex), value, rich, links, props, width, fontSize)
 }
 
 func markdownSelectableID(id string) string {
@@ -724,15 +850,31 @@ func markdownLinkAt(links []markdownLinkRange, offset int) string {
 	return ""
 }
 
-func markdownSelectableText(id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) woxwidget.Widget {
-	field, _ := markdownSelectableTextWithHeight(id, value, rich, links, props, width, fontSize)
+func markdownSelectableText(ordinal int, id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) woxwidget.Widget {
+	field, _ := markdownSelectableTextWithHeight(ordinal, id, value, rich, links, props, width, fontSize)
 	return field
 }
 
-func markdownSelectableTextWithHeight(id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) (woxwidget.Widget, float32) {
+// markdownSelectableTextLayout reuses cached wrapped lines and line height for unchanged document inputs.
+func markdownSelectableTextLayout(cache *markdownLayoutCache, ordinal int, value string, rich []TextFieldRichRun, style woxui.TextStyle, width float32, measurer textFieldMeasurer, fontFamily string, cacheWindow *woxui.Window) ([]textFieldLine, float32) {
+	if cache != nil && ordinal > 0 {
+		key := markdownTextLayoutKey{index: ordinal, width: width, fontSize: style.Size, fontFamily: fontFamily, window: cacheWindow}
+		if entry, ok := cache.entries.Load(key); ok && entry.value == value {
+			return entry.lines, entry.lineHeight
+		}
+		lines := textFieldRichLines(value, measurer, style, width, true, rich)
+		lineHeight := markdownSelectableLineHeight(value, lines, rich, style, measurer)
+		cache.entries.Store(key, markdownTextLayout{value: value, lines: lines, lineHeight: lineHeight})
+		return lines, lineHeight
+	}
+	lines := textFieldRichLines(value, measurer, style, width, true, rich)
+	lineHeight := markdownSelectableLineHeight(value, lines, rich, style, measurer)
+	return lines, lineHeight
+}
+
+func markdownSelectableTextWithHeight(ordinal int, id, value string, rich []TextFieldRichRun, links []markdownLinkRange, props MarkdownProps, width, fontSize float32) (woxwidget.Widget, float32) {
 	style := woxui.TextStyle{Size: fontSize}
-	lines := textFieldRichLines(value, props.Window, style, width, true, rich)
-	lineHeight := markdownSelectableLineHeight(value, lines, rich, style, props.Window)
+	lines, lineHeight := markdownSelectableTextLayout(props.Document.layoutCache, ordinal, value, rich, style, width, props.Window, props.Window.FontFamily(), props.Window)
 	height := max(lineHeight, float32(max(1, len(lines)))*lineHeight+1)
 	var onTapOffset func(int) bool
 	var cursorAt func(int) woxui.PointerCursor
@@ -751,9 +893,10 @@ func markdownSelectableTextWithHeight(id, value string, rich []TextFieldRichRun,
 	}
 	fieldProps := TextFieldProps{
 		ID: id, Label: value, Width: width, Height: height, Padding: woxwidget.Insets{Bottom: 1},
-		Transparent: true, DisableHover: true, Style: style, RichRuns: rich, LineHeight: lineHeight,
+		Transparent: true, DisableHover: true, Style: style, RichRuns: rich, LineHeight: lineHeight, TextAlignmentY: 0.5,
 		TextColor: props.Theme.BodyText, Value: value, ReadOnly: true, MaxLines: max(8, len(lines)+4),
 		Window: props.Window, Theme: props.Theme, OnTapOffset: onTapOffset, CursorAtOffset: cursorAt,
+		wrapped: textFieldWrap{width: width, lines: lines},
 	}
 	if props.Selection != nil {
 		field := props.Selection.field(id, value)
@@ -843,7 +986,7 @@ func markdownCodeWidget(block markdownBlock, props MarkdownProps, width float32,
 	}}}
 	if props.Window != nil && textIndex != nil {
 		rich := []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(code), Style: style, Color: props.Theme.BodyText}}
-		children = append(children, markdownSelectableText(fmt.Sprintf("%s-code-%d", markdownSelectableID(props.ID), index), code, rich, nil, props, innerWidth, style.Size))
+		children = append(children, markdownSelectableText(index, fmt.Sprintf("%s-code-%d", markdownSelectableID(props.ID), index), code, rich, nil, props, innerWidth, style.Size))
 	} else {
 		layout := woxwidget.LayoutTextBlock(props.Window, code, style, innerWidth, 0, 17)
 		children = append(children, woxwidget.TextBlock{Value: code, Width: innerWidth, Height: layout.Size.Height, Layout: &layout, Style: style, LineHeight: 17, Color: props.Theme.BodyText})
@@ -862,25 +1005,51 @@ func documentListMarkerWidth(marker string) float32 {
 	return max(float32(24), float32(len([]rune(marker)))*8+8)
 }
 
+// markdownListFirstLineHeight reads the rendered first-line height so list markers center with the body text.
+func markdownListFirstLineHeight(blocks []woxwidget.Widget, itemBlocks []markdownBlock, fontSize float32) float32 {
+	if len(blocks) > 0 {
+		if stateful, ok := blocks[0].(woxwidget.Stateful); ok {
+			if fieldProps, ok := stateful.Widget.(TextFieldProps); ok && fieldProps.LineHeight > 0 {
+				return fieldProps.LineHeight
+			}
+		}
+	}
+	if len(itemBlocks) > 0 && itemBlocks[0].kind == markdownHeading {
+		fontSize = markdownHeadingFontSize(itemBlocks[0].level, fontSize)
+	}
+	return max(float32(15), fontSize+3)
+}
+
 // markdownListWidget preserves nested blocks inside one row per list item.
 func markdownListWidget(block markdownBlock, props MarkdownProps, width float32, linkIndex, textIndex *int) woxwidget.Widget {
 	rows := make([]woxwidget.Widget, 0, len(block.items))
 	for _, item := range block.items {
+		fontSize := markdownFontSize(props)
 		markerWidth := documentListMarkerWidth(item.marker)
-		marker := woxwidget.Widget(woxwidget.Text{Value: item.marker, Style: woxui.TextStyle{Size: markdownFontSize(props), Weight: woxui.FontWeightSemibold}, Color: DocumentListMarkerColor})
 		itemProps := props
 		if item.task {
-			fontSize := markdownFontSize(props)
 			markerWidth = documentCheckboxWidth(fontSize) + 4
-			marker = woxwidget.Semantics{Role: woxui.AccessibilityRoleCheckBox, Label: item.label, Checked: item.checked, Disabled: true, Child: documentCheckbox(fontSize, 18, DocumentListMarkerColor, item.checked)}
 			if item.checked {
 				itemProps.Theme.BodyText = props.Theme.TextSecondary
 				itemProps.strikeText = true
 			}
 		}
+		bodyWidth := max(float32(0), width-markerWidth)
+		bodyChildren := renderMarkdownBlocks(item.blocks, itemProps, bodyWidth, linkIndex, textIndex)
+		lineHeight := markdownListFirstLineHeight(bodyChildren, item.blocks, fontSize)
+		var marker woxwidget.Widget
+		if item.task {
+			marker = woxwidget.Semantics{Role: woxui.AccessibilityRoleCheckBox, Label: item.label, Checked: item.checked, Disabled: true, Child: documentCheckbox(fontSize, lineHeight, DocumentListMarkerColor, item.checked)}
+		} else {
+			marker = woxwidget.Align{
+				Width: markerWidth, Height: lineHeight, Horizontal: 0, Vertical: 0.5,
+				Child: woxwidget.Text{Value: item.marker, Style: woxui.TextStyle{Size: fontSize, Weight: woxui.FontWeightSemibold}, Color: DocumentListMarkerColor},
+			}
+		}
+		// Both marker and text center inside the first line's lineHeight without manual top padding.
 		rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: []woxwidget.Widget{
-			woxwidget.Container{Width: markerWidth, Padding: woxwidget.Insets{Top: 1}, Child: marker},
-			woxwidget.Container{Width: max(float32(0), width-markerWidth), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7, Children: renderMarkdownBlocks(item.blocks, itemProps, max(float32(0), width-markerWidth), linkIndex, textIndex)}},
+			woxwidget.Container{Width: markerWidth, Child: marker},
+			woxwidget.Container{Width: bodyWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7, Children: bodyChildren}},
 		}})
 	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7, Children: rows}
@@ -929,7 +1098,7 @@ func markdownTableWidget(table markdownTableData, props MarkdownProps, width flo
 			if props.Window != nil && textIndex != nil && strings.TrimSpace(value) != "" {
 				*textIndex++
 				rich := []TextFieldRichRun{{Start: 0, End: utf8.RuneCountInString(value), Style: style, Color: props.Theme.BodyText}}
-				cellText, cellHeight = markdownSelectableTextWithHeight(fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, nil, props, cellWidthInner, style.Size)
+				cellText, cellHeight = markdownSelectableTextWithHeight(*textIndex, fmt.Sprintf("%s-cell-%d", markdownSelectableID(props.ID), *textIndex), value, rich, nil, props, cellWidthInner, style.Size)
 			} else {
 				lineHeight := max(float32(18), fontSize+6)
 				layout := woxwidget.LayoutTextBlock(props.Window, value, style, cellWidthInner, 0, lineHeight)
@@ -1133,6 +1302,14 @@ func (s *MarkdownSelection) extend(position woxui.Point) {
 	point := woxui.Point{X: position.X - target.bounds.X + target.padding.Left, Y: position.Y - target.bounds.Y + target.padding.Top}
 	focusAt := target.hitTest(point)
 	if s.focus == target && target.controller.State().Selection.Focus == focusAt {
+		return
+	}
+	s.extendTo(target, focusAt)
+}
+
+// extendTo updates the selection range from the retained anchor field to focusAt inside target.
+func (s *MarkdownSelection) extendTo(target *markdownSelectionField, focusAt int) {
+	if s.anchor == nil || target == nil {
 		return
 	}
 	s.focus = target

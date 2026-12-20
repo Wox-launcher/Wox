@@ -2,6 +2,7 @@ package pluginwindow
 
 import (
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"wox/plugin"
@@ -160,5 +161,53 @@ func TestFocusableOverlayPresentationPreservesTopmostAndRole(t *testing.T) {
 	}
 	if role != ui.WindowRoleUtility || !boolValue(options.Focusable, false) || !boolValue(options.Topmost, false) {
 		t.Fatalf("unexpected focusable overlay options: role=%v options=%+v", role, options)
+	}
+}
+
+func TestSessionHandleKeyCloseShortcuts(t *testing.T) {
+	primary := ui.KeyModifierControl
+	if runtime.GOOS == "darwin" {
+		primary = ui.KeyModifierMeta
+	}
+
+	s := &session{}
+	closed := 0
+	closeWindow := func() error {
+		closed++
+		return nil
+	}
+
+	if !s.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary, Down: true}, closeWindow) || closed != 1 {
+		t.Fatalf("expected primary+w to close window once, closed=%d", closed)
+	}
+	if !s.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary, Down: true, Repeat: true}, closeWindow) || closed != 1 {
+		t.Fatalf("expected repeated primary+w to be consumed without closing again, closed=%d", closed)
+	}
+	if s.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary, Down: false}, closeWindow) || closed != 1 {
+		t.Fatalf("expected key up primary+w not to close window, closed=%d", closed)
+	}
+	if s.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary, Down: true, Composing: true}, closeWindow) || closed != 1 {
+		t.Fatalf("expected composing primary+w not to close window, closed=%d", closed)
+	}
+	if s.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary | ui.KeyModifierShift, Down: true}, closeWindow) || closed != 1 {
+		t.Fatalf("expected primary+shift+w not to close window, closed=%d", closed)
+	}
+	if s.handleKey(ui.KeyEvent{Key: ",", Modifiers: primary, Down: true}, closeWindow) || closed != 1 {
+		t.Fatalf("expected primary+, not to close window, closed=%d", closed)
+	}
+	if !s.handleKey(ui.KeyEvent{Key: ui.KeyEscape, Down: true}, closeWindow) || closed != 2 {
+		t.Fatalf("expected escape to close window, closed=%d", closed)
+	}
+	if s.handleKey(ui.KeyEvent{Key: ui.KeyEscape, Down: true, Composing: true}, closeWindow) || closed != 2 {
+		t.Fatalf("expected composing escape not to close window, closed=%d", closed)
+	}
+
+	no := false
+	nonClosable := &session{options: plugin.WindowOptions{Closable: &no}}
+	if nonClosable.handleKey(ui.KeyEvent{Key: "w", Modifiers: primary, Down: true}, closeWindow) || closed != 2 {
+		t.Fatalf("expected primary+w not to close non-closable window, closed=%d", closed)
+	}
+	if nonClosable.handleKey(ui.KeyEvent{Key: ui.KeyEscape, Down: true}, closeWindow) || closed != 2 {
+		t.Fatalf("expected escape not to close non-closable window, closed=%d", closed)
 	}
 }

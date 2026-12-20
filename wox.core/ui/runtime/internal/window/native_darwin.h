@@ -102,6 +102,7 @@ int32_t wox_darwin_test_large_image_admission(void);
 int32_t wox_darwin_window_set_window_chrome(WoxDarwinWindow *window, int32_t custom, float radius);
 
 uint64_t wox_darwin_window_show_inactive(WoxDarwinWindow *window);
+int32_t wox_darwin_window_focus(WoxDarwinWindow *window);
 
 int32_t wox_darwin_window_begin_opacity(WoxDarwinWindow *window, float x, float y, float width, float height, float opacity, int32_t backdrop);
 int32_t wox_darwin_window_end_opacity(WoxDarwinWindow *window);
@@ -112,5 +113,6 @@ int32_t wox_darwin_test_opacity(uint8_t *pixels, int32_t size, float scale, floa
 int32_t wox_darwin_test_edge_fade(uint8_t *pixels, int32_t size, float scale, float top, float bottom);
 int32_t wox_darwin_test_render_layer_drops_transitions(void);
 int32_t wox_darwin_test_accessory_deactivation_guard(void);
+int32_t wox_darwin_test_screenshot_focus_reclaim_guard(void);
 
 #endif

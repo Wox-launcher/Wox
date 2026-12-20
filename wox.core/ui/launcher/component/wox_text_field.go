@@ -24,6 +24,8 @@ type textFieldLine struct {
 	end    int
 	text   string
 	indent float32
+	// gapBefore is space above this visual line. Soft-wrapped continuation lines stay at 0.
+	gapBefore float32
 	// gapAfter is space below this visual line. Soft-wrapped lines stay at 0.
 	gapAfter float32
 	// box replaces the field line height when set. Zero keeps the normal line box.
@@ -78,6 +80,9 @@ type TextFieldRichRun struct {
 	PaintLineGutter func(displayList *woxui.DisplayList, bounds woxui.Rect)
 	// HangingIndent keeps later soft-wrapped lines aligned with the first glyph after this run.
 	HangingIndent bool
+	// BlockGapBefore adds space above the visual line that starts at Start.
+	// Wrapped continuation lines keep normal vertical spacing.
+	BlockGapBefore float32
 	// BlockGap adds space after the visual line that ends at End.
 	// Lines wrapped inside the run keep the normal line box.
 	BlockGap float32
@@ -335,6 +340,10 @@ type textFieldState struct {
 	dragPostFrame       func(func())
 	handleDragging      bool
 	handleDragLocalY    float32
+	// latest* retain the current frame's dynamic callbacks and limits for cached read-only boundaries.
+	latestContext   woxwidget.StateContext
+	latestProps     TextFieldProps
+	latestMaxScroll float32
 }
 
 // InitState creates fallback controller and focus objects when the caller does not supply them.
@@ -362,8 +371,9 @@ func (s *textFieldState) DidUpdateWidget(context woxwidget.StateContext, oldWidg
 		}
 	}
 	if s.overlayToken != 0 && (newProps.ReadOnly != oldProps.ReadOnly || newProps.Protected != oldProps.Protected || newProps.Disabled != oldProps.Disabled) {
+		captured := newProps
 		context.PostFrame(func() {
-			s.refreshContextMenuIfStale(context, newProps, s.overlayOwner, s.menuActionRunner)
+			s.refreshContextMenuIfStale(context, captured, s.overlayOwner, s.menuActionRunner)
 		})
 	}
 }
@@ -440,6 +450,72 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 	props.verticalOffset = s.verticalOffset
 	props.Controller = nil
 	props.FocusNode = nil
+	hoverEnabled := !props.Disabled && !props.DisableHover
+	props.hovered = s.hovered && hoverEnabled && !props.Focused
+	rawProps := widget.(TextFieldProps)
+	if props.ReadOnly && props.OnDismissRun == nil && props.TrailingHandle == nil && props.Paint == nil && props.Find == nil &&
+		!props.Protected && props.OnHoverOffset == nil && props.OnHoverAt == nil && props.OnFocusChange == nil &&
+		props.OnSetValue == nil && !textFieldRunsHaveCustomPaint(props.RichRuns) {
+		s.latestContext = context
+		s.latestProps = rawProps
+		s.latestMaxScroll = maximumVerticalOffset
+		s.menuActionRunner = s.runReadOnlyContextAction
+		props.Style = style
+		props.LineHeight = s.lineHeight
+		props.handleDragging = s.handleDragging
+		props.handleDragLocalY = s.handleDragLocalY
+		fontFamily := ""
+		if props.Window != nil {
+			fontFamily = props.Window.FontFamily()
+		}
+		boundaryProps := readOnlyTextFieldBoundaryProps{
+			id:                props.ID,
+			label:             props.Label,
+			hint:              props.Hint,
+			fontFamily:        fontFamily,
+			width:             props.Width,
+			height:            height,
+			radius:            props.Radius,
+			lineHeight:        s.lineHeight,
+			borderWidth:       props.BorderWidth,
+			textAlignmentY:    props.TextAlignmentY,
+			verticalOffset:    s.verticalOffset,
+			padding:           padding,
+			focusRingOutsets:  props.FocusRingOutsets,
+			background:        props.Background,
+			borderColor:       props.BorderColor,
+			textColor:         props.TextColor,
+			focusRingColor:    props.FocusRingColor,
+			transparent:       props.Transparent,
+			disabled:          props.Disabled,
+			focused:           props.Focused,
+			caretActive:       props.caretActive,
+			hovered:           props.hovered,
+			paintSelection:    props.PaintSelection,
+			autofocus:         props.Autofocus,
+			fixedViewport:     props.FixedViewport,
+			maxLines:          s.maxLines,
+			style:             style,
+			theme:             props.Theme,
+			realState:         realState,
+			displayState:      displayState,
+			richRuns:          props.RichRuns,
+			wrapped:           props.wrapped,
+			measurer:          props.textMeasurer(),
+			window:            props.Window,
+			hasTapOffset:      rawProps.OnTapOffset != nil,
+			hasCursorAtOffset: rawProps.CursorAtOffset != nil,
+			hasOnKey:          rawProps.OnKey != nil,
+			markdownSelection: props.markdownSelection,
+			state:             s,
+		}
+		return woxwidget.Boundary[readOnlyTextFieldBoundaryProps]{
+			Key:   woxwidget.Key(props.ID + "-boundary"),
+			Label: "text-field:" + props.ID,
+			Props: boundaryProps,
+			Build: buildReadOnlyTextFieldBoundary,
+		}
+	}
 	invalidate := func() { context.Invalidate() }
 	ownerKey := woxwidget.Key(props.ID)
 	s.overlayOwner = ownerKey
@@ -631,6 +707,13 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 			offset = snapped
 		}
 		if modifiers&woxui.KeyModifierShift != 0 {
+			if field := props.markdownSelection; field != nil && field.owner.anchor != nil && field.owner.anchor != field {
+				field.owner.extendTo(field, offset)
+				field.owner.dragging = true
+				notifyTextFieldSelectionChanged(widget.(TextFieldProps), s.controller.State().Selection)
+				invalidate()
+				return
+			}
 			s.selectionAnchor = s.controller.State().Selection.Anchor
 			s.controller.SetSelection(s.selectionAnchor, offset)
 			applyExpandedTextFieldAtomicSelection(s.controller, s.atomicTokens, s.selectionAnchor, offset)
@@ -889,7 +972,7 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 		}
 		return nil
 	}
-	hoverEnabled := !props.Disabled && !props.DisableHover
+	hoverEnabled = !props.Disabled && !props.DisableHover
 	props.hovered = s.hovered && hoverEnabled && !props.Focused
 	reportHover := widget.(TextFieldProps).OnHoverAt
 	if hoverEnabled || reportHover != nil || props.OnDismissRun != nil {
@@ -964,6 +1047,432 @@ func (s *textFieldState) Dispose() {
 		s.focusAttachment.Detach()
 		s.focusAttachment = nil
 	}
+}
+
+type readOnlyTextFieldBoundaryProps struct {
+	id, label, hint, fontFamily string
+	width, height, radius       float32
+	lineHeight, borderWidth     float32
+	textAlignmentY              float32
+	verticalOffset              float32
+	padding, focusRingOutsets   woxwidget.Insets
+	background, borderColor     woxui.Color
+	textColor, focusRingColor   woxui.Color
+	transparent, disabled       bool
+	focused, caretActive        bool
+	hovered, paintSelection     bool
+	autofocus, fixedViewport    bool
+	maxLines                    int
+	style                       woxui.TextStyle
+	theme                       ControlTheme
+	realState                   woxui.TextEditingState
+	displayState                woxui.TextEditingState
+	richRuns                    []TextFieldRichRun
+	wrapped                     textFieldWrap
+	measurer                    textFieldMeasurer
+	window                      *woxui.Window
+	hasTapOffset                bool
+	hasCursorAtOffset           bool
+	hasOnKey                    bool
+	markdownSelection           *markdownSelectionField
+	state                       *textFieldState `boundary:"stable"`
+}
+
+func (p readOnlyTextFieldBoundaryProps) Equal(other readOnlyTextFieldBoundaryProps) bool {
+	return p.id == other.id &&
+		p.label == other.label &&
+		p.hint == other.hint &&
+		p.fontFamily == other.fontFamily &&
+		p.width == other.width &&
+		p.height == other.height &&
+		p.radius == other.radius &&
+		p.lineHeight == other.lineHeight &&
+		p.borderWidth == other.borderWidth &&
+		p.textAlignmentY == other.textAlignmentY &&
+		p.verticalOffset == other.verticalOffset &&
+		p.padding == other.padding &&
+		p.focusRingOutsets == other.focusRingOutsets &&
+		p.background == other.background &&
+		p.borderColor == other.borderColor &&
+		p.textColor == other.textColor &&
+		p.focusRingColor == other.focusRingColor &&
+		p.transparent == other.transparent &&
+		p.disabled == other.disabled &&
+		p.focused == other.focused &&
+		p.caretActive == other.caretActive &&
+		p.hovered == other.hovered &&
+		p.paintSelection == other.paintSelection &&
+		p.autofocus == other.autofocus &&
+		p.fixedViewport == other.fixedViewport &&
+		p.maxLines == other.maxLines &&
+		p.style == other.style &&
+		equalControlTheme(p.theme, other.theme) &&
+		p.realState == other.realState &&
+		p.displayState == other.displayState &&
+		p.wrapped.width == other.wrapped.width &&
+		equalTextFieldLines(p.wrapped.lines, other.wrapped.lines) &&
+		p.measurer == other.measurer &&
+		p.window == other.window &&
+		p.hasTapOffset == other.hasTapOffset &&
+		p.hasCursorAtOffset == other.hasCursorAtOffset &&
+		p.hasOnKey == other.hasOnKey &&
+		p.markdownSelection == other.markdownSelection &&
+		equalTextFieldRichRuns(p.richRuns, other.richRuns)
+}
+
+func equalControlTheme(a, b ControlTheme) bool {
+	a.ScrollbarThumbColor, b.ScrollbarThumbColor = nil, nil
+	a.ScrollbarThumbHoverColor, b.ScrollbarThumbHoverColor = nil, nil
+	a.ScrollbarThumbActiveColor, b.ScrollbarThumbActiveColor = nil, nil
+	a.ScrollbarWidth, b.ScrollbarWidth = nil, nil
+	a.ScrollbarHoverWidth, b.ScrollbarHoverWidth = nil, nil
+	a.ScrollbarBorderRadius, b.ScrollbarBorderRadius = nil, nil
+	if a != b {
+		return false
+	}
+	return true
+}
+
+func equalTextFieldLines(a, b []textFieldLine) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 || &a[0] == &b[0] {
+		return true
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func textFieldRunsHaveCustomPaint(runs []TextFieldRichRun) bool {
+	for i := range runs {
+		if runs[i].Paint != nil || runs[i].OnSelectionPaint != nil || runs[i].DecoratePaint != nil || runs[i].PaintLineGutter != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func equalTextFieldRichRuns(a, b []TextFieldRichRun) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		left, right := a[i], b[i]
+		if left.Paint != nil || right.Paint != nil || left.OnSelectionPaint != nil || right.OnSelectionPaint != nil ||
+			left.DecoratePaint != nil || right.DecoratePaint != nil || left.PaintLineGutter != nil || right.PaintLineGutter != nil {
+			return false
+		}
+		if left.Start != right.Start || left.End != right.End || left.Style != right.Style ||
+			left.Color != right.Color || left.HasColor != right.HasColor || left.LineInset != right.LineInset ||
+			left.Underline != right.Underline || left.Strike != right.Strike || left.Background != right.Background ||
+			left.Advance != right.Advance || left.HideText != right.HideText ||
+			left.Dismissible != right.Dismissible || left.ChipEditable != right.ChipEditable ||
+			left.ChipLabel != right.ChipLabel || left.ChipIcon != right.ChipIcon ||
+			left.LineGutter != right.LineGutter || left.LineGutterWidth != right.LineGutterWidth ||
+			left.HangingIndent != right.HangingIndent || left.BlockGapBefore != right.BlockGapBefore ||
+			left.BlockGap != right.BlockGap || left.LineBox != right.LineBox {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *textFieldState) readOnlyCopySelection() bool {
+	original := s.latestProps
+	if original.Protected {
+		return true
+	}
+	provider := currentClipboard()
+	if provider == nil {
+		return false
+	}
+	selected := s.controller.SelectedText()
+	if field := original.markdownSelection; field != nil {
+		if documentSelected := field.owner.SelectedText(); documentSelected != "" {
+			selected = documentSelected
+		}
+	}
+	if selected != "" {
+		if err := provider.WriteText(selected); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *textFieldState) readOnlyNotifySelection() {
+	if field := s.latestProps.markdownSelection; field != nil {
+		field.owner.selectField(field, s.controller.State().Selection.Anchor)
+	}
+	notifyTextFieldSelectionChanged(s.latestProps, s.controller.State().Selection)
+	s.refreshContextMenuIfStale(s.latestContext, s.latestProps, s.overlayOwner, s.runReadOnlyContextAction)
+}
+
+func (s *textFieldState) runReadOnlyContextAction(action textFieldContextAction) {
+	s.latestContext.ClearHostOverlay(s.overlayOwner, s.overlayToken)
+	s.overlayToken = 0
+	original := s.latestProps
+	en := computeTextFieldMenuEnablement(original, s.controller.State())
+	switch action {
+	case textFieldContextCopy:
+		if !en.canCopy {
+			return
+		}
+		if original.OnCopy != nil && original.OnCopy() {
+			break
+		}
+		_ = s.readOnlyCopySelection()
+	case textFieldContextSelectAll:
+		if !en.canSelectAll {
+			return
+		}
+		if original.OnSelectAll != nil && original.OnSelectAll() {
+			break
+		}
+		s.controller.SelectAll()
+		s.readOnlyNotifySelection()
+	default:
+		return
+	}
+	s.latestContext.Invalidate()
+}
+
+// buildReadOnlyTextFieldBoundary constructs a cached read-only field subtree purely from Boundary props.
+// Dynamic callbacks delegate through p.state so cached nodes stay connected to the latest frame props.
+func buildReadOnlyTextFieldBoundary(p readOnlyTextFieldBoundaryProps) woxwidget.Widget {
+	s := p.state
+	ownerKey := woxwidget.Key(p.id)
+	closeContextMenu := func() {
+		s.latestContext.ClearHostOverlay(ownerKey, s.overlayToken)
+		s.overlayToken = 0
+	}
+	props := TextFieldProps{
+		ID:                p.id,
+		Label:             p.label,
+		Hint:              p.hint,
+		Width:             p.width,
+		Height:            p.height,
+		Radius:            p.radius,
+		LineHeight:        p.lineHeight,
+		BorderWidth:       p.borderWidth,
+		TextAlignmentY:    p.textAlignmentY,
+		Padding:           p.padding,
+		FocusRingOutsets:  p.focusRingOutsets,
+		Background:        p.background,
+		BorderColor:       p.borderColor,
+		TextColor:         p.textColor,
+		FocusRingColor:    p.focusRingColor,
+		Transparent:       p.transparent,
+		Disabled:          p.disabled,
+		DisableHover:      true,
+		Focused:           p.focused,
+		caretActive:       p.caretActive,
+		hovered:           p.hovered,
+		PaintSelection:    p.paintSelection,
+		Autofocus:         p.autofocus,
+		FixedViewport:     p.fixedViewport,
+		ReadOnly:          true,
+		MaxLines:          p.maxLines,
+		Style:             p.style,
+		Theme:             p.theme,
+		RichRuns:          p.richRuns,
+		editingState:      p.displayState,
+		wrapped:           p.wrapped,
+		Measurer:          p.measurer,
+		Window:            p.window,
+		verticalOffset:    p.verticalOffset,
+		markdownSelection: p.markdownSelection,
+	}
+	if p.measurer == p.window {
+		props.Measurer = nil
+	}
+	if p.hasTapOffset {
+		props.OnTapOffset = func(offset int) bool {
+			if fn := s.latestProps.OnTapOffset; fn != nil {
+				return fn(offset)
+			}
+			return false
+		}
+	}
+	if p.hasCursorAtOffset {
+		props.CursorAtOffset = func(offset int) woxui.PointerCursor {
+			if fn := s.latestProps.CursorAtOffset; fn != nil {
+				return fn(offset)
+			}
+			return woxui.PointerCursorText
+		}
+	}
+	props.onCaret = func(offset int) {
+		s.focusNode.RequestFocus()
+		closeContextMenu()
+		s.controller.SetCaret(offset)
+		s.readOnlyNotifySelection()
+		s.latestContext.Invalidate()
+	}
+	props.onWordSelection = func(offset int) {
+		s.focusNode.RequestFocus()
+		closeContextMenu()
+		s.controller.SelectWordAt(offset)
+		s.readOnlyNotifySelection()
+		s.latestContext.Invalidate()
+	}
+	props.onLineSelection = func(offset int) {
+		s.focusNode.RequestFocus()
+		closeContextMenu()
+		s.controller.SelectLineAt(offset)
+		s.readOnlyNotifySelection()
+		s.latestContext.Invalidate()
+	}
+	props.onSelectionStart = func(offset int, modifiers woxui.KeyModifiers) {
+		s.focusNode.RequestFocus()
+		closeContextMenu()
+		if modifiers&woxui.KeyModifierShift != 0 {
+			if field := s.latestProps.markdownSelection; field != nil && field.owner.anchor != nil && field.owner.anchor != field {
+				field.owner.extendTo(field, offset)
+				field.owner.dragging = true
+				notifyTextFieldSelectionChanged(s.latestProps, s.controller.State().Selection)
+				s.latestContext.Invalidate()
+				return
+			}
+			s.selectionAnchor = s.controller.State().Selection.Anchor
+			s.controller.SetSelection(s.selectionAnchor, offset)
+		} else {
+			s.selectionAnchor = offset
+			s.controller.SetCaret(offset)
+		}
+		s.readOnlyNotifySelection()
+		if field := s.latestProps.markdownSelection; field != nil {
+			field.owner.dragging = true
+		}
+		s.latestContext.Invalidate()
+	}
+	props.onSecondaryTap = func(windowPos woxui.Point) {
+		original := s.latestProps
+		if original.Disabled {
+			return
+		}
+		s.focusNode.RequestFocus()
+		openTextFieldContextMenu(s.latestContext, original, s, ownerKey, windowPos, s.runReadOnlyContextAction)
+	}
+	props.onScroll = func(delta woxui.Point) bool {
+		if s.maxLines <= 1 || s.latestMaxScroll <= 0 || delta.Y == 0 || absFloat32(delta.X) > absFloat32(delta.Y) {
+			return false
+		}
+		next, changed := textFieldScrolledOffset(s.verticalOffset, s.latestMaxScroll, delta.Y)
+		if !changed {
+			return false
+		}
+		s.verticalOffset = next
+		s.latestContext.Invalidate()
+		return true
+	}
+	props.onSelectionExtendAt = func(position woxui.Point) {
+		s.focusNode.RequestFocus()
+		original := s.latestProps
+		fieldPadding := original.Padding
+		if fieldPadding == (woxwidget.Insets{}) {
+			fieldPadding = woxwidget.Insets{Left: 12, Top: 9, Right: 12, Bottom: 7}
+		}
+		if field := original.markdownSelection; field != nil {
+			field.owner.extend(woxui.Point{X: field.bounds.X + position.X - fieldPadding.Left, Y: field.bounds.Y + position.Y - fieldPadding.Top})
+			return
+		}
+		local := woxui.Point{X: max(float32(0), position.X-fieldPadding.Left), Y: position.Y - fieldPadding.Top}
+		s.dragScrollWindow = original.textMeasurer()
+		s.dragProtected = original.Protected
+		s.dragInvalidate = func() { s.latestContext.Invalidate() }
+		s.dragNotifySelect = s.readOnlyNotifySelection
+		s.dragScrollMaxOff = s.latestMaxScroll
+		if s.maxLines > 1 && !original.FixedViewport {
+			if local.Y < 0 {
+				s.dragScrollEdge = local.Y
+			} else if local.Y > s.innerHeight {
+				s.dragScrollEdge = local.Y - s.innerHeight
+			} else {
+				s.dragScrollEdge = 0
+				s.stopDragScroll()
+			}
+			s.dragScrollLocal = local
+			if s.dragScrollEdge != 0 {
+				s.scheduleDragScroll(s.latestContext)
+			}
+			local.Y = max(float32(0), min(s.innerHeight, local.Y))
+		} else {
+			s.dragScrollEdge = 0
+			s.stopDragScroll()
+		}
+		s.applyDragSelectionAt(local)
+	}
+	props.onSelectionEnd = func() {
+		s.stopDragScroll()
+		if field := s.latestProps.markdownSelection; field != nil {
+			field.owner.dragging = false
+		}
+	}
+	props.OnKey = func(event woxui.KeyEvent) bool {
+		original := s.latestProps
+		if original.Disabled {
+			return false
+		}
+		if event.Down && event.Key == woxui.KeyEscape && s.latestContext.HasHostOverlay() && s.latestContext.HostOverlayOwner() == ownerKey {
+			closeContextMenu()
+			return true
+		}
+		wordDeletion := event.Modifiers.HasWordModifier() && (event.Key == woxui.KeyBackspace || event.Key == woxui.KeyDelete)
+		if event.Down && !event.Composing && (event.Modifiers.HasPrimary() || wordDeletion) {
+			switch event.Key {
+			case woxui.Key("a"):
+				if original.OnSelectAll != nil && original.OnSelectAll() {
+					return true
+				}
+				s.controller.SelectAll()
+				s.readOnlyNotifySelection()
+				s.latestContext.Invalidate()
+				return true
+			case woxui.Key("c"):
+				if original.OnCopy != nil && original.OnCopy() {
+					return true
+				}
+				return s.readOnlyCopySelection()
+			case woxui.Key("x"):
+				if event.Modifiers&woxui.KeyModifierShift != 0 {
+					break
+				}
+				return true
+			case woxui.Key("v"), woxui.Key("z"), woxui.Key("y"), woxui.KeyBackspace, woxui.KeyDelete:
+				return true
+			}
+		}
+		if event.Down && !event.Composing {
+			switch event.Key {
+			case woxui.KeyArrowLeft, woxui.KeyArrowRight, woxui.KeyArrowUp, woxui.KeyArrowDown,
+				woxui.KeyHome, woxui.KeyEnd, woxui.KeyPageUp, woxui.KeyPageDown:
+				handled, _ := handleTextFieldControllerKey(s.controller, s.maxLines, p.wrapped.lines, s.innerHeight, original.textMeasurer(), s.style, s.innerWidth, s.maxLines > 1, event)
+				if handled {
+					s.readOnlyNotifySelection()
+					s.latestContext.Invalidate()
+					return true
+				}
+			}
+		}
+		if original.OnKey != nil {
+			return original.OnKey(event)
+		}
+		return false
+	}
+	return buildWoxTextField(
+		props,
+		p.realState,
+		s.readOnlyCopySelection,
+		func() bool { return true },
+		func() bool { return true },
+		s.runReadOnlyContextAction,
+	)
 }
 
 func (s *textFieldState) stopDragScroll() {
@@ -1350,8 +1859,10 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 		if _, _, action, ok := dismissHit(position); ok && action.isButton() {
 			return
 		}
-		if offset, hit := glyphHitAt(position); hit && props.CursorAtOffset != nil && props.CursorAtOffset(offset) != woxui.PointerCursorText {
-			return
+		if modifiers&woxui.KeyModifierShift == 0 {
+			if offset, hit := glyphHitAt(position); hit && props.CursorAtOffset != nil && props.CursorAtOffset(offset) != woxui.PointerCursorText {
+				return
+			}
 		}
 		props.onSelectionStart(offsetAt(position), modifiers)
 	}, OnSelectionExtend: func(position woxui.Point) {
@@ -1805,6 +2316,7 @@ func applyTextFieldBlockGaps(lines []textFieldLine, runs []TextFieldRichRun) []t
 		return lines
 	}
 	for index := range lines {
+		lines[index].gapBefore = textFieldBlockGapBefore(lines[index], runs)
 		lines[index].gapAfter = textFieldBlockGapAfter(lines[index], runs)
 		lines[index].box = textFieldLineBox(lines[index], runs)
 		for _, run := range runs {
@@ -1838,11 +2350,21 @@ func textFieldLineBox(line textFieldLine, runs []TextFieldRichRun) float32 {
 
 func textFieldRunsHaveBlockGap(runs []TextFieldRichRun) bool {
 	for _, run := range runs {
-		if run.BlockGap > 0 {
+		if run.BlockGap > 0 || run.BlockGapBefore > 0 {
 			return true
 		}
 	}
 	return false
+}
+
+func textFieldBlockGapBefore(line textFieldLine, runs []TextFieldRichRun) float32 {
+	gap := float32(0)
+	for _, run := range runs {
+		if run.BlockGapBefore > gap && line.start == run.Start && line.end >= run.Start {
+			gap = run.BlockGapBefore
+		}
+	}
+	return gap
 }
 
 func textFieldBlockGapAfter(line textFieldLine, runs []TextFieldRichRun) float32 {
@@ -1868,7 +2390,7 @@ type textFieldLineLayout struct {
 func textFieldLayoutLines(lines []textFieldLine, lineHeight float32) textFieldLineLayout {
 	layout := textFieldLineLayout{count: len(lines), lineHeight: lineHeight, total: float32(len(lines)) * lineHeight}
 	for _, line := range lines {
-		if line.gapAfter > 0 || line.box > 0 {
+		if line.gapBefore > 0 || line.gapAfter > 0 || line.box > 0 {
 			layout.spaced = true
 			break
 		}
@@ -1879,15 +2401,24 @@ func textFieldLayoutLines(lines []textFieldLine, lineHeight float32) textFieldLi
 	layout.tops = make([]float32, len(lines))
 	layout.boxes = make([]float32, len(lines))
 	y := float32(0)
+	prevGapAfter := float32(0)
 	for index, line := range lines {
 		height := lineHeight
 		if line.box > 0 {
 			height = max(line.box, lineHeight)
 		}
+		// Collapse adjacent vertical margins like CSS so a paragraph gap and a heading top gap do not stack.
+		if index == 0 {
+			y += line.gapBefore
+		} else {
+			y += max(prevGapAfter, line.gapBefore)
+		}
 		layout.tops[index] = y
 		layout.boxes[index] = height
-		y += height + line.gapAfter
+		y += height
+		prevGapAfter = line.gapAfter
 	}
+	y += prevGapAfter
 	layout.total = y
 	return layout
 }
@@ -1901,7 +2432,7 @@ func (layout textFieldLineLayout) box(index int) float32 {
 }
 
 func (layout textFieldLineLayout) top(index int) float32 {
-	if index <= 0 {
+	if index < 0 {
 		return 0
 	}
 	if !layout.spaced {
@@ -2454,6 +2985,56 @@ func textFieldRichSegments(start, end int, base woxui.TextStyle, richRuns []Text
 	if start >= end {
 		return nil
 	}
+	if len(richRuns) == 0 {
+		return []TextFieldRichRun{{Start: start, End: end, Style: base}}
+	}
+	if len(richRuns) == 1 && richRuns[0].Start <= start && richRuns[0].End >= end {
+		segment := richRuns[0]
+		segment.Start = start
+		segment.End = end
+		if segment.Style.Size <= 0 {
+			segment.Style = base
+		}
+		return []TextFieldRichRun{segment}
+	}
+	sortedNonOverlapping := true
+	for index, run := range richRuns {
+		if run.Start > run.End || (index > 0 && run.Start < richRuns[index-1].End) {
+			sortedNonOverlapping = false
+			break
+		}
+	}
+	if sortedNonOverlapping {
+		segments := make([]TextFieldRichRun, 0, min(len(richRuns)+1, 8))
+		cursor := start
+		for _, run := range richRuns {
+			if run.End <= cursor {
+				continue
+			}
+			if run.Start >= end {
+				break
+			}
+			if run.Start > cursor {
+				segments = append(segments, TextFieldRichRun{Start: cursor, End: run.Start, Style: base})
+			}
+			segStart := max(cursor, run.Start)
+			segEnd := min(end, run.End)
+			if segStart < segEnd {
+				segment := run
+				segment.Start = segStart
+				segment.End = segEnd
+				if segment.Style.Size <= 0 {
+					segment.Style = base
+				}
+				segments = append(segments, segment)
+				cursor = segEnd
+			}
+		}
+		if cursor < end {
+			segments = append(segments, TextFieldRichRun{Start: cursor, End: end, Style: base})
+		}
+		return segments
+	}
 	boundaries := []int{start, end}
 	for _, run := range richRuns {
 		if run.End > start && run.Start < end {
@@ -2640,6 +3221,11 @@ func textFieldCompositionRichRuns(state woxui.TextEditingState, richRuns []TextF
 		case run.End <= start:
 			adjusted = append(adjusted, run)
 		case run.Start >= end:
+			if run.Start == start && run.BlockGapBefore > 0 {
+				// Preserve the heading's top gap when IME composition starts at its first rune.
+				adjusted = append(adjusted, TextFieldRichRun{Start: start, End: start, LineBox: run.LineBox, BlockGapBefore: run.BlockGapBefore})
+				run.BlockGapBefore = 0
+			}
 			run.Start += delta
 			run.End += delta
 			adjusted = append(adjusted, run)
@@ -2647,12 +3233,14 @@ func textFieldCompositionRichRuns(state woxui.TextEditingState, richRuns []TextF
 			if run.Start < start {
 				left := run
 				left.End = start
+				left.BlockGap = 0
 				adjusted = append(adjusted, left)
 			}
 			if run.End > end {
 				right := run
 				right.Start = compositionEnd
 				right.End += delta
+				right.BlockGapBefore = 0
 				adjusted = append(adjusted, right)
 			}
 		}

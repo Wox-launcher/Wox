@@ -12,10 +12,10 @@ import (
 )
 
 const (
-	markdownTableCellHeight    = float32(32)
-	markdownTableMinCell       = float32(120)
-	markdownTableToolbarHeight = float32(28)
-	markdownTableToolbarGap    = float32(4)
+	markdownTableCellHeight           = float32(32)
+	markdownTableMinCell              = float32(120)
+	markdownFloatingToolbarGap        = float32(6)
+	markdownFloatingToolbarButtonSize = float32(26)
 )
 
 // MarkdownTableActionLabels holds already-translated table structure commands.
@@ -100,13 +100,9 @@ func WoxMarkdownTable(props MarkdownTableProps) woxwidget.Widget {
 		Width: props.Width, Height: gridHeight, ContentWidth: contentWidth, Horizontal: true, KeepVisible: visible,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows},
 	})
-	var child woxwidget.Widget = grid
-	if toolbar := markdownTableToolbar(props); toolbar != nil {
-		child = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: markdownTableToolbarGap, Children: []woxwidget.Widget{toolbar, grid}}
-	}
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(props.ID), AutomationID: props.ID, Role: woxui.AccessibilityRoleGroup, Label: "Table",
-		Child: child,
+		Child: grid,
 	}
 }
 
@@ -115,30 +111,48 @@ func markdownTableHasActions(props MarkdownTableProps) bool {
 		props.Actions.OnDeleteRow != nil && props.Actions.OnDeleteColumn != nil && props.Actions.OnDeleteTable != nil
 }
 
-func markdownTableBlockHeight(table markdowndoc.Table, zoom float32, actions bool) float32 {
-	height := float32(max(1, len(table.Rows))) * markdownTableRowHeight(zoom)
-	if actions {
-		height += markdownTableToolbarGap + markdownTableToolbarHeight
-	}
-	return height
+func markdownTableBlockHeight(table markdowndoc.Table, zoom float32) float32 {
+	return float32(max(1, len(table.Rows))) * markdownTableRowHeight(zoom)
 }
 
-func markdownTableToolbar(props MarkdownTableProps) woxwidget.Widget {
-	if !markdownTableHasActions(props) {
-		return nil
+// markdownFloatingToolbarCapsule frames contextual block actions in a compact floating pill.
+func markdownFloatingToolbarCapsule(theme ControlTheme, leading []woxwidget.Widget, trailing woxwidget.Widget) woxwidget.Widget {
+	background := theme.Surface
+	if background.A == 0 {
+		background = theme.InputBackground
 	}
-	if !props.Focused {
-		// Keep the same 28-unit slot while idle so revealing the bar does not push the grid down.
-		return woxwidget.Container{Width: props.Width, Height: markdownTableToolbarHeight}
+	if background.A == 0 {
+		background = theme.Background
+	}
+	border := theme.Border
+	if border.A == 0 {
+		border = withAlpha(theme.TextSecondary, 90)
+	}
+	children := []woxwidget.Widget{
+		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 2, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: leading},
+		woxwidget.Container{Width: 1, Height: 16, Color: border},
+		trailing,
+	}
+	return woxwidget.Container{
+		Floating: true, Color: background, BorderColor: border, BorderWidth: 1, Radius: 8,
+		Padding: woxwidget.Insets{Left: 4, Right: 4, Top: 3, Bottom: 3},
+		Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children},
+	}
+}
+
+func markdownTableFloatingToolbar(props MarkdownTableProps) woxwidget.Widget {
+	if !props.Focused || !markdownTableHasActions(props) {
+		return nil
 	}
 	color := props.Theme.TextSecondary
 	if color.A == 0 {
 		color = props.Theme.BodyText
 	}
 	button := func(id, label string, action func()) woxwidget.Widget {
-		return WoxIconButton(IconButtonProps{
-			ID: props.ID + "." + id, Label: label, Icon: FormatGlyph(id, 16, color),
-			Width: markdownTableToolbarHeight, Height: markdownTableToolbarHeight, Radius: 6,
+		buttonID := props.ID + "." + id
+		btn := WoxIconButton(IconButtonProps{
+			ID: buttonID, Label: label, Icon: FormatGlyph(id, 16, color),
+			Width: markdownFloatingToolbarButtonSize, Height: markdownFloatingToolbarButtonSize, Radius: 5,
 			HoverBackground: TitleBarAlpha(color, 20), FocusRingColor: props.Theme.Focus, OnTap: action,
 			OnHoverAt: func(inside bool, bounds woxui.Rect) {
 				if props.Actions.OnHover != nil {
@@ -146,22 +160,17 @@ func markdownTableToolbar(props MarkdownTableProps) woxwidget.Widget {
 				}
 			},
 		})
+		return WoxTooltip(TooltipProps{Key: woxwidget.Key(buttonID + "/hint"), Message: label, Theme: props.Theme, Child: btn})
 	}
 	labels := props.Actions.Labels
-	// SpaceBetween keeps delete on the trailing edge. A Stack+Align pair cannot:
-	// Align without Width fills the stack, so AnchorRight places a full-width child at x=0.
-	return woxwidget.Container{Width: props.Width, Height: markdownTableToolbarHeight, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisSpaceBetween, CrossAxisAlignment: woxwidget.CrossAxisCenter,
-		Children: []woxwidget.Widget{
-			woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				button("table-insert-row", labels.InsertRow, props.Actions.OnInsertRow),
-				button("table-insert-column", labels.InsertColumn, props.Actions.OnInsertColumn),
-				button("table-delete-row", labels.DeleteRow, props.Actions.OnDeleteRow),
-				button("table-delete-column", labels.DeleteColumn, props.Actions.OnDeleteColumn),
-			}},
-			button("table-delete", labels.DeleteTable, props.Actions.OnDeleteTable),
-		},
-	}}
+	leading := []woxwidget.Widget{
+		button("table-insert-row", labels.InsertRow, props.Actions.OnInsertRow),
+		button("table-insert-column", labels.InsertColumn, props.Actions.OnInsertColumn),
+		button("table-delete-row", labels.DeleteRow, props.Actions.OnDeleteRow),
+		button("table-delete-column", labels.DeleteColumn, props.Actions.OnDeleteColumn),
+	}
+	trailing := button("table-delete", labels.DeleteTable, props.Actions.OnDeleteTable)
+	return markdownFloatingToolbarCapsule(props.Theme, leading, trailing)
 }
 
 func markdownTableCellField(props MarkdownTableProps, table markdowndoc.Table, row, column, columns int, cell markdowndoc.TableCell, width float32) woxwidget.Widget {

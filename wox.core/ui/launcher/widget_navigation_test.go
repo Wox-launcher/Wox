@@ -776,15 +776,42 @@ func TestWidgetListPanelShortcuts(t *testing.T) {
 	require.True(t, app.onKey(key("2")))
 	require.Equal(t, "open-c", activated)
 
-	// A closed panel must not bypass the widget shortcut handler's overlay guard.
+	// A closed panel must not bypass the widget shortcut handler's interactive overlay guard,
+	// while a passive hover tooltip must still allow numbered shortcuts and paging.
 	app.actions.hideActionPanel()
+	fixture := &recordingWidgetFixture{actions: make(chan string, 2)}
+	app.services = widgetPreviewTestServices{widgets: fixture}
 	app.host = widget.NewHost(func(ui.FrameInfo) widget.Widget { return widget.Container{} })
 	defer app.host.Dispose()
-	app.host.SetOverlay("menu", widget.Container{})
 	app.querySession.editor = ui.NewTextEditor("")
-	activated = ""
-	app.onKey(key("1"))
-	require.Empty(t, activated)
+	pageKey := func(arrow ui.Key) ui.KeyEvent {
+		return ui.KeyEvent{Key: arrow, Down: true, Modifiers: queryPrimaryModifier() | ui.KeyModifierShift}
+	}
+
+	app.widgets.cards[0].pages.Select(1)
+	app.host.SetOverlay("menu", widget.Container{})
+	require.False(t, app.onKey(key("1")))
+	select {
+	case got := <-fixture.actions:
+		t.Fatalf("interactive overlay must block widget shortcut, got %q", got)
+	default:
+	}
+	// Query editor or result-list fallback may still consume arrow keys; the card must stay on page 1.
+	app.onKey(pageKey(ui.KeyArrowUp))
+	require.Equal(t, 1, app.widgets.cards[0].pages.Index)
+
+	app.host.SetPassiveOverlay("tooltip", widget.Container{})
+	require.True(t, app.onKey(key("1")))
+	select {
+	case got := <-fixture.actions:
+		require.Equal(t, "news:open-c", got)
+	case <-time.After(time.Second):
+		t.Fatal("passive tooltip overlay must not block widget shortcut")
+	}
+	require.True(t, app.onKey(pageKey(ui.KeyArrowUp)))
+	require.Equal(t, 0, app.widgets.cards[0].pages.Index)
+	require.True(t, app.onKey(pageKey(ui.KeyArrowDown)))
+	require.Equal(t, 1, app.widgets.cards[0].pages.Index)
 }
 
 func TestFullWidthChartPagesUseVisibleAction(t *testing.T) {

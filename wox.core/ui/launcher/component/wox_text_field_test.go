@@ -366,6 +366,46 @@ func TestReadOnlyTextFieldAllowsSelectAndCopy(t *testing.T) {
 	}
 }
 
+func TestTextFieldShiftClickExtendsAndKeepsSelection(t *testing.T) {
+	controller := woxwidget.NewTextEditingController("abcdefghij")
+	measurer := &fakeTextMeasurer{charWidth: 10}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return WoxTextField(TextFieldProps{
+			ID: "field", Label: "Field", Width: 200, Height: 40,
+			Padding:    woxwidget.Insets{Left: 0, Top: 0, Right: 0, Bottom: 0},
+			Style:      woxui.TextStyle{Size: 14},
+			Controller: controller,
+			Measurer:   measurer,
+		})
+	})
+	defer host.Dispose()
+	host.AttachServices(&hotkeyRecorderHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 40}, Scale: 1})
+
+	click := func(x float32, modifiers woxui.KeyModifiers) {
+		p := woxui.Point{X: x, Y: 14}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: p, Modifiers: modifiers})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: p})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 40}, Scale: 1})
+	}
+
+	// Default TextField padding applies when Padding is zero (Left: 12, Top: 9).
+	// Click near offset 2 (x = 12 + 20 = 32), then Shift+Click near offset 6 (x = 12 + 60 = 72).
+	click(32, 0)
+	if sel := controller.State().Selection; sel.Anchor != 2 || sel.Focus != 2 {
+		t.Fatalf("initial caret = %#v, want 2..2", sel)
+	}
+	click(72, woxui.KeyModifierShift)
+	if got := controller.SelectedText(); got != "cdef" {
+		t.Fatalf("shift-click selected = %q (sel=%#v), want %q", got, controller.State().Selection, "cdef")
+	}
+	// A second Shift+Click keeps the original anchor (2) and moves focus to offset 8.
+	click(92, woxui.KeyModifierShift)
+	if got := controller.SelectedText(); got != "cdefgh" {
+		t.Fatalf("second shift-click selected = %q (sel=%#v), want %q", got, controller.State().Selection, "cdefgh")
+	}
+}
+
 func TestTextFieldGlyphHitIgnoresEmptySpaceAroundText(t *testing.T) {
 	measurer := &fakeTextMeasurer{charWidth: 10}
 	state := woxui.TextEditingState{Text: "sadf\nmore"}
@@ -411,6 +451,50 @@ func TestTextFieldParagraphGapSeparatesBlocksButNotWrappedLines(t *testing.T) {
 	height := TextFieldVisualHeight("first\nsecond", nil, style, 200, 24, padding, []TextFieldRichRun{{Start: 0, End: 5, BlockGap: 12}})
 	if height != plain+12 {
 		t.Fatalf("spaced height %v, plain %v, want one paragraph gap", height, plain)
+	}
+}
+
+func TestTextFieldBlockGapBeforeCollapsesAndSurvivesComposition(t *testing.T) {
+	style := woxui.TextStyle{Size: 14}
+	// Wrapped heading at start of field, preceded by a top gap and followed by a paragraph gap.
+	value := "abcdefghij\nnext"
+	runs := []TextFieldRichRun{
+		{Start: 0, End: 10, BlockGapBefore: 16, BlockGap: 8},
+		{Start: 11, End: 15, BlockGapBefore: 20},
+	}
+	lines := textFieldRichLines(value, &fakeTextMeasurer{charWidth: 10}, style, 50, true, runs)
+	if len(lines) != 3 {
+		t.Fatalf("lines = %#v, want two wrapped lines plus the next block", lines)
+	}
+	if lines[0].gapBefore != 16 || lines[1].gapBefore != 0 || lines[2].gapBefore != 20 {
+		t.Fatalf("gapBefore = %v %v %v, want top gap only on block start lines", lines[0].gapBefore, lines[1].gapBefore, lines[2].gapBefore)
+	}
+	layout := textFieldLayoutLines(lines, 24)
+	// Line 0 starts at 16, wrapped line 1 at 40, line 2 collapses max(8, 20)=20 -> 64+20=84.
+	if layout.top(0) != 16 || layout.top(1) != 40 || layout.top(2) != 84 || layout.total != 108 {
+		t.Fatalf("tops = %v %v %v total %v, want collapsed margins", layout.top(0), layout.top(1), layout.top(2), layout.total)
+	}
+	if layout.lineIndexAt(4) != 0 || layout.lineIndexAt(70) != 1 || layout.lineIndexAt(78) != 2 {
+		t.Fatalf("gap hit = %d/%d/%d, want closest line", layout.lineIndexAt(4), layout.lineIndexAt(70), layout.lineIndexAt(78))
+	}
+	// IME composition starting at the beginning of a heading preserves its BlockGapBefore.
+	composedStart := textFieldCompositionRichRuns(woxui.TextEditingState{
+		Text:        "Title",
+		Selection:   woxui.TextSelection{Anchor: 0, Focus: 0},
+		Composition: "a",
+	}, []TextFieldRichRun{{Start: 0, End: 5, BlockGapBefore: 20, LineBox: 25}})
+	composedLines := textFieldRichLines("aTitle", nil, style, 200, true, composedStart)
+	if composedLines[0].gapBefore != 20 || composedLines[0].box != 25 {
+		t.Fatalf("composed start gapBefore=%v box=%v, want 20/25", composedLines[0].gapBefore, composedLines[0].box)
+	}
+	// IME composition splitting the middle of a heading clears BlockGapBefore on the right half and BlockGap on the left.
+	composedMid := textFieldCompositionRichRuns(woxui.TextEditingState{
+		Text:        "Title",
+		Selection:   woxui.TextSelection{Anchor: 2, Focus: 2},
+		Composition: "x",
+	}, []TextFieldRichRun{{Start: 0, End: 5, BlockGapBefore: 20, BlockGap: 10}})
+	if len(composedMid) != 2 || composedMid[0].BlockGap != 0 || composedMid[0].BlockGapBefore != 20 || composedMid[1].BlockGapBefore != 0 || composedMid[1].BlockGap != 10 {
+		t.Fatalf("composed mid runs = %#v, want edge gaps kept only on outer halves", composedMid)
 	}
 }
 

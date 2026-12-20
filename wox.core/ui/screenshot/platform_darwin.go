@@ -143,9 +143,19 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 		initialSelection:    &selection,
 		initialWindowSource: windowSource,
 		preloadedWallpaper:  wallpaper,
-		afterShow: func() {
+		showWindow: func(managed *ManagedWindow) error {
+			// Paint and order the editor on screen before removing the native selector panels,
+			// then claim keyboard focus only after the selector closes so macOS does not bounce
+			// non-activating key focus back to the underlying app during handoff.
+			if _, err := managed.ShowInactive(); err != nil {
+				return err
+			}
 			dismissSelection()
+			if err := managed.Window().Focus(); err != nil {
+				return err
+			}
 			util.GetLogger().Debug(context.Background(), fmt.Sprintf("screenshot_toolbar stage=editor_shown editorUs=%d", time.Since(editorStartedAt).Microseconds()))
+			return nil
 		},
 	}
 	if hasCapturedCursor {

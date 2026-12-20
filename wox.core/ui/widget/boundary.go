@@ -74,15 +74,16 @@ func (u dynamicUse) matches(ctx context) bool {
 }
 
 type boundaryState[T BoundaryProps[T]] struct {
-	hasCache     bool
-	props        T
-	constraints  constraints
-	node         *node
-	dynamic      dynamicUse
-	repaints     uint64
-	repaintTimes []time.Time
-	reusedAt     uint64
-	cache        boundaryCache
+	hasCache         bool
+	hasViewportSlots bool
+	props            T
+	constraints      constraints
+	node             *node
+	dynamic          dynamicUse
+	repaints         uint64
+	repaintTimes     []time.Time
+	reusedAt         uint64
+	cache            boundaryCache
 }
 
 type boundaryCache struct {
@@ -199,6 +200,9 @@ func (w boundaryLayout[T]) layout(ctx context, available constraints) *node {
 		if ctx.dynamic != nil {
 			ctx.dynamic.merge(state.dynamic)
 		}
+		if state.hasViewportSlots && ctx.viewportPass != nil {
+			ctx.viewportPass.hasSlots = true
+		}
 		ctx.damage.add(oldBounds, state.node, false)
 		return state.node
 	}
@@ -206,6 +210,10 @@ func (w boundaryLayout[T]) layout(ctx context, available constraints) *node {
 	probe := dynamicUse{}
 	buildContext := ctx
 	buildContext.dynamic = &probe
+	var probeViewport viewportPass
+	if ctx.viewportPass != nil {
+		buildContext.viewportPass = &probeViewport
+	}
 	var result *node
 	if w.boundary.Build == nil {
 		if ctx.elements != nil {
@@ -232,6 +240,12 @@ func (w boundaryLayout[T]) layout(ctx context, available constraints) *node {
 	state.cache.a11yValid = false
 	result.boundary = &state.cache
 	state.dynamic = probe
+	if ctx.viewportPass != nil {
+		state.hasViewportSlots = probeViewport.hasSlots
+		if probeViewport.hasSlots {
+			ctx.viewportPass.hasSlots = true
+		}
+	}
 	state.repaints++
 	if ctx.work != nil {
 		ctx.work.boundaryBuilds++

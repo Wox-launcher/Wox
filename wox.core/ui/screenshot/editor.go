@@ -356,6 +356,7 @@ type screenshotEditorPlatform struct {
 	preloadedWallpaper         *screenshotWallpaperLoad
 	cursorPixel                *Point
 	capturedCursor             *screenshotEditorCapturedCursor
+	showWindow                 func(*ManagedWindow) error
 	afterShow                  func()
 	chromeScale                func(selection Rect) float32
 	desktopPixelOrigin         Point
@@ -538,7 +539,11 @@ func runScreenshotEditor(options ScreenshotOptions, source image.Image, platform
 			}
 		}
 		if openErr == nil {
-			_, openErr = managed.Show()
+			if platform.showWindow != nil {
+				openErr = platform.showWindow(managed)
+			} else {
+				_, openErr = managed.Show()
+			}
 		}
 		if openErr == nil && platform.afterShow != nil {
 			platform.afterShow()

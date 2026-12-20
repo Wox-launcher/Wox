@@ -1813,6 +1813,10 @@ func testDarwinAccessoryDeactivationGuard() int32 {
 	return int32(C.wox_darwin_test_accessory_deactivation_guard())
 }
 
+func testDarwinScreenshotFocusReclaimGuard() int32 {
+	return int32(C.wox_darwin_test_screenshot_focus_reclaim_guard())
+}
+
 // testRenderDarwinMaterial exercises the native renderer without opening a window.
 func testRenderDarwinMaterial(scale float32, alpha uint8, mode int) ([]byte, int) {
 	size := int(96 * scale)
@@ -1849,6 +1853,18 @@ func (w *platformWindow) showInactive() (FocusEpoch, error) {
 		return 0, errors.New("could not show inactive window")
 	}
 	return FocusEpoch(epoch), nil
+}
+
+// focus asserts keyboard focus on an already-visible window without re-rendering it.
+func (w *platformWindow) focus() error {
+	native, err := w.openNative()
+	if err != nil {
+		return err
+	}
+	if C.wox_darwin_window_focus(native) != 0 {
+		return errors.New("could not focus window")
+	}
+	return nil
 }
 
 // testDarwinOpacity reads the native group's offscreen premultiplied RGBA result.

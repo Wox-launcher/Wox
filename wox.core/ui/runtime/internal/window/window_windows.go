@@ -3085,3 +3085,9 @@ func (w *platformWindow) showInactive() (epoch FocusEpoch, err error) {
 	}
 	return
 }
+
+// focus asserts keyboard focus on an already-visible window.
+func (w *platformWindow) focus() error {
+	_, err := w.show()
+	return err
+}

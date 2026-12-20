@@ -171,9 +171,13 @@ func TestProjectMarkdownDocumentKeepsEmptyParagraphFullHeight(t *testing.T) {
 			fields := MarkdownFieldRuns(runs)
 			lines := textFieldRichLines(value, nil, style, 400, true, fields)
 			layout := textFieldLayoutLines(lines, 24)
-			if layout.box(1) != 24 || layout.top(1) != 24+markdownParagraphGap || layout.top(2) != 24+markdownParagraphGap+24 {
+			wantLine2Top := 24 + markdownParagraphGap + 24
+			if tc.next.Type == markdowndoc.BlockHeading2 {
+				wantLine2Top += markdownHeading2GapBefore
+			}
+			if layout.box(1) != 24 || layout.top(1) != 24+markdownParagraphGap || layout.top(2) != wantLine2Top {
 				t.Fatalf("empty line box=%v top1=%v top2=%v, want box=24 top1=%v top2=%v",
-					layout.box(1), layout.top(1), layout.top(2), 24+markdownParagraphGap, 24+markdownParagraphGap+24)
+					layout.box(1), layout.top(1), layout.top(2), 24+markdownParagraphGap, wantLine2Top)
 			}
 
 			caretOffset := utf8.RuneCountInString(tc.first + "\n")
@@ -210,9 +214,10 @@ func TestProjectMarkdownDocumentHeadingLineHeight(t *testing.T) {
 		style := woxui.TextStyle{Size: 14 * scale}
 		value, runs, _ := ProjectMarkdownDocument(document, style, ControlTheme{})
 		lines := textFieldRichLines(value, nil, style, 400, true, MarkdownFieldRuns(runs))
-		layout := textFieldLayoutLines(lines, 20*scale)
-		if layout.box(0) != 28*scale || layout.box(1) != 20*scale {
-			t.Fatalf("scale %v: heading and body boxes = %v, %v", scale, layout.box(0), layout.box(1))
+		layout := textFieldLayoutLines(lines, 21*scale)
+		wantHeadingBox := (22 * scale) * 1.4
+		if layout.box(0) != wantHeadingBox || layout.box(1) != 21*scale {
+			t.Fatalf("scale %v: heading and body boxes = %v, %v (want %v, %v)", scale, layout.box(0), layout.box(1), wantHeadingBox, 21*scale)
 		}
 	}
 }
@@ -254,6 +259,9 @@ func TestProjectMarkdownDocumentSpacesAdjacentParagraphs(t *testing.T) {
 	if gap := markdownDocRunGap(runs, utf8.RuneCountInString("first\nTitle\n• item")); gap != 0 {
 		t.Fatalf("list item gap = %v, want list items to stay compact", gap)
 	}
+	if gap := markdownDocRunGap(runs, utf8.RuneCountInString("first\nTitle\n• item\n• next")); gap != markdownParagraphGap {
+		t.Fatalf("last list item gap = %v, want %v", gap, markdownParagraphGap)
+	}
 	if gap := markdownDocRunGap(runs, utf8.RuneCountInString(value)); gap != 0 {
 		t.Fatalf("last block gap = %v, want 0", gap)
 	}
@@ -261,12 +269,69 @@ func TestProjectMarkdownDocumentSpacesAdjacentParagraphs(t *testing.T) {
 	if gap := markdownDocRunGap(zoomed, utf8.RuneCountInString("first")); gap != markdownParagraphGap*2 {
 		t.Fatalf("zoomed paragraph gap = %v, want %v", gap, markdownParagraphGap*2)
 	}
+	if gap := markdownDocRunGapBefore(zoomed, utf8.RuneCountInString("first\n")); gap != markdownHeading2GapBefore*2 {
+		t.Fatalf("zoomed heading top gap = %v, want %v", gap, markdownHeading2GapBefore*2)
+	}
 	fields := MarkdownFieldRuns(runs)
 	lines := textFieldRichLines(value, nil, woxui.TextStyle{Size: 14}, 400, true, fields)
 	layout := textFieldLayoutLines(lines, 24)
-	// first, Title, two list lines, second. Gaps follow the paragraph and the heading only.
-	if layout.top(1) != 24+markdownParagraphGap || layout.top(2) != 24+markdownParagraphGap+24+markdownParagraphGap {
-		t.Fatalf("paragraph tops = %v %v, want space only between prose blocks", layout.top(1), layout.top(2))
+	// first -> Title collapses max(10, 20)=20; Title (box 18*1.4) -> bullet uses 10; bullets stay tight; last bullet -> second uses 10.
+	headingBox := float32(18) * 1.4
+	wantTitleTop := 24 + markdownHeading2GapBefore
+	wantBulletTop := wantTitleTop + headingBox + markdownParagraphGap
+	wantSecondTop := wantBulletTop + 24 + 24 + markdownParagraphGap
+	if layout.top(1) != wantTitleTop || layout.top(2) != wantBulletTop || layout.top(4) != wantSecondTop {
+		t.Fatalf("tops = %v %v %v, want %v %v %v", layout.top(1), layout.top(2), layout.top(4), wantTitleTop, wantBulletTop, wantSecondTop)
+	}
+}
+
+func TestProjectMarkdownDocumentHeadingTopSpacingRules(t *testing.T) {
+	document := markdowndoc.Document{Blocks: []markdowndoc.Block{
+		{Type: markdowndoc.BlockHeading1, Text: "Top"},
+		{Type: markdowndoc.BlockHeading2, Text: "Sub"},
+		{Type: markdowndoc.BlockTask, Text: "a"},
+		{Type: markdowndoc.BlockTask, Text: "b"},
+		{Type: markdowndoc.BlockHeading2, Text: "Next"},
+		{Type: markdowndoc.BlockHeading3, Text: ""},
+		{Type: markdowndoc.BlockParagraph, Text: "after"},
+	}}
+	_, runs, ranges := ProjectMarkdownDocument(document, woxui.TextStyle{Size: 14}, ControlTheme{})
+	if got := markdownDocRunGapBefore(runs, ranges[0].TextStart); got != 0 {
+		t.Fatalf("first heading gapBefore = %v, want 0", got)
+	}
+	if got := markdownDocRunGapBefore(runs, ranges[1].TextStart); got != markdownParagraphGap {
+		t.Fatalf("consecutive H2 gapBefore = %v, want %v", got, markdownParagraphGap)
+	}
+	if got := markdownDocRunGap(runs, ranges[2].TextEnd); got != 0 {
+		t.Fatalf("task-to-task gap = %v, want 0", got)
+	}
+	if got := markdownDocRunGap(runs, ranges[3].TextEnd); got != markdownParagraphGap {
+		t.Fatalf("last task gap = %v, want %v", got, markdownParagraphGap)
+	}
+	if got := markdownDocRunGapBefore(runs, ranges[4].TextStart); got != markdownHeading2GapBefore {
+		t.Fatalf("heading after tasks gapBefore = %v, want %v", got, markdownHeading2GapBefore)
+	}
+	if got := markdownDocRunGap(runs, ranges[4].TextEnd); got != markdownParagraphGap {
+		t.Fatalf("heading after gap = %v, want %v", got, markdownParagraphGap)
+	}
+	if got := markdownDocRunGapBefore(runs, ranges[5].TextStart); got != markdownParagraphGap {
+		t.Fatalf("empty heading after heading gapBefore = %v, want %v", got, markdownParagraphGap)
+	}
+	if got := markdownDocRunLineBox(runs, ranges[5].TextStart); got != float32(16)*1.4 {
+		t.Fatalf("empty heading lineBox = %v, want %v", got, float32(16)*1.4)
+	}
+}
+
+func TestProjectMarkdownSegmentAddsHeadingGapAfterStructuralBlock(t *testing.T) {
+	document := markdowndoc.Document{Blocks: []markdowndoc.Block{
+		{ID: "t", Type: markdowndoc.BlockTable, Table: &markdowndoc.Table{HeaderRows: 1, Rows: [][]markdowndoc.TableCell{{{Text: "A"}}}}},
+		{ID: "h", Type: markdowndoc.BlockHeading2, Text: "Ref"},
+	}}
+	segment := MarkdownDocumentSegment{Start: 1, End: 2}
+	_, runs, ranges := ProjectMarkdownSegment(document, segment, woxui.TextStyle{Size: 14}, ControlTheme{})
+	want := markdownHeading2GapBefore - markdownEditorSegmentGap
+	if got := markdownDocRunGapBefore(runs, ranges[0].TextStart); got != want {
+		t.Fatalf("post-table heading gapBefore = %v, want %v", got, want)
 	}
 }
 
@@ -278,6 +343,26 @@ func markdownDocRunGap(runs []MarkdownTextRun, end int) float32 {
 		}
 	}
 	return gap
+}
+
+func markdownDocRunGapBefore(runs []MarkdownTextRun, start int) float32 {
+	gap := float32(0)
+	for _, run := range runs {
+		if run.Start == start && run.BlockGapBefore > gap {
+			gap = run.BlockGapBefore
+		}
+	}
+	return gap
+}
+
+func markdownDocRunLineBox(runs []MarkdownTextRun, start int) float32 {
+	box := float32(0)
+	for _, run := range runs {
+		if run.Start == start && run.LineBox > box {
+			box = run.LineBox
+		}
+	}
+	return box
 }
 
 func TestProjectMarkdownDocumentUsesSharedListGutters(t *testing.T) {

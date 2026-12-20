@@ -3,11 +3,22 @@ package widget
 import woxui "wox/ui/runtime"
 
 func (n *node) draw(displayList *woxui.DisplayList, focused, focusRingTarget woxui.AccessibilityNodeID, caretVisible, focusWithin, focusableWithin bool, work *frameWorkCounters) {
-	n.drawAt(displayList, woxui.Point{}, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
+	n.drawAtClipped(displayList, woxui.Point{}, woxui.Rect{}, false, false, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
+}
+
+func (n *node) drawCulled(displayList *woxui.DisplayList, focused, focusRingTarget woxui.AccessibilityNodeID, caretVisible, focusWithin, focusableWithin bool, work *frameWorkCounters) {
+	n.drawAtClipped(displayList, woxui.Point{}, woxui.Rect{}, false, true, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
 }
 
 // drawAt paints this node in window space by adding origin to its local bounds.
 func (n *node) drawAt(displayList *woxui.DisplayList, origin woxui.Point, focused, focusRingTarget woxui.AccessibilityNodeID, caretVisible, focusWithin, focusableWithin bool, work *frameWorkCounters) {
+	n.drawAtClipped(displayList, origin, woxui.Rect{}, false, false, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
+}
+
+func (n *node) drawAtClipped(displayList *woxui.DisplayList, origin woxui.Point, clip woxui.Rect, hasClip, cull bool, focused, focusRingTarget woxui.AccessibilityNodeID, caretVisible, focusWithin, focusableWithin bool, work *frameWorkCounters) {
+	if cull && hasClip && n.cullReady && !n.hasPaintSideEffect && !n.paintTransformed && rectDisjoint(n.cullBounds, clip) {
+		return
+	}
 	if work != nil {
 		work.paintVisits++
 	}
@@ -77,8 +88,18 @@ func (n *node) drawAt(displayList *woxui.DisplayList, origin woxui.Point, focuse
 	if n.clip {
 		displayList.PushClipRect(bounds)
 	}
+	childClip, childHasClip := clip, hasClip
+	if n.transform != nil {
+		childHasClip = false
+	} else if n.clip {
+		if childHasClip {
+			childClip = intersectClipRects(childClip, bounds)
+		} else {
+			childClip, childHasClip = bounds, true
+		}
+	}
 	for _, child := range n.children {
-		child.drawAt(displayList, childOrigin, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
+		child.drawAtClipped(displayList, childOrigin, childClip, childHasClip, cull, focused, focusRingTarget, caretVisible, focusWithin, focusableWithin, work)
 	}
 	if n.id == focusRingTarget && n.focus != nil && n.focus.focusRingColor.A != 0 {
 		outsets := n.focus.focusRingOutsets
@@ -94,4 +115,16 @@ func (n *node) drawAt(displayList *woxui.DisplayList, origin woxui.Point, focuse
 	if n.clip {
 		displayList.PopClipRect()
 	}
+}
+
+func rectDisjoint(a, b woxui.Rect) bool {
+	return a.X+a.Width < b.X || b.X+b.Width < a.X || a.Y+a.Height < b.Y || b.Y+b.Height < a.Y
+}
+
+func intersectClipRects(left, right woxui.Rect) woxui.Rect {
+	x := max(left.X, right.X)
+	y := max(left.Y, right.Y)
+	rightEdge := min(left.X+left.Width, right.X+right.Width)
+	bottomEdge := min(left.Y+left.Height, right.Y+right.Height)
+	return woxui.Rect{X: x, Y: y, Width: max(float32(0), rightEdge-x), Height: max(float32(0), bottomEdge-y)}
 }

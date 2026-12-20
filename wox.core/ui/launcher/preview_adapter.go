@@ -277,6 +277,7 @@ func (a *previewController) buildMarkdownPreview(scrollKey, value, baseDirectory
 	markdown := a.markdownProps(scrollKey, value, baseDirectory, palette, max(float32(0), width-40), imageScale)
 	return previewview.MarkdownPreviewView(previewview.MarkdownPreviewProps{
 		ID: scrollKey, Document: markdown.Document, Width: width, Height: height, InitialOffset: initialOffset, Theme: palette.componentTheme(), Window: a.window(),
+		ImageScale: imageScale, ImageRevision: a.imageStore.imagesRevision.Load() + 1,
 		ResolveImage: markdown.ResolveImage, ImageDownloading: markdown.ImageDownloading, DownloadingImageLabel: markdown.DownloadingImageLabel,
 		ReleaseImage: markdown.ReleaseImage, OnOpenImage: markdown.OnOpenImage, OnOpenLink: markdown.OnOpenLink,
 	})

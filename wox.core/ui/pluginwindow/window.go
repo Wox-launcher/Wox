@@ -173,14 +173,7 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 			OnMaximizeRequested: s.toggleZoom,
 			OnFrame:             s.host.Frame, OnPointer: s.host.Pointer, OnTextInput: func(e ui.TextInputEvent) { s.host.TextInput(e) },
 			OnKey: func(e ui.KeyEvent) bool {
-				if s.host.Key(e) {
-					return true
-				}
-				if e.Down && e.Key == ui.KeyEscape && boolValue(s.options.Closable, true) {
-					_ = s.closeNative()
-					return true
-				}
-				return false
+				return s.handleKey(e, s.closeNative)
 			},
 			OnFileDrop: func(paths []string) {
 				if s.view != nil && !s.host.HasModalScope() {
@@ -253,6 +246,27 @@ func CreateWithWorkArea(id string, o plugin.CreateWindowOption, emit func(plugin
 		return nil, createErr
 	}
 	return s, nil
+}
+
+// handleKey gives focused widgets and WoxView shortcuts first refusal before falling back to window close keys.
+func (s *session) handleKey(e ui.KeyEvent, closeWindow func() error) bool {
+	if s.host != nil && s.host.Key(e) {
+		return true
+	}
+	if !e.Down || e.Composing || !boolValue(s.options.Closable, true) {
+		return false
+	}
+	if e.Key == ui.KeyEscape {
+		_ = closeWindow()
+		return true
+	}
+	if e.Key == ui.Key("w") && ui.IsWindowShortcut(e.Key, e.Modifiers) {
+		if !e.Repeat {
+			_ = closeWindow()
+		}
+		return true
+	}
+	return false
 }
 
 // call serializes operations with window teardown and native callbacks.

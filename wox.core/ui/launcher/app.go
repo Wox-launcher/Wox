@@ -2015,7 +2015,8 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if !a.formTables.formTableUsesSettingsWindow() && a.formTables.launcherEditor != nil {
 		return a.formTables.onFormTableKey(event)
 	}
-	if !a.actions.actionPanel && a.forms.form == nil && a.requirements.requirementForm == nil && (a.host == nil || !a.host.HasOverlay()) {
+	// Passive hover tooltips must not block widget shortcuts; interactive overlays (such as context menus) still do.
+	if !a.actions.actionPanel && a.forms.form == nil && a.requirements.requirementForm == nil && (a.host == nil || !a.host.HasInteractiveOverlay()) {
 		if id, action := a.widgetShortcutAction(event); action != "" {
 			if !event.Repeat {
 				a.quickSelect.stopQuickSelectLocked()
@@ -2044,7 +2045,7 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	}
 	// With the widget panel open, visible paging entries match first in onActionKey. At a page
 	// boundary the entry is hidden, so the chord is still consumed here instead of reaching the editor.
-	if (!a.actions.actionPanel || a.actions.actionPanelPurpose == actionPanelPurposeWidget) && (a.host == nil || !a.host.HasOverlay()) && a.onWidgetCardPageKey(event) {
+	if (!a.actions.actionPanel || a.actions.actionPanelPurpose == actionPanelPurposeWidget) && (a.host == nil || !a.host.HasInteractiveOverlay()) && a.onWidgetCardPageKey(event) {
 		return true
 	}
 	if hotkeyMatches(primaryHotkey("p"), event) && a.chat.onChatPreviewKey(event) {

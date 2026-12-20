@@ -4,7 +4,9 @@ package widget
 const defaultViewportSlotOverscan = 240
 
 // viewportPass marks the outermost scroll that flushes visibility after nested axes agree.
-type viewportPass struct{}
+type viewportPass struct {
+	hasSlots bool
+}
 
 // viewportQuery is one slot's intersection with every ancestor scroll viewport.
 type viewportQuery struct {
@@ -156,6 +158,9 @@ func (w viewportSlotBody) layout(ctx context, available constraints) *node {
 	}
 	node := w.child.layout(ctx, available)
 	node.viewport = &viewportQuery{overscan: w.overscan, notify: w.notify}
+	if ctx.viewportPass != nil {
+		ctx.viewportPass.hasSlots = true
+	}
 	return node
 }
 

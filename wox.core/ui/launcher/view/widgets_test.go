@@ -1017,6 +1017,7 @@ func TestWidgetListTruncatedTooltip(t *testing.T) {
 				render()
 				render()
 				require.Equal(t, tc.want != "", host.HasOverlay())
+				require.False(t, host.HasInteractiveOverlay(), "hover tooltip must not be treated as an interactive overlay")
 				if tc.want != "" {
 					require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
 						return n.AutomationID == "widget-list-list-0/hint" && n.Label == tc.want

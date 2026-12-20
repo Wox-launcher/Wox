@@ -230,3 +230,9 @@ func TestDarwinAccessoryDeactivationGuardExpiresAndYieldsToUserSwitch(t *testing
 		t.Fatalf("accessory deactivation guard failed check %d", result)
 	}
 }
+
+func TestDarwinScreenshotFocusReclaimGuard(t *testing.T) {
+	if result := testDarwinScreenshotFocusReclaimGuard(); result != 0 {
+		t.Fatalf("screenshot focus reclaim guard failed check %d", result)
+	}
+}

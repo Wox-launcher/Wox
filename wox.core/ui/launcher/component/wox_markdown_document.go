@@ -41,6 +41,8 @@ type MarkdownTextRun struct {
 	HangingIndent  bool
 	// ListMarker replaces the backing prefix with the shared fixed-width list gutter.
 	ListMarker string
+	// BlockGapBefore is extra space above the visual line that starts this run.
+	BlockGapBefore float32
 	// BlockGap is extra space after the visual line that ends this run.
 	BlockGap float32
 	// LineBox reserves minimum vertical space for visual lines containing this run.
@@ -79,16 +81,21 @@ var markdownDocInlineRules = []struct {
 
 var markdownDocOrderedPrefix = regexp.MustCompile(`^\d+\. `)
 
-// markdownParagraphGap is the extra space after a prose block in the rich document view.
+// Vertical spacing constants follow Obsidian's proportional rhythm scaled to Wox's 14px base body size.
 // An explicit empty paragraph still renders as a full empty line.
-const markdownParagraphGap = float32(8)
+const (
+	markdownParagraphGap      = float32(10)
+	markdownHeading1GapBefore = float32(24)
+	markdownHeading2GapBefore = float32(20)
+	markdownHeading3GapBefore = float32(16)
+)
 
 // FieldRun converts a document decoration into a generic text-field run.
 func (run MarkdownTextRun) FieldRun() TextFieldRichRun {
 	field := TextFieldRichRun{
 		Start: run.Start, End: run.End, Style: run.Style, Color: run.Color,
 		Underline: run.Underline, Strike: run.Strike, Background: run.Background,
-		BlockGap: run.BlockGap, LineBox: run.LineBox,
+		BlockGapBefore: run.BlockGapBefore, BlockGap: run.BlockGap, LineBox: run.LineBox,
 	}
 	if run.Checkbox {
 		size, color, checked := run.Style.Size, run.Color, run.Checked
@@ -142,6 +149,10 @@ func MarkdownFieldRuns(runs []MarkdownTextRun) []TextFieldRichRun {
 
 // ProjectMarkdownDocument creates the editor's plain-text backing value and its non-overlapping visual runs.
 func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
+	return projectMarkdownDocument(document, base, theme, false, customLinkSchemes...)
+}
+
+func projectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle, theme ControlTheme, segmentPreceded bool, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
 	var output strings.Builder
 	runs := make([]MarkdownTextRun, 0)
 	ranges := make([]MarkdownBlockRange, 0, len(document.Blocks))
@@ -192,30 +203,56 @@ func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 			runs = append(runs, MarkdownTextRun{Start: start, End: textEnd, Style: base, Color: DocumentListMarkerColor, LeadingBar: true})
 		}
 		if block.Type == markdowndoc.BlockDivider {
-			runs = append(runs, MarkdownTextRun{Start: textStart, End: textEnd, Style: base, Color: theme.Border, HorizontalRule: true})
+			gapAfter := float32(0)
+			if index+1 < len(document.Blocks) {
+				gapAfter = markdownParagraphGapSize(base)
+			}
+			runs = append(runs, MarkdownTextRun{Start: textStart, End: textEnd, Style: base, Color: theme.Border, HorizontalRule: true, BlockGap: gapAfter})
 			continue
 		}
+		scale := base.Size / 14
+		if scale <= 0 {
+			scale = 1
+		}
+		headingStyle := base
+		switch block.Type {
+		case markdowndoc.BlockHeading1:
+			headingStyle.Size, headingStyle.Weight = 22*scale, woxui.FontWeightSemibold
+		case markdowndoc.BlockHeading2:
+			headingStyle.Size, headingStyle.Weight = 18*scale, woxui.FontWeightSemibold
+		case markdowndoc.BlockHeading3:
+			headingStyle.Size, headingStyle.Weight = 16*scale, woxui.FontWeightSemibold
+		case markdowndoc.BlockCode:
+			headingStyle.Family = woxui.FontFamilyMonospace
+		}
+		gapBefore := float32(0)
+		if isMarkdownHeadingBlock(block.Type) {
+			if index == 0 && !segmentPreceded {
+				gapBefore = 0
+			} else if index == 0 && segmentPreceded {
+				// Account for the segment gap already inserted after the preceding table/image/file block.
+				gapBefore = max(float32(0), markdownHeadingGapBefore(block.Type, scale)-markdownEditorSegmentGap)
+			} else {
+				gapBefore = markdownHeadingGapBefore(block.Type, scale)
+				if isMarkdownHeadingBlock(document.Blocks[index-1].Type) {
+					gapBefore = max(markdownParagraphGap*scale, gapBefore*0.5)
+				}
+			}
+		}
 		styles := markdownDocBlockStyles(block, value)
+		if len(styles) == 0 && isMarkdownHeadingBlock(block.Type) {
+			// Keep empty headings at heading height and top spacing so typing does not shift the line vertically.
+			runs = append(runs, MarkdownTextRun{
+				Start: textStart, End: textStart, Style: headingStyle,
+				LineBox: headingStyle.Size * 1.4, BlockGapBefore: gapBefore,
+			})
+		}
 		for offset := 0; offset < len(styles); {
 			end := offset + 1
 			for end < len(styles) && styles[end] == styles[offset] {
 				end++
 			}
-			style := base
-			scale := base.Size / 14
-			if scale <= 0 {
-				scale = 1
-			}
-			switch block.Type {
-			case markdowndoc.BlockHeading1:
-				style.Size, style.Weight = 20*scale, woxui.FontWeightSemibold
-			case markdowndoc.BlockHeading2:
-				style.Size, style.Weight = 17*scale, woxui.FontWeightSemibold
-			case markdowndoc.BlockHeading3:
-				style.Size, style.Weight = 15*scale, woxui.FontWeightSemibold
-			case markdowndoc.BlockCode:
-				style.Family = woxui.FontFamilyMonospace
-			}
+			style := headingStyle
 			inline := styles[offset]
 			if inline.bold {
 				style.Weight = woxui.FontWeightSemibold
@@ -237,14 +274,18 @@ func ProjectMarkdownDocument(document markdowndoc.Document, base woxui.TextStyle
 				color = DocumentListMarkerColor
 			}
 			lineBox := float32(0)
-			if block.Type == markdowndoc.BlockHeading1 || block.Type == markdowndoc.BlockHeading2 || block.Type == markdowndoc.BlockHeading3 {
+			runGapBefore := float32(0)
+			if isMarkdownHeadingBlock(block.Type) {
 				// Heading glyphs need more room than the body line height, including when wrapped.
 				lineBox = style.Size * 1.4
+				if offset == 0 {
+					runGapBefore = gapBefore
+				}
 			}
 			runs = append(runs, MarkdownTextRun{
 				Start: textStart + offset, End: textStart + end, Style: style,
-				LineBox: lineBox,
-				Color:   color, Underline: inline.underline || link != "",
+				LineBox: lineBox, BlockGapBefore: runGapBefore,
+				Color: color, Underline: inline.underline || link != "",
 				Strike: inline.strike || block.Type == markdowndoc.BlockTask && block.Checked, Background: background,
 			})
 			offset = end
@@ -265,7 +306,28 @@ func markdownParagraphGapSize(base woxui.TextStyle) float32 {
 	return markdownParagraphGap * scale
 }
 
-// markdownParagraphSeparates reports whether this prose block should open space before the next one.
+func isMarkdownHeadingBlock(blockType markdowndoc.BlockType) bool {
+	return blockType == markdowndoc.BlockHeading1 || blockType == markdowndoc.BlockHeading2 || blockType == markdowndoc.BlockHeading3
+}
+
+func markdownHeadingGapBefore(blockType markdowndoc.BlockType, scale float32) float32 {
+	switch blockType {
+	case markdowndoc.BlockHeading1:
+		return markdownHeading1GapBefore * scale
+	case markdowndoc.BlockHeading2:
+		return markdownHeading2GapBefore * scale
+	case markdowndoc.BlockHeading3:
+		return markdownHeading3GapBefore * scale
+	default:
+		return 0
+	}
+}
+
+func isMarkdownListBlock(blockType markdowndoc.BlockType) bool {
+	return blockType == markdowndoc.BlockBullet || blockType == markdowndoc.BlockOrdered || blockType == markdowndoc.BlockTask
+}
+
+// markdownParagraphSeparates reports whether this block should open space before the next one.
 // Keeping the gap before an empty paragraph keeps the newly inserted line and caret at the same Y
 // position when the user starts typing or backspaces it.
 func markdownParagraphSeparates(blocks []markdowndoc.Block, index int) bool {
@@ -279,6 +341,12 @@ func markdownParagraphSeparates(blocks []markdowndoc.Block, index int) bool {
 	switch block.Type {
 	case markdowndoc.BlockParagraph, markdowndoc.BlockHeading1, markdowndoc.BlockHeading2, markdowndoc.BlockHeading3:
 		return true
+	case markdowndoc.BlockBullet, markdowndoc.BlockOrdered, markdowndoc.BlockTask:
+		return !isMarkdownListBlock(blocks[index+1].Type)
+	case markdowndoc.BlockQuote:
+		return blocks[index+1].Type != markdowndoc.BlockQuote
+	case markdowndoc.BlockCode:
+		return blocks[index+1].Type != markdowndoc.BlockCode
 	default:
 		return false
 	}
@@ -1455,7 +1523,7 @@ func markdownDocumentSegments(document markdowndoc.Document) []MarkdownDocumentS
 
 // ProjectMarkdownSegment projects one text segment and remaps ranges onto the full document.
 func ProjectMarkdownSegment(document markdowndoc.Document, segment MarkdownDocumentSegment, base woxui.TextStyle, theme ControlTheme, customLinkSchemes ...string) (string, []MarkdownTextRun, []MarkdownBlockRange) {
-	value, runs, ranges := ProjectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme, customLinkSchemes...)
+	value, runs, ranges := projectMarkdownDocument(markdownSegmentDocument(document, segment), base, theme, segment.Start > 0, customLinkSchemes...)
 	for index := range ranges {
 		ranges[index].Block += segment.Start
 	}

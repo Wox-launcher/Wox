@@ -88,6 +88,15 @@ func (c StateContext) SetHostOverlay(ownerKey Key, widget Widget) uint64 {
 	return c.element.tree.host.SetOverlay(ownerKey, widget)
 }
 
+// SetPassiveHostOverlay places a non-interactive overlay (such as a hover tooltip)
+// above the current Host build tree without blocking keyboard shortcuts.
+func (c StateContext) SetPassiveHostOverlay(ownerKey Key, widget Widget) uint64 {
+	if !c.Mounted() || c.element.tree == nil || c.element.tree.host == nil {
+		return 0
+	}
+	return c.element.tree.host.SetPassiveOverlay(ownerKey, widget)
+}
+
 // ClearHostOverlay removes the Host overlay when it is still owned by ownerKey.
 // Pass token 0 to ignore token matching.
 func (c StateContext) ClearHostOverlay(ownerKey Key, token uint64) {

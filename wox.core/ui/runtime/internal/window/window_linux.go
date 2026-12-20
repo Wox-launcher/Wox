@@ -1426,6 +1426,12 @@ func (w *platformWindow) showInactive() (FocusEpoch, error) {
 	return FocusEpoch(epoch), nil
 }
 
+// focus asserts keyboard focus on an already-visible window.
+func (w *platformWindow) focus() error {
+	_, err := w.show()
+	return err
+}
+
 // testLinuxOpacity reads the native group's offscreen premultiplied RGBA result.
 func testLinuxOpacity(scale, opacity float32) ([]byte, int) {
 	size := int(96 * scale)

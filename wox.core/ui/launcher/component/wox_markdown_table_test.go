@@ -141,19 +141,23 @@ func TestWoxMarkdownEditorHidesImageActionsUntilSelected(t *testing.T) {
 	}
 	idle := WoxMarkdownEditor(props(-1))
 	focused := WoxMarkdownEditor(props(0))
-	idleIDs := markdownTableActionIDs(markdownEditorImageChrome(t, idle))
-	if idleIDs["notes.editor.image.img.image-smaller"] || idleIDs["notes.editor.image.img.image-delete"] {
-		t.Fatalf("idle image actions = %#v, want them hidden until the image is selected", idleIDs)
+	if overlay := noteEditorFloatingOverlay(t, idle); overlay != nil {
+		t.Fatalf("idle image floating overlay = %#v, want nil", overlay)
 	}
-	idleSlot, ok := markdownEditorImageChrome(t, idle).(woxwidget.Container)
-	if !ok || idleSlot.Height != markdownEditorImageToolbarHeight || idleSlot.Width != 288 {
-		t.Fatalf("idle image toolbar slot = %#v, want a reserved 288x28 row above the picture", markdownEditorImageChrome(t, idle))
+	if _, ok := markdownEditorImageChromeOrNil(t, idle); ok {
+		t.Fatal("idle image should not reserve an in-flow toolbar slot above the picture")
 	}
-	focusedBar, ok := markdownEditorImageChrome(t, focused).(woxwidget.Container)
-	if !ok || focusedBar.Height != markdownEditorImageToolbarHeight || focusedBar.Width != 288 {
-		t.Fatalf("focused image toolbar = %#v, want the same reserved 288x28 row so the picture does not jump", markdownEditorImageChrome(t, focused))
+	if _, ok := markdownEditorImageChromeOrNil(t, focused); ok {
+		t.Fatal("focused image should not insert an in-flow toolbar slot above the picture")
 	}
-	focusedIDs := markdownTableActionIDs(markdownEditorImageChrome(t, focused))
+	overlay := noteEditorFloatingOverlay(t, focused)
+	if overlay == nil {
+		t.Fatal("focused image missing floating toolbar overlay")
+	}
+	if !overlay.AnchorRight || overlay.AnchorKey != "notes.editor.image.img.anchor" {
+		t.Fatalf("focused image overlay = %#v, want AnchorRight anchored to image", overlay)
+	}
+	focusedIDs := markdownTableActionIDs(overlay.Child)
 	for _, id := range []string{"notes.editor.image.img.image-smaller", "notes.editor.image.img.image-larger", "notes.editor.image.img.image-delete"} {
 		if !focusedIDs[id] {
 			t.Fatalf("focused image missing %s in %#v", id, focusedIDs)
@@ -176,15 +180,15 @@ func TestWoxMarkdownEditorDocumentSelectedHighlightsImages(t *testing.T) {
 		Padding: woxwidget.Insets{Left: 16, Top: 12, Right: 16, Bottom: 24},
 		Style:   woxui.TextStyle{Size: 14}, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}, BodyText: woxui.Color{A: 255}, Focus: woxui.Color{R: 80, G: 160, B: 255, A: 255}},
 		DocumentSelected:  true,
+		FocusedImageBlock: 0,
 		OnImageFocus:      func(int) {},
 		OnImageScale:      func(int, int) {},
 		OnImageDelete:     func(int) {},
 		ImageActionLabels: MarkdownImageActionLabels{Smaller: "Smaller", Larger: "Larger", Delete: "Delete image"},
 		ResolveImage:      func(markdowndoc.Image) *woxui.Image { return &woxui.Image{Width: 400, Height: 200} },
 	})
-	ids := markdownTableActionIDs(markdownEditorImageChrome(t, editor))
-	if ids["notes.editor.image.img.image-smaller"] || ids["notes.editor.image.img.image-delete"] {
-		t.Fatalf("document select-all showed image actions = %#v", ids)
+	if overlay := noteEditorFloatingOverlay(t, editor); overlay != nil {
+		t.Fatalf("document select-all showed floating image toolbar = %#v", overlay)
 	}
 	picture := markdownEditorImagePictureBox(t, editor)
 	if picture.BorderWidth != 2 {
@@ -196,30 +200,37 @@ func TestWoxMarkdownEditorPlacesImageDeleteOnTheRight(t *testing.T) {
 	document := markdowndoc.Document{Blocks: []markdowndoc.Block{
 		{ID: "img", Type: markdowndoc.BlockImage, Image: &markdowndoc.Image{ID: "shot.png", FileName: "shot.png", Width: 400, Height: 200}},
 	}}
-	chrome := markdownEditorImageChrome(t, WoxMarkdownEditor(MarkdownEditorProps{
+	overlay := noteEditorFloatingOverlay(t, WoxMarkdownEditor(MarkdownEditorProps{
 		ID: "notes.editor", Document: document, Width: 320, Height: 240, LineHeight: 24,
 		Padding: woxwidget.Insets{Left: 16, Top: 12, Right: 16, Bottom: 24},
 		Style:   woxui.TextStyle{Size: 14}, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}, BodyText: woxui.Color{A: 255}},
 		FocusedImageBlock: 0, OnImageFocus: func(int) {}, OnImageScale: func(int, int) {}, OnImageDelete: func(int) {},
 		ImageActionLabels: MarkdownImageActionLabels{Smaller: "Smaller", Larger: "Larger", Delete: "Delete image"},
 		ResolveImage:      func(markdowndoc.Image) *woxui.Image { return &woxui.Image{Width: 400, Height: 200} },
-	})).(woxwidget.Container)
-	toolbar, ok := chrome.Child.(woxwidget.Flex)
-	if !ok || toolbar.Axis != woxwidget.Horizontal || toolbar.MainAxisAlignment != woxwidget.MainAxisSpaceBetween || len(toolbar.Children) != 2 {
-		t.Fatalf("image toolbar = %#v, want left scale actions and a trailing delete", chrome.Child)
+	}))
+	if overlay == nil {
+		t.Fatal("missing floating image toolbar overlay")
+	}
+	capsule, ok := overlay.Child.(woxwidget.Container)
+	if !ok || !capsule.Floating {
+		t.Fatalf("image toolbar capsule = %#v, want floating Container", overlay.Child)
+	}
+	toolbar, ok := capsule.Child.(woxwidget.Flex)
+	if !ok || toolbar.Axis != woxwidget.Horizontal || len(toolbar.Children) != 3 {
+		t.Fatalf("image toolbar = %#v, want leading actions, divider, and trailing delete", capsule.Child)
 	}
 	left := markdownTableActionIDs(toolbar.Children[0])
-	right := markdownTableActionIDs(toolbar.Children[1])
+	right := markdownTableActionIDs(toolbar.Children[2])
 	if left["notes.editor.image.img.image-delete"] || !right["notes.editor.image.img.image-delete"] {
 		t.Fatalf("delete placement = left %#v right %#v, want delete only on the right", left, right)
 	}
 	if !left["notes.editor.image.img.image-smaller"] || !left["notes.editor.image.img.image-larger"] {
 		t.Fatalf("left image actions = %#v, want scale controls on the left", left)
 	}
-	confirmWidget, ok := toolbar.Children[1].(woxwidget.Stateful)
+	confirmWidget, ok := toolbar.Children[2].(woxwidget.Stateful)
 	confirmProps, okProps := confirmWidget.Widget.(ConfirmIconButtonProps)
 	if !ok || !okProps || !confirmProps.Tooltip {
-		t.Fatalf("image delete button = %#v, want WoxConfirmIconButton with Tooltip=true", toolbar.Children[1])
+		t.Fatalf("image delete button = %#v, want WoxConfirmIconButton with Tooltip=true", toolbar.Children[2])
 	}
 }
 
@@ -278,7 +289,11 @@ func TestMarkdownImageSemanticsReportBitmapState(t *testing.T) {
 		ResolveImage: func(markdowndoc.Image) *woxui.Image { return &woxui.Image{Width: 400, Height: 200} },
 	})
 	box := noteEditorColumn(t, editor).Children[0].(woxwidget.Container)
-	slot := box.Child.(woxwidget.ViewportSlot)
+	child := box.Child
+	if keyed, ok := child.(woxwidget.Keyed); ok {
+		child = keyed.Child
+	}
+	slot := child.(woxwidget.ViewportSlot)
 	hidden, _ := slot.Build(false, 0)
 	if value := markdownImageSemanticsValue(t, hidden); value != "deferred" {
 		t.Fatalf("offscreen image value = %q, want deferred", value)
@@ -373,7 +388,7 @@ func TestWoxMarkdownEditorKeepsDocumentInsetsOffTableGaps(t *testing.T) {
 	})
 	column := noteEditorColumn(t, editor)
 	if column.Gap != markdownEditorSegmentGap || len(column.Children) != 2 {
-		t.Fatalf("note editor column = %#v, want text then table with an 8-unit gap", column)
+		t.Fatalf("note editor column = %#v, want text then table with a %.0f-unit gap", column, markdownEditorSegmentGap)
 	}
 	field := column.Children[0].(woxwidget.Stateful).Widget.(TextFieldProps)
 	if field.Padding.Top != 12 || field.Padding.Bottom != 0 || field.Padding.Left != 16 {
@@ -448,27 +463,28 @@ func TestWoxMarkdownTableHidesStructureActionsUntilCaretEnters(t *testing.T) {
 		OnDeleteColumn: func() {},
 		OnDeleteTable:  func() {},
 	}
-	idle := WoxMarkdownTable(MarkdownTableProps{
+	idleProps := MarkdownTableProps{
 		ID: "notes.table.demo", Table: table, Width: 360, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}}, Style: woxui.TextStyle{Size: 14},
 		Actions: actions,
-	})
-	focused := WoxMarkdownTable(MarkdownTableProps{
-		ID: "notes.table.demo", Table: table, Width: 360, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}}, Style: woxui.TextStyle{Size: 14},
-		Actions: actions, Focused: true,
-	})
-	idleIDs := markdownTableActionIDs(idle)
-	if idleIDs["notes.table.demo.table-insert-row"] || idleIDs["notes.table.demo.table-delete"] {
-		t.Fatalf("idle table actions = %#v, want them hidden until the caret enters", idleIDs)
 	}
-	idleSlot, ok := markdownTableChrome(t, idle).(woxwidget.Container)
-	if !ok || idleSlot.Height != markdownTableToolbarHeight || idleSlot.Width != 360 {
-		t.Fatalf("idle toolbar slot = %#v, want a reserved 360x28 row above the grid", markdownTableChrome(t, idle))
+	focusedProps := idleProps
+	focusedProps.Focused = true
+	idle := WoxMarkdownTable(idleProps).(woxwidget.Semantics)
+	focused := WoxMarkdownTable(focusedProps).(woxwidget.Semantics)
+	if _, ok := idle.Child.(woxwidget.Stack); !ok {
+		t.Fatalf("idle table child = %T, want grid frame Stack without reserved toolbar", idle.Child)
 	}
-	focusedBar, ok := markdownTableChrome(t, focused).(woxwidget.Container)
-	if !ok || focusedBar.Height != markdownTableToolbarHeight || focusedBar.Width != 360 {
-		t.Fatalf("focused toolbar = %#v, want the same reserved 360x28 row so the grid does not move", markdownTableChrome(t, focused))
+	if _, ok := focused.Child.(woxwidget.Stack); !ok {
+		t.Fatalf("focused table child = %T, want grid frame Stack without reserved toolbar", focused.Child)
 	}
-	focusedIDs := markdownTableActionIDs(focused)
+	if markdownTableFloatingToolbar(idleProps) != nil {
+		t.Fatal("idle table floating toolbar should be nil")
+	}
+	focusedBar := markdownTableFloatingToolbar(focusedProps)
+	if focusedBar == nil {
+		t.Fatal("focused table floating toolbar should not be nil")
+	}
+	focusedIDs := markdownTableActionIDs(focusedBar)
 	for _, id := range []string{"notes.table.demo.table-insert-row", "notes.table.demo.table-insert-column", "notes.table.demo.table-delete-row", "notes.table.demo.table-delete-column", "notes.table.demo.table-delete"} {
 		if !focusedIDs[id] {
 			t.Fatalf("focused table missing %s in %#v", id, focusedIDs)
@@ -478,7 +494,7 @@ func TestWoxMarkdownTableHidesStructureActionsUntilCaretEnters(t *testing.T) {
 
 func TestWoxMarkdownTablePlacesDeleteActionOnTheRight(t *testing.T) {
 	table := markdowndoc.Table{HeaderRows: 1, Rows: [][]markdowndoc.TableCell{{{Text: "A"}, {Text: "B"}}, {{Text: "1"}, {Text: "2"}}}}
-	chrome := markdownTableChrome(t, WoxMarkdownTable(MarkdownTableProps{
+	capsule, ok := markdownTableFloatingToolbar(MarkdownTableProps{
 		ID: "notes.table.demo", Table: table, Width: 360, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}}, Style: woxui.TextStyle{Size: 14}, Focused: true,
 		Actions: MarkdownTableActions{
 			Labels:         MarkdownTableActionLabels{InsertRow: "Insert row", DeleteTable: "Delete table"},
@@ -488,13 +504,16 @@ func TestWoxMarkdownTablePlacesDeleteActionOnTheRight(t *testing.T) {
 			OnDeleteColumn: func() {},
 			OnDeleteTable:  func() {},
 		},
-	})).(woxwidget.Container)
-	toolbar, ok := chrome.Child.(woxwidget.Flex)
-	if !ok || toolbar.Axis != woxwidget.Horizontal || toolbar.MainAxisAlignment != woxwidget.MainAxisSpaceBetween || len(toolbar.Children) != 2 {
-		t.Fatalf("table toolbar = %#v, want left structure actions and a trailing delete", chrome.Child)
+	}).(woxwidget.Container)
+	if !ok || !capsule.Floating {
+		t.Fatalf("table toolbar capsule = %#v, want floating Container", capsule)
+	}
+	toolbar, ok := capsule.Child.(woxwidget.Flex)
+	if !ok || toolbar.Axis != woxwidget.Horizontal || len(toolbar.Children) != 3 {
+		t.Fatalf("table toolbar = %#v, want leading structure actions, divider, and trailing delete", capsule.Child)
 	}
 	left := markdownTableActionIDs(toolbar.Children[0])
-	right := markdownTableActionIDs(toolbar.Children[1])
+	right := markdownTableActionIDs(toolbar.Children[2])
 	if left["notes.table.demo.table-delete"] || !right["notes.table.demo.table-delete"] {
 		t.Fatalf("delete placement = left %#v right %#v, want delete only on the right", left, right)
 	}
@@ -505,7 +524,7 @@ func TestWoxMarkdownTablePlacesDeleteActionOnTheRight(t *testing.T) {
 
 func TestWoxMarkdownTableExposesStructureActions(t *testing.T) {
 	table := markdowndoc.Table{HeaderRows: 1, Rows: [][]markdowndoc.TableCell{{{Text: "A"}, {Text: "B"}}, {{Text: "1"}, {Text: "2"}}}}
-	ids := markdownTableActionIDs(WoxMarkdownTable(MarkdownTableProps{
+	bar := markdownTableFloatingToolbar(MarkdownTableProps{
 		ID: "notes.table.demo", Table: table, Width: 360, Theme: ControlTheme{TextSecondary: woxui.Color{A: 255}}, Style: woxui.TextStyle{Size: 14}, Focused: true,
 		Actions: MarkdownTableActions{
 			Labels:         MarkdownTableActionLabels{InsertRow: "Insert row", DeleteTable: "Delete table"},
@@ -515,11 +534,77 @@ func TestWoxMarkdownTableExposesStructureActions(t *testing.T) {
 			OnDeleteColumn: func() {},
 			OnDeleteTable:  func() {},
 		},
-	}))
+	})
+	ids := markdownTableActionIDs(bar)
 	for _, id := range []string{"notes.table.demo.table-insert-row", "notes.table.demo.table-insert-column", "notes.table.demo.table-delete-row", "notes.table.demo.table-delete-column", "notes.table.demo.table-delete"} {
 		if !ids[id] {
 			t.Fatalf("missing table action %s in %#v", id, ids)
 		}
+	}
+}
+
+func TestWoxMarkdownEditorTableFocusDoesNotJumpAndFloatsAboveRight(t *testing.T) {
+	document := markdowndoc.Document{Blocks: []markdowndoc.Block{
+		{ID: "p1", Type: markdowndoc.BlockParagraph, Text: "Line 1"},
+		{ID: "p2", Type: markdowndoc.BlockParagraph, Text: "Line 2"},
+		{ID: "p3", Type: markdowndoc.BlockParagraph, Text: "Line 3"},
+		{ID: "t", Type: markdowndoc.BlockTable, Table: &markdowndoc.Table{HeaderRows: 1, Rows: [][]markdowndoc.TableCell{
+			{{Text: "A"}, {Text: "B"}}, {{Text: "1"}, {Text: "2"}},
+		}}},
+		{ID: "p4", Type: markdowndoc.BlockParagraph, Text: "After"},
+	}}
+	build := func(focusedTable int) woxwidget.Widget {
+		return WoxMarkdownEditor(MarkdownEditorProps{
+			ID: "notes.editor", Document: document, Width: 400, Height: 300, LineHeight: 24,
+			Padding: woxwidget.Insets{Left: 16, Top: 12, Right: 16, Bottom: 24},
+			Style:   woxui.TextStyle{Size: 14}, Theme: ControlTheme{Surface: woxui.Color{R: 30, G: 30, B: 30, A: 255}, Border: woxui.Color{R: 80, G: 80, B: 80, A: 255}, TextSecondary: woxui.Color{R: 200, G: 200, B: 200, A: 255}},
+			FocusedTableBlock:   focusedTable,
+			OnTableInsertRow:    func(int) {},
+			OnTableInsertColumn: func(int) {},
+			OnTableDeleteRow:    func(int) {},
+			OnTableDeleteColumn: func(int) {},
+			OnTableDelete:       func(int) {},
+			TableActionLabels:   MarkdownTableActionLabels{InsertRow: "Insert row", InsertColumn: "Insert col", DeleteRow: "Delete row", DeleteColumn: "Delete col", DeleteTable: "Delete table"},
+		})
+	}
+	findBounds := func(host *woxwidget.Host, automationID string) (woxui.Rect, bool) {
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == automationID {
+				return node.Bounds, true
+			}
+		}
+		return woxui.Rect{}, false
+	}
+
+	idleHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return build(-1) })
+	defer idleHost.Dispose()
+	idleHost.AttachServices(&hotkeyRecorderHostServices{})
+	idleHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 300}, Scale: 1})
+	idleTable, ok := findBounds(idleHost, "notes.editor.table.t")
+	if !ok {
+		t.Fatal("idle table bounds not found")
+	}
+
+	focusedHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return build(3) })
+	defer focusedHost.Dispose()
+	focusedHost.AttachServices(&hotkeyRecorderHostServices{})
+	focusedHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 300}, Scale: 1})
+	focusedTable, ok := findBounds(focusedHost, "notes.editor.table.t")
+	if !ok {
+		t.Fatal("focused table bounds not found")
+	}
+	if focusedTable.Y != idleTable.Y || focusedTable.Height != idleTable.Height {
+		t.Fatalf("table jumped when focused: idle=%#v focused=%#v", idleTable, focusedTable)
+	}
+	deleteBtn, ok := findBounds(focusedHost, "notes.editor.table.t.table-delete")
+	if !ok {
+		t.Fatal("floating table delete button not found")
+	}
+	if deleteBtn.Y+deleteBtn.Height > focusedTable.Y {
+		t.Fatalf("floating toolbar button (%#v) should sit above table (%#v)", deleteBtn, focusedTable)
+	}
+	if deleteBtn.X < focusedTable.X+focusedTable.Width/2 {
+		t.Fatalf("floating toolbar delete button (%#v) should be right-aligned to table (%#v)", deleteBtn, focusedTable)
 	}
 }
 
@@ -567,17 +652,21 @@ func collectMarkdownTableIDs(widget woxwidget.Widget, ids map[string]bool) {
 	}
 }
 
-func markdownEditorImageChrome(t *testing.T, widget woxwidget.Widget) woxwidget.Widget {
+func markdownEditorImageChromeOrNil(t *testing.T, widget woxwidget.Widget) (woxwidget.Widget, bool) {
 	t.Helper()
 	box, ok := noteEditorColumn(t, widget).Children[0].(woxwidget.Container)
 	if !ok {
 		t.Fatalf("image slot = %T, want a padded container", noteEditorColumn(t, widget).Children[0])
 	}
-	column, ok := unwrapMarkdownImageSlot(box.Child).(woxwidget.Flex)
-	if !ok || column.Axis != woxwidget.Vertical || len(column.Children) != 2 {
-		t.Fatalf("image chrome = %#v, want a reserved toolbar above the picture", box.Child)
+	child := box.Child
+	if keyed, ok := child.(woxwidget.Keyed); ok {
+		child = keyed.Child
 	}
-	return column.Children[0]
+	column, ok := unwrapMarkdownImageSlot(child).(woxwidget.Flex)
+	if !ok || column.Axis != woxwidget.Vertical || len(column.Children) != 2 {
+		return nil, false
+	}
+	return column.Children[0], true
 }
 
 func markdownEditorImagePictureBox(t *testing.T, widget woxwidget.Widget) woxwidget.Container {
@@ -586,11 +675,11 @@ func markdownEditorImagePictureBox(t *testing.T, widget woxwidget.Widget) woxwid
 	if !ok {
 		t.Fatalf("image slot = %T, want a padded container", noteEditorColumn(t, widget).Children[0])
 	}
-	column, ok := unwrapMarkdownImageSlot(box.Child).(woxwidget.Flex)
-	if !ok || len(column.Children) != 2 {
-		t.Fatalf("image chrome = %#v, want toolbar plus picture", box.Child)
+	child := box.Child
+	if keyed, ok := child.(woxwidget.Keyed); ok {
+		child = keyed.Child
 	}
-	picture := column.Children[1]
+	picture := unwrapMarkdownImageSlot(child)
 	for {
 		switch typed := picture.(type) {
 		case woxwidget.Semantics:
@@ -609,12 +698,33 @@ func markdownEditorImagePictureBox(t *testing.T, widget woxwidget.Widget) woxwid
 
 // unwrapMarkdownImageSlot builds the visible image block held by a viewport slot.
 func unwrapMarkdownImageSlot(widget woxwidget.Widget) woxwidget.Widget {
+	if keyed, ok := widget.(woxwidget.Keyed); ok {
+		widget = keyed.Child
+	}
 	slot, ok := widget.(woxwidget.ViewportSlot)
 	if !ok || slot.Build == nil {
 		return widget
 	}
 	child, _ := slot.Build(true, 0)
 	return child
+}
+
+func noteEditorFloatingOverlay(t *testing.T, widget woxwidget.Widget) *woxwidget.StackChild {
+	t.Helper()
+	stateful, ok := widget.(woxwidget.Stateful)
+	if !ok {
+		t.Fatalf("note editor = %T, want a stateful scroll view", widget)
+	}
+	props, ok := stateful.Widget.(ScrollViewProps)
+	if !ok {
+		t.Fatalf("note editor scroll = %T, want ScrollViewProps", stateful.Widget)
+	}
+	stack, ok := props.Content.(woxwidget.Stack)
+	if !ok || len(stack.Children) < 2 {
+		return nil
+	}
+	overlay := stack.Children[1]
+	return &overlay
 }
 
 func noteEditorColumn(t *testing.T, widget woxwidget.Widget) woxwidget.Flex {
@@ -627,28 +737,19 @@ func noteEditorColumn(t *testing.T, widget woxwidget.Widget) woxwidget.Flex {
 	if !ok {
 		t.Fatalf("note editor scroll = %T, want ScrollViewProps", stateful.Widget)
 	}
-	inset, ok := props.Content.(woxwidget.Container)
+	content := props.Content
+	if stack, ok := content.(woxwidget.Stack); ok && len(stack.Children) > 0 {
+		content = stack.Children[0].Child
+	}
+	inset, ok := content.(woxwidget.Container)
 	if !ok {
-		t.Fatalf("note editor inset = %T, want a trailing-padding container", props.Content)
+		t.Fatalf("note editor inset = %T, want a trailing-padding container", content)
 	}
 	column, ok := inset.Child.(woxwidget.Flex)
 	if !ok {
 		t.Fatalf("note editor column = %T, want a vertical flex", inset.Child)
 	}
 	return column
-}
-
-func markdownTableChrome(t *testing.T, widget woxwidget.Widget) woxwidget.Widget {
-	t.Helper()
-	semantics, ok := widget.(woxwidget.Semantics)
-	if !ok {
-		t.Fatalf("table widget = %T, want semantics", widget)
-	}
-	column, ok := semantics.Child.(woxwidget.Flex)
-	if !ok || column.Axis != woxwidget.Vertical || len(column.Children) != 2 {
-		t.Fatalf("table chrome = %#v, want a reserved toolbar above the grid", semantics.Child)
-	}
-	return column.Children[0]
 }
 
 func TestWoxMarkdownTableExposesCellFields(t *testing.T) {

@@ -401,7 +401,8 @@ func (s *markdownEditorState) applyCompletion(item MarkdownEditorCompletion) {
 
 func (s *markdownEditorState) completionAnchor(bodyWidth, bodyHeight float32) (ui.Point, float32) {
 	t := s.config.host.Theme
-	lineHeight := t.Scaled(20) * s.Zoom
+	const markdownEditorBaseLineHeight = float32(21)
+	lineHeight := t.Scaled(markdownEditorBaseLineHeight) * s.Zoom
 	if !s.MarkdownView {
 		if s.caretLineHeight > 0 {
 			lineHeight = s.caretLineHeight

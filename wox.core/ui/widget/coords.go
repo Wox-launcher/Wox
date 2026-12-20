@@ -54,6 +54,45 @@ func wireTree(current *node, origin woxui.Point, parentTransform woxui.AffineTra
 		current.boundary.paintBounds = current.paintBounds
 		current.boundary.paintTransformed = current.paintTransformed
 	}
+	cullBox := current.paintBounds
+	if current.focus != nil && current.focus.focusRingColor.A != 0 {
+		outsets := current.focus.focusRingOutsets
+		ring := woxui.Rect{
+			X: bounds.X - outsets.Left, Y: bounds.Y - outsets.Top,
+			Width: bounds.Width + outsets.Left + outsets.Right, Height: bounds.Height + outsets.Top + outsets.Bottom,
+		}
+		if current.paintTransformed {
+			ring = current.paintMatrix.Bounds(ring)
+		}
+		cullBox = unionCullRects(cullBox, ring)
+	}
+	if current.floating && current.materialMargin > 0 {
+		m := current.materialMargin
+		halo := woxui.Rect{X: bounds.X - m, Y: bounds.Y - m, Width: bounds.Width + 2*m, Height: bounds.Height + 2*m}
+		if current.paintTransformed {
+			halo = current.paintMatrix.Bounds(halo)
+		}
+		cullBox = unionCullRects(cullBox, halo)
+	}
+	hasSideEffect := current.snapshotScope || current.capturePaint != nil
+	for _, child := range current.children {
+		hasSideEffect = hasSideEffect || child.hasPaintSideEffect
+		if !current.clip {
+			cullBox = unionCullRects(cullBox, child.cullBounds)
+		}
+	}
+	current.cullBounds = cullBox
+	current.hasPaintSideEffect = hasSideEffect
+	current.cullReady = true
+}
+
+// unionCullRects merges two window-space envelopes without discarding zero-area coordinates.
+func unionCullRects(left, right woxui.Rect) woxui.Rect {
+	x := min(left.X, right.X)
+	y := min(left.Y, right.Y)
+	rightEdge := max(left.X+left.Width, right.X+right.Width)
+	bottomEdge := max(left.Y+left.Height, right.Y+right.Height)
+	return woxui.Rect{X: x, Y: y, Width: rightEdge - x, Height: bottomEdge - y}
 }
 
 // globalPaintBounds keeps decorative outsets separate from layout and hit geometry.

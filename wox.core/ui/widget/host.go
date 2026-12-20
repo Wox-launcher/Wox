@@ -94,6 +94,7 @@ type Host struct {
 	// pointer-move events extend its selection until the pointer is released.
 	selecting          woxui.AccessibilityNodeID
 	selectingGestureID string
+	selectingExtended  bool
 	panning            woxui.AccessibilityNodeID
 	lastTapID          woxui.AccessibilityNodeID
 	lastTapAt          time.Time
@@ -118,6 +119,7 @@ type Host struct {
 	overlay        Widget
 	overlayOwner   Key
 	overlayToken   uint64
+	overlayPassive bool
 	lastFrameSize  woxui.Size
 	lastFrameScale float32
 
@@ -373,6 +375,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	if h.overlay != nil && h.overlayOwner != "" && !nodeTreeHasKey(root, h.overlayOwner) {
 		h.overlay = nil
 		h.overlayOwner = ""
+		h.overlayPassive = false
 	}
 	if overlay := h.overlay; overlay != nil {
 		overlayNode := overlay.layout(layoutCtx, layoutConstraints)
@@ -480,7 +483,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	if !h.focusVisible {
 		focusRingTarget = 0
 	}
-	h.root.draw(displayList, h.focused, focusRingTarget, caretVisible, false, false, work)
+	h.root.drawCulled(displayList, h.focused, focusRingTarget, caretVisible, false, false, work)
 	if retainCaretScene {
 		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, !fullDamage && !incrementalOff)
 		if patch := displayList.CaretPatch(); patch.Width > 0 && patch.Height > 0 {
@@ -598,6 +601,7 @@ func (h *Host) Dispose() {
 	h.postFrame = nil
 	h.overlay = nil
 	h.overlayOwner = ""
+	h.overlayPassive = false
 	h.nodes = map[woxui.AccessibilityNodeID]*node{}
 	h.focusObservers = nil
 	h.identities = map[nodeIdentityKey]woxui.AccessibilityNodeID{}
@@ -915,6 +919,7 @@ func (h *Host) reconcileTransientState(oldHovered *node) {
 		} else {
 			h.selecting = 0
 			h.selectingGestureID = ""
+			h.selectingExtended = false
 			h.dragging = false
 		}
 	}
@@ -1196,12 +1201,23 @@ func (h *Host) ensureFocusedVisible(caretOnly bool) bool {
 // ownerKey identifies the widget that owns the overlay; when that key leaves the
 // tree the overlay is cleared automatically so stale menus cannot outlive their field.
 func (h *Host) SetOverlay(ownerKey Key, widget Widget) uint64 {
+	return h.setOverlay(ownerKey, widget, false)
+}
+
+// SetPassiveOverlay places a non-interactive overlay (such as a hover tooltip)
+// above the retained build tree without blocking keyboard shortcuts.
+func (h *Host) SetPassiveOverlay(ownerKey Key, widget Widget) uint64 {
+	return h.setOverlay(ownerKey, widget, true)
+}
+
+func (h *Host) setOverlay(ownerKey Key, widget Widget, passive bool) uint64 {
 	if h == nil {
 		return 0
 	}
 	h.overlayOwner = ownerKey
 	h.overlayToken++
 	h.overlay = widget
+	h.overlayPassive = passive && widget != nil
 	h.invalidate()
 	return h.overlayToken
 }
@@ -1223,12 +1239,19 @@ func (h *Host) ClearOverlay(ownerKey Key, token uint64) {
 	}
 	h.overlay = nil
 	h.overlayOwner = ""
+	h.overlayPassive = false
 	h.invalidate()
 }
 
 // HasOverlay reports whether a window-level overlay is currently set.
 func (h *Host) HasOverlay() bool {
 	return h != nil && h.overlay != nil
+}
+
+// HasInteractiveOverlay reports whether a non-passive overlay (such as a context menu)
+// is currently set. Hover tooltips installed via SetPassiveOverlay return false.
+func (h *Host) HasInteractiveOverlay() bool {
+	return h != nil && h.overlay != nil && !h.overlayPassive
 }
 
 // OverlayOwner returns the stable key that currently owns the Host overlay, if any.
@@ -1250,6 +1273,7 @@ func (h *Host) reconcileOverlayOwner() {
 	}
 	h.overlay = nil
 	h.overlayOwner = ""
+	h.overlayPassive = false
 	// Root was built without this overlay already when ownership is checked pre-compose;
 	// still invalidate so any dependent UI settles on the cleared state.
 	h.invalidate()
@@ -1626,6 +1650,7 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		h.dragging = false
 		h.selecting = 0
 		h.selectingGestureID = ""
+		h.selectingExtended = false
 		if target != nil && target.gesture != nil && !target.gesture.observeDescendants && target.gesture.onPressChange != nil {
 			target.gesture.onPressChange(true)
 			h.invalidate()
@@ -1633,11 +1658,13 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 		// A selection gesture captures the press to begin a drag-based selection. Tap dispatch is
 		// deferred to PointerUp; if the pointer moves meaningfully we keep the selection and skip tap.
 		// Preserve the previous multi-click selection until the positioned double/triple handler replaces it.
-		multiTap := target != nil && target.gesture != nil && h.continuesMultiTap(target.id, event.Position, time.Now()) &&
+		shiftExtend := event.Modifiers&woxui.KeyModifierShift != 0
+		multiTap := !shiftExtend && target != nil && target.gesture != nil && h.continuesMultiTap(target.id, event.Position, time.Now()) &&
 			((h.lastTapCount == 1 && target.gesture.onDoubleTapAt != nil) || (h.lastTapCount == 2 && target.gesture.onTripleTapAt != nil))
 		if target != nil && target.gesture != nil && target.gesture.onSelectionStart != nil && !multiTap {
 			h.selecting = h.pressed
 			h.selectingGestureID = target.gesture.id
+			h.selectingExtended = shiftExtend
 			target.gesture.onSelectionStart(target.localPoint(event.Position), event.Modifiers)
 			h.invalidate()
 		} else if target != nil && target.gesture != nil && target.gesture.onPanStart != nil {
@@ -1737,13 +1764,16 @@ func (h *Host) Pointer(event woxui.PointerEvent) {
 				h.dragging = true
 			}
 			selectingMoved := h.dragging
+			selectingExtended := h.selectingExtended
 			if selector != nil && selector.gesture != nil && selector.gesture.onSelectionEnd != nil {
 				selector.gesture.onSelectionEnd()
 			}
 			h.selecting = 0
 			h.selectingGestureID = ""
+			h.selectingExtended = false
 			h.dragging = false
-			if selectingMoved {
+			// Shift+Click already extended the selection on PointerDown; skip tap so it does not collapse to a caret.
+			if selectingMoved || selectingExtended {
 				h.pressed = 0
 				h.pressedGestureID = ""
 				h.invalidate()

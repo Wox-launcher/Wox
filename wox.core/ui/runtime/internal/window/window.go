@@ -689,6 +689,11 @@ func (w *Window) measureText(text string, style TextStyle) (TextMetrics, error) 
 	return w.native.measureText(text, style)
 }
 
+// FontFamily returns the last font family applied via SetFontFamily.
+func (w *Window) FontFamily() string {
+	return w.currentFontFamily()
+}
+
 // currentFontFamily returns the last font family applied via SetFontFamily.
 func (w *Window) currentFontFamily() string {
 	if w == nil {
@@ -861,4 +866,12 @@ func (w *Window) ShowInactive() (FocusEpoch, error) {
 		return 0, errWindowClosed
 	}
 	return w.native.showInactive()
+}
+
+// Focus asserts keyboard focus on an already-visible window without re-rendering it.
+func (w *Window) Focus() error {
+	if w == nil || w.native == nil || !w.isOpen() {
+		return errWindowClosed
+	}
+	return w.native.focus()
 }

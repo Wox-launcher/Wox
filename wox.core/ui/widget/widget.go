@@ -177,6 +177,9 @@ type node struct {
 	paintOutsets        Insets
 	paintBounds         woxui.Rect
 	hasPaintOverflow    bool
+	cullBounds          woxui.Rect
+	hasPaintSideEffect  bool
+	cullReady           bool
 	children            []*node
 	boundary            *boundaryCache
 	viewport            *viewportQuery
@@ -538,11 +541,16 @@ func (w Flexible) layout(ctx context, available constraints) *node {
 }
 
 // StackChild positions one child by insets; stretch fills between opposite insets and takes precedence over anchoring.
+// When AnchorKey is set, the child is positioned relative to a keyed descendant already laid out in an earlier
+// sibling, aligned left or right (AnchorRight), placed above by AnchorGap, and flipped below or pinned inside
+// the visible scroll band when clipped.
 type StackChild struct {
 	Left          float32
 	Top           float32
 	Right         float32
 	Bottom        float32
+	AnchorKey     Key
+	AnchorGap     float32
 	AnchorRight   bool
 	AnchorBottom  bool
 	StretchWidth  bool
@@ -552,9 +560,10 @@ type StackChild struct {
 
 // Stack overlays children in declaration order; later children receive pointer events first.
 type Stack struct {
-	Width    float32
-	Height   float32
-	Children []StackChild
+	Width            float32
+	Height           float32
+	SizeToFirstChild bool
+	Children         []StackChild
 }
 
 // ScrollRange identifies a content interval that a retained ScrollView should keep visible.
@@ -659,9 +668,11 @@ func (w ScrollView) layout(ctx context, available constraints) *node {
 			contentWidth = max(contentWidth, child.bounds.Width)
 		}
 		offset := min(max(float32(0), scroll.offset), max(float32(0), contentWidth-width))
-		publishScrollViewport(child, offset, width, true)
-		if ownsViewport {
-			flushScrollViewport(child)
+		if ctx.viewportPass.hasSlots {
+			publishScrollViewport(child, offset, width, true)
+			if ownsViewport {
+				flushScrollViewport(child)
+			}
 		}
 		if w.onGeometry != nil {
 			w.onGeometry(width, contentWidth, scrollChildRange(child, w.KeepVisibleKey, true))
@@ -693,9 +704,11 @@ func (w ScrollView) layout(ctx context, available constraints) *node {
 		contentHeight = max(height, max(w.ContentHeight, child.bounds.Height))
 	}
 	offset := min(max(float32(0), scroll.offset), max(float32(0), contentHeight-height))
-	publishScrollViewport(child, offset, height, false)
-	if ownsViewport {
-		flushScrollViewport(child)
+	if ctx.viewportPass.hasSlots {
+		publishScrollViewport(child, offset, height, false)
+		if ownsViewport {
+			flushScrollViewport(child)
+		}
 	}
 	if w.onGeometry != nil {
 		w.onGeometry(height, contentHeight, scrollChildRange(child, w.KeepVisibleKey, false))
@@ -769,24 +782,107 @@ func findNodeByKey(root *node, key Key) *node {
 	return nil
 }
 
+// findNodeBounds returns the keyed descendant's bounds relative to root's parent origin.
+func findNodeBounds(root *node, key Key, originX, originY float32) (woxui.Rect, bool) {
+	if root == nil {
+		return woxui.Rect{}, false
+	}
+	x := originX + root.bounds.X
+	y := originY + root.bounds.Y
+	if root.key == key {
+		return woxui.Rect{X: x, Y: y, Width: root.bounds.Width, Height: root.bounds.Height}, true
+	}
+	for _, child := range root.children {
+		if bounds, found := findNodeBounds(child, key, x, y); found {
+			return bounds, true
+		}
+	}
+	return woxui.Rect{}, false
+}
+
 func (w Stack) layout(ctx context, available constraints) *node {
-	width := w.Width
-	if width <= 0 {
-		width = available.width
+	var width, height float32
+	var result *node
+	startIndex := 0
+	if w.SizeToFirstChild && len(w.Children) > 0 && w.Children[0].Child != nil {
+		firstPos := w.Children[0]
+		first := firstPos.Child.layout(ctx, available)
+		if firstPos.Left != 0 || firstPos.Top != 0 {
+			first.place(firstPos.Left, firstPos.Top)
+		}
+		width = available.constrainWidth(first.bounds.Width)
+		height = available.constrainHeight(first.bounds.Height)
+		result = &node{bounds: woxui.Rect{Width: width, Height: height}, children: []*node{first}}
+		startIndex = 1
 	} else {
+		width = w.Width
+		if width <= 0 {
+			width = available.width
+		} else {
+			width = available.constrainWidth(width)
+		}
+		height = w.Height
+		if height <= 0 {
+			height = available.height
+		} else {
+			height = available.constrainHeight(height)
+		}
 		width = available.constrainWidth(width)
-	}
-	height := w.Height
-	if height <= 0 {
-		height = available.height
-	} else {
 		height = available.constrainHeight(height)
+		result = &node{bounds: woxui.Rect{Width: width, Height: height}}
 	}
-	width = available.constrainWidth(width)
-	height = available.constrainHeight(height)
-	result := &node{bounds: woxui.Rect{Width: width, Height: height}}
-	for _, positioned := range w.Children {
+	for _, positioned := range w.Children[startIndex:] {
 		if positioned.Child == nil {
+			continue
+		}
+		if positioned.AnchorKey != "" {
+			var anchor woxui.Rect
+			found := false
+			for _, sibling := range result.children {
+				if bounds, ok := findNodeBounds(sibling, positioned.AnchorKey, 0, 0); ok {
+					anchor = bounds
+					found = true
+					break
+				}
+			}
+			if !found {
+				continue
+			}
+			childConstraints := constraints{width: width, height: height}
+			child := childConstraints.constrainNode(positioned.Child.layout(ctx, childConstraints))
+			x := anchor.X + positioned.Left
+			if positioned.AnchorRight {
+				x = anchor.X + anchor.Width - child.bounds.Width - positioned.Right
+			}
+			x = min(max(float32(0), x), max(float32(0), width-child.bounds.Width))
+			gap := max(float32(0), positioned.AnchorGap)
+			minTop := float32(0)
+			maxBottom := height
+			inScrollViewport := false
+			if ctx.scroll != nil && ctx.scroll.viewport > 0 {
+				viewTop := ctx.scroll.offset
+				viewBottom := ctx.scroll.offset + ctx.scroll.viewport
+				if anchor.Y+anchor.Height > viewTop && anchor.Y < viewBottom {
+					inScrollViewport = true
+					minTop = max(float32(0), viewTop+4)
+					maxBottom = viewBottom - 4
+				}
+			}
+			y := anchor.Y - gap - child.bounds.Height
+			if y < minTop {
+				below := anchor.Y + anchor.Height + gap
+				if !inScrollViewport || below+child.bounds.Height <= maxBottom {
+					y = below
+				} else {
+					y = min(max(minTop, anchor.Y+gap), max(minTop, anchor.Y+anchor.Height-child.bounds.Height-gap))
+				}
+			}
+			y = max(float32(0), y)
+			if w.SizeToFirstChild && y+child.bounds.Height > result.bounds.Height {
+				result.bounds.Height = available.constrainHeight(y + child.bounds.Height)
+			}
+			child.place(x, y)
+			result.children = append(result.children, child)
 			continue
 		}
 		childWidth := max(float32(0), width-positioned.Left)
