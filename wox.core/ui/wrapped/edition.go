@@ -25,19 +25,26 @@ type HandoffGeometry struct {
 
 // SessionDeps supplies host capabilities to one yearly UIEdition without exposing launcher internals.
 type SessionDeps struct {
-	Report       wrapped.YearReport
-	Origin       wrapped.LaunchOrigin
-	Handoff      HandoffGeometry
-	WindowWidth  float32
-	WindowHeight float32
-	Invalidate   func()
-	CloseWindow  func()
-	SaveNote     func(year int, note string)
-	CopyImage    func() bool
-	SaveImage    func()
-	Translate    func(key string) string
-	ResolveImage func(img common.WoxImage, size int) *woxui.Image
-	Window       func() *woxui.Window
+	Report        wrapped.YearReport
+	Origin        wrapped.LaunchOrigin
+	Handoff       HandoffGeometry
+	ReducedMotion bool
+	WindowWidth   float32
+	WindowHeight  float32
+	Invalidate    func()
+	CloseWindow   func()
+	SaveNote      func(year int, note string)
+	CopyImage     func() bool
+	SaveImage     func()
+	Translate     func(key string) string
+	ResolveImage  func(img common.WoxImage, size int) *woxui.Image
+	Window        func() *woxui.Window
+}
+
+// ExportCropProvider allows an EditionSession to specify a logical export rectangle
+// (e.g., portrait poster card vs full landscape postcard).
+type ExportCropProvider interface {
+	ExportCropRect(width, height float32) woxui.Rect
 }
 
 // EditionSession owns the interactive state and widget rendering for one Wrapped window session.

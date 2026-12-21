@@ -4266,5 +4266,21 @@
   "ui_cloud_sync_backups_error_load": "플러그인 백업을 불러오지 못했습니다.",
   "ui_cloud_sync_backups_error_restore": "플러그인 백업을 복원하지 못했습니다.",
   "ui_cloud_sync_backups_error_delete": "플러그인 백업을 삭제하지 못했습니다.",
-  "ui_cloud_sync_backups_unsupported": "클라우드 동기화 서버가 아직 플러그인 설정 백업을 지원하지 않습니다."
+  "ui_cloud_sync_backups_unsupported": "클라우드 동기화 서버가 아직 플러그인 설정 백업을 지원하지 않습니다.",
+  "ui_wrapped_dial_peak": "최다 호출 시간",
+  "ui_wrapped_dial_hour": "선택한 시간",
+  "ui_wrapped_dial_count": "호출 {count}회",
+  "ui_wrapped_clock_first": "하루 첫 Wox 호출",
+  "ui_wrapped_clock_first_later": "주말에는 보통 {duration} 늦게 만났어요.",
+  "ui_wrapped_clock_first_earlier": "주말에는 보통 {duration} 일찍 만났어요.",
+  "ui_wrapped_clock_similar": "평일과 주말의 첫 만남 시간이 비슷했어요.",
+  "ui_wrapped_clock_missing": "비교하려면 평일과 주말 기록이 모두 필요해요.",
+  "ui_wrapped_clock_hours": "{hours}시간",
+  "ui_wrapped_clock_minutes": "{mins}분",
+  "ui_wrapped_cover_local_stats": "모든 통계는 이 기기에 저장된 사용 기록을 바탕으로 기기에서 생성됩니다.",
+  "ui_wrapped_daily_opens": "일별 호출 횟수",
+  "ui_wrapped_peak_day": "최다 호출일",
+  "ui_wrapped_weekly_opens": "주별 호출 횟수",
+  "ui_wrapped_peak_week": "최다 호출 주",
+  "ui_wrapped_count_times": "{count}회"
 }

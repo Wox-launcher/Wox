@@ -71,6 +71,7 @@ int32_t wox_darwin_accessibility_end(WoxDarwinWindow *window);
 int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline);
 int32_t wox_darwin_window_close(WoxDarwinWindow *window);
 int32_t wox_darwin_should_wait_accessory_deactivation(void);
+int32_t wox_darwin_prefers_reduced_motion(void);
 void *wox_darwin_autorelease_pool_push(void);
 void wox_darwin_autorelease_pool_pop(void *pool);
 

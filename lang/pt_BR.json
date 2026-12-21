@@ -4012,5 +4012,21 @@
   "ui_cloud_sync_backups_error_load": "Falha ao carregar backups de plugins.",
   "ui_cloud_sync_backups_error_restore": "Falha ao restaurar o backup do plugin.",
   "ui_cloud_sync_backups_error_delete": "Falha ao excluir o backup do plugin.",
-  "ui_cloud_sync_backups_unsupported": "O servidor de sincronização na nuvem ainda não oferece suporte a backups de configuração de plugins."
+  "ui_cloud_sync_backups_unsupported": "O servidor de sincronização na nuvem ainda não oferece suporte a backups de configuração de plugins.",
+  "ui_wrapped_dial_peak": "Hora de pico",
+  "ui_wrapped_dial_hour": "Hora escolhida",
+  "ui_wrapped_dial_count": "Aberturas · {count}",
+  "ui_wrapped_clock_first": "Primeira abertura do dia",
+  "ui_wrapped_clock_first_later": "Nos fins de semana, nos víamos {duration} mais tarde.",
+  "ui_wrapped_clock_first_earlier": "Nos fins de semana, nos víamos {duration} mais cedo.",
+  "ui_wrapped_clock_similar": "Nos víamos quase no mesmo horário, mesmo nos fins de semana.",
+  "ui_wrapped_clock_missing": "A comparação precisa de registros de dias úteis e fins de semana.",
+  "ui_wrapped_clock_hours": "{hours} h",
+  "ui_wrapped_clock_minutes": "{mins} min",
+  "ui_wrapped_cover_local_stats": "Todas as estatísticas são geradas no seu dispositivo com base nos dados de uso locais.",
+  "ui_wrapped_daily_opens": "Aberturas por dia",
+  "ui_wrapped_peak_day": "Dia de pico",
+  "ui_wrapped_weekly_opens": "Aberturas por semana",
+  "ui_wrapped_peak_week": "Semana de pico",
+  "ui_wrapped_count_times": "{count} vezes"
 }

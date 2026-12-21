@@ -145,11 +145,12 @@ func (c *Controller) Open(year int, report wrapped.YearReport, origin wrapped.La
 
 		var host *woxwidget.Host
 		session := edition.NewSession(SessionDeps{
-			Report:       report,
-			Origin:       origin,
-			Handoff:      handoff,
-			WindowWidth:  targetBounds.Width,
-			WindowHeight: targetBounds.Height,
+			Report:        report,
+			Origin:        origin,
+			Handoff:       handoff,
+			ReducedMotion: woxui.PrefersReducedMotion(),
+			WindowWidth:   targetBounds.Width,
+			WindowHeight:  targetBounds.Height,
 			Invalidate: func() {
 				c.mu.Lock()
 				m := c.managed
@@ -278,14 +279,15 @@ func (c *Controller) closeExistingLocked() {
 	}
 }
 
-// CopyPostcardPNG captures the current Wrapped view (excluding footer), writes it to clipboard, and returns whether it succeeded.
+// CopyPostcardPNG captures the current Wrapped export region, writes it to clipboard, and returns whether it succeeded.
 func (c *Controller) CopyPostcardPNG() bool {
 	win, year, logicalW, logicalH := c.activeWindowSnapshot()
 	if win == nil {
 		return false
 	}
+	crop := c.exportCropRect(logicalW, logicalH)
 	exportPath := filepath.Join(os.TempDir(), fmt.Sprintf("wox-wrapped-%d.png", year))
-	if err := captureCroppedWrappedPNG(win, exportPath, logicalW, logicalH); err != nil {
+	if err := captureCroppedWrappedPNG(win, exportPath, logicalW, logicalH, crop); err != nil {
 		util.GetLogger().Warn(util.NewTraceContext(), "capture wrapped image failed: "+diagnostic.ErrorKind(err))
 		c.toast(c.translate("i18n:ui_wrapped_export_failed"))
 		return false
@@ -299,32 +301,43 @@ func (c *Controller) CopyPostcardPNG() bool {
 	return true
 }
 
-// SavePostcardPNG captures the current Wrapped view and opens the native save dialog.
+// SavePostcardPNG captures the current Wrapped export region and opens the native save dialog.
+// It runs directly on the caller's UI thread so calling from woxui.Post cannot deadlock.
 func (c *Controller) SavePostcardPNG() {
-	_ = woxui.Call(func() {
-		win, year, logicalW, logicalH := c.activeWindowSnapshot()
-		if win == nil {
-			return
-		}
-		tempPath := filepath.Join(os.TempDir(), fmt.Sprintf("wox-wrapped-%d-save.png", year))
-		if err := captureCroppedWrappedPNG(win, tempPath, logicalW, logicalH); err != nil {
-			c.toast(c.translate("i18n:ui_wrapped_export_failed"))
-			return
-		}
-		destPath, err := win.SaveFile(woxui.SaveFileOptions{
-			Title:           c.translate("i18n:ui_wrapped_save_dialog_title"),
-			DefaultFileName: fmt.Sprintf("Wox-%d.png", year),
-			Extension:       "png",
-		})
-		if err != nil || destPath == "" {
-			return
-		}
-		if copyErr := copyFile(tempPath, destPath); copyErr != nil {
-			c.toast(c.translate("i18n:ui_wrapped_export_failed"))
-			return
-		}
-		c.toast(c.translate("i18n:ui_wrapped_saved"))
+	win, year, logicalW, logicalH := c.activeWindowSnapshot()
+	if win == nil {
+		return
+	}
+	crop := c.exportCropRect(logicalW, logicalH)
+	tempPath := filepath.Join(os.TempDir(), fmt.Sprintf("wox-wrapped-%d-save.png", year))
+	if err := captureCroppedWrappedPNG(win, tempPath, logicalW, logicalH, crop); err != nil {
+		util.GetLogger().Warn(util.NewTraceContext(), "capture wrapped image failed: "+diagnostic.ErrorKind(err))
+		c.toast(c.translate("i18n:ui_wrapped_export_failed"))
+		return
+	}
+	destPath, err := win.SaveFile(woxui.SaveFileOptions{
+		Title:           c.translate("i18n:ui_wrapped_save_dialog_title"),
+		DefaultFileName: fmt.Sprintf("Wox-%d.png", year),
+		Extension:       "png",
 	})
+	if err != nil || destPath == "" {
+		return
+	}
+	if copyErr := copyFile(tempPath, destPath); copyErr != nil {
+		c.toast(c.translate("i18n:ui_wrapped_export_failed"))
+		return
+	}
+	c.toast(c.translate("i18n:ui_wrapped_saved"))
+}
+
+func (c *Controller) exportCropRect(logicalW, logicalH float32) woxui.Rect {
+	c.mu.Lock()
+	sess := c.session
+	c.mu.Unlock()
+	if provider, ok := sess.(ExportCropProvider); ok {
+		return provider.ExportCropRect(logicalW, logicalH)
+	}
+	return woxui.Rect{}
 }
 
 func (c *Controller) activeWindowSnapshot() (*woxui.Window, int, float32, float32) {
@@ -349,7 +362,28 @@ func (c *Controller) toast(msg string) {
 	}
 }
 
-func captureCroppedWrappedPNG(win *woxui.Window, targetPath string, logicalW, logicalH float32) error {
+func computePixelCropRect(pixelBounds image.Rectangle, logicalW, logicalH float32, logicalCrop woxui.Rect) image.Rectangle {
+	if logicalW <= 0 || logicalH <= FooterHeight {
+		return pixelBounds
+	}
+	crop := logicalCrop
+	if crop.Width <= 0 || crop.Height <= 0 {
+		crop = woxui.Rect{X: 0, Y: 0, Width: logicalW, Height: logicalH - FooterHeight}
+	}
+	scaleX := float32(pixelBounds.Dx()) / logicalW
+	scaleY := float32(pixelBounds.Dy()) / logicalH
+	x0 := pixelBounds.Min.X + int(crop.X*scaleX+0.5)
+	y0 := pixelBounds.Min.Y + int(crop.Y*scaleY+0.5)
+	x1 := pixelBounds.Min.X + int((crop.X+crop.Width)*scaleX+0.5)
+	y1 := pixelBounds.Min.Y + int((crop.Y+crop.Height)*scaleY+0.5)
+	rect := image.Rect(x0, y0, x1, y1).Intersect(pixelBounds)
+	if rect.Empty() {
+		return pixelBounds
+	}
+	return rect
+}
+
+func captureCroppedWrappedPNG(win *woxui.Window, targetPath string, logicalW, logicalH float32, logicalCrop woxui.Rect) error {
 	rawPath := filepath.Join(os.TempDir(), "wox-wrapped-raw.png")
 	if err := win.CapturePNG(rawPath); err != nil {
 		return err
@@ -374,8 +408,7 @@ func captureCroppedWrappedPNG(win *woxui.Window, targetPath string, logicalW, lo
 	}
 
 	px := src.Bounds()
-	footerPx := int(float32(px.Dy()) * FooterHeight / logicalH)
-	cropRect := image.Rect(px.Min.X, px.Min.Y, px.Max.X, max(px.Min.Y+1, px.Max.Y-footerPx)).Intersect(px)
+	cropRect := computePixelCropRect(px, logicalW, logicalH, logicalCrop)
 	dst := image.NewNRGBA(image.Rect(0, 0, cropRect.Dx(), cropRect.Dy()))
 	draw.Draw(dst, dst.Bounds(), src, cropRect.Min, draw.Src)
 

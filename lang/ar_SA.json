@@ -4156,5 +4156,21 @@
   "ui_cloud_sync_backups_error_load": "فشل تحميل النسخ الاحتياطية للإضافات.",
   "ui_cloud_sync_backups_error_restore": "فشل استعادة النسخة الاحتياطية للإضافة.",
   "ui_cloud_sync_backups_error_delete": "فشل حذف النسخة الاحتياطية للإضافة.",
-  "ui_cloud_sync_backups_unsupported": "خادم المزامنة السحابية لا يدعم النسخ الاحتياطية لإعدادات الإضافات بعد."
+  "ui_cloud_sync_backups_unsupported": "خادم المزامنة السحابية لا يدعم النسخ الاحتياطية لإعدادات الإضافات بعد.",
+  "ui_wrapped_dial_peak": "ساعة الذروة",
+  "ui_wrapped_dial_hour": "الساعة المحددة",
+  "ui_wrapped_dial_count": "مرات الفتح · {count}",
+  "ui_wrapped_clock_first": "أول فتح في اليوم",
+  "ui_wrapped_clock_first_later": "في عطلة نهاية الأسبوع كنا نلتقي عادةً بعد موعدنا المعتاد بمقدار {duration}.",
+  "ui_wrapped_clock_first_earlier": "في عطلة نهاية الأسبوع كنا نلتقي عادةً قبل موعدنا المعتاد بمقدار {duration}.",
+  "ui_wrapped_clock_similar": "كنا نلتقي في الوقت نفسه تقريبًا حتى في عطلة نهاية الأسبوع.",
+  "ui_wrapped_clock_missing": "تتطلب المقارنة سجلات من أيام العمل وعطلة نهاية الأسبوع.",
+  "ui_wrapped_clock_hours": "{hours} س",
+  "ui_wrapped_clock_minutes": "{mins} د",
+  "ui_wrapped_cover_local_stats": "تُحسب جميع الإحصاءات على جهازك استنادًا إلى سجلات الاستخدام المحلية.",
+  "ui_wrapped_daily_opens": "مرات الفتح يوميًا",
+  "ui_wrapped_peak_day": "يوم الذروة",
+  "ui_wrapped_weekly_opens": "مرات الفتح أسبوعيًا",
+  "ui_wrapped_peak_week": "أسبوع الذروة",
+  "ui_wrapped_count_times": "مرات الفتح: {count}"
 }

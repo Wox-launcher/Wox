@@ -32,7 +32,11 @@ func selectAppStory(report *YearReport, agg *aggregateContext) {
 	}
 
 	// 2. Inseparable pair: two distinct apps frequently launched within 60 seconds.
-	if story, ok := findInseparablePair(agg); ok {
+	pairMin := int64(10)
+	if report.IsShortTerm {
+		pairMin = 5
+	}
+	if story, ok := findInseparablePair(agg, pairMin); ok {
 		report.AppStory = story
 		return
 	}
@@ -99,7 +103,7 @@ func findRankReversal(apps []*appAccum) (AppStory, bool) {
 	return AppStory{}, false
 }
 
-func findInseparablePair(agg *aggregateContext) (AppStory, bool) {
+func findInseparablePair(agg *aggregateContext, minCount int64) (AppStory, bool) {
 	var bestPair pairKey
 	var bestCount int64
 	for pk, cnt := range agg.coLaunchCounts {
@@ -108,7 +112,7 @@ func findInseparablePair(agg *aggregateContext) (AppStory, bool) {
 			bestPair = pk
 		}
 	}
-	if bestCount < 10 {
+	if bestCount < minCount {
 		return AppStory{}, false
 	}
 	return AppStory{
@@ -196,6 +200,8 @@ func selectToolStory(report *YearReport) {
 				Kind:       ToolStoryGrowingHabit,
 				PluginID:   p.ID,
 				PluginName: p.Name,
+				EarlyMonth: firstMonth + 1,
+				LateMonth:  lastMonth + 1,
 				EarlyCount: p.Monthly[firstMonth],
 				LateCount:  p.Monthly[lastMonth],
 				Monthly:    p.Monthly,
@@ -240,12 +246,12 @@ func selectShiftStory(report *YearReport) {
 		return
 	}
 
-	// 2. Returner: had a long gap (>= 21 days) and came back.
-	if report.QuietGap.Valid && report.QuietGap.Days >= 21 {
+	// 2. Returner: had a long gap (>= 21 days) and actually returned on a later active day.
+	if report.QuietGap.Valid && report.QuietGap.Returned && report.QuietGap.ReturnDate != "" && report.QuietGap.Days >= 21 {
 		report.ShiftStory = ShiftStory{
 			Kind:       ShiftStoryReturner,
 			GapDays:    report.QuietGap.Days,
-			ReturnDate: report.QuietGap.EndDate,
+			ReturnDate: report.QuietGap.ReturnDate,
 		}
 		return
 	}
@@ -271,6 +277,8 @@ func selectShiftStory(report *YearReport) {
 			if earlyAppPct >= 0.70 && earlyAppPct-lateAppPct >= 0.25 {
 				report.ShiftStory = ShiftStory{
 					Kind:          ShiftStoryLauncherToToolbox,
+					EarlyMonth:    firstM + 1,
+					LateMonth:     lastM + 1,
 					EarlyAppRatio: int(math.Round(earlyAppPct * 10)),
 					LateAppRatio:  int(math.Round(lateAppPct * 10)),
 				}
@@ -286,6 +294,8 @@ func selectShiftStory(report *YearReport) {
 		if earlyAvg > 0 && lateAvg >= earlyAvg*1.8 && lateAvg-earlyAvg >= 5 {
 			report.ShiftStory = ShiftStory{
 				Kind:          ShiftStoryGrowingFrequency,
+				EarlyMonth:    firstM + 1,
+				LateMonth:     lastM + 1,
 				EarlyDailyAvg: earlyAvg,
 				LateDailyAvg:  lateAvg,
 			}

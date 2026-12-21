@@ -196,3 +196,130 @@ func TestBuildYearReportSingleTruthAndStories(t *testing.T) {
 	require.NotEmpty(t, report.ShiftStory.Kind)
 	require.NotEmpty(t, report.Highlights)
 }
+
+func TestQuietGapOngoingVsClosedAndRealMonths(t *testing.T) {
+	loc := time.Local
+
+	t.Run("ongoing trailing silence is not marked returned", func(t *testing.T) {
+		db := newTestWrappedDB(t)
+		var events []analytics.Event
+		for d := 1; d <= 15; d++ {
+			ts := time.Date(2026, time.January, d, 10, 0, 0, 0, loc)
+			events = append(events, analytics.Event{
+				Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox",
+			})
+		}
+		require.NoError(t, db.Create(&events).Error)
+
+		now := time.Date(2026, time.February, 15, 12, 0, 0, 0, loc)
+		report, err := BuildYearReport(context.Background(), db, 2026, now)
+		require.NoError(t, err)
+		require.True(t, report.QuietGap.Valid)
+		require.False(t, report.QuietGap.Returned)
+		require.Empty(t, report.QuietGap.ReturnDate)
+		require.NotEqual(t, ShiftStoryReturner, report.ShiftStory.Kind)
+	})
+
+	t.Run("closed gap records actual return date", func(t *testing.T) {
+		db := newTestWrappedDB(t)
+		var events []analytics.Event
+		for d := 1; d <= 15; d++ {
+			ts := time.Date(2026, time.January, d, 10, 0, 0, 0, loc)
+			events = append(events, analytics.Event{
+				Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox",
+			})
+		}
+		// Resume on Feb 15 after 30 silent days (Jan 16 .. Feb 14).
+		resume := time.Date(2026, time.February, 15, 9, 30, 0, 0, loc)
+		events = append(events, analytics.Event{
+			Timestamp: resume.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox",
+		})
+		require.NoError(t, db.Create(&events).Error)
+
+		now := time.Date(2026, time.February, 16, 12, 0, 0, 0, loc)
+		report, err := BuildYearReport(context.Background(), db, 2026, now)
+		require.NoError(t, err)
+		require.True(t, report.QuietGap.Valid)
+		require.True(t, report.QuietGap.Returned)
+		require.Equal(t, 30, report.QuietGap.Days)
+		require.Equal(t, "2026-02-15", report.QuietGap.ReturnDate)
+		require.Equal(t, ShiftStoryReturner, report.ShiftStory.Kind)
+		require.Equal(t, "2026-02-15", report.ShiftStory.ReturnDate)
+	})
+
+	t.Run("shift and tool stories record real active months", func(t *testing.T) {
+		db := newTestWrappedDB(t)
+		var events []analytics.Event
+		// March 22..31: mostly app launches (10 app launches vs 1 plugin action) so there is no >= 21-day gap before April.
+		for d := 22; d <= 31; d++ {
+			ts := time.Date(2026, time.March, d, 10, 0, 0, 0, loc)
+			events = append(events, analytics.Event{Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox"})
+			events = append(events, analytics.Event{Timestamp: ts.Add(time.Second).UnixMilli(), EventType: analytics.EventTypeAppLaunched, SubjectType: analytics.SubjectTypeApp, SubjectID: "vscode", SubjectName: "VS Code"})
+		}
+		events = append(events, analytics.Event{Timestamp: time.Date(2026, time.March, 25, 11, 0, 0, 0, loc).UnixMilli(), EventType: analytics.EventTypeActionExecuted, SubjectType: analytics.SubjectTypePlugin, SubjectID: "clipboard", SubjectName: "Clipboard"})
+
+		// April: mostly plugin actions (2 app launches vs 15 plugin actions so Count >= 15 triggers ToolStoryGrowingHabit)
+		for d := 1; d <= 10; d++ {
+			ts := time.Date(2026, time.April, d, 10, 0, 0, 0, loc)
+			events = append(events, analytics.Event{Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox"})
+			events = append(events, analytics.Event{Timestamp: ts.Add(time.Second).UnixMilli(), EventType: analytics.EventTypeActionExecuted, SubjectType: analytics.SubjectTypePlugin, SubjectID: "clipboard", SubjectName: "Clipboard"})
+		}
+		for d := 1; d <= 5; d++ {
+			ts := time.Date(2026, time.April, d, 14, 0, 0, 0, loc)
+			if d <= 2 {
+				events = append(events, analytics.Event{Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeAppLaunched, SubjectType: analytics.SubjectTypeApp, SubjectID: "vscode", SubjectName: "VS Code"})
+			}
+			events = append(events, analytics.Event{Timestamp: ts.Add(time.Second).UnixMilli(), EventType: analytics.EventTypeActionExecuted, SubjectType: analytics.SubjectTypePlugin, SubjectID: "clipboard", SubjectName: "Clipboard"})
+		}
+		require.NoError(t, db.Create(&events).Error)
+
+		now := time.Date(2026, time.April, 12, 12, 0, 0, 0, loc)
+		report, err := BuildYearReport(context.Background(), db, 2026, now)
+		require.NoError(t, err)
+		require.Equal(t, ShiftStoryLauncherToToolbox, report.ShiftStory.Kind)
+		require.Equal(t, 3, report.ShiftStory.EarlyMonth)
+		require.Equal(t, 4, report.ShiftStory.LateMonth)
+		require.Equal(t, ToolStoryGrowingHabit, report.ToolStory.Kind)
+		require.Equal(t, 3, report.ToolStory.EarlyMonth)
+		require.Equal(t, 4, report.ToolStory.LateMonth)
+	})
+}
+
+func TestShortTermEarlierHistoryAndLateNight(t *testing.T) {
+	loc := time.Local
+
+	t.Run("short-term without prior history", func(t *testing.T) {
+		db := newTestWrappedDB(t)
+		var events []analytics.Event
+		for d := 1; d <= 5; d++ {
+			ts := time.Date(2026, time.December, d, 23, 30+d, 0, 0, loc)
+			events = append(events, analytics.Event{Timestamp: ts.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox"})
+			events = append(events, analytics.Event{Timestamp: ts.Add(2 * time.Second).UnixMilli(), EventType: analytics.EventTypeAppLaunched, SubjectType: analytics.SubjectTypeApp, SubjectID: "vscode", SubjectName: "VS Code"})
+		}
+		require.NoError(t, db.Create(&events).Error)
+
+		report, err := BuildYearReport(context.Background(), db, 2026, time.Date(2026, time.December, 10, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		require.True(t, report.IsShortTerm)
+		require.False(t, report.HasEarlierHistory)
+		require.InDelta(t, 1.0, report.DailyAvgOpens, 0.01)
+		require.True(t, report.LateNight.Valid)
+		require.Equal(t, "23:35", report.LateNight.Time)
+		require.Equal(t, "VS Code", report.LateNight.App.Name)
+	})
+
+	t.Run("prior-year event marks HasEarlierHistory", func(t *testing.T) {
+		db := newTestWrappedDB(t)
+		prior := time.Date(2025, time.November, 1, 9, 0, 0, 0, loc)
+		cur := time.Date(2026, time.December, 1, 9, 0, 0, 0, loc)
+		require.NoError(t, db.Create(&[]analytics.Event{
+			{Timestamp: prior.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox"},
+			{Timestamp: cur.UnixMilli(), EventType: analytics.EventTypeUIOpened, SubjectType: analytics.SubjectTypeUI, SubjectID: "main", SubjectName: "Wox"},
+		}).Error)
+
+		report, err := BuildYearReport(context.Background(), db, 2026, time.Date(2026, time.December, 10, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		require.True(t, report.IsShortTerm)
+		require.True(t, report.HasEarlierHistory)
+	})
+}

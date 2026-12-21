@@ -4267,5 +4267,21 @@
   "ui_cloud_sync_backups_error_load": "プラグインのバックアップの読み込みに失敗しました。",
   "ui_cloud_sync_backups_error_restore": "プラグインのバックアップの復元に失敗しました。",
   "ui_cloud_sync_backups_error_delete": "プラグインのバックアップの削除に失敗しました。",
-  "ui_cloud_sync_backups_unsupported": "クラウド同期サーバーはまだプラグイン設定のバックアップに対応していません。"
+  "ui_cloud_sync_backups_unsupported": "クラウド同期サーバーはまだプラグイン設定のバックアップに対応していません。",
+  "ui_wrapped_dial_peak": "ピーク時間帯",
+  "ui_wrapped_dial_hour": "選択した時間帯",
+  "ui_wrapped_dial_count": "呼び出し {count} 回",
+  "ui_wrapped_clock_first": "その日最初の Wox 呼び出し",
+  "ui_wrapped_clock_first_later": "週末はいつもより {duration} 遅く会いました。",
+  "ui_wrapped_clock_first_earlier": "週末はいつもより {duration} 早く会いました。",
+  "ui_wrapped_clock_similar": "平日も週末も、最初に会うのはほぼ同じ時間でした。",
+  "ui_wrapped_clock_missing": "比較には平日と週末の両方の記録が必要です。",
+  "ui_wrapped_clock_hours": "{hours} 時間",
+  "ui_wrapped_clock_minutes": "{mins} 分",
+  "ui_wrapped_cover_local_stats": "すべての統計は、この端末の利用履歴をもとに端末上で作成されます。",
+  "ui_wrapped_daily_opens": "日ごとの呼び出し回数",
+  "ui_wrapped_peak_day": "最多の日",
+  "ui_wrapped_weekly_opens": "週ごとの呼び出し回数",
+  "ui_wrapped_peak_week": "最多の週",
+  "ui_wrapped_count_times": "{count} 回"
 }

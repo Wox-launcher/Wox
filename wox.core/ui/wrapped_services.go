@@ -41,6 +41,7 @@ func (s *CoreServices) WrappedReport(ctx context.Context, sessionID string, year
 	}
 	addAppID(report.WorkdayWeekend.WorkdayTopApp.ID)
 	addAppID(report.WorkdayWeekend.WeekendTopApp.ID)
+	addAppID(report.LateNight.App.ID)
 	addAppID(report.AppStory.PrimaryApp.ID)
 	addAppID(report.AppStory.SecondaryApp.ID)
 
@@ -72,6 +73,7 @@ func (s *CoreServices) WrappedReport(ctx context.Context, sessionID string, year
 		}
 		applyAppIcon(&report.WorkdayWeekend.WorkdayTopApp)
 		applyAppIcon(&report.WorkdayWeekend.WeekendTopApp)
+		applyAppIcon(&report.LateNight.App)
 		applyAppIcon(&report.AppStory.PrimaryApp)
 		applyAppIcon(&report.AppStory.SecondaryApp)
 	}

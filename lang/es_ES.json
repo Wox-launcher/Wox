@@ -4259,5 +4259,21 @@
   "ui_cloud_sync_backups_error_load": "No se pudieron cargar las copias de seguridad de los complementos.",
   "ui_cloud_sync_backups_error_restore": "No se pudo restaurar la copia de seguridad del complemento.",
   "ui_cloud_sync_backups_error_delete": "No se pudo eliminar la copia de seguridad del complemento.",
-  "ui_cloud_sync_backups_unsupported": "El servidor de sincronización en la nube aún no admite copias de seguridad de configuración de complementos."
+  "ui_cloud_sync_backups_unsupported": "El servidor de sincronización en la nube aún no admite copias de seguridad de configuración de complementos.",
+  "ui_wrapped_dial_peak": "Hora punta",
+  "ui_wrapped_dial_hour": "Hora elegida",
+  "ui_wrapped_dial_count": "Aperturas · {count}",
+  "ui_wrapped_clock_first": "Primera apertura del día",
+  "ui_wrapped_clock_first_later": "Los fines de semana nos veíamos {duration} más tarde.",
+  "ui_wrapped_clock_first_earlier": "Los fines de semana nos veíamos {duration} antes.",
+  "ui_wrapped_clock_similar": "Nos veíamos por primera vez a la misma hora aproximadamente, incluso los fines de semana.",
+  "ui_wrapped_clock_missing": "Para comparar hacen falta registros de días laborables y fines de semana.",
+  "ui_wrapped_clock_hours": "{hours} h",
+  "ui_wrapped_clock_minutes": "{mins} min",
+  "ui_wrapped_cover_local_stats": "Todas las estadísticas se generan en tu dispositivo a partir de datos de uso locales.",
+  "ui_wrapped_daily_opens": "Aperturas por día",
+  "ui_wrapped_peak_day": "Día de mayor actividad",
+  "ui_wrapped_weekly_opens": "Aperturas por semana",
+  "ui_wrapped_peak_week": "Semana con más actividad",
+  "ui_wrapped_count_times": "{count} veces"
 }

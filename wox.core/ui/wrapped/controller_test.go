@@ -1,7 +1,9 @@
 package wrappedui
 
 import (
+	"image"
 	"testing"
+	woxui "wox/ui/runtime"
 	"wox/wrapped"
 
 	"github.com/stretchr/testify/require"
@@ -51,4 +53,35 @@ func TestComputeHandoffGeometry(t *testing.T) {
 	// Missing origin falls back to non-active handoff.
 	noOrigin := ComputeHandoffGeometry(wrapped.LaunchOrigin{}, winBounds)
 	require.False(t, noOrigin.Active)
+}
+
+func TestComputePixelCropRectScales(t *testing.T) {
+	portrait := woxui.Rect{X: 40, Y: 24, Width: 360, Height: 540}
+
+	for _, tc := range []struct {
+		name  string
+		scale float32
+	}{
+		{"1x", 1},
+		{"1.5x", 1.5},
+		{"2x", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			px := image.Rect(0, 0, int(DefaultWindowWidth*tc.scale), int(DefaultWindowHeight*tc.scale))
+
+			// Empty crop falls back to full content area excluding footer.
+			land := computePixelCropRect(px, DefaultWindowWidth, DefaultWindowHeight, woxui.Rect{})
+			require.Equal(t, 0, land.Min.X)
+			require.Equal(t, 0, land.Min.Y)
+			require.Equal(t, int(DefaultWindowWidth*tc.scale), land.Max.X)
+			require.Equal(t, int((DefaultWindowHeight-FooterHeight)*tc.scale), land.Max.Y)
+
+			// Explicit portrait crop scales cleanly.
+			port := computePixelCropRect(px, DefaultWindowWidth, DefaultWindowHeight, portrait)
+			require.Equal(t, int(40*tc.scale+0.5), port.Min.X)
+			require.Equal(t, int(24*tc.scale+0.5), port.Min.Y)
+			require.Equal(t, int((40+360)*tc.scale+0.5), port.Max.X)
+			require.Equal(t, int((24+540)*tc.scale+0.5), port.Max.Y)
+		})
+	}
 }

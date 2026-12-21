@@ -4013,5 +4013,21 @@
   "ui_cloud_sync_backups_error_load": "Не удалось загрузить резервные копии плагинов.",
   "ui_cloud_sync_backups_error_restore": "Не удалось восстановить резервную копию плагина.",
   "ui_cloud_sync_backups_error_delete": "Не удалось удалить резервную копию плагина.",
-  "ui_cloud_sync_backups_unsupported": "Сервер облачной синхронизации пока не поддерживает резервные копии настроек плагинов."
+  "ui_cloud_sync_backups_unsupported": "Сервер облачной синхронизации пока не поддерживает резервные копии настроек плагинов.",
+  "ui_wrapped_dial_peak": "Час пик",
+  "ui_wrapped_dial_hour": "Выбранный час",
+  "ui_wrapped_dial_count": "Вызовов · {count}",
+  "ui_wrapped_clock_first": "Первый вызов за день",
+  "ui_wrapped_clock_first_later": "В выходные мы обычно встречались на {duration} позже.",
+  "ui_wrapped_clock_first_earlier": "В выходные мы обычно встречались на {duration} раньше.",
+  "ui_wrapped_clock_similar": "В будни и выходные мы встречались примерно в одно время.",
+  "ui_wrapped_clock_missing": "Для сравнения нужны данные и за будни, и за выходные.",
+  "ui_wrapped_clock_hours": "{hours} ч",
+  "ui_wrapped_clock_minutes": "{mins} мин",
+  "ui_wrapped_cover_local_stats": "Вся статистика рассчитывается на вашем устройстве по локальной истории использования.",
+  "ui_wrapped_daily_opens": "Вызовы по дням",
+  "ui_wrapped_peak_day": "Пиковый день",
+  "ui_wrapped_weekly_opens": "Вызовы по неделям",
+  "ui_wrapped_peak_week": "Пиковая неделя",
+  "ui_wrapped_count_times": "Вызовов: {count}"
 }
