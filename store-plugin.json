@@ -4342,5 +4342,41 @@
         "plugin_desc": "搜索 battle.training 装甲排行榜，从任意一方查看近期战绩，打开对局回放。"
       }
     }
+  },
+  {
+    "Id": "ef786986-3972-4273-a2f3-a5d15eba84bb",
+    "Name": "SettingSync",
+    "Author": "wangdakanga",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.5",
+    "Runtime": "python",
+    "Description": "Upload or download Wox settings, themes, plugins, and wox.db to a local folder or WebDAV.",
+    "IconUrl": "https://raw.githubusercontent.com/wangdakanga/Wox.Plugin.SettingSync/main/logo.png",
+    "Website": "https://gist.github.com/wangdakanga/10b28e5520ef16ffbe29ad25f4fe405a",
+    "DownloadUrl": "https://gist.githubusercontent.com/wangdakanga/10b28e5520ef16ffbe29ad25f4fe405a/raw/Wox.Plugin.SettingSync.py",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/wangdakanga/Wox.Plugin.SettingSync/main/images/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-22 00:05:33",
+    "DateUpdated": "2026-12-21 16:05:33",
+    "Widgets": [
+      {
+        "Id": "sync-status",
+        "Name": "i18n:widget_name"
+      }
+    ],
+    "I18n": {
+      "en_US": {
+        "widget_name": "SettingSync"
+      },
+      "zh_CN": {
+        "widget_name": "SettingSync"
+      }
+    }
   }
 ]
