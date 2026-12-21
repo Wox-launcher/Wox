@@ -1193,9 +1193,7 @@ class PublicAPI(Protocol):
         """Inspect the current or recent status of an asynchronous HTTP request."""
         ...
 
-    async def get_clipboard_revision(
-        self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None
-    ) -> GetClipboardRevisionResult:
+    async def get_clipboard_revision(self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None) -> GetClipboardRevisionResult:
         """Return an opaque monotonic clipboard revision token."""
         ...
 
@@ -1211,8 +1209,6 @@ class PublicAPI(Protocol):
         """Stop an active speech task owned by this plugin."""
         ...
 
-    async def list_speech_voices(
-        self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None
-    ) -> ListSpeechVoicesResult:
+    async def list_speech_voices(self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None) -> ListSpeechVoicesResult:
         """Enumerate installed system TTS voices."""
         ...

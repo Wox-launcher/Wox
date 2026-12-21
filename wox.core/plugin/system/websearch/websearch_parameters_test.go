@@ -29,6 +29,7 @@ func (a *webSearchParametersTestAPI) SaveSetting(_ context.Context, key, value s
 func (a *webSearchParametersTestAPI) ChangeQuery(_ context.Context, query common.PlainQuery) {
 	a.changed = query
 }
+func (a *webSearchParametersTestAPI) Log(context.Context, plugin.LogLevel, string) {}
 
 // TestWebSearchParameters exercises multi-slot input, paste recovery, encoding and compatibility at plugin boundaries.
 func TestWebSearchParameters(t *testing.T) {

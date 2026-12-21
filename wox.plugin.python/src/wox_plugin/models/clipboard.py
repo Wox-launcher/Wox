@@ -49,9 +49,7 @@ class CopyIfUnchangedOption:
         }
         if self.content.wox_image is not None:
             content_dict["WoxImage"] = (
-                self.content.wox_image.to_dict()
-                if hasattr(self.content.wox_image, "to_dict")
-                else self.content.wox_image
+                self.content.wox_image.to_dict() if hasattr(self.content.wox_image, "to_dict") else self.content.wox_image
             )
         return {
             "ExpectedRevision": self.expected_revision,

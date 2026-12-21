@@ -532,9 +532,8 @@ func TestPluginCommandsUseHintAndReadonlyTable(t *testing.T) {
 	if header.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.TextBlock).Value != "Name" {
 		t.Fatal("command table should expose Flutter's localized name column")
 	}
-	bodyScroll := rendered.Children[1].(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	body := bodyScroll.Child.(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.Flex)
-	firstCell := body.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
+	body := pluginTableScrollContent(t, rendered.Children[1]).(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.LazyList)
+	firstCell := body.ItemBuilder(0).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
 	if firstCell.Role != woxui.AccessibilityRoleText || firstCell.Label != "fix" || firstCell.Value != "fix" {
 		t.Fatalf("first command semantics = %#v, want accessible command text", firstCell)
 	}
@@ -590,9 +589,8 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	state := grid.CreateState()
 	state.InitState(woxwidget.StateContext{}, grid.Widget)
 	rendered := state.Build(woxwidget.StateContext{}, grid.Widget).(woxwidget.Stack).Children[1].Child.(woxwidget.Flex)
-	bodyScroll := rendered.Children[1].(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	body := bodyScroll.Child.(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.Flex)
-	firstCell := body.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
+	body := pluginTableScrollContent(t, rendered.Children[1]).(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.LazyList)
+	firstCell := body.ItemBuilder(0).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
 	if firstCell.Label != "create_note" {
 		t.Fatalf("first tool = %q, want name sort order", firstCell.Label)
 	}
@@ -853,11 +851,22 @@ func pluginTableOperationActionWidgetsAt(t *testing.T, tableWidget woxwidget.Wid
 	if len(body.Children) < 2 {
 		return nil
 	}
-	operationRows, ok := body.Children[1].(woxwidget.Flex)
-	if !ok || rowIndex < 0 || rowIndex >= len(operationRows.Children) {
+	var row woxwidget.Widget
+	switch operationRows := body.Children[1].(type) {
+	case woxwidget.Flex:
+		if rowIndex < 0 || rowIndex >= len(operationRows.Children) {
+			return nil
+		}
+		row = operationRows.Children[rowIndex]
+	case woxwidget.LazyList:
+		if rowIndex < 0 || rowIndex >= operationRows.ItemCount {
+			return nil
+		}
+		row = operationRows.ItemBuilder(rowIndex)
+	default:
 		return nil
 	}
-	return operationRows.Children[rowIndex].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	return row.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 }
 
 func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Widget {
@@ -876,6 +885,8 @@ func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Wid
 		return pluginTableScrollContent(t, typed.Children[0].Child)
 	case woxwidget.ScrollView:
 		return typed.Child
+	case woxwidget.Flex:
+		return typed
 	default:
 		t.Fatalf("table scroll body = %T", body)
 		return nil

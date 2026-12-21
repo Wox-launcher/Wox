@@ -144,10 +144,14 @@ func (c *formTableController) buildFormTableField(fields formFieldsSnapshot, cal
 
 // formTableFieldProps maps one portable table definition into the shared Flutter-style table surface.
 func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, callbacks formFieldCallbacks, palette woxcomponent.ControlTheme, index int, definition formDefinition, width, height float32) launcherview.FormTableFieldProps {
-	rows, err := decodeFormTableRows(fields.values[definition.Value.Key])
+	rows, err := c.cachedFormTableRows(fields.values[definition.Value.Key])
 	if err != nil {
 		rows = nil
 	}
+	expandRows := callbacks.idPrefix == "plugin-settings" ||
+		callbacks.idPrefix == "general-settings" ||
+		callbacks.idPrefix == "hotkey-settings" ||
+		callbacks.idPrefix == "ai-settings"
 	theme := palette
 	foreground := theme.Text
 	disabledForeground := foreground
@@ -166,7 +170,7 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 	for columnIndex, column := range visibleColumns {
 		columns[columnIndex] = launcherview.FormTableColumn{Key: column.Key, Label: c.language.translate(column.Label), Tooltip: c.language.translate(column.Tooltip), Width: float32(column.Width)}
 	}
-	viewRows := c.formTableViewRows(definition, visibleColumns, rows, theme, callbacks.imageScale)
+	viewRows := c.formTableViewRowsWithIconMode(definition, visibleColumns, rows, theme, callbacks.imageScale, true)
 	if isFileSearchRootsTable(callbacks.idPrefix, definition, c.selectedPluginID()) {
 		volumeRows := fileSearchServiceVolumeRows(visibleColumns, fileSearchIndexedVolumes(), c.language.translate("i18n:plugin_file_setting_service_volume_tooltip"))
 		if len(volumeRows) > 0 {
@@ -231,7 +235,7 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 	return launcherview.FormTableFieldProps{
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Title: c.language.translate(formTableTitle(definition)), Description: c.language.translate(definition.Value.Tooltip),
 		Width: width, Height: height, LabelWidth: callbacks.labelWidth, MaxHeight: definition.Value.MaxHeight, InlineTitle: definition.Value.InlineTable, Invalid: err != nil, Disabled: callbacks.serviceBusy,
-		ExpandRows:   callbacks.idPrefix == "hotkey-settings" && definition.Value.Key == "QueryHotkeys",
+		ExpandRows:   expandRows,
 		HeaderWeight: formTableHeaderWeight(callbacks.idPrefix),
 		EnableSearch: definition.Value.EnableSearch, SearchColumnKey: definition.Value.SearchColumnKey, UsePinYin: c.usePinYin(),
 		StateKey:    callbacks.idPrefix + ":" + c.selectedPluginID() + ":" + definition.Value.Key,
@@ -282,16 +286,25 @@ func hasMCPServerToolsColumn(columns []formTableColumn) bool {
 }
 
 func (c *formTableController) formTableViewRows(definition formDefinition, columns []formTableColumn, rows []map[string]any, theme woxcomponent.ControlTheme, imageScale float32) []launcherview.FormTableRow {
+	return c.formTableViewRowsWithIconMode(definition, columns, rows, theme, imageScale, false)
+}
+
+func (c *formTableController) formTableViewRowsWithIconMode(definition formDefinition, columns []formTableColumn, rows []map[string]any, theme woxcomponent.ControlTheme, imageScale float32, lazyIcons bool) []launcherview.FormTableRow {
 	type indexedRow struct {
 		index int
 		row   map[string]any
 	}
+	if hasMCPServerToolsColumn(columns) {
+		cloned := make([]map[string]any, len(rows))
+		for index, row := range rows {
+			cloned[index] = cloneFormTableRow(row)
+		}
+		rows = cloned
+		overlayMCPServerToolNames(rows)
+	}
 	ordered := make([]indexedRow, len(rows))
 	for index, row := range rows {
 		ordered[index] = indexedRow{index: index, row: row}
-	}
-	if hasMCPServerToolsColumn(columns) {
-		overlayMCPServerToolNames(rows)
 	}
 	if definition.Value.SortColumnKey != "" {
 		sort.SliceStable(ordered, func(left, right int) bool {
@@ -307,7 +320,7 @@ func (c *formTableController) formTableViewRows(definition formDefinition, colum
 	for _, current := range ordered {
 		cells := make([]launcherview.FormTableCell, len(columns))
 		for columnIndex, column := range columns {
-			cells[columnIndex] = c.formTableViewCell(column, current.row, theme, imageScale)
+			cells[columnIndex] = c.formTableViewCellWithIconMode(column, current.row, theme, imageScale, lazyIcons)
 		}
 		status := c.formTableRowStatus(definition.Value.Columns, current.row)
 		if status != "" && len(cells) > 0 {
@@ -342,9 +355,106 @@ func (c *formTableController) formTableRowStatus(columns []formTableColumn, row 
 	return ""
 }
 
+// decodeFormTableWoxImage avoids per-row JSON round-trips for already-decoded
+// table cells while preserving legacy string and case-insensitive map inputs.
+func decodeFormTableWoxImage(raw any) (woxImage, bool) {
+	switch value := raw.(type) {
+	case nil:
+		return woxImage{}, false
+	case woxImage:
+		return value, value.ImageType != "" && value.ImageData != ""
+	case string:
+		if value == "" {
+			return woxImage{}, false
+		}
+		imageType, imageData, ok := strings.Cut(value, ":")
+		if !ok {
+			return woxImage{}, false
+		}
+		return woxImage{ImageType: imageType, ImageData: imageData}, imageType != "" && imageData != ""
+	case map[string]any:
+		imageType, okType := value["ImageType"].(string)
+		imageData, okData := value["ImageData"].(string)
+		if !okType || !okData {
+			for k, v := range value {
+				s, ok := v.(string)
+				if !ok {
+					continue
+				}
+				if !okType && strings.EqualFold(k, "ImageType") {
+					imageType = s
+					okType = true
+				} else if !okData && strings.EqualFold(k, "ImageData") {
+					imageData = s
+					okData = true
+				}
+			}
+		}
+		return woxImage{ImageType: imageType, ImageData: imageData}, imageType != "" && imageData != ""
+	default:
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return woxImage{}, false
+		}
+		var icon woxImage
+		if json.Unmarshal(encoded, &icon) != nil {
+			return woxImage{}, false
+		}
+		return icon, icon.ImageType != "" && icon.ImageData != ""
+	}
+}
+
+func decodeFormTableIgnoredApp(raw any) (ignoredHotkeyApp, bool) {
+	switch value := raw.(type) {
+	case nil:
+		return ignoredHotkeyApp{}, false
+	case ignoredHotkeyApp:
+		return value, true
+	case map[string]any:
+		var app ignoredHotkeyApp
+		if name, ok := value["Name"].(string); ok {
+			app.Name = name
+		}
+		if identity, ok := value["Identity"].(string); ok {
+			app.Identity = identity
+		}
+		if icon, ok := decodeFormTableWoxImage(value["Icon"]); ok {
+			app.Icon = icon
+		}
+		return app, true
+	default:
+		encoded, err := json.Marshal(raw)
+		if err != nil {
+			return ignoredHotkeyApp{}, false
+		}
+		var app ignoredHotkeyApp
+		if json.Unmarshal(encoded, &app) != nil {
+			return ignoredHotkeyApp{}, false
+		}
+		return app, true
+	}
+}
+
 func (c *formTableController) formTableViewCell(column formTableColumn, row map[string]any, theme woxcomponent.ControlTheme, imageScale float32) launcherview.FormTableCell {
+	return c.formTableViewCellWithIconMode(column, row, theme, imageScale, false)
+}
+
+func (c *formTableController) formTableViewCellWithIconMode(column formTableColumn, row map[string]any, theme woxcomponent.ControlTheme, imageScale float32, lazyIcons bool) launcherview.FormTableCell {
 	text := c.formTableDisplayValue(column, row)
 	cell := launcherview.FormTableCell{Text: compactFormTableText(text, 80), SearchText: text}
+	resolveIcon := func(icon woxImage, size int) {
+		if icon.ImageType == "" || icon.ImageData == "" {
+			return
+		}
+		if lazyIcons {
+			background := theme.Background
+			cell.ResolveIcon = func() *woxui.Image {
+				return c.imageForSurface(icon, size, background)
+			}
+			return
+		}
+		cell.Icon = c.imageForSurface(icon, size, theme.Background)
+	}
 	if column.Type == "hotkey" {
 		// Format only the visible label; raw text remains searchable and editable.
 		cell.Text = strings.Join(formatHotkeyLabels(text), " + ")
@@ -368,31 +478,27 @@ func (c *formTableController) formTableViewCell(column formTableColumn, row map[
 		for _, option := range column.SelectOptions {
 			if option.Value == value && option.Icon.ImageType != "" {
 				cell.IconSize = 18
-				cell.Icon = c.imageForSurface(option.Icon, physicalImageSize(18, imageScale), theme.Background)
+				resolveIcon(option.Icon, physicalImageSize(18, imageScale))
 				break
 			}
 		}
 		return cell
 	}
 	if column.Type == "app" {
-		encoded, _ := json.Marshal(row[column.Key])
-		var app ignoredHotkeyApp
-		if json.Unmarshal(encoded, &app) == nil {
+		if app, ok := decodeFormTableIgnoredApp(row[column.Key]); ok {
 			cell.Text = app.Name
 			if cell.Text == "" {
 				cell.Text = app.Identity
 			}
-			cell.Icon = c.imageForSurface(app.Icon, 256, theme.Background)
+			resolveIcon(app.Icon, 256)
 		}
 		return cell
 	}
 	if column.Type == "woxImage" {
 		cell.Text = ""
 		cell.IconSize = 24
-		encoded, _ := json.Marshal(row[column.Key])
-		var icon woxImage
-		if json.Unmarshal(encoded, &icon) == nil {
-			cell.Icon = c.imageForSurface(icon, physicalImageSize(24, imageScale), theme.Background)
+		if icon, ok := decodeFormTableWoxImage(row[column.Key]); ok {
+			resolveIcon(icon, physicalImageSize(24, imageScale))
 		}
 		return cell
 	}

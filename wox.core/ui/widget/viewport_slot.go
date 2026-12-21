@@ -142,7 +142,7 @@ type viewportSlotBody struct {
 func (w viewportSlotBody) layout(ctx context, available constraints) *node {
 	// No scroll ancestor means the slot is on screen. Rebuild so measurement
 	// sees the loaded body instead of the deferred placeholder.
-	if ctx.scroll == nil {
+	if ctx.viewportPass == nil {
 		child, _ := viewportSlotBuild(ViewportSlot{Build: w.build}, true, w.aspect)
 		if child == nil {
 			child = w.child

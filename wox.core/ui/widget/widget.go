@@ -372,6 +372,15 @@ func (w LayoutBuilder) layout(ctx context, available constraints) *node {
 	return child.layout(ctx, available)
 }
 
+// shiftScrollEnv translates the enclosing vertical scroll viewport into a
+// child's local Y coordinate space so nested LazyLists virtualize accurately.
+func shiftScrollEnv(env *scrollLayoutEnv, deltaY float32) *scrollLayoutEnv {
+	if env == nil || deltaY == 0 {
+		return env
+	}
+	return &scrollLayoutEnv{offset: env.offset - deltaY, viewport: env.viewport}
+}
+
 func (w Container) layout(ctx context, available constraints) *node {
 	contentWidth := available.width
 	if w.Width > 0 {
@@ -385,7 +394,9 @@ func (w Container) layout(ctx context, available constraints) *node {
 	contentHeight = max(0, contentHeight-w.Padding.Top-w.Padding.Bottom)
 	var child *node
 	if w.Child != nil {
-		child = w.Child.layout(ctx, constraints{width: contentWidth, height: contentHeight})
+		childCtx := ctx
+		childCtx.scroll = shiftScrollEnv(ctx.scroll, w.Padding.Top)
+		child = w.Child.layout(childCtx, constraints{width: contentWidth, height: contentHeight})
 		child.place(w.Padding.Left, w.Padding.Top)
 	}
 	width := w.Width
@@ -659,15 +670,14 @@ func (w ScrollView) layout(ctx context, available constraints) *node {
 	}
 	if w.Horizontal {
 		contentWidth := max(width, w.ContentWidth)
-		scroll := &scrollLayoutEnv{offset: max(float32(0), w.Offset), viewport: width}
+		// ctx.scroll carries the vertical scroll viewport for LazyList/LazyGrid
+		// and anchored popovers, so horizontal scrollers must preserve it.
 		var child *node
 		if w.Child != nil {
-			childCtx := ctx
-			childCtx.scroll = scroll
-			child = w.Child.layout(childCtx, constraints{width: math.MaxFloat32, height: height})
+			child = w.Child.layout(ctx, constraints{width: math.MaxFloat32, height: height})
 			contentWidth = max(contentWidth, child.bounds.Width)
 		}
-		offset := min(max(float32(0), scroll.offset), max(float32(0), contentWidth-width))
+		offset := min(max(float32(0), w.Offset), max(float32(0), contentWidth-width))
 		if ctx.viewportPass.hasSlots {
 			publishScrollViewport(child, offset, width, true)
 			if ownsViewport {
@@ -987,8 +997,10 @@ func (w Flex) layout(ctx context, available constraints) *node {
 	mainBounded := mainAvailable < math.MaxFloat32
 	totalGap := w.Gap * float32(len(children)-1)
 	fixedExtent := float32(0)
+	sawFlexed := false
 	for index := range children {
 		if children[index].flex > 0 && mainBounded {
+			sawFlexed = true
 			continue
 		}
 		childAvailable := available.loose()
@@ -999,7 +1011,11 @@ func (w Flex) layout(ctx context, available constraints) *node {
 				childAvailable = childAvailable.tightWidth(available.width)
 			}
 		}
-		children[index].node = childAvailable.constrainNode(children[index].widget.layout(ctx, childAvailable))
+		childCtx := ctx
+		if w.Axis == Vertical && w.MainAxisAlignment == MainAxisStart && !sawFlexed {
+			childCtx.scroll = shiftScrollEnv(ctx.scroll, fixedExtent+w.Gap*float32(index))
+		}
+		children[index].node = childAvailable.constrainNode(children[index].widget.layout(childCtx, childAvailable))
 		fixedExtent += flexMainExtent(children[index].node, w.Axis)
 	}
 	remaining := max(float32(0), mainAvailable-fixedExtent-totalGap)
@@ -1101,7 +1117,11 @@ func (w Flex) layoutSequential(ctx context, available constraints) *node {
 			continue
 		}
 		childAvailable := available.loose()
-		child := childAvailable.constrainNode(childWidget.layout(ctx, childAvailable))
+		childCtx := ctx
+		if w.Axis == Vertical {
+			childCtx.scroll = shiftScrollEnv(ctx.scroll, cursor)
+		}
+		child := childAvailable.constrainNode(childWidget.layout(childCtx, childAvailable))
 		if w.Axis == Horizontal {
 			child.place(cursor, 0)
 			cursor += child.bounds.Width + w.Gap

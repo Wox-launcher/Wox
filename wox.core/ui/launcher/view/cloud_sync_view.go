@@ -980,13 +980,12 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 
 // cloudSyncOptions groups the shortcut policy, plugin exclusion settings, and config sync notes trigger.
 func cloudSyncOptions(props CloudSyncOptionsProps, configNotes CloudConfigNotesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	pluginHeight := FormTableFieldHeight(true, props.Plugins.Tips, len(props.Plugins.Items), 260)
 	children := make([]woxwidget.Widget, 0, 3+len(props.Groups))
 	children = append(children, woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.SectionLabel, Width: width, Theme: theme}))
 	for _, group := range props.Groups {
 		children = append(children, cloudSyncOptionGroup(group, width, theme))
 	}
-	children = append(children, cloudPluginExclusionsCard(props.Plugins, width, pluginHeight, theme))
+	children = append(children, cloudPluginExclusionsCard(props.Plugins, width, 0, theme))
 	if configNotes.SectionLabel != "" {
 		children = append(children, cloudConfigNotesSummaryRow(configNotes, width, theme))
 	}
@@ -1106,7 +1105,7 @@ func cloudPluginExclusionsCard(props CloudPluginExclusionsProps, width, height f
 		rows = append(rows, FormTableRow{Index: index, Cells: []FormTableCell{{Text: item.Name, Icon: item.Icon, IconSize: 18}}})
 	}
 	return FormTableField(FormTableFieldProps{
-		ID: "cloud-plugin-exclusions", Title: props.SectionLabel, Description: props.Tips, Width: width, Height: height, MaxHeight: 260, InlineTitle: true,
+		ID: "cloud-plugin-exclusions", Title: props.SectionLabel, Description: props.Tips, Width: width, Height: height, MaxHeight: 260, ExpandRows: true, InlineTitle: true,
 		Columns: []FormTableColumn{{Label: props.ColumnLabel}}, Rows: rows, HideEditAction: true, HideCloneAction: true,
 		AddLabel: props.AddLabel, OperationLabel: props.OperationLabel,
 		AddIcon: props.AddIcon, DeleteIcon: props.DeleteIcon,

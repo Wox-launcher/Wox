@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -727,7 +729,7 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 		if err != nil {
 			return nil, err
 		}
-		if strings.Contains(strings.ToLower(source.ImageData), "image/svg+xml") {
+		if isBase64SVGImageData(source.ImageData) {
 			return decodeSVGImage(string(pixels), svgWidth, svgHeight, tint, dark, themeIconColor)
 		}
 		return woxui.DecodeImageMax(bytes.NewReader(pixels), max(svgWidth, svgHeight))
@@ -820,6 +822,18 @@ func decodeThemeImage(data string) (*woxui.Image, error) {
 	return decodeSVGImage(common.ThemeSwatchSVG(theme), 128, 128, nil, false, nil)
 }
 
+// isBase64SVGImageData checks only the data URI media-type header so large
+// raster payloads are never copied or scanned just to detect SVG.
+func isBase64SVGImageData(data string) bool {
+	header := data
+	if comma := strings.IndexByte(header, ','); comma >= 0 {
+		header = header[:comma]
+	} else if len(header) > 128 {
+		header = header[:128]
+	}
+	return strings.Contains(strings.ToLower(header), "image/svg+xml")
+}
+
 // imageAppearanceCacheKey is the decoded-image cache id, including the appearance
 // adjustments applied before decoding. dark is the value decode must use.
 func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (string, string, bool) {
@@ -830,10 +844,11 @@ func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHe
 	case "absolute":
 		dark = dark && strings.EqualFold(filepath.Ext(source.ImageData), ".svg")
 	case "base64":
-		dark = dark && strings.Contains(strings.ToLower(source.ImageData), "image/svg+xml")
+		dark = dark && isBase64SVGImageData(source.ImageData)
 	}
-	variantKey := imageVariantKey(source, tint)
-	key := imageKey(source)
+	baseKey := imageKey(source)
+	variantKey := imageVariantKeyForBase(baseKey, tint)
+	key := baseKey
 	if svgWidth == svgHeight {
 		key += fmt.Sprintf("-svg-%d", svgWidth)
 	} else {
@@ -863,15 +878,22 @@ func imageKey(source woxImage) string {
 			return "lazy-" + payload.CacheKey
 		}
 	}
-	hash := sha256.Sum256([]byte(source.ImageType + "\x00" + source.ImageData))
-	return fmt.Sprintf("%x", hash[:])
+	hash := sha256.New()
+	_, _ = io.WriteString(hash, source.ImageType)
+	_, _ = hash.Write([]byte{0})
+	_, _ = io.WriteString(hash, source.ImageData)
+	var sum [sha256.Size]byte
+	return hex.EncodeToString(hash.Sum(sum[:0]))
 }
 
 // imageVariantKey identifies an image source and tint independently of its raster size.
 func imageVariantKey(source woxImage, tint *woxui.Color) string {
-	key := imageKey(source)
+	return imageVariantKeyForBase(imageKey(source), tint)
+}
+
+func imageVariantKeyForBase(baseKey string, tint *woxui.Color) string {
 	if tint != nil {
-		key += fmt.Sprintf("-tint-%02x%02x%02x%02x", tint.R, tint.G, tint.B, tint.A)
+		return baseKey + fmt.Sprintf("-tint-%02x%02x%02x%02x", tint.R, tint.G, tint.B, tint.A)
 	}
-	return key
+	return baseKey
 }

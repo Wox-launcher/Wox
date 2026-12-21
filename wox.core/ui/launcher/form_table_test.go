@@ -1540,3 +1540,85 @@ func TestQueryHotkeyHidePreviewTagsPersistsAndPreservesPreviewPreset(t *testing.
 		t.Fatal("silent execution combined with HidePreviewTags must infer custom preset")
 	}
 }
+
+func TestCachedFormTableRowsReusesDecodedSliceAndProtectsAgainstMCPMutation(t *testing.T) {
+	controller := &formTableController{}
+	raw := `[{"Name":"demo","Tools":["old"]}]`
+	first, err := controller.cachedFormTableRows(raw)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first decode = %v, %v", first, err)
+	}
+	second, err := controller.cachedFormTableRows(raw)
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second decode = %v, %v", second, err)
+	}
+	if &first[0] != &second[0] {
+		t.Fatal("expected cachedFormTableRows to return the cached slice for identical JSON")
+	}
+
+	definition := formDefinition{Value: formDefinitionValue{Key: "AIMCPServers"}}
+	columns := []formTableColumn{{Key: "Tools", Type: "aiMCPServerTools"}}
+	controller.formTableViewRowsWithIconMode(definition, columns, second, woxcomponent.ControlTheme{}, 1, false)
+	if tools, ok := first[0]["Tools"].([]any); !ok || len(tools) != 1 || tools[0] != "old" {
+		t.Fatalf("cached row was mutated: %#v", first[0]["Tools"])
+	}
+}
+
+func TestDecodeFormTableWoxImageSupportsMapStringAndStruct(t *testing.T) {
+	img, ok := decodeFormTableWoxImage(map[string]any{"ImageType": "base64", "ImageData": "data:image/png;base64,abc"})
+	if !ok || img.ImageType != "base64" || img.ImageData != "data:image/png;base64,abc" {
+		t.Fatalf("map decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage(map[string]any{"imagetype": "emoji", "imagedata": "🔍"})
+	if !ok || img.ImageType != "emoji" || img.ImageData != "🔍" {
+		t.Fatalf("case-insensitive map decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage("emoji:🤖")
+	if !ok || img.ImageType != "emoji" || img.ImageData != "🤖" {
+		t.Fatalf("string decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage(woxImage{ImageType: "svg", ImageData: "<svg/>"})
+	if !ok || img.ImageType != "svg" || img.ImageData != "<svg/>" {
+		t.Fatalf("struct decode = %+v, %v", img, ok)
+	}
+	if _, ok := decodeFormTableWoxImage(""); ok {
+		t.Fatal("empty string should not decode as an image")
+	}
+}
+
+func TestFormTableFieldPropsDefersIconsForScrollableTables(t *testing.T) {
+	calls := 0
+	app := bindTestApp(&App{
+		language: languageCatalog{translations: map[string]string{}},
+	})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image {
+		return nil
+	}
+	app.formTables.imageForSurface = func(source woxImage, size int, background woxui.Color) *woxui.Image {
+		calls++
+		return &woxui.Image{Width: 1, Height: 1}
+	}
+	definition := formDefinition{
+		Type: "table",
+		Value: formDefinitionValue{
+			Key: "webSearches",
+			Columns: []formTableColumn{
+				{Key: "Icon", Type: "woxImage", Width: 40},
+				{Key: "Title", Type: "text"},
+			},
+		},
+	}
+	raw := `[{"Icon":{"ImageType":"emoji","ImageData":"🔍"},"Title":"One"},{"Icon":{"ImageType":"emoji","ImageData":"🌐"},"Title":"Two"}]`
+	form := newFormFieldsState([]formDefinition{definition}, map[string]string{"webSearches": raw}, true)
+	fields := snapshotFormFieldsLocked(&form)
+	props := app.formTables.formTableFieldProps(fields, formFieldCallbacks{idPrefix: "plugin-settings", imageScale: 1}, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	if calls != 0 {
+		t.Fatalf("imageForSurface called %d times eagerly for scrollable table, want 0", calls)
+	}
+	if props.Rows[0].Cells[0].Icon != nil || props.Rows[0].Cells[0].ResolveIcon == nil {
+		t.Fatalf("row 0 icon cell = %+v, want deferred ResolveIcon", props.Rows[0].Cells[0])
+	}
+	if got := props.Rows[0].Cells[0].ResolveIcon(); got == nil || calls != 1 {
+		t.Fatalf("ResolveIcon() = %v, calls = %d, want non-nil image and 1 call", got, calls)
+	}
+}

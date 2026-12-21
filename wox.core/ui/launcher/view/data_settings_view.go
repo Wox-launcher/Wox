@@ -230,17 +230,13 @@ func dataBackupTable(props DataSettingsProps, width float32) woxwidget.Widget {
 		}})
 	}
 	maxHeight := int(tableSurfaceHeaderHeight + tableSurfaceRowHeight*5)
-	height := FormTableFieldHeight(true, "", visibleRows, maxHeight)
-	if visibleRows == 0 && strings.TrimSpace(props.Labels.BackupEmpty) != "" {
-		height += woxcomponent.SettingsControlHeight
-	}
 	backupLabel := props.Labels.BackupNow
 	if props.BackupRunning && props.Labels.BackupInProgress != "" {
 		backupLabel = props.Labels.BackupInProgress
 	}
 	return FormTableField(FormTableFieldProps{
 		ID: "data-backups", Title: props.Labels.BackupListTitle, Width: width,
-		Height: height, MaxHeight: maxHeight, InlineTitle: true, ReadOnly: true, Disabled: props.BackupRunning,
+		Height: 0, MaxHeight: maxHeight, ExpandRows: true, InlineTitle: true, ReadOnly: true, Disabled: props.BackupRunning,
 		Columns: []FormTableColumn{{Label: props.Labels.BackupDate, Width: 350}, {Label: props.Labels.BackupType, Width: 220}, {Label: props.Labels.BackupOperation, Width: dataBackupOperationColumnWidth}},
 		Rows:    rows, SecondaryLabel: backupLabel, EmptyLabel: props.Labels.BackupEmpty,
 		HeaderWeight: woxui.FontWeightSemibold, Theme: props.Theme, OnSecondary: props.OnCreateBackup,

@@ -106,6 +106,9 @@ type WebSearchPlugin struct {
 	mu                 sync.Mutex
 	webSearches        []webSearch
 	registeredKeywords []string
+	iconIndexRunning   bool
+	iconIndexPending   bool
+	failedIconURLs     *util.HashMap[string, struct{}]
 }
 
 func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
@@ -409,68 +412,127 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 	r.registeredKeywords = keywords
 }
 
+func (r *WebSearchPlugin) failedIconMap() *util.HashMap[string, struct{}] {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failedIconURLs == nil {
+		r.failedIconURLs = util.NewHashMap[string, struct{}]()
+	}
+	return r.failedIconURLs
+}
+
+// firstFetchableWebSearchIconURL skips non-HTTP(S) schemes so custom protocol
+// rows never trigger doomed favicon lookups or repeated settings saves.
+func firstFetchableWebSearchIconURL(urls []string) string {
+	// Preserve URL order on the row because it defines parameter order.
+	sorted := slices.Clone(urls)
+	slices.Sort(sorted)
+	for _, raw := range sorted {
+		parsed, err := url.Parse(raw)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+			continue
+		}
+		return raw
+	}
+	return ""
+}
+
 func (r *WebSearchPlugin) indexIcons(ctx context.Context) {
 	r.mu.Lock()
-	pending := slices.Clone(r.webSearches)
-	r.mu.Unlock()
-
-	hasAnyIconIndexed := false
-	for i, search := range pending {
-		// Imported quicklinks keep the generic globe until this fetch stores the site icon.
-		if search.Icon.IsEmpty() || isGenericWebSearchIcon(search.Icon) {
-			pending[i].Icon = r.indexWebSearchIcon(ctx, search)
-			hasAnyIconIndexed = true
-		}
-	}
-	if !hasAnyIconIndexed {
+	if r.iconIndexRunning {
+		r.iconIndexPending = true
+		r.mu.Unlock()
 		return
 	}
-
-	r.mu.Lock()
-	wrote := false
-	if len(r.webSearches) == len(pending) {
-		for i := range r.webSearches {
-			if !webSearchIconNeedsFetch(r.webSearches[i].Icon) || r.webSearches[i].Keyword != pending[i].Keyword || sameWebSearchIcon(r.webSearches[i].Icon, pending[i].Icon) {
-				continue
-			}
-			r.webSearches[i].Icon = pending[i].Icon
-			wrote = true
-		}
-	}
-	var raw []byte
-	var err error
-	if wrote {
-		raw, err = json.Marshal(r.webSearches)
-	}
+	r.iconIndexRunning = true
 	r.mu.Unlock()
-	if wrote && err == nil {
-		r.api.SaveSetting(ctx, webSearchesSettingKey, string(raw), false)
+
+	defer func() {
+		r.mu.Lock()
+		r.iconIndexRunning = false
+		r.iconIndexPending = false
+		r.mu.Unlock()
+	}()
+
+	for {
+		r.mu.Lock()
+		pending := slices.Clone(r.webSearches)
+		r.mu.Unlock()
+
+		hasAnyIconIndexed := false
+		for i, search := range pending {
+			// Imported quicklinks keep the generic globe until this fetch stores the site icon.
+			if search.Icon.IsEmpty() || isGenericWebSearchIcon(search.Icon) {
+				img, updated := r.indexWebSearchIcon(ctx, search)
+				if updated {
+					pending[i].Icon = img
+					hasAnyIconIndexed = true
+				}
+			}
+		}
+		if hasAnyIconIndexed {
+			r.mu.Lock()
+			wrote := false
+			if len(r.webSearches) == len(pending) {
+				for i := range r.webSearches {
+					if !webSearchIconNeedsFetch(r.webSearches[i].Icon) || r.webSearches[i].Keyword != pending[i].Keyword || sameWebSearchIcon(r.webSearches[i].Icon, pending[i].Icon) {
+						continue
+					}
+					r.webSearches[i].Icon = pending[i].Icon
+					wrote = true
+				}
+			}
+			var raw []byte
+			var err error
+			if wrote {
+				raw, err = json.Marshal(r.webSearches)
+			}
+			r.mu.Unlock()
+			if wrote && err == nil {
+				r.api.SaveSetting(ctx, webSearchesSettingKey, string(raw), false)
+			}
+		}
+
+		r.mu.Lock()
+		if !r.iconIndexPending {
+			r.iconIndexRunning = false
+			r.mu.Unlock()
+			return
+		}
+		r.iconIndexPending = false
+		r.mu.Unlock()
 	}
 }
 
-func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSearch) common.WoxImage {
+func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSearch) (common.WoxImage, bool) {
 	if len(search.Urls) == 0 {
-		return webSearchIcon
+		return webSearchIcon, false
 	}
 	// if search url is google, return google icon
 	if strings.Contains(search.Urls[0], "google.com") {
-		return icons.Get(icons.BrandGoogle)
+		return icons.Get(icons.BrandGoogle), true
 	}
 
-	// Preserve URL order because it defines parameter order.
-	urls := slices.Clone(search.Urls)
-	slices.Sort(urls)
+	targetURL := firstFetchableWebSearchIconURL(search.Urls)
+	if targetURL == "" {
+		return webSearchIcon, false
+	}
+	failed := r.failedIconMap()
+	if failed.Exist(targetURL) {
+		return webSearchIcon, false
+	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, urls[0])
+	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, targetURL)
 	if err != nil || img.IsEmpty() {
+		failed.Store(targetURL, struct{}{})
 		if r.api != nil {
 			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))
 		}
-		return webSearchIcon
+		return webSearchIcon, false
 	}
-	return img
+	return img, true
 }
 
 func webSearchIconNeedsFetch(icon common.WoxImage) bool {

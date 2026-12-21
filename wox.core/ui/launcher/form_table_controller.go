@@ -27,10 +27,19 @@ type formTableServices interface {
 // Some tables carry feature-specific row editors (window-manager groups, AI providers,
 // MCP servers, skills, plugin trigger keywords). Those features stay with their owners and
 // are reached through the callbacks below.
+type formTableDecodeCacheEntry struct {
+	raw  string
+	rows []map[string]any
+	err  error
+}
+
+const formTableDecodeCacheLimit = 16
+
 type formTableController struct {
 	settingsEditor *formTableEditorState
 	launcherEditor *formTableEditorState
 	emoji          formTableEmojiCatalog
+	decodedRows    []formTableDecodeCacheEntry
 
 	services     formTableServices
 	sessionID    string
@@ -202,4 +211,29 @@ func (c *formTableController) discardSettingsEditor() {
 // discardLauncherEditor drops a launcher-hosted editor when Settings takes over.
 func (c *formTableController) discardLauncherEditor() {
 	c.launcherEditor = nil
+}
+
+// cachedFormTableRows caches decoded JSON rows for the UI thread so repeated
+// frames skip full re-parsing. Callers must treat returned slices and row maps
+// as read-only.
+func (c *formTableController) cachedFormTableRows(raw string) ([]map[string]any, error) {
+	for i, entry := range c.decodedRows {
+		if entry.raw != raw {
+			continue
+		}
+		if i > 0 {
+			copy(c.decodedRows[1:i+1], c.decodedRows[:i])
+			c.decodedRows[0] = entry
+		}
+		return entry.rows, entry.err
+	}
+	rows, err := decodeFormTableRows(raw)
+	entry := formTableDecodeCacheEntry{raw: raw, rows: rows, err: err}
+	if len(c.decodedRows) >= formTableDecodeCacheLimit {
+		copy(c.decodedRows[1:], c.decodedRows[:formTableDecodeCacheLimit-1])
+		c.decodedRows[0] = entry
+	} else {
+		c.decodedRows = append([]formTableDecodeCacheEntry{entry}, c.decodedRows...)
+	}
+	return rows, err
 }

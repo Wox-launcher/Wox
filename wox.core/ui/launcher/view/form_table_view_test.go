@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -903,4 +904,138 @@ func TestFormTableImageActionsFitTranslatedLabels(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFormTableVirtualizesScrollableRowsAndDefersIcons(t *testing.T) {
+	icon := &woxui.Image{Width: 1, Height: 1}
+	resolved := map[int]bool{}
+	rows := make([]FormTableRow, 40)
+	for i := range rows {
+		index := i
+		rows[i] = FormTableRow{
+			Index: index,
+			Cells: []FormTableCell{
+				{ResolveIcon: func() *woxui.Image {
+					resolved[index] = true
+					return icon
+				}},
+				{Text: fmt.Sprintf("row-%d", index)},
+			},
+		}
+	}
+	props := FormTableFieldProps{
+		ID: "websearch-table", Width: 640, InlineTitle: true, MaxHeight: 200,
+		Columns: []FormTableColumn{{Key: "Icon", Label: "Icon", Width: 40}, {Key: "Title", Label: "Title"}},
+		Rows:    rows, Theme: woxcomponent.ControlTheme{},
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return FormTableField(props)
+	})
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 400}, PixelSize: woxui.PixelSize{Width: 640, Height: 400}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	if len(resolved) == 0 || len(resolved) >= 12 {
+		t.Fatalf("initial resolved icon count = %d, want only visible slice plus overscan", len(resolved))
+	}
+	if !resolved[0] || resolved[39] {
+		t.Fatalf("initial resolved icons = %v, want row 0 materialized and row 39 deferred", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-0-cell-1"); !ok {
+		t.Fatal("expected row 0 cell in accessibility tree")
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-0-edit"); !ok {
+		t.Fatal("expected row 0 edit button in accessibility tree")
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-39-cell-1"); ok {
+		t.Fatal("expected off-screen row 39 not to be materialized")
+	}
+
+	resolved = map[int]bool{}
+	scrollBounds, ok := host.BoundsForKey("websearch-table-columns-body")
+	if !ok {
+		t.Fatal("missing columns-body bounds")
+	}
+	for step := 0; step < 30; step++ {
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: scrollBounds.X + 20, Y: scrollBounds.Y + 20}, Scroll: woxui.Point{Y: -120}})
+	}
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !resolved[39] || resolved[0] {
+		t.Fatalf("scrolled resolved icons = %v, want row 39 materialized and row 0 released", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-39-edit"); !ok {
+		t.Fatal("expected row 39 edit button after scrolling to bottom")
+	}
+}
+
+func TestFormTableVirtualizesExpandedRowsInsideOuterPageScroll(t *testing.T) {
+	icon := &woxui.Image{Width: 1, Height: 1}
+	resolved := map[int]bool{}
+	rows := make([]FormTableRow, 40)
+	for i := range rows {
+		index := i
+		rows[i] = FormTableRow{
+			Index: index,
+			Cells: []FormTableCell{
+				{ResolveIcon: func() *woxui.Image {
+					resolved[index] = true
+					return icon
+				}},
+				{Text: fmt.Sprintf("expanded-row-%d", index)},
+			},
+		}
+	}
+	props := FormTableFieldProps{
+		ID: "expanded-websearch-table", Width: 640, InlineTitle: true, ExpandRows: true,
+		Columns: []FormTableColumn{{Key: "Icon", Label: "Icon", Width: 40}, {Key: "Title", Label: "Title"}},
+		Rows:    rows, Theme: woxcomponent.ControlTheme{},
+	}
+	// Verify no inner vertical scrollbar is created for expanded tables.
+	grid := formTableGridFlex(t, buildFormTableGrid(props, 640, formTableSurfaceHeight(props), newFormTableGridState()))
+	if _, ok := grid.Children[1].(woxwidget.Flex); !ok {
+		t.Fatalf("expanded table body = %T, want horizontal Flex without inner vertical ScrollView", grid.Children[1])
+	}
+
+	pageScroll := woxwidget.NewScrollController(0)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: "outer-page-scroll", Width: 640, Height: 400, Controller: pageScroll, Theme: woxcomponent.ControlTheme{},
+			Content: woxwidget.Flex{
+				Axis: woxwidget.Vertical,
+				Children: []woxwidget.Widget{
+					woxwidget.Container{Width: 640, Height: 300},
+					FormTableField(props),
+				},
+			},
+		})
+	})
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 400}, PixelSize: woxui.PixelSize{Width: 640, Height: 400}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	if len(resolved) == 0 || len(resolved) >= 10 {
+		t.Fatalf("initial expanded resolved icon count = %d, want only visible slice plus overscan", len(resolved))
+	}
+	if !resolved[0] || resolved[39] {
+		t.Fatalf("initial expanded resolved icons = %v, want row 0 materialized and row 39 deferred", resolved)
+	}
+
+	resolved = map[int]bool{}
+	pageScroll.JumpTo(pageScroll.MaxOffset())
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !resolved[39] || resolved[0] {
+		t.Fatalf("scrolled expanded resolved icons = %v, want row 39 materialized and row 0 released", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "expanded-websearch-table-row-39-edit"); !ok {
+		t.Fatal("expected row 39 edit button after scrolling outer page to bottom")
+	}
+}
+
+func findAccessibilityNode(tree woxui.AccessibilityTree, automationID string) (woxui.AccessibilityNode, bool) {
+	for _, node := range tree.Nodes {
+		if node.AutomationID == automationID {
+			return node, true
+		}
+	}
+	return woxui.AccessibilityNode{}, false
 }

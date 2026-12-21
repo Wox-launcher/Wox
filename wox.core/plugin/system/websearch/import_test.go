@@ -2,8 +2,11 @@ package websearch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"wox/common"
@@ -108,5 +111,103 @@ func TestQueryRestoresResultAfterReloadClearsRegistration(t *testing.T) {
 	})
 	if len(response.Results) != 1 || response.Results[0].Title != "Search Google for alkdsf" {
 		t.Fatalf("results = %+v", response.Results)
+	}
+}
+
+func TestIndexIconsSkipsCustomProtocolURLs(t *testing.T) {
+	calls := 0
+	previous := fetchEmbeddedWebsiteIcon
+	fetchEmbeddedWebsiteIcon = func(context.Context, string) (common.WoxImage, error) {
+		calls++
+		return common.WoxImage{}, errors.New("should not fetch custom scheme")
+	}
+	t.Cleanup(func() { fetchEmbeddedWebsiteIcon = previous })
+
+	api := &webSearchParametersTestAPI{settings: map[string]string{}}
+	searchPlugin := &WebSearchPlugin{api: api, webSearches: []webSearch{
+		{Title: "Container", Keyword: "rc", Urls: []string{"ext+container:name=work&url=https://example.com"}, Icon: webSearchIcon},
+		{Title: "Obsidian", Keyword: "ob", Urls: []string{"obsidian://open?vault=notes"}, Icon: webSearchIcon},
+	}}
+	searchPlugin.indexIcons(context.Background())
+	if calls != 0 {
+		t.Fatalf("fetchEmbeddedWebsiteIcon calls = %d, want 0 for custom protocols", calls)
+	}
+}
+
+func TestIndexIconsSkipsPreviouslyFailedURLAndRetriesChangedURL(t *testing.T) {
+	var fetched []string
+	previous := fetchEmbeddedWebsiteIcon
+	fetchEmbeddedWebsiteIcon = func(_ context.Context, rawURL string) (common.WoxImage, error) {
+		fetched = append(fetched, rawURL)
+		if strings.Contains(rawURL, "fail.example") {
+			return common.WoxImage{}, errors.New("boom")
+		}
+		return common.WoxImage{ImageType: common.WoxImageTypeBase64, ImageData: "data:image/png;base64,ok"}, nil
+	}
+	t.Cleanup(func() { fetchEmbeddedWebsiteIcon = previous })
+
+	api := &webSearchParametersTestAPI{settings: map[string]string{}}
+	searchPlugin := &WebSearchPlugin{api: api, webSearches: []webSearch{
+		{Title: "Fail", Keyword: "f", Urls: []string{"https://fail.example/search?q=1"}, Icon: webSearchIcon},
+	}}
+	searchPlugin.indexIcons(context.Background())
+	searchPlugin.indexIcons(context.Background())
+	if len(fetched) != 1 {
+		t.Fatalf("fetched = %v, want failed URL attempted only once", fetched)
+	}
+
+	searchPlugin.webSearches[0].Urls = []string{"https://ok.example/search?q=1"}
+	searchPlugin.indexIcons(context.Background())
+	if len(fetched) != 2 || fetched[1] != "https://ok.example/search?q=1" {
+		t.Fatalf("fetched after URL change = %v, want new URL fetched", fetched)
+	}
+}
+
+func TestIndexIconsCoalescesConcurrentRuns(t *testing.T) {
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	var totalCalls atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	previous := fetchEmbeddedWebsiteIcon
+	fetchEmbeddedWebsiteIcon = func(_ context.Context, _ string) (common.WoxImage, error) {
+		call := totalCalls.Add(1)
+		cur := active.Add(1)
+		for {
+			prev := maxActive.Load()
+			if cur <= prev || maxActive.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		if call == 1 {
+			close(started)
+			<-release
+		}
+		active.Add(-1)
+		return common.WoxImage{}, errors.New("not found")
+	}
+	t.Cleanup(func() { fetchEmbeddedWebsiteIcon = previous })
+
+	api := &webSearchParametersTestAPI{settings: map[string]string{}}
+	searchPlugin := &WebSearchPlugin{api: api, webSearches: []webSearch{
+		{Title: "One", Keyword: "one", Urls: []string{"https://one.example/search"}, Icon: webSearchIcon},
+	}}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		searchPlugin.indexIcons(context.Background())
+	}()
+	<-started
+	go func() {
+		defer wg.Done()
+		searchPlugin.indexIcons(context.Background())
+	}()
+	close(release)
+	wg.Wait()
+
+	if maxActive.Load() > 1 {
+		t.Fatalf("max concurrent icon fetches = %d, want 1", maxActive.Load())
 	}
 }

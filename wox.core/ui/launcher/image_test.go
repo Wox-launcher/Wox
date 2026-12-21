@@ -3,6 +3,7 @@ package launcher
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1132,5 +1133,28 @@ func TestAbsoluteImageMarksDownloadingWhileResolving(t *testing.T) {
 	}
 	if cached == nil {
 		t.Fatal("expected decoded image cached after completion")
+	}
+}
+
+func TestIsBase64SVGImageDataChecksHeaderOnly(t *testing.T) {
+	if !isBase64SVGImageData("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=") {
+		t.Fatal("expected svg data uri to match")
+	}
+	if !isBase64SVGImageData("DATA:IMAGE/SVG+XML;BASE64,PHN2Zz48L3N2Zz4=") {
+		t.Fatal("expected uppercase svg data uri to match")
+	}
+	if isBase64SVGImageData("data:image/png;base64,image/svg+xml") {
+		t.Fatal("expected png payload containing svg text after comma not to match")
+	}
+	if isBase64SVGImageData("data:image/png;base64," + strings.Repeat("A", 200)) {
+		t.Fatal("expected png data uri not to match")
+	}
+}
+
+func TestImageKeyMatchesSHA256HexDigest(t *testing.T) {
+	src := woxImage{ImageType: "base64", ImageData: "data:image/png;base64,iVBORw0KGgo="}
+	want := fmt.Sprintf("%x", sha256.Sum256([]byte(src.ImageType+"\x00"+src.ImageData)))
+	if got := imageKey(src); got != want {
+		t.Fatalf("imageKey = %q, want %q", got, want)
 	}
 }

@@ -780,9 +780,9 @@ func TestFormTableBodyScrollsAllRowsBeforeOuterPage(t *testing.T) {
 	}
 	bodyRow := body.Content.(woxwidget.Flex)
 	left := bodyRow.Children[0].(woxwidget.ScrollView)
-	renderedRows := left.Child.(woxwidget.Flex)
-	if len(renderedRows.Children) != len(rows) {
-		t.Fatalf("rendered row count = %d, want all %d rows in the inner scroll content", len(renderedRows.Children), len(rows))
+	renderedRows := left.Child.(woxwidget.LazyList)
+	if renderedRows.ItemCount != len(rows) || renderedRows.ItemExtent != tableSurfaceRowHeight {
+		t.Fatalf("lazy row list = count %d extent %v, want %d rows of %v", renderedRows.ItemCount, renderedRows.ItemExtent, len(rows), tableSurfaceRowHeight)
 	}
 }
 

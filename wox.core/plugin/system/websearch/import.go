@@ -46,7 +46,7 @@ func (r *WebSearchPlugin) ImportSearches(ctx context.Context, items []ImportedSe
 		if link == "" {
 			continue
 		}
-		icons[index] = r.indexWebSearchIcon(ctx, webSearch{Urls: []string{link}})
+		icons[index], _ = r.indexWebSearchIcon(ctx, webSearch{Urls: []string{link}})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

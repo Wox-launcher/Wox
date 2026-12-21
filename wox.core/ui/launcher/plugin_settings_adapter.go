@@ -287,13 +287,15 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	c.addPluginKeywordQueryTests(&keywordTable, plugin.ID, form.values["TriggerKeywords"], imageScale)
 	staticKeywords := make(map[string]struct{}, len(keywordTable.Rows))
-	if decodedRows, err := decodeFormTableRows(form.values["TriggerKeywords"]); err == nil {
+	if decodedRows, err := c.formTables.cachedFormTableRows(form.values["TriggerKeywords"]); err == nil {
 		for _, row := range decodedRows {
 			if kw := strings.TrimSpace(fmt.Sprint(row["keyword"])); kw != "" {
 				staticKeywords[kw] = struct{}{}
 			}
 		}
 	}
+	testKeywordIcon := c.pluginQueryTestIcon(keywordTable.Theme, imageScale)
+	testKeywordLabel := c.language.translate("i18n:ui_plugin_test_keyword")
 	for runtimeIdx, keyword := range plugin.RuntimeTriggerKeywords {
 		keyword = strings.TrimSpace(keyword)
 		if keyword == "" {
@@ -312,7 +314,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			}},
 			Status: c.language.translate("i18n:ui_plugin_trigger_keyword_dynamic"),
 			LeadingActions: []launcherview.FormTableRowAction{
-				c.pluginQueryTestAction(keywordTable.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_keyword"), func() {
+				c.pluginQueryTestActionWithIcon(testKeywordIcon, testKeywordLabel, func() {
 					c.runPluginKeywordQueryTest(plugin.ID, kw)
 				}),
 			},
@@ -563,7 +565,7 @@ func (c *pluginSettingsController) pluginKeywordsFormProps(snapshot settingsSnap
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: text}}})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: "plugin-keywords", Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: readOnly,
+		ID: "plugin-keywords", Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: readOnly,
 		Description: c.language.translate("i18n:ui_plugin_trigger_keywords_tip"),
 		Columns: []launcherview.FormTableColumn{
 			{Label: c.language.translate("i18n:ui_plugin_trigger_keyword_column"), Tooltip: c.language.translate("i18n:ui_plugin_trigger_keyword_tooltip")},
@@ -589,7 +591,7 @@ func (c *pluginSettingsController) pluginCommandsFormProps(snapshot settingsSnap
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: command.Command}, {Text: command.Description}}})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: "plugin-commands", Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: readOnly,
+		ID: "plugin-commands", Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: readOnly,
 		Description: c.language.translate("i18n:ui_plugin_commands_tip"),
 		Columns: []launcherview.FormTableColumn{
 			{Label: c.language.translate("i18n:ui_plugin_command_name_column"), Width: 120},
@@ -631,7 +633,7 @@ func (c *pluginSettingsController) pluginContributionTable(items []contract.Plug
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: cells})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: id, Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: true,
+		ID: id, Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: true,
 		Description: c.language.translate("i18n:" + helpKey), Columns: columns, Rows: rows, Theme: theme,
 	}
 	return &launcherview.PluginFormProps{
@@ -670,10 +672,12 @@ func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []c
 // addPluginKeywordQueryTests puts a launcher test action first in each keyword row's operation column.
 // Global "*" keywords are skipped because they have no typed prefix to preview.
 func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launcherview.FormTableFieldProps, pluginID, value string, imageScale float32) {
-	rows, err := decodeFormTableRows(value)
+	rows, err := c.formTables.cachedFormTableRows(value)
 	if err != nil {
 		return
 	}
+	icon := c.pluginQueryTestIcon(table.Theme, imageScale)
+	label := c.language.translate("i18n:ui_plugin_test_keyword")
 	for viewIndex := range table.Rows {
 		sourceIndex := table.Rows[viewIndex].Index
 		if sourceIndex < 0 || sourceIndex >= len(rows) {
@@ -683,7 +687,7 @@ func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launchervie
 		if keyword == "*" {
 			continue
 		}
-		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestAction(table.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_keyword"), func() {
+		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestActionWithIcon(icon, label, func() {
 			c.runPluginKeywordQueryTest(pluginID, keyword)
 		}))
 	}
@@ -691,23 +695,33 @@ func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launchervie
 
 // addPluginCommandQueryTests puts a launcher test action first in each command row's operation column.
 func (c *pluginSettingsController) addPluginCommandQueryTests(table *launcherview.FormTableFieldProps, commands []pluginCommand, triggers []string, imageScale float32) {
+	icon := c.pluginQueryTestIcon(table.Theme, imageScale)
+	label := c.language.translate("i18n:ui_plugin_test_command")
 	for viewIndex := range table.Rows {
 		sourceIndex := table.Rows[viewIndex].Index
 		if sourceIndex < 0 || sourceIndex >= len(commands) {
 			continue
 		}
 		command := commands[sourceIndex].Command
-		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestAction(table.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_command"), func() {
+		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestActionWithIcon(icon, label, func() {
 			c.runPluginCommandQueryTest(triggers, command)
 		}))
 	}
 }
 
+func (c *pluginSettingsController) pluginQueryTestIcon(theme woxcomponent.ControlTheme, imageScale float32) *woxui.Image {
+	tint := theme.TextSecondary
+	return c.imageForTint(settingControlIconSource("bolt"), &tint, physicalImageSize(16, imageScale))
+}
+
 // pluginQueryTestAction is the shared bolt icon used by keyword and command test buttons.
 func (c *pluginSettingsController) pluginQueryTestAction(theme woxcomponent.ControlTheme, imageScale float32, label string, onTap func()) launcherview.FormTableRowAction {
-	tint := theme.TextSecondary
+	return c.pluginQueryTestActionWithIcon(c.pluginQueryTestIcon(theme, imageScale), label, onTap)
+}
+
+func (c *pluginSettingsController) pluginQueryTestActionWithIcon(icon *woxui.Image, label string, onTap func()) launcherview.FormTableRowAction {
 	return launcherview.FormTableRowAction{
-		ID: "test-query", Label: label, Icon: c.imageForTint(settingControlIconSource("bolt"), &tint, physicalImageSize(16, imageScale)),
+		ID: "test-query", Label: label, Icon: icon,
 		OnTap: onTap,
 		OnHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, label, anchor)
