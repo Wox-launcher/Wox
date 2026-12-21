@@ -983,11 +983,15 @@ func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Wi
 		},
 	}
 	if len(c.charts) > 0 {
-		props.Chart = func(index int, width, height float32) widget.Widget {
+		props.Chart = func(index int, width, height float32, onHover func(*woxview.ChartHover)) widget.Widget {
 			if c.charts[index] == nil {
 				return widget.Container{Width: width, Height: height}
 			}
-			return c.charts[index].Build(woxview.BuildProps{Width: width, Height: height, Theme: theme.Controls, Window: window, IDPrefix: "widget-" + c.Id + "-chart-" + strconv.Itoa(index)})
+			return c.charts[index].Build(woxview.BuildProps{
+				Width: width, Height: height, Theme: theme.Controls, Window: window,
+				IDPrefix:     "widget-" + c.Id + "-chart-" + strconv.Itoa(index),
+				OnChartHover: onHover, SuppressChartTooltip: true,
+			})
 		}
 	}
 	return props

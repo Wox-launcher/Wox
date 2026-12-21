@@ -64,6 +64,50 @@ func TestWidgetMetricUpdateAge(t *testing.T) {
 	}
 }
 
+func TestWidgetStatsMetricAccessories(t *testing.T) {
+	metrics := []widgetmodel.Metric{{
+		Id:          "yesterday-dau",
+		Label:       "Yesterday DAU",
+		Value:       "922",
+		Accessories: []widgetmodel.TextSpan{{Text: "+9.1%", Tone: widgetmodel.Positive}},
+	}}
+	p := WidgetCardProps{
+		Declaration: widgetmodel.Declaration{Template: widgetmodel.Stats},
+		Theme: component.ControlTheme{
+			Text:          ui.Color{R: 255, G: 255, B: 255, A: 255},
+			TextSecondary: ui.Color{R: 160, G: 160, B: 160, A: 255},
+			Success:       ui.Color{G: 220, A: 255},
+		},
+	}
+	const width, height = 180, 44
+	body, readings := widgetMetrics(p, metrics, width, height)
+	require.Contains(t, readings, "+9.1%")
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return body })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	dl := &ui.DisplayList{}
+	host.Frame(dl, ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, PixelSize: ui.PixelSize{Width: width, Height: height}, Scale: 1})
+	require.Empty(t, host.Snapshot().Diagnostics)
+	renderer, err := ui.NewSoftwareRenderer(width, height)
+	require.NoError(t, err)
+	require.NoError(t, renderer.Render(dl))
+	pixels := renderer.RGBA()
+	hasGreen := false
+	for y := range height {
+		for x := range width {
+			c := pixels.RGBAAt(x, y)
+			if c.G > 150 && c.R < 80 {
+				hasGreen = true
+				break
+			}
+		}
+		if hasGreen {
+			break
+		}
+	}
+	require.True(t, hasGreen, "expected positive accessory to paint green pixels")
+}
+
 // Each ring ends its column, with a wider gutter when neighboring readings have room.
 func TestWidgetGaugeGrouping(t *testing.T) {
 	metrics := []widgetmodel.Metric{{Label: "Week · Gemini", Value: "52.8%"}, {Label: "5H", Value: "75.3%"}, {Label: "Week · Claude", Value: "100%"}}
@@ -452,8 +496,8 @@ func TestWidgetCardTemplates(t *testing.T) {
 				}
 				v := woxview.NewView()
 				v.SetTree(tree)
-				p.Chart = func(_ int, w, h float32) widget.Widget {
-					return v.Build(woxview.BuildProps{Width: w, Height: h, Theme: p.Theme, IDPrefix: "test"})
+				p.Chart = func(_ int, w, h float32, onHover func(*woxview.ChartHover)) widget.Widget {
+					return v.Build(woxview.BuildProps{Width: w, Height: h, Theme: p.Theme, IDPrefix: "test", OnChartHover: onHover, SuppressChartTooltip: true})
 				}
 			}
 			host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
@@ -884,7 +928,9 @@ func TestWidgetChartPointerSelection(t *testing.T) {
 				Instance: widgetmodel.Instance{Id: "market", Snapshot: s}, Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts},
 				Width: 320, Height: WidgetCardHeight(widgetmodel.Declaration{Template: widgetmodel.Charts}), Pages: widgetview.Paginate(widgetmodel.Charts, s, 6, 0),
 				OnSelect: func() { selected++ }, OnActivate: func() { activated++ }, OnMenu: func(ui.Point) { menus++ },
-				Chart: func(_ int, w, h float32) widget.Widget { return chart.Build(woxview.BuildProps{Width: w, Height: h}) },
+				Chart: func(_ int, w, h float32, onHover func(*woxview.ChartHover)) widget.Widget {
+					return chart.Build(woxview.BuildProps{Width: w, Height: h, OnChartHover: onHover, SuppressChartTooltip: true})
+				},
 			}
 			frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: 1.5, PixelSize: ui.PixelSize{Width: 480, Height: 126}}
 			host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
@@ -925,16 +971,73 @@ func TestWidgetChartPageBuildsVisibleCharts(t *testing.T) {
 	p := WidgetCardProps{Instance: widgetmodel.Instance{Id: "charts", Snapshot: s}, Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts}, Width: 360, Height: 124, PageLabel: "Page %d of %d"}
 	p.Pages = widgetview.Paginate(widgetmodel.Charts, s, 6, 0)
 	var shown []int
-	p.Chart = func(i int, w, h float32) widget.Widget {
+	p.Chart = func(i int, w, h float32, _ func(*woxview.ChartHover)) widget.Widget {
 		shown = append(shown, i)
 		return widget.Container{Width: w, Height: h}
 	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	host.AttachServices(actionSearchHostServices{})
+	defer host.Dispose()
+	frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: 1, PixelSize: ui.PixelSize{Width: int(p.Width), Height: int(p.Height)}}
 	for i, want := range [][]int{{0, 1}, {2, 3}, {4}} {
 		p.Pages.Select(i)
 		shown = nil
-		WidgetCard(p)
+		host.Frame(&ui.DisplayList{}, frame)
 		require.Equal(t, want, shown)
 	}
+}
+
+// Verify hovering a chart replaces the card header accessory with the hovered point readout without painting an in-plot tooltip.
+func TestWidgetChartHoverHeaderReadout(t *testing.T) {
+	chartSpec := widgetmodel.Chart{
+		Type:  widgetmodel.LineChart,
+		Props: json.RawMessage(`{"values":[800,1287,922],"pointLabels":["2026-11-21","2026-11-22","2026-11-23"],"chart":{"hover":true,"crosshair":true,"hoverPoint":true,"valueDecimals":0,"valuePrefix":"DAU "}}`),
+	}
+	tree, err := widgetview.ParseChart(&chartSpec)
+	require.NoError(t, err)
+	chart := woxview.NewView()
+	chart.SetTree(tree)
+	s := &widgetmodel.Snapshot{
+		InstanceId:     "dau",
+		Title:          "Wox DAU Trend",
+		TitleAccessory: []widgetmodel.TextSpan{{Text: "DAU 922"}, {Text: "+9.1%", Tone: widgetmodel.Positive}},
+		Chart:          &chartSpec,
+	}
+	require.NoError(t, s.Validate(widgetmodel.Charts))
+	cardTheme := component.ControlTheme{DensityScale: 1, Text: ui.Color{R: 255, G: 255, B: 255, A: 255}, TextSecondary: ui.Color{R: 160, G: 160, B: 160, A: 255}, Surface: ui.Color{B: 255, A: 255}, Success: ui.Color{G: 200, A: 255}}
+	p := WidgetCardProps{
+		Instance:    widgetmodel.Instance{Id: "dau", Snapshot: s},
+		Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts},
+		Width:       320,
+		Height:      WidgetCardHeight(widgetmodel.Declaration{Template: widgetmodel.Charts}),
+		Theme:       cardTheme,
+		Pages:       widgetview.Paginate(widgetmodel.Charts, s, 6, 0),
+		Chart: func(_ int, w, h float32, onHover func(*woxview.ChartHover)) widget.Widget {
+			return chart.Build(woxview.BuildProps{Width: w, Height: h, Theme: cardTheme, IDPrefix: "dau-chart", OnChartHover: onHover, SuppressChartTooltip: true})
+		},
+	}
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+	host.AttachServices(actionSearchHostServices{})
+	defer host.Dispose()
+	frame := ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: 1, PixelSize: ui.PixelSize{Width: int(p.Width), Height: int(p.Height)}}
+	host.Frame(&ui.DisplayList{}, frame)
+	require.Empty(t, host.Snapshot().Diagnostics)
+	_, ok := host.BoundsForKey("widget-dau-title-accessory-0")
+	require.True(t, ok)
+
+	// Hover the middle point of the chart plot.
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: ui.Point{X: 160, Y: 54}})
+	host.Frame(&ui.DisplayList{}, frame)
+	require.Empty(t, host.Snapshot().Diagnostics)
+	_, ok = host.BoundsForKey("widget-dau-title-accessory-0")
+	require.False(t, ok, "default title accessory should be replaced while hovering a chart point")
+
+	// Leaving the card/plot restores the default title accessory.
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerLeave})
+	host.Frame(&ui.DisplayList{}, frame)
+	require.Empty(t, host.Snapshot().Diagnostics)
+	_, ok = host.BoundsForKey("widget-dau-title-accessory-0")
+	require.True(t, ok, "default title accessory should restore after pointer leave")
 }
 
 // The full shortcut and the area it occupies when hidden are both part of the click target.

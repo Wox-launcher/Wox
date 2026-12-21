@@ -24,7 +24,13 @@ type metricHover struct{ index int }
 func widgetMetrics(p WidgetCardProps, metrics []widgetmodel.Metric, width, height float32) (widget.Widget, string) {
 	var readings []string
 	for _, m := range metrics {
-		readings = append(readings, strings.TrimSpace(m.Label+" "+metricValue(m)))
+		parts := []string{strings.TrimSpace(m.Label + " " + metricValue(m))}
+		for _, span := range m.Accessories {
+			if text := strings.TrimSpace(span.Text); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		readings = append(readings, strings.Join(parts, " "))
 	}
 	page := metricPage{p, metrics, width, height}
 	var body widget.Widget
@@ -128,6 +134,11 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			// A compact metric has 38 logical units beneath its heading. Use
 			// explicit single-line boxes so native font leading cannot push its label out.
 			line = append(line, widget.Flexible{Child: widget.TextBlock{Value: value, MaxLines: 1, LineHeight: size + it.Scaled(4), AlignmentY: .5, ShrinkWrap: true, HardEllipsis: true, Color: it.Text, Style: ui.TextStyle{Size: size}}})
+			if len(m.Accessories) > 0 {
+				if acc, _ := widgetAccessories(ip, m.Accessories, key+"-acc", cellWidth, multiActionable && ip.itemSelected(m.Id)); acc != nil {
+					line = append(line, acc)
+				}
+			}
 			if m.IsStale {
 				line = append(line, component.IconGlyph(icons.ControlClock, it.Scaled(12), it.TextSecondary))
 			}

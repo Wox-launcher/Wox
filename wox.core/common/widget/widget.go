@@ -102,6 +102,7 @@ type Metric struct {
 	ActionIds          []string   `json:",omitempty"`
 	Style              GaugeStyle `json:",omitempty"`
 	Label, Value, Unit string
+	Accessories        []TextSpan `json:",omitempty"`
 	Fraction           *float64
 }
 type Item struct {

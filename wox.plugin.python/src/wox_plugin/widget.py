@@ -33,6 +33,7 @@ class WidgetMetric(TypedDict, total=False):
     Label: str
     Value: str
     Unit: str
+    Accessories: List["WidgetTextSpan"]
     Fraction: float
 
 

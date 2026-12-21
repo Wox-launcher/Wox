@@ -144,37 +144,67 @@ func widgetSeries(p WidgetCardProps, series *widgetmodel.LineSeries, width, heig
 	}}
 }
 
-// widgetChartPage preserves legacy shared headers while allowing each chart its own title, readings and actions.
-func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string, width, bodyHeight, headingInset float32) ([]widget.Widget, string, string) {
-	var children []widget.Widget
-	var value string
-	t, s := p.Theme, p.Instance.Snapshot
-	first, end := p.Pages.Range()
-	icon, spans := s.TitleIcon, s.TitleAccessory
-	if len(s.ChartPages) > 0 {
-		page := s.ChartPages[first]
+type widgetChartPageConfig struct {
+	props        WidgetCardProps
+	charts       []widgetmodel.Chart
+	title        string
+	width        float32
+	bodyHeight   float32
+	headingInset float32
+	first        int
+	end          int
+	perItem      bool
+}
+
+type widgetChartPageState struct {
+	hoveredIndex int
+	hover        *woxview.ChartHover
+}
+
+func (s *widgetChartPageState) InitState(_ widget.StateContext, _ any) { s.hoveredIndex = -1 }
+
+func (s *widgetChartPageState) DidUpdateWidget(_ widget.StateContext, old, next any) {
+	prev, curr := old.(widgetChartPageConfig), next.(widgetChartPageConfig)
+	if prev.first != curr.first || prev.end != curr.end || curr.props.Preview || s.hoveredIndex < curr.first || s.hoveredIndex >= curr.end {
+		s.hoveredIndex = -1
+		s.hover = nil
+	}
+}
+
+func (s *widgetChartPageState) Dispose() {}
+
+func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.Widget {
+	cfg := value.(widgetChartPageConfig)
+	p, charts, title := cfg.props, cfg.charts, cfg.title
+	width, bodyHeight, headingInset := cfg.width, cfg.bodyHeight, cfg.headingInset
+	first, end, perItem := cfg.first, cfg.end, cfg.perItem
+	t, st := p.Theme, p.Instance.Snapshot
+
+	icon, spans := st.TitleIcon, st.TitleAccessory
+	if len(st.ChartPages) > 0 {
+		page := st.ChartPages[first]
 		if page.Title != "" {
 			title = page.Title
 		}
 		icon, spans = page.TitleIcon, page.TitleAccessory
 	}
-	heading := func(props WidgetCardProps, title string, width float32, icon string, acc widget.Widget) widget.Widget {
-		header := props.heading(title, max(1, width-2*headingInset), icon, acc)
+	heading := func(props WidgetCardProps, headingTitle string, headingWidth float32, headingIcon string, acc widget.Widget) widget.Widget {
+		header := props.heading(headingTitle, max(1, headingWidth-2*headingInset), headingIcon, acc)
 		if headingInset == 0 {
 			return header
 		}
-		return widget.Container{Width: width, Padding: widget.Insets{Left: headingInset, Right: headingInset}, Child: header}
+		return widget.Container{Width: headingWidth, Padding: widget.Insets{Left: headingInset, Right: headingInset}, Child: header}
 	}
-	perItem := false
-	for _, c := range charts[first:end] {
-		if c.Title != "" || len(c.Accessories) > 0 {
-			perItem = true
-			break
-		}
-	}
+
+	var children []widget.Widget
 	if !perItem {
-		accessory, reading := widgetTitleAccessory(p, spans, width)
-		value = reading
+		activeSpans := spans
+		if s.hover != nil && s.hoveredIndex >= first && s.hoveredIndex < end {
+			if hoverSpans := widgetChartHoverSpans(s.hover); len(hoverSpans) > 0 {
+				activeSpans = hoverSpans
+			}
+		}
+		accessory, _ := widgetTitleAccessory(p, activeSpans, width)
 		children = append(children, heading(p, title, width, icon, accessory))
 	}
 	if end > first {
@@ -185,7 +215,7 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 		itemInteractive := end-first > 1
 		for i := first; i < end; i++ {
 			ch := charts[i]
-			ids := s.ItemActions(widgetmodel.Charts, i)
+			ids := st.ItemActions(widgetmodel.Charts, i)
 			key := ch.Id
 			if key == "" && len(ids) > 0 {
 				key = ids[0]
@@ -200,15 +230,38 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 			if ch.Series != nil {
 				body = widgetSeries(ip, ch.Series, cellW, bodyHeight)
 			} else if ip.Chart != nil {
-				body = ip.Chart(i, cellW, bodyHeight)
+				var onHover func(*woxview.ChartHover)
+				if !p.Preview {
+					idx := i
+					onHover = func(hover *woxview.ChartHover) {
+						ctx.SetState(func() {
+							if hover == nil {
+								if s.hoveredIndex == idx {
+									s.hoveredIndex = -1
+									s.hover = nil
+								}
+								return
+							}
+							copy := *hover
+							s.hoveredIndex = idx
+							s.hover = &copy
+						})
+					}
+				}
+				body = ip.Chart(i, cellW, bodyHeight, onHover)
 			}
 			if perItem {
 				itemTitle := ch.Title
 				if itemTitle == "" {
 					itemTitle = title
 				}
-				acc, reading := widgetAccessories(ip, ch.Accessories, "chart-"+strconv.Itoa(i), cellW, selectedColors)
-				value = strings.TrimSpace(value + " " + itemTitle + " " + reading)
+				activeSpans := ch.Accessories
+				if s.hover != nil && s.hoveredIndex == i {
+					if hoverSpans := widgetChartHoverSpans(s.hover); len(hoverSpans) > 0 {
+						activeSpans = hoverSpans
+					}
+				}
+				acc, _ := widgetAccessories(ip, activeSpans, "chart-"+strconv.Itoa(i), cellW, selectedColors)
 				itemProps := ip
 				itemProps.Declaration.Icon = ""
 				body = widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(widgetCardContentGap), Children: []widget.Widget{heading(itemProps, itemTitle, cellW, "", acc), body}}
@@ -220,5 +273,83 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 		}
 		children = append(children, widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: cells})
 	}
-	return children, title, value
+	return widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(widgetCardContentGap), Children: children}
+}
+
+func widgetChartHoverSpans(hover *woxview.ChartHover) []widgetmodel.TextSpan {
+	if hover == nil {
+		return nil
+	}
+	pt := strings.TrimSpace(hover.PointLabel)
+	val := strings.TrimSpace(hover.Label)
+	switch {
+	case pt != "" && val != "":
+		return []widgetmodel.TextSpan{
+			{Text: pt, Color: widgetmodel.Color{Value: "$textSecondary"}},
+			{Text: "·", Color: widgetmodel.Color{Value: "$textSecondary"}},
+			{Text: val, Color: widgetmodel.Color{Value: "$text"}},
+		}
+	case val != "":
+		return []widgetmodel.TextSpan{{Text: val, Color: widgetmodel.Color{Value: "$text"}}}
+	case pt != "":
+		return []widgetmodel.TextSpan{{Text: pt, Color: widgetmodel.Color{Value: "$textSecondary"}}}
+	default:
+		return nil
+	}
+}
+
+func widgetSpanReading(spans []widgetmodel.TextSpan) string {
+	var labels []string
+	for _, span := range spans {
+		if text := strings.TrimSpace(span.Text); text != "" {
+			labels = append(labels, text)
+		}
+	}
+	return strings.Join(labels, " ")
+}
+
+// widgetChartPage preserves legacy shared headers while allowing each chart its own title, readings and actions.
+func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string, width, bodyHeight, headingInset float32) ([]widget.Widget, string, string) {
+	s := p.Instance.Snapshot
+	first, end := p.Pages.Range()
+	spans := s.TitleAccessory
+	if len(s.ChartPages) > 0 {
+		page := s.ChartPages[first]
+		if page.Title != "" {
+			title = page.Title
+		}
+		spans = page.TitleAccessory
+	}
+	perItem := false
+	for _, c := range charts[first:end] {
+		if c.Title != "" || len(c.Accessories) > 0 {
+			perItem = true
+			break
+		}
+	}
+	var value string
+	if !perItem {
+		value = widgetSpanReading(spans)
+	} else {
+		for i := first; i < end; i++ {
+			ch := charts[i]
+			itemTitle := ch.Title
+			if itemTitle == "" {
+				itemTitle = title
+			}
+			reading := widgetSpanReading(ch.Accessories)
+			value = strings.TrimSpace(value + " " + itemTitle + " " + reading)
+		}
+	}
+	cfg := widgetChartPageConfig{
+		props: p, charts: charts, title: title,
+		width: width, bodyHeight: bodyHeight, headingInset: headingInset,
+		first: first, end: end, perItem: perItem,
+	}
+	return []widget.Widget{widget.Stateful{
+		Key:         widget.Key("widget-chart-page-" + p.Instance.Id),
+		Type:        (*widgetChartPageState)(nil),
+		Widget:      cfg,
+		CreateState: func() widget.State { return &widgetChartPageState{hoveredIndex: -1} },
+	}}, title, value
 }

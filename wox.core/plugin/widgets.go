@@ -146,6 +146,13 @@ func (i *Instance) localizedWidget(ctx context.Context, d widget.Declaration) (w
 		metric.Subtitle = i.TranslateMetadataText(ctx, common.I18nString(metric.Subtitle))
 		metric.Tooltip = i.TranslateMetadataText(ctx, common.I18nString(metric.Tooltip))
 		metric.Icon = widgetImage(ctx, metric.Icon, i.PluginDirectory)
+		metric.Accessories = slices.Clone(metric.Accessories)
+		for idx := range metric.Accessories {
+			acc := &metric.Accessories[idx]
+			acc.Text = i.TranslateMetadataText(ctx, common.I18nString(acc.Text))
+			acc.Tooltip = i.TranslateMetadataText(ctx, common.I18nString(acc.Tooltip))
+			acc.Icon = widgetImage(ctx, acc.Icon, i.PluginDirectory)
+		}
 	}
 	return d, true
 }
@@ -604,6 +611,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 			v.Label = tr(v.Label)
 			v.Subtitle = tr(v.Subtitle)
 			v.Tooltip = tr(v.Tooltip)
+			v.Accessories = spans(v.Accessories)
 			if v.Fraction != nil {
 				n := min(1, max(0, *v.Fraction))
 				if math.IsNaN(n) {

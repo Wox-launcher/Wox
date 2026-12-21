@@ -163,16 +163,18 @@ func lineChartPoints(values []float64, bounds ui.Rect) []ui.Point {
 }
 
 type cartesianChartConfig struct {
-	props       *LineChartProps
-	id          string
-	theme       component.ControlTheme
-	kind        NodeType
-	barWidth    float32
-	pointRadius float32
-	pointRadii  []float32
-	xValues     []float64
-	colors      []Color
-	xOptions    LineChartOptions
+	props           *LineChartProps
+	id              string
+	theme           component.ControlTheme
+	kind            NodeType
+	barWidth        float32
+	pointRadius     float32
+	pointRadii      []float32
+	xValues         []float64
+	colors          []Color
+	xOptions        LineChartOptions
+	onHover         func(*ChartHover)
+	suppressTooltip bool
 }
 
 func (c cartesianChartConfig) radius(index int) float32 {
@@ -190,11 +192,23 @@ type cartesianChartState struct {
 }
 
 func (s *cartesianChartState) InitState(_ widget.StateContext, _ any) { s.selected = -1 }
-func (s *cartesianChartState) DidUpdateWidget(_ widget.StateContext, old, next any) {
+func (s *cartesianChartState) DidUpdateWidget(ctx widget.StateContext, old, next any) {
 	previous, config := old.(cartesianChartConfig), next.(cartesianChartConfig)
 	p := config.props
+	wasSelected := s.selected
 	if previous.kind != config.kind || s.selected >= len(p.Values) || (p.Chart != nil && !chartOption(p.Chart.Hover)) {
 		s.selected = -1
+		if wasSelected >= 0 && config.onHover != nil {
+			ctx.PostFrame(func() { config.onHover(nil) })
+		}
+		return
+	}
+	if s.selected >= 0 && config.onHover != nil {
+		oldHover := cartesianHover(previous, s.selected)
+		newHover := cartesianHover(config, s.selected)
+		if (oldHover == nil) != (newHover == nil) || (oldHover != nil && *oldHover != *newHover) {
+			ctx.PostFrame(func() { config.onHover(newHover) })
+		}
 	}
 }
 func (s *cartesianChartState) Dispose() {}
@@ -208,10 +222,43 @@ func buildLineChart(b *builder, node *Node, id string) widget.Widget {
 func buildCartesianChart(b *builder, config cartesianChartConfig) widget.Widget {
 	p, id, theme := config.props, config.id, b.theme()
 	config.theme = theme
+	config.onHover = b.props.OnChartHover
+	config.suppressTooltip = b.props.SuppressChartTooltip
 	return p.Style.wrapControl(theme, widget.Semantics{Role: ui.AccessibilityRoleImage, Label: b.translate(p.Label), Child: widget.Stateful{
 		Key: widget.Key(id), Type: (*cartesianChartState)(nil), Widget: config,
 		CreateState: func() widget.State { return &cartesianChartState{} },
 	}})
+}
+
+// cartesianHover formats the hovered point readout for both in-plot tooltips and external headers.
+func cartesianHover(config cartesianChartConfig, index int) *ChartHover {
+	if config.props == nil || index < 0 || index >= len(config.props.Values) {
+		return nil
+	}
+	if config.kind == NodeScatterChart && config.radius(index) == 0 {
+		return nil
+	}
+	options := LineChartOptions{}
+	if config.props.Chart != nil {
+		options = *config.props.Chart
+	}
+	label := fmt.Sprintf("%.2f", config.props.Values[index])
+	if options.ValueDecimals != nil || options.ValuePrefix != "" || options.ValueSuffix != "" {
+		label = chartValue(config.props.Values[index], options)
+	}
+	pointLabel := ""
+	if len(config.props.PointLabels) > index {
+		pointLabel = config.props.PointLabels[index]
+	}
+	if config.kind == NodeScatterChart {
+		label = chartValue(config.xValues[index], config.xOptions) + "  ·  " + chartValue(config.props.Values[index], options)
+	}
+	return &ChartHover{
+		Index:      index,
+		Value:      config.props.Values[index],
+		PointLabel: pointLabel,
+		Label:      label,
+	}
 }
 
 // chartOption defaults optional interaction switches to their legacy enabled state.
@@ -474,21 +521,14 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 				}
 				list.FillRoundedRect(ui.Rect{X: point.X - radius, Y: point.Y - radius, Width: radius * 2, Height: radius * 2}, radius, selectedColor)
 			}
-			if !chartOption(options.Tooltip) {
+			if config.suppressTooltip || !chartOption(options.Tooltip) {
 				return
 			}
-			label := fmt.Sprintf("%.2f", p.Values[selected])
-			if options.ValueDecimals != nil || options.ValuePrefix != "" || options.ValueSuffix != "" {
-				label = chartValue(p.Values[selected], options)
+			hover := cartesianHover(config, selected)
+			if hover == nil {
+				return
 			}
-			pointLabel := ""
-			if len(p.PointLabels) > selected {
-				pointLabel = p.PointLabels[selected]
-			}
-			if config.kind == NodeScatterChart {
-				label = chartValue(config.xValues[selected], config.xOptions) + "  ·  " + chartValue(p.Values[selected], options)
-			}
-			drawChartTooltip(list, bounds, point, pointLabel, label, options.TooltipPosition, theme)
+			drawChartTooltip(list, bounds, point, hover.PointLabel, hover.Label, options.TooltipPosition, theme)
 
 		}}
 		return widget.Gesture{ID: config.id + "/chart", Child: painter, DeferPressToParent: true, OnPointer: func(event ui.PointerEvent) bool {
@@ -516,6 +556,9 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 			}
 			if next != s.selected {
 				ctx.SetState(func() { s.selected = next })
+				if config.onHover != nil {
+					config.onHover(cartesianHover(config, next))
+				}
 			}
 			return false
 		}}

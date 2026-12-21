@@ -39,6 +39,19 @@ type BuildProps struct {
 	OnOpenLink  func(url string)
 	// Translate resolves i18n: display strings in the embedding feature's locale.
 	Translate func(string) string
+	// OnChartHover reports local pointer hover changes on chart nodes without emitting plugin events.
+	// Compact surfaces such as widget cards use it to render point readouts in their header.
+	OnChartHover func(*ChartHover)
+	// SuppressChartTooltip hides the in-plot tooltip box while keeping crosshair/hoverPoint and OnChartHover active.
+	SuppressChartTooltip bool
+}
+
+// ChartHover describes the currently hovered data point on a chart node.
+type ChartHover struct {
+	Index      int
+	Value      float64
+	PointLabel string
+	Label      string
 }
 
 // Event identifies the keyed node which triggered a producer callback.
