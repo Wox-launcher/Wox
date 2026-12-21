@@ -1154,7 +1154,13 @@ func TestIsBase64SVGImageDataChecksHeaderOnly(t *testing.T) {
 func TestImageKeyMatchesSHA256HexDigest(t *testing.T) {
 	src := woxImage{ImageType: "base64", ImageData: "data:image/png;base64,iVBORw0KGgo="}
 	want := fmt.Sprintf("%x", sha256.Sum256([]byte(src.ImageType+"\x00"+src.ImageData)))
-	if got := imageKey(src); got != want {
+	got := imageKey(src)
+	if got != want {
 		t.Fatalf("imageKey = %q, want %q", got, want)
+	}
+	keyA, varA, darkA := imageAppearanceCacheKey(src, nil, 24, 24, true, nil)
+	keyB, varB, darkB := imageAppearanceCacheKeyWithBase(src, got, nil, 24, 24, true, nil)
+	if keyA != keyB || varA != varB || darkA != darkB {
+		t.Fatalf("precomputed key mismatch: (%q,%q,%v) vs (%q,%q,%v)", keyA, varA, darkA, keyB, varB, darkB)
 	}
 }

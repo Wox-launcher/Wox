@@ -10,9 +10,9 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash"
 	"image"
 	"image/color"
-	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 	"wox/network"
 
 	"wox/common"
@@ -334,17 +335,27 @@ func (a *imageStore) releaseViewportImageKey(key string) {
 // imageForSurface resolves only explicit SVG theme variables for the owning
 // surface, preserving fixed brand colors and sharing the appearance-aware cache.
 func (a *App) imageForSurface(source woxImage, size int, background woxui.Color) *woxui.Image {
-	return a.imageStore.imageForTintAppearance(source, nil, size, size, themeColorIsDark(background), nil, false)
+	return a.imageStore.imageForTintAppearanceWithBaseKey(source, "", nil, size, size, themeColorIsDark(background), nil, false)
+}
+
+// imageForSurfaceWithKey reuses a caller-cached imageKey so repeated table frames
+// avoid re-hashing large base64 PNG payloads on every scroll invalidation.
+func (a *App) imageForSurfaceWithKey(source woxImage, baseKey string, size int, background woxui.Color) *woxui.Image {
+	return a.imageStore.imageForTintAppearanceWithBaseKey(source, baseKey, nil, size, size, themeColorIsDark(background), nil, false)
 }
 
 // imageForTintAppearance captures appearance before asynchronous image decoding.
 func (a *imageStore) imageForTintAppearance(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color, viewport bool) *woxui.Image {
+	return a.imageForTintAppearanceWithBaseKey(source, "", tint, svgWidth, svgHeight, dark, themeIconColor, viewport)
+}
+
+func (a *imageStore) imageForTintAppearanceWithBaseKey(source woxImage, baseKey string, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color, viewport bool) *woxui.Image {
 	if source.ImageType == "" || source.ImageData == "" {
 		return nil
 	}
 	svgWidth = max(1, svgWidth)
 	svgHeight = max(1, svgHeight)
-	key, variantKey, dark := imageAppearanceCacheKey(source, tint, svgWidth, svgHeight, dark, themeIconColor)
+	key, variantKey, dark := imageAppearanceCacheKeyWithBase(source, baseKey, tint, svgWidth, svgHeight, dark, themeIconColor)
 	a.imageMu.Lock()
 	if a.isDestroyed() {
 		image := a.images[key]
@@ -837,6 +848,10 @@ func isBase64SVGImageData(data string) bool {
 // imageAppearanceCacheKey is the decoded-image cache id, including the appearance
 // adjustments applied before decoding. dark is the value decode must use.
 func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (string, string, bool) {
+	return imageAppearanceCacheKeyWithBase(source, "", tint, svgWidth, svgHeight, dark, themeIconColor)
+}
+
+func imageAppearanceCacheKeyWithBase(source woxImage, baseKey string, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (string, string, bool) {
 	dark = tint == nil && dark
 	switch source.ImageType {
 	case "emoji", "fileicon", "appicon", "theme":
@@ -846,7 +861,9 @@ func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHe
 	case "base64":
 		dark = dark && isBase64SVGImageData(source.ImageData)
 	}
-	baseKey := imageKey(source)
+	if baseKey == "" {
+		baseKey = imageKey(source)
+	}
 	variantKey := imageVariantKeyForBase(baseKey, tint)
 	key := baseKey
 	if svgWidth == svgHeight {
@@ -869,6 +886,14 @@ func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHe
 	return key, variantKey, dark
 }
 
+func writeHashString(h hash.Hash, value string) {
+	if len(value) == 0 {
+		return
+	}
+	// sha256.New does not implement io.StringWriter, so avoid copying large base64 strings.
+	_, _ = h.Write(unsafe.Slice(unsafe.StringData(value), len(value)))
+}
+
 func imageKey(source woxImage) string {
 	if source.ImageType == "lazyloadimage" {
 		var payload lazyImagePayload
@@ -878,12 +903,12 @@ func imageKey(source woxImage) string {
 			return "lazy-" + payload.CacheKey
 		}
 	}
-	hash := sha256.New()
-	_, _ = io.WriteString(hash, source.ImageType)
-	_, _ = hash.Write([]byte{0})
-	_, _ = io.WriteString(hash, source.ImageData)
+	hasher := sha256.New()
+	writeHashString(hasher, source.ImageType)
+	_, _ = hasher.Write([]byte{0})
+	writeHashString(hasher, source.ImageData)
 	var sum [sha256.Size]byte
-	return hex.EncodeToString(hash.Sum(sum[:0]))
+	return hex.EncodeToString(hasher.Sum(sum[:0]))
 }
 
 // imageVariantKey identifies an image source and tint independently of its raster size.

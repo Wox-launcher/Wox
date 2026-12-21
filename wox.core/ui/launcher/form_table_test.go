@@ -1598,6 +1598,7 @@ func TestFormTableFieldPropsDefersIconsForScrollableTables(t *testing.T) {
 		calls++
 		return &woxui.Image{Width: 1, Height: 1}
 	}
+	app.formTables.imageForSurfaceWithKey = nil
 	definition := formDefinition{
 		Type: "table",
 		Value: formDefinitionValue{
@@ -1620,5 +1621,55 @@ func TestFormTableFieldPropsDefersIconsForScrollableTables(t *testing.T) {
 	}
 	if got := props.Rows[0].Cells[0].ResolveIcon(); got == nil || calls != 1 {
 		t.Fatalf("ResolveIcon() = %v, calls = %d, want non-nil image and 1 call", got, calls)
+	}
+}
+
+func TestFormTableWoxImageCellOmitsBase64FromSearchTextAndReusesCachedKey(t *testing.T) {
+	var seenKeys []string
+	app := bindTestApp(&App{
+		language: languageCatalog{translations: map[string]string{}},
+	})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image {
+		return nil
+	}
+	app.formTables.imageForSurfaceWithKey = func(source woxImage, baseKey string, size int, background woxui.Color) *woxui.Image {
+		seenKeys = append(seenKeys, baseKey)
+		return &woxui.Image{Width: 1, Height: 1}
+	}
+	definition := formDefinition{
+		Type: "table",
+		Value: formDefinitionValue{
+			Key: "webSearches",
+			Columns: []formTableColumn{
+				{Key: "Icon", Type: "woxImage", Width: 40},
+				{Key: "Title", Type: "text"},
+			},
+		},
+	}
+	raw := `[{"Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,iVBORw0KGgo="},"Title":"Google"}]`
+	form := newFormFieldsState([]formDefinition{definition}, map[string]string{"webSearches": raw}, true)
+	fields := snapshotFormFieldsLocked(&form)
+	callbacks := formFieldCallbacks{idPrefix: "plugin-settings", imageScale: 1}
+
+	props1 := app.formTables.formTableFieldProps(fields, callbacks, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	iconCell := props1.Rows[0].Cells[0]
+	if iconCell.Text != "" || iconCell.SearchText != "" {
+		t.Fatalf("woxImage cell leaked text/searchText: Text=%q SearchText=%q", iconCell.Text, iconCell.SearchText)
+	}
+	if iconCell.ResolveIcon() == nil {
+		t.Fatal("expected resolved icon")
+	}
+
+	props2 := app.formTables.formTableFieldProps(fields, callbacks, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	if props2.Rows[0].Cells[0].ResolveIcon() == nil {
+		t.Fatal("expected resolved icon on second frame")
+	}
+	wantKey := imageKey(woxImage{ImageType: "base64", ImageData: "data:image/png;base64,iVBORw0KGgo="})
+	if len(seenKeys) != 2 || seenKeys[0] != wantKey || seenKeys[1] != wantKey {
+		t.Fatalf("seenKeys = %v, want [%q %q]", seenKeys, wantKey, wantKey)
+	}
+	entry := app.formTables.cachedFormTableEntry(raw)
+	if got := entry.imageKeys[formTableCellKey{row: 0, col: "Icon"}]; got != wantKey {
+		t.Fatalf("cached image key = %q, want %q", got, wantKey)
 	}
 }

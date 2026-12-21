@@ -27,10 +27,32 @@ type formTableServices interface {
 // Some tables carry feature-specific row editors (window-manager groups, AI providers,
 // MCP servers, skills, plugin trigger keywords). Those features stay with their owners and
 // are reached through the callbacks below.
+type formTableCellKey struct {
+	row int
+	col string
+}
+
 type formTableDecodeCacheEntry struct {
-	raw  string
-	rows []map[string]any
-	err  error
+	raw       string
+	rows      []map[string]any
+	err       error
+	imageKeys map[formTableCellKey]string
+}
+
+func (e *formTableDecodeCacheEntry) imageKeyFor(rowIndex int, columnKey string, icon woxImage) string {
+	if e == nil || rowIndex < 0 {
+		return imageKey(icon)
+	}
+	cellKey := formTableCellKey{row: rowIndex, col: columnKey}
+	if cached, ok := e.imageKeys[cellKey]; ok {
+		return cached
+	}
+	if e.imageKeys == nil {
+		e.imageKeys = make(map[formTableCellKey]string)
+	}
+	computed := imageKey(icon)
+	e.imageKeys[cellKey] = computed
+	return computed
 }
 
 const formTableDecodeCacheLimit = 16
@@ -39,7 +61,7 @@ type formTableController struct {
 	settingsEditor *formTableEditorState
 	launcherEditor *formTableEditorState
 	emoji          formTableEmojiCatalog
-	decodedRows    []formTableDecodeCacheEntry
+	decodedRows    []*formTableDecodeCacheEntry
 
 	services     formTableServices
 	sessionID    string
@@ -54,10 +76,11 @@ type formTableController struct {
 	pluginSettings func() *pluginSettingsController
 	hotkeySettings func() *hotkeySettingsController
 
-	imageForTint      func(woxImage, *woxui.Color, int) *woxui.Image
-	imageForSurface   func(woxImage, int, woxui.Color) *woxui.Image
-	buildAIModelField func(formFieldsSnapshot, formFieldCallbacks, woxcomponent.ControlTheme, int, formDefinition, float32, float32) woxwidget.Widget
-	usePinYin         func() bool
+	imageForTint           func(woxImage, *woxui.Color, int) *woxui.Image
+	imageForSurface        func(woxImage, int, woxui.Color) *woxui.Image
+	imageForSurfaceWithKey func(woxImage, string, int, woxui.Color) *woxui.Image
+	buildAIModelField      func(formFieldsSnapshot, formFieldCallbacks, woxcomponent.ControlTheme, int, formDefinition, float32, float32) woxwidget.Widget
+	usePinYin              func() bool
 
 	targetCurrent      func(*formFieldsState) bool
 	targetUsesSettings func(*formFieldsState) bool
@@ -121,6 +144,7 @@ func (a *App) bindFormTables() {
 	c.imageForTint = a.imageForTint
 	c.buildAIModelField = a.buildFormAIModelField
 	c.imageForSurface = a.imageForSurface
+	c.imageForSurfaceWithKey = a.imageForSurfaceWithKey
 	c.usePinYin = a.usePinYin
 
 	c.targetCurrent = a.formTableTargetCurrentLocked
@@ -213,10 +237,10 @@ func (c *formTableController) discardLauncherEditor() {
 	c.launcherEditor = nil
 }
 
-// cachedFormTableRows caches decoded JSON rows for the UI thread so repeated
-// frames skip full re-parsing. Callers must treat returned slices and row maps
-// as read-only.
-func (c *formTableController) cachedFormTableRows(raw string) ([]map[string]any, error) {
+// cachedFormTableEntry caches decoded JSON rows and derived image keys for the UI
+// thread so repeated frames skip re-parsing and re-hashing. Callers must treat
+// returned slices and row maps as read-only.
+func (c *formTableController) cachedFormTableEntry(raw string) *formTableDecodeCacheEntry {
 	for i, entry := range c.decodedRows {
 		if entry.raw != raw {
 			continue
@@ -225,15 +249,23 @@ func (c *formTableController) cachedFormTableRows(raw string) ([]map[string]any,
 			copy(c.decodedRows[1:i+1], c.decodedRows[:i])
 			c.decodedRows[0] = entry
 		}
-		return entry.rows, entry.err
+		return entry
 	}
 	rows, err := decodeFormTableRows(raw)
-	entry := formTableDecodeCacheEntry{raw: raw, rows: rows, err: err}
+	entry := &formTableDecodeCacheEntry{raw: raw, rows: rows, err: err}
 	if len(c.decodedRows) >= formTableDecodeCacheLimit {
 		copy(c.decodedRows[1:], c.decodedRows[:formTableDecodeCacheLimit-1])
 		c.decodedRows[0] = entry
 	} else {
-		c.decodedRows = append([]formTableDecodeCacheEntry{entry}, c.decodedRows...)
+		c.decodedRows = append([]*formTableDecodeCacheEntry{entry}, c.decodedRows...)
 	}
-	return rows, err
+	return entry
+}
+
+// cachedFormTableRows caches decoded JSON rows for the UI thread so repeated
+// frames skip full re-parsing. Callers must treat returned slices and row maps
+// as read-only.
+func (c *formTableController) cachedFormTableRows(raw string) ([]map[string]any, error) {
+	entry := c.cachedFormTableEntry(raw)
+	return entry.rows, entry.err
 }
