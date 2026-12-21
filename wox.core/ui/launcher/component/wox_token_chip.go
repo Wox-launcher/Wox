@@ -206,6 +206,7 @@ func withDismissibleChipHover(runs []TextFieldRichRun, start int, window textFie
 		icon := next[index].ChipIcon
 		editable := next[index].ChipEditable
 		next[index].Advance += tokenChipHoverExtra(next[index]) * progress
+		next[index].chipHoverProgress = progress
 		next[index].Paint = func(displayList *woxui.DisplayList, bounds woxui.Rect) {
 			// Preserve measured font height so revealing actions cannot shift the label vertically.
 			paintTokenChip(displayList, bounds, label, icon, window, theme, progress, editable)
