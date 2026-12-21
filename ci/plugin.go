@@ -28,6 +28,7 @@ type catalogPermissions struct {
 	AllowCustomNetwork    bool     `json:",omitempty"`
 	AllowCustomFilesystem bool     `json:",omitempty"`
 	URLSchemes            []string `json:",omitempty"`
+	WriteExtensions       []string `json:",omitempty"`
 }
 
 type catalogWidget struct {

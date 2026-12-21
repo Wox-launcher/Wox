@@ -36,6 +36,9 @@
       "AllowCustomFilesystem": true,
       "URLSchemes": [
         "obsidian"
+      ],
+      "WriteExtensions": [
+        ".md"
       ]
     },
     "Widgets": [

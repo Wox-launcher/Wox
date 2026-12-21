@@ -224,6 +224,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 			Network:               []string{"radio.example"},
 			AllowCustomFilesystem: true,
 			URLSchemes:            []string{"obsidian"},
+			WriteExtensions:       []string{".md"},
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
@@ -232,6 +233,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 		!strings.Contains(string(updated), `"radio.example"`) ||
 		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
 		!strings.Contains(string(updated), `"obsidian"`) ||
+		!strings.Contains(string(updated), `"WriteExtensions":[".md"]`) ||
 		!strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("permission update: %s %v", updated, err)
 	}
