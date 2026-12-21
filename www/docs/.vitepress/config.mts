@@ -73,9 +73,8 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "Home", link: "/" },
-          { text: "Guide", link: "/guide/introduction" },
+          { text: "Guide", link: "/guide/introduction", activeMatch: "^/(guide|features|development)/" },
           { text: "Changelog", link: "/changelog/" },
-          { text: "Development", link: "/development/" },
           { text: "Blog", link: "/blog/" },
           { text: "Alternatives", link: "/alternatives/" },
           { text: "Plugin Store", link: "/store/plugins" },
@@ -84,6 +83,7 @@ export default defineConfig({
         sidebar: {
           "/guide/": englishGuideSidebar(),
           "/features/": englishGuideSidebar(),
+          "/development/": englishGuideSidebar(),
         },
         footer: {
           message: "Released under the GPL-3.0 License.",
@@ -100,9 +100,8 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: "首页", link: "/zh/" },
-          { text: "指南", link: "/zh/guide/introduction" },
+          { text: "指南", link: "/zh/guide/introduction", activeMatch: "^/zh/(guide|features|development)/" },
           { text: "更新日志", link: "/zh/changelog/" },
-          { text: "开发", link: "/zh/development/" },
           { text: "博客", link: "/zh/blog/" },
           { text: "软件替代", link: "/zh/alternatives/" },
           { text: "插件商店", link: "/zh/store/plugins" },
@@ -111,6 +110,7 @@ export default defineConfig({
         sidebar: {
           "/zh/guide/": chineseGuideSidebar(),
           "/zh/features/": chineseGuideSidebar(),
+          "/zh/development/": chineseGuideSidebar(),
         },
         footer: {
           message: "基于 GPL-3.0 许可发布",
@@ -158,6 +158,7 @@ function englishGuideSidebar() {
         { text: "Introduction", link: "/guide/introduction" },
         { text: "Installation", link: "/guide/installation" },
         { text: "FAQ", link: "/guide/faq" },
+        { text: "Development", link: "/development/" },
       ],
     },
     {
@@ -231,6 +232,7 @@ function chineseGuideSidebar() {
         { text: "简介", link: "/zh/guide/introduction" },
         { text: "安装", link: "/zh/guide/installation" },
         { text: "常见问题", link: "/zh/guide/faq" },
+        { text: "开发", link: "/zh/development/" },
       ],
     },
     {
@@ -298,5 +300,5 @@ function chineseGuideSidebar() {
 
 function keepsGuideChrome(relativePath: string): boolean {
   const pagePath = relativePath.startsWith("zh/") ? relativePath.slice(3) : relativePath;
-  return pagePath.startsWith("guide/") || pagePath.startsWith("features/");
+  return pagePath.startsWith("guide/") || pagePath.startsWith("features/") || pagePath.startsWith("development/");
 }

@@ -53,6 +53,21 @@ const plugins: SystemPlugin[] = [
     description: { en: "Search the web and open sites inside Wox.", zh: "搜索网页并在 Wox 内打开网站。" },
   },
   {
+    key: "screenshot",
+    href: "/features/screenshot.html",
+    title: { en: "Screenshot", zh: "截图" },
+    description: { en: "Capture a screen area.", zh: "截取屏幕区域。" },
+  },
+  {
+    key: "chat",
+    href: "/guide/plugins/system/chat.html",
+    title: { en: "AI Chat", zh: "AI 对话" },
+    description: { en: "Talk to models and agents.", zh: "与模型和 Agent 对话。" },
+  },
+];
+
+const morePlugins: SystemPlugin[] = [
+  {
     key: "folder",
     href: "/guide/plugins/system/folder.html",
     title: { en: "Folder", zh: "文件夹" },
@@ -63,12 +78,6 @@ const plugins: SystemPlugin[] = [
     href: "/guide/plugins/system/url.html",
     title: { en: "URL", zh: "网址" },
     description: { en: "Open typed URLs immediately.", zh: "直接打开输入的网址。" },
-  },
-  {
-    key: "screenshot",
-    href: "/features/screenshot.html",
-    title: { en: "Screenshot", zh: "截图" },
-    description: { en: "Capture a screen area.", zh: "截取屏幕区域。" },
   },
   {
     key: "window-layouts",
@@ -111,12 +120,6 @@ const plugins: SystemPlugin[] = [
     href: "/guide/plugins/system/mediaplayer.html",
     title: { en: "Media Player", zh: "媒体播放器" },
     description: { en: "Control what's playing now.", zh: "控制当前播放的媒体。" },
-  },
-  {
-    key: "chat",
-    href: "/guide/plugins/system/chat.html",
-    title: { en: "AI Chat", zh: "AI 对话" },
-    description: { en: "Talk to models and agents.", zh: "与模型和 Agent 对话。" },
   },
   {
     key: "ai-commands",
@@ -208,10 +211,42 @@ function localize(value: { en: string; zh: string }) {
     </div>
     <div class="system-plugin-list">
       <a v-for="plugin in plugins" :key="plugin.key" :href="withBase(isZh ? `/zh${plugin.href}` : plugin.href)" class="system-plugin-item">
-        <h3>{{ localize(plugin.title) }}</h3>
-        <p>{{ localize(plugin.description) }}</p>
+        <img :src="withBase(`/images/home/${plugin.key}.svg`)" width="32" height="32" alt="" loading="lazy" />
+        <div>
+          <h3>{{ localize(plugin.title) }}</h3>
+          <p>{{ localize(plugin.description) }}</p>
+        </div>
       </a>
     </div>
+    <details>
+      <summary>
+        <span class="show">{{
+          isZh ? `查看全部 ${plugins.length + morePlugins.length} 个工具` : `Show all ${plugins.length + morePlugins.length} tools`
+        }}</span>
+        <span class="hide">{{ isZh ? "收起其他工具" : "Show fewer tools" }}</span>
+      </summary>
+      <div class="system-plugin-list">
+        <a
+          v-for="plugin in morePlugins"
+          :key="plugin.key"
+          :href="withBase(isZh ? `/zh${plugin.href}` : plugin.href)"
+          class="system-plugin-item"
+        >
+          <img
+            :src="withBase(`/images/home/${plugin.key}.svg`)"
+            :class="{ monochrome: plugin.key === 'update' }"
+            width="32"
+            height="32"
+            alt=""
+            loading="lazy"
+          />
+          <div>
+            <h3>{{ localize(plugin.title) }}</h3>
+            <p>{{ localize(plugin.description) }}</p>
+          </div>
+        </a>
+      </div>
+    </details>
   </section>
 </template>
 
@@ -233,8 +268,10 @@ function localize(value: { en: string; zh: string }) {
 }
 
 .system-plugin-item {
-  display: block;
-  padding: 12px 0;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 18px 0;
   border-bottom: 1px solid var(--wox-home-border);
   text-decoration: none;
 }
@@ -258,24 +295,48 @@ function localize(value: { en: string; zh: string }) {
   text-underline-offset: 4px;
 }
 
+.system-plugin-item img {
+  flex: none;
+}
+
+:global(.dark .system-plugin-item img.monochrome) {
+  filter: invert(1);
+}
+
+summary {
+  margin: 18px auto 0;
+  padding: 10px;
+  width: fit-content;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+details[open] .show,
+details:not([open]) .hide {
+  display: none;
+}
+
 @media (max-width: 960px) {
   .system-plugin-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 0 20px;
-  }
-}
-
-@media (max-width: 720px) {
-  .system-plugin-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 16px;
+    column-gap: 16px;
   }
 }
 
-@media (max-width: 540px) {
-  .system-plugin-list {
-    grid-template-columns: 1fr;
-    margin-top: 12px;
+@media (max-width: 600px) {
+  .system-plugin-item {
+    gap: 8px;
+    padding: 14px 0;
+  }
+
+  .system-plugin-item img {
+    width: 24px;
+    height: 24px;
+  }
+
+  .system-plugin-heading + .system-plugin-list p {
+    display: none;
   }
 }
 </style>

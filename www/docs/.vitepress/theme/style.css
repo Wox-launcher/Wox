@@ -248,59 +248,6 @@ html {
   text-underline-offset: 3px;
 }
 
-.wox-quotes {
-  border-top: 1px solid var(--wox-home-border);
-  padding-top: 48px;
-}
-
-.wox-quotes .wox-section-heading h2 {
-  max-width: none;
-}
-
-.wox-quotes-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
-  margin-top: 32px;
-}
-
-.wox-quote-card {
-  margin: 0;
-  padding: 24px;
-  border: 1px solid var(--wox-home-border);
-  background: var(--wox-home-panel);
-}
-
-.wox-quote-card blockquote {
-  margin: 0;
-}
-
-.wox-quote-card blockquote p {
-  margin: 0;
-  color: var(--vp-c-text-1);
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.wox-quote-meta {
-  margin: 16px 0 0;
-  color: var(--wox-home-text-soft);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.wox-quote-meta a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.wox-quote-meta a:hover {
-  color: var(--vp-c-text-1);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
 .wox-release-stamp {
   margin: 0 0 1.5rem;
   color: var(--vp-c-text-2);
@@ -320,8 +267,12 @@ html {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
 }
 
-.wox-section {
+.wox-hero + .wox-section {
   margin-top: 100px;
+}
+
+.wox-section {
+  margin-top: 72px;
 }
 
 .wox-section h2 {
@@ -334,82 +285,16 @@ html {
   letter-spacing: -0.025em;
 }
 
-.wox-section-heading h2 {
-  max-width: 360px;
-}
-
 .wox-section p {
   color: var(--wox-home-text-soft);
   font-size: 16px;
   line-height: 1.7;
 }
 
-.wox-home-label {
-  margin: 0 0 14px;
-  color: var(--wox-home-text-soft);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.wox-split-section {
-  display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-  gap: 64px;
-  align-items: center;
-}
-
-.wox-feature-shot {
-  position: relative;
-  overflow: hidden;
-  margin: 0;
-  border-radius: 2% / 3%;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
-}
-
-.wox-feature-shot img {
-  position: absolute;
-  display: block;
-  max-width: none;
-  height: auto;
-}
-
-/* Crop to the window bounds while keeping the original screenshots reusable. */
-.wox-feature-shot-theme {
-  aspect-ratio: 1600 / 1113;
-}
-
-.wox-feature-shot-theme img {
-  width: 119%;
-  left: -10.6875%;
-  top: -29.2902%;
-}
-
-.wox-feature-shot-plugin {
-  aspect-ratio: 2400 / 1600;
-}
-
-.wox-feature-shot-plugin img {
-  width: 104.083333%;
-  left: -1.583333%;
-  top: -2.25%;
-}
-
 .wox-closing {
   padding: 64px 0 0;
   border-top: 1px solid var(--wox-home-border);
   text-align: center;
-}
-
-.wox-closing-shot {
-  width: min(100%, 650px);
-  aspect-ratio: 2592 / 1992;
-  margin: 32px auto 0;
-}
-
-.wox-closing-shot img {
-  width: 161.496914%;
-  left: -33.796296%;
-  top: -12.449799%;
 }
 
 @media (min-width: 960px) {
@@ -458,18 +343,8 @@ html {
     flex-basis: 100%;
   }
 
-  .wox-section {
+  .wox-home .wox-section {
     margin-top: 64px;
-  }
-
-  .wox-split-section {
-    grid-template-columns: 1fr;
-    gap: 28px;
-  }
-
-  .wox-quotes-grid {
-    grid-template-columns: 1fr;
-    gap: 16px;
   }
 }
 

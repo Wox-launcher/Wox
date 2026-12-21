@@ -206,7 +206,10 @@ onUnmounted(() => {
   </div>
 
   <div v-else-if="theme" class="theme-page">
-    <a :href="themeStoreHref" class="back-link">{{ uiText.backToStore }}</a>
+    <a :href="themeStoreHref" class="back-link">
+      <span class="vpi-arrow-left" aria-hidden="true"></span>
+      {{ uiText.backToStore }}
+    </a>
 
     <section class="hero-card">
       <div class="hero-copy">
@@ -360,6 +363,7 @@ onUnmounted(() => {
 .back-link {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   margin-bottom: 18px;
   color: var(--vp-c-text-2);
   text-decoration: none;

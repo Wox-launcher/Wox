@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - "www/**"
+      - "screenshots/readme-theme-*.webp"
       - ".github/workflows/docs.yml"
       - CHANGELOG.md
       - CHANGELOG.zh_CN.md

@@ -23,38 +23,5 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
     </figure>
   </section>
 
-  <SystemPluginCarousel />
-
-  <section class="wox-section wox-closing">
-    <h2>用 Wox 能少装哪些软件？</h2>
-    <p>用 Ditto 找回复制过的文字，或用 Rectangle 排列窗口？看看这些操作在 Wox 里怎么做。</p>
-    <a class="wox-button" href="./alternatives/">查看替代方案</a>
-  </section>
-
-  <ThemeShowcase />
-
-  <section class="wox-section wox-split-section">
-    <div>
-      <p class="wox-home-label">插件开发</p>
-      <h2>把自己的工具接入 Wox。</h2>
-      <p>让 AI agent 按官方 skill 创建插件。搜索项目、调用服务，或执行常用操作。</p>
-      <a class="wox-button" href="./development/">开发插件</a>
-    </div>
-    <figure class="wox-feature-shot wox-feature-shot-plugin">
-      <img src="/images/plugin_setting.png" alt="Wox 插件设置" loading="lazy" />
-    </figure>
-  </section>
-
-  <HomeQuotes />
-
-  <section class="wox-section wox-closing">
-    <h2>开始使用 Wox。</h2>
-    <p>Windows · macOS · Linux</p>
-    <HomeInstall>
-      <a class="wox-button" href="./guide/installation">安装指南</a>
-    </HomeInstall>
-    <figure class="wox-feature-shot wox-closing-shot">
-      <img src="/images/confetti.png" alt="Wox 已准备就绪：完成设置后的彩纸庆祝画面" width="4186" height="2450" loading="lazy" />
-    </figure>
-  </section>
+  <HomeOverview />
 </main>
