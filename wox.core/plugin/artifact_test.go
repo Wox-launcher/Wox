@@ -246,7 +246,7 @@ func TestUnifiedInstallReviewCombinesRequiredAndProcessPermissions(t *testing.T)
 		require.Equal(t, PermissionScheduled, items[1].Permission)
 		require.Equal(t, 60, items[1].IntervalSeconds)
 		require.Equal(t, "Refresh watchlist stock quotes every minute.", items[1].Reason)
-		require.False(t, items[1].Allowed)
+		require.True(t, items[1].Allowed)
 		return []bool{true, true}, nil
 	})
 	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
@@ -338,6 +338,7 @@ func TestInstallFromLocalWithProgressPromptsOnceForCombinedPermissions(t *testin
 		require.Equal(t, ProcessReviewInstall, items[0].Kind)
 		require.Equal(t, ProcessReviewPermission, items[1].Kind)
 		require.Equal(t, PermissionScheduled, items[1].Permission)
+		require.True(t, items[1].Allowed)
 		return []bool{true, true}, nil
 	})
 	t.Cleanup(func() { SetProcessReviewPresenter(nil) })

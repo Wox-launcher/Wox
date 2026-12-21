@@ -144,7 +144,7 @@ func (m *Manager) reviewInstalledProcess(ctx context.Context, id string) {
 		items = append(items, i.processReviewItem(ctx, PermissionBackground, reason, false))
 	}
 	if d != nil && d.Mode == LifecycleScheduled && !processPermissionAllowed(i.process.scheduledPermission) {
-		item := i.processReviewItem(ctx, PermissionScheduled, i.TranslateMetadataText(ctx, common.I18nString(d.Reason)), false)
+		item := i.processReviewItem(ctx, PermissionScheduled, i.TranslateMetadataText(ctx, common.I18nString(d.Reason)), true)
 		item.IntervalSeconds = d.IntervalSeconds
 		items = append(items, item)
 	}

@@ -340,7 +340,7 @@ func pendingInstallProcessItems(ctx context.Context, manifest StorePluginManifes
 			Kind:            ProcessReviewPermission,
 			Reason:          metadata.translate(ctx, common.I18nString(d.Reason)),
 			IntervalSeconds: d.IntervalSeconds,
-			Allowed:         false,
+			Allowed:         true,
 		})
 	}
 	return items
