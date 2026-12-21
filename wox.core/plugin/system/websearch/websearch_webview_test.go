@@ -24,6 +24,9 @@ func TestFirstWebViewSearchURLUsesFirstHTTPTemplate(t *testing.T) {
 	if firstWebViewSearchURL(webSearch{Urls: []string{"not-a-url"}}, values) != "" {
 		t.Fatal("invalid URL was accepted")
 	}
+	if firstWebViewSearchURL(webSearch{Urls: []string{"ext+container:name=container_name&url=https://example.com/wox"}}, values) != "" {
+		t.Fatal("custom protocol URL was offered as a WebView preview")
+	}
 }
 
 // TestWebSearchDefaultWebView covers each source of search results with the option enabled and disabled.

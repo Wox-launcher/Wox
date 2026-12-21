@@ -131,6 +131,56 @@ func TestWebSearchParameters(t *testing.T) {
 	}
 }
 
+func TestWebSearchCustomProtocolParameters(t *testing.T) {
+	tests := []struct {
+		name     string
+		template string
+		wantURL  string
+	}{
+		{
+			name:     "opaque protocol handler",
+			template: "ext+container:name=container_name&url=https://sh.reddit.com/u/{wox:parameter?name=query}",
+			wantURL:  "ext+container:name=container_name&url=https://sh.reddit.com/u/alice%2Fbob",
+		},
+		{
+			name:     "hierarchical protocol handler",
+			template: "obsidian://open?vault=notes&file={wox:parameter?name=query}",
+			wantURL:  "obsidian://open?vault=notes&file=alice%2Fbob",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			search := webSearch{Urls: []string{test.template}}
+			names, err := search.parameters()
+			if err != nil || !slices.Equal(names, []string{"query"}) {
+				t.Fatalf("parameters=%v err=%v", names, err)
+			}
+			values := map[string]string{plugin.ParameterQueryVariable("query"): "alice/bob"}
+			if got := renderWebSearchTemplate(test.template, values, true); got != test.wantURL {
+				t.Fatalf("rendered URL = %q, want %q", got, test.wantURL)
+			}
+		})
+	}
+}
+
+func TestWebSearchParametersRejectUnsafeOrIncompleteURLs(t *testing.T) {
+	for _, template := range []string{
+		"example.com/search?q={wox:parameter?name=query}",
+		"https:///missing-host?q={wox:parameter?name=query}",
+		"javascript:alert(1)",
+		"ext+container:",
+	} {
+		if _, err := (webSearch{Urls: []string{template}}).parameters(); err == nil {
+			t.Fatalf("accepted invalid URL template %q", template)
+		}
+	}
+
+	if got := ValidateSettingFields("", []string{"ext+container://{wox:parameter?name=host}/path"}); got["Urls"] != "i18n:plugin_websearch_error_variable_in_host" {
+		t.Fatalf("variable in custom URI authority = %#v", got)
+	}
+}
+
 // TestWebSearchLegacyFallback keeps load from rewriting stored settings; placeholder upgrades belong to migrations.
 func TestWebSearchLegacyFallback(t *testing.T) {
 	ctx := context.Background()

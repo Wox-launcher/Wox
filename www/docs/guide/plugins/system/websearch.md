@@ -77,8 +77,11 @@ Single-input searches still accept the entire text after the keyword. Pasting
 a plain multi-input query offers a fill-parameters action that preserves the
 text in the first slot; Wox does not guess boundaries.
 Variables are substituted once and URL-encoded for the path, query or fragment.
-They cannot replace the URL scheme or host. Missing environment text produces
-an explanation instead of opening an incomplete search.
+URLs may use registered custom schemes, such as
+`ext+container:name=container_name&url=https://sh.reddit.com/u/{wox:parameter?name=query}`.
+Variables cannot replace the URL scheme or host. Missing environment text produces
+an explanation instead of opening an incomplete search. WebView previews continue
+to support HTTP(S) URLs only.
 
 ## Selected Text
 
