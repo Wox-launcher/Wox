@@ -873,5 +873,5 @@ func (w *Window) Focus() error {
 	if w == nil || w.native == nil || !w.isOpen() {
 		return errWindowClosed
 	}
-	return w.native.focus()
+	return w.native.focusWindow()
 }
