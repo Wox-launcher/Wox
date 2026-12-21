@@ -2017,7 +2017,7 @@
   "plugin_attention_action_mark_unread": "未読にする",
   "plugin_attention_no_items": "注目項目がありません",
   "plugin_attention_load_failed": "注目項目の読み込みに失敗しました",
-  "plugin_indicator_plugin_name": "システムプラグインインジケーター",
+  "plugin_indicator_plugin_name": "プラグインインジケーター",
   "plugin_indicator_plugin_description": "プラグイントリガーキーワードのインジケーター",
   "plugin_media_player_show_playback_indicator": "グローバル検索に再生中アイコンを表示",
   "plugin_media_player_widget_now_playing": "再生中",

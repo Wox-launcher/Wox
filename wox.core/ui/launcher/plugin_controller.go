@@ -505,13 +505,24 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 				ID: glance.Id, Name: string(glance.Name), Description: string(glance.Description), Icon: glance.Icon, RefreshIntervalMs: glance.RefreshIntervalMs,
 			}
 		}
+		var triggerMetadata map[string]pluginTriggerKeywordMeta
+		if len(item.TriggerKeywordMetadata) > 0 {
+			triggerMetadata = make(map[string]pluginTriggerKeywordMeta, len(item.TriggerKeywordMetadata))
+			for keyword, display := range item.TriggerKeywordMetadata {
+				triggerMetadata[keyword] = pluginTriggerKeywordMeta{
+					Icon:        woxImage{ImageType: display.Icon.ImageType, ImageData: display.Icon.ImageData},
+					Description: display.Description,
+				}
+			}
+		}
 		plugins[index] = pluginSettingsPlugin{
 			ID: item.ID, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Store: item.Store, StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			Icon:           woxImage{ImageType: item.Icon.ImageType, ImageData: item.Icon.ImageData},
 			ScreenshotURLs: append([]string(nil), item.ScreenshotURLs...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
-			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions,
+			TriggerKeywordMetadata: triggerMetadata,
+			Commands:               commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions,
 			GrantedNetworkHosts:         append([]string(nil), item.GrantedNetworkHosts...),
 			GrantedFilesystemPaths:      append([]string(nil), item.GrantedFilesystemPaths...),
 			GrantedFilesystemWritePaths: append([]string(nil), item.GrantedFilesystemWritePaths...),

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"wox/common"
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/ui/contract"
@@ -196,5 +197,43 @@ func TestPluginRuntimeStateRefreshUpdatesKeywordsWithoutDiscardingEdits(t *testi
 	}
 	if c.Form().values["note"] != "still unsaved" {
 		t.Fatalf("applyInstalledRuntimeStateLocked discarded unsaved edit: %+v", c.Form().values)
+	}
+
+	// Updating only TriggerKeywordMetadata (same keywords) must propagate through both refresh paths.
+	updatedIcon := woxImage{ImageType: "emoji", ImageData: "🌐"}
+	a.services = pluginDefinitionRefreshServices{
+		plugins: []contract.PluginCatalogItem{{
+			ID:                     "websearch",
+			TriggerKeywords:        []string{"*", "g", "x", "yt"},
+			RuntimeTriggerKeywords: []string{"g", "x", "yt"},
+			TriggerKeywordMetadata: map[string]plugin.TriggerKeywordDisplay{
+				"g": {Icon: common.WoxImage{ImageType: "emoji", ImageData: "🔍"}, Description: "Search Google"},
+			},
+			Commands: []plugin.MetadataCommand{{Command: "open", Description: "Open"}},
+			Setting:  contract.PluginSetting{TriggerKeywords: []string{"*"}, Settings: map[string]string{"note": "initial"}},
+		}},
+	}
+	a.bindPluginSettings()
+	c.refreshPluginFormDefinitions("websearch", c.settingSaveRevisions["websearch"])
+	plugins = c.Plugins()
+	if got := plugins[0].TriggerKeywordMetadata["g"]; got.Description != "Search Google" || got.Icon.ImageData != "🔍" {
+		t.Fatalf("refreshPluginFormDefinitions did not update TriggerKeywordMetadata: %+v", plugins[0].TriggerKeywordMetadata)
+	}
+
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{{
+		ID:                     "websearch",
+		TriggerKeywords:        []string{"*", "g", "x", "yt"},
+		RuntimeTriggerKeywords: []string{"g", "x", "yt"},
+		TriggerKeywordMetadata: map[string]pluginTriggerKeywordMeta{
+			"g": {Icon: updatedIcon, Description: "Google Search"},
+		},
+		Commands: []pluginCommand{{Command: "open", Description: "Open"}},
+	}})
+	plugins = c.Plugins()
+	if got := plugins[0].TriggerKeywordMetadata["g"]; got.Description != "Google Search" || got.Icon != updatedIcon {
+		t.Fatalf("applyInstalledRuntimeStateLocked did not update TriggerKeywordMetadata: %+v", plugins[0].TriggerKeywordMetadata)
+	}
+	if c.Form().values["note"] != "still unsaved" {
+		t.Fatalf("metadata refresh discarded unsaved edit: %+v", c.Form().values)
 	}
 }

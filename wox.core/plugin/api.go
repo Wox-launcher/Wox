@@ -29,9 +29,17 @@ type GetTriggerKeywordsResult struct {
 	TriggerKeywords []string
 }
 
+// TriggerKeywordDisplay holds resolved per-trigger presentation metadata for Indicator and Settings.
+type TriggerKeywordDisplay struct {
+	Icon        common.WoxImage `json:",omitempty"`
+	Description string          `json:",omitempty"`
+}
+
 type RegisterTriggerKeywordOption struct {
-	Keyword   string
-	QueryHint *common.QueryHint
+	Keyword     string
+	Description string           `json:",omitempty"`
+	Icon        *common.WoxImage `json:",omitempty"`
+	QueryHint   *common.QueryHint
 	// DebounceMs overrides plugin-wide debounce for input queries using this keyword.
 	// Nil inherits the metadata trigger policy, then the plugin default; zero executes immediately.
 	DebounceMs *int

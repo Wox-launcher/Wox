@@ -2035,7 +2035,7 @@
   "plugin_attention_action_mark_unread": "标记为未读",
   "plugin_attention_no_items": "暂无关注事项",
   "plugin_attention_load_failed": "加载关注事项失败",
-  "plugin_indicator_plugin_name": "系统插件指示器",
+  "plugin_indicator_plugin_name": "插件指示器",
   "plugin_indicator_plugin_description": "用于插件触发关键字的指示器",
   "plugin_media_player_show_playback_indicator": "在全局搜索中显示正在播放图标",
   "plugin_media_player_widget_now_playing": "正在播放",

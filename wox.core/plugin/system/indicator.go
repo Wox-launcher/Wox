@@ -39,8 +39,17 @@ type IndicatorPlugin struct {
 }
 
 type indicatorSearchCandidate struct {
-	text     string
-	prepared *fuzzymatch.PreparedText
+	text                string
+	prepared            *fuzzymatch.PreparedText
+	icon                common.WoxImage
+	description         string
+	preparedDescription *fuzzymatch.PreparedText
+	hasCustomDisplay    bool
+}
+
+type indicatorMatchedTrigger struct {
+	candidate indicatorSearchCandidate
+	score     int64
 }
 
 type indicatorCommandSearchEntry struct {
@@ -50,14 +59,14 @@ type indicatorCommandSearchEntry struct {
 }
 
 type indicatorSearchEntry struct {
-	pluginInstance         *plugin.Instance
-	primaryTriggerKeyword  string
-	triggerKeywords        []indicatorSearchCandidate
-	pluginName             string
-	preparedPluginName     *fuzzymatch.PreparedText
-	preparedDescription    *fuzzymatch.PreparedText
-	preparedResultSubtitle *fuzzymatch.PreparedText
-	commands               []indicatorCommandSearchEntry
+	pluginInstance          *plugin.Instance
+	primaryTriggerCandidate indicatorSearchCandidate
+	triggerKeywords         []indicatorSearchCandidate
+	pluginName              string
+	preparedPluginName      *fuzzymatch.PreparedText
+	preparedDescription     *fuzzymatch.PreparedText
+	preparedResultSubtitle  *fuzzymatch.PreparedText
+	commands                []indicatorCommandSearchEntry
 }
 
 type indicatorMatchedCommand struct {
@@ -109,15 +118,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			continue
 		}
 
-		var matchedTriggerKeyword string
-		var triggerKeywordScore int64
-		for _, triggerKeyword := range entry.triggerKeywords {
-			matchResult := fuzzymatch.FuzzyMatchPrepared(triggerKeyword.prepared, preparedPattern, false)
-			if matchResult.IsMatch && matchResult.Score > triggerKeywordScore {
-				matchedTriggerKeyword = triggerKeyword.text
-				triggerKeywordScore = matchResult.Score
-			}
-		}
+		matchedDistinctTriggers, bestPlainTrigger := matchIndicatorTriggers(entry, preparedPattern, search, usePinyin)
 
 		pluginTextMatch, pluginTextScore := matchIndicatorPluginText(entry, preparedPattern, search, usePinyin)
 
@@ -139,22 +140,28 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			}
 		}
 
-		found := matchedTriggerKeyword != "" || pluginTextMatch || len(matchedCommands) > 0
+		found := len(matchedDistinctTriggers) > 0 || bestPlainTrigger != nil || pluginTextMatch || len(matchedCommands) > 0
 		if !found {
 			continue
 		}
 
-		triggerKeywordToUse := matchedTriggerKeyword
-		if triggerKeywordToUse == "" {
-			triggerKeywordToUse = entry.primaryTriggerKeyword
+		var triggersToEmit []indicatorMatchedTrigger
+		for _, distinct := range matchedDistinctTriggers {
+			triggersToEmit = append(triggersToEmit, distinct)
 		}
-		if triggerKeywordToUse == "" {
+		if bestPlainTrigger != nil {
+			triggersToEmit = append(triggersToEmit, indicatorMatchedTrigger{
+				candidate: bestPlainTrigger.candidate,
+				score:     max(bestPlainTrigger.score, pluginTextScore, matchedCommandsBestScore),
+			})
+		} else if len(matchedDistinctTriggers) == 0 && entry.primaryTriggerCandidate.text != "" {
+			triggersToEmit = append(triggersToEmit, indicatorMatchedTrigger{
+				candidate: entry.primaryTriggerCandidate,
+				score:     max(pluginTextScore, matchedCommandsBestScore),
+			})
+		}
+		if len(triggersToEmit) == 0 {
 			continue
-		}
-
-		resultBaseScore := max(triggerKeywordScore, pluginTextScore, matchedCommandsBestScore)
-		if resultBaseScore <= 0 {
-			resultBaseScore = 10
 		}
 
 		pluginInstance := entry.pluginInstance
@@ -163,42 +170,71 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		isUpgradable := hasStorePlugin && plugin.IsVersionUpgradable(pluginInstance.Metadata.Version, storePlugin.Version)
 		upgradeTails := i.buildIndicatorUpgradeTails(pluginInstance.Metadata.Version, storePlugin.Version, hasStorePlugin)
 		openSettingsAction := i.createOpenPluginSettingsAction(ctx, pluginInstance, entry.pluginName)
-		resultIcon := pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon)
+		pluginDefaultIcon := pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon)
+		defaultSubtitle := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_indicator_activate_plugin"), entry.pluginName)
 
-		actions := []plugin.QueryResultAction{
-			{
-				Name:                   "i18n:plugin_indicator_activate",
-				Icon:                   icons.Get(icons.ActionOpen),
-				PreventHideAfterAction: true,
-				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					i.api.ChangeQuery(ctx, common.PlainQuery{
-						QueryType: plugin.QueryTypeInput,
-						QueryText: fmt.Sprintf("%s ", triggerKeywordToUse),
-					})
+		for _, triggerToEmit := range triggersToEmit {
+			keywordToUse := triggerToEmit.candidate.text
+			rowScore := triggerToEmit.score
+			if rowScore <= 0 {
+				rowScore = 10
+			}
+			rowIcon := pluginDefaultIcon
+			if !triggerToEmit.candidate.icon.IsEmpty() {
+				rowIcon = triggerToEmit.candidate.icon
+			}
+			rowSubtitle := defaultSubtitle
+			if triggerToEmit.candidate.description != "" {
+				rowSubtitle = triggerToEmit.candidate.description
+			}
+
+			actions := []plugin.QueryResultAction{
+				{
+					Name:                   "i18n:plugin_indicator_activate",
+					Icon:                   icons.Get(icons.ActionOpen),
+					PreventHideAfterAction: true,
+					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						i.api.ChangeQuery(ctx, common.PlainQuery{
+							QueryType: plugin.QueryTypeInput,
+							QueryText: fmt.Sprintf("%s ", keywordToUse),
+						})
+					},
 				},
-			},
-		}
-		actions = append(actions, openSettingsAction)
-		if isUpgradable {
-			actions = append(actions, i.createIndicatorUpgradeAction(storePlugin))
+			}
+			actions = append(actions, openSettingsAction)
+			if isUpgradable {
+				actions = append(actions, i.createIndicatorUpgradeAction(storePlugin))
+			}
+
+			results = append(results, plugin.QueryResult{
+				Id:          uuid.NewString(),
+				IdentityKey: pluginInstance.Metadata.Id + ":" + keywordToUse,
+				Title:       keywordToUse,
+				SubTitle:    rowSubtitle,
+				Score:       rowScore,
+				Icon:        rowIcon,
+				Tails:       upgradeTails,
+				Actions:     actions,
+				Restore: &plugin.QueryResultRestore{
+					Data: common.ContextData{
+						"triggerKeyword": keywordToUse,
+						"pluginId":       pluginInstance.Metadata.Id,
+					},
+				},
+			})
 		}
 
-		results = append(results, plugin.QueryResult{
-			Id:          uuid.NewString(),
-			IdentityKey: pluginInstance.Metadata.Id + ":" + triggerKeywordToUse,
-			Title:       triggerKeywordToUse,
-			SubTitle:    fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_indicator_activate_plugin"), entry.pluginName),
-			Score:       resultBaseScore,
-			Icon:        resultIcon,
-			Tails:       upgradeTails,
-			Actions:     actions,
-			Restore: &plugin.QueryResultRestore{
-				Data: common.ContextData{
-					"triggerKeyword": triggerKeywordToUse,
-					"pluginId":       pluginInstance.Metadata.Id,
-				},
-			},
-		})
+		// Attach plugin commands once using whichever matching trigger scored highest.
+		commandTrigger := selectIndicatorCommandTrigger(matchedDistinctTriggers, bestPlainTrigger, entry.primaryTriggerCandidate, max(pluginTextScore, matchedCommandsBestScore))
+		commandTriggerKeyword := commandTrigger.candidate.text
+		commandBaseScore := commandTrigger.score
+		if commandBaseScore <= 0 {
+			commandBaseScore = 10
+		}
+		commandIcon := pluginDefaultIcon
+		if !commandTrigger.candidate.icon.IsEmpty() {
+			commandIcon = commandTrigger.candidate.icon
+		}
 
 		var commandsToShow []indicatorMatchedCommand
 		if len(matchedCommands) > 0 {
@@ -206,7 +242,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		} else {
 			commandsToShow = make([]indicatorMatchedCommand, 0, len(entry.commands))
 			for _, commandEntry := range entry.commands {
-				commandsToShow = append(commandsToShow, indicatorMatchedCommand{command: commandEntry.command, score: resultBaseScore - 1})
+				commandsToShow = append(commandsToShow, indicatorMatchedCommand{command: commandEntry.command, score: commandBaseScore - 1})
 			}
 		}
 
@@ -216,7 +252,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			metadataCommand := matchedCommandCopy.command
 			commandScore := matchedCommandCopy.score
 			if commandScore <= 0 {
-				commandScore = resultBaseScore - 1
+				commandScore = commandBaseScore - 1
 			}
 			if commandScore <= 0 {
 				commandScore = 9
@@ -232,7 +268,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						i.api.ChangeQuery(ctx, common.PlainQuery{
 							QueryType: plugin.QueryTypeInput,
-							QueryText: fmt.Sprintf("%s %s ", triggerKeywordToUse, metadataCommand.Command),
+							QueryText: fmt.Sprintf("%s %s ", commandTriggerKeyword, metadataCommand.Command),
 						})
 					},
 				},
@@ -244,16 +280,16 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 
 			results = append(results, plugin.QueryResult{
 				Id:          uuid.NewString(),
-				IdentityKey: pluginInstance.Metadata.Id + ":" + triggerKeywordToUse + ":" + metadataCommand.Command,
-				Title:       fmt.Sprintf("%s %s ", triggerKeywordToUse, metadataCommand.Command),
+				IdentityKey: pluginInstance.Metadata.Id + ":" + commandTriggerKeyword + ":" + metadataCommand.Command,
+				Title:       fmt.Sprintf("%s %s ", commandTriggerKeyword, metadataCommand.Command),
 				SubTitle:    string(metadataCommand.Description),
 				Score:       commandScore,
-				Icon:        resultIcon,
+				Icon:        commandIcon,
 				Tails:       upgradeTails,
 				Actions:     commandActions,
 				Restore: &plugin.QueryResultRestore{
 					Data: common.ContextData{
-						"triggerKeyword": triggerKeywordToUse,
+						"triggerKeyword": commandTriggerKeyword,
 						"pluginId":       pluginInstance.Metadata.Id,
 						"command":        metadataCommand.Command,
 					},
@@ -270,6 +306,55 @@ func strongIndicatorDescriptionMatch(match fuzzymatch.FuzzyMatchResult, search s
 		return match
 	}
 	return fuzzymatch.FuzzyMatchResult{}
+}
+
+// matchIndicatorTriggers returns every matching distinct trigger (custom icon/description) and at most one best plain alias trigger.
+func matchIndicatorTriggers(entry indicatorSearchEntry, preparedPattern *fuzzymatch.PreparedPattern, search string, usePinyin bool) ([]indicatorMatchedTrigger, *indicatorMatchedTrigger) {
+	var matchedDistinctTriggers []indicatorMatchedTrigger
+	var bestPlainTrigger *indicatorMatchedTrigger
+	for _, triggerKeyword := range entry.triggerKeywords {
+		keywordMatch := fuzzymatch.FuzzyMatchPrepared(triggerKeyword.prepared, preparedPattern, false)
+		if triggerKeyword.hasCustomDisplay {
+			var descriptionMatch fuzzymatch.FuzzyMatchResult
+			if triggerKeyword.preparedDescription != nil {
+				descriptionMatch = strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(triggerKeyword.preparedDescription, preparedPattern, usePinyin), search)
+			}
+			if keywordMatch.IsMatch || descriptionMatch.IsMatch {
+				matchedDistinctTriggers = append(matchedDistinctTriggers, indicatorMatchedTrigger{
+					candidate: triggerKeyword,
+					score:     max(keywordMatch.Score, descriptionMatch.Score),
+				})
+			}
+			continue
+		}
+		if keywordMatch.IsMatch && (bestPlainTrigger == nil || keywordMatch.Score > bestPlainTrigger.score) {
+			matchCopy := indicatorMatchedTrigger{
+				candidate: triggerKeyword,
+				score:     keywordMatch.Score,
+			}
+			bestPlainTrigger = &matchCopy
+		}
+	}
+	return matchedDistinctTriggers, bestPlainTrigger
+}
+
+// selectIndicatorCommandTrigger picks the highest-scoring matching trigger for plugin commands.
+func selectIndicatorCommandTrigger(matchedDistinct []indicatorMatchedTrigger, bestPlain *indicatorMatchedTrigger, primary indicatorSearchCandidate, fallbackScore int64) indicatorMatchedTrigger {
+	if len(matchedDistinct) == 0 && bestPlain == nil {
+		return indicatorMatchedTrigger{candidate: primary, score: fallbackScore}
+	}
+	var best indicatorMatchedTrigger
+	hasBest := false
+	for _, candidate := range matchedDistinct {
+		if !hasBest || candidate.score > best.score {
+			best = candidate
+			hasBest = true
+		}
+	}
+	if bestPlain != nil && (!hasBest || bestPlain.score > best.score) {
+		best = *bestPlain
+	}
+	return best
 }
 
 // matchIndicatorPluginText searches every string displayed by the plugin activation result.
@@ -326,13 +411,23 @@ func (i *IndicatorPlugin) getSearchIndex(ctx context.Context, pluginInstances []
 			if triggerKeyword == "*" {
 				continue
 			}
-			if entry.primaryTriggerKeyword == "" {
-				entry.primaryTriggerKeyword = triggerKeyword
+			display := pluginInstance.GetTriggerKeywordDisplay(ctx, triggerKeyword)
+			var preparedDescription *fuzzymatch.PreparedText
+			if display.Description != "" {
+				preparedDescription = fuzzymatch.PrepareText(display.Description)
 			}
-			entry.triggerKeywords = append(entry.triggerKeywords, indicatorSearchCandidate{
-				text:     triggerKeyword,
-				prepared: fuzzymatch.PrepareText(triggerKeyword),
-			})
+			candidate := indicatorSearchCandidate{
+				text:                triggerKeyword,
+				prepared:            fuzzymatch.PrepareText(triggerKeyword),
+				icon:                display.Icon,
+				description:         display.Description,
+				preparedDescription: preparedDescription,
+				hasCustomDisplay:    !display.Icon.IsEmpty() || display.Description != "",
+			}
+			if entry.primaryTriggerCandidate.text == "" {
+				entry.primaryTriggerCandidate = candidate
+			}
+			entry.triggerKeywords = append(entry.triggerKeywords, candidate)
 		}
 
 		commands := pluginInstance.GetQueryCommands()
@@ -358,12 +453,13 @@ func (i *IndicatorPlugin) getSearchIndex(ctx context.Context, pluginInstances []
 	return index
 }
 
-// buildIndicatorSearchIndexKey invalidates cached translations when language, plugins, keywords, or runtime commands change.
+// buildIndicatorSearchIndexKey invalidates cached translations when language, plugins, keywords, trigger metadata revision, or runtime commands change.
 func buildIndicatorSearchIndexKey(pluginInstances []*plugin.Instance) string {
 	var builder strings.Builder
-	builder.WriteString(string(i18n.GetI18nManager().GetCurrentLangCode()))
+	langCode, langRev := i18n.GetI18nManager().ActiveLanguage()
+	fmt.Fprintf(&builder, "%s:%d", langCode, langRev)
 	for _, pluginInstance := range pluginInstances {
-		fmt.Fprintf(&builder, "|%p", pluginInstance)
+		fmt.Fprintf(&builder, "|%p|r%d", pluginInstance, pluginInstance.TriggerMetadataRevision())
 		for _, triggerKeyword := range pluginInstance.GetTriggerKeywords() {
 			fmt.Fprintf(&builder, "|k%d:%s", len(triggerKeyword), triggerKeyword)
 		}
@@ -499,7 +595,15 @@ func (i *IndicatorPlugin) RestoreQueryResult(ctx context.Context, request plugin
 
 	title := triggerKeyword
 	translatedName := pluginInstance.GetName(ctx)
+	display := pluginInstance.GetTriggerKeywordDisplay(ctx, triggerKeyword)
+	resultIcon := pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon)
+	if !display.Icon.IsEmpty() {
+		resultIcon = display.Icon
+	}
 	subtitle := fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_indicator_activate_plugin"), translatedName)
+	if commandName == "" && display.Description != "" {
+		subtitle = display.Description
+	}
 	queryText := fmt.Sprintf("%s ", triggerKeyword)
 	identityKey := pluginInstance.Metadata.Id + ":" + triggerKeyword
 	restoreData := common.ContextData{
@@ -553,7 +657,7 @@ func (i *IndicatorPlugin) RestoreQueryResult(ctx context.Context, request plugin
 		IdentityKey: identityKey,
 		Title:       title,
 		SubTitle:    subtitle,
-		Icon:        pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, indicatorIcon),
+		Icon:        resultIcon,
 		Tails:       upgradeTails,
 		Actions:     actions,
 		Restore:     &plugin.QueryResultRestore{Data: restoreData},

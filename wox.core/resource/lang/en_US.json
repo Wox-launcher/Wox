@@ -2035,7 +2035,7 @@
   "plugin_attention_action_mark_unread": "Mark as unread",
   "plugin_attention_no_items": "No attention items",
   "plugin_attention_load_failed": "Failed to load attention items",
-  "plugin_indicator_plugin_name": "System Plugin Indicator",
+  "plugin_indicator_plugin_name": "Plugin Indicator",
   "plugin_indicator_plugin_description": "Indicator for plugin trigger keywords",
   "plugin_media_player_show_playback_indicator": "Show the now-playing icon in global search",
   "plugin_media_player_widget_now_playing": "Now playing",

@@ -161,7 +161,7 @@ only. The in-tree guest tests exercise serialization and callback lifetimes.
 | --- | --- | --- |
 | To Core | Compatibility entry, use the typed setting writer | `SaveSetting` |
 | To Core | Folder paths unavailable in the sandbox | `GetCacheFolder`, `GetDataFolder` |
-| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetTriggerKeywords`, `GetUpdatableResult`, `RegisterQueryCommands`, `RegisterTriggerKeyword`, `RemoveResult`, `UnregisterTriggerKeyword` |
+| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetUpdatableResult`, `RegisterQueryCommands`, `RemoveResult` |
 | To Core | No typed Rust consumer API yet | `InvokePluginTool`, `ListPluginTools` |
 | To Core | No typed Rust system API yet | `GetOSPermissionStatus`, `RequestOSPermission`, `Screenshot` |
 | To Core | No Rust subscription yet | `OnDragOut` |

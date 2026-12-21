@@ -78,19 +78,21 @@ type Metadata struct {
 	ResultActions []ManifestResultAction `json:",omitempty"`
 	Lifecycle     *LifecycleDeclaration  `json:",omitempty"`
 	// Permissions is enforced by Core for network access and, for sandboxed runtimes, sensitive APIs.
-	Permissions       *MetadataPermissions `json:",omitempty"`
-	Id                string
-	Name              common.I18nString // support i18n: prefix, so don't use "name" directly
-	Author            string
-	Version           string
-	MinWoxVersion     string
-	Runtime           string
-	Description       common.I18nString // support i18n: prefix, so don't use "description" directly
-	Icon              string            // should be WoxImage.String()
-	Website           string
-	Entry             string
-	TriggerKeywords   []string                     //User can add/update/delete trigger keywords
-	TriggerQueryHints map[string]*common.QueryHint `json:",omitempty"`
+	Permissions         *MetadataPermissions `json:",omitempty"`
+	Id                  string
+	Name                common.I18nString // support i18n: prefix, so don't use "name" directly
+	Author              string
+	Version             string
+	MinWoxVersion       string
+	Runtime             string
+	Description         common.I18nString // support i18n: prefix, so don't use "description" directly
+	Icon                string            // should be WoxImage.String()
+	Website             string
+	Entry               string
+	TriggerKeywords     []string                     //User can add/update/delete trigger keywords
+	TriggerIcons        map[string]string            `json:",omitempty"`
+	TriggerDescriptions map[string]common.I18nString `json:",omitempty"`
+	TriggerQueryHints   map[string]*common.QueryHint `json:",omitempty"`
 	// TriggerDebounceMs overrides plugin-wide debounce for exact input trigger keywords.
 	// Missing entries inherit the plugin default; zero executes immediately.
 	TriggerDebounceMs  map[string]int `json:",omitempty"`
@@ -461,6 +463,27 @@ type MetadataCommand struct {
 	Description common.I18nString // support i18n: prefix
 	// DebounceMs overrides trigger and plugin defaults for this input command.
 	DebounceMs *int `json:",omitempty"`
+}
+
+// ValidateTriggerMetadata rejects invalid keys or unparseable icon strings in TriggerIcons/TriggerDescriptions.
+func (m *Metadata) ValidateTriggerMetadata() error {
+	for keyword, icon := range m.TriggerIcons {
+		if keyword == "" || keyword == "*" || strings.ContainsFunc(keyword, unicode.IsSpace) {
+			return fmt.Errorf("invalid TriggerIcons entry %q: expected a concrete keyword", keyword)
+		}
+		if strings.TrimSpace(icon) == "" {
+			continue
+		}
+		if _, err := common.ParseWoxImage(icon); err != nil {
+			return fmt.Errorf("invalid TriggerIcons entry %q: %w", keyword, err)
+		}
+	}
+	for keyword := range m.TriggerDescriptions {
+		if keyword == "" || keyword == "*" || strings.ContainsFunc(keyword, unicode.IsSpace) {
+			return fmt.Errorf("invalid TriggerDescriptions entry %q: expected a concrete keyword", keyword)
+		}
+	}
+	return nil
 }
 
 // ValidateDebounce rejects invalid overrides before plugin metadata becomes active.

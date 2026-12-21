@@ -56,6 +56,10 @@ export interface ReleaseKeepAliveResult {
 
 export interface RegisterTriggerKeywordOption {
   Keyword: string
+  /** Optional subtitle/description shown for this trigger in Plugin Indicator and Settings (supports i18n: keys). */
+  Description?: string
+  /** Optional icon shown for this trigger in Plugin Indicator and Settings. */
+  Icon?: WoxImage
   QueryHint?: QueryHint
   /** Input-query debounce in milliseconds. Omit to inherit the metadata trigger/plugin default; 0 runs immediately. */
   DebounceMs?: number

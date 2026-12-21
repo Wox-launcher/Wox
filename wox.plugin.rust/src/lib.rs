@@ -744,5 +744,31 @@ mod tests {
 
         let kw_empty: GetTriggerKeywordsResult = serde_json::from_str(r#"{}"#).unwrap();
         assert!(kw_empty.trigger_keywords.is_empty());
+
+        let reg = RegisterTriggerKeywordOption::new("gh")
+            .with_description("Search GitHub")
+            .with_icon(WoxImage::emoji("🐙"))
+            .with_debounce_ms(0);
+        let reg_json = serde_json::to_value(&reg).unwrap();
+        assert_eq!(reg_json["Keyword"], "gh");
+        assert_eq!(reg_json["Description"], "Search GitHub");
+        assert_eq!(reg_json["Icon"]["ImageType"], "emoji");
+        assert_eq!(reg_json["Icon"]["ImageData"], "🐙");
+        assert_eq!(reg_json["DebounceMs"], 0);
+        assert!(reg_json.get("QueryHint").is_none());
+
+        let reg_min = serde_json::to_value(RegisterTriggerKeywordOption::new("g")).unwrap();
+        assert_eq!(reg_min, serde_json::json!({"Keyword": "g"}));
+
+        let reg_res: RegisterTriggerKeywordResult =
+            serde_json::from_str(r#"{"Success":true}"#).unwrap();
+        assert!(reg_res.success);
+
+        let unreg_json = serde_json::to_value(UnregisterTriggerKeywordOption::new("gh")).unwrap();
+        assert_eq!(unreg_json, serde_json::json!({"Keyword": "gh"}));
+
+        let unreg_res: UnregisterTriggerKeywordResult =
+            serde_json::from_str(r#"{"Success":true}"#).unwrap();
+        assert!(unreg_res.success);
     }
 }

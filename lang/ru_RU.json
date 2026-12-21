@@ -1941,7 +1941,7 @@
   "plugin_attention_action_mark_unread": "Пометить как непрочитанное",
   "plugin_attention_no_items": "Нет элементов внимания",
   "plugin_attention_load_failed": "Не удалось загрузить элементы внимания",
-  "plugin_indicator_plugin_name": "Индикатор системных плагинов",
+  "plugin_indicator_plugin_name": "Индикатор плагинов",
   "plugin_indicator_plugin_description": "Индикатор для ключевых слов плагинов",
   "plugin_media_player_show_playback_indicator": "Показывать значок воспроизведения в глобальном поиске",
   "plugin_glance_widget_load": "Нагрузка на систему",

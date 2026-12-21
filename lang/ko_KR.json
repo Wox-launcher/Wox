@@ -2017,7 +2017,7 @@
   "plugin_attention_action_mark_unread": "읽지 않음으로 표시",
   "plugin_attention_no_items": "알림 항목이 없습니다",
   "plugin_attention_load_failed": "알림 항목을 로드하지 못했습니다",
-  "plugin_indicator_plugin_name": "시스템 플러그인 표시기",
+  "plugin_indicator_plugin_name": "플러그인 표시기",
   "plugin_indicator_plugin_description": "플러그인 트리거 키워드에 대한 표시기입니다",
   "plugin_media_player_show_playback_indicator": "전체 검색에 재생 중 아이콘 표시",
   "plugin_media_player_widget_now_playing": "지금 재생 중",

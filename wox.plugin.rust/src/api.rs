@@ -14,7 +14,10 @@ use crate::types::{
     DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DeletePathOption, DeletePathResult, DownloadStatus,
     FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
     GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult,
-    GetTriggerKeywordsOption, GetTriggerKeywordsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
+    GetTriggerKeywordsOption, GetTriggerKeywordsResult,
+    RegisterTriggerKeywordOption, RegisterTriggerKeywordResult,
+    UnregisterTriggerKeywordOption, UnregisterTriggerKeywordResult,
+    OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
     FilesystemAccessMode, FilesystemErrorCode, FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
     RevokeFilesystemPermissionOption, RevokeFilesystemPermissionResult,
     HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
@@ -710,6 +713,24 @@ impl WoxApi {
 
     pub fn get_trigger_keywords(&self, _ctx: &Context) -> GetTriggerKeywordsResult {
         self.invoke("GetTriggerKeywords", &GetTriggerKeywordsOption {})
+            .unwrap_or_default()
+    }
+
+    pub fn register_trigger_keyword(
+        &self,
+        _ctx: &Context,
+        option: RegisterTriggerKeywordOption,
+    ) -> RegisterTriggerKeywordResult {
+        self.invoke("RegisterTriggerKeyword", &option)
+            .unwrap_or_default()
+    }
+
+    pub fn unregister_trigger_keyword(
+        &self,
+        _ctx: &Context,
+        option: UnregisterTriggerKeywordOption,
+    ) -> UnregisterTriggerKeywordResult {
+        self.invoke("UnregisterTriggerKeyword", &option)
             .unwrap_or_default()
     }
 

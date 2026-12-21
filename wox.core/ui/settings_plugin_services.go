@@ -58,7 +58,8 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
 			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
-			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
+			TriggerKeywordMetadata: cloneTriggerKeywordMetadata(item.TriggerKeywordMetadata),
+			Commands:               append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
 			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions,
 			GrantedNetworkHosts:         append([]string(nil), item.GrantedNetworkHosts...),
 			GrantedFilesystemPaths:      append([]string(nil), item.GrantedFilesystemPaths...),
@@ -312,6 +313,17 @@ func cloneStringMap(source map[string]string) map[string]string {
 		return nil
 	}
 	result := make(map[string]string, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+
+func cloneTriggerKeywordMetadata(source map[string]plugin.TriggerKeywordDisplay) map[string]plugin.TriggerKeywordDisplay {
+	if len(source) == 0 {
+		return nil
+	}
+	result := make(map[string]plugin.TriggerKeywordDisplay, len(source))
 	for key, value := range source {
 		result[key] = value
 	}

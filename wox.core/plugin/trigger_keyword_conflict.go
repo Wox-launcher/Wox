@@ -54,6 +54,7 @@ func (l *pluginLifecycle) registerTriggerKeyword(ctx context.Context, instance *
 			return false, false
 		}
 	}
+	option = cloneRegisterTriggerKeywordOption(option)
 	instance.runtimeTriggerKeywordsMu.Lock()
 	changed := !slices.Contains(instance.runtimeTriggerKeywords, keyword)
 	if changed {
@@ -62,7 +63,12 @@ func (l *pluginLifecycle) registerTriggerKeyword(ctx context.Context, instance *
 	if instance.runtimeTriggerOptions == nil {
 		instance.runtimeTriggerOptions = make(map[string]RegisterTriggerKeywordOption)
 	}
-	instance.runtimeTriggerOptions[keyword] = cloneRegisterTriggerKeywordOption(option)
+	previous, hadPrevious := instance.runtimeTriggerOptions[keyword]
+	displayChanged := !hadPrevious || !equalTriggerKeywordDisplay(previous, option)
+	instance.runtimeTriggerOptions[keyword] = option
+	if changed || displayChanged {
+		instance.triggerMetadataRevision.Add(1)
+	}
 	var snapshot []RegisterTriggerKeywordOption
 	if persist && instance.process != nil {
 		snapshot = instance.runtimeTriggerOptionSnapshotLocked()
@@ -72,10 +78,24 @@ func (l *pluginLifecycle) registerTriggerKeyword(ctx context.Context, instance *
 		instance.persistRuntimeTriggerKeywords(ctx, snapshot)
 	}
 	l.runtimeTriggerRegistrationMu.Unlock()
-	if persist && changed {
+	if persist && (changed || displayChanged) {
 		reloadSettingPlugins(ctx)
 	}
 	return true, changed
+}
+
+func equalTriggerKeywordDisplay(left, right RegisterTriggerKeywordOption) bool {
+	if left.Description != right.Description {
+		return false
+	}
+	var leftIcon, rightIcon common.WoxImage
+	if left.Icon != nil {
+		leftIcon = *left.Icon
+	}
+	if right.Icon != nil {
+		rightIcon = *right.Icon
+	}
+	return leftIcon == rightIcon
 }
 
 // unregisterTriggerKeyword removes a runtime registration and updates persisted state for managed plugins.
@@ -89,7 +109,11 @@ func (l *pluginLifecycle) unregisterTriggerKeyword(ctx context.Context, instance
 	if changed {
 		instance.runtimeTriggerKeywords = slices.DeleteFunc(instance.runtimeTriggerKeywords, func(value string) bool { return value == keyword })
 	}
+	_, hadOption := instance.runtimeTriggerOptions[keyword]
 	delete(instance.runtimeTriggerOptions, keyword)
+	if changed || hadOption {
+		instance.triggerMetadataRevision.Add(1)
+	}
 	var snapshot []RegisterTriggerKeywordOption
 	if changed && instance.process != nil {
 		snapshot = instance.runtimeTriggerOptionSnapshotLocked()

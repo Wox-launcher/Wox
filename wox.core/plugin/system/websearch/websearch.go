@@ -366,43 +366,75 @@ func (r *WebSearchPlugin) searchesForKeyword(ctx context.Context, keyword string
 // registerTriggerKeywords makes enabled searches participate in core scoped routing.
 // Callers that share the plugin with queries hold r.mu; the method itself does not lock.
 func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
-	var keywords []string
-	parameterSets := make(map[string][]string)
-	variableSets := make(map[string][]plugin.QueryVariable)
-	debounceIntervals := make(map[string]int)
+	type keywordGroup struct {
+		keyword      string
+		names        []string
+		variables    []plugin.QueryVariable
+		debounceMs   int
+		entryIndices []int
+		descriptions []string
+	}
+	var order []string
+	groups := make(map[string]*keywordGroup)
 	for i := range r.webSearches {
 		search := &r.webSearches[i]
 		search.triggerRegistered = false
-		if !search.Disabled {
-			names, err := search.parameters()
-			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
-				continue
-			}
+		if search.Disabled {
+			continue
+		}
+		names, err := search.parameters()
+		if err != nil {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
+			continue
+		}
+		group, exists := groups[search.Keyword]
+		if !exists {
+			group = &keywordGroup{keyword: search.Keyword, names: names}
+			groups[search.Keyword] = group
+			order = append(order, search.Keyword)
+		} else if !slices.Equal(group.names, names) {
 			// A keyword has one hint. Entries sharing it must agree on input names and order.
-			if previous, exists := parameterSets[search.Keyword]; exists && !slices.Equal(previous, names) {
-				util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
-				continue
+			util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
+			continue
+		}
+		group.entryIndices = append(group.entryIndices, i)
+		for _, variable := range search.queryVariables() {
+			if variable == plugin.QueryVariableClipboardText && !slices.Contains(group.variables, variable) {
+				group.variables = append(group.variables, variable)
 			}
-			parameterSets[search.Keyword] = names
-			for _, variable := range search.queryVariables() {
-				if variable == plugin.QueryVariableClipboardText && !slices.Contains(variableSets[search.Keyword], variable) {
-					variableSets[search.Keyword] = append(variableSets[search.Keyword], variable)
-				}
-			}
-			if search.OpenInWebView && len(names) > 0 {
-				debounceIntervals[search.Keyword] = 500
-			}
-			debounceMs := debounceIntervals[search.Keyword]
-			search.triggerRegistered = r.api.RegisterTriggerKeyword(ctx, plugin.RegisterTriggerKeywordOption{
-				Keyword: search.Keyword, QueryHint: search.queryHint(names), QueryVariables: variableSets[search.Keyword],
-				DebounceMs: &debounceMs,
-			}).Success
-			if search.triggerRegistered {
-				keywords = append(keywords, search.Keyword)
-			} else {
-				util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
-			}
+		}
+		if search.OpenInWebView && len(names) > 0 {
+			group.debounceMs = 500
+		}
+		if desc := webSearchTriggerDescription(search.Title); desc != "" && !slices.Contains(group.descriptions, desc) {
+			group.descriptions = append(group.descriptions, desc)
+		}
+	}
+
+	var keywords []string
+	for _, keyword := range order {
+		group := groups[keyword]
+		first := r.webSearches[group.entryIndices[0]]
+		debounceMs := group.debounceMs
+		option := plugin.RegisterTriggerKeywordOption{
+			Keyword:        group.keyword,
+			Description:    strings.Join(group.descriptions, " / "),
+			QueryHint:      first.queryHint(group.names),
+			QueryVariables: group.variables,
+			DebounceMs:     &debounceMs,
+		}
+		if len(group.entryIndices) == 1 && !first.Icon.IsEmpty() {
+			iconCopy := first.Icon
+			option.Icon = &iconCopy
+		}
+		registered := r.api.RegisterTriggerKeyword(ctx, option).Success
+		for _, idx := range group.entryIndices {
+			r.webSearches[idx].triggerRegistered = registered
+		}
+		if registered {
+			keywords = append(keywords, group.keyword)
+		} else {
+			util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
 		}
 	}
 	for _, keyword := range r.registeredKeywords {
@@ -487,6 +519,7 @@ func (r *WebSearchPlugin) indexIcons(ctx context.Context) {
 			var err error
 			if wrote {
 				raw, err = json.Marshal(r.webSearches)
+				r.registerTriggerKeywords(ctx)
 			}
 			r.mu.Unlock()
 			if wrote && err == nil {

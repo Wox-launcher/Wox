@@ -275,7 +275,11 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	keywordTable.Description = c.language.translate("i18n:ui_plugin_trigger_keywords_tip")
 	inactiveReason := pluginGlobalTriggerInactiveReason(c.language, plugin, form.values)
 	hasGlobalTrigger := false
+	staticRowKeywords := make([]string, len(keywordTable.Rows))
 	for index := range keywordTable.Rows {
+		if len(keywordTable.Rows[index].Cells) > 0 {
+			staticRowKeywords[index] = strings.TrimSpace(keywordTable.Rows[index].Cells[0].Text)
+		}
 		if len(keywordTable.Rows[index].Cells) > 0 && keywordTable.Rows[index].Cells[0].Text == "*" {
 			hasGlobalTrigger = true
 			keywordTable.Rows[index].Cells[0].Text = c.language.translate("i18n:ui_plugin_trigger_keyword_global")
@@ -296,6 +300,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	testKeywordIcon := c.pluginQueryTestIcon(keywordTable.Theme, imageScale)
 	testKeywordLabel := c.language.translate("i18n:ui_plugin_test_keyword")
+	rowKeywords := append([]string(nil), staticRowKeywords...)
 	for runtimeIdx, keyword := range plugin.RuntimeTriggerKeywords {
 		keyword = strings.TrimSpace(keyword)
 		if keyword == "" {
@@ -305,6 +310,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			continue
 		}
 		kw := keyword
+		rowKeywords = append(rowKeywords, kw)
 		keywordTable.Rows = append(keywordTable.Rows, launcherview.FormTableRow{
 			Index:    -(runtimeIdx + 1),
 			ReadOnly: true,
@@ -320,6 +326,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			},
 		})
 	}
+	c.applyPluginTriggerKeywordMetadata(&keywordTable, rowKeywords, plugin.TriggerKeywordMetadata, imageScale)
 	accent := snapshot.palette.Info
 	keywordField := pluginSettingFieldWithError(launcherview.FormTableField(keywordTable), form.fieldErrors[keywordDefinition.Value.Key], 0, snapshot.palette)
 	keywordRows := []woxwidget.Widget{woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField}}
@@ -551,17 +558,55 @@ func (c *pluginSettingsController) pluginDetailEmptyFormProps(titleKey, subtitle
 	}
 }
 
+// applyPluginTriggerKeywordMetadata attaches optional per-trigger icons and a Description column to a keyword table.
+func (c *pluginSettingsController) applyPluginTriggerKeywordMetadata(table *launcherview.FormTableFieldProps, rowKeywords []string, metadata map[string]pluginTriggerKeywordMeta, imageScale float32) {
+	if table == nil || len(metadata) == 0 {
+		return
+	}
+	hasDescriptions := false
+	for _, keyword := range rowKeywords {
+		if meta, ok := metadata[keyword]; ok && strings.TrimSpace(meta.Description) != "" {
+			hasDescriptions = true
+			break
+		}
+	}
+	if hasDescriptions && len(table.Columns) == 1 {
+		table.Columns[0].Width = 180
+		table.Columns = append(table.Columns, launcherview.FormTableColumn{
+			Label: c.language.translate("i18n:ui_plugin_command_desc_column"),
+		})
+	}
+	for index := range table.Rows {
+		if index >= len(rowKeywords) || len(table.Rows[index].Cells) == 0 {
+			continue
+		}
+		meta := metadata[rowKeywords[index]]
+		if meta.Icon.ImageType != "" && meta.Icon.ImageData != "" {
+			iconSource := meta.Icon
+			table.Rows[index].Cells[0].IconSize = 16
+			table.Rows[index].Cells[0].ResolveIcon = func() *woxui.Image {
+				return c.imageForSurface(iconSource, physicalImageSize(16, imageScale), settingsPalette().Background)
+			}
+		}
+		if hasDescriptions {
+			table.Rows[index].Cells = append(table.Rows[index].Cells, launcherview.FormTableCell{Text: meta.Description})
+		}
+	}
+}
+
 // pluginKeywordsFormProps builds the keyword table with its shared title and help text.
 func (c *pluginSettingsController) pluginKeywordsFormProps(snapshot settingsSnapshot, plugin pluginSettingsPlugin, width, imageScale float32, readOnly bool) *launcherview.PluginFormProps {
 	if len(plugin.TriggerKeywords) == 0 {
 		return c.pluginDetailEmptyFormProps("i18n:ui_plugin_no_trigger_keywords", "i18n:ui_plugin_no_trigger_keywords_subtitle")
 	}
 	rows := make([]launcherview.FormTableRow, 0, len(plugin.TriggerKeywords))
+	rowKeywords := make([]string, 0, len(plugin.TriggerKeywords))
 	for index, keyword := range plugin.TriggerKeywords {
 		text := keyword
 		if text == "*" {
 			text = c.language.translate("i18n:ui_plugin_trigger_keyword_global")
 		}
+		rowKeywords = append(rowKeywords, strings.TrimSpace(keyword))
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: text}}})
 	}
 	table := launcherview.FormTableFieldProps{
@@ -572,6 +617,7 @@ func (c *pluginSettingsController) pluginKeywordsFormProps(snapshot settingsSnap
 		},
 		Rows: rows, EmptyLabel: c.language.translate("i18n:ui_plugin_no_trigger_keywords"), Theme: snapshot.palette,
 	}
+	c.applyPluginTriggerKeywordMetadata(&table, rowKeywords, plugin.TriggerKeywordMetadata, imageScale)
 	accent := snapshot.palette.Info
 	form := c.pluginDetailIntroFormProps(snapshot, imageScale, "", []woxwidget.Widget{
 		woxwidget.Keyed{Key: "plugin-keyword-table", Child: launcherview.FormTableField(table)},

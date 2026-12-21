@@ -1941,7 +1941,7 @@
   "plugin_attention_action_mark_unread": "Marcar como não lido",
   "plugin_attention_no_items": "Nenhum item de atenção",
   "plugin_attention_load_failed": "Falha ao carregar itens de atenção",
-  "plugin_indicator_plugin_name": "Indicador de plugins do sistema",
+  "plugin_indicator_plugin_name": "Indicador de plugins",
   "plugin_indicator_plugin_description": "Indicador para palavras-chave de ativação de plugins",
   "plugin_media_player_show_playback_indicator": "Mostrar o ícone de reprodução na busca global",
   "plugin_glance_widget_load": "Carga do sistema",

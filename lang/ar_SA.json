@@ -1960,7 +1960,7 @@
   "plugin_attention_action_mark_unread": "وضع علامة كغير مقروء",
   "plugin_attention_no_items": "لا توجد عناصر تتطلب الانتباه",
   "plugin_attention_load_failed": "تعذّر تحميل عناصر الانتباه",
-  "plugin_indicator_plugin_name": "مؤشر إضافة النظام",
+  "plugin_indicator_plugin_name": "مؤشر الإضافات",
   "plugin_indicator_plugin_description": "مؤشر لكلمات تشغيل الإضافات",
   "plugin_media_player_show_playback_indicator": "إظهار أيقونة التشغيل الحالي في البحث العام",
   "plugin_media_player_widget_now_playing": "قيد التشغيل الآن",

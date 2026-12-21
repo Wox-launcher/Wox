@@ -2015,7 +2015,7 @@
   "plugin_attention_action_mark_unread": "Marcar como no leído",
   "plugin_attention_no_items": "Sin temas de atención",
   "plugin_attention_load_failed": "Falló al cargar los elementos de atención",
-  "plugin_indicator_plugin_name": "Indicador del sistema",
+  "plugin_indicator_plugin_name": "Indicador de complementos",
   "plugin_indicator_plugin_description": "Indicador para palabras clave de activación del complemento",
   "plugin_media_player_show_playback_indicator": "Mostrar el icono de reproducción en la búsqueda global",
   "plugin_media_player_widget_now_playing": "En reproducción",

@@ -917,6 +917,75 @@ pub struct GetTriggerKeywordsResult {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
+pub struct RegisterTriggerKeywordOption {
+    pub keyword: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WoxImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_hint: Option<QueryHint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debounce_ms: Option<i32>,
+}
+
+impl RegisterTriggerKeywordOption {
+    pub fn new(keyword: impl Into<String>) -> Self {
+        Self {
+            keyword: keyword.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_query_hint(mut self, hint: QueryHint) -> Self {
+        self.query_hint = Some(hint);
+        self
+    }
+
+    pub fn with_debounce_ms(mut self, debounce_ms: i32) -> Self {
+        self.debounce_ms = Some(debounce_ms);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RegisterTriggerKeywordResult {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UnregisterTriggerKeywordOption {
+    pub keyword: String,
+}
+
+impl UnregisterTriggerKeywordOption {
+    pub fn new(keyword: impl Into<String>) -> Self {
+        Self {
+            keyword: keyword.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UnregisterTriggerKeywordResult {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
 pub struct ListQueryHotkeysOption {}
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

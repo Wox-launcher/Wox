@@ -234,6 +234,14 @@ func validateSingleFilePluginMetadata(_ context.Context, filePath string, parsed
 	if err := metadata.ValidateDebounce(); err != nil {
 		return Metadata{}, err
 	}
+	if err := metadata.ValidateTriggerMetadata(); err != nil {
+		return Metadata{}, err
+	}
+	for keyword, icon := range metadata.TriggerIcons {
+		if err := validateSingleFileMetadataIcon(icon); err != nil {
+			return Metadata{}, fmt.Errorf("invalid TriggerIcons[%q]: %w", keyword, err)
+		}
+	}
 
 	metadata.Entry = filepath.Base(filePath)
 	metadata.Directory = util.GetLocation().GetUserSingleFilePluginsDirectory()

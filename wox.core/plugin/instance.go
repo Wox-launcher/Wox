@@ -3,10 +3,13 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"wox/common"
+	"wox/i18n"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
@@ -14,12 +17,13 @@ import (
 
 type Instance struct {
 	RuntimeCallbacks
-	callbacksMu      sync.RWMutex
-	process          *processLifecycle
-	toastEpoch       atomic.Uint64
-	toolbarEpoch     atomic.Uint64
-	imageMu          sync.RWMutex
-	imageCacheClosed bool
+	callbacksMu             sync.RWMutex
+	process                 *processLifecycle
+	toastEpoch              atomic.Uint64
+	toolbarEpoch            atomic.Uint64
+	triggerMetadataRevision atomic.Uint64
+	imageMu                 sync.RWMutex
+	imageCacheClosed        bool
 
 	networkGrantsMu     sync.Mutex
 	networkGrantsLoaded bool
@@ -313,6 +317,13 @@ func (i *Instance) ConfiguredTriggerKeywords() []string {
 }
 
 func cloneRegisterTriggerKeywordOption(option RegisterTriggerKeywordOption) RegisterTriggerKeywordOption {
+	option.Description = strings.TrimSpace(option.Description)
+	if option.Icon != nil && !option.Icon.IsEmpty() {
+		iconCopy := *option.Icon
+		option.Icon = &iconCopy
+	} else {
+		option.Icon = nil
+	}
 	option.QueryHint = option.QueryHint.Clone()
 	option.QueryVariables = slices.Clone(option.QueryVariables)
 	if option.DebounceMs != nil {
@@ -366,6 +377,7 @@ func (i *Instance) setRuntimeTriggerKeywords(keywords []string) {
 	defer i.runtimeTriggerKeywordsMu.Unlock()
 	i.runtimeTriggerKeywords = append([]string(nil), keywords...)
 	i.runtimeTriggerOptions = nil
+	i.triggerMetadataRevision.Add(1)
 }
 
 // unregisterTriggerKeyword leaves metadata and user-configured keywords untouched.
@@ -374,6 +386,69 @@ func (i *Instance) unregisterTriggerKeyword(keyword string) {
 	defer i.runtimeTriggerKeywordsMu.Unlock()
 	i.runtimeTriggerKeywords = slices.DeleteFunc(i.runtimeTriggerKeywords, func(value string) bool { return value == keyword })
 	delete(i.runtimeTriggerOptions, keyword)
+	i.triggerMetadataRevision.Add(1)
+}
+
+// TriggerMetadataRevision returns a monotonic counter bumped whenever runtime trigger metadata changes.
+func (i *Instance) TriggerMetadataRevision() uint64 {
+	if i == nil {
+		return 0
+	}
+	return i.triggerMetadataRevision.Load()
+}
+
+// resolveMetadataIcon parses a metadata icon string and resolves relative paths against this plugin's directory.
+func (i *Instance) resolveMetadataIcon(raw string) (common.WoxImage, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return common.WoxImage{}, false
+	}
+	image, err := common.ParseWoxImage(raw)
+	if err != nil || image.IsEmpty() {
+		return common.WoxImage{}, false
+	}
+	if image.ImageType == common.WoxImageTypeRelativePath {
+		image.ImageData = path.Join(i.PluginDirectory, image.ImageData)
+		image.ImageType = common.WoxImageTypeAbsolutePath
+	}
+	return image, true
+}
+
+// GetTriggerKeywordDisplay resolves per-trigger icon and description, preferring runtime registrations over static metadata.
+func (i *Instance) GetTriggerKeywordDisplay(ctx context.Context, keyword string) TriggerKeywordDisplay {
+	if i == nil || keyword == "" || keyword == "*" {
+		return TriggerKeywordDisplay{}
+	}
+
+	i.runtimeTriggerKeywordsMu.RLock()
+	runtimeOpt, hasRuntime := i.runtimeTriggerOptions[keyword]
+	i.runtimeTriggerKeywordsMu.RUnlock()
+
+	var display TriggerKeywordDisplay
+	if hasRuntime && runtimeOpt.Icon != nil && !runtimeOpt.Icon.IsEmpty() {
+		icon := *runtimeOpt.Icon
+		if icon.ImageType == common.WoxImageTypeRelativePath {
+			icon.ImageData = path.Join(i.PluginDirectory, icon.ImageData)
+			icon.ImageType = common.WoxImageTypeAbsolutePath
+		}
+		display.Icon = icon
+	} else if raw, ok := i.Metadata.TriggerIcons[keyword]; ok {
+		if icon, valid := i.resolveMetadataIcon(raw); valid {
+			display.Icon = icon
+		}
+	}
+
+	if hasRuntime && strings.TrimSpace(runtimeOpt.Description) != "" {
+		display.Description = strings.TrimSpace(i.TranslateMetadataText(ctx, common.I18nString(strings.TrimSpace(runtimeOpt.Description))))
+	} else if raw, ok := i.Metadata.TriggerDescriptions[keyword]; ok && strings.TrimSpace(string(raw)) != "" {
+		display.Description = strings.TrimSpace(i.TranslateMetadataText(ctx, raw))
+	}
+	if strings.Contains(display.Description, "{wox:") {
+		lang := i18n.GetI18nManager()
+		display.Description = strings.ReplaceAll(display.Description, QueryVariableClipboardText, "<"+lang.TranslateWox(ctx, "ui_query_variable_clipboard_text")+">")
+		display.Description = strings.ReplaceAll(display.Description, QueryVariableSelectedText, "<"+lang.TranslateWox(ctx, "ui_query_variable_selected_text")+">")
+	}
+
+	return display
 }
 
 // triggerQueryHint returns an isolated runtime override or the static keyword template.

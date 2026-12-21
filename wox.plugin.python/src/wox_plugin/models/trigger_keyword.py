@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from .image import WoxImage
 from .query_hint import QueryHint
 
 
@@ -29,11 +30,22 @@ class RegisterTriggerKeywordOption:
     query_hint: Optional[QueryHint] = None
     # None inherits the metadata trigger/plugin default; zero runs immediately.
     debounce_ms: Optional[int] = None
+    description: Optional[str] = None
+    icon: Optional[WoxImage] = None
 
     def to_dict(self) -> dict[str, Any]:
-        """Encode the core API's field names and nested hint."""
+        """Encode the core API's field names and nested hint/display metadata."""
         return {
             "Keyword": self.keyword,
+            "Description": self.description,
+            "Icon": (
+                {
+                    "ImageType": self.icon.image_type.value if hasattr(self.icon.image_type, "value") else self.icon.image_type,
+                    "ImageData": self.icon.image_data,
+                }
+                if self.icon is not None
+                else None
+            ),
             "QueryHint": self.query_hint.to_dict() if self.query_hint else None,
             "DebounceMs": self.debounce_ms,
         }

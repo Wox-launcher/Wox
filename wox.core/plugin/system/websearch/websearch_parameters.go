@@ -198,6 +198,18 @@ func (s webSearch) parameterValues(query plugin.Query, names []string) (map[stri
 	return values, true
 }
 
+// webSearchTriggerDescription renders user-defined parameter tokens as readable placeholders.
+// Built-in {wox:clipboard_text} and {wox:selected_text} tokens remain intact for localized display.
+func webSearchTriggerDescription(title string) string {
+	rendered := webSearchVariable.ReplaceAllStringFunc(title, func(token string) string {
+		if name, ok := webSearchParameter(token); ok {
+			return "<" + name + ">"
+		}
+		return token
+	})
+	return strings.TrimSpace(rendered)
+}
+
 // renderWebSearchTemplate substitutes original tokens once; inserted text is never interpreted as another variable.
 func renderWebSearchTemplate(template string, values map[string]string, isURL bool) string {
 	var output strings.Builder

@@ -14,6 +14,7 @@ import (
 	"wox/plugin"
 	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
+	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -1754,6 +1755,62 @@ func TestPluginSettingsRendersDynamicRuntimeTriggerKeywordsSeparately(t *testing
 	}
 	if got := pluginFormTriggerKeywords(plugin, form.values); !reflect.DeepEqual(got, []string{"*", "g", "x"}) {
 		t.Fatalf("pluginFormTriggerKeywords = %v, want [* g x]", got)
+	}
+}
+
+func TestPluginSettingsRendersTriggerKeywordIconsAndDescriptions(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error {
+		callback()
+		return nil
+	}
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_trigger_keywords":   "Keywords",
+		"ui_plugin_trigger_keywords_tip":   "Keyword help",
+		"ui_plugin_trigger_keyword_column": "Keyword",
+		"ui_plugin_command_desc_column":    "Description",
+		"ui_plugin_trigger_keyword_global": "Global trigger",
+	}
+
+	ctrl := a.pluginSettings
+	withMeta := pluginSettingsPlugin{
+		ID:                     "websearch",
+		TriggerKeywords:        []string{"*", "g"},
+		RuntimeTriggerKeywords: []string{"g"},
+		TriggerKeywordMetadata: map[string]pluginTriggerKeywordMeta{
+			"g": {
+				Icon:        woxImage{ImageType: "emoji", ImageData: "🔍"},
+				Description: "Search Google for <query>",
+			},
+		},
+	}
+	tableWithMeta := launcherview.FormTableFieldProps{
+		Columns: []launcherview.FormTableColumn{{Label: "Keyword"}},
+		Rows: []launcherview.FormTableRow{
+			{Index: 0, Cells: []launcherview.FormTableCell{{Text: "Global trigger"}}},
+			{Index: -1, ReadOnly: true, Cells: []launcherview.FormTableCell{{Text: "g"}}},
+		},
+	}
+	ctrl.applyPluginTriggerKeywordMetadata(&tableWithMeta, []string{"*", "g"}, withMeta.TriggerKeywordMetadata, 1)
+	if len(tableWithMeta.Columns) != 2 || tableWithMeta.Columns[1].Label != "Description" {
+		t.Fatalf("columns with metadata = %+v, want Keyword + Description", tableWithMeta.Columns)
+	}
+	if tableWithMeta.Rows[1].Cells[0].ResolveIcon == nil {
+		t.Fatal("expected ResolveIcon on row with icon metadata")
+	}
+	if len(tableWithMeta.Rows[1].Cells) != 2 || tableWithMeta.Rows[1].Cells[1].Text != "Search Google for <query>" {
+		t.Fatalf("row cells = %+v, want description cell", tableWithMeta.Rows[1].Cells)
+	}
+
+	tableWithoutMeta := launcherview.FormTableFieldProps{
+		Columns: []launcherview.FormTableColumn{{Label: "Keyword"}},
+		Rows:    []launcherview.FormTableRow{{Index: 0, Cells: []launcherview.FormTableCell{{Text: "cb"}}}},
+	}
+	ctrl.applyPluginTriggerKeywordMetadata(&tableWithoutMeta, []string{"cb"}, nil, 1)
+	if len(tableWithoutMeta.Columns) != 1 {
+		t.Fatalf("columns without metadata = %+v, want 1", tableWithoutMeta.Columns)
 	}
 }
 

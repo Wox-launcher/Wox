@@ -20,44 +20,50 @@ import (
 	"wox/util/shell"
 )
 
+type pluginTriggerKeywordMeta struct {
+	Icon        woxImage `json:"Icon,omitempty"`
+	Description string   `json:"Description,omitempty"`
+}
+
 type pluginSettingsPlugin struct {
 	Process                     *plugin.ProcessSnapshot
 	HasDynamicSettings          bool
-	ID                          string                      `json:"Id"`
-	Name                        string                      `json:"Name"`
-	NameEn                      string                      `json:"NameEn"`
-	Description                 string                      `json:"Description"`
-	DescriptionEn               string                      `json:"DescriptionEn"`
-	Author                      string                      `json:"Author"`
-	Website                     string                      `json:"Website"`
-	Version                     string                      `json:"Version"`
-	Runtime                     string                      `json:"Runtime"`
-	Entry                       string                      `json:"Entry"`
-	PluginDirectory             string                      `json:"PluginDirectory"`
-	Icon                        woxImage                    `json:"Icon"`
-	ScreenshotURLs              []string                    `json:"ScreenshotUrls"`
-	TriggerKeywords             []string                    `json:"TriggerKeywords"`
-	RuntimeTriggerKeywords      []string                    `json:"RuntimeTriggerKeywords,omitempty"`
-	Commands                    []pluginCommand             `json:"Commands"`
-	SupportedOS                 []string                    `json:"SupportedOS"`
-	Features                    []pluginFeature             `json:"Features"`
-	Permissions                 *plugin.MetadataPermissions `json:"Permissions,omitempty"`
-	GrantedNetworkHosts         []string                    `json:"GrantedNetworkHosts,omitempty"`
-	GrantedFilesystemPaths      []string                    `json:"GrantedFilesystemPaths,omitempty"`
-	GrantedFilesystemWritePaths []string                    `json:"GrantedFilesystemWritePaths,omitempty"`
-	AuthorizedDirectories       []string                    `json:"AuthorizedDirectories,omitempty"`
-	Glances                     []pluginGlance              `json:"Glances"`
-	IsSystem                    bool                        `json:"IsSystem"`
-	IsInstalled                 bool                        `json:"IsInstalled"`
-	IsDisable                   bool                        `json:"IsDisable"`
-	IsUpgradable                bool                        `json:"IsUpgradable"`
-	Store                       string                      `json:"Store"`
-	StarCount                   *int                        `json:"StarCount"`
-	DownloadCount               *int                        `json:"DownloadCount"`
-	DateUpdated                 string                      `json:"DateUpdated"`
-	SettingDefinitions          []formDefinition            `json:"SettingDefinitions"`
-	Setting                     pluginSettingsData          `json:"Setting"`
-	HasNativeSettings           bool                        `json:"HasNativeSettings"`
+	ID                          string                              `json:"Id"`
+	Name                        string                              `json:"Name"`
+	NameEn                      string                              `json:"NameEn"`
+	Description                 string                              `json:"Description"`
+	DescriptionEn               string                              `json:"DescriptionEn"`
+	Author                      string                              `json:"Author"`
+	Website                     string                              `json:"Website"`
+	Version                     string                              `json:"Version"`
+	Runtime                     string                              `json:"Runtime"`
+	Entry                       string                              `json:"Entry"`
+	PluginDirectory             string                              `json:"PluginDirectory"`
+	Icon                        woxImage                            `json:"Icon"`
+	ScreenshotURLs              []string                            `json:"ScreenshotUrls"`
+	TriggerKeywords             []string                            `json:"TriggerKeywords"`
+	RuntimeTriggerKeywords      []string                            `json:"RuntimeTriggerKeywords,omitempty"`
+	TriggerKeywordMetadata      map[string]pluginTriggerKeywordMeta `json:"TriggerKeywordMetadata,omitempty"`
+	Commands                    []pluginCommand                     `json:"Commands"`
+	SupportedOS                 []string                            `json:"SupportedOS"`
+	Features                    []pluginFeature                     `json:"Features"`
+	Permissions                 *plugin.MetadataPermissions         `json:"Permissions,omitempty"`
+	GrantedNetworkHosts         []string                            `json:"GrantedNetworkHosts,omitempty"`
+	GrantedFilesystemPaths      []string                            `json:"GrantedFilesystemPaths,omitempty"`
+	GrantedFilesystemWritePaths []string                            `json:"GrantedFilesystemWritePaths,omitempty"`
+	AuthorizedDirectories       []string                            `json:"AuthorizedDirectories,omitempty"`
+	Glances                     []pluginGlance                      `json:"Glances"`
+	IsSystem                    bool                                `json:"IsSystem"`
+	IsInstalled                 bool                                `json:"IsInstalled"`
+	IsDisable                   bool                                `json:"IsDisable"`
+	IsUpgradable                bool                                `json:"IsUpgradable"`
+	Store                       string                              `json:"Store"`
+	StarCount                   *int                                `json:"StarCount"`
+	DownloadCount               *int                                `json:"DownloadCount"`
+	DateUpdated                 string                              `json:"DateUpdated"`
+	SettingDefinitions          []formDefinition                    `json:"SettingDefinitions"`
+	Setting                     pluginSettingsData                  `json:"Setting"`
+	HasNativeSettings           bool                                `json:"HasNativeSettings"`
 
 	Tools   []contract.PluginContribution `json:"Tools"`
 	Widgets []contract.PluginContribution `json:"Widgets"`
@@ -2300,6 +2306,7 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 				current[index].Process = updated.Process
 				current[index].TriggerKeywords = updated.TriggerKeywords
 				current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+				current[index].TriggerKeywordMetadata = updated.TriggerKeywordMetadata
 				current[index].Commands = updated.Commands
 				if c.resolvingDynamic == pluginID {
 					c.dynamicRevision++
@@ -2458,6 +2465,7 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugi
 		}
 		current[index].TriggerKeywords = updated.TriggerKeywords
 		current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+		current[index].TriggerKeywordMetadata = updated.TriggerKeywordMetadata
 		current[index].Commands = updated.Commands
 	}
 	if !c.PluginsStore() {

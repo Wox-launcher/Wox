@@ -35,6 +35,9 @@ with this plugin's effective triggers in configured order, including user overri
 runtime registrations, and `*`. For a query that continues searching inside the
 plugin, use the first non-empty trigger other than `*`, followed by the command
 (when present) and search text. If there is no concrete trigger, omit the action.
+Optional per-trigger icons and descriptions can be set via `TriggerIcons` /
+`TriggerDescriptions` in `plugin.json` or via `Icon` / `Description` on
+`RegisterTriggerKeyword`.
 
 Set `Preview.DefaultHidden: true` on a result to keep its preview collapsed initially.
 Users can open it with the row icon or toggle it with Ctrl/Cmd+P. The manual choice
