@@ -41,7 +41,19 @@ type CloudIntroProps struct {
 	PrimaryCTALabel string
 	// TrialBanner is hidden when empty.
 	TrialBanner string
+	Guide       CloudSyncGuideProps
 	Offers      []CloudOfferCardProps
+}
+
+// CloudSyncGuideProps explains the free cloud-drive option first and clarifies when Cloud Sync is needed.
+type CloudSyncGuideProps struct {
+	DriveTitle       string
+	DriveBadge       string
+	DriveDescription string
+	DriveActionLabel string
+	WhenTitle        string
+	WhenItems        []string
+	OnOpenBackup     func()
 }
 
 // CloudOffersProps contains the signed-in purchase section shown when the account needs or wants a pass.
@@ -477,50 +489,148 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 	}}
 }
 
-// cloudIntro presents the centered signed-out hero followed by the server-driven offer cards.
+// cloudIntro presents the centered signed-out hero, optional sync guidance, and server-driven offer cards.
 func cloudIntro(props CloudIntroProps, account CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	children := []woxwidget.Widget{
 		cloudIntroHero(props, account, width, theme),
 	}
+	if props.Guide.DriveTitle != "" || len(props.Guide.WhenItems) > 0 {
+		children = append(children, cloudIntroGuide(props.Guide, width, theme))
+	}
 	if len(props.Offers) > 0 {
 		children = append(children, cloudOfferCards(props.Offers, width, theme))
 	}
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(24), Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(32), Children: children,
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(16), Children: children,
 	}}
 }
 
-// cloudIntroHero renders a centered product hero with a glass icon badge, primary trial CTA, and login action.
+// cloudIntroGuide renders the quiet cloud-drive recommendation and when-to-use bullets above offer cards.
+func cloudIntroGuide(guide CloudSyncGuideProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	style := newTableSurfaceStyle(theme)
+	padX, padY := theme.Scaled(16), theme.Scaled(14)
+	innerWidth := max(float32(0), width-2*padX-2*tableSurfaceBorderWidth)
+
+	sections := make([]woxwidget.Widget, 0, 3)
+	hasDriveSection := guide.DriveTitle != "" || guide.DriveDescription != ""
+	if hasDriveSection {
+		titleChildren := []woxwidget.Widget{
+			woxwidget.Text{Value: guide.DriveTitle, Style: woxui.TextStyle{Size: theme.Scaled(14), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		}
+		if guide.DriveBadge != "" {
+			titleChildren = append(titleChildren, woxcomponent.WoxTag(guide.DriveBadge, theme.Success, theme))
+		}
+		textChildren := []woxwidget.Widget{
+			woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: titleChildren},
+		}
+		if guide.DriveDescription != "" {
+			textChildren = append(textChildren, woxwidget.TextBlock{
+				Value: guide.DriveDescription, LineHeight: theme.Scaled(18),
+				Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+			})
+		}
+		leftText := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: textChildren}
+		var topSection woxwidget.Widget = leftText
+		if guide.DriveActionLabel != "" {
+			action := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+				ID: "cloud-intro-open-backup", Label: guide.DriveActionLabel, Variant: woxcomponent.ButtonSecondary, OnTap: guide.OnOpenBackup, Theme: theme,
+			})
+			if innerWidth >= theme.Scaled(480) {
+				topSection = woxwidget.Flex{
+					Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter,
+					Children: []woxwidget.Widget{woxwidget.Expanded{Child: leftText}, action},
+				}
+			} else {
+				topSection = woxwidget.Flex{
+					Axis: woxwidget.Vertical, Gap: theme.Scaled(12), CrossAxisAlignment: woxwidget.CrossAxisStart,
+					Children: []woxwidget.Widget{leftText, action},
+				}
+			}
+		}
+		sections = append(sections, topSection)
+	}
+
+	whenChildren := make([]woxwidget.Widget, 0, 2)
+	if guide.WhenTitle != "" {
+		whenChildren = append(whenChildren, woxwidget.TextBlock{
+			Value: guide.WhenTitle, LineHeight: theme.Scaled(18),
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text,
+		})
+	}
+	bullets := make([]woxwidget.Widget, 0, len(guide.WhenItems))
+	for _, item := range guide.WhenItems {
+		if item == "" {
+			continue
+		}
+		bullets = append(bullets, woxwidget.Flex{
+			Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisStart,
+			Children: []woxwidget.Widget{
+				woxwidget.TextBlock{
+					Value: "•", ShrinkWrap: true, LineHeight: theme.Scaled(18),
+					Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+				},
+				woxwidget.Expanded{Child: woxwidget.TextBlock{
+					Value: item, LineHeight: theme.Scaled(18),
+					Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+				}},
+			},
+		})
+	}
+	if len(bullets) > 0 {
+		whenChildren = append(whenChildren, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: bullets})
+	}
+	if len(whenChildren) > 0 {
+		if hasDriveSection {
+			sections = append(sections, woxwidget.Container{Width: innerWidth, Height: tableSurfaceBorderWidth, Color: style.rowDivider})
+		}
+		sections = append(sections, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: whenChildren})
+	}
+
+	return woxwidget.Container{
+		Width: width, Radius: woxcomponent.SettingsTableRadius, Color: style.bodyBackground, BorderColor: style.border, BorderWidth: tableSurfaceBorderWidth,
+		Padding: woxwidget.Insets{Left: padX, Right: padX, Top: padY, Bottom: padY},
+		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: sections},
+	}
+}
+
+// cloudIntroHero renders a centered product hero with an icon/title row, primary trial CTA, and login action.
 func cloudIntroHero(props CloudIntroProps, account CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	style := newTableSurfaceStyle(theme)
 	primaryLabel := props.PrimaryCTALabel
 	if primaryLabel == "" {
 		primaryLabel = account.RegisterLabel
 	}
-	badgeSize := theme.Scaled(72)
+	badgeSize := theme.Scaled(44)
 	badge := woxwidget.Container{
-		Width: badgeSize, Height: badgeSize, Radius: theme.Scaled(18),
+		Width: badgeSize, Height: badgeSize, Radius: theme.Scaled(12),
 		Color: style.headerBackground, BorderColor: style.border, BorderWidth: tableSurfaceBorderWidth,
-		Child: cloudIntroIcon(props.HeroIcon, props.HeroFallback, 72, 40, theme),
+		Child: cloudIntroIcon(props.HeroIcon, props.HeroFallback, 44, 24, theme),
+	}
+	headerRow := woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: theme.Scaled(12), MainAxisAlignment: woxwidget.MainAxisCenter, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+		Children: []woxwidget.Widget{
+			badge,
+			woxwidget.Text{Value: props.Headline, Style: woxui.TextStyle{Size: theme.Scaled(24), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		},
 	}
 	actions := woxwidget.Container{
-		Padding: woxwidget.Insets{Top: theme.Scaled(8)},
+		Padding: woxwidget.Insets{Top: theme.Scaled(2)},
 		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), MainAxisAlignment: woxwidget.MainAxisCenter, Children: []woxwidget.Widget{
 			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-register", Label: primaryLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonPrimary, OnTap: account.OnRegister, Theme: theme}),
 			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-login", Label: account.LoginLabel, Disabled: !account.ActionsEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: account.OnLogin, Theme: theme}),
 		}},
 	}
+	textMaxWidth := min(width, theme.Scaled(680))
 	children := []woxwidget.Widget{
-		badge,
-		woxwidget.TextBlock{Value: props.Headline, Width: min(width, theme.Scaled(560)), Centered: true, Style: woxui.TextStyle{Size: theme.Scaled(24), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-		woxwidget.TextBlock{Value: props.Description, Width: min(width, theme.Scaled(520)), Centered: true, LineHeight: theme.Scaled(20), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.TextSecondary},
+		headerRow,
+		woxwidget.TextBlock{Value: props.Description, Width: textMaxWidth, Centered: true, LineHeight: theme.Scaled(20), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.TextSecondary},
 		actions,
 	}
 	if props.TrialBanner != "" {
-		children = append(children, woxwidget.TextBlock{Value: props.TrialBanner, Width: min(width, theme.Scaled(520)), Centered: true, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+		children = append(children, woxwidget.TextBlock{Value: props.TrialBanner, Width: textMaxWidth, Centered: true, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
 	}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(12), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
 	}}
 }
 
@@ -557,8 +667,8 @@ func cloudOfferCard(card CloudOfferCardProps, width float32, theme woxcomponent.
 	if card.Recommended {
 		border = cloudAlpha(theme.Text, 190)
 	}
-	padding := theme.Scaled(16)
-	innerWidth := max(float32(0), width-2*padding-2*tableSurfaceBorderWidth)
+	padX, padY := theme.Scaled(16), theme.Scaled(14)
+	innerWidth := max(float32(0), width-2*padX-2*tableSurfaceBorderWidth)
 
 	titleRow := []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.TextBlock{Value: card.Title, MaxLines: 1, Style: woxui.TextStyle{Size: theme.Scaled(15), Weight: woxui.FontWeightSemibold}, Color: theme.Text}}}
 	if card.Badge != "" {
@@ -596,7 +706,7 @@ func cloudOfferCard(card CloudOfferCardProps, width float32, theme woxcomponent.
 		}
 		children = append(children,
 			woxwidget.Container{Width: innerWidth, Height: tableSurfaceBorderWidth, Color: style.rowDivider},
-			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: rows},
+			woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(6), Children: rows},
 		)
 	}
 	if card.ShowCTA {
@@ -610,8 +720,8 @@ func cloudOfferCard(card CloudOfferCardProps, width float32, theme woxcomponent.
 	}
 	return woxwidget.Container{
 		Width: width, Radius: woxcomponent.SettingsTableRadius, Color: style.bodyBackground, BorderColor: border, BorderWidth: tableSurfaceBorderWidth,
-		Padding: woxwidget.UniformInsets(padding),
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: children},
+		Padding: woxwidget.Insets{Left: padX, Right: padX, Top: padY, Bottom: padY},
+		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: children},
 	}
 }
 

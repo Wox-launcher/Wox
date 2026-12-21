@@ -433,7 +433,11 @@ func TestCloudSignedOutIntroKeepsAuthenticationBeforePlans(t *testing.T) {
 			if hero.CrossAxisAlignment != woxwidget.CrossAxisCenter {
 				t.Fatal("hero must be horizontally centered")
 			}
-			actions := hero.Children[3].(woxwidget.Container).Child.(woxwidget.Flex)
+			headerRow := hero.Children[0].(woxwidget.Flex)
+			if headerRow.Axis != woxwidget.Horizontal || headerRow.CrossAxisAlignment != woxwidget.CrossAxisCenter || len(headerRow.Children) != 2 {
+				t.Fatalf("hero header row = axis %v align %v items %d, want centered horizontal icon + title", headerRow.Axis, headerRow.CrossAxisAlignment, len(headerRow.Children))
+			}
+			actions := hero.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)
 			focusedControlGesture(actions.Children[0]).OnTap()
 			focusedControlGesture(actions.Children[1]).OnTap()
 
@@ -582,13 +586,116 @@ func TestCloudIntroShowsTrialBannerOnlyWhenProvided(t *testing.T) {
 	theme := woxcomponent.ControlTheme{}
 	intro := CloudIntroProps{Headline: "Wox Cloud Sync", Offers: []CloudOfferCardProps{{ID: "a"}}}
 	withoutBanner := cloudIntroHero(intro, CloudAccountProps{}, 900, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children
-	if len(withoutBanner) != 4 {
-		t.Fatalf("hero items = %d, want badge, headline, description and actions", len(withoutBanner))
+	if len(withoutBanner) != 3 {
+		t.Fatalf("hero items = %d, want header row, description and actions", len(withoutBanner))
 	}
 	intro.TrialBanner = "No credit card required · No automatic renewal"
 	withBanner := cloudIntroHero(intro, CloudAccountProps{}, 900, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children
-	if len(withBanner) != 5 {
+	if len(withBanner) != 4 {
 		t.Fatalf("hero items = %d, want trial caption below actions", len(withBanner))
+	}
+}
+
+func TestCloudIntroGuideRendersCloudDriveRecommendationAndAction(t *testing.T) {
+	var openedBackup bool
+	intro := CloudIntroProps{
+		Headline:        "Wox Cloud Sync",
+		Description:     "End-to-end encrypted settings and plugin sync across unlimited devices.",
+		PrimaryCTALabel: "Start 7-day free trial",
+		Guide: CloudSyncGuideProps{
+			DriveTitle:       "Try a cloud drive first",
+			DriveBadge:       "Free",
+			DriveDescription: "Most users don't need a paid sync service. Change Configuration Location in Backup & Logs to an iCloud Drive, OneDrive, or Dropbox folder to sync for free across devices on the same OS.",
+			DriveActionLabel: "Open Backup & Logs",
+			WhenTitle:        "When to use Wox Cloud Sync",
+			WhenItems: []string{
+				"Cross-platform setups (macOS, Windows, Linux)",
+				"Multiple active devices",
+				"No third-party drive needed",
+				"Support Wox development",
+			},
+			OnOpenBackup: func() { openedBackup = true },
+		},
+		Offers: []CloudOfferCardProps{
+			{
+				ID: "annual_pass", Title: "Annual Pass", Badge: "Save 17%", Price: "$19.90", PeriodLabel: "/ year",
+				Subtitle:       "One-time payment · valid for 365 days · no auto-renewal",
+				PaymentMethods: []string{"Alipay", "WeChat Pay", "Card", "Apple Pay"},
+				Features:       []string{"Unlimited devices", "Background auto sync", "End-to-end encryption", "1 GB encrypted file storage"},
+				Recommended:    true,
+			},
+			{
+				ID: "monthly_pass", Title: "Monthly Pass", Price: "$1.99", PeriodLabel: "/ month",
+				Subtitle:       "One-time payment · valid for 30 days · no auto-renewal",
+				PaymentMethods: []string{"Alipay", "WeChat Pay", "Card", "Apple Pay"},
+				Features:       []string{"Unlimited devices", "Background auto sync", "End-to-end encryption", "1 GB encrypted file storage"},
+			},
+		},
+	}
+	account := CloudAccountProps{LoginLabel: "Log In", RegisterLabel: "Sign Up", ActionsEnabled: true}
+
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		for _, width := range []float32{360, 900} {
+			theme := woxcomponent.ControlTheme{
+				DensityScale: density,
+				Text:         woxui.Color{R: 255, G: 255, B: 255, A: 255},
+				Border:       woxui.Color{R: 180, G: 180, B: 180, A: 255},
+				Success:      woxui.Color{R: 48, G: 209, B: 88, A: 255},
+			}
+			root := cloudIntro(intro, account, width, theme).(woxwidget.Container)
+			content := root.Child.(woxwidget.Flex)
+			if len(content.Children) != 3 {
+				t.Fatalf("width %v density %v: intro children = %d, want 3 (hero, guide, offers)", width, density, len(content.Children))
+			}
+
+			guideCard := content.Children[1].(woxwidget.Container)
+			guideSections := guideCard.Child.(woxwidget.Flex).Children
+			if len(guideSections) != 3 {
+				t.Fatalf("width %v density %v: guide sections = %d, want 3 (drive, divider, when)", width, density, len(guideSections))
+			}
+			topSection := guideSections[0].(woxwidget.Flex)
+			wantAxis := woxwidget.Horizontal
+			if width < 520 {
+				wantAxis = woxwidget.Vertical
+			}
+			if topSection.Axis != wantAxis {
+				t.Fatalf("width %v density %v: top drive axis = %v, want %v", width, density, topSection.Axis, wantAxis)
+			}
+			whenSection := guideSections[2].(woxwidget.Flex)
+			bulletList := whenSection.Children[1].(woxwidget.Flex)
+			if len(bulletList.Children) != 4 {
+				t.Fatalf("width %v density %v: bullet count = %d, want 4", width, density, len(bulletList.Children))
+			}
+			if width == 900 && density == 1 {
+				focusedControlGesture(topSection.Children[1]).OnTap()
+			}
+
+			content.Children[1] = woxwidget.Semantics{Key: "guide", Child: content.Children[1]}
+			content.Children[2] = woxwidget.Semantics{Key: "plans", Child: content.Children[2]}
+			root.Child = content
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return root })
+			host.AttachServices(translatedLabelHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 2000}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 3000}})
+			loginBounds, loginOK := host.BoundsForKey("cloud-login")
+			guideBounds, guideOK := host.BoundsForKey("guide")
+			planBounds, planOK := host.BoundsForKey("plans")
+			host.Dispose()
+			if !loginOK || !guideOK || !planOK {
+				t.Fatalf("width %v density %v: missing bounds login=%v guide=%v plans=%v", width, density, loginOK, guideOK, planOK)
+			}
+			if guideBounds.Height <= 0 || guideBounds.Width > width+0.1 {
+				t.Fatalf("width %v density %v: invalid guide bounds %+v", width, density, guideBounds)
+			}
+			if loginBounds.Y+loginBounds.Height > guideBounds.Y || guideBounds.Y+guideBounds.Height > planBounds.Y {
+				t.Fatalf("width %v density %v: guide must sit between auth and plans: login=%+v guide=%+v plans=%+v", width, density, loginBounds, guideBounds, planBounds)
+			}
+			if width == 900 && density == 1 && planBounds.Y+planBounds.Height > 680 {
+				t.Fatalf("signed-out intro height = %v, want <= 680 to fit default settings viewport without scrolling", planBounds.Y+planBounds.Height)
+			}
+		}
+	}
+	if !openedBackup {
+		t.Fatal("open backup action callback was not invoked")
 	}
 }
 
