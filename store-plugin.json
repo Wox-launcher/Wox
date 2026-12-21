@@ -4295,5 +4295,49 @@
         "widget_task_summary_desc": "当前运行中、排队中、空闲与已禁用任务的数量"
       }
     }
+  },
+  {
+    "Id": "1dc723d8-9469-4344-9cc9-1949b75d75bc",
+    "Name": "i18n:plugin_name",
+    "Author": "Jiawen-Zhang111",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.3",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_desc",
+    "IconUrl": "https://raw.githubusercontent.com/Jiawen-Zhang111/Wox.Plugin.LadderScout/main/images/app.png",
+    "Website": "https://github.com/Jiawen-Zhang111/Wox.Plugin.LadderScout",
+    "DownloadUrl": "https://github.com/Jiawen-Zhang111/Wox.Plugin.LadderScout/releases/latest/download/wox.plugin.ladderscout.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Jiawen-Zhang111/Wox.Plugin.LadderScout/main/images/standings.png",
+      "https://raw.githubusercontent.com/Jiawen-Zhang111/Wox.Plugin.LadderScout/main/images/sets.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-20 21:37:52",
+    "DateUpdated": "2026-12-21 02:37:40",
+    "Permissions": {
+      "Network": [
+        "api.battle.training"
+      ],
+      "Capabilities": [
+        "open_url",
+        "plugin_tools"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "locale": "en",
+        "plugin_name": "Ladder Scout",
+        "plugin_desc": "Search the battle.training Armor leaderboard, inspect recent sets from either side and open replays."
+      },
+      "zh_CN": {
+        "locale": "zh",
+        "plugin_name": "Ladder Scout 排位查询",
+        "plugin_desc": "搜索 battle.training 装甲排行榜，从任意一方查看近期战绩，打开对局回放。"
+      }
+    }
   }
 ]
