@@ -402,6 +402,15 @@ type NetworkAPI interface {
 	// HttpFetchBatch runs several HttpFetch requests concurrently and returns results in request order.
 	HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult
 
+	// StartHttpRequest executes an asynchronous HTTP request and streams headers/chunks/terminal events.
+	StartHttpRequest(ctx context.Context, option StartHttpRequestOption) StartHttpRequestResult
+
+	// CancelHttpRequest signals a running asynchronous HTTP request owned by this plugin to stop.
+	CancelHttpRequest(ctx context.Context, option CancelHttpRequestOption) CancelHttpRequestResult
+
+	// GetHttpRequestStatus returns the latest snapshot of an asynchronous HTTP request.
+	GetHttpRequestStatus(ctx context.Context, option GetHttpRequestStatusOption) GetHttpRequestStatusResult
+
 	// RequestNetworkPermission asks the user to approve custom network hosts during an interactive flow.
 	RequestNetworkPermission(ctx context.Context, option NetworkPermissionRequestOption) NetworkPermissionRequestResult
 
@@ -438,6 +447,12 @@ type NetworkAPI interface {
 type SystemAPI interface {
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
+
+	// GetClipboardRevision returns an opaque monotonic clipboard revision token.
+	GetClipboardRevision(ctx context.Context, option GetClipboardRevisionOption) GetClipboardRevisionResult
+
+	// CopyIfUnchanged writes text or an image only if the clipboard revision still matches ExpectedRevision.
+	CopyIfUnchanged(ctx context.Context, option CopyIfUnchangedOption) CopyIfUnchangedResult
 
 	// Paste sends text or an image to the last active window recorded by Wox.
 	Paste(ctx context.Context, option PasteOption) PasteResult
@@ -492,6 +507,15 @@ type AudioAPI interface {
 
 	// GetAudioState returns the current state of an audio session owned by this plugin.
 	GetAudioState(ctx context.Context, option GetAudioStateOption) GetAudioStateResult
+
+	// SpeakText synthesizes text using the operating system's native TTS engine.
+	SpeakText(ctx context.Context, option SpeakTextOption) SpeakTextResult
+
+	// StopSpeech stops an active speech task owned by this plugin.
+	StopSpeech(ctx context.Context, option StopSpeechOption) StopSpeechResult
+
+	// ListSpeechVoices enumerates available system TTS voices.
+	ListSpeechVoices(ctx context.Context, option ListSpeechVoicesOption) ListSpeechVoicesResult
 }
 
 // PluginToolAPI registers, discovers, and invokes callable plugin tools.

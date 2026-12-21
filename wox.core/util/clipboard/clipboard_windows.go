@@ -547,6 +547,10 @@ func readClipboardSequenceNumber() uint64 {
 	return uint64(C.clipboardGetSequenceNumber())
 }
 
+func platformRevisionSupported() bool {
+	return true
+}
+
 func buildWatchSnapshot() string {
 	buf := make([]byte, 1024)
 	n := C.clipboardGetDiagnosticInfo((*C.char)(unsafe.Pointer(&buf[0])), C.int(len(buf)))

@@ -269,6 +269,78 @@ impl WoxApi {
             })
     }
 
+    pub fn speak_text(
+        &self,
+        _ctx: &Context,
+        option: crate::types::SpeakTextOption,
+        on_event: Option<callback::SpeechEventHandler>,
+    ) -> crate::types::SpeakTextResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct SpeakTextWire {
+            #[serde(flatten)]
+            option: crate::types::SpeakTextOption,
+            #[serde(rename = "CallbackID", skip_serializing_if = "String::is_empty")]
+            callback_id: String,
+        }
+        let callback_id = if let Some(handler) = on_event {
+            let id = callback::next_callback_id("speech");
+            callback::register_speech_event(id.clone(), handler);
+            id
+        } else {
+            String::new()
+        };
+        let req = SpeakTextWire {
+            option,
+            callback_id: callback_id.clone(),
+        };
+        match self.invoke::<_, crate::types::SpeakTextResult>("SpeakText", &req) {
+            Ok(res) => {
+                if !res.success && !callback_id.is_empty() {
+                    callback::release_speech_event(&callback_id);
+                }
+                res
+            }
+            Err(e) => {
+                if !callback_id.is_empty() {
+                    callback::release_speech_event(&callback_id);
+                }
+                crate::types::SpeakTextResult {
+                    success: false,
+                    task_id: String::new(),
+                    err_msg: e,
+                }
+            }
+        }
+    }
+
+    pub fn stop_speech(
+        &self,
+        _ctx: &Context,
+        option: crate::types::StopSpeechOption,
+    ) -> crate::types::StopSpeechResult {
+        self.invoke("StopSpeech", &option)
+            .unwrap_or_else(|e| crate::types::StopSpeechResult {
+                success: false,
+                stopped: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn list_speech_voices(
+        &self,
+        _ctx: &Context,
+        option: crate::types::ListSpeechVoicesOption,
+    ) -> crate::types::ListSpeechVoicesResult {
+        self.invoke("ListSpeechVoices", &option)
+            .unwrap_or_else(|e| crate::types::ListSpeechVoicesResult {
+                success: false,
+                supported: false,
+                voices: Vec::new(),
+                err_msg: e,
+            })
+    }
+
     pub fn acquire_keep_alive(
         &self,
         _ctx: &Context,
@@ -485,6 +557,78 @@ impl WoxApi {
             })
     }
 
+    pub fn start_http_request(
+        &self,
+        _ctx: &Context,
+        option: crate::types::StartHttpRequestOption,
+        on_event: Option<callback::HttpRequestEventHandler>,
+    ) -> crate::types::StartHttpRequestResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct StartHttpRequestWire {
+            #[serde(flatten)]
+            option: crate::types::StartHttpRequestOption,
+            #[serde(rename = "CallbackID", skip_serializing_if = "String::is_empty")]
+            callback_id: String,
+        }
+        let callback_id = if let Some(handler) = on_event {
+            let id = callback::next_callback_id("http");
+            callback::register_http_request_event(id.clone(), handler);
+            id
+        } else {
+            String::new()
+        };
+        let req = StartHttpRequestWire {
+            option,
+            callback_id: callback_id.clone(),
+        };
+        match self.invoke::<_, crate::types::StartHttpRequestResult>("StartHttpRequest", &req) {
+            Ok(res) => {
+                if (!res.success || res.already_running) && !callback_id.is_empty() {
+                    callback::release_http_request_event(&callback_id);
+                }
+                res
+            }
+            Err(e) => {
+                if !callback_id.is_empty() {
+                    callback::release_http_request_event(&callback_id);
+                }
+                crate::types::StartHttpRequestResult {
+                    success: false,
+                    err_msg: e,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+
+    pub fn cancel_http_request(
+        &self,
+        _ctx: &Context,
+        option: crate::types::CancelHttpRequestOption,
+    ) -> crate::types::CancelHttpRequestResult {
+        self.invoke("CancelHttpRequest", &option)
+            .unwrap_or_else(|e| crate::types::CancelHttpRequestResult {
+                success: false,
+                canceled: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn get_http_request_status(
+        &self,
+        _ctx: &Context,
+        option: crate::types::GetHttpRequestStatusOption,
+    ) -> crate::types::GetHttpRequestStatusResult {
+        self.invoke("GetHttpRequestStatus", &option)
+            .unwrap_or_else(|e| crate::types::GetHttpRequestStatusResult {
+                success: false,
+                found: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
     pub fn request_network_permission(
         &self,
         _ctx: &Context,
@@ -526,6 +670,34 @@ impl WoxApi {
 
     pub fn copy(&self, _ctx: &Context, params: CopyParams) {
         let _: Result<String, _> = self.invoke("Copy", &params);
+    }
+
+    pub fn get_clipboard_revision(
+        &self,
+        _ctx: &Context,
+        option: crate::types::GetClipboardRevisionOption,
+    ) -> crate::types::GetClipboardRevisionResult {
+        self.invoke("GetClipboardRevision", &option)
+            .unwrap_or_else(|e| crate::types::GetClipboardRevisionResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn copy_if_unchanged(
+        &self,
+        _ctx: &Context,
+        option: crate::types::CopyIfUnchangedOption,
+    ) -> crate::types::CopyIfUnchangedResult {
+        self.invoke("CopyIfUnchanged", &option)
+            .unwrap_or_else(|e| crate::types::CopyIfUnchangedResult {
+                success: false,
+                written: false,
+                status: crate::types::CopyIfUnchangedStatus::Failed,
+                err_msg: e,
+                ..Default::default()
+            })
     }
 
     pub fn paste(&self, _ctx: &Context, option: PasteOption) -> PasteResult {
@@ -650,6 +822,38 @@ impl WoxApi {
 
     pub fn change_query(&self, _ctx: &Context, query: PlainQuery) {
         let _: Result<String, _> = self.invoke("ChangeQuery", &query);
+    }
+
+    pub fn push_results(
+        &self,
+        _ctx: &Context,
+        query: crate::types::Query,
+        results: Vec<QueryResult>,
+    ) -> bool {
+        #[derive(Serialize)]
+        struct Params {
+            query: crate::types::Query,
+            results: Vec<QueryResult>,
+        }
+        let target_ctx = Context::new(query.session_id.clone(), query.id.clone());
+        let preview_ids: Vec<String> = results
+            .iter()
+            .filter_map(|row| {
+                (!row.preview.wox_view_id.is_empty()).then(|| row.preview.wox_view_id.clone())
+            })
+            .collect();
+        let accepted = self
+            .invoke(
+                "PushResults",
+                &Params { query, results },
+            )
+            .unwrap_or(false);
+        if accepted {
+            for doc_id in preview_ids {
+                callback::bind_row_preview(&target_ctx, &doc_id);
+            }
+        }
+        accepted
     }
 
     pub fn update_result(&self, ctx: &Context, result: UpdatableResult) -> bool {
@@ -811,6 +1015,21 @@ impl WoxApi {
         callback::register_setting_changed(id.clone(), Box::new(handler));
         let _: Result<String, _> =
             self.invoke("OnSettingChanged", &serde_json::json!({ "callbackId": id }));
+    }
+
+    /// Registers a callback that supplies dynamic setting definitions by key.
+    /// Return `PluginSettingDefinitionItem::empty()` to hide the placeholder.
+    pub fn on_get_dynamic_setting<F>(&self, _ctx: &Context, handler: F)
+    where
+        F: Fn(&Context, &WoxApi, String) -> crate::types::PluginSettingDefinitionItem
+            + Send
+            + Sync
+            + 'static,
+    {
+        let id = callback::next_callback_id("dynamic_setting");
+        callback::register_dynamic_setting(id.clone(), Box::new(handler));
+        let _: Result<String, _> =
+            self.invoke("OnGetDynamicSetting", &serde_json::json!({ "callbackId": id }));
     }
 
     /// Subscribe once during Init to the hotkeys configured for this plugin.

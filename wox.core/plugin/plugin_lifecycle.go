@@ -413,8 +413,9 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 	if l.alarms != nil {
 		l.alarms.ClearEphemeralForPlugin(pluginInstance.Metadata.Id)
 	}
-	// Downloads, open archives and database handles belong to the loaded runtime and must not outlive it.
+	// Downloads, HTTP streams, open archives and database handles belong to the loaded runtime and must not outlive it.
 	CancelPluginDownloads(pluginInstance.Metadata.Id)
+	CancelPluginHttpRequests(pluginInstance.Metadata.Id)
 	ClosePluginArchives(pluginInstance.Metadata.Id)
 	ClosePluginDBs(pluginInstance.Metadata.Id)
 	if initErr != nil {
@@ -530,6 +531,7 @@ func (l *pluginLifecycle) clearRuntimeCallbacks(pluginInstance *Instance) {
 	}
 	pluginInstance.toastEpoch.Add(1)
 	stopPluginAudio(pluginInstance.Metadata.Id)
+	stopPluginSpeech(pluginInstance.Metadata.Id)
 	if l.releasePresentation != nil {
 		l.releasePresentation(pluginInstance.Metadata.Id)
 	}

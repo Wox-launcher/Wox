@@ -5,6 +5,8 @@ pub mod audio;
 pub mod fs;
 pub mod hotkey;
 pub mod http;
+pub mod setting;
+pub mod speech;
 pub mod storage;
 pub mod tools;
 pub mod window;
@@ -57,6 +59,8 @@ pub use audio::*;
 pub use fs::*;
 pub use hotkey::*;
 pub use http::*;
+pub use setting::*;
+pub use speech::*;
 pub use storage::*;
 pub use tools::*;
 pub use window::*;
@@ -780,6 +784,61 @@ pub struct CopyParams {
     pub text: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wox_image: Option<WoxImage>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetClipboardRevisionOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetClipboardRevisionResult {
+    pub success: bool,
+    pub supported: bool,
+    pub revision: String,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopyIfUnchangedStatus {
+    #[serde(rename = "written")]
+    Written,
+    #[serde(rename = "skipped_changed")]
+    SkippedChanged,
+    #[serde(rename = "skipped_unsupported")]
+    SkippedUnsupported,
+    #[default]
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyIfUnchangedOption {
+    pub expected_revision: String,
+    pub content: CopyParams,
+}
+
+impl CopyIfUnchangedOption {
+    pub fn new(expected_revision: impl Into<String>, content: CopyParams) -> Self {
+        Self {
+            expected_revision: expected_revision.into(),
+            content,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyIfUnchangedResult {
+    pub success: bool,
+    pub written: bool,
+    pub status: CopyIfUnchangedStatus,
+    pub new_revision: String,
+    pub err_msg: String,
 }
 
 impl CopyParams {

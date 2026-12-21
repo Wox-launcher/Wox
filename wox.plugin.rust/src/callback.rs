@@ -18,6 +18,8 @@ pub type FormActionHandler = Box<FormActionFn>;
 pub type HotkeyHandler = Box<dyn Fn(&Context, &WoxApi, HotkeyEvent) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
+pub type DynamicSettingHandler =
+    Box<dyn Fn(&Context, &WoxApi, String) -> crate::types::PluginSettingDefinitionItem + Send + Sync>;
 pub type MruRestoreHandler =
     Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
 type WoxViewEventFn =
@@ -36,6 +38,11 @@ pub type ResultActionHandler =
 pub type ResultFormActionHandler =
     Box<dyn Fn(&Context, &WoxApi, ResultFormActionContext) + Send + Sync>;
 pub type AudioEventHandler = Box<dyn Fn(&Context, &WoxApi, AudioEvent) + Send + Sync>;
+pub type SpeechEventHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::types::SpeechEvent) + Send + Sync>;
+/// Returns `false` to cancel the HTTP request immediately.
+pub type HttpRequestEventHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::types::HttpRequestEvent) -> bool + Send + Sync>;
 
 const MAX_RETAINED_QUERIES_PER_SESSION: usize = 32;
 
@@ -62,6 +69,7 @@ pub struct CallbackRegistry {
     hotkey_handlers: HashMap<String, HotkeyHandler>,
     unload_handlers: HashMap<String, UnloadHandler>,
     setting_changed_handlers: HashMap<String, SettingChangedHandler>,
+    dynamic_setting_handlers: HashMap<String, DynamicSettingHandler>,
     mru_restore_handlers: HashMap<String, MruRestoreHandler>,
     // The public builder has no context. Move pending handlers to their owner when publishing.
     wox_view_handlers: HashMap<String, Arc<WoxViewEventFn>>,
@@ -75,6 +83,8 @@ pub struct CallbackRegistry {
     result_action_handlers: HashMap<String, ResultActionHandler>,
     result_form_action_handlers: HashMap<String, ResultFormActionHandler>,
     audio_event_handlers: HashMap<String, AudioEventHandler>,
+    speech_event_handlers: HashMap<String, SpeechEventHandler>,
+    http_request_handlers: HashMap<String, HttpRequestEventHandler>,
 }
 
 static REGISTRY: Mutex<Option<CallbackRegistry>> = Mutex::new(None);
@@ -618,6 +628,96 @@ pub fn invoke_audio_event(ctx: &Context, api: &WoxApi, callback_id: &str, event:
     if !terminal {
         with_registry(|reg| {
             reg.audio_event_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+    }
+}
+
+pub fn register_dynamic_setting(callback_id: String, handler: DynamicSettingHandler) {
+    with_registry(|reg| {
+        reg.dynamic_setting_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_dynamic_setting(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    key: String,
+) -> Option<crate::types::PluginSettingDefinitionItem> {
+    let handler = with_registry(|reg| reg.dynamic_setting_handlers.remove(callback_id));
+    let h = handler?;
+    let item = h(ctx, api, key);
+    with_registry(|reg| {
+        reg.dynamic_setting_handlers
+            .entry(callback_id.to_string())
+            .or_insert(h);
+    });
+    Some(item)
+}
+
+pub fn register_http_request_event(callback_id: String, handler: HttpRequestEventHandler) {
+    with_registry(|reg| {
+        reg.http_request_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn release_http_request_event(callback_id: &str) {
+    with_registry(|reg| {
+        reg.http_request_handlers.remove(callback_id);
+    });
+}
+
+pub fn invoke_http_request_event(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    event: crate::types::HttpRequestEvent,
+) -> bool {
+    let handler = with_registry(|reg| reg.http_request_handlers.remove(callback_id));
+    let Some(h) = handler else {
+        return true;
+    };
+    let terminal = event.event_type.is_terminal();
+    let keep_going = h(ctx, api, event);
+    if !terminal && keep_going {
+        with_registry(|reg| {
+            reg.http_request_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+    }
+    keep_going
+}
+
+pub fn register_speech_event(callback_id: String, handler: SpeechEventHandler) {
+    with_registry(|reg| {
+        reg.speech_event_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn release_speech_event(callback_id: &str) {
+    with_registry(|reg| {
+        reg.speech_event_handlers.remove(callback_id);
+    });
+}
+
+pub fn invoke_speech_event(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    event: crate::types::SpeechEvent,
+) {
+    let handler = with_registry(|reg| reg.speech_event_handlers.remove(callback_id));
+    let Some(h) = handler else {
+        return;
+    };
+    let terminal = event.event_type.is_terminal();
+    h(ctx, api, event);
+    if !terminal {
+        with_registry(|reg| {
+            reg.speech_event_handlers
                 .entry(callback_id.to_string())
                 .or_insert(h);
         });

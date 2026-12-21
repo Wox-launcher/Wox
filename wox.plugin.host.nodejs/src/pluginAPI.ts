@@ -82,7 +82,27 @@ import {
   UpdatableResult,
   WoxPreview,
   RemoveResultOption,
-  RemoveResultResult
+  RemoveResultResult,
+  ReadFileOption,
+  ReadFileResult,
+  StartHttpRequestOption,
+  StartHttpRequestResult,
+  CancelHttpRequestOption,
+  CancelHttpRequestResult,
+  GetHttpRequestStatusOption,
+  GetHttpRequestStatusResult,
+  HttpRequestEvent,
+  GetClipboardRevisionOption,
+  GetClipboardRevisionResult,
+  CopyIfUnchangedOption,
+  CopyIfUnchangedResult,
+  SpeakTextOption,
+  SpeakTextResult,
+  StopSpeechOption,
+  StopSpeechResult,
+  ListSpeechVoicesOption,
+  ListSpeechVoicesResult,
+  SpeechEvent
 } from "@wox-launcher/wox-plugin"
 import type { HostConnection } from "./ipc"
 import * as crypto from "crypto"
@@ -162,12 +182,18 @@ export class PluginAPI implements PublicAPI {
     }
   }
   windowCallbacks = new Map<string, WindowProxy>()
+  httpRequestCallbacks = new Map<string, (ctx: Context, event: HttpRequestEvent) => boolean | void | Promise<boolean | void>>()
+  speechCallbacks = new Map<string, (ctx: Context, event: SpeechEvent) => void | Promise<void>>()
   releaseHotkeys(): void {
     this.hotkeyCallbacks.clear()
   }
   releaseWindows(): void {
     this.windowCallbacks.forEach(w => w.release())
     this.windowCallbacks.clear()
+  }
+  releaseStreamCallbacks(): void {
+    this.httpRequestCallbacks.clear()
+    this.speechCallbacks.clear()
   }
   /** Register the callback before Core can finish loading the native document. */
   async CreateWindow(ctx: Context, option: CreateWindowOption): Promise<CreateWindowResult> {
@@ -783,5 +809,73 @@ export class PluginAPI implements PublicAPI {
 
   async RequestOSPermission(ctx: Context, option: OSPermissionOption): Promise<OSPermissionResult> {
     return (await this.invokeMethod(ctx, "RequestOSPermission", { option: JSON.stringify(option) })) as OSPermissionResult
+  }
+
+  async ReadFile(ctx: Context, option: ReadFileOption): Promise<ReadFileResult> {
+    return (await this.invokeMethod(ctx, "ReadFile", { option: JSON.stringify(option) })) as ReadFileResult
+  }
+
+  async StartHttpRequest(ctx: Context, option: StartHttpRequestOption): Promise<StartHttpRequestResult> {
+    const callbackId = typeof option.OnEvent === "function" ? crypto.randomUUID() : ""
+    if (callbackId && option.OnEvent) {
+      this.httpRequestCallbacks.set(callbackId, option.OnEvent)
+    }
+    try {
+      const result = (await this.invokeMethod(ctx, "StartHttpRequest", {
+        option: JSON.stringify({ ...option, OnEvent: undefined }),
+        callbackId
+      })) as StartHttpRequestResult
+      if (callbackId && (!result.Success || result.AlreadyRunning)) {
+        this.httpRequestCallbacks.delete(callbackId)
+      }
+      return result
+    } catch (error) {
+      if (callbackId) this.httpRequestCallbacks.delete(callbackId)
+      throw error
+    }
+  }
+
+  async CancelHttpRequest(ctx: Context, option: CancelHttpRequestOption): Promise<CancelHttpRequestResult> {
+    return (await this.invokeMethod(ctx, "CancelHttpRequest", { option: JSON.stringify(option) })) as CancelHttpRequestResult
+  }
+
+  async GetHttpRequestStatus(ctx: Context, option: GetHttpRequestStatusOption): Promise<GetHttpRequestStatusResult> {
+    return (await this.invokeMethod(ctx, "GetHttpRequestStatus", { option: JSON.stringify(option) })) as GetHttpRequestStatusResult
+  }
+
+  async GetClipboardRevision(ctx: Context, option: GetClipboardRevisionOption = {}): Promise<GetClipboardRevisionResult> {
+    return (await this.invokeMethod(ctx, "GetClipboardRevision", { option: JSON.stringify(option ?? {}) })) as GetClipboardRevisionResult
+  }
+
+  async CopyIfUnchanged(ctx: Context, option: CopyIfUnchangedOption): Promise<CopyIfUnchangedResult> {
+    return (await this.invokeMethod(ctx, "CopyIfUnchanged", { option: JSON.stringify(option) })) as CopyIfUnchangedResult
+  }
+
+  async SpeakText(ctx: Context, option: SpeakTextOption): Promise<SpeakTextResult> {
+    const callbackId = typeof option.OnEvent === "function" ? crypto.randomUUID() : ""
+    if (callbackId && option.OnEvent) {
+      this.speechCallbacks.set(callbackId, option.OnEvent)
+    }
+    try {
+      const result = (await this.invokeMethod(ctx, "SpeakText", {
+        option: JSON.stringify({ ...option, OnEvent: undefined }),
+        callbackId
+      })) as SpeakTextResult
+      if (callbackId && !result.Success) {
+        this.speechCallbacks.delete(callbackId)
+      }
+      return result
+    } catch (error) {
+      if (callbackId) this.speechCallbacks.delete(callbackId)
+      throw error
+    }
+  }
+
+  async StopSpeech(ctx: Context, option: StopSpeechOption = {}): Promise<StopSpeechResult> {
+    return (await this.invokeMethod(ctx, "StopSpeech", { option: JSON.stringify(option ?? {}) })) as StopSpeechResult
+  }
+
+  async ListSpeechVoices(ctx: Context, option: ListSpeechVoicesOption = {}): Promise<ListSpeechVoicesResult> {
+    return (await this.invokeMethod(ctx, "ListSpeechVoices", { option: JSON.stringify(option ?? {}) })) as ListSpeechVoicesResult
   }
 }

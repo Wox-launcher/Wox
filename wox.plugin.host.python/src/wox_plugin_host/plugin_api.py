@@ -107,6 +107,26 @@ from wox_plugin import (
     ToolbarMsg,
     UpdatableResult,
     WoxImage,
+    ReadFileOption,
+    ReadFileResult,
+    StartHttpRequestOption,
+    StartHttpRequestResult,
+    CancelHttpRequestOption,
+    CancelHttpRequestResult,
+    GetHttpRequestStatusOption,
+    GetHttpRequestStatusResult,
+    HttpRequestEventCallback,
+    GetClipboardRevisionOption,
+    GetClipboardRevisionResult,
+    CopyIfUnchangedOption,
+    CopyIfUnchangedResult,
+    SpeakTextOption,
+    SpeakTextResult,
+    StopSpeechOption,
+    StopSpeechResult,
+    ListSpeechVoicesOption,
+    ListSpeechVoicesResult,
+    SpeechEventCallback,
 )
 
 from . import logger
@@ -142,6 +162,8 @@ class PluginAPI(PublicAPI):
         self.hotkey_tasks: set[asyncio.Task[Any]] = set()
         self.window_callbacks: dict[str, WindowProxy] = {}
         self.toast_callbacks: Dict[str, Callable[[Context, ToastMsgActionContext], Awaitable[None] | None]] = {}
+        self.http_request_callbacks: Dict[str, HttpRequestEventCallback] = {}
+        self.speech_callbacks: Dict[str, SpeechEventCallback] = {}
 
     async def invoke_method(self, ctx: Context, method: str, params: Dict[str, Any]) -> Any:
         """Invoke a method on Wox"""
@@ -958,3 +980,76 @@ class PluginAPI(PublicAPI):
     async def request_os_permission(self, ctx: Context, option: OSPermissionOption) -> OSPermissionResult:
         response = await self.invoke_method(ctx, "RequestOSPermission", {"option": json.dumps(option.to_dict())})
         return OSPermissionResult(status=response["Status"])
+
+    async def read_file(self, ctx: Context, option: ReadFileOption) -> ReadFileResult:
+        response = await self.invoke_method(ctx, "ReadFile", {"option": json.dumps(option.to_dict())})
+        return ReadFileResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def start_http_request(self, ctx: Context, option: StartHttpRequestOption) -> StartHttpRequestResult:
+        callback_id = str(uuid.uuid4()) if option.on_event is not None else ""
+        if callback_id and option.on_event is not None:
+            self.http_request_callbacks[callback_id] = option.on_event
+        try:
+            response = await self.invoke_method(
+                ctx,
+                "StartHttpRequest",
+                {"option": json.dumps(option.to_dict()), "callbackId": callback_id},
+            )
+            result = StartHttpRequestResult.from_dict(response if isinstance(response, dict) else {})
+            if callback_id and (not result.success or result.already_running):
+                self.http_request_callbacks.pop(callback_id, None)
+            return result
+        except Exception:
+            if callback_id:
+                self.http_request_callbacks.pop(callback_id, None)
+            raise
+
+    async def cancel_http_request(self, ctx: Context, option: CancelHttpRequestOption) -> CancelHttpRequestResult:
+        response = await self.invoke_method(ctx, "CancelHttpRequest", {"option": json.dumps(option.to_dict())})
+        return CancelHttpRequestResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def get_http_request_status(self, ctx: Context, option: GetHttpRequestStatusOption) -> GetHttpRequestStatusResult:
+        response = await self.invoke_method(ctx, "GetHttpRequestStatus", {"option": json.dumps(option.to_dict())})
+        return GetHttpRequestStatusResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def get_clipboard_revision(
+        self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None
+    ) -> GetClipboardRevisionResult:
+        payload = option.to_dict() if option is not None else {}
+        response = await self.invoke_method(ctx, "GetClipboardRevision", {"option": json.dumps(payload)})
+        return GetClipboardRevisionResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def copy_if_unchanged(self, ctx: Context, option: CopyIfUnchangedOption) -> CopyIfUnchangedResult:
+        response = await self.invoke_method(ctx, "CopyIfUnchanged", {"option": json.dumps(option.to_dict())})
+        return CopyIfUnchangedResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def speak_text(self, ctx: Context, option: SpeakTextOption) -> SpeakTextResult:
+        callback_id = str(uuid.uuid4()) if option.on_event is not None else ""
+        if callback_id and option.on_event is not None:
+            self.speech_callbacks[callback_id] = option.on_event
+        try:
+            response = await self.invoke_method(
+                ctx,
+                "SpeakText",
+                {"option": json.dumps(option.to_dict()), "callbackId": callback_id},
+            )
+            result = SpeakTextResult.from_dict(response if isinstance(response, dict) else {})
+            if callback_id and not result.success:
+                self.speech_callbacks.pop(callback_id, None)
+            return result
+        except Exception:
+            if callback_id:
+                self.speech_callbacks.pop(callback_id, None)
+            raise
+
+    async def stop_speech(self, ctx: Context, option: Optional[StopSpeechOption] = None) -> StopSpeechResult:
+        payload = option.to_dict() if option is not None else {}
+        response = await self.invoke_method(ctx, "StopSpeech", {"option": json.dumps(payload)})
+        return StopSpeechResult.from_dict(response if isinstance(response, dict) else {})
+
+    async def list_speech_voices(
+        self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None
+    ) -> ListSpeechVoicesResult:
+        payload = option.to_dict() if option is not None else {}
+        response = await self.invoke_method(ctx, "ListSpeechVoices", {"option": json.dumps(payload)})
+        return ListSpeechVoicesResult.from_dict(response if isinstance(response, dict) else {})

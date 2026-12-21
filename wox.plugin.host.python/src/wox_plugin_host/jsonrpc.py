@@ -232,6 +232,10 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Hos
         return await on_deep_link(ctx, request)
     elif method == "onLLMStream":
         return await on_llm_stream(ctx, request)
+    elif method == "onHttpRequestEvent":
+        return await on_http_request_event(ctx, request)
+    elif method == "onSpeechEvent":
+        return await on_speech_event(ctx, request)
     elif method in ("onExecuteResultAction", "onSubmitResultActionForm"):
         return await on_registered_result_action(ctx, request)
     elif method == "onInvokePluginTool":
@@ -957,6 +961,8 @@ async def on_unload(ctx: Context, request: Dict[str, Any]) -> None:
         raise Exception(f"unload callback not found: {callback_id}")
 
     api.toast_callbacks.clear()
+    api.http_request_callbacks.clear()
+    api.speech_callbacks.clear()
     api.release_hotkeys()
     api.release_windows()
     await api.stop_plugin_tools()
@@ -1197,3 +1203,61 @@ async def on_invoke_plugin_tool(ctx: Context, request: Dict[str, Any]) -> Any:
     finally:
         if task is not None:
             api.plugin_tool_calls.discard(task)
+
+
+async def on_http_request_event(ctx: Context, request: Dict[str, Any]) -> Dict[str, bool]:
+    from .plugin_api import PluginAPI
+
+    plugin_instance = plugin_instances.get(request.get("PluginId", ""))
+    if plugin_instance is None or not isinstance(plugin_instance.api, PluginAPI):
+        return {"Continue": True}
+    api = plugin_instance.api
+    params = request.get("Params") or {}
+    callback_id = str(params.get("callbackId") or "")
+    callback = api.http_request_callbacks.get(callback_id)
+    if callback is None:
+        return {"Continue": True}
+    raw_event = params.get("event") or "{}"
+    try:
+        parsed = json.loads(raw_event) if isinstance(raw_event, str) else raw_event
+    except Exception:
+        return {"Continue": True}
+    from wox_plugin.models.http import HttpRequestEvent
+
+    event = HttpRequestEvent.from_dict(parsed if isinstance(parsed, dict) else {})
+    if event.is_terminal:
+        api.http_request_callbacks.pop(callback_id, None)
+    result = callback(ctx, event)
+    if inspect.isawaitable(result):
+        result = await result
+    if result is False:
+        api.http_request_callbacks.pop(callback_id, None)
+        return {"Continue": False}
+    return {"Continue": True}
+
+
+async def on_speech_event(ctx: Context, request: Dict[str, Any]) -> None:
+    from .plugin_api import PluginAPI
+
+    plugin_instance = plugin_instances.get(request.get("PluginId", ""))
+    if plugin_instance is None or not isinstance(plugin_instance.api, PluginAPI):
+        return
+    api = plugin_instance.api
+    params = request.get("Params") or {}
+    callback_id = str(params.get("callbackId") or "")
+    callback = api.speech_callbacks.get(callback_id)
+    if callback is None:
+        return
+    raw_event = params.get("event") or "{}"
+    try:
+        parsed = json.loads(raw_event) if isinstance(raw_event, str) else raw_event
+    except Exception:
+        return
+    from wox_plugin.models.speech import SpeechEvent
+
+    event = SpeechEvent.from_dict(parsed if isinstance(parsed, dict) else {})
+    if event.is_terminal:
+        api.speech_callbacks.pop(callback_id, None)
+    result = callback(ctx, event)
+    if inspect.isawaitable(result):
+        await result

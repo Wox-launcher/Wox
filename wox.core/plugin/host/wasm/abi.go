@@ -121,7 +121,7 @@ func (p *WasmPlugin) handleWoxAPI(callCtx context.Context, m api.Module, reqPtr,
 	// During the grace period a superseded query may unwind and release host resources,
 	// but must not start new host work or side effects.
 	if active != nil && active.isQuery && apiCtx.Err() != nil {
-		if req.Method != "CloseArchive" && req.Method != "ReleaseKeepAlive" {
+		if req.Method != "CloseArchive" && req.Method != "ReleaseKeepAlive" && req.Method != "CancelHttpRequest" {
 			resp.Error = apiCtx.Err().Error()
 			return p.writeHostAPIResponse(callCtx, m, resp)
 		}
@@ -305,12 +305,13 @@ func (p *WasmPlugin) invokeGuestLocked(runCtx, apiCtx context.Context, method st
 
 	// Alloc and free are guest exports too. Keep the query's API context until the last free returns.
 	interactive := interactiveGuestCall(apiCtx, method, params)
+	isUserTask := guestUserTask(method, interactive)
 	callState := &activeGuestCall{
-		ctx:     plugin.GuestCallbackContext(apiCtx, interactive),
+		ctx:     plugin.WithInteractiveUserTask(plugin.GuestCallbackContext(apiCtx, interactive), isUserTask),
 		api:     p.resolveAPI(),
 		isQuery: method == "query",
 	}
-	if guestUserTask(method, interactive) {
+	if isUserTask {
 		if owner, ok := callState.api.(interface{ TrackGuestUserTask() func() }); ok {
 			done := owner.TrackGuestUserTask()
 			if done == nil {
@@ -399,7 +400,7 @@ func (p *WasmPlugin) invokeGuestLocked(runCtx, apiCtx context.Context, method st
 // but cannot prompt, and cleanup or background events cannot grant leases.
 func guestUserTask(method string, interactive bool) bool {
 	switch method {
-	case "query", "onDeepLink", "onInvokePluginTool":
+	case "query", "onDeepLink", "onInvokePluginTool", "runWidgetAction":
 		return true
 	case "onPluginSettingChange":
 		return false

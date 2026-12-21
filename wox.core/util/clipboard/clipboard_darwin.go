@@ -301,6 +301,10 @@ func readClipboardSequenceNumber() uint64 {
 	return uint64(count)
 }
 
+func platformRevisionSupported() bool {
+	return true
+}
+
 func buildWatchSnapshot() string {
 	return ""
 }

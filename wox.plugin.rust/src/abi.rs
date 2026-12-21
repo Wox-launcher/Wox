@@ -362,6 +362,25 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "onGetDynamicSetting" => {
+            let cb_id = env
+                .params
+                .get("CallbackId")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let key = env
+                .params
+                .get("Key")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            let item = callback::invoke_dynamic_setting(&ctx, &api, cb_id, key)
+                .filter(|item| !item.is_empty());
+            write_response(GuestResponse {
+                result: item,
+                error: String::new(),
+            })
+        }
         "scheduled" => {
             let handler = env
                 .params
@@ -698,6 +717,42 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
             let keep_going = callback::invoke_download_progress(&ctx, &api, cb_id, status);
             write_response(GuestResponse {
                 result: Some(serde_json::json!({ "Continue": keep_going })),
+                error: String::new(),
+            })
+        }
+        "httpRequestEvent" => {
+            let cb_id = env
+                .params
+                .get("CallbackID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let event: crate::types::HttpRequestEvent = env
+                .params
+                .get("Event")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            let keep_going = callback::invoke_http_request_event(&ctx, &api, cb_id, event);
+            write_response(GuestResponse {
+                result: Some(serde_json::json!({ "Continue": keep_going })),
+                error: String::new(),
+            })
+        }
+        "speechEvent" => {
+            let cb_id = env
+                .params
+                .get("CallbackID")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let event: crate::types::SpeechEvent = env
+                .params
+                .get("Event")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default();
+            callback::invoke_speech_event(&ctx, &api, cb_id, event);
+            write_response(GuestResponse {
+                result: Some(""),
                 error: String::new(),
             })
         }

@@ -443,6 +443,39 @@ from .models.window import (
     PluginWindowContent,
     PluginWindow,
 )
+from .models.fs import ReadFileOption, ReadFileResult
+from .models.http import (
+    CancelHttpRequestOption,
+    CancelHttpRequestResult,
+    GetHttpRequestStatusOption,
+    GetHttpRequestStatusResult,
+    HttpRequestEvent,
+    HttpRequestEventCallback,
+    HttpRequestEventType,
+    HttpRequestState,
+    HttpRequestStatus,
+    StartHttpRequestOption,
+    StartHttpRequestResult,
+)
+from .models.clipboard import (
+    CopyIfUnchangedOption,
+    CopyIfUnchangedResult,
+    CopyIfUnchangedStatus,
+    GetClipboardRevisionOption,
+    GetClipboardRevisionResult,
+)
+from .models.speech import (
+    ListSpeechVoicesOption,
+    ListSpeechVoicesResult,
+    SpeakTextOption,
+    SpeakTextResult,
+    SpeechEvent,
+    SpeechEventCallback,
+    SpeechEventType,
+    SpeechVoice,
+    StopSpeechOption,
+    StopSpeechResult,
+)
 from .widget import (
     GetWidgetSnapshotsOption,
     GetWidgetSnapshotsResult,
@@ -739,6 +772,38 @@ __all__: List[str] = [
     "WidgetTextSpan",
     "WidgetTimedPoint",
     "WidgetTimer",
+    # Filesystem chunked read
+    "ReadFileOption",
+    "ReadFileResult",
+    # Async HTTP streaming
+    "HttpRequestState",
+    "HttpRequestEventType",
+    "HttpRequestStatus",
+    "HttpRequestEvent",
+    "HttpRequestEventCallback",
+    "StartHttpRequestOption",
+    "StartHttpRequestResult",
+    "CancelHttpRequestOption",
+    "CancelHttpRequestResult",
+    "GetHttpRequestStatusOption",
+    "GetHttpRequestStatusResult",
+    # Conditional clipboard write
+    "CopyIfUnchangedStatus",
+    "GetClipboardRevisionOption",
+    "GetClipboardRevisionResult",
+    "CopyIfUnchangedOption",
+    "CopyIfUnchangedResult",
+    # System TTS
+    "SpeechEventType",
+    "SpeechEvent",
+    "SpeechEventCallback",
+    "SpeechVoice",
+    "SpeakTextOption",
+    "SpeakTextResult",
+    "StopSpeechOption",
+    "StopSpeechResult",
+    "ListSpeechVoicesOption",
+    "ListSpeechVoicesResult",
 ]
 
 

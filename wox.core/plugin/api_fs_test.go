@@ -211,3 +211,96 @@ func TestFSPathConfinementDisabledRowsAndReadOptions(t *testing.T) {
 	assert.Contains(t, api.OpenFolder(ctx, OpenFolderOption{Path: enabledDir, App: "rm -rf"}).ErrMsg, "unsupported folder app")
 	assert.Contains(t, api.OpenFolder(ctx, OpenFolderOption{Path: outsideDir, App: "vscode"}).ErrMsg, "permission denied")
 }
+
+func TestReadFileOffsetPagination(t *testing.T) {
+	ctx := context.Background()
+	rootDir := t.TempDir()
+	content := []byte("0123456789abcdef")
+	filePath := filepath.Join(rootDir, "chunked.bin")
+	require.NoError(t, os.WriteFile(filePath, content, 0o644))
+
+	rowsJSON, err := json.Marshal([]map[string]any{
+		{"dirPath": rootDir, "disabled": false},
+	})
+	require.NoError(t, err)
+	defs := definition.PluginSettingDefinitions{
+		{
+			Type:               definition.PluginSettingDefinitionTypeTable,
+			IsPlatformSpecific: true,
+			Value: &definition.PluginSettingValueTable{
+				Key: "scanDirectories",
+				Columns: []definition.PluginSettingValueTableColumn{
+					{Key: "dirPath", Type: definition.PluginSettingValueTableColumnTypeDirPath},
+					{Key: "disabled", Type: definition.PluginSettingValueTableColumnTypeCheckbox},
+				},
+			},
+		},
+	}
+
+	_, api := openFSTestPlugin(t, "fs-offset", defs, PluginCapabilityFilesystemRead)
+	require.True(t, api.SetSetting(WithTrustedSettingWrite(ctx), SetSettingOption{
+		Key:              "scanDirectories",
+		Value:            string(rowsJSON),
+		PlatformSpecific: true,
+	}).Success)
+
+	// Negative offset and Offset+TailBytes conflict are rejected.
+	neg := api.ReadFile(ctx, ReadFileOption{Path: filePath, Offset: -1})
+	assert.False(t, neg.Success)
+	assert.Contains(t, neg.ErrMsg, "negative")
+
+	conflict := api.ReadFile(ctx, ReadFileOption{Path: filePath, Offset: 4, TailBytes: 4})
+	assert.False(t, conflict.Success)
+	assert.Contains(t, conflict.ErrMsg, "TailBytes")
+
+	// Complete read from offset 0 emits Version and EOF.
+	full := api.ReadFile(ctx, ReadFileOption{Path: filePath, MaxBytes: 64})
+	require.True(t, full.Success, full.ErrMsg)
+	assert.Equal(t, string(content), full.Data)
+	assert.NotEmpty(t, full.Version)
+	assert.True(t, full.EOF)
+	assert.False(t, full.Truncated)
+	assert.Equal(t, int64(len(content)), full.NextOffset)
+
+	// Paginate across chunks in binary mode; Version must be omitted on offset/truncated reads.
+	var collected []byte
+	var offset int64
+	for {
+		chunk := api.ReadFile(ctx, ReadFileOption{Path: filePath, Offset: offset, MaxBytes: 6, Binary: true})
+		require.True(t, chunk.Success, chunk.ErrMsg)
+		assert.Empty(t, chunk.Version)
+		decoded, decErr := base64.StdEncoding.DecodeString(chunk.DataBase64)
+		require.NoError(t, decErr)
+		collected = append(collected, decoded...)
+		offset = chunk.NextOffset
+		if chunk.EOF {
+			break
+		}
+		assert.True(t, chunk.Truncated)
+	}
+	assert.Equal(t, content, collected)
+	assert.Equal(t, int64(len(content)), offset)
+
+	// Offset at or past EOF returns empty success chunk with EOF=true.
+	atEOF := api.ReadFile(ctx, ReadFileOption{Path: filePath, Offset: int64(len(content)), MaxBytes: 6})
+	require.True(t, atEOF.Success, atEOF.ErrMsg)
+	assert.Empty(t, atEOF.Data)
+	assert.Empty(t, atEOF.Version)
+	assert.True(t, atEOF.EOF)
+	assert.False(t, atEOF.Truncated)
+	assert.Equal(t, int64(len(content)), atEOF.NextOffset)
+
+	pastEOF := api.ReadFile(ctx, ReadFileOption{Path: filePath, Offset: int64(len(content)) + 100, MaxBytes: 6})
+	require.True(t, pastEOF.Success, pastEOF.ErrMsg)
+	assert.Empty(t, pastEOF.Data)
+	assert.True(t, pastEOF.EOF)
+	assert.Equal(t, int64(len(content)), pastEOF.NextOffset)
+
+	// TailBytes reports EOF and NextOffset at file size and omits Version.
+	tail := api.ReadFile(ctx, ReadFileOption{Path: filePath, TailBytes: 4})
+	require.True(t, tail.Success, tail.ErrMsg)
+	assert.Equal(t, "cdef", tail.Data)
+	assert.Empty(t, tail.Version)
+	assert.True(t, tail.EOF)
+	assert.Equal(t, int64(len(content)), tail.NextOffset)
+}

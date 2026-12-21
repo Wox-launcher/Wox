@@ -46,6 +46,115 @@ var pendingOwnChange atomic.Bool
 // it reports, so only the first caller after a change ever sees it. It is a variable
 // so tests can exercise that contract without a real clipboard.
 var detectClipboardChange = isClipboardChanged
+var readClipboardSeq = readClipboardSequenceNumber
+
+// revisionMu serializes Wox's cross-platform monotonic clipboard revision and
+// conditional writes so watchers and Revision()/WriteIfUnchanged() never steal
+// change edges from each other.
+var (
+	revisionMu          sync.Mutex
+	clipboardRevision   uint64
+	lastPlatformSeq     uint64
+	lastOwnWriteSeq     uint64
+	lastWatchedRevision uint64
+	revisionInitialized bool
+	ownWriteSeq         atomic.Uint64
+)
+
+func formatClipboardRevision(rev uint64) string {
+	return fmt.Sprintf("wox-cb:%d", rev)
+}
+
+func syncRevisionLocked() (uint64, bool) {
+	if seq := readClipboardSeq(); seq != 0 {
+		if !revisionInitialized {
+			revisionInitialized = true
+			clipboardRevision = 1
+			lastPlatformSeq = seq
+			lastOwnWriteSeq = ownWriteSeq.Load()
+			return clipboardRevision, true
+		}
+		changed := false
+		if seq != lastPlatformSeq {
+			lastPlatformSeq = seq
+			changed = true
+		}
+		if w := ownWriteSeq.Load(); w != lastOwnWriteSeq {
+			lastOwnWriteSeq = w
+			changed = true
+		}
+		if changed {
+			clipboardRevision++
+		}
+		return clipboardRevision, true
+	}
+	if !platformRevisionSupported() {
+		return 0, false
+	}
+	if !revisionInitialized {
+		revisionInitialized = true
+		clipboardRevision = 1
+		lastOwnWriteSeq = ownWriteSeq.Load()
+	}
+	changed := detectClipboardChange()
+	if w := ownWriteSeq.Load(); w != lastOwnWriteSeq {
+		lastOwnWriteSeq = w
+		changed = true
+	}
+	if changed {
+		clipboardRevision++
+	}
+	return clipboardRevision, true
+}
+
+func advanceRevisionLocked() uint64 {
+	if !revisionInitialized {
+		revisionInitialized = true
+		clipboardRevision = 1
+	} else {
+		clipboardRevision++
+	}
+	if seq := readClipboardSeq(); seq != 0 {
+		lastPlatformSeq = seq
+	}
+	lastOwnWriteSeq = ownWriteSeq.Load()
+	return clipboardRevision
+}
+
+// Revision returns an opaque monotonic clipboard revision token and whether the
+// current platform supports reliable change detection.
+func Revision() (string, bool) {
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+	rev, ok := syncRevisionLocked()
+	if !ok {
+		return "", false
+	}
+	return formatClipboardRevision(rev), true
+}
+
+// WriteIfUnchanged runs writeFn only if the current clipboard revision still matches
+// expectedRevision. The check and write execute under revisionMu so Wox's own writes
+// and checks are serialized.
+func WriteIfUnchanged(expectedRevision string, writeFn func() error) (written bool, supported bool, newRevision string, err error) {
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+	currentRev, ok := syncRevisionLocked()
+	if !ok {
+		return false, false, "", nil
+	}
+	currentToken := formatClipboardRevision(currentRev)
+	if currentToken != expectedRevision {
+		return false, true, currentToken, nil
+	}
+	if err = writeFn(); err != nil {
+		return false, true, currentToken, err
+	}
+	// writeFn may have already called endSelfWrite() (via Write/WriteText/etc.) or not;
+	// sync against platform sequence and ensure revision reflects the successful write.
+	nextRev := advanceRevisionLocked()
+	return true, true, formatClipboardRevision(nextRev), nil
+}
 
 // beginSelfWrite opens the settle window before the platform write so a watcher
 // tick cannot read the clipboard while the write is still landing.
@@ -57,6 +166,7 @@ func beginSelfWrite() {
 // watcher away, but the copy stays pending so clipboard history records searches,
 // previews, and other copies Wox itself puts on the clipboard.
 func endSelfWrite() {
+	ownWriteSeq.Add(1)
 	pendingOwnChange.Store(true)
 	lastWriteTimestamp.Store(time.Now().UnixMilli())
 }
@@ -75,7 +185,19 @@ func claimClipboardChange() bool {
 		return false
 	}
 	ownCopy := pendingOwnChange.Swap(false)
-	return detectClipboardChange() || ownCopy
+	revisionMu.Lock()
+	rev, ok := syncRevisionLocked()
+	changed := false
+	if ok {
+		if rev != lastWatchedRevision {
+			lastWatchedRevision = rev
+			changed = true
+		}
+	} else {
+		changed = detectClipboardChange()
+	}
+	revisionMu.Unlock()
+	return changed || ownCopy
 }
 
 // NoDataErr returns the sentinel error reported when the clipboard contains no recognizable data.

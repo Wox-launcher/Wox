@@ -388,6 +388,12 @@ func (a *APIImpl) TrackGuestUserTask() func() {
 	return a.pluginInstance.TrackUserTask()
 }
 
+func (p *processLifecycle) hasActiveUserTask() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.userTasks > 0 && p.implementation.Load() != nil && !p.closing
+}
+
 // ReleaseGuestResources runs under the host call gate, before a replacement module can acquire handles.
 func (a *APIImpl) ReleaseGuestResources() {
 	for _, key := range pluginArchives.Keys() {

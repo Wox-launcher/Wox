@@ -2286,6 +2286,220 @@ export interface PublicAPI {
 
   /** Request Wox's OS permission in response to an explicit user action. */
   RequestOSPermission: (ctx: Context, option: OSPermissionOption) => Promise<OSPermissionResult>
+
+  /** Read a bounded file chunk inside an authorized directory. Prefer Binary: true for multi-byte UTF-8 pagination. */
+  ReadFile: (ctx: Context, option: ReadFileOption) => Promise<ReadFileResult>
+
+  /** Start an asynchronous streaming HTTP request executed by Core. */
+  StartHttpRequest: (ctx: Context, option: StartHttpRequestOption) => Promise<StartHttpRequestResult>
+
+  /** Cancel a running asynchronous HTTP request owned by this plugin. */
+  CancelHttpRequest: (ctx: Context, option: CancelHttpRequestOption) => Promise<CancelHttpRequestResult>
+
+  /** Inspect the current or recent status of an asynchronous HTTP request. */
+  GetHttpRequestStatus: (ctx: Context, option: GetHttpRequestStatusOption) => Promise<GetHttpRequestStatusResult>
+
+  /** Return an opaque monotonic clipboard revision token. */
+  GetClipboardRevision: (ctx: Context, option?: GetClipboardRevisionOption) => Promise<GetClipboardRevisionResult>
+
+  /** Write text or an image only if the clipboard still matches ExpectedRevision. */
+  CopyIfUnchanged: (ctx: Context, option: CopyIfUnchangedOption) => Promise<CopyIfUnchangedResult>
+
+  /** Synthesize text using the operating system's native TTS engine. */
+  SpeakText: (ctx: Context, option: SpeakTextOption) => Promise<SpeakTextResult>
+
+  /** Stop an active speech task owned by this plugin. */
+  StopSpeech: (ctx: Context, option?: StopSpeechOption) => Promise<StopSpeechResult>
+
+  /** Enumerate installed system TTS voices. */
+  ListSpeechVoices: (ctx: Context, option?: ListSpeechVoicesOption) => Promise<ListSpeechVoicesResult>
+}
+
+export interface ReadFileOption {
+  Path: string
+  /** Optional byte offset to start reading from. Cannot be combined with TailBytes. */
+  Offset?: number
+  MaxBytes?: number
+  TailBytes?: number
+  Binary?: boolean
+}
+
+export interface ReadFileResult {
+  Success: boolean
+  Data?: string
+  DataBase64?: string
+  Size?: number
+  NextOffset?: number
+  EOF?: boolean
+  Version?: string
+  ModTimeUnix?: number
+  ModTimeUnixMilli?: number
+  Truncated?: boolean
+  ErrMsg?: string
+}
+
+export type HttpRequestState = "pending" | "streaming" | "completed" | "failed" | "canceled"
+export type HttpRequestEventType = "headers" | "chunk" | "completed" | "failed" | "canceled"
+export type HttpFetchErrorCode =
+  | ""
+  | "permission_denied"
+  | "offline"
+  | "invalid_url"
+  | "invalid_option"
+  | "timeout"
+  | "canceled"
+  | "response_too_large"
+  | "network_error"
+  | "cache_write_error"
+
+export interface HttpRequestStatus {
+  ID: string
+  State: HttpRequestState
+  StatusCode?: number
+  FinalURL?: string
+  BytesReceived?: number
+  ContentLength?: number
+  BlockedHost?: string
+  ErrCode?: HttpFetchErrorCode
+  ErrMsg?: string
+}
+
+export interface HttpRequestEvent {
+  ID: string
+  Type: HttpRequestEventType
+  StatusCode?: number
+  Headers?: Record<string, string>
+  FinalURL?: string
+  Data?: string
+  DataBase64?: string
+  BytesReceived?: number
+  ContentLength?: number
+  BlockedHost?: string
+  ErrCode?: HttpFetchErrorCode
+  ErrMsg?: string
+}
+
+export interface StartHttpRequestOption {
+  ID?: string
+  URL: string
+  Method?: string
+  Headers?: Record<string, string>
+  Body?: string
+  BodyBase64?: string
+  TimeoutMs?: number
+  FollowRedirects?: boolean
+  MaxResponseBytes?: number
+  ResponseBinary?: boolean
+  Detached?: boolean
+  /** Return false to cancel the request immediately. */
+  OnEvent?: (ctx: Context, event: HttpRequestEvent) => boolean | void | Promise<boolean | void>
+}
+
+export interface StartHttpRequestResult {
+  Success: boolean
+  ID?: string
+  AlreadyRunning?: boolean
+  Status: HttpRequestStatus
+  ErrCode?: HttpFetchErrorCode
+  ErrMsg?: string
+}
+
+export interface CancelHttpRequestOption {
+  ID: string
+}
+
+export interface CancelHttpRequestResult {
+  Success: boolean
+  Canceled?: boolean
+  ErrMsg?: string
+}
+
+export interface GetHttpRequestStatusOption {
+  ID: string
+}
+
+export interface GetHttpRequestStatusResult {
+  Success: boolean
+  Found: boolean
+  Status: HttpRequestStatus
+  ErrMsg?: string
+}
+
+export interface GetClipboardRevisionOption {}
+
+export interface GetClipboardRevisionResult {
+  Success: boolean
+  Supported: boolean
+  Revision?: string
+  ErrMsg?: string
+}
+
+export type CopyIfUnchangedStatus = "written" | "skipped_changed" | "skipped_unsupported" | "failed"
+
+export interface CopyIfUnchangedOption {
+  ExpectedRevision: string
+  Content: CopyParams
+}
+
+export interface CopyIfUnchangedResult {
+  Success: boolean
+  Written: boolean
+  Status: CopyIfUnchangedStatus
+  NewRevision?: string
+  ErrMsg?: string
+}
+
+export type SpeechEventType = "started" | "completed" | "canceled" | "failed"
+
+export interface SpeechEvent {
+  TaskID: string
+  Type: SpeechEventType
+  ErrMsg?: string
+}
+
+export interface SpeechVoice {
+  ID: string
+  Name: string
+  Language: string
+  Gender?: string
+  IsDefault?: boolean
+}
+
+export interface SpeakTextOption {
+  Text: string
+  Language?: string
+  Voice?: string
+  Rate?: number
+  Pitch?: number
+  Volume?: number
+  OnEvent?: (ctx: Context, event: SpeechEvent) => void | Promise<void>
+}
+
+export interface SpeakTextResult {
+  Success: boolean
+  TaskID?: string
+  ErrMsg?: string
+}
+
+export interface StopSpeechOption {
+  TaskID?: string
+}
+
+export interface StopSpeechResult {
+  Success: boolean
+  Stopped?: boolean
+  ErrMsg?: string
+}
+
+export interface ListSpeechVoicesOption {
+  Language?: string
+}
+
+export interface ListSpeechVoicesResult {
+  Success: boolean
+  Supported: boolean
+  Voices?: SpeechVoice[]
+  ErrMsg?: string
 }
 
 export type OSPermission = "microphone"

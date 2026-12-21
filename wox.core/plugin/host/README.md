@@ -161,11 +161,11 @@ only. The in-tree guest tests exercise serialization and callback lifetimes.
 | --- | --- | --- |
 | To Core | Compatibility entry, use the typed setting writer | `SaveSetting` |
 | To Core | Folder paths unavailable in the sandbox | `GetCacheFolder`, `GetDataFolder` |
-| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetTriggerKeywords`, `GetUpdatableResult`, `PushResults`, `RegisterQueryCommands`, `RegisterTriggerKeyword`, `RemoveResult`, `UnregisterTriggerKeyword` |
+| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetTriggerKeywords`, `GetUpdatableResult`, `RegisterQueryCommands`, `RegisterTriggerKeyword`, `RemoveResult`, `UnregisterTriggerKeyword` |
 | To Core | No typed Rust consumer API yet | `InvokePluginTool`, `ListPluginTools` |
 | To Core | No typed Rust system API yet | `GetOSPermissionStatus`, `RequestOSPermission`, `Screenshot` |
-| To Core | No Rust subscription yet | `OnDragOut`, `OnGetDynamicSetting` |
-| To guest | No Rust callback yet | `onDragOut`, `onGetDynamicSetting` |
+| To Core | No Rust subscription yet | `OnDragOut` |
+| To guest | No Rust callback yet | `onDragOut` |
 | To guest | Rust supports toolbar display only | `retireToolbarSnapshot`, `toolbarMsgAction` |
 
 ### Runtime contracts

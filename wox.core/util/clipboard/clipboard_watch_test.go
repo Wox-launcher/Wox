@@ -25,14 +25,36 @@ func installFakeClipboardEdge(t *testing.T) *fakeClipboardEdge {
 	t.Helper()
 	edge := &fakeClipboardEdge{}
 	previousDetect := detectClipboardChange
+	previousSeq := readClipboardSeq
 	previousTimestamp := lastWriteTimestamp.Load()
 	previousOwnCopy := pendingOwnChange.Load()
 	detectClipboardChange = edge.detect
+	readClipboardSeq = func() uint64 { return 0 }
+	revisionMu.Lock()
+	previousRev := clipboardRevision
+	previousLastSeq := lastPlatformSeq
+	previousLastOwnWrite := lastOwnWriteSeq
+	previousLastWatched := lastWatchedRevision
+	previousInit := revisionInitialized
+	clipboardRevision = 1
+	lastPlatformSeq = 0
+	lastOwnWriteSeq = ownWriteSeq.Load()
+	lastWatchedRevision = 1
+	revisionInitialized = true
+	revisionMu.Unlock()
 	pendingOwnChange.Store(false)
 	t.Cleanup(func() {
 		detectClipboardChange = previousDetect
+		readClipboardSeq = previousSeq
 		lastWriteTimestamp.Store(previousTimestamp)
 		pendingOwnChange.Store(previousOwnCopy)
+		revisionMu.Lock()
+		clipboardRevision = previousRev
+		lastPlatformSeq = previousLastSeq
+		lastOwnWriteSeq = previousLastOwnWrite
+		lastWatchedRevision = previousLastWatched
+		revisionInitialized = previousInit
+		revisionMu.Unlock()
 	})
 	return edge
 }

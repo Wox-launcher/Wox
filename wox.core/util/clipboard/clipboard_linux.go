@@ -199,6 +199,10 @@ func readClipboardSequenceNumber() uint64 {
 	return 0
 }
 
+func platformRevisionSupported() bool {
+	return linuxClipboardBackend() != nil
+}
+
 func buildWatchSnapshot() string {
 	return linuxClipboardBackend().watchSnapshot()
 }

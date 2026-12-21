@@ -57,6 +57,24 @@ func QueryResultLifetime(ctx context.Context) (register func(owner any, release 
 	}, true
 }
 
+// AttachQueryResultLifetime resolves the query lifetime from SessionId/QueryId when an IPC
+// caller did not already carry the internal lifetime context value.
+func AttachQueryResultLifetime(ctx context.Context) context.Context {
+	if _, managed := QueryResultLifetime(ctx); managed {
+		return ctx
+	}
+	sessionID := util.GetContextSessionId(ctx)
+	queryID := util.GetContextQueryId(ctx)
+	if sessionID == "" || queryID == "" {
+		return ctx
+	}
+	manager := GetPluginManager()
+	if manager == nil || manager.resultStore == nil {
+		return ctx
+	}
+	return manager.resultStore.withQueryResultLifetime(ctx, sessionID, queryID)
+}
+
 // release invalidates registration before invoking callbacks outside the lock.
 func (s *queryResultLifetime) release() {
 	if s == nil {
