@@ -1756,3 +1756,65 @@ func TestPluginSettingsRendersDynamicRuntimeTriggerKeywordsSeparately(t *testing
 		t.Fatalf("pluginFormTriggerKeywords = %v, want [* g x]", got)
 	}
 }
+
+func TestOpenPluginFormChoiceCarriesOptionIcons(t *testing.T) {
+	a := bindTestApp(&App{
+		pluginSettings:  newPluginSettingsController(CommonDeps{}),
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+	})
+	chromeIcon := woxImage{ImageType: "svg", ImageData: "<svg/>"}
+	a.pluginSettings.SetForm(&pluginSettingsFormState{
+		pluginID: "websearch",
+		formFieldsState: formFieldsState{
+			definitions: []formDefinition{
+				{
+					Type: "select",
+					Value: formDefinitionValue{
+						Key:   "defaultBrowser",
+						Label: "Default browser",
+						Options: []formOption{
+							{Label: "System default", Value: "system"},
+							{Label: "Google Chrome", Value: "chrome", Icon: chromeIcon},
+						},
+					},
+				},
+				{
+					Type: "select",
+					Value: formDefinitionValue{
+						Key:   "plain",
+						Label: "Plain",
+						Options: []formOption{
+							{Label: "One", Value: "1"},
+							{Label: "Two", Value: "2"},
+						},
+					},
+				},
+			},
+			values: map[string]string{"defaultBrowser": "chrome", "plain": "1"},
+		},
+	})
+
+	a.pluginSettings.openPluginFormChoice(0, woxui.Rect{})
+	picker := a.generalSettings.ChoicePicker()
+	if picker == nil {
+		t.Fatal("expected choice picker for icon select")
+	}
+	if !picker.item.preserveIconColor {
+		t.Fatal("expected preserveIconColor=true when options provide icons")
+	}
+	if got := picker.item.icons["chrome"]; got != chromeIcon {
+		t.Fatalf("chrome icon = %+v, want %+v", got, chromeIcon)
+	}
+	if _, exists := picker.item.icons["system"]; exists {
+		t.Fatal("empty option icon should not be inserted")
+	}
+
+	a.pluginSettings.openPluginFormChoice(1, woxui.Rect{})
+	picker = a.generalSettings.ChoicePicker()
+	if picker == nil {
+		t.Fatal("expected choice picker for plain select")
+	}
+	if picker.item.preserveIconColor || len(picker.item.icons) != 0 {
+		t.Fatalf("plain select should not carry icons: preserve=%v icons=%+v", picker.item.preserveIconColor, picker.item.icons)
+	}
+}

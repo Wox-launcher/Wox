@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"wox/common"
 	"wox/common/icons"
@@ -97,30 +98,57 @@ func IconForBrowserID(browserID string) common.WoxImage {
 	return icons.Get(icons.BrandChrome)
 }
 
+// GetInstalledBrowsers returns dynamically discovered browsers on the current
+// platform, keeping canonical browsers first in SupportedBrowsers order.
 func GetInstalledBrowsers() []BrowserOption {
-	var installed []BrowserOption
-	for _, browser := range SupportedBrowsers {
-		if IsInstalled(browser.ID) {
-			installed = append(installed, browser)
-		}
+	targets := discoverPlatformBrowsers()
+	installed := make([]BrowserOption, 0, len(targets))
+	for _, target := range targets {
+		installed = append(installed, BrowserOption{
+			ID:    target.ID,
+			Label: target.Label,
+			Icon:  target.Icon,
+		})
 	}
 	return installed
 }
 
 func IsInstalled(browserID string) bool {
+	_, ok := resolveBrowserLaunchTarget(browserID)
+	return ok
+}
+
+// resolveBrowserLaunchTarget looks up a browser ID among dynamically discovered
+// installs, falling back to canonical candidate paths when needed.
+func resolveBrowserLaunchTarget(browserID string) (browserLaunchTarget, bool) {
+	id := NormalizeBrowserID(browserID)
+	if id == "" || id == "system" {
+		return browserLaunchTarget{}, false
+	}
+	for _, target := range discoverPlatformBrowsers() {
+		if target.ID == id {
+			return target, true
+		}
+	}
+	opt, isCanonical := canonicalBrowserOption(id)
+	if !isCanonical {
+		return browserLaunchTarget{}, false
+	}
 	switch {
 	case util.IsWindows():
-		_, ok := resolveWindowsBrowserExecutable(browserID)
-		return ok
+		if executable, ok := resolveWindowsBrowserExecutable(id); ok {
+			return browserLaunchTarget{ID: opt.ID, Label: opt.Label, Icon: opt.Icon, Executable: executable, PrivateFamily: opt.ID}, true
+		}
 	case util.IsMacOS():
-		_, ok := resolveMacBrowserApp(browserID)
-		return ok
+		if appPath, ok := resolveMacBrowserApp(id); ok {
+			return browserLaunchTarget{ID: opt.ID, Label: opt.Label, Icon: opt.Icon, Executable: appPath, PrivateFamily: opt.ID}, true
+		}
 	case util.IsLinux():
-		_, ok := resolveLinuxBrowserCommand(browserID)
-		return ok
-	default:
-		return false
+		if command, ok := resolveLinuxBrowserCommand(id); ok {
+			return browserLaunchTarget{ID: opt.ID, Label: opt.Label, Icon: opt.Icon, Executable: command, PrivateFamily: opt.ID}, true
+		}
 	}
+	return browserLaunchTarget{}, false
 }
 
 func OpenURL(url string, browserID string) error {
@@ -135,49 +163,97 @@ func OpenURLInPrivate(url string, browserID string) error {
 }
 
 func openURL(targetURL string, browserID string, private bool) error {
-	id := resolveLaunchBrowserID(browserID, private)
-	args := urlLaunchArgs(id, targetURL, private)
-	if private && len(privateWindowArgs(id)) == 0 {
-		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("private window is not supported for browser %q, opening a normal window", id))
+	return openURLWithDeps(
+		targetURL,
+		browserID,
+		private,
+		resolveBrowserLaunchTarget,
+		detectDefaultBrowserTarget,
+		launchBrowserTarget,
+		shell.Open,
+	)
+}
+
+// openURLWithDeps centralizes browser routing so WebExtension schemes (ext+/web+)
+// and private launches can be tested without spawning real applications.
+func openURLWithDeps(
+	targetURL string,
+	browserID string,
+	private bool,
+	resolveTarget func(string) (browserLaunchTarget, bool),
+	resolveDefault func() (browserLaunchTarget, bool),
+	launch func(browserLaunchTarget, string, bool) error,
+	openSystem func(string) error,
+) error {
+	id := NormalizeBrowserID(browserID)
+	if id == "system" {
+		id = ""
 	}
+	isExtURL := isBrowserExtensionURL(targetURL)
 
 	if id == "" {
-		return shell.Open(targetURL)
+		if !private && !isExtURL {
+			return openSystem(targetURL)
+		}
+		if resolveDefault != nil {
+			if target, ok := resolveDefault(); ok {
+				return launch(target, targetURL, private)
+			}
+		}
+		if private {
+			util.GetLogger().Warn(util.NewTraceContext(), "private window is not supported for browser \"\", opening a normal window")
+		}
+		return openSystem(targetURL)
+	}
+
+	if resolveTarget != nil {
+		if target, ok := resolveTarget(id); ok {
+			return launch(target, targetURL, private)
+		}
+	}
+	// If a synced browser ID does not exist on this machine, ext+/web+ URLs still
+	// must be handed directly to the local default browser instead of shell.Open.
+	if isExtURL && resolveDefault != nil {
+		if target, ok := resolveDefault(); ok {
+			return launch(target, targetURL, private)
+		}
+	}
+	return openSystem(targetURL)
+}
+
+func launchBrowserTarget(target browserLaunchTarget, targetURL string, private bool) error {
+	privateFlags := []string(nil)
+	if private {
+		privateFlags = privateWindowArgs(target.PrivateFamily)
+		if len(privateFlags) == 0 {
+			util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("private window is not supported for browser %q, opening a normal window", target.ID))
+		}
 	}
 
 	switch {
 	case util.IsWindows():
-		executable, ok := resolveWindowsBrowserExecutable(id)
-		if !ok {
-			return shell.Open(targetURL)
-		}
-		if err := shell.RunDetached(executable, args...); err != nil {
+		args := append(append(slices.Clone(target.BaseArgs), privateFlags...), targetURL)
+		if err := shell.RunDetached(target.Executable, args...); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil
 	case util.IsMacOS():
-		appPath, ok := resolveMacBrowserApp(id)
-		if !ok {
-			return shell.Open(targetURL)
-		}
 		// Existing Chrome-family processes ignore --args unless open starts a new instance.
-		if private && len(privateWindowArgs(id)) > 0 {
-			openArgs := append([]string{"-na", appPath, "--args"}, args...)
+		if private && len(privateFlags) > 0 {
+			openArgs := append([]string{"-na", target.Executable, "--args"}, append(slices.Clone(privateFlags), targetURL)...)
 			if err := shell.RunDetached("open", openArgs...); err != nil {
 				return openURLInSystemBrowserWithFallback(targetURL, err)
 			}
 			return nil
 		}
-		if err := shell.RunDetached("open", "-a", appPath, targetURL); err != nil {
+		// Pass -u so opaque URIs such as ext+container:... are never interpreted as file paths.
+		if err := shell.RunDetached("open", "-a", target.Executable, "-u", targetURL); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil
 	case util.IsLinux():
-		command, ok := resolveLinuxBrowserCommand(id)
-		if !ok {
-			return shell.Open(targetURL)
-		}
-		if err := shell.RunDetached(command, args...); err != nil {
+		args := append(append(slices.Clone(target.BaseArgs), privateFlags...), targetURL)
+		if err := shell.RunDetached(target.Executable, args...); err != nil {
 			return openURLInSystemBrowserWithFallback(targetURL, err)
 		}
 		return nil

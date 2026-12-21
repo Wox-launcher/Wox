@@ -143,7 +143,7 @@ func (a *App) buildFormField(fields formFieldsSnapshot, callbacks formFieldCallb
 	case "textbox", "password", "dirPath", "filePath":
 		return a.buildFormTextbox(fields, callbacks, palette, index, definition, width, height)
 	case "checkbox":
-		return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, fields.values[value.Key] == "true", "")
+		return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, fields.values[value.Key] == "true", "", nil)
 	case "hotkey":
 		return a.buildFormHotkey(fields, callbacks, palette, index, definition, width, height)
 	case "app":
@@ -171,15 +171,19 @@ func (a *App) buildFormField(fields formFieldsSnapshot, callbacks formFieldCallb
 				}
 				labels = append(labels, label)
 			}
-			return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, false, strings.Join(labels, ", "))
+			return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, false, strings.Join(labels, ", "), nil)
 		}
+		var selectedIcon *woxui.Image
 		for _, option := range value.Options {
 			if option.Value == selectedLabel {
 				selectedLabel = a.language.translate(option.Label)
+				if option.Icon.ImageType != "" && option.Icon.ImageData != "" {
+					selectedIcon = a.imageForSurface(option.Icon, physicalImageSize(18, callbacks.imageScale), palette.Background)
+				}
 				break
 			}
 		}
-		return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, false, selectedLabel)
+		return a.buildFormChoice(fields, callbacks, palette, index, definition, width, height, false, selectedLabel, selectedIcon)
 	case "table":
 		return a.formTables.buildFormTableField(fields, callbacks, palette, index, definition, width, height)
 	case "ocrModel":
@@ -344,7 +348,7 @@ func (a *App) buildFormHotkey(fields formFieldsSnapshot, callbacks formFieldCall
 	})
 }
 
-func (a *App) buildFormChoice(fields formFieldsSnapshot, callbacks formFieldCallbacks, palette woxcomponent.ControlTheme, index int, definition formDefinition, width, height float32, checked bool, selectedLabel string) woxwidget.Widget {
+func (a *App) buildFormChoice(fields formFieldsSnapshot, callbacks formFieldCallbacks, palette woxcomponent.ControlTheme, index int, definition formDefinition, width, height float32, checked bool, selectedLabel string, selectedIcon *woxui.Image) woxwidget.Widget {
 	if definition.Type == "checkbox" {
 		return launcherview.FormSwitchField(launcherview.FormSwitchFieldProps{
 			ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
@@ -358,7 +362,7 @@ func (a *App) buildFormChoice(fields formFieldsSnapshot, callbacks formFieldCall
 	}
 	props := launcherview.FormSelectFieldProps{
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), Description: a.language.translate(definition.Value.Tooltip),
-		Error: callbacks.fieldErrors[definition.Value.Key], Value: selectedLabel,
+		Error: callbacks.fieldErrors[definition.Value.Key], Value: selectedLabel, Leading: selectedIcon,
 		Width: width, Height: height, LabelWidth: callbacks.labelWidth, Focused: fields.active && fields.focused == index, Theme: palette,
 		OnOpenLink: callbacks.openLink,
 		OnTap: func() {

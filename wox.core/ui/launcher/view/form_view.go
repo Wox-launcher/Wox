@@ -544,6 +544,7 @@ type FormSelectFieldProps struct {
 	Description string
 	Error       string
 	Value       string
+	Leading     *woxui.Image
 	Width       float32
 	Height      float32
 	LabelWidth  float32
@@ -558,7 +559,7 @@ type FormSelectFieldProps struct {
 func FormSelectField(props FormSelectFieldProps) woxwidget.Widget {
 	controlWidth := formFieldControlWidth(props.Width, props.LabelWidth)
 	control := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-		ID: props.ID, Label: props.Label, Value: props.Value, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
+		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
 		Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: props.OnTap, OnTapBounds: props.OnChoiceTap,
 	})
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), woxcomponent.SettingsControlHeight, props.Theme, props.OnOpenLink, nil)

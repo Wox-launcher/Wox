@@ -1704,16 +1704,21 @@ func (c *pluginSettingsController) openPluginFormChoice(index int, anchor woxui.
 	syncFormFieldsEditorLocked(&state.formFieldsState)
 	setFormFieldsFocusLocked(&state.formFieldsState, index)
 	choices := make([]settingChoice, len(definition.Value.Options))
+	icons := make(map[string]woxImage)
 	for optionIndex, option := range definition.Value.Options {
 		label := c.language.translate(option.Label)
 		if strings.TrimSpace(label) == "" {
 			label = option.Value
 		}
 		choices[optionIndex] = settingChoice{value: option.Value, label: label}
+		if option.Icon.ImageType != "" && option.Icon.ImageData != "" {
+			icons[option.Value] = option.Icon
+		}
 	}
 	item := settingItem{
 		key: "plugin:" + state.pluginID + ":" + definition.Value.Key, title: c.language.translate(definition.Value.Label),
 		value: state.values[definition.Value.Key], choices: choices,
+		icons: icons, preserveIconColor: len(icons) > 0,
 		filterable: definition.Value.Filterable,
 	}
 	c.generalSettings().SetChoicePicker(&settingChoicePickerState{

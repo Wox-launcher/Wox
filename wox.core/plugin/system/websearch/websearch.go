@@ -112,6 +112,7 @@ type WebSearchPlugin struct {
 }
 
 func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
+	installedBrowsers := browser.GetInstalledBrowsers()
 	return plugin.Metadata{
 		Id:            common.WebSearchPluginID,
 		Name:          "i18n:plugin_websearch_plugin_name",
@@ -145,7 +146,7 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 					Label:        "i18n:plugin_websearch_default_browser",
 					Tooltip:      "i18n:plugin_websearch_default_browser_tooltip",
 					DefaultValue: webSearchBrowserSystem,
-					Options:      r.getWebSearchDefaultBrowserOptions(),
+					Options:      r.getWebSearchDefaultBrowserOptions(installedBrowsers),
 				},
 			},
 			{
@@ -215,7 +216,7 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 							HideInTable:   true,
 							Type:          definition.PluginSettingValueTableColumnTypeSelect,
 							Width:         100,
-							SelectOptions: r.getWebSearchItemBrowserOptions(),
+							SelectOptions: r.getWebSearchItemBrowserOptions(installedBrowsers),
 						},
 						{
 							Key:     "Disabled",
@@ -799,12 +800,12 @@ func (r *WebSearchPlugin) resolveWebSearchBrowser(itemBrowser string, defaultBro
 	}
 }
 
-func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions() []definition.PluginSettingValueSelectOption {
+func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions(installedBrowsers []browser.BrowserOption) []definition.PluginSettingValueSelectOption {
 	options := []definition.PluginSettingValueSelectOption{
 		{Label: "i18n:plugin_websearch_browser_system_default", Value: webSearchBrowserSystem, Icon: icons.Get(icons.PluginBrowser)},
 	}
 
-	for _, localBrowser := range browser.GetInstalledBrowsers() {
+	for _, localBrowser := range installedBrowsers {
 		options = append(options, definition.PluginSettingValueSelectOption{
 			Label: localBrowser.Label,
 			Value: localBrowser.ID,
@@ -815,12 +816,12 @@ func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions() []definition.Plugi
 	return options
 }
 
-func (r *WebSearchPlugin) getWebSearchItemBrowserOptions() []definition.PluginSettingValueSelectOption {
+func (r *WebSearchPlugin) getWebSearchItemBrowserOptions(installedBrowsers []browser.BrowserOption) []definition.PluginSettingValueSelectOption {
 	options := []definition.PluginSettingValueSelectOption{
 		{Label: "i18n:plugin_websearch_browser_use_default", Value: webSearchBrowserUseDefault, Icon: icons.Get(icons.PluginBrowser)},
 	}
 
-	for _, localBrowser := range browser.GetInstalledBrowsers() {
+	for _, localBrowser := range installedBrowsers {
 		options = append(options, definition.PluginSettingValueSelectOption{
 			Label: localBrowser.Label,
 			Value: localBrowser.ID,
