@@ -105,6 +105,7 @@ func confirmQueryAlias(t *testing.T, ctx context.Context, client *automationdriv
 		t.Fatalf("hide after saving query alias: %v", err)
 	}
 	openQueryAliasSettings(t, ctx, client)
+	smoke.RevealSettingsTableEnd(t, ctx, client, queryAliasFieldID)
 	rowIndex := waitForAliasRow(t, ctx, client, shortcut)
 	editID := fmt.Sprintf("%s-row-%d-edit", queryAliasFieldID, rowIndex)
 	if err := client.Perform(ctx, editID, woxui.AccessibilityActionActivate, ""); err != nil {
@@ -133,6 +134,7 @@ func removeQueryAlias(t *testing.T, ctx context.Context, client *automationdrive
 	t.Helper()
 	openQueryAliasSettings(t, ctx, client)
 	closeAliasEditorIfOpen(t, ctx, client)
+	smoke.RevealSettingsTableEnd(t, ctx, client, queryAliasFieldID)
 	for {
 		snapshot, err := client.Snapshot(ctx)
 		if err != nil {

@@ -20,6 +20,12 @@ func TestWoxDialogBackdropDoesNotDismiss(t *testing.T) {
 	displayList := woxui.DisplayList{}
 	host.Frame(&displayList, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 200}, PixelSize: woxui.PixelSize{Width: 200, Height: 200}, Scale: 1})
 
+	if bounds, ok := host.BoundsForKey("dialog-overlay"); !ok || bounds != (woxui.Rect{Width: 200, Height: 200}) {
+		t.Fatalf("overlay bounds = %+v, want full window", bounds)
+	}
+	if bounds, ok := host.BoundsForKey("dialog"); !ok || bounds != (woxui.Rect{X: 50, Y: 50, Width: 100, Height: 100}) {
+		t.Fatalf("dialog bounds = %+v, want centered panel", bounds)
+	}
 	clickHostAt(host, woxui.Point{X: 60, Y: 60})
 	clickHostAt(host, woxui.Point{X: 10, Y: 10})
 	if cancelled != 0 {

@@ -468,12 +468,14 @@ func buildFormTableGrid(props FormTableFieldProps, width, height float32, state 
 	if props.ExpandRows {
 		lazyViewport = 0
 	}
+	dataRowsID := props.ID + "-data-rows"
 	leftContent := woxwidget.LazyList{
-		Key:        woxwidget.Key(props.ID + "-data-rows"),
-		Width:      leftContentWidth,
-		Viewport:   lazyViewport,
-		ItemCount:  len(props.Rows),
-		ItemExtent: tableSurfaceRowHeight,
+		AutomationID: dataRowsID,
+		Key:          woxwidget.Key(dataRowsID),
+		Width:        leftContentWidth,
+		Viewport:     lazyViewport,
+		ItemCount:    len(props.Rows),
+		ItemExtent:   tableSurfaceRowHeight,
 		ItemKey: func(index int) woxwidget.Key {
 			return woxwidget.Key(fmt.Sprintf("%s-data-row-%d-%d", props.ID, index, props.Rows[index].Index))
 		},

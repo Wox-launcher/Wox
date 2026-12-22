@@ -507,6 +507,59 @@ func WaitForApplicationCatalog(t *testing.T, ctx context.Context, path string) {
 	})
 }
 
+// SettingsTableRowCount reads LazyList's start-end/total, including offscreen rows.
+func SettingsTableRowCount(t *testing.T, snapshot woxwidget.AutomationSnapshot, fieldID string) int {
+	t.Helper()
+	rows, found := automationdriver.Find(snapshot, fieldID+"-data-rows")
+	if !found {
+		return 0 // Empty tables have no list.
+	}
+	_, total, _ := strings.Cut(rows.Value, "/")
+	count, err := strconv.Atoi(total)
+	if err != nil {
+		t.Fatalf("invalid settings table %s range %q", fieldID, rows.Value)
+	}
+	return count
+}
+
+// RevealSettingsTableEnd materializes the last row of an expanded settings table
+// before inspecting or removing an appended entry.
+func RevealSettingsTableEnd(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID string) {
+	t.Helper()
+	snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		add, found := automationdriver.Find(snapshot, fieldID+"-add")
+		_, editing := automationdriver.Find(snapshot, "form-table-row-save")
+		return found && add.Enabled && !editing
+	})
+	if err != nil {
+		t.Fatalf("wait for settings table %s: %v", fieldID, err)
+	}
+	count := SettingsTableRowCount(t, snapshot, fieldID)
+	if count == 0 {
+		return
+	}
+	lastID := fmt.Sprintf("%s-row-%d-delete", fieldID, count-1)
+	if _, found := automationdriver.Find(snapshot, lastID); found {
+		return
+	}
+	rows, _ := automationdriver.Find(snapshot, fieldID+"-data-rows")
+	window, found := automationdriver.Find(snapshot, "settings.window")
+	if !found {
+		t.Fatal("settings window missing")
+	}
+	center := woxui.Point{X: rows.Bounds.X + rows.Bounds.Width/2, Y: window.Bounds.Y + window.Bounds.Height/2}
+	delta := center.Y - (rows.Bounds.Y + rows.Bounds.Height)
+	if err := client.Pointer(ctx, woxui.PointerEvent{Kind: woxui.PointerScroll, Position: center, Scroll: woxui.Point{Y: delta}}); err != nil {
+		t.Fatalf("scroll to end of settings table %s: %v", fieldID, err)
+	}
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		_, found := automationdriver.Find(snapshot, lastID)
+		return found
+	}); err != nil {
+		t.Fatalf("wait for last settings row %s: %v", lastID, err)
+	}
+}
+
 // ApplicationTableRowCount returns the number of persisted rows in one inline application table.
 func ApplicationTableRowCount(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID string) int {
 	t.Helper()

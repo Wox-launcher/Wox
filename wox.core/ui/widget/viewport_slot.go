@@ -14,7 +14,6 @@ type viewportQuery struct {
 	notify   func(bool)
 	seen     bool
 	visible  bool
-	flushed  bool
 }
 
 func (q *viewportQuery) restrict(start, extent, offset, viewport float32) {
@@ -61,8 +60,9 @@ func flushScrollViewport(root *node) {
 	if root == nil {
 		return
 	}
-	if root.viewport != nil && root.viewport.seen && !root.viewport.flushed {
-		root.viewport.flushed = true
+	if root.viewport != nil && root.viewport.seen {
+		// Cached boundaries reuse the query. The next pass must start a fresh intersection.
+		root.viewport.seen = false
 		if root.viewport.notify != nil {
 			root.viewport.notify(root.viewport.visible)
 		}

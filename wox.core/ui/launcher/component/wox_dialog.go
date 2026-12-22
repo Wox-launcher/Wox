@@ -124,8 +124,11 @@ func buildWoxDialog(props DialogProps) woxwidget.Widget {
 	}
 	left := max(float32(0), (props.OverlayWidth-props.Width)/2)
 	top := max(float32(0), (props.OverlayHeight-props.Height)/2)
-	return woxwidget.Stack{Width: props.OverlayWidth, Height: props.OverlayHeight, Children: []woxwidget.StackChild{
+	overlay := woxwidget.Stack{Width: props.OverlayWidth, Height: props.OverlayHeight, Children: []woxwidget.StackChild{
 		{Child: woxwidget.Gesture{ID: backdropID, OnTap: props.OnBackdrop, OnScroll: func(woxui.Point) {}, Child: woxwidget.Container{Width: props.OverlayWidth, Height: props.OverlayHeight, Color: backdrop}}},
 		{Left: left, Top: top, Child: dialog},
 	}}
+	// An unkeyed stack inherits the Stateful key, making bounds lookups by
+	// dialog ID ambiguous between the panel and the full-window overlay.
+	return woxwidget.Keyed{Key: key + "-overlay", Child: overlay}
 }

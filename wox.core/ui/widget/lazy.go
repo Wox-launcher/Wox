@@ -19,6 +19,7 @@ const (
 // LazyList builds only the visible slice of a known-extent vertical list.
 // Place it as the child of ScrollView so the parent supplies offset and viewport.
 type LazyList struct {
+	AutomationID string
 	Key          Key
 	Width        float32
 	ItemCount    int
@@ -178,9 +179,10 @@ func (w LazyList) layoutItems(ctx context, available constraints, state *lazyLis
 		children = append(children, Painter{Width: width, Height: content - index.offsetOf(end)})
 	}
 	return Semantics{
-		Role:  woxui.AccessibilityRoleList,
-		Value: fmt.Sprintf("%d-%d/%d", start, max(start, end-1), w.ItemCount),
-		Child: Flex{Axis: Vertical, Children: children},
+		AutomationID: w.AutomationID,
+		Role:         woxui.AccessibilityRoleList,
+		Value:        fmt.Sprintf("%d-%d/%d", start, max(start, end-1), w.ItemCount),
+		Child:        Flex{Axis: Vertical, Children: children},
 	}.layout(ctx, constraints{width: width, height: math.MaxFloat32}.tightWidth(width))
 }
 

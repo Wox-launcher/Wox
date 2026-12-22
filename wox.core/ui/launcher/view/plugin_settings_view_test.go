@@ -956,10 +956,7 @@ func TestFormTableDeleteDialogMatchesFlutterActions(t *testing.T) {
 	dialog := FormTableDeleteDialog(FormTableDeleteDialogProps{
 		Width: 912, Height: 768, Message: "Are you sure?", CancelLabel: "Cancel", DeleteLabel: "Delete", Theme: woxcomponent.ControlTheme{},
 	}).(woxwidget.Stateful)
-	state := dialog.CreateState()
-	state.InitState(woxwidget.StateContext{}, dialog.Widget)
-	stack := state.Build(woxwidget.StateContext{}, dialog.Widget).(woxwidget.Stack)
-	panel := stack.Children[1].Child.(woxwidget.FocusScope).Child.(woxwidget.Semantics).Child.(woxwidget.Container)
+	panel := dialog.Widget.(woxcomponent.DialogProps)
 	if panel.Width != 270 || panel.Height != 116 || panel.Radius != 20 {
 		t.Fatalf("delete dialog geometry = %vx%v radius %v, want 270x116 radius 20", panel.Width, panel.Height, panel.Radius)
 	}
