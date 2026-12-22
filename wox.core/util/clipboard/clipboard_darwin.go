@@ -199,17 +199,40 @@ func decodeNativeSnapshotWithPNG(data []byte) (image.Image, []byte, error) {
 	return img, pngBytes, nil
 }
 
+// clipboardSequenceMatchesLocked checks whether NSPasteboard still matches expectedSeq.
+// An expectedSeq of 0 skips the check (unconditional write). Because macOS NSPasteboard
+// lacks a cross-process exclusive lock like Windows OpenClipboard, this narrows the race
+// window after encoding/file I/O rather than guaranteeing cross-process atomicity.
+func clipboardSequenceMatchesLocked(expectedSeq uint64) bool {
+	if expectedSeq == 0 {
+		return true
+	}
+	count := C.GetClipboardChangeCount()
+	return count >= 0 && uint64(count) == expectedSeq
+}
+
 func writeTextData(text string) error {
+	return writeTextDataIfSequence(text, 0)
+}
+
+func writeTextDataIfSequence(text string, expectedSeq uint64) error {
 	cText := C.CString(text)
 	defer C.free(unsafe.Pointer(cText))
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardText(cText)
 
 	return nil
 }
 
 func writeFilePaths(filePaths []string) error {
+	return writeFilePathsIfSequence(filePaths, 0)
+}
+
+func writeFilePathsIfSequence(filePaths []string, expectedSeq uint64) error {
 	cFilePaths := make([]*C.char, 0, len(filePaths))
 	for _, filePath := range filePaths {
 		trimmedPath := strings.TrimSpace(filePath)
@@ -229,11 +252,18 @@ func writeFilePaths(filePaths []string) error {
 
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardFiles((**C.char)(unsafe.Pointer(&cFilePaths[0])), C.int(len(cFilePaths)))
 	return nil
 }
 
 func writeAnimatedGIFFile(filePath string) error {
+	return writeAnimatedGIFFileIfSequence(filePath, 0)
+}
+
+func writeAnimatedGIFFileIfSequence(filePath string, expectedSeq uint64) error {
 	filePath = strings.TrimSpace(filePath)
 	if filePath == "" {
 		return errors.New("clipboard: gif file path is empty")
@@ -258,11 +288,18 @@ func writeAnimatedGIFFile(filePath string) error {
 	defer C.free(unsafe.Pointer(cPath))
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardAnimatedGIF(cPath, cGIF, cGIFLen)
 	return nil
 }
 
 func writeImageData(img image.Image) error {
+	return writeImageDataIfSequence(img, 0)
+}
+
+func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
 	buf := new(bytes.Buffer)
 	err := png.Encode(buf, img)
 	if err != nil {
@@ -272,17 +309,27 @@ func writeImageData(img image.Image) error {
 	data := buf.Bytes()
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&data[0])), C.int(len(data)))
 	return nil
 }
 
 func writeImageBytes(pngData []byte, dibData []byte) error {
+	return writeImageBytesIfSequence(pngData, dibData, 0)
+}
+
+func writeImageBytesIfSequence(pngData []byte, dibData []byte, expectedSeq uint64) error {
 	if len(pngData) == 0 {
 		return errors.New("png data is empty")
 	}
 
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&pngData[0])), C.int(len(pngData)))
 	return nil
 }

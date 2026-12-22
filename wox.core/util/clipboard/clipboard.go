@@ -20,6 +20,7 @@ import (
 
 var noDataErr = errors.New("no such data")
 var notImplement = errors.New("not implemented")
+var errClipboardChanged = errors.New("clipboard changed")
 var watchMutex sync.Mutex
 var watchList = make(map[uint64]*watchSubscription)
 var nextWatchID uint64
@@ -152,10 +153,32 @@ func Revision() (string, bool) {
 	return formatClipboardRevision(rev), true
 }
 
+// ConditionalWriter writes clipboard content while re-checking the platform sequence
+// observed when WriteIfUnchanged began. A zero expectedSeq performs an unconditional write.
+// On Windows the check runs after OpenClipboard succeeds and before EmptyClipboard,
+// preventing cross-process TOCTOU overwrites. On macOS NSPasteboard has no cross-process
+// exclusive lock, so re-checking changeCount only narrows the race window.
+type ConditionalWriter struct {
+	expectedSeq uint64
+}
+
+func (w *ConditionalWriter) WriteText(text string) error {
+	return w.Write(&TextData{Text: text})
+}
+
+func (w *ConditionalWriter) Write(data Data) error {
+	return writeDataWithExpectedSeq(data, w.expectedSeq)
+}
+
+func (w *ConditionalWriter) WriteAnimatedGIF(filePath string) error {
+	return writeAnimatedGIFWithExpectedSeq(filePath, w.expectedSeq)
+}
+
 // WriteIfUnchanged runs writeFn only if the current clipboard revision still matches
 // expectedRevision. The check and write execute under revisionMu so Wox's own writes
-// and checks are serialized.
-func WriteIfUnchanged(expectedRevision string, writeFn func() error) (written bool, supported bool, newRevision string, err error) {
+// and checks are serialized, and ConditionalWriter re-checks the platform sequence
+// at the platform write boundary when available.
+func WriteIfUnchanged(expectedRevision string, writeFn func(*ConditionalWriter) error) (written bool, supported bool, newRevision string, err error) {
 	revisionMu.Lock()
 	defer revisionMu.Unlock()
 	currentRev, ok := syncRevisionLocked()
@@ -166,7 +189,12 @@ func WriteIfUnchanged(expectedRevision string, writeFn func() error) (written bo
 	if currentToken != expectedRevision {
 		return false, true, currentToken, nil
 	}
-	if err = writeFn(); err != nil {
+	writer := &ConditionalWriter{expectedSeq: lastPlatformSeq}
+	if err = writeFn(writer); err != nil {
+		if errors.Is(err, errClipboardChanged) {
+			updatedRev, _ := syncRevisionLocked()
+			return false, true, formatClipboardRevision(updatedRev), nil
+		}
 		return false, true, currentToken, err
 	}
 	// writeFn may have already called endSelfWrite() (via Write/WriteText/etc.) or not;
@@ -357,11 +385,17 @@ func ReadFilesAndText() (Data, error) {
 }
 
 func Write(data Data) error {
+	return writeDataWithExpectedSeq(data, 0)
+}
+
+func writeDataWithExpectedSeq(data Data, expectedSeq uint64) error {
 	beginSelfWrite()
 	switch data.GetType() {
 	case ClipboardTypeText:
-		if err := writeTextData(data.String()); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
+		if err := writeTextDataIfSequence(data.String(), expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	case ClipboardTypeImage:
@@ -369,13 +403,17 @@ func Write(data Data) error {
 		if err != nil {
 			return err
 		}
-		if err := writeImageData(img); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
+		if err := writeImageDataIfSequence(img, expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	case ClipboardTypeFile:
-		if err := writeFilePaths(data.(*FilePathData).FilePaths); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
+		if err := writeFilePathsIfSequence(data.(*FilePathData).FilePaths, expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	default:
@@ -401,9 +439,15 @@ func WriteImageBytes(pngData []byte, dibData []byte) error {
 // WriteAnimatedGIF copies a local GIF file to the clipboard while preserving
 // animation. Static CopyTypeImage writes decode to PNG/DIB and drop frames.
 func WriteAnimatedGIF(filePath string) error {
+	return writeAnimatedGIFWithExpectedSeq(filePath, 0)
+}
+
+func writeAnimatedGIFWithExpectedSeq(filePath string, expectedSeq uint64) error {
 	beginSelfWrite()
-	if err := writeAnimatedGIFFile(filePath); err != nil {
-		util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
+	if err := writeAnimatedGIFFileIfSequence(filePath, expectedSeq); err != nil {
+		if !errors.Is(err, errClipboardChanged) {
+			util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
+		}
 		return err
 	}
 	endSelfWrite()

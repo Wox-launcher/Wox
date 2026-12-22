@@ -182,6 +182,51 @@ var pluginHttpRequests = util.NewHashMap[string, *pluginHttpJob]()
 // pluginHttpActiveCounts tracks active request slots per plugin without re-entering pluginHttpRequests.
 var pluginHttpActiveCounts = util.NewHashMap[string, *atomicInt]()
 
+type httpRequestContinuationKey struct{}
+
+// httpRequestContinuation lets active HTTP event callbacks start follow-up requests
+// within the same user-initiated task without granting permission prompts or keep-alive leases.
+type httpRequestContinuation struct {
+	pluginID      string
+	detached      bool
+	parentJobCtx  context.Context
+	queryLifetime *queryResultLifetime
+}
+
+func (c *httpRequestContinuation) isActive() bool {
+	return c != nil && c.parentJobCtx != nil && c.parentJobCtx.Err() == nil
+}
+
+// canStartDetached reports whether a callback may chain a detached request.
+func (c *httpRequestContinuation) canStartDetached() bool {
+	if !c.isActive() {
+		return false
+	}
+	return c.detached || c.queryLifetime.isActive()
+}
+
+// httpRequestContinuationFromContext extracts the continuation token attached to an HTTP event callback.
+func httpRequestContinuationFromContext(ctx context.Context) (*httpRequestContinuation, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	cont, ok := ctx.Value(httpRequestContinuationKey{}).(*httpRequestContinuation)
+	return cont, ok && cont != nil
+}
+
+// httpRequestRunParams bundles execution and lifecycle parameters for runHttpRequest.
+type httpRequestRunParams struct {
+	method        string
+	bodyData      []byte
+	timeout       time.Duration
+	maxBytes      int64
+	transport     http.RoundTripper
+	sessionID     string
+	queryID       string
+	queryLifetime *queryResultLifetime
+	releaseSlot   func()
+}
+
 type atomicInt struct {
 	mu sync.Mutex
 	n  int
@@ -239,6 +284,12 @@ func httpRequestFailure(code HttpFetchErrorCode, message string) StartHttpReques
 }
 
 func canStartDetachedHttpRequest(ctx context.Context, owner *Instance) bool {
+	// Check continuation before interactiveUserTaskState because WASM httpRequestEvent keeps
+	// interactive=false and isUserTask=false (preventing permission prompts and AcquireKeepAlive)
+	// while still allowing active HTTP callbacks to chain follow-up requests.
+	if cont, ok := httpRequestContinuationFromContext(ctx); ok {
+		return owner != nil && cont.pluginID == owner.Metadata.Id && cont.canStartDetached()
+	}
 	if interactive, set := interactiveUserTaskState(ctx); set {
 		return interactive
 	}
@@ -355,14 +406,27 @@ func (a *APIImpl) StartHttpRequest(ctx context.Context, option StartHttpRequestO
 		id = uuid.NewString()
 	}
 
-	var registerLifetime func(owner any, release func())
+	if cont, ok := httpRequestContinuationFromContext(ctx); ok {
+		if cont.pluginID != owner.Metadata.Id || !cont.isActive() {
+			return httpRequestFailure(HttpFetchErrorCanceled, "parent HTTP request was canceled")
+		}
+	}
+
+	var queryLifetime *queryResultLifetime
+	var sessionID string
+	var queryID string
 	if !option.Detached {
 		lifetimeCtx := AttachQueryResultLifetime(ctx)
 		var managed bool
-		registerLifetime, managed = QueryResultLifetime(lifetimeCtx)
+		queryLifetime, managed = queryResultLifetimeFromContext(lifetimeCtx)
 		if !managed {
 			return httpRequestFailure(HttpFetchErrorInvalidOption, "non-detached HTTP request requires an active query context; set Detached to true for background requests")
 		}
+		if !queryLifetime.isActive() {
+			return httpRequestFailure(HttpFetchErrorCanceled, "query is no longer active")
+		}
+		sessionID = util.GetContextSessionId(lifetimeCtx)
+		queryID = util.GetContextQueryId(lifetimeCtx)
 	} else if !canStartDetachedHttpRequest(ctx, owner) {
 		return httpRequestFailure(HttpFetchErrorInvalidOption, "detached HTTP request requires an interactive user task")
 	}
@@ -414,22 +478,46 @@ func (a *APIImpl) StartHttpRequest(ctx context.Context, option StartHttpRequestO
 	}
 
 	var releasePin func()
+	if queryLifetime != nil {
+		if !queryLifetime.registerIfActive(job, func() {
+			job.cancel()
+		}) {
+			pluginHttpRequests.Delete(key)
+			counter.release()
+			cancel()
+			return httpRequestFailure(HttpFetchErrorCanceled, "query is no longer active")
+		}
+	}
 	if option.Detached {
 		releasePin = owner.TrackProcessActivityWithReason(ProcessPinActiveTask)
 	}
-	if registerLifetime != nil {
-		registerLifetime(job, func() {
-			job.cancel()
-		})
+
+	var releaseSlotOnce sync.Once
+	releaseSlot := func() {
+		releaseSlotOnce.Do(counter.release)
 	}
 
-	transport := util.GetHTTPClient(ctx).Transport
+	params := httpRequestRunParams{
+		method:        method,
+		bodyData:      bodyData,
+		timeout:       timeout,
+		maxBytes:      maxBytes,
+		transport:     util.GetHTTPClient(ctx).Transport,
+		sessionID:     sessionID,
+		queryID:       queryID,
+		queryLifetime: queryLifetime,
+		releaseSlot:   releaseSlot,
+	}
 	util.Go(jobCtx, "plugin http "+id, func() {
-		defer counter.release()
+		defer cancel()
+		defer releaseSlot()
+		if queryLifetime != nil {
+			defer queryLifetime.unregister(job)
+		}
 		if releasePin != nil {
 			defer releasePin()
 		}
-		a.runHttpRequest(jobCtx, job, option, method, bodyData, timeout, maxBytes, transport)
+		a.runHttpRequest(jobCtx, job, option, params)
 	})
 
 	return StartHttpRequestResult{
@@ -443,22 +531,73 @@ func (a *APIImpl) runHttpRequest(
 	jobCtx context.Context,
 	job *pluginHttpJob,
 	option StartHttpRequestOption,
-	method string,
-	bodyData []byte,
-	timeout time.Duration,
-	maxBytes int64,
-	transport http.RoundTripper,
+	params httpRequestRunParams,
 ) {
 	id := job.status.ID
+	reqCtx, cancelReq := context.WithTimeout(jobCtx, params.timeout)
+
+	var respBody io.ReadCloser
+	var readDone chan struct{}
+	var stopFlushTimer func()
+	var cleanupOnce sync.Once
+	// Tear down the active transport before releasing the concurrency slot or dispatching
+	// terminal callbacks, while leaving jobCtx intact so completed/failed callbacks can chain.
+	cleanupNetwork := func() {
+		cleanupOnce.Do(func() {
+			if stopFlushTimer != nil {
+				stopFlushTimer()
+			}
+			if readDone != nil {
+				close(readDone)
+			}
+			cancelReq()
+			if respBody != nil {
+				_ = respBody.Close()
+			}
+		})
+	}
+	defer cleanupNetwork()
+
 	emit := func(ev HttpRequestEvent) bool {
 		ev.ID = id
+		if ev.Type.IsTerminal() {
+			cleanupNetwork()
+			if params.releaseSlot != nil {
+				// Free the concurrency slot after closing network resources so full-capacity
+				// pipelines can start the next request directly from their completion callback.
+				params.releaseSlot()
+			}
+		}
 		if option.OnEvent == nil {
 			return true
 		}
-		// Terminal notifications must still reach the plugin after cancellation.
-		notifyCtx := jobCtx
-		if jobCtx.Err() != nil {
+		var notifyCtx context.Context
+		if ev.Type == HttpRequestEventCanceled {
+			// Canceled callbacks receive a clean context with no continuation or query lifetime.
 			notifyCtx = util.NewTraceContext()
+		} else {
+			if !ev.Type.IsTerminal() && jobCtx.Err() != nil {
+				return false
+			}
+			// Detach cancellation from notifyCtx so canceling the job mid-callback cannot
+			// close a WASM module via WithCloseOnContextDone; parentJobCtx still observes cancel.
+			notifyCtx = context.WithoutCancel(jobCtx)
+			cont := &httpRequestContinuation{
+				pluginID:      job.pluginID,
+				detached:      option.Detached,
+				parentJobCtx:  jobCtx,
+				queryLifetime: params.queryLifetime,
+			}
+			notifyCtx = context.WithValue(notifyCtx, httpRequestContinuationKey{}, cont)
+			if !option.Detached && params.queryLifetime != nil {
+				if params.sessionID != "" {
+					notifyCtx = util.WithSessionContext(notifyCtx, params.sessionID)
+				}
+				if params.queryID != "" {
+					notifyCtx = util.WithQueryIdContext(notifyCtx, params.queryID)
+				}
+				notifyCtx = context.WithValue(notifyCtx, queryResultLifetimeKey{}, params.queryLifetime)
+			}
 		}
 		return option.OnEvent(notifyCtx, ev)
 	}
@@ -497,14 +636,11 @@ func (a *APIImpl) runHttpRequest(
 		})
 	}
 
-	reqCtx, cancelReq := context.WithTimeout(jobCtx, timeout)
-	defer cancelReq()
-
 	var bodyReader io.Reader
-	if len(bodyData) > 0 {
-		bodyReader = bytes.NewReader(bodyData)
+	if len(params.bodyData) > 0 {
+		bodyReader = bytes.NewReader(params.bodyData)
 	}
-	req, err := http.NewRequestWithContext(reqCtx, method, option.URL, bodyReader)
+	req, err := http.NewRequestWithContext(reqCtx, params.method, option.URL, bodyReader)
 	if err != nil {
 		finishFailed(HttpFetchErrorInvalidURL, err.Error(), "")
 		return
@@ -516,7 +652,7 @@ func (a *APIImpl) runHttpRequest(
 
 	followRedirects := option.FollowRedirects == nil || *option.FollowRedirects
 	client := &http.Client{
-		Transport: transport,
+		Transport: params.transport,
 		Jar:       nil,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
 			if !followRedirects {
@@ -545,7 +681,7 @@ func (a *APIImpl) runHttpRequest(
 		}
 		return
 	}
-	defer resp.Body.Close()
+	respBody = resp.Body
 
 	headers := make(map[string]string, len(resp.Header))
 	for key := range resp.Header {
@@ -576,27 +712,26 @@ func (a *APIImpl) runHttpRequest(
 		err  error
 	}
 	readCh := make(chan readResult, 2)
-	readDone := make(chan struct{})
-	go func() {
+	readDone = make(chan struct{})
+	go func(body io.ReadCloser, done <-chan struct{}) {
 		defer close(readCh)
 		for {
 			buf := make([]byte, httpRequestReadChunkSizeBytes)
-			n, rErr := resp.Body.Read(buf)
+			n, rErr := body.Read(buf)
 			var chunk []byte
 			if n > 0 {
 				chunk = buf[:n]
 			}
 			select {
 			case readCh <- readResult{data: chunk, err: rErr}:
-			case <-readDone:
+			case <-done:
 				return
 			}
 			if rErr != nil {
 				return
 			}
 		}
-	}()
-	defer close(readDone)
+	}(respBody, readDone)
 
 	var pending []byte
 	var totalReceived int64
@@ -614,7 +749,7 @@ func (a *APIImpl) runHttpRequest(
 			flushCh = nil
 		}
 	}
-	defer stopTimer()
+	stopFlushTimer = stopTimer
 
 	flushPending := func(final bool) bool {
 		if len(pending) == 0 {
@@ -690,9 +825,9 @@ func (a *APIImpl) runHttpRequest(
 				return
 			}
 			if len(rr.data) > 0 {
-				if totalReceived+int64(len(rr.data)) > maxBytes {
+				if totalReceived+int64(len(rr.data)) > params.maxBytes {
 					stopTimer()
-					finishFailed(HttpFetchErrorResponseTooLarge, fmt.Sprintf("response exceeds %d bytes", maxBytes), "")
+					finishFailed(HttpFetchErrorResponseTooLarge, fmt.Sprintf("response exceeds %d bytes", params.maxBytes), "")
 					return
 				}
 				totalReceived += int64(len(rr.data))

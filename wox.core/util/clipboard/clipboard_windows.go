@@ -383,26 +383,42 @@ func decodeNon32bppDIB(data []byte, headerSize, width, height, bitCount, compres
 }
 
 func writeTextData(text string) error {
+	return writeTextDataIfSequence(text, 0)
+}
+
+// writeTextDataIfSequence writes text to the clipboard. expectedSeq == 0 performs an unconditional write;
+// otherwise Windows re-checks the sequence number after OpenClipboard and before EmptyClipboard.
+func writeTextDataIfSequence(text string, expectedSeq uint64) error {
 	start := time.Now()
 
-	if len(text) == 0 {
-		cText := (*C.wchar_t)(unsafe.Pointer(&[]uint16{0}[0]))
-		ret := C.clipboardWriteText(cText, 0)
-		if ret != 0 {
-			return fmt.Errorf("clipboard: writeText(empty) failed (code=%d, %s)", int(ret), buildWatchSnapshot())
-		}
-		return nil
+	var emptyBuf [1]uint16
+	cText := (*C.wchar_t)(unsafe.Pointer(&emptyBuf[0]))
+	textLen := C.int(0)
+	var u16 []uint16
+	if len(text) > 0 {
+		u16 = utf16Encode(text)
+		cText = (*C.wchar_t)(unsafe.Pointer(&u16[0]))
+		textLen = C.int(len(u16))
 	}
 
-	u16 := utf16Encode(text)
-	cText := (*C.wchar_t)(unsafe.Pointer(&u16[0]))
-	ret := C.clipboardWriteText(cText, C.int(len(u16)))
+	var ret C.int
+	if expectedSeq != 0 {
+		ret = C.clipboardWriteTextIfSequence(cText, textLen, C.DWORD(expectedSeq))
+	} else {
+		ret = C.clipboardWriteText(cText, textLen)
+	}
 
-	if d := time.Since(start); d > 200*time.Millisecond {
+	if d := time.Since(start); len(u16) > 0 && d > 200*time.Millisecond {
 		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("clipboard: writeTextData took %s (chars=%d)", d.String(), len(u16)))
 	}
 
+	if ret == C.CLIPBOARD_ERR_CHANGED {
+		return errClipboardChanged
+	}
 	if ret != 0 {
+		if len(text) == 0 {
+			return fmt.Errorf("clipboard: writeText(empty) failed (code=%d, %s)", int(ret), buildWatchSnapshot())
+		}
 		return fmt.Errorf("clipboard: writeText failed (code=%d, %s)", int(ret), buildWatchSnapshot())
 	}
 
@@ -411,6 +427,10 @@ func writeTextData(text string) error {
 }
 
 func writeFilePaths(filePaths []string) error {
+	return writeFilePathsIfSequence(filePaths, 0)
+}
+
+func writeFilePathsIfSequence(filePaths []string, expectedSeq uint64) error {
 	trimmedPaths := make([]string, 0, len(filePaths))
 	for _, filePath := range filePaths {
 		trimmedPath := strings.TrimSpace(filePath)
@@ -431,7 +451,15 @@ func writeFilePaths(filePaths []string) error {
 	}
 	buffer = append(buffer, 0)
 
-	ret := C.clipboardWriteFilePaths((*C.wchar_t)(unsafe.Pointer(&buffer[0])), C.int(len(buffer)))
+	var ret C.int
+	if expectedSeq != 0 {
+		ret = C.clipboardWriteFilePathsIfSequence((*C.wchar_t)(unsafe.Pointer(&buffer[0])), C.int(len(buffer)), C.DWORD(expectedSeq))
+	} else {
+		ret = C.clipboardWriteFilePaths((*C.wchar_t)(unsafe.Pointer(&buffer[0])), C.int(len(buffer)))
+	}
+	if ret == C.CLIPBOARD_ERR_CHANGED {
+		return errClipboardChanged
+	}
 	if ret != 0 {
 		return fmt.Errorf("clipboard: writeFilePaths failed (code=%d)", int(ret))
 	}
@@ -441,6 +469,10 @@ func writeFilePaths(filePaths []string) error {
 }
 
 func writeAnimatedGIFFile(filePath string) error {
+	return writeAnimatedGIFFileIfSequence(filePath, 0)
+}
+
+func writeAnimatedGIFFileIfSequence(filePath string, expectedSeq uint64) error {
 	filePath = strings.TrimSpace(filePath)
 	if filePath == "" {
 		return fmt.Errorf("clipboard: gif file path is empty")
@@ -464,12 +496,26 @@ func writeAnimatedGIFFile(filePath string) error {
 		cGIFLen = C.int(len(gifData))
 	}
 
-	ret := C.clipboardWriteAnimatedGIF(
-		(*C.wchar_t)(unsafe.Pointer(&buffer[0])),
-		C.int(len(buffer)),
-		cGIF,
-		cGIFLen,
-	)
+	var ret C.int
+	if expectedSeq != 0 {
+		ret = C.clipboardWriteAnimatedGIFIfSequence(
+			(*C.wchar_t)(unsafe.Pointer(&buffer[0])),
+			C.int(len(buffer)),
+			cGIF,
+			cGIFLen,
+			C.DWORD(expectedSeq),
+		)
+	} else {
+		ret = C.clipboardWriteAnimatedGIF(
+			(*C.wchar_t)(unsafe.Pointer(&buffer[0])),
+			C.int(len(buffer)),
+			cGIF,
+			cGIFLen,
+		)
+	}
+	if ret == C.CLIPBOARD_ERR_CHANGED {
+		return errClipboardChanged
+	}
 	if ret != 0 {
 		return fmt.Errorf("clipboard: writeAnimatedGIF failed (code=%d)", int(ret))
 	}
@@ -479,6 +525,10 @@ func writeAnimatedGIFFile(filePath string) error {
 }
 
 func writeImageData(img image.Image) error {
+	return writeImageDataIfSequence(img, 0)
+}
+
+func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
 	const fileHeaderLen = 14
 
 	// Encode outside clipboard lock
@@ -498,10 +548,14 @@ func writeImageData(img image.Image) error {
 	}
 	dibData := bmpData[fileHeaderLen:]
 
-	return writeImageBytes(pngData, dibData)
+	return writeImageBytesIfSequence(pngData, dibData, expectedSeq)
 }
 
 func writeImageBytes(pngData []byte, dibData []byte) error {
+	return writeImageBytesIfSequence(pngData, dibData, 0)
+}
+
+func writeImageBytesIfSequence(pngData []byte, dibData []byte, expectedSeq uint64) error {
 	if len(dibData) == 0 {
 		return fmt.Errorf("clipboard: DIB data is empty")
 	}
@@ -517,12 +571,20 @@ func writeImageBytes(pngData []byte, dibData []byte) error {
 	cDIB := (*C.uchar)(unsafe.Pointer(&dibData[0]))
 	cDIBLen := C.int(len(dibData))
 
-	ret := C.clipboardWriteImage(cPNG, cPNGLen, cDIB, cDIBLen)
+	var ret C.int
+	if expectedSeq != 0 {
+		ret = C.clipboardWriteImageIfSequence(cPNG, cPNGLen, cDIB, cDIBLen, C.DWORD(expectedSeq))
+	} else {
+		ret = C.clipboardWriteImage(cPNG, cPNGLen, cDIB, cDIBLen)
+	}
 
 	if d := time.Since(start); d > 200*time.Millisecond {
 		util.GetLogger().Warn(util.NewTraceContext(), fmt.Sprintf("clipboard: writeImageBytes took %s (pngBytes=%d dibBytes=%d)", d.String(), len(pngData), len(dibData)))
 	}
 
+	if ret == C.CLIPBOARD_ERR_CHANGED {
+		return errClipboardChanged
+	}
 	if ret != 0 {
 		return fmt.Errorf("clipboard: writeImage failed (code=%d)", int(ret))
 	}

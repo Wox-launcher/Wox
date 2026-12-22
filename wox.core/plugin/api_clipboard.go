@@ -79,8 +79,8 @@ func (a *APIImpl) CopyIfUnchanged(ctx context.Context, option CopyIfUnchangedOpt
 		}
 	}
 
-	written, supported, newRev, err := clipboard.WriteIfUnchanged(expected, func() error {
-		return writeClipboardContent(ctx, option.Content)
+	written, supported, newRev, err := clipboard.WriteIfUnchanged(expected, func(writer *clipboard.ConditionalWriter) error {
+		return writeClipboardContentWithWriter(ctx, option.Content, writer)
 	})
 	if err != nil {
 		a.Log(ctx, LogLevelError, fmt.Sprintf("failed to write clipboard conditionally: %s", diagnostic.ErrorKind(err)))

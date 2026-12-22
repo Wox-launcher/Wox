@@ -1633,9 +1633,18 @@ func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
 
 // writeClipboardContent shares the clipboard formats and image handling between Copy and Paste.
 func writeClipboardContent(ctx context.Context, params CopyParams) error {
+	return writeClipboardContentWithWriter(ctx, params, nil)
+}
+
+// writeClipboardContentWithWriter writes clipboard content through writer, defaulting to
+// a zero-value ConditionalWriter (expectedSeq == 0, unconditional write) when writer is nil.
+func writeClipboardContentWithWriter(ctx context.Context, params CopyParams, writer *clipboard.ConditionalWriter) error {
+	if writer == nil {
+		writer = &clipboard.ConditionalWriter{}
+	}
 	switch params.Type {
 	case CopyTypePlainText:
-		return clipboard.WriteText(params.Text)
+		return writer.WriteText(params.Text)
 	case CopyTypeImage:
 		if params.WoxImage == nil {
 			return fmt.Errorf("clipboard image is required")
@@ -1646,13 +1655,13 @@ func writeClipboardContent(ctx context.Context, params CopyParams) error {
 				return fmt.Errorf("resolve animated GIF: %w", err)
 			}
 			defer cleanup()
-			return clipboard.WriteAnimatedGIF(path)
+			return writer.WriteAnimatedGIF(path)
 		}
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
 			return fmt.Errorf("decode clipboard image: %w", err)
 		}
-		return clipboard.Write(&clipboard.ImageData{Image: img})
+		return writer.Write(&clipboard.ImageData{Image: img})
 	default:
 		return fmt.Errorf("unsupported clipboard content type %q", params.Type)
 	}

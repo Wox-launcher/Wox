@@ -115,6 +115,28 @@ func readWatchImageSnapshot() (*ImageSnapshot, error) {
 	return readImageSnapshot()
 }
 
+// Linux has no OS-level clipboard sequence counter (expectedSeq == 0), so conditional
+// writers delegate directly to the unconditional platform writers.
+func writeTextDataIfSequence(text string, _ uint64) error {
+	return writeTextData(text)
+}
+
+func writeFilePathsIfSequence(filePaths []string, _ uint64) error {
+	return writeFilePaths(filePaths)
+}
+
+func writeImageDataIfSequence(img image.Image, _ uint64) error {
+	return writeImageData(img)
+}
+
+func writeImageBytesIfSequence(pngData []byte, dibData []byte, _ uint64) error {
+	return writeImageBytes(pngData, dibData)
+}
+
+func writeAnimatedGIFFileIfSequence(filePath string, _ uint64) error {
+	return writeAnimatedGIFFile(filePath)
+}
+
 func writeTextData(text string) error {
 	if err := linuxClipboardBackend().writeText(text); err != nil {
 		return err

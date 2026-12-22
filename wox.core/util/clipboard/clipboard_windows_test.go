@@ -2,6 +2,7 @@ package clipboard
 
 import (
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
 	"image/gif"
@@ -184,5 +185,63 @@ func TestWindowsSensitiveClipboardMarkers(t *testing.T) {
 	})
 	if !isClipboardSensitive() {
 		t.Fatal("ExcludeClipboardContentFromMonitorProcessing must win over CanIncludeInClipboardHistory=1")
+	}
+}
+
+func TestWindowsConditionalWriteChecksSequenceAfterOpenClipboard(t *testing.T) {
+	previous, err := Read()
+	if err == nil {
+		t.Cleanup(func() {
+			_ = Write(previous)
+		})
+	}
+
+	if err := WriteText("initial"); err != nil {
+		t.Fatalf("seed clipboard: %v", err)
+	}
+	seqBefore := readClipboardSequenceNumber()
+	if seqBefore == 0 {
+		t.Fatal("expected non-zero Windows clipboard sequence number")
+	}
+
+	// Stale sequence must skip without modifying clipboard contents or sequence.
+	err = writeTextDataIfSequence("stale", seqBefore+1)
+	if !errors.Is(err, errClipboardChanged) {
+		t.Fatalf("expected errClipboardChanged, got %v", err)
+	}
+	if got, readErr := ReadText(); readErr != nil || got != "initial" {
+		t.Fatalf("clipboard text changed on stale write: %q, %v", got, readErr)
+	}
+	if seqAfter := readClipboardSequenceNumber(); seqAfter != seqBefore {
+		t.Fatalf("clipboard sequence changed on stale write: before=%d after=%d", seqBefore, seqAfter)
+	}
+
+	// Matching sequence succeeds and updates the clipboard.
+	if err := writeTextDataIfSequence("updated", seqBefore); err != nil {
+		t.Fatalf("expected matching sequence write to succeed, got %v", err)
+	}
+	if got, readErr := ReadText(); readErr != nil || got != "updated" {
+		t.Fatalf("expected updated text, got %q, %v", got, readErr)
+	}
+
+	// Simulated concurrent write between WriteIfUnchanged check and ConditionalWriter write must skip.
+	rev1, supported := Revision()
+	if !supported {
+		t.Fatal("expected clipboard revision support on Windows")
+	}
+	written, ok, rev2, err := WriteIfUnchanged(rev1, func(writer *ConditionalWriter) error {
+		if writeErr := writeTextData("concurrent"); writeErr != nil {
+			return writeErr
+		}
+		return writer.WriteText("stale-overwrite")
+	})
+	if err != nil || !ok || written {
+		t.Fatalf("expected concurrent write to skip, got written=%v ok=%v err=%v", written, ok, err)
+	}
+	if rev2 == "" || rev2 == rev1 {
+		t.Fatalf("expected revision to advance past %q, got %q", rev1, rev2)
+	}
+	if got, readErr := ReadText(); readErr != nil || got != "concurrent" {
+		t.Fatalf("expected concurrent text preserved, got %q, %v", got, readErr)
 	}
 }

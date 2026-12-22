@@ -45,8 +45,10 @@ static BOOL openClipboardRetry(HWND owner) {
 }
 
 // EmptyClipboard can fail even after OpenClipboard succeeds, so retry the
-// entire write transaction before reporting a clipboard failure.
-static int prepareClipboardWrite(HWND *owner) {
+// entire write transaction before reporting a clipboard failure. When checkSeq
+// is TRUE, verify the sequence number after OpenClipboard and before EmptyClipboard
+// so another process's copy is never overwritten.
+static int prepareClipboardWriteIfSequence(HWND *owner, BOOL checkSeq, DWORD expectedSeq) {
     // A NULL owner makes EmptyClipboard clear ownership and SetClipboardData fail.
     // Keep creation, writing, and destruction inside one C call on the same thread.
     *owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -56,6 +58,11 @@ static int prepareClipboardWrite(HWND *owner) {
     int error = -1;
     for (int i = 0; i < 5; i++) {
         if (openClipboardRetry(*owner)) {
+            if (checkSeq && GetClipboardSequenceNumber() != expectedSeq) {
+                CloseClipboard();
+                DestroyWindow(*owner);
+                return CLIPBOARD_ERR_CHANGED;
+            }
             if (EmptyClipboard()) {
                 return 0;
             }
@@ -545,12 +552,9 @@ int clipboardReadImageSnapshot(const wchar_t *stagePath, int spillThreshold, uns
     return rc;
 }
 
-// clipboardWriteText writes CF_UNICODETEXT to the clipboard.
-// text must be a null-terminated wide string, textLen is the number of characters (not including null).
-// Returns 0 on success, negative on error.
-int clipboardWriteText(const wchar_t *text, int textLen) {
+static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL checkSeq, DWORD expectedSeq) {
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
     if (prepareResult != 0) {
         return prepareResult;
     }
@@ -588,16 +592,29 @@ int clipboardWriteText(const wchar_t *text, int textLen) {
     return 0;
 }
 
-// clipboardWriteFilePaths writes a CF_HDROP payload with a null-separated,
-// double-null-terminated UTF-16 path buffer.
+// clipboardWriteText writes CF_UNICODETEXT to the clipboard.
+// text must be a null-terminated wide string, textLen is the number of characters (not including null).
 // Returns 0 on success, negative on error.
-int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
+int clipboardWriteText(const wchar_t *text, int textLen) {
+    return clipboardWriteTextInternal(text, textLen, FALSE, 0);
+}
+
+// clipboardWriteTextIfSequence writes CF_UNICODETEXT only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteTextIfSequence(const wchar_t *text, int textLen, DWORD expectedSeq) {
+    return clipboardWriteTextInternal(text, textLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteFilePathsInternal(const wchar_t *paths, int totalLen, BOOL checkSeq, DWORD expectedSeq) {
     if (paths == NULL || totalLen <= 1) {
         return -1;
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -634,16 +651,31 @@ int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
     return 0;
 }
 
-// clipboardWriteAnimatedGIF writes CF_HDROP and registered GIF bytes in one clipboard
-// transaction so animated GIFs stay intact for apps that read either format.
-int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
-                              const unsigned char *gifData, int gifLen) {
+// clipboardWriteFilePaths writes a CF_HDROP payload with a null-separated,
+// double-null-terminated UTF-16 path buffer.
+// Returns 0 on success, negative on error.
+int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
+    return clipboardWriteFilePathsInternal(paths, totalLen, FALSE, 0);
+}
+
+// clipboardWriteFilePathsIfSequence writes CF_HDROP only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteFilePathsIfSequence(const wchar_t *paths, int totalLen, DWORD expectedSeq) {
+    return clipboardWriteFilePathsInternal(paths, totalLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteAnimatedGIFInternal(const wchar_t *paths, int totalLen,
+                                             const unsigned char *gifData, int gifLen,
+                                             BOOL checkSeq, DWORD expectedSeq) {
     if (paths == NULL || totalLen <= 1) {
         return -1;
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -699,16 +731,33 @@ int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
     return 0;
 }
 
-// clipboardWriteImage writes image data to the clipboard in both PNG (registered format) and CF_DIB formats.
-// Returns 0 on success, negative on error.
-int clipboardWriteImage(const unsigned char *pngData, int pngLen,
-                        const unsigned char *dibData, int dibLen) {
+// clipboardWriteAnimatedGIF writes CF_HDROP and registered GIF bytes in one clipboard
+// transaction so animated GIFs stay intact for apps that read either format.
+int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
+                              const unsigned char *gifData, int gifLen) {
+    return clipboardWriteAnimatedGIFInternal(paths, totalLen, gifData, gifLen, FALSE, 0);
+}
+
+// clipboardWriteAnimatedGIFIfSequence writes an animated GIF only if the clipboard
+// sequence still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteAnimatedGIFIfSequence(const wchar_t *paths, int totalLen,
+                                        const unsigned char *gifData, int gifLen,
+                                        DWORD expectedSeq) {
+    return clipboardWriteAnimatedGIFInternal(paths, totalLen, gifData, gifLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteImageInternal(const unsigned char *pngData, int pngLen,
+                                       const unsigned char *dibData, int dibLen,
+                                       BOOL checkSeq, DWORD expectedSeq) {
     if (dibLen <= 0) {
         return -1;  // DIB data is required
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -756,6 +805,21 @@ int clipboardWriteImage(const unsigned char *pngData, int pngLen,
 
     closeClipboardWrite(owner);
     return 0;
+}
+
+// clipboardWriteImage writes image data to the clipboard in both PNG (registered format) and CF_DIB formats.
+// Returns 0 on success, negative on error.
+int clipboardWriteImage(const unsigned char *pngData, int pngLen,
+                        const unsigned char *dibData, int dibLen) {
+    return clipboardWriteImageInternal(pngData, pngLen, dibData, dibLen, FALSE, 0);
+}
+
+// clipboardWriteImageIfSequence writes PNG and CF_DIB only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteImageIfSequence(const unsigned char *pngData, int pngLen,
+                                  const unsigned char *dibData, int dibLen,
+                                  DWORD expectedSeq) {
+    return clipboardWriteImageInternal(pngData, pngLen, dibData, dibLen, TRUE, expectedSeq);
 }
 
 // clipboardGetSequenceNumber returns the current clipboard sequence number.

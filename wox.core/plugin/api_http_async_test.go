@@ -212,3 +212,303 @@ func TestAsyncHttpRequestLifecycleAndStreaming(t *testing.T) {
 	assert.Equal(t, 3, trailingIncompleteUTF8([]byte{'a', 0xF0, 0x9F, 0x8C}))
 	assert.Equal(t, 0, trailingIncompleteUTF8([]byte(fmt.Sprintf("%s", "🌍"))))
 }
+
+func TestAsyncHttpRequestChainingAndCancellation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/step":
+			_, _ = w.Write([]byte("ok:" + r.URL.Query().Get("n")))
+		case "/slow":
+			w.Header().Set("Content-Type", "text/plain")
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("ready"))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+		case "/oversize":
+			w.Header().Set("Content-Type", "text/plain")
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+		}
+	}))
+	defer server.Close()
+
+	inst := sandboxedInstance("http-async-chain-test", []string{"127.0.0.1", "localhost"})
+	api := NewAPI(inst)
+	t.Cleanup(func() { CancelPluginHttpRequests(inst.Metadata.Id) })
+	interactiveCtx := WithInteractiveUserTask(context.Background(), true)
+
+	t.Run("query_bound_chaining_and_release", func(t *testing.T) {
+		store := newQueryResultStore()
+		store.startQuery(context.Background(), Query{SessionId: "s-chain", Id: "q-chain"})
+		queryCtx := store.withQueryResultLifetime(context.Background(), "s-chain", "q-chain")
+
+		secondStartRes := make(chan StartHttpRequestResult, 1)
+		secondStarted := make(chan struct{}, 1)
+		secondCanceled := make(chan StartHttpRequestResult, 1)
+		res1 := api.StartHttpRequest(queryCtx, StartHttpRequestOption{
+			ID:  "q-step-1",
+			URL: server.URL + "/step?n=1",
+			OnEvent: func(cbCtx context.Context, ev HttpRequestEvent) bool {
+				if ev.Type != HttpRequestEventCompleted {
+					return true
+				}
+				res2 := api.StartHttpRequest(cbCtx, StartHttpRequestOption{
+					ID:  "q-step-2",
+					URL: server.URL + "/slow",
+					OnEvent: func(cbCtx2 context.Context, ev2 HttpRequestEvent) bool {
+						if ev2.Type == HttpRequestEventHeaders {
+							secondStarted <- struct{}{}
+						}
+						if ev2.Type == HttpRequestEventCanceled {
+							secondCanceled <- api.StartHttpRequest(cbCtx2, StartHttpRequestOption{
+								URL: server.URL + "/step?n=blocked",
+							})
+						}
+						return true
+					},
+				})
+				secondStartRes <- res2
+				return true
+			},
+		})
+		require.True(t, res1.Success, res1.ErrMsg)
+		select {
+		case res2 := <-secondStartRes:
+			require.True(t, res2.Success, res2.ErrMsg)
+		case <-time.After(3 * time.Second):
+			t.Fatal("chained query-bound request was not initiated")
+		}
+		select {
+		case <-secondStarted:
+		case <-time.After(3 * time.Second):
+			t.Fatal("chained query-bound request did not start")
+		}
+
+		set, ok := store.getQuery("s-chain", "q-chain")
+		require.True(t, ok)
+		set.lifetime.release()
+
+		select {
+		case blocked := <-secondCanceled:
+			assert.False(t, blocked.Success)
+			assert.Equal(t, HttpFetchErrorInvalidOption, blocked.ErrCode)
+		case <-time.After(3 * time.Second):
+			t.Fatal("chained query-bound request was not canceled on query release")
+		}
+
+		afterRelease := api.StartHttpRequest(queryCtx, StartHttpRequestOption{
+			URL: server.URL + "/step?n=stale",
+		})
+		assert.False(t, afterRelease.Success)
+		assert.Equal(t, HttpFetchErrorCanceled, afterRelease.ErrCode)
+	})
+
+	t.Run("detached_chaining_in_wasm_like_callback", func(t *testing.T) {
+		secondStartRes := make(chan StartHttpRequestResult, 1)
+		chainDone := make(chan string, 1)
+		var bodyMu sync.Mutex
+		var chainBody strings.Builder
+		det1 := api.StartHttpRequest(interactiveCtx, StartHttpRequestOption{
+			ID:       "d-step-1",
+			URL:      server.URL + "/step?n=1",
+			Detached: true,
+			OnEvent: func(cbCtx context.Context, ev HttpRequestEvent) bool {
+				if ev.Type != HttpRequestEventCompleted {
+					return true
+				}
+				// WASM httpRequestEvent always carries WithInteractiveUserTask(false).
+				wasmLikeCtx := WithInteractiveUserTask(cbCtx, false)
+				det2 := api.StartHttpRequest(wasmLikeCtx, StartHttpRequestOption{
+					ID:       "d-step-2",
+					URL:      server.URL + "/step?n=2",
+					Detached: true,
+					OnEvent: func(_ context.Context, ev2 HttpRequestEvent) bool {
+						if ev2.Type == HttpRequestEventChunk {
+							bodyMu.Lock()
+							chainBody.WriteString(ev2.Data)
+							bodyMu.Unlock()
+						}
+						if ev2.Type == HttpRequestEventCompleted {
+							bodyMu.Lock()
+							chainDone <- chainBody.String()
+							bodyMu.Unlock()
+						}
+						return true
+					},
+				})
+				secondStartRes <- det2
+				return true
+			},
+		})
+		require.True(t, det1.Success, det1.ErrMsg)
+		select {
+		case det2 := <-secondStartRes:
+			require.True(t, det2.Success, det2.ErrMsg)
+		case <-time.After(3 * time.Second):
+			t.Fatal("chained detached request was not initiated")
+		}
+		select {
+		case body := <-chainDone:
+			assert.Equal(t, "ok:2", body)
+		case <-time.After(3 * time.Second):
+			t.Fatal("chained detached request did not complete")
+		}
+	})
+
+	t.Run("self_cancel_blocks_follow_up", func(t *testing.T) {
+		inHeadersRes := make(chan StartHttpRequestResult, 1)
+		inCanceledRes := make(chan StartHttpRequestResult, 1)
+		scRes := api.StartHttpRequest(interactiveCtx, StartHttpRequestOption{
+			ID:       "d-self-cancel",
+			URL:      server.URL + "/slow",
+			Detached: true,
+			OnEvent: func(cbCtx context.Context, ev HttpRequestEvent) bool {
+				if ev.Type == HttpRequestEventHeaders {
+					api.CancelHttpRequest(cbCtx, CancelHttpRequestOption{ID: "d-self-cancel"})
+					inHeadersRes <- api.StartHttpRequest(cbCtx, StartHttpRequestOption{
+						URL:      server.URL + "/step?n=after-cancel",
+						Detached: true,
+					})
+					return false
+				}
+				if ev.Type == HttpRequestEventCanceled {
+					inCanceledRes <- api.StartHttpRequest(cbCtx, StartHttpRequestOption{
+						URL:      server.URL + "/step?n=in-canceled",
+						Detached: true,
+					})
+				}
+				return true
+			},
+		})
+		require.True(t, scRes.Success, scRes.ErrMsg)
+		select {
+		case inHeaders := <-inHeadersRes:
+			assert.False(t, inHeaders.Success)
+			assert.Equal(t, HttpFetchErrorCanceled, inHeaders.ErrCode)
+		case <-time.After(3 * time.Second):
+			t.Fatal("self-canceled request did not emit headers event")
+		}
+		select {
+		case inCanceled := <-inCanceledRes:
+			assert.False(t, inCanceled.Success)
+			assert.Equal(t, HttpFetchErrorInvalidOption, inCanceled.ErrCode)
+		case <-time.After(3 * time.Second):
+			t.Fatal("self-canceled request did not emit canceled event")
+		}
+	})
+
+	t.Run("full_concurrency_handoff", func(t *testing.T) {
+		var wg sync.WaitGroup
+		wg.Add(httpRequestMaxConcurrent)
+		var handoffMu sync.Mutex
+		var handoffFailures []string
+		for i := 0; i < httpRequestMaxConcurrent; i++ {
+			idx := i
+			r := api.StartHttpRequest(interactiveCtx, StartHttpRequestOption{
+				ID:       fmt.Sprintf("cap-1-%d", idx),
+				URL:      server.URL + fmt.Sprintf("/step?n=a%d", idx),
+				Detached: true,
+				OnEvent: func(cbCtx context.Context, ev HttpRequestEvent) bool {
+					if ev.Type != HttpRequestEventCompleted {
+						return true
+					}
+					next := api.StartHttpRequest(cbCtx, StartHttpRequestOption{
+						ID:       fmt.Sprintf("cap-2-%d", idx),
+						URL:      server.URL + fmt.Sprintf("/step?n=b%d", idx),
+						Detached: true,
+						OnEvent: func(_ context.Context, ev2 HttpRequestEvent) bool {
+							if ev2.Type.IsTerminal() {
+								if ev2.Type != HttpRequestEventCompleted {
+									handoffMu.Lock()
+									handoffFailures = append(handoffFailures, fmt.Sprintf("%d:%s", idx, ev2.ErrMsg))
+									handoffMu.Unlock()
+								}
+								wg.Done()
+							}
+							return true
+						},
+					})
+					if !next.Success {
+						handoffMu.Lock()
+						handoffFailures = append(handoffFailures, fmt.Sprintf("start-%d:%s", idx, next.ErrMsg))
+						handoffMu.Unlock()
+						wg.Done()
+					}
+					return true
+				},
+			})
+			require.True(t, r.Success, r.ErrMsg)
+		}
+		doneCap := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(doneCap)
+		}()
+		select {
+		case <-doneCap:
+		case <-time.After(5 * time.Second):
+			t.Fatal("full-concurrency handoff timed out")
+		}
+		assert.Empty(t, handoffFailures)
+	})
+
+	t.Run("oversize_cleans_up_before_terminal_callback", func(t *testing.T) {
+		var bodyClosedBeforeCallback chan struct{}
+		bodyClosedBeforeCallback = make(chan struct{}, 1)
+		oversizeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			flusher, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
+			if flusher != nil {
+				flusher.Flush()
+			}
+			<-r.Context().Done()
+			select {
+			case bodyClosedBeforeCallback <- struct{}{}:
+			default:
+			}
+		}))
+		defer oversizeServer.Close()
+
+		seenErr := make(chan HttpRequestEvent, 1)
+		closedBeforeCallback := make(chan bool, 1)
+		res := api.StartHttpRequest(interactiveCtx, StartHttpRequestOption{
+			ID:               "oversize-cleanup",
+			URL:              oversizeServer.URL,
+			MaxResponseBytes: 100,
+			Detached:         true,
+			OnEvent: func(_ context.Context, ev HttpRequestEvent) bool {
+				if ev.Type.IsTerminal() {
+					select {
+					case <-bodyClosedBeforeCallback:
+						closedBeforeCallback <- true
+					case <-time.After(500 * time.Millisecond):
+						closedBeforeCallback <- false
+					}
+					seenErr <- ev
+				}
+				return true
+			},
+		})
+		require.True(t, res.Success, res.ErrMsg)
+		select {
+		case ok := <-closedBeforeCallback:
+			assert.True(t, ok, "expected server request context to close before terminal callback finishes")
+		case <-time.After(3 * time.Second):
+			t.Fatal("oversize cleanup check timed out")
+		}
+		select {
+		case ev := <-seenErr:
+			assert.Equal(t, HttpRequestEventFailed, ev.Type)
+			assert.Equal(t, HttpFetchErrorResponseTooLarge, ev.ErrCode)
+		case <-time.After(3 * time.Second):
+			t.Fatal("oversize request did not emit terminal event")
+		}
+	})
+}
