@@ -25,7 +25,8 @@ var (
 	defaultUA           = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
 
 	// fallbackDNSServers are used when the primary DNS resolution fails (e.g., "no such host").
-	fallbackDNSServers = []string{"1.1.1.1:53", "8.8.8.8:53"}
+	fallbackDNSServers       = []string{"1.1.1.1:53", "8.8.8.8:53"}
+	fallbackDNSLookupTimeout = 3 * time.Second
 )
 
 // newRequest creates a new http request with common headers
@@ -304,11 +305,9 @@ func getFallbackHTTPClient(ctx context.Context) *http.Client {
 	}
 
 	fallbackTransport := baseTransport.Clone()
-	fallbackTransport.DialContext = (&net.Dialer{
-		Timeout:   30 * time.Second,
-		KeepAlive: 30 * time.Second,
-		Resolver:  newFallbackResolver(),
-	}).DialContext
+	fallbackTransport.DialContext = func(dialCtx context.Context, networkName, addr string) (net.Conn, error) {
+		return dialWithFallbackDNS(dialCtx, networkName, addr, fallbackDNSServers, fallbackDNSLookupTimeout)
+	}
 
 	return &http.Client{
 		Transport: network.Wrap(fallbackTransport),
@@ -316,25 +315,67 @@ func getFallbackHTTPClient(ctx context.Context) *http.Client {
 	}
 }
 
-func newFallbackResolver() *net.Resolver {
+// newFallbackServerResolver returns a pure-Go resolver pinned to a single fallback DNS server.
+func newFallbackServerResolver(dnsAddr string, dialTimeout time.Duration) *net.Resolver {
 	return &net.Resolver{
 		PreferGo: true,
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			var lastErr error
-			d := net.Dialer{Timeout: 5 * time.Second}
-			for _, dnsAddr := range fallbackDNSServers {
-				conn, err := d.DialContext(ctx, network, dnsAddr)
-				if err == nil {
-					return conn, nil
-				}
-				lastErr = err
-			}
-			if lastErr != nil {
-				return nil, lastErr
-			}
-			return nil, fmt.Errorf("all fallback DNS servers failed")
+		Dial: func(dialCtx context.Context, networkName, _ string) (net.Conn, error) {
+			d := net.Dialer{Timeout: dialTimeout}
+			return d.DialContext(dialCtx, networkName, dnsAddr)
 		},
 	}
+}
+
+// resolveHostWithFallbackDNS queries each DNS server sequentially with its own lookup timeout.
+// Looping inside net.Resolver.Dial does not fail over for UDP because UDP DialContext succeeds
+// without verifying server reachability, so a timed-out first server previously blocked later servers.
+func resolveHostWithFallbackDNS(ctx context.Context, host string, dnsServers []string, perServerTimeout time.Duration) (string, []net.IPAddr, error) {
+	var lastErr error
+	for _, dnsAddr := range dnsServers {
+		if ctx.Err() != nil {
+			if lastErr != nil {
+				return "", nil, lastErr
+			}
+			return "", nil, ctx.Err()
+		}
+
+		serverCtx, cancel := context.WithTimeout(ctx, perServerTimeout)
+		ips, err := newFallbackServerResolver(dnsAddr, perServerTimeout).LookupIPAddr(serverCtx, host)
+		cancel()
+		if err == nil && len(ips) > 0 {
+			return dnsAddr, ips, nil
+		}
+		if err != nil {
+			lastErr = err
+		}
+	}
+	if lastErr != nil {
+		return "", nil, lastErr
+	}
+	return "", nil, fmt.Errorf("all fallback DNS servers failed")
+}
+
+// dialWithFallbackDNS selects a reachable fallback DNS server and delegates dialing to net.Dialer
+// so Go retains native RFC 6555 dual-stack (Happy Eyeballs) connection behavior.
+func dialWithFallbackDNS(ctx context.Context, networkName, addr string, dnsServers []string, perServerTimeout time.Duration) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil || net.ParseIP(host) != nil {
+		return (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext(ctx, networkName, addr)
+	}
+
+	dnsAddr, _, err := resolveHostWithFallbackDNS(ctx, host, dnsServers, perServerTimeout)
+	if err != nil {
+		return nil, err
+	}
+
+	return (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Resolver:  newFallbackServerResolver(dnsAddr, perServerTimeout),
+	}).DialContext(ctx, networkName, addr)
 }
 
 func httpDownloadWithClient(ctx context.Context, req *http.Request, dest string, progressCallback func(downloaded int64, total int64), client *http.Client, allowFallback bool) (resultErr error) {

@@ -217,20 +217,37 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 		}
 	}
 
-	updateInfo := updater.GetUpdateInfo()
+	return doctorCheckResultForUpdateInfo(ctx, updater.GetUpdateInfo())
+}
+
+// doctorCheckResultForUpdateInfo converts updater state into a Doctor check result.
+// Transient manifest fetch errors stay visible as warnings in Doctor without blocking the launcher toolbar.
+func doctorCheckResultForUpdateInfo(ctx context.Context, updateInfo updater.UpdateInfo) DoctorCheckResult {
 	if updateInfo.Status == updater.UpdateStatusError || updateInfo.UpdateError != nil {
 		description := i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version_update_error")
 		if updateInfo.UpdateError != nil {
 			description = updateInfo.UpdateError.Error()
 		}
+		passed := false
+		severity := DoctorCheckSeverityDefault
+		if updateInfo.ManifestFetchFailed {
+			passed = true
+			severity = DoctorCheckSeverityWarning
+		}
 
 		return DoctorCheckResult{
-			Name:        i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version"),
-			Type:        DoctorCheckUpdate,
-			Passed:      false,
-			Description: description,
-			ActionName:  "",
+			Name:                   i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version"),
+			Type:                   DoctorCheckUpdate,
+			Passed:                 passed,
+			Severity:               severity,
+			Description:            description,
+			ActionName:             i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_doctor_go_to_update"),
+			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext ActionContext) {
+				GetPluginManager().GetUI().ChangeQuery(ctx, common.PlainQuery{
+					QueryType: QueryTypeInput,
+					QueryText: "update ",
+				})
 			},
 		}
 	}

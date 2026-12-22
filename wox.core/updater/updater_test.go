@@ -4,10 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+	"wox/network"
 	"wox/setting"
+	"wox/util"
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/stretchr/testify/assert"
@@ -58,27 +64,29 @@ func TestBuildUpdateInfoBetaChannelAcceptsStableManifest(t *testing.T) {
 }
 
 func TestResetCurrentUpdateInfoWhenReleaseChannelChanges(t *testing.T) {
-	original := currentUpdateInfo
+	original := getCurrentUpdateInfo()
 	defer func() {
-		currentUpdateInfo = original
+		setCurrentUpdateInfo(original)
 	}()
 
-	currentUpdateInfo = UpdateInfo{
+	setCurrentUpdateInfo(UpdateInfo{
 		ReleaseChannel: string(setting.ReleaseChannelStable),
 		Status:         UpdateStatusReady,
 		HasUpdate:      true,
 		DownloadedPath: "/tmp/wox-2.2.0",
-	}
+	})
 
 	resetCurrentUpdateInfoForReleaseChannel(setting.ReleaseChannelStable)
-	assert.Equal(t, UpdateStatusReady, currentUpdateInfo.Status)
-	assert.Equal(t, "/tmp/wox-2.2.0", currentUpdateInfo.DownloadedPath)
+	got := getCurrentUpdateInfo()
+	assert.Equal(t, UpdateStatusReady, got.Status)
+	assert.Equal(t, "/tmp/wox-2.2.0", got.DownloadedPath)
 
 	resetCurrentUpdateInfoForReleaseChannel(setting.ReleaseChannelBeta)
-	assert.Equal(t, string(setting.ReleaseChannelBeta), currentUpdateInfo.ReleaseChannel)
-	assert.Equal(t, UpdateStatusNone, currentUpdateInfo.Status)
-	assert.False(t, currentUpdateInfo.HasUpdate)
-	assert.Empty(t, currentUpdateInfo.DownloadedPath)
+	got = getCurrentUpdateInfo()
+	assert.Equal(t, string(setting.ReleaseChannelBeta), got.ReleaseChannel)
+	assert.Equal(t, UpdateStatusNone, got.Status)
+	assert.False(t, got.HasUpdate)
+	assert.Empty(t, got.DownloadedPath)
 }
 
 func TestRemoveBackupFile(t *testing.T) {
@@ -215,9 +223,10 @@ func testVersionManifest(version string) VersionManifest {
 func TestUpdatePreviewRecoversManifestFailure(t *testing.T) {
 	ctx := context.Background()
 	failed := parseLatestVersion(ctx, setting.ReleaseChannelBeta, func(context.Context, setting.ReleaseChannel) (VersionManifest, error) {
-		return VersionManifest{}, errors.New("network unreachable")
+		return VersionManifest{}, &net.DNSError{Err: "network unreachable", Name: "raw.githubusercontent.com"}
 	})
 	assert.Error(t, failed.UpdateError)
+	assert.True(t, failed.ManifestFetchFailed)
 	preview := failed
 	var requests []setting.ReleaseChannel
 	versions := getUpdateChannelVersions(ctx, &preview, func(_ context.Context, channel setting.ReleaseChannel) (VersionManifest, error) {
@@ -230,6 +239,7 @@ func TestUpdatePreviewRecoversManifestFailure(t *testing.T) {
 	assert.Equal(t, []setting.ReleaseChannel{setting.ReleaseChannelStable, setting.ReleaseChannelBeta}, requests)
 	assert.Len(t, versions, 2)
 	assert.NoError(t, preview.UpdateError)
+	assert.False(t, preview.ManifestFetchFailed)
 	assert.Equal(t, UpdateStatusAvailable, preview.Status)
 	assert.Equal(t, "999.0.0-beta.1", preview.LatestVersion)
 	assert.Equal(t, "release notes", preview.ReleaseNotes)
@@ -253,4 +263,174 @@ func TestUpdatePreviewPreservesDownloadError(t *testing.T) {
 		return testVersionManifest(CURRENT_VERSION), nil
 	})
 	assert.Equal(t, failed, preview)
+}
+
+// TestRecoverManifestFetchFailureSyncsGlobalState ensures preview recovery clears matching manifest errors without clobbering other states.
+func TestRecoverManifestFetchFailureSyncsGlobalState(t *testing.T) {
+	original := getCurrentUpdateInfo()
+	defer func() {
+		setCurrentUpdateInfo(original)
+	}()
+
+	failed := UpdateInfo{
+		ReleaseChannel:      string(setting.ReleaseChannelBeta),
+		Status:              UpdateStatusError,
+		UpdateError:         errors.New("dns timeout"),
+		ManifestFetchFailed: true,
+	}
+	recovered := UpdateInfo{
+		ReleaseChannel: string(setting.ReleaseChannelBeta),
+		Status:         UpdateStatusAvailable,
+		LatestVersion:  "999.0.0-beta.1",
+		HasUpdate:      true,
+	}
+
+	setCurrentUpdateInfo(failed)
+	assert.True(t, recoverManifestFetchFailure(recovered))
+	assert.Equal(t, recovered, getCurrentUpdateInfo())
+
+	// Channel mismatch must not overwrite.
+	setCurrentUpdateInfo(failed)
+	wrongChannel := recovered
+	wrongChannel.ReleaseChannel = string(setting.ReleaseChannelStable)
+	assert.False(t, recoverManifestFetchFailure(wrongChannel))
+	assert.Equal(t, failed, getCurrentUpdateInfo())
+
+	// Active download, ready, and non-manifest error states must not be overwritten.
+	for _, preserved := range []UpdateInfo{
+		{ReleaseChannel: string(setting.ReleaseChannelBeta), Status: UpdateStatusDownloading},
+		{ReleaseChannel: string(setting.ReleaseChannelBeta), Status: UpdateStatusReady, DownloadedPath: "/tmp/wox.exe"},
+		{ReleaseChannel: string(setting.ReleaseChannelBeta), Status: UpdateStatusError, UpdateError: errors.New("checksum mismatch")},
+	} {
+		setCurrentUpdateInfo(preserved)
+		assert.False(t, recoverManifestFetchFailure(recovered))
+		assert.Equal(t, preserved, getCurrentUpdateInfo())
+	}
+}
+
+// TestNextAutoUpdateCheckDelay verifies retry backoff on manifest failures and resets on recovery or offline mode.
+func TestNextAutoUpdateCheckDelay(t *testing.T) {
+	manifestErr := UpdateInfo{Status: UpdateStatusError, ManifestFetchFailed: true}
+
+	delay, failures := nextAutoUpdateCheckDelay(manifestErr, false, 0)
+	assert.Equal(t, 30*time.Second, delay)
+	assert.Equal(t, 1, failures)
+
+	delay, failures = nextAutoUpdateCheckDelay(manifestErr, false, failures)
+	assert.Equal(t, 2*time.Minute, delay)
+	assert.Equal(t, 2, failures)
+
+	delay, failures = nextAutoUpdateCheckDelay(manifestErr, false, failures)
+	assert.Equal(t, 10*time.Minute, delay)
+	assert.Equal(t, 3, failures)
+
+	delay, failures = nextAutoUpdateCheckDelay(manifestErr, false, failures)
+	assert.Equal(t, 30*time.Minute, delay)
+	assert.Equal(t, 4, failures)
+
+	delay, failures = nextAutoUpdateCheckDelay(manifestErr, false, failures)
+	assert.Equal(t, autoUpdateCheckInterval, delay)
+	assert.Equal(t, 4, failures)
+
+	// Recovery resets backoff.
+	delay, failures = nextAutoUpdateCheckDelay(UpdateInfo{Status: UpdateStatusNone}, false, failures)
+	assert.Equal(t, autoUpdateCheckInterval, delay)
+	assert.Equal(t, 0, failures)
+
+	// Offline mode pauses fast retries and resets backoff.
+	delay, failures = nextAutoUpdateCheckDelay(manifestErr, true, 2)
+	assert.Equal(t, autoUpdateCheckInterval, delay)
+	assert.Equal(t, 0, failures)
+}
+
+// TestParseLatestVersionClassifiesManifestErrors ensures only transient network or upstream errors set ManifestFetchFailed.
+func TestParseLatestVersionClassifiesManifestErrors(t *testing.T) {
+	ctx := context.Background()
+
+	transientCases := []struct {
+		name string
+		err  error
+	}{
+		{name: "dns error", err: &net.DNSError{Err: "i/o timeout", Name: "raw.githubusercontent.com", IsTimeout: true}},
+		{name: "http 503", err: &util.HTTPStatusError{Method: http.MethodGet, URL: "https://example.com", StatusCode: http.StatusServiceUnavailable}},
+		{name: "http 429", err: &util.HTTPStatusError{Method: http.MethodGet, URL: "https://example.com", StatusCode: http.StatusTooManyRequests}},
+		{name: "deadline exceeded", err: context.DeadlineExceeded},
+	}
+	for _, tc := range transientCases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := parseLatestVersion(ctx, setting.ReleaseChannelBeta, func(context.Context, setting.ReleaseChannel) (VersionManifest, error) {
+				return VersionManifest{}, tc.err
+			})
+			assert.Equal(t, UpdateStatusError, info.Status)
+			assert.True(t, info.ManifestFetchFailed)
+		})
+	}
+
+	nonTransientCases := []struct {
+		name string
+		err  error
+	}{
+		{name: "unmarshal error", err: errors.New("failed to unmarshal version manifest: invalid character")},
+		{name: "http 404", err: &util.HTTPStatusError{Method: http.MethodGet, URL: "https://example.com", StatusCode: http.StatusNotFound}},
+		{name: "offline error", err: network.ErrOffline},
+		{name: "canceled url error", err: &url.Error{Op: "Get", URL: "https://example.com", Err: context.Canceled}},
+	}
+	for _, tc := range nonTransientCases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := parseLatestVersion(ctx, setting.ReleaseChannelBeta, func(context.Context, setting.ReleaseChannel) (VersionManifest, error) {
+				return VersionManifest{}, tc.err
+			})
+			assert.Equal(t, UpdateStatusError, info.Status)
+			assert.False(t, info.ManifestFetchFailed)
+		})
+	}
+}
+
+// TestUpdateDownloadStateIgnoresStaleChannelOrVersion protects new channel/version state from stale download completions.
+func TestUpdateDownloadStateIgnoresStaleChannelOrVersion(t *testing.T) {
+	original := getCurrentUpdateInfo()
+	defer func() {
+		setCurrentUpdateInfo(original)
+	}()
+
+	betaSnapshot := UpdateInfo{
+		ReleaseChannel: string(setting.ReleaseChannelBeta),
+		LatestVersion:  "2.6.0-beta.1",
+		DownloadUrl:    "https://example.com/wox-beta.exe",
+		Checksum:       "beta-md5",
+		Status:         UpdateStatusDownloading,
+	}
+
+	// Matching target applies update.
+	setCurrentUpdateInfo(betaSnapshot)
+	updated, applied := updateDownloadState(betaSnapshot, func(current *UpdateInfo) {
+		current.Status = UpdateStatusReady
+		current.DownloadedPath = "/tmp/wox-beta.exe"
+	})
+	assert.True(t, applied)
+	assert.Equal(t, UpdateStatusReady, updated.Status)
+	assert.Equal(t, "/tmp/wox-beta.exe", getCurrentUpdateInfo().DownloadedPath)
+
+	// After switching channels, stale beta download completion must be ignored.
+	setCurrentUpdateInfo(betaSnapshot)
+	ResetUpdateInfoForReleaseChannel(setting.ReleaseChannelStable)
+	stableState := getCurrentUpdateInfo()
+	_, applied = updateDownloadState(betaSnapshot, func(current *UpdateInfo) {
+		current.Status = UpdateStatusReady
+		current.DownloadedPath = "/tmp/wox-beta.exe"
+	})
+	assert.False(t, applied)
+	assert.Equal(t, stableState, getCurrentUpdateInfo())
+
+	// After a newer version/URL replaces the target on the same channel, stale completion must be ignored.
+	newerBeta := betaSnapshot
+	newerBeta.LatestVersion = "2.6.0-beta.2"
+	newerBeta.DownloadUrl = "https://example.com/wox-beta-2.exe"
+	setCurrentUpdateInfo(newerBeta)
+	_, applied = updateDownloadState(betaSnapshot, func(current *UpdateInfo) {
+		current.Status = UpdateStatusReady
+		current.DownloadedPath = "/tmp/wox-beta.exe"
+	})
+	assert.False(t, applied)
+	assert.Equal(t, newerBeta, getCurrentUpdateInfo())
 }

@@ -8,9 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"wox/network"
 	"wox/setting"
@@ -31,7 +35,18 @@ const (
 	UpdateStatusError       UpdateStatus = "error"       // Error occurred during update
 )
 
-var currentUpdateInfo = UpdateInfo{Status: UpdateStatusNone} // global variable to store update info
+var (
+	updateInfoMu      sync.RWMutex
+	currentUpdateInfo = UpdateInfo{Status: UpdateStatusNone} // global variable to store update info
+
+	autoUpdateCheckInterval      = 6 * time.Hour
+	autoUpdateManifestRetryDelay = []time.Duration{
+		30 * time.Second,
+		2 * time.Minute,
+		10 * time.Minute,
+		30 * time.Minute,
+	}
+)
 
 const stableVersionManifestUrl = "https://raw.githubusercontent.com/Wox-launcher/Wox/master/updater.json"
 const betaVersionManifestUrl = "https://raw.githubusercontent.com/Wox-launcher/Wox/master/updater.beta.json"
@@ -67,9 +82,10 @@ type UpdateInfo struct {
 	Checksum              string // Checksum for verification
 	Status                UpdateStatus
 	UpdateError           error
-	manifestFetchFailed   bool
-	DownloadedPath        string
-	HasUpdate             bool // Whether there is an update available
+	// ManifestFetchFailed marks transient network or upstream errors while fetching the remote version manifest (not manifest format, download, or checksum errors).
+	ManifestFetchFailed bool
+	DownloadedPath      string
+	HasUpdate           bool // Whether there is an update available
 }
 
 type versionManifestJSON struct {
@@ -232,6 +248,89 @@ func removeBackupFile(path string) error {
 	return nil
 }
 
+// getCurrentUpdateInfo returns a copy of the current global update state.
+func getCurrentUpdateInfo() UpdateInfo {
+	updateInfoMu.RLock()
+	defer updateInfoMu.RUnlock()
+	return currentUpdateInfo
+}
+
+// setCurrentUpdateInfo replaces the global update state.
+func setCurrentUpdateInfo(info UpdateInfo) {
+	updateInfoMu.Lock()
+	defer updateInfoMu.Unlock()
+	currentUpdateInfo = info
+}
+
+// updateCurrentUpdateInfo applies a state transition under updateInfoMu and returns the updated snapshot.
+func updateCurrentUpdateInfo(fn func(*UpdateInfo)) UpdateInfo {
+	updateInfoMu.Lock()
+	defer updateInfoMu.Unlock()
+	fn(&currentUpdateInfo)
+	return currentUpdateInfo
+}
+
+// sameDownloadTarget reports whether current still represents the same release target as snapshot.
+func sameDownloadTarget(current, snapshot UpdateInfo) bool {
+	return current.ReleaseChannel == snapshot.ReleaseChannel &&
+		current.LatestVersion == snapshot.LatestVersion &&
+		current.DownloadUrl == snapshot.DownloadUrl &&
+		current.Checksum == snapshot.Checksum
+}
+
+// updateDownloadState mutates currentUpdateInfo only when it still matches the download task's target.
+func updateDownloadState(snapshot UpdateInfo, fn func(*UpdateInfo)) (UpdateInfo, bool) {
+	updateInfoMu.Lock()
+	defer updateInfoMu.Unlock()
+	if !sameDownloadTarget(currentUpdateInfo, snapshot) {
+		return currentUpdateInfo, false
+	}
+	fn(&currentUpdateInfo)
+	return currentUpdateInfo, true
+}
+
+// isTransientManifestError identifies temporary network or upstream failures that should retry quietly in the background.
+func isTransientManifestError(err error) bool {
+	if err == nil || errors.Is(err, network.ErrOffline) {
+		return false
+	}
+	var statusErr *util.HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode >= 500
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return !errors.Is(urlErr, context.Canceled) && !errors.Is(urlErr, network.ErrOffline)
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+}
+
+// recoverManifestFetchFailure clears a global manifest-fetch error when a later preview lookup succeeds for the same channel.
+func recoverManifestFetchFailure(recovered UpdateInfo) bool {
+	updateInfoMu.Lock()
+	defer updateInfoMu.Unlock()
+	if !currentUpdateInfo.ManifestFetchFailed || currentUpdateInfo.ReleaseChannel != recovered.ReleaseChannel {
+		return false
+	}
+	currentUpdateInfo = recovered
+	return true
+}
+
+// nextAutoUpdateCheckDelay computes the next background update check delay with backoff for manifest fetch failures.
+func nextAutoUpdateCheckDelay(info UpdateInfo, offline bool, consecutiveManifestFailures int) (time.Duration, int) {
+	if offline || !info.ManifestFetchFailed {
+		return autoUpdateCheckInterval, 0
+	}
+	if consecutiveManifestFailures < len(autoUpdateManifestRetryDelay) {
+		return autoUpdateManifestRetryDelay[consecutiveManifestFailures], consecutiveManifestFailures + 1
+	}
+	return autoUpdateCheckInterval, consecutiveManifestFailures
+}
+
 // StartAutoUpdateChecker starts a background task that periodically checks for updates
 func StartAutoUpdateChecker(ctx context.Context) {
 	if ManagedUpdateCommand() != "" {
@@ -240,9 +339,18 @@ func StartAutoUpdateChecker(ctx context.Context) {
 	}
 	util.Go(ctx, "auto-update-checker", func() {
 		newCtx := util.NewTraceContext()
-		CheckForUpdatesWithCallback(newCtx, nil)
-		for range time.NewTicker(time.Hour * 6).C {
+		consecutiveManifestFailures := 0
+		for {
 			CheckForUpdatesWithCallback(newCtx, nil)
+			var delay time.Duration
+			delay, consecutiveManifestFailures = nextAutoUpdateCheckDelay(GetUpdateInfo(), network.IsOffline(), consecutiveManifestFailures)
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 		}
 	})
 }
@@ -284,60 +392,75 @@ func CheckForUpdatesWithCallback(ctx context.Context, callback UpdateInfoCallbac
 
 	if woxSetting != nil && !woxSetting.EnableAutoUpdate.Get() {
 		util.GetLogger().Info(ctx, "auto update is disabled, skipping")
-		currentUpdateInfo = UpdateInfo{
+		info := UpdateInfo{
 			CurrentVersion: CURRENT_VERSION,
 			ReleaseChannel: string(setting.NormalizeReleaseChannel(string(releaseChannel))),
 			Status:         UpdateStatusNone,
 			HasUpdate:      false,
 		}
+		setCurrentUpdateInfo(info)
 		if callback != nil {
-			callback(currentUpdateInfo)
+			callback(info)
 		}
 		return
 	}
 
-	if currentUpdateInfo.Status == UpdateStatusDownloading {
+	info := getCurrentUpdateInfo()
+	if info.Status == UpdateStatusDownloading {
 		util.GetLogger().Info(ctx, "update is downloading, skipping")
 		if callback != nil {
-			callback(currentUpdateInfo)
+			callback(info)
 		}
 		return
 	}
 
-	if currentUpdateInfo.Status == UpdateStatusReady && currentUpdateInfo.DownloadedPath != "" {
+	if info.Status == UpdateStatusReady && info.DownloadedPath != "" {
 		util.GetLogger().Info(ctx, "update is ready to install, skipping")
 		if callback != nil {
-			callback(currentUpdateInfo)
+			callback(info)
 		}
 		return
 	}
 
-	currentUpdateInfo = parseLatestVersion(ctx, releaseChannel, getLatestVersion)
+	parsed := parseLatestVersion(ctx, releaseChannel, getLatestVersion)
+	normalizedChannel := string(setting.NormalizeReleaseChannel(string(releaseChannel)))
+	info = updateCurrentUpdateInfo(func(current *UpdateInfo) {
+		// Do not overwrite if a concurrent channel switch or download transition happened while fetching the manifest.
+		if current.ReleaseChannel != "" && current.ReleaseChannel != normalizedChannel {
+			return
+		}
+		if current.Status == UpdateStatusDownloading || (current.Status == UpdateStatusReady && current.DownloadedPath != "") {
+			return
+		}
+		*current = parsed
+	})
 	if callback != nil {
-		callback(currentUpdateInfo)
+		callback(info)
 	}
-	if !currentUpdateInfo.HasUpdate {
+	if !info.HasUpdate || info.Status == UpdateStatusDownloading || (info.Status == UpdateStatusReady && info.DownloadedPath != "") {
 		util.GetLogger().Info(ctx, "no update available, skipping")
 		return
 	}
 
-	downloadUpdate(ctx, callback)
+	downloadUpdate(ctx, info, callback)
 }
 
 func resetCurrentUpdateInfoForReleaseChannel(releaseChannel setting.ReleaseChannel) {
 	normalizedChannel := setting.NormalizeReleaseChannel(string(releaseChannel))
-	if currentUpdateInfo.ReleaseChannel == "" {
-		currentUpdateInfo.ReleaseChannel = string(normalizedChannel)
-		return
-	}
-	if currentUpdateInfo.ReleaseChannel == string(normalizedChannel) {
-		return
-	}
+	updateCurrentUpdateInfo(func(current *UpdateInfo) {
+		if current.ReleaseChannel == "" {
+			current.ReleaseChannel = string(normalizedChannel)
+			return
+		}
+		if current.ReleaseChannel == string(normalizedChannel) {
+			return
+		}
 
-	currentUpdateInfo = UpdateInfo{
-		ReleaseChannel: string(normalizedChannel),
-		Status:         UpdateStatusNone,
-	}
+		*current = UpdateInfo{
+			ReleaseChannel: string(normalizedChannel),
+			Status:         UpdateStatusNone,
+		}
+	})
 }
 
 // ResetUpdateInfoForReleaseChannel clears cached update state after a user switches release channels.
@@ -354,7 +477,7 @@ func parseLatestVersion(ctx context.Context, releaseChannel setting.ReleaseChann
 			ReleaseChannel:      string(setting.NormalizeReleaseChannel(string(releaseChannel))),
 			Status:              UpdateStatusError,
 			UpdateError:         err,
-			manifestFetchFailed: true,
+			ManifestFetchFailed: isTransientManifestError(err),
 		}
 	}
 
@@ -485,7 +608,7 @@ func getUpdateChannelVersions(ctx context.Context, preview *UpdateInfo, fetchMan
 			continue
 		}
 
-		if preview != nil && preview.manifestFetchFailed && preview.ReleaseChannel == channelVersion.Channel {
+		if preview != nil && preview.ManifestFetchFailed && preview.ReleaseChannel == channelVersion.Channel {
 			*preview = buildUpdateInfoFromManifest(ctx, CURRENT_VERSION, normalizedChannel, manifest)
 		}
 		channelVersion.LatestVersion = latestVersion.String()
@@ -503,7 +626,11 @@ func GetUpdatePreview(ctx context.Context, channel setting.ReleaseChannel) (Upda
 	if ManagedUpdateCommand() != "" || network.IsOffline() {
 		return info, nil
 	}
+	wasManifestFetchFailed := info.ManifestFetchFailed
 	versions := getUpdateChannelVersions(ctx, &info, getLatestVersion)
+	if wasManifestFetchFailed && !info.ManifestFetchFailed {
+		recoverManifestFetchFailure(info)
+	}
 	return info, versions
 }
 
@@ -535,7 +662,7 @@ func GetUpdateInfo() UpdateInfo {
 	if ManagedUpdateCommand() != "" {
 		return UpdateInfo{CurrentVersion: CURRENT_VERSION, Status: UpdateStatusNone}
 	}
-	return currentUpdateInfo
+	return getCurrentUpdateInfo()
 }
 
 // ManagedUpdateCommand returns the package-manager command when Wox cannot
@@ -547,19 +674,19 @@ func ManagedUpdateCommand() string {
 	return ""
 }
 
-func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
-	if currentUpdateInfo.DownloadUrl == "" {
+func downloadUpdate(ctx context.Context, snapshot UpdateInfo, callback UpdateInfoCallback) {
+	if snapshot.DownloadUrl == "" {
 		util.GetLogger().Error(ctx, "no download URL provided")
 		return
 	}
 
-	if currentUpdateInfo.Checksum == "" {
+	if snapshot.Checksum == "" {
 		util.GetLogger().Error(ctx, "no checksum provided")
 		return
 	}
 
 	// Check if the same version has already been downloaded
-	fileName := fmt.Sprintf("wox-%s", currentUpdateInfo.LatestVersion)
+	fileName := fmt.Sprintf("wox-%s", snapshot.LatestVersion)
 	if util.IsWindows() {
 		fileName += ".exe"
 	} else if util.IsMacOS() {
@@ -571,13 +698,19 @@ func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
 	if _, err := os.Stat(downloadPath); err == nil {
 		util.GetLogger().Info(ctx, "found existing downloaded update, verifying checksum")
 		fileChecksum, checksumErr := calculateFileChecksum(downloadPath)
-		if checksumErr == nil && fileChecksum == currentUpdateInfo.Checksum {
+		if checksumErr == nil && fileChecksum == snapshot.Checksum {
 			// Checksum matches, mark as ready to install
-			currentUpdateInfo.Status = UpdateStatusReady
-			currentUpdateInfo.DownloadedPath = downloadPath
+			info, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+				current.Status = UpdateStatusReady
+				current.DownloadedPath = downloadPath
+			})
+			if !applied {
+				util.GetLogger().Info(ctx, "update target changed before marking existing update ready, skipping")
+				return
+			}
 			util.GetLogger().Info(ctx, "existing update verified and ready to install")
 			if callback != nil {
-				callback(currentUpdateInfo)
+				callback(info)
 			}
 			return
 		} else {
@@ -587,20 +720,32 @@ func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
 		}
 	}
 
-	currentUpdateInfo.Status = UpdateStatusDownloading
+	info, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+		current.Status = UpdateStatusDownloading
+	})
+	if !applied {
+		util.GetLogger().Info(ctx, "update target changed before starting download, skipping")
+		return
+	}
 	if callback != nil {
-		callback(currentUpdateInfo)
+		callback(info)
 	}
 
 	util.Go(ctx, "download-update", func() {
 		util.GetLogger().Info(ctx, fmt.Sprintf("downloading update to %s", diagnostic.PathKind(downloadPath)))
-		err := util.HttpDownload(ctx, currentUpdateInfo.DownloadUrl, downloadPath)
+		err := util.HttpDownload(ctx, snapshot.DownloadUrl, downloadPath)
 		if err != nil {
-			currentUpdateInfo.Status = UpdateStatusError
-			currentUpdateInfo.UpdateError = fmt.Errorf("failed to download update: %w", err)
+			updated, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+				current.Status = UpdateStatusError
+				current.UpdateError = fmt.Errorf("failed to download update: %w", err)
+			})
+			if !applied {
+				util.GetLogger().Info(ctx, "update target changed during failed download, ignoring stale error")
+				return
+			}
 			util.GetLogger().Error(ctx, fmt.Sprintf("failed to download update: %s", diagnostic.ErrorKind(err)))
 			if callback != nil {
-				callback(currentUpdateInfo)
+				callback(updated)
 			}
 			return
 		}
@@ -608,29 +753,47 @@ func downloadUpdate(ctx context.Context, callback UpdateInfoCallback) {
 		util.GetLogger().Info(ctx, "verifying checksum")
 		fileChecksum, checksumErr := calculateFileChecksum(downloadPath)
 		if checksumErr != nil {
-			currentUpdateInfo.Status = UpdateStatusError
-			currentUpdateInfo.UpdateError = fmt.Errorf("failed to calculate checksum: %w", checksumErr)
+			updated, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+				current.Status = UpdateStatusError
+				current.UpdateError = fmt.Errorf("failed to calculate checksum: %w", checksumErr)
+			})
+			if !applied {
+				util.GetLogger().Info(ctx, "update target changed during checksum failure, ignoring stale error")
+				return
+			}
 			if callback != nil {
-				callback(currentUpdateInfo)
+				callback(updated)
 			}
 			return
 		}
-		if fileChecksum != currentUpdateInfo.Checksum {
-			currentUpdateInfo.Status = UpdateStatusError
-			currentUpdateInfo.UpdateError = fmt.Errorf("checksum verification failed: expected %s, got %s", currentUpdateInfo.Checksum, fileChecksum)
+		if fileChecksum != snapshot.Checksum {
 			// Remove the invalid file
 			os.Remove(downloadPath)
+			updated, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+				current.Status = UpdateStatusError
+				current.UpdateError = fmt.Errorf("checksum verification failed: expected %s, got %s", snapshot.Checksum, fileChecksum)
+			})
+			if !applied {
+				util.GetLogger().Info(ctx, "update target changed during checksum mismatch, ignoring stale error")
+				return
+			}
 			if callback != nil {
-				callback(currentUpdateInfo)
+				callback(updated)
 			}
 			return
 		}
 		util.GetLogger().Info(ctx, "checksum verification passed")
 
-		currentUpdateInfo.Status = UpdateStatusReady
-		currentUpdateInfo.DownloadedPath = downloadPath
+		updated, applied := updateDownloadState(snapshot, func(current *UpdateInfo) {
+			current.Status = UpdateStatusReady
+			current.DownloadedPath = downloadPath
+		})
+		if !applied {
+			util.GetLogger().Info(ctx, "update target changed after download completed, ignoring stale ready state")
+			return
+		}
 		if callback != nil {
-			callback(currentUpdateInfo)
+			callback(updated)
 		}
 
 		util.GetLogger().Info(ctx, "update downloaded and ready to install")
@@ -645,10 +808,11 @@ func ApplyUpdate(ctx context.Context, progress ApplyUpdateProgressCallback) erro
 	}
 	util.GetLogger().Info(ctx, "start applying update")
 
-	if currentUpdateInfo.Status != UpdateStatusReady || currentUpdateInfo.DownloadedPath == "" {
+	info := getCurrentUpdateInfo()
+	if info.Status != UpdateStatusReady || info.DownloadedPath == "" {
 		return errors.New("no update ready to apply")
 	}
-	newPath := currentUpdateInfo.DownloadedPath
+	newPath := info.DownloadedPath
 
 	reportApplyProgress(progress, ApplyUpdateStagePreparing)
 
