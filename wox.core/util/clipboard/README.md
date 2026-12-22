@@ -28,6 +28,12 @@ before normal process exit. Windows eager formats need no dispatcher. The
 clipboard package never calls a UI-specific native symbol or stores a UI window type.
 
 The history watcher captures one immutable image payload per clipboard change.
+Before reading any payload, the watcher drops changes carrying OS-level
+sensitive/transient markers (macOS `org.nspasteboard.ConcealedType` /
+`org.nspasteboard.TransientType`, Windows
+`ExcludeClipboardContentFromMonitorProcessing` / `CanIncludeInClipboardHistory=0`,
+and Linux `x-kde-passwordManagerHint`), while direct `Read*` calls remain
+available for explicit paste and restore operations.
 Images of at least one million pixels go through `--internal-helper clipboard-history-image`
 on macOS, Windows and Linux. The helper decodes a staged file, hashes the pixels,
 and writes the full PNG, preview, icon and Windows DIB cache. The launcher owns

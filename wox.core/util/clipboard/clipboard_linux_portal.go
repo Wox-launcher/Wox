@@ -274,6 +274,15 @@ func portalIsChanged() bool {
 	return changed
 }
 
+func portalIsSensitive() bool {
+	linuxPortalMu.Lock()
+	defer linuxPortalMu.Unlock()
+	if !linuxClipboardPortal.initialized || linuxClipboardPortal.ownsSelection {
+		return false
+	}
+	return isLinuxSensitiveMimeTypes(linuxClipboardPortal.latest.mimeTypes)
+}
+
 func portalWatchSnapshot() string {
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()

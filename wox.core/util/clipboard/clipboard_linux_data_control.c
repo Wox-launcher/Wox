@@ -171,6 +171,18 @@ static const struct wl_registry_listener wox_data_control_registry_listener = {
     .global_remove = wox_data_control_registry_global_remove,
 };
 
+static int wox_data_control_offer_is_sensitive(const WoxDataControlOffer *offer) {
+    if (offer == NULL) {
+        return 0;
+    }
+    for (size_t i = 0; i < offer->mime_count; i++) {
+        if (strcasecmp(offer->mime_types[i], "x-kde-passwordManagerHint") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static const char *wox_data_control_choose_mime(const WoxDataControlOffer *offer) {
     static const char *preferred[] = {
         "text/uri-list",
@@ -315,43 +327,69 @@ static void wox_data_control_state_destroy(WoxDataControlState *state) {
     }
 }
 
-int wox_data_control_read(WoxDataControlReadResult *result) {
-    memset(result, 0, sizeof(*result));
-    WoxDataControlState state = {0};
-
-    state.display = wl_display_connect(NULL);
-    if (state.display == NULL) {
+// wox_data_control_connect_selection opens a short-lived Wayland connection and
+// populates state->selection via ext-data-control-v1. Returns 0 on success.
+static int wox_data_control_connect_selection(WoxDataControlState *state, WoxDataControlReadResult *result) {
+    state->display = wl_display_connect(NULL);
+    if (state->display == NULL) {
         wox_data_control_set_error(result, "failed to connect to the Wayland display");
         return -1;
     }
-    state.registry = wl_display_get_registry(state.display);
-    wl_registry_add_listener(state.registry, &wox_data_control_registry_listener, &state);
-    if (wl_display_roundtrip(state.display) < 0) {
+    state->registry = wl_display_get_registry(state->display);
+    wl_registry_add_listener(state->registry, &wox_data_control_registry_listener, state);
+    if (wl_display_roundtrip(state->display) < 0) {
         wox_data_control_set_error(result, "failed to enumerate Wayland globals");
-        wox_data_control_state_destroy(&state);
         return -1;
     }
-    if (state.manager == NULL) {
+    if (state->manager == NULL) {
         wox_data_control_set_error(result, "ext-data-control-v1 is not available");
-        wox_data_control_state_destroy(&state);
         return -1;
     }
-    if (state.seat == NULL) {
+    if (state->seat == NULL) {
         wox_data_control_set_error(result, "Wayland seat is not available");
-        wox_data_control_state_destroy(&state);
         return -1;
     }
 
-    state.device = ext_data_control_manager_v1_get_data_device(state.manager, state.seat);
-    ext_data_control_device_v1_add_listener(state.device, &wox_data_control_device_listener, &state);
-    if (wl_display_roundtrip(state.display) < 0 || state.finished) {
+    state->device = ext_data_control_manager_v1_get_data_device(state->manager, state->seat);
+    ext_data_control_device_v1_add_listener(state->device, &wox_data_control_device_listener, state);
+    if (wl_display_roundtrip(state->display) < 0 || state->finished) {
         wox_data_control_set_error(result, "failed to initialize ext-data-control-v1 clipboard access");
+        return -1;
+    }
+    return 0;
+}
+
+int wox_data_control_is_sensitive(WoxDataControlReadResult *result) {
+    memset(result, 0, sizeof(*result));
+    WoxDataControlState state = {0};
+
+    if (wox_data_control_connect_selection(&state, result) != 0) {
+        wox_data_control_state_destroy(&state);
+        return -1;
+    }
+    int sensitive = (state.selection != NULL && wox_data_control_offer_is_sensitive(state.selection)) ? 1 : 0;
+    result->sensitive = sensitive;
+    wox_data_control_state_destroy(&state);
+    return sensitive;
+}
+
+int wox_data_control_read(WoxDataControlReadResult *result, int skip_sensitive) {
+    memset(result, 0, sizeof(*result));
+    WoxDataControlState state = {0};
+
+    if (wox_data_control_connect_selection(&state, result) != 0) {
         wox_data_control_state_destroy(&state);
         return -1;
     }
     if (state.selection == NULL) {
         wox_data_control_state_destroy(&state);
         return 1;
+    }
+
+    result->sensitive = wox_data_control_offer_is_sensitive(state.selection);
+    if (skip_sensitive && result->sensitive) {
+        wox_data_control_state_destroy(&state);
+        return 0;
     }
 
     const char *mime_type = wox_data_control_choose_mime(state.selection);

@@ -543,6 +543,10 @@ func isClipboardChanged() bool {
 	return false
 }
 
+func isClipboardSensitive() bool {
+	return C.clipboardIsSensitive() != 0
+}
+
 func readClipboardSequenceNumber() uint64 {
 	return uint64(C.clipboardGetSequenceNumber())
 }
@@ -561,6 +565,10 @@ func buildWatchSnapshot() string {
 }
 
 func checkPlatformAfterWake() {}
+
+func defaultIgnoredApplications() []DefaultIgnoredApp {
+	return nil
+}
 
 func logClipboardDiagnostic(message string) {
 	if !shouldEmitClipboardDiagLog() {

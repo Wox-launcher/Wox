@@ -17,8 +17,10 @@ void WriteClipboardFiles(const char **filePaths, int count);
 void WriteClipboardImage(const char *imageData, int length);
 void WriteClipboardAnimatedGIF(const char *filePath, const unsigned char *gifData, int gifLen);
 _Bool hasClipboardChanged();
+_Bool IsClipboardSensitive();
 long long GetClipboardChangeCount();
 int GetClipboardContentType();
+char* GetAppDisplayName(const char *path);
 */
 import "C"
 import (
@@ -291,6 +293,12 @@ func isClipboardChanged() bool {
 	return bool(C.hasClipboardChanged())
 }
 
+func isClipboardSensitive() bool {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+	return bool(C.IsClipboardSensitive())
+}
+
 func readClipboardSequenceNumber() uint64 {
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
@@ -310,3 +318,71 @@ func buildWatchSnapshot() string {
 }
 
 func checkPlatformAfterWake() {}
+
+type macDefaultIgnoredAppSpec struct {
+	identity     string
+	fallbackName string
+	paths        []string
+}
+
+var macDefaultIgnoredAppSpecs = []macDefaultIgnoredAppSpec{
+	{
+		identity:     "com.apple.Passwords",
+		fallbackName: "Passwords",
+		paths:        []string{"/System/Applications/Passwords.app"},
+	},
+	{
+		identity:     "com.apple.keychainaccess",
+		fallbackName: "Keychain Access",
+		paths: []string{
+			"/System/Library/CoreServices/Applications/Keychain Access.app",
+			"/System/Applications/Utilities/Keychain Access.app",
+		},
+	},
+}
+
+func resolveDefaultIgnoredApplications(specs []macDefaultIgnoredAppSpec, existsFn func(string) bool, displayNameFn func(string) string) []DefaultIgnoredApp {
+	apps := make([]DefaultIgnoredApp, 0, len(specs))
+	for _, spec := range specs {
+		selectedPath := ""
+		for _, path := range spec.paths {
+			if existsFn(path) {
+				selectedPath = path
+				break
+			}
+		}
+		if selectedPath == "" {
+			continue
+		}
+		name := strings.TrimSpace(displayNameFn(selectedPath))
+		if name == "" {
+			name = spec.fallbackName
+		}
+		apps = append(apps, DefaultIgnoredApp{
+			Name:     name,
+			Identity: spec.identity,
+			Path:     selectedPath,
+		})
+	}
+	return apps
+}
+
+func defaultIgnoredApplications() []DefaultIgnoredApp {
+	return resolveDefaultIgnoredApplications(
+		macDefaultIgnoredAppSpecs,
+		func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+		func(path string) string {
+			cPath := C.CString(path)
+			defer C.free(unsafe.Pointer(cPath))
+			cName := C.GetAppDisplayName(cPath)
+			if cName == nil {
+				return ""
+			}
+			defer C.free(unsafe.Pointer(cName))
+			return C.GoString(cName)
+		},
+	)
+}

@@ -2233,6 +2233,8 @@
   "plugin_clipboard_history_settings": "السجل",
   "plugin_clipboard_preview_and_recognition": "المعاينة والتعرّف على النص",
   "plugin_clipboard_privacy": "الخصوصية",
+  "plugin_clipboard_ignore_sensitive_content": "تجاهل المحتوى الحساس",
+  "plugin_clipboard_ignore_sensitive_content_tooltip": "تخطي عناصر الحافظة المعلّمة كسرية أو مؤقتة من قِبل مديري كلمات المرور ونظام التشغيل وعدم حفظها في السجل",
   "plugin_clipboard_ignored_applications": "التطبيقات المستثناة",
   "plugin_clipboard_ignored_applications_tooltip": "لا تُحفظ تغييرات الحافظة التي تحدث أثناء نشاط أحد هذه التطبيقات في السجل",
   "plugin_clipboard_ignored_applications_app": "التطبيق",

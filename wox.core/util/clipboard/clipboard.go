@@ -47,6 +47,25 @@ var pendingOwnChange atomic.Bool
 // so tests can exercise that contract without a real clipboard.
 var detectClipboardChange = isClipboardChanged
 var readClipboardSeq = readClipboardSequenceNumber
+var checkClipboardSensitive = isClipboardSensitive
+var readWatchClipboardData = func() (Data, error) { return readClipboardData(true) }
+var ignoreSensitiveContent atomic.Bool
+
+func init() {
+	ignoreSensitiveContent.Store(true)
+}
+
+// SetIgnoreSensitiveContent toggles watcher-layer filtering of OS-marked
+// confidential or transient clipboard changes.
+func SetIgnoreSensitiveContent(ignore bool) {
+	ignoreSensitiveContent.Store(ignore)
+}
+
+// IsIgnoreSensitiveContentEnabled reports whether watcher-layer filtering of
+// OS-marked confidential or transient clipboard changes is enabled.
+func IsIgnoreSensitiveContentEnabled() bool {
+	return ignoreSensitiveContent.Load()
+}
 
 // revisionMu serializes Wox's cross-platform monotonic clipboard revision and
 // conditional writes so watchers and Revision()/WriteIfUnchanged() never steal
@@ -202,6 +221,19 @@ func claimClipboardChange() bool {
 
 // NoDataErr returns the sentinel error reported when the clipboard contains no recognizable data.
 func NoDataErr() error { return noDataErr }
+
+// DefaultIgnoredApp describes a platform system app ignored by default in clipboard history.
+type DefaultIgnoredApp struct {
+	Name     string
+	Identity string
+	Path     string
+}
+
+// DefaultIgnoredApplications returns platform-specific apps (such as macOS Passwords
+// and Keychain Access) that do not set standard pasteboard privacy markers.
+func DefaultIgnoredApplications() []DefaultIgnoredApp {
+	return defaultIgnoredApplications()
+}
 
 // SequenceNumber is a cheap clipboard generation counter. It changes when another
 // app copies, including copies of the same text. Zero means the platform cannot
@@ -400,13 +432,31 @@ func Watch(cb func(Data)) func() {
 	})
 }
 
-// WatchSnapshots keeps rasterization optional for history and change-only subscribers.
-func WatchSnapshots(cb func(Data)) func() {
+// addWatchSubscription registers a subscriber without starting the background
+// polling loop, allowing unit tests to invoke watchChange synchronously.
+func addWatchSubscription(cb func(Data)) (*watchSubscription, func()) {
 	watchMutex.Lock()
 	nextWatchID++
 	id := nextWatchID
 	subscription := &watchSubscription{callback: cb}
 	watchList[id] = subscription
+	watchMutex.Unlock()
+
+	var once sync.Once
+	return subscription, func() {
+		once.Do(func() {
+			watchMutex.Lock()
+			delete(watchList, id)
+			watchMutex.Unlock()
+			subscription.close()
+		})
+	}
+}
+
+// WatchSnapshots keeps rasterization optional for history and change-only subscribers.
+func WatchSnapshots(cb func(Data)) func() {
+	_, unsubscribe := addWatchSubscription(cb)
+	watchMutex.Lock()
 	if !isWatching {
 		isWatching = true
 		go func() {
@@ -425,15 +475,7 @@ func WatchSnapshots(cb func(Data)) func() {
 	}
 	watchMutex.Unlock()
 
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			watchMutex.Lock()
-			delete(watchList, id)
-			watchMutex.Unlock()
-			subscription.close()
-		})
-	}
+	return unsubscribe
 }
 
 var wakeCheck = make(chan struct{}, 1)
@@ -491,8 +533,15 @@ func watchChange() {
 		)
 	}
 
+	ignoreSensitive := IsIgnoreSensitiveContentEnabled()
+	seqBeforeRead := readClipboardSeq()
+	if ignoreSensitive && checkClipboardSensitive() {
+		util.GetLogger().Info(context.Background(), "clipboard: ignored sensitive or transient clipboard change")
+		return
+	}
+
 	start := time.Now()
-	data, err := readClipboardData(true)
+	data, err := readWatchClipboardData()
 	if err != nil {
 		snapshot := buildWatchSnapshot()
 		if snapshot != "" {
@@ -507,14 +556,23 @@ func watchChange() {
 		util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: Read took %s (type=%s)", d.String(), data.GetType()))
 	}
 
-	// Skip this exact secret even when the native clipboard event is delayed.
-	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
-		return
-	}
-
 	var snapshot *ImageSnapshot
 	if imgData, ok := data.(*ImageData); ok {
 		snapshot = imgData.Snapshot
+	}
+
+	// Guard against TOCTOU when a password manager writes between the pre-read check and read.
+	if ignoreSensitive && seqBeforeRead != 0 && readClipboardSeq() != seqBeforeRead && checkClipboardSensitive() {
+		if snapshot != nil {
+			snapshot.Release()
+		}
+		util.GetLogger().Info(context.Background(), "clipboard: ignored sensitive or transient clipboard change")
+		return
+	}
+
+	// Skip this exact secret even when the native clipboard event is delayed.
+	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
+		return
 	}
 
 	watchMutex.Lock()

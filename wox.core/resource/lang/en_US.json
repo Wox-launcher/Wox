@@ -2308,6 +2308,8 @@
   "plugin_clipboard_history_settings": "History",
   "plugin_clipboard_preview_and_recognition": "Previews and text recognition",
   "plugin_clipboard_privacy": "Privacy",
+  "plugin_clipboard_ignore_sensitive_content": "Ignore sensitive content",
+  "plugin_clipboard_ignore_sensitive_content_tooltip": "Skip clipboard items marked as confidential or transient by password managers and the operating system",
   "plugin_clipboard_ignored_applications": "Ignored applications",
   "plugin_clipboard_ignored_applications_tooltip": "Clipboard changes made while one of these applications is active are not saved to history",
   "plugin_clipboard_ignored_applications_app": "Application",

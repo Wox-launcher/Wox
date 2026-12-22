@@ -2288,6 +2288,8 @@
   "plugin_clipboard_history_settings": "Historial",
   "plugin_clipboard_preview_and_recognition": "Vistas previas y reconocimiento de texto",
   "plugin_clipboard_privacy": "Privacidad",
+  "plugin_clipboard_ignore_sensitive_content": "Ignorar contenido confidencial",
+  "plugin_clipboard_ignore_sensitive_content_tooltip": "Omitir del historial los elementos del portapapeles marcados como confidenciales o temporales por gestores de contraseñas y el sistema operativo",
   "plugin_clipboard_ignored_applications": "Aplicaciones ignoradas",
   "plugin_clipboard_ignored_applications_tooltip": "Los cambios en el portapapeles realizados mientras una de estas aplicaciones está activa no se guardan en el historial",
   "plugin_clipboard_ignored_applications_app": "Aplicación",

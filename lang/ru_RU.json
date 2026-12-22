@@ -3244,6 +3244,8 @@
   "plugin_clipboard_history_settings": "История",
   "plugin_clipboard_preview_and_recognition": "Предпросмотр и распознавание текста",
   "plugin_clipboard_privacy": "Конфиденциальность",
+  "plugin_clipboard_ignore_sensitive_content": "Игнорировать конфиденциальное содержимое",
+  "plugin_clipboard_ignore_sensitive_content_tooltip": "Не сохранять в истории элементы буфера обмена, помеченные менеджерами паролей или операционной системой как конфиденциальные или временные",
   "plugin_clipboard_ignored_applications": "Игнорируемые приложения",
   "plugin_clipboard_ignored_applications_tooltip": "Изменения буфера обмена не сохраняются в истории, пока активно одно из этих приложений",
   "plugin_clipboard_ignored_applications_app": "Приложение",

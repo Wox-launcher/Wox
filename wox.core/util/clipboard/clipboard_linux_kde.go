@@ -61,6 +61,10 @@ func (kdeWaylandClipboard) isChanged() bool {
 	return dataControlIsChanged()
 }
 
+func (kdeWaylandClipboard) isSensitive() bool {
+	return dataControlIsSensitive()
+}
+
 func (kdeWaylandClipboard) watchSnapshot() string {
 	return dataControlWatchSnapshot()
 }

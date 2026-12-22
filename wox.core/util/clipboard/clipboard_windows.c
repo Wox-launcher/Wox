@@ -6,14 +6,30 @@
 #include <stdio.h>
 
 
-// Registered PNG clipboard format (lazily initialized)
+// Registered clipboard formats (lazily initialized)
 static UINT g_pngFormat = 0;
+static UINT g_excludeMonitorFormat = 0;
+static UINT g_canIncludeHistoryFormat = 0;
 
 static UINT getPNGFormat() {
     if (g_pngFormat == 0) {
         g_pngFormat = RegisterClipboardFormatW(L"PNG");
     }
     return g_pngFormat;
+}
+
+static UINT getExcludeMonitorFormat() {
+    if (g_excludeMonitorFormat == 0) {
+        g_excludeMonitorFormat = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    }
+    return g_excludeMonitorFormat;
+}
+
+static UINT getCanIncludeHistoryFormat() {
+    if (g_canIncludeHistoryFormat == 0) {
+        g_canIncludeHistoryFormat = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    }
+    return g_canIncludeHistoryFormat;
 }
 
 // openClipboardRetry opens the clipboard with up to 5 retries.
@@ -745,6 +761,46 @@ int clipboardWriteImage(const unsigned char *pngData, int pngLen,
 // clipboardGetSequenceNumber returns the current clipboard sequence number.
 DWORD clipboardGetSequenceNumber() {
     return GetClipboardSequenceNumber();
+}
+
+// clipboardIsSensitive reports whether the clipboard carries Windows privacy
+// markers that ask monitors and history managers to skip recording it.
+int clipboardIsSensitive() {
+    UINT excludeFmt = getExcludeMonitorFormat();
+    if (excludeFmt != 0 && IsClipboardFormatAvailable(excludeFmt)) {
+        return 1;
+    }
+
+    UINT canIncludeFmt = getCanIncludeHistoryFormat();
+    if (canIncludeFmt == 0 || !IsClipboardFormatAvailable(canIncludeFmt)) {
+        return 0;
+    }
+
+    // CanIncludeInClipboardHistory stores a DWORD boolean: 0 excludes from
+    // history while non-zero (commonly 1 from UWP/Edge/Terminal) allows it.
+    if (!openClipboardRetry(NULL)) {
+        return 1;
+    }
+
+    int sensitive = 1;
+    HANDLE hMem = GetClipboardData(canIncludeFmt);
+    if (hMem != NULL) {
+        SIZE_T size = GlobalSize(hMem);
+        if (size > 0) {
+            void *pMem = GlobalLock(hMem);
+            if (pMem != NULL) {
+                DWORD value = 0;
+                SIZE_T readSize = size < sizeof(DWORD) ? size : sizeof(DWORD);
+                if (copyReadableMemory(&value, pMem, readSize) && value != 0) {
+                    sensitive = 0;
+                }
+                GlobalUnlock(hMem);
+            }
+        }
+    }
+
+    closeClipboardAndReleaseCache();
+    return sensitive;
 }
 
 // clipboardGetDiagnosticInfo builds a diagnostic string with format availability and owner info.

@@ -135,6 +135,27 @@ func TestWaylandClipboardWriteTimesOut(t *testing.T) {
 	require.ErrorContains(t, err, "Wayland clipboard command timed out")
 }
 
+func TestIsLinuxSensitiveMimeTypes(t *testing.T) {
+	assert.True(t, isLinuxSensitiveMimeTypes([]string{"text/plain", "x-kde-passwordManagerHint"}))
+	assert.True(t, isLinuxSensitiveMimeTypes([]string{"X-KDE-PASSWORDMANAGERHINT"}))
+	assert.True(t, isLinuxSensitiveMimeTypes([]string{"  x-kde-passwordManagerHint  "}))
+	assert.False(t, isLinuxSensitiveMimeTypes([]string{"text/plain;charset=utf-8", "text/html"}))
+	assert.False(t, isLinuxSensitiveMimeTypes(nil))
+}
+
+func TestWaylandPasteIsSensitive(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nif [ \"$1\" != \"--list-types\" ]; then exit 1; fi\nprintf 'text/plain;charset=utf-8\\n%s\\n' \"$WOX_TEST_WL_HINT\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "wl-paste"), []byte(script), 0755))
+	t.Setenv("PATH", dir)
+
+	t.Setenv("WOX_TEST_WL_HINT", linuxSensitiveMimeType)
+	require.True(t, waylandPasteIsSensitive())
+
+	t.Setenv("WOX_TEST_WL_HINT", "text/html")
+	require.False(t, waylandPasteIsSensitive())
+}
+
 func TestLinuxDataControlLiveRead(t *testing.T) {
 	if os.Getenv("WOX_LIVE_DATA_CONTROL") != "1" {
 		t.Skip("set WOX_LIVE_DATA_CONTROL=1 to read the current Wayland clipboard")

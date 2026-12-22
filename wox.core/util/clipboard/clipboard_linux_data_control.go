@@ -23,8 +23,9 @@ import (
 
 // dataControlSelection is a complete clipboard payload captured from one Wayland selection.
 type dataControlSelection struct {
-	mimeType string
-	data     []byte
+	mimeType  string
+	data      []byte
+	sensitive bool
 }
 
 // writeDataControlSelection owns a background clipboard source until the compositor replaces it.
@@ -72,8 +73,18 @@ func serveDataControlSelection(fd int, payload []byte) {
 
 // readDataControlSelection reads the regular clipboard through ext-data-control-v1.
 func readDataControlSelection() (dataControlSelection, error) {
+	return readDataControlSelectionSkipSensitive(false)
+}
+
+// readDataControlSelectionSkipSensitive optionally returns early when the offer
+// carries x-kde-passwordManagerHint so watchers never transfer secret bytes.
+func readDataControlSelectionSkipSensitive(skipSensitive bool) (dataControlSelection, error) {
 	var result C.WoxDataControlReadResult
-	status := C.wox_data_control_read(&result)
+	skipFlag := C.int(0)
+	if skipSensitive {
+		skipFlag = 1
+	}
+	status := C.wox_data_control_read(&result, skipFlag)
 	defer C.wox_data_control_read_result_free(&result)
 
 	if status == 1 {
@@ -85,14 +96,31 @@ func readDataControlSelection() (dataControlSelection, error) {
 		}
 		return dataControlSelection{}, errors.New("ext-data-control-v1 clipboard read failed")
 	}
+	if result.sensitive != 0 && skipSensitive {
+		return dataControlSelection{sensitive: true}, nil
+	}
 	if result.mime_type == nil || result.size == 0 {
 		return dataControlSelection{}, noDataErr
 	}
 
 	return dataControlSelection{
-		mimeType: C.GoString(result.mime_type),
-		data:     C.GoBytes(unsafe.Pointer(result.data), C.int(result.size)),
+		mimeType:  C.GoString(result.mime_type),
+		data:      C.GoBytes(unsafe.Pointer(result.data), C.int(result.size)),
+		sensitive: result.sensitive != 0,
 	}, nil
+}
+
+func isDataControlSelectionSensitive() (bool, error) {
+	var result C.WoxDataControlReadResult
+	status := C.wox_data_control_is_sensitive(&result)
+	defer C.wox_data_control_read_result_free(&result)
+	if status < 0 {
+		if result.error != nil {
+			return false, errors.New(C.GoString(result.error))
+		}
+		return false, errors.New("ext-data-control-v1 sensitivity check failed")
+	}
+	return status != 0, nil
 }
 
 // CaptureNextWaylandCopy observes a new clipboard offer before invoking trigger.

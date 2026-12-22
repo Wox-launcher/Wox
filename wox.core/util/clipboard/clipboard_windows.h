@@ -33,6 +33,7 @@ int clipboardWriteImage(const unsigned char *pngData, int pngLen,
 int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
                               const unsigned char *gifData, int gifLen);
 DWORD clipboardGetSequenceNumber();
+int clipboardIsSensitive();
 int clipboardGetDiagnosticInfo(char *buf, int bufLen);
 
 #endif

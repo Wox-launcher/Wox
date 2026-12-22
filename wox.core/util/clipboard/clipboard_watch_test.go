@@ -1,6 +1,7 @@
 package clipboard
 
 import (
+	"os"
 	"testing"
 	"time"
 )
@@ -141,5 +142,167 @@ func TestOwnCopyAndPlatformEdgeDeliverOnce(t *testing.T) {
 	}
 	if claimClipboardChange() {
 		t.Fatal("Wox copy was delivered twice")
+	}
+}
+
+// TestWatchChangeDropsSensitiveClipboardBeforeReading verifies that sensitive
+// clipboard changes never invoke payload reads or notify subscribers, while
+// subsequent normal changes are still delivered.
+func TestWatchChangeDropsSensitiveClipboardBeforeReading(t *testing.T) {
+	edge := installFakeClipboardEdge(t)
+	prevSensitive := checkClipboardSensitive
+	prevRead := readWatchClipboardData
+	t.Cleanup(func() {
+		checkClipboardSensitive = prevSensitive
+		readWatchClipboardData = prevRead
+	})
+
+	sensitive := true
+	readCalls := 0
+	checkClipboardSensitive = func() bool { return sensitive }
+	readWatchClipboardData = func() (Data, error) {
+		readCalls++
+		return &TextData{Text: "normal text"}, nil
+	}
+
+	delivered := make(chan Data, 2)
+	_, unsub := addWatchSubscription(func(data Data) {
+		delivered <- data
+	})
+	t.Cleanup(unsub)
+
+	edge.pending = true
+	watchChange()
+	if readCalls != 0 {
+		t.Fatalf("expected 0 clipboard reads for sensitive change, got %d", readCalls)
+	}
+	select {
+	case data := <-delivered:
+		t.Fatalf("sensitive clipboard change was delivered: %v", data)
+	default:
+	}
+
+	sensitive = false
+	edge.pending = true
+	watchChange()
+	if readCalls != 1 {
+		t.Fatalf("expected 1 clipboard read for normal change, got %d", readCalls)
+	}
+	select {
+	case data := <-delivered:
+		if text, ok := data.(*TextData); !ok || text.Text != "normal text" {
+			t.Fatalf("unexpected delivered data: %#v", data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("normal clipboard change was not delivered")
+	}
+}
+
+// TestWatchChangeDropsWhenClipboardBecomesSensitiveMidRead verifies the TOCTOU
+// guard drops data and releases any staged ImageSnapshot when the clipboard
+// sequence advances to a sensitive entry during the read.
+func TestWatchChangeDropsWhenClipboardBecomesSensitiveMidRead(t *testing.T) {
+	edge := installFakeClipboardEdge(t)
+	prevSensitive := checkClipboardSensitive
+	prevRead := readWatchClipboardData
+	t.Cleanup(func() {
+		checkClipboardSensitive = prevSensitive
+		readWatchClipboardData = prevRead
+	})
+
+	var seq uint64 = 10
+	sensitive := false
+	readClipboardSeq = func() uint64 { return seq }
+	checkClipboardSensitive = func() bool { return sensitive }
+
+	stageFile, err := os.CreateTemp(t.TempDir(), "wox-clip-sensitive-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagePath := stageFile.Name()
+	if err := stageFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	readWatchClipboardData = func() (Data, error) {
+		seq++
+		sensitive = true
+		return &ImageData{Snapshot: &ImageSnapshot{stagedPath: stagePath}}, nil
+	}
+
+	delivered := make(chan Data, 1)
+	_, unsub := addWatchSubscription(func(data Data) {
+		delivered <- data
+	})
+	t.Cleanup(unsub)
+
+	// Sync revision baseline to seq=10, then advance seq to trigger a watch tick.
+	_, _ = Revision()
+	seq = 11
+	edge.pending = true
+	watchChange()
+
+	if _, err := os.Stat(stagePath); !os.IsNotExist(err) {
+		t.Fatalf("expected staged snapshot file to be released, stat err=%v", err)
+	}
+	select {
+	case data := <-delivered:
+		t.Fatalf("mid-read sensitive clipboard change was delivered: %v", data)
+	default:
+	}
+}
+
+// TestWatchChangeAllowsSensitiveClipboardWhenFilteringDisabled verifies that
+// disabling sensitive-content filtering allows marked clipboard changes to be
+// read and delivered until filtering is turned back on.
+func TestWatchChangeAllowsSensitiveClipboardWhenFilteringDisabled(t *testing.T) {
+	edge := installFakeClipboardEdge(t)
+	prevSensitive := checkClipboardSensitive
+	prevRead := readWatchClipboardData
+	prevIgnore := IsIgnoreSensitiveContentEnabled()
+	t.Cleanup(func() {
+		checkClipboardSensitive = prevSensitive
+		readWatchClipboardData = prevRead
+		SetIgnoreSensitiveContent(prevIgnore)
+	})
+
+	readCalls := 0
+	checkClipboardSensitive = func() bool { return true }
+	readWatchClipboardData = func() (Data, error) {
+		readCalls++
+		return &TextData{Text: "marked-text"}, nil
+	}
+
+	delivered := make(chan Data, 2)
+	_, unsub := addWatchSubscription(func(data Data) {
+		delivered <- data
+	})
+	t.Cleanup(unsub)
+
+	SetIgnoreSensitiveContent(false)
+	edge.pending = true
+	watchChange()
+	if readCalls != 1 {
+		t.Fatalf("expected 1 read when filtering is disabled, got %d", readCalls)
+	}
+	select {
+	case data := <-delivered:
+		if text, ok := data.(*TextData); !ok || text.Text != "marked-text" {
+			t.Fatalf("unexpected delivered data: %#v", data)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("marked clipboard change was not delivered when filtering was disabled")
+	}
+
+	SetIgnoreSensitiveContent(true)
+	edge.pending = true
+	watchChange()
+	if readCalls != 1 {
+		t.Fatalf("expected no read after re-enabling filtering, got %d", readCalls)
+	}
+	select {
+	case data := <-delivered:
+		t.Fatalf("marked clipboard change was delivered after re-enabling filtering: %v", data)
+	default:
 	}
 }

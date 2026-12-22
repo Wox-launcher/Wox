@@ -2290,6 +2290,8 @@
   "plugin_clipboard_history_settings": "기록",
   "plugin_clipboard_preview_and_recognition": "미리보기 및 텍스트 인식",
   "plugin_clipboard_privacy": "개인정보 보호",
+  "plugin_clipboard_ignore_sensitive_content": "민감한 콘텐츠 무시",
+  "plugin_clipboard_ignore_sensitive_content_tooltip": "비밀번호 관리자나 운영 체제에서 기밀 또는 임시로 표시한 클립보드 항목을 기록에 저장하지 않습니다",
   "plugin_clipboard_ignored_applications": "무시할 애플리케이션",
   "plugin_clipboard_ignored_applications_tooltip": "이러한 애플리케이션이 활성 상태일 때 발생한 클립보드 변경 사항은 기록에 저장되지 않습니다",
   "plugin_clipboard_ignored_applications_app": "애플리케이션",

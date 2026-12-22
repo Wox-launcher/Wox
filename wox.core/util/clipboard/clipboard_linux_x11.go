@@ -127,6 +127,17 @@ func (c *x11Clipboard) isChanged() bool {
 		c.logNoData(targets, "", targetsErr)
 		return false
 	}
+	if IsIgnoreSensitiveContentEnabled() && isLinuxSensitiveMimeTypes(targets) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.fingerprint == linuxSensitiveFingerprint {
+			return false
+		}
+		c.fingerprint = linuxSensitiveFingerprint
+		c.lastNoDataReason = ""
+		c.logActiveLocked()
+		return true
+	}
 	contentType := x11TargetsContentType(targets)
 	var payload []byte
 	var err error
@@ -164,6 +175,14 @@ func (c *x11Clipboard) isChanged() bool {
 	c.lastNoDataReason = ""
 	c.logActiveLocked()
 	return true
+}
+
+func (c *x11Clipboard) isSensitive() bool {
+	targets, err := c.readTargets()
+	if err != nil {
+		return false
+	}
+	return isLinuxSensitiveMimeTypes(targets)
 }
 
 // watchSnapshot annotates a failed read with the atoms the selection advertised.
