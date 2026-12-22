@@ -9,7 +9,7 @@ Use this shape as the starting point and adapt it to the current plugin:
 ```json
 {
   "Id": "<plugin-id>",
-  "Name": "<plugin-name>",
+  "Name": "<plain name or i18n key>",
   "Author": "<author>",
   "Version": "<version>",
   "MinWoxVersion": "<min-wox-version>",
@@ -40,7 +40,7 @@ Add `Widgets` when the plugin declares homepage widgets (omit when the plugin ha
 
 Keep each widget entry lightweight: include only `Id`, `Name`, optional `Description`, and optional `SupportedOS` (only needed when narrower than the plugin's `SupportedOS`, normalized to `Windows`, `Darwin`, `Linux`). Do not copy runtime-only declaration fields such as `Template`, `RefreshIntervalSeconds`, `SettingDefinitions`, or `PreviewMetrics`.
 
-Add `I18n` only when localized strings already exist and are ready to publish:
+For an entry with `"Name": "i18n:plugin_name"` and `"Description": "i18n:plugin_description"`, include the referenced translations.
 
 ```json
 "I18n": {
@@ -64,7 +64,7 @@ Read fields from the local `plugin.json` for packaged plugins, or from the singl
 - `SupportedOS`: normalize to `Windows`, `Darwin`, `Linux` even if local metadata uses `Macos` or lowercase values.
 - `Widgets`: when local metadata declares `Widgets`, copy each widget's `Id`, `Name`, optional `Description`, and optional normalized `SupportedOS`. If `Name` or `Description` uses `i18n:<key>`, include the corresponding translations (from `plugin.json` `I18n` or `lang/<locale>.json`) in `I18n`. `ci/plugin.go` also keeps `Widgets` synchronized automatically on scheduled runs, but declaring it at submission time ensures widget filtering works immediately.
 - `DateCreated`: use the current local time. `DateUpdated`: use the latest release's publication time in UTC for packaged plugins, or the current UTC time for single-file plugins, in `YYYY-MM-DD HH:MM:SS` format.
-- `I18n`: add only when localized `plugin_name` / `plugin_description` strings are ready.
+- `I18n`: collect the exact keys following `i18n:` in the published plugin and widget names and descriptions. Keep their translations in all available locales. Omit unreferenced keys, empty locales, and empty `I18n` objects. The scheduled sync removes unused translations.
 
 ### Single-file SDK (gist)
 
@@ -89,6 +89,7 @@ Prefer a public GitHub gist. Example: https://gist.github.com/qianlifeng/04a9609
 - Verify that every non-`*` trigger keyword is unique against existing store plugins (wildcard `"*"` is excluded).
 - Verify that every URL is public and stable (`https://`).
 - Verify that `ScreenshotUrls` contains at least one reachable public image URL (HTTP 2xx with image content). Do not submit the entry without it.
+- Verify that every translation in `I18n` is referenced by a plugin or widget name or description. Exclude internal command, action, and settings translations.
 - If the plugin declares `Widgets`, verify that `Widgets` is included with normalized `SupportedOS` and that any `i18n:` keys used in widget `Name`/`Description` are present in `I18n`.
 - For single-file plugins, verify that `DownloadUrl` is a public unversioned gist raw URL, its path ends with `.js` or `.py`, and the gist file name matches.
 - For packaged plugins, verify that the latest-release URL downloads the published `.wox` file and its stable asset name and metadata meet the rules above.

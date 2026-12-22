@@ -112,7 +112,7 @@ Apply these rules while building the JSON object:
 - Keep `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, and `Runtime` aligned with local plugin metadata.
 - Omit `StarCount` and `DownloadCount` from new entries, including zero values; Wox automatically synchronizes these statistics. Preserve those fields in existing entries.
 - Prefer a plain `Description` string when no i18n payload exists.
-- Add `I18n` only when the repository already has trustworthy localized copy.
+- Keep only translations referenced by `i18n:<key>` in the store entry’s `Name`, `Description`, `Widgets[].Name`, and `Widgets[].Description`. Preserve every available locale for those keys. Omit empty locales and omit `I18n` if nothing remains. Do not copy entire plugin language files.
 - When the plugin declares `Widgets`, include a lightweight `Widgets` array in the store entry (`Id`, `Name`, and optional `Description` / `SupportedOS` normalized to `Windows`, `Darwin`, `Linux`) so both the web store and Wox Settings can filter and preview its widgets immediately upon merge (without waiting for the scheduled CI sync). If widget `Name` or `Description` uses `i18n:<key>`, include those keys in `I18n`. Omit `Widgets` when the plugin has no widgets.
 - Convert local OS names to the store style: `Windows`, `Darwin`, `Linux` (`Macos` in plugin headers becomes `Darwin`).
 - Set `DateCreated` to the current local timestamp in `YYYY-MM-DD HH:MM:SS`. For a packaged plugin, set `DateUpdated` to the latest release's publication time in UTC using the same format; for a single-file plugin, use the current UTC timestamp.

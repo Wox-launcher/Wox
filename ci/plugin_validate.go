@@ -153,6 +153,9 @@ func validatePluginStorePR(
 	changedMeta := make(map[int]storePluginManifest, len(changedIndices))
 	for _, idx := range changedIndices {
 		entry := headPlugins[idx]
+		if _, changed := entry.catalogI18n(); changed {
+			fmt.Fprintf(warnings, "::warning file=store-plugin.json::[%q] Keep only I18n keys referenced by plugin or widget names and descriptions / 仅保留插件和小组件名称、描述引用的翻译\n", strings.ReplaceAll(entry.Name, "%", "%25"))
+		}
 		id := strings.ToLower(strings.TrimSpace(entry.Id))
 		if id == "" {
 			addIssue(idx, "Id is required / 缺少 Id")

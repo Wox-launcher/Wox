@@ -92,6 +92,14 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
 		t.Fatalf("shared wildcard should pass silently: %+v, %s", issues, warnings.String())
 	}
 
+	withExtra := strings.Replace(head, `"Name": "New WASM Plugin"`, `"Name": "New WASM Plugin", "I18n":{"en_US":{"internal":"Unused"}}`, 1)
+	issues, _, err = validatePluginStorePR([]byte(base), []byte(withExtra),
+		func(u string) (storePluginManifest, error) { return meta[u], nil },
+		func(string) error { return nil }, &warnings)
+	if err != nil || len(issues) != 0 || !strings.Contains(warnings.String(), "Keep only I18n keys") {
+		t.Fatalf("unused translations should only warn: %v, %+v, %s", err, issues, warnings.String())
+	}
+
 	for _, baseCatalog := range []string{base, "[]"} {
 		warnings.Reset()
 		plugin := meta["https://example.com/new.wox"]

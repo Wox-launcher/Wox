@@ -247,7 +247,56 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 		}
 	}
 
-	return fileStr, nil
+	// Use the final widget declarations, including unchanged entries whose downloads failed.
+	return pruneStoreI18n(fileStr)
+}
+
+// catalogI18n keeps translations referenced by the published catalog, independent of plugin internals.
+func (p storePluginManifest) catalogI18n() (map[string]map[string]string, bool) {
+	keys := referencedWidgetI18nKeys(p.Widgets)
+	for _, text := range []string{p.Name, p.Description} {
+		if key, ok := strings.CutPrefix(text, "i18n:"); ok && key != "" {
+			keys = append(keys, key)
+		}
+	}
+
+	kept := make(map[string]map[string]string)
+	for locale, translations := range p.I18n {
+		filtered := maps.Clone(translations)
+		maps.DeleteFunc(filtered, func(key, _ string) bool { return !slices.Contains(keys, key) })
+		if len(filtered) > 0 {
+			kept[locale] = filtered
+		}
+	}
+	if len(kept) == 0 {
+		return nil, p.I18n != nil
+	}
+	return kept, !reflect.DeepEqual(kept, p.I18n)
+}
+
+// pruneStoreI18n edits only I18n so cleanup never changes release dates or unrelated fields.
+func pruneStoreI18n(raw []byte) ([]byte, error) {
+	var plugins []storePluginManifest
+	if err := json.Unmarshal(raw, &plugins); err != nil {
+		return nil, err
+	}
+	for index, plugin := range plugins {
+		kept, changed := plugin.catalogI18n()
+		if !changed {
+			continue
+		}
+		path := fmt.Sprintf("%d.I18n", index)
+		var err error
+		if len(kept) == 0 {
+			raw, err = sjson.DeleteBytes(raw, path)
+		} else {
+			raw, err = sjson.SetBytes(raw, path, kept)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("prune %s: %w", path, err)
+		}
+	}
+	return raw, nil
 }
 
 type pluginRelease struct {

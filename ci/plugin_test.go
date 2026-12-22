@@ -267,7 +267,7 @@ func TestUpdatePluginStoreSyncsRuntimeTransitions(t *testing.T) {
 }
 
 func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) {
-	const catalog = `[{"Id":"demo","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","I18n":{"en_US":{"plugin_name":"Demo"}},"Custom":true}]`
+	const catalog = `[{"Id":"demo","Name":"i18n:plugin_name","Runtime":"WASM","Version":"1.0.0","MinWoxVersion":"2.5.2","I18n":{"en_US":{"plugin_name":"Demo"}},"Custom":true}]`
 	metadata := storePluginManifest{
 		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
 		Widgets: []catalogWidget{
@@ -327,6 +327,30 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	removed, err := updatePluginStore(updated, func(string) (storePluginManifest, error) { return noWidgets, nil }, nil)
 	if err != nil || strings.Contains(string(removed), `"Widgets"`) {
 		t.Fatalf("removed widgets should delete field: %s %v", removed, err)
+	}
+	if strings.Contains(string(removed), "widget_clock") || !strings.Contains(string(removed), `"plugin_name":"Demo"`) {
+		t.Fatalf("unexpected translations after widget removal: %s", removed)
+	}
+}
+
+// Cleanup must also work when an artifact cannot be fetched or declares no translations.
+func TestUpdatePluginStorePrunesUnusedTranslations(t *testing.T) {
+	const catalog = `[
+		{"Name":"i18n:title","Description":"i18n:desc","Widgets":[{"Name":"i18n:w.title","Description":"i18n:w.desc"}],
+		 "I18n":{"en_US":{"title":"A","desc":"B","w.title":"C","w.desc":"D","private":"E"},"zh_CN":{"title":"甲"},"fr_FR":{"private":"F"}},"Custom":true},
+		{"Name":"Plain","I18n":{"en_US":{"plugin_name":"unused"}}}
+	]`
+	load := func(string) (storePluginManifest, error) { return storePluginManifest{}, fmt.Errorf("offline") }
+	got, err := updatePluginStore([]byte(catalog), load, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `[{"Name":"i18n:title","Description":"i18n:desc","Widgets":[{"Name":"i18n:w.title","Description":"i18n:w.desc"}],"I18n":{"en_US":{"desc":"B","title":"A","w.desc":"D","w.title":"C"},"zh_CN":{"title":"甲"}},"Custom":true},{"Name":"Plain"}]`
+	if compactJSON(got) != want {
+		t.Fatalf("unexpected catalog: %s", got)
+	}
+	if again, err := updatePluginStore(got, load, nil); err != nil || !bytes.Equal(again, got) {
+		t.Fatalf("repeated cleanup changed catalog: %s %v", again, err)
 	}
 }
 
