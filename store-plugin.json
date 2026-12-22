@@ -103,7 +103,7 @@
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae69f",
     "Name": "DeepL translator",
     "Author": "Wox-launcher",
-    "Version": "1.1.0",
+    "Version": "1.1.1",
     "MinWoxVersion": "2.5.4",
     "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
@@ -121,7 +121,7 @@
       "Linux"
     ],
     "DateCreated": "2024-02-23 19:09:00",
-    "DateUpdated": "2026-12-20 14:00:54",
+    "DateUpdated": "2026-12-22 03:05:25",
     "StarCount": 1,
     "DownloadCount": 3854,
     "Permissions": {
