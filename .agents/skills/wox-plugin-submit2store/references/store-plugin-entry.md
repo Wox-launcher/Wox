@@ -60,7 +60,7 @@ Add `I18n` only when localized strings already exist and are ready to publish:
 Read fields from the local `plugin.json` for packaged plugins, or from the single-file `.js`/`.py` header.
 
 - `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, `Runtime`, `Description`: local metadata. Store `Runtime` is lowercase (`wasm`, `nodejs`, `python`).
-- `TriggerKeywords` (optional): when syncing metadata, preserve the full `TriggerKeywords` list from the artifact (including `"*"` and original order) so it matches CI metadata verification. When checking trigger-keyword uniqueness against existing store plugins, ignore wildcard `"*"`.
+- `TriggerKeywords` (optional): when syncing metadata, preserve the full `TriggerKeywords` list from the artifact (including `"*"` and original order) so it matches CI metadata verification. Ignore `"*"` when checking for conflicts. Warn about other shared keywords and continue submission.
 - `SupportedOS`: normalize to `Windows`, `Darwin`, `Linux` even if local metadata uses `Macos` or lowercase values.
 - `Widgets`: when local metadata declares `Widgets`, copy each widget's `Id`, `Name`, optional `Description`, and optional normalized `SupportedOS`. If `Name` or `Description` uses `i18n:<key>`, include the corresponding translations (from `plugin.json` `I18n` or `lang/<locale>.json`) in `I18n`. `ci/plugin.go` also keeps `Widgets` synchronized automatically on scheduled runs, but declaring it at submission time ensures widget filtering works immediately.
 - `DateCreated`: use the current local time. `DateUpdated`: use the latest release's publication time in UTC for packaged plugins, or the current UTC time for single-file plugins, in `YYYY-MM-DD HH:MM:SS` format.

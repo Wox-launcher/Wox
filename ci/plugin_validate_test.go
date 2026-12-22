@@ -21,6 +21,7 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
     "Runtime": "nodejs",
     "DownloadUrl": "https://example.com/legacy.wox",
     "Website": "https://example.com/legacy",
+    "ScreenshotUrls": ["https://example.com/legacy.png"],
     "SupportedOS": ["Windows"]
   }
 ]`
@@ -34,6 +35,7 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
     "Runtime": "nodejs",
     "DownloadUrl": "https://example.com/legacy.wox",
     "Website": "https://example.com/legacy",
+    "ScreenshotUrls": ["https://example.com/legacy.png"],
     "SupportedOS": ["Windows"]
   },
   {
@@ -66,6 +68,7 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
 		},
 	}
 
+	var warnings strings.Builder
 	issues, changed, err := validatePluginStorePR(
 		[]byte(base),
 		[]byte(head),
@@ -77,6 +80,7 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
 			return m, nil
 		},
 		func(string) error { return nil },
+		&warnings,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -84,8 +88,24 @@ func TestValidatePluginStorePRValidNewWasmEntry(t *testing.T) {
 	if changed != 1 {
 		t.Fatalf("changed = %d, want 1", changed)
 	}
-	if len(issues) != 0 {
-		t.Fatalf("unexpected issues: %+v", issues)
+	if len(issues) != 0 || warnings.Len() != 0 {
+		t.Fatalf("shared wildcard should pass silently: %+v, %s", issues, warnings.String())
+	}
+
+	for _, baseCatalog := range []string{base, "[]"} {
+		warnings.Reset()
+		plugin := meta["https://example.com/new.wox"]
+		plugin.TriggerKeywords = []string{"LEG", "*"}
+		meta["https://example.com/new.wox"] = plugin
+		issues, _, err := validatePluginStorePR([]byte(baseCatalog), []byte(head),
+			func(u string) (storePluginManifest, error) { return meta[u], nil },
+			func(string) error { return nil }, &warnings)
+		if err != nil || len(issues) != 0 {
+			t.Fatalf("keyword conflict blocked submission: %v, %+v", err, issues)
+		}
+		if strings.Count(warnings.String(), "::warning") != 1 || !strings.Contains(warnings.String(), `TriggerKeyword "LEG" conflicts with existing store plugin "Legacy Plugin"`) {
+			t.Fatalf("unexpected warnings: %s", warnings.String())
+		}
 	}
 }
 
@@ -132,6 +152,7 @@ func TestValidatePluginStorePRRejectsBadEntries(t *testing.T) {
     "SupportedOS": ["Windows"]
   }
 ]`
+	var warnings strings.Builder
 	issues, changed, err := validatePluginStorePR(
 		[]byte(base),
 		[]byte(head),
@@ -145,6 +166,7 @@ func TestValidatePluginStorePRRejectsBadEntries(t *testing.T) {
 			}, nil
 		},
 		func(string) error { return fmt.Errorf("HTTP 404") },
+		&warnings,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -152,15 +174,16 @@ func TestValidatePluginStorePRRejectsBadEntries(t *testing.T) {
 	if changed != 1 {
 		t.Fatalf("changed = %d, want 1", changed)
 	}
+	if !strings.Contains(warnings.String(), "conflicts with existing store plugin") {
+		t.Fatalf("missing conflict warning alongside errors: %s", warnings.String())
+	}
 	joined := formatValidationIssues(issues)
 	for _, want := range []string{
 		"ScreenshotUrls must contain at least one",
 		"below required floor 2.5.2",
 		"does not match store Id",
 		"does not match store Version",
-		"conflicts with existing store plugin",
 		"截图要求",
-		"触发词唯一性",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("expected output to contain %q, got:\n%s", want, joined)
@@ -196,6 +219,7 @@ func TestValidatePluginStorePRDuplicateIdAndSingleFileFloor(t *testing.T) {
     "SupportedOS": ["Darwin"]
   }
 ]`
+	var warnings strings.Builder
 	issues, changed, err := validatePluginStorePR(
 		[]byte(base),
 		[]byte(head),
@@ -214,6 +238,7 @@ func TestValidatePluginStorePRDuplicateIdAndSingleFileFloor(t *testing.T) {
 			}
 			return nil
 		},
+		&warnings,
 	)
 	if err != nil {
 		t.Fatal(err)

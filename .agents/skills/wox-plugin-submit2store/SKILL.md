@@ -15,14 +15,14 @@ For **single-file SDK plugins**, host the plugin on a public GitHub gist. That i
 
 1. Read the current plugin (packaged repo, or the single-file `.js`/`.py` header) and verify at least one publicly reachable Wox launcher screenshot URL exists **before** forking or cloning.
 2. Ensure the user already has a fork of `Wox-launcher/Wox`, or create one.
-3. Validate metadata, release assets, `MinWoxVersion` floor, and non-`*` `TriggerKeywords` uniqueness.
+3. Validate metadata, release assets, and the `MinWoxVersion` floor.
 4. Clone the user's fork into a temporary directory and add `upstream` for `https://github.com/Wox-launcher/Wox`.
 5. Check upstream `store-plugin.json` for duplicate plugin `Id` and conflicting non-`*` `TriggerKeywords`.
-6. Stop and tell the user not to submit when the ID already exists (or resolve conflicting `TriggerKeywords` first).
+6. Stop if the plugin ID already exists. For keyword conflicts, warn the user and continue without requiring a rename or confirmation.
 7. Add the new store entry when validation passes.
 8. Commit on a branch in the fork and open a PR to `Wox-launcher/Wox`.
 
-The `Wox-launcher/Wox` PR CI (`plugin-store-pr.yml`) automatically validates added or modified `store-plugin.json` entries for reachable image `ScreenshotUrls`, unique `Id`, unique non-`*` `TriggerKeywords`, `MinWoxVersion` floors, and artifact metadata consistency.
+The `Wox-launcher/Wox` PR CI (`plugin-store-pr.yml`) automatically validates added or modified `store-plugin.json` entries for reachable image `ScreenshotUrls`, unique `Id`, `MinWoxVersion` floors, and artifact metadata consistency. Shared trigger keywords produce warnings only.
 
 ## Ensure A Fork Exists First
 
@@ -119,7 +119,7 @@ Apply these rules while building the JSON object:
 - For a gist-hosted single-file plugin: `Website` is the gist HTML URL and `DownloadUrl` is `https://gist.githubusercontent.com/<user>/<gist-id>/raw/<filename>.js` (or `.py`), without a revision hash so it tracks the current gist content. The GitHub Release `latest` URL rule does not apply to gists. Use `https://gist.github.com/user-attachments/assets/<id>` links for `IconUrl` / `ScreenshotUrls`. Runtime is lowercase `nodejs` or `python`.
 - For a packaged plugin: use the canonical repository URL for `Website` and `https://github.com/<owner>/<repo>/releases/latest/download/<asset>.wox` for `DownloadUrl`. Do not use a version-pinned release URL. The asset filename must remain the same across releases; a filename containing the version will break the latest URL and automatic updates. Verify the latest release contains that asset and its plugin metadata matches the store entry. If a stable asset is unavailable, stop and explain that the release needs one. Use public raw image URLs for `IconUrl` / `ScreenshotUrls`.
 - `ScreenshotUrls` must contain at least one public URL returning HTTP 200 image content (verify with `curl -fsSLI` or a short `GET`). Do not omit the field, submit `[]`, or continue while telling the user that no screenshot is included yet. Ask for a screenshot and stop until one is uploaded. Use a cropped Wox launcher screenshot that shows the query and the plugin's real results, like https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.ColorPicker/main/images/screenshot1.png. For packaged GitHub repo plugins, commit the image under `images/screenshot.png` in the plugin repository and use its `raw.githubusercontent.com` URL (or drag it into a GitHub issue/gist to obtain a `user-attachments` URL). Do not submit an icon, a README image, source code, or a full-desktop capture.
-- Check non-`*` `TriggerKeywords` against existing store entries (PR CI enforces uniqueness across the catalog, ignoring wildcard `"*"`).
+- Compare `TriggerKeywords` case-insensitively against existing store entries, ignoring `"*"`. Report the shared keyword and plugin name as a warning. Preserve the original keywords and proceed with submission.
 
 Before editing `store-plugin.json`, re-check that the generated URLs and filenames match the gist file name or the packaged repository layout.
 

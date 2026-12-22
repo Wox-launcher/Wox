@@ -52,7 +52,7 @@ func runValidatePluginPR(args []string) {
 		}
 	}
 
-	issues, changedCount, err := validatePluginStorePR(baseBytes, headBytes, getLatestPluginMetadata, checkPublicImageURL)
+	issues, changedCount, err := validatePluginStorePR(baseBytes, headBytes, getLatestPluginMetadata, checkPublicImageURL, os.Stdout)
 	if err != nil {
 		fmt.Printf("Validation failed: %v\n", err)
 		os.Exit(1)
@@ -76,6 +76,7 @@ func validatePluginStorePR(
 	headBytes []byte,
 	loadMetadata func(string) (storePluginManifest, error),
 	checkImageURL func(string) error,
+	warnings io.Writer,
 ) ([]pluginValidationIssue, int, error) {
 	var headPlugins []storePluginManifest
 	if err := json.Unmarshal(headBytes, &headPlugins); err != nil {
@@ -294,7 +295,7 @@ func validatePluginStorePR(
 					p := headPlugins[idx]
 					meta, err := loadMetadata(p.DownloadUrl)
 					if err != nil {
-						fmt.Printf("Warning: skipped TriggerKeywords check for legacy plugin %q (%s): %v\n", p.Name, p.Id, err)
+						fmt.Fprintf(warnings, "Warning: skipped TriggerKeywords check for legacy plugin %q (%s): %v\n", p.Name, p.Id, err)
 						continue
 					}
 					fetchedTriggers[idx] = normalizeTriggerKeywords(meta.TriggerKeywords)
@@ -329,7 +330,9 @@ func validatePluginStorePR(
 			}
 			key := strings.ToLower(kw)
 			if owner, exists := triggerOwners[key]; exists && !strings.EqualFold(owner.Id, entry.Id) {
-				addIssue(idx, fmt.Sprintf("TriggerKeyword %q conflicts with existing store plugin %q (%s) / 触发词 %q 与商店已有插件 %q (%s) 冲突", kw, owner.Name, owner.Id, kw, owner.Name, owner.Id))
+				// Users can customize triggers locally, so a shared default is advisory.
+				message := fmt.Sprintf("[%q] TriggerKeyword %q conflicts with existing store plugin %q (%q) / 触发词 %q 与商店已有插件 %q 冲突，不影响上架", entry.Name, kw, owner.Name, owner.Id, kw, owner.Name)
+				fmt.Fprintf(warnings, "::warning file=store-plugin.json::%s\n", strings.ReplaceAll(message, "%", "%25"))
 				continue
 			}
 			triggerOwners[key] = ownerInfo{Name: entry.Name, Id: entry.Id}
@@ -437,8 +440,6 @@ func formatValidationIssues(issues []pluginValidationIssue) string {
 	b.WriteString("\nGuidance / 处理指引:\n")
 	b.WriteString("- ScreenshotUrls: include at least one public https:// screenshot of the plugin running in Wox (cropped launcher window). For GitHub repos, commit images under images/ and use raw.githubusercontent.com URLs; for gists, upload to the gist to get user-attachments URLs.\n")
 	b.WriteString("  截图要求：请至少提供一张插件在 Wox 中实际运行的公开 https:// 截图（裁剪后的启动器窗口）。仓库插件可放到 images/ 目录并使用 raw.githubusercontent.com 链接；Gist 插件可拖入 Gist 获取 user-attachments 链接。\n")
-	b.WriteString("- TriggerKeywords: choose unique trigger keywords that do not collide with existing store plugins (wildcard \"*\" is excluded).\n")
-	b.WriteString("  触发词唯一性：请使用不与商店已有插件冲突的触发词（通配符 \"*\" 不参与冲突检测）。\n")
 	b.WriteString("- MinWoxVersion: WASM >= 2.5.2, single-file SDK (.js/.py) >= 2.4.2, packaged Node.js/Python >= 2.0.0.\n")
 	b.WriteString("  最低版本要求：WASM >= 2.5.2，单文件 SDK (.js/.py) >= 2.4.2，打包 Node.js/Python >= 2.0.0。\n")
 	return b.String()
