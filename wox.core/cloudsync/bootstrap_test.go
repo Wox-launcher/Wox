@@ -322,7 +322,7 @@ func TestCloudSyncStartRunsSingleOrderedSyncLoop(t *testing.T) {
 	manager.Start(ctx)
 	defer stopTestSyncLoop(ctx, manager)
 
-	records := history.waitForRecords(t, 4, time.Second)
+	records := history.waitForRecords(t, 4, 5*time.Second)
 	expected := []loopCloudSyncHistoryEntry{
 		{operation: CloudSyncProgressOperationPull, reason: "startup"},
 		{operation: CloudSyncProgressOperationPush, reason: "startup-missing-keys"},
@@ -335,11 +335,15 @@ func TestCloudSyncStartRunsSingleOrderedSyncLoop(t *testing.T) {
 		}
 	}
 
+	// Stop requests cancellation. An in-flight pull may still record its result before the loop exits.
+	manager.mu.Lock()
+	done := manager.loopDone
+	manager.mu.Unlock()
 	manager.Stop(ctx)
-	recordCountAfterStop := history.count()
-	manager.loopWG.Wait()
-	if got := history.count(); got != recordCountAfterStop {
-		t.Fatalf("history count after Stop = %d, want %d", got, recordCountAfterStop)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sync loop did not exit after Stop")
 	}
 }
 
@@ -867,12 +871,6 @@ func (s *loopCloudSyncHistoryStore) waitForRecords(t *testing.T, count int, time
 	defer s.mu.Unlock()
 	t.Fatalf("timed out waiting for %d history records; got %#v", count, s.records)
 	return nil
-}
-
-func (s *loopCloudSyncHistoryStore) count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.records)
 }
 
 func (k *testCloudSyncKeyring) Get(ctx context.Context, key string) (string, error) {

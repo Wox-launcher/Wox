@@ -431,6 +431,13 @@ func TestAutoInstallReArmsParkedRetriesWhenSamePageHalts(t *testing.T) {
 	require.Empty(t, parked)
 }
 
+// The fallback reloads plugins after it has finished applying and persisting the retry.
+type pluginReloadSignal chan struct{}
+
+func (pluginReloadSignal) ReloadSetting(context.Context)          {}
+func (pluginReloadSignal) ReloadSettingThemes(context.Context)    {}
+func (s pluginReloadSignal) ReloadSettingPlugins(context.Context) { close(s) }
+
 func TestSyncInstalledPluginLockTimeoutReturnsPromptlyAndSchedulesAsyncFallback(t *testing.T) {
 	initCloudSyncTestDatabase(t)
 	ctx := t.Context()
@@ -458,14 +465,16 @@ func TestSyncInstalledPluginLockTimeoutReturnsPromptlyAndSchedulesAsyncFallback(
 		},
 	}
 
+	reloaded := make(pluginReloadSignal)
 	manager := NewCloudSyncManager(DefaultCloudSyncConfig(), CloudSyncDependencies{
-		Client:         client,
-		Applier:        applier,
-		Crypto:         crypto,
-		RecordFormat:   func(context.Context) (RecordFormat, error) { return RecordAuthenticated, nil },
-		LocalKeyStatus: func(context.Context) CloudSyncKeyStatus { return CloudSyncKeyStatus{Available: true, Version: 1} },
-		OplogStore:     NewDefaultOplogStore(),
-		DeviceProvider: testCloudSyncDeviceProvider{"dev-1"},
+		Client:          client,
+		SettingReloader: reloaded,
+		Applier:         applier,
+		Crypto:          crypto,
+		RecordFormat:    func(context.Context) (RecordFormat, error) { return RecordAuthenticated, nil },
+		LocalKeyStatus:  func(context.Context) CloudSyncKeyStatus { return CloudSyncKeyStatus{Available: true, Version: 1} },
+		OplogStore:      NewDefaultOplogStore(),
+		DeviceProvider:  testCloudSyncDeviceProvider{"dev-1"},
 	})
 
 	// Seed a parked retry (attempts = 1) and verify rearmPluginRetries succeeds even with a cancelled context.
@@ -500,9 +509,12 @@ func TestSyncInstalledPluginLockTimeoutReturnsPromptlyAndSchedulesAsyncFallback(
 
 	// Releasing pullMu allows the async fallback goroutine to replay the parked setting.
 	manager.pullMu.Unlock()
-	require.Eventually(t, func() bool {
-		return applier.plugins["async-plugin:token"] == "async-val"
-	}, 3*time.Second, 20*time.Millisecond)
+	select {
+	case <-reloaded:
+		require.Equal(t, "async-val", applier.plugins["async-plugin:token"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the async fallback to reload plugin settings")
+	}
 }
 
 func TestRestorePluginBackupPreservesMixedCaseRecordAAD(t *testing.T) {
