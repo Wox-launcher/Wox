@@ -174,7 +174,7 @@ func (l *pluginLifecycle) removePluginInstances(shouldRemove func(*Instance) boo
 }
 
 func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) error {
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(metadata.Runtime)); err != nil {
 		return err
 	}
 	logger.Info(ctx, "reloading development plugin")
@@ -215,12 +215,15 @@ func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) e
 }
 
 func (l *pluginLifecycle) LoadPlugin(ctx context.Context, pluginDirectory string) error {
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginsNotDisabled(ctx); err != nil {
 		return err
 	}
 	metadata, parseErr := l.ParseMetadata(ctx, pluginDirectory)
 	if parseErr != nil {
 		return parseErr
+	}
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(metadata.Runtime)); err != nil {
+		return err
 	}
 
 	pluginHost, exist := lo.Find(AllHosts, func(item Host) bool {
@@ -248,7 +251,7 @@ func (l *pluginLifecycle) LoadPlugin(ctx context.Context, pluginDirectory string
 // LoadRuntimePlugin loads metadata that did not come from ParseMetadata.
 // Compatibility layers use it because their plugin manifest is not a Wox plugin.json.
 func (l *pluginLifecycle) LoadRuntimePlugin(ctx context.Context, metadata Metadata) error {
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(metadata.Runtime)); err != nil {
 		return err
 	}
 	pluginHost, exist := lo.Find(AllHosts, func(item Host) bool {
@@ -265,15 +268,28 @@ func (l *pluginLifecycle) LoadRuntimePlugin(ctx context.Context, metadata Metada
 	return l.loadHostPlugin(ctx, pluginHost, metadata)
 }
 
+// ensureThirdPartyPluginsNotDisabled enforces startup-only troubleshooting mode before parsing plugin files.
+func ensureThirdPartyPluginsNotDisabled(ctx context.Context) error {
+	if util.IsThirdPartyPluginsDisabled() {
+		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_feedback_third_party_plugins_disabled"))
+	}
+	return nil
+}
+
+// ensureThirdPartyPluginRuntimeAllowed keeps sandboxed WASM plugins runnable offline while gating unsandboxed runtimes.
+func ensureThirdPartyPluginRuntimeAllowed(ctx context.Context, runtime Runtime) error {
+	if network.IsOffline() && IsRuntimeSuspendedOffline(runtime) {
+		return network.ErrOffline
+	}
+	return ensureThirdPartyPluginsNotDisabled(ctx)
+}
+
 // ensureThirdPartyPluginsEnabled also stops installers before they replace files that cannot be loaded in this session.
 func ensureThirdPartyPluginsEnabled(ctx context.Context) error {
 	if network.IsOffline() {
 		return network.ErrOffline
 	}
-	if util.IsThirdPartyPluginsDisabled() {
-		return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "plugin_feedback_third_party_plugins_disabled"))
-	}
-	return nil
+	return ensureThirdPartyPluginsNotDisabled(ctx)
 }
 
 func (l *pluginLifecycle) UnloadPlugin(ctx context.Context, pluginInstance *Instance) {
@@ -332,7 +348,7 @@ func (l *pluginLifecycle) EnablePlugin(ctx context.Context, pluginId string) err
 		}
 	}
 	if pluginInstance.Host != nil {
-		if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+		if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(pluginInstance.Metadata.Runtime)); err != nil {
 			return err
 		}
 	}
@@ -399,7 +415,7 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 	}
 	pluginInstance.stopPluginTools(ctx)
 	initialized, _ := pluginInstance.initStatus()
-	if initialized && !(network.IsOffline() && pluginInstance.Host != nil) {
+	if initialized && !pluginInstance.IsOfflineSuspended() {
 		for _, callback := range pluginInstance.Callbacks().UnloadCallbacks {
 			callback(ctx)
 		}
@@ -425,7 +441,7 @@ func (l *pluginLifecycle) deactivatePluginWithError(ctx context.Context, pluginI
 	}
 
 	if pluginInstance.Host != nil && pluginInstance.RuntimeLoaded {
-		if !network.IsOffline() {
+		if !pluginInstance.IsOfflineSuspended() {
 			pluginInstance.Host.UnloadPlugin(ctx, pluginInstance.Metadata)
 		}
 		pluginInstance.RuntimeLoaded = false
@@ -443,7 +459,7 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 		if l.GetPluginInstanceById(pluginInstance.Metadata.Id) != pluginInstance || pluginInstance.process.manualStop.Load() || pluginInstanceDisabled(pluginInstance) {
 			return nil
 		}
-		if network.IsOffline() {
+		if pluginInstance.IsOfflineSuspended() {
 			return network.ErrOffline
 		}
 		if !pluginInstance.backgroundAllowed() {
@@ -457,7 +473,7 @@ func (l *pluginLifecycle) activatePlugin(ctx context.Context, pluginInstance *In
 // activatePluginOnline runs under offlineLifecycle read admission.
 func (l *pluginLifecycle) activatePluginOnline(ctx context.Context, pluginInstance *Instance) (err error) {
 	if pluginInstance != nil && pluginInstance.Host != nil {
-		if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+		if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(pluginInstance.Metadata.Runtime)); err != nil {
 			return err
 		}
 	}

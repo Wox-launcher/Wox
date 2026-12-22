@@ -822,13 +822,16 @@ func (s *Store) InstallFromLocal(ctx context.Context, filePath string) error {
 }
 
 func (s *Store) InstallFromLocalWithProgress(ctx context.Context, filePath string, progressCallback InstallProgressCallback) error {
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginsNotDisabled(ctx); err != nil {
 		return err
 	}
 	// Serialize local installs with remote installs and uninstalls for the same
 	// reasons as InstallWithProgress (issue #4401).
 	pluginMetadata, err := s.ParsePluginManifestFromLocal(ctx, filePath)
 	if err != nil {
+		return err
+	}
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(pluginMetadata.Runtime)); err != nil {
 		return err
 	}
 

@@ -10,6 +10,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/setting/definition"
@@ -199,6 +200,9 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 
 	if query.Command == "install" {
+		if network.IsOffline() {
+			return plugin.NewQueryResponse(w.offlineStoreResult(ctx))
+		}
 		if outcome := query.ContextData[wpmInstallOutcomeContextKey]; outcome != "" {
 			w.showUpgradeStatus(ctx, outcome, false)
 		}
@@ -215,6 +219,9 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 
 	if query.Command == "update" {
+		if network.IsOffline() {
+			return plugin.NewQueryResponse(w.offlineStoreResult(ctx))
+		}
 		response := plugin.NewQueryResponse(w.updateCommand(ctx, query))
 		response.Refinements = []plugin.QueryRefinement{wpmStoreSortRefinement()}
 		return response
@@ -228,7 +235,7 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 }
 
 func (w *WPMPlugin) globalQueryCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	if strings.TrimSpace(query.Search) == "" {
+	if network.IsOffline() || strings.TrimSpace(query.Search) == "" {
 		return []plugin.QueryResult{}
 	}
 
@@ -439,6 +446,24 @@ func (w *WPMPlugin) buildInstalledPluginLookup() map[string]*plugin.Instance {
 	}
 
 	return installedById
+}
+
+func (w *WPMPlugin) offlineStoreResult(_ context.Context) []plugin.QueryResult {
+	return []plugin.QueryResult{{
+		Title:    "i18n:ui_offline_title",
+		SubTitle: "i18n:ui_offline_unavailable",
+		Icon:     icons.Get(icons.StatusOffline),
+		Actions: []plugin.QueryResultAction{{
+			Name:      "i18n:ui_offline_open_settings",
+			Icon:      icons.Get(icons.ActionSettings),
+			IsDefault: true,
+			Action: func(actionCtx context.Context, _ plugin.ActionContext) {
+				if ui := plugin.GetPluginManager().GetUI(); ui != nil {
+					ui.OpenSettingWindow(actionCtx, common.SettingWindowContext{Path: "/privacy"})
+				}
+			},
+		}},
+	}}
 }
 
 func (w *WPMPlugin) createCommand() []plugin.QueryResult {

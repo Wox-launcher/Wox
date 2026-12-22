@@ -748,6 +748,31 @@ func stopPluginAudio(pluginID string) {
 	}
 }
 
+// stopPluginNetworkAudio terminates only URL-backed audio streams owned by pluginID,
+// leaving local file and ambient audio sessions running during offline mode.
+func stopPluginNetworkAudio(pluginID string) {
+	if pluginID == "" {
+		return
+	}
+	var toStop []*managedAudioSession
+	audioManager.sessions.Range(func(_ string, sess *managedAudioSession) bool {
+		if sess.pluginID != pluginID {
+			return true
+		}
+		sess.mu.Lock()
+		isStream := sess.closeStream != nil
+		sess.mu.Unlock()
+		if isStream {
+			toStop = append(toStop, sess)
+		}
+		return true
+	})
+	ctx := util.NewTraceContext()
+	for _, sess := range toStop {
+		audioManager.stopSession(ctx, sess)
+	}
+}
+
 // GetActiveMediaAudio returns a snapshot of the currently active Wox-managed media session, if any.
 func GetActiveMediaAudio(_ context.Context) *ActiveMediaAudio {
 	audioManager.mediaMu.Lock()

@@ -706,6 +706,15 @@ func (a *App) imageErrorFor(source woxImage, size int) string {
 	return a.imageStore.imageErrors[key]
 }
 
+// imageErrorForSurface mirrors imageForSurface so callers can stop loading indicators after fetch failures.
+func (a *App) imageErrorForSurface(source woxImage, size int, background woxui.Color) string {
+	size = max(1, size)
+	key, _, _ := imageAppearanceCacheKey(source, nil, size, size, themeColorIsDark(background), nil)
+	a.imageStore.imageMu.RLock()
+	defer a.imageStore.imageMu.RUnlock()
+	return a.imageStore.imageErrors[key]
+}
+
 func decodeWoxImage(source woxImage) (*woxui.Image, error) {
 	return decodeWoxImageWithTint(source, nil, 256)
 }

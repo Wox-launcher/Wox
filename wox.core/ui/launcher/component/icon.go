@@ -330,6 +330,14 @@ func NotificationGlyph(size float32, color woxui.Color) woxwidget.Widget {
 	return svgIcon(icons.ControlNotification, size, color)
 }
 
+// OfflineGlyph returns the shared disconnected Wi-Fi icon used by the offline mode indicator.
+func OfflineGlyph(size float32, color woxui.Color) woxwidget.Widget {
+	if size <= 0 {
+		size = 18
+	}
+	return svgIcon(icons.StatusOffline, size, color)
+}
+
 // InboxGlyph returns the shared SVG inbox icon.
 func InboxGlyph(size float32, color woxui.Color) woxwidget.Widget {
 	if size <= 0 {

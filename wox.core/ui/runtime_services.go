@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/ui/contract"
 	"wox/util"
@@ -131,6 +132,9 @@ func restartRuntimeHost(ctx context.Context, runtimeName string) error {
 	if runtime != plugin.PLUGIN_RUNTIME_NODEJS && runtime != plugin.PLUGIN_RUNTIME_PYTHON {
 		return fmt.Errorf("runtime %s does not support restart from settings", runtime)
 	}
+	if network.IsOffline() && plugin.IsRuntimeSuspendedOffline(runtime) {
+		return network.ErrOffline
+	}
 	return plugin.GetPluginManager().RestartHostForRuntime(ctx, runtime, nil, nil)
 }
 
@@ -139,6 +143,9 @@ func refreshRuntimeHost(ctx context.Context, runtimeName string) error {
 	runtime := plugin.ConvertToRuntime(runtimeName)
 	if runtime != plugin.PLUGIN_RUNTIME_NODEJS && runtime != plugin.PLUGIN_RUNTIME_PYTHON {
 		return fmt.Errorf("runtime %s does not support refresh from settings", runtime)
+	}
+	if network.IsOffline() && plugin.IsRuntimeSuspendedOffline(runtime) {
+		return network.ErrOffline
 	}
 	return plugin.GetPluginManager().RefreshHostForRuntime(ctx, runtime)
 }

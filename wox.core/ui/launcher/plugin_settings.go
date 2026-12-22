@@ -2440,7 +2440,7 @@ func (c *pluginSettingsController) resolveSelectedDynamicFields(p pluginSettings
 		c.dynamicRevision++
 		c.resolvingDynamic = ""
 	}
-	if c.PluginsStore() || p.IsDisable || p.Process == nil || !p.HasDynamicSettings || c.resolvingDynamic == p.ID {
+	if c.PluginsStore() || p.IsDisable || p.Process == nil || !p.HasDynamicSettings || c.resolvingDynamic == p.ID || pluginSuspendedOffline(p) {
 		return
 	}
 	resolver, ok := c.services.(contract.PluginProcessSettingsServices)

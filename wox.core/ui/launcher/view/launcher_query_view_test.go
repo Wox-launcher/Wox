@@ -863,3 +863,22 @@ func TestMediaIndicatorAnimatesInsideScaledButton(t *testing.T) {
 		t.Fatalf("activate failed: opened=%v err=%v", opened, err)
 	}
 }
+
+func TestOfflineIndicatorViewTriggersOpenAndHover(t *testing.T) {
+	opened := false
+	hovered := false
+	theme := woxcomponent.Theme{QueryText: woxui.Color{A: 255}}
+	button := OfflineIndicatorView(theme, 1.2, "Offline mode is enabled", func() { opened = true }, func(inside bool, _ woxui.Rect) { hovered = inside }).(woxwidget.Stateful)
+	props := button.Widget.(woxcomponent.IconButtonProps)
+	if props.ID != "launcher.query.offline" || props.Width != 36 || props.Height != 36 || props.Label != "Offline mode is enabled" {
+		t.Fatalf("unexpected offline button geometry or label: %+v", props)
+	}
+	semantics := button.CreateState().Build(woxwidget.StateContext{}, button.Widget).(woxwidget.Semantics)
+	if err := semantics.OnAction(woxui.AccessibilityActionActivate, ""); err != nil || !opened {
+		t.Fatalf("activate failed: opened=%v err=%v", opened, err)
+	}
+	props.OnHoverAt(true, woxui.Rect{})
+	if !hovered {
+		t.Fatal("hover callback was not triggered")
+	}
+}

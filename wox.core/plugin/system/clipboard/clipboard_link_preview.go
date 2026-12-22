@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -152,6 +153,9 @@ func (c *ClipboardPlugin) loadOrFetchLinkPreview(ctx context.Context, normalized
 	if preview, ok := loadClipboardLinkPreview(ctx, normalized); ok {
 		return preview, true
 	}
+	if network.IsOffline() {
+		return clipboardLinkPreview{}, false
+	}
 	done, attempted := c.linkPreviewAttempts.LoadOrStore(normalized, make(chan struct{}))
 	if attempted {
 		select {
@@ -177,6 +181,9 @@ func (c *ClipboardPlugin) loadOrFetchLinkPreview(ctx context.Context, normalized
 	defer cancel()
 	preview, err := fetchClipboardLinkPreview(fetchCtx, normalized)
 	if err != nil {
+		if errors.Is(err, network.ErrOffline) || network.IsOffline() {
+			c.linkPreviewAttempts.Delete(normalized)
+		}
 		c.api.Log(ctx, plugin.LogLevelInfo, clipboardLinkPreviewLog("skipped", err))
 		return clipboardLinkPreview{}, false
 	}

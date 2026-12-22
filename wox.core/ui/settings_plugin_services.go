@@ -122,6 +122,9 @@ func (s *CoreServices) OpenNativePluginSettings(ctx context.Context, sessionID s
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
 	}
+	if instance.IsOfflineSuspended() {
+		return network.ErrOffline
+	}
 	opener, ok := instance.Implementation().(settings.Native)
 	if !ok || !opener.HasNativeSettings() {
 		return fmt.Errorf("plugin %q does not open its own settings window", pluginID)
@@ -135,6 +138,9 @@ func (s *CoreServices) ExecutePluginSettingAction(ctx context.Context, sessionID
 	instance, exists := findPluginInstance(pluginID)
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
+	}
+	if instance.IsOfflineSuspended() {
+		return network.ErrOffline
 	}
 	handler, ok := instance.Implementation().(interface {
 		HandleSettingAction(context.Context, string) error
@@ -338,6 +344,9 @@ func (s *CoreServices) PluginSettingsDetail(ctx context.Context, sessionID, id s
 	i, ok := findPluginInstance(id)
 	if !ok {
 		return contract.PluginCatalogItem{}, fmt.Errorf("unknown plugin %s", id)
+	}
+	if i.IsOfflineSuspended() {
+		return contract.PluginCatalogItem{}, network.ErrOffline
 	}
 	done, err := plugin.GetPluginManager().UsePluginProcess(ctx, i)
 	if err != nil {

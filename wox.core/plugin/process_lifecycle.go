@@ -11,7 +11,6 @@ import (
 	"time"
 	"wox/cloudsync"
 	"wox/database"
-	"wox/network"
 	"wox/setting"
 	"wox/util"
 
@@ -253,10 +252,10 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 	if l.stopping.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		return nil, fmt.Errorf("plugin is unavailable")
 	}
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(i.Metadata.Runtime)); err != nil {
 		return nil, err
 	}
-	if admission == processSelectedSurface && (p.manualStop.Load() || p.suspended.Load() || network.IsOffline()) {
+	if admission == processSelectedSurface && (p.manualStop.Load() || p.suspended.Load() || i.IsOfflineSuspended()) {
 		return nil, fmt.Errorf("plugin is suspended")
 	}
 	if admission == processWildcard && (p.manualStop.Load() || !i.backgroundAllowed()) {
@@ -284,7 +283,7 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 		defer detach()
 	}
 	if err := l.activatePluginOnline(startCtx, i); err != nil {
-		if !l.stopping.Load() && !pluginInstanceDisabled(i) && !network.IsOffline() {
+		if !l.stopping.Load() && !pluginInstanceDisabled(i) && !i.IsOfflineSuspended() {
 			i.armProcessHotkeys(startCtx)
 		}
 		return nil, err
@@ -641,7 +640,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 	p := i.process
 	l.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if network.IsOffline() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+	if i.IsOfflineSuspended() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		p.runningSchedule = false
 		p.scheduled.Store(false)
 		p.transition.Unlock()
@@ -676,7 +675,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 			p.mu.Unlock()
 			if ctx.Err() != nil || dispatcher == nil || retire {
 				l.deactivatePluginLocked(cleanupCtx, i)
-				if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
+				if !i.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
 					i.armProcessHotkeys(cleanupCtx)
 				}
 			}
@@ -728,7 +727,7 @@ func (m *Manager) retireIdleOnDemandPlugin(ctx context.Context, inst *Instance) 
 	p.mu.Unlock()
 	if retire {
 		l.deactivatePluginLocked(cleanupCtx, inst)
-		if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
+		if !inst.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
 			inst.armProcessHotkeys(cleanupCtx)
 		}
 	}

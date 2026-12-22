@@ -7,6 +7,7 @@ import (
 	"time"
 	"wox/util/diagnostic"
 
+	"wox/network"
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/ui/launcher/component"
@@ -175,7 +176,7 @@ func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settin
 // presentThemeCatalogItem adds store icon and screenshot images. Installed themes keep the live swatch.
 func (c *themeSettingsController) presentThemeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settingsSnapshot, width float32) launcherview.ThemeCatalogItem {
 	item := themeCatalogItem(theme, sourceIndex, snapshot)
-	if snapshot.theme.ThemesMode != "store" || len(theme.ScreenshotURLs) == 0 {
+	if snapshot.theme.ThemesMode != "store" || len(theme.ScreenshotURLs) == 0 || network.IsOffline() {
 		return item
 	}
 	source := woxImage{ImageType: "url", ImageData: theme.ScreenshotURLs[0]}

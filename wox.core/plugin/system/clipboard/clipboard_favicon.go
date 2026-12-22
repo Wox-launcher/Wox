@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"wox/common"
+	"wox/network"
 	"wox/plugin/system"
 )
 
@@ -31,7 +32,7 @@ func (c *ClipboardPlugin) resolveTextRecordIcon(ctx context.Context, record Clip
 
 // fetchMissingLinkFavicon looks up the site's icon only when its preview is open.
 func (c *ClipboardPlugin) fetchMissingLinkFavicon(ctx context.Context, link string) (common.WoxImage, bool) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || network.IsOffline() {
 		return common.WoxImage{}, false
 	}
 	if _, cached := system.GetWebsiteIconFromCacheOnly(ctx, link); cached {
@@ -45,7 +46,11 @@ func (c *ClipboardPlugin) fetchMissingLinkFavicon(ctx context.Context, link stri
 		return common.WoxImage{}, false
 	}
 	prefetchClipboardWebsiteIcons(ctx, []string{link})
-	return system.GetWebsiteIconFromCacheOnly(ctx, link)
+	icon, ok := system.GetWebsiteIconFromCacheOnly(ctx, link)
+	if !ok && network.IsOffline() {
+		c.faviconFetchAttempted.Delete(host)
+	}
+	return icon, ok
 }
 
 func clipboardLinkHostname(raw string) string {

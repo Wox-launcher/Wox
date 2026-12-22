@@ -109,6 +109,13 @@ func (c *pluginSettingsController) pluginListIconResolver(filtered []filteredPlu
 	}
 }
 
+func pluginSuspendedOffline(plugin pluginSettingsPlugin) bool {
+	if plugin.IsSystem {
+		return false
+	}
+	return network.IsOffline() && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(plugin.Runtime))
+}
+
 // pluginListEntries builds catalog rows. Installed plugins group by enabled state.
 // Store plugins group by catalog, with the official store first. A single visible
 // catalog stays a flat list so the header is not repeated above every row.
@@ -127,7 +134,7 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			status = c.language.translate("i18n:ui_update") + "  " + status
 		}
 		badge := ""
-		if network.IsOffline() && !plugin.IsSystem {
+		if pluginSuspendedOffline(plugin) {
 			badge = c.language.translate("i18n:ui_plugin_offline_paused")
 		}
 		itemIndex := visibleIndex
@@ -417,12 +424,20 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	if plugin.HasNativeSettings {
 		pluginID := plugin.ID
+		buttonLabel := c.language.translate("i18n:ui_plugin_native_settings_open")
+		disabled := c.nativeSettingsPluginID == pluginID
+		onTap := func() { c.openNativePluginSettings(pluginID) }
+		if pluginSuspendedOffline(plugin) {
+			buttonLabel = c.language.translate("i18n:ui_plugin_offline_paused")
+			disabled = true
+			onTap = nil
+		}
 		field := launcherview.FormButtonField(launcherview.FormButtonFieldProps{
 			ID: "plugin-native-settings-field", Label: c.language.translate("i18n:ui_plugin_native_settings_title"),
 			Description: c.language.translate("i18n:ui_plugin_native_settings_description"),
-			ButtonID:    "plugin-native-settings", ButtonLabel: c.language.translate("i18n:ui_plugin_native_settings_open"),
-			Disabled: c.nativeSettingsPluginID == pluginID, Width: innerWidth, LabelWidth: callbacks.labelWidth, Theme: snapshot.palette,
-			OnTap: func() { c.openNativePluginSettings(pluginID) },
+			ButtonID:    "plugin-native-settings", ButtonLabel: buttonLabel,
+			Disabled: disabled, Width: innerWidth, LabelWidth: callbacks.labelWidth, Theme: snapshot.palette,
+			OnTap: onTap,
 		})
 		rows = append([]woxwidget.Widget{woxwidget.Keyed{Key: "plugin-native-settings-row", Child: field}}, rows...)
 	}
@@ -1148,14 +1163,15 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 	var screenshot *woxui.Image
 	screenshotLoading := false
 	var onScreenshot func()
-	if len(plugin.ScreenshotURLs) > 0 {
+	if len(plugin.ScreenshotURLs) > 0 && !network.IsOffline() {
 		source := woxImage{ImageType: "url", ImageData: plugin.ScreenshotURLs[0]}
 		// Request a high-res decode from the detail width. Display height is derived later from
 		// the description content width so store padding cannot stretch the aspect ratio.
 		screenshotWidth := max(float32(1), width)
 		requestSize := int(min(float32(2048), max(float32(512), screenshotWidth*2)))
-		screenshot = c.imageForSurface(source, requestSize, settingsPalette().Background)
-		screenshotLoading = screenshot == nil
+		background := settingsPalette().Background
+		screenshot = c.imageForSurface(source, requestSize, background)
+		screenshotLoading = screenshot == nil && (c.imageErrorForSurface == nil || c.imageErrorForSurface(source, requestSize, background) == "")
 		onScreenshot = func() { c.openPreviewImage(source) }
 	}
 	contentWidth := max(float32(0), width-32)
@@ -1398,8 +1414,10 @@ func (c *pluginSettingsController) pluginManagementActions(snapshot settingsSnap
 		})
 	}
 	if network.IsOffline() && !plugin.IsSystem {
+		suspended := pluginSuspendedOffline(plugin)
 		for index := range actions {
-			if actions[index].ID == "plugin-enable" || actions[index].ID == "plugin-disable" || actions[index].ID == "plugin-upgrade" {
+			id := actions[index].ID
+			if id == "plugin-upgrade" || (suspended && (id == "plugin-enable" || id == "plugin-disable")) {
 				actions[index].Enabled = false
 				actions[index].Label = c.language.translate("i18n:ui_plugin_offline_paused")
 				actions[index].OnTap = nil

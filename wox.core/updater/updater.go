@@ -260,7 +260,16 @@ func CheckForUpdatesWithCallback(ctx context.Context, callback UpdateInfoCallbac
 	}
 	if network.IsOffline() {
 		if callback != nil {
-			callback(UpdateInfo{Status: UpdateStatusError, UpdateError: network.ErrOffline})
+			releaseChannel := setting.ReleaseChannelStable
+			if woxSetting := setting.GetSettingManager().GetWoxSetting(ctx); woxSetting != nil {
+				releaseChannel = setting.NormalizeReleaseChannel(string(woxSetting.ReleaseChannel.Get()))
+			}
+			callback(UpdateInfo{
+				CurrentVersion: CURRENT_VERSION,
+				ReleaseChannel: string(releaseChannel),
+				Status:         UpdateStatusError,
+				UpdateError:    network.ErrOffline,
+			})
 		}
 		return
 	}

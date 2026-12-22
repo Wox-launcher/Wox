@@ -182,14 +182,14 @@ func (a *APIImpl) StartDownload(_ context.Context, option StartDownloadOption) S
 		return StartDownloadResult{ErrMsg: "plugin instance is not initialized"}
 	}
 	generation := owner.implementationSlot()
+	if network.IsOffline() {
+		return StartDownloadResult{ErrMsg: network.ErrOffline.Error()}
+	}
 	urls := append([]string{option.URL}, option.FallbackURLs...)
 	for _, rawURL := range urls {
 		if err := owner.CanAccessNetworkURL(rawURL); err != nil {
 			return StartDownloadResult{ErrMsg: err.Error()}
 		}
-	}
-	if network.IsOffline() {
-		return StartDownloadResult{ErrMsg: network.ErrOffline.Error()}
 	}
 	maxBytes := option.MaxBytes
 	if maxBytes <= 0 {
@@ -373,6 +373,9 @@ type downloadHTTPError struct{ code int }
 func (e *downloadHTTPError) Error() string { return fmt.Sprintf("HTTP %d", e.code) }
 
 func isRetryableDownloadError(err error) bool {
+	if errors.Is(err, network.ErrOffline) {
+		return false
+	}
 	var httpErr *downloadHTTPError
 	if errors.As(err, &httpErr) {
 		switch httpErr.code {
@@ -388,6 +391,9 @@ func isRetryableDownloadError(err error) bool {
 
 // downloadOnce streams one URL into part, resuming from its current size when the server allows it.
 func (a *APIImpl) downloadOnce(ctx context.Context, rawURL, part string, headers map[string]string, maxBytes int64, progress func(done, total int64)) error {
+	if network.IsOffline() {
+		return network.ErrOffline
+	}
 	existing := fileSize(part)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -404,6 +410,9 @@ func (a *APIImpl) downloadOnce(ctx context.Context, rawURL, part string, headers
 	client := &http.Client{Transport: base.Transport, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= httpFetchMaxRedirects {
 			return errors.New("stopped after too many redirects")
+		}
+		if network.IsOffline() {
+			return network.ErrOffline
 		}
 		if err := a.pluginInstance.CanAccessNetworkURL(req.URL.String()); err != nil {
 			return &errRedirectDenied{cause: err}

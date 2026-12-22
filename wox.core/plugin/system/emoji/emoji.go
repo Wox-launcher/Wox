@@ -8,12 +8,15 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"wox/ai"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
 	"wox/internal/assetfs"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/clipboard"
@@ -345,6 +348,9 @@ func (e *EmojiPlugin) maybeStartAIMatch(ctx context.Context, query plugin.Query,
 	if !ok {
 		return
 	}
+	if network.IsOffline() && !e.isModelAllowedOffline(ctx, model) {
+		return
+	}
 
 	aiGeneratingResult := e.createAIPlaceholderResult()
 	*results = append(*results, aiGeneratingResult)
@@ -510,6 +516,20 @@ func (e *EmojiPlugin) getAIModel(ctx context.Context) (common.Model, bool) {
 
 func (e *EmojiPlugin) isAIMatchEnabled(ctx context.Context) bool {
 	return strings.EqualFold(strings.TrimSpace(e.api.GetSetting(ctx, "aiMatchEnabled")), "true")
+}
+
+// isModelAllowedOffline checks whether the configured provider resolves to a loopback host offline.
+func (e *EmojiPlugin) isModelAllowedOffline(ctx context.Context, model common.Model) bool {
+	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	if woxSetting == nil {
+		return false
+	}
+	for _, providerSetting := range woxSetting.AIProviders.Get() {
+		if providerSetting.Name == model.Provider && providerSetting.Alias == model.ProviderAlias {
+			return ai.IsProviderAllowedOffline(ctx, providerSetting)
+		}
+	}
+	return false
 }
 
 func (e *EmojiPlugin) createEmojiResult(ctx context.Context, query plugin.Query, entry EmojiData, isFrequentlyUsed bool) plugin.QueryResult {

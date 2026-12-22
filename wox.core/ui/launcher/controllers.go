@@ -59,6 +59,7 @@ func (a *App) disposeControllers() {
 	a.stopDecorationTimer()
 	a.decoration.close()
 	a.stopMediaIndicator()
+	a.dismissOfflineIndicatorTooltip()
 	a.previews.clearPluginPreviewContext()
 	a.querySession.resetQueryLoadingLocked()
 	a.querySession.resetQueryTransitionLocked()

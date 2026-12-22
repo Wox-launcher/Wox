@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"wox/common/icons"
+	"wox/network"
 	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
@@ -75,7 +76,7 @@ func (a *App) buildPluginDetailPreview(data pluginDetailPreviewData, palette uiP
 	headerHeight := previewview.PluginDetailPreviewHeaderHeight(width, height, densityScale, hasBadges)
 
 	var screenshot woxwidget.Widget
-	if len(data.ScreenshotURLs) > 0 && height > headerHeight+previewview.PluginDetailPreviewMinScreenshotSpace(densityScale) {
+	if len(data.ScreenshotURLs) > 0 && !network.IsOffline() && height > headerHeight+previewview.PluginDetailPreviewMinScreenshotSpace(densityScale) {
 		screenshotHeight := max(float32(0), height-headerHeight-previewview.PluginDetailPreviewScreenshotGap(densityScale))
 		source := woxImage{ImageType: "url", ImageData: data.ScreenshotURLs[0]}
 		screenshot = a.previews.buildPreviewImage(source, source, palette, width, screenshotHeight)

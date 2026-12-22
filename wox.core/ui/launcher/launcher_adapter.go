@@ -10,6 +10,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 
 	"wox/supervisor"
 	woxcomponent "wox/ui/launcher/component"
@@ -541,26 +542,38 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 	horizontalPadding := snapshot.palette.appPadding.Left + snapshot.palette.appPadding.Right
 	contentWidth := max(float32(0), width-horizontalPadding-queryLeftPadding-snapshot.densityMetrics.scaled(6))
 	queryWidth := contentWidth
+	hasAccessory := false
+	deductAccessory := func(width float32) {
+		gap := accessoryGap
+		if hasAccessory {
+			gap = snapshot.densityMetrics.scaled(4)
+		}
+		queryWidth -= width + gap
+		hasAccessory = true
+	}
+	var offlineIndicator woxwidget.Widget
+	if network.IsOffline() {
+		offlineWidth := snapshot.densityMetrics.scaled(launcherview.OfflineIndicatorSize)
+		offlineIndicator = launcherview.OfflineIndicatorView(snapshot.palette.componentTheme(), snapshot.densityMetrics.scale,
+			a.language.translate("i18n:ui_offline_enabled_tooltip"), a.openOfflineSettings, a.setOfflineIndicatorHover)
+		deductAccessory(offlineWidth)
+	}
 	attentionWidth := float32(0)
 	if snapshot.attentionVisible {
 		countText := launcherview.AttentionUnreadCountText(snapshot.attentionUnreadCount)
 		metrics, _ := a.window.MeasureText(countText, woxui.TextStyle{Size: snapshot.densityMetrics.scaled(woxcomponent.AttentionBadgeFontSize)})
 		attentionWidth = launcherview.AttentionUnreadWidth(metrics.Size.Width, snapshot.densityMetrics.scale)
-		queryWidth -= attentionWidth + accessoryGap
+		deductAccessory(attentionWidth)
 	}
 	var media woxwidget.Widget
 	if snapshot.mediaIndicatorVisible {
 		mediaWidth := snapshot.densityMetrics.scaled(launcherview.MediaIndicatorSize)
 		media = launcherview.MediaIndicatorView(snapshot.palette.componentTheme(), snapshot.densityMetrics.scale,
 			a.language.translate("i18n:plugin_mediaplayer_open"), a.openPlayingMedia, a.setMediaIndicatorHover)
-		if snapshot.attentionVisible {
-			queryWidth -= mediaWidth + snapshot.densityMetrics.scaled(4)
-		} else {
-			queryWidth -= mediaWidth + accessoryGap
-		}
+		deductAccessory(mediaWidth)
 	}
 	glanceGap := accessoryGap
-	if snapshot.attentionVisible || media != nil {
+	if hasAccessory {
 		glanceGap = snapshot.densityMetrics.scaled(4)
 	}
 	glanceWidth := float32(0)
@@ -664,9 +677,10 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		QueryWidth: queryWidth, QueryRadius: snapshot.palette.queryRadius, AppPadding: headerPadding, Theme: snapshot.palette.componentTheme(),
 		Query: a.queryViewProps(snapshot, queryWidth, queryEditorHeight, queryLineHeight), Refinement: refinement, RefinementWidth: refinementWidth,
 		Attention: attention, AttentionWidth: attentionWidth, Glance: glance, GlanceWidth: glanceWidth, Icon: queryIcon, Icons: queryIcons,
-		MediaIndicator: media,
-		StatusTags:     statusTags,
-		Loading:        loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
+		OfflineIndicator: offlineIndicator,
+		MediaIndicator:   media,
+		StatusTags:       statusTags,
+		Loading:          loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
 		ShowQuerySeparator: len(snapshot.results) > 0,
 		OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {

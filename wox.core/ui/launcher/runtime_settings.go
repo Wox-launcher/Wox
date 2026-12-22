@@ -44,11 +44,18 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 			version = "v" + version
 		}
 		displayName := c.localizedRuntimeDisplayName(status.Runtime)
+		offlineSuspended := network.IsOffline() && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(status.Runtime))
+		statusLabel := c.localizedRuntimeStatusLabel(status)
+		actionable := runtimeStatusActionable(status)
+		if offlineSuspended {
+			statusLabel = c.language.translate("i18n:ui_plugin_offline_paused")
+			actionable = false
+		}
 		pluginLabel := strings.ReplaceAll(c.language.translate("i18n:ui_runtime_status_plugin_count"), "{count}", fmt.Sprintf("%d", status.LoadedPluginCount))
 		converted := launcherview.RuntimeStatus{
 			Runtime: status.Runtime, DisplayName: displayName, Mark: runtimeFallbackMark(status.Runtime), Icon: c.imageForSurface(runtimeIconSource(status.Runtime), physicalImageSize(22, imageScale), settingsPalette().Background), Version: version,
-			StatusCode: status.StatusCode, StatusLabel: c.localizedRuntimeStatusLabel(status), Detail: runtimeStatusDetail(status), PluginLabel: pluginLabel,
-			Actionable: runtimeStatusActionable(status),
+			StatusCode: status.StatusCode, StatusLabel: statusLabel, Detail: runtimeStatusDetail(status), PluginLabel: pluginLabel,
+			Actionable: actionable,
 		}
 		if status.InstallURL != "" && (status.StatusCode == "executable_missing" || status.StatusCode == "unsupported_version") {
 			labelKey := "ui_runtime_install_runtime"
@@ -59,7 +66,7 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 			converted.InstallIcon = c.imageForTint(settingControlIconSource("external"), &snapshot.palette.Text, physicalImageSize(14, imageScale))
 			converted.OnInstall = func() { c.openRuntimeInstallURL(status) }
 		}
-		if runtimeStatusRefreshable(status) {
+		if !offlineSuspended && runtimeStatusRefreshable(status) {
 			converted.RefreshLabel = c.language.translate("i18n:ui_runtime_status_refresh")
 			if strings.EqualFold(snapshot.runtime.Refreshing, status.Runtime) {
 				converted.RefreshLabel = c.language.translate("i18n:ui_runtime_refreshing_host")
@@ -67,7 +74,7 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 			converted.RefreshIcon = c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, physicalImageSize(14, imageScale))
 			converted.OnRefresh = func() { c.refreshRuntimeHost(status.Runtime) }
 		}
-		if status.CanRestart {
+		if !offlineSuspended && status.CanRestart {
 			converted.RestartLabel = c.language.translate("i18n:ui_runtime_restart_host")
 			if strings.EqualFold(snapshot.runtime.Restarting, status.Runtime) {
 				converted.RestartLabel = c.language.translate("i18n:ui_runtime_restarting_host")
@@ -224,6 +231,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		pluginID := item.PluginID
 		s := item.Snapshot
 		running := s.IsRunning()
+		offlineSuspended := offline && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(item.Runtime))
 		// Idle countdown and pin explanations sit beside the plugin name; the status pill keeps only secondary details.
 		var tags []launcherview.PluginProcessTag
 		pinParts := []string{}
@@ -238,7 +246,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		} else if running && s.State == woxplugin.ProcessRunning {
 			tags = append(tags, launcherview.PluginProcessTag{ID: "idle", Label: fmt.Sprintf(c.language.translate("i18n:ui_plugin_process_idle"), s.IdleSeconds)})
 		}
-		if !offline && !item.Disabled && s.State != woxplugin.ProcessSuspended && len(item.Wakeups) > 0 {
+		if !offlineSuspended && !item.Disabled && s.State != woxplugin.ProcessSuspended && len(item.Wakeups) > 0 {
 			tags = append(tags, c.processWakeupTag(item.Wakeups, now))
 		}
 		details := []string{}
@@ -314,7 +322,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 			MemoryTooltip:    memoryTooltip,
 			CPU:              cpu,
 			CanStop:          !busy && !item.Disabled && running,
-			CanRestart:       !busy && !item.Disabled && !offline,
+			CanRestart:       !busy && !item.Disabled && !offlineSuspended,
 			ShowOnDemand:     showOnDemand,
 			CanOnDemand:      !busy && !item.Disabled && showOnDemand,
 			OnOpenSettings: func() {

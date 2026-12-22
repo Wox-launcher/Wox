@@ -227,7 +227,15 @@ func TestDoctorPluginProcessesFilterSortLimitAndEmptyStates(t *testing.T) {
 	}
 	doctor := &DoctorPlugin{processBackend: backend}
 
-	// Sort by CPU descending; offline suppresses restart.
+	// Sort by CPU descending; offline suppresses restart for unsandboxed plugins while keeping it for sandboxed WASM.
+	sandboxed := doctorPluginProcessItem{
+		pluginID:  "wasm-alpha",
+		name:      "WasmAlpha",
+		sandboxed: true,
+		snapshot:  plugin.ProcessSnapshot{State: plugin.ProcessRunning, MemoryBytes: 20 << 20, CPUPercent: 10.0},
+	}
+	itemsWithWasm := append(append([]doctorPluginProcessItem(nil), items...), sandboxed)
+	backend.summary.items = itemsWithWasm
 	res, err := doctor.GetWidgetSnapshots(ctx, widget.GetWidgetSnapshotsOption{
 		Instances: []widget.Request{{
 			InstanceId: "cpu-list",
@@ -238,9 +246,13 @@ func TestDoctorPluginProcessesFilterSortLimitAndEmptyStates(t *testing.T) {
 	require.NoError(t, err)
 	snap := res.Snapshots[0]
 	require.NoError(t, snap.Validate(widget.List))
-	require.Len(t, snap.Items, 2)
-	require.Equal(t, []string{"beta", "alpha"}, []string{snap.Items[0].Id, snap.Items[1].Id})
+	require.Len(t, snap.Items, 3)
+	require.Equal(t, []string{"beta", "wasm-alpha", "alpha"}, []string{snap.Items[0].Id, snap.Items[1].Id, snap.Items[2].Id})
 	require.Equal(t, []string{"open-plugin-setting/beta", "stop/beta"}, snap.Items[0].ActionIds)
+	require.Equal(t, []string{"open-plugin-setting/wasm-alpha", "stop/wasm-alpha", "restart/wasm-alpha"}, snap.Items[1].ActionIds)
+
+	// Restore original items for the filter=all assertion below.
+	backend.summary.items = items
 
 	// Filter=all and sort=name includes sleeping/disabled plugins with open-settings only.
 	res, err = doctor.GetWidgetSnapshots(ctx, widget.GetWidgetSnapshotsOption{

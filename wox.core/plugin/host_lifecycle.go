@@ -155,14 +155,14 @@ func (l *pluginLifecycle) restartHostInternal(ctx context.Context, pluginHost Ho
 			if !pluginInstanceDisabled(i) {
 				if err := l.activatePluginOnline(ctx, i); err != nil {
 					errs = append(errs, err)
-					if !i.backgroundAllowed() && !network.IsOffline() {
+					if !i.backgroundAllowed() && !i.IsOfflineSuspended() {
 						i.armProcessHotkeys(ctx)
 					}
 				}
 			}
 			i.process.transition.Unlock()
 		}
-		if len(skipPluginIDs) == 0 && hasEnabled && !network.IsOffline() && !l.stopping.Load() {
+		if len(skipPluginIDs) == 0 && hasEnabled && !(network.IsOffline() && IsRuntimeSuspendedOffline(pool.GetRuntime(ctx))) && !l.stopping.Load() {
 			errs = append(errs, pluginHost.Start(ctx))
 		}
 		return errors.Join(errs...)
@@ -251,6 +251,9 @@ func (l *pluginLifecycle) EnsureHostStarted(ctx context.Context, runtime Runtime
 	// The WASM runtime is embedded in Core, so there is no interpreter to prepare.
 	if runtime == PLUGIN_RUNTIME_GO || runtime == PLUGIN_RUNTIME_SCRIPT || runtime == PLUGIN_RUNTIME_WASM {
 		return nil
+	}
+	if network.IsOffline() && IsRuntimeSuspendedOffline(runtime) {
+		return network.ErrOffline
 	}
 
 	pluginHost, exist := lo.Find(AllHosts, func(item Host) bool {

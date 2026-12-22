@@ -24,7 +24,6 @@ import (
 	"wox/common/widget"
 	"wox/database"
 	"wox/i18n"
-	"wox/network"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -227,7 +226,7 @@ func pluginInstanceDisabled(instance *Instance) bool {
 }
 
 func (m *Manager) canOperateQuery(ctx context.Context, pluginInstance *Instance, query Query) bool {
-	if network.IsOffline() && pluginInstance.Host != nil {
+	if pluginInstance.IsOfflineSuspended() {
 		return false
 	}
 	if pluginInstanceDisabled(pluginInstance) {

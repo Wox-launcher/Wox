@@ -341,6 +341,9 @@ func (m *CloudSyncManager) Progress() CloudSyncProgress {
 }
 
 func (m *CloudSyncManager) PushPending(ctx context.Context, reason string) {
+	if network.IsOffline() {
+		return
+	}
 	ctx, stopOp := m.trackOperation(ctx)
 	defer stopOp()
 
@@ -352,6 +355,9 @@ func (m *CloudSyncManager) PushPending(ctx context.Context, reason string) {
 
 // PushLocalSnapshot queues the current local settings before reusing the normal pending-oplog push path.
 func (m *CloudSyncManager) PushLocalSnapshot(ctx context.Context, reason string) error {
+	if network.IsOffline() {
+		return network.ErrOffline
+	}
 	ctx, stopOp := m.trackOperation(ctx)
 	defer stopOp()
 
@@ -589,6 +595,9 @@ func (m *CloudSyncManager) pushPendingLocked(ctx context.Context, reason string)
 }
 
 func (m *CloudSyncManager) Pull(ctx context.Context, reason string) {
+	if network.IsOffline() {
+		return
+	}
 	ctx, stopOp := m.trackOperation(ctx)
 	defer stopOp()
 

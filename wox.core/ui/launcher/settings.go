@@ -1945,7 +1945,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 	case "privacy":
 		return []settingItem{
 			{key: "EnablePrivacyMode", title: "Clear local data on exit", description: "Clear local data after exit while retaining non-sensitive settings", value: boolValue(data.EnablePrivacyMode), choices: boolChoices},
-			{key: "EnableOfflineMode", title: "Offline mode", description: "Pause network features and third-party plugins", value: boolValue(data.EnableOfflineMode), choices: boolChoices},
+			{key: "EnableOfflineMode", title: "Offline mode", description: "Pause Wox network features, block network access for sandboxed plugins, and pause unsandboxed plugins", value: boolValue(data.EnableOfflineMode), choices: boolChoices},
 			{key: "EnableAnonymousUsageStats", title: "Anonymous usage stats", description: "Help improve Wox with anonymous telemetry", value: boolValue(data.EnableAnonymousUsageStats), choices: boolChoices},
 		}
 	default:

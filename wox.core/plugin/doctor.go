@@ -10,6 +10,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
+	"wox/network"
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
@@ -186,6 +187,20 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 			Type:        DoctorCheckUpdate,
 			Passed:      true,
 			Description: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_update_homebrew_instructions"), command),
+		}
+	}
+	if network.IsOffline() {
+		return DoctorCheckResult{
+			Name:                   "i18n:plugin_doctor_version",
+			Type:                   DoctorCheckUpdate,
+			Passed:                 true,
+			Severity:               DoctorCheckSeverityWarning,
+			Description:            i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_paused"),
+			ActionName:             "i18n:ui_offline_open_settings",
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext ActionContext) {
+				GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/privacy"})
+			},
 		}
 	}
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)

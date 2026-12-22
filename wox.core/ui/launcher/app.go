@@ -472,27 +472,28 @@ type App struct {
 	forms           formActionController
 	formTables      formTableController
 	// hotkeyRecording is shared by Settings, onboarding and launcher forms; only one field records at a time.
-	hotkeyRecording hotkeyRecordingController
-	windowGroups    windowGroupEditorController
-	mediaIndicator  mediaIndicatorState
-	glance          glanceController
-	toolbar         toolbarController
-	settingsWindow  settingsWindowController
-	onboarding      onboardingController
-	wrapped         *wrappedui.Controller
-	chatWindow      chatWindowController
-	chat            chatController
-	querySession    queryController
-	resultList      resultController
-	actions         actionPanelController
-	shellPreview    shellPreviewState
-	webView         webViewPreviewController
-	nativeFile      nativeFilePreviewController
-	remotePreview   remotePreviewController
-	filePreview     filePreviewController
-	language        languageCatalog
-	tooltips        tooltipController
-	imageStore      imageStore
+	hotkeyRecording  hotkeyRecordingController
+	windowGroups     windowGroupEditorController
+	offlineIndicator offlineIndicatorState
+	mediaIndicator   mediaIndicatorState
+	glance           glanceController
+	toolbar          toolbarController
+	settingsWindow   settingsWindowController
+	onboarding       onboardingController
+	wrapped          *wrappedui.Controller
+	chatWindow       chatWindowController
+	chat             chatController
+	querySession     queryController
+	resultList       resultController
+	actions          actionPanelController
+	shellPreview     shellPreviewState
+	webView          webViewPreviewController
+	nativeFile       nativeFilePreviewController
+	remotePreview    remotePreviewController
+	filePreview      filePreviewController
+	language         languageCatalog
+	tooltips         tooltipController
+	imageStore       imageStore
 
 	unsubscribersMu sync.Mutex
 
@@ -670,6 +671,7 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 			if enabled {
 				app.webView.resetWebView()
 			} else {
+				app.dismissOfflineIndicatorTooltip()
 				app.imageStore.retryErrors()
 			}
 			_ = app.window.Invalidate()
@@ -883,6 +885,7 @@ func (a *App) setLauncherVisible(visible bool) {
 		a.prepareOnOpenAutoPageForNextShow()
 		a.syncHolidayDecoration()
 		a.stopMediaIndicator()
+		a.dismissOfflineIndicatorTooltip()
 	}
 }
 

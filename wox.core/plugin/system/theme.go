@@ -8,6 +8,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui"
@@ -68,7 +69,10 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 
 	uiManager := plugin.GetPluginManager().GetUI()
 	installedThemes := uiManager.GetAllThemes(ctx)
-	storeManifests := ui.GetStoreManager().GetThemeManifests()
+	var storeManifests []common.StoreThemeManifest
+	if !network.IsOffline() {
+		storeManifests = ui.GetStoreManager().GetThemeManifests()
+	}
 	iconCatalog := append([]common.Theme{}, installedThemes...)
 	changeThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_change_theme")
 	uninstallThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_uninstall_theme")
@@ -181,6 +185,10 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 					Icon:                   icons.Get(icons.ActionInstall),
 					PreventHideAfterAction: true,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						if network.IsOffline() {
+							c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:ui_offline_unavailable"})
+							return
+						}
 						if err := ui.GetStoreManager().InstallManifest(ctx, manifest); err != nil {
 							c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 						}

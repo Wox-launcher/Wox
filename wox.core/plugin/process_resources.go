@@ -449,7 +449,7 @@ func (m *Manager) ControlProcess(ctx context.Context, id string, restart bool) e
 	if l.GetPluginInstanceById(id) != i {
 		return fmt.Errorf("plugin replaced: %s", id)
 	}
-	if restart && network.IsOffline() {
+	if restart && i.IsOfflineSuspended() {
 		return network.ErrOffline
 	}
 	if restart {
@@ -465,7 +465,7 @@ func (m *Manager) ControlProcess(ctx context.Context, id string, restart bool) e
 	l.deactivatePluginLocked(ctx, i)
 	if restart && !pluginInstanceDisabled(i) {
 		if err := l.activatePluginOnline(ctx, i); err != nil {
-			if !l.stopping.Load() && !network.IsOffline() {
+			if !l.stopping.Load() && !i.IsOfflineSuspended() {
 				i.armProcessHotkeys(ctx)
 			}
 			return err
@@ -591,7 +591,7 @@ func (l *pluginLifecycle) applyProcessPermission(ctx context.Context, i *Instanc
 		default:
 		}
 	}
-	if network.IsOffline() {
+	if i.IsOfflineSuspended() {
 		return nil
 	}
 	if !allow || key == PermissionOnDemand || (i.RuntimeLoaded && wasBackground != i.backgroundAllowed()) {

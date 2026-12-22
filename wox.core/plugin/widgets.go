@@ -14,7 +14,6 @@ import (
 
 	"wox/common"
 	"wox/common/widget"
-	"wox/network"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -556,7 +555,7 @@ func widgetRequest(c widget.Instance, d widget.Declaration) widget.Request {
 	return widget.Request{InstanceId: c.Id, WidgetId: c.WidgetId, Width: c.Width, Settings: values}
 }
 func widgetAvailable(i *Instance) bool {
-	return (i.Host == nil || !network.IsOffline() && !util.IsThirdPartyPluginsDisabled()) && (i.process == nil || !i.process.manualStop.Load() && !i.process.suspended.Load())
+	return (i.Host == nil || !i.IsOfflineSuspended() && !util.IsThirdPartyPluginsDisabled()) && (i.process == nil || !i.process.manualStop.Load() && !i.process.suspended.Load())
 }
 
 // Resolve both labels from the provider's catalog before caching the snapshot.

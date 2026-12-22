@@ -241,7 +241,7 @@ func (p *pluginPresentation) normalizeGlanceItem(ctx context.Context, pluginInst
 
 func (p *pluginPresentation) ExecuteGlanceAction(ctx context.Context, pluginId string, glanceId string, actionId string) error {
 	instance := p.lookup(pluginId)
-	if network.IsOffline() && instance != nil && instance.Host != nil {
+	if instance.IsOfflineSuspended() {
 		return network.ErrOffline
 	}
 	key := glanceActionCacheKey(pluginId, glanceId, actionId)
@@ -494,7 +494,7 @@ func (p *pluginPresentation) ExecuteToolbarMsgAction(ctx context.Context, sessio
 		queryID = state.QueryId
 	}
 
-	if instance := p.lookup(entry.PluginId); network.IsOffline() && instance != nil && instance.Host != nil {
+	if instance := p.lookup(entry.PluginId); instance.IsOfflineSuspended() {
 		return network.ErrOffline
 	}
 	action, found := entry.Actions[actionId]

@@ -3,7 +3,10 @@ package ai
 import (
 	"context"
 	"errors"
+	"net/url"
+	"strings"
 	"wox/common"
+	"wox/network"
 	"wox/setting"
 )
 
@@ -54,4 +57,30 @@ func GetAllProviders() []common.AIProviderInfo {
 		})
 	}
 	return providers
+}
+
+// IsProviderAllowedOffline reports whether the provider can serve requests under the current network policy.
+func IsProviderAllowedOffline(ctx context.Context, providerSetting setting.AIProvider) bool {
+	if !network.IsOffline() {
+		return true
+	}
+	host := strings.TrimSpace(providerSetting.Host)
+	if host == "" {
+		provider, err := NewProvider(ctx, providerSetting)
+		if err != nil {
+			return false
+		}
+		host = strings.TrimSpace(provider.GetDefaultHost())
+	}
+	if host == "" {
+		return false
+	}
+	parsed, err := url.Parse(host)
+	if err != nil || parsed.Hostname() == "" {
+		parsed, err = url.Parse("http://" + host)
+		if err != nil {
+			return false
+		}
+	}
+	return network.LocalURL(parsed)
 }

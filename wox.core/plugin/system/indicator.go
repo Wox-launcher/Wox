@@ -11,6 +11,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/setting"
 	"wox/util"
@@ -114,7 +115,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 
 	var results []plugin.QueryResult
 	for _, entry := range searchIndex {
-		if entry.pluginInstance.Setting.Disabled.Get() {
+		if entry.pluginInstance.Setting.Disabled.Get() || entry.pluginInstance.IsOfflineSuspended() {
 			continue
 		}
 
@@ -165,8 +166,14 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		}
 
 		pluginInstance := entry.pluginInstance
-		storePlugin, storeErr := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginInstance.Metadata.Id)
-		hasStorePlugin := storeErr == nil
+		var storePlugin plugin.StorePluginManifest
+		hasStorePlugin := false
+		if !network.IsOffline() {
+			if manifest, storeErr := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginInstance.Metadata.Id); storeErr == nil {
+				storePlugin = manifest
+				hasStorePlugin = true
+			}
+		}
 		isUpgradable := hasStorePlugin && plugin.IsVersionUpgradable(pluginInstance.Metadata.Version, storePlugin.Version)
 		upgradeTails := i.buildIndicatorUpgradeTails(pluginInstance.Metadata.Version, storePlugin.Version, hasStorePlugin)
 		openSettingsAction := i.createOpenPluginSettingsAction(ctx, pluginInstance, entry.pluginName)
@@ -578,6 +585,9 @@ func (i *IndicatorPlugin) RestoreQueryResult(ctx context.Context, request plugin
 	if pluginInstance.Setting.Disabled.Get() {
 		return nil, fmt.Errorf("plugin is disabled: %s", pluginId)
 	}
+	if pluginInstance.IsOfflineSuspended() {
+		return nil, fmt.Errorf("plugin is paused in offline mode: %s", pluginId)
+	}
 
 	// Check if trigger keyword still exists
 	triggerKeywords := pluginInstance.GetTriggerKeywords()
@@ -644,11 +654,13 @@ func (i *IndicatorPlugin) RestoreQueryResult(ctx context.Context, request plugin
 		},
 	}
 	actions = append(actions, i.createOpenPluginSettingsAction(ctx, pluginInstance, translatedName))
-	storePlugin, storeErr := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginInstance.Metadata.Id)
-	if storeErr == nil {
-		upgradeTails = i.buildIndicatorUpgradeTails(pluginInstance.Metadata.Version, storePlugin.Version, true)
-		if plugin.IsVersionUpgradable(pluginInstance.Metadata.Version, storePlugin.Version) {
-			actions = append(actions, i.createIndicatorUpgradeAction(storePlugin))
+	if !network.IsOffline() {
+		storePlugin, storeErr := plugin.GetStoreManager().GetStorePluginManifestById(ctx, pluginInstance.Metadata.Id)
+		if storeErr == nil {
+			upgradeTails = i.buildIndicatorUpgradeTails(pluginInstance.Metadata.Version, storePlugin.Version, true)
+			if plugin.IsVersionUpgradable(pluginInstance.Metadata.Version, storePlugin.Version) {
+				actions = append(actions, i.createIndicatorUpgradeAction(storePlugin))
+			}
 		}
 	}
 

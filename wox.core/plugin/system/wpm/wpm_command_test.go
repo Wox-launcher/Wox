@@ -11,6 +11,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/util"
 
@@ -696,4 +697,29 @@ func TestWPMBuildPluginDetailPreviewIncludesStoreMetadata(t *testing.T) {
 	require.Nil(t, decoded.StarCount)
 	require.Nil(t, decoded.DownloadCount)
 	require.False(t, decoded.HasWidgets)
+}
+
+func TestWPMOfflineModeGatesStoreCommandsAndGlobalSearch(t *testing.T) {
+	previous := network.IsOffline()
+	network.Default.SetOffline(true)
+	t.Cleanup(func() { network.Default.SetOffline(previous) })
+
+	w := &WPMPlugin{}
+	ctx := t.Context()
+
+	require.Empty(t, w.globalQueryCommand(ctx, plugin.Query{Type: plugin.QueryTypeInput, Search: "github"}))
+
+	for _, cmd := range []string{"install", "update"} {
+		resp := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: cmd, Search: "github"})
+		require.Len(t, resp.Results, 1)
+		require.Equal(t, "i18n:ui_offline_title", resp.Results[0].Title)
+		require.Equal(t, "i18n:ui_offline_unavailable", resp.Results[0].SubTitle)
+		require.Len(t, resp.Results[0].Actions, 1)
+		require.Equal(t, "i18n:ui_offline_open_settings", resp.Results[0].Actions[0].Name)
+	}
+
+	createResp := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "create"})
+	require.NotEmpty(t, createResp.Results)
+	uninstallResp := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "uninstall"})
+	require.NotNil(t, uninstallResp.Results)
 }

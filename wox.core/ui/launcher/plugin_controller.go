@@ -82,6 +82,7 @@ type pluginSettingsController struct {
 
 	imageForTint                func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface             func(woxImage, int, woxui.Color) *woxui.Image
+	imageErrorForSurface        func(woxImage, int, woxui.Color) string
 	imagesReady                 func() bool
 	usePinYin                   func() bool
 	updateSettingsText          func(bool)
@@ -163,6 +164,7 @@ func (a *App) bindPluginSettings() {
 
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
+	c.imageErrorForSurface = a.imageErrorForSurface
 	c.imagesReady = func() bool { return a.imageStore.imageLastUsed != nil }
 	c.usePinYin = a.usePinYin
 	c.updateSettingsText = a.updateSettingsTextInput

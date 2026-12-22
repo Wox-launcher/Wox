@@ -3,6 +3,7 @@ package websearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system/migrateapply"
 	"wox/setting/definition"
@@ -551,6 +553,9 @@ func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSear
 	if targetURL == "" {
 		return webSearchIcon, false
 	}
+	if network.IsOffline() {
+		return webSearchIcon, false
+	}
 	failed := r.failedIconMap()
 	if failed.Exist(targetURL) {
 		return webSearchIcon, false
@@ -560,6 +565,9 @@ func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSear
 	defer cancel()
 	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, targetURL)
 	if err != nil || img.IsEmpty() {
+		if errors.Is(err, network.ErrOffline) || network.IsOffline() {
+			return webSearchIcon, false
+		}
 		failed.Store(targetURL, struct{}{})
 		if r.api != nil {
 			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))

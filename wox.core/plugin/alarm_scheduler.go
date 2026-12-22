@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"wox/database"
-	"wox/network"
 	"wox/util"
 
 	"gorm.io/gorm"
@@ -368,7 +367,7 @@ func (s *pluginAlarmScheduler) isRunnableInstance(lifecycle *pluginLifecycle, en
 		return nil, false
 	}
 	inst := lifecycle.GetPluginInstanceById(entry.PluginID)
-	if inst == nil || pluginInstanceDisabled(inst) {
+	if inst == nil || pluginInstanceDisabled(inst) || inst.IsOfflineSuspended() {
 		return nil, false
 	}
 	if p := inst.process; p != nil && (p.manualStop.Load() || p.suspended.Load() || !entry.Persist && inst.Implementation() == nil) {
@@ -381,7 +380,7 @@ func (s *pluginAlarmScheduler) nextRunnableDeadline() (int64, bool) {
 	s.mu.Lock()
 	lifecycle := s.lifecycle
 	s.mu.Unlock()
-	if network.IsOffline() || lifecycle == nil || lifecycle.stopping.Load() {
+	if lifecycle == nil || lifecycle.stopping.Load() {
 		return 0, false
 	}
 	var earliest int64
@@ -400,9 +399,6 @@ func (s *pluginAlarmScheduler) nextRunnableDeadline() (int64, bool) {
 }
 
 func (s *pluginAlarmScheduler) fireDueAlarms(ctx context.Context) {
-	if network.IsOffline() {
-		return
-	}
 	s.mu.Lock()
 	lifecycle := s.lifecycle
 	s.mu.Unlock()
@@ -515,7 +511,7 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 	if !entry.Persist {
 		lifecycle.offlineLifecycle.RLock()
 		defer lifecycle.offlineLifecycle.RUnlock()
-		if network.IsOffline() || lifecycle.stopping.Load() || pluginInstanceDisabled(inst) || inst.Implementation() == nil || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
+		if inst.IsOfflineSuspended() || lifecycle.stopping.Load() || pluginInstanceDisabled(inst) || inst.Implementation() == nil || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
 			return
 		}
 		done := inst.TrackProcessActivityWithReason(ProcessPinRunningAlarm)
@@ -538,7 +534,7 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 	p := inst.process
 	lifecycle.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if network.IsOffline() || lifecycle.stopping.Load() || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(inst) || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
+	if inst.IsOfflineSuspended() || lifecycle.stopping.Load() || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(inst) || lifecycle.GetPluginInstanceById(inst.Metadata.Id) != inst {
 		p.transition.Unlock()
 		lifecycle.offlineLifecycle.RUnlock()
 		return
@@ -596,7 +592,7 @@ func (s *pluginAlarmScheduler) dispatchAlarm(ctx context.Context, lifecycle *plu
 			p.mu.Unlock()
 			if retire || !pinned && (runCtx.Err() != nil || dispatcher == nil) {
 				lifecycle.deactivatePluginLocked(cleanupCtx, inst)
-				if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !lifecycle.stopping.Load() {
+				if !inst.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !lifecycle.stopping.Load() {
 					inst.armProcessHotkeys(cleanupCtx)
 				}
 			}
