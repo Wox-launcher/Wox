@@ -9,17 +9,19 @@ import (
 
 // privacySettingsSnapshot is the immutable Privacy tab state consumed by the view layer.
 type privacySettingsSnapshot struct {
-	Sample string
-	Error  string
+	Sample              string
+	Error               string
+	UnsandboxedExpanded bool
 }
 
-// privacySettingsController owns the Privacy tab state (sample payload and error).
+// privacySettingsController owns the Privacy tab state (sample payload, error, and list expansion).
 // Unlike most tabs, privacy has no network reload: the sample is generated locally
 // from a telemetry payload struct and copied to the clipboard on demand.
 type privacySettingsController struct {
-	deps   CommonDeps
-	sample string
-	errMsg string
+	deps                CommonDeps
+	sample              string
+	errMsg              string
+	unsandboxedExpanded bool
 }
 
 func newPrivacySettingsController(deps CommonDeps) *privacySettingsController {
@@ -84,7 +86,22 @@ func (c *privacySettingsController) SetError(msg string) {
 	c.deps.Invalidate()
 }
 
+// ToggleUnsandboxedExpanded toggles showing the full unsandboxed plugin list on the Privacy page.
+func (c *privacySettingsController) ToggleUnsandboxedExpanded() {
+	c.unsandboxedExpanded = !c.unsandboxedExpanded
+	c.deps.Invalidate()
+}
+
+// Reset clears transient Privacy view state.
+func (c *privacySettingsController) Reset() {
+	c.unsandboxedExpanded = false
+}
+
 // Snapshot returns a copy of the Privacy state for the view layer.
 func (c *privacySettingsController) Snapshot() privacySettingsSnapshot {
-	return privacySettingsSnapshot{Sample: c.sample, Error: c.errMsg}
+	return privacySettingsSnapshot{
+		Sample:              c.sample,
+		Error:               c.errMsg,
+		UnsandboxedExpanded: c.unsandboxedExpanded,
+	}
 }

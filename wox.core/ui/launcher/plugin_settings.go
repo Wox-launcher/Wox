@@ -1432,6 +1432,66 @@ func (c *pluginSettingsController) openNativePluginSettings(pluginID string) {
 	})
 }
 
+// uninstallInstalledPlugin performs the same two-step confirmation uninstall as the plugin detail page
+// without forcing the Plugins tab to switch away from Store Plugins.
+func (c *pluginSettingsController) uninstallInstalledPlugin(pluginID string, onError func(string)) {
+	pluginID = strings.TrimSpace(pluginID)
+	if pluginID == "" || c.Operation() != "" || c.services == nil {
+		return
+	}
+	if c.UninstallArmed() != pluginID {
+		c.SetUninstallArmed(pluginID)
+		c.settings.invalidateSettingsWindow()
+		return
+	}
+	c.SetUninstallArmed("")
+	c.SetOperationError("")
+	c.SetOperation("uninstall:" + pluginID)
+	c.settings.invalidateSettingsWindow()
+
+	util.Go(c.lifecycleCtx, "uninstall plugin", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		err := c.services.OperatePlugin(ctx, c.sessionID, pluginID, contract.PluginOperationUninstall)
+		cancel()
+		if err == nil {
+			err = c.refreshInstalledPluginsAfterRevoke("")
+		}
+		if err == nil {
+			_ = c.runOnUI("invalidate store plugin cache after uninstall", func() {
+				c.invalidateCachedPlugins(true)
+				plugins, _ := c.CachedPlugins(false)
+				c.settingsSearch().SetPlugins(plugins)
+				c.settingsSearch().SetLoaded(true)
+				c.settingsSearch().SetError("")
+			})
+		}
+		errMsg := ""
+		if err != nil {
+			errMsg = err.Error()
+		}
+		_ = c.runOnUI("finish plugin uninstall", func() {
+			c.SetOperation("")
+			if onError != nil {
+				onError(errMsg)
+			}
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
+// refreshInstalledPluginsAfterRevoke refreshes the installed catalog without flipping the
+// Plugins tab away from Store Plugins when a permission is revoked from Settings -> Privacy.
+func (c *pluginSettingsController) refreshInstalledPluginsAfterRevoke(pluginID string) error {
+	shouldReloadActive := false
+	_ = c.runOnUI("check active plugin catalog", func() {
+		shouldReloadActive = !c.pluginsStore && (c.pluginsLoaded || len(c.plugins) > 0)
+	})
+	if shouldReloadActive {
+		return c.reloadPlugins(false, pluginID)
+	}
+	return c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
+}
+
 // revokePluginNetworkHost revokes a user-granted custom network host and refreshes the plugin catalog.
 func (c *pluginSettingsController) revokePluginNetworkHost(pluginID, host string) {
 	pluginID = strings.TrimSpace(pluginID)
@@ -1442,7 +1502,7 @@ func (c *pluginSettingsController) revokePluginNetworkHost(pluginID, host string
 	util.Go(c.lifecycleCtx, "revoke plugin network host", func() {
 		err := c.services.RevokePluginNetworkHost(context.Background(), c.sessionID, pluginID, host)
 		if err == nil {
-			err = c.reloadPlugins(false, pluginID)
+			err = c.refreshInstalledPluginsAfterRevoke(pluginID)
 		}
 		if err != nil {
 			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin network host %q for %s: %v", host, pluginID, err))
@@ -1460,7 +1520,7 @@ func (c *pluginSettingsController) revokePluginFilesystemPath(pluginID, path str
 	util.Go(c.lifecycleCtx, "revoke plugin filesystem path", func() {
 		err := c.services.RevokePluginFilesystemPath(context.Background(), c.sessionID, pluginID, path)
 		if err == nil {
-			err = c.reloadPlugins(false, pluginID)
+			err = c.refreshInstalledPluginsAfterRevoke(pluginID)
 		}
 		if err != nil {
 			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin filesystem path %q for %s: %v", path, pluginID, err))
@@ -1478,7 +1538,7 @@ func (c *pluginSettingsController) revokePluginFilesystemWritePath(pluginID, pat
 	util.Go(c.lifecycleCtx, "revoke plugin filesystem write path", func() {
 		err := c.services.RevokePluginFilesystemWritePath(context.Background(), c.sessionID, pluginID, path)
 		if err == nil {
-			err = c.reloadPlugins(false, pluginID)
+			err = c.refreshInstalledPluginsAfterRevoke(pluginID)
 		}
 		if err != nil {
 			util.GetLogger().Error(c.lifecycleCtx, fmt.Sprintf("revoke plugin filesystem write path %q for %s: %v", path, pluginID, err))
@@ -2443,34 +2503,44 @@ func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 }
 
 func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugins []pluginSettingsPlugin) {
-	byID := make(map[string]pluginSettingsPlugin, len(updatedPlugins))
+	activeInstalled := !c.PluginsStore() && len(c.Plugins()) > 0
+	current := c.installedPlugins
+	if activeInstalled {
+		current = c.Plugins()
+	}
+	if len(current) == 0 && !c.installedLoaded {
+		return
+	}
+	existingByID := make(map[string]pluginSettingsPlugin, len(current))
+	for _, existing := range current {
+		existingByID[existing.ID] = existing
+	}
+	merged := make([]pluginSettingsPlugin, 0, len(updatedPlugins))
 	for _, updated := range updatedPlugins {
-		byID[updated.ID] = updated
-	}
-	current := c.Plugins()
-	if c.PluginsStore() {
-		current = c.installedPlugins
-	}
-	if len(current) == 0 {
-		cached, ok := c.CachedPlugins(false)
-		if !ok || len(cached) == 0 {
-			return
-		}
-		current = cached
-	}
-	for index := range current {
-		updated, ok := byID[current[index].ID]
-		if !ok {
+		if existing, ok := existingByID[updated.ID]; ok {
+			existing.TriggerKeywords = updated.TriggerKeywords
+			existing.RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
+			existing.TriggerKeywordMetadata = updated.TriggerKeywordMetadata
+			existing.Commands = updated.Commands
+			existing.GrantedNetworkHosts = updated.GrantedNetworkHosts
+			existing.GrantedFilesystemPaths = updated.GrantedFilesystemPaths
+			existing.GrantedFilesystemWritePaths = updated.GrantedFilesystemWritePaths
+			existing.AuthorizedDirectories = updated.AuthorizedDirectories
+			existing.Process = updated.Process
+			merged = append(merged, existing)
 			continue
 		}
-		current[index].TriggerKeywords = updated.TriggerKeywords
-		current[index].RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
-		current[index].TriggerKeywordMetadata = updated.TriggerKeywordMetadata
-		current[index].Commands = updated.Commands
+		merged = append(merged, updated)
 	}
-	if !c.PluginsStore() {
-		c.SetPlugins(current)
+	if activeInstalled {
+		c.SetPlugins(merged)
+		if len(merged) == 0 {
+			c.SetSelected(-1)
+			c.SetForm(nil)
+		} else if c.Selected() >= len(merged) {
+			c.SetSelected(len(merged) - 1)
+		}
 	}
-	c.cachePlugins(false, current)
-	c.settingsSearch().SetPlugins(current)
+	c.cachePlugins(false, merged)
+	c.settingsSearch().SetPlugins(merged)
 }

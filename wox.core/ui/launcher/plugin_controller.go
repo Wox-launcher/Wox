@@ -22,6 +22,8 @@ import (
 // which the load decisions in selectSettingTab need.
 type pluginSettingsSnapshot struct {
 	Plugins              []pluginSettingsPlugin
+	InstalledPlugins     []pluginSettingsPlugin
+	InstalledLoaded      bool
 	PluginsLoading       bool
 	PluginsLoaded        bool
 	PluginsError         string
@@ -448,6 +450,9 @@ func (c *pluginSettingsController) PreloadPlugins(ctx context.Context, service c
 			return
 		}
 		c.cachePlugins(store, plugins)
+		if !store {
+			c.deps.Invalidate()
+		}
 	})
 	return nil
 }
@@ -565,6 +570,8 @@ func (c *pluginSettingsController) Snapshot() pluginSettingsSnapshot {
 	}
 	return pluginSettingsSnapshot{
 		Plugins:              append([]pluginSettingsPlugin(nil), c.plugins...),
+		InstalledPlugins:     append([]pluginSettingsPlugin(nil), c.installedPlugins...),
+		InstalledLoaded:      c.installedLoaded,
 		PluginsLoading:       c.pluginsLoading,
 		PluginsLoaded:        c.pluginsLoaded,
 		PluginsError:         c.pluginsError,

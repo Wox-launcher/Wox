@@ -478,6 +478,7 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "privacy" {
 		util.Go(a.lifecycleCtx, "reload privacy version", a.reloadAboutVersion)
+		util.Go(a.lifecycleCtx, "reload privacy plugins", a.reloadPrivacyInstalledPlugins)
 	}
 	util.Go(a.lifecycleCtx, "reload update channel versions", a.reloadUpdateChannelVersions)
 
@@ -1123,6 +1124,9 @@ func (a *App) selectSettingTab(tab string) {
 	if tab == "processes" {
 		a.runtimeSettings.pollPluginProcesses()
 		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
+	}
+	if tab == "privacy" {
+		util.Go(a.lifecycleCtx, "reload privacy plugins", a.reloadPrivacyInstalledPlugins)
 	}
 	pluginSnap := a.pluginSettings.Snapshot()
 	loadPlugins = tab == "plugins" && !pluginSnap.PluginsLoaded && !pluginSnap.PluginsLoading

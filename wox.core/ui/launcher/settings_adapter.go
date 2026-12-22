@@ -56,7 +56,7 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	} else if snapshot.tab == "about" {
 		page = a.buildAboutSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else if snapshot.tab == "privacy" {
-		page = a.buildPrivacySettingsPage(snapshot, width-railWidth, pageHeight)
+		page = a.buildPrivacySettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
 	} else {
 		page = a.buildSettingsPage(snapshot, items, width-railWidth, pageHeight, frame.Scale)
 	}

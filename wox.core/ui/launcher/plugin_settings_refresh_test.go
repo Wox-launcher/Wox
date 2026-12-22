@@ -237,3 +237,47 @@ func TestPluginRuntimeStateRefreshUpdatesKeywordsWithoutDiscardingEdits(t *testi
 		t.Fatalf("metadata refresh discarded unsaved edit: %+v", c.Form().values)
 	}
 }
+
+func TestApplyInstalledRuntimeStateDropsUninstalledPluginsAndUpdatesGrants(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	c := a.pluginSettings
+	initial := []pluginSettingsPlugin{
+		{
+			ID:                  "keep",
+			Name:                "Keep",
+			SettingDefinitions:  []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "note"}}},
+			Setting:             pluginSettingsData{Settings: map[string]string{"note": "saved"}},
+			GrantedNetworkHosts: []string{"old.example.com"},
+		},
+		{ID: "removed", Name: "ASCII Art"},
+	}
+	c.SetPlugins(initial)
+	c.cachePlugins(false, initial)
+	c.setPluginSelectionLocked(1)
+
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{
+		{
+			ID:                  "keep",
+			Name:                "Keep",
+			GrantedNetworkHosts: []string{"new.example.com"},
+		},
+	})
+
+	if len(c.Plugins()) != 1 || c.Plugins()[0].ID != "keep" {
+		t.Fatalf("active plugins = %+v, want only keep", c.Plugins())
+	}
+	cached, ok := c.CachedPlugins(false)
+	if !ok || len(cached) != 1 || cached[0].ID != "keep" {
+		t.Fatalf("cached installed plugins = %+v, want only keep", cached)
+	}
+	if cached[0].Setting.Settings["note"] != "saved" {
+		t.Fatalf("lost preserved setting on surviving plugin: %+v", cached[0].Setting.Settings)
+	}
+	if !reflect.DeepEqual(cached[0].GrantedNetworkHosts, []string{"new.example.com"}) {
+		t.Fatalf("granted network hosts not refreshed: %+v", cached[0].GrantedNetworkHosts)
+	}
+	if c.Selected() != 0 {
+		t.Fatalf("selected index = %d, want clamped to 0", c.Selected())
+	}
+}
