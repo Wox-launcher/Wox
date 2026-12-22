@@ -4342,5 +4342,25 @@
         "plugin_desc": "搜索 battle.training 装甲排行榜，从任意一方查看近期战绩，打开对局回放。"
       }
     }
+  },
+  {
+    "Id": "a17f5ead-bdf9-4d28-a5bc-afb70cd4d25c",
+    "Name": "UniRate Currency Converter",
+    "Author": "UniRate API",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.4.2",
+    "Runtime": "python",
+    "Description": "Convert between 170+ currencies and crypto with live UniRate rates, and look up EU VAT rates, right from Wox.",
+    "IconUrl": "https://raw.githubusercontent.com/UniRate-API/Wox.Plugin.UniRate/main/images/app.svg",
+    "Website": "https://unirateapi.com",
+    "DownloadUrl": "https://github.com/UniRate-API/Wox.Plugin.UniRate/releases/latest/download/Wox.Plugin.UniRate.py",
+    "ScreenshotUrls": [],
+    "SupportedOS": [
+      "Windows",
+      "Linux",
+      "Darwin"
+    ],
+    "DateCreated": "2026-12-22 06:22:03",
+    "DateUpdated": "2026-12-22 06:22:03"
   }
 ]
