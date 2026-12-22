@@ -68,7 +68,10 @@
         "widget_recent_notes_description": "显示 Obsidian 笔记库中最近修改的 Markdown 笔记",
         "widget_recent_notes_name": "Obsidian 最近笔记"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "ob"
+    ]
   },
   {
     "Id": "bf145a9f-4976-4486-a671-d44eb64c7cd0",
@@ -97,7 +100,10 @@
       "Capabilities": [
         "clipboard_write"
       ]
-    }
+    },
+    "TriggerKeywords": [
+      "*"
+    ]
   },
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae69f",
@@ -133,7 +139,10 @@
         "clipboard_write",
         "window"
       ]
-    }
+    },
+    "TriggerKeywords": [
+      "deepl"
+    ]
   },
   {
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae88f",
@@ -155,7 +164,10 @@
     "DateCreated": "2024-05-21 15:50:00",
     "DateUpdated": "2024-05-28 13:30:08",
     "StarCount": 0,
-    "DownloadCount": 1739
+    "DownloadCount": 1739,
+    "TriggerKeywords": [
+      "volume"
+    ]
   },
   {
     "Id": "b5f1cd20-c38f-4c5f-8450-fdd066928e98",
@@ -198,7 +210,10 @@
       "zh_CN": {
         "widget_name": "已保存的混响"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "moodist"
+    ]
   },
   {
     "Id": "aeb94d3d-9c39-4917-9cd0-a4cde95433a2",
@@ -259,7 +274,10 @@
         "widget_recent_tracks_description": "显示最近播放的 Spotify 曲目",
         "widget_recent_tracks_name": "最近播放"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "spotify"
+    ]
   },
   {
     "Id": "9575a1fc-d81b-4947-bcce-bd075f118f3e",
@@ -304,7 +322,10 @@
       "zh_CN": {
         "widget_name": "未读文章"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "rss"
+    ]
   },
   {
     "Id": "09785021-7f9e-4482-903a-51c90a585a7d",
@@ -328,7 +349,10 @@
     "DateCreated": "2025-04-17 11:00:00",
     "DateUpdated": "2025-04-17 13:32:53",
     "StarCount": 3,
-    "DownloadCount": 3030
+    "DownloadCount": 3030,
+    "TriggerKeywords": [
+      "*"
+    ]
   },
   {
     "Id": "6f920562-1570-4e63-991b-0b39e7d4a2e9",
@@ -380,7 +404,10 @@
         "widget_news_name": "每日 60 秒新闻"
       }
     },
-    "DownloadCount": 75
+    "DownloadCount": 75,
+    "TriggerKeywords": [
+      "60s"
+    ]
   },
   {
     "Id": "25cb95b8-af4c-4ccb-82d6-38843a9999c1",
@@ -409,7 +436,10 @@
         "clipboard_write"
       ]
     },
-    "DownloadCount": 62
+    "DownloadCount": 62,
+    "TriggerKeywords": [
+      "uuid"
+    ]
   },
   {
     "Id": "36fa2371-144c-4f53-98bb-874f77b21849",
@@ -431,7 +461,10 @@
     "DateCreated": "2025-11-26 22:15:00",
     "DateUpdated": "2026-12-09 10:09:42",
     "StarCount": 2,
-    "DownloadCount": 1693
+    "DownloadCount": 1693,
+    "TriggerKeywords": [
+      "mo"
+    ]
   },
   {
     "Id": "d4cf7d41-5cc2-4c21-8ee6-fbd6ca950c6a",
@@ -452,7 +485,10 @@
     ],
     "DateCreated": "2025-12-12 21:06:00",
     "DateUpdated": "2025-12-12 21:06:00",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "recent"
+    ]
   },
   {
     "Id": "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10",
@@ -476,7 +512,10 @@
     ],
     "DateCreated": "2025-12-13 15:12:00",
     "DateUpdated": "2026-01-08 20:06:18",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "ip"
+    ]
   },
   {
     "Id": "9014abc5-7a57-46c4-8961-abf3d8f1b008",
@@ -509,7 +548,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2733
+    "DownloadCount": 2733,
+    "TriggerKeywords": [
+      "color"
+    ]
   },
   {
     "Id": "c6f8712d-18a5-46f2-92e1-603964f4dd00",
@@ -572,6 +614,10 @@
         "Description": "i18n:widget_recent_description",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "strava",
+      "workouts"
     ]
   },
   {
@@ -606,7 +652,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 3593
+    "DownloadCount": 3593,
+    "TriggerKeywords": [
+      "kill"
+    ]
   },
   {
     "Id": "407fdbba-bdab-4bc1-aa09-b46e811155a6",
@@ -638,7 +687,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2915
+    "DownloadCount": 2915,
+    "TriggerKeywords": [
+      "send",
+      "receive"
+    ]
   },
   {
     "Id": "66c21ce1-f296-49dd-b75b-f05e76743c93",
@@ -692,6 +745,9 @@
         "Description": "i18n:widget_memos_description",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "memos"
     ]
   },
   {
@@ -719,7 +775,10 @@
     "DateCreated": "2026-02-27 00:00:00",
     "DateUpdated": "2026-02-27 04:10:57",
     "StarCount": 0,
-    "DownloadCount": 2929
+    "DownloadCount": 2929,
+    "TriggerKeywords": [
+      "*"
+    ]
   },
   {
     "Id": "8f8d2954-4ef6-4b0f-ba53-a816fe095acc",
@@ -760,7 +819,10 @@
       "Capabilities": [
         "clipboard_write"
       ]
-    }
+    },
+    "TriggerKeywords": [
+      "icon"
+    ]
   },
   {
     "Id": "2f326a0c-cd9f-4ddf-9b45-f8abf082283f",
@@ -806,6 +868,9 @@
         "Name": "i18n:widget_name",
         "Template": "gauges"
       }
+    ],
+    "TriggerKeywords": [
+      "quota"
     ]
   },
   {
@@ -863,6 +928,10 @@
         "Description": "i18n:widget_recent_projects_description",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "proj",
+      "*"
     ]
   },
   {
@@ -906,6 +975,9 @@
         "Name": "i18n:widget_name",
         "Template": "status"
       }
+    ],
+    "TriggerKeywords": [
+      "awake"
     ]
   },
   {
@@ -928,7 +1000,10 @@
     "DateCreated": "2026-03-26 00:00:00",
     "DateUpdated": "2026-03-25 08:57:43",
     "StarCount": 0,
-    "DownloadCount": 1766
+    "DownloadCount": 1766,
+    "TriggerKeywords": [
+      "wf"
+    ]
   },
   {
     "Id": "7487f0be-1afd-49a8-b257-c41459c5afa9",
@@ -952,7 +1027,10 @@
     "DateCreated": "2026-03-30 00:00:00",
     "DateUpdated": "2026-03-31 08:28:24",
     "StarCount": 0,
-    "DownloadCount": 2530
+    "DownloadCount": 2530,
+    "TriggerKeywords": [
+      "ql"
+    ]
   },
   {
     "Id": "6987b7b1-89da-41ef-bab3-d1ba2e3daba0",
@@ -974,7 +1052,10 @@
     "DateCreated": "2026-04-22 20:40:30",
     "DateUpdated": "2026-12-09 10:11:32",
     "StarCount": 2,
-    "DownloadCount": 7849
+    "DownloadCount": 7849,
+    "TriggerKeywords": [
+      "e"
+    ]
   },
   {
     "Id": "0057ebd4-1a85-4653-8bfa-d51557c0c7a1",
@@ -1008,7 +1089,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2833
+    "DownloadCount": 2833,
+    "TriggerKeywords": [
+      "unsplash",
+      "wallpaper"
+    ]
   },
   {
     "Id": "263fa95c-db99-4dc8-be68-784b5ae421f8",
@@ -1046,7 +1131,10 @@
       }
     },
     "StarCount": 3,
-    "DownloadCount": 3026
+    "DownloadCount": 3026,
+    "TriggerKeywords": [
+      "tr"
+    ]
   },
   {
     "Id": "76d3be7c-7f4d-4a9d-9f8a-1e8d4c6b5a2f",
@@ -1080,7 +1168,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2207
+    "DownloadCount": 2207,
+    "TriggerKeywords": [
+      "ocr",
+      "截图识别"
+    ]
   },
   {
     "Id": "ea521bb8-4414-44be-bf42-4b2851ae32ad",
@@ -1114,7 +1206,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2441
+    "DownloadCount": 2441,
+    "TriggerKeywords": [
+      "ri",
+      "compress"
+    ]
   },
   {
     "Id": "94fbbf13-3bd3-4a26-b710-96e8ecda59ac",
@@ -1147,7 +1243,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2237
+    "DownloadCount": 2237,
+    "TriggerKeywords": [
+      "*"
+    ]
   },
   {
     "Id": "2662238b-f605-4f99-a90e-e08e1dec2772",
@@ -1202,6 +1301,10 @@
         "Description": "i18n:widget_matches_description",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "wc",
+      "worldcup"
     ]
   },
   {
@@ -1225,7 +1328,10 @@
     ],
     "DateCreated": "2026-06-26 00:00:00",
     "DateUpdated": "2026-06-26 00:00:00",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "vsc"
+    ]
   },
   {
     "Id": "44f8e41d-afb9-4a66-8fee-30520957790d",
@@ -1246,7 +1352,10 @@
     "DateCreated": "2026-07-25 02:10:59",
     "DateUpdated": "2026-07-25 17:08:42",
     "StarCount": 0,
-    "DownloadCount": 2346
+    "DownloadCount": 2346,
+    "TriggerKeywords": [
+      "proj"
+    ]
   },
   {
     "Id": "d30c9661-fa55-4ea6-b6f1-bc61e7aa8586",
@@ -1271,7 +1380,10 @@
     "DateCreated": "2026-08-28 21:27:52",
     "DateUpdated": "2026-09-03 08:32:11",
     "StarCount": 0,
-    "DownloadCount": 2305
+    "DownloadCount": 2305,
+    "TriggerKeywords": [
+      "n"
+    ]
   },
   {
     "Id": "5e693e9d-4683-4982-8929-d4ea5e364c5b",
@@ -1305,7 +1417,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 2271
+    "DownloadCount": 2271,
+    "TriggerKeywords": [
+      "ncp"
+    ]
   },
   {
     "Id": "c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70",
@@ -1335,7 +1450,10 @@
         "clipboard_write"
       ]
     },
-    "DownloadCount": 60
+    "DownloadCount": 60,
+    "TriggerKeywords": [
+      "tt"
+    ]
   },
   {
     "Id": "c3e8a7d2-4b1f-4e6a-9d2c-8f5a1b0e7c34",
@@ -1366,7 +1484,10 @@
         "plugin_description": "用 Scoop 搜索和管理 Windows 应用"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "scoop"
+    ]
   },
   {
     "Id": "b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16",
@@ -1400,7 +1521,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1111
+    "DownloadCount": 1111,
+    "TriggerKeywords": [
+      "vd",
+      "dl"
+    ]
   },
   {
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
@@ -1456,7 +1581,10 @@
         "Template": "list"
       }
     ],
-    "DownloadCount": 70
+    "DownloadCount": 70,
+    "TriggerKeywords": [
+      "hn"
+    ]
   },
   {
     "Id": "e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24",
@@ -1489,7 +1617,10 @@
         "plugin_description": "通过 HTTP 下载、上传和延迟测试网速"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "speedtest"
+    ]
   },
   {
     "Id": "a7f3b2c1-9d4e-4f6a-8b2c-1e5d9a3f7b24",
@@ -1522,7 +1653,10 @@
         "plugin_description": "快速切换音频输入和输出设备"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "sound"
+    ]
   },
   {
     "Id": "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63",
@@ -1567,7 +1701,10 @@
         "clipboard_write"
       ]
     },
-    "DownloadCount": 63
+    "DownloadCount": 63,
+    "TriggerKeywords": [
+      "gif"
+    ]
   },
   {
     "Id": "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
@@ -1610,6 +1747,9 @@
         "Name": "i18n:widget_bookmarks_name",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "ld"
     ]
   },
   {
@@ -1665,6 +1805,10 @@
         "Name": "i18n:widget_name",
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "gh",
+      "github"
     ]
   },
   {
@@ -1690,7 +1834,10 @@
     "DateCreated": "2026-09-08 12:57:47",
     "DateUpdated": "2026-09-08 12:55:14",
     "StarCount": 0,
-    "DownloadCount": 2279
+    "DownloadCount": 2279,
+    "TriggerKeywords": [
+      "nt"
+    ]
   },
   {
     "Id": "b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47",
@@ -1723,7 +1870,10 @@
         "plugin_description": "锁定键盘，方便擦拭按键且不会误触快捷键"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "lock"
+    ]
   },
   {
     "Id": "7c3e9a14-6b2d-4f81-9e5a-1d8c4b0f2a67",
@@ -1756,7 +1906,11 @@
         "plugin_description": "随时打开的文件盒子：拖进去暂存，再到别处拖出去。"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "droppy",
+      "drop"
+    ]
   },
   {
     "Id": "b81045ca-d93b-4866-9e90-8e10b10f2df1",
@@ -1780,7 +1934,10 @@
     "DateCreated": "2026-09-16 18:41:00",
     "DateUpdated": "2026-09-25 13:55:41",
     "StarCount": 3,
-    "DownloadCount": 1506
+    "DownloadCount": 1506,
+    "TriggerKeywords": [
+      "sm"
+    ]
   },
   {
     "Id": "955c78fd-35f4-470c-975c-474e1dc96d5a",
@@ -1813,7 +1970,11 @@
         "plugin_description": "从查询、选中内容或文件格式化、压缩并校验 JSON"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "json",
+      "jf"
+    ]
   },
   {
     "Id": "cd22fbe8-af21-47c9-8ead-9484ad5abc2b",
@@ -1853,7 +2014,11 @@
         "plugin_tools"
       ]
     },
-    "DownloadCount": 60
+    "DownloadCount": 60,
+    "TriggerKeywords": [
+      "random",
+      "rd"
+    ]
   },
   {
     "Id": "a0d52aa9-0401-492a-aeda-7a64e16ac2e9",
@@ -1897,7 +2062,11 @@
         "plugin_tools"
       ]
     },
-    "DownloadCount": 69
+    "DownloadCount": 69,
+    "TriggerKeywords": [
+      "yt",
+      "youtube"
+    ]
   },
   {
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
@@ -1968,7 +2137,11 @@
         "Template": "charts"
       }
     ],
-    "DownloadCount": 902
+    "DownloadCount": 902,
+    "TriggerKeywords": [
+      "stock",
+      "gp"
+    ]
   },
   {
     "Id": "1a1827d1-63ef-463b-8741-1cb2bf0ad10e",
@@ -1994,7 +2167,10 @@
     "DateCreated": "2026-09-23 16:58:10",
     "DateUpdated": "2026-09-23 16:55:34",
     "StarCount": 0,
-    "DownloadCount": 1995
+    "DownloadCount": 1995,
+    "TriggerKeywords": [
+      "sw"
+    ]
   },
   {
     "Id": "7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14",
@@ -2050,7 +2226,11 @@
         "Template": "stats"
       }
     ],
-    "DownloadCount": 73
+    "DownloadCount": 73,
+    "TriggerKeywords": [
+      "weather",
+      "wt"
+    ]
   },
   {
     "Id": "32457cd4-8e0d-4826-a9f6-1656d7197202",
@@ -2090,7 +2270,11 @@
         "plugin_tools"
       ]
     },
-    "DownloadCount": 61
+    "DownloadCount": 61,
+    "TriggerKeywords": [
+      "wc",
+      "wordcount"
+    ]
   },
   {
     "Id": "c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18",
@@ -2137,6 +2321,10 @@
         ],
         "Template": "list"
       }
+    ],
+    "TriggerKeywords": [
+      "*",
+      "game"
     ]
   },
   {
@@ -2172,7 +2360,10 @@
         "plugin_tools"
       ]
     },
-    "DownloadCount": 61
+    "DownloadCount": 61,
+    "TriggerKeywords": [
+      "imdb"
+    ]
   },
   {
     "Id": "c4a8e2b7-1d63-4f90-8a55-6e0b9d3c7f21",
@@ -2205,7 +2396,11 @@
         "plugin_description": "查看本机 Clash Verge 运行状态，并切换代理节点。"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "cv",
+      "clash"
+    ]
   },
   {
     "Id": "ad468a1d-fdb5-4fb0-88a9-d6778bb11d96",
@@ -2233,7 +2428,17 @@
       "https://github.com/user-attachments/assets/c2f5aeef-1310-4496-b82c-87e56f7aab03"
     ],
     "StarCount": 1,
-    "DownloadCount": 1611
+    "DownloadCount": 1611,
+    "TriggerKeywords": [
+      "mana",
+      "focus",
+      "deep",
+      "pom",
+      "pomodoro",
+      "med",
+      "timer",
+      "*"
+    ]
   },
   {
     "Id": "44ebc063-a997-473b-a70e-885fa28170ee",
@@ -2266,7 +2471,10 @@
         "clipboard_write",
         "open_url"
       ]
-    }
+    },
+    "TriggerKeywords": [
+      "sx"
+    ]
   },
   {
     "Id": "1ed04e7b-5a94-481e-ac27-74c11e34ec63",
@@ -2296,7 +2504,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1461
+    "DownloadCount": 1461,
+    "TriggerKeywords": [
+      "pt"
+    ]
   },
   {
     "Id": "84a696e0-e250-4cf4-b9cc-e45115bb4119",
@@ -2328,7 +2539,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1752
+    "DownloadCount": 1752,
+    "TriggerKeywords": [
+      "qr"
+    ]
   },
   {
     "Id": "24fe7e7c-60c7-4b57-82e7-f30e6a29e040",
@@ -2362,7 +2576,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1630
+    "DownloadCount": 1630,
+    "TriggerKeywords": [
+      "port"
+    ]
   },
   {
     "Id": "242ec423-0ac0-47d9-8c93-e72c4d509eb2",
@@ -2398,7 +2615,10 @@
       }
     },
     "StarCount": 1,
-    "DownloadCount": 1280
+    "DownloadCount": 1280,
+    "TriggerKeywords": [
+      "ascii"
+    ]
   },
   {
     "Id": "9f479da0-2c9f-412c-80f1-02f2bdc10263",
@@ -2436,7 +2656,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 1213
+    "DownloadCount": 1213,
+    "TriggerKeywords": [
+      "kao"
+    ]
   },
   {
     "Id": "c2d3f97d-ff20-4e27-8813-54f2c2192c6d",
@@ -2462,7 +2685,10 @@
     "DateCreated": "2026-10-25 15:43:51",
     "DateUpdated": "2026-10-25 14:39:51",
     "StarCount": 0,
-    "DownloadCount": 1135
+    "DownloadCount": 1135,
+    "TriggerKeywords": [
+      "asy"
+    ]
   },
   {
     "Id": "ef529aa0-1288-4a8c-b061-b98389491b4e",
@@ -2496,7 +2722,10 @@
     "DateCreated": "2026-10-26 17:12:00",
     "DateUpdated": "2026-10-26 09:08:38",
     "StarCount": 0,
-    "DownloadCount": 1043
+    "DownloadCount": 1043,
+    "TriggerKeywords": [
+      "totp"
+    ]
   },
   {
     "Id": "c5dfb872-03a5-413a-96e3-438339e4d238",
@@ -2517,7 +2746,10 @@
     ],
     "DateCreated": "2026-10-29 19:02:24",
     "DateUpdated": "2026-10-29 22:38:13",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "pin"
+    ]
   },
   {
     "Id": "b18d674a-0ae0-4d20-bd11-c5268b069306",
@@ -2587,6 +2819,9 @@
         "Name": "i18n:widget_name",
         "Template": "timer"
       }
+    ],
+    "TriggerKeywords": [
+      "timer"
     ]
   },
   {
@@ -2637,7 +2872,10 @@
     "DateCreated": "2026-11-03 17:00:42",
     "DateUpdated": "2026-12-09 10:10:57",
     "StarCount": 1,
-    "DownloadCount": 926
+    "DownloadCount": 926,
+    "TriggerKeywords": [
+      "dictate"
+    ]
   },
   {
     "Id": "e1dfeb8d-6469-4762-8f3e-7c739f54cc12",
@@ -2661,7 +2899,10 @@
     "DateCreated": "2026-11-03 00:00:00",
     "DateUpdated": "2026-11-03 20:42:37",
     "StarCount": 0,
-    "DownloadCount": 907
+    "DownloadCount": 907,
+    "TriggerKeywords": [
+      "tr"
+    ]
   },
   {
     "Id": "18e5e5fc-6422-4186-bca0-cff98264807e",
@@ -2694,7 +2935,11 @@
         "plugin_description": "搜索 SiYuan 笔记并快速创建闪念速记"
       }
     },
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "sy",
+      "siyuan"
+    ]
   },
   {
     "Id": "7a8cc425-3b7f-489c-8cac-1294cf61c19b",
@@ -2717,7 +2962,10 @@
     ],
     "DateCreated": "2026-11-06 20:21:06",
     "DateUpdated": "2026-11-23 21:03:43",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "jb"
+    ]
   },
   {
     "Id": "2bc0acfb-88c9-49d1-9acf-7d93ab315a53",
@@ -2799,7 +3047,10 @@
       }
     ],
     "StarCount": 1,
-    "DownloadCount": 898
+    "DownloadCount": 898,
+    "TriggerKeywords": [
+      "radio"
+    ]
   },
   {
     "Id": "31ea5f56-fd15-40ca-bb98-e4ae369ee8e8",
@@ -2832,7 +3083,11 @@
     },
     "DateCreated": "2026-11-10 09:10:00",
     "DateUpdated": "2026-11-10 09:10:00",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "天气",
+      "tq"
+    ]
   },
   {
     "Id": "3c4ce4c8-fdc4-479c-bf66-16e550e75e43",
@@ -2856,7 +3111,10 @@
     "DateCreated": "2026-11-12 21:31:43",
     "DateUpdated": "2026-11-13 13:44:33",
     "StarCount": 0,
-    "DownloadCount": 642
+    "DownloadCount": 642,
+    "TriggerKeywords": [
+      "define"
+    ]
   },
   {
     "Id": "7ee8c76f-96db-4cba-b307-1528766c647c",
@@ -2886,7 +3144,10 @@
     "DateCreated": "2026-11-15 09:52:41",
     "DateUpdated": "2026-11-15 09:52:41",
     "StarCount": 0,
-    "DownloadCount": 582
+    "DownloadCount": 582,
+    "TriggerKeywords": [
+      "sti"
+    ]
   },
   {
     "Id": "fcbabbac-21ce-4c2c-b848-9d09926575cc",
@@ -2909,7 +3170,10 @@
     ],
     "DateCreated": "2026-11-27 21:41:23",
     "DateUpdated": "2026-11-27 20:41:23",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "pk"
+    ]
   },
   {
     "Id": "aa00cb62-d6b7-4da6-b02d-a7f2f884551b",
@@ -2932,7 +3196,10 @@
     ],
     "DateCreated": "2026-11-27 21:41:23",
     "DateUpdated": "2026-11-27 20:41:23",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "docker"
+    ]
   },
   {
     "Id": "50b53b21-3ab6-48c4-90f6-f7a9a30e0a8e",
@@ -2955,7 +3222,10 @@
     ],
     "DateCreated": "2026-11-27 21:41:23",
     "DateUpdated": "2026-11-27 20:41:23",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "proj"
+    ]
   },
   {
     "Id": "bf107b81-705c-49e5-ba29-22ec572a98b5",
@@ -2978,7 +3248,10 @@
     ],
     "DateCreated": "2026-11-27 21:41:23",
     "DateUpdated": "2026-11-27 20:41:23",
-    "StarCount": 0
+    "StarCount": 0,
+    "TriggerKeywords": [
+      "doc"
+    ]
   },
   {
     "Id": "7f3c9a2e-4b81-4e6a-9d54-c21f8e704b93",
@@ -3036,7 +3309,11 @@
       }
     },
     "StarCount": 1,
-    "DownloadCount": 141
+    "DownloadCount": 141,
+    "TriggerKeywords": [
+      "*",
+      "zen"
+    ]
   },
   {
     "Id": "188c431f-2778-446a-a101-961524cb355f",
@@ -3059,7 +3336,10 @@
     "DateCreated": "2026-12-04 11:34:59",
     "DateUpdated": "2026-12-04 07:32:28",
     "StarCount": 0,
-    "DownloadCount": 100
+    "DownloadCount": 100,
+    "TriggerKeywords": [
+      "desearch"
+    ]
   },
   {
     "Id": "c9a4e17b-5d23-4f88-a612-8b3f19e4d20c",
@@ -3117,7 +3397,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 105
+    "DownloadCount": 105,
+    "TriggerKeywords": [
+      "1p"
+    ]
   },
   {
     "Id": "ba3b1e91-003c-446d-ac50-38c48b307cc2",
@@ -3175,7 +3458,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 99
+    "DownloadCount": 99,
+    "TriggerKeywords": [
+      "agy"
+    ]
   },
   {
     "Id": "79145573-be34-485c-ac34-991123b3b4a5",
@@ -3233,7 +3519,10 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 96
+    "DownloadCount": 96,
+    "TriggerKeywords": [
+      "zcode"
+    ]
   },
   {
     "Id": "4d8b0a4e-1fd5-4d96-9c51-6d64793683fa",
@@ -3286,7 +3575,10 @@
       }
     ],
     "StarCount": 0,
-    "DownloadCount": 74
+    "DownloadCount": 74,
+    "TriggerKeywords": [
+      "note"
+    ]
   },
   {
     "Id": "f4200bd2-291c-4214-a125-a1a6c26c5805",
@@ -3309,7 +3601,14 @@
     "DateCreated": "2026-12-10 07:52:45",
     "DateUpdated": "2026-12-09 21:08:37",
     "StarCount": 1,
-    "DownloadCount": 53
+    "DownloadCount": 53,
+    "TriggerKeywords": [
+      "t",
+      "td",
+      "a",
+      "l",
+      "o"
+    ]
   },
   {
     "Id": "2621ee18-6136-4c47-bb70-222f6a72574d",
@@ -3568,7 +3867,11 @@
       ]
     },
     "StarCount": 0,
-    "DownloadCount": 49
+    "DownloadCount": 49,
+    "TriggerKeywords": [
+      "raindrop",
+      "rain"
+    ]
   },
   {
     "Id": "2b73ed33-f6f0-4dfc-9e54-aaa2871ed261",
@@ -3627,7 +3930,10 @@
       ]
     },
     "StarCount": 0,
-    "DownloadCount": 24
+    "DownloadCount": 24,
+    "TriggerKeywords": [
+      "wr"
+    ]
   },
   {
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
@@ -3698,7 +4004,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 3
+    "DownloadCount": 3,
+    "TriggerKeywords": [
+      "lua",
+      "*"
+    ]
   },
   {
     "Id": "0a8c9e8d-2712-428c-8640-2ec054b14348",
@@ -3927,7 +4237,11 @@
       }
     },
     "StarCount": 0,
-    "DownloadCount": 5
+    "DownloadCount": 5,
+    "TriggerKeywords": [
+      "todo",
+      "todoist"
+    ]
   },
   {
     "Id": "f7b51c3e-633a-4f4a-9842-f6c3a7fd94fa",
@@ -3971,7 +4285,10 @@
         "plugin_name": "Raindrop.io",
         "plugin_description": "毫秒级本地索引搜索、浏览、星标并收藏网页到 Raindrop.io。"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "rd"
+    ]
   },
   {
     "Id": "54cae6ab-6d94-4f97-967f-8a60d40580c9",
@@ -4002,7 +4319,10 @@
         "plugin_name": "Window Walker",
         "plugin_description": "极速窗口切换：拼音搜索、UWP 识别、快捷槽位、原生筛选器、就地窗口操作、DWM 实时预览及跨虚拟桌面。"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "ww"
+    ]
   },
   {
     "Id": "8c4f1d2e-7b6a-4e91-a3c5-9d8e2f10b4a7",
@@ -4034,7 +4354,12 @@
         "plugin_name": "智能路由",
         "plugin_description": "使用 SubQ 和 Liquid 识别自然语言指令，支持全局路由、dr 与 ask 触发词，以及可选的上下文识别。"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "*",
+      "dr",
+      "ask"
+    ]
   },
   {
     "Id": "7c3e9a14-5b2d-4f86-9e41-2d8c6a1f3b70",
@@ -4075,7 +4400,11 @@
         "plugin_name": "Memos 本地增强版",
         "plugin_description": "本地秒搜、零阻力速记与轻量编辑的 Memos 插件。"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "mm",
+      "memo"
+    ]
   },
   {
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
@@ -4133,6 +4462,9 @@
         "Name": "i18n:widget_history_name",
         "Template": "charts"
       }
+    ],
+    "TriggerKeywords": [
+      "argus"
     ]
   },
   {
@@ -4205,6 +4537,9 @@
         "Description": "i18n:widget_count_desc",
         "Template": "stats"
       }
+    ],
+    "TriggerKeywords": [
+      "mail"
     ]
   },
   {
@@ -4234,7 +4569,10 @@
       "zh_CN": {
         "plugin_description": "切换播放和录音设备、切换麦克风静音、触发 SoundSwitch 配置"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "ss"
+    ]
   },
   {
     "Id": "471c79ad-287b-49ea-81fa-f33fbbb6a264",
@@ -4297,7 +4635,10 @@
         "widget_task_summary_name": "任务概览",
         "widget_task_summary_desc": "当前运行中、排队中、空闲与已禁用任务的数量"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "ql"
+    ]
   },
   {
     "Id": "1dc723d8-9469-4344-9cc9-1949b75d75bc",
@@ -4341,6 +4682,9 @@
         "plugin_name": "Ladder Scout 排位查询",
         "plugin_desc": "搜索 battle.training 装甲排行榜，从任意一方查看近期战绩，打开对局回放。"
       }
-    }
+    },
+    "TriggerKeywords": [
+      "btl"
+    ]
   }
 ]
