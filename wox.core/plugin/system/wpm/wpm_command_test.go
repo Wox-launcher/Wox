@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"wox/common"
 	"wox/common/icons"
@@ -37,12 +38,47 @@ func TestWPMCreateAIPrompt(t *testing.T) {
 			}
 			prompt := translations["plugin_wpm_creation_prompt"]
 			require.NotContains(t, prompt, "%s")
-			for _, text := range []string{"single-file SDK", "SKILL.md", "https://github.com/Wox-launcher/Wox/tree/master/.agents/skills/wox-plugin-creator", "https://github.com/Wox-launcher/Wox/tree/master/.agents/skills/wox-plugin-submit2store"} {
+			for _, text := range []string{"wox-plugin-creator", "wox-plugin-submit2store", "SKILL.md", "https://github.com/Wox-launcher/Wox/tree/master/.agents/skills/wox-plugin-creator", "https://github.com/Wox-launcher/Wox/tree/master/.agents/skills/wox-plugin-submit2store"} {
 				require.Contains(t, prompt, text)
 			}
 			require.NotContains(t, prompt, "%!")
+
+			envHeader := translations["plugin_wpm_creation_prompt_env"]
+			require.NotEmpty(t, envHeader)
+			require.NotContains(t, envHeader, "%s")
+			require.NotContains(t, envHeader, "%!")
+
+			ideaTemplate := translations["plugin_wpm_creation_prompt_idea"]
+			require.Contains(t, ideaTemplate, "%s")
 		})
 	}
+}
+
+func TestWPMFormatPluginCreationPrompt(t *testing.T) {
+	base := "Help me create a Wox plugin."
+	ideaTpl := "Plugin idea: %s"
+	envHeader := "Local Wox environment:"
+
+	t.Run("without idea includes environment and omits idea line", func(t *testing.T) {
+		got := formatPluginCreationPrompt(base, ideaTpl, envHeader, "   ", "2.5.3", "darwin", "arm64", "/Users/test/.wox", "/Users/test/.wox/ai/skills/wox-plugin-creator")
+		require.NotContains(t, got, "Plugin idea:")
+		require.Contains(t, got, "- Wox version: 2.5.3")
+		require.Contains(t, got, "- OS: macOS (arm64)")
+		require.Contains(t, got, "- Wox data directory: /Users/test/.wox")
+		require.Contains(t, got, "- Bundled skill fallback: /Users/test/.wox/ai/skills/wox-plugin-creator")
+	})
+
+	t.Run("with idea appends idea block and formats windows/linux OS", func(t *testing.T) {
+		gotWin := formatPluginCreationPrompt(base, ideaTpl, envHeader, "currency converter", "2.5.3", "windows", "amd64", "", "")
+		require.Contains(t, gotWin, "Plugin idea: currency converter")
+		require.Contains(t, gotWin, "- OS: Windows (amd64)")
+		require.NotContains(t, gotWin, "Wox data directory:")
+		require.NotContains(t, gotWin, "Bundled skill fallback:")
+
+		gotLinux := formatPluginCreationPrompt(base, ideaTpl, envHeader, "currency converter", "2.5.3", "linux", "", "", "")
+		require.True(t, strings.HasSuffix(gotLinux, "- OS: Linux"))
+		require.NotContains(t, gotLinux, "Linux (")
+	})
 }
 
 func (a *wpmCommandTestAPI) ChangeQuery(ctx context.Context, query common.PlainQuery) {
@@ -93,6 +129,10 @@ func TestWPMCommandDiscovery(t *testing.T) {
 	require.Len(t, result.Actions, 1)
 	require.Equal(t, result.Title, result.Actions[0].Name)
 	require.True(t, result.Actions[0].IsDefault)
+
+	ideaResponse := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "create", Search: "currency converter"})
+	require.Len(t, ideaResponse.Results, 1)
+	require.Equal(t, "i18n:plugin_wpm_copy_ai_prompt", ideaResponse.Results[0].Title)
 }
 
 // TestWPMStoreSorting checks that each refinement controls the order and launcher scores.

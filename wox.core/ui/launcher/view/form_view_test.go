@@ -689,3 +689,49 @@ func TestFormSwitchFieldRendersOptionalSuffixTag(t *testing.T) {
 		t.Fatalf("switch suffix tag = %q, want %q", tagText.Value, "Every 1 min")
 	}
 }
+
+func TestFormTextFieldRendersLabelIconAndReservesPlaceholder(t *testing.T) {
+	icon := &woxui.Image{Width: 40, Height: 40}
+	for _, density := range []float32{1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		expectedIconSize := theme.Scaled(FormFieldLabelIconSize)
+		expectedTextWidth := float32(160) - expectedIconSize - FormFieldLabelIconGap
+
+		field := FormTextField(FormTextFieldProps{
+			ID: "plugin-row", Label: "Cloud Sync", LabelIcon: icon, HasLabelIcon: true,
+			Width: 400, LabelWidth: 160, MaxLines: 1, Theme: theme,
+		})
+		row := field.(woxwidget.Container).Child.(woxwidget.Flex)
+		labelContainer := row.Children[0].(woxwidget.Container)
+		if labelContainer.Width != 160 {
+			t.Fatalf("density %.1f: label container width = %.0f, want 160", density, labelContainer.Width)
+		}
+		labelFlex := labelContainer.Child.(woxwidget.Flex)
+		if labelFlex.Axis != woxwidget.Horizontal || labelFlex.Gap != FormFieldLabelIconGap || labelFlex.CrossAxisAlignment != woxwidget.CrossAxisStart {
+			t.Fatalf("density %.1f: unexpected label flex %#v", density, labelFlex)
+		}
+		alignedIcon := labelFlex.Children[0].(woxwidget.Align)
+		if alignedIcon.Width != expectedIconSize || alignedIcon.Height != theme.Scaled(woxcomponent.SettingsControlHeight) || alignedIcon.Horizontal != 0.5 || alignedIcon.Vertical != 0.5 {
+			t.Fatalf("density %.1f: unexpected icon align %#v", density, alignedIcon)
+		}
+		img := alignedIcon.Child.(woxwidget.Image)
+		if img.Source != icon || img.Width != expectedIconSize || img.Height != expectedIconSize || img.Fit != woxwidget.ImageFitContain {
+			t.Fatalf("density %.1f: unexpected icon image %#v", density, img)
+		}
+		text := labelFlex.Children[1].(woxwidget.TextBlock)
+		if text.Width != expectedTextWidth || text.Value != "Cloud Sync" {
+			t.Fatalf("density %.1f: label text = width %.0f value %q, want width %.0f", density, text.Width, text.Value, expectedTextWidth)
+		}
+	}
+
+	placeholderField := FormTextField(FormTextFieldProps{
+		ID: "plugin-row-loading", Label: "SettingSync", HasLabelIcon: true,
+		Width: 400, LabelWidth: 160, MaxLines: 1, Theme: woxcomponent.ControlTheme{},
+	})
+	placeholderRow := placeholderField.(woxwidget.Container).Child.(woxwidget.Flex)
+	placeholderFlex := placeholderRow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	placeholder := placeholderFlex.Children[0].(woxwidget.Align).Child.(woxwidget.Painter)
+	if placeholder.Width != FormFieldLabelIconSize || placeholder.Height != FormFieldLabelIconSize {
+		t.Fatalf("placeholder size = %.0fx%.0f, want %.0fx%.0f", placeholder.Width, placeholder.Height, FormFieldLabelIconSize, FormFieldLabelIconSize)
+	}
+}

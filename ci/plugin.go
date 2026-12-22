@@ -41,23 +41,24 @@ type catalogWidget struct {
 
 // should be same as StorePluginManifest in store.go
 type storePluginManifest struct {
-	Id             string
-	Name           string // supported i18n
-	Author         string
-	Version        string
-	MinWoxVersion  string
-	Runtime        string
-	Description    string // supported i18n
-	IconUrl        string
-	IconEmoji      string
-	Website        string
-	DownloadUrl    string
-	ScreenshotUrls []string
-	SupportedOS    []string
-	DateCreated    string
-	DateUpdated    string
-	Permissions    *catalogPermissions `json:",omitempty"`
-	Widgets        []catalogWidget     `json:",omitempty"`
+	Id              string
+	Name            string // supported i18n
+	Author          string
+	Version         string
+	MinWoxVersion   string
+	Runtime         string
+	Description     string // supported i18n
+	IconUrl         string
+	IconEmoji       string
+	Website         string
+	DownloadUrl     string
+	ScreenshotUrls  []string
+	SupportedOS     []string
+	DateCreated     string
+	DateUpdated     string
+	TriggerKeywords []string            `json:",omitempty"`
+	Permissions     *catalogPermissions `json:",omitempty"`
+	Widgets         []catalogWidget     `json:",omitempty"`
 
 	// I18n holds inline translations for the store manifest.
 	// Map structure: langCode -> key -> translatedValue
@@ -152,9 +153,12 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 		permissionChange := (strings.EqualFold(metadata.Runtime, "WASM") && !reflect.DeepEqual(plugin.Permissions, metadata.Permissions)) || (!strings.EqualFold(metadata.Runtime, "WASM") && plugin.Permissions != nil)
 		normalizedWidgets := normalizeCatalogWidgets(metadata.Widgets)
 		widgetsChange := !reflect.DeepEqual(normalizeCatalogWidgets(plugin.Widgets), normalizedWidgets)
+		normalizedTriggers := normalizeTriggerKeywords(metadata.TriggerKeywords)
+		triggersChange := (len(normalizedTriggers) > 0 || len(plugin.TriggerKeywords) > 0) &&
+			!slices.Equal(normalizeTriggerKeywords(plugin.TriggerKeywords), normalizedTriggers)
 		mergedI18n, widgetI18nChange := mergeWidgetI18n(plugin.I18n, metadata.I18n, normalizedWidgets)
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange || widgetI18nChange)) {
+		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange || triggersChange || widgetI18nChange)) {
 			updatedAt := plugin.DateUpdated
 			if currentVersion.GreaterThan(existVersion) {
 				release, releaseErr := loadRelease(plugin.DownloadUrl)
@@ -168,7 +172,7 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				} else {
 					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
 					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) {
+					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) || !slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -216,6 +220,17 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				}
 				if setErr != nil {
 					return nil, fmt.Errorf("set Widgets err: %w", setErr)
+				}
+			}
+			if triggersChange {
+				key := fmt.Sprintf("%d.TriggerKeywords", index)
+				if len(normalizedTriggers) == 0 {
+					updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, key)
+				} else {
+					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, normalizedTriggers)
+				}
+				if setErr != nil {
+					return nil, fmt.Errorf("set TriggerKeywords err: %w", setErr)
 				}
 			}
 			if widgetI18nChange {
@@ -409,6 +424,31 @@ headerLines:
 	}
 	metadata.Widgets = normalizeCatalogWidgets(metadata.Widgets)
 	return metadata, nil
+}
+
+// normalizeTriggerKeywords trims entries and deduplicates case-insensitively while preserving order.
+func normalizeTriggerKeywords(keywords []string) []string {
+	if len(keywords) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(keywords))
+	normalized := make([]string, 0, len(keywords))
+	for _, raw := range keywords {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, trimmed)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+	return normalized
 }
 
 // normalizeCatalogWidgets drops invalid entries and canonicalizes OS names for store-plugin.json.

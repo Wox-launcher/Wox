@@ -18,6 +18,7 @@ type formFieldCallbacks struct {
 	alignHotkeyRight  bool
 	hotkeyError       string
 	imageScale        float32
+	labelIcon         func(index int) (*woxui.Image, bool)
 	focus             func(index int)
 	blur              func(index int)
 	change            func(index, delta int)
@@ -395,8 +396,13 @@ func (a *App) buildFormTextbox(fields formFieldsSnapshot, callbacks formFieldCal
 			}
 		}
 	}
+	var labelIcon *woxui.Image
+	var hasLabelIcon bool
+	if callbacks.labelIcon != nil {
+		labelIcon, hasLabelIcon = callbacks.labelIcon(index)
+	}
 	return launcherview.FormTextField(launcherview.FormTextFieldProps{
-		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
+		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
 		Error: callbacks.fieldErrors[definition.Value.Key], Width: width, Height: height, LabelWidth: callbacks.labelWidth,
 		State: state, Controller: controller, Focused: focused, Protected: definition.Type == "password", MaxLines: maxLines,
 		Window: a.formFieldNativeWindow(callbacks.idPrefix), Theme: palette, OnBrowse: onBrowse, BrowseLabel: a.language.translate("i18n:ui_runtime_browse"),

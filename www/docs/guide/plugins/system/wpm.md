@@ -19,7 +19,7 @@ wpm install everything
 | `wpm install <name>` | Search the store and install |
 | `wpm update` | List available plugin updates; update one or all |
 | `wpm uninstall` | List installed plugins for removal |
-| `wpm create` | Copy the prompt into your AI coding agent. It will ask you to name the plugin first |
+| `wpm create [idea]` | Copy the prompt into your AI coding agent (optionally including your plugin idea) |
 | Double-click a `.wox` file | Open the same local installer |
 
 Actions can install, update, uninstall, open the plugin website, or copy an AI prompt for creating a plugin.
