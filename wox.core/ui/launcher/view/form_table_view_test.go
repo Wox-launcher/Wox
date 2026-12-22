@@ -891,7 +891,7 @@ func TestFormTableImageActionsFitTranslatedLabels(t *testing.T) {
 		for _, scale := range []float32{1, 1.5, 2} {
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 				return formTableRowImageControl(FormTableRowFieldProps{
-					ID: "icon", EmojiLabel: "Emoji", UploadLabel: "Загрузить изображение", URLLabel: "从 URL 获取", OnURL: func() {},
+					ID: "icon", EmojiLabel: "Emoji", UploadLabel: "Загрузить изображение", URLLabel: "从 URL 获取", OnURL: func() {}, ClearLabel: "Clear", OnClear: func() {},
 				}, width, 88)
 			})
 			host.AttachServices(translatedLabelHostServices{})
@@ -903,6 +903,57 @@ func TestFormTableImageActionsFitTranslatedLabels(t *testing.T) {
 				t.Fatalf("width %v scale %v: %v", width, scale, diagnostics)
 			}
 		}
+	}
+}
+
+func TestFormTableImagePlaceholderAndClearButton(t *testing.T) {
+	placeholder := &woxui.Image{Width: 28, Height: 28}
+	emptyControl := formTableRowImageControl(FormTableRowFieldProps{
+		ID: "icon", PlaceholderImage: placeholder, EmojiLabel: "Emoji", UploadLabel: "Upload",
+	}, 600, 80)
+	emptyFlex, ok := emptyControl.(woxwidget.Flex)
+	if !ok || len(emptyFlex.Children) != 2 {
+		t.Fatalf("empty image control = %#v, want preview and actions", emptyControl)
+	}
+	previewBox, ok := emptyFlex.Children[0].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("empty preview = %#v, want container without clear badge", emptyFlex.Children[0])
+	}
+	align, ok := previewBox.Child.(woxwidget.Align)
+	if !ok {
+		t.Fatalf("preview child = %#v, want align", previewBox.Child)
+	}
+	img, ok := align.Child.(woxwidget.Image)
+	if !ok || img.Source != placeholder {
+		t.Fatalf("preview image = %#v, want placeholder image", align.Child)
+	}
+
+	cleared := false
+	control := formTableRowImageControl(FormTableRowFieldProps{
+		ID: "icon", ImageEmoji: "🔍", EmojiLabel: "Emoji", UploadLabel: "Upload", URLLabel: "From URL",
+		OnURL: func() {}, ClearLabel: "Clear", OnClear: func() { cleared = true },
+	}, 600, 80)
+	flex, ok := control.(woxwidget.Flex)
+	if !ok || len(flex.Children) != 2 {
+		t.Fatalf("image control = %#v, want preview stack and actions", control)
+	}
+	stack, ok := flex.Children[0].(woxwidget.Stack)
+	if !ok || len(stack.Children) != 2 {
+		t.Fatalf("preview with clear = %#v, want Stack with preview and clear badge", flex.Children[0])
+	}
+	if !stack.Children[1].AnchorRight || stack.Children[1].Top != 4 || stack.Children[1].Right != 4 {
+		t.Fatalf("clear badge position = %#v, want top-right (4,4)", stack.Children[1])
+	}
+	actionsAlign, ok := flex.Children[1].(woxwidget.Align)
+	if !ok {
+		t.Fatalf("actions = %#v, want align", flex.Children[1])
+	}
+	wrap, ok := actionsAlign.Child.(woxwidget.Wrap)
+	if !ok || len(wrap.Children) != 3 {
+		t.Fatalf("action buttons = %#v, want 3 source buttons without Clear", actionsAlign.Child)
+	}
+	if cleared {
+		t.Fatal("clear callback fired without tap")
 	}
 }
 

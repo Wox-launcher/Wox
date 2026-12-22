@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -2479,8 +2480,8 @@ func (c *pluginSettingsController) resolveSelectedDynamicFields(p pluginSettings
 	})
 }
 
-// refreshInstalledRuntimeState updates runtime-owned trigger keywords and commands in place
-// without rebuilding the active form or discarding unsaved user edits.
+// refreshInstalledRuntimeState updates runtime-owned trigger keywords, commands, and clean
+// settings in place without rebuilding dirty forms or discarding unsaved user edits.
 func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 	if c == nil || c.services == nil {
 		return
@@ -2489,6 +2490,7 @@ func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 	if !hasCached && len(c.installedPlugins) == 0 && (c.PluginsStore() || len(c.Plugins()) == 0) {
 		return
 	}
+	saveRevisions := maps.Clone(c.settingSaveRevisions)
 	util.Go(c.lifecycleCtx, "refresh installed plugin runtime state", func() {
 		plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
 		if err != nil {
@@ -2496,13 +2498,17 @@ func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 			return
 		}
 		_ = c.runOnUI("apply installed plugin runtime state", func() {
-			c.applyInstalledRuntimeStateLocked(plugins)
+			c.applyInstalledRuntimeStateWithRevisionsLocked(plugins, saveRevisions)
 			c.settings.invalidateSettingsWindow()
 		})
 	})
 }
 
 func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugins []pluginSettingsPlugin) {
+	c.applyInstalledRuntimeStateWithRevisionsLocked(updatedPlugins, nil)
+}
+
+func (c *pluginSettingsController) applyInstalledRuntimeStateWithRevisionsLocked(updatedPlugins []pluginSettingsPlugin, saveRevisions map[string]uint64) {
 	activeInstalled := !c.PluginsStore() && len(c.Plugins()) > 0
 	current := c.installedPlugins
 	if activeInstalled {
@@ -2515,6 +2521,7 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugi
 	for _, existing := range current {
 		existingByID[existing.ID] = existing
 	}
+	selectedSettingsChanged := false
 	merged := make([]pluginSettingsPlugin, 0, len(updatedPlugins))
 	for _, updated := range updatedPlugins {
 		if existing, ok := existingByID[updated.ID]; ok {
@@ -2527,6 +2534,32 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugi
 			existing.GrantedFilesystemWritePaths = updated.GrantedFilesystemWritePaths
 			existing.AuthorizedDirectories = updated.AuthorizedDirectories
 			existing.Process = updated.Process
+			revisionCurrent := saveRevisions == nil || saveRevisions[updated.ID] == c.settingSaveRevisions[updated.ID]
+			if revisionCurrent {
+				changed := false
+				if len(updated.Setting.Settings) > 0 {
+					nextSettings := maps.Clone(existing.Setting.Settings)
+					if nextSettings == nil {
+						nextSettings = make(map[string]string, len(updated.Setting.Settings))
+					}
+					for key, value := range updated.Setting.Settings {
+						if prev, exists := nextSettings[key]; !exists || prev != value {
+							nextSettings[key] = value
+							changed = true
+						}
+					}
+					if changed {
+						existing.Setting.Settings = nextSettings
+					}
+				}
+				if len(updated.Setting.TriggerKeywords) > 0 && !slices.Equal(existing.Setting.TriggerKeywords, updated.Setting.TriggerKeywords) {
+					existing.Setting.TriggerKeywords = slices.Clone(updated.Setting.TriggerKeywords)
+					changed = true
+				}
+				if changed && activeInstalled && c.Form() != nil && c.Form().pluginID == existing.ID {
+					selectedSettingsChanged = true
+				}
+			}
 			merged = append(merged, existing)
 			continue
 		}
@@ -2543,4 +2576,7 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugi
 	}
 	c.cachePlugins(false, merged)
 	c.settingsSearch().SetPlugins(merged)
+	if selectedSettingsChanged && c.Selected() >= 0 && c.Selected() < len(merged) && c.Form() != nil && c.Form().pluginID == merged[c.Selected()].ID {
+		c.setPluginSelectionLocked(c.Selected())
+	}
 }

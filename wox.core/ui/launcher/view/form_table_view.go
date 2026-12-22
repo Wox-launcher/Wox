@@ -1113,12 +1113,16 @@ type FormTableRowFieldProps struct {
 	Protected           bool
 	MaxLines            int
 	Image               *woxui.Image
+	PlaceholderImage    *woxui.Image
 	SelectIcon          *woxui.Image
 	ImageEmoji          string
 	EmojiLabel          string
 	UploadLabel         string
 	URLLabel            string
 	OnURL               func()
+	ClearLabel          string
+	OnClear             func()
+	OnClearHover        func(bool, woxui.Rect)
 	BrowseLabel         string
 	SelectLabel         string
 	SelectWidth         float32
@@ -1505,11 +1509,47 @@ func formTableRowImageControl(props FormTableRowFieldProps, width, height float3
 		preview = woxwidget.Align{Width: 80, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{
 			Value: props.ImageEmoji, Style: woxui.TextStyle{Size: props.Theme.Scaled(58)}, Color: props.Theme.Text,
 		}}
+	} else if props.PlaceholderImage != nil {
+		preview = woxwidget.Align{Width: 80, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Image{Source: props.PlaceholderImage, Width: 28, Height: 28}}
 	} else {
 		preview = woxwidget.Container{Width: 80, Height: height}
 	}
+	borderColor := formTableRowOutline(props.Theme, props.Focused)
+	if props.Error != "" {
+		borderColor = props.Theme.Error
+	}
 	previewBox := woxwidget.Container{
-		Width: 80, Height: height, Radius: 8, BorderColor: formTableRowOutline(props.Theme, props.Focused), BorderWidth: 1, Child: preview,
+		Width: 80, Height: height, Radius: 8, BorderColor: borderColor, BorderWidth: 1, Child: preview,
+	}
+	var previewArea woxwidget.Widget = previewBox
+	if props.OnClear != nil {
+		clearBg := props.Theme.Surface
+		if clearBg.A < 220 {
+			clearBg.A = 220
+		}
+		previewArea = woxwidget.Stack{
+			Width: 80, Height: height,
+			Children: []woxwidget.StackChild{
+				{Child: previewBox},
+				{
+					Top: 4, Right: 4, AnchorRight: true,
+					Child: woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+						ID:              props.ID + "-clear",
+						Label:           props.ClearLabel,
+						Icon:            woxcomponent.CloseGlyph(12, props.Theme.Text),
+						IdleIcon:        woxcomponent.CloseGlyph(12, props.Theme.TextSecondary),
+						Width:           20,
+						Height:          20,
+						Radius:          10,
+						Background:      clearBg,
+						HoverBackground: woxcomponent.ControlHoverColor(clearBg, props.Theme.Text),
+						FocusRingColor:  props.Theme.Focus,
+						OnTap:           props.OnClear,
+						OnHoverAt:       props.OnClearHover,
+					}),
+				},
+			},
+		}
 	}
 	buttons := []woxwidget.Widget{
 		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: props.ID + "-emoji", Label: props.EmojiLabel, Icon: props.EmojiIcon, OnTap: props.OnEmoji, Theme: props.Theme}),
@@ -1519,7 +1559,7 @@ func formTableRowImageControl(props FormTableRowFieldProps, width, height float3
 		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: props.ID + "-url", Label: props.URLLabel, OnTap: props.OnURL, Theme: props.Theme}))
 	}
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, Children: []woxwidget.Widget{
-		previewBox,
+		previewArea,
 		woxwidget.Align{Width: max(float32(0), width-96), Height: height, Vertical: .5, Child: woxwidget.Wrap{Gap: 8, RunGap: 8, Children: buttons}},
 	}}
 }

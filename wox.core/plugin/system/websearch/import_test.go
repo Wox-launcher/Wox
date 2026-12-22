@@ -11,6 +11,8 @@ import (
 
 	"wox/common"
 	"wox/plugin"
+	"wox/setting/definition"
+	"wox/setting/validator"
 )
 
 func TestMain(m *testing.M) {
@@ -209,5 +211,97 @@ func TestIndexIconsCoalescesConcurrentRuns(t *testing.T) {
 
 	if maxActive.Load() > 1 {
 		t.Fatalf("max concurrent icon fetches = %d, want 1", maxActive.Load())
+	}
+}
+
+func TestWebSearchIconMetadataAndEmptyIconBehavior(t *testing.T) {
+	searchPlugin := &WebSearchPlugin{}
+	metadata := searchPlugin.GetMetadata()
+	var found bool
+	for _, item := range metadata.SettingDefinitions {
+		table, ok := item.Value.(*definition.PluginSettingValueTable)
+		if !ok || table.Key != webSearchesSettingKey {
+			continue
+		}
+		for _, col := range table.Columns {
+			if col.Key == "Icon" {
+				found = true
+				if col.Tooltip != "i18n:plugin_websearch_icon_tooltip" {
+					t.Fatalf("Icon column Tooltip = %q, want i18n:plugin_websearch_icon_tooltip", col.Tooltip)
+				}
+				for _, v := range col.Validators {
+					if v.Type == validator.PluginSettingValidatorTypeNotEmpty {
+						t.Fatal("Icon column must remain optional (no not_empty validator)")
+					}
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Icon column not found in websearch metadata")
+	}
+
+	emptySearch := webSearch{
+		Title:   "Example {wox:parameter?name=query}",
+		Keyword: "ex",
+		Urls:    []string{"https://example.com/search?q={wox:parameter?name=query}"},
+	}
+	api := &webSearchParametersTestAPI{settings: map[string]string{}}
+	searchPlugin.api = api
+	result := searchPlugin.searchResult(context.Background(), emptySearch, map[string]string{"wox:parameter?name=query": "hi"}, nil, nil)
+	if !sameWebSearchIcon(result.Icon, webSearchIcon) {
+		t.Fatalf("empty search icon rendered as %+v, want fallback webSearchIcon", result.Icon)
+	}
+
+	fetched := common.NewWoxImageBase64("data:image/png;base64,fetched")
+	previous := fetchEmbeddedWebsiteIcon
+	fetchEmbeddedWebsiteIcon = func(_ context.Context, _ string) (common.WoxImage, error) {
+		return fetched, nil
+	}
+	t.Cleanup(func() { fetchEmbeddedWebsiteIcon = previous })
+
+	searchPlugin.webSearches = []webSearch{emptySearch}
+	searchPlugin.indexIcons(context.Background())
+	if !sameWebSearchIcon(searchPlugin.webSearches[0].Icon, fetched) {
+		t.Fatalf("indexIcons did not store fetched favicon for empty icon: got %+v", searchPlugin.webSearches[0].Icon)
+	}
+}
+
+type orderingTestAPI struct {
+	webSearchParametersTestAPI
+	events []string
+}
+
+func (a *orderingTestAPI) SaveSetting(ctx context.Context, key, value string, platform bool) {
+	a.events = append(a.events, "save")
+	a.webSearchParametersTestAPI.SaveSetting(ctx, key, value, platform)
+}
+
+func (a *orderingTestAPI) RegisterTriggerKeyword(ctx context.Context, option plugin.RegisterTriggerKeywordOption) plugin.RegisterTriggerKeywordResult {
+	a.events = append(a.events, "register")
+	return a.webSearchParametersTestAPI.RegisterTriggerKeyword(ctx, option)
+}
+
+func TestWebSearchIndexIconsSavesBeforeRegisteringTriggerKeywords(t *testing.T) {
+	fetched := common.NewWoxImageBase64("data:image/png;base64,fetched")
+	previous := fetchEmbeddedWebsiteIcon
+	fetchEmbeddedWebsiteIcon = func(_ context.Context, _ string) (common.WoxImage, error) {
+		return fetched, nil
+	}
+	t.Cleanup(func() { fetchEmbeddedWebsiteIcon = previous })
+
+	api := &orderingTestAPI{webSearchParametersTestAPI: webSearchParametersTestAPI{settings: map[string]string{}}}
+	searchPlugin := &WebSearchPlugin{
+		api: api,
+		webSearches: []webSearch{{
+			Title:   "Bing",
+			Keyword: "bing",
+			Urls:    []string{"https://cn.bing.com/search?q={wox:parameter?name=query}"},
+		}},
+	}
+	searchPlugin.indexIcons(context.Background())
+
+	if len(api.events) < 2 || api.events[0] != "save" || api.events[1] != "register" {
+		t.Fatalf("event order = %v, want [save register ...]", api.events)
 	}
 }

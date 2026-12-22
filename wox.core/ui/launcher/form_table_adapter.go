@@ -1060,6 +1060,10 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 			props.ImageEmoji = emoji
 		} else if image.ImageType != "" {
 			props.Image = c.imageForSurface(image, 256, palette.Background)
+		} else {
+			placeholderTint := palette.TextSecondary
+			placeholderTint.A = 140
+			props.PlaceholderImage = c.imageForTint(settingControlIconSource("image"), &placeholderTint, physicalImageSize(28, callbacks.imageScale))
 		}
 		iconTint := palette.Text
 		props.EmojiIcon = c.imageForTint(settingControlIconSource("emoji"), &iconTint, physicalImageSize(16, callbacks.imageScale))
@@ -1068,6 +1072,17 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 		props.OnUpload = func() { c.pickFormTableRowImage(index) }
 		props.URLLabel = c.language.translate("i18n:ui_image_editor_from_url")
 		props.OnURL = func() { c.openFormTableFavicon(index) }
+		if !formTableColumnRequiresValue(value.Validators) && strings.TrimSpace(fieldValue) != "" {
+			clearLabel := c.language.translate("i18n:ui_image_editor_clear")
+			props.ClearLabel = clearLabel
+			props.OnClear = func() {
+				c.setSettingChoiceTooltip(false, "", woxui.Rect{})
+				c.clearFormTableRowImage(index)
+			}
+			props.OnClearHover = func(inside bool, anchor woxui.Rect) {
+				c.setSettingChoiceTooltip(inside, clearLabel, anchor)
+			}
+		}
 	case "label":
 		props.Value = c.language.translate(value.Content)
 	default:
@@ -1106,7 +1121,7 @@ func (c *formTableController) formTableImageButtonWidth(label string) float32 {
 func formTableRowImagePreview(value string) (woxImage, string) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return woxImage{}, "🤖"
+		return woxImage{}, ""
 	}
 	if !strings.HasPrefix(value, "{") {
 		return woxImage{ImageType: "emoji", ImageData: value}, value

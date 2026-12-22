@@ -281,3 +281,52 @@ func TestApplyInstalledRuntimeStateDropsUninstalledPluginsAndUpdatesGrants(t *te
 		t.Fatalf("selected index = %d, want clamped to 0", c.Selected())
 	}
 }
+
+func TestApplyInstalledRuntimeStateRefreshesCleanSettingsAndRespectsDirtyOrStale(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	c := a.pluginSettings
+	initial := []pluginSettingsPlugin{{
+		ID:                 "websearch",
+		Name:               "Web Search",
+		SettingDefinitions: []formDefinition{{Type: "table", Value: formDefinitionValue{Key: "webSearches"}}},
+		Setting:            pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{}}]`}},
+	}}
+	c.SetPlugins(initial)
+	c.cachePlugins(false, initial)
+	c.setPluginSelectionLocked(0)
+	c.settingSaveRevisions["websearch"] = 2
+
+	updatedJSON := `[{"Keyword":"bing","Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,fetched"}}]`
+	// Stale revision snapshot must not overwrite newer saved values.
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{"ImageType":"emoji","ImageData":"stale"}}]`}},
+	}}, map[string]uint64{"websearch": 1})
+	if got := c.Form().values["webSearches"]; got != `[{"Keyword":"bing","Icon":{}}]` {
+		t.Fatalf("stale revision overwrote webSearches: %s", got)
+	}
+
+	// Current revision updates clean form values and initial immediately.
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": updatedJSON}},
+	}}, map[string]uint64{"websearch": 2})
+	if got := c.Form().values["webSearches"]; got != updatedJSON {
+		t.Fatalf("form values did not refresh: got %s, want %s", got, updatedJSON)
+	}
+	if got := c.Form().initial["webSearches"]; got != updatedJSON {
+		t.Fatalf("form initial did not refresh: got %s, want %s", got, updatedJSON)
+	}
+
+	// Dirty form preserves unsaved edits.
+	dirtyJSON := `[{"Keyword":"bing","Icon":{"ImageType":"emoji","ImageData":"✏️"}}]`
+	c.Form().values["webSearches"] = dirtyJSON
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,newer"}}]`}},
+	}}, map[string]uint64{"websearch": 2})
+	if got := c.Form().values["webSearches"]; got != dirtyJSON {
+		t.Fatalf("refresh overwrote dirty form edits: got %s, want %s", got, dirtyJSON)
+	}
+}

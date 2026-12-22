@@ -165,10 +165,11 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 					},
 					Columns: []definition.PluginSettingValueTableColumn{
 						{
-							Key:   "Icon",
-							Label: "i18n:plugin_websearch_icon",
-							Type:  definition.PluginSettingValueTableColumnTypeWoxImage,
-							Width: 40,
+							Key:     "Icon",
+							Label:   "i18n:plugin_websearch_icon",
+							Tooltip: "i18n:plugin_websearch_icon_tooltip",
+							Type:    definition.PluginSettingValueTableColumnTypeWoxImage,
+							Width:   40,
 						},
 						{
 							Key:     "Keyword",
@@ -521,11 +522,17 @@ func (r *WebSearchPlugin) indexIcons(ctx context.Context) {
 			var err error
 			if wrote {
 				raw, err = json.Marshal(r.webSearches)
-				r.registerTriggerKeywords(ctx)
 			}
 			r.mu.Unlock()
 			if wrote && err == nil {
+				// Persist before refreshing triggers/UI so any reload reads the fetched icon.
 				r.api.SaveSetting(ctx, webSearchesSettingKey, string(raw), false)
+				r.mu.Lock()
+				r.registerTriggerKeywords(ctx)
+				r.mu.Unlock()
+				if sharedUI := plugin.GetPluginManager().GetUI(); sharedUI != nil {
+					sharedUI.ReloadSettingPlugins(ctx)
+				}
 			}
 		}
 
@@ -583,6 +590,13 @@ func webSearchIconNeedsFetch(icon common.WoxImage) bool {
 
 func isGenericWebSearchIcon(icon common.WoxImage) bool {
 	return sameWebSearchIcon(icon, webSearchIcon)
+}
+
+func (s webSearch) displayIcon() common.WoxImage {
+	if s.Icon.IsEmpty() {
+		return webSearchIcon
+	}
+	return s.Icon
 }
 
 func sameWebSearchIcon(left, right common.WoxImage) bool {
@@ -643,7 +657,7 @@ func (r *WebSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		values, complete := search.parameterValues(query, names)
 		if !complete {
 			results = append(results, plugin.QueryResult{
-				Title: "i18n:plugin_websearch_fill_parameters", SubTitle: strings.Join(names, " · "), Icon: search.Icon,
+				Title: "i18n:plugin_websearch_fill_parameters", SubTitle: strings.Join(names, " · "), Icon: search.displayIcon(),
 				Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_websearch_fill_parameters", Icon: icons.Get(icons.ActionEdit), PreventHideAfterAction: true,
 					Action: func(ctx context.Context, _ plugin.ActionContext) {
 						hint := search.queryHint(names)
@@ -710,7 +724,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 				value, exists = *selectedText, true
 			}
 			if !exists || value == "" {
-				return plugin.QueryResult{Title: "i18n:plugin_websearch_missing_context", SubTitle: variable, Icon: search.Icon}
+				return plugin.QueryResult{Title: "i18n:plugin_websearch_missing_context", SubTitle: variable, Icon: search.displayIcon()}
 			}
 			values[variable] = value
 		}
@@ -746,7 +760,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 		}
 	}
 	return plugin.QueryResult{
-		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.Icon, Actions: actions, Preview: preview,
+		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.displayIcon(), Actions: actions, Preview: preview,
 		Restore: &plugin.QueryResultRestore{Data: mruContext},
 	}
 }

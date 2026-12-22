@@ -556,7 +556,7 @@ func formTableRowFields(definition formDefinition, row map[string]any) (formFiel
 					values[column.Key] = column.SelectOptions[0].Value
 				}
 			case "woxImage":
-				values[column.Key] = "🤖"
+				values[column.Key] = ""
 			case "app":
 				values[column.Key] = "{}"
 			}
@@ -926,7 +926,7 @@ func formTableRowFromFields(definition formDefinition, fields *formFieldsState, 
 		case "text", "password", "dirPath", "filePath", "queryHotkeyQuery", "aiCommandPrompt", "dictationPrompt", "queryVariable", "select", "selectAIModel", "hotkey":
 			row[column.Key] = value
 		case "woxImage":
-			image, _ := parseFormTableWoxImage(value)
+			image, _ := parseFormTableWoxImage(value, !formTableColumnRequiresValue(column.Validators))
 			row[column.Key] = image
 		case "app":
 			app, _ := parseFormTableApp(value)
@@ -995,7 +995,7 @@ func validateFormTableRow(definition formDefinition, fields *formFieldsState, ro
 			continue
 		}
 		if column.Type == "woxImage" {
-			if _, err := parseFormTableWoxImage(fields.values[column.Key]); err != nil {
+			if _, err := parseFormTableWoxImage(fields.values[column.Key], !formTableColumnRequiresValue(column.Validators)); err != nil {
 				errors[column.Key] = err.Error()
 				continue
 			}
@@ -1030,30 +1030,38 @@ func validateFormTableRow(definition formDefinition, fields *formFieldsState, ro
 	return errors
 }
 
+// formTableColumnRequiresValue reports whether a column declares a not_empty validator.
+func formTableColumnRequiresValue(validators []formValidator) bool {
+	for _, validator := range validators {
+		if validator.Type == "not_empty" {
+			return true
+		}
+	}
+	return false
+}
+
 // formTableWoxImageValue presents the common emoji case compactly while preserving every structured image type as JSON.
 func formTableWoxImageValue(value any) string {
-	if image, ok := value.(woxImage); ok {
-		if image.ImageType == "emoji" {
-			return image.ImageData
-		}
+	image, ok := decodeFormTableWoxImage(value)
+	if !ok {
+		return ""
 	}
-	if image, ok := value.(map[string]any); ok {
-		imageType, _ := image["ImageType"].(string)
-		imageData, _ := image["ImageData"].(string)
-		if imageType == "emoji" {
-			return imageData
-		}
+	if image.ImageType == "emoji" {
+		return image.ImageData
 	}
-	if encoded, err := json.Marshal(value); err == nil {
+	if encoded, err := json.Marshal(image); err == nil {
 		return string(encoded)
 	}
 	return fmt.Sprint(value)
 }
 
 // parseFormTableWoxImage turns the portable emoji shorthand or a full WoxImage object into the core DTO shape.
-func parseFormTableWoxImage(value string) (map[string]any, error) {
+func parseFormTableWoxImage(value string, allowEmpty bool) (map[string]any, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
+		if allowEmpty {
+			return map[string]any{"ImageType": "", "ImageData": ""}, nil
+		}
 		return nil, fmt.Errorf("Icon must not be empty")
 	}
 	if !strings.HasPrefix(value, "{") {
@@ -2058,10 +2066,25 @@ func (c *formTableController) pickFormTableRowImage(index int) {
 			state.status = encodeErr.Error()
 		} else {
 			rowForm.values[rowForm.definitions[index].Value.Key] = string(encoded)
-			state.status = ""
+			clearFormTableRowValidationLocked(state)
 		}
 	}
 	c.updateFormTableTextInput(false)
+	c.invalidateFormTableWindow()
+}
+
+// clearFormTableRowImage resets an optional woxImage row field back to empty.
+func (c *formTableController) clearFormTableRowImage(index int) {
+	state := c.activeFormTableEditor()
+	if state == nil || state.rowForm == nil || index < 0 || index >= len(state.rowForm.definitions) {
+		return
+	}
+	field := state.rowForm.definitions[index]
+	if field.Type != "woxImage" || formTableColumnRequiresValue(field.Value.Validators) {
+		return
+	}
+	state.rowForm.values[field.Value.Key] = ""
+	clearFormTableRowValidationLocked(state)
 	c.invalidateFormTableWindow()
 }
 
