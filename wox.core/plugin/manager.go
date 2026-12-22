@@ -170,6 +170,7 @@ func newManager() *Manager {
 	m.lifecycle.refreshWidgets = func() { m.Widgets.Refresh(widget.Interval, "") }
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
 	m.presentation.wake = m.lifecycle.useProcess
+	m.presentation.wakeGlance = m.lifecycle.useSelectedSurfaceProcess
 	m.lifecycle.anySessionVisible = func() bool { ui := m.GetUI(); return ui != nil && ui.HasAnyVisibleSession() }
 	m.lifecycle.pinnedOwners = func(ctx context.Context) map[string]bool {
 		if m.GetUI() == nil {

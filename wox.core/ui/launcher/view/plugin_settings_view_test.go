@@ -1471,6 +1471,68 @@ func TestPluginMetadataRowRendersActionEntries(t *testing.T) {
 	_ = clicked
 }
 
+func TestPluginMetadataNoticeSuppressesEmptyTitleAndWraps(t *testing.T) {
+	icon := &woxui.Image{Width: 16, Height: 16}
+	for _, tc := range []struct {
+		width float32
+		scale float32
+	}{
+		{width: 340, scale: 1.0},
+		{width: 340, scale: 1.2},
+		{width: 800, scale: 1.0},
+	} {
+		theme := woxcomponent.ControlTheme{
+			Background:      woxui.Color{R: 22, G: 22, B: 26, A: 255},
+			InputBackground: woxui.Color{R: 255, G: 255, B: 255, A: 10},
+			Border:          woxui.Color{R: 255, G: 255, B: 255, A: 40},
+			Text:            woxui.Color{R: 245, G: 245, B: 247, A: 255},
+			TextSecondary:   woxui.Color{R: 168, G: 168, B: 179, A: 255},
+			Warning:         woxui.Color{R: 253, G: 186, B: 116, A: 255},
+			DensityScale:    tc.scale,
+		}
+		metadata := &PluginMetadataProps{
+			Header: "PRIVACY",
+			Notice: &PluginMetadataNotice{
+				AutomationID: "plugin-privacy-unsandboxed-notice",
+				Title:        "Not sandboxed (Wox Node.js)",
+				Description:  "Runs outside the Wox sandbox.",
+				Icon:         icon,
+			},
+			Items: []PluginMetadataItem{
+				{Title: "Large Language Model (LLM)", Description: "Uses LLM"},
+			},
+			EmptyTitle: "This plugin requires no data access",
+		}
+		page := pluginEditor(PluginEditorProps{
+			ScrollID: "plugin-detail-node",
+			Metadata: metadata,
+		}, tc.width, 500, theme).(woxwidget.Container)
+		scroll := page.Child.(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+		content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
+		privacy := content[1].(woxwidget.Flex)
+		if len(privacy.Children) != 2 {
+			t.Fatalf("width=%v scale=%v: got %d privacy children, want 2 (notice + 1 item, no EmptyTitle)", tc.width, tc.scale, len(privacy.Children))
+		}
+		sem, ok := privacy.Children[0].(woxwidget.Semantics)
+		if !ok || sem.AutomationID != "plugin-privacy-unsandboxed-notice" || sem.Label != metadata.Notice.Title || sem.Value != metadata.Notice.Description {
+			t.Fatalf("notice semantics = %#v", privacy.Children[0])
+		}
+		box := sem.Child.(woxwidget.Container)
+		if box.Color != theme.InputBackground || box.BorderColor != theme.Border {
+			t.Fatalf("notice surface = bg %#v border %#v, want neutral InputBackground/Border", box.Color, box.BorderColor)
+		}
+		innerWidth := tc.width - 32
+		if box.Width != innerWidth {
+			t.Fatalf("notice width = %v, want %v", box.Width, innerWidth)
+		}
+		flex := box.Child.(woxwidget.Flex).Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
+		body := flex.Children[1].(woxwidget.TextBlock)
+		if body.MaxLines != 0 || body.Style.Size != theme.Scaled(woxcomponent.SettingsHelpFontSize) {
+			t.Fatalf("notice body = %#v, want unlimited wrap at scaled help size", body)
+		}
+	}
+}
+
 func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
 	widgetIcon := &woxui.Image{Width: 16, Height: 16}
 	list := PluginList(PluginListProps{

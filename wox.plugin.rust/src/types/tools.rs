@@ -328,3 +328,36 @@ pub struct UnregisterResultActionResult {
     pub success: bool,
     pub err_msg: String,
 }
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListPluginToolsOption {
+    pub plugin_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PluginToolListItem {
+    pub plugin_id: String,
+    pub plugin_name: String,
+    pub tool: PluginToolDescriptor,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct ListPluginToolsResult {
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub tools: Vec<PluginToolListItem>,
+    pub error: Option<super::PluginToolError>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct InvokePluginToolOption {
+    pub plugin_id: String,
+    pub name: String,
+    #[serde(deserialize_with = "deserialize_null_default")]
+    pub arguments: serde_json::Map<String, serde_json::Value>,
+}
+
+pub type InvokePluginToolResult = super::InvokePluginToolHandlerResult;

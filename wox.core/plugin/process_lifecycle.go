@@ -227,9 +227,9 @@ func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explici
 	return l.acquireProcess(ctx, i, processWildcard)
 }
 
-// Widget approval is instance-scoped. Check manual stop inside the same transition lock as activation.
-func (l *pluginLifecycle) useWidgetProcess(ctx context.Context, i *Instance) (func(), error) {
-	return l.acquireProcess(ctx, i, processWidget)
+// User-selected widgets and Glances may wake idle plugins but must respect manual stops.
+func (l *pluginLifecycle) useSelectedSurfaceProcess(ctx context.Context, i *Instance) (func(), error) {
+	return l.acquireProcess(ctx, i, processSelectedSurface)
 }
 
 type processAdmission uint8
@@ -237,7 +237,7 @@ type processAdmission uint8
 const (
 	processExplicit processAdmission = iota
 	processWildcard
-	processWidget
+	processSelectedSurface
 )
 
 // acquireProcess validates the caller's admission policy while holding the transition lock.
@@ -256,7 +256,7 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
 		return nil, err
 	}
-	if admission == processWidget && (p.manualStop.Load() || p.suspended.Load() || network.IsOffline()) {
+	if admission == processSelectedSurface && (p.manualStop.Load() || p.suspended.Load() || network.IsOffline()) {
 		return nil, fmt.Errorf("plugin is suspended")
 	}
 	if admission == processWildcard && (p.manualStop.Load() || !i.backgroundAllowed()) {
@@ -274,7 +274,7 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 	l.resumeProcessWakeups(p)
 	// A new keystroke may cancel this query while the next one needs the same interpreter.
 	parent := context.WithoutCancel(ctx)
-	if admission == processWidget {
+	if admission == processSelectedSurface {
 		parent = ctx
 	}
 	startCtx, cancel := context.WithTimeout(parent, time.Minute)
@@ -289,9 +289,9 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 		}
 		return nil, err
 	}
-	// Widget callers retire the newly activated process when they release this lease,
+	// Surface callers must receive the lease to release it,
 	// including when cancellation raced with successful activation.
-	if admission != processWidget {
+	if admission != processSelectedSurface {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

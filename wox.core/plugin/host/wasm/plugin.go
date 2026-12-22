@@ -530,3 +530,26 @@ func (p *WasmPlugin) RunWidgetAction(ctx context.Context, option widget.RunWidge
 	}
 	return result, err
 }
+
+// Glance lets Core pull the selected items and route clicks by their stable action IDs.
+func (p *WasmPlugin) Glance(ctx context.Context, request plugin.GlanceRequest) plugin.GlanceResponse {
+	raw, err := p.callGuest(ctx, "glance", request)
+	var response plugin.GlanceResponse
+	if err == nil {
+		err = json.Unmarshal(raw, &response)
+	}
+	if err != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("wasm glance failed for %s: %v", p.metadata.Id, err))
+		return plugin.GlanceResponse{}
+	}
+	for _, item := range response.Items {
+		if item.Action != nil {
+			item.Action.Action = func(ctx context.Context, action plugin.GlanceActionContext) {
+				if _, err := p.callGuest(ctx, "glanceAction", action); err != nil {
+					util.GetLogger().Error(ctx, fmt.Sprintf("wasm glance action failed for %s: %v", p.metadata.Id, err))
+				}
+			}
+		}
+	}
+	return response
+}

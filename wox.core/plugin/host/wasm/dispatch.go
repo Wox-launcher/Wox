@@ -15,6 +15,8 @@ import (
 type apiHandler func(p *WasmPlugin, ctx context.Context, api plugin.API, rawParams json.RawMessage) (any, error)
 
 var apiHandlers = map[string]apiHandler{
+	"AIChatStream":             handleAIChatStream,
+	"RefreshGlance":            handleRefreshGlance,
 	"HttpFetch":                handleHttpFetch,
 	"HttpFetchBatch":           handleHttpFetchBatch,
 	"StartHttpRequest":         handleStartHttpRequest,
@@ -1472,4 +1474,65 @@ func handleOnDragOut(p *WasmPlugin, ctx context.Context, api plugin.API, raw jso
 			})
 		},
 	}), nil
+}
+
+// handleAIChatStream keeps the stream alive after the initiating guest call returns.
+func handleAIChatStream(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var request struct {
+		CallbackId    string
+		Model         common.Model
+		Conversations []common.Conversation
+		Options       struct {
+			ThinkingMode common.ChatThinkingMode
+			LoopPolicy   common.LoopPolicy
+		}
+	}
+	if err := unmarshalParams(raw, &request); err != nil {
+		return nil, err
+	}
+	if request.CallbackId == "" {
+		return nil, errors.New("AIChatStream requires CallbackId")
+	}
+	// Providers resolve local images outside WASI. Only pass content already available to the guest.
+	for _, message := range request.Conversations {
+		for _, image := range message.Images {
+			if image.ImageType != common.WoxImageTypeBase64 && image.ImageType != common.WoxImageTypeUrl {
+				return nil, errors.New("AIChatStream requires inline or URL images")
+			}
+		}
+		for _, attachment := range message.Attachments {
+			if attachment.Kind != common.AIChatAttachmentQuote {
+				return nil, errors.New("AIChatStream supports only quote attachments")
+			}
+		}
+	}
+	// Tool executors and debug traces are owned by Core and cannot cross the guest boundary.
+	options := common.ChatOptions{ThinkingMode: request.Options.ThinkingMode, LoopPolicy: request.Options.LoopPolicy}
+	call := p.bindSubscription()
+	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(p.hostCtx, cancel)
+	finish := func() {
+		stop()
+		cancel()
+	}
+	err := api.AIChatStream(streamCtx, request.Model, request.Conversations, options, func(event common.ChatStreamData) {
+		_, callErr := call(streamCtx, "onAIChatStream", map[string]any{"CallbackId": request.CallbackId, "Event": event})
+		if callErr != nil || event.Status == common.ChatStreamStatusFinished || event.Status == common.ChatStreamStatusError {
+			finish()
+		}
+	})
+	if err != nil {
+		finish()
+		return nil, err
+	}
+	return "", nil
+}
+
+func handleRefreshGlance(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var request struct{ Ids []string }
+	if err := unmarshalParams(raw, &request); err != nil {
+		return nil, err
+	}
+	api.RefreshGlance(ctx, request.Ids)
+	return "", nil
 }

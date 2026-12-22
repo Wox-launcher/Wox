@@ -412,7 +412,7 @@ func guestUserTask(method string, interactive bool) bool {
 // Only dispatches initiated by a user action may open an optional permission prompt.
 func interactiveGuestCall(ctx context.Context, method string, params any) bool {
 	switch method {
-	case "action", "formAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm":
+	case "action", "formAction", "glanceAction", "toolbarMsgAction", "hotkeyEvent", "onExecuteResultAction", "onSubmitResultActionForm":
 		return true
 	case "windowEvent":
 		payload, _ := params.(map[string]any)

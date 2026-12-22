@@ -135,6 +135,27 @@ pub fn call_wox_api<P: Serialize, R: DeserializeOwned + Default>(
     Ok(parsed.result)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct CallbackEvent<T> {
+    callback_id: String,
+    event: T,
+}
+
+// Preserve guest errors in the ABI envelope, including failures to decode a callback.
+fn write_plugin_result<T: Serialize>(result: crate::PluginResult<T>) -> u64 {
+    match result {
+        Ok(value) => write_response(GuestResponse {
+            result: Some(value),
+            error: String::new(),
+        }),
+        Err(error) => write_response(GuestResponse::<()> {
+            result: None,
+            error,
+        }),
+    }
+}
+
 fn write_response<T: Serialize>(resp: GuestResponse<T>) -> u64 {
     write_response_bytes(serde_json::to_vec(&resp))
 }
@@ -616,6 +637,26 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "glance" => write_plugin_result(
+            serde_json::from_value(env.params)
+                .map_err(|err| err.to_string())
+                .and_then(|request| plugin.glance(&ctx, &api, request)),
+        ),
+        "glanceAction" => write_plugin_result(
+            serde_json::from_value(env.params)
+                .map_err(|err| err.to_string())
+                .and_then(|action| plugin.on_glance_action(&ctx, &api, action)),
+        ),
+        "onDragOut" => write_plugin_result(
+            serde_json::from_value::<CallbackEvent<_>>(env.params)
+                .map(|cb| callback::invoke_drag_out(&ctx, &api, &cb.callback_id, cb.event))
+                .map_err(|err| err.to_string()),
+        ),
+        "onAIChatStream" => write_plugin_result(
+            serde_json::from_value::<CallbackEvent<_>>(env.params)
+                .map(|cb| callback::invoke_chat_stream(&ctx, &api, &cb.callback_id, cb.event))
+                .map_err(|err| err.to_string()),
+        ),
         "getWidgetSnapshots" => {
             let result = serde_json::from_value(env.params["Option"].clone())
                 .map_err(|error| error.to_string())

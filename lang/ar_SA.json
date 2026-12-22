@@ -1,7 +1,7 @@
 {
   "ui_plugin_install_permissions_title": "أذونات الإضافة",
   "ui_plugin_install_query_environment": "الوصول إلى سياق الاستعلام الحالي",
-  "ui_plugin_install_external_runtime": "التشغيل خارج بيئة WebAssembly المعزولة باستخدام %s",
+  "ui_plugin_install_external_runtime": "تعمل هذه الإضافة خارج بيئة Wox المعزولة باستخدام %s. لا يمكن لـ Wox تقييد وصولها إلى ملفاتك أو الشبكة أو موارد النظام أو مراقبته. لا يعني ذلك أن الإضافة غير آمنة، لكن يُرجى تثبيت الإضافات من مؤلفين تثق بهم فقط.",
   "ui_plugin_install_permissions_intro": "راجع صلاحيات الوصول التي يتطلبها هذا الإصدار قبل التثبيت.",
   "ui_plugin_install_permissions_combined_intro": "راجع صلاحيات الوصول المطلوبة لهذا الإصدار واختر الصلاحيات الاختيارية قبل التثبيت.",
   "ui_plugin_install_permissions_approve": "موافقة وتثبيت",
@@ -4172,5 +4172,10 @@
   "ui_wrapped_peak_day": "يوم الذروة",
   "ui_wrapped_weekly_opens": "مرات الفتح أسبوعيًا",
   "ui_wrapped_peak_week": "أسبوع الذروة",
-  "ui_wrapped_count_times": "مرات الفتح: {count}"
+  "ui_wrapped_count_times": "مرات الفتح: {count}",
+  "ui_plugin_privacy_unsandboxed": "غير معزولة",
+  "ui_plugin_privacy_unsandboxed_with_runtime": "غير معزولة (%s)",
+  "ui_plugin_privacy_unsandboxed_desc": "تعمل هذه الإضافة خارج بيئة Wox المعزولة. لا يمكن لـ Wox تقييد وصولها إلى ملفاتك أو الشبكة أو متغيرات البيئة أو موارد النظام أو مراقبته. لا يعني ذلك أنها غير آمنة، لكن يُرجى تثبيت الإضافات من مؤلفين تثق بهم فقط.",
+  "ui_plugin_privacy_builtin": "إضافة مضمّنة",
+  "ui_plugin_privacy_builtin_desc": "مضمّنة في Wox. تعمل كجزء من Wox نفسه بدلاً من بيئة معزولة للإضافات."
 }

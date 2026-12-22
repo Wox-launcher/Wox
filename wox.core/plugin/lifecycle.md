@@ -10,7 +10,7 @@ This document defines the target architecture for Node.js and Python plugin isol
 - Attribute CPU, physical memory, and non-detached child processes to individual plugins across macOS, Windows, and Linux, surfacing actionable warnings and manual controls instead of opaque host-level totals.
 - **Scope exclusions**:
   - Built-in Go system plugins run inside `wox.core` and are outside the per-plugin external process model.
-  - `Glance` remains restricted to Go system plugins and is not exposed to third-party plugins.
+  - Go system plugins and WASM plugins can provide `Glance` items. Node.js and Python hosts do not implement this callback.
 
 ## Process Model and Cold-Start Mitigation
 

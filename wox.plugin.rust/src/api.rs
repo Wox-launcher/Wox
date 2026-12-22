@@ -1,6 +1,10 @@
 use crate::abi::call_wox_api;
 use crate::callback;
 use crate::types::{
+    ChatOptions, ChatStreamData, Conversation, DragOutEvent, DragOutListenResult, GetPluginInfoOption,
+    GetPluginInfoResult, InvokePluginToolOption, InvokePluginToolResult, ListPluginToolsOption,
+    ListPluginToolsResult, Model, OsPermissionOption, OsPermissionResult, RemoveResultOption,
+    RemoveResultResult, ScreenshotOption, ScreenshotResult,
     AcquireKeepAliveOption, AcquireKeepAliveResult, ActionContext, CancelDownloadOption,
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
     ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
@@ -79,6 +83,136 @@ impl Context {
 pub struct WoxApi;
 
 impl WoxApi {
+    /// Returns a snapshot while this plugin still owns the cached row.
+    pub fn get_updatable_result(&self, _ctx: &Context, result_id: &str) -> Option<UpdatableResult> {
+        self.invoke(
+            "GetUpdatableResult",
+            &serde_json::json!({"resultId": result_id}),
+        )
+        .unwrap_or_default()
+    }
+
+    /// Removes a visible row and optionally selects a replacement.
+    pub fn remove_result(&self, _ctx: &Context, option: RemoveResultOption) -> RemoveResultResult {
+        self.invoke("RemoveResult", &option).unwrap_or_default()
+    }
+
+    /// Subscribe once during init to receive completed and canceled file drags.
+    pub fn on_drag_out<F>(&self, _ctx: &Context, handler: F) -> DragOutListenResult
+    where
+        F: Fn(&Context, &WoxApi, DragOutEvent) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("drag");
+        let result = self
+            .invoke::<_, DragOutListenResult>("OnDragOut", &serde_json::json!({"CallbackId": id}))
+            .unwrap_or_default();
+        if result.success {
+            callback::register_drag_out(id, Box::new(handler));
+        }
+        result
+    }
+
+    /// Requests interactive capture with the screenshot capability.
+    pub fn screenshot(&self, _ctx: &Context, option: ScreenshotOption) -> ScreenshotResult {
+        self.invoke("Screenshot", &option)
+            .unwrap_or_else(|err_msg| ScreenshotResult {
+                err_msg,
+                ..Default::default()
+            })
+    }
+
+    /// Checks a system permission without prompting.
+    pub fn get_os_permission_status(
+        &self,
+        _ctx: &Context,
+        option: OsPermissionOption,
+    ) -> OsPermissionResult {
+        self.invoke("GetOSPermissionStatus", &option)
+            .unwrap_or_default()
+    }
+
+    /// Requests a system permission with an optional user-facing reason.
+    pub fn request_os_permission(
+        &self,
+        _ctx: &Context,
+        option: OsPermissionOption,
+    ) -> OsPermissionResult {
+        self.invoke("RequestOSPermission", &option)
+            .unwrap_or_default()
+    }
+
+    /// Checks installation, enablement and runtime readiness separately.
+    pub fn get_plugin_info(
+        &self,
+        _ctx: &Context,
+        option: GetPluginInfoOption,
+    ) -> GetPluginInfoResult {
+        self.invoke("GetPluginInfo", &option)
+            .unwrap_or_else(|err_msg| GetPluginInfoResult {
+                err_msg,
+                ..Default::default()
+            })
+    }
+
+    /// Lists available tools, optionally filtered by owner. Requires plugin_tools.
+    pub fn list_plugin_tools(
+        &self,
+        _ctx: &Context,
+        option: ListPluginToolsOption,
+    ) -> ListPluginToolsResult {
+        self.invoke("ListPluginTools", &option)
+            .unwrap_or_else(|message| ListPluginToolsResult {
+                error: Some(PluginToolError {
+                    code: "HOST_ERROR".into(),
+                    message,
+                }),
+                ..Default::default()
+            })
+    }
+
+    /// Invokes a tool with JSON arguments. Check the structured error before reading output.
+    pub fn invoke_plugin_tool(
+        &self,
+        _ctx: &Context,
+        option: InvokePluginToolOption,
+    ) -> InvokePluginToolResult {
+        self.invoke("InvokePluginTool", &option)
+            .unwrap_or_else(|message| InvokePluginToolResult::err("HOST_ERROR", message))
+    }
+
+    /// Refreshes selected Glances. An empty slice includes every selected ID for this plugin.
+    pub fn refresh_glance(&self, _ctx: &Context, ids: &[String]) -> Result<(), String> {
+        self.invoke::<_, String>("RefreshGlance", &serde_json::json!({"Ids": ids}))
+            .map(drop)
+    }
+
+    /// Setup errors return immediately. Stream events contain cumulative text.
+    pub fn ai_chat_stream<F>(
+        &self,
+        _ctx: &Context,
+        model: Model,
+        conversations: Vec<Conversation>,
+        options: ChatOptions,
+        handler: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&Context, &WoxApi, ChatStreamData) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("chat");
+        self.invoke::<_, String>(
+            "AIChatStream",
+            &serde_json::json!({
+                "CallbackId": id,
+                "Model": model,
+                "Conversations": conversations,
+                "Options": options,
+            }),
+        )?;
+        // The host serializes guest entries, so events cannot arrive before this call returns.
+        callback::register_chat_stream(id, Box::new(handler));
+        Ok(())
+    }
+
     fn invoke<P: Serialize, R: DeserializeOwned + Default>(
         &self,
         method: &str,

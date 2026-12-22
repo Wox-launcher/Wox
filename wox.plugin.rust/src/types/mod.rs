@@ -1,3 +1,7 @@
+pub mod ai;
+pub mod glance;
+pub mod system;
+pub mod result;
 pub mod widget;
 pub use widget::*;
 pub mod alarm;
@@ -54,7 +58,11 @@ where
     Ok(opt.unwrap_or_default())
 }
 
+pub use ai::*;
 pub use alarm::*;
+pub use glance::*;
+pub use result::*;
+pub use system::*;
 pub use audio::*;
 pub use fs::*;
 pub use hotkey::*;
@@ -630,6 +638,8 @@ fn is_false(v: &bool) -> bool {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct QueryResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drag_data: Option<QueryResultDragData>,
     pub id: String,
     pub title: String,
     pub sub_title: String,
@@ -1545,6 +1555,8 @@ impl PushAttentionRequest {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct UpdatableResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drag_data: Option<QueryResultDragData>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

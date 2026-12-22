@@ -15,6 +15,9 @@ pub type ActionHandler = Box<ActionFn>;
 pub type DownloadProgressHandler = Box<dyn Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync>;
 type FormActionFn = dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync;
 pub type FormActionHandler = Box<FormActionFn>;
+pub(crate) type DragOutHandler = Box<dyn Fn(&Context, &WoxApi, crate::DragOutEvent) + Send + Sync>;
+pub(crate) type ChatStreamHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::ChatStreamData) + Send + Sync>;
 pub type HotkeyHandler = Box<dyn Fn(&Context, &WoxApi, HotkeyEvent) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
@@ -66,6 +69,8 @@ pub struct CallbackRegistry {
     next_id: u64,
     toast_handlers: HashMap<String, ToastMsgHandler>,
     sessions: HashMap<String, VecDeque<(String, QueryCallbacks)>>,
+    drag_out_handlers: HashMap<String, DragOutHandler>,
+    chat_stream_handlers: HashMap<String, ChatStreamHandler>,
     hotkey_handlers: HashMap<String, HotkeyHandler>,
     unload_handlers: HashMap<String, UnloadHandler>,
     setting_changed_handlers: HashMap<String, SettingChangedHandler>,
@@ -270,6 +275,41 @@ pub fn invoke_form_action(
     action: FormActionContext,
 ) -> bool {
     invoke_bound_form_action(ctx, api, id, "", action)
+}
+
+pub(crate) fn register_drag_out(id: String, handler: DragOutHandler) {
+    with_registry(|reg| reg.drag_out_handlers.insert(id, handler));
+}
+
+pub(crate) fn invoke_drag_out(ctx: &Context, api: &WoxApi, id: &str, event: crate::DragOutEvent) {
+    let handler = with_registry(|reg| reg.drag_out_handlers.remove(id));
+    if let Some(handler) = handler {
+        handler(ctx, api, event);
+        register_drag_out(id.to_owned(), handler);
+    }
+}
+
+pub(crate) fn register_chat_stream(id: String, handler: ChatStreamHandler) {
+    with_registry(|reg| reg.chat_stream_handlers.insert(id, handler));
+}
+
+pub(crate) fn invoke_chat_stream(
+    ctx: &Context,
+    api: &WoxApi,
+    id: &str,
+    event: crate::ChatStreamData,
+) {
+    let handler = with_registry(|reg| reg.chat_stream_handlers.remove(id));
+    if let Some(handler) = handler {
+        let terminal = matches!(
+            event.status,
+            crate::ChatStreamStatus::Finished | crate::ChatStreamStatus::Error
+        );
+        handler(ctx, api, event);
+        if !terminal {
+            register_chat_stream(id.to_owned(), handler);
+        }
+    }
 }
 
 pub fn register_hotkey(id: String, handler: HotkeyHandler) {
@@ -721,5 +761,48 @@ pub fn invoke_speech_event(
                 .entry(callback_id.to_string())
                 .or_insert(h);
         });
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::{ChatStreamData, ChatStreamStatus};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn stream_handlers_survive_intermediate_events_and_drop_on_terminal_events() {
+        let ctx = Context::new("s", "q");
+        for terminal in [ChatStreamStatus::Finished, ChatStreamStatus::Error] {
+            let id = next_callback_id("stream");
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            register_chat_stream(
+                id.clone(),
+                Box::new(move |_, _, _| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }),
+            );
+            for status in [
+                ChatStreamStatus::Streaming,
+                ChatStreamStatus::Streamed,
+                ChatStreamStatus::RunningToolCall,
+                terminal,
+                terminal,
+            ] {
+                invoke_chat_stream(
+                    &ctx,
+                    &WoxApi,
+                    &id,
+                    ChatStreamData {
+                        status,
+                        ..Default::default()
+                    },
+                );
+            }
+            assert_eq!(calls.load(Ordering::Relaxed), 4);
+            assert_eq!(Arc::strong_count(&calls), 1);
+        }
     }
 }

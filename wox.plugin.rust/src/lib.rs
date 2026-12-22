@@ -15,6 +15,26 @@ pub trait WoxPlugin: Default + 'static {
 
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse>;
 
+    /// Return items for the requested manifest IDs without triggering another refresh.
+    fn glance(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _request: GlanceRequest,
+    ) -> PluginResult<GlanceResponse> {
+        Ok(GlanceResponse::default())
+    }
+
+    /// Dispatch by stable ID so a click can survive an idle restart.
+    fn on_glance_action(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _action: GlanceActionContext,
+    ) -> PluginResult<()> {
+        Ok(())
+    }
+
     fn on_scheduled(&mut self, _ctx: &Context, _api: &WoxApi, _handler: &str) -> PluginResult<()> {
         Ok(())
     }

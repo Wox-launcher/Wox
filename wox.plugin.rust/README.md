@@ -48,6 +48,108 @@ if thread.unread {
 
 The key belongs to the calling plugin. Marking an item read updates the badge and keeps the item in history without running its action. An already read or missing item returns `success = true` without creating a record. A blank key or storage failure returns `success = false`. Pushing the same title and description preserves read status. Changing either makes the item unread again.
 
+## Result snapshots and drag events
+
+Use `api.get_updatable_result(ctx, "row")` to get an owned snapshot. A missing or expired
+row returns `None`. Pass the edited snapshot to `api.update_result`. To remove a row, call
+`api.remove_result(ctx, RemoveResultOption { result_id: "row".into(), selected_result_id: "next".into() })`
+and check `success`. Leave `selected_result_id` empty to let Wox choose the selection.
+
+Register a listener once in `init`. The event reports a completed drag and cannot cancel it.
+
+```rust
+api.on_drag_out(ctx, |ctx, api, event| {
+    if event.status == DragOutStatus::Success {
+        api.log(ctx, LogLevel::Info, format!("Dragged {}", event.result_id));
+    }
+});
+```
+
+In `query`, set `row.drag_data = Some(QueryResultDragData { drag_type: "files".into(),
+files: vec![path], prevent_hide_after_drag: false })` on a result with a stable ID.
+The listener also receives `Cancel` and `CancelInSource` outcomes.
+
+## System and plugin APIs
+
+Declare only the capabilities you use in `Permissions.Capabilities` in `plugin.json`.
+
+| Rust method | Capability | Behavior |
+| --- | --- | --- |
+| `screenshot` | `screenshot` | Pass `ScreenshotOption` with optional `hide_annotation_toolbar` and `auto_confirm` flags. Check `success` before using `screenshot_path`. |
+| `get_os_permission_status` | `os_permission` | Check `OsPermission::Microphone` without prompting. |
+| `request_os_permission` | `os_permission` | Pass the same `OsPermissionOption` with a plain text or i18n `reason`. Check the returned `status`. |
+| `get_plugin_info` | None | Pass `GetPluginInfoOption { plugin_id }`. Check `installed`, `enabled`, and `ready` separately. |
+| `list_plugin_tools` | `plugin_tools` | Use `ListPluginToolsOption::default()` for all available tools or set `plugin_id` to filter. |
+| `invoke_plugin_tool` | `plugin_tools` | Pass `InvokePluginToolOption` with the target `plugin_id`, tool `name`, and JSON object `arguments`. Check `error` before using `output`. |
+
+A screenshot path does not grant general filesystem access. Tool calls follow Core's
+permission and schema checks. Declare query commands in the manifest's `Commands` array.
+
+## Streaming AI chat
+
+Add `"Features": [{"Name": "ai"}]` to the manifest. Use a model configured in Wox.
+The optional `provider_alias` selects a particular provider configuration.
+
+```rust
+fn ask(ctx: &Context, api: &WoxApi, model: Model, row_id: String) -> PluginResult<()> {
+    let message = Conversation {
+        role: ConversationRole::User,
+        text: "Summarize the current task.".into(),
+        ..Default::default()
+    };
+    api.ai_chat_stream(ctx, model, vec![message], ChatOptions::default(), move |ctx, api, event| {
+        api.update_result(ctx, UpdatableResult::new(&row_id).with_title(event.data));
+    })
+}
+```
+
+Setup failures return `Err` immediately. Each event contains cumulative `data` and separate
+`reasoning`. Replace the previous text on each update. `Finished` and `Error` release the
+handler. A stream can continue after the initiating guest call returns. Host shutdown
+cancels it. `ChatOptions` supports thinking mode and loop policy, with timeout in nanoseconds.
+Use inline base64 or URL images and quote attachments. The sandbox rejects local image paths
+and file attachments. Tool executors and debug traces stay in Core.
+
+## Global Glance
+
+Declare a plugin-local ID in `plugin.json`, for example
+`"Glances": [{"Id": "status", "Name": "Status", "RefreshIntervalMs": 60000}]`.
+Implement these methods on `WoxPlugin` to serve selected items and handle clicks.
+
+```rust
+fn glance(&mut self, _ctx: &Context, _api: &WoxApi, request: GlanceRequest)
+    -> PluginResult<GlanceResponse>
+{
+    let mut response = GlanceResponse::default();
+    if request.ids.iter().any(|id| id == "status") {
+        response.items.push(GlanceItem {
+            id: "status".into(),
+            text: "Ready".into(),
+            action: Some(GlanceAction {
+                id: "refresh".into(),
+                name: "Refresh".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
+    Ok(response)
+}
+
+fn on_glance_action(&mut self, ctx: &Context, api: &WoxApi, action: GlanceActionContext)
+    -> PluginResult<()>
+{
+    if action.action_id == "refresh" {
+        api.refresh_glance(ctx, &[action.glance_id])?;
+    }
+    Ok(())
+}
+```
+
+Use stable action IDs so Wox can revalidate a click after idle shutdown.
+Call `refresh_glance` when data changes outside the normal refresh cycle.
+An empty ID slice requests a refresh of the plugin's selected item.
+
 ## Building for Wox
 
 ```bash

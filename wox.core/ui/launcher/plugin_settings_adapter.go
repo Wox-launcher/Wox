@@ -267,7 +267,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		callbacks.serviceError = plugins.PluginSettingAction.errorText
 	}
 	editor.DescriptionDetail = c.pluginStoreDetailProps(snapshot, plugin, width, imageScale)
-	metadata := c.pluginMetadataProps(plugin, "privacy")
+	metadata := c.pluginPrivacyMetadataProps(snapshot, plugin, imageScale)
 	editor.Metadata = &metadata
 	keywordDefinition := form.definitions[0]
 	keywordTable := c.formTables.formTableFieldProps(form.formFieldsSnapshot, callbacks, snapshot.palette, 0, keywordDefinition, innerWidth, 0)
@@ -804,7 +804,21 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.DescriptionOnly = true
 		props.Description = plugin.Description
 	case "privacy":
-		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
+		return c.pluginPrivacyMetadataProps(settingsSnapshot{palette: settingsPalette()}, plugin, 1)
+	}
+	return props
+}
+
+// pluginPrivacyMetadataProps partitions privacy disclosure into WASM sandboxed,
+// built-in system, and third-party unsandboxed plugins so non-WASM plugins never
+// display a misleading "requires no data access" message.
+func (c *pluginSettingsController) pluginPrivacyMetadataProps(snapshot settingsSnapshot, plugin pluginSettingsPlugin, imageScale float32) launcherview.PluginMetadataProps {
+	props := launcherview.PluginMetadataProps{
+		Header: c.language.translate("i18n:ui_plugin_tab_privacy"),
+	}
+	isWasm := strings.EqualFold(plugin.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM))
+	switch {
+	case isWasm:
 		props.Items = pluginPrivacyItemsWithAllActions(c.language, plugin, func(host string) {
 			c.revokePluginNetworkHost(plugin.ID, host)
 		}, func(path string) {
@@ -812,12 +826,49 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		}, func(path string) {
 			c.revokePluginFilesystemWritePath(plugin.ID, path)
 		})
-		if len(props.Items) == 0 {
-			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
-			props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
+	case plugin.IsSystem:
+		props.Items = append([]launcherview.PluginMetadataItem{{
+			Title:       c.language.translate("i18n:ui_plugin_privacy_builtin"),
+			Description: c.language.translate("i18n:ui_plugin_privacy_builtin_desc"),
+		}}, pluginFeaturePrivacyItems(c.language, plugin.Features)...)
+	default:
+		warning := snapshot.palette.Warning
+		if warning.A == 0 {
+			warning = settingsPalette().Warning
 		}
+		title := c.language.translate("i18n:ui_plugin_privacy_unsandboxed")
+		if runtimeLabel := pluginRuntimeLabel(plugin.Runtime); runtimeLabel != "" {
+			title = fmt.Sprintf(c.language.translate("i18n:ui_plugin_privacy_unsandboxed_with_runtime"), runtimeLabel)
+		}
+		props.Notice = &launcherview.PluginMetadataNotice{
+			AutomationID: "plugin-privacy-unsandboxed-notice",
+			Title:        title,
+			Description:  c.language.translate("i18n:ui_plugin_privacy_unsandboxed_desc"),
+			Icon:         c.imageForTint(fromCoreImage(icons.Get(icons.ControlWarning)), &warning, physicalImageSize(16, imageScale)),
+		}
+		// Omit WASM-only Permissions rows because Wox cannot enforce them outside the sandbox.
+		props.Items = pluginFeaturePrivacyItems(c.language, plugin.Features)
+	}
+	if props.Notice == nil && len(props.Items) == 0 {
+		props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
+		props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
 	}
 	return props
+}
+
+func pluginFeaturePrivacyItems(language *languageCatalog, features []pluginFeature) []launcherview.PluginMetadataItem {
+	accesses := pluginPrivacyAccessesWithPermissions(features, nil)
+	if len(accesses) == 0 {
+		return nil
+	}
+	items := make([]launcherview.PluginMetadataItem, 0, len(accesses))
+	for _, access := range accesses {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       pluginPrivacyTitle(language, access),
+			Description: pluginPrivacyDescription(language, access),
+		})
+	}
+	return items
 }
 
 func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
@@ -1108,7 +1159,7 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 		onScreenshot = func() { c.openPreviewImage(source) }
 	}
 	contentWidth := max(float32(0), width-32)
-	metadata := c.pluginMetadataProps(plugin, "privacy")
+	metadata := c.pluginPrivacyMetadataProps(snapshot, plugin, imageScale)
 	props := &launcherview.PluginStoreDetailProps{
 		Name: plugin.Name, Version: plugin.Version, Author: plugin.Author, Description: plugin.Description, Runtime: runtimeLabel, Statistics: c.pluginHeaderStatistics(snapshot, plugin, imageScale),
 		WebsiteLabel: websiteLabel, WebsiteChipLabel: websiteChipLabel,

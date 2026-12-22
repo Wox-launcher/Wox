@@ -699,7 +699,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		option.Instances = append(option.Instances, widgetRequest(c, j.declaration))
 	}
 	var result widget.GetWidgetSnapshotsResult
-	done, err := h.manager.lifecycle.useWidgetProcess(ctx, i)
+	done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
 	if err == nil {
 		defer h.manager.retireIdleOnDemandPlugin(ctx, i)
 		defer done()
@@ -827,7 +827,7 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 		if !ok || !widgetAvailable(i) {
 			break
 		}
-		done, err := h.manager.lifecycle.useWidgetProcess(ctx, i)
+		done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
 		if err != nil {
 			return err
 		}

@@ -1,3 +1,4 @@
+mod core_api;
 use std::sync::atomic::{AtomicU32, Ordering};
 use wox_plugin::*;
 
@@ -10,6 +11,38 @@ struct TestFixturePlugin {
 }
 
 impl WoxPlugin for TestFixturePlugin {
+    fn glance(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        request: GlanceRequest,
+    ) -> PluginResult<GlanceResponse> {
+        Ok(GlanceResponse {
+            items: request
+                .ids
+                .into_iter()
+                .map(|id| GlanceItem {
+                    id,
+                    text: format!("{:?}", request.reason),
+                    action: Some(GlanceAction {
+                        id: "refresh".into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                })
+                .collect(),
+        })
+    }
+
+    fn on_glance_action(
+        &mut self,
+        ctx: &Context,
+        api: &WoxApi,
+        action: GlanceActionContext,
+    ) -> PluginResult<()> {
+        api.refresh_glance(ctx, &[action.glance_id, action.action_id])
+    }
+
     fn get_widget_snapshots(
         &mut self,
         _ctx: &Context,
@@ -90,6 +123,11 @@ impl WoxPlugin for TestFixturePlugin {
 
     fn query(&mut self, ctx: &Context, api: &WoxApi, query: Query) -> PluginResult<QueryResponse> {
         let search = query.search.trim();
+        match search {
+            "core-api" => return core_api::query(ctx, api),
+            "chat-stream" => return core_api::chat(ctx, api),
+            _ => {}
+        }
 
         // Short prefixes model an in-flight guest search that outlasts the next edit.
         let work_ms = match query.command.as_str() {
