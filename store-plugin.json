@@ -3723,7 +3723,7 @@
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
     "Name": "i18n:plugin_name",
     "Author": "Tyarel8",
-    "Version": "1.6.0",
+    "Version": "1.9.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -3739,7 +3739,7 @@
       "Linux"
     ],
     "DateCreated": "2026-12-13 17:56:25",
-    "DateUpdated": "2026-12-18 15:42:27",
+    "DateUpdated": "2026-12-22 20:00:50",
     "I18n": {
       "en_US": {
         "plugin_name": "Lua Scripts",
@@ -3751,6 +3751,50 @@
     "TriggerKeywords": [
       "lua",
       "*"
+    ],
+    "Widgets": [
+      {
+        "Id": "lua-stats",
+        "Name": "LuaScripts widget (stats)",
+        "Description": "Generic LuaScripts stats widget; set Script to the Lua command serving it",
+        "Template": "stats"
+      },
+      {
+        "Id": "lua-gauges",
+        "Name": "LuaScripts widget (gauges)",
+        "Description": "Generic LuaScripts gauges widget; set Script to the Lua command serving it",
+        "Template": "gauges"
+      },
+      {
+        "Id": "lua-charts",
+        "Name": "LuaScripts widget (charts)",
+        "Description": "Generic LuaScripts charts widget; set Script to the Lua command serving it",
+        "Template": "charts"
+      },
+      {
+        "Id": "lua-list",
+        "Name": "LuaScripts widget (list)",
+        "Description": "Generic LuaScripts list widget; set Script to the Lua command serving it",
+        "Template": "list"
+      },
+      {
+        "Id": "lua-status",
+        "Name": "LuaScripts widget (status)",
+        "Description": "Generic LuaScripts status widget; set Script to the Lua command serving it",
+        "Template": "status"
+      },
+      {
+        "Id": "lua-timer",
+        "Name": "LuaScripts widget (timer)",
+        "Description": "Generic LuaScripts timer widget; set Script to the Lua command serving it",
+        "Template": "timer"
+      },
+      {
+        "Id": "lua-media",
+        "Name": "LuaScripts widget (media)",
+        "Description": "Generic LuaScripts media widget; set Script to the Lua command serving it",
+        "Template": "media"
+      }
     ]
   },
   {
