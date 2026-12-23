@@ -181,8 +181,8 @@ func (w *desktopWindow) prepareCharts() {
 		return
 	}
 	charts := w.instance.Snapshot.ChartItems()
-	next := make([]*woxview.View, 0, min(len(charts), widgetmodel.MaxPageItems))
-	for _, ch := range charts[:min(len(charts), widgetmodel.MaxPageItems)] {
+	next := make([]*woxview.View, 0, len(charts))
+	for _, ch := range charts {
 		var view *woxview.View
 		if ch.Series == nil {
 			if tree, err := widgetview.ParseChart(&ch); err == nil {

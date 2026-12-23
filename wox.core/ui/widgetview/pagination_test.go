@@ -27,9 +27,9 @@ func TestPaginationByWidth(t *testing.T) {
 			p := Paginate(test.kind, &s, width, 0)
 			require.Equal(t, size, p.Size, "template=%s width=%d", test.kind, width)
 			p.Select(99)
-			require.Equal(t, min(4, (12+size-1)/size)-1, p.Index)
+			require.Equal(t, 17/size, p.Index)
 			_, end := p.Range()
-			require.Equal(t, min(12, 4*size), end)
+			require.Equal(t, 18, end)
 			p.Select(-1)
 			require.Zero(t, p.Index)
 		}
@@ -43,6 +43,36 @@ func TestPaginationByWidth(t *testing.T) {
 		require.Equal(t, 1, Paginate(kind, &s, 3, 5).Count())
 	}
 	require.Equal(t, 1, Paginate(widget.List, nil, 3, 0).Count())
+}
+
+func TestLongPager(t *testing.T) {
+	s := widget.Snapshot{Items: make([]widget.Item, 27)}
+	tall := PaginatePreset(widget.List, &s, widget.DesktopSizeExtraLargeTall, false, 26)
+	require.Equal(t, 3, tall.Count())
+	first, end := tall.Range()
+	require.Equal(t, 24, first)
+	require.Equal(t, 27, end)
+	require.Equal(t, float32(.4), tall.dotOpacity(0))
+	p := PaginatePreset(widget.List, &s, widget.DesktopSizeSmall, true, 0)
+	require.Equal(t, 14, p.Count())
+	for i := range p.Count() {
+		p.Select(i)
+		start, end := p.dotRange()
+		require.Equal(t, 7, end-start)
+		require.LessOrEqual(t, start, i)
+		require.Less(t, i, end)
+		require.Equal(t, float32(1), p.dotOpacity(i))
+		if start > 0 {
+			require.Less(t, p.dotOpacity(start), p.dotOpacity(start+1))
+		}
+		if end < p.Count() {
+			require.Less(t, p.dotOpacity(end-1), p.dotOpacity(end-2))
+		}
+	}
+	p.Select(0)
+	require.Equal(t, float32(.4), p.dotOpacity(1))
+	p.Select(13)
+	require.Equal(t, float32(.4), p.dotOpacity(12))
 }
 
 func TestPaginatePreset(t *testing.T) {

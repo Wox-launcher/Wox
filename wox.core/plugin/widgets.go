@@ -882,7 +882,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 		return c
 	}
 	metrics := func(in []widget.Metric) []widget.Metric {
-		out := slices.Clone(in[:min(len(in), widget.MaxPageItems)])
+		out := slices.Clone(in)
 		for i := range out {
 			v := &out[i]
 			v.Icon = image(v.Icon)
@@ -929,11 +929,11 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 		c := chart(*s.Chart)
 		s.Chart = &c
 	}
-	s.Charts = slices.Clone(s.Charts[:min(len(s.Charts), widget.MaxPageItems)])
+	s.Charts = slices.Clone(s.Charts)
 	for i := range s.Charts {
 		s.Charts[i] = chart(s.Charts[i])
 	}
-	s.ChartPages = slices.Clone(s.ChartPages[:min(len(s.ChartPages), widget.MaxPageItems)])
+	s.ChartPages = slices.Clone(s.ChartPages)
 	for i := range s.ChartPages {
 		p := &s.ChartPages[i]
 		p.Chart = chart(p.Chart)
@@ -941,7 +941,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 		p.TitleIcon = image(p.TitleIcon)
 		p.TitleAccessory = spans(p.TitleAccessory)
 	}
-	s.Items = slices.Clone(s.Items[:min(len(s.Items), widget.MaxPageItems)])
+	s.Items = slices.Clone(s.Items)
 	for i := range s.Items {
 		v := &s.Items[i]
 		v.Icon = image(v.Icon)

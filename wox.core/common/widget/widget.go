@@ -15,7 +15,7 @@ import (
 
 type Template string
 
-// MaxPageItems bounds the content visible across all pages of a single card.
+// MaxPageItems is the default result budget for built-in providers, independent of pagination.
 const MaxPageItems = 12
 
 const (

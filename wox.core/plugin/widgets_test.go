@@ -90,6 +90,12 @@ func TestWidgetCatalogEnglishNames(t *testing.T) {
 		InstanceId: "watch-1",
 		EmptyState: &widget.EmptyState{Title: "i18n:watchlist", Icon: "relative:images/empty.svg", IconTint: widget.Color{Value: "$textSecondary"}},
 	})
+	longList := widget.Snapshot{Items: make([]widget.Item, 27)}
+	longList.Items[26].Title = "i18n:watchlist"
+	full := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("stock"), longList)
+	require.Len(t, full.Items, 27)
+	require.Equal(t, "自选股", full.Items[26].Title)
+	require.Equal(t, "i18n:watchlist", longList.Items[26].Title)
 	require.NotNil(t, prepared.EmptyState)
 	require.Equal(t, "自选股", prepared.EmptyState.Title)
 	require.Equal(t, "absolute:/plugins/stock/images/empty.svg", prepared.EmptyState.Icon)

@@ -159,7 +159,7 @@ For a `charts` snapshot, set `Title` to the label on the left. Optionally set `T
 
 ## Automatic pagination
 
-Return the items in priority order in one snapshot. Wox shows up to 12 items across up to four pages per card. The template and the card's share of the row determine the number visible per page.
+Return the items in priority order in one snapshot. Wox paginates the full snapshot. Long pagers show a moving window of dots that fades toward hidden pages. The template and the card's share of the row determine the number visible per page.
 
 For charts that each need a full page at every card width, send `ChartPages` in display order. A nonempty `ChartPages` takes precedence over `Charts` and `Chart`. Each page contains a required `Chart` and can set its own `Title`, `TitleIcon`, and `TitleAccessory`. An optional `ActionId` references a snapshot action and makes it the Enter target on that page. For example, a service monitor can show a latency chart for each region and open that region's dashboard.
 

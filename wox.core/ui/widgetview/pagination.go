@@ -48,7 +48,6 @@ func Paginate(kind widget.Template, s *widget.Snapshot, width, firstItem int) Pa
 			}
 		}
 	}
-	p.items = min(p.items, widget.MaxPageItems, 4*p.Size)
 	p.Select(firstItem / p.Size)
 	return p
 }
@@ -98,7 +97,7 @@ func PaginatePreset(kind widget.Template, s *widget.Snapshot, preset widget.Desk
 					p.RowsPerColumn = 8
 				}
 			case widget.DesktopSizeExtraLargeTall:
-				p.RowsPerColumn = widget.MaxPageItems
+				p.RowsPerColumn = 12
 			default:
 				p.RowsPerColumn = 5
 				if hasHeader {
@@ -155,7 +154,6 @@ func PaginatePreset(kind widget.Template, s *widget.Snapshot, preset widget.Desk
 			}
 		}
 	}
-	p.items = min(p.items, widget.MaxPageItems, 4*p.Size)
 	p.Select(firstItem / max(1, p.Size))
 	return p
 }

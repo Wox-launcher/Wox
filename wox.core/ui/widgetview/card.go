@@ -409,25 +409,48 @@ func widgetTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width
 	return widget.Constrained{MaxWidth: width * 2 / 3, Child: accessory}, strings.Join(labels, " ")
 }
 
-// widgetPageDots reserve a compact pointer target around each visible dot.
+// Keep the selected page centered until the window reaches either end.
+func (p Pages) dotRange() (int, int) {
+	const visible = 7
+	count := p.Count()
+	start := max(0, min(p.Index-visible/2, count-visible))
+	return start, min(start+visible, count)
+}
+
+// Fade only toward hidden pages. Keep the true first and last dots at normal opacity.
+func (p Pages) dotOpacity(index int) float32 {
+	if index == p.Index {
+		return 1
+	}
+	start, end := p.dotRange()
+	opacity := float32(.4)
+	if start > 0 {
+		opacity = min(opacity, .13*float32(index-start+1))
+	}
+	if end < p.Count() {
+		opacity = min(opacity, .13*float32(end-index))
+	}
+	return opacity
+}
+
+// widgetPageDots reserves a compact pointer target around each visible dot.
 func widgetPageDots(p WidgetCardProps, target float32) widget.Widget {
 	var dots []widget.Widget
 	count := p.Pages.Count()
-	hitHeight := min(target, (p.Height-2*p.Theme.Scaled(widgetCardVerticalInset))/float32(count))
+	start, end := p.Pages.dotRange()
+	hitHeight := min(target, (p.Height-2*p.Theme.Scaled(widgetCardVerticalInset))/float32(end-start))
 	pitch := min(p.Theme.Scaled(7), hitHeight)
 	size := p.Theme.Scaled(3)
-	for index := range count {
+	for index := start; index < end; index++ {
 		selected := index == p.Pages.Index
 		color := p.Theme.Text
-		if !selected {
-			color.A = uint8(float32(color.A) * .4)
-		}
+		color.A = uint8(float32(color.A) * p.Pages.dotOpacity(index))
 		// Extend the outer hit areas away from the dots so closely spaced pages remain easy to click.
 		var inset widget.Insets
-		if index == 0 {
+		if index == start {
 			inset.Top = hitHeight - pitch
 		}
-		if index == count-1 {
+		if index == end-1 {
 			inset.Bottom = hitHeight - pitch
 		}
 		id := "widget-page-" + p.Instance.Id + "-" + strconv.Itoa(index+1)

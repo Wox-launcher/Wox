@@ -121,3 +121,27 @@ func TestDesktopCardDragAndClickPriority(t *testing.T) {
 		require.Equal(t, "row-1:open", activated)
 	})
 }
+
+func TestLongPagerClickUsesAbsolutePage(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		selected := -1
+		props := WidgetCardProps{
+			Instance: widgetmodel.Instance{Id: "long"},
+			Theme:    component.ControlTheme{DensityScale: 1},
+			Height:   120, Pages: Pages{Index: 7, Size: 2, items: 27},
+			PageLabel: "%d / %d", OnPage: func(i int) { selected = i },
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return widgetPageDots(props, 18) })
+		host.AttachServices(testHostServices{})
+		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 18, Height: 120}, PixelSize: ui.PixelSize{Width: int(18 * scale), Height: int(120 * scale)}, Scale: scale})
+		_, ok := host.BoundsForKey("widget-page-long-1")
+		require.False(t, ok)
+		b, ok := host.BoundsForKey("widget-page-long-11")
+		require.True(t, ok)
+		pos := ui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.Equal(t, 10, selected)
+		host.Dispose()
+	}
+}

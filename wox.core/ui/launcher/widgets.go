@@ -588,7 +588,7 @@ func (a *App) fireWidgetAutoPage(gen uint64) {
 func (card *widgetCard) prepareCharts() {
 	if card.declaration.Template == widgetmodel.Charts && card.Snapshot != nil {
 		charts := card.Snapshot.ChartItems()
-		for _, chart := range charts[:min(len(charts), widgetmodel.MaxPageItems)] {
+		for _, chart := range charts {
 			var chartView *woxview.View
 			if chart.Series == nil {
 				if tree, err := widgetview.ParseChart(&chart); err == nil {
