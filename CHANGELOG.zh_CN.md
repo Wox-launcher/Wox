@@ -1,5 +1,43 @@
 # Changelog
 
+## v2.5.4 - 2026-12-23
+
+在 Wox 中搜索 `2026`，看看这一年你最常打开哪些应用，又在哪个时段最忙。年度回顾在你的设备上生成。祝你圣诞快乐！🎄
+
+![Wox v2.5.4 Year in Review cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.4-year-in-review.png)
+
+- Add
+  - [`Year in Review`] 按小时查看 Wox 唤起次数，对比工作日和周末的使用习惯，还可以给 2027 年的自己留句话。2026 年度回顾开放至 2027 年 1 月 15 日。
+    ![2026 Year in Review](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/year-in-review-2026.png)
+  - [`Hotkeys`] Wox 会为经常手动输入的查询推荐最多三个可用快捷键。你可以直接采用、修改按键组合，或关闭推荐。
+  - [`Cloud Sync`] 可在 **云空间** 中查看和恢复插件配置备份。
+
+- Improve
+  - [`Privacy`] **Wox 在意你的隐私。** 这个版本中，我们继续加强隐私保护，改进了插件权限管理、沙盒外插件安装提醒、离线模式下的联网限制和剪贴板敏感内容过滤。详情请看[《有了 WASM 插件，Wox 能怎样保护你的隐私？》](https://www.woxlauncher.com/zh/blog/plugin-privacy.html)
+  - [`Plugins`] 安装插件时，如果插件申请定时运行权限，Wox 会默认勾选该项。后台运行仍需手动允许。
+  - [`Cloud Sync`] 安装插件后立即同步其设置。
+  - [`Hotkeys`] 再次按下同一个快捷键，可以收起当前聚焦的独立预览窗口，或将后台的预览窗口调到前台。
+  - [`Plugin Indicator`] 带有独立图标和描述的触发词会单独列出，方便搜索和辨认。 [#4882](https://github.com/Wox-launcher/Wox/issues/4882) [#4880](https://github.com/Wox-launcher/Wox/issues/4880)
+  - [`Web Search`] 可以选择已安装的浏览器，打开自定义协议链接和浏览器扩展链接。将图标留空，保存时即可自动获取网站图标。 [#4877](https://github.com/Wox-launcher/Wox/issues/4877) [#4884](https://github.com/Wox-launcher/Wox/issues/4884)
+  - [`Homepage Widgets`] 将鼠标悬停在图表上，即可在标题栏查看对应的数值。
+  - [`Settings`] 打开和滚动包含大量图标的设置表格更流畅。 [#4878](https://github.com/Wox-launcher/Wox/issues/4878)
+  - 长篇 Markdown 文档滚动更流畅，插件窗口可用 `Cmd+W` 或 `Ctrl+W` 关闭。
+  - 更新阿拉伯语翻译。 [#4888](https://github.com/Wox-launcher/Wox/pull/4888) [@moamen-ui](https://github.com/moamen-ui)
+
+- Fix
+  - [`Notes`] 修复编辑和保存笔记时 Markdown 原文、嵌套下划线、图片周围的格式以及链接和图片地址可能被改写的问题。
+  - [`Shell`] 修复预览未使用等宽字体导致列对不齐的问题。 [#4876](https://github.com/Wox-launcher/Wox/issues/4876)
+  - [`Images`] 修复 JPEG 照片方向错误、ICO 图标不显示和部分 SVG 图标渐变丢失的问题。 [#4881](https://github.com/Wox-launcher/Wox/issues/4881) [#4890](https://github.com/Wox-launcher/Wox/issues/4890)
+  - [`Updater`] 检查更新失败后自动重试，连接恢复后清除临时错误提示。 [#4849](https://github.com/Wox-launcher/Wox/issues/4849)
+  - [`macOS`] 修复使用全屏应用时「显示桌面」命令失效的问题。
+  - [`Linux`] 修复注销或关机时误报崩溃和反复重启的问题。 [#4840](https://github.com/Wox-launcher/Wox/issues/4840)
+
+- Store
+  - Plugin
+    - [SoundSwitch](https://github.com/dragonish/Wox.Plugin.SoundSwitch) 切换播放和录音设备、切换麦克风静音、触发 SoundSwitch 配置 [@dragonish](https://github.com/dragonish) [#4867](https://github.com/Wox-launcher/Wox/pull/4867)
+    - [青龙](https://github.com/dragonish/Wox.Plugin.Qinglong) 在 Wox 中查看、运行和管理自托管青龙的定时任务。 [@dragonish](https://github.com/dragonish) [#4874](https://github.com/Wox-launcher/Wox/pull/4874)
+    - [Ladder Scout 排位查询](https://github.com/Jiawen-Zhang111/Wox.Plugin.LadderScout) 搜索 battle.training 装甲排行榜，从任意一方查看近期战绩，打开对局回放。 [@Jiawen-Zhang111](https://github.com/Jiawen-Zhang111) [#4879](https://github.com/Wox-launcher/Wox/pull/4879)
+
 ## v2.5.3 - 2026-12-19
 
 现在可以把[实时小组件](https://www.woxlauncher.com/zh/blog/homepage-widgets.html)放在 Wox 首页，也可以直接在预览面板里使用交互式终端。云同步支持通过端到端加密同步收藏的剪贴板图片和笔记附件。
