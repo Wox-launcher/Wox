@@ -281,10 +281,13 @@ type Instance struct {
 	Id, PluginId, WidgetId string
 	Width                  int
 	Settings               map[string]string
-	Background             bool
-	AutoPage               AutoPage  `json:",omitempty"`
-	Snapshot               *Snapshot `json:",omitempty"`
-	UpdatedAt              time.Time `json:",omitempty"`
+	// Remember keys received from Cloud Sync so a device without the plugin can
+	// round-trip those fields without exporting arbitrary local settings.
+	SyncedSettingKeys []string `json:",omitempty"`
+	Background        bool
+	AutoPage          AutoPage  `json:",omitempty"`
+	Snapshot          *Snapshot `json:",omitempty"`
+	UpdatedAt         time.Time `json:",omitempty"`
 }
 type Layout struct {
 	// RowBreaks holds the flat index of the first instance in each subsequent row.

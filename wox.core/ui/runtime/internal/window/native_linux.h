@@ -102,7 +102,7 @@ int32_t wox_linux_background_blur_available(void);
 int32_t wox_linux_test_resource_cache_generation(void);
 int32_t wox_linux_test_drawn_text_fit(const char *text, const char *font_family, float font_size, float scale, int32_t *lines_out, int32_t *unknown_glyphs_out);
 int32_t wox_linux_test_resize_hit(float x, float y, int32_t width, int32_t height, int32_t grip);
-int32_t wox_linux_test_layer_shell_stack_layer(int32_t topmost, int32_t screenshot);
+int32_t wox_linux_test_layer_shell_stack_layer(int32_t topmost, int32_t screenshot, int32_t desktop);
 int32_t wox_linux_test_layer_shell_exclusive_zone(int32_t screenshot);
 int32_t wox_linux_test_should_commit_layer_before_swap(int32_t presented, int32_t other_visible_layer);
 int32_t wox_linux_test_should_schedule_overlay_present(int32_t accessory_child, int32_t embedded_overlay_active, int32_t overlay_has_content);

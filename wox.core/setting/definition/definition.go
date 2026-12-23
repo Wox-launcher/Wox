@@ -74,6 +74,7 @@ func (n *PluginSettingDefinitionItem) UnmarshalJSON(b []byte) error {
 	if !value.Exists() {
 		return errors.New("setting must have Type property")
 	}
+	n.IsPlatformSpecific = gjson.GetBytes(b, "IsPlatformSpecific").Bool()
 	searchAliases := gjson.GetBytes(b, "SearchAliases")
 	if searchAliases.Exists() {
 		if err := json.Unmarshal([]byte(searchAliases.Raw), &n.SearchAliases); err != nil {

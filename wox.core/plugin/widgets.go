@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"wox/cloudsync"
 	"wox/common"
 	"wox/common/widget"
 	"wox/setting/definition"
@@ -58,6 +59,13 @@ func (m *Metadata) ValidateWidgets() error {
 	return nil
 }
 
+type widgetSurface uint8
+
+const (
+	widgetSurfaceHomepage widgetSurface = iota
+	widgetSurfaceDesktop
+)
+
 type widgetAttempt struct {
 	lastError      string
 	pendingManual  bool
@@ -70,22 +78,87 @@ type widgetAttempt struct {
 type widgetJob struct {
 	instance    widget.Instance
 	declaration widget.Declaration
+	surface     widgetSurface
 	revision    uint64
+}
+type widgetBatchKey struct {
+	inst    *Instance
+	surface widgetSurface
+	reason  widget.Reason
 }
 
 // Widgets serializes layout edits with snapshot commits. Published layouts are immutable.
+type desktopActionState struct {
+	active       int
+	changedQuery bool
+}
+
+// Homepage and desktop surfaces share the attempt table and validation pipeline while
+// keeping independent cancellation contexts and revisions so hiding one never aborts the other.
 type Widgets struct {
-	manager        *Manager
-	store          func() widgetLayoutStore
-	validateChart  func(*widget.Chart) error
-	mu             sync.Mutex
-	visible        bool
-	revision       uint64
-	batchCtx       context.Context
-	cancelBatches  context.CancelFunc
-	attempts       *util.HashMap[string, widgetAttempt]
-	changed        func()
-	previewChanged func()
+	manager              *Manager
+	store                func() widgetLayoutStore
+	desktopStore         func() desktopWidgetLayoutStore
+	validateChart        func(*widget.Chart) error
+	mu                   sync.Mutex
+	visible              bool
+	revision             uint64
+	batchCtx             context.Context
+	cancelBatches        context.CancelFunc
+	desktopRevision      uint64
+	desktopBatchCtx      context.Context
+	cancelDesktopBatches context.CancelFunc
+	attempts             *util.HashMap[string, widgetAttempt]
+	desktopActions       *util.HashMap[string, desktopActionState]
+	changed              func()
+	previewChanged       func()
+	desktopChanged       func()
+}
+
+func (h *Widgets) beginDesktopAction(pluginID string) func() {
+	if h == nil || h.desktopActions == nil || pluginID == "" {
+		return func() {}
+	}
+	h.desktopActions.Compute(pluginID, func(v desktopActionState, _ bool) (desktopActionState, bool) {
+		v.active++
+		return v, true
+	})
+	return func() {
+		h.desktopActions.Compute(pluginID, func(v desktopActionState, exists bool) (desktopActionState, bool) {
+			if !exists {
+				return v, false
+			}
+			v.active--
+			if v.active <= 0 {
+				return desktopActionState{}, false
+			}
+			return v, true
+		})
+	}
+}
+
+func (h *Widgets) onDesktopActionChangeQuery(pluginID string) bool {
+	if h == nil || h.desktopActions == nil || pluginID == "" {
+		return false
+	}
+	matched := false
+	h.desktopActions.Compute(pluginID, func(v desktopActionState, exists bool) (desktopActionState, bool) {
+		if !exists || v.active <= 0 {
+			return v, exists
+		}
+		v.changedQuery = true
+		matched = true
+		return v, true
+	})
+	return matched
+}
+
+func (h *Widgets) desktopActionChangedQuery(pluginID string) bool {
+	if h == nil || h.desktopActions == nil || pluginID == "" {
+		return false
+	}
+	v, exists := h.desktopActions.Load(pluginID)
+	return exists && v.active > 0 && v.changedQuery
 }
 
 // SetChartValidator connects the native chart schema at UI initialization.
@@ -98,6 +171,13 @@ func (h *Widgets) SetChartValidator(validate func(*widget.Chart) error) {
 type widgetLayoutStore interface {
 	Get() widget.Layout
 	Set(widget.Layout) error
+	SetLocal(widget.Layout) error
+	DeleteLocal() error
+}
+
+type desktopWidgetLayoutStore interface {
+	Get() widget.DesktopLayout
+	SetLocal(widget.DesktopLayout) error
 }
 
 // Failed distinguishes an empty first load from a provider that failed to return data.
@@ -117,6 +197,13 @@ func (h *Widgets) LastError(id string) string {
 }
 
 func (h *Widgets) Layout() widget.Layout { return h.store().Get() }
+
+func (h *Widgets) DesktopLayout() widget.DesktopLayout {
+	if h.desktopStore == nil {
+		return widget.DesktopLayout{}
+	}
+	return h.desktopStore().Get()
+}
 
 // WidgetCandidate pairs a declaration with its installed provider's identity and settings action.
 type WidgetCandidate struct {
@@ -232,81 +319,67 @@ func (h *Widgets) declaration(c widget.Instance) (*Instance, widget.Declaration,
 // Edit applies a layout mutation to the newest saved snapshots. Structural and configuration
 // changes invalidate outstanding requests so old settings can never overwrite a newer card.
 func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
-	h.mu.Lock()
-	oldLayout := h.Layout()
-	l := oldLayout
-	l.RowBreaks = slices.Clone(oldLayout.RowBreaks)
-	l.Instances = slices.Clone(l.Instances)
-	for n := range l.Instances {
-		l.Instances[n].Settings = maps.Clone(l.Instances[n].Settings)
-	}
-	err := edit(&l)
-	presentationOnly := oldLayout.Enabled == l.Enabled && len(oldLayout.Instances) == len(l.Instances)
+	// Remote apply takes the sync lock before the widget lock. Release both
+	// before dispatching observers, which may call back into settings.
+	var oldLayout, l widget.Layout
+	var cb func()
+	var presentationOnly bool
 	var resizedIDs []string
-	if err == nil {
-		ids := map[string]bool{}
-		if len(l.Instances) > widget.MaxCards {
-			err = errors.New("widget layout is full")
+	err := cloudsync.WithLocalSyncMutation(func() error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		oldLayout = h.Layout()
+		l = oldLayout
+		l.RowBreaks = slices.Clone(oldLayout.RowBreaks)
+		l.Instances = slices.Clone(l.Instances)
+		for n := range l.Instances {
+			l.Instances[n].Settings = maps.Clone(l.Instances[n].Settings)
 		}
-		start := 0
-		for _, end := range l.RowBreaks {
-			if end <= start || end >= len(l.Instances) || end-start > widget.CardsPerRow {
-				err = errors.New("invalid widget row breaks")
-				break
-			}
-			start = end
+		err := edit(&l)
+		presentationOnly = oldLayout.Enabled == l.Enabled && len(oldLayout.Instances) == len(l.Instances)
+		if err == nil {
+			err = l.Validate()
 		}
-		if l.RowCount() > widget.MaxRows || len(l.RowBreaks) > 0 && len(l.Instances)-start > widget.CardsPerRow {
-			err = errors.New("invalid widget row breaks")
-		}
-		columns := 0
-		for n, c := range l.Instances {
-			columns += c.Width
-			_, end := l.RowBounds(n)
-			if n+1 == end {
-				if columns != widget.RowColumns {
-					err = errors.New("widget widths in each row must add up to 12")
-					break
+		if err == nil {
+			for n, c := range l.Instances {
+				prev := oldLayout.Index(c.Id)
+				if prev < 0 {
+					presentationOnly = false
+					continue
 				}
-				columns = 0
-			}
-			if c.Id == "" || ids[c.Id] || c.Width < widget.MinWidth || c.Width > widget.RowColumns || !c.AutoPage.Valid() {
-				err = errors.New("invalid widget layout")
-				break
-			}
-			ids[c.Id] = true
-			prev := oldLayout.Index(c.Id)
-			if prev < 0 {
-				presentationOnly = false
-				continue
-			}
-			old := oldLayout.Instances[prev]
-			if !maps.Equal(old.Settings, c.Settings) || old.WidgetId != c.WidgetId || old.PluginId != c.PluginId {
-				l.Instances[n].Snapshot = nil
-				l.Instances[n].UpdatedAt = time.Time{}
-				presentationOnly = false
-			}
-			if old.Background != c.Background || old.Snapshot != c.Snapshot || !old.UpdatedAt.Equal(c.UpdatedAt) {
-				presentationOnly = false
-			}
-			if old.Width != c.Width && l.Instances[n].Snapshot != nil {
-				resizedIDs = append(resizedIDs, c.Id)
+				old := oldLayout.Instances[prev]
+				if !maps.Equal(old.Settings, c.Settings) || old.WidgetId != c.WidgetId || old.PluginId != c.PluginId {
+					l.Instances[n].Snapshot = nil
+					l.Instances[n].UpdatedAt = time.Time{}
+					presentationOnly = false
+				}
+				if old.Background != c.Background || old.Snapshot != c.Snapshot || !old.UpdatedAt.Equal(c.UpdatedAt) {
+					presentationOnly = false
+				}
+				if old.Width != c.Width && l.Instances[n].Snapshot != nil {
+					resizedIDs = append(resizedIDs, c.Id)
+				}
 			}
 		}
-	}
-	if err == nil {
-		err = h.store().Set(l)
-	}
-	cb := h.notifyObserversLocked()
-	if err == nil && !presentationOnly {
-		h.invalidateRequestsLocked()
-		for _, c := range l.Instances {
-			if c.Snapshot == nil {
-				h.attempts.Delete(c.Id)
+		if err == nil {
+			err = h.store().Set(l)
+		}
+		cb = h.notifyObserversLocked()
+		if err == nil && !presentationOnly {
+			h.invalidateRequestsLocked()
+			for _, old := range oldLayout.Instances {
+				if l.Index(old.Id) < 0 {
+					h.attempts.Delete(old.Id)
+				}
+			}
+			for _, c := range l.Instances {
+				if c.Snapshot == nil {
+					h.attempts.Delete(c.Id)
+				}
 			}
 		}
-	}
-	h.mu.Unlock()
+		return err
+	})
 	if err == nil {
 		if cb != nil {
 			cb()
@@ -314,45 +387,186 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 		// A divider or reorder keeps cached snapshots and in-flight batches alive; resized cards
 		// still request a resize refresh while visible so width-aware providers can reformat.
 		if presentationOnly {
-			h.refreshResized(resizedIDs)
+			h.refreshSurfaceResized(widgetSurfaceHomepage, resizedIDs)
 			return nil
 		}
 		if !oldLayout.Enabled && l.Enabled {
-			h.Refresh(widget.Open, "")
+			h.refreshSurface(widgetSurfaceHomepage, widget.Open, nil, "")
 		} else {
-			h.Refresh(widget.Interval, "")
+			h.refreshSurface(widgetSurfaceHomepage, widget.Interval, nil, "")
 			for _, c := range l.Instances {
 				if c.Snapshot == nil {
 					_, d, ok := h.declaration(c)
 					if ok && d.RefreshIntervalSeconds == 0 {
-						h.Refresh(widget.Open, c.Id)
+						h.refreshSurface(widgetSurfaceHomepage, widget.Open, map[string]bool{c.Id: true}, "")
 					}
 				}
 			}
-			h.refreshResized(resizedIDs)
+			h.refreshSurfaceResized(widgetSurfaceHomepage, resizedIDs)
 		}
 	}
 	return err
 }
 
-// invalidateRequestsLocked revokes previously claimed work before a new layout or visibility
-// policy takes effect. Generation checks also discard replies from uncooperative providers.
+// EditDesktop applies a desktop layout mutation against the latest stored layout.
+// Position, layer, lock, and auto-page edits stay presentation-only and never cancel or trigger RPCs.
+func (h *Widgets) EditDesktop(edit func(*widget.DesktopLayout) error) error {
+	if h.desktopStore == nil {
+		return errors.New("desktop widgets store is unavailable")
+	}
+	h.mu.Lock()
+	oldLayout := h.DesktopLayout()
+	l := oldLayout
+	l.Instances = slices.Clone(oldLayout.Instances)
+	for n := range l.Instances {
+		l.Instances[n].Settings = maps.Clone(l.Instances[n].Settings)
+		if l.Instances[n].Position != nil {
+			pos := *l.Instances[n].Position
+			l.Instances[n].Position = &pos
+		}
+	}
+	err := edit(&l)
+	presentationOnly := oldLayout.Enabled == l.Enabled && len(oldLayout.Instances) == len(l.Instances)
+	var resizedIDs []string
+	var needInitial []string
+	if err == nil {
+		if len(l.Instances) > widget.MaxDesktopCards {
+			err = errors.New("desktop widget layout is full")
+		}
+		ids := map[string]bool{}
+		for n := range l.Instances {
+			c := &l.Instances[n]
+			if c.Id == "" || ids[c.Id] || !c.SizePreset.Valid() || !c.Layer.Valid() || !c.AutoPage.Valid() || c.AutoPage == widget.AutoPageOnOpen {
+				err = errors.New("invalid desktop widget layout")
+				break
+			}
+			ids[c.Id] = true
+			c.SizePreset = c.SizePreset.Normalized()
+			c.Layer = c.Layer.Normalized()
+			w, _ := c.SizePreset.Dimensions()
+			c.Width = widget.DesktopVirtualWidth(w)
+			prev := oldLayout.Index(c.Id)
+			if prev < 0 {
+				presentationOnly = false
+				if c.Snapshot == nil {
+					needInitial = append(needInitial, c.Id)
+				}
+				continue
+			}
+			old := oldLayout.Instances[prev]
+			if !maps.Equal(old.Settings, c.Settings) || old.WidgetId != c.WidgetId || old.PluginId != c.PluginId {
+				c.Snapshot = nil
+				c.UpdatedAt = time.Time{}
+				presentationOnly = false
+				needInitial = append(needInitial, c.Id)
+			}
+			if old.AutoRefresh != c.AutoRefresh || old.Snapshot != c.Snapshot || !old.UpdatedAt.Equal(c.UpdatedAt) {
+				presentationOnly = false
+			}
+			if old.Width != c.Width && c.Snapshot != nil {
+				resizedIDs = append(resizedIDs, c.Id)
+			}
+		}
+	}
+	if err == nil {
+		err = h.desktopStore().SetLocal(l)
+	}
+	cb := h.desktopChanged
+	if err == nil && !presentationOnly {
+		h.invalidateDesktopRequestsLocked()
+		for _, old := range oldLayout.Instances {
+			if l.Index(old.Id) < 0 {
+				h.attempts.Delete(old.Id)
+			}
+		}
+		for _, c := range l.Instances {
+			if c.Snapshot == nil {
+				h.attempts.Delete(c.Id)
+				if !slices.Contains(needInitial, c.Id) {
+					needInitial = append(needInitial, c.Id)
+				}
+			}
+		}
+	}
+	desktopActive := l.Enabled && cb != nil
+	h.mu.Unlock()
+	if err == nil {
+		if cb != nil {
+			cb()
+		}
+		if presentationOnly {
+			if desktopActive {
+				h.refreshSurfaceResized(widgetSurfaceDesktop, resizedIDs)
+			}
+			return nil
+		}
+		if !desktopActive {
+			return nil
+		}
+		if !oldLayout.Enabled && l.Enabled {
+			h.refreshSurface(widgetSurfaceDesktop, widget.Open, nil, "")
+		} else {
+			h.refreshSurface(widgetSurfaceDesktop, widget.Interval, nil, "")
+			if len(needInitial) > 0 {
+				target := make(map[string]bool, len(needInitial))
+				for _, id := range needInitial {
+					target[id] = true
+				}
+				h.refreshSurface(widgetSurfaceDesktop, widget.Open, target, "")
+			}
+			h.refreshSurfaceResized(widgetSurfaceDesktop, resizedIDs)
+		}
+	}
+	return err
+}
+
+// invalidateRequestsLocked revokes previously claimed homepage work before a new layout or
+// visibility policy takes effect, leaving desktop requests and attempts untouched.
 func (h *Widgets) invalidateRequestsLocked() {
 	if h.cancelBatches != nil {
 		h.cancelBatches()
 	}
 	h.batchCtx, h.cancelBatches = context.WithCancel(util.NewTraceContext())
 	h.revision++
-	old := h.attempts
-	h.attempts = util.NewHashMap[string, widgetAttempt]()
 	for _, c := range h.Layout().Instances {
-		if a, ok := old.Load(c.Id); ok {
+		if a, ok := h.attempts.Load(c.Id); ok {
 			a.running = false
 			// A visibility transition can interrupt an explicitly requested refresh.
 			a.pendingManual = a.pendingManual || a.manualInFlight
 			a.manualInFlight = false
 			h.attempts.Store(c.Id, a)
 		}
+	}
+}
+
+// invalidateDesktopRequestsLocked revokes previously claimed desktop work without touching homepage state.
+func (h *Widgets) invalidateDesktopRequestsLocked() {
+	if h.cancelDesktopBatches != nil {
+		h.cancelDesktopBatches()
+	}
+	h.desktopBatchCtx, h.cancelDesktopBatches = context.WithCancel(util.NewTraceContext())
+	h.desktopRevision++
+	for _, c := range h.DesktopLayout().Instances {
+		if a, ok := h.attempts.Load(c.Id); ok {
+			a.running = false
+			a.pendingManual = a.pendingManual || a.manualInFlight
+			a.manualInFlight = false
+			h.attempts.Store(c.Id, a)
+		}
+	}
+}
+
+// ObserveDesktop registers the desktop widget host callback independently of the launcher homepage.
+func (h *Widgets) ObserveDesktop(changed func()) {
+	h.mu.Lock()
+	opened := changed != nil && h.desktopChanged == nil && h.DesktopLayout().Enabled
+	if changed == nil && h.desktopChanged != nil {
+		h.invalidateDesktopRequestsLocked()
+	}
+	h.desktopChanged = changed
+	h.mu.Unlock()
+	if opened {
+		h.refreshSurface(widgetSurfaceDesktop, widget.Open, nil, "")
 	}
 }
 
@@ -367,7 +581,7 @@ func (h *Widgets) Observe(visible bool, changed func()) {
 	h.changed = changed
 	h.mu.Unlock()
 	if opened {
-		h.Refresh(widget.Open, "")
+		h.refreshSurface(widgetSurfaceHomepage, widget.Open, nil, "")
 	}
 }
 
@@ -382,7 +596,7 @@ func (h *Widgets) ObservePreview(changed func()) {
 	h.previewChanged = changed
 	h.mu.Unlock()
 	if opened {
-		h.Refresh(widget.Open, "")
+		h.refreshSurface(widgetSurfaceHomepage, widget.Open, nil, "")
 	}
 }
 
@@ -426,22 +640,41 @@ func (h *Widgets) appendProcessWakeups(ctx context.Context, runs map[string][]Pr
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	layout := h.Layout()
-	if !layout.Enabled && h.previewChanged == nil {
-		return
+	if layout.Enabled || h.previewChanged != nil {
+		reason := h.refreshReasonLocked(widget.Interval)
+		for _, c := range layout.Instances {
+			i, d, ok := h.declaration(c)
+			if !ok {
+				continue
+			}
+			id := i.Metadata.Id
+			attempt, _ := h.attempts.Load(c.Id)
+			if _, eligible := runs[id]; !eligible || attempt.running {
+				continue
+			}
+			if at, ok := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason); ok {
+				runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
+			}
+		}
 	}
-	reason := h.refreshReasonLocked(widget.Interval)
-	for _, c := range layout.Instances {
-		i, d, ok := h.declaration(c)
-		if !ok {
-			continue
-		}
-		id := i.Metadata.Id
-		attempt, _ := h.attempts.Load(c.Id)
-		if _, eligible := runs[id]; !eligible || attempt.running {
-			continue
-		}
-		if at, ok := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason); ok {
-			runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
+	desktop := h.DesktopLayout()
+	if desktop.Enabled && h.desktopChanged != nil {
+		for _, c := range desktop.Instances {
+			if !c.AutoRefresh {
+				continue
+			}
+			i, d, ok := h.declaration(c.Instance)
+			if !ok || d.RefreshIntervalSeconds == 0 {
+				continue
+			}
+			id := i.Metadata.Id
+			attempt, _ := h.attempts.Load(c.Id)
+			if _, eligible := runs[id]; !eligible || attempt.running {
+				continue
+			}
+			if at, ok := attempt.refreshDeadline(c.Instance, d.RefreshIntervalSeconds, widget.Interval); ok {
+				runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
+			}
 		}
 	}
 }
@@ -477,42 +710,52 @@ func (h *Widgets) refreshResized(ids []string) {
 	h.refreshFiltered(widget.Resize, target, "", true)
 }
 
+func (h *Widgets) refreshSurfaceResized(surface widgetSurface, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	target := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		target[id] = true
+	}
+	h.refreshSurfaceFiltered(surface == widgetSurfaceHomepage, surface == widgetSurfaceDesktop, widget.Resize, target, "", surface == widgetSurfaceHomepage)
+}
+
 func (h *Widgets) refreshFiltered(reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool) {
+	h.refreshSurfaceFiltered(true, true, reason, ids, pluginID, visibleOnly)
+}
+
+func (h *Widgets) refreshSurface(surface widgetSurface, reason widget.Reason, ids map[string]bool, pluginID string) {
+	h.refreshSurfaceFiltered(surface == widgetSurfaceHomepage, surface == widgetSurfaceDesktop, reason, ids, pluginID, false)
+}
+
+func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool) {
 	h.mu.Lock()
-	l := h.Layout()
-	if (!l.Enabled && h.previewChanged == nil) || len(l.Instances) == 0 {
-		h.mu.Unlock()
-		return
-	}
-	if visibleOnly && !h.visible && h.previewChanged == nil {
-		h.mu.Unlock()
-		return
-	}
 	now := time.Now()
-	groups := map[*Instance][]widgetJob{}
+	groups := map[widgetBatchKey][]widgetJob{}
 	manual := reason == widget.Manual
 	resize := reason == widget.Resize
 	immediate := manual || resize
-	reason = h.refreshReasonLocked(reason)
-	for _, c := range l.Instances {
+
+	schedule := func(surface widgetSurface, c widget.Instance, jobReason widget.Reason, rev uint64) {
 		if len(ids) > 0 && !ids[c.Id] {
-			continue
+			return
 		}
 		if pluginID != "" && c.PluginId != pluginID {
-			continue
+			return
 		}
 		inst, d, ok := h.declaration(c)
 		if !ok || !widgetAvailable(inst) {
-			continue
+			return
 		}
 		attempt, _ := h.attempts.Load(c.Id)
-		deadline, eligible := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason)
+		deadline, eligible := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, jobReason)
 		if !eligible {
 			if manual {
 				attempt.pendingManual = true
 				h.attempts.Store(c.Id, attempt)
 			}
-			continue
+			return
 		}
 		if attempt.running {
 			if manual {
@@ -522,25 +765,62 @@ func (h *Widgets) refreshFiltered(reason widget.Reason, ids map[string]bool, plu
 				attempt.pendingResize = true
 				h.attempts.Store(c.Id, attempt)
 			}
-			continue
+			return
 		}
 		if !immediate && !attempt.pendingManual && !attempt.pendingResize && now.Before(deadline) {
-			continue
+			return
 		}
 		attempt.manualInFlight = manual || attempt.pendingManual
 		attempt.pendingManual = false
 		attempt.pendingResize = false
 		attempt.running = true
 		h.attempts.Store(c.Id, attempt)
-		groups[inst] = append(groups[inst], widgetJob{c, d, h.revision})
+		key := widgetBatchKey{inst: inst, surface: surface, reason: jobReason}
+		groups[key] = append(groups[key], widgetJob{instance: c, declaration: d, surface: surface, revision: rev})
+	}
+
+	if includeHome {
+		l := h.Layout()
+		if (l.Enabled || h.previewChanged != nil) && len(l.Instances) > 0 && (!visibleOnly || h.visible || h.previewChanged != nil) {
+			homeReason := h.refreshReasonLocked(reason)
+			for _, c := range l.Instances {
+				schedule(widgetSurfaceHomepage, c, homeReason, h.revision)
+			}
+		}
+	}
+	if includeDesktop {
+		dl := h.DesktopLayout()
+		if dl.Enabled && h.desktopChanged != nil && len(dl.Instances) > 0 {
+			for _, c := range dl.Instances {
+				if reason == widget.Interval && !c.AutoRefresh {
+					continue
+				}
+				schedule(widgetSurfaceDesktop, c.Instance, reason, h.desktopRevision)
+			}
+		}
+	}
+
+	if len(groups) == 0 {
+		h.mu.Unlock()
+		return
 	}
 	if h.batchCtx == nil {
 		h.batchCtx, h.cancelBatches = context.WithCancel(util.NewTraceContext())
 	}
-	parent := h.batchCtx
+	if h.desktopBatchCtx == nil {
+		h.desktopBatchCtx, h.cancelDesktopBatches = context.WithCancel(util.NewTraceContext())
+	}
+	homeParent := h.batchCtx
+	desktopParent := h.desktopBatchCtx
 	h.mu.Unlock()
-	for inst, jobs := range groups {
-		util.Go(util.NewTraceContext(), "refresh widgets", func() { h.refreshGroup(parent, inst, jobs, reason) })
+	for key, jobs := range groups {
+		parent := homeParent
+		if key.surface == widgetSurfaceDesktop {
+			parent = desktopParent
+		}
+		k := key
+		j := jobs
+		util.Go(util.NewTraceContext(), "refresh widgets", func() { h.refreshGroup(parent, k.inst, k.surface, j, k.reason) })
 	}
 }
 
@@ -681,8 +961,8 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 	return s
 }
 
-// refreshGroup acquires one process lease for every due instance owned by this plugin.
-func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widgetJob, reason widget.Reason) {
+// refreshGroup acquires one process lease for every due instance owned by this plugin and surface.
+func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widgetSurface, jobs []widgetJob, reason widget.Reason) {
 	ctx, cancel := context.WithTimeout(parent, h.manager.dynamicSnapshotRefreshTimeout(i))
 	defer cancel()
 	if h.manager.lifecycle.stopCtx != nil {
@@ -751,12 +1031,23 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		}
 	}
 	h.mu.Lock()
-	if jobs[0].revision != h.revision {
+	expectedRev := h.revision
+	if surface == widgetSurfaceDesktop {
+		expectedRev = h.desktopRevision
+	}
+	if jobs[0].revision != expectedRev {
 		h.mu.Unlock()
 		return
 	}
-	l := h.Layout()
-	l.Instances = slices.Clone(l.Instances)
+	var homeLayout widget.Layout
+	var desktopLayout widget.DesktopLayout
+	if surface == widgetSurfaceDesktop {
+		desktopLayout = h.DesktopLayout()
+		desktopLayout.Instances = slices.Clone(desktopLayout.Instances)
+	} else {
+		homeLayout = h.Layout()
+		homeLayout.Instances = slices.Clone(homeLayout.Instances)
+	}
 	updated := false
 	var repeatManual []string
 	var repeatResize []string
@@ -782,21 +1073,41 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		attempt.next = now.Add(min(time.Minute*5, time.Second*10<<min(attempt.failures-1, 5)))
 		fresh := accepted[j.instance.Id]
 		if canCommit && fresh != nil {
-			n := slices.IndexFunc(l.Instances, func(c widget.Instance) bool { return c.Id == j.instance.Id })
-			if n >= 0 {
-				l.Instances[n].Snapshot = fresh
-				l.Instances[n].UpdatedAt = now
-				updated = true
-				attempt = widgetAttempt{}
+			if surface == widgetSurfaceDesktop {
+				n := slices.IndexFunc(desktopLayout.Instances, func(c widget.DesktopInstance) bool { return c.Id == j.instance.Id })
+				if n >= 0 {
+					desktopLayout.Instances[n].Snapshot = fresh
+					desktopLayout.Instances[n].UpdatedAt = now
+					updated = true
+					attempt = widgetAttempt{}
+				}
+			} else {
+				n := slices.IndexFunc(homeLayout.Instances, func(c widget.Instance) bool { return c.Id == j.instance.Id })
+				if n >= 0 {
+					homeLayout.Instances[n].Snapshot = fresh
+					homeLayout.Instances[n].UpdatedAt = now
+					updated = true
+					attempt = widgetAttempt{}
+				}
 			}
 		}
 		h.attempts.Store(j.instance.Id, attempt)
 	}
-	if updated {
-		err = h.store().Set(l)
+	var cb func()
+	visible := false
+	if surface == widgetSurfaceDesktop {
+		if updated && h.desktopStore != nil {
+			err = h.desktopStore().SetLocal(desktopLayout)
+		}
+		cb = h.desktopChanged
+		visible = desktopLayout.Enabled && cb != nil
+	} else {
+		if updated {
+			err = h.store().SetLocal(homeLayout)
+		}
+		cb = h.notifyObserversLocked()
+		visible = h.visible || h.previewChanged != nil
 	}
-	cb := h.notifyObserversLocked()
-	visible := h.visible || h.previewChanged != nil
 	h.mu.Unlock()
 	if err != nil {
 		util.GetLogger().Warn(ctx, "widget refresh failed: "+diagnostic.ErrorKind(err))
@@ -805,74 +1116,112 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		cb()
 	}
 	for _, id := range repeatManual {
-		h.Refresh(widget.Manual, id)
+		h.refreshSurface(surface, widget.Manual, map[string]bool{id: true}, "")
 	}
-	h.refreshResized(repeatResize)
+	if len(repeatResize) > 0 {
+		target := make(map[string]bool, len(repeatResize))
+		for _, id := range repeatResize {
+			target[id] = true
+		}
+		h.refreshSurface(surface, widget.Resize, target, "")
+	}
 }
 
-// RunAction resolves a stable action against the latest snapshot before waking its provider.
+func (h *Widgets) findActionTargetLocked(id, action string) (widgetSurface, widget.Instance, bool) {
+	home := h.Layout()
+	if home.Enabled {
+		for _, c := range home.Instances {
+			if c.Id == id && c.Snapshot != nil && slices.ContainsFunc(c.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action }) {
+				return widgetSurfaceHomepage, c, true
+			}
+		}
+	}
+	desktop := h.DesktopLayout()
+	if desktop.Enabled {
+		for _, c := range desktop.Instances {
+			if c.Id == id && c.Snapshot != nil && slices.ContainsFunc(c.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action }) {
+				return widgetSurfaceDesktop, c.Instance, true
+			}
+		}
+	}
+	return widgetSurfaceHomepage, widget.Instance{}, false
+}
+
+// RunAction resolves a stable action against either enabled surface before waking its provider.
 func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 	h.mu.Lock()
-	l := h.Layout()
+	surface, c, found := h.findActionTargetLocked(id, action)
+	homeEnabled := h.Layout().Enabled
+	desktopEnabled := h.DesktopLayout().Enabled
 	h.mu.Unlock()
-	if !l.Enabled {
-		return errors.New("widgets are disabled")
+	if !found {
+		if !homeEnabled && !desktopEnabled {
+			return errors.New("widgets are disabled")
+		}
+		return errors.New("widget action is unavailable")
 	}
-	for _, c := range l.Instances {
-		if c.Id != id || c.Snapshot == nil || !slices.ContainsFunc(c.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action }) {
-			continue
+	i, d, ok := h.declaration(c)
+	if !ok || !widgetAvailable(i) {
+		return errors.New("widget action is unavailable")
+	}
+	done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
+	if err != nil {
+		return err
+	}
+	defer h.manager.retireIdleOnDemandPlugin(ctx, i)
+	defer done()
+	if err = i.WaitInit(ctx); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	// Hiding the homepage revokes snapshot work, but the user's action still belongs to this instance.
+	var target widget.Instance
+	current := false
+	if surface == widgetSurfaceDesktop {
+		latest := h.DesktopLayout()
+		if index := latest.Index(id); latest.Enabled && index >= 0 {
+			target = latest.Instances[index].Instance
+			current = true
 		}
-		i, d, ok := h.declaration(c)
-		if !ok || !widgetAvailable(i) {
-			break
-		}
-		done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
-		if err != nil {
-			return err
-		}
-		defer h.manager.retireIdleOnDemandPlugin(ctx, i)
-		defer done()
-		if err = i.WaitInit(ctx); err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		h.mu.Lock()
-		// Hiding the homepage revokes snapshot work, but the user's action still belongs to this instance.
+	} else {
 		latest := h.Layout()
-		index := latest.Index(id)
-		current := latest.Enabled && index >= 0 && h.manager.GetPluginInstanceById(c.PluginId) == i && widgetAvailable(i) && !pluginInstanceDisabled(i)
-		if current {
-			target := latest.Instances[index]
-			current = target.PluginId == c.PluginId && target.WidgetId == c.WidgetId && maps.Equal(target.Settings, c.Settings) &&
-				target.Snapshot != nil && slices.ContainsFunc(target.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action })
+		if index := latest.Index(id); latest.Enabled && index >= 0 {
+			target = latest.Instances[index]
+			current = true
 		}
-		h.mu.Unlock()
-		if !current {
-			break
-		}
-		p, ok := i.Implementation().(WidgetActionProvider)
-		if !ok {
-			break
-		}
-		result, err := p.RunWidgetAction(ctx, widget.RunWidgetActionOption{Request: widgetRequest(c, d), ActionId: action})
-		if err != nil {
-			return err
-		}
-		// A provider can reject a cached action when the session it referred to has already ended.
-		// Refresh all pinned cards owned by this plugin so sibling cards (e.g. a media card and a
-		// favorites list) stay consistent after an action.
-		h.refreshFiltered(widget.Manual, nil, c.PluginId, false)
-		if !result.Success {
-			break
-		}
-		return nil
 	}
-	return errors.New("widget action is unavailable")
+	current = current && h.manager.GetPluginInstanceById(c.PluginId) == i && widgetAvailable(i) && !pluginInstanceDisabled(i) &&
+		target.PluginId == c.PluginId && target.WidgetId == c.WidgetId && maps.Equal(target.Settings, c.Settings) &&
+		target.Snapshot != nil && slices.ContainsFunc(target.Snapshot.Actions, func(a widget.Action) bool { return a.Id == action })
+	h.mu.Unlock()
+	if !current {
+		return errors.New("widget action is unavailable")
+	}
+	p, ok := i.Implementation().(WidgetActionProvider)
+	if !ok {
+		return errors.New("widget action is unavailable")
+	}
+	if surface == widgetSurfaceDesktop {
+		endDesktopAction := h.beginDesktopAction(c.PluginId)
+		defer endDesktopAction()
+	}
+	result, err := p.RunWidgetAction(ctx, widget.RunWidgetActionOption{Request: widgetRequest(c, d), ActionId: action})
+	if err != nil {
+		return err
+	}
+	// A provider can reject a cached action when the session it referred to has already ended.
+	// Refresh eligible pinned cards owned by this plugin on both surfaces so sibling cards stay consistent.
+	h.refreshFiltered(widget.Manual, nil, c.PluginId, false)
+	if !result.Success {
+		return errors.New("widget action is unavailable")
+	}
+	return nil
 }
 
-// widgetCatalogChanged removes disabled or uninstalled cards from an already open homepage.
+// widgetCatalogChanged removes disabled or uninstalled cards from open homepage and desktop surfaces.
 func (m *Manager) widgetCatalogChanged(pluginID string) {
 	h := m.Widgets
 	if h == nil {
@@ -880,19 +1229,21 @@ func (m *Manager) widgetCatalogChanged(pluginID string) {
 	}
 	h.mu.Lock()
 	cb := h.previewChanged
-	if cb == nil && h.changed == nil {
-		h.mu.Unlock()
-		return
-	}
-	pinned := slices.ContainsFunc(h.Layout().Instances, func(c widget.Instance) bool { return c.PluginId == pluginID })
-	if pinned {
+	desktopCB := h.desktopChanged
+	homePinned := (h.changed != nil || h.previewChanged != nil) && slices.ContainsFunc(h.Layout().Instances, func(c widget.Instance) bool { return c.PluginId == pluginID })
+	desktopPinned := desktopCB != nil && slices.ContainsFunc(h.DesktopLayout().Instances, func(c widget.DesktopInstance) bool { return c.PluginId == pluginID })
+	if homePinned {
 		cb = h.notifyObserversLocked()
 	}
 	h.mu.Unlock()
 	if cb != nil {
 		cb()
-		if pinned {
-			h.Refresh(widget.Open, "")
+		if homePinned {
+			h.refreshSurface(widgetSurfaceHomepage, widget.Open, nil, "")
 		}
+	}
+	if desktopPinned && desktopCB != nil {
+		desktopCB()
+		h.refreshSurface(widgetSurfaceDesktop, widget.Open, nil, "")
 	}
 }

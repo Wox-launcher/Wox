@@ -1,0 +1,390 @@
+package desktopwidget
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	widgetmodel "wox/common/widget"
+	"wox/plugin"
+	component "wox/ui/launcher/component"
+	ui "wox/ui/runtime"
+	"wox/util/screen"
+)
+
+type fakeWidgetsService struct {
+	desktop widgetmodel.DesktopLayout
+	catalog []plugin.WidgetCandidate
+	cb      func()
+}
+
+func (f *fakeWidgetsService) Layout() widgetmodel.Layout               { return widgetmodel.Layout{} }
+func (f *fakeWidgetsService) DesktopLayout() widgetmodel.DesktopLayout { return f.desktop }
+func (f *fakeWidgetsService) Catalog(context.Context) []plugin.WidgetCandidate {
+	return f.catalog
+}
+func (f *fakeWidgetsService) Failed(string) bool                         { return false }
+func (f *fakeWidgetsService) LastError(string) string                    { return "" }
+func (f *fakeWidgetsService) Edit(func(*widgetmodel.Layout) error) error { return nil }
+func (f *fakeWidgetsService) EditDesktop(fn func(*widgetmodel.DesktopLayout) error) error {
+	if err := fn(&f.desktop); err != nil {
+		return err
+	}
+	if f.cb != nil {
+		f.cb()
+	}
+	return nil
+}
+func (f *fakeWidgetsService) Observe(bool, func())                            {}
+func (f *fakeWidgetsService) ObservePreview(func())                           {}
+func (f *fakeWidgetsService) ObserveDesktop(cb func())                        { f.cb = cb }
+func (f *fakeWidgetsService) Refresh(widgetmodel.Reason, string)              {}
+func (f *fakeWidgetsService) RunAction(context.Context, string, string) error { return nil }
+
+func TestControllerZeroCardsNoTimersAndFlushOnDispose(t *testing.T) {
+	svc := &fakeWidgetsService{desktop: widgetmodel.DesktopLayout{Enabled: true}}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{Theme: component.Theme{}, DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	c.Start()
+	require.Equal(t, 0, c.WindowCount())
+	require.Nil(t, c.autoPageTimer)
+
+	// Pinning and duplicating clone settings without leaking snapshots.
+	require.NoError(t, c.PinFromHomepage(widgetmodel.Instance{
+		Id: "home-1", PluginId: "p1", WidgetId: "w1",
+		Settings: map[string]string{"city": "Tokyo"},
+		Snapshot: &widgetmodel.Snapshot{InstanceId: "home-1"},
+	}, true))
+	require.Len(t, svc.desktop.Instances, 1)
+	id1 := svc.desktop.Instances[0].Id
+	require.NotEqual(t, "home-1", id1)
+	require.Nil(t, svc.desktop.Instances[0].Snapshot)
+	require.True(t, svc.desktop.Instances[0].AutoRefresh)
+
+	require.NoError(t, c.Duplicate(id1))
+	require.Len(t, svc.desktop.Instances, 2)
+	id2 := svc.desktop.Instances[1].Id
+	require.NotEqual(t, id1, id2)
+
+	// Pending debounced position flushes synchronously on window close / dispose.
+	w := &desktopWindow{
+		controller:      c,
+		id:              id1,
+		pendingPos:      &widgetmodel.DesktopPosition{X: 222, Y: 333, DisplayID: "d1"},
+		pendingPosTimer: time.NewTimer(time.Hour),
+	}
+	c.windows[id1] = w
+	c.Dispose()
+	require.Equal(t, 0, c.WindowCount())
+	require.Nil(t, svc.cb)
+	require.NotNil(t, svc.desktop.Instances[0].Position)
+	require.Equal(t, 222.0, svc.desktop.Instances[0].Position.X)
+	require.Equal(t, 333.0, svc.desktop.Instances[0].Position.Y)
+}
+
+func TestDesktopWindowDirtyTrackingAndOcclusionPausesAutoPage(t *testing.T) {
+	c := NewController(Deps{
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	snap1 := &widgetmodel.Snapshot{InstanceId: "a", Items: make([]widgetmodel.Item, 10)}
+	w1 := &desktopWindow{
+		controller:   c,
+		id:           "a",
+		densityScale: 1,
+		instance: widgetmodel.DesktopInstance{
+			Instance:   widgetmodel.Instance{Id: "a", Snapshot: snap1, AutoPage: widgetmodel.AutoPage5s},
+			SizePreset: widgetmodel.DesktopSizeMedium,
+			Layer:      widgetmodel.DesktopLayerDesktop,
+		},
+		decl: widgetmodel.Declaration{Template: widgetmodel.List},
+	}
+	w1.repaginate()
+	c.windows["a"] = w1
+	c.reconcileAutoPageSchedule()
+	require.NotNil(t, c.autoPageTimer)
+
+	// Occluding the only timed card must leave zero active auto-page timers.
+	w1.onOcclusionChanged(true)
+	require.Nil(t, c.autoPageTimer)
+
+	// Un-occluding rearms the timer.
+	w1.onOcclusionChanged(false)
+	require.NotNil(t, c.autoPageTimer)
+
+	// Identical snapshot/props are not reported dirty.
+	require.False(t, w1.update(w1.instance, w1.decl, nil, false, 0, 0, ThemeSnapshot{DensityScale: 1}))
+
+	// Changing a snapshot marks only this window dirty.
+	updated := w1.instance
+	updated.Snapshot = &widgetmodel.Snapshot{InstanceId: "a", Items: make([]widgetmodel.Item, 10)}
+	require.True(t, w1.update(updated, w1.decl, nil, false, 0, 0, ThemeSnapshot{DensityScale: 1}))
+
+	c.stopAutoPageTimer()
+}
+
+func TestResetPositionCancelsPendingDragAndMovesWindow(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{{
+				Instance:   widgetmodel.Instance{Id: "desk-1", PluginId: "p1", WidgetId: "w1"},
+				SizePreset: widgetmodel.DesktopSizeMedium,
+				Position:   &widgetmodel.DesktopPosition{X: 100, Y: 100, DisplayID: "d1"},
+			}},
+		},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	moved := 0
+	invalidated := 0
+	w := &desktopWindow{
+		controller:      c,
+		id:              "desk-1",
+		instance:        svc.desktop.Instances[0],
+		pendingPos:      &widgetmodel.DesktopPosition{X: 999, Y: 999, DisplayID: "stale"},
+		pendingPosTimer: time.NewTimer(time.Hour),
+		setBoundsFn:     func(ui.Rect, screen.Display) { moved++ },
+		invalidateFn:    func() { invalidated++ },
+	}
+	c.windows["desk-1"] = w
+
+	require.NoError(t, c.ResetPosition("desk-1"))
+	require.Nil(t, svc.desktop.Instances[0].Position)
+	require.Nil(t, w.pendingPos)
+	require.Nil(t, w.pendingPosTimer)
+	require.Equal(t, 1, moved)
+	require.Equal(t, 1, invalidated)
+}
+
+func TestInvalidatePendingImagesTargetsOnlyUnresolvedWindows(t *testing.T) {
+	c := NewController(Deps{
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+		Image: func(src string, _ int, _ ui.Color) *ui.Image {
+			if src == "pending.png" {
+				return nil
+			}
+			return &ui.Image{}
+		},
+	})
+	c.started = true
+
+	var loadedInv, pendingInv int
+	wLoaded := &desktopWindow{
+		controller: c, id: "loaded",
+		decl:         widgetmodel.Declaration{Template: widgetmodel.Status, Icon: "ready.png"},
+		instance:     widgetmodel.DesktopInstance{Instance: widgetmodel.Instance{Id: "loaded", Snapshot: &widgetmodel.Snapshot{InstanceId: "loaded", Status: &widgetmodel.StatusData{Title: "OK"}}}},
+		invalidateFn: func() { loadedInv++ },
+	}
+	wPending := &desktopWindow{
+		controller: c, id: "pending",
+		decl:         widgetmodel.Declaration{Template: widgetmodel.Status, Icon: "pending.png"},
+		instance:     widgetmodel.DesktopInstance{Instance: widgetmodel.Instance{Id: "pending", Snapshot: &widgetmodel.Snapshot{InstanceId: "pending", Status: &widgetmodel.StatusData{Title: "OK"}}}},
+		invalidateFn: func() { pendingInv++ },
+	}
+	c.windows["loaded"] = wLoaded
+	c.windows["pending"] = wPending
+
+	frame := ui.FrameInfo{Size: ui.Size{Width: 360, Height: 180}, PixelSize: ui.PixelSize{Width: 720, Height: 360}, Scale: 2}
+	_ = wLoaded.build(frame)
+	_ = wPending.build(frame)
+	require.False(t, wLoaded.pendingImages)
+	require.True(t, wPending.pendingImages)
+
+	c.InvalidatePendingImages()
+	require.Equal(t, 0, loadedInv, "window with all images loaded must not be invalidated")
+	require.Equal(t, 1, pendingInv, "window with pending image must be invalidated")
+}
+
+func TestDesktopCardSurfaceHighOpacityThemeBacking(t *testing.T) {
+	theme := component.Theme{
+		Background:       ui.Color{R: 0x20, G: 0x24, B: 0x30, A: 100},
+		WidgetBackground: ui.Color{R: 0x40, G: 0x48, B: 0x60, A: 20},
+	}
+	bg, hoverBg, border := desktopCardSurface(theme, true)
+	require.Equal(t, uint8(232), bg.A)
+	require.Equal(t, uint8(240), hoverBg.A)
+	require.Equal(t, ui.Color{R: 255, G: 255, B: 255, A: 28}, border)
+	// Theme blue channel stays stronger than red channel after compositing.
+	require.Greater(t, bg.B, bg.R)
+
+	_, _, lightBorder := desktopCardSurface(theme, false)
+	require.Equal(t, ui.Color{R: 0, G: 0, B: 0, A: 24}, lightBorder)
+}
+
+func TestMenuMetricsExactHeightAndScrollCap(t *testing.T) {
+	theme := component.ControlTheme{DensityScale: 1}
+	padY := theme.Scaled(menuPad)
+	rowH := theme.Scaled(component.SettingsControlHeight)
+
+	h, scrollable := menuMetrics(10, theme, 900)
+	require.False(t, scrollable)
+	require.Equal(t, 2*padY+10*rowH, h)
+
+	h, scrollable = menuMetrics(20, theme, 900)
+	require.True(t, scrollable)
+	require.Equal(t, theme.Scaled(menuMaxH), h)
+
+	h, scrollable = menuMetrics(10, theme, 260)
+	require.True(t, scrollable)
+	require.Equal(t, float32(260-32), h)
+}
+
+func TestDragSnapAppliesOnDropAndAltBypasses(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{
+				{Instance: widgetmodel.Instance{Id: "anchor", PluginId: "p1", WidgetId: "w1"}, SizePreset: widgetmodel.DesktopSizeSmall},
+				{Instance: widgetmodel.Instance{Id: "moving", PluginId: "p1", WidgetId: "w1"}, SizePreset: widgetmodel.DesktopSizeSmall},
+			},
+		},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	// Disable native overlay creation in headless unit tests.
+	c.openWindowFn = func(*desktopWindow, ui.Rect, screen.Display, ThemeSnapshot) error { return nil }
+
+	anchorRect := ui.Rect{X: 100, Y: 100, Width: 240, Height: 120}
+	movingRect := ui.Rect{X: 108, Y: 238, Width: 240, Height: 120} // 8px from left align, 6px from 12px gap (232)
+	var snappedTo ui.Rect
+	setCalls := 0
+
+	wAnchor := &desktopWindow{
+		controller: c,
+		id:         "anchor",
+		instance:   svc.desktop.Instances[0],
+		boundsFn:   func() (ui.Rect, error) { return anchorRect, nil },
+	}
+	wMoving := &desktopWindow{
+		controller: c,
+		id:         "moving",
+		instance:   svc.desktop.Instances[1],
+		boundsFn:   func() (ui.Rect, error) { return movingRect, nil },
+		setBoundsFn: func(r ui.Rect, _ screen.Display) {
+			snappedTo = r
+			movingRect = r
+			setCalls++
+		},
+	}
+	c.windows["anchor"] = wAnchor
+	c.windows["moving"] = wMoving
+
+	// Normal drag snaps on drop to left-aligned (100) with 12px vertical gap (232) and persists immediately.
+	c.beginDrag(wMoving, false)
+	require.True(t, wMoving.dragging)
+	c.updateDrag(wMoving, movingRect)
+	c.endDrag(wMoving)
+	require.False(t, wMoving.dragging)
+	require.Nil(t, c.drag)
+	require.Equal(t, 1, setCalls)
+	require.Equal(t, float32(100), snappedTo.X)
+	require.Equal(t, float32(232), snappedTo.Y)
+	require.NotNil(t, svc.desktop.Instances[1].Position)
+	require.Equal(t, 100.0, svc.desktop.Instances[1].Position.X)
+	require.Equal(t, 232.0, svc.desktop.Instances[1].Position.Y)
+
+	// Alt/Option bypass disables snapping and saves raw dropped position.
+	movingRect = ui.Rect{X: 108, Y: 238, Width: 240, Height: 120}
+	c.beginDrag(wMoving, true)
+	c.updateDrag(wMoving, movingRect)
+	c.endDrag(wMoving)
+	require.Equal(t, 1, setCalls, "bypass drag must not snap window bounds")
+	require.Equal(t, 108.0, svc.desktop.Instances[1].Position.X)
+	require.Equal(t, 238.0, svc.desktop.Instances[1].Position.Y)
+}
+
+func TestPointerDragMagneticSnapAndMidDragAltToggle(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{
+				{Instance: widgetmodel.Instance{Id: "anchor", PluginId: "p1", WidgetId: "w1"}, SizePreset: widgetmodel.DesktopSizeSmall},
+				{Instance: widgetmodel.Instance{Id: "moving", PluginId: "p1", WidgetId: "w1"}, SizePreset: widgetmodel.DesktopSizeSmall},
+			},
+		},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	// Disable native overlay creation in headless unit tests.
+	c.openWindowFn = func(*desktopWindow, ui.Rect, screen.Display, ThemeSnapshot) error { return nil }
+
+	anchorRect := ui.Rect{X: 100, Y: 100, Width: 240, Height: 120}
+	movingRect := ui.Rect{X: 400, Y: 400, Width: 240, Height: 120}
+
+	wAnchor := &desktopWindow{
+		controller: c,
+		id:         "anchor",
+		instance:   svc.desktop.Instances[0],
+		boundsFn:   func() (ui.Rect, error) { return anchorRect, nil },
+	}
+	wMoving := &desktopWindow{
+		controller: c,
+		id:         "moving",
+		instance:   svc.desktop.Instances[1],
+		boundsFn:   func() (ui.Rect, error) { return movingRect, nil },
+		setBoundsFn: func(r ui.Rect, _ screen.Display) {
+			movingRect = r
+		},
+	}
+	c.windows["anchor"] = wAnchor
+	c.windows["moving"] = wMoving
+
+	// Grab at (50, 40) inside moving card (cursor at 450, 440).
+	c.beginPointerDrag(wMoving, ui.Point{X: 450, Y: 440}, false)
+	require.True(t, wMoving.dragging)
+	require.True(t, wMoving.pointerDragging)
+	require.NotNil(t, c.drag)
+
+	// Move raw origin to (108, 238) -> cursor at (158, 278).
+	// Within threshold of anchor left edge (100) and 12px vertical gap (232).
+	c.updatePointerDrag(wMoving, ui.Point{X: 158, Y: 278}, false)
+	require.Equal(t, float32(100), movingRect.X)
+	require.Equal(t, float32(232), movingRect.Y)
+	require.NotEmpty(t, c.drag.lastResult.Guides)
+
+	// Hold Alt/Option mid-drag -> jumps to raw unsnapped frame and clears guides.
+	c.updatePointerDrag(wMoving, ui.Point{X: 158, Y: 278}, true)
+	require.Equal(t, float32(108), movingRect.X)
+	require.Equal(t, float32(238), movingRect.Y)
+	require.Empty(t, c.drag.lastResult.Guides)
+
+	// Release Alt/Option mid-drag -> snaps back magnetically.
+	c.updatePointerDrag(wMoving, ui.Point{X: 158, Y: 278}, false)
+	require.Equal(t, float32(100), movingRect.X)
+	require.Equal(t, float32(232), movingRect.Y)
+	require.NotEmpty(t, c.drag.lastResult.Guides)
+
+	// Drop persists the snapped position immediately and resets drag flags.
+	c.endDrag(wMoving)
+	require.False(t, wMoving.dragging)
+	require.False(t, wMoving.pointerDragging)
+	require.Nil(t, c.drag)
+	require.NotNil(t, svc.desktop.Instances[1].Position)
+	require.Equal(t, 100.0, svc.desktop.Instances[1].Position.X)
+	require.Equal(t, 232.0, svc.desktop.Instances[1].Position.Y)
+}

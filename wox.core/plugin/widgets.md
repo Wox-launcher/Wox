@@ -1,6 +1,10 @@
 # Widgets
 
-A plugin can publish several widget definitions. Users can add widget instances to their homepage from **Settings → UI → Homepage → Manage widgets**. Wox stores the layout, instance settings, background permissions and last successful snapshots on the current device. Each row has twelve columns and holds up to four cards. The homepage holds up to five rows and twenty cards. Adding cards fills rows automatically. In the editor, drag a card onto **Drop in a new row** to start a separate row before the current row fills. Empty rows collapse.
+A plugin can publish several widget definitions. Users can add widget instances to their homepage from **Settings → UI → Homepage → Manage widgets**. Cloud Sync shares the homepage layout as one setting, including the enabled state, row order, widths, instance IDs, background refresh and auto-page preferences. The most recent layout edit wins. Each device keeps its own last successful snapshots and refresh timestamps. Refreshes do not generate sync changes.
+
+Cloud Sync includes declared, non-platform-specific textbox, select and checkbox values unless the plugin is excluded from sync. Keep credentials out of widget textboxes. A missing or disabled plugin keeps its slot in Settings. The homepage hides unavailable cards and shares their space among visible cards in the same row. The saved layout remains intact until the user edits it, and cards return when their providers become available.
+
+Each row has twelve columns and holds up to four cards. The homepage holds up to five rows and twenty cards. Adding cards fills rows automatically. In the editor, drag a card onto **Drop in a new row** to start a separate row before the current row fills. Empty rows collapse.
 
 **Show frequent results** is on by default and syncs across devices. When enabled, **Maximum frequent results** lets you choose how many results appear on the homepage, from 1 to 10 (default 8). Turn off **Show frequent results** for a widget-only homepage. Frequently used and manually added results return when you enable it again. Both homepage switches can be turned off for a search-box-only start.
 
@@ -205,3 +209,20 @@ On a selected card, each actionable item shows the shortcut for its first action
 Set `HideShortcutBadges` to `true` in a widget declaration to hide the shortcuts on the card. They still work and remain visible in the Actions panel.
 
 For a position across all visible cards use ⌥⌘ plus the digit on macOS or Ctrl+Shift plus the digit on Windows and Linux. Zero addresses position ten. A selected media card uses Space or ⌘/Ctrl+P for play/pause, and Alt/Option+← or → for previous/next.
+
+## Desktop pinned widgets
+
+In addition to the homepage strip, users can pin independent single-card widgets directly onto the desktop from **Settings → UI → Homepage → Manage widgets → Desktop**, or by selecting **Pin to desktop** in any homepage widget's Actions panel. Desktop widgets are stored locally per device and managed independently from homepage widgets.
+
+Each desktop widget uses one of four fixed logical size presets:
+
+| Preset | Logical size | Virtual `Width` (`3..12`) | List rows (no header / with header) |
+| --- | --- | ---: | ---: |
+| Small (default) | `240 × 120` | 4 | 3 / 2 |
+| Medium | `360 × 180` | 6 | 5 / 4 |
+| Large | `360 × 340` | 6 | 9 / 8 |
+| Extra Large Tall | `360 × 532` | 6 | 12 / 12 |
+
+Existing plugins work on the desktop without changes: Wox maps the preset's logical width onto `Request.Width`, shares the same snapshot validation and action execution pipeline, and isolates homepage and desktop refresh lifecycles so hiding the launcher never cancels an in-flight desktop update.
+
+Right-click a desktop widget to access plugin actions, **Refresh**, page navigation, **Size**, **Always on top**, **Lock position**, **Widget settings**, **Duplicate widget**, and **Remove from desktop**. Desktop widgets sit on the desktop layer without stealing focus by default, and pause live clock and auto-page timers while occluded. On Linux, Wayland layer-shell compositors (Hyprland, wlroots, KDE Plasma, COSMIC) place desktop widgets on the bottom layer (`TOP` when pinned), and X11 uses `keep_below` / `stick`; on GNOME Wayland (without `layer-shell`), positioning is best-effort because Mutter may ignore client window moves.

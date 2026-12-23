@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"math"

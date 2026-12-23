@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"math"
@@ -8,13 +8,13 @@ import (
 	"wox/ui/widget"
 )
 
-type cardPagerProps struct {
-	pages, index int
-	step         func(int)
-	child        widget.Widget
+type CardPagerProps struct {
+	Pages, Index int
+	Step         func(int)
+	Child        widget.Widget
 }
 
-type cardPagerState struct {
+type CardPagerState struct {
 	last           time.Time
 	travel         float64 // signed distance accumulated toward the next turn
 	wheelRemainder float64
@@ -27,35 +27,35 @@ func widgetScrollPager(p WidgetCardProps, child widget.Widget) widget.Widget {
 	if p.Pages.Count() <= 1 || p.OnScrollPage == nil {
 		return child
 	}
-	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: cardPagerProps{pages: p.Pages.Count(), index: p.Pages.Index, step: p.OnScrollPage, child: child},
-		Type: (*cardPagerState)(nil), CreateState: func() widget.State { return &cardPagerState{} }}
+	return widget.Stateful{Key: widget.Key("widget-scroll-pages-" + p.Instance.Id), Widget: CardPagerProps{Pages: p.Pages.Count(), Index: p.Pages.Index, Step: p.OnScrollPage, Child: child},
+		Type: (*CardPagerState)(nil), CreateState: func() widget.State { return &CardPagerState{} }}
 }
 
-func (*cardPagerState) InitState(widget.StateContext, any)            {}
-func (*cardPagerState) DidUpdateWidget(widget.StateContext, any, any) {}
-func (*cardPagerState) Dispose()                                      {}
+func (*CardPagerState) InitState(widget.StateContext, any)            {}
+func (*CardPagerState) DidUpdateWidget(widget.StateContext, any, any) {}
+func (*CardPagerState) Dispose()                                      {}
 
-func (s *cardPagerState) Build(_ widget.StateContext, raw any) widget.Widget {
-	p := raw.(cardPagerProps)
-	return widget.Gesture{OnScrollEvent: func(event ui.PointerEvent) bool { return s.scroll(p, event, time.Now()) }, Child: p.child}
+func (s *CardPagerState) Build(_ widget.StateContext, raw any) widget.Widget {
+	p := raw.(CardPagerProps)
+	return widget.Gesture{OnScrollEvent: func(event ui.PointerEvent) bool { return s.Scroll(p, event, time.Now()) }, Child: p.Child}
 }
 
 // Latch each swipe in its paging direction. A new finger stroke or a brief
 // pause rearms it. Discrete wheel notches can always advance independently.
-func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now time.Time) bool {
+func (s *CardPagerState) Scroll(p CardPagerProps, event ui.PointerEvent, now time.Time) bool {
 	const pageDistance = 40 // logical scroll units per wheel notch
 	const swipePause = 80 * time.Millisecond
 	if math.Abs(float64(event.Scroll.X)) > math.Abs(float64(event.Scroll.Y)) {
 		if event.ScrollPhase == ui.ScrollPhaseMomentum {
 			return s.consumed
 		}
-		*s = cardPagerState{}
+		*s = CardPagerState{}
 		return false
 	}
 	if ticks := event.WheelTicks; ticks != 0 {
 		remainder := s.wheelRemainder
-		*s = cardPagerState{}
-		if ticks > 0 && p.index == 0 || ticks < 0 && p.index == p.pages-1 {
+		*s = CardPagerState{}
+		if ticks > 0 && p.Index == 0 || ticks < 0 && p.Index == p.Pages-1 {
 			return false
 		}
 		if remainder*ticks < 0 {
@@ -65,7 +65,7 @@ func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now tim
 		steps := int(math.Copysign(math.Floor(math.Abs(total)+1e-9), total))
 		s.wheelRemainder = total - float64(steps)
 		if steps != 0 {
-			p.step(-steps)
+			p.Step(-steps)
 		}
 		return true
 	}
@@ -75,7 +75,7 @@ func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now tim
 	}
 	d := event.Scroll.Y
 	if event.ScrollPhase == ui.ScrollPhaseBegan || (d != 0 && now.Sub(s.last) >= swipePause) {
-		*s = cardPagerState{}
+		*s = CardPagerState{}
 	}
 	if d == 0 {
 		return s.consumed
@@ -94,7 +94,7 @@ func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now tim
 		s.travel = 0
 		return true
 	}
-	if p.index+direction < 0 || p.index+direction >= p.pages {
+	if p.Index+direction < 0 || p.Index+direction >= p.Pages {
 		s.travel, s.consumed = 0, false
 		return false
 	}
@@ -105,7 +105,7 @@ func (s *cardPagerState) scroll(p cardPagerProps, event ui.PointerEvent, now tim
 	s.travel += float64(d)
 	if math.Abs(s.travel) >= pageDistance {
 		s.travel, s.lastTurn = 0, direction
-		p.step(direction)
+		p.Step(direction)
 	}
 	return true
 }

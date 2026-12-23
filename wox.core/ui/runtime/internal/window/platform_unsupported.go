@@ -24,6 +24,10 @@ func platformPost(fn func()) error {
 	return ErrPlatformUnsupported
 }
 
+func platformCursorPosition() (Point, bool) {
+	return Point{}, false
+}
+
 func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	return nil, ErrPlatformUnsupported
 }

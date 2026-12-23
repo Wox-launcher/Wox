@@ -29,6 +29,7 @@ const (
 	widgetMoveRight          widgetCommand = "move-right"
 	widgetShrink             widgetCommand = "shrink"
 	widgetGrow               widgetCommand = "grow"
+	widgetPinToDesktop       widgetCommand = "pin-to-desktop"
 	widgetSettingsPath                     = "/general/widgets"
 	legacyWidgetSettingsPath               = "/appearance/widgets"
 )
@@ -143,6 +144,7 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 			add(widgetGrow, "ui_widget_grow", icons.ControlAdd, primaryHotkey("="))
 		}
 	}
+	add(widgetPinToDesktop, "ui_desktop_widget_pin", icons.ActionPin, "")
 	add(widgetManage, "ui_widget_manage", icons.ActionSettings, "")
 	if action := c.pluginSettings; action != nil {
 		id := "widget-" + c.Id + "-" + string(widgetConfigurePlugin)
@@ -172,6 +174,11 @@ func (a *App) activateWidgetCardAction(entry actionPanelEntry) {
 		if action := card.pluginSettings; action != nil {
 			a.actions.resetActionPanelLocked()
 			action.Action(a.lifecycleCtx, plugin.ActionContext{ResultActionId: action.Id})
+		}
+	case widgetPinToDesktop:
+		a.actions.hideActionPanel()
+		if a.desktopWidgets != nil {
+			err = a.desktopWidgets.PinFromHomepage(card.Instance, card.declaration.RefreshIntervalSeconds > 0)
 		}
 	case widgetManage:
 		a.actions.resetActionPanelLocked()

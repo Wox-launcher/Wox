@@ -6,19 +6,26 @@ import "testing"
 
 func TestLinuxLayerShellStacksTopmostAboveLauncher(t *testing.T) {
 	const (
+		bottom  = int32(1)
 		top     = int32(2)
 		overlay = int32(3)
 	)
-	if got := testLinuxLayerShellStackLayer(false, false); got != top {
+	if got := testLinuxLayerShellStackLayer(false, false, false); got != top {
 		t.Fatalf("launcher layer = %d, want TOP (%d) so query chrome stays below HUDs", got, top)
 	}
-	if got := testLinuxLayerShellStackLayer(true, false); got != overlay {
+	if got := testLinuxLayerShellStackLayer(true, false, false); got != overlay {
 		t.Fatalf("topmost overlay layer = %d, want OVERLAY (%d)", got, overlay)
 	}
-	if got := testLinuxLayerShellStackLayer(false, true); got != overlay {
+	if got := testLinuxLayerShellStackLayer(false, true, false); got != overlay {
 		t.Fatalf("screenshot layer = %d, want OVERLAY (%d) so capture chrome covers the launcher", got, overlay)
 	}
-	if testLinuxLayerShellStackLayer(true, false) <= testLinuxLayerShellStackLayer(false, false) {
+	if got := testLinuxLayerShellStackLayer(false, false, true); got != bottom {
+		t.Fatalf("desktop widget layer = %d, want BOTTOM (%d)", got, bottom)
+	}
+	if got := testLinuxLayerShellStackLayer(true, false, true); got != top {
+		t.Fatalf("topmost desktop widget layer = %d, want TOP (%d)", got, top)
+	}
+	if testLinuxLayerShellStackLayer(true, false, false) <= testLinuxLayerShellStackLayer(false, false, false) {
 		t.Fatal("topmost overlays must stack above the launcher query window")
 	}
 }

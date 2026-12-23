@@ -11,6 +11,7 @@ import (
 	"strings"
 	"wox/cloudsync"
 	"wox/common"
+	"wox/common/widget"
 	"wox/database"
 	"wox/plugin"
 	"wox/setting"
@@ -68,6 +69,21 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 	if woxSetting == nil {
 		return fmt.Errorf("wox setting not initialized")
 	}
+	if key == woxSetting.HomepageWidgetLayout.Key() {
+		var layout widget.Layout
+		switch op {
+		case cloudsync.OpUpsert:
+			var err error
+			layout, err = widget.DecodeHomepageConfig(rawValue)
+			if err != nil {
+				return err
+			}
+		case cloudsync.OpDelete:
+		default:
+			return fmt.Errorf("unknown oplog op: %s", op)
+		}
+		return plugin.GetPluginManager().Widgets.ApplySyncedHomepage(layout, op == cloudsync.OpDelete, currentCloudSyncDisabledPlugins(ctx))
+	}
 	if key == cloudsync.LegacyCrossPlatformHotkeysSetting {
 		return applyLegacyCrossPlatformHotkeys(woxSetting, op, rawValue)
 	}
@@ -115,6 +131,13 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 
 	util.GetLogger().Warn(ctx, "skipped unknown remote wox setting")
 	return nil
+}
+
+// NotifySyncedWoxSetting delivers widget observers after record bookkeeping.
+func (a *LocalSettingApplier) NotifySyncedWoxSetting(key string) {
+	if key == "HomepageWidgetLayout" {
+		plugin.GetPluginManager().Widgets.NotifySyncedHomepage()
+	}
 }
 
 func (a *LocalSettingApplier) RefreshSyncedPluginProcess(ctx context.Context, pluginID string) {

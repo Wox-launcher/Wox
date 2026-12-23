@@ -691,7 +691,7 @@ func TestWidgetHeadingCentersMeasuredTextWithIcon(t *testing.T) {
 		Image: func(string, float32) *ui.Image { return icon }}
 	const width = 100
 	accessory, _ := widgetTitleAccessory(p, []widgetmodel.TextSpan{{Text: "$60"}}, width)
-	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return p.heading("过年", width, "", accessory) })
+	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return widgetview.Heading(p, "过年", width, "", accessory) })
 	defer host.Dispose()
 	host.AttachServices(actionSearchHostServices{})
 	actual := &ui.DisplayList{}

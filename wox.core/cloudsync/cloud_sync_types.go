@@ -342,6 +342,11 @@ type DeferredPluginSettingNotifier interface {
 	DeliverDeferredPluginSettingNotification(ctx context.Context, pluginID string, key string, value string)
 }
 
+// SyncedWoxSettingNotifier handles live observers after the sync lock is released.
+type SyncedWoxSettingNotifier interface {
+	NotifySyncedWoxSetting(key string)
+}
+
 // SyncedPluginProcessNotifier reconciles the plugin process after the sync mutation lock is released.
 type SyncedPluginProcessNotifier interface {
 	RefreshSyncedPluginProcess(ctx context.Context, pluginID string)

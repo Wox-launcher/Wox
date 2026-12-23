@@ -29,3 +29,8 @@ func Post(fn func()) error {
 	}
 	return platformPost(fn)
 }
+
+// CursorPosition returns the pointer location in the runtime's logical virtual-desktop coordinate space.
+func CursorPosition() (Point, bool) {
+	return platformCursorPosition()
+}

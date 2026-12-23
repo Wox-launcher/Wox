@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"fmt"
@@ -9,7 +9,6 @@ import (
 	component "wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
-	"wox/ui/widgetview"
 	"wox/ui/woxview"
 	"wox/util"
 )
@@ -22,13 +21,16 @@ type WidgetCardProps struct {
 	Background, Border                ui.Color
 	Failed, Selected, Hovered         bool
 	Preview                           bool
+	Surface                           CardSurface
+	CardRadius                        float32
+	Occluded                          bool
 	HoverBackground, SelectedSubtitle ui.Color
 	OnHover                           func(bool)
 	Unavailable, NoData               string
 	TintedImage                       func(string, float32, ui.Color) *ui.Image
 	Image                             func(string, float32) *ui.Image
 	Chart                             func(int, float32, float32, func(*woxview.ChartHover)) widget.Widget
-	Pages                             widgetview.Pages
+	Pages                             Pages
 	PageLabel                         string
 	OnPage                            func(int)
 	OnScrollPage                      func(int)
@@ -38,7 +40,22 @@ type WidgetCardProps struct {
 	OnActivateItem                    func(string, string)
 	OnMenu                            func(ui.Point)
 	OnItemMenu                        func(string, ui.Point)
+	OnDragStart                       func()
 	SelectedItemID                    string
+}
+
+func (p WidgetCardProps) resolvedSurface() CardSurface {
+	if p.Surface != "" {
+		return p.Surface
+	}
+	if p.Preview {
+		return CardSurfacePreview
+	}
+	return CardSurfaceHomepage
+}
+
+func (p WidgetCardProps) isDesktop() bool {
+	return p.resolvedSurface() == CardSurfaceDesktop
 }
 
 func (p WidgetCardProps) cardSelected() bool {
@@ -164,6 +181,10 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	}
 	pad := t.Scaled(10)
 	verticalPad := t.Scaled(widgetCardVerticalInset)
+	if p.isDesktop() {
+		pad = t.Scaled(14)
+		verticalPad = t.Scaled(10)
+	}
 	height := h - 2*verticalPad
 	bodyHeight := max(1, height-t.Scaled(widgetCardHeaderHeight)-t.Scaled(widgetCardContentGap))
 	first, end := p.Pages.Range()
@@ -238,7 +259,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			if s.UpdatedAtMs > 0 {
 				age = widget.Constrained{MaxWidth: width / 2, Child: widgetClock(c.Id+"-updated", widgetClockProps{
 					format: widgetClockAge, clock: widgetmodel.Clock{Running: true, ObservedAtMs: s.UpdatedAtMs},
-					size: t.Scaled(component.TailFontSize), color: t.TextSecondary,
+					size: t.Scaled(component.TailFontSize), color: t.TextSecondary, occluded: p.Occluded,
 				})}
 			}
 			children = append(children, p.heading(title, width, s.TitleIcon, age), content)
@@ -260,10 +281,10 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 				value = s.Timer.Subtitle
 				textWidth := width * .5
 				caption := widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: []widget.Widget{text(title, 15), cardText(value, textWidth, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary)}}
-				clock := widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: max(1, width-textWidth-t.Scaled(4)), color: t.Text, theme: t})
+				clock := widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: max(1, width-textWidth-t.Scaled(4)), color: t.Text, theme: t, occluded: p.Occluded})
 				children = append(children, widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{widget.Expanded{Child: caption}, clock}}})
 			} else {
-				children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: width, color: t.Text, theme: t}))
+				children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: width, color: t.Text, theme: t, occluded: p.Occluded}))
 			}
 		case widgetmodel.List:
 			if len(s.Items) == 0 {
@@ -298,7 +319,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 				break
 			}
 			items := s.Items[first:end]
-			children = append(children, widget.Expanded{Child: widgetListPage(p, items, width)})
+			children = append(children, widget.Expanded{Child: widgetListPage(p, items, width, bodyHeight)})
 			var titles []string
 			if listHeaderReading != "" {
 				titles = append(titles, listHeaderReading)
@@ -321,8 +342,12 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{content, widgetPageDots(p, dotWidth)}}
 		}
 	}
+	radius := p.CardRadius
+	if radius <= 0 {
+		radius = t.Scaled(8)
+	}
 	body := widget.Container{
-		Width: w, Height: h, Color: background, Radius: t.Scaled(8), BorderWidth: 1, BorderColor: p.Border,
+		Width: w, Height: h, Color: background, Radius: radius, BorderWidth: 1, BorderColor: p.Border,
 		Padding: widget.Insets{Left: pad, Right: rightPad, Top: verticalPad, Bottom: verticalPad},
 		Child:   content,
 	}
@@ -339,7 +364,7 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			return nil
 		},
 		Child: widget.Gesture{ID: id + "/body", OnSecondaryTapDown: p.OnMenu, CoverHover: true, CoverHoverGroup: widgetCardHoverGroup,
-			OnPointer: onPointer, OnHover: onHover,
+			OnPointer: onPointer, OnHover: onHover, OnDragStart: p.OnDragStart,
 			OnTap: p.OnSelect, OnDoubleTap: activate, Child: body},
 	}
 	return widgetScrollPager(p, card)
@@ -421,7 +446,7 @@ func widgetPageDots(p WidgetCardProps, target float32) widget.Widget {
 }
 
 // widgetListPage fills each column top to bottom. Tiles occupy a column each.
-func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) widget.Widget {
+func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width, bodyHeight float32) widget.Widget {
 	if len(items) == 0 {
 		return widget.Container{}
 	}
@@ -429,7 +454,15 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 	rowsPerColumn := 3
 	tiles := p.Instance.Snapshot.ListLayout == widgetmodel.ListTiles
 	if tiles {
-		rowsPerColumn = 1
+		// Desktop presets supply GridRows so tiles wrap into balanced 2-column grids.
+		rowsPerColumn = max(1, p.Pages.GridRows)
+	} else if p.Pages.RowsPerColumn > 0 {
+		rowsPerColumn = p.Pages.RowsPerColumn
+	}
+	showDividers := p.isDesktop() && !tiles && rowsPerColumn > 1 && bodyHeight/float32(rowsPerColumn) >= t.Scaled(28)
+	dividerColor := t.Border
+	if dividerColor.A > 90 {
+		dividerColor.A = 90
 	}
 	gap := t.Scaled(4)
 	count := (len(items) + rowsPerColumn - 1) / rowsPerColumn
@@ -493,6 +526,12 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width float32) 
 				}
 			}
 			cell := widgetListCell(ip, item, start+offset+1, content)
+			if showDividers && offset > 0 {
+				cell = widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{
+					widget.Container{Width: cellWidth, Height: 1, Color: dividerColor},
+					widget.Expanded{Child: cell},
+				}}
+			}
 			rows = append(rows, widget.Expanded{Child: widgetHint(ip, key, component.TooltipProps{Message: message, OnlyWhenTruncated: true, Child: cell})})
 		}
 		// Keep a partial column aligned with the other columns and leave its empty slots on the card body.
@@ -531,7 +570,7 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 	selected := p.itemSelected(itemID)
 	cardSelected := p.cardSelected()
 	var shortcut string
-	if p.Selected {
+	if p.Selected && !p.isDesktop() {
 		shortcut = strings.Join(component.FormatHotkeyLabels(WidgetItemHotkey(number)), "+")
 	}
 	if shortcut != "" && !p.Declaration.HideShortcutBadges {
@@ -570,11 +609,21 @@ func widgetItemAction(p WidgetCardProps, itemID, title, action string, number in
 				body.Color = component.ControlHoverColor(ui.Color{}, p.Theme.Text)
 			}
 		}
+		onTap := selectItem
+		onDoubleTap := activateItem
+		if p.isDesktop() {
+			onTap = activateItem
+			onDoubleTap = nil
+		}
+		var onDragStart func()
+		if p.isDesktop() {
+			onDragStart = p.OnDragStart
+		}
 		return widget.Semantics{Key: widget.Key(id), AutomationID: id, Role: ui.AccessibilityRoleButton, Label: title, Description: shortcut, Selected: selected, Hovered: hovered,
 			Actions:  []ui.AccessibilityAction{ui.AccessibilityActionActivate},
 			OnAction: func(ui.AccessibilityAction, string) error { activateItem(); return nil },
 			// An actionable item owns hover and selection inside the card. Passive rows keep the card highlight.
-			Child: widget.Gesture{ID: id, OnTap: selectItem, OnDoubleTap: activateItem, OnSecondaryTapDown: openMenu, OnHoverAt: onHoverAt,
-				CoverHover: true, CoverHoverGroup: widgetCardHoverGroup, Child: body}}
+			Child: widget.Gesture{ID: id, OnTap: onTap, OnDoubleTap: onDoubleTap, OnSecondaryTapDown: openMenu, OnHoverAt: onHoverAt,
+				OnDragStart: onDragStart, CoverHover: true, CoverHoverGroup: widgetCardHoverGroup, Child: body}}
 	})
 }

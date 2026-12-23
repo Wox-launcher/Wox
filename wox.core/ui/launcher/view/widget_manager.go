@@ -104,6 +104,35 @@ type WidgetManagerProps struct {
 	OnResize                        func(divider, delta int)
 	OnBack, OnRemove                func()
 	OnMove                          func(int)
+
+	// Dual-tab Homepage | Desktop mode.
+	DesktopMode            bool
+	HomepageTabLabel       string
+	DesktopTabLabel        string
+	OnSelectMode           func(desktop bool)
+	DesktopEnabled         bool
+	DesktopEnableLabel     string
+	DesktopEnableTips      string
+	DesktopLayoutTitle     string
+	DesktopEmpty           string
+	DesktopMaxReached      bool
+	OnToggleDesktopEnabled func(bool)
+	DesktopItems           []WidgetManagerDesktopItem
+}
+
+// WidgetManagerDesktopItem summarizes one pinned desktop widget instance in Settings.
+type WidgetManagerDesktopItem struct {
+	ID           string
+	Name         string
+	Provider     string
+	Badges       []string
+	Icon         *ui.Image
+	Selected     bool
+	OnSelect     func()
+	OnDuplicate  func()
+	OnRemove     func()
+	DuplicateTip string
+	RemoveTip    string
 }
 
 func (p WidgetManagerProps) categoryLabel(cat WidgetLibraryCategory) string {
@@ -165,10 +194,40 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	t := p.Theme
 	w := SettingsPageContentWidth(p.Width)
 	gap := t.Scaled(8)
-	header := widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
+	headerChildren := []widget.Widget{
 		widgetManagerIconButton(t, "widget-settings-back", p.Back, icons.ControlArrowLeft, false, p.OnBack),
 		widget.Expanded{Child: widget.TextBlock{Value: p.Title, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsPageTitleFontSize), Weight: ui.FontWeightSemibold}}},
-	}}
+	}
+	if p.OnSelectMode != nil {
+		tabPad := t.Scaled(3)
+		homeLabel := p.HomepageTabLabel
+		if homeLabel == "" {
+			homeLabel = "Homepage"
+		}
+		deskLabel := p.DesktopTabLabel
+		if deskLabel == "" {
+			deskLabel = "Desktop"
+		}
+		homeW := widgetLibraryFilterWidth(homeLabel, t)
+		deskW := widgetLibraryFilterWidth(deskLabel, t)
+		headerChildren = append(headerChildren, widget.Container{
+			Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
+			Padding: widget.UniformInsets(tabPad),
+			Child: widget.Flex{Axis: widget.Horizontal, Children: []widget.Widget{
+				component.WoxSegmentedButton(component.SegmentedButtonProps{
+					ID: "widget-tab-homepage", Label: homeLabel, Width: homeW,
+					Selected: !p.DesktopMode, Theme: t,
+					OnTap: func() { p.OnSelectMode(false) },
+				}),
+				component.WoxSegmentedButton(component.SegmentedButtonProps{
+					ID: "widget-tab-desktop", Label: deskLabel, Width: deskW,
+					Selected: p.DesktopMode, Theme: t,
+					OnTap: func() { p.OnSelectMode(true) },
+				}),
+			}},
+		})
+	}
+	header := widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: headerChildren}
 	section := func(title, description string, trailing widget.Widget) widget.Widget {
 		return component.WoxSectionHeader(component.SectionHeaderProps{Label: title, Description: description, Width: w, Action: trailing, Theme: t})
 	}
@@ -185,9 +244,70 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		s.drag = drag
 		ctx.Invalidate()
 	}
-	layout := []widget.Widget{
-		section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
-		s.previewLayout(ctx, p, w, onDrag),
+	var layout []widget.Widget
+	if p.DesktopMode {
+		toggle := component.WoxSwitch(component.SwitchProps{
+			ID: "desktop-widget-enable", Label: p.DesktopEnableLabel, Value: p.DesktopEnabled, Theme: t,
+			OnChange: func(v bool) {
+				if p.OnToggleDesktopEnabled != nil {
+					p.OnToggleDesktopEnabled(v)
+				}
+			},
+		})
+		layout = append(layout, component.WoxSettingField(component.SettingFieldProps{
+			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w, Height: component.SettingsRowHeight, Gap: 28,
+			Padding: widget.Insets{Left: 2, Right: 2, Bottom: 4}, Child: toggle, Theme: t,
+		}))
+		layout = append(layout, section(p.DesktopLayoutTitle, p.LayoutSummary, nil))
+		if len(p.DesktopItems) == 0 {
+			layout = append(layout, widget.Container{
+				Width: w, Height: t.Scaled(72), Radius: t.Scaled(8),
+				Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
+				Child: widget.Align{Width: w, Height: t.Scaled(72), Horizontal: .5, Vertical: .5,
+					Child: widget.TextBlock{Value: p.DesktopEmpty, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}},
+			})
+		} else {
+			for _, item := range p.DesktopItems {
+				border := t.Border
+				if item.Selected {
+					border = t.Focus
+				}
+				iconSize := t.Scaled(32)
+				mark := widget.Container{Width: iconSize, Height: iconSize, Radius: t.Scaled(8), Color: t.InputBackground,
+					Child: widget.Align{Width: iconSize, Height: iconSize, Horizontal: .5, Vertical: .5,
+						Child: widget.Image{Source: item.Icon, Width: iconSize - t.Scaled(8), Height: iconSize - t.Scaled(8), Fit: widget.ImageFitContain}}}
+				titleRow := []widget.Widget{
+					widget.Flexible{Child: widget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsLabelFontSize), Weight: ui.FontWeightSemibold}}},
+				}
+				for _, badge := range item.Badges {
+					titleRow = append(titleRow, component.WoxTag(badge, t.TextSecondary, t))
+				}
+				info := []widget.Widget{widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(6), Children: titleRow}}
+				if item.Provider != "" {
+					info = append(info, widget.TextBlock{Value: item.Provider, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
+				}
+				actions := []widget.Widget{
+					widgetManagerIconButton(t, "desktop-widget-dup-"+item.ID, item.DuplicateTip, icons.ActionCopy, p.DesktopMaxReached, item.OnDuplicate),
+					widgetManagerIconButton(t, "desktop-widget-rem-"+item.ID, item.RemoveTip, icons.ActionDelete, false, item.OnRemove),
+				}
+				rowContent := widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(10), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
+					mark,
+					widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: info}},
+					widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: actions},
+				}}
+				layout = append(layout, component.WoxListItem(component.ListItemProps{
+					ID: "desktop-widget-select-" + item.ID, Label: item.Name, Width: w, Height: t.Scaled(58),
+					Padding: widget.Insets{Left: t.Scaled(12), Right: t.Scaled(10)}, Theme: t,
+					Selected: item.Selected, BorderWidth: 1, BorderColor: border, OnTap: item.OnSelect,
+					Child: widget.Align{Width: w - t.Scaled(22), Height: t.Scaled(58), Vertical: .5, Child: rowContent},
+				}))
+			}
+		}
+	} else {
+		layout = []widget.Widget{
+			section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
+			s.previewLayout(ctx, p, w, onDrag),
+		}
 	}
 
 	presentCategories := widgetLibraryPresentCategories(p.Available)
@@ -212,6 +332,9 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			continue
 		}
 		disabled := count >= widgetmodel.MaxCards
+		if p.DesktopMode {
+			disabled = p.DesktopMaxReached
+		}
 		plusIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.Text)
 		plusIdleIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.TextSecondary)
 		plusHoverIcon := component.IconGlyph(icons.ControlAdd, t.Scaled(14), t.AccentText)
@@ -247,7 +370,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			Padding: widget.Insets{Left: cellInset, Right: cellInset}, Theme: t, Selected: selected, BorderWidth: 1, BorderColor: border,
 			OnTap: func() { ctx.SetState(func() { s.selectedLibraryID = item.ID }) },
 			Child: widget.Align{Width: cellWidth - 2*cellInset, Height: cellHeight, Vertical: .5, Child: content}})
-		if count < widgetmodel.MaxCards {
+		if !p.DesktopMode && count < widgetmodel.MaxCards {
 			tile = widget.DragRegion{
 				Key: widget.Key(item.ID + "-drag"), Scope: &s.scope, SourceKey: item.ID, SourceType: string(widgetLibrarySource),
 				ExcludeDragStartKey: widget.Key(item.ID), OnDragFeedback: onDrag, Child: tile,

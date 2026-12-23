@@ -848,8 +848,8 @@ func TestWidgetCardPanelKeepsInstanceAndActionIdentity(t *testing.T) {
 	app.actions.toggleActionPanel()
 	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
 	entries := app.actions.currentActionPanelEntries()
-	require.Len(t, entries, 6)
-	settingsEntry := entries[4]
+	require.Len(t, entries, 7)
+	settingsEntry := entries[5]
 	require.Equal(t, widgetConfigurePlugin, settingsEntry.WidgetCommand)
 	require.Equal(t, settingsAction.Name, settingsEntry.Name)
 	require.Equal(t, settingsAction.SearchAliases, settingsEntry.SearchAliases)
@@ -1030,7 +1030,7 @@ func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 			commands = append(commands, entry.WidgetCommand)
 		}
 		want := append([]widgetCommand{widgetRefresh}, tc.layoutActions...)
-		require.Equal(t, append(want, widgetManage, widgetConfigurePlugin, widgetRemove), commands)
+		require.Equal(t, append(want, widgetPinToDesktop, widgetManage, widgetConfigurePlugin, widgetRemove), commands)
 	}
 }
 

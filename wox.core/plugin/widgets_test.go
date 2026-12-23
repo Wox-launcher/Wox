@@ -26,6 +26,7 @@ func TestWidgetLastErrorWhileVisibilityChanges(t *testing.T) {
 	layout := setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageWidgetLayout
 	service := newManager().Widgets
 	service.store = func() widgetLayoutStore { return layout }
+	service.desktopStore = nil
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -115,6 +116,7 @@ func TestWidgetActionDuringColdLoad(t *testing.T) {
 		m := newManager()
 		layout := setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageWidgetLayout
 		m.Widgets.store = func() widgetLayoutStore { return layout }
+		m.Widgets.desktopStore = nil
 		ready, proceed := make(chan struct{}), make(chan struct{})
 		provider := &widgetActionFixture{}
 		pool := NewProcessPool(func() Host {
@@ -201,6 +203,7 @@ func TestWidgetAutoRowsPersistence(t *testing.T) {
 	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
 	service := newManager().Widgets
 	service.store = func() widgetLayoutStore { return layout }
+	service.desktopStore = nil
 	require.Equal(t, saved, service.Layout())
 
 	require.Error(t, service.Edit(func(l *widget.Layout) error {
@@ -240,7 +243,7 @@ func TestWidgetAutoRowsPersistence(t *testing.T) {
 	require.Equal(t, "c", reopened.Instances[4].Settings["sensor"])
 }
 
-// TestWidgetsRefreshAndPersist exercises the provider through real local-only setting storage.
+// TestWidgetsRefreshAndPersist exercises the provider through synced layout edits and local-only snapshot writes.
 func TestWidgetsRefreshAndPersist(t *testing.T) {
 	db := openProcessPolicyTestDB(t, "layout.db", &database.WoxSetting{}, &database.Oplog{})
 	store := setting.NewWoxSettingStore(db)
@@ -249,6 +252,7 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
 	require.Equal(t, "HomepageWidgetLayout", layout.Key())
 	service.store = func() widgetLayoutStore { return layout }
+	service.desktopStore = nil
 	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
 	inst := &Instance{Plugin: p, IsSystemPlugin: true, Metadata: Metadata{Id: "metrics", Name: "Metrics", Widgets: []widget.Declaration{{Id: "memory", Name: "Usage", Template: widget.Stats, RefreshIntervalSeconds: 10}}}}
 	inst.beginInitCycle()
@@ -314,7 +318,7 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Equal(t, "two", setting.NewWoxSetting(store).HomepageWidgetLayout.Get().Instances[1].Snapshot.Stats[0].Value)
 	var count int64
 	require.NoError(t, db.Model(&database.Oplog{}).Where("key = ?", layout.Key()).Count(&count).Error)
-	require.Zero(t, count)
+	require.EqualValues(t, 2, count, "only add and resize should produce oplogs")
 	service.Observe(false, nil)
 	service.Refresh(widget.Manual, "two")
 	require.Empty(t, p.requests)
@@ -388,6 +392,7 @@ func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
 	service := manager.Widgets
 	layout := setting.NewWoxSetting(store).HomepageWidgetLayout
 	service.store = func() widgetLayoutStore { return layout }
+	service.desktopStore = nil
 
 	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
 	inst := &Instance{
@@ -483,6 +488,7 @@ func TestWidgetAutoPageEditPreservesSnapshotAndValidates(t *testing.T) {
 	layoutStore := setting.NewWoxSetting(store).HomepageWidgetLayout
 	service := newManager().Widgets
 	service.store = func() widgetLayoutStore { return layoutStore }
+	service.desktopStore = nil
 
 	updatedAt := time.Now().Truncate(time.Second)
 	cached := &widget.Snapshot{InstanceId: "news", Items: []widget.Item{{Id: "1", Title: "Headline"}}}
@@ -521,6 +527,7 @@ func TestWidgetResizeRefreshesWithUpdatedWidth(t *testing.T) {
 	service := manager.Widgets
 	layoutStore := setting.NewWoxSetting(store).HomepageWidgetLayout
 	service.store = func() widgetLayoutStore { return layoutStore }
+	service.desktopStore = nil
 
 	p := &widgetFixture{requests: make(chan widget.GetWidgetSnapshotsOption, 8), replies: make(chan widget.GetWidgetSnapshotsResult, 8)}
 	inst := &Instance{

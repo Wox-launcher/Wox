@@ -368,7 +368,13 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
 		if isWidgetSettingsPath(windowContext.Path) {
-			a.widgets.editing = windowContext.Param
+			if strings.HasPrefix(windowContext.Param, desktopWidgetParamPrefix) {
+				a.widgets.managingDesktop = true
+				a.widgets.editingDesktop = strings.TrimPrefix(windowContext.Param, desktopWidgetParamPrefix)
+			} else {
+				a.widgets.managingDesktop = false
+				a.widgets.editing = windowContext.Param
+			}
 			a.widgets.openManager()
 		} else {
 			a.widgets.managing = false

@@ -178,6 +178,20 @@ func platformPost(fn func()) error {
 	return nil
 }
 
+func platformCursorPosition() (Point, bool) {
+	darwinRuntime.Lock()
+	running := darwinRuntime.current != nil
+	darwinRuntime.Unlock()
+	if !running {
+		return Point{}, false
+	}
+	var x, y C.float
+	if C.wox_darwin_cursor_position(&x, &y) != 0 {
+		return Point{}, false
+	}
+	return Point{X: float32(x), Y: float32(y)}, true
+}
+
 func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	darwinRuntime.Lock()
 	run := darwinRuntime.current
@@ -921,6 +935,7 @@ func (w *platformWindow) renderLoop() {
 	var trimTimerC <-chan time.Time
 	trimRetryDelay := 100 * time.Millisecond
 	trimRetryCount := 0
+	trimTarget := 2
 	resetTrimTimer := func(delay time.Duration) {
 		if !trimTimer.Stop() {
 			select {
@@ -954,10 +969,17 @@ func (w *platformWindow) renderLoop() {
 			// Tracked result refreshes can produce a frame every second, so trim before that cadence.
 			trimRetryDelay = 100 * time.Millisecond
 			trimRetryCount = 0
+			trimTarget = 2
 			resetTrimTimer(250 * time.Millisecond)
 		case <-trimTimerC:
 			trimTimerC = nil
-			if w.trimRenderSurfaces() > 2 && trimRetryCount < 4 {
+			remaining := w.trimRenderSurfaces(trimTarget)
+			if w.options.Role == WindowRoleDesktop && trimTarget == 2 && remaining > 1 {
+				// Keep a spare across 1 Hz updates. Only quiet desktop windows can
+				// trade the next allocation for a single resident front buffer.
+				trimTarget = 1
+				resetTrimTimer(1750 * time.Millisecond)
+			} else if remaining > trimTarget && trimRetryCount < 4 {
 				resetTrimTimer(trimRetryDelay)
 				trimRetryDelay = min(trimRetryDelay*2, time.Second)
 				trimRetryCount++
@@ -1540,8 +1562,12 @@ func testDarwinRenderLayerDropsTransitions() int32 {
 	return int32(C.wox_darwin_test_render_layer_drops_transitions())
 }
 
+func testDarwinIdleSurfaceTrim() int32 {
+	return int32(C.wox_darwin_test_idle_surface_trim())
+}
+
 // trimRenderSurfaces releases idle back buffers without changing active triple-buffer behavior.
-func (w *platformWindow) trimRenderSurfaces() int {
+func (w *platformWindow) trimRenderSurfaces(target int) int {
 	w.renderMu.Lock()
 	defer w.renderMu.Unlock()
 	native, err := w.openNative()
@@ -1550,7 +1576,7 @@ func (w *platformWindow) trimRenderSurfaces() int {
 	}
 	pool := C.wox_darwin_autorelease_pool_push()
 	defer C.wox_darwin_autorelease_pool_pop(pool)
-	return int(C.wox_darwin_window_trim_render_surfaces(native, 2))
+	return int(C.wox_darwin_window_trim_render_surfaces(native, C.int32_t(target)))
 }
 
 //export woxGoDarwinStart
@@ -1625,6 +1651,17 @@ func woxGoDarwinBoundsChanged(context C.uintptr_t) {
 	}
 	window := cgo.Handle(context).Value().(*platformWindow)
 	window.options.notifyBoundsChanged()
+}
+
+//export woxGoDarwinOcclusionChanged
+func woxGoDarwinOcclusionChanged(context C.uintptr_t, occluded C.int32_t) {
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	if window.options.OnOcclusionChanged != nil {
+		window.options.OnOcclusionChanged(occluded != 0)
+	}
 }
 
 //export woxGoDarwinFrame

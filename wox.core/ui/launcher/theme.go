@@ -560,6 +560,9 @@ func (a *App) applyTheme(theme themeData) {
 	}
 	a.settingsWindow.invalidateSettingsWindow()
 	a.onboarding.invalidateOnboardingWindow()
+	if a.desktopWidgets != nil {
+		a.desktopWidgets.SyncAppearance()
+	}
 	overlay.NotifyThemeChanged(isDark)
 }
 

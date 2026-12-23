@@ -43,6 +43,7 @@ func (app *App) bindControllers() {
 	app.bindAppearance()
 	app.bindResultDrag()
 	app.bindAttention()
+	app.bindDesktopWidgets()
 }
 
 // disposeControllers runs on the UI thread at final instance destruction, never
@@ -50,6 +51,9 @@ func (app *App) bindControllers() {
 func (a *App) disposeControllers() {
 	a.reconcileShellPreview(queryResult{})
 	a.syncWidgetPreview(false)
+	if a.desktopWidgets != nil {
+		a.desktopWidgets.Dispose()
+	}
 	a.stopWidgetAutoPageTimer()
 	if a.widgets.observing {
 		a.widgetService().Observe(false, nil)

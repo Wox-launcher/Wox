@@ -15,5 +15,5 @@ func isLinuxWlrootsWindowSession(desktop string) bool {
 }
 
 func linuxWlrootsWindowPolicy() linuxWindowPolicy {
-	return linuxWindowPolicy{name: "wlroots", layerShell: true}
+	return linuxWindowPolicy{name: "wlroots", layerShell: true, desktopLayerShell: true}
 }

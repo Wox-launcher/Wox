@@ -18,6 +18,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
+	"wox/ui/desktopwidget"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -459,6 +460,7 @@ type formValidatorValue struct {
 // Feature controllers own their state and receive only the capabilities they need.
 type App struct {
 	widgets         widgetState
+	desktopWidgets  *desktopwidget.Controller
 	wakeMetrics     launcherWakeMetrics
 	attention       attentionController
 	resultDrag      resultDragController
@@ -830,6 +832,9 @@ func (a *App) start() error {
 	lifecycleContext, cancelLifecycle := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelLifecycle()
 	if a.isPrimary {
+		if a.desktopWidgets != nil {
+			a.desktopWidgets.Start()
+		}
 		if err := a.services.Ready(lifecycleContext, a.sessionID); err != nil {
 			return fmt.Errorf("notify Wox core that Go UI is ready: %w", err)
 		}
@@ -1424,7 +1429,7 @@ func (a *App) applyLaunchModeOnShowLocked() bool {
 // MRU/blank start-page handling that otherwise replaces an empty input query.
 func (a *App) shouldPreserveQueryOnShowLocked() bool {
 	switch a.show.ShowSource {
-	case "query_hotkey", "selection", "tray_query", "quickjump", "deeplink":
+	case "query_hotkey", "selection", "tray_query", "quickjump", "deeplink", "desktop_widget":
 		return true
 	}
 	if a.show.LaunchMode == "continue" {

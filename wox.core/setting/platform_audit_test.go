@@ -13,9 +13,9 @@ func TestWoxSettingSyncClassification(t *testing.T) {
 		"platform": `EnableAutostart MainHotkey SelectionHotkey RefinementHotkey ActionPanelHotkey PreviewToggleHotkey ClearQueryHotkey RecallQueryHotkey
 			NavigationUpHotkey NavigationDownHotkey NavigationLeftHotkey NavigationRightHotkey IgnoreHotkeysOnFullscreen
 			IgnoredHotkeyApps QueryHotkeys ResultBindings AppFontFamily`,
-		"local": `QueryHotkeyUsage DisableQueryHotkeySuggestions HomepageWidgetLayout ShowDisplay CloudSyncServerUrl DeveloperAPIEnabled DeveloperAPIPort LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
+		"local": `QueryHotkeyUsage DisableQueryHotkeySuggestions DesktopWidgetLayout ShowDisplay CloudSyncServerUrl DeveloperAPIEnabled DeveloperAPIPort LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
 			EnablePluginStandby CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AIMCPServers DebugHolidayDecoration HomepageHighlightState DebugHomepageHighlight DebugQueryShortcuts`,
-		"global": `NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
+		"global": `HomepageWidgetLayout NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
 			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AISkills AIDisabledBuiltinTools
 			EnableAutoBackup EnableAutoUpdate ReleaseChannel CloudSyncDisabledPlugins
 			CloudSyncCrossPlatformLaunchHotkeys CloudSyncCrossPlatformQueryHotkeys CloudSyncCrossPlatformLauncherHotkeys HiddenPluginStores

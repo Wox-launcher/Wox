@@ -9,7 +9,7 @@ import "strings"
 func linuxKDEWindowPolicy() linuxWindowPolicy {
 	// KWin interprets the layer namespace as a window type. Its default normal
 	// type adds open/close animations and retains hidden launcher pixels in captures.
-	return linuxWindowPolicy{name: "kde", layerShell: true, layerNamespace: "utility"}
+	return linuxWindowPolicy{name: "kde", layerShell: true, desktopLayerShell: true, layerNamespace: "utility"}
 }
 
 func isLinuxKDEWindowSession(desktop string) bool {

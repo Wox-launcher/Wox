@@ -39,6 +39,7 @@ extern void woxGoLinuxFrame(uintptr_t context, float width, float height, int32_
 extern void woxGoLinuxRenderTrace(const char *message);
 extern void woxGoLinuxInfo(const char *message);
 extern int32_t woxGoLinuxWindowUsesLayerShell(int32_t wayland);
+extern int32_t woxGoLinuxDesktopWindowUsesLayerShell(int32_t wayland);
 extern void woxGoLinuxLayerShellLoadFailed(const char *reason);
 extern char *woxGoLinuxWindowLayerNamespace(int32_t wayland);
 extern void woxGoLinuxFocus(uintptr_t context, uint64_t epoch, int32_t active);
@@ -83,6 +84,7 @@ enum {
   WOX_ACCESSIBILITY_ACTION_TOGGLE = 1 << 3,
   WOX_WINDOW_ROLE_APPLICATION = 1,
   WOX_WINDOW_ROLE_SCREENSHOT = 2,
+  WOX_WINDOW_ROLE_DESKTOP = 3,
 };
 
 enum {
@@ -289,6 +291,7 @@ struct WoxLinuxWindow {
   bool pointer_passthrough;
   bool application_window;
   bool screenshot_window;
+  bool desktop_window;
   bool custom_window_chrome;
   bool background_blur_disabled;
   float corner_radius;
@@ -2506,13 +2509,14 @@ static bool resolve_layer_shell(void) {
   return available;
 }
 
-static bool enable_layer_shell(GtkWindow *window) {
+static bool enable_layer_shell(GtkWindow *window, bool desktop) {
   bool wayland = false;
 #ifdef GDK_WINDOWING_WAYLAND
   GdkDisplay *display = gtk_widget_get_display(GTK_WIDGET(window));
   wayland = display != NULL && GDK_IS_WAYLAND_DISPLAY(display);
 #endif
-  if (!woxGoLinuxWindowUsesLayerShell(wayland) || !resolve_layer_shell() || !layer_is_supported()) {
+  int32_t allowed = desktop ? woxGoLinuxDesktopWindowUsesLayerShell(wayland) : woxGoLinuxWindowUsesLayerShell(wayland);
+  if (!allowed || !resolve_layer_shell() || !layer_is_supported()) {
     return false;
   }
   layer_init_for_window(window);
@@ -2535,7 +2539,12 @@ static bool enable_layer_shell(GtkWindow *window) {
 }
 
 // layer_shell_stack_layer maps Topmost onto the layer-shell band above the launcher.
-static WoxLayer layer_shell_stack_layer(bool topmost, bool screenshot) {
+// Desktop surfaces stay on BOTTOM by default so normal windows cover them, and move
+// to TOP when pinned above ordinary apps.
+static WoxLayer layer_shell_stack_layer(bool topmost, bool screenshot, bool desktop) {
+  if (desktop) {
+    return topmost ? WOX_LAYER_TOP : WOX_LAYER_BOTTOM;
+  }
   if (topmost || screenshot) {
     return WOX_LAYER_OVERLAY;
   }
@@ -2554,7 +2563,7 @@ static void apply_layer_shell_stack(WoxLinuxWindow *window) {
   }
   WoxLayer layer = (window->accessory_parent != NULL && !window->accessory_embedded)
                        ? WOX_LAYER_TOP
-                       : layer_shell_stack_layer(window->topmost, window->screenshot_window);
+                       : layer_shell_stack_layer(window->topmost, window->screenshot_window, window->desktop_window);
   layer_set_layer(GTK_WINDOW(window->window), layer);
 }
 
@@ -3874,7 +3883,8 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   bool application_window = window_role == WOX_WINDOW_ROLE_APPLICATION;
   window->application_window = application_window;
   window->screenshot_window = window_role == WOX_WINDOW_ROLE_SCREENSHOT;
-  window->nonactivating = nonactivating != 0;
+  window->desktop_window = window_role == WOX_WINDOW_ROLE_DESKTOP;
+  window->nonactivating = nonactivating != 0 || window->desktop_window;
   window->transparent = transparent != 0;
   window->per_pixel_alpha = window->transparent || linux_window_uses_per_pixel_alpha(application_window, window->nonactivating, window->screenshot_window, wox_linux_background_blur_available() != 0);
   window->background_blur_disabled = window->transparent;
@@ -3935,6 +3945,13 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window->window), FALSE);
     gtk_window_set_type_hint(GTK_WINDOW(window->window), GDK_WINDOW_TYPE_HINT_NORMAL);
     gtk_window_set_keep_above(GTK_WINDOW(window->window), FALSE);
+  } else if (window->desktop_window) {
+    gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window->window), TRUE);
+    gtk_window_set_skip_pager_hint(GTK_WINDOW(window->window), TRUE);
+    gtk_window_set_type_hint(GTK_WINDOW(window->window), GDK_WINDOW_TYPE_HINT_UTILITY);
+    gtk_window_set_keep_above(GTK_WINDOW(window->window), FALSE);
+    gtk_window_set_keep_below(GTK_WINDOW(window->window), TRUE);
+    gtk_window_stick(GTK_WINDOW(window->window));
   } else {
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window->window), TRUE);
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window->window), TRUE);
@@ -3952,7 +3969,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   GtkTargetEntry file_drop_target = {(gchar *)"text/uri-list", 0, 0};
   gtk_drag_dest_set(window->window, GTK_DEST_DEFAULT_ALL, &file_drop_target, 1, GDK_ACTION_COPY);
 
-  window->layer_shell_enabled = !application_window && enable_layer_shell(GTK_WINDOW(window->window));
+  window->layer_shell_enabled = !application_window && enable_layer_shell(GTK_WINDOW(window->window), window->desktop_window);
   if (window->layer_shell_enabled) {
     apply_layer_shell_stack(window);
     apply_layer_shell_exclusive_zone(window);
@@ -4612,8 +4629,19 @@ static void set_topmost_main(void *data) {
     apply_layer_shell_stack(window);
     return;
   }
-  gtk_window_set_keep_above(GTK_WINDOW(window->window), window->topmost || !window->application_window);
+  if (window->desktop_window) {
+    gtk_window_set_keep_below(GTK_WINDOW(window->window), !window->topmost);
+    gtk_window_set_keep_above(GTK_WINDOW(window->window), window->topmost);
+  } else {
+    gtk_window_set_keep_above(GTK_WINDOW(window->window), window->topmost || !window->application_window);
+  }
   if (!window->topmost) {
+    if (window->desktop_window) {
+      GdkWindow *gdk_window = gtk_widget_get_window(window->window);
+      if (gdk_window != NULL) {
+        gdk_window_lower(gdk_window);
+      }
+    }
     return;
   }
   GdkWindow *gdk_window = gtk_widget_get_window(window->window);
@@ -7463,8 +7491,8 @@ int32_t wox_linux_test_resize_hit(float x, float y, int32_t width, int32_t heigh
   return (int32_t)linux_resize_hit_test((double)x, (double)y, (int)width, (int)height, (int)grip);
 }
 
-int32_t wox_linux_test_layer_shell_stack_layer(int32_t topmost, int32_t screenshot) {
-  return (int32_t)layer_shell_stack_layer(topmost != 0, screenshot != 0);
+int32_t wox_linux_test_layer_shell_stack_layer(int32_t topmost, int32_t screenshot, int32_t desktop) {
+  return (int32_t)layer_shell_stack_layer(topmost != 0, screenshot != 0, desktop != 0);
 }
 
 int32_t wox_linux_test_layer_shell_exclusive_zone(int32_t screenshot) {

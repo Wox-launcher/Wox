@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"cmp"
@@ -210,7 +210,13 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 	if end > first {
 		var cells []widget.Widget
 		gap := t.Scaled(4)
+		stackVertical := p.Pages.GridRows > 1 && end-first > 1
 		cellW := max(1, (width-gap*float32(end-first-1))/float32(end-first))
+		cellH := bodyHeight
+		if stackVertical {
+			cellW = width
+			cellH = max(1, (bodyHeight-gap*float32(end-first-1))/float32(end-first))
+		}
 		// A lone chart on the page owns the whole card via pageActions(), so only multi-chart pages use item-level selection.
 		itemInteractive := end-first > 1
 		for i := first; i < end; i++ {
@@ -226,9 +232,9 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 				ip = p.itemProps(key)
 				selectedColors = selectedColors || p.itemSelected(key)
 			}
-			var body widget.Widget = widget.Container{Width: cellW, Height: bodyHeight}
+			var body widget.Widget = widget.Container{Width: cellW, Height: cellH}
 			if ch.Series != nil {
-				body = widgetSeries(ip, ch.Series, cellW, bodyHeight)
+				body = widgetSeries(ip, ch.Series, cellW, cellH)
 			} else if ip.Chart != nil {
 				var onHover func(*woxview.ChartHover)
 				if !p.Preview {
@@ -248,7 +254,7 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 						})
 					}
 				}
-				body = ip.Chart(i, cellW, bodyHeight, onHover)
+				body = ip.Chart(i, cellW, cellH, onHover)
 			}
 			if perItem {
 				itemTitle := ch.Title
@@ -271,7 +277,11 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 			}
 			cells = append(cells, widget.Container{Width: cellW, Child: body})
 		}
-		children = append(children, widget.Flex{Axis: widget.Horizontal, Gap: gap, Children: cells})
+		axis := widget.Horizontal
+		if stackVertical {
+			axis = widget.Vertical
+		}
+		children = append(children, widget.Flex{Axis: axis, Gap: gap, Children: cells})
 	}
 	return widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(widgetCardContentGap), Children: children}
 }

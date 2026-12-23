@@ -177,7 +177,9 @@ type widgetState struct {
 	autoPageTimer   *time.Timer
 	autoPageGen     uint64
 	managing        bool
+	managingDesktop bool
 	editing         string
+	editingDesktop  string
 	message         string
 	previewing      bool
 	managerData     *widgetManagerData

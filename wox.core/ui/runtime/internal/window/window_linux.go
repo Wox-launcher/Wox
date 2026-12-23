@@ -83,6 +83,8 @@ func init() {
 
 func platformRun(start func() error) error { return runLinux(start, 0) }
 
+func platformCursorPosition() (Point, bool) { return Point{}, false }
+
 // RunTask owns the GTK loop until all work, including export after window close, completes.
 func RunTask(task func() error) error {
 	done := make(chan error, 1)
@@ -1137,7 +1139,7 @@ func testLinuxWindowUsesPerPixelAlpha(application, nonactivating, screenshot, bl
 	return C.wox_linux_test_window_uses_per_pixel_alpha(nativeApplication, nativeNonactivating, nativeScreenshot, nativeBlur) != 0
 }
 
-func testLinuxLayerShellStackLayer(topmost, screenshot bool) int32 {
+func testLinuxLayerShellStackLayer(topmost, screenshot, desktop bool) int32 {
 	nativeTopmost := C.int32_t(0)
 	if topmost {
 		nativeTopmost = 1
@@ -1146,7 +1148,11 @@ func testLinuxLayerShellStackLayer(topmost, screenshot bool) int32 {
 	if screenshot {
 		nativeScreenshot = 1
 	}
-	return int32(C.wox_linux_test_layer_shell_stack_layer(nativeTopmost, nativeScreenshot))
+	nativeDesktop := C.int32_t(0)
+	if desktop {
+		nativeDesktop = 1
+	}
+	return int32(C.wox_linux_test_layer_shell_stack_layer(nativeTopmost, nativeScreenshot, nativeDesktop))
 }
 
 func testLinuxLayerShellExclusiveZone(screenshot bool) int32 {

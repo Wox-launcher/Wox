@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"fmt"
@@ -25,6 +25,7 @@ type widgetClockProps struct {
 	color       ui.Color
 	format      widgetClockFormat
 	theme       component.ControlTheme
+	occluded    bool
 }
 type widgetClockState struct{ timer *time.Timer }
 
@@ -34,7 +35,7 @@ func widgetClock(id string, props widgetClockProps) widget.Widget {
 func (*widgetClockState) InitState(widget.StateContext, any) {}
 func (s *widgetClockState) DidUpdateWidget(_ widget.StateContext, old, new any) {
 	previous, next := old.(widgetClockProps), new.(widgetClockProps)
-	if previous.clock != next.clock || previous.format != next.format {
+	if previous.clock != next.clock || previous.format != next.format || previous.occluded != next.occluded {
 		s.Dispose()
 	}
 }
@@ -62,7 +63,9 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 	if p.format == widgetClockAge {
 		age := time.Duration(elapsed) * time.Millisecond
 		label := snapshotAgeText(age.Truncate(time.Minute))
-		s.wakeAfter(ctx, nextWidgetAgeChange(age))
+		if !p.occluded {
+			s.wakeAfter(ctx, nextWidgetAgeChange(age))
+		}
 		return widget.Semantics{Role: ui.AccessibilityRoleText, Label: label, Child: widget.TextBlock{
 			Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: p.color, Style: ui.TextStyle{Size: p.size},
 		}}
@@ -71,7 +74,7 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 	if c.Countdown && ms%1000 != 0 {
 		seconds++
 	}
-	if c.IsRunning() && (!c.Countdown || ms > 0) && (c.DurationMs == 0 || elapsed < c.DurationMs) {
+	if !p.occluded && c.IsRunning() && (!c.Countdown || ms > 0) && (c.DurationMs == 0 || elapsed < c.DurationMs) {
 		delay := 1000 - elapsed%1000
 		if c.Countdown {
 			// Countdown labels round up. At an exact second the next change is a full second away.

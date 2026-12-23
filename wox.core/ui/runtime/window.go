@@ -41,6 +41,7 @@ const (
 	WindowRoleUtility     = window.WindowRoleUtility
 	WindowRoleApplication = window.WindowRoleApplication
 	WindowRoleScreenshot  = window.WindowRoleScreenshot
+	WindowRoleDesktop     = window.WindowRoleDesktop
 )
 
 // FileDragStatus reports how a native file drag ended.

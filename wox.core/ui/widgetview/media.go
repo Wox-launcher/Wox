@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"wox/common/icons"
@@ -28,6 +28,12 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	if !wide {
 		coverSize, titleSize, buttonSize = t.Scaled(28), t.Scaled(14), t.Scaled(22)
 		gap = t.Scaled(2)
+	}
+	if p.isDesktop() && height >= t.Scaled(150) {
+		coverSize = t.Scaled(56)
+		titleSize = t.Scaled(17)
+		buttonSize = t.Scaled(32)
+		gap = t.Scaled(10)
 	}
 	var artwork widget.Widget
 	if m.Cover != "" && p.Image != nil {
@@ -100,7 +106,7 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	}
 	rows := []widget.Widget{widget.Flex{Axis: widget.Horizontal, Gap: trackGap, CrossAxisAlignment: widget.CrossAxisCenter, Children: track}}
 	if m.Position != (widgetmodel.Clock{}) {
-		rows = append(rows, widgetClock(p.Instance.Id, widgetClockProps{clock: m.Position, format: widgetClockMedia, theme: t, width: width, size: t.Scaled(10), color: t.TextSecondary}))
+		rows = append(rows, widgetClock(p.Instance.Id, widgetClockProps{clock: m.Position, format: widgetClockMedia, theme: t, width: width, size: t.Scaled(10), color: t.TextSecondary, occluded: p.Occluded}))
 	}
 	body := widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: gap, Children: rows}}
 	if corner != nil {

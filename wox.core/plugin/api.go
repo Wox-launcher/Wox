@@ -641,6 +641,12 @@ func (a *APIImpl) ChangeQuery(ctx context.Context, query common.PlainQuery) {
 		}
 	}
 	GetPluginManager().GetUI().ChangeQuery(ctx, query)
+	if w := GetPluginManager().Widgets; w != nil && a.pluginInstance != nil && w.onDesktopActionChangeQuery(a.pluginInstance.Metadata.Id) {
+		// Desktop widget actions run while the launcher is hidden; reveal Wox with the injected query preserved.
+		GetPluginManager().GetUI().ShowApp(ctx, common.ShowContext{
+			ShowSource: common.ShowSourceDesktopWidget,
+		})
+	}
 }
 
 func (a *APIImpl) HideApp(ctx context.Context) {
@@ -648,6 +654,12 @@ func (a *APIImpl) HideApp(ctx context.Context) {
 }
 
 func (a *APIImpl) ShowApp(ctx context.Context) {
+	if w := GetPluginManager().Widgets; w != nil && a.pluginInstance != nil && w.desktopActionChangedQuery(a.pluginInstance.Metadata.Id) {
+		GetPluginManager().GetUI().ShowApp(ctx, common.ShowContext{
+			ShowSource: common.ShowSourceDesktopWidget,
+		})
+		return
+	}
 	GetPluginManager().GetUI().ShowApp(ctx, common.ShowContext{
 		SelectAll: true,
 	})

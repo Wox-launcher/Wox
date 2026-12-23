@@ -21,7 +21,7 @@ const hyprlandLayerNoAnimRule = "wox-no-layer-anim"
 
 // linuxHyprlandWindowPolicy uses layer-shell for utility placement and focus.
 func linuxHyprlandWindowPolicy() linuxWindowPolicy {
-	return linuxWindowPolicy{name: "hyprland", layerShell: true}
+	return linuxWindowPolicy{name: "hyprland", layerShell: true, desktopLayerShell: true}
 }
 
 func isLinuxHyprlandWindowSession(desktop string) bool {

@@ -18,9 +18,10 @@ import (
 // linuxWindowPolicy describes desktop policy, not protocol availability. GTK still
 // verifies the actual display and layer-shell support before creating a surface.
 type linuxWindowPolicy struct {
-	name           string
-	layerShell     bool
-	layerNamespace string
+	name              string
+	layerShell        bool
+	desktopLayerShell bool
+	layerNamespace    string
 }
 
 // selectLinuxWindowPolicy keeps X11 independent of Wayland environment variables.
@@ -52,6 +53,16 @@ func selectLinuxWindowPolicy(wayland bool) linuxWindowPolicy {
 //export woxGoLinuxWindowUsesLayerShell
 func woxGoLinuxWindowUsesLayerShell(wayland C.int32_t) C.int32_t {
 	if selectLinuxWindowPolicy(wayland != 0).layerShell {
+		return 1
+	}
+	return 0
+}
+
+// woxGoLinuxDesktopWindowUsesLayerShell reports whether pinned desktop windows use layer-shell.
+//
+//export woxGoLinuxDesktopWindowUsesLayerShell
+func woxGoLinuxDesktopWindowUsesLayerShell(wayland C.int32_t) C.int32_t {
+	if selectLinuxWindowPolicy(wayland != 0).desktopLayerShell {
 		return 1
 	}
 	return 0

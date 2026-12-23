@@ -14,3 +14,10 @@ func TestDarwinFractionalDamagePreservesPixels(t *testing.T) {
 		}
 	}
 }
+
+// Idle trimming must preserve pending presentations and allow partial updates to resume.
+func TestDarwinIdleSurfaceTrim(t *testing.T) {
+	if result := testDarwinIdleSurfaceTrim(); result != 0 {
+		t.Fatalf("idle surface trim failed at native checkpoint %d", result)
+	}
+}

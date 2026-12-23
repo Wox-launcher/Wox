@@ -232,6 +232,9 @@ func (a *App) invalidateAllWindows() {
 	if a.wrapped != nil {
 		a.wrapped.Invalidate()
 	}
+	if a.desktopWidgets != nil {
+		a.desktopWidgets.InvalidatePendingImages()
+	}
 	a.chatWindow.invalidateChatWindow()
 }
 

@@ -1,4 +1,4 @@
-package view
+package widgetview
 
 import (
 	"fmt"
@@ -73,6 +73,24 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 	p := page.card
 	t := p.Theme
 	gap := t.Scaled(4)
+	if p.Pages.GridRows > 1 && len(page.metrics) > 2 {
+		// Desktop Medium/Large cards arrange metrics in a balanced multi-row grid.
+		rows := min(p.Pages.GridRows, (len(page.metrics)+1)/2)
+		perRow := (len(page.metrics) + rows - 1) / rows
+		rowGap := t.Scaled(8)
+		rowHeight := max(1, (page.height-rowGap*float32(rows-1))/float32(rows))
+		var grid []widget.Widget
+		for start := 0; start < len(page.metrics); start += perRow {
+			end := min(len(page.metrics), start+perRow)
+			sub := metricPage{card: p, metrics: page.metrics[start:end], width: page.width, height: rowHeight}
+			grid = append(grid, widget.Expanded{Child: sub.build(hover-start, func(i int, inside bool) {
+				if onHover != nil {
+					onHover(start+i, inside)
+				}
+			})})
+		}
+		return widget.Flex{Axis: widget.Vertical, Gap: rowGap, Children: grid}
+	}
 	diameter := min(t.Scaled(40), page.height, page.width/3)
 	count := max(1, len(page.metrics))
 	cellWidth := page.width / float32(count)

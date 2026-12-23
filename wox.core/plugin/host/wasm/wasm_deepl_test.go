@@ -103,6 +103,7 @@ func (a *deeplBridgeAPI) PromptQueryHotkey(_ context.Context, option plugin.Prom
 	a.promptedHotkeys = append(a.promptedHotkeys, option)
 	return plugin.PromptQueryHotkeyResult{Success: true}
 }
+
 type deeplFakeWindowDriver struct {
 	bridge *deeplBridgeAPI
 	id     string

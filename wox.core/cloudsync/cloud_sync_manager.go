@@ -1157,6 +1157,9 @@ records:
 				}
 				appliedPluginSetting = true
 			} else {
+				if notifier, ok := m.applier.(SyncedWoxSettingNotifier); ok {
+					notifier.NotifySyncedWoxSetting(record.Key)
+				}
 				appliedWoxSetting = true
 				themeSettingChanged = themeSettingChanged || willChangeCurrentTheme
 			}

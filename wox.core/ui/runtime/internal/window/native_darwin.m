@@ -38,6 +38,7 @@ extern void woxGoDarwinWebViewTooltip(uintptr_t context, int32_t visible, const 
 extern void woxGoDarwinWebViewNavigationChanged(uintptr_t context, const char *url, int32_t can_go_back, int32_t can_go_forward);
 extern void woxGoDarwinCall(uintptr_t context);
 extern void woxGoDarwinBoundsChanged(uintptr_t context);
+extern void woxGoDarwinOcclusionChanged(uintptr_t context, int32_t occluded);
 extern void woxGoDarwinFrame(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale);
 extern void woxGoDarwinFrameSync(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale, int32_t transactional);
 extern void woxGoDarwinPresentationDiagnostic(uintptr_t context, uint64_t frame_id, uint8_t event, uint8_t renderer_kind, uint64_t sequence, uint64_t generation, uint64_t current_generation);
@@ -143,6 +144,8 @@ struct WoxDarwinWindow {
   bool hide_on_blur;
   bool screenshot_window;
   bool application_window;
+  bool desktop_window;
+  bool occluded;
   bool topmost;
   bool nonactivating;
   bool focus_without_activation;
@@ -2801,6 +2804,19 @@ static uint8_t portable_pointer_button(NSEvent *event) {
   if (_owner != NULL && !_owner->closed) woxGoDarwinBoundsChanged(_owner->context);
 }
 
+- (void)windowDidChangeOcclusionState:(NSNotification *)notification {
+  (void)notification;
+  if (_owner == NULL || _owner->closed || _owner->window == nil || _owner->context == 0) {
+    return;
+  }
+  bool occluded = _owner->visible && (_owner->window.occlusionState & NSWindowOcclusionStateVisible) == 0;
+  if (_owner->occluded == occluded) {
+    return;
+  }
+  _owner->occluded = occluded;
+  woxGoDarwinOcclusionChanged(_owner->context, occluded ? 1 : 0);
+}
+
 // Finish AppKit's title-bar layout before positioning captions in the same resize
 // transaction. Render callbacks can run before that layout and cause visible jumps.
 - (void)windowDidResize:(NSNotification *)notification {
@@ -2978,9 +2994,10 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     NSRect frame = NSMakeRect(0.0, 0.0, width, height);
     bool is_application_window = window_role == 1;
     bool is_screenshot_window = window_role == 2;
-    bool is_nonactivating = nonactivating != 0;
-    bool is_overlay_style = is_screenshot_window || is_nonactivating;
-    bool is_focus_panel = focus_without_activation != 0 && !is_application_window && !is_overlay_style;
+    bool is_desktop_window = window_role == 3;
+    bool is_nonactivating = nonactivating != 0 || is_desktop_window;
+    bool is_overlay_style = is_screenshot_window || (is_nonactivating && !is_desktop_window);
+    bool is_focus_panel = focus_without_activation != 0 && !is_application_window && !is_overlay_style && !is_desktop_window;
     // Transparent borderless windows make AppKit derive shadows from the
     // asynchronously presented IOSurface, which produces rectangular flashes
     // and streaks. A hidden full-size title bar keeps nonactivating overlays
@@ -2992,7 +3009,7 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     if (is_application_window) {
       style_mask |= NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     }
-    if (resizable != 0) {
+    if (resizable != 0 && !is_desktop_window) {
       style_mask |= NSWindowStyleMaskResizable;
     }
     Class window_class = [WoxNativeWindow class];
@@ -3035,7 +3052,14 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     // Management windows keep their titled style. Cross-space collection is the
     // default so Settings stays reachable after a Space switch; SetTopmost(false)
     // later opts Notes out of that floating band so pin can actually unstick.
-    if (is_application_window) {
+    if (is_desktop_window) {
+      native_window.level = CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1;
+      native_window.collectionBehavior =
+          NSWindowCollectionBehaviorCanJoinAllSpaces |
+          NSWindowCollectionBehaviorStationary |
+          NSWindowCollectionBehaviorIgnoresCycle;
+      native_window.animationBehavior = NSWindowAnimationBehaviorNone;
+    } else if (is_application_window) {
       native_window.level = NSNormalWindowLevel;
       native_window.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
     } else if (is_overlay_style) {
@@ -3104,6 +3128,7 @@ WoxDarwinWindow *wox_darwin_window_create(const char *title, float width, float 
     window->context = context;
     window->hide_on_blur = hide_on_blur != 0;
     window->screenshot_window = is_screenshot_window;
+    window->desktop_window = is_desktop_window;
     window->transparent = transparent != 0;
     window->application_window = is_application_window;
     window->focus_without_activation = is_focus_panel;
@@ -3339,13 +3364,19 @@ int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, 
       result = -1;
       return;
     }
+    NSRect prev_frame = window->window.frame;
+    CGFloat prev_scale = window->window.backingScaleFactor;
     NSRect frame = NSMakeRect(x, desktop_top() - y - height, width, height);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     window->suppress_resize_render = true;
     [window->window setFrame:frame display:NO];
     window->suppress_resize_render = false;
-    render_resize_frame(window);
+    bool same_size = fabs(NSWidth(prev_frame) - width) < 0.01 && fabs(NSHeight(prev_frame) - height) < 0.01;
+    bool same_scale = fabs(window->window.backingScaleFactor - prev_scale) < 0.001;
+    if (!same_size || !same_scale) {
+      render_resize_frame(window);
+    }
     [CATransaction commit];
   });
   return result;
@@ -3384,6 +3415,18 @@ int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y
     *height = (float)NSHeight(frame);
   });
   return result;
+}
+
+int32_t wox_darwin_cursor_position(float *x, float *y) {
+  if (x == NULL || y == NULL) {
+    return -1;
+  }
+  run_on_main_sync(^{
+    NSPoint loc = [NSEvent mouseLocation];
+    *x = (float)loc.x;
+    *y = (float)(desktop_top() - loc.y);
+  });
+  return 0;
 }
 
 int32_t wox_darwin_window_capture_png(WoxDarwinWindow *window, const char *path) {
@@ -3620,7 +3663,28 @@ static NSWindowCollectionBehavior darwin_pinned_collection_behavior(void) {
 // apply_darwin_window_topmost toggles always-on-top and the Space assignment.
 // A visible window keeps its previous Space until it is ordered out and shown again.
 static void apply_darwin_window_topmost(WoxDarwinWindow *window, bool topmost) {
-  if (window == NULL || window->window == nil || window->screenshot_window || window->nonactivating) {
+  if (window == NULL || window->window == nil || window->screenshot_window) {
+    return;
+  }
+  if (window->desktop_window) {
+    window->topmost = topmost;
+    if (topmost) {
+      window->window.level = NSFloatingWindowLevel - 1;
+      window->window.collectionBehavior =
+          NSWindowCollectionBehaviorCanJoinAllSpaces |
+          NSWindowCollectionBehaviorFullScreenAuxiliary |
+          NSWindowCollectionBehaviorStationary |
+          NSWindowCollectionBehaviorIgnoresCycle;
+    } else {
+      window->window.level = CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1;
+      window->window.collectionBehavior =
+          NSWindowCollectionBehaviorCanJoinAllSpaces |
+          NSWindowCollectionBehaviorStationary |
+          NSWindowCollectionBehaviorIgnoresCycle;
+    }
+    return;
+  }
+  if (window->nonactivating) {
     return;
   }
   bool was_topmost = window->topmost;
@@ -4917,7 +4981,7 @@ int32_t wox_darwin_window_begin_frame(WoxDarwinWindow *window, uint64_t frame_id
   return begin_darwin_renderer_frame(window, window->renderer, frame_id, logical_width, logical_height, scale, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha);
 }
 
-// wox_darwin_window_trim_render_surfaces keeps the front buffer and one reusable current-size back buffer.
+// wox_darwin_window_trim_render_surfaces keeps the presented surface and any requested spare.
 int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t max_surfaces) {
   if (window == NULL || window->closed || window->renderer == NULL || max_surfaces < 1) {
     return -1;
@@ -4949,7 +5013,8 @@ int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t 
     }
     [renderer->render_surfaces removeObjectIdenticalTo:surface];
   }
-  NSUInteger removable_matching_count = matching_surfaces.count > 1 ? matching_surfaces.count - 1 : 0;
+  NSUInteger spare_count = max_surfaces > 1 ? 1 : 0;
+  NSUInteger removable_matching_count = matching_surfaces.count > spare_count ? matching_surfaces.count - spare_count : 0;
   for (NSUInteger index = 0; index < removable_matching_count && renderer->render_surfaces.count > (NSUInteger)max_surfaces; index++) {
     [renderer->render_surfaces removeObjectIdenticalTo:matching_surfaces[index]];
   }
@@ -5304,7 +5369,10 @@ int32_t wox_darwin_window_end_frame(WoxDarwinWindow *window, int32_t transaction
     return -1;
   }
   int32_t result = finish_darwin_renderer_frame(window, window->active_renderer, transactional);
-  if (result != 0 || window->embedded_surface_overlay_active) {
+  // A desktop window that has never painted an embedded overlay has nothing
+  // to clear. Keep submitting transparent frames if a real overlay needs erasing.
+  bool empty_desktop_overlay = window->desktop_window && window->overlay_renderer->render_surfaces.count == 0;
+  if (result != 0 || window->embedded_surface_overlay_active || empty_desktop_overlay) {
     window->active_renderer = NULL;
     return result;
   }
@@ -5506,6 +5574,40 @@ int32_t wox_darwin_capture_display_bgra(uint32_t display_id, int32_t x, int32_t 
     CGContextRelease(context);
     CGImageRelease(crop);
     return 0;
+  }
+}
+
+// Exercise both idle targets with a displayed surface and a queued presentation.
+int32_t wox_darwin_test_idle_surface_trim(void) {
+  @autoreleasepool {
+    WoxDarwinRenderer *renderer = create_renderer(nil);
+    if (renderer == NULL) return -1;
+    WoxDarwinWindow window = {.renderer = renderer, .visible = true};
+    renderer->viewport_size = CGSizeMake(64, 64);
+    WoxDarwinSurface *front = acquire_render_surface(renderer, 64, 64);
+    if (front == nil) {
+      destroy_renderer(renderer);
+      return -2;
+    }
+    renderer->front_surface = front;
+    atomic_store(&front->presentation_references, 1);
+    [front release];
+    WoxDarwinSurface *spare = acquire_render_surface(renderer, 64, 64);
+    int32_t result = 0;
+    if (spare == nil || wox_darwin_window_trim_render_surfaces(&window, 2) != 2) {
+      result = -3;
+    } else {
+      atomic_store(&spare->presentation_references, 1);
+      if (wox_darwin_window_trim_render_surfaces(&window, 1) != 2) result = -4;
+      atomic_store(&spare->presentation_references, 0);
+      if (wox_darwin_window_trim_render_surfaces(&window, 1) != 1 || renderer->render_surfaces.firstObject != front) result = -5;
+      // A partial update after idle must initialize the entire newly allocated buffer.
+      if (begin_darwin_renderer_frame(&window, renderer, 1, 64, 64, 1, 2, 2, 8, 8, 0, 0, 0, 255) != 0 ||
+          renderer->frame_surface == front || renderer->damage_clip_active) result = -6;
+    }
+    [spare release];
+    destroy_renderer(renderer);
+    return result;
   }
 }
 

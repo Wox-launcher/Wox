@@ -115,7 +115,19 @@ func TestWindowsNCActivateKeepsSystemBackdropActive(t *testing.T) {
 }
 
 func TestWindowsResizableStyleSupportsSnap(t *testing.T) {
-	if windowsWindowStyle(WindowOptions{})&windowsWSSizeBox != 0 {
+	if style := windowsWindowStyle(WindowOptions{Role: WindowRoleDesktop, Resizable: true}); style != uint32(win.WS_POPUP) {
+		t.Fatalf("desktop window style = %#x, want plain WS_POPUP", style)
+	}
+	if exStyle := windowsWindowExStyle(WindowOptions{Role: WindowRoleDesktop}); exStyle&win.WS_EX_TOOLWINDOW == 0 || exStyle&win.WS_EX_NOACTIVATE == 0 || exStyle&win.WS_EX_TOPMOST != 0 {
+		t.Fatalf("desktop window exStyle = %#x, want toolwindow+noactivate without topmost", exStyle)
+	}
+	if exStyle := windowsWindowExStyle(WindowOptions{Role: WindowRoleDesktop, Topmost: true}); exStyle&win.WS_EX_TOPMOST == 0 {
+		t.Fatalf("topmost desktop window exStyle missing WS_EX_TOPMOST: %#x", exStyle)
+	}
+	if !windowsWindowUsesSystemBackdrop(WindowOptions{Role: WindowRoleDesktop}) {
+		t.Fatal("desktop windows must inherit the process Desktop Acrylic")
+	}
+	if style := windowsWindowStyle(WindowOptions{}); style&windowsWSSizeBox != 0 {
 		t.Fatal("fixed windows must not become resizable")
 	}
 	style := windowsWindowStyle(WindowOptions{Resizable: true})

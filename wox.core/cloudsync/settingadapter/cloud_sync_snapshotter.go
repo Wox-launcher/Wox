@@ -86,6 +86,13 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 			continue
 		}
 		value := item.Value
+		if item.Key == "HomepageWidgetLayout" {
+			var err error
+			value, err = plugin.GetPluginManager().Widgets.HomepageUpload(item.Value, disabledPlugins)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if item.Key == "AIProviders" {
 			sanitized, err := setting.SanitizeSyncedAIProvidersJSON(item.Value)
 			if err != nil {
@@ -361,6 +368,13 @@ func PrepareUploads(ctx context.Context, rows []database.Oplog) ([]database.Oplo
 			if !allowsWoxUpload(policy, row.Key) {
 				skipped = append(skipped, row.ID)
 				continue
+			}
+			if row.Key == "HomepageWidgetLayout" && row.Operation == cloudsync.OpUpsert {
+				value, err := plugin.GetPluginManager().Widgets.HomepageUpload(row.Value, currentCloudSyncDisabledPlugins(ctx))
+				if err != nil {
+					return nil, nil, err
+				}
+				row.Value = value
 			}
 			if row.Key == "AIProviders" && row.Operation == cloudsync.OpUpsert {
 				value, err := setting.SanitizeSyncedAIProvidersJSON(row.Value)

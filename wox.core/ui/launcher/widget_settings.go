@@ -155,6 +155,14 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		Window: a.settingsWindow.settingsNativeWindow(), SearchLabel: tr("ui_widget_search"), NoMatches: tr("ui_no_matches"), UsePinYin: snapshot.general.Data.UsePinYin,
 		SearchIcon: a.imageForTint(settingControlIconSource("search"), &t.TextSecondary, physicalImageSize(18, imageScale)),
 		Layout:     tr("ui_widget_layout"), Library: tr("ui_widget_library"), SettingsLabel: tr("ui_widget_settings"), Empty: tr("ui_widget_empty_layout"), Add: tr("ui_widget_add"),
+		DesktopMode:      a.widgets.managingDesktop,
+		HomepageTabLabel: tr("ui_desktop_widget_tab_homepage"),
+		DesktopTabLabel:  tr("ui_desktop_widget_tab_desktop"),
+		OnSelectMode: func(desktop bool) {
+			a.widgets.managingDesktop = desktop
+			a.widgets.message = ""
+			invalidate()
+		},
 		Row: l, OnResize: func(divider, delta int) {
 			edit(func(latest *widgetmodel.Layout) {
 				if latest.SameCardWidths(l) {
@@ -173,6 +181,9 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 			AddedCount:    tr("ui_widget_added_count"),
 		},
 		OnBack: func() { a.widgets.managing = false; a.widgets.message = ""; invalidate() }}
+	if a.widgets.managingDesktop {
+		return a.desktopWidgetManagerPage(service, data.catalog, props, width, imageScale, t, tr, invalidate)
+	}
 	pinnedCounts := make(map[string]int, len(l.Instances))
 	for _, inst := range l.Instances {
 		pinnedCounts[inst.PluginId+"\x00"+inst.WidgetId]++

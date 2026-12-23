@@ -163,9 +163,17 @@ func newManager() *Manager {
 		}),
 	}
 	m.lifecycle = newPluginLifecycle()
-	m.Widgets = &Widgets{manager: m, store: func() widgetLayoutStore {
-		return setting.GetSettingManager().GetWoxSetting(context.Background()).HomepageWidgetLayout
-	}, attempts: util.NewHashMap[string, widgetAttempt]()}
+	m.Widgets = &Widgets{
+		manager: m,
+		store: func() widgetLayoutStore {
+			return setting.GetSettingManager().GetWoxSetting(context.Background()).HomepageWidgetLayout
+		},
+		desktopStore: func() desktopWidgetLayoutStore {
+			return setting.GetSettingManager().GetWoxSetting(context.Background()).DesktopWidgetLayout
+		},
+		attempts:       util.NewHashMap[string, widgetAttempt](),
+		desktopActions: util.NewHashMap[string, desktopActionState](),
+	}
 	m.lifecycle.refreshWidgets = func() { m.Widgets.Refresh(widget.Interval, "") }
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
 	m.presentation.wake = m.lifecycle.useProcess

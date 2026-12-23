@@ -84,6 +84,7 @@ const (
 	WindowRoleUtility WindowRole = iota
 	WindowRoleApplication
 	WindowRoleScreenshot
+	WindowRoleDesktop
 )
 
 // FileDragStatus reports how a native file drag ended.
@@ -148,6 +149,9 @@ type WindowOptions struct {
 	// OnBoundsChanged signals native moves, resizes and display transitions on the UI thread.
 	// Defer dependent geometry updates until the native event has returned.
 	OnBoundsChanged func()
+	// OnOcclusionChanged reports whether the window is completely occluded by other windows.
+	// Supported platforms emit transitions so always-resident windows can pause idle timers.
+	OnOcclusionChanged func(occluded bool)
 	// OnEnvironmentChanged receives Windows broadcasts about user or system environment changes.
 	OnEnvironmentChanged func()
 	// OnStickyWindowChanged receives the Windows hook notification used by overlays

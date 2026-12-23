@@ -16,6 +16,9 @@ func Call(fn func()) error { return window.Call(fn) }
 // Native callbacks can use it to defer teardown until their current dispatch returns.
 func Post(fn func()) error { return window.Post(fn) }
 
+// CursorPosition returns the pointer location in the runtime's logical virtual-desktop coordinate space.
+func CursorPosition() (Point, bool) { return window.CursorPosition() }
+
 // SetSystemWakeHandler routes native resume messages to the application.
 func SetSystemWakeHandler(handler func()) { window.SetSystemWakeHandler(handler) }
 

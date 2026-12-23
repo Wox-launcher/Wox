@@ -28,8 +28,10 @@ func TestProcessWakeupsFollowSchedulerState(t *testing.T) {
 	base := time.Now().Truncate(time.Millisecond)
 	require.NoError(t, p.scheduledPermission.SetLocal(true))
 	p.nextRun = base.Add(time.Minute)
-	layout := setting.NewWoxSetting(setting.NewWoxSettingStore(db)).HomepageWidgetLayout
+	settings := setting.NewWoxSetting(setting.NewWoxSettingStore(db))
+	layout := settings.HomepageWidgetLayout
 	m.Widgets.store = func() widgetLayoutStore { return layout }
+	m.Widgets.desktopStore = func() desktopWidgetLayoutStore { return settings.DesktopWidgetLayout }
 	cards := widget.Layout{Enabled: true, Instances: []widget.Instance{
 		{Id: "watch", PluginId: "stocks", WidgetId: "ticker", UpdatedAt: base, Background: true},
 		{Id: "home", PluginId: "stocks", WidgetId: "ticker", UpdatedAt: base},

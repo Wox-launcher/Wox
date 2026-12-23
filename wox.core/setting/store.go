@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wox/cloudsync"
+	"wox/common/widget"
 	"wox/database"
 	"wox/util"
 
@@ -109,6 +110,12 @@ func (s *WoxSettingStore) logOplog(key string, value interface{}, op string) err
 	strValue, err := SerializeValue(value)
 	if err != nil {
 		return fmt.Errorf("failed to serialize value for oplog: %w", err)
+	}
+	if op == cloudsync.OpUpsert && key == "HomepageWidgetLayout" {
+		strValue, err = widget.HomepageConfigJSON(strValue, nil)
+		if err != nil {
+			return err
+		}
 	}
 	if op == cloudsync.OpUpsert && key == "AIProviders" {
 		strValue, err = SanitizeSyncedAIProvidersJSON(strValue)

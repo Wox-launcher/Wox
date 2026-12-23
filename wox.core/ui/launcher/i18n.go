@@ -44,6 +44,9 @@ func (a *App) reloadTranslations() error {
 	}
 	return a.runOnUI("invalidate translated windows", func() {
 		if !a.isDestroyed() {
+			if a.desktopWidgets != nil {
+				a.desktopWidgets.SyncLanguage()
+			}
 			a.invalidateAllWindows()
 		}
 	})

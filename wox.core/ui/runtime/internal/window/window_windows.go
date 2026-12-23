@@ -89,6 +89,8 @@ const (
 // Inline UI work does not re-enter that procedure, so a stall there still names the outer message.
 var windowsUIMessage atomic.Uint32
 
+func platformCursorPosition() (Point, bool) { return Point{}, false }
+
 var (
 	dwmFlush                             = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmFlush")
 	registerWindowClassOnce              sync.Once
@@ -963,6 +965,9 @@ func (w *platformWindow) close() error {
 
 // windowsWindowStyle opts into the native resize and maximize styles needed for Snap.
 func windowsWindowStyle(options WindowOptions) uint32 {
+	if options.Role == WindowRoleDesktop {
+		return uint32(win.WS_POPUP)
+	}
 	style := uint32(win.WS_POPUP)
 	if options.Resizable {
 		style |= windowsWSSizeBox | uint32(win.WS_MAXIMIZEBOX) | uint32(win.WS_SYSMENU)
@@ -979,7 +984,7 @@ func windowsWindowExStyle(options WindowOptions) uint32 {
 	if options.Topmost || options.Role == WindowRoleScreenshot {
 		exStyle |= win.WS_EX_TOPMOST
 	}
-	if options.Nonactivating {
+	if options.Nonactivating || options.Role == WindowRoleDesktop {
 		exStyle |= win.WS_EX_NOACTIVATE
 	}
 	return exStyle
@@ -1462,6 +1467,11 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 
 	switch message {
 	case win.WM_WINDOWPOSCHANGING:
+		if window.options.Role == WindowRoleDesktop && !window.options.Topmost && lParam != 0 {
+			wp := (*win.WINDOWPOS)(unsafe.Pointer(lParam))
+			wp.HwndInsertAfter = windowsHWNDBottom
+			wp.Flags &^= win.SWP_NOZORDER
+		}
 		if window.topAccessory != nil && !window.movingWithAccessory && lParam != 0 {
 			// Let USER32 constrain the proposed rectangle before grouping it.
 			result := win.DefWindowProc(hwnd, message, wParam, lParam)
@@ -2597,6 +2607,13 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 	}
 	if w.options.Topmost || w.options.Role == WindowRoleScreenshot {
 		win.SetWindowPos(w.hwnd, windowsHWNDTopmost, 0, 0, 0, 0, windowsTopmostShowFlags(w.options.Nonactivating))
+	} else if w.options.Role == WindowRoleDesktop {
+		win.SetWindowPos(w.hwnd, windowsHWNDBottom, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE)
+		if dwmSetWindowAttribute.Find() == nil {
+			excluded := int32(1)
+			const dwmwaExcludedFromPeek = 12
+			_, _, _ = dwmSetWindowAttribute.Call(uintptr(w.hwnd), dwmwaExcludedFromPeek, uintptr(unsafe.Pointer(&excluded)), unsafe.Sizeof(excluded))
+		}
 	}
 	if w.isWithinFocusDomain(win.GetForegroundWindow()) {
 		if !w.options.Nonactivating && !w.isWithinFocusDomain(win.GetFocus()) {
@@ -2804,6 +2821,7 @@ func (w *platformWindow) isWithinFocusDomain(candidate win.HWND) bool {
 const (
 	windowsHWNDTopmost   = win.HWND(^uintptr(0))
 	windowsHWNDNoTopmost = win.HWND(^uintptr(0) - 1)
+	windowsHWNDBottom    = win.HWND(1)
 )
 
 // setTopmostNative toggles WS_EX_TOPMOST and restacks the HWND without activating it.
@@ -2822,6 +2840,8 @@ func (w *platformWindow) setTopmostNative(enabled bool) error {
 	insertAfter := windowsHWNDNoTopmost
 	if enabled {
 		insertAfter = windowsHWNDTopmost
+	} else if w.options.Role == WindowRoleDesktop {
+		insertAfter = windowsHWNDBottom
 	}
 	win.SetWindowPos(w.hwnd, insertAfter, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE|win.SWP_FRAMECHANGED)
 	return nil

@@ -16,6 +16,9 @@ const (
 	// ShowSourceDeeplink marks a query injected by a wox:// URL so Fresh launch
 	// mode cannot wipe it and replace it with the empty-query start page.
 	ShowSourceDeeplink ShowSource = "deeplink"
+	// ShowSourceDesktopWidget marks a launcher reveal triggered by a desktop widget
+	// action calling ChangeQuery so Fresh launch mode preserves the injected query.
+	ShowSourceDesktopWidget ShowSource = "desktop_widget"
 )
 
 type PlainQuery struct {

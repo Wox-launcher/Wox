@@ -44,3 +44,58 @@ func TestPaginationByWidth(t *testing.T) {
 	}
 	require.Equal(t, 1, Paginate(widget.List, nil, 3, 0).Count())
 }
+
+func TestPaginatePreset(t *testing.T) {
+	s := widget.Snapshot{
+		Stats:  make([]widget.Metric, 12),
+		Gauges: make([]widget.Metric, 12),
+		Charts: make([]widget.Chart, 4),
+		Items:  make([]widget.Item, 12),
+	}
+	// List rows with and without headers.
+	require.Equal(t, 3, PaginatePreset(widget.List, &s, widget.DesktopSizeSmall, false, 0).RowsPerColumn)
+	require.Equal(t, 2, PaginatePreset(widget.List, &s, widget.DesktopSizeSmall, true, 0).RowsPerColumn)
+	require.Equal(t, 5, PaginatePreset(widget.List, &s, widget.DesktopSizeMedium, false, 0).RowsPerColumn)
+	require.Equal(t, 4, PaginatePreset(widget.List, &s, widget.DesktopSizeMedium, true, 0).RowsPerColumn)
+	require.Equal(t, 9, PaginatePreset(widget.List, &s, widget.DesktopSizeLarge, false, 0).RowsPerColumn)
+	require.Equal(t, 8, PaginatePreset(widget.List, &s, widget.DesktopSizeLarge, true, 0).RowsPerColumn)
+	require.Equal(t, 12, PaginatePreset(widget.List, &s, widget.DesktopSizeExtraLargeTall, false, 0).RowsPerColumn)
+	require.Equal(t, 12, PaginatePreset(widget.List, &s, widget.DesktopSizeExtraLargeTall, true, 0).RowsPerColumn)
+
+	// Stats, Gauges, and List tiles show 2 items side-by-side on Small.
+	require.Equal(t, 2, PaginatePreset(widget.Stats, &s, widget.DesktopSizeSmall, false, 0).Size)
+	require.Equal(t, 2, PaginatePreset(widget.Gauges, &s, widget.DesktopSizeSmall, false, 0).Size)
+	tileSnap := widget.Snapshot{ListLayout: widget.ListTiles, Items: make([]widget.Item, 12)}
+	require.Equal(t, 2, PaginatePreset(widget.List, &tileSnap, widget.DesktopSizeSmall, false, 0).Size)
+	xlTiles := PaginatePreset(widget.List, &tileSnap, widget.DesktopSizeExtraLargeTall, false, 0)
+	require.Equal(t, 8, xlTiles.Size)
+	require.Equal(t, 4, xlTiles.GridRows)
+	medStats := PaginatePreset(widget.Stats, &s, widget.DesktopSizeMedium, false, 0)
+	require.Equal(t, 4, medStats.Size)
+	require.Equal(t, 2, medStats.GridRows)
+	largeStats := PaginatePreset(widget.Stats, &s, widget.DesktopSizeLarge, false, 0)
+	require.Equal(t, 6, largeStats.Size)
+	require.Equal(t, 3, largeStats.GridRows)
+	xlStats := PaginatePreset(widget.Stats, &s, widget.DesktopSizeExtraLargeTall, false, 0)
+	require.Equal(t, 8, xlStats.Size)
+	require.Equal(t, 4, xlStats.GridRows)
+	xlGauges := PaginatePreset(widget.Gauges, &s, widget.DesktopSizeExtraLargeTall, false, 0)
+	require.Equal(t, 8, xlGauges.Size)
+	require.Equal(t, 4, xlGauges.GridRows)
+
+	// Charts stay single on Small and stack vertically on Large/ExtraLargeTall when multiple charts exist.
+	require.Equal(t, 1, PaginatePreset(widget.Charts, &s, widget.DesktopSizeSmall, false, 0).Size)
+	largeCharts := PaginatePreset(widget.Charts, &s, widget.DesktopSizeLarge, false, 0)
+	require.Equal(t, 2, largeCharts.Size)
+	require.Equal(t, 2, largeCharts.GridRows)
+	xlCharts := PaginatePreset(widget.Charts, &s, widget.DesktopSizeExtraLargeTall, false, 0)
+	require.Equal(t, 3, xlCharts.Size)
+	require.Equal(t, 3, xlCharts.GridRows)
+	twoCharts := widget.Snapshot{Charts: make([]widget.Chart, 2)}
+	xlTwoCharts := PaginatePreset(widget.Charts, &twoCharts, widget.DesktopSizeExtraLargeTall, false, 0)
+	require.Equal(t, 2, xlTwoCharts.Size)
+	require.Equal(t, 2, xlTwoCharts.GridRows)
+	singleChart := widget.Snapshot{Chart: &widget.Chart{}}
+	require.Equal(t, 1, PaginatePreset(widget.Charts, &singleChart, widget.DesktopSizeLarge, false, 0).Size)
+	require.Equal(t, 1, PaginatePreset(widget.Charts, &singleChart, widget.DesktopSizeExtraLargeTall, false, 0).Size)
+}
