@@ -20,6 +20,7 @@ import (
 
 var noDataErr = errors.New("no such data")
 var notImplement = errors.New("not implemented")
+var errClipboardChanged = errors.New("clipboard changed")
 var watchMutex sync.Mutex
 var watchList = make(map[uint64]*watchSubscription)
 var nextWatchID uint64
@@ -46,6 +47,161 @@ var pendingOwnChange atomic.Bool
 // it reports, so only the first caller after a change ever sees it. It is a variable
 // so tests can exercise that contract without a real clipboard.
 var detectClipboardChange = isClipboardChanged
+var readClipboardSeq = readClipboardSequenceNumber
+var checkClipboardSensitive = isClipboardSensitive
+var readWatchClipboardData = func() (Data, error) { return readClipboardData(true) }
+var ignoreSensitiveContent atomic.Bool
+
+func init() {
+	ignoreSensitiveContent.Store(true)
+}
+
+// SetIgnoreSensitiveContent toggles watcher-layer filtering of OS-marked
+// confidential or transient clipboard changes.
+func SetIgnoreSensitiveContent(ignore bool) {
+	ignoreSensitiveContent.Store(ignore)
+}
+
+// IsIgnoreSensitiveContentEnabled reports whether watcher-layer filtering of
+// OS-marked confidential or transient clipboard changes is enabled.
+func IsIgnoreSensitiveContentEnabled() bool {
+	return ignoreSensitiveContent.Load()
+}
+
+// revisionMu serializes Wox's cross-platform monotonic clipboard revision and
+// conditional writes so watchers and Revision()/WriteIfUnchanged() never steal
+// change edges from each other.
+var (
+	revisionMu          sync.Mutex
+	clipboardRevision   uint64
+	lastPlatformSeq     uint64
+	lastOwnWriteSeq     uint64
+	lastWatchedRevision uint64
+	revisionInitialized bool
+	ownWriteSeq         atomic.Uint64
+)
+
+func formatClipboardRevision(rev uint64) string {
+	return fmt.Sprintf("wox-cb:%d", rev)
+}
+
+func syncRevisionLocked() (uint64, bool) {
+	if seq := readClipboardSeq(); seq != 0 {
+		if !revisionInitialized {
+			revisionInitialized = true
+			clipboardRevision = 1
+			lastPlatformSeq = seq
+			lastOwnWriteSeq = ownWriteSeq.Load()
+			return clipboardRevision, true
+		}
+		changed := false
+		if seq != lastPlatformSeq {
+			lastPlatformSeq = seq
+			changed = true
+		}
+		if w := ownWriteSeq.Load(); w != lastOwnWriteSeq {
+			lastOwnWriteSeq = w
+			changed = true
+		}
+		if changed {
+			clipboardRevision++
+		}
+		return clipboardRevision, true
+	}
+	if !platformRevisionSupported() {
+		return 0, false
+	}
+	if !revisionInitialized {
+		revisionInitialized = true
+		clipboardRevision = 1
+		lastOwnWriteSeq = ownWriteSeq.Load()
+	}
+	changed := detectClipboardChange()
+	if w := ownWriteSeq.Load(); w != lastOwnWriteSeq {
+		lastOwnWriteSeq = w
+		changed = true
+	}
+	if changed {
+		clipboardRevision++
+	}
+	return clipboardRevision, true
+}
+
+func advanceRevisionLocked() uint64 {
+	if !revisionInitialized {
+		revisionInitialized = true
+		clipboardRevision = 1
+	} else {
+		clipboardRevision++
+	}
+	if seq := readClipboardSeq(); seq != 0 {
+		lastPlatformSeq = seq
+	}
+	lastOwnWriteSeq = ownWriteSeq.Load()
+	return clipboardRevision
+}
+
+// Revision returns an opaque monotonic clipboard revision token and whether the
+// current platform supports reliable change detection.
+func Revision() (string, bool) {
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+	rev, ok := syncRevisionLocked()
+	if !ok {
+		return "", false
+	}
+	return formatClipboardRevision(rev), true
+}
+
+// ConditionalWriter writes clipboard content while re-checking the platform sequence
+// observed when WriteIfUnchanged began. A zero expectedSeq performs an unconditional write.
+// On Windows the check runs after OpenClipboard succeeds and before EmptyClipboard,
+// preventing cross-process TOCTOU overwrites. On macOS NSPasteboard has no cross-process
+// exclusive lock, so re-checking changeCount only narrows the race window.
+type ConditionalWriter struct {
+	expectedSeq uint64
+}
+
+func (w *ConditionalWriter) WriteText(text string) error {
+	return w.Write(&TextData{Text: text})
+}
+
+func (w *ConditionalWriter) Write(data Data) error {
+	return writeDataWithExpectedSeq(data, w.expectedSeq)
+}
+
+func (w *ConditionalWriter) WriteAnimatedGIF(filePath string) error {
+	return writeAnimatedGIFWithExpectedSeq(filePath, w.expectedSeq)
+}
+
+// WriteIfUnchanged runs writeFn only if the current clipboard revision still matches
+// expectedRevision. The check and write execute under revisionMu so Wox's own writes
+// and checks are serialized, and ConditionalWriter re-checks the platform sequence
+// at the platform write boundary when available.
+func WriteIfUnchanged(expectedRevision string, writeFn func(*ConditionalWriter) error) (written bool, supported bool, newRevision string, err error) {
+	revisionMu.Lock()
+	defer revisionMu.Unlock()
+	currentRev, ok := syncRevisionLocked()
+	if !ok {
+		return false, false, "", nil
+	}
+	currentToken := formatClipboardRevision(currentRev)
+	if currentToken != expectedRevision {
+		return false, true, currentToken, nil
+	}
+	writer := &ConditionalWriter{expectedSeq: lastPlatformSeq}
+	if err = writeFn(writer); err != nil {
+		if errors.Is(err, errClipboardChanged) {
+			updatedRev, _ := syncRevisionLocked()
+			return false, true, formatClipboardRevision(updatedRev), nil
+		}
+		return false, true, currentToken, err
+	}
+	// writeFn may have already called endSelfWrite() (via Write/WriteText/etc.) or not;
+	// sync against platform sequence and ensure revision reflects the successful write.
+	nextRev := advanceRevisionLocked()
+	return true, true, formatClipboardRevision(nextRev), nil
+}
 
 // beginSelfWrite opens the settle window before the platform write so a watcher
 // tick cannot read the clipboard while the write is still landing.
@@ -57,6 +213,7 @@ func beginSelfWrite() {
 // watcher away, but the copy stays pending so clipboard history records searches,
 // previews, and other copies Wox itself puts on the clipboard.
 func endSelfWrite() {
+	ownWriteSeq.Add(1)
 	pendingOwnChange.Store(true)
 	lastWriteTimestamp.Store(time.Now().UnixMilli())
 }
@@ -75,11 +232,36 @@ func claimClipboardChange() bool {
 		return false
 	}
 	ownCopy := pendingOwnChange.Swap(false)
-	return detectClipboardChange() || ownCopy
+	revisionMu.Lock()
+	rev, ok := syncRevisionLocked()
+	changed := false
+	if ok {
+		if rev != lastWatchedRevision {
+			lastWatchedRevision = rev
+			changed = true
+		}
+	} else {
+		changed = detectClipboardChange()
+	}
+	revisionMu.Unlock()
+	return changed || ownCopy
 }
 
 // NoDataErr returns the sentinel error reported when the clipboard contains no recognizable data.
 func NoDataErr() error { return noDataErr }
+
+// DefaultIgnoredApp describes a platform system app ignored by default in clipboard history.
+type DefaultIgnoredApp struct {
+	Name     string
+	Identity string
+	Path     string
+}
+
+// DefaultIgnoredApplications returns platform-specific apps (such as macOS Passwords
+// and Keychain Access) that do not set standard pasteboard privacy markers.
+func DefaultIgnoredApplications() []DefaultIgnoredApp {
+	return defaultIgnoredApplications()
+}
 
 // SequenceNumber is a cheap clipboard generation counter. It changes when another
 // app copies, including copies of the same text. Zero means the platform cannot
@@ -203,11 +385,17 @@ func ReadFilesAndText() (Data, error) {
 }
 
 func Write(data Data) error {
+	return writeDataWithExpectedSeq(data, 0)
+}
+
+func writeDataWithExpectedSeq(data Data, expectedSeq uint64) error {
 	beginSelfWrite()
 	switch data.GetType() {
 	case ClipboardTypeText:
-		if err := writeTextData(data.String()); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
+		if err := writeTextDataIfSequence(data.String(), expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write text failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	case ClipboardTypeImage:
@@ -215,13 +403,17 @@ func Write(data Data) error {
 		if err != nil {
 			return err
 		}
-		if err := writeImageData(img); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
+		if err := writeImageDataIfSequence(img, expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write image failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	case ClipboardTypeFile:
-		if err := writeFilePaths(data.(*FilePathData).FilePaths); err != nil {
-			util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
+		if err := writeFilePathsIfSequence(data.(*FilePathData).FilePaths, expectedSeq); err != nil {
+			if !errors.Is(err, errClipboardChanged) {
+				util.GetLogger().Error(context.Background(), "clipboard: write file paths failed: "+diagnostic.ErrorKind(err))
+			}
 			return err
 		}
 	default:
@@ -247,9 +439,15 @@ func WriteImageBytes(pngData []byte, dibData []byte) error {
 // WriteAnimatedGIF copies a local GIF file to the clipboard while preserving
 // animation. Static CopyTypeImage writes decode to PNG/DIB and drop frames.
 func WriteAnimatedGIF(filePath string) error {
+	return writeAnimatedGIFWithExpectedSeq(filePath, 0)
+}
+
+func writeAnimatedGIFWithExpectedSeq(filePath string, expectedSeq uint64) error {
 	beginSelfWrite()
-	if err := writeAnimatedGIFFile(filePath); err != nil {
-		util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
+	if err := writeAnimatedGIFFileIfSequence(filePath, expectedSeq); err != nil {
+		if !errors.Is(err, errClipboardChanged) {
+			util.GetLogger().Error(context.Background(), "clipboard: write animated gif failed: "+diagnostic.ErrorKind(err))
+		}
 		return err
 	}
 	endSelfWrite()
@@ -278,13 +476,31 @@ func Watch(cb func(Data)) func() {
 	})
 }
 
-// WatchSnapshots keeps rasterization optional for history and change-only subscribers.
-func WatchSnapshots(cb func(Data)) func() {
+// addWatchSubscription registers a subscriber without starting the background
+// polling loop, allowing unit tests to invoke watchChange synchronously.
+func addWatchSubscription(cb func(Data)) (*watchSubscription, func()) {
 	watchMutex.Lock()
 	nextWatchID++
 	id := nextWatchID
 	subscription := &watchSubscription{callback: cb}
 	watchList[id] = subscription
+	watchMutex.Unlock()
+
+	var once sync.Once
+	return subscription, func() {
+		once.Do(func() {
+			watchMutex.Lock()
+			delete(watchList, id)
+			watchMutex.Unlock()
+			subscription.close()
+		})
+	}
+}
+
+// WatchSnapshots keeps rasterization optional for history and change-only subscribers.
+func WatchSnapshots(cb func(Data)) func() {
+	_, unsubscribe := addWatchSubscription(cb)
+	watchMutex.Lock()
 	if !isWatching {
 		isWatching = true
 		go func() {
@@ -303,15 +519,7 @@ func WatchSnapshots(cb func(Data)) func() {
 	}
 	watchMutex.Unlock()
 
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			watchMutex.Lock()
-			delete(watchList, id)
-			watchMutex.Unlock()
-			subscription.close()
-		})
-	}
+	return unsubscribe
 }
 
 var wakeCheck = make(chan struct{}, 1)
@@ -369,8 +577,15 @@ func watchChange() {
 		)
 	}
 
+	ignoreSensitive := IsIgnoreSensitiveContentEnabled()
+	seqBeforeRead := readClipboardSeq()
+	if ignoreSensitive && checkClipboardSensitive() {
+		util.GetLogger().Info(context.Background(), "clipboard: ignored sensitive or transient clipboard change")
+		return
+	}
+
 	start := time.Now()
-	data, err := readClipboardData(true)
+	data, err := readWatchClipboardData()
 	if err != nil {
 		snapshot := buildWatchSnapshot()
 		if snapshot != "" {
@@ -385,14 +600,23 @@ func watchChange() {
 		util.GetLogger().Warn(context.Background(), fmt.Sprintf("clipboard: Read took %s (type=%s)", d.String(), data.GetType()))
 	}
 
-	// Skip this exact secret even when the native clipboard event is delayed.
-	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
-		return
-	}
-
 	var snapshot *ImageSnapshot
 	if imgData, ok := data.(*ImageData); ok {
 		snapshot = imgData.Snapshot
+	}
+
+	// Guard against TOCTOU when a password manager writes between the pre-read check and read.
+	if ignoreSensitive && seqBeforeRead != 0 && readClipboardSeq() != seqBeforeRead && checkClipboardSensitive() {
+		if snapshot != nil {
+			snapshot.Release()
+		}
+		util.GetLogger().Info(context.Background(), "clipboard: ignored sensitive or transient clipboard change")
+		return
+	}
+
+	// Skip this exact secret even when the native clipboard event is delayed.
+	if text, ok := data.(*TextData); ok && isPrivateText(text.Text) {
+		return
 	}
 
 	watchMutex.Lock()

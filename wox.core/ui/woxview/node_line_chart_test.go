@@ -82,6 +82,57 @@ func TestLineChartHover(t *testing.T) {
 	}
 }
 
+// TestLineChartHoverCallbackAndSuppressTooltip verifies local hover readouts can move to an external header without painting an in-plot tooltip box.
+func TestLineChartHoverCallbackAndSuppressTooltip(t *testing.T) {
+	v := NewView()
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"line-chart","props":{"values":[10,20,30],"pointLabels":["2026-11-21","2026-11-22","2026-11-23"],"chart":{"valueDecimals":0,"valuePrefix":"DAU "},"style":{"width":200,"height":100,"color":"#ff0000"}}}}`))
+	theme := component.ControlTheme{TextSecondary: ui.Color{G: 255, A: 255}, Text: ui.Color{R: 255, G: 255, B: 255, A: 255}, Surface: ui.Color{B: 255, A: 255}}
+	var hovers []*ChartHover
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return v.Build(BuildProps{
+			Width: f.Size.Width, Height: f.Size.Height, Theme: theme,
+			SuppressChartTooltip: true,
+			OnChartHover: func(h *ChartHover) {
+				if h == nil {
+					hovers = append(hovers, nil)
+					return
+				}
+				copy := *h
+				hovers = append(hovers, &copy)
+			},
+		})
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+
+	if pixel := statePixel(t, host, 1, 100, 75); pixel.A != 0 {
+		t.Fatalf("unexpected crosshair before hover: %+v", pixel)
+	}
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: ui.Point{X: 100, Y: 75}})
+	if len(hovers) != 1 || hovers[0] == nil {
+		t.Fatalf("expected hover callback on move, got %+v", hovers)
+	}
+	got := hovers[0]
+	if got.Index != 1 || got.Value != 20 || got.PointLabel != "2026-11-22" || got.Label != "DAU 20" {
+		t.Fatalf("unexpected hover payload: %+v", got)
+	}
+	// Crosshair should still paint at the hovered point, while the blue Surface tooltip box must stay hidden.
+	if pixel := statePixel(t, host, 1, 100, 75); pixel.G < 200 {
+		t.Fatalf("expected crosshair at hovered X, got %+v", pixel)
+	}
+	if pixel := statePixel(t, host, 1, 120, 10); pixel.B > 0 {
+		t.Fatalf("expected suppressed tooltip box, found surface pixel %+v", pixel)
+	}
+
+	host.Pointer(ui.PointerEvent{Kind: ui.PointerLeave})
+	if len(hovers) != 2 || hovers[1] != nil {
+		t.Fatalf("expected nil hover callback on leave, got %+v", hovers)
+	}
+	if pixel := statePixel(t, host, 1, 100, 75); pixel.A != 0 {
+		t.Fatalf("crosshair remained after leave: %+v", pixel)
+	}
+}
+
 func TestLineChartPointLabelValidation(t *testing.T) {
 	if _, err := Parse([]byte(`{"version":1,"root":{"type":"line-chart","props":{"values":[1,2],"pointLabels":["one"]}}}`)); err == nil {
 		t.Fatal("accepted mismatched point labels")

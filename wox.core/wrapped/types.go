@@ -153,12 +153,22 @@ type BusiestDayReport struct {
 
 // QuietGapReport summarizes the longest consecutive zero-open gap inside the user's active coverage.
 type QuietGapReport struct {
-	Valid     bool
-	StartDate string
-	EndDate   string
-	Days      int
-	StartCol  int
-	EndCol    int
+	Valid      bool
+	StartDate  string
+	EndDate    string
+	ReturnDate string // First active date after the gap; empty when silence is ongoing.
+	Returned   bool   // True only when a subsequent active day closed the gap.
+	Days       int
+	StartCol   int
+	EndCol     int
+}
+
+// LateNightReport captures the latest recorded evening/late-night app launch moment.
+type LateNightReport struct {
+	Valid bool
+	Time  string // HH:MM in local time
+	Count int64
+	App   AppRef
 }
 
 // MilestoneReport captures one round-number UI open milestone and a nearby correlated operation.
@@ -239,6 +249,8 @@ type ToolStory struct {
 	PluginID      string
 	PluginName    string
 	Icon          common.WoxImage
+	EarlyMonth    int // 1..12
+	LateMonth     int // 1..12
 	EarlyCount    int64
 	LateCount     int64
 	Monthly       [12]int64
@@ -250,6 +262,8 @@ type ToolStory struct {
 // ShiftStory captures the dynamically chosen Chapter 05 narrative and chapter title.
 type ShiftStory struct {
 	Kind           ShiftStoryKind
+	EarlyMonth     int // 1..12
+	LateMonth      int // 1..12
 	EarlyAppRatio  int // 0..10 rounded out of 10
 	LateAppRatio   int // 0..10 rounded out of 10
 	EarlyDailyAvg  float64
@@ -275,19 +289,22 @@ type HighlightItem struct {
 
 // YearReport is the single source of truth for one Wrapped year.
 type YearReport struct {
-	Year             int
-	CoverageStart    time.Time
-	CoverageEnd      time.Time
-	Eligible         bool
-	TotalOpens       int64
-	TotalActions     int64
-	TotalAppLaunches int64
-	ActiveDays       int
-	DistinctApps     int
-	DistinctPlugins  int
-	LongestStreak    int
-	StreakStartDate  string
-	StreakEndDate    string
+	Year              int
+	CoverageStart     time.Time
+	CoverageEnd       time.Time
+	Eligible          bool
+	TotalOpens        int64
+	TotalActions      int64
+	TotalAppLaunches  int64
+	ActiveDays        int
+	IsShortTerm       bool
+	DailyAvgOpens     float64
+	HasEarlierHistory bool
+	DistinctApps      int
+	DistinctPlugins   int
+	LongestStreak     int
+	StreakStartDate   string
+	StreakEndDate     string
 
 	Days           []DayBucket
 	Hours          [24]HourBucket
@@ -296,6 +313,7 @@ type YearReport struct {
 	BusiestDay     BusiestDayReport
 	QuietGap       QuietGapReport
 	Milestone      MilestoneReport
+	LateNight      LateNightReport
 	WorkdayWeekend WorkdayWeekendReport
 
 	TopApps             []AppSummary

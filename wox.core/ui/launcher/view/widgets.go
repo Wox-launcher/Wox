@@ -27,7 +27,7 @@ type WidgetCardProps struct {
 	Unavailable, NoData               string
 	TintedImage                       func(string, float32, ui.Color) *ui.Image
 	Image                             func(string, float32) *ui.Image
-	Chart                             func(int, float32, float32) widget.Widget
+	Chart                             func(int, float32, float32, func(*woxview.ChartHover)) widget.Widget
 	Pages                             widgetview.Pages
 	PageLabel                         string
 	OnPage                            func(int)

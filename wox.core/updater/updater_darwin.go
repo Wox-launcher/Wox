@@ -251,7 +251,7 @@ func (u *MacOSUpdater) ApplyUpdate(ctx context.Context, pid int, oldPath, newPat
 	cmd := exec.Command(
 		"bash", "-c", macosUpdateScript, "wox-update",
 		updateLogFile,
-		currentUpdateInfo.LatestVersion,
+		getCurrentUpdateInfo().LatestVersion,
 		extractedAppPath,
 		fmt.Sprintf("%d", pid),
 		oldPath,

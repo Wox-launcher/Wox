@@ -298,6 +298,18 @@ func (StubAPI) HttpFetchBatch(ctx context.Context, option plugin.HttpFetchBatchO
 	return plugin.HttpFetchBatchResult{}
 }
 
+func (StubAPI) StartHttpRequest(context.Context, plugin.StartHttpRequestOption) plugin.StartHttpRequestResult {
+	return plugin.StartHttpRequestResult{}
+}
+
+func (StubAPI) CancelHttpRequest(context.Context, plugin.CancelHttpRequestOption) plugin.CancelHttpRequestResult {
+	return plugin.CancelHttpRequestResult{}
+}
+
+func (StubAPI) GetHttpRequestStatus(context.Context, plugin.GetHttpRequestStatusOption) plugin.GetHttpRequestStatusResult {
+	return plugin.GetHttpRequestStatusResult{}
+}
+
 func (StubAPI) RequestNetworkPermission(ctx context.Context, option plugin.NetworkPermissionRequestOption) plugin.NetworkPermissionRequestResult {
 	return plugin.NetworkPermissionRequestResult{}
 }
@@ -341,6 +353,14 @@ func (StubAPI) CloseArchive(context.Context, plugin.CloseArchiveOption) plugin.C
 // SystemAPI
 
 func (StubAPI) Copy(ctx context.Context, params plugin.CopyParams) {}
+
+func (StubAPI) GetClipboardRevision(context.Context, plugin.GetClipboardRevisionOption) plugin.GetClipboardRevisionResult {
+	return plugin.GetClipboardRevisionResult{}
+}
+
+func (StubAPI) CopyIfUnchanged(context.Context, plugin.CopyIfUnchangedOption) plugin.CopyIfUnchangedResult {
+	return plugin.CopyIfUnchangedResult{}
+}
 
 func (StubAPI) Paste(context.Context, plugin.PasteOption) plugin.PasteResult {
 	return plugin.PasteResult{}
@@ -404,6 +424,18 @@ func (StubAPI) ControlAudio(context.Context, plugin.ControlAudioOption) plugin.C
 
 func (StubAPI) GetAudioState(context.Context, plugin.GetAudioStateOption) plugin.GetAudioStateResult {
 	return plugin.GetAudioStateResult{}
+}
+
+func (StubAPI) SpeakText(context.Context, plugin.SpeakTextOption) plugin.SpeakTextResult {
+	return plugin.SpeakTextResult{}
+}
+
+func (StubAPI) StopSpeech(context.Context, plugin.StopSpeechOption) plugin.StopSpeechResult {
+	return plugin.StopSpeechResult{}
+}
+
+func (StubAPI) ListSpeechVoices(context.Context, plugin.ListSpeechVoicesOption) plugin.ListSpeechVoicesResult {
+	return plugin.ListSpeechVoicesResult{}
 }
 
 // PluginToolAPI

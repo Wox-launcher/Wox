@@ -11,6 +11,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/clipboard"
@@ -117,6 +118,20 @@ func (p *CloudSyncPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			Actions:    []plugin.QueryResultAction{p.openSettingsAction()},
 		}
 	default:
+		actions := []plugin.QueryResultAction{
+			{
+				Name:                   "i18n:plugin_cloudsync_action_sync_now",
+				Icon:                   icons.Get(icons.ActionUpdate),
+				IsDefault:              true,
+				PreventHideAfterAction: true,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					p.syncNow(ctx)
+				},
+			},
+		}
+		if network.IsOffline() {
+			actions = []plugin.QueryResultAction{p.openPrivacySettingsAction()}
+		}
 		result = plugin.QueryResult{
 			Title:      fmt.Sprintf("%s · %s", p.tr(ctx, p.statusTitle(accountStatus, status)), p.planLabel(ctx, accountStatus)),
 			SubTitle:   p.statusSubtitle(ctx, accountStatus, status),
@@ -124,17 +139,7 @@ func (p *CloudSyncPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			Score:      cloudSyncStatusResultScore,
 			GroupScore: cloudSyncStatusResultScore,
 			Tails:      p.statusTails(ctx, accountStatus, status),
-			Actions: []plugin.QueryResultAction{
-				{
-					Name:                   "i18n:plugin_cloudsync_action_sync_now",
-					Icon:                   icons.Get(icons.ActionUpdate),
-					IsDefault:              true,
-					PreventHideAfterAction: true,
-					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						p.syncNow(ctx)
-					},
-				},
-			},
+			Actions:    actions,
 		}
 	}
 
@@ -184,6 +189,18 @@ func (p *CloudSyncPlugin) openSettingsAction() plugin.QueryResultAction {
 	}
 }
 
+func (p *CloudSyncPlugin) openPrivacySettingsAction() plugin.QueryResultAction {
+	return plugin.QueryResultAction{
+		Name:                   "i18n:ui_offline_open_settings",
+		Icon:                   icons.Get(icons.ActionSettings),
+		IsDefault:              true,
+		PreventHideAfterAction: true,
+		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/privacy"})
+		},
+	}
+}
+
 func (p *CloudSyncPlugin) planLabel(ctx context.Context, accountStatus account.Status) string {
 	if accountStatus.Entitlement != nil && strings.TrimSpace(accountStatus.Entitlement.StatusLabel) != "" {
 		return accountStatus.Entitlement.StatusLabel
@@ -196,6 +213,9 @@ func (p *CloudSyncPlugin) planLabel(ctx context.Context, accountStatus account.S
 
 // statusTitle maps the persisted sync state to a single scan-friendly result title.
 func (p *CloudSyncPlugin) statusTitle(accountStatus account.Status, status cloudsync.ServiceStatus) string {
+	if network.IsOffline() {
+		return "i18n:ui_offline_title"
+	}
 	if !accountStatus.SyncEnabled {
 		return "i18n:plugin_cloudsync_status_disabled"
 	}
@@ -213,6 +233,9 @@ func (p *CloudSyncPlugin) statusTitle(accountStatus account.Status, status cloud
 
 // statusSubtitle keeps the top status row focused on actionable sync state.
 func (p *CloudSyncPlugin) statusSubtitle(ctx context.Context, accountStatus account.Status, status cloudsync.ServiceStatus) string {
+	if network.IsOffline() {
+		return p.tr(ctx, "ui_offline_paused")
+	}
 	parts := []string{}
 
 	if !accountStatus.SyncEnabled {
@@ -231,6 +254,9 @@ func (p *CloudSyncPlugin) statusSubtitle(ctx context.Context, accountStatus acco
 // statusTails surfaces the most actionable state for quick scanning and filtering.
 func (p *CloudSyncPlugin) statusTails(ctx context.Context, accountStatus account.Status, status cloudsync.ServiceStatus) []plugin.QueryResultTail {
 	tails := []plugin.QueryResultTail{plugin.NewQueryResultTailText(fmt.Sprintf("%s %d", p.tr(ctx, "plugin_cloudsync_label_pending"), status.PendingCount))}
+	if network.IsOffline() {
+		return append(tails, plugin.NewQueryResultTailTextWithCategory(p.tr(ctx, "ui_offline_title"), plugin.QueryResultTailTextCategoryWarning))
+	}
 	if status.State != nil && status.State.LastError != "" {
 		return append(tails, plugin.NewQueryResultTailTextWithCategory(i18n.GetI18nManager().TranslateWox(ctx, "plugin_cloudsync_tail_error"), plugin.QueryResultTailTextCategoryDanger))
 	}
@@ -447,6 +473,10 @@ func (p *CloudSyncPlugin) historyTails(ctx context.Context, record cloudsync.Clo
 
 // syncNow performs one bidirectional manual sync and refreshes the current launcher row when done.
 func (p *CloudSyncPlugin) syncNow(ctx context.Context) {
+	if network.IsOffline() {
+		p.notify(ctx, "ui_offline_unavailable")
+		return
+	}
 	service := cloudsync.GetService()
 	if service == nil || service.Manager == nil {
 		p.notify(ctx, "plugin_cloudsync_notify_not_configured")

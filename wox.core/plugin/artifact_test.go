@@ -246,7 +246,7 @@ func TestUnifiedInstallReviewCombinesRequiredAndProcessPermissions(t *testing.T)
 		require.Equal(t, PermissionScheduled, items[1].Permission)
 		require.Equal(t, 60, items[1].IntervalSeconds)
 		require.Equal(t, "Refresh watchlist stock quotes every minute.", items[1].Reason)
-		require.False(t, items[1].Allowed)
+		require.True(t, items[1].Allowed)
 		return []bool{true, true}, nil
 	})
 	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
@@ -338,6 +338,7 @@ func TestInstallFromLocalWithProgressPromptsOnceForCombinedPermissions(t *testin
 		require.Equal(t, ProcessReviewInstall, items[0].Kind)
 		require.Equal(t, ProcessReviewPermission, items[1].Kind)
 		require.Equal(t, PermissionScheduled, items[1].Permission)
+		require.True(t, items[1].Allowed)
 		return []bool{true, true}, nil
 	})
 	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
@@ -468,6 +469,95 @@ func TestLockReviewedInstallSkipsPromptForFreshNonInteractiveInstall(t *testing.
 
 	err := store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, true)
 	require.ErrorContains(t, err, "unavailable")
+}
+
+func TestLockReviewedInstallNonWasmPolicy(t *testing.T) {
+	initPluginManagerLoadTest(t)
+	previousManager := GetPluginManager()
+	managerInstance = newManager()
+	t.Cleanup(func() {
+		SetProcessReviewPresenter(nil)
+		managerInstance = previousManager
+	})
+
+	store := &Store{}
+	manifest := StorePluginManifest{
+		Id:      "fresh-node-plugin",
+		Name:    "ASCII Art",
+		Version: "1.0.0",
+		Runtime: PLUGIN_RUNTIME_NODEJS,
+	}
+	metadata := Metadata{
+		Id:      manifest.Id,
+		Name:    common.I18nString(manifest.Name),
+		Version: manifest.Version,
+		Runtime: string(PLUGIN_RUNTIME_NODEJS),
+		Lifecycle: &LifecycleDeclaration{
+			Mode:   LifecycleBackground,
+			Reason: "Listen for events.",
+		},
+	}
+
+	// Fresh non-interactive install skips the prompt.
+	SetProcessReviewPresenter(nil)
+	require.NoError(t, store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, false))
+	store.installMu.Unlock()
+
+	// Fresh interactive install prompts once with PermissionGroupRuntime combined with optional process items.
+	var prompts int
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		require.Len(t, items, 2)
+		require.Equal(t, ProcessReviewInstall, items[0].Kind)
+		require.Len(t, items[0].Groups, 1)
+		require.Equal(t, PermissionGroupRuntime, items[0].Groups[0].Kind)
+		require.Contains(t, items[0].Groups[0].Note, "Node.js")
+		require.Equal(t, ProcessReviewPermission, items[1].Kind)
+		require.Equal(t, PermissionBackground, items[1].Permission)
+		return []bool{true, false}, nil
+	})
+	choices, reviewed, err := store.lockReviewedInstallWithMetadata(t.Context(), manifest, &metadata, common.WoxImage{}, true)
+	require.NoError(t, err)
+	store.installMu.Unlock()
+	require.Equal(t, 1, prompts)
+	require.True(t, reviewed)
+	require.Equal(t, []installProcessChoice{{Permission: PermissionBackground, Allow: false}}, choices)
+
+	// Declining the fresh non-WASM install aborts installation.
+	SetProcessReviewPresenter(func(_ context.Context, _ []ProcessReviewItem) ([]bool, error) {
+		return []bool{false, false}, nil
+	})
+	_, reviewed, err = store.lockReviewedInstallWithMetadata(t.Context(), manifest, &metadata, common.WoxImage{}, true)
+	require.ErrorContains(t, err, "not approved")
+	require.False(t, reviewed)
+
+	// Upgrading an existing non-WASM plugin does not re-prompt for unsandboxed runtime.
+	oldNode := &Instance{Metadata: Metadata{Id: manifest.Id, Runtime: string(PLUGIN_RUNTIME_NODEJS), Version: "1.0.0"}}
+	require.True(t, managerInstance.lifecycle.appendPluginInstance(oldNode))
+	prompts = 0
+	SetProcessReviewPresenter(func(_ context.Context, _ []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		return []bool{true}, nil
+	})
+	require.NoError(t, store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, true))
+	store.installMu.Unlock()
+	require.Equal(t, 0, prompts)
+
+	// Upgrading from WASM to non-WASM still prompts PermissionGroupRuntime.
+	managerInstance.lifecycle.removePluginInstances(func(i *Instance) bool { return i == oldNode })
+	oldWasm := sandboxedInstance(manifest.Id, nil)
+	require.True(t, managerInstance.lifecycle.appendPluginInstance(oldWasm))
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		prompts++
+		require.Len(t, items, 1)
+		require.Len(t, items[0].Groups, 1)
+		require.Equal(t, PermissionGroupRuntime, items[0].Groups[0].Kind)
+		require.Contains(t, items[0].Groups[0].Note, "Node.js")
+		return []bool{true}, nil
+	})
+	require.NoError(t, store.lockReviewedInstall(t.Context(), manifest, common.WoxImage{}, true))
+	store.installMu.Unlock()
+	require.Equal(t, 1, prompts)
 }
 
 func TestResetLegacyBackgroundAfterWasmMigration(t *testing.T) {

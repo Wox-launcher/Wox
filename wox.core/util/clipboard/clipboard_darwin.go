@@ -17,8 +17,10 @@ void WriteClipboardFiles(const char **filePaths, int count);
 void WriteClipboardImage(const char *imageData, int length);
 void WriteClipboardAnimatedGIF(const char *filePath, const unsigned char *gifData, int gifLen);
 _Bool hasClipboardChanged();
+_Bool IsClipboardSensitive();
 long long GetClipboardChangeCount();
 int GetClipboardContentType();
+char* GetAppDisplayName(const char *path);
 */
 import "C"
 import (
@@ -197,17 +199,40 @@ func decodeNativeSnapshotWithPNG(data []byte) (image.Image, []byte, error) {
 	return img, pngBytes, nil
 }
 
+// clipboardSequenceMatchesLocked checks whether NSPasteboard still matches expectedSeq.
+// An expectedSeq of 0 skips the check (unconditional write). Because macOS NSPasteboard
+// lacks a cross-process exclusive lock like Windows OpenClipboard, this narrows the race
+// window after encoding/file I/O rather than guaranteeing cross-process atomicity.
+func clipboardSequenceMatchesLocked(expectedSeq uint64) bool {
+	if expectedSeq == 0 {
+		return true
+	}
+	count := C.GetClipboardChangeCount()
+	return count >= 0 && uint64(count) == expectedSeq
+}
+
 func writeTextData(text string) error {
+	return writeTextDataIfSequence(text, 0)
+}
+
+func writeTextDataIfSequence(text string, expectedSeq uint64) error {
 	cText := C.CString(text)
 	defer C.free(unsafe.Pointer(cText))
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardText(cText)
 
 	return nil
 }
 
 func writeFilePaths(filePaths []string) error {
+	return writeFilePathsIfSequence(filePaths, 0)
+}
+
+func writeFilePathsIfSequence(filePaths []string, expectedSeq uint64) error {
 	cFilePaths := make([]*C.char, 0, len(filePaths))
 	for _, filePath := range filePaths {
 		trimmedPath := strings.TrimSpace(filePath)
@@ -227,11 +252,18 @@ func writeFilePaths(filePaths []string) error {
 
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardFiles((**C.char)(unsafe.Pointer(&cFilePaths[0])), C.int(len(cFilePaths)))
 	return nil
 }
 
 func writeAnimatedGIFFile(filePath string) error {
+	return writeAnimatedGIFFileIfSequence(filePath, 0)
+}
+
+func writeAnimatedGIFFileIfSequence(filePath string, expectedSeq uint64) error {
 	filePath = strings.TrimSpace(filePath)
 	if filePath == "" {
 		return errors.New("clipboard: gif file path is empty")
@@ -256,11 +288,18 @@ func writeAnimatedGIFFile(filePath string) error {
 	defer C.free(unsafe.Pointer(cPath))
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardAnimatedGIF(cPath, cGIF, cGIFLen)
 	return nil
 }
 
 func writeImageData(img image.Image) error {
+	return writeImageDataIfSequence(img, 0)
+}
+
+func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
 	buf := new(bytes.Buffer)
 	err := png.Encode(buf, img)
 	if err != nil {
@@ -270,17 +309,27 @@ func writeImageData(img image.Image) error {
 	data := buf.Bytes()
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&data[0])), C.int(len(data)))
 	return nil
 }
 
 func writeImageBytes(pngData []byte, dibData []byte) error {
+	return writeImageBytesIfSequence(pngData, dibData, 0)
+}
+
+func writeImageBytesIfSequence(pngData []byte, dibData []byte, expectedSeq uint64) error {
 	if len(pngData) == 0 {
 		return errors.New("png data is empty")
 	}
 
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
+	if !clipboardSequenceMatchesLocked(expectedSeq) {
+		return errClipboardChanged
+	}
 	C.WriteClipboardImage((*C.char)(unsafe.Pointer(&pngData[0])), C.int(len(pngData)))
 	return nil
 }
@@ -289,6 +338,12 @@ func isClipboardChanged() bool {
 	darwinPasteboardMu.Lock()
 	defer darwinPasteboardMu.Unlock()
 	return bool(C.hasClipboardChanged())
+}
+
+func isClipboardSensitive() bool {
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+	return bool(C.IsClipboardSensitive())
 }
 
 func readClipboardSequenceNumber() uint64 {
@@ -301,8 +356,80 @@ func readClipboardSequenceNumber() uint64 {
 	return uint64(count)
 }
 
+func platformRevisionSupported() bool {
+	return true
+}
+
 func buildWatchSnapshot() string {
 	return ""
 }
 
 func checkPlatformAfterWake() {}
+
+type macDefaultIgnoredAppSpec struct {
+	identity     string
+	fallbackName string
+	paths        []string
+}
+
+var macDefaultIgnoredAppSpecs = []macDefaultIgnoredAppSpec{
+	{
+		identity:     "com.apple.Passwords",
+		fallbackName: "Passwords",
+		paths:        []string{"/System/Applications/Passwords.app"},
+	},
+	{
+		identity:     "com.apple.keychainaccess",
+		fallbackName: "Keychain Access",
+		paths: []string{
+			"/System/Library/CoreServices/Applications/Keychain Access.app",
+			"/System/Applications/Utilities/Keychain Access.app",
+		},
+	},
+}
+
+func resolveDefaultIgnoredApplications(specs []macDefaultIgnoredAppSpec, existsFn func(string) bool, displayNameFn func(string) string) []DefaultIgnoredApp {
+	apps := make([]DefaultIgnoredApp, 0, len(specs))
+	for _, spec := range specs {
+		selectedPath := ""
+		for _, path := range spec.paths {
+			if existsFn(path) {
+				selectedPath = path
+				break
+			}
+		}
+		if selectedPath == "" {
+			continue
+		}
+		name := strings.TrimSpace(displayNameFn(selectedPath))
+		if name == "" {
+			name = spec.fallbackName
+		}
+		apps = append(apps, DefaultIgnoredApp{
+			Name:     name,
+			Identity: spec.identity,
+			Path:     selectedPath,
+		})
+	}
+	return apps
+}
+
+func defaultIgnoredApplications() []DefaultIgnoredApp {
+	return resolveDefaultIgnoredApplications(
+		macDefaultIgnoredAppSpecs,
+		func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+		func(path string) string {
+			cPath := C.CString(path)
+			defer C.free(unsafe.Pointer(cPath))
+			cName := C.GetAppDisplayName(cPath)
+			if cName == nil {
+				return ""
+			}
+			defer C.free(unsafe.Pointer(cName))
+			return C.GoString(cName)
+		},
+	)
+}

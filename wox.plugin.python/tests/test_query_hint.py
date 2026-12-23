@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from wox_plugin import ChangeQueryParam, Query, QueryElement, QueryHint, QueryType
+from wox_plugin import ChangeQueryParam, Query, QueryElement, QueryHint, QueryType, WoxImage
 from wox_plugin.models.query import MetadataCommand
 from wox_plugin import (
     GetTriggerKeywordsOption,
@@ -38,6 +38,12 @@ class QueryHintTest(unittest.TestCase):
         self.assertIsNone(RegisterTriggerKeywordOption("g").to_dict()["DebounceMs"])
         self.assertEqual(RegisterTriggerKeywordOption("g", debounce_ms=500).to_dict()["DebounceMs"], 500)
         self.assertEqual(RegisterTriggerKeywordOption("g", debounce_ms=0).to_dict()["DebounceMs"], 0)
+        icon = WoxImage.new_emoji("🔍")
+        display_payload = RegisterTriggerKeywordOption("g", description="Search Google", icon=icon).to_dict()
+        self.assertEqual(display_payload["Description"], "Search Google")
+        self.assertEqual(display_payload["Icon"], {"ImageType": "emoji", "ImageData": "🔍"})
+        self.assertIsNone(RegisterTriggerKeywordOption("g").to_dict()["Description"])
+        self.assertIsNone(RegisterTriggerKeywordOption("g").to_dict()["Icon"])
         self.assertEqual(UnregisterTriggerKeywordOption("g").to_dict(), {"Keyword": "g"})
         self.assertFalse(RegisterTriggerKeywordResult().success)
         self.assertFalse(UnregisterTriggerKeywordResult().success)

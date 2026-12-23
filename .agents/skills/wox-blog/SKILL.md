@@ -7,6 +7,11 @@ description: Create or revise Wox blog articles with practical workflows, paired
 
 Write for people using Wox: one concrete task, its useful outcome, and enough detail to reproduce it. Support product stories and engineering articles when requested; practical tips and workflows are the default.
 
+## Find related posts before drafting
+
+- Search titles, descriptions, and body text in `www/docs/blog/` and `www/docs/zh/blog/` for the feature, the reader's task, and the problem it solves. Read the closest matches before choosing an angle. Identify what earlier posts explained and what this one adds.
+- When a prior post helps, pick up its example, answer a question it left open, or explain how the behavior has changed. Link it where that context helps the reader, using descriptive text and the matching language route (`/blog/<slug>` or `/zh/blog/<slug>`). Give enough context to follow the new article on its own. Skip forced callbacks and generic link lists.
+
 ## Establish the facts
 
 - Read relevant feature documentation and implementation before describing commands, setting labels, defaults, or platform support. Distinguish released behavior from development-only changes; do not imply unreleased features are available in the current release.
@@ -38,7 +43,7 @@ Required frontmatter: `title`, `description`, `date`, `category`, `cover`, `cove
 Choose the closest category. Add a category only when the article genuinely falls outside these themes, updating loader validation and both localized labels in `BlogIndex.vue` together.
 
 - The default cover style is the approved flat illustration family: front-facing 2D shapes, muted blue/sage/peach accents, and generous whitespace. Avoid clay-like 3D materials, bevels, thick keys, perspective, and heavy shadows. Avoid text and logos unless the article calls for them; preserve official logos exactly when used.
-- Read [the cover style reference](references/cover-style.md) when creating or replacing a cover. Use the built-in image generation tool for original illustrations; inspect an existing cover as a style reference when useful.
+- Read [the cover style reference](references/cover-style.md) when creating or replacing a cover. Inspect related posts' actual covers before generating artwork. When useful, echo a recognizable object or composition while giving the new idea the focal point. For example, the plugin privacy cover keeps the earlier privacy post's laptop and plants, with a shield around a puzzle piece to illustrate sandboxing. Use the built-in image generation tool for original illustrations.
 - Create matching light and dark covers, save them under `www/docs/public/images/blog/`, and reference them in `cover` and `coverDark`. Do not simulate the dark cover using an image filter. Localize `coverAlt` concisely.
 - Covers express the topic, not evidence of product behavior. Preserve real screenshots and videos in the body. Never substitute generated mock UI for factual screenshots.
 - When a real Wox product screenshot is needed but unavailable, continue drafting with a descriptive text placeholder at the intended position, such as `> Screenshot needed: Wox workspace settings showing the saved window layout on Windows.` Specify the screen, relevant state or action, and what the image should demonstrate; use the article language. Do not create an image link to a nonexistent file. At delivery, notify the user and list the article locations and screenshots they need to supply. These intentional screenshot placeholders may remain in the draft; they do not block completing the text and local validation.
@@ -49,6 +54,7 @@ Choose the closest category. Add a category only when the article genuinely fall
 
 - Run the editorial pass in the writing guide: check that the reader can recognize the situation, follow the example, and tell what success looks like; remove unsupported claims and repeated filler.
 - Check both languages, links, actual asset paths, metadata, and claims against the source feature. Preserve existing URLs when revising.
+- For related posts, verify that links lead to the intended translation, the new contribution is clear to first-time readers, and the covers are distinct at card size.
 - From `www`, run `pnpm docs:build`; run `git diff --check` from the repository root.
 - Verify the article appears on its language homepage with its cover, complete title, and correct date. Inspect article media and the card at desktop and mobile widths.
 - Report article paths and verification limits. Default to local files and local verification; do not commit, push, or deploy unless requested.

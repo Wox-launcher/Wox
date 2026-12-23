@@ -88,11 +88,29 @@ func (c *cloudSettingsController) cloudIntroViewProps(snapshot settingsSnapshot,
 		SectionLabel:    c.language.translate("i18n:ui_cloud_sync_intro_title"),
 		Headline:        cloudFirstNonEmpty(policy.Headline, c.language.translate("i18n:ui_cloud_sync_intro_headline")),
 		Description:     cloudFirstNonEmpty(policy.Subheadline, c.language.translate("i18n:ui_cloud_sync_intro_description")),
-		HeroIcon:        c.imageForTint(settingNavIconSource("data.cloudsync"), &iconTint, physicalImageSize(40, imageScale)),
+		HeroIcon:        c.imageForTint(settingNavIconSource("data.cloudsync"), &iconTint, physicalImageSize(24, imageScale)),
 		HeroFallback:    "☁",
 		PrimaryCTALabel: primaryCTA,
 		TrialBanner:     banner,
-		Offers:          c.cloudOfferCardProps(snapshot, false),
+		Guide: launcherview.CloudSyncGuideProps{
+			DriveTitle:       c.language.translate("i18n:ui_cloud_sync_guide_drive_title"),
+			DriveBadge:       c.language.translate("i18n:ui_cloud_sync_guide_drive_badge"),
+			DriveDescription: c.language.translate("i18n:ui_cloud_sync_guide_drive_description"),
+			DriveActionLabel: c.language.translate("i18n:ui_cloud_sync_guide_drive_action"),
+			WhenTitle:        c.language.translate("i18n:ui_cloud_sync_guide_when_title"),
+			WhenItems: []string{
+				c.language.translate("i18n:ui_cloud_sync_guide_when_cross_platform"),
+				c.language.translate("i18n:ui_cloud_sync_guide_when_conflict_free"),
+				c.language.translate("i18n:ui_cloud_sync_guide_when_encrypted"),
+				c.language.translate("i18n:ui_cloud_sync_guide_when_support"),
+			},
+			OnOpenBackup: func() {
+				if c.selectSettingTab != nil {
+					c.selectSettingTab("data")
+				}
+			},
+		},
+		Offers: c.cloudOfferCardProps(snapshot, false),
 	}
 }
 

@@ -375,7 +375,7 @@ func (d *processReviewDialog) options() plugin.CreateWindowOption {
 					height += 24
 				}
 			case plugin.PermissionGroupRuntime:
-				height += 84
+				height += 120
 			default:
 				rows := max(1, (len(group.Entries)+2)/3)
 				height += float64(34 + 30*min(rows, 3))

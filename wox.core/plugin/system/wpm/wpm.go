@@ -4,15 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/setting/definition"
+	"wox/updater"
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
@@ -195,10 +199,13 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 
 	if query.Command == "create" {
-		return plugin.NewQueryResponse(w.createCommand())
+		return plugin.NewQueryResponse(w.createCommand(query))
 	}
 
 	if query.Command == "install" {
+		if network.IsOffline() {
+			return plugin.NewQueryResponse(w.offlineStoreResult(ctx))
+		}
 		if outcome := query.ContextData[wpmInstallOutcomeContextKey]; outcome != "" {
 			w.showUpgradeStatus(ctx, outcome, false)
 		}
@@ -215,6 +222,9 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 
 	if query.Command == "update" {
+		if network.IsOffline() {
+			return plugin.NewQueryResponse(w.offlineStoreResult(ctx))
+		}
 		response := plugin.NewQueryResponse(w.updateCommand(ctx, query))
 		response.Refinements = []plugin.QueryRefinement{wpmStoreSortRefinement()}
 		return response
@@ -228,7 +238,7 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 }
 
 func (w *WPMPlugin) globalQueryCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	if strings.TrimSpace(query.Search) == "" {
+	if network.IsOffline() || strings.TrimSpace(query.Search) == "" {
 		return []plugin.QueryResult{}
 	}
 
@@ -441,7 +451,25 @@ func (w *WPMPlugin) buildInstalledPluginLookup() map[string]*plugin.Instance {
 	return installedById
 }
 
-func (w *WPMPlugin) createCommand() []plugin.QueryResult {
+func (w *WPMPlugin) offlineStoreResult(_ context.Context) []plugin.QueryResult {
+	return []plugin.QueryResult{{
+		Title:    "i18n:ui_offline_title",
+		SubTitle: "i18n:ui_offline_unavailable",
+		Icon:     icons.Get(icons.StatusOffline),
+		Actions: []plugin.QueryResultAction{{
+			Name:      "i18n:ui_offline_open_settings",
+			Icon:      icons.Get(icons.ActionSettings),
+			IsDefault: true,
+			Action: func(actionCtx context.Context, _ plugin.ActionContext) {
+				if ui := plugin.GetPluginManager().GetUI(); ui != nil {
+					ui.OpenSettingWindow(actionCtx, common.SettingWindowContext{Path: "/privacy"})
+				}
+			},
+		}},
+	}}
+}
+
+func (w *WPMPlugin) createCommand(query plugin.Query) []plugin.QueryResult {
 	return []plugin.QueryResult{{
 		Id:       uuid.NewString(),
 		Title:    "i18n:plugin_wpm_copy_ai_prompt",
@@ -452,7 +480,7 @@ func (w *WPMPlugin) createCommand() []plugin.QueryResult {
 			Icon:      icons.Get(icons.ActionCopy),
 			IsDefault: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				prompt := i18n.GetI18nManager().TranslateWox(ctx, "plugin_wpm_creation_prompt")
+				prompt := buildPluginCreationPrompt(ctx, query.Search)
 				if err := clipboard.WriteText(prompt); err != nil {
 					util.GetLogger().Error(ctx, fmt.Sprintf("Failed to copy plugin creation prompt: %s", diagnostic.ErrorKind(err)))
 					w.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_wpm_copy_ai_prompt_failed"})
@@ -462,6 +490,69 @@ func (w *WPMPlugin) createCommand() []plugin.QueryResult {
 			},
 		}},
 	}}
+}
+
+// buildPluginCreationPrompt translates the prompt template and attaches local Wox context.
+func buildPluginCreationPrompt(ctx context.Context, idea string) string {
+	i18nManager := i18n.GetI18nManager()
+	basePrompt := i18nManager.TranslateWox(ctx, "plugin_wpm_creation_prompt")
+	ideaTemplate := i18nManager.TranslateWox(ctx, "plugin_wpm_creation_prompt_idea")
+	envHeader := i18nManager.TranslateWox(ctx, "plugin_wpm_creation_prompt_env")
+
+	woxDataDir := util.GetLocation().GetWoxDataDirectory()
+	bundledSkillDir := ""
+	if woxDataDir != "" {
+		// Guard against uninitialized Location returning a relative "ai/skills" path.
+		bundledSkillDir = filepath.Join(filepath.Clean(filepath.FromSlash(util.GetLocation().GetAISkillsDirectory())), "wox-plugin-creator")
+	}
+
+	return formatPluginCreationPrompt(
+		basePrompt,
+		ideaTemplate,
+		envHeader,
+		idea,
+		updater.CURRENT_VERSION,
+		runtime.GOOS,
+		runtime.GOARCH,
+		woxDataDir,
+		bundledSkillDir,
+	)
+}
+
+// formatPluginCreationPrompt assembles the final prompt with an optional idea and environment details.
+func formatPluginCreationPrompt(basePrompt, ideaTemplate, envHeader, idea, woxVersion, goos, goarch, woxDataDir, bundledSkillDir string) string {
+	prompt := strings.TrimSpace(basePrompt)
+	if trimmedIdea := strings.TrimSpace(idea); trimmedIdea != "" {
+		prompt += "\n\n" + fmt.Sprintf(ideaTemplate, trimmedIdea)
+	}
+
+	osName := goos
+	switch strings.ToLower(strings.TrimSpace(goos)) {
+	case util.PlatformMacOS:
+		osName = "macOS"
+	case util.PlatformWindows:
+		osName = "Windows"
+	case util.PlatformLinux:
+		osName = "Linux"
+	}
+
+	osLine := osName
+	if trimmedArch := strings.TrimSpace(goarch); trimmedArch != "" {
+		osLine = fmt.Sprintf("%s (%s)", osName, trimmedArch)
+	}
+
+	envLines := []string{
+		fmt.Sprintf("- Wox version: %s", woxVersion),
+		fmt.Sprintf("- OS: %s", osLine),
+	}
+	if trimmedDataDir := strings.TrimSpace(woxDataDir); trimmedDataDir != "" {
+		envLines = append(envLines, fmt.Sprintf("- Wox data directory: %s", filepath.Clean(filepath.FromSlash(trimmedDataDir))))
+	}
+	if trimmedSkillDir := strings.TrimSpace(bundledSkillDir); trimmedSkillDir != "" {
+		envLines = append(envLines, fmt.Sprintf("- Bundled skill fallback: %s", filepath.Clean(filepath.FromSlash(trimmedSkillDir))))
+	}
+
+	return prompt + "\n\n" + envHeader + "\n" + strings.Join(envLines, "\n")
 }
 
 func (w *WPMPlugin) uninstallCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {

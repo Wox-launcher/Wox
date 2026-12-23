@@ -460,6 +460,48 @@ func WaitForResultActionsClosed(t *testing.T, ctx context.Context, client *autom
 	}
 }
 
+// ApproveInstallPermissionReview approves the install permission review overlay
+// shown for first-time non-WASM plugin installs, waits for it to close, and restores
+// automation focus to returnInstance (defaulting to "primary").
+func ApproveInstallPermissionReview(t *testing.T, ctx context.Context, client *automationdriver.Client, returnInstance string) {
+	t.Helper()
+	if returnInstance == "" {
+		returnInstance = "primary"
+	}
+	approveLabel := LocalizedText(t, ctx, client, "ui_plugin_install_permissions_approve")
+	if _, err := client.WaitForWindowState(ctx, "plugin-window", func(state automationdriver.WindowState) bool {
+		return state.Exists && state.Visible
+	}); err != nil {
+		t.Fatalf("wait for install permission review window: %v", err)
+	}
+	if err := client.FocusInstance(ctx, "plugin-window"); err != nil {
+		t.Fatalf("focus install permission review window: %v", err)
+	}
+	var approveID string
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		for _, node := range snapshot.Tree.Nodes {
+			if node.Role == woxui.AccessibilityRoleButton && node.Label == approveLabel && node.Enabled {
+				approveID = node.AutomationID
+				return true
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatalf("wait for install permission approve button %q: %v", approveLabel, err)
+	}
+	if err := client.Perform(ctx, approveID, woxui.AccessibilityActionActivate, ""); err != nil {
+		t.Fatalf("activate install permission approve button %q: %v", approveLabel, err)
+	}
+	if _, err := client.WaitForWindowState(ctx, "plugin-window", func(state automationdriver.WindowState) bool {
+		return !state.Exists || !state.Visible
+	}); err != nil {
+		t.Fatalf("wait for install permission review window to close: %v", err)
+	}
+	if err := client.FocusInstance(ctx, returnInstance); err != nil {
+		t.Fatalf("restore focus to %q: %v", returnInstance, err)
+	}
+}
+
 // OpenInstalledPluginSettings opens one installed plugin through the shared settings route.
 func OpenInstalledPluginSettings(t *testing.T, ctx context.Context, client *automationdriver.Client, pluginID string) {
 	t.Helper()
@@ -505,6 +547,59 @@ func WaitForApplicationCatalog(t *testing.T, ctx context.Context, path string) {
 		logs := string(data)
 		return strings.Contains(logs, " indexed ") && strings.Contains(logs, " apps, cost ")
 	})
+}
+
+// SettingsTableRowCount reads LazyList's start-end/total, including offscreen rows.
+func SettingsTableRowCount(t *testing.T, snapshot woxwidget.AutomationSnapshot, fieldID string) int {
+	t.Helper()
+	rows, found := automationdriver.Find(snapshot, fieldID+"-data-rows")
+	if !found {
+		return 0 // Empty tables have no list.
+	}
+	_, total, _ := strings.Cut(rows.Value, "/")
+	count, err := strconv.Atoi(total)
+	if err != nil {
+		t.Fatalf("invalid settings table %s range %q", fieldID, rows.Value)
+	}
+	return count
+}
+
+// RevealSettingsTableEnd materializes the last row of an expanded settings table
+// before inspecting or removing an appended entry.
+func RevealSettingsTableEnd(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID string) {
+	t.Helper()
+	snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		add, found := automationdriver.Find(snapshot, fieldID+"-add")
+		_, editing := automationdriver.Find(snapshot, "form-table-row-save")
+		return found && add.Enabled && !editing
+	})
+	if err != nil {
+		t.Fatalf("wait for settings table %s: %v", fieldID, err)
+	}
+	count := SettingsTableRowCount(t, snapshot, fieldID)
+	if count == 0 {
+		return
+	}
+	lastID := fmt.Sprintf("%s-row-%d-delete", fieldID, count-1)
+	if _, found := automationdriver.Find(snapshot, lastID); found {
+		return
+	}
+	rows, _ := automationdriver.Find(snapshot, fieldID+"-data-rows")
+	window, found := automationdriver.Find(snapshot, "settings.window")
+	if !found {
+		t.Fatal("settings window missing")
+	}
+	center := woxui.Point{X: rows.Bounds.X + rows.Bounds.Width/2, Y: window.Bounds.Y + window.Bounds.Height/2}
+	delta := center.Y - (rows.Bounds.Y + rows.Bounds.Height)
+	if err := client.Pointer(ctx, woxui.PointerEvent{Kind: woxui.PointerScroll, Position: center, Scroll: woxui.Point{Y: delta}}); err != nil {
+		t.Fatalf("scroll to end of settings table %s: %v", fieldID, err)
+	}
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		_, found := automationdriver.Find(snapshot, lastID)
+		return found
+	}); err != nil {
+		t.Fatalf("wait for last settings row %s: %v", lastID, err)
+	}
 }
 
 // ApplicationTableRowCount returns the number of persisted rows in one inline application table.

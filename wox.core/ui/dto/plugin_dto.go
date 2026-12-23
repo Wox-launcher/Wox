@@ -24,8 +24,9 @@ type PluginDto struct {
 	Entry                       string
 	PluginDirectory             string // only available when plugin is installed
 	ScreenshotUrls              []string
-	TriggerKeywords             []string //User can add/update/delete trigger keywords
-	RuntimeTriggerKeywords      []string `json:",omitempty"`
+	TriggerKeywords             []string                                `json:"TriggerKeywords"` //User can add/update/delete trigger keywords
+	RuntimeTriggerKeywords      []string                                `json:",omitempty"`
+	TriggerKeywordMetadata      map[string]plugin.TriggerKeywordDisplay `json:",omitempty"`
 	Commands                    []plugin.MetadataCommand
 	SupportedOS                 []string
 	SettingDefinitions          definition.PluginSettingDefinitions // only available when plugin is installed

@@ -54,6 +54,9 @@ func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory str
 	if err := metadata.ValidateDebounce(); err != nil {
 		return Metadata{}, fmt.Errorf("invalid debounce in plugin.json (%s): %w", pluginDirectory, err)
 	}
+	if err := metadata.ValidateTriggerMetadata(); err != nil {
+		return Metadata{}, fmt.Errorf("invalid trigger metadata in plugin.json (%s): %w", pluginDirectory, err)
+	}
 	metadata.LoadPluginI18nFromDirectory(ctx)
 
 	return metadata, nil
@@ -62,6 +65,9 @@ func (l *pluginLifecycle) ParseMetadata(ctx context.Context, pluginDirectory str
 // validateAndSetScriptMetadataDefaults validates required fields and sets default values
 func (l *pluginLifecycle) validateAndSetScriptMetadataDefaults(metadata Metadata) (Metadata, error) {
 	if err := metadata.ValidateDebounce(); err != nil {
+		return Metadata{}, err
+	}
+	if err := metadata.ValidateTriggerMetadata(); err != nil {
 		return Metadata{}, err
 	}
 	// Validate required fields

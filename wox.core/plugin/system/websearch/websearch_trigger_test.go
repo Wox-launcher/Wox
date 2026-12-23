@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+	"wox/common"
 	"wox/plugin"
 )
 
@@ -13,6 +14,8 @@ type webSearchTriggerTestAPI struct {
 	keywords       []string
 	debounce       map[string]int
 	queryVariables map[string][]plugin.QueryVariable
+	descriptions   map[string]string
+	icons          map[string]*common.WoxImage
 }
 
 func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, option plugin.RegisterTriggerKeywordOption) plugin.RegisterTriggerKeywordResult {
@@ -33,6 +36,19 @@ func (a *webSearchTriggerTestAPI) RegisterTriggerKeyword(_ context.Context, opti
 		a.queryVariables = make(map[string][]plugin.QueryVariable)
 	}
 	a.queryVariables[keyword] = slices.Clone(option.QueryVariables)
+	if a.descriptions == nil {
+		a.descriptions = make(map[string]string)
+	}
+	a.descriptions[keyword] = option.Description
+	if a.icons == nil {
+		a.icons = make(map[string]*common.WoxImage)
+	}
+	if option.Icon != nil {
+		iconCopy := *option.Icon
+		a.icons[keyword] = &iconCopy
+	} else {
+		a.icons[keyword] = nil
+	}
 	return plugin.RegisterTriggerKeywordResult{Success: true}
 }
 
@@ -97,6 +113,66 @@ func TestWebSearchTriggerKeywords(t *testing.T) {
 	search.registerTriggerKeywords(context.Background())
 	if len(api.keywords) != 0 {
 		t.Fatalf("removed keywords = %v", api.keywords)
+	}
+}
+
+func TestWebSearchTriggerDisplayMetadata(t *testing.T) {
+	googleIcon := common.NewWoxImageEmoji("🔍")
+	updatedIcon := common.NewWoxImageEmoji("🌐")
+	githubIcon := common.NewWoxImageEmoji("🐙")
+	api := &webSearchTriggerTestAPI{}
+	p := &WebSearchPlugin{
+		api: api,
+		webSearches: []webSearch{
+			{
+				Keyword: "g",
+				Title:   "Search Google for {wox:parameter?name=query}",
+				Urls:    []string{"https://www.google.com/search?q={wox:parameter?name=query}"},
+				Icon:    googleIcon,
+			},
+			{
+				Keyword: "cb",
+				Title:   "Lookup {wox:clipboard_text} and {wox:selected_text}",
+				Urls:    []string{"https://example.com/?c={wox:clipboard_text}&s={wox:selected_text}"},
+			},
+			{
+				Keyword: "gh",
+				Title:   "Search GitHub Code for {wox:parameter?name=query}",
+				Urls:    []string{"https://github.com/search?q={wox:parameter?name=query}&type=code"},
+				Icon:    githubIcon,
+			},
+			{
+				Keyword: "gh",
+				Title:   "Search GitHub Issues for {wox:parameter?name=query}",
+				Urls:    []string{"https://github.com/search?q={wox:parameter?name=query}&type=issues"},
+				Icon:    githubIcon,
+			},
+		},
+	}
+
+	p.registerTriggerKeywords(context.Background())
+
+	if got := api.descriptions["g"]; got != "Search Google for <query>" {
+		t.Fatalf("g description = %q", got)
+	}
+	if api.icons["g"] == nil || *api.icons["g"] != googleIcon {
+		t.Fatalf("g icon = %+v, want %+v", api.icons["g"], googleIcon)
+	}
+	if got := api.descriptions["cb"]; got != "Lookup "+plugin.QueryVariableClipboardText+" and "+plugin.QueryVariableSelectedText {
+		t.Fatalf("cb description = %q", got)
+	}
+	if got := api.descriptions["gh"]; got != "Search GitHub Code for <query> / Search GitHub Issues for <query>" {
+		t.Fatalf("gh description = %q", got)
+	}
+	if api.icons["gh"] != nil {
+		t.Fatalf("gh shared keyword icon = %+v, want nil fallback", api.icons["gh"])
+	}
+
+	// Updating an entry's icon and re-registering updates the registered trigger icon.
+	p.webSearches[0].Icon = updatedIcon
+	p.registerTriggerKeywords(context.Background())
+	if api.icons["g"] == nil || *api.icons["g"] != updatedIcon {
+		t.Fatalf("updated g icon = %+v, want %+v", api.icons["g"], updatedIcon)
 	}
 }
 

@@ -17,6 +17,8 @@ type searchTemplateError struct {
 	Token string
 }
 
+const webSearchURLVariablePlaceholder = "__wox_websearch_variable__"
+
 func (e searchTemplateError) Error() string {
 	if e.Token == "" {
 		return e.Key
@@ -101,22 +103,14 @@ func (s webSearch) parameters() ([]string, error) {
 		return nil, err
 	}
 	for _, template := range s.Urls {
-		parsed, err := url.Parse(webSearchVariable.ReplaceAllString(template, "value"))
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		parsed, err := url.Parse(webSearchVariable.ReplaceAllString(template, webSearchURLVariablePlaceholder))
+		if err != nil || !isValidWebSearchURL(parsed) {
 			return nil, searchTemplateError{Field: "Urls", Key: "i18n:plugin_websearch_error_invalid_url"}
 		}
-		authorityStart := strings.Index(template, "://") + 3
-		authorityEnd := strings.IndexAny(template[authorityStart:], "/?#")
-		if authorityEnd < 0 {
-			authorityEnd = len(template)
-		} else {
-			authorityEnd += authorityStart
+		if strings.Contains(parsed.Host, webSearchURLVariablePlaceholder) || (parsed.User != nil && strings.Contains(parsed.User.String(), webSearchURLVariablePlaceholder)) {
+			return nil, searchTemplateError{Field: "Urls", Key: "i18n:plugin_websearch_error_variable_in_host"}
 		}
-		for _, match := range webSearchVariable.FindAllStringIndex(template, -1) {
-			if match[0] < authorityEnd {
-				return nil, searchTemplateError{Field: "Urls", Key: "i18n:plugin_websearch_error_variable_in_host"}
-			}
-			token := template[match[0]:match[1]]
+		for _, token := range webSearchVariable.FindAllString(template, -1) {
 			if name, ok := webSearchParameter(token); ok {
 				if !slices.Contains(names, name) {
 					names = append(names, name)
@@ -141,6 +135,21 @@ func (s webSearch) parameters() ([]string, error) {
 		}
 	}
 	return names, nil
+}
+
+// isValidWebSearchURL accepts hierarchical and opaque URI templates while excluding active-content schemes.
+func isValidWebSearchURL(parsed *url.URL) bool {
+	if parsed == nil || parsed.Scheme == "" {
+		return false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return parsed.Host != ""
+	case "javascript", "data", "vbscript":
+		return false
+	default:
+		return parsed.Opaque != "" || parsed.Host != "" || parsed.Path != ""
+	}
 }
 
 // validateWebSearchTemplateSyntax rejects unclosed {wox: tokens and removed {query} aliases.
@@ -187,6 +196,18 @@ func (s webSearch) parameterValues(query plugin.Query, names []string) (map[stri
 		values[plugin.ParameterQueryVariable(name)] = value
 	}
 	return values, true
+}
+
+// webSearchTriggerDescription renders user-defined parameter tokens as readable placeholders.
+// Built-in {wox:clipboard_text} and {wox:selected_text} tokens remain intact for localized display.
+func webSearchTriggerDescription(title string) string {
+	rendered := webSearchVariable.ReplaceAllStringFunc(title, func(token string) string {
+		if name, ok := webSearchParameter(token); ok {
+			return "<" + name + ">"
+		}
+		return token
+	})
+	return strings.TrimSpace(rendered)
 }
 
 // renderWebSearchTemplate substitutes original tokens once; inserted text is never interpreted as another variable.

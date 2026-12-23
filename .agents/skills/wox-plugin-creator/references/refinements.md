@@ -4,7 +4,7 @@ Return query-scoped controls such as type filters or sort modes on `QueryRespons
 
 Wox shows `singleSelect` and `multiSelect` as searchable dropdowns. Options can supply `Keywords` / `keywords` for alternative names. Searching the dropdown is local to Wox and leaves the query text untouched. While the filters bar is visible, a group's shortcut opens its dropdown. With the bar hidden, it cycles single-select values or toggles all multi-select values, as before.
 
-Use `singleSelect` for sort controls. The legacy `sort` type is deprecated and remains supported. To migrate, change the type and keep the refinement ID and option values so existing selections still apply.
+Use `singleSelect` for sort controls.
 
 The bookmark at the end of the filters bar saves or removes the current command's default selections. Wox stores the snapshot as a synced plugin setting and supplies it through `Query.Refinements` on re-entry. Temporary edits stay in the current query.
 

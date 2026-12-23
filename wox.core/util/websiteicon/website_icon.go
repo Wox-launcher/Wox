@@ -15,6 +15,7 @@ import (
 
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 	"wox/util"
 	"wox/util/imagecache"
 )
@@ -25,6 +26,9 @@ func FetchEmbedded(ctx context.Context, websiteURL string) (common.WoxImage, err
 	parsed, err := url.Parse(websiteURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
 		return common.WoxImage{}, errors.New("invalid URL")
+	}
+	if network.IsOffline() && !network.LocalURL(parsed) {
+		return common.WoxImage{}, network.ErrOffline
 	}
 	icon, err := FetchDirectImage(ctx, websiteURL)
 	if err == nil {
@@ -62,6 +66,9 @@ func Fetch(ctx context.Context, websiteUrl string) (common.WoxImage, error) {
 			ImageType: common.WoxImageTypeAbsolutePath,
 			ImageData: iconCachePath,
 		}, nil
+	}
+	if network.IsOffline() && !network.LocalURL(parseUrl) {
+		return icons.Get(icons.PluginWebsearch), network.ErrOffline
 	}
 
 	// 1) Try Google favicon service first for public hostnames (usually returns PNG)

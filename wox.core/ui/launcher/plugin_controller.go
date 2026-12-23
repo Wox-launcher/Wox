@@ -22,6 +22,8 @@ import (
 // which the load decisions in selectSettingTab need.
 type pluginSettingsSnapshot struct {
 	Plugins              []pluginSettingsPlugin
+	InstalledPlugins     []pluginSettingsPlugin
+	InstalledLoaded      bool
 	PluginsLoading       bool
 	PluginsLoaded        bool
 	PluginsError         string
@@ -80,6 +82,7 @@ type pluginSettingsController struct {
 
 	imageForTint                func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface             func(woxImage, int, woxui.Color) *woxui.Image
+	imageErrorForSurface        func(woxImage, int, woxui.Color) string
 	imagesReady                 func() bool
 	usePinYin                   func() bool
 	updateSettingsText          func(bool)
@@ -161,6 +164,7 @@ func (a *App) bindPluginSettings() {
 
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
+	c.imageErrorForSurface = a.imageErrorForSurface
 	c.imagesReady = func() bool { return a.imageStore.imageLastUsed != nil }
 	c.usePinYin = a.usePinYin
 	c.updateSettingsText = a.updateSettingsTextInput
@@ -448,6 +452,9 @@ func (c *pluginSettingsController) PreloadPlugins(ctx context.Context, service c
 			return
 		}
 		c.cachePlugins(store, plugins)
+		if !store {
+			c.deps.Invalidate()
+		}
 	})
 	return nil
 }
@@ -505,13 +512,24 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 				ID: glance.Id, Name: string(glance.Name), Description: string(glance.Description), Icon: glance.Icon, RefreshIntervalMs: glance.RefreshIntervalMs,
 			}
 		}
+		var triggerMetadata map[string]pluginTriggerKeywordMeta
+		if len(item.TriggerKeywordMetadata) > 0 {
+			triggerMetadata = make(map[string]pluginTriggerKeywordMeta, len(item.TriggerKeywordMetadata))
+			for keyword, display := range item.TriggerKeywordMetadata {
+				triggerMetadata[keyword] = pluginTriggerKeywordMeta{
+					Icon:        woxImage{ImageType: display.Icon.ImageType, ImageData: display.Icon.ImageData},
+					Description: display.Description,
+				}
+			}
+		}
 		plugins[index] = pluginSettingsPlugin{
 			ID: item.ID, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Store: item.Store, StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			Icon:           woxImage{ImageType: item.Icon.ImageType, ImageData: item.Icon.ImageData},
 			ScreenshotURLs: append([]string(nil), item.ScreenshotURLs...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
-			Commands: commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions,
+			TriggerKeywordMetadata: triggerMetadata,
+			Commands:               commands, SupportedOS: append([]string(nil), item.SupportedOS...), Features: features, Permissions: item.Permissions,
 			GrantedNetworkHosts:         append([]string(nil), item.GrantedNetworkHosts...),
 			GrantedFilesystemPaths:      append([]string(nil), item.GrantedFilesystemPaths...),
 			GrantedFilesystemWritePaths: append([]string(nil), item.GrantedFilesystemWritePaths...),
@@ -554,6 +572,8 @@ func (c *pluginSettingsController) Snapshot() pluginSettingsSnapshot {
 	}
 	return pluginSettingsSnapshot{
 		Plugins:              append([]pluginSettingsPlugin(nil), c.plugins...),
+		InstalledPlugins:     append([]pluginSettingsPlugin(nil), c.installedPlugins...),
+		InstalledLoaded:      c.installedLoaded,
 		PluginsLoading:       c.pluginsLoading,
 		PluginsLoaded:        c.pluginsLoaded,
 		PluginsError:         c.pluginsError,

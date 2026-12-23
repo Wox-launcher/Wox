@@ -24,7 +24,6 @@ import (
 	"wox/common/widget"
 	"wox/database"
 	"wox/i18n"
-	"wox/network"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/setting/validator"
@@ -170,6 +169,7 @@ func newManager() *Manager {
 	m.lifecycle.refreshWidgets = func() { m.Widgets.Refresh(widget.Interval, "") }
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
 	m.presentation.wake = m.lifecycle.useProcess
+	m.presentation.wakeGlance = m.lifecycle.useSelectedSurfaceProcess
 	m.lifecycle.anySessionVisible = func() bool { ui := m.GetUI(); return ui != nil && ui.HasAnyVisibleSession() }
 	m.lifecycle.pinnedOwners = func(ctx context.Context) map[string]bool {
 		if m.GetUI() == nil {
@@ -226,7 +226,7 @@ func pluginInstanceDisabled(instance *Instance) bool {
 }
 
 func (m *Manager) canOperateQuery(ctx context.Context, pluginInstance *Instance, query Query) bool {
-	if network.IsOffline() && pluginInstance.Host != nil {
+	if pluginInstance.IsOfflineSuspended() {
 		return false
 	}
 	if pluginInstanceDisabled(pluginInstance) {

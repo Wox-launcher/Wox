@@ -83,6 +83,7 @@ func applyCopyPastePrimaryAction(copyAction *plugin.QueryResultAction, pasteActi
 var favoritesSettingKey = "favorites"
 var favoriteRankStatsSettingKey = "favorite_rank_stats"
 var showFavoritesByDefaultSettingKey = "show_favorites_by_default"
+var ignoreSensitiveContentSettingKey = "ignore_sensitive_content"
 var ignoredApplicationsSettingKey = "ignored_applications"
 
 const favoriteMoveScoreGap int64 = 10
@@ -214,6 +215,33 @@ type ignoredClipboardApplication struct {
 
 type ignoredClipboardApplicationRow struct {
 	App ignoredClipboardApplication `json:"App"`
+}
+
+// defaultIgnoredClipboardApplicationsJSON builds the default JSON rows for ignored_applications.
+func defaultIgnoredClipboardApplicationsJSON() string {
+	return marshalIgnoredClipboardApplications(clipboard.DefaultIgnoredApplications())
+}
+
+func marshalIgnoredClipboardApplications(apps []clipboard.DefaultIgnoredApp) string {
+	if len(apps) == 0 {
+		return "[]"
+	}
+	rows := make([]ignoredClipboardApplicationRow, 0, len(apps))
+	for _, app := range apps {
+		rows = append(rows, ignoredClipboardApplicationRow{
+			App: ignoredClipboardApplication{
+				Name:     app.Name,
+				Identity: app.Identity,
+				Path:     app.Path,
+				Icon:     common.NewWoxImageFileIcon(app.Path),
+			},
+		})
+	}
+	encoded, err := json.Marshal(rows)
+	if err != nil {
+		return "[]"
+	}
+	return string(encoded)
 }
 
 func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
@@ -364,7 +392,15 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 				Value: &definition.PluginSettingValueHead{
 					Content: "i18n:plugin_clipboard_privacy",
 				},
-				DisabledInPlatforms: []util.Platform{util.PlatformLinux},
+			},
+			{
+				Type: definition.PluginSettingDefinitionTypeCheckBox,
+				Value: &definition.PluginSettingValueCheckBox{
+					Key:          ignoreSensitiveContentSettingKey,
+					Label:        "i18n:plugin_clipboard_ignore_sensitive_content",
+					Tooltip:      "i18n:plugin_clipboard_ignore_sensitive_content_tooltip",
+					DefaultValue: "true",
+				},
 			},
 			{
 				Type: definition.PluginSettingDefinitionTypeTable,
@@ -372,7 +408,7 @@ func (c *ClipboardPlugin) GetMetadata() plugin.Metadata {
 					Key:          ignoredApplicationsSettingKey,
 					Title:        "i18n:plugin_clipboard_ignored_applications",
 					Tooltip:      "i18n:plugin_clipboard_ignored_applications_tooltip",
-					DefaultValue: "[]",
+					DefaultValue: defaultIgnoredClipboardApplicationsJSON(),
 					MaxHeight:    220,
 					InlineTable:  true,
 					Columns: []definition.PluginSettingValueTableColumn{
@@ -422,12 +458,16 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 	}
 	c.db = db
 	c.syncPaddleWorkflowConsumer(ctx)
+	clipboard.SetIgnoreSensitiveContent(c.isIgnoreSensitiveContentEnabled(ctx))
 	c.api.OnSettingChanged(ctx, func(callbackCtx context.Context, key string, _ string) {
 		if key == clipboardLinkPreviewSettingKey {
 			c.api.RefreshQuery(callbackCtx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
 		}
 		if key == clipboardImageTextRecognitionSettingKey || key == clipboardOCRModelSettingKey {
 			c.syncPaddleWorkflowConsumer(callbackCtx)
+		}
+		if key == ignoreSensitiveContentSettingKey {
+			clipboard.SetIgnoreSensitiveContent(c.isIgnoreSensitiveContentEnabled(callbackCtx))
 		}
 	})
 	runtimeCtx, cancelRuntime := context.WithCancel(util.NewTraceContext())
@@ -475,6 +515,7 @@ func (c *ClipboardPlugin) Init(ctx context.Context, initParams plugin.InitParams
 			c.db = nil
 		}
 		ocr.SetPaddleWorkflowConsumer(callbackCtx, c.GetMetadata().Id, false)
+		clipboard.SetIgnoreSensitiveContent(true)
 	})
 }
 
@@ -2303,6 +2344,11 @@ func (c *ClipboardPlugin) isKeepImageHistory(ctx context.Context) bool {
 // isImageTextRecognitionEnabled checks whether clipboard images should be OCR-indexed.
 func (c *ClipboardPlugin) isImageTextRecognitionEnabled(ctx context.Context) bool {
 	return c.api.GetSetting(ctx, clipboardImageTextRecognitionSettingKey) == "true"
+}
+
+// isIgnoreSensitiveContentEnabled checks whether OS-marked confidential or transient clipboard changes should be skipped.
+func (c *ClipboardPlugin) isIgnoreSensitiveContentEnabled(ctx context.Context) bool {
+	return c.api.GetSetting(ctx, ignoreSensitiveContentSettingKey) != "false"
 }
 
 func (c *ClipboardPlugin) ocrModel(ctx context.Context) string {

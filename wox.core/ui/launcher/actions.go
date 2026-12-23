@@ -405,7 +405,7 @@ func svgUsesThemeIconColor(source woxImage) bool {
 	case "svg":
 		return strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
 	case "base64":
-		return strings.Contains(strings.ToLower(source.ImageData), "image/svg+xml") && strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
+		return isBase64SVGImageData(source.ImageData) && strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
 	default:
 		return false
 	}

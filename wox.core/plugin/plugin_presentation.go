@@ -26,6 +26,7 @@ type pluginPresentation struct {
 	sessionPluginQueries  *util.HashMap[string, *sessionPluginQueryState]
 	latestSessionQueries  *util.HashMap[string, string]
 	wake                  func(context.Context, *Instance) (func(), error)
+	wakeGlance            func(context.Context, *Instance) (func(), error)
 	lookup                func(string) *Instance
 	currentUI             func() common.UI
 	scheduleToolbarExpiry func(time.Duration, func())
@@ -154,14 +155,9 @@ func (p *pluginPresentation) GetGlanceItems(ctx context.Context, keys []GlanceKe
 	var uiItems []GlanceItemUI
 	for pluginId, ids := range requestIdsByPlugin {
 		pluginInstance := p.lookup(pluginId)
-		if pluginInstance == nil || pluginInstance.Setting.Disabled.Get() {
+		if pluginInstance == nil || pluginInstanceDisabled(pluginInstance) {
 			continue
 		}
-		provider, ok := pluginInstance.Implementation().(GlanceProvider)
-		if !ok {
-			continue
-		}
-
 		declared := map[string]bool{}
 		var declaredIds []string
 		for _, id := range ids {
@@ -177,8 +173,7 @@ func (p *pluginPresentation) GetGlanceItems(ctx context.Context, keys []GlanceKe
 		// Global Glance is a pull-based API. Calling the plugin only for user-selected
 		// ids keeps third-party providers from occupying the query-box accessory area
 		// unless the setting explicitly points at them.
-		p.clearGlanceActions(pluginId, declaredIds)
-		response := provider.Glance(ctx, GlanceRequest{Ids: declaredIds, Reason: reason})
+		response := p.pullGlance(ctx, pluginInstance, GlanceRequest{Ids: declaredIds, Reason: reason})
 		for _, item := range response.Items {
 			if !declared[item.Id] {
 				continue
@@ -187,6 +182,26 @@ func (p *pluginPresentation) GetGlanceItems(ctx context.Context, keys []GlanceKe
 		}
 	}
 	return uiItems
+}
+
+// pullGlance wakes a sandbox only after the requested IDs have been checked against its manifest.
+func (p *pluginPresentation) pullGlance(ctx context.Context, instance *Instance, request GlanceRequest) GlanceResponse {
+	if instance.IsSandboxed() && instance.process != nil {
+		done, err := p.wakeGlance(ctx, instance)
+		if err != nil {
+			return GlanceResponse{}
+		}
+		defer done()
+		if instance.WaitInit(ctx) != nil || ctx.Err() != nil {
+			return GlanceResponse{}
+		}
+	}
+	provider, ok := instance.Implementation().(GlanceProvider)
+	if !ok {
+		return GlanceResponse{}
+	}
+	p.clearGlanceActions(instance.Metadata.Id, request.Ids)
+	return provider.Glance(ctx, request)
 }
 
 func (p *pluginPresentation) normalizeGlanceItem(ctx context.Context, pluginInstance *Instance, item GlanceItem) GlanceItemUI {
@@ -225,10 +240,18 @@ func (p *pluginPresentation) normalizeGlanceItem(ctx context.Context, pluginInst
 }
 
 func (p *pluginPresentation) ExecuteGlanceAction(ctx context.Context, pluginId string, glanceId string, actionId string) error {
-	if instance := p.lookup(pluginId); network.IsOffline() && instance != nil && instance.Host != nil {
+	instance := p.lookup(pluginId)
+	if instance.IsOfflineSuspended() {
 		return network.ErrOffline
 	}
-	action, found := p.glanceActions.Load(glanceActionCacheKey(pluginId, glanceId, actionId))
+	key := glanceActionCacheKey(pluginId, glanceId, actionId)
+	action, found := p.glanceActions.Load(key)
+	// Idle shutdown clears callbacks while the launcher can still display the last item.
+	// Revalidate the same action ID against a fresh response before dispatching the click.
+	if !found && instance != nil && instance.IsSandboxed() && instance.Metadata.HasGlance(glanceId) {
+		p.GetGlanceItems(ctx, []GlanceKey{{PluginId: pluginId, GlanceId: glanceId}}, GlanceRefreshReasonManualRefresh)
+		action, found = p.glanceActions.Load(key)
+	}
 	if !found {
 		return fmt.Errorf("glance action not found: %s/%s/%s", pluginId, glanceId, actionId)
 	}
@@ -471,7 +494,7 @@ func (p *pluginPresentation) ExecuteToolbarMsgAction(ctx context.Context, sessio
 		queryID = state.QueryId
 	}
 
-	if instance := p.lookup(entry.PluginId); network.IsOffline() && instance != nil && instance.Host != nil {
+	if instance := p.lookup(entry.PluginId); instance.IsOfflineSuspended() {
 		return network.ErrOffline
 	}
 	action, found := entry.Actions[actionId]

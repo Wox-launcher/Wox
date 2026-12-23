@@ -201,6 +201,7 @@ func Test001LauncherStoreToolbar(t *testing.T) {
 			t.Fatal(err)
 		}
 		activate("plugin_wpm_install")
+		smoke.ApproveInstallPermissionReview(t, ctx, client, "primary")
 		waitOutcome("plugin_installer_verb_install_past", "1.0.1", true)
 		waitStoreOrder(otherName, name)
 		installOlder()

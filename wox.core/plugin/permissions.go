@@ -463,6 +463,26 @@ func GuestCallbackContext(ctx context.Context, interactive bool) context.Context
 	return WithPermissionInteraction(context.WithValue(ctx, trustedSettingWriteContextKey{}, false), interactive)
 }
 
+type interactiveUserTaskContextKey struct{}
+
+// WithInteractiveUserTask records whether the current plugin call originates from an interactive
+// user task (including query execution, actions, hotkeys, and widget actions) separately from
+// permission prompt eligibility.
+func WithInteractiveUserTask(ctx context.Context, interactive bool) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, interactiveUserTaskContextKey{}, interactive)
+}
+
+func interactiveUserTaskState(ctx context.Context) (interactive bool, set bool) {
+	if ctx == nil {
+		return false, false
+	}
+	interactive, set = ctx.Value(interactiveUserTaskContextKey{}).(bool)
+	return interactive, set
+}
+
 type trustedSettingWriteContextKey struct{}
 
 // WithTrustedSettingWrite marks a context as originating from Wox's own Settings UI so

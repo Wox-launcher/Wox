@@ -1,6 +1,10 @@
 use crate::abi::call_wox_api;
 use crate::callback;
 use crate::types::{
+    ChatOptions, ChatStreamData, Conversation, DragOutEvent, DragOutListenResult, GetPluginInfoOption,
+    GetPluginInfoResult, InvokePluginToolOption, InvokePluginToolResult, ListPluginToolsOption,
+    ListPluginToolsResult, Model, OsPermissionOption, OsPermissionResult, RemoveResultOption,
+    RemoveResultResult, ScreenshotOption, ScreenshotResult,
     AcquireKeepAliveOption, AcquireKeepAliveResult, ActionContext, CancelDownloadOption,
     CancelDownloadResult, ClearAlarmOption, ClearAlarmResult, ClearAllAlarmsOption,
     ClearAllAlarmsResult, CloseArchiveOption, CloseArchiveResult, ControlAudioOption,
@@ -14,7 +18,10 @@ use crate::types::{
     DeleteDataFileResult, DeleteDownloadCacheOption, DeleteDownloadCacheResult, DeletePathOption, DeletePathResult, DownloadStatus,
     FormActionContext, GetAlarmOption, GetAlarmResult, GetAudioStateOption, GetAudioStateResult,
     GetDownloadStatusOption, GetDownloadStatusResult, GetThemeColorsResult,
-    GetTriggerKeywordsOption, GetTriggerKeywordsResult, OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
+    GetTriggerKeywordsOption, GetTriggerKeywordsResult,
+    RegisterTriggerKeywordOption, RegisterTriggerKeywordResult,
+    UnregisterTriggerKeywordOption, UnregisterTriggerKeywordResult,
+    OnHotkeyOption, OnHotkeyResult, HttpFetchBatchOption,
     FilesystemAccessMode, FilesystemErrorCode, FilesystemPermissionRequestOption, FilesystemPermissionRequestResult, ListFilesystemPermissionsOption, ListFilesystemPermissionsResult,
     RevokeFilesystemPermissionOption, RevokeFilesystemPermissionResult,
     HttpFetchBatchResult, HttpFetchOption, HttpFetchResult, ListAlarmsOption, ListAlarmsResult,
@@ -76,6 +83,136 @@ impl Context {
 pub struct WoxApi;
 
 impl WoxApi {
+    /// Returns a snapshot while this plugin still owns the cached row.
+    pub fn get_updatable_result(&self, _ctx: &Context, result_id: &str) -> Option<UpdatableResult> {
+        self.invoke(
+            "GetUpdatableResult",
+            &serde_json::json!({"resultId": result_id}),
+        )
+        .unwrap_or_default()
+    }
+
+    /// Removes a visible row and optionally selects a replacement.
+    pub fn remove_result(&self, _ctx: &Context, option: RemoveResultOption) -> RemoveResultResult {
+        self.invoke("RemoveResult", &option).unwrap_or_default()
+    }
+
+    /// Subscribe once during init to receive completed and canceled file drags.
+    pub fn on_drag_out<F>(&self, _ctx: &Context, handler: F) -> DragOutListenResult
+    where
+        F: Fn(&Context, &WoxApi, DragOutEvent) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("drag");
+        let result = self
+            .invoke::<_, DragOutListenResult>("OnDragOut", &serde_json::json!({"CallbackId": id}))
+            .unwrap_or_default();
+        if result.success {
+            callback::register_drag_out(id, Box::new(handler));
+        }
+        result
+    }
+
+    /// Requests interactive capture with the screenshot capability.
+    pub fn screenshot(&self, _ctx: &Context, option: ScreenshotOption) -> ScreenshotResult {
+        self.invoke("Screenshot", &option)
+            .unwrap_or_else(|err_msg| ScreenshotResult {
+                err_msg,
+                ..Default::default()
+            })
+    }
+
+    /// Checks a system permission without prompting.
+    pub fn get_os_permission_status(
+        &self,
+        _ctx: &Context,
+        option: OsPermissionOption,
+    ) -> OsPermissionResult {
+        self.invoke("GetOSPermissionStatus", &option)
+            .unwrap_or_default()
+    }
+
+    /// Requests a system permission with an optional user-facing reason.
+    pub fn request_os_permission(
+        &self,
+        _ctx: &Context,
+        option: OsPermissionOption,
+    ) -> OsPermissionResult {
+        self.invoke("RequestOSPermission", &option)
+            .unwrap_or_default()
+    }
+
+    /// Checks installation, enablement and runtime readiness separately.
+    pub fn get_plugin_info(
+        &self,
+        _ctx: &Context,
+        option: GetPluginInfoOption,
+    ) -> GetPluginInfoResult {
+        self.invoke("GetPluginInfo", &option)
+            .unwrap_or_else(|err_msg| GetPluginInfoResult {
+                err_msg,
+                ..Default::default()
+            })
+    }
+
+    /// Lists available tools, optionally filtered by owner. Requires plugin_tools.
+    pub fn list_plugin_tools(
+        &self,
+        _ctx: &Context,
+        option: ListPluginToolsOption,
+    ) -> ListPluginToolsResult {
+        self.invoke("ListPluginTools", &option)
+            .unwrap_or_else(|message| ListPluginToolsResult {
+                error: Some(PluginToolError {
+                    code: "HOST_ERROR".into(),
+                    message,
+                }),
+                ..Default::default()
+            })
+    }
+
+    /// Invokes a tool with JSON arguments. Check the structured error before reading output.
+    pub fn invoke_plugin_tool(
+        &self,
+        _ctx: &Context,
+        option: InvokePluginToolOption,
+    ) -> InvokePluginToolResult {
+        self.invoke("InvokePluginTool", &option)
+            .unwrap_or_else(|message| InvokePluginToolResult::err("HOST_ERROR", message))
+    }
+
+    /// Refreshes selected Glances. An empty slice includes every selected ID for this plugin.
+    pub fn refresh_glance(&self, _ctx: &Context, ids: &[String]) -> Result<(), String> {
+        self.invoke::<_, String>("RefreshGlance", &serde_json::json!({"Ids": ids}))
+            .map(drop)
+    }
+
+    /// Setup errors return immediately. Stream events contain cumulative text.
+    pub fn ai_chat_stream<F>(
+        &self,
+        _ctx: &Context,
+        model: Model,
+        conversations: Vec<Conversation>,
+        options: ChatOptions,
+        handler: F,
+    ) -> Result<(), String>
+    where
+        F: Fn(&Context, &WoxApi, ChatStreamData) + Send + Sync + 'static,
+    {
+        let id = callback::next_callback_id("chat");
+        self.invoke::<_, String>(
+            "AIChatStream",
+            &serde_json::json!({
+                "CallbackId": id,
+                "Model": model,
+                "Conversations": conversations,
+                "Options": options,
+            }),
+        )?;
+        // The host serializes guest entries, so events cannot arrive before this call returns.
+        callback::register_chat_stream(id, Box::new(handler));
+        Ok(())
+    }
+
     fn invoke<P: Serialize, R: DeserializeOwned + Default>(
         &self,
         method: &str,
@@ -266,6 +403,78 @@ impl WoxApi {
                 success: false,
                 err_msg: e,
                 ..Default::default()
+            })
+    }
+
+    pub fn speak_text(
+        &self,
+        _ctx: &Context,
+        option: crate::types::SpeakTextOption,
+        on_event: Option<callback::SpeechEventHandler>,
+    ) -> crate::types::SpeakTextResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct SpeakTextWire {
+            #[serde(flatten)]
+            option: crate::types::SpeakTextOption,
+            #[serde(rename = "CallbackID", skip_serializing_if = "String::is_empty")]
+            callback_id: String,
+        }
+        let callback_id = if let Some(handler) = on_event {
+            let id = callback::next_callback_id("speech");
+            callback::register_speech_event(id.clone(), handler);
+            id
+        } else {
+            String::new()
+        };
+        let req = SpeakTextWire {
+            option,
+            callback_id: callback_id.clone(),
+        };
+        match self.invoke::<_, crate::types::SpeakTextResult>("SpeakText", &req) {
+            Ok(res) => {
+                if !res.success && !callback_id.is_empty() {
+                    callback::release_speech_event(&callback_id);
+                }
+                res
+            }
+            Err(e) => {
+                if !callback_id.is_empty() {
+                    callback::release_speech_event(&callback_id);
+                }
+                crate::types::SpeakTextResult {
+                    success: false,
+                    task_id: String::new(),
+                    err_msg: e,
+                }
+            }
+        }
+    }
+
+    pub fn stop_speech(
+        &self,
+        _ctx: &Context,
+        option: crate::types::StopSpeechOption,
+    ) -> crate::types::StopSpeechResult {
+        self.invoke("StopSpeech", &option)
+            .unwrap_or_else(|e| crate::types::StopSpeechResult {
+                success: false,
+                stopped: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn list_speech_voices(
+        &self,
+        _ctx: &Context,
+        option: crate::types::ListSpeechVoicesOption,
+    ) -> crate::types::ListSpeechVoicesResult {
+        self.invoke("ListSpeechVoices", &option)
+            .unwrap_or_else(|e| crate::types::ListSpeechVoicesResult {
+                success: false,
+                supported: false,
+                voices: Vec::new(),
+                err_msg: e,
             })
     }
 
@@ -485,6 +694,78 @@ impl WoxApi {
             })
     }
 
+    pub fn start_http_request(
+        &self,
+        _ctx: &Context,
+        option: crate::types::StartHttpRequestOption,
+        on_event: Option<callback::HttpRequestEventHandler>,
+    ) -> crate::types::StartHttpRequestResult {
+        #[derive(Serialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct StartHttpRequestWire {
+            #[serde(flatten)]
+            option: crate::types::StartHttpRequestOption,
+            #[serde(rename = "CallbackID", skip_serializing_if = "String::is_empty")]
+            callback_id: String,
+        }
+        let callback_id = if let Some(handler) = on_event {
+            let id = callback::next_callback_id("http");
+            callback::register_http_request_event(id.clone(), handler);
+            id
+        } else {
+            String::new()
+        };
+        let req = StartHttpRequestWire {
+            option,
+            callback_id: callback_id.clone(),
+        };
+        match self.invoke::<_, crate::types::StartHttpRequestResult>("StartHttpRequest", &req) {
+            Ok(res) => {
+                if (!res.success || res.already_running) && !callback_id.is_empty() {
+                    callback::release_http_request_event(&callback_id);
+                }
+                res
+            }
+            Err(e) => {
+                if !callback_id.is_empty() {
+                    callback::release_http_request_event(&callback_id);
+                }
+                crate::types::StartHttpRequestResult {
+                    success: false,
+                    err_msg: e,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+
+    pub fn cancel_http_request(
+        &self,
+        _ctx: &Context,
+        option: crate::types::CancelHttpRequestOption,
+    ) -> crate::types::CancelHttpRequestResult {
+        self.invoke("CancelHttpRequest", &option)
+            .unwrap_or_else(|e| crate::types::CancelHttpRequestResult {
+                success: false,
+                canceled: false,
+                err_msg: e,
+            })
+    }
+
+    pub fn get_http_request_status(
+        &self,
+        _ctx: &Context,
+        option: crate::types::GetHttpRequestStatusOption,
+    ) -> crate::types::GetHttpRequestStatusResult {
+        self.invoke("GetHttpRequestStatus", &option)
+            .unwrap_or_else(|e| crate::types::GetHttpRequestStatusResult {
+                success: false,
+                found: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
     pub fn request_network_permission(
         &self,
         _ctx: &Context,
@@ -528,6 +809,34 @@ impl WoxApi {
         let _: Result<String, _> = self.invoke("Copy", &params);
     }
 
+    pub fn get_clipboard_revision(
+        &self,
+        _ctx: &Context,
+        option: crate::types::GetClipboardRevisionOption,
+    ) -> crate::types::GetClipboardRevisionResult {
+        self.invoke("GetClipboardRevision", &option)
+            .unwrap_or_else(|e| crate::types::GetClipboardRevisionResult {
+                success: false,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
+    pub fn copy_if_unchanged(
+        &self,
+        _ctx: &Context,
+        option: crate::types::CopyIfUnchangedOption,
+    ) -> crate::types::CopyIfUnchangedResult {
+        self.invoke("CopyIfUnchanged", &option)
+            .unwrap_or_else(|e| crate::types::CopyIfUnchangedResult {
+                success: false,
+                written: false,
+                status: crate::types::CopyIfUnchangedStatus::Failed,
+                err_msg: e,
+                ..Default::default()
+            })
+    }
+
     pub fn paste(&self, _ctx: &Context, option: PasteOption) -> PasteResult {
         self.invoke("Paste", &option)
             .unwrap_or_else(|e| PasteResult {
@@ -538,6 +847,24 @@ impl WoxApi {
 
     pub fn get_trigger_keywords(&self, _ctx: &Context) -> GetTriggerKeywordsResult {
         self.invoke("GetTriggerKeywords", &GetTriggerKeywordsOption {})
+            .unwrap_or_default()
+    }
+
+    pub fn register_trigger_keyword(
+        &self,
+        _ctx: &Context,
+        option: RegisterTriggerKeywordOption,
+    ) -> RegisterTriggerKeywordResult {
+        self.invoke("RegisterTriggerKeyword", &option)
+            .unwrap_or_default()
+    }
+
+    pub fn unregister_trigger_keyword(
+        &self,
+        _ctx: &Context,
+        option: UnregisterTriggerKeywordOption,
+    ) -> UnregisterTriggerKeywordResult {
+        self.invoke("UnregisterTriggerKeyword", &option)
             .unwrap_or_default()
     }
 
@@ -650,6 +977,38 @@ impl WoxApi {
 
     pub fn change_query(&self, _ctx: &Context, query: PlainQuery) {
         let _: Result<String, _> = self.invoke("ChangeQuery", &query);
+    }
+
+    pub fn push_results(
+        &self,
+        _ctx: &Context,
+        query: crate::types::Query,
+        results: Vec<QueryResult>,
+    ) -> bool {
+        #[derive(Serialize)]
+        struct Params {
+            query: crate::types::Query,
+            results: Vec<QueryResult>,
+        }
+        let target_ctx = Context::new(query.session_id.clone(), query.id.clone());
+        let preview_ids: Vec<String> = results
+            .iter()
+            .filter_map(|row| {
+                (!row.preview.wox_view_id.is_empty()).then(|| row.preview.wox_view_id.clone())
+            })
+            .collect();
+        let accepted = self
+            .invoke(
+                "PushResults",
+                &Params { query, results },
+            )
+            .unwrap_or(false);
+        if accepted {
+            for doc_id in preview_ids {
+                callback::bind_row_preview(&target_ctx, &doc_id);
+            }
+        }
+        accepted
     }
 
     pub fn update_result(&self, ctx: &Context, result: UpdatableResult) -> bool {
@@ -811,6 +1170,21 @@ impl WoxApi {
         callback::register_setting_changed(id.clone(), Box::new(handler));
         let _: Result<String, _> =
             self.invoke("OnSettingChanged", &serde_json::json!({ "callbackId": id }));
+    }
+
+    /// Registers a callback that supplies dynamic setting definitions by key.
+    /// Return `PluginSettingDefinitionItem::empty()` to hide the placeholder.
+    pub fn on_get_dynamic_setting<F>(&self, _ctx: &Context, handler: F)
+    where
+        F: Fn(&Context, &WoxApi, String) -> crate::types::PluginSettingDefinitionItem
+            + Send
+            + Sync
+            + 'static,
+    {
+        let id = callback::next_callback_id("dynamic_setting");
+        callback::register_dynamic_setting(id.clone(), Box::new(handler));
+        let _: Result<String, _> =
+            self.invoke("OnGetDynamicSetting", &serde_json::json!({ "callbackId": id }));
     }
 
     /// Subscribe once during Init to the hotkeys configured for this plugin.

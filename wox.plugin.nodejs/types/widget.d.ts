@@ -36,6 +36,7 @@ export interface WidgetMetric {
   Label?: string
   Value?: string
   Unit?: string
+  Accessories?: WidgetTextSpan[]
   Fraction?: number
   Style?: "ring" | "dial"
   Subtitle?: string

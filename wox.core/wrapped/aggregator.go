@@ -52,17 +52,23 @@ type pairKey struct {
 }
 
 type aggregateContext struct {
-	appNames          map[string]string
-	pluginNames       map[string]string
-	appMap            map[string]*appAccum
-	pluginMap         map[string]*pluginAccum
-	coLaunchCounts    map[pairKey]int64
-	firstOpenDay      string
-	lastOpenDay       string
-	latestActiveMonth int
-	longestGapDays    int
-	longestGapStart   string
-	longestGapEnd     string
+	appNames             map[string]string
+	pluginNames          map[string]string
+	appMap               map[string]*appAccum
+	pluginMap            map[string]*pluginAccum
+	coLaunchCounts       map[pairKey]int64
+	firstOpenDay         string
+	lastOpenDay          string
+	latestActiveMonth    int
+	longestGapDays       int
+	longestGapStart      string
+	longestGapEnd        string
+	longestGapReturnDate string
+	longestGapReturned   bool
+	lateNightOpens       int64
+	latestNightScore     int
+	latestNightTime      string
+	latestNightAppID     string
 }
 
 // BuildYearReport aggregates all local analytics events for year into one consistent YearReport.
@@ -115,6 +121,7 @@ func BuildYearReport(ctx context.Context, db *gorm.DB, year int, now time.Time) 
 		pluginMap:         make(map[string]*pluginAccum),
 		coLaunchCounts:    make(map[pairKey]int64),
 		latestActiveMonth: -1,
+		latestNightScore:  -1,
 	}
 
 	openEvents := make([]analytics.Event, 0, len(events)/2)
@@ -156,6 +163,9 @@ func BuildYearReport(ctx context.Context, db *gorm.DB, year int, now time.Time) 
 			report.Weeks[weekIdx]++
 
 			minuteOfDay := t.Hour()*60 + t.Minute()
+			if t.Hour() >= 22 || t.Hour() < 4 {
+				agg.lateNightOpens++
+			}
 			if isWeekend {
 				if _, exists := weekendFirstMin[dateStr]; !exists {
 					weekendFirstMin[dateStr] = minuteOfDay
@@ -216,6 +226,19 @@ func BuildYearReport(ctx context.Context, db *gorm.DB, year int, now time.Time) 
 			lastAppID = ev.SubjectID
 			lastAppTs = ev.Timestamp
 
+			// Track the latest night moment (22:30..03:59), shifting 00..03 past 24:00 so 01:15 beats 23:40.
+			if (t.Hour() == 22 && t.Minute() >= 30) || t.Hour() == 23 || t.Hour() < 4 {
+				score := t.Hour()*60 + t.Minute()
+				if t.Hour() < 4 {
+					score += 24 * 60
+				}
+				if score > agg.latestNightScore {
+					agg.latestNightScore = score
+					agg.latestNightTime = t.Format("15:04")
+					agg.latestNightAppID = ev.SubjectID
+				}
+			}
+
 		case analytics.EventTypeActionExecuted:
 			report.TotalActions++
 			report.MonthlyOps[monthIdx].OtherActions++
@@ -261,7 +284,11 @@ func BuildYearReport(ctx context.Context, db *gorm.DB, year int, now time.Time) 
 	}
 
 	finalizeDaysAndStreaks(&report, dayAccums, &agg, dayIndexByDate)
+	report.DailyAvgOpens = float64(report.TotalOpens) / float64(max(1, report.ActiveDays))
+	report.IsShortTerm = report.ActiveDays <= 14
+	report.HasEarlierHistory = detectEarlierHistory(ctx, db, yearStart, report.CoverageStart)
 	finalizeHours(&report, hourAccums, &agg)
+	finalizeLateNight(&report, &agg)
 	finalizeBusiestDay(&report, dayAccums, &agg, dayIndexByDate)
 	finalizeMilestone(&report, events, openEvents, loc, &agg)
 	finalizeWorkdayWeekend(&report, workdayFirstMin, weekendFirstMin, workdayApps, weekendApps, &agg)
@@ -315,6 +342,8 @@ func finalizeDaysAndStreaks(report *YearReport, dayAccums []dayAccum, agg *aggre
 				agg.longestGapDays = curGap
 				agg.longestGapStart = curGapStart
 				agg.longestGapEnd = report.Days[i-1].Date
+				agg.longestGapReturnDate = report.Days[i].Date
+				agg.longestGapReturned = true
 			}
 			curGap = 0
 			curGapStart = ""
@@ -335,20 +364,83 @@ func finalizeDaysAndStreaks(report *YearReport, dayAccums []dayAccum, agg *aggre
 		agg.longestGapDays = curGap
 		agg.longestGapStart = curGapStart
 		agg.longestGapEnd = report.Days[endIdx].Date
+		agg.longestGapReturnDate = ""
+		agg.longestGapReturned = false
 	}
 
 	if agg.longestGapDays >= 3 && agg.longestGapStart != "" {
 		startCol := dayIndexByDate[agg.longestGapStart] / 7
 		endCol := dayIndexByDate[agg.longestGapEnd] / 7
 		report.QuietGap = QuietGapReport{
-			Valid:     true,
-			StartDate: agg.longestGapStart,
-			EndDate:   agg.longestGapEnd,
-			Days:      agg.longestGapDays,
-			StartCol:  startCol,
-			EndCol:    endCol,
+			Valid:      true,
+			StartDate:  agg.longestGapStart,
+			EndDate:    agg.longestGapEnd,
+			ReturnDate: agg.longestGapReturnDate,
+			Returned:   agg.longestGapReturned,
+			Days:       agg.longestGapDays,
+			StartCol:   startCol,
+			EndCol:     endCol,
 		}
 	}
+}
+
+func finalizeLateNight(report *YearReport, agg *aggregateContext) {
+	if agg.lateNightOpens < 3 || agg.latestNightAppID == "" {
+		return
+	}
+	report.LateNight = LateNightReport{
+		Valid: true,
+		Time:  agg.latestNightTime,
+		Count: agg.lateNightOpens,
+		App:   AppRef{ID: agg.latestNightAppID, Name: agg.appNames[agg.latestNightAppID]},
+	}
+}
+
+// detectEarlierHistory checks whether this database shows signs of Wox usage before the
+// current year's analytics coverage, so short-term analytics are not mislabeled as new users.
+func detectEarlierHistory(ctx context.Context, db *gorm.DB, yearStart, coverageStart time.Time) bool {
+	if db == nil {
+		return false
+	}
+	var priorEventCount int64
+	if err := db.WithContext(ctx).Model(&analytics.Event{}).
+		Where("timestamp < ?", yearStart.UnixMilli()).
+		Limit(1).
+		Count(&priorEventCount).Error; err == nil && priorEventCount > 0 {
+		return true
+	}
+
+	cutoff := coverageStart.AddDate(0, 0, -7)
+	cutoffMs := cutoff.UnixMilli()
+
+	if db.Migrator().HasTable("homepage_records") {
+		var cnt int64
+		if err := db.WithContext(ctx).Table("homepage_records").
+			Where("created_at < ?", cutoff).
+			Limit(1).
+			Count(&cnt).Error; err == nil && cnt > 0 {
+			return true
+		}
+	}
+	if db.Migrator().HasTable("oplogs") {
+		var cnt int64
+		if err := db.WithContext(ctx).Table("oplogs").
+			Where("timestamp > 0 AND timestamp < ?", cutoffMs).
+			Limit(1).
+			Count(&cnt).Error; err == nil && cnt > 0 {
+			return true
+		}
+	}
+	if db.Migrator().HasTable("migration_records") {
+		var cnt int64
+		if err := db.WithContext(ctx).Table("migration_records").
+			Where("applied_at > 0 AND applied_at < ?", cutoffMs).
+			Limit(1).
+			Count(&cnt).Error; err == nil && cnt > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func finalizeHours(report *YearReport, hourAccums [24]hourAccum, agg *aggregateContext) {

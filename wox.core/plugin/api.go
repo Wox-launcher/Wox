@@ -29,9 +29,17 @@ type GetTriggerKeywordsResult struct {
 	TriggerKeywords []string
 }
 
+// TriggerKeywordDisplay holds resolved per-trigger presentation metadata for Indicator and Settings.
+type TriggerKeywordDisplay struct {
+	Icon        common.WoxImage `json:",omitempty"`
+	Description string          `json:",omitempty"`
+}
+
 type RegisterTriggerKeywordOption struct {
-	Keyword   string
-	QueryHint *common.QueryHint
+	Keyword     string
+	Description string           `json:",omitempty"`
+	Icon        *common.WoxImage `json:",omitempty"`
+	QueryHint   *common.QueryHint
 	// DebounceMs overrides plugin-wide debounce for input queries using this keyword.
 	// Nil inherits the metadata trigger policy, then the plugin default; zero executes immediately.
 	DebounceMs *int
@@ -402,6 +410,15 @@ type NetworkAPI interface {
 	// HttpFetchBatch runs several HttpFetch requests concurrently and returns results in request order.
 	HttpFetchBatch(ctx context.Context, option HttpFetchBatchOption) HttpFetchBatchResult
 
+	// StartHttpRequest executes an asynchronous HTTP request and streams headers/chunks/terminal events.
+	StartHttpRequest(ctx context.Context, option StartHttpRequestOption) StartHttpRequestResult
+
+	// CancelHttpRequest signals a running asynchronous HTTP request owned by this plugin to stop.
+	CancelHttpRequest(ctx context.Context, option CancelHttpRequestOption) CancelHttpRequestResult
+
+	// GetHttpRequestStatus returns the latest snapshot of an asynchronous HTTP request.
+	GetHttpRequestStatus(ctx context.Context, option GetHttpRequestStatusOption) GetHttpRequestStatusResult
+
 	// RequestNetworkPermission asks the user to approve custom network hosts during an interactive flow.
 	RequestNetworkPermission(ctx context.Context, option NetworkPermissionRequestOption) NetworkPermissionRequestResult
 
@@ -438,6 +455,12 @@ type NetworkAPI interface {
 type SystemAPI interface {
 	// Copy copies text or an image to the system clipboard according to params.Type.
 	Copy(ctx context.Context, params CopyParams)
+
+	// GetClipboardRevision returns an opaque monotonic clipboard revision token.
+	GetClipboardRevision(ctx context.Context, option GetClipboardRevisionOption) GetClipboardRevisionResult
+
+	// CopyIfUnchanged writes text or an image only if the clipboard revision still matches ExpectedRevision.
+	CopyIfUnchanged(ctx context.Context, option CopyIfUnchangedOption) CopyIfUnchangedResult
 
 	// Paste sends text or an image to the last active window recorded by Wox.
 	Paste(ctx context.Context, option PasteOption) PasteResult
@@ -492,6 +515,15 @@ type AudioAPI interface {
 
 	// GetAudioState returns the current state of an audio session owned by this plugin.
 	GetAudioState(ctx context.Context, option GetAudioStateOption) GetAudioStateResult
+
+	// SpeakText synthesizes text using the operating system's native TTS engine.
+	SpeakText(ctx context.Context, option SpeakTextOption) SpeakTextResult
+
+	// StopSpeech stops an active speech task owned by this plugin.
+	StopSpeech(ctx context.Context, option StopSpeechOption) StopSpeechResult
+
+	// ListSpeechVoices enumerates available system TTS voices.
+	ListSpeechVoices(ctx context.Context, option ListSpeechVoicesOption) ListSpeechVoicesResult
 }
 
 // PluginToolAPI registers, discovers, and invokes callable plugin tools.
@@ -1601,9 +1633,18 @@ func (a *APIImpl) Copy(ctx context.Context, params CopyParams) {
 
 // writeClipboardContent shares the clipboard formats and image handling between Copy and Paste.
 func writeClipboardContent(ctx context.Context, params CopyParams) error {
+	return writeClipboardContentWithWriter(ctx, params, nil)
+}
+
+// writeClipboardContentWithWriter writes clipboard content through writer, defaulting to
+// a zero-value ConditionalWriter (expectedSeq == 0, unconditional write) when writer is nil.
+func writeClipboardContentWithWriter(ctx context.Context, params CopyParams, writer *clipboard.ConditionalWriter) error {
+	if writer == nil {
+		writer = &clipboard.ConditionalWriter{}
+	}
 	switch params.Type {
 	case CopyTypePlainText:
-		return clipboard.WriteText(params.Text)
+		return writer.WriteText(params.Text)
 	case CopyTypeImage:
 		if params.WoxImage == nil {
 			return fmt.Errorf("clipboard image is required")
@@ -1614,13 +1655,13 @@ func writeClipboardContent(ctx context.Context, params CopyParams) error {
 				return fmt.Errorf("resolve animated GIF: %w", err)
 			}
 			defer cleanup()
-			return clipboard.WriteAnimatedGIF(path)
+			return writer.WriteAnimatedGIF(path)
 		}
 		img, err := params.WoxImage.ToImage()
 		if err != nil {
 			return fmt.Errorf("decode clipboard image: %w", err)
 		}
-		return clipboard.Write(&clipboard.ImageData{Image: img})
+		return writer.Write(&clipboard.ImageData{Image: img})
 	default:
 		return fmt.Errorf("unsupported clipboard content type %q", params.Type)
 	}

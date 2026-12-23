@@ -1855,8 +1855,8 @@ func (w *platformWindow) showInactive() (FocusEpoch, error) {
 	return FocusEpoch(epoch), nil
 }
 
-// focus asserts keyboard focus on an already-visible window without re-rendering it.
-func (w *platformWindow) focus() error {
+// focusWindow asserts keyboard focus on an already-visible window without re-rendering it.
+func (w *platformWindow) focusWindow() error {
 	native, err := w.openNative()
 	if err != nil {
 		return err

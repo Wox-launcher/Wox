@@ -25,6 +25,8 @@ const (
 	portalMimeTextPlain             = "text/plain"
 	portalMimeURIList               = "text/uri-list"
 	portalMimePNG                   = "image/png"
+	linuxSensitiveMimeType          = "x-kde-passwordManagerHint"
+	linuxSensitiveFingerprint       = "sensitive"
 	linuxClipboardNoDataLogInterval = 30 * time.Second
 	dataControlCacheDuration        = 100 * time.Millisecond
 )
@@ -41,6 +43,7 @@ type linuxClipboard interface {
 	writeFilePaths(paths []string) error
 	writeImageBytes(pngData []byte) error
 	isChanged() bool
+	isSensitive() bool
 	watchSnapshot() string
 }
 
@@ -110,6 +113,28 @@ func readImageSnapshot() (*ImageSnapshot, error) {
 
 func readWatchImageSnapshot() (*ImageSnapshot, error) {
 	return readImageSnapshot()
+}
+
+// Linux has no OS-level clipboard sequence counter (expectedSeq == 0), so conditional
+// writers delegate directly to the unconditional platform writers.
+func writeTextDataIfSequence(text string, _ uint64) error {
+	return writeTextData(text)
+}
+
+func writeFilePathsIfSequence(filePaths []string, _ uint64) error {
+	return writeFilePaths(filePaths)
+}
+
+func writeImageDataIfSequence(img image.Image, _ uint64) error {
+	return writeImageData(img)
+}
+
+func writeImageBytesIfSequence(pngData []byte, dibData []byte, _ uint64) error {
+	return writeImageBytes(pngData, dibData)
+}
+
+func writeAnimatedGIFFileIfSequence(filePath string, _ uint64) error {
+	return writeAnimatedGIFFile(filePath)
 }
 
 func writeTextData(text string) error {
@@ -195,8 +220,20 @@ func isClipboardChanged() bool {
 	return linuxClipboardBackend().isChanged()
 }
 
+func isClipboardSensitive() bool {
+	return linuxClipboardBackend().isSensitive()
+}
+
+func isLinuxSensitiveMimeTypes(mimeTypes []string) bool {
+	return portalMimeTypesContain(mimeTypes, linuxSensitiveMimeType)
+}
+
 func readClipboardSequenceNumber() uint64 {
 	return 0
+}
+
+func platformRevisionSupported() bool {
+	return linuxClipboardBackend() != nil
 }
 
 func buildWatchSnapshot() string {
@@ -209,8 +246,12 @@ func checkPlatformAfterWake() {
 	}
 }
 
+func defaultIgnoredApplications() []DefaultIgnoredApp {
+	return nil
+}
+
 func dataControlReadContentType() Type {
-	selection, err := readDataControlSelectionLocked(true)
+	selection, err := readDataControlSelectionLocked(true, false)
 	if err != nil {
 		return ""
 	}
@@ -218,7 +259,7 @@ func dataControlReadContentType() Type {
 }
 
 func dataControlReadText() (string, error) {
-	selection, err := readDataControlSelectionLocked(true)
+	selection, err := readDataControlSelectionLocked(true, false)
 	if err != nil {
 		return "", err
 	}
@@ -233,7 +274,7 @@ func dataControlReadText() (string, error) {
 }
 
 func dataControlReadFilePaths() ([]string, error) {
-	selection, err := readDataControlSelectionLocked(true)
+	selection, err := readDataControlSelectionLocked(true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +289,7 @@ func dataControlReadFilePaths() ([]string, error) {
 }
 
 func dataControlReadImageSnapshot() (*ImageSnapshot, error) {
-	selection, err := readDataControlSelectionLocked(true)
+	selection, err := readDataControlSelectionLocked(true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -259,12 +300,16 @@ func dataControlReadImageSnapshot() (*ImageSnapshot, error) {
 }
 
 func dataControlIsChanged() bool {
-	selection, err := readDataControlSelectionLocked(true)
+	skipSensitive := IsIgnoreSensitiveContentEnabled()
+	selection, err := readDataControlSelectionLocked(true, skipSensitive)
 	if err != nil {
 		logLinuxDataControlNoDataLocked(err)
 		return false
 	}
-	fingerprint := selection.mimeType + ":" + hashLinuxClipboardBytes(selection.data)
+	fingerprint := linuxSensitiveFingerprint
+	if !(skipSensitive && selection.sensitive) {
+		fingerprint = selection.mimeType + ":" + hashLinuxClipboardBytes(selection.data)
+	}
 	dataControlMu.Lock()
 	defer dataControlMu.Unlock()
 	if fingerprint == linuxDataControl.fingerprint {
@@ -275,13 +320,21 @@ func dataControlIsChanged() bool {
 		linuxDataControl.activeLog = true
 		util.GetLogger().Info(util.NewTraceContext(), "clipboard: Linux ext-data-control-v1 backend active")
 	}
-	return dataControlSelectionContentType(selection) != ""
+	return (skipSensitive && selection.sensitive) || dataControlSelectionContentType(selection) != ""
+}
+
+func dataControlIsSensitive() bool {
+	sensitive, err := isDataControlSelectionSensitive()
+	return err == nil && sensitive
 }
 
 func dataControlWatchSnapshot() string {
-	selection, err := readDataControlSelectionLocked(false)
+	selection, err := readDataControlSelectionLocked(false, true)
 	if err != nil {
 		return fmt.Sprintf("backend=ext-data-control-v1 error=%s", err.Error())
+	}
+	if selection.sensitive {
+		return "backend=ext-data-control-v1 sensitive=true"
 	}
 	return fmt.Sprintf(
 		"backend=ext-data-control-v1 type=%s mime=%s bytes=%d",
@@ -293,18 +346,23 @@ func dataControlWatchSnapshot() string {
 
 // readDataControlSelectionLocked only reuses snapshots for diagnostics. Clipboard
 // reads must refresh because another process can change the selection at any time.
-func readDataControlSelectionLocked(force bool) (dataControlSelection, error) {
+func readDataControlSelectionLocked(force bool, skipSensitive bool) (dataControlSelection, error) {
 	dataControlMu.Lock()
 	defer dataControlMu.Unlock()
 
 	if !force && !linuxDataControl.capturedAt.IsZero() && time.Since(linuxDataControl.capturedAt) < dataControlCacheDuration {
-		if linuxDataControl.latest.mimeType == "" {
+		if linuxDataControl.latest.sensitive {
+			if skipSensitive {
+				return dataControlSelection{sensitive: true}, nil
+			}
+		} else if linuxDataControl.latest.mimeType == "" {
 			return dataControlSelection{}, noDataErr
+		} else {
+			return linuxDataControl.latest, nil
 		}
-		return linuxDataControl.latest, nil
 	}
 
-	selection, err := readDataControlSelection()
+	selection, err := readDataControlSelectionSkipSensitive(skipSensitive)
 	linuxDataControl.capturedAt = time.Now()
 	if err != nil {
 		linuxDataControl.latest = dataControlSelection{}

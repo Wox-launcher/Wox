@@ -544,6 +544,7 @@ type FormSelectFieldProps struct {
 	Description string
 	Error       string
 	Value       string
+	Leading     *woxui.Image
 	Width       float32
 	Height      float32
 	LabelWidth  float32
@@ -558,7 +559,7 @@ type FormSelectFieldProps struct {
 func FormSelectField(props FormSelectFieldProps) woxwidget.Widget {
 	controlWidth := formFieldControlWidth(props.Width, props.LabelWidth)
 	control := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-		ID: props.ID, Label: props.Label, Value: props.Value, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
+		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
 		Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: props.OnTap, OnTapBounds: props.OnChoiceTap,
 	})
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), woxcomponent.SettingsControlHeight, props.Theme, props.OnOpenLink, nil)
@@ -697,30 +698,38 @@ func (s *formAIModelFieldState) Build(context woxwidget.StateContext, widget any
 
 func (s *formAIModelFieldState) Dispose() {}
 
+// Form field label icon metrics for rows that display a leading icon beside the label.
+const (
+	FormFieldLabelIconSize = float32(20)
+	FormFieldLabelIconGap  = float32(8)
+)
+
 // FormTextFieldProps contains one editable form row.
 type FormTextFieldProps struct {
-	ID          string
-	Label       string
-	Description string
-	Error       string
-	Suffix      string
-	Width       float32
-	Height      float32
-	LabelWidth  float32
-	State       woxui.TextEditingState
-	Controller  *woxwidget.TextEditingController
-	Focused     bool
-	Protected   bool
-	MaxLines    int
-	Window      *woxui.Window
-	Theme       woxcomponent.ControlTheme
-	OnFocus     func()
-	OnBlur      func()
-	OnChanged   func(string)
-	OnKey       func(woxui.KeyEvent) bool
-	OnBrowse    func()
-	BrowseLabel string
-	OnOpenLink  func(string)
+	ID           string
+	Label        string
+	LabelIcon    *woxui.Image
+	HasLabelIcon bool
+	Description  string
+	Error        string
+	Suffix       string
+	Width        float32
+	Height       float32
+	LabelWidth   float32
+	State        woxui.TextEditingState
+	Controller   *woxwidget.TextEditingController
+	Focused      bool
+	Protected    bool
+	MaxLines     int
+	Window       *woxui.Window
+	Theme        woxcomponent.ControlTheme
+	OnFocus      func()
+	OnBlur       func()
+	OnChanged    func(string)
+	OnKey        func(woxui.KeyEvent) bool
+	OnBrowse     func()
+	BrowseLabel  string
+	OnOpenLink   func(string)
 }
 
 // FormTextField builds a shared text input row with an optional directory picker.
@@ -778,7 +787,7 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 			}),
 		}}
 	}
-	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, valueField, props.Theme), fieldHeight, props.Theme, props.OnOpenLink, props.Window)
+	return formFieldLayoutWithIcon(props.ID, props.Label, props.LabelIcon, props.HasLabelIcon, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, valueField, props.Theme), fieldHeight, props.Theme, props.OnOpenLink, props.Window)
 }
 
 // formBrowseButtonWidth sizes the directory picker so the path field and button share one full control row.
@@ -825,6 +834,10 @@ func formFieldControlWithError(id, message string, control woxwidget.Widget, the
 }
 
 func formFieldLayout(id, label, description string, width, height, labelWidth float32, control woxwidget.Widget, controlHeight float32, theme woxcomponent.ControlTheme, onOpenLink func(string), window *woxui.Window) woxwidget.Widget {
+	return formFieldLayoutWithIcon(id, label, nil, false, description, width, height, labelWidth, control, controlHeight, theme, onOpenLink, window)
+}
+
+func formFieldLayoutWithIcon(id, label string, labelIcon *woxui.Image, hasLabelIcon bool, description string, width, height, labelWidth float32, control woxwidget.Widget, controlHeight float32, theme woxcomponent.ControlTheme, onOpenLink func(string), window *woxui.Window) woxwidget.Widget {
 	if labelWidth <= 0 {
 		labelWidth = 132
 	}
@@ -851,10 +864,37 @@ func formFieldLayout(id, label, description string, width, height, labelWidth fl
 	}
 	// Center the first label line on the control and let wrapped lines grow the row.
 	labelHeight := theme.Scaled(min(controlHeight, woxcomponent.SettingsControlHeight))
-	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
-		woxwidget.TextBlock{Width: labelWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
+	var labelWidget woxwidget.Widget
+	if !hasLabelIcon && labelIcon == nil {
+		labelWidget = woxwidget.TextBlock{Width: labelWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
 			Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
-		},
+		}
+	} else {
+		iconSize := theme.Scaled(FormFieldLabelIconSize)
+		textWidth := max(float32(0), labelWidth-iconSize-FormFieldLabelIconGap)
+		// Reserve the icon slot while asynchronous decoding finishes so plugin labels stay aligned.
+		var icon woxwidget.Widget = woxwidget.Painter{Width: iconSize, Height: iconSize}
+		if labelIcon != nil {
+			icon = woxwidget.Image{Source: labelIcon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
+		}
+		labelWidget = woxwidget.Container{
+			Width: labelWidth,
+			Child: woxwidget.Flex{
+				Axis:               woxwidget.Horizontal,
+				Gap:                FormFieldLabelIconGap,
+				CrossAxisAlignment: woxwidget.CrossAxisStart,
+				Children: []woxwidget.Widget{
+					woxwidget.Align{Width: iconSize, Height: labelHeight, Horizontal: 0.5, Vertical: 0.5, Child: icon},
+					woxwidget.TextBlock{
+						Width: textWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
+						Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
+					},
+				},
+			},
+		}
+	}
+	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
+		labelWidget,
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: rightChildren}},
 	}}}
 }

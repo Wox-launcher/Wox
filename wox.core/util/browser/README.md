@@ -4,6 +4,22 @@ This package owns browser discovery, launch arguments, private-window policy,
 external-link validation, default-application routing, and its native bridges.
 Existing `OpenURL` and `OpenURLInPrivate` contracts remain unchanged.
 
+`GetInstalledBrowsers` dynamically discovers installed browsers on each platform
+while keeping canonical `SupportedBrowsers` IDs and ordering intact:
+Windows enumerates `SOFTWARE\Clients\StartMenuInternet` (HKCU, HKLM, and
+WOW6432Node), macOS queries Launch Services via `NSWorkspace` for apps that
+open `https` and HTML, and Linux scans XDG `.desktop` directories (including
+Flatpak and Snap exports). Non-canonical browsers such as Firefox Nightly,
+Zen Browser, or Vivaldi receive stable platform-prefixed IDs (`win:`, `mac:`,
+`linux:`) and infer private-window flags from their browser family.
+
+WebExtension protocol handler schemes (`ext+*` and `web+*`, such as
+`ext+container:...`) are handled internally by the browser rather than
+registered as OS-level URL handlers. When `OpenURL` or `OpenURLInPrivate` is
+invoked with `System Default` (or an unknown synced browser ID), Wox resolves
+the local default `https` browser executable directly and passes the URI to it
+instead of delegating to `shell.Open`.
+
 `OpenExternalURL` accepts HTTP, HTTPS, and mail drafts, preserving the original
 string through publication so long checkout URLs and fragments are not
 re-encoded. Windows uses `shell.OpenWithOwner` for ordinary links so the effective

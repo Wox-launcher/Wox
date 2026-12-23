@@ -2,7 +2,7 @@
 #   "Id": "{{.PluginID}}",
 #   "Name": "{{.Name}}",
 #   "Author": "{{.Author}}",
-#   "Version": "1.0.0",
+#   "Version": "{{.Version}}",
 #   "MinWoxVersion": "{{.MinWoxVersion}}",
 #   "Runtime": "{{.Runtime}}",
 #   "Description": "{{.Description}}",

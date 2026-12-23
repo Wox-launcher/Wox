@@ -1,0 +1,36 @@
+name: Validate plugin store PR
+
+on:
+  pull_request:
+    paths:
+      - "store-plugin.json"
+      - "ci/main.go"
+      - "ci/plugin.go"
+      - "ci/plugin_validate.go"
+      - "ci/plugin_validate_test.go"
+      - ".github/workflows/plugin-store-pr.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate store-plugin.json changes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ci/go.mod
+      - name: Run CI tests
+        working-directory: ci
+        run: go test ./...
+      - name: Fetch base store-plugin.json
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          git show FETCH_HEAD:store-plugin.json > /tmp/base-store-plugin.json
+      - name: Validate added or modified entries
+        working-directory: ci
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: go run . validate-plugin-pr --base /tmp/base-store-plugin.json --head ../store-plugin.json

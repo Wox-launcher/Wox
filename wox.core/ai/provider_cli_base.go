@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 	"wox/common"
+	"wox/network"
 	"wox/setting"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -55,7 +56,12 @@ func (p *CLIBaseProvider) command() string {
 
 // Models uses each installed command's own account and catalog without reading credentials.
 func (p *CLIBaseProvider) Models(ctx context.Context) ([]ModelInfo, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	netCtx, release, err := network.Default.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(netCtx, 20*time.Second)
 	defer cancel()
 	workspace, err := os.MkdirTemp("", "wox-ai-probe-")
 	if err != nil {
@@ -113,11 +119,16 @@ func (p *CLIBaseProvider) ChatStream(ctx context.Context, model common.Model, co
 			return nil, fmt.Errorf("invalid reasoning effort: %s", effort)
 		}
 	}
-	streamCtx, cancel := context.WithCancel(ctx)
+	netCtx, release, err := network.Default.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	streamCtx, cancel := context.WithCancel(netCtx)
 	stream := &installedStream{ctx: streamCtx, cancel: cancel, events: make(chan installedEvent, 32)}
 	go func() {
 		defer close(stream.events)
 		defer cancel()
+		defer release()
 		err := p.runTurn(streamCtx, model, conversations, options, effort, stream.emit)
 		stream.emit(installedEvent{done: true, err: err})
 	}()

@@ -19,6 +19,7 @@ const (
 // LazyList builds only the visible slice of a known-extent vertical list.
 // Place it as the child of ScrollView so the parent supplies offset and viewport.
 type LazyList struct {
+	AutomationID string
 	Key          Key
 	Width        float32
 	ItemCount    int
@@ -178,9 +179,10 @@ func (w LazyList) layoutItems(ctx context, available constraints, state *lazyLis
 		children = append(children, Painter{Width: width, Height: content - index.offsetOf(end)})
 	}
 	return Semantics{
-		Role:  woxui.AccessibilityRoleList,
-		Value: fmt.Sprintf("%d-%d/%d", start, max(start, end-1), w.ItemCount),
-		Child: Flex{Axis: Vertical, Children: children},
+		AutomationID: w.AutomationID,
+		Role:         woxui.AccessibilityRoleList,
+		Value:        fmt.Sprintf("%d-%d/%d", start, max(start, end-1), w.ItemCount),
+		Child:        Flex{Axis: Vertical, Children: children},
 	}.layout(ctx, constraints{width: width, height: math.MaxFloat32}.tightWidth(width))
 }
 
@@ -263,7 +265,9 @@ func resolveLazyScroll(ctx context, offset, viewport, availableHeight float32) (
 		if viewport <= 0 {
 			viewport = ctx.scroll.viewport
 		}
-		offset = ctx.scroll.offset
+		// Keep signed offsets and the enclosing viewport intact so a table placed
+		// below a page header is clipped against the outer ScrollView, not itself.
+		return ctx.scroll.offset, max(float32(0), viewport)
 	}
 	if availableHeight > 0 && availableHeight < math.MaxFloat32 {
 		if viewport <= 0 || viewport > availableHeight {
@@ -361,16 +365,22 @@ func (idx lazyExtentIndex) extentOf(item int) float32 {
 
 // visibleRange returns a half-open item interval covering the viewport plus overscan.
 func (idx lazyExtentIndex) visibleRange(offset, viewport float32, overscan int) (int, int) {
-	if idx.count <= 0 {
+	if idx.count <= 0 || viewport <= 0 {
 		return 0, 0
 	}
-	if viewport <= 0 {
+	total := idx.total()
+	viewStart := offset
+	viewEnd := offset + viewport
+	if viewEnd <= 0 || viewStart >= total {
 		return 0, 0
 	}
-	start := idx.itemAtOffset(offset)
-	end := idx.itemAtOffset(offset + viewport)
-	if end < idx.count && idx.offsetOf(end) < offset+viewport {
-		end++
+	start := idx.itemAtOffset(max(float32(0), viewStart))
+	end := idx.count
+	if viewEnd < total {
+		end = idx.itemAtOffset(viewEnd)
+		if end < idx.count && idx.offsetOf(end) < viewEnd {
+			end++
+		}
 	}
 	start = max(0, start-overscan)
 	end = min(idx.count, end+overscan)

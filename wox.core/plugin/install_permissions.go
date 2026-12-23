@@ -340,7 +340,7 @@ func pendingInstallProcessItems(ctx context.Context, manifest StorePluginManifes
 			Kind:            ProcessReviewPermission,
 			Reason:          metadata.translate(ctx, common.I18nString(d.Reason)),
 			IntervalSeconds: d.IntervalSeconds,
-			Allowed:         false,
+			Allowed:         true,
 		})
 	}
 	return items
@@ -353,6 +353,25 @@ func (s *Store) lockReviewedInstall(ctx context.Context, manifest StorePluginMan
 	return err
 }
 
+func installRuntimeDisplayName(ctx context.Context, runtime Runtime) string {
+	switch ConvertToRuntime(string(runtime)) {
+	case PLUGIN_RUNTIME_NODEJS:
+		return "Node.js"
+	case PLUGIN_RUNTIME_PYTHON:
+		return "Python"
+	case PLUGIN_RUNTIME_SCRIPT:
+		key := "ui_runtime_name_script"
+		if label := i18n.GetI18nManager().TranslateWox(ctx, key); label != "" && label != key {
+			return label
+		}
+		return "Script"
+	case PLUGIN_RUNTIME_WASM:
+		return "WASM"
+	default:
+		return string(runtime)
+	}
+}
+
 // lockReviewedInstallWithMetadata reviews required install permissions together with any pending
 // process permissions from metadata, then acquires installMu once the installed plugin identity is verified.
 func (s *Store) lockReviewedInstallWithMetadata(ctx context.Context, manifest StorePluginManifest, metadata *Metadata, icon common.WoxImage, requireReview bool) ([]installProcessChoice, bool, error) {
@@ -362,7 +381,9 @@ func (s *Store) lockReviewedInstallWithMetadata(ctx context.Context, manifest St
 	var processChoices []installProcessChoice
 	processReviewed := false
 
-	if (requireReview || old != nil) && (sandboxed || (old != nil && old.IsSandboxed())) {
+	needsUnsandboxedReview := !sandboxed && ((requireReview && old == nil) || (old != nil && old.IsSandboxed()))
+	needsSandboxedReview := sandboxed && (requireReview || old != nil)
+	if needsUnsandboxedReview || needsSandboxedReview {
 		var previous, next MetadataPermissions
 		if old != nil && old.IsSandboxed() {
 			previous = old.Metadata.effectivePermissions()
@@ -375,10 +396,14 @@ func (s *Store) lockReviewedInstallWithMetadata(ctx context.Context, manifest St
 		var groups []PermissionReviewGroup
 		if !sandboxed {
 			tr := func(key string) string { return i18n.GetI18nManager().TranslateWox(ctx, key) }
+			runtime := manifest.Runtime
+			if runtime == "" && metadata != nil {
+				runtime = ConvertToRuntime(metadata.Runtime)
+			}
 			groups = []PermissionReviewGroup{{
 				Kind:  PermissionGroupRuntime,
 				Title: tr("ui_plugin_install_group_runtime"),
-				Note:  fmt.Sprintf(tr("ui_plugin_install_external_runtime"), manifest.Runtime),
+				Note:  fmt.Sprintf(tr("ui_plugin_install_external_runtime"), installRuntimeDisplayName(ctx, runtime)),
 			}}
 		} else {
 			groups = addedPermissions(previous, next).reviewGroups(ctx)

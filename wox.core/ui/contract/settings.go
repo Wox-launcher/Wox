@@ -491,6 +491,7 @@ type PluginCatalogItem struct {
 	ScreenshotURLs              []string
 	TriggerKeywords             []string
 	RuntimeTriggerKeywords      []string
+	TriggerKeywordMetadata      map[string]plugin.TriggerKeywordDisplay
 	Commands                    []plugin.MetadataCommand
 	SupportedOS                 []string
 	Features                    []plugin.MetadataFeature

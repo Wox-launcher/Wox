@@ -240,6 +240,9 @@ func (a *APIImpl) httpFetch(ctx context.Context, option HttpFetchOption, budget 
 		if len(via) >= httpFetchMaxRedirects {
 			return errors.New("stopped after too many redirects")
 		}
+		if network.IsOffline() {
+			return network.ErrOffline
+		}
 		if err := a.pluginInstance.CanAccessNetworkURL(req.URL.String()); err != nil {
 			return &errRedirectDenied{cause: err, host: extractBlockedHost(req.URL.String())}
 		}

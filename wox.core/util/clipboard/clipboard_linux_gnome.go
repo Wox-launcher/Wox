@@ -93,6 +93,13 @@ func (gnomeWaylandClipboard) isChanged() bool {
 	return dataControlIsChanged()
 }
 
+func (gnomeWaylandClipboard) isSensitive() bool {
+	if gnomeClipboardPortalReady() {
+		return portalIsSensitive()
+	}
+	return dataControlIsSensitive()
+}
+
 func (gnomeWaylandClipboard) watchSnapshot() string {
 	if gnomeClipboardPortalReady() {
 		return portalWatchSnapshot()

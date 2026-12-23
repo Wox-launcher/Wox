@@ -12,7 +12,6 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
-	"wox/network"
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util"
@@ -184,7 +183,7 @@ func (m *Manager) applyResultTitleTags(ctx context.Context, pluginInstance *Inst
 			tags = append(tags, snapshotExpiredTitleTag(ctx, *result.restoreItem, snapshotExpiredReasonTimeout))
 		} else if (result.restoreItem.IsDynamic || isLegacyDynamicMRUPlugin(pluginInstance)) && pluginInstance != nil && pluginInstance.process != nil {
 			expired := false
-			if pluginInstance.process.suspended.Load() || pluginInstance.process.manualStop.Load() || network.IsOffline() {
+			if pluginInstance.process.suspended.Load() || pluginInstance.process.manualStop.Load() || pluginInstance.IsOfflineSuspended() {
 				expired = true
 			} else if state, ok := m.ensureSnapshotRefreshStates().Load(result.restoreItem.Hash); ok && state.consecutiveFailures > 0 {
 				expired = true

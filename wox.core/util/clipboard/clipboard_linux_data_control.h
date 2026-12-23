@@ -9,6 +9,7 @@ typedef struct {
     uint8_t *data;
     size_t size;
     char *error;
+    int sensitive;
 } WoxDataControlReadResult;
 
 typedef struct WoxDataControlState WoxDataControlState;
@@ -19,7 +20,8 @@ void wox_data_control_watch_close(WoxDataControlState *state);
 WoxDataControlState *wox_data_control_write_start(const char *mime_type, WoxDataControlReadResult *result);
 int wox_data_control_write_next(WoxDataControlState *state);
 
-int wox_data_control_read(WoxDataControlReadResult *result);
+int wox_data_control_read(WoxDataControlReadResult *result, int skip_sensitive);
+int wox_data_control_is_sensitive(WoxDataControlReadResult *result);
 void wox_data_control_read_result_free(WoxDataControlReadResult *result);
 
 #endif

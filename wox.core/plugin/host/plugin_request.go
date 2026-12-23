@@ -116,6 +116,8 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"ChangeQuery":                 (*IPCHost).handleChangeQuery,
 	"RefreshQuery":                (*IPCHost).handleRefreshQuery,
 	"Copy":                        (*IPCHost).handleCopy,
+	"GetClipboardRevision":        (*IPCHost).handleGetClipboardRevision,
+	"CopyIfUnchanged":             (*IPCHost).handleCopyIfUnchanged,
 	"Paste":                       (*IPCHost).handlePaste,
 	"ListQueryHotkeys":            (*IPCHost).handleListQueryHotkeys,
 	"PromptQueryHotkey":           (*IPCHost).handlePromptQueryHotkey,
@@ -177,6 +179,9 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"AIChatStream":                (*IPCHost).handleAIChatStream,
 	"HttpFetch":                   (*IPCHost).handleHttpFetch,
 	"HttpFetchBatch":              (*IPCHost).handleHttpFetchBatch,
+	"StartHttpRequest":            (*IPCHost).handleStartHttpRequest,
+	"CancelHttpRequest":           (*IPCHost).handleCancelHttpRequest,
+	"GetHttpRequestStatus":        (*IPCHost).handleGetHttpRequestStatus,
 	"RequestNetworkPermission":    (*IPCHost).handleRequestNetworkPermission,
 	"ListNetworkPermissions":      (*IPCHost).handleListNetworkPermissions,
 	"RevokeNetworkPermission":     (*IPCHost).handleRevokeNetworkPermission,
@@ -184,6 +189,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"ListFilesystemPermissions":   (*IPCHost).handleListFilesystemPermissions,
 	"RevokeFilesystemPermission":  (*IPCHost).handleRevokeFilesystemPermission,
 	"WriteFile":                   (*IPCHost).handleWriteFile,
+	"ReadFile":                    (*IPCHost).handleReadFile,
 	"CreateDir":                   (*IPCHost).handleCreateDir,
 	"MovePath":                    (*IPCHost).handleMovePath,
 	"DeletePath":                  (*IPCHost).handleDeletePath,
@@ -196,6 +202,9 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"PlayAudio":                   (*IPCHost).handlePlayAudio,
 	"ControlAudio":                (*IPCHost).handleControlAudio,
 	"GetAudioState":               (*IPCHost).handleGetAudioState,
+	"SpeakText":                   (*IPCHost).handleSpeakText,
+	"StopSpeech":                  (*IPCHost).handleStopSpeech,
+	"ListSpeechVoices":            (*IPCHost).handleListSpeechVoices,
 }
 
 func (w *IPCHost) handleMatchStrings(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -222,6 +231,54 @@ func (w *IPCHost) handleHttpFetchBatch(ctx context.Context, instance *plugin.Ins
 		return nil, fmt.Errorf("failed to unmarshal HttpFetchBatch option: %w", err)
 	}
 	return instance.API.HttpFetchBatch(ctx, option), nil
+}
+
+func (w *IPCHost) handleStartHttpRequest(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.StartHttpRequestOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal StartHttpRequest option: %w", err)
+	}
+	callbackID := request.Params["callbackId"]
+	if callbackID != "" {
+		metadata := instance.Metadata
+		option.OnEvent = func(cbCtx context.Context, ev plugin.HttpRequestEvent) bool {
+			evJSON, _ := json.Marshal(ev)
+			raw, err := w.invokeMethod(cbCtx, metadata, "onHttpRequestEvent", map[string]string{
+				"callbackId": callbackID,
+				"event":      string(evJSON),
+			})
+			if err != nil {
+				return true
+			}
+			// Returning false or {"Continue": false} cancels the stream; empty/missing replies continue.
+			switch v := raw.(type) {
+			case bool:
+				return v
+			case map[string]any:
+				if cont, ok := v["Continue"].(bool); ok {
+					return cont
+				}
+			}
+			return true
+		}
+	}
+	return instance.API.StartHttpRequest(ctx, option), nil
+}
+
+func (w *IPCHost) handleCancelHttpRequest(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.CancelHttpRequestOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal CancelHttpRequest option: %w", err)
+	}
+	return instance.API.CancelHttpRequest(ctx, option), nil
+}
+
+func (w *IPCHost) handleGetHttpRequestStatus(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.GetHttpRequestStatusOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal GetHttpRequestStatus option: %w", err)
+	}
+	return instance.API.GetHttpRequestStatus(ctx, option), nil
 }
 
 func (w *IPCHost) handleRequestNetworkPermission(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -282,6 +339,14 @@ func (w *IPCHost) handleWriteFile(ctx context.Context, instance *plugin.Instance
 		return nil, fmt.Errorf("failed to unmarshal WriteFile option: %w", err)
 	}
 	return instance.API.WriteFile(ctx, option), nil
+}
+
+func (w *IPCHost) handleReadFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ReadFileOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal ReadFile option: %w", err)
+	}
+	return instance.API.ReadFile(ctx, option), nil
 }
 
 func (w *IPCHost) handleCreateDir(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
@@ -394,6 +459,45 @@ func (w *IPCHost) handleGetAudioState(ctx context.Context, instance *plugin.Inst
 		return nil, fmt.Errorf("failed to unmarshal GetAudioState option: %w", err)
 	}
 	return instance.API.GetAudioState(ctx, option), nil
+}
+
+func (w *IPCHost) handleSpeakText(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.SpeakTextOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal SpeakText option: %w", err)
+	}
+	callbackID := request.Params["callbackId"]
+	if callbackID != "" {
+		metadata := instance.Metadata
+		option.OnEvent = func(cbCtx context.Context, ev plugin.SpeechEvent) {
+			evJSON, _ := json.Marshal(ev)
+			_, _ = w.invokeMethod(cbCtx, metadata, "onSpeechEvent", map[string]string{
+				"callbackId": callbackID,
+				"event":      string(evJSON),
+			})
+		}
+	}
+	return instance.API.SpeakText(ctx, option), nil
+}
+
+func (w *IPCHost) handleStopSpeech(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.StopSpeechOption
+	if raw := request.Params["option"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &option); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal StopSpeech option: %w", err)
+		}
+	}
+	return instance.API.StopSpeech(ctx, option), nil
+}
+
+func (w *IPCHost) handleListSpeechVoices(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ListSpeechVoicesOption
+	if raw := request.Params["option"]; raw != "" {
+		if err := json.Unmarshal([]byte(raw), &option); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal ListSpeechVoices option: %w", err)
+		}
+	}
+	return instance.API.ListSpeechVoices(ctx, option), nil
 }
 
 func (w *IPCHost) handleReadDataFile(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {

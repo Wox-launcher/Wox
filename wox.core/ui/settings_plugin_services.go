@@ -58,7 +58,8 @@ func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Icon: item.Icon,
 			ScreenshotURLs: append([]string(nil), item.ScreenshotUrls...), TriggerKeywords: append([]string(nil), item.TriggerKeywords...), RuntimeTriggerKeywords: append([]string(nil), item.RuntimeTriggerKeywords...),
-			Commands: append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
+			TriggerKeywordMetadata: cloneTriggerKeywordMetadata(item.TriggerKeywordMetadata),
+			Commands:               append([]plugin.MetadataCommand(nil), item.Commands...), SupportedOS: append([]string(nil), item.SupportedOS...),
 			Features: append([]plugin.MetadataFeature(nil), item.Features...), Permissions: item.Permissions,
 			GrantedNetworkHosts:         append([]string(nil), item.GrantedNetworkHosts...),
 			GrantedFilesystemPaths:      append([]string(nil), item.GrantedFilesystemPaths...),
@@ -121,6 +122,9 @@ func (s *CoreServices) OpenNativePluginSettings(ctx context.Context, sessionID s
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
 	}
+	if instance.IsOfflineSuspended() {
+		return network.ErrOffline
+	}
 	opener, ok := instance.Implementation().(settings.Native)
 	if !ok || !opener.HasNativeSettings() {
 		return fmt.Errorf("plugin %q does not open its own settings window", pluginID)
@@ -134,6 +138,9 @@ func (s *CoreServices) ExecutePluginSettingAction(ctx context.Context, sessionID
 	instance, exists := findPluginInstance(pluginID)
 	if !exists {
 		return fmt.Errorf("plugin %q is not installed", pluginID)
+	}
+	if instance.IsOfflineSuspended() {
+		return network.ErrOffline
 	}
 	handler, ok := instance.Implementation().(interface {
 		HandleSettingAction(context.Context, string) error
@@ -318,6 +325,17 @@ func cloneStringMap(source map[string]string) map[string]string {
 	return result
 }
 
+func cloneTriggerKeywordMetadata(source map[string]plugin.TriggerKeywordDisplay) map[string]plugin.TriggerKeywordDisplay {
+	if len(source) == 0 {
+		return nil
+	}
+	result := make(map[string]plugin.TriggerKeywordDisplay, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+
 type dynamicPluginSettingsKey struct{}
 
 // PluginSettingsDetail resolves dynamic fields only for the plugin selected in Settings.
@@ -326,6 +344,9 @@ func (s *CoreServices) PluginSettingsDetail(ctx context.Context, sessionID, id s
 	i, ok := findPluginInstance(id)
 	if !ok {
 		return contract.PluginCatalogItem{}, fmt.Errorf("unknown plugin %s", id)
+	}
+	if i.IsOfflineSuspended() {
+		return contract.PluginCatalogItem{}, network.ErrOffline
 	}
 	done, err := plugin.GetPluginManager().UsePluginProcess(ctx, i)
 	if err != nil {

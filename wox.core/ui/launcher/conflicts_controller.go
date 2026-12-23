@@ -16,6 +16,7 @@ type triggerConflictController struct {
 	updateFormTextInput   func(bool)
 	restoreQueryTextInput func()
 	restartQueryOnUI      func()
+	imageForSurface       func(woxImage, int, woxui.Color) *woxui.Image
 	triggerConflict       *triggerConflictPreviewState
 }
 
@@ -30,4 +31,5 @@ func (a *App) bindConflicts() {
 	c.updateFormTextInput = a.updateFormTextInput
 	c.restoreQueryTextInput = a.restoreQueryTextInput
 	c.restartQueryOnUI = a.restartGuidanceQueryOnUI
+	c.imageForSurface = a.imageForSurface
 }

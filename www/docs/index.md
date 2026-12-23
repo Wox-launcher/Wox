@@ -23,38 +23,5 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
     </figure>
   </section>
 
-  <SystemPluginCarousel />
-
-  <section class="wox-section wox-closing">
-    <h2>Which apps can Wox replace?</h2>
-    <p>Using Ditto to find copied text or Rectangle to arrange windows? See how to do both in Wox.</p>
-    <a class="wox-button" href="./alternatives/">Explore alternatives</a>
-  </section>
-
-  <ThemeShowcase />
-
-  <section class="wox-section wox-split-section">
-    <div>
-      <p class="wox-home-label">For developers</p>
-      <h2>Bring your own tools.</h2>
-      <p>Ask an AI agent to create a plugin. Search your projects, call a service, or run a command you use every day.</p>
-      <a class="wox-button" href="./development/">Build a plugin</a>
-    </div>
-    <figure class="wox-feature-shot wox-feature-shot-plugin">
-      <img src="/images/plugin_setting.png" alt="Plugin settings in Wox" loading="lazy" />
-    </figure>
-  </section>
-
-  <HomeQuotes />
-
-  <section class="wox-section wox-closing">
-    <h2>Try Wox on your desktop.</h2>
-    <p>Windows · macOS · Linux</p>
-    <HomeInstall>
-      <a class="wox-button" href="./guide/installation">Installation guide</a>
-    </HomeInstall>
-    <figure class="wox-feature-shot wox-closing-shot">
-      <img src="/images/confetti.png" alt="Wox is ready: setup complete with celebratory confetti" width="4186" height="2450" loading="lazy" />
-    </figure>
-  </section>
+  <HomeOverview />
 </main>

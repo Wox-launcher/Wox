@@ -14,6 +14,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/imagecache"
@@ -50,6 +51,9 @@ func GetWebsiteIconFromCacheOnly(ctx context.Context, websiteUrl string) (common
 // - Skips if cache already exists
 // - Uses short timeout per request
 func PrefetchWebsiteIcons(ctx context.Context, urls []string) {
+	if network.IsOffline() {
+		return
+	}
 	// build unique hostnames
 	domainSet := map[string]struct{}{}
 	for _, raw := range urls {
@@ -83,6 +87,9 @@ func PrefetchWebsiteIcons(ctx context.Context, urls []string) {
 					continue
 				}
 
+				if network.IsOffline() {
+					return
+				}
 				googleFaviconUrl := fmt.Sprintf("https://www.google.com/s2/favicons?sz=96&domain_url=%s", url.QueryEscape(domain))
 				// ensure https cache
 				if os.IsNotExist(httpsErr) {

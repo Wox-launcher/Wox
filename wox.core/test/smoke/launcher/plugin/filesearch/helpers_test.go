@@ -138,17 +138,12 @@ func fileSearchSettingTableRowCount(t *testing.T, ctx context.Context, client *a
 	if err != nil {
 		t.Fatalf("wait for File Search settings table %s: %v", fieldID, err)
 	}
-	count := 0
-	for _, node := range snapshot.Tree.Nodes {
-		if strings.HasPrefix(node.AutomationID, fieldID+"-row-") && strings.HasSuffix(node.AutomationID, "-delete") {
-			count++
-		}
-	}
-	return count
+	return smoke.SettingsTableRowCount(t, snapshot, fieldID)
 }
 
 func waitForFileSearchSettingTableRow(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID string, rowIndex int) {
 	t.Helper()
+	smoke.RevealSettingsTableEnd(t, ctx, client, fieldID)
 	editID := fmt.Sprintf("%s-row-%d-edit", fieldID, rowIndex)
 	deleteID := fmt.Sprintf("%s-row-%d-delete", fieldID, rowIndex)
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {

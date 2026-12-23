@@ -1,3 +1,7 @@
+pub mod ai;
+pub mod glance;
+pub mod system;
+pub mod result;
 pub mod widget;
 pub use widget::*;
 pub mod alarm;
@@ -5,6 +9,8 @@ pub mod audio;
 pub mod fs;
 pub mod hotkey;
 pub mod http;
+pub mod setting;
+pub mod speech;
 pub mod storage;
 pub mod tools;
 pub mod window;
@@ -52,11 +58,17 @@ where
     Ok(opt.unwrap_or_default())
 }
 
+pub use ai::*;
 pub use alarm::*;
+pub use glance::*;
+pub use result::*;
+pub use system::*;
 pub use audio::*;
 pub use fs::*;
 pub use hotkey::*;
 pub use http::*;
+pub use setting::*;
+pub use speech::*;
 pub use storage::*;
 pub use tools::*;
 pub use window::*;
@@ -626,6 +638,8 @@ fn is_false(v: &bool) -> bool {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct QueryResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drag_data: Option<QueryResultDragData>,
     pub id: String,
     pub title: String,
     pub sub_title: String,
@@ -782,6 +796,61 @@ pub struct CopyParams {
     pub wox_image: Option<WoxImage>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetClipboardRevisionOption {}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct GetClipboardRevisionResult {
+    pub success: bool,
+    pub supported: bool,
+    pub revision: String,
+    pub err_msg: String,
+}
+
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CopyIfUnchangedStatus {
+    #[serde(rename = "written")]
+    Written,
+    #[serde(rename = "skipped_changed")]
+    SkippedChanged,
+    #[serde(rename = "skipped_unsupported")]
+    SkippedUnsupported,
+    #[default]
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyIfUnchangedOption {
+    pub expected_revision: String,
+    pub content: CopyParams,
+}
+
+impl CopyIfUnchangedOption {
+    pub fn new(expected_revision: impl Into<String>, content: CopyParams) -> Self {
+        Self {
+            expected_revision: expected_revision.into(),
+            content,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct CopyIfUnchangedResult {
+    pub success: bool,
+    pub written: bool,
+    pub status: CopyIfUnchangedStatus,
+    pub new_revision: String,
+    pub err_msg: String,
+}
+
 impl CopyParams {
     pub fn text(text: impl Into<String>) -> Self {
         Self {
@@ -854,6 +923,75 @@ pub struct GetTriggerKeywordsOption {}
 pub struct GetTriggerKeywordsResult {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub trigger_keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RegisterTriggerKeywordOption {
+    pub keyword: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<WoxImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_hint: Option<QueryHint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub debounce_ms: Option<i32>,
+}
+
+impl RegisterTriggerKeywordOption {
+    pub fn new(keyword: impl Into<String>) -> Self {
+        Self {
+            keyword: keyword.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+
+    pub fn with_icon(mut self, icon: WoxImage) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn with_query_hint(mut self, hint: QueryHint) -> Self {
+        self.query_hint = Some(hint);
+        self
+    }
+
+    pub fn with_debounce_ms(mut self, debounce_ms: i32) -> Self {
+        self.debounce_ms = Some(debounce_ms);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct RegisterTriggerKeywordResult {
+    pub success: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UnregisterTriggerKeywordOption {
+    pub keyword: String,
+}
+
+impl UnregisterTriggerKeywordOption {
+    pub fn new(keyword: impl Into<String>) -> Self {
+        Self {
+            keyword: keyword.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct UnregisterTriggerKeywordResult {
+    pub success: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1417,6 +1555,8 @@ impl PushAttentionRequest {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct UpdatableResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drag_data: Option<QueryResultDragData>,
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,

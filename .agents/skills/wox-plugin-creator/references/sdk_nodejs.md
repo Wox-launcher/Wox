@@ -19,9 +19,7 @@ interface Plugin {
 
 Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.Layout.ResultPreviewWidthRatio` and
-`QueryResponse.Layout.GridLayout` for query-scoped layout. The older
-`resultPreviewWidthRatio` and `gridLayout` metadata features are deprecated
-because they can only describe static plugin or command defaults.
+`QueryResponse.Layout.GridLayout` for query-scoped layout.
 
 ### PluginInitParams
 
@@ -55,7 +53,7 @@ Return refinements on `QueryResponse.Refinements`. Read selected values from `qu
 interface QueryRefinement {
   Id: string;
   Title: string;
-  Type: "singleSelect" | "multiSelect" | "toggle" | "sort"; // "sort" is deprecated. Use "singleSelect".
+  Type: "singleSelect" | "multiSelect" | "toggle";
   Options: QueryRefinementOption[];
   DefaultValue?: string[];
   Hotkey: string; // e.g. cmd+shift+t on macOS, ctrl+shift+t on Windows/Linux
@@ -116,7 +114,7 @@ The `ctx` object is required for all API calls.
 - `HideApp(ctx)`: Hide the Wox window.
 - `ShowApp(ctx)`: Show the Wox window.
 - Use `PushAttention(ctx, request)` for persistent notifications. When the source confirms a read, call `MarkAttentionRead(ctx, option)` with the same plugin-scoped `key`. Missing and already read items return `success = true`.
-- `ShowToastMsg(ctx, option)`: Show an independent global Toast; no plugin query context is required. Legacy `Notify(ctx, message)` is deprecated and also shows a Toast.
+- `ShowToastMsg(ctx, option)`: Show an independent global Toast; no plugin query context is required.
 - `ShowToolbarMsg(ctx, msg)`: Show status in the active plugin context with no automatic timeout. Call `ClearToolbarMsg(ctx, id)` when it is no longer needed, or Wox clears it when the plugin context is left. Updating a message does not close it. For a selected global result, publish from `OnEnterPluginQuery` using its context. See the skill's Toolbar status section.
 - `Log(ctx, level, msg)`: Write to plugin logs. Levels: `"Info"`, `"Error"`, `"Debug"`, `"Warning"`.
 - `Copy(ctx, params: CopyParams)`: Copy text or image to clipboard.
@@ -149,7 +147,6 @@ Prefer these APIs for user settings. A normal write syncs across machines throug
 - `OnSettingChanged(ctx, callback)`: Subscribe to setting changes.
 - `OnGetDynamicSetting(ctx, callback)`: Provide runtime-generated setting definitions for `dynamic` settings.
 - `restoreQueryResult(ctx, request)` *(optional method on `Plugin`)*: Reconstruct a restorable result outside its original query (`request` contains `IdentityKey`, `Data`, `Title`, `SubTitle`, `Icon`, `Env`). Return `null` when the item permanently no longer exists so Wox removes it from Homepage, or throw an error on transient failure so Wox preserves the offline snapshot.
-- `OnMRURestore(ctx, callback)` *(deprecated)*: Legacy init callback kept only for older plugins. New plugins set `Result.Restore` and implement `restoreQueryResult`.
 
 ### UI Updates
 
@@ -343,7 +340,7 @@ For dynamic updates to an existing inline HTML page, prefer script-mode updates 
 
 ## Structured query arguments and blocks
 
-See [QueryHint](../SKILL.md#queryhint) for `Commands[].Aliases`, suffix
+See [QueryHint](query_hint.md) for `Commands[].Aliases`, suffix
 templates in `Commands[].QueryHint`, complete `ChangeQuery` instances, and
 SDK usage. `QueryHint` remains optional for `input` queries; do not
 embed markup in `QueryText` or infer argument boundaries from pasted text.

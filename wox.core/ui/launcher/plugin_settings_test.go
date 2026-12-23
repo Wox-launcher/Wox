@@ -14,6 +14,7 @@ import (
 	"wox/plugin"
 	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
+	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -532,9 +533,8 @@ func TestPluginCommandsUseHintAndReadonlyTable(t *testing.T) {
 	if header.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.TextBlock).Value != "Name" {
 		t.Fatal("command table should expose Flutter's localized name column")
 	}
-	bodyScroll := rendered.Children[1].(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	body := bodyScroll.Child.(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.Flex)
-	firstCell := body.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
+	body := pluginTableScrollContent(t, rendered.Children[1]).(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.LazyList)
+	firstCell := body.ItemBuilder(0).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
 	if firstCell.Role != woxui.AccessibilityRoleText || firstCell.Label != "fix" || firstCell.Value != "fix" {
 		t.Fatalf("first command semantics = %#v, want accessible command text", firstCell)
 	}
@@ -590,9 +590,8 @@ func TestPluginInstalledToolsUseReadonlyTable(t *testing.T) {
 	state := grid.CreateState()
 	state.InitState(woxwidget.StateContext{}, grid.Widget)
 	rendered := state.Build(woxwidget.StateContext{}, grid.Widget).(woxwidget.Stack).Children[1].Child.(woxwidget.Flex)
-	bodyScroll := rendered.Children[1].(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	body := bodyScroll.Child.(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.Flex)
-	firstCell := body.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
+	body := pluginTableScrollContent(t, rendered.Children[1]).(woxwidget.Flex).Children[0].(woxwidget.ScrollView).Child.(woxwidget.LazyList)
+	firstCell := body.ItemBuilder(0).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Semantics)
 	if firstCell.Label != "create_note" {
 		t.Fatalf("first tool = %q, want name sort order", firstCell.Label)
 	}
@@ -853,11 +852,22 @@ func pluginTableOperationActionWidgetsAt(t *testing.T, tableWidget woxwidget.Wid
 	if len(body.Children) < 2 {
 		return nil
 	}
-	operationRows, ok := body.Children[1].(woxwidget.Flex)
-	if !ok || rowIndex < 0 || rowIndex >= len(operationRows.Children) {
+	var row woxwidget.Widget
+	switch operationRows := body.Children[1].(type) {
+	case woxwidget.Flex:
+		if rowIndex < 0 || rowIndex >= len(operationRows.Children) {
+			return nil
+		}
+		row = operationRows.Children[rowIndex]
+	case woxwidget.LazyList:
+		if rowIndex < 0 || rowIndex >= operationRows.ItemCount {
+			return nil
+		}
+		row = operationRows.ItemBuilder(rowIndex)
+	default:
 		return nil
 	}
-	return operationRows.Children[rowIndex].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	return row.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
 }
 
 func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Widget {
@@ -876,6 +886,8 @@ func pluginTableScrollContent(t *testing.T, body woxwidget.Widget) woxwidget.Wid
 		return pluginTableScrollContent(t, typed.Children[0].Child)
 	case woxwidget.ScrollView:
 		return typed.Child
+	case woxwidget.Flex:
+		return typed
 	default:
 		t.Fatalf("table scroll body = %T", body)
 		return nil
@@ -1743,5 +1755,123 @@ func TestPluginSettingsRendersDynamicRuntimeTriggerKeywordsSeparately(t *testing
 	}
 	if got := pluginFormTriggerKeywords(plugin, form.values); !reflect.DeepEqual(got, []string{"*", "g", "x"}) {
 		t.Fatalf("pluginFormTriggerKeywords = %v, want [* g x]", got)
+	}
+}
+
+func TestPluginSettingsRendersTriggerKeywordIconsAndDescriptions(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error {
+		callback()
+		return nil
+	}
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_trigger_keywords":   "Keywords",
+		"ui_plugin_trigger_keywords_tip":   "Keyword help",
+		"ui_plugin_trigger_keyword_column": "Keyword",
+		"ui_plugin_command_desc_column":    "Description",
+		"ui_plugin_trigger_keyword_global": "Global trigger",
+	}
+
+	ctrl := a.pluginSettings
+	withMeta := pluginSettingsPlugin{
+		ID:                     "websearch",
+		TriggerKeywords:        []string{"*", "g"},
+		RuntimeTriggerKeywords: []string{"g"},
+		TriggerKeywordMetadata: map[string]pluginTriggerKeywordMeta{
+			"g": {
+				Icon:        woxImage{ImageType: "emoji", ImageData: "🔍"},
+				Description: "Search Google for <query>",
+			},
+		},
+	}
+	tableWithMeta := launcherview.FormTableFieldProps{
+		Columns: []launcherview.FormTableColumn{{Label: "Keyword"}},
+		Rows: []launcherview.FormTableRow{
+			{Index: 0, Cells: []launcherview.FormTableCell{{Text: "Global trigger"}}},
+			{Index: -1, ReadOnly: true, Cells: []launcherview.FormTableCell{{Text: "g"}}},
+		},
+	}
+	ctrl.applyPluginTriggerKeywordMetadata(&tableWithMeta, []string{"*", "g"}, withMeta.TriggerKeywordMetadata, 1)
+	if len(tableWithMeta.Columns) != 2 || tableWithMeta.Columns[1].Label != "Description" {
+		t.Fatalf("columns with metadata = %+v, want Keyword + Description", tableWithMeta.Columns)
+	}
+	if tableWithMeta.Rows[1].Cells[0].ResolveIcon == nil {
+		t.Fatal("expected ResolveIcon on row with icon metadata")
+	}
+	if len(tableWithMeta.Rows[1].Cells) != 2 || tableWithMeta.Rows[1].Cells[1].Text != "Search Google for <query>" {
+		t.Fatalf("row cells = %+v, want description cell", tableWithMeta.Rows[1].Cells)
+	}
+
+	tableWithoutMeta := launcherview.FormTableFieldProps{
+		Columns: []launcherview.FormTableColumn{{Label: "Keyword"}},
+		Rows:    []launcherview.FormTableRow{{Index: 0, Cells: []launcherview.FormTableCell{{Text: "cb"}}}},
+	}
+	ctrl.applyPluginTriggerKeywordMetadata(&tableWithoutMeta, []string{"cb"}, nil, 1)
+	if len(tableWithoutMeta.Columns) != 1 {
+		t.Fatalf("columns without metadata = %+v, want 1", tableWithoutMeta.Columns)
+	}
+}
+
+func TestOpenPluginFormChoiceCarriesOptionIcons(t *testing.T) {
+	a := bindTestApp(&App{
+		pluginSettings:  newPluginSettingsController(CommonDeps{}),
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+	})
+	chromeIcon := woxImage{ImageType: "svg", ImageData: "<svg/>"}
+	a.pluginSettings.SetForm(&pluginSettingsFormState{
+		pluginID: "websearch",
+		formFieldsState: formFieldsState{
+			definitions: []formDefinition{
+				{
+					Type: "select",
+					Value: formDefinitionValue{
+						Key:   "defaultBrowser",
+						Label: "Default browser",
+						Options: []formOption{
+							{Label: "System default", Value: "system"},
+							{Label: "Google Chrome", Value: "chrome", Icon: chromeIcon},
+						},
+					},
+				},
+				{
+					Type: "select",
+					Value: formDefinitionValue{
+						Key:   "plain",
+						Label: "Plain",
+						Options: []formOption{
+							{Label: "One", Value: "1"},
+							{Label: "Two", Value: "2"},
+						},
+					},
+				},
+			},
+			values: map[string]string{"defaultBrowser": "chrome", "plain": "1"},
+		},
+	})
+
+	a.pluginSettings.openPluginFormChoice(0, woxui.Rect{})
+	picker := a.generalSettings.ChoicePicker()
+	if picker == nil {
+		t.Fatal("expected choice picker for icon select")
+	}
+	if !picker.item.preserveIconColor {
+		t.Fatal("expected preserveIconColor=true when options provide icons")
+	}
+	if got := picker.item.icons["chrome"]; got != chromeIcon {
+		t.Fatalf("chrome icon = %+v, want %+v", got, chromeIcon)
+	}
+	if _, exists := picker.item.icons["system"]; exists {
+		t.Fatal("empty option icon should not be inserted")
+	}
+
+	a.pluginSettings.openPluginFormChoice(1, woxui.Rect{})
+	picker = a.generalSettings.ChoicePicker()
+	if picker == nil {
+		t.Fatal("expected choice picker for plain select")
+	}
+	if picker.item.preserveIconColor || len(picker.item.icons) != 0 {
+		t.Fatalf("plain select should not carry icons: preserve=%v icons=%+v", picker.item.preserveIconColor, picker.item.icons)
 	}
 }

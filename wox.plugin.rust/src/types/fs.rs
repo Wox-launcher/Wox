@@ -123,11 +123,19 @@ pub struct StatPathResult {
 #[serde(default, rename_all = "PascalCase")]
 pub struct ReadFileOption {
     pub path: String,
+    /// Optional byte offset to start reading from. Cannot be combined with `tail_bytes`.
+    /// For chunked pagination of multi-byte UTF-8 text files, prefer `binary: true` and decode client-side.
+    #[serde(skip_serializing_if = "is_zero_i64")]
+    pub offset: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_bytes: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tail_bytes: Option<usize>,
     pub binary: bool,
+}
+
+fn is_zero_i64(v: &i64) -> bool {
+    *v == 0
 }
 
 impl ReadFileOption {
@@ -136,6 +144,11 @@ impl ReadFileOption {
             path: path.into(),
             ..Default::default()
         }
+    }
+
+    pub fn offset(mut self, offset: i64) -> Self {
+        self.offset = offset;
+        self
     }
 
     pub fn with_max_bytes(mut self, max_bytes: usize) -> Self {
@@ -161,6 +174,11 @@ pub struct ReadFileResult {
     pub data: String,
     pub data_base64: String,
     pub size: i64,
+    /// Byte offset immediately after the returned chunk for paginating with `ReadFileOption::offset`.
+    pub next_offset: i64,
+    /// True when the read reached the end of the file.
+    #[serde(rename = "EOF")]
+    pub eof: bool,
     pub version: String,
     pub mod_time_unix: i64,
     pub mod_time_unix_milli: i64,

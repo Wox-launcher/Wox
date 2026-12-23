@@ -167,6 +167,142 @@ func TestLazyListExposesVisibleRangeOnScrollContainer(t *testing.T) {
 	}
 }
 
+func TestLazyListInsideHorizontalScrollUsesVerticalViewport(t *testing.T) {
+	verticalOffset := float32(0)
+	built := map[int]bool{}
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		built = map[int]bool{}
+		return ScrollView{
+			Width: 200, Height: 60, Offset: verticalOffset,
+			Child: ScrollView{
+				Width: 200, Height: 400, Offset: 140, Horizontal: true, ContentWidth: 500,
+				Child: LazyList{
+					Key: "nested-lazy", Width: 500, ItemCount: 20, ItemExtent: 20, Overscan: NoLazyOverscan,
+					ItemKey: func(index int) Key { return Key(fmt.Sprintf("nl-%d", index)) },
+					ItemBuilder: func(index int) Widget {
+						built[index] = true
+						return Container{Width: 500, Height: 20}
+					},
+				},
+			},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 60}})
+	if !built[0] || !built[2] || built[7] || built[10] {
+		t.Fatalf("initial built rows = %v, want vertical slice 0-2 regardless of horizontal offset", built)
+	}
+
+	verticalOffset = 100
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 60}})
+	if built[0] || !built[5] || !built[7] || built[10] {
+		t.Fatalf("scrolled built rows = %v, want vertical slice 5-7", built)
+	}
+}
+
+func TestViewportSlotInsideHorizontalScrollLoadsOnlyVisibleItem(t *testing.T) {
+	loads := map[string]int{}
+	slot := func(id string) ViewportSlot {
+		return ViewportSlot{
+			Key: Key(id), Overscan: -1,
+			Build: func(visible bool, _ float32) (Widget, float32) {
+				if visible {
+					loads[id]++
+				}
+				return Painter{Width: 100, Height: 40}, 0
+			},
+		}
+	}
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		return ScrollView{
+			Width: 100, Height: 40, Horizontal: true,
+			Child: Flex{Axis: Horizontal, Children: []Widget{slot("left"), slot("right")}},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+	renderTestFrame(host)
+	if loads["left"] == 0 || loads["right"] != 0 {
+		t.Fatalf("loads = %#v, want only the visible left item", loads)
+	}
+}
+
+func TestLazyListVirtualizesBelowHeaderInOuterScroll(t *testing.T) {
+	offset := float32(0)
+	built := map[int]bool{}
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		built = map[int]bool{}
+		return ScrollView{
+			Width: 200, Height: 200, Offset: offset,
+			Child: Flex{
+				Axis: Vertical,
+				Children: []Widget{
+					Container{Width: 200, Height: 300},
+					LazyList{
+						Key: "below-header", Width: 200, ItemCount: 40, ItemExtent: 20, Overscan: NoLazyOverscan,
+						ItemKey: func(index int) Key { return Key(fmt.Sprintf("bh-%d", index)) },
+						ItemBuilder: func(index int) Widget {
+							built[index] = true
+							return Container{Width: 200, Height: 20}
+						},
+					},
+				},
+			},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 200}}
+	host.Frame(&woxui.DisplayList{}, frame)
+	if len(built) != 0 {
+		t.Fatalf("built rows below viewport = %v, want none", built)
+	}
+	if bounds, ok := host.BoundsForKey("below-header"); ok && bounds.Height != 800 {
+		t.Fatalf("lazy list height = %.0f, want 800", bounds.Height)
+	}
+
+	offset = 200
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !built[0] || !built[4] || built[5] || built[39] {
+		t.Fatalf("built rows at offset 200 = %v, want 0..4", built)
+	}
+
+	offset = 900
+	host.Frame(&woxui.DisplayList{}, frame)
+	if built[0] || !built[30] || !built[39] {
+		t.Fatalf("built rows at offset 900 = %v, want 30..39", built)
+	}
+
+	shortBuilt := map[int]bool{}
+	shortHost := NewHost(func(woxui.FrameInfo) Widget {
+		shortBuilt = map[int]bool{}
+		return ScrollView{
+			Width: 200, Height: 200, Offset: 0,
+			Child: Flex{
+				Axis: Vertical,
+				Children: []Widget{
+					Container{Width: 200, Height: 120},
+					ScrollView{
+						Width: 200, Height: 60, Horizontal: true, ContentWidth: 400,
+						Child: LazyList{
+							Key: "short-below", Width: 400, ItemCount: 3, ItemExtent: 20, Overscan: NoLazyOverscan,
+							ItemKey: func(index int) Key { return Key(fmt.Sprintf("sb-%d", index)) },
+							ItemBuilder: func(index int) Widget {
+								shortBuilt[index] = true
+								return Container{Width: 400, Height: 20}
+							},
+						},
+					},
+				},
+			},
+		}
+	})
+	shortHost.AttachServices(&fakeHostServices{})
+	shortHost.Frame(&woxui.DisplayList{}, frame)
+	if !shortBuilt[0] || !shortBuilt[1] || !shortBuilt[2] {
+		t.Fatalf("short table rows at Y=120 = %v, want all 3 rows materialized", shortBuilt)
+	}
+}
+
 func findNodeByRole(root *node, role woxui.AccessibilityRole) *node {
 	if root == nil {
 		return nil

@@ -63,9 +63,11 @@ func (p *PieChartProps) prepare() error {
 
 type pieSlice struct{ start, end float64 }
 type pieChartConfig struct {
-	props *PieChartProps
-	id    string
-	theme component.ControlTheme
+	props           *PieChartProps
+	id              string
+	theme           component.ControlTheme
+	onHover         func(*ChartHover)
+	suppressTooltip bool
 }
 type pieChartState struct {
 	selected    int
@@ -77,10 +79,23 @@ type pieChartState struct {
 
 func (s *pieChartState) InitState(_ widget.StateContext, _ any) { s.selected = -1 }
 func (s *pieChartState) Dispose()                               {}
-func (s *pieChartState) DidUpdateWidget(_ widget.StateContext, _, next any) {
-	p := next.(pieChartConfig).props
+func (s *pieChartState) DidUpdateWidget(ctx widget.StateContext, old, next any) {
+	previous, config := old.(pieChartConfig), next.(pieChartConfig)
+	p := config.props
+	wasSelected := s.selected
 	if s.selected >= len(p.Values) || (s.selected >= 0 && p.Values[s.selected] == 0) || (p.Chart != nil && !chartOption(p.Chart.Hover)) {
 		s.selected = -1
+		if wasSelected >= 0 && config.onHover != nil {
+			ctx.PostFrame(func() { config.onHover(nil) })
+		}
+		return
+	}
+	if s.selected >= 0 && config.onHover != nil {
+		oldHover := pieHover(previous.props, s.selected)
+		newHover := pieHover(p, s.selected)
+		if (oldHover == nil) != (newHover == nil) || (oldHover != nil && *oldHover != *newHover) {
+			ctx.PostFrame(func() { config.onHover(newHover) })
+		}
 	}
 }
 
@@ -108,9 +123,35 @@ func buildPieChart(b *builder, node *Node, id string) widget.Widget {
 	p := node.Props.(*PieChartProps)
 	theme := b.theme()
 	return p.Style.wrapControl(theme, widget.Semantics{Role: ui.AccessibilityRoleImage, Label: b.translate(p.Label), Child: widget.Stateful{
-		Key: widget.Key(id), Type: (*pieChartState)(nil), Widget: pieChartConfig{props: p, id: id, theme: theme},
+		Key: widget.Key(id), Type: (*pieChartState)(nil),
+		Widget:      pieChartConfig{props: p, id: id, theme: theme, onHover: b.props.OnChartHover, suppressTooltip: b.props.SuppressChartTooltip},
 		CreateState: func() widget.State { return &pieChartState{} },
 	}})
+}
+
+// pieHover formats the hovered pie slice readout for both tooltips and external headers.
+func pieHover(p *PieChartProps, index int) *ChartHover {
+	if p == nil || index < 0 || index >= len(p.Values) || p.Values[index] == 0 {
+		return nil
+	}
+	options := PieChartOptions{}
+	if p.Chart != nil {
+		options = *p.Chart
+	}
+	label := fmt.Sprintf("%.2f", p.Values[index])
+	if options.ValueDecimals != nil || options.ValuePrefix != "" || options.ValueSuffix != "" {
+		label = chartValue(p.Values[index], options.lineOptions())
+	}
+	pointLabel := ""
+	if len(p.PointLabels) > index {
+		pointLabel = p.PointLabels[index]
+	}
+	return &ChartHover{
+		Index:      index,
+		Value:      p.Values[index],
+		PointLabel: pointLabel,
+		Label:      label,
+	}
 }
 
 // pieColor derives a restrained theme-aware series when a plugin supplies no colors.
@@ -201,22 +242,18 @@ func (s *pieChartState) Build(ctx widget.StateContext, value any) widget.Widget 
 					paintPieSlice(list, center, radius, inner, slice, highlight)
 				}
 			}
-			if selected < 0 || selected >= len(slices) || !chartOption(options.Hover) || !chartOption(options.Tooltip) {
+			if selected < 0 || selected >= len(slices) || !chartOption(options.Hover) || config.suppressTooltip || !chartOption(options.Tooltip) {
 				return
 			}
 			slice := slices[selected]
 			angle := (slice.start + slice.end) / 2
 			distance := (radius + inner) / 2
 			anchor := ui.Point{X: center.X + float32(math.Cos(angle))*distance, Y: center.Y + float32(math.Sin(angle))*distance}
-			label := fmt.Sprintf("%.2f", p.Values[selected])
-			if options.ValueDecimals != nil || options.ValuePrefix != "" || options.ValueSuffix != "" {
-				label = chartValue(p.Values[selected], options.lineOptions())
+			hover := pieHover(p, selected)
+			if hover == nil {
+				return
 			}
-			pointLabel := ""
-			if len(p.PointLabels) > selected {
-				pointLabel = p.PointLabels[selected]
-			}
-			drawChartTooltip(list, bounds, anchor, pointLabel, label, options.TooltipPosition, theme)
+			drawChartTooltip(list, bounds, anchor, hover.PointLabel, hover.Label, options.TooltipPosition, theme)
 		}}
 		return widget.Gesture{ID: config.id + "/chart", Child: painter, DeferPressToParent: true, OnPointer: func(event ui.PointerEvent) bool {
 			next := -1
@@ -238,6 +275,9 @@ func (s *pieChartState) Build(ctx widget.StateContext, value any) widget.Widget 
 			}
 			if next != s.selected {
 				ctx.SetState(func() { s.selected = next })
+				if config.onHover != nil {
+					config.onHover(pieHover(p, next))
+				}
 			}
 			return false
 		}}

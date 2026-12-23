@@ -11,7 +11,6 @@ import (
 	"time"
 	"wox/cloudsync"
 	"wox/database"
-	"wox/network"
 	"wox/setting"
 	"wox/util"
 
@@ -227,9 +226,9 @@ func (l *pluginLifecycle) admitProcess(ctx context.Context, i *Instance, explici
 	return l.acquireProcess(ctx, i, processWildcard)
 }
 
-// Widget approval is instance-scoped. Check manual stop inside the same transition lock as activation.
-func (l *pluginLifecycle) useWidgetProcess(ctx context.Context, i *Instance) (func(), error) {
-	return l.acquireProcess(ctx, i, processWidget)
+// User-selected widgets and Glances may wake idle plugins but must respect manual stops.
+func (l *pluginLifecycle) useSelectedSurfaceProcess(ctx context.Context, i *Instance) (func(), error) {
+	return l.acquireProcess(ctx, i, processSelectedSurface)
 }
 
 type processAdmission uint8
@@ -237,7 +236,7 @@ type processAdmission uint8
 const (
 	processExplicit processAdmission = iota
 	processWildcard
-	processWidget
+	processSelectedSurface
 )
 
 // acquireProcess validates the caller's admission policy while holding the transition lock.
@@ -253,10 +252,10 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 	if l.stopping.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		return nil, fmt.Errorf("plugin is unavailable")
 	}
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(i.Metadata.Runtime)); err != nil {
 		return nil, err
 	}
-	if admission == processWidget && (p.manualStop.Load() || p.suspended.Load() || network.IsOffline()) {
+	if admission == processSelectedSurface && (p.manualStop.Load() || p.suspended.Load() || i.IsOfflineSuspended()) {
 		return nil, fmt.Errorf("plugin is suspended")
 	}
 	if admission == processWildcard && (p.manualStop.Load() || !i.backgroundAllowed()) {
@@ -274,7 +273,7 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 	l.resumeProcessWakeups(p)
 	// A new keystroke may cancel this query while the next one needs the same interpreter.
 	parent := context.WithoutCancel(ctx)
-	if admission == processWidget {
+	if admission == processSelectedSurface {
 		parent = ctx
 	}
 	startCtx, cancel := context.WithTimeout(parent, time.Minute)
@@ -284,14 +283,14 @@ func (l *pluginLifecycle) acquireProcess(ctx context.Context, i *Instance, admis
 		defer detach()
 	}
 	if err := l.activatePluginOnline(startCtx, i); err != nil {
-		if !l.stopping.Load() && !pluginInstanceDisabled(i) && !network.IsOffline() {
+		if !l.stopping.Load() && !pluginInstanceDisabled(i) && !i.IsOfflineSuspended() {
 			i.armProcessHotkeys(startCtx)
 		}
 		return nil, err
 	}
-	// Widget callers retire the newly activated process when they release this lease,
+	// Surface callers must receive the lease to release it,
 	// including when cancellation raced with successful activation.
-	if admission != processWidget {
+	if admission != processSelectedSurface {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -386,6 +385,12 @@ func (i *Instance) TrackUserTask() func() {
 // TrackGuestUserTask gives an embedded runtime the same lease eligibility as an IPC callback.
 func (a *APIImpl) TrackGuestUserTask() func() {
 	return a.pluginInstance.TrackUserTask()
+}
+
+func (p *processLifecycle) hasActiveUserTask() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.userTasks > 0 && p.implementation.Load() != nil && !p.closing
 }
 
 // ReleaseGuestResources runs under the host call gate, before a replacement module can acquire handles.
@@ -635,7 +640,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 	p := i.process
 	l.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if network.IsOffline() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+	if i.IsOfflineSuspended() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		p.runningSchedule = false
 		p.scheduled.Store(false)
 		p.transition.Unlock()
@@ -670,7 +675,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 			p.mu.Unlock()
 			if ctx.Err() != nil || dispatcher == nil || retire {
 				l.deactivatePluginLocked(cleanupCtx, i)
-				if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
+				if !i.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
 					i.armProcessHotkeys(cleanupCtx)
 				}
 			}
@@ -722,7 +727,7 @@ func (m *Manager) retireIdleOnDemandPlugin(ctx context.Context, inst *Instance) 
 	p.mu.Unlock()
 	if retire {
 		l.deactivatePluginLocked(cleanupCtx, inst)
-		if !network.IsOffline() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
+		if !inst.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(inst) && !l.stopping.Load() {
 			inst.armProcessHotkeys(cleanupCtx)
 		}
 	}

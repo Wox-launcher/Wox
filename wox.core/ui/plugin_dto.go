@@ -180,10 +180,33 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	pluginDto.AuthorizedDirectories = pluginInstance.AuthorizedDirectories()
 	pluginDto.TriggerKeywords = pluginInstance.ConfiguredTriggerKeywords()
 	pluginDto.RuntimeTriggerKeywords = pluginInstance.RuntimeOnlyTriggerKeywords()
+	pluginDto.TriggerKeywordMetadata = resolveTriggerKeywordMetadata(ctx, pluginInstance, pluginDto.TriggerKeywords)
 	pluginDto.Name = pluginInstance.GetName(ctx)
 	pluginDto.Description = pluginInstance.GetDescription(ctx)
 	pluginDto.Commands = pluginInstance.GetQueryCommands()
 	return pluginDto
+}
+
+// resolveTriggerKeywordMetadata collects resolved per-trigger icons and descriptions for Settings.
+func resolveTriggerKeywordMetadata(ctx context.Context, pluginInstance *plugin.Instance, keywords []string) map[string]plugin.TriggerKeywordDisplay {
+	var metadata map[string]plugin.TriggerKeywordDisplay
+	for _, keyword := range keywords {
+		if keyword == "" || keyword == "*" {
+			continue
+		}
+		display := pluginInstance.GetTriggerKeywordDisplay(ctx, keyword)
+		if display.Icon.IsEmpty() && display.Description == "" {
+			continue
+		}
+		if !display.Icon.IsEmpty() {
+			display.Icon = pluginInstance.ConvertIcon(ctx, display.Icon)
+		}
+		if metadata == nil {
+			metadata = make(map[string]plugin.TriggerKeywordDisplay)
+		}
+		metadata[keyword] = display
+	}
+	return metadata
 }
 
 // localizedProcessStatus is shared by catalog loads and periodic resource samples.

@@ -6,14 +6,30 @@
 #include <stdio.h>
 
 
-// Registered PNG clipboard format (lazily initialized)
+// Registered clipboard formats (lazily initialized)
 static UINT g_pngFormat = 0;
+static UINT g_excludeMonitorFormat = 0;
+static UINT g_canIncludeHistoryFormat = 0;
 
 static UINT getPNGFormat() {
     if (g_pngFormat == 0) {
         g_pngFormat = RegisterClipboardFormatW(L"PNG");
     }
     return g_pngFormat;
+}
+
+static UINT getExcludeMonitorFormat() {
+    if (g_excludeMonitorFormat == 0) {
+        g_excludeMonitorFormat = RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
+    }
+    return g_excludeMonitorFormat;
+}
+
+static UINT getCanIncludeHistoryFormat() {
+    if (g_canIncludeHistoryFormat == 0) {
+        g_canIncludeHistoryFormat = RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
+    }
+    return g_canIncludeHistoryFormat;
 }
 
 // openClipboardRetry opens the clipboard with up to 5 retries.
@@ -29,8 +45,10 @@ static BOOL openClipboardRetry(HWND owner) {
 }
 
 // EmptyClipboard can fail even after OpenClipboard succeeds, so retry the
-// entire write transaction before reporting a clipboard failure.
-static int prepareClipboardWrite(HWND *owner) {
+// entire write transaction before reporting a clipboard failure. When checkSeq
+// is TRUE, verify the sequence number after OpenClipboard and before EmptyClipboard
+// so another process's copy is never overwritten.
+static int prepareClipboardWriteIfSequence(HWND *owner, BOOL checkSeq, DWORD expectedSeq) {
     // A NULL owner makes EmptyClipboard clear ownership and SetClipboardData fail.
     // Keep creation, writing, and destruction inside one C call on the same thread.
     *owner = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
@@ -40,6 +58,11 @@ static int prepareClipboardWrite(HWND *owner) {
     int error = -1;
     for (int i = 0; i < 5; i++) {
         if (openClipboardRetry(*owner)) {
+            if (checkSeq && GetClipboardSequenceNumber() != expectedSeq) {
+                CloseClipboard();
+                DestroyWindow(*owner);
+                return CLIPBOARD_ERR_CHANGED;
+            }
             if (EmptyClipboard()) {
                 return 0;
             }
@@ -529,12 +552,9 @@ int clipboardReadImageSnapshot(const wchar_t *stagePath, int spillThreshold, uns
     return rc;
 }
 
-// clipboardWriteText writes CF_UNICODETEXT to the clipboard.
-// text must be a null-terminated wide string, textLen is the number of characters (not including null).
-// Returns 0 on success, negative on error.
-int clipboardWriteText(const wchar_t *text, int textLen) {
+static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL checkSeq, DWORD expectedSeq) {
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
     if (prepareResult != 0) {
         return prepareResult;
     }
@@ -572,16 +592,29 @@ int clipboardWriteText(const wchar_t *text, int textLen) {
     return 0;
 }
 
-// clipboardWriteFilePaths writes a CF_HDROP payload with a null-separated,
-// double-null-terminated UTF-16 path buffer.
+// clipboardWriteText writes CF_UNICODETEXT to the clipboard.
+// text must be a null-terminated wide string, textLen is the number of characters (not including null).
 // Returns 0 on success, negative on error.
-int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
+int clipboardWriteText(const wchar_t *text, int textLen) {
+    return clipboardWriteTextInternal(text, textLen, FALSE, 0);
+}
+
+// clipboardWriteTextIfSequence writes CF_UNICODETEXT only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteTextIfSequence(const wchar_t *text, int textLen, DWORD expectedSeq) {
+    return clipboardWriteTextInternal(text, textLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteFilePathsInternal(const wchar_t *paths, int totalLen, BOOL checkSeq, DWORD expectedSeq) {
     if (paths == NULL || totalLen <= 1) {
         return -1;
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -618,16 +651,31 @@ int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
     return 0;
 }
 
-// clipboardWriteAnimatedGIF writes CF_HDROP and registered GIF bytes in one clipboard
-// transaction so animated GIFs stay intact for apps that read either format.
-int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
-                              const unsigned char *gifData, int gifLen) {
+// clipboardWriteFilePaths writes a CF_HDROP payload with a null-separated,
+// double-null-terminated UTF-16 path buffer.
+// Returns 0 on success, negative on error.
+int clipboardWriteFilePaths(const wchar_t *paths, int totalLen) {
+    return clipboardWriteFilePathsInternal(paths, totalLen, FALSE, 0);
+}
+
+// clipboardWriteFilePathsIfSequence writes CF_HDROP only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteFilePathsIfSequence(const wchar_t *paths, int totalLen, DWORD expectedSeq) {
+    return clipboardWriteFilePathsInternal(paths, totalLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteAnimatedGIFInternal(const wchar_t *paths, int totalLen,
+                                             const unsigned char *gifData, int gifLen,
+                                             BOOL checkSeq, DWORD expectedSeq) {
     if (paths == NULL || totalLen <= 1) {
         return -1;
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -683,16 +731,33 @@ int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
     return 0;
 }
 
-// clipboardWriteImage writes image data to the clipboard in both PNG (registered format) and CF_DIB formats.
-// Returns 0 on success, negative on error.
-int clipboardWriteImage(const unsigned char *pngData, int pngLen,
-                        const unsigned char *dibData, int dibLen) {
+// clipboardWriteAnimatedGIF writes CF_HDROP and registered GIF bytes in one clipboard
+// transaction so animated GIFs stay intact for apps that read either format.
+int clipboardWriteAnimatedGIF(const wchar_t *paths, int totalLen,
+                              const unsigned char *gifData, int gifLen) {
+    return clipboardWriteAnimatedGIFInternal(paths, totalLen, gifData, gifLen, FALSE, 0);
+}
+
+// clipboardWriteAnimatedGIFIfSequence writes an animated GIF only if the clipboard
+// sequence still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteAnimatedGIFIfSequence(const wchar_t *paths, int totalLen,
+                                        const unsigned char *gifData, int gifLen,
+                                        DWORD expectedSeq) {
+    return clipboardWriteAnimatedGIFInternal(paths, totalLen, gifData, gifLen, TRUE, expectedSeq);
+}
+
+static int clipboardWriteImageInternal(const unsigned char *pngData, int pngLen,
+                                       const unsigned char *dibData, int dibLen,
+                                       BOOL checkSeq, DWORD expectedSeq) {
     if (dibLen <= 0) {
         return -1;  // DIB data is required
     }
 
     HWND owner;
-    int prepareResult = prepareClipboardWrite(&owner);
+    int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
+    if (prepareResult == CLIPBOARD_ERR_CHANGED) {
+        return CLIPBOARD_ERR_CHANGED;
+    }
     if (prepareResult != 0) {
         return prepareResult == -1 ? -2 : -3;
     }
@@ -742,9 +807,64 @@ int clipboardWriteImage(const unsigned char *pngData, int pngLen,
     return 0;
 }
 
+// clipboardWriteImage writes image data to the clipboard in both PNG (registered format) and CF_DIB formats.
+// Returns 0 on success, negative on error.
+int clipboardWriteImage(const unsigned char *pngData, int pngLen,
+                        const unsigned char *dibData, int dibLen) {
+    return clipboardWriteImageInternal(pngData, pngLen, dibData, dibLen, FALSE, 0);
+}
+
+// clipboardWriteImageIfSequence writes PNG and CF_DIB only if the clipboard sequence
+// still matches expectedSeq after OpenClipboard succeeds.
+int clipboardWriteImageIfSequence(const unsigned char *pngData, int pngLen,
+                                  const unsigned char *dibData, int dibLen,
+                                  DWORD expectedSeq) {
+    return clipboardWriteImageInternal(pngData, pngLen, dibData, dibLen, TRUE, expectedSeq);
+}
+
 // clipboardGetSequenceNumber returns the current clipboard sequence number.
 DWORD clipboardGetSequenceNumber() {
     return GetClipboardSequenceNumber();
+}
+
+// clipboardIsSensitive reports whether the clipboard carries Windows privacy
+// markers that ask monitors and history managers to skip recording it.
+int clipboardIsSensitive() {
+    UINT excludeFmt = getExcludeMonitorFormat();
+    if (excludeFmt != 0 && IsClipboardFormatAvailable(excludeFmt)) {
+        return 1;
+    }
+
+    UINT canIncludeFmt = getCanIncludeHistoryFormat();
+    if (canIncludeFmt == 0 || !IsClipboardFormatAvailable(canIncludeFmt)) {
+        return 0;
+    }
+
+    // CanIncludeInClipboardHistory stores a DWORD boolean: 0 excludes from
+    // history while non-zero (commonly 1 from UWP/Edge/Terminal) allows it.
+    if (!openClipboardRetry(NULL)) {
+        return 1;
+    }
+
+    int sensitive = 1;
+    HANDLE hMem = GetClipboardData(canIncludeFmt);
+    if (hMem != NULL) {
+        SIZE_T size = GlobalSize(hMem);
+        if (size > 0) {
+            void *pMem = GlobalLock(hMem);
+            if (pMem != NULL) {
+                DWORD value = 0;
+                SIZE_T readSize = size < sizeof(DWORD) ? size : sizeof(DWORD);
+                if (copyReadableMemory(&value, pMem, readSize) && value != 0) {
+                    sensitive = 0;
+                }
+                GlobalUnlock(hMem);
+            }
+        }
+    }
+
+    closeClipboardAndReleaseCache();
+    return sensitive;
 }
 
 // clipboardGetDiagnosticInfo builds a diagnostic string with format availability and owner info.

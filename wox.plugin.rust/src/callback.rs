@@ -15,9 +15,14 @@ pub type ActionHandler = Box<ActionFn>;
 pub type DownloadProgressHandler = Box<dyn Fn(&Context, &WoxApi, DownloadStatus) -> bool + Send + Sync>;
 type FormActionFn = dyn Fn(&Context, &WoxApi, FormActionContext) + Send + Sync;
 pub type FormActionHandler = Box<FormActionFn>;
+pub(crate) type DragOutHandler = Box<dyn Fn(&Context, &WoxApi, crate::DragOutEvent) + Send + Sync>;
+pub(crate) type ChatStreamHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::ChatStreamData) + Send + Sync>;
 pub type HotkeyHandler = Box<dyn Fn(&Context, &WoxApi, HotkeyEvent) + Send + Sync>;
 pub type UnloadHandler = Box<dyn Fn(&Context, &WoxApi) + Send + Sync>;
 pub type SettingChangedHandler = Box<dyn Fn(&Context, &WoxApi, String, String) + Send + Sync>;
+pub type DynamicSettingHandler =
+    Box<dyn Fn(&Context, &WoxApi, String) -> crate::types::PluginSettingDefinitionItem + Send + Sync>;
 pub type MruRestoreHandler =
     Box<dyn Fn(&Context, &WoxApi, MRUData) -> Option<QueryResult> + Send + Sync>;
 type WoxViewEventFn =
@@ -36,6 +41,11 @@ pub type ResultActionHandler =
 pub type ResultFormActionHandler =
     Box<dyn Fn(&Context, &WoxApi, ResultFormActionContext) + Send + Sync>;
 pub type AudioEventHandler = Box<dyn Fn(&Context, &WoxApi, AudioEvent) + Send + Sync>;
+pub type SpeechEventHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::types::SpeechEvent) + Send + Sync>;
+/// Returns `false` to cancel the HTTP request immediately.
+pub type HttpRequestEventHandler =
+    Box<dyn Fn(&Context, &WoxApi, crate::types::HttpRequestEvent) -> bool + Send + Sync>;
 
 const MAX_RETAINED_QUERIES_PER_SESSION: usize = 32;
 
@@ -59,9 +69,12 @@ pub struct CallbackRegistry {
     next_id: u64,
     toast_handlers: HashMap<String, ToastMsgHandler>,
     sessions: HashMap<String, VecDeque<(String, QueryCallbacks)>>,
+    drag_out_handlers: HashMap<String, DragOutHandler>,
+    chat_stream_handlers: HashMap<String, ChatStreamHandler>,
     hotkey_handlers: HashMap<String, HotkeyHandler>,
     unload_handlers: HashMap<String, UnloadHandler>,
     setting_changed_handlers: HashMap<String, SettingChangedHandler>,
+    dynamic_setting_handlers: HashMap<String, DynamicSettingHandler>,
     mru_restore_handlers: HashMap<String, MruRestoreHandler>,
     // The public builder has no context. Move pending handlers to their owner when publishing.
     wox_view_handlers: HashMap<String, Arc<WoxViewEventFn>>,
@@ -75,6 +88,8 @@ pub struct CallbackRegistry {
     result_action_handlers: HashMap<String, ResultActionHandler>,
     result_form_action_handlers: HashMap<String, ResultFormActionHandler>,
     audio_event_handlers: HashMap<String, AudioEventHandler>,
+    speech_event_handlers: HashMap<String, SpeechEventHandler>,
+    http_request_handlers: HashMap<String, HttpRequestEventHandler>,
 }
 
 static REGISTRY: Mutex<Option<CallbackRegistry>> = Mutex::new(None);
@@ -260,6 +275,41 @@ pub fn invoke_form_action(
     action: FormActionContext,
 ) -> bool {
     invoke_bound_form_action(ctx, api, id, "", action)
+}
+
+pub(crate) fn register_drag_out(id: String, handler: DragOutHandler) {
+    with_registry(|reg| reg.drag_out_handlers.insert(id, handler));
+}
+
+pub(crate) fn invoke_drag_out(ctx: &Context, api: &WoxApi, id: &str, event: crate::DragOutEvent) {
+    let handler = with_registry(|reg| reg.drag_out_handlers.remove(id));
+    if let Some(handler) = handler {
+        handler(ctx, api, event);
+        register_drag_out(id.to_owned(), handler);
+    }
+}
+
+pub(crate) fn register_chat_stream(id: String, handler: ChatStreamHandler) {
+    with_registry(|reg| reg.chat_stream_handlers.insert(id, handler));
+}
+
+pub(crate) fn invoke_chat_stream(
+    ctx: &Context,
+    api: &WoxApi,
+    id: &str,
+    event: crate::ChatStreamData,
+) {
+    let handler = with_registry(|reg| reg.chat_stream_handlers.remove(id));
+    if let Some(handler) = handler {
+        let terminal = matches!(
+            event.status,
+            crate::ChatStreamStatus::Finished | crate::ChatStreamStatus::Error
+        );
+        handler(ctx, api, event);
+        if !terminal {
+            register_chat_stream(id.to_owned(), handler);
+        }
+    }
 }
 
 pub fn register_hotkey(id: String, handler: HotkeyHandler) {
@@ -621,5 +671,138 @@ pub fn invoke_audio_event(ctx: &Context, api: &WoxApi, callback_id: &str, event:
                 .entry(callback_id.to_string())
                 .or_insert(h);
         });
+    }
+}
+
+pub fn register_dynamic_setting(callback_id: String, handler: DynamicSettingHandler) {
+    with_registry(|reg| {
+        reg.dynamic_setting_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn invoke_dynamic_setting(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    key: String,
+) -> Option<crate::types::PluginSettingDefinitionItem> {
+    let handler = with_registry(|reg| reg.dynamic_setting_handlers.remove(callback_id));
+    let h = handler?;
+    let item = h(ctx, api, key);
+    with_registry(|reg| {
+        reg.dynamic_setting_handlers
+            .entry(callback_id.to_string())
+            .or_insert(h);
+    });
+    Some(item)
+}
+
+pub fn register_http_request_event(callback_id: String, handler: HttpRequestEventHandler) {
+    with_registry(|reg| {
+        reg.http_request_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn release_http_request_event(callback_id: &str) {
+    with_registry(|reg| {
+        reg.http_request_handlers.remove(callback_id);
+    });
+}
+
+pub fn invoke_http_request_event(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    event: crate::types::HttpRequestEvent,
+) -> bool {
+    let handler = with_registry(|reg| reg.http_request_handlers.remove(callback_id));
+    let Some(h) = handler else {
+        return true;
+    };
+    let terminal = event.event_type.is_terminal();
+    let keep_going = h(ctx, api, event);
+    if !terminal && keep_going {
+        with_registry(|reg| {
+            reg.http_request_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+    }
+    keep_going
+}
+
+pub fn register_speech_event(callback_id: String, handler: SpeechEventHandler) {
+    with_registry(|reg| {
+        reg.speech_event_handlers.insert(callback_id, handler);
+    });
+}
+
+pub fn release_speech_event(callback_id: &str) {
+    with_registry(|reg| {
+        reg.speech_event_handlers.remove(callback_id);
+    });
+}
+
+pub fn invoke_speech_event(
+    ctx: &Context,
+    api: &WoxApi,
+    callback_id: &str,
+    event: crate::types::SpeechEvent,
+) {
+    let handler = with_registry(|reg| reg.speech_event_handlers.remove(callback_id));
+    let Some(h) = handler else {
+        return;
+    };
+    let terminal = event.event_type.is_terminal();
+    h(ctx, api, event);
+    if !terminal {
+        with_registry(|reg| {
+            reg.speech_event_handlers
+                .entry(callback_id.to_string())
+                .or_insert(h);
+        });
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use crate::{ChatStreamData, ChatStreamStatus};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn stream_handlers_survive_intermediate_events_and_drop_on_terminal_events() {
+        let ctx = Context::new("s", "q");
+        for terminal in [ChatStreamStatus::Finished, ChatStreamStatus::Error] {
+            let id = next_callback_id("stream");
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            register_chat_stream(
+                id.clone(),
+                Box::new(move |_, _, _| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                }),
+            );
+            for status in [
+                ChatStreamStatus::Streaming,
+                ChatStreamStatus::Streamed,
+                ChatStreamStatus::RunningToolCall,
+                terminal,
+                terminal,
+            ] {
+                invoke_chat_stream(
+                    &ctx,
+                    &WoxApi,
+                    &id,
+                    ChatStreamData {
+                        status,
+                        ..Default::default()
+                    },
+                );
+            }
+            assert_eq!(calls.load(Ordering::Relaxed), 4);
+            assert_eq!(Arc::strong_count(&calls), 1);
+        }
     }
 }

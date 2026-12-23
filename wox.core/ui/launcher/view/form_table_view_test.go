@@ -1,6 +1,7 @@
 package view
 
 import (
+	"fmt"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -890,7 +891,7 @@ func TestFormTableImageActionsFitTranslatedLabels(t *testing.T) {
 		for _, scale := range []float32{1, 1.5, 2} {
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 				return formTableRowImageControl(FormTableRowFieldProps{
-					ID: "icon", EmojiLabel: "Emoji", UploadLabel: "Загрузить изображение", URLLabel: "从 URL 获取", OnURL: func() {},
+					ID: "icon", EmojiLabel: "Emoji", UploadLabel: "Загрузить изображение", URLLabel: "从 URL 获取", OnURL: func() {}, ClearLabel: "Clear", OnClear: func() {},
 				}, width, 88)
 			})
 			host.AttachServices(translatedLabelHostServices{})
@@ -903,4 +904,189 @@ func TestFormTableImageActionsFitTranslatedLabels(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFormTableImagePlaceholderAndClearButton(t *testing.T) {
+	placeholder := &woxui.Image{Width: 28, Height: 28}
+	emptyControl := formTableRowImageControl(FormTableRowFieldProps{
+		ID: "icon", PlaceholderImage: placeholder, EmojiLabel: "Emoji", UploadLabel: "Upload",
+	}, 600, 80)
+	emptyFlex, ok := emptyControl.(woxwidget.Flex)
+	if !ok || len(emptyFlex.Children) != 2 {
+		t.Fatalf("empty image control = %#v, want preview and actions", emptyControl)
+	}
+	previewBox, ok := emptyFlex.Children[0].(woxwidget.Container)
+	if !ok {
+		t.Fatalf("empty preview = %#v, want container without clear badge", emptyFlex.Children[0])
+	}
+	align, ok := previewBox.Child.(woxwidget.Align)
+	if !ok {
+		t.Fatalf("preview child = %#v, want align", previewBox.Child)
+	}
+	img, ok := align.Child.(woxwidget.Image)
+	if !ok || img.Source != placeholder {
+		t.Fatalf("preview image = %#v, want placeholder image", align.Child)
+	}
+
+	cleared := false
+	control := formTableRowImageControl(FormTableRowFieldProps{
+		ID: "icon", ImageEmoji: "🔍", EmojiLabel: "Emoji", UploadLabel: "Upload", URLLabel: "From URL",
+		OnURL: func() {}, ClearLabel: "Clear", OnClear: func() { cleared = true },
+	}, 600, 80)
+	flex, ok := control.(woxwidget.Flex)
+	if !ok || len(flex.Children) != 2 {
+		t.Fatalf("image control = %#v, want preview stack and actions", control)
+	}
+	stack, ok := flex.Children[0].(woxwidget.Stack)
+	if !ok || len(stack.Children) != 2 {
+		t.Fatalf("preview with clear = %#v, want Stack with preview and clear badge", flex.Children[0])
+	}
+	if !stack.Children[1].AnchorRight || stack.Children[1].Top != 4 || stack.Children[1].Right != 4 {
+		t.Fatalf("clear badge position = %#v, want top-right (4,4)", stack.Children[1])
+	}
+	actionsAlign, ok := flex.Children[1].(woxwidget.Align)
+	if !ok {
+		t.Fatalf("actions = %#v, want align", flex.Children[1])
+	}
+	wrap, ok := actionsAlign.Child.(woxwidget.Wrap)
+	if !ok || len(wrap.Children) != 3 {
+		t.Fatalf("action buttons = %#v, want 3 source buttons without Clear", actionsAlign.Child)
+	}
+	if cleared {
+		t.Fatal("clear callback fired without tap")
+	}
+}
+
+func TestFormTableVirtualizesScrollableRowsAndDefersIcons(t *testing.T) {
+	icon := &woxui.Image{Width: 1, Height: 1}
+	resolved := map[int]bool{}
+	rows := make([]FormTableRow, 40)
+	for i := range rows {
+		index := i
+		rows[i] = FormTableRow{
+			Index: index,
+			Cells: []FormTableCell{
+				{ResolveIcon: func() *woxui.Image {
+					resolved[index] = true
+					return icon
+				}},
+				{Text: fmt.Sprintf("row-%d", index)},
+			},
+		}
+	}
+	props := FormTableFieldProps{
+		ID: "websearch-table", Width: 640, InlineTitle: true, MaxHeight: 200,
+		Columns: []FormTableColumn{{Key: "Icon", Label: "Icon", Width: 40}, {Key: "Title", Label: "Title"}},
+		Rows:    rows, Theme: woxcomponent.ControlTheme{},
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return FormTableField(props)
+	})
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 400}, PixelSize: woxui.PixelSize{Width: 640, Height: 400}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	if len(resolved) == 0 || len(resolved) >= 12 {
+		t.Fatalf("initial resolved icon count = %d, want only visible slice plus overscan", len(resolved))
+	}
+	if !resolved[0] || resolved[39] {
+		t.Fatalf("initial resolved icons = %v, want row 0 materialized and row 39 deferred", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-0-cell-1"); !ok {
+		t.Fatal("expected row 0 cell in accessibility tree")
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-0-edit"); !ok {
+		t.Fatal("expected row 0 edit button in accessibility tree")
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-39-cell-1"); ok {
+		t.Fatal("expected off-screen row 39 not to be materialized")
+	}
+
+	resolved = map[int]bool{}
+	scrollBounds, ok := host.BoundsForKey("websearch-table-columns-body")
+	if !ok {
+		t.Fatal("missing columns-body bounds")
+	}
+	for step := 0; step < 30; step++ {
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: scrollBounds.X + 20, Y: scrollBounds.Y + 20}, Scroll: woxui.Point{Y: -120}})
+	}
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !resolved[39] || resolved[0] {
+		t.Fatalf("scrolled resolved icons = %v, want row 39 materialized and row 0 released", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "websearch-table-row-39-edit"); !ok {
+		t.Fatal("expected row 39 edit button after scrolling to bottom")
+	}
+}
+
+func TestFormTableVirtualizesExpandedRowsInsideOuterPageScroll(t *testing.T) {
+	icon := &woxui.Image{Width: 1, Height: 1}
+	resolved := map[int]bool{}
+	rows := make([]FormTableRow, 40)
+	for i := range rows {
+		index := i
+		rows[i] = FormTableRow{
+			Index: index,
+			Cells: []FormTableCell{
+				{ResolveIcon: func() *woxui.Image {
+					resolved[index] = true
+					return icon
+				}},
+				{Text: fmt.Sprintf("expanded-row-%d", index)},
+			},
+		}
+	}
+	props := FormTableFieldProps{
+		ID: "expanded-websearch-table", Width: 640, InlineTitle: true, ExpandRows: true,
+		Columns: []FormTableColumn{{Key: "Icon", Label: "Icon", Width: 40}, {Key: "Title", Label: "Title"}},
+		Rows:    rows, Theme: woxcomponent.ControlTheme{},
+	}
+	// Verify no inner vertical scrollbar is created for expanded tables.
+	grid := formTableGridFlex(t, buildFormTableGrid(props, 640, formTableSurfaceHeight(props), newFormTableGridState()))
+	if _, ok := grid.Children[1].(woxwidget.Flex); !ok {
+		t.Fatalf("expanded table body = %T, want horizontal Flex without inner vertical ScrollView", grid.Children[1])
+	}
+
+	pageScroll := woxwidget.NewScrollController(0)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: "outer-page-scroll", Width: 640, Height: 400, Controller: pageScroll, Theme: woxcomponent.ControlTheme{},
+			Content: woxwidget.Flex{
+				Axis: woxwidget.Vertical,
+				Children: []woxwidget.Widget{
+					woxwidget.Container{Width: 640, Height: 300},
+					FormTableField(props),
+				},
+			},
+		})
+	})
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 400}, PixelSize: woxui.PixelSize{Width: 640, Height: 400}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+
+	if len(resolved) == 0 || len(resolved) >= 10 {
+		t.Fatalf("initial expanded resolved icon count = %d, want only visible slice plus overscan", len(resolved))
+	}
+	if !resolved[0] || resolved[39] {
+		t.Fatalf("initial expanded resolved icons = %v, want row 0 materialized and row 39 deferred", resolved)
+	}
+
+	resolved = map[int]bool{}
+	pageScroll.JumpTo(pageScroll.MaxOffset())
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !resolved[39] || resolved[0] {
+		t.Fatalf("scrolled expanded resolved icons = %v, want row 39 materialized and row 0 released", resolved)
+	}
+	if _, ok := findAccessibilityNode(host.Snapshot().Tree, "expanded-websearch-table-row-39-edit"); !ok {
+		t.Fatal("expected row 39 edit button after scrolling outer page to bottom")
+	}
+}
+
+func findAccessibilityNode(tree woxui.AccessibilityTree, automationID string) (woxui.AccessibilityNode, bool) {
+	for _, node := range tree.Nodes {
+		if node.AutomationID == automationID {
+			return node, true
+		}
+	}
+	return woxui.AccessibilityNode{}, false
 }

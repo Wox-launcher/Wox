@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"wox/common"
-	"wox/network"
 	"wox/util"
 )
 
@@ -254,7 +253,7 @@ func (m *Manager) ListPluginTools(ctx context.Context, caller *Instance, option 
 		if filterID != "" && !strings.EqualFold(instance.Metadata.Id, filterID) {
 			continue
 		}
-		if (instance.Host != nil && network.IsOffline()) || pluginInstanceDisabled(instance) || (!instance.pluginToolsCallable() && len(instance.Metadata.PluginTools) == 0) {
+		if instance.IsOfflineSuspended() || pluginInstanceDisabled(instance) || (!instance.pluginToolsCallable() && len(instance.Metadata.PluginTools) == 0) {
 			continue
 		}
 		pluginName := instance.GetName(ctx)
@@ -299,7 +298,7 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 	}
 
 	target := m.GetPluginInstanceById(pluginID)
-	if target == nil || pluginInstanceDisabled(target) || (!target.isManifestTool(name) && !target.pluginToolsCallable()) {
+	if target == nil || target.IsOfflineSuspended() || pluginInstanceDisabled(target) || (!target.isManifestTool(name) && !target.pluginToolsCallable()) {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(newPluginToolError(PluginToolErrorPluginUnavailable, fmt.Sprintf("plugin is unavailable: %s", pluginID))))
 	}
 

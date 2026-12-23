@@ -8,6 +8,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 	"wox/plugin"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -64,7 +65,7 @@ func (r *UrlPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	urls := lo.FilterMap(r.recentUrls, func(item UrlHistory, _ int) (string, bool) {
 		return item.Url, !item.Icon.IsValid()
 	})
-	if len(urls) > 0 {
+	if len(urls) > 0 && !network.IsOffline() {
 		util.Go(ctx, "prefetch recent URL favicons", func() {
 			PrefetchWebsiteIcons(ctx, urls)
 		})
@@ -174,22 +175,29 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 }
 
 func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
-	icon, err := GetWebsiteIconWithCache(ctx, url)
-	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
-		icon = urlIcon
-	}
-
+	var icon common.WoxImage
 	title := ""
-	body, err := util.HttpGet(ctx, url)
-	if err == nil {
-		titleStart := strings.Index(string(body), "<title>")
-		titleEnd := strings.Index(string(body), "</title>")
-		if titleStart != -1 && titleEnd != -1 {
-			title = string(body[titleStart+7 : titleEnd])
-		}
+	if network.Check(url) != nil {
+		// Leave icon empty when uncached so getRecentUrlIcon uses urlIcon now and Init prefetch repairs it online.
+		icon, _ = GetWebsiteIconFromCacheOnly(ctx, url)
 	} else {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url title error: %s", diagnostic.ErrorKind(err)))
+		var err error
+		icon, err = GetWebsiteIconWithCache(ctx, url)
+		if err != nil {
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
+			icon = urlIcon
+		}
+
+		body, err := util.HttpGet(ctx, url)
+		if err == nil {
+			titleStart := strings.Index(string(body), "<title>")
+			titleEnd := strings.Index(string(body), "</title>")
+			if titleStart != -1 && titleEnd != -1 {
+				title = string(body[titleStart+7 : titleEnd])
+			}
+		} else {
+			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url title error: %s", diagnostic.ErrorKind(err)))
+		}
 	}
 
 	newHistory := UrlHistory{
@@ -257,12 +265,20 @@ func (r *UrlPlugin) RestoreQueryResult(ctx context.Context, request plugin.Resto
 	// user may have cleared icon cache, so we need to get icon again
 	icon := request.Icon
 	if !icon.IsValid() {
-		fetched, err := GetWebsiteIconWithCache(ctx, url)
-		if err != nil {
-			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
-			fetched = urlIcon
+		if network.Check(url) != nil {
+			if cached, ok := GetWebsiteIconFromCacheOnly(ctx, url); ok {
+				icon = cached
+			} else {
+				icon = urlIcon
+			}
+		} else {
+			fetched, err := GetWebsiteIconWithCache(ctx, url)
+			if err != nil {
+				r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
+				fetched = urlIcon
+			}
+			icon = fetched
 		}
-		icon = fetched
 	}
 
 	result := &plugin.QueryResult{

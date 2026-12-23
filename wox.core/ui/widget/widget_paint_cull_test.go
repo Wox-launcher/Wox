@@ -44,18 +44,18 @@ func TestDrawCulledSkipsOffscreenScrolledChildren(t *testing.T) {
 }
 
 func TestDrawCulledKeepsOverflowTransformAndSnapshotSubtrees(t *testing.T) {
-	var overflowPainted, transformPainted, snapshotPainted bool
+	var transformPainted, snapshotPainted bool
 	host := NewHost(func(woxui.FrameInfo) Widget {
-		return Clip{
-			Width: 100, Height: 100,
+		return ScrollView{
+			Width: 100, Height: 100, ContentHeight: 340,
 			Child: Stack{
-				Width: 100, Height: 100,
+				Width: 100, Height: 340,
 				Children: []StackChild{
 					{
 						Left: 0, Top: 120,
 						Child: BoxShadow{
 							Sigma: 20, Offset: woxui.Point{Y: -10}, Color: woxui.Color{A: 128},
-							Child: Painter{Width: 40, Height: 20, Paint: func(_ *woxui.DisplayList, _ woxui.Rect) { overflowPainted = true }},
+							Child: Container{Width: 40, Height: 20},
 						},
 					},
 					{
@@ -78,10 +78,19 @@ func TestDrawCulledKeepsOverflowTransformAndSnapshotSubtrees(t *testing.T) {
 	})
 	defer host.Dispose()
 	host.AttachServices(&fakeHostServices{})
-	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1})
+	list := &woxui.DisplayList{RasterScale: 1}
+	host.Frame(list, woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1})
 
-	if !overflowPainted {
-		t.Fatal("shadow-overflowing child was culled")
+	// Only the shadow reaches the clip. Its offscreen child can be culled independently.
+	renderer, err := woxui.NewSoftwareRenderer(100, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := renderer.Render(list); err != nil {
+		t.Fatal(err)
+	}
+	if renderer.RGBA().RGBAAt(20, 98).A == 0 {
+		t.Fatal("visible shadow was culled")
 	}
 	if !transformPainted {
 		t.Fatal("transformed child was culled")

@@ -14,7 +14,6 @@ import (
 
 	"wox/common"
 	"wox/common/widget"
-	"wox/network"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -146,6 +145,13 @@ func (i *Instance) localizedWidget(ctx context.Context, d widget.Declaration) (w
 		metric.Subtitle = i.TranslateMetadataText(ctx, common.I18nString(metric.Subtitle))
 		metric.Tooltip = i.TranslateMetadataText(ctx, common.I18nString(metric.Tooltip))
 		metric.Icon = widgetImage(ctx, metric.Icon, i.PluginDirectory)
+		metric.Accessories = slices.Clone(metric.Accessories)
+		for idx := range metric.Accessories {
+			acc := &metric.Accessories[idx]
+			acc.Text = i.TranslateMetadataText(ctx, common.I18nString(acc.Text))
+			acc.Tooltip = i.TranslateMetadataText(ctx, common.I18nString(acc.Tooltip))
+			acc.Icon = widgetImage(ctx, acc.Icon, i.PluginDirectory)
+		}
 	}
 	return d, true
 }
@@ -549,7 +555,7 @@ func widgetRequest(c widget.Instance, d widget.Declaration) widget.Request {
 	return widget.Request{InstanceId: c.Id, WidgetId: c.WidgetId, Width: c.Width, Settings: values}
 }
 func widgetAvailable(i *Instance) bool {
-	return (i.Host == nil || !network.IsOffline() && !util.IsThirdPartyPluginsDisabled()) && (i.process == nil || !i.process.manualStop.Load() && !i.process.suspended.Load())
+	return (i.Host == nil || !i.IsOfflineSuspended() && !util.IsThirdPartyPluginsDisabled()) && (i.process == nil || !i.process.manualStop.Load() && !i.process.suspended.Load())
 }
 
 // Resolve both labels from the provider's catalog before caching the snapshot.
@@ -604,6 +610,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 			v.Label = tr(v.Label)
 			v.Subtitle = tr(v.Subtitle)
 			v.Tooltip = tr(v.Tooltip)
+			v.Accessories = spans(v.Accessories)
 			if v.Fraction != nil {
 				n := min(1, max(0, *v.Fraction))
 				if math.IsNaN(n) {
@@ -691,7 +698,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, jobs []widge
 		option.Instances = append(option.Instances, widgetRequest(c, j.declaration))
 	}
 	var result widget.GetWidgetSnapshotsResult
-	done, err := h.manager.lifecycle.useWidgetProcess(ctx, i)
+	done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
 	if err == nil {
 		defer h.manager.retireIdleOnDemandPlugin(ctx, i)
 		defer done()
@@ -819,7 +826,7 @@ func (h *Widgets) RunAction(ctx context.Context, id, action string) error {
 		if !ok || !widgetAvailable(i) {
 			break
 		}
-		done, err := h.manager.lifecycle.useWidgetProcess(ctx, i)
+		done, err := h.manager.lifecycle.useSelectedSurfaceProcess(ctx, i)
 		if err != nil {
 			return err
 		}

@@ -375,3 +375,51 @@ func TestDecodeImageHonorsJPEGEXIFOrientation(t *testing.T) {
 		})
 	}
 }
+
+func TestDecodeImageAndMaxSupportICO(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	want := color.RGBA{R: 15, G: 135, B: 215, A: 255}
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			src.SetRGBA(x, y, want)
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, src); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	payload := pngBuf.Bytes()
+	icoBytes := make([]byte, 6+16)
+	binary.LittleEndian.PutUint16(icoBytes[0:2], 0)
+	binary.LittleEndian.PutUint16(icoBytes[2:4], 1)
+	binary.LittleEndian.PutUint16(icoBytes[4:6], 1)
+	icoBytes[6] = 64
+	icoBytes[7] = 64
+	binary.LittleEndian.PutUint16(icoBytes[10:12], 1)
+	binary.LittleEndian.PutUint16(icoBytes[12:14], 32)
+	binary.LittleEndian.PutUint32(icoBytes[14:18], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(icoBytes[18:22], uint32(len(icoBytes)))
+	icoBytes = append(icoBytes, payload...)
+
+	full, err := DecodeImage(bytes.NewReader(icoBytes))
+	if err != nil {
+		t.Fatalf("DecodeImage() error = %v", err)
+	}
+	if full.Width != 64 || full.Height != 64 {
+		t.Fatalf("full size = %dx%d, want 64x64", full.Width, full.Height)
+	}
+	if got := full.RGBAAt(0, 0); got != want {
+		t.Fatalf("full pixel = %+v, want %+v", got, want)
+	}
+
+	limited, err := DecodeImageMax(bytes.NewReader(icoBytes), 32)
+	if err != nil {
+		t.Fatalf("DecodeImageMax() error = %v", err)
+	}
+	if limited.Width != 32 || limited.Height != 32 {
+		t.Fatalf("limited size = %dx%d, want 32x32", limited.Width, limited.Height)
+	}
+	if got := limited.RGBAAt(0, 0); got != want {
+		t.Fatalf("limited pixel = %+v, want %+v", got, want)
+	}
+}

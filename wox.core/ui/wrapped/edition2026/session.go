@@ -9,31 +9,77 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	wrappedui "wox/ui/wrapped"
+	"wox/wrapped"
 )
 
-const totalSlides = 7
+type chapterID uint8
+
+const (
+	chapterCover chapterID = iota
+	chapterDays
+	chapterClock
+	chapterFriends
+	chapterTools
+	chapterShift
+	chapterPostcard
+)
+
+const (
+	heatmapDuration    = 2300 * time.Millisecond
+	morningDuration    = 3200 * time.Millisecond
+	coverDialDuration  = 2200 * time.Millisecond
+	coverIntroDuration = 3100 * time.Millisecond
+	settledElapsed     = 10 * time.Second
+)
+
+func computeChapters(r wrapped.YearReport) []chapterID {
+	if !r.Eligible {
+		return []chapterID{chapterCover}
+	}
+	ch := []chapterID{chapterCover}
+	if r.ActiveDays >= 3 {
+		ch = append(ch, chapterDays)
+	}
+	if r.TotalOpens >= 10 {
+		ch = append(ch, chapterClock)
+	}
+	if len(r.TopApps) > 0 {
+		ch = append(ch, chapterFriends)
+	}
+	if len(r.TopPlugins) > 0 {
+		ch = append(ch, chapterTools)
+	}
+	if r.ActiveDays >= 15 || r.QuietGap.Returned {
+		ch = append(ch, chapterShift)
+	}
+	ch = append(ch, chapterPostcard)
+	return ch
+}
 
 type session struct {
-	deps wrappedui.SessionDeps
+	deps     wrappedui.SessionDeps
+	chapters []chapterID
 
 	slide          int
 	slideDirection int // 1 forward, -1 backward
 	navGeneration  int
-	highlightIdx   int
 	privacyMode    bool
 	exporting      bool
 
 	capsuleDismissed bool
 	handoffPlayed    bool
+	coverIntroDone   bool
+	skipSlideAnim    bool
 	copied           bool
 	copying          bool
 	disposed         bool
 	copyResetTimer   *time.Timer
 
-	hoveredDayIdx int
-	hoveredHour   int
-	hoveredWeek   int
-	hoverText     string
+	hoveredDayIdx     int
+	hoveredHour       int
+	hoveredOpenBar    int
+	hoveredChapterIdx int
+	hoverText         string
 
 	noteController *woxwidget.TextEditingController
 	noteFocus      *woxwidget.FocusNode
@@ -45,18 +91,56 @@ type session struct {
 
 func newSession(deps wrappedui.SessionDeps) *session {
 	s := &session{
-		deps:             deps,
-		slideDirection:   1,
-		hoveredDayIdx:    -1,
-		hoveredHour:      -1,
-		hoveredWeek:      -1,
-		capsuleDismissed: strings.TrimSpace(deps.Report.PreviousYearNote) == "",
-		noteController:   woxwidget.NewTextEditingController(deps.Report.SavedNote),
-		noteFocus:        &woxwidget.FocusNode{},
-		lastSavedNote:    deps.Report.SavedNote,
-		iconCache:        make(map[string]*woxui.Image),
+		deps:              deps,
+		chapters:          computeChapters(deps.Report),
+		slideDirection:    1,
+		hoveredDayIdx:     -1,
+		hoveredHour:       -1,
+		hoveredOpenBar:    -1,
+		hoveredChapterIdx: -1,
+		capsuleDismissed:  strings.TrimSpace(deps.Report.PreviousYearNote) == "",
+		handoffPlayed:     deps.ReducedMotion,
+		coverIntroDone:    deps.ReducedMotion,
+		noteController:    woxwidget.NewTextEditingController(deps.Report.SavedNote),
+		noteFocus:         &woxwidget.FocusNode{},
+		lastSavedNote:     deps.Report.SavedNote,
+		iconCache:         make(map[string]*woxui.Image),
 	}
 	return s
+}
+
+func (s *session) currentChapter() chapterID {
+	if s.slide < 0 || s.slide >= len(s.chapters) {
+		return chapterCover
+	}
+	return s.chapters[s.slide]
+}
+
+func (s *session) chapterTitle(ch chapterID) string {
+	switch ch {
+	case chapterCover:
+		return s.tr("i18n:ui_wrapped_ch_00")
+	case chapterDays:
+		return s.tr("i18n:ui_wrapped_ch_01")
+	case chapterClock:
+		return s.tr("i18n:ui_wrapped_ch_02")
+	case chapterFriends:
+		return s.tr("i18n:ui_wrapped_ch_03")
+	case chapterTools:
+		return s.tr("i18n:ui_wrapped_ch_04")
+	case chapterShift:
+		return s.tr("i18n:ui_wrapped_ch_05")
+	case chapterPostcard:
+		return s.tr("i18n:ui_wrapped_ch_06")
+	default:
+		return ""
+	}
+}
+
+// ExportCropRect returns the logical rectangle exported by Copy/Save PNG.
+func (s *session) ExportCropRect(width, height float32) woxui.Rect {
+	contentH := max(float32(200), height-wrappedui.FooterHeight)
+	return woxui.Rect{X: 0, Y: 0, Width: width, Height: contentH}
 }
 
 func (s *session) Dispose() {
@@ -113,7 +197,7 @@ func (s *session) HandleKey(event woxui.KeyEvent) bool {
 		return false
 	}
 
-	if !s.capsuleDismissed && s.slide == 0 {
+	if !s.capsuleDismissed && s.currentChapter() == chapterCover {
 		if event.Key == woxui.KeyEnter || event.Key == woxui.KeyArrowRight {
 			s.capsuleDismissed = true
 			s.navGeneration++
@@ -122,9 +206,21 @@ func (s *session) HandleKey(event woxui.KeyEvent) bool {
 		}
 	}
 
+	// Reveal the full cover immediately when pressing Enter/Right during the intro flight.
+	if s.currentChapter() == chapterCover && !s.handoffPlayed && !s.coverIntroDone && s.capsuleDismissed {
+		if event.Key == woxui.KeyEnter || event.Key == woxui.KeyArrowRight {
+			s.handoffPlayed = true
+			s.coverIntroDone = true
+			s.skipSlideAnim = true
+			s.navGeneration++
+			s.invalidate()
+			return true
+		}
+	}
+
 	switch event.Key {
 	case woxui.KeyArrowRight, woxui.KeyEnter:
-		if s.slide < totalSlides-1 {
+		if s.slide < len(s.chapters)-1 {
 			s.goTo(s.slide + 1)
 			return true
 		}
@@ -145,7 +241,7 @@ func (s *session) HandleKey(event woxui.KeyEvent) bool {
 }
 
 func (s *session) goTo(target int) {
-	if target < 0 || target >= totalSlides || target == s.slide {
+	if target < 0 || target >= len(s.chapters) || target == s.slide {
 		return
 	}
 	s.flushNote()
@@ -154,15 +250,17 @@ func (s *session) goTo(target int) {
 	} else {
 		s.slideDirection = -1
 	}
-	if target != 0 || s.slide == 0 {
+	if s.currentChapter() == chapterCover || s.chapters[target] != chapterCover {
 		// Only play the Launcher-to-Wrapped handoff once on initial open.
 		s.handoffPlayed = true
+		s.coverIntroDone = true
 	}
+	s.skipSlideAnim = s.deps.ReducedMotion
 	s.slide = target
 	s.navGeneration++
 	s.hoveredDayIdx = -1
 	s.hoveredHour = -1
-	s.hoveredWeek = -1
+	s.hoveredOpenBar = -1
 	s.hoverText = ""
 	s.invalidate()
 }
@@ -215,48 +313,115 @@ func (s *session) displayPluginName(name string, index int) string {
 	return fmt.Sprintf("%s #%d", s.tr("i18n:ui_wrapped_masked_plugin"), index+1)
 }
 
+func (s *session) triggerExport(save bool) {
+	if s.copying {
+		return
+	}
+	s.copying = true
+	s.exporting = true
+	s.flushNote()
+	s.invalidate()
+	time.AfterFunc(45*time.Millisecond, func() {
+		_ = woxui.Post(func() {
+			if s.disposed {
+				return
+			}
+			ok := false
+			if save {
+				if s.deps.SaveImage != nil {
+					s.deps.SaveImage()
+				}
+			} else if s.deps.CopyImage != nil {
+				ok = s.deps.CopyImage()
+			}
+			s.exporting = false
+			s.copying = false
+			if ok {
+				s.copied = true
+				if s.copyResetTimer != nil {
+					s.copyResetTimer.Stop()
+				}
+				s.copyResetTimer = time.AfterFunc(1800*time.Millisecond, func() {
+					_ = woxui.Post(func() {
+						if s.disposed {
+							return
+						}
+						s.copied = false
+						s.invalidate()
+					})
+				})
+			}
+			s.invalidate()
+		})
+	})
+}
+
 func (s *session) Build(width, height float32) woxwidget.Widget {
 	contentH := max(float32(200), height-wrappedui.FooterHeight)
-	playbackID := fmt.Sprintf("slide-%d-%d-%v", s.slide, s.navGeneration, s.capsuleDismissed)
+	ch := s.currentChapter()
+	playbackID := fmt.Sprintf("slide-%d-%d-%v", ch, s.navGeneration, s.capsuleDismissed)
 
 	duration := 1150 * time.Millisecond
-	if s.slide == 0 {
+	if ch == chapterCover {
 		if s.handoffPlayed {
-			duration = 850 * time.Millisecond
+			duration = coverDialDuration + 240*time.Millisecond
 		} else {
-			duration = 5200 * time.Millisecond
+			duration = coverIntroDuration + coverDialDuration
 		}
-	} else if s.slide == totalSlides-1 {
+	} else if ch == chapterDays {
+		duration = heatmapDuration
+	} else if ch == chapterClock {
+		duration = morningDuration
+	} else if ch == chapterPostcard {
 		duration = 1650 * time.Millisecond
+	}
+
+	initElapsed := time.Duration(0)
+	// Skipping the launcher flight reveals the final text immediately, but the dial
+	// can still sweep without blocking navigation.
+	if ch == chapterCover && s.skipSlideAnim && !s.deps.ReducedMotion {
+		duration = coverDialDuration
+	} else if s.deps.ReducedMotion || s.skipSlideAnim {
+		duration = 0
+		initElapsed = settledElapsed
 	}
 
 	body := woxwidget.TimelineAnimation{
 		Key:        woxwidget.Key("wrapped-2026-timeline"),
 		PlaybackID: playbackID,
 		Duration:   duration,
+		Elapsed:    initElapsed,
+		Paused:     duration == 0,
 		Builder: func(elapsed time.Duration) woxwidget.Widget {
+			if ch == chapterCover && !s.coverIntroDone && elapsed >= coverIntroDuration {
+				s.coverIntroDone = true
+			}
+			effectiveElapsed := elapsed
+			if s.deps.ReducedMotion || s.skipSlideAnim {
+				effectiveElapsed = settledElapsed
+			}
 			var slideWidget woxwidget.Widget
-			switch s.slide {
-			case 0:
-				slideWidget = s.buildSlide00Cover(width, contentH, elapsed)
-			case 1:
-				slideWidget = s.buildSlide01Days(width, contentH, elapsed)
-			case 2:
-				slideWidget = s.buildSlide02Clock(width, contentH, elapsed)
-			case 3:
-				slideWidget = s.buildSlide03Friends(width, contentH, elapsed)
-			case 4:
-				slideWidget = s.buildSlide04Tools(width, contentH, elapsed)
-			case 5:
-				slideWidget = s.buildSlide05Shift(width, contentH, elapsed)
+			switch ch {
+			case chapterCover:
+				slideWidget = s.buildSlide00Cover(width, contentH, effectiveElapsed, elapsed)
+			case chapterDays:
+				slideWidget = s.buildSlide01Days(width, contentH, effectiveElapsed)
+			case chapterClock:
+				slideWidget = s.buildSlide02Clock(width, contentH, effectiveElapsed)
+			case chapterFriends:
+				slideWidget = s.buildSlide03Friends(width, contentH, effectiveElapsed)
+			case chapterTools:
+				slideWidget = s.buildSlide04Tools(width, contentH, effectiveElapsed)
+			case chapterShift:
+				slideWidget = s.buildSlide05Shift(width, contentH, effectiveElapsed)
 			default:
-				slideWidget = s.buildSlide06Postcard(width, contentH, elapsed)
+				slideWidget = s.buildSlide06Postcard(width, contentH, effectiveElapsed)
 			}
 
 			// Slide entry transition (280ms horizontal sheet glide + fade)
-			enterT := easeOutCubic(clamp01(float32(elapsed) / float32(280*time.Millisecond)))
+			enterT := easeOutCubic(clamp01(float32(effectiveElapsed) / float32(280*time.Millisecond)))
 			shiftX := (1 - enterT) * 20 * float32(s.slideDirection)
-			if s.slide == 0 && !s.handoffPlayed && s.deps.Handoff.Active && s.capsuleDismissed {
+			if s.deps.ReducedMotion || s.skipSlideAnim || (ch == chapterCover && !s.handoffPlayed && s.deps.Handoff.Active && s.capsuleDismissed) {
 				shiftX = 0
 				enterT = 1
 			}
@@ -299,101 +464,92 @@ func (s *session) Build(width, height float32) woxwidget.Widget {
 }
 
 func (s *session) buildFooter(width float32) woxwidget.Widget {
-	chapterTitles := []string{
-		s.tr("i18n:ui_wrapped_ch_00"),
-		s.tr("i18n:ui_wrapped_ch_01"),
-		s.tr("i18n:ui_wrapped_ch_02"),
-		s.tr("i18n:ui_wrapped_ch_03"),
-		s.tr("i18n:ui_wrapped_ch_04"),
-		s.tr("i18n:ui_wrapped_ch_05"),
-		s.tr("i18n:ui_wrapped_ch_06"),
-	}
-
-	rulerSegs := make([]woxwidget.Widget, 0, totalSlides)
-	for i := 0; i < totalSlides; i++ {
+	total := len(s.chapters)
+	rulerSegs := make([]woxwidget.Widget, 0, total)
+	for i, ch := range s.chapters {
 		idx := i
+		title := s.chapterTitle(ch)
 		segColor := colorWithAlpha(colorTextPrimary, 38)
 		if i == s.slide {
 			segColor = colorAmber
+		} else if i == s.hoveredChapterIdx {
+			segColor = colorWithAlpha(colorTextPrimary, 120)
 		}
-		rulerSegs = append(rulerSegs, woxwidget.Gesture{
+
+		// Slim visual pill inside a generous >= 24x24 logical hit area.
+		segHit := woxwidget.Gesture{
 			ID:     fmt.Sprintf("wrapped-seg-%d", i),
 			Cursor: woxui.PointerCursorHand,
+			OnHover: func(inside bool) {
+				if inside {
+					if s.hoveredChapterIdx != idx {
+						s.hoveredChapterIdx = idx
+						s.invalidate()
+					}
+				} else if s.hoveredChapterIdx == idx {
+					s.hoveredChapterIdx = -1
+					s.invalidate()
+				}
+			},
 			OnTap: func() {
 				s.goTo(idx)
 			},
 			Child: woxwidget.Container{
-				Width:  22,
-				Height: 6,
-				Radius: 3,
-				Color:  segColor,
+				Width:  26,
+				Height: 28,
+				Child: woxwidget.Align{
+					Horizontal: 0.5,
+					Vertical:   0.5,
+					Child: woxwidget.Container{
+						Width:  22,
+						Height: 5,
+						Radius: 2.5,
+						Color:  segColor,
+					},
+				},
 			},
-		})
+		}
+
+		rulerSegs = append(rulerSegs, woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+			Key:     woxwidget.Key(fmt.Sprintf("wrapped-seg-tip-%d", i)),
+			Message: title,
+			Delay:   120 * time.Millisecond,
+			Theme:   editionControlTheme(),
+			Child:   segHit,
+		}))
 	}
 
 	leftCluster := woxwidget.Flex{
 		Axis:               woxwidget.Horizontal,
 		CrossAxisAlignment: woxwidget.CrossAxisCenter,
-		Gap:                12,
+		Gap:                10,
 		Children: []woxwidget.Widget{
 			woxwidget.Flex{
 				Axis:               woxwidget.Horizontal,
 				CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Gap:                5,
+				Gap:                0,
 				Children:           rulerSegs,
 			},
 			woxwidget.Text{
-				Value: chapterTitles[s.slide],
+				Value: s.chapterTitle(s.currentChapter()),
 				Style: woxui.TextStyle{Size: 12, Family: woxui.FontFamilyMonospace},
 				Color: colorTextMuted,
 			},
 		},
 	}
 
-	actions := make([]woxwidget.Widget, 0, 3)
-	if s.slide == totalSlides-1 {
+	actions := make([]woxwidget.Widget, 0, 4)
+	if s.currentChapter() == chapterPostcard {
 		copyLabel := s.tr("i18n:ui_wrapped_copy_image")
 		if s.copied {
 			copyLabel = s.tr("i18n:ui_wrapped_copied")
 		}
 		actions = append(actions,
+			s.outlinePill("wrapped-save", s.tr("i18n:ui_wrapped_save_png"), false, func() {
+				s.triggerExport(true)
+			}),
 			s.outlinePill("wrapped-copy", copyLabel, s.copied, func() {
-				if s.copying {
-					return
-				}
-				s.copying = true
-				s.exporting = true
-				s.flushNote()
-				s.invalidate()
-				time.AfterFunc(35*time.Millisecond, func() {
-					_ = woxui.Post(func() {
-						if s.disposed {
-							return
-						}
-						ok := false
-						if s.deps.CopyImage != nil {
-							ok = s.deps.CopyImage()
-						}
-						s.exporting = false
-						s.copying = false
-						if ok {
-							s.copied = true
-							if s.copyResetTimer != nil {
-								s.copyResetTimer.Stop()
-							}
-							s.copyResetTimer = time.AfterFunc(1800*time.Millisecond, func() {
-								_ = woxui.Post(func() {
-									if s.disposed {
-										return
-									}
-									s.copied = false
-									s.invalidate()
-								})
-							})
-						}
-						s.invalidate()
-					})
-				})
+				s.triggerExport(false)
 			}),
 		)
 	}
@@ -405,9 +561,9 @@ func (s *session) buildFooter(width float32) woxwidget.Widget {
 	}
 
 	nextLabel := s.tr("i18n:ui_wrapped_continue") + " →"
-	if s.slide == 0 {
+	if s.slide == 0 && len(s.chapters) > 1 {
 		nextLabel = s.tr("i18n:ui_wrapped_start") + " →"
-	} else if s.slide == totalSlides-1 {
+	} else if s.slide == len(s.chapters)-1 {
 		nextLabel = s.tr("i18n:ui_wrapped_done")
 	}
 
@@ -415,13 +571,21 @@ func (s *session) buildFooter(width float32) woxwidget.Widget {
 		ID:     "wrapped-next",
 		Cursor: woxui.PointerCursorHand,
 		OnTap: func() {
-			if !s.capsuleDismissed && s.slide == 0 {
+			if !s.capsuleDismissed && s.currentChapter() == chapterCover {
 				s.capsuleDismissed = true
 				s.navGeneration++
 				s.invalidate()
 				return
 			}
-			if s.slide < totalSlides-1 {
+			if s.currentChapter() == chapterCover && !s.handoffPlayed && !s.coverIntroDone {
+				s.handoffPlayed = true
+				s.coverIntroDone = true
+				s.skipSlideAnim = true
+				s.navGeneration++
+				s.invalidate()
+				return
+			}
+			if s.slide < len(s.chapters)-1 {
 				s.goTo(s.slide + 1)
 			} else {
 				s.flushNote()
@@ -469,9 +633,11 @@ func (s *session) buildFooter(width float32) woxwidget.Widget {
 func (s *session) outlinePill(id, label string, active bool, onTap func()) woxwidget.Widget {
 	border := colorHairline
 	textCol := colorTextPrimary
+	bg := woxui.Color{}
 	if active {
 		border = colorAmber
 		textCol = colorAmber
+		bg = colorWithAlpha(colorAmber, 22)
 	}
 	return woxwidget.Gesture{
 		ID:     id,
@@ -480,6 +646,7 @@ func (s *session) outlinePill(id, label string, active bool, onTap func()) woxwi
 		Child: woxwidget.Container{
 			Padding:     woxwidget.Insets{Left: 11, Right: 11, Top: 6, Bottom: 6},
 			Radius:      8,
+			Color:       bg,
 			BorderWidth: 1,
 			BorderColor: border,
 			Child: woxwidget.Text{
@@ -490,6 +657,3 @@ func (s *session) outlinePill(id, label string, active bool, onTap func()) woxwi
 		},
 	}
 }
-
-// suppress unused warning if component is referenced in slides.go
-var _ = woxcomponent.TextFieldProps{}

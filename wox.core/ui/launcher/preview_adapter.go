@@ -40,7 +40,7 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 		return a.buildRequirementPreview(result, preview, palette, width, height)
 	}
 	if preview.PreviewType == "trigger_keyword_conflict" {
-		return a.buildTriggerConflictPreview(result, preview, palette, width, height)
+		return a.buildTriggerConflictPreview(result, preview, palette, width, height, imageScale)
 	}
 	if preview.PreviewType == "media" {
 		data, err := decodeMediaPreview(preview.PreviewData)

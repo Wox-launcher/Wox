@@ -24,3 +24,6 @@ func TakePendingProtocolURLs() []string { return window.TakePendingProtocolURLs(
 
 // SetProtocolURLHandler installs the application-level handler and drains URLs received before startup finished.
 func SetProtocolURLHandler(handler func(string)) { window.SetProtocolURLHandler(handler) }
+
+// PrefersReducedMotion reports whether the OS requests reduced UI animations.
+func PrefersReducedMotion() bool { return window.PrefersReducedMotion() }

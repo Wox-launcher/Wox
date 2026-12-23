@@ -499,11 +499,21 @@ type PluginMetadataItem struct {
 	ActionEntries []PluginMetadataActionEntry
 }
 
+// PluginMetadataNotice renders a callout banner above metadata rows (e.g. unsandboxed warning).
+type PluginMetadataNotice struct {
+	AutomationID string
+	Title        string
+	Description  string
+	Icon         *woxui.Image
+	Accent       woxui.Color
+}
+
 // PluginMetadataProps contains one non-editing detail tab.
 type PluginMetadataProps struct {
 	DescriptionOnly  bool
 	Description      string
 	Header           string
+	Notice           *PluginMetadataNotice
 	Items            []PluginMetadataItem
 	EmptyTitle       string
 	EmptyDescription string
@@ -627,7 +637,10 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 	if props.Metadata != nil {
 		metadata := props.Metadata
 		rows := []woxwidget.Widget{}
-		if metadata.EmptyTitle != "" {
+		if metadata.Notice != nil {
+			rows = append(rows, pluginMetadataNotice(metadata.Notice, innerWidth, theme))
+		}
+		if metadata.Notice == nil && len(metadata.Items) == 0 && metadata.EmptyTitle != "" {
 			rows = append(rows, pluginDetailCopy(metadata.EmptyTitle, innerWidth, theme))
 		}
 		for _, item := range metadata.Items {
@@ -655,6 +668,24 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 
 func pluginDetailCopy(text string, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	return woxwidget.TextBlock{Value: text, Width: width, MinLineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary}
+}
+
+func pluginMetadataNotice(notice *PluginMetadataNotice, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	box := woxcomponent.WoxHintBox(woxcomponent.HintBoxProps{
+		Title:  notice.Title,
+		Text:   notice.Description,
+		Width:  width,
+		Icon:   notice.Icon,
+		Accent: notice.Accent,
+		Theme:  theme,
+	})
+	return woxwidget.Semantics{
+		AutomationID: notice.AutomationID,
+		Role:         woxui.AccessibilityRoleText,
+		Label:        notice.Title,
+		Value:        notice.Description,
+		Child:        box,
+	}
 }
 
 // pluginFormContent lets sections grow naturally inside the page's shared scroll surface.

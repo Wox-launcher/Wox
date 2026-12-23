@@ -17,6 +17,7 @@ import (
 	"strings"
 	"wox/common"
 	"wox/util"
+	"wox/util/ico"
 	woxsvg "wox/util/svg"
 
 	"github.com/disintegration/imaging"
@@ -111,7 +112,7 @@ func imageRequestHeaders(rawURL string) map[string]string {
 
 // isImagePayload accepts image Content-Type, sniffed raster bytes, ICO, or SVG markup.
 func isImagePayload(contentType string, peek []byte) bool {
-	if looksLikeSVG(peek) || isICO(peek) {
+	if looksLikeSVG(peek) || ico.IsICO(peek) {
 		return true
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
@@ -139,8 +140,8 @@ func decodeImageBytes(data []byte) (image.Image, error) {
 	if looksLikeSVG(data) {
 		return woxsvg.Render(string(data), 64, 64)
 	}
-	if isICO(data) {
-		return decodeICO(data)
+	if ico.IsICO(data) {
+		return ico.DecodeBytes(data)
 	}
 	return imaging.Decode(bytes.NewReader(data))
 }

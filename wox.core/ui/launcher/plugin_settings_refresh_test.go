@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"wox/common"
 	"wox/plugin"
 	"wox/setting/definition"
 	"wox/ui/contract"
@@ -196,5 +197,136 @@ func TestPluginRuntimeStateRefreshUpdatesKeywordsWithoutDiscardingEdits(t *testi
 	}
 	if c.Form().values["note"] != "still unsaved" {
 		t.Fatalf("applyInstalledRuntimeStateLocked discarded unsaved edit: %+v", c.Form().values)
+	}
+
+	// Updating only TriggerKeywordMetadata (same keywords) must propagate through both refresh paths.
+	updatedIcon := woxImage{ImageType: "emoji", ImageData: "🌐"}
+	a.services = pluginDefinitionRefreshServices{
+		plugins: []contract.PluginCatalogItem{{
+			ID:                     "websearch",
+			TriggerKeywords:        []string{"*", "g", "x", "yt"},
+			RuntimeTriggerKeywords: []string{"g", "x", "yt"},
+			TriggerKeywordMetadata: map[string]plugin.TriggerKeywordDisplay{
+				"g": {Icon: common.WoxImage{ImageType: "emoji", ImageData: "🔍"}, Description: "Search Google"},
+			},
+			Commands: []plugin.MetadataCommand{{Command: "open", Description: "Open"}},
+			Setting:  contract.PluginSetting{TriggerKeywords: []string{"*"}, Settings: map[string]string{"note": "initial"}},
+		}},
+	}
+	a.bindPluginSettings()
+	c.refreshPluginFormDefinitions("websearch", c.settingSaveRevisions["websearch"])
+	plugins = c.Plugins()
+	if got := plugins[0].TriggerKeywordMetadata["g"]; got.Description != "Search Google" || got.Icon.ImageData != "🔍" {
+		t.Fatalf("refreshPluginFormDefinitions did not update TriggerKeywordMetadata: %+v", plugins[0].TriggerKeywordMetadata)
+	}
+
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{{
+		ID:                     "websearch",
+		TriggerKeywords:        []string{"*", "g", "x", "yt"},
+		RuntimeTriggerKeywords: []string{"g", "x", "yt"},
+		TriggerKeywordMetadata: map[string]pluginTriggerKeywordMeta{
+			"g": {Icon: updatedIcon, Description: "Google Search"},
+		},
+		Commands: []pluginCommand{{Command: "open", Description: "Open"}},
+	}})
+	plugins = c.Plugins()
+	if got := plugins[0].TriggerKeywordMetadata["g"]; got.Description != "Google Search" || got.Icon != updatedIcon {
+		t.Fatalf("applyInstalledRuntimeStateLocked did not update TriggerKeywordMetadata: %+v", plugins[0].TriggerKeywordMetadata)
+	}
+	if c.Form().values["note"] != "still unsaved" {
+		t.Fatalf("metadata refresh discarded unsaved edit: %+v", c.Form().values)
+	}
+}
+
+func TestApplyInstalledRuntimeStateDropsUninstalledPluginsAndUpdatesGrants(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	c := a.pluginSettings
+	initial := []pluginSettingsPlugin{
+		{
+			ID:                  "keep",
+			Name:                "Keep",
+			SettingDefinitions:  []formDefinition{{Type: "textbox", Value: formDefinitionValue{Key: "note"}}},
+			Setting:             pluginSettingsData{Settings: map[string]string{"note": "saved"}},
+			GrantedNetworkHosts: []string{"old.example.com"},
+		},
+		{ID: "removed", Name: "ASCII Art"},
+	}
+	c.SetPlugins(initial)
+	c.cachePlugins(false, initial)
+	c.setPluginSelectionLocked(1)
+
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{
+		{
+			ID:                  "keep",
+			Name:                "Keep",
+			GrantedNetworkHosts: []string{"new.example.com"},
+		},
+	})
+
+	if len(c.Plugins()) != 1 || c.Plugins()[0].ID != "keep" {
+		t.Fatalf("active plugins = %+v, want only keep", c.Plugins())
+	}
+	cached, ok := c.CachedPlugins(false)
+	if !ok || len(cached) != 1 || cached[0].ID != "keep" {
+		t.Fatalf("cached installed plugins = %+v, want only keep", cached)
+	}
+	if cached[0].Setting.Settings["note"] != "saved" {
+		t.Fatalf("lost preserved setting on surviving plugin: %+v", cached[0].Setting.Settings)
+	}
+	if !reflect.DeepEqual(cached[0].GrantedNetworkHosts, []string{"new.example.com"}) {
+		t.Fatalf("granted network hosts not refreshed: %+v", cached[0].GrantedNetworkHosts)
+	}
+	if c.Selected() != 0 {
+		t.Fatalf("selected index = %d, want clamped to 0", c.Selected())
+	}
+}
+
+func TestApplyInstalledRuntimeStateRefreshesCleanSettingsAndRespectsDirtyOrStale(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	c := a.pluginSettings
+	initial := []pluginSettingsPlugin{{
+		ID:                 "websearch",
+		Name:               "Web Search",
+		SettingDefinitions: []formDefinition{{Type: "table", Value: formDefinitionValue{Key: "webSearches"}}},
+		Setting:            pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{}}]`}},
+	}}
+	c.SetPlugins(initial)
+	c.cachePlugins(false, initial)
+	c.setPluginSelectionLocked(0)
+	c.settingSaveRevisions["websearch"] = 2
+
+	updatedJSON := `[{"Keyword":"bing","Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,fetched"}}]`
+	// Stale revision snapshot must not overwrite newer saved values.
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{"ImageType":"emoji","ImageData":"stale"}}]`}},
+	}}, map[string]uint64{"websearch": 1})
+	if got := c.Form().values["webSearches"]; got != `[{"Keyword":"bing","Icon":{}}]` {
+		t.Fatalf("stale revision overwrote webSearches: %s", got)
+	}
+
+	// Current revision updates clean form values and initial immediately.
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": updatedJSON}},
+	}}, map[string]uint64{"websearch": 2})
+	if got := c.Form().values["webSearches"]; got != updatedJSON {
+		t.Fatalf("form values did not refresh: got %s, want %s", got, updatedJSON)
+	}
+	if got := c.Form().initial["webSearches"]; got != updatedJSON {
+		t.Fatalf("form initial did not refresh: got %s, want %s", got, updatedJSON)
+	}
+
+	// Dirty form preserves unsaved edits.
+	dirtyJSON := `[{"Keyword":"bing","Icon":{"ImageType":"emoji","ImageData":"✏️"}}]`
+	c.Form().values["webSearches"] = dirtyJSON
+	c.applyInstalledRuntimeStateWithRevisionsLocked([]pluginSettingsPlugin{{
+		ID:      "websearch",
+		Setting: pluginSettingsData{Settings: map[string]string{"webSearches": `[{"Keyword":"bing","Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,newer"}}]`}},
+	}}, map[string]uint64{"websearch": 2})
+	if got := c.Form().values["webSearches"]; got != dirtyJSON {
+		t.Fatalf("refresh overwrote dirty form edits: got %s, want %s", got, dirtyJSON)
 	}
 }

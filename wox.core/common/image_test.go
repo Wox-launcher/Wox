@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -549,4 +550,145 @@ func encodedTestGIF(t *testing.T) []byte {
 		t.Fatalf("read test gif: %v", err)
 	}
 	return data
+}
+
+func buildTestICO(t *testing.T, width, height int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatalf("encode png for ico: %v", err)
+	}
+	payload := pngBuf.Bytes()
+	out := make([]byte, 6+16)
+	binary.LittleEndian.PutUint16(out[0:2], 0)
+	binary.LittleEndian.PutUint16(out[2:4], 1)
+	binary.LittleEndian.PutUint16(out[4:6], 1)
+	if width < 256 {
+		out[6] = byte(width)
+	}
+	if height < 256 {
+		out[7] = byte(height)
+	}
+	binary.LittleEndian.PutUint16(out[10:12], 1)
+	binary.LittleEndian.PutUint16(out[12:14], 32)
+	binary.LittleEndian.PutUint32(out[14:18], uint32(len(payload)))
+	binary.LittleEndian.PutUint32(out[18:22], uint32(len(out)))
+	return append(out, payload...)
+}
+
+func TestConvertPluginIconRemoteICO(t *testing.T) {
+	initConvertIconTestLocation(t)
+	ctx := context.Background()
+	wantColor := color.NRGBA{R: 30, G: 144, B: 255, A: 255}
+	icoBytes := buildTestICO(t, 48, 48, color.RGBA{R: wantColor.R, G: wantColor.G, B: wantColor.B, A: wantColor.A})
+
+	requestCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		requestCount++
+		response.Header().Set("Content-Type", "image/x-icon")
+		if _, err := response.Write(icoBytes); err != nil {
+			t.Errorf("write remote ico: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	source := NewWoxImageUrl(server.URL + "/favicon.ico")
+	lazy, err := ConvertPluginIcon(ctx, source, "ico-plugin", "", IconConversion{Size: ResultListIconSize, AllowLazy: true})
+	if err != nil || lazy.ImageType != WoxImageTypeLazyLoad {
+		t.Fatalf("cold remote ico conversion = (%+v, %v), want lazyloadimage", lazy, err)
+	}
+	if requestCount != 0 {
+		t.Fatalf("lazy remote ico made %d requests, want 0", requestCount)
+	}
+
+	payload, err := ParseWoxLazyLoadImagePayload(lazy)
+	if err != nil {
+		t.Fatalf("parse lazy payload: %v", err)
+	}
+	resolved, err := ConvertPluginIcon(ctx, source, "ico-plugin", "", IconConversion{Size: payload.TargetSize, CacheScope: payload.CacheScope})
+	if err != nil {
+		t.Fatalf("hydrate remote ico error = %v", err)
+	}
+	if resolved.ImageType != WoxImageTypeAbsolutePath || filepath.Ext(resolved.ImageData) != ".png" {
+		t.Fatalf("hydrated remote ico = %+v, want cached png path", resolved)
+	}
+	if requestCount != 1 {
+		t.Fatalf("hydrate remote ico made %d requests, want 1", requestCount)
+	}
+
+	decodedFile, err := os.Open(resolved.ImageData)
+	if err != nil {
+		t.Fatalf("open cached png: %v", err)
+	}
+	defer decodedFile.Close()
+	decoded, _, err := image.Decode(decodedFile)
+	if err != nil {
+		t.Fatalf("decode cached png: %v", err)
+	}
+	if decoded.Bounds().Dx() != 48 || decoded.Bounds().Dy() != 48 {
+		t.Fatalf("cached png bounds = %v, want 48x48", decoded.Bounds())
+	}
+	got := color.NRGBAModel.Convert(decoded.At(0, 0)).(color.NRGBA)
+	if got != wantColor {
+		t.Fatalf("pixel = %+v, want %+v", got, wantColor)
+	}
+
+	warm, err := ConvertPluginIcon(ctx, source, "ico-plugin", "", IconConversion{Size: payload.TargetSize, CacheScope: payload.CacheScope})
+	if err != nil || warm != resolved {
+		t.Fatalf("warm remote ico = (%+v, %v), want %+v", warm, err, resolved)
+	}
+	if requestCount != 1 {
+		t.Fatalf("warm remote ico made %d requests, want 1", requestCount)
+	}
+}
+
+func TestWoxImageToImageSupportsICOSources(t *testing.T) {
+	initConvertIconTestLocation(t)
+	ctx := context.Background()
+	wantColor := color.NRGBA{R: 220, G: 80, B: 40, A: 255}
+	icoBytes := buildTestICO(t, 32, 32, color.RGBA{R: wantColor.R, G: wantColor.G, B: wantColor.B, A: wantColor.A})
+
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, _ *http.Request) {
+		response.Header().Set("Content-Type", "application/octet-stream")
+		if _, err := response.Write(icoBytes); err != nil {
+			t.Errorf("write extensionless ico: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	icoPath := filepath.Join(t.TempDir(), "local.ico")
+	if err := os.WriteFile(icoPath, icoBytes, 0644); err != nil {
+		t.Fatalf("write local ico: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		img  WoxImage
+	}{
+		{name: "extensionless remote url", img: NewWoxImageUrl(server.URL + "/favicon")},
+		{name: "absolute path", img: NewWoxImageAbsolutePath(icoPath)},
+		{name: "base64", img: NewWoxImageBase64("data:image/x-icon;base64," + base64.StdEncoding.EncodeToString(icoBytes))},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			decoded, err := tc.img.ToImageWithContext(ctx)
+			if err != nil {
+				t.Fatalf("ToImageWithContext() error = %v", err)
+			}
+			if decoded.Bounds().Dx() != 32 || decoded.Bounds().Dy() != 32 {
+				t.Fatalf("bounds = %v, want 32x32", decoded.Bounds())
+			}
+			got := color.NRGBAModel.Convert(decoded.At(0, 0)).(color.NRGBA)
+			if got != wantColor {
+				t.Fatalf("pixel = %+v, want %+v", got, wantColor)
+			}
+		})
+	}
 }

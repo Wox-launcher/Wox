@@ -1,5 +1,43 @@
 # Changelog
 
+## v2.5.4 - 2026-12-23
+
+Search for `2026` in Wox to see which apps you launched most and when you were busiest. Your Year in Review is generated on your device. Merry Christmas! 🎄
+
+![Wox v2.5.4 Year in Review cover](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/changelog-v2.5.4-year-in-review.png)
+
+- Add
+  - [`Year in Review`] Explore your Wox activity by hour, compare weekday and weekend routines, and leave a note for yourself in 2027. The 2026 review is available through January 15, 2027.
+    ![2026 Year in Review](https://raw.githubusercontent.com/Wox-launcher/Wox/refs/heads/master/screenshots/year-in-review-2026.png)
+  - [`Hotkeys`] Wox suggests up to three available shortcuts for queries you type often. Accept a suggestion, change the keys, or turn suggestions off.
+  - [`Cloud Sync`] View and restore plugin configuration backups in **Cloud Storage**.
+
+- Improve
+  - [`Privacy`] **Your privacy matters to us at Wox.** In this release, we’ve strengthened privacy protections with clearer plugin permission controls, installation warnings for plugins that run outside the sandbox, tighter network restrictions in offline mode, and better filtering of sensitive clipboard content. For details, see [How WASM plugins help Wox protect your privacy](https://www.woxlauncher.com/blog/plugin-privacy.html).
+  - [`Plugins`] Preselect scheduled runs when a plugin requests them during installation. Running in the background still requires you to opt in.
+  - [`Cloud Sync`] Sync plugin settings as soon as you install the plugin.
+  - [`Hotkeys`] Press the same shortcut again to dismiss a focused preview window or bring a background preview back to the front.
+  - [`Plugin Indicator`] Show trigger keywords with their own icons and descriptions as separate searchable results. [#4882](https://github.com/Wox-launcher/Wox/issues/4882) [#4880](https://github.com/Wox-launcher/Wox/issues/4880)
+  - [`Web Search`] Choose from installed browsers and open custom links, including browser extension links. Leave the icon blank to fetch the site icon automatically when you save. [#4877](https://github.com/Wox-launcher/Wox/issues/4877) [#4884](https://github.com/Wox-launcher/Wox/issues/4884)
+  - [`Homepage Widgets`] Hover over a chart to see the corresponding value in its header.
+  - [`Settings`] Open and scroll through large tables with many icons more smoothly. [#4878](https://github.com/Wox-launcher/Wox/issues/4878)
+  - Improve scrolling in long Markdown documents and support closing plugin windows with `Cmd+W` or `Ctrl+W`.
+  - Update the Arabic translation. [#4888](https://github.com/Wox-launcher/Wox/pull/4888) [@moamen-ui](https://github.com/moamen-ui)
+
+- Fix
+  - [`Notes`] Preserve literal Markdown, nested underlines, formatting around images, and link and image addresses when editing and saving notes.
+  - [`Shell`] Use a monospaced font in previews so columns line up correctly. [#4876](https://github.com/Wox-launcher/Wox/issues/4876)
+  - [`Images`] Show JPEG photos in the correct orientation and fix missing ICO icons and gradients in SVG icons. [#4881](https://github.com/Wox-launcher/Wox/issues/4881) [#4890](https://github.com/Wox-launcher/Wox/issues/4890)
+  - [`Updater`] Retry failed update checks and clear temporary errors once the connection recovers. [#4849](https://github.com/Wox-launcher/Wox/issues/4849)
+  - [`macOS`] Fix Show Desktop when a full-screen app is active.
+  - [`Linux`] Prevent false crash reports and repeated restarts when logging out or shutting down. [#4840](https://github.com/Wox-launcher/Wox/issues/4840)
+
+- Store
+  - Plugin
+    - [SoundSwitch](https://github.com/dragonish/Wox.Plugin.SoundSwitch) Switch playback and recording devices, toggle microphone mute and trigger SoundSwitch profiles [@dragonish](https://github.com/dragonish) [#4867](https://github.com/Wox-launcher/Wox/pull/4867)
+    - [Qinglong](https://github.com/dragonish/Wox.Plugin.Qinglong) View, run, and manage scheduled tasks for the self-hosted Qinglong in Wox. [@dragonish](https://github.com/dragonish) [#4874](https://github.com/Wox-launcher/Wox/pull/4874)
+    - [Ladder Scout](https://github.com/Jiawen-Zhang111/Wox.Plugin.LadderScout) Search the battle.training Armor leaderboard, inspect recent sets from either side and open replays. [@Jiawen-Zhang111](https://github.com/Jiawen-Zhang111) [#4879](https://github.com/Wox-launcher/Wox/pull/4879)
+
 ## v2.5.3 - 2026-12-19
 
 Pin [live widgets](https://www.woxlauncher.com/blog/homepage-widgets.html) to your Wox homepage and run an interactive terminal in the preview pane. Cloud Sync can now sync favorite clipboard images and note attachments with end-to-end encryption.

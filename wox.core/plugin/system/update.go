@@ -8,6 +8,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
+	"wox/network"
 	"wox/plugin"
 	"wox/setting"
 	"wox/updater"
@@ -83,6 +84,19 @@ func (p *UpdatePlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 	channelVersionCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	info, channelVersions := updater.GetUpdatePreview(channelVersionCtx, setting.ReleaseChannel(releaseChannel))
+	if network.IsOffline() {
+		if info.CurrentVersion == "" {
+			info.CurrentVersion = updater.CURRENT_VERSION
+		}
+		readyLocalUpdate := info.Status == updater.UpdateStatusReady && info.DownloadedPath != ""
+		if !readyLocalUpdate {
+			info.HasUpdate = false
+			info.Status = updater.UpdateStatusError
+			info.UpdateError = network.ErrOffline
+			// Show the offline error banner instead of the "enable auto update" disabled screen.
+			autoUpdateEnabled = true
+		}
+	}
 
 	preview := plugin.WoxPreview{
 		PreviewType:    plugin.WoxPreviewTypeUpdate,
@@ -153,6 +167,34 @@ func (p *UpdatePlugin) buildPreviewData(info updater.UpdateInfo, autoUpdateEnabl
 
 func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo, autoUpdateEnabled bool, releaseChannel string, channelVersions []updater.UpdateChannelVersion) []plugin.QueryResultAction {
 	actions := []plugin.QueryResultAction{}
+	if network.IsOffline() {
+		readyLocalUpdate := info.Status == updater.UpdateStatusReady && info.DownloadedPath != ""
+		if readyLocalUpdate {
+			actions = append(actions, plugin.QueryResultAction{
+				Name:                   "i18n:plugin_update_action_apply",
+				Icon:                   icons.Get(icons.ActionInstall),
+				IsDefault:              true,
+				PreventHideAfterAction: true,
+				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					if err := updater.ApplyUpdate(ctx, func(stage updater.ApplyUpdateStage) {
+						p.notifyApplyProgress(ctx, stage)
+					}); err != nil {
+						p.showUpdateStatus(ctx, fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_update_apply_failed"), err.Error()), false, err.Error())
+					}
+				},
+			})
+		}
+		actions = append(actions, plugin.QueryResultAction{
+			Name:                   "i18n:ui_offline_open_settings",
+			Icon:                   icons.Get(icons.ActionSettings),
+			IsDefault:              !readyLocalUpdate,
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				plugin.GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/privacy"})
+			},
+		})
+		return actions
+	}
 
 	if !autoUpdateEnabled {
 		actions = append(actions,
@@ -162,6 +204,10 @@ func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo
 				Icon:                   icons.Get(icons.ActionCorrect),
 				PreventHideAfterAction: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					if network.IsOffline() {
+						p.showUpdateStatus(ctx, i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_unavailable"), false, "")
+						return
+					}
 					if woxSetting := setting.GetSettingManager().GetWoxSetting(ctx); woxSetting != nil {
 						_ = woxSetting.EnableAutoUpdate.Set(true)
 					}
@@ -202,6 +248,10 @@ func (p *UpdatePlugin) buildActions(ctx context.Context, info updater.UpdateInfo
 		IsDefault:              info.Status != updater.UpdateStatusReady,
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			if network.IsOffline() {
+				p.showUpdateStatus(ctx, i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_unavailable"), false, "")
+				return
+			}
 			p.showUpdateStatus(ctx, i18n.GetI18nManager().TranslateWox(ctx, "plugin_update_notify_checking"), true, "")
 			updater.CheckForUpdatesWithCallback(ctx, func(info updater.UpdateInfo) {
 				p.refreshVisibleUpdatePreview(ctx, actionContext, info, autoUpdateEnabled, releaseChannel, channelVersions)
@@ -256,6 +306,10 @@ func (p *UpdatePlugin) buildSwitchReleaseChannelAction(ctx context.Context, auto
 		Icon:                   icons.Get(icons.ActionStar),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			if network.IsOffline() {
+				p.showUpdateStatus(ctx, i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_unavailable"), false, "")
+				return
+			}
 			woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 			if woxSetting == nil {
 				return

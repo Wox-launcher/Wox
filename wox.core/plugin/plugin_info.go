@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 	"wox/common"
-	"wox/network"
 	"wox/setting"
 )
 
@@ -38,9 +37,9 @@ func (m *Manager) GetLoadedPluginInfo(ctx context.Context, pluginID string) GetP
 	result := pluginInfoFromMetadata(ctx, &instance.Metadata, instance.PluginDirectory, instance.GetTriggerKeywords())
 	result.Enabled = !pluginInstanceDisabled(instance)
 	result.Ready = result.Enabled && instance.pluginToolsCallable() &&
-		(instance.Host == nil || (!network.IsOffline() && instance.Host.IsStarted(ctx)))
+		(instance.Host == nil || (!instance.IsOfflineSuspended() && instance.Host.IsStarted(ctx)))
 	if instance.process != nil {
-		result.Ready = result.Enabled && !network.IsOffline() && !instance.process.suspended.Load()
+		result.Ready = result.Enabled && !instance.IsOfflineSuspended() && !instance.process.suspended.Load()
 	}
 	return result
 }

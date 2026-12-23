@@ -62,7 +62,7 @@ func Test003LauncherPluginInstallerSuccessToolbar(t *testing.T) {
 			}
 			return path
 		}
-		install := func(path, version, verbKey string) {
+		install := func(path, version, verbKey string, expectReview bool) {
 			smoke.ShowLauncher(t, ctx, client)
 			if err := client.OpenFileSelectionQuery(ctx, []string{path}); err != nil {
 				t.Fatal(err)
@@ -90,6 +90,9 @@ func Test003LauncherPluginInstallerSuccessToolbar(t *testing.T) {
 			if err := client.Perform(ctx, resultID, woxui.AccessibilityActionActivate, ""); err != nil {
 				t.Fatal(err)
 			}
+			if expectReview {
+				smoke.ApproveInstallPermissionReview(t, ctx, client, "selection")
+			}
 			verb := smoke.LocalizedText(t, ctx, client, verbKey)
 			snapshot, err = client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 				status, found := automationdriver.Find(snapshot, "launcher.toolbar.status")
@@ -108,8 +111,8 @@ func Test003LauncherPluginInstallerSuccessToolbar(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		install(createPackage("1.0.0"), "1.0.0", "plugin_installer_verb_install_past")
-		install(createPackage("1.0.1"), "1.0.1", "plugin_installer_verb_upgrade_past")
+		install(createPackage("1.0.0"), "1.0.0", "plugin_installer_verb_install_past", true)
+		install(createPackage("1.0.1"), "1.0.1", "plugin_installer_verb_upgrade_past", false)
 		smoke.ShowLauncher(t, ctx, client)
 		snapshot := smoke.ReplaceLauncherQuery(t, ctx, client, "wpm uninstall "+name)
 		result, found := smoke.FindLauncherResult(snapshot, name)

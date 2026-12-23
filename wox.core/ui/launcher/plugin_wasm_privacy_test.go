@@ -277,3 +277,89 @@ func TestPluginWasmPrivacySeparatesWritableFilesystemPaths(t *testing.T) {
 	assert.Equal(t, "Modify selected folders", items[5].Title)
 	assert.Equal(t, []string{".md", ".canvas"}, items[5].Entries)
 }
+
+func TestPluginPrivacyNonWasmShowsUnsandboxedNoticeAndBuiltinShowsNeutralRow(t *testing.T) {
+	a := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer a.cancel()
+	a.uiCall = func(callback func()) error { callback(); return nil }
+	a.pluginSettings = newPluginSettingsController(CommonDeps{})
+	a.bindPluginSettings()
+	a.language.translations = map[string]string{
+		"ui_plugin_tab_privacy":                      "Privacy",
+		"ui_plugin_no_data_access":                   "This plugin requires no data access",
+		"ui_plugin_privacy_unsandboxed":              "Not sandboxed",
+		"ui_plugin_privacy_unsandboxed_with_runtime": "Not sandboxed (%s)",
+		"ui_plugin_privacy_unsandboxed_desc":         "Runs outside the Wox sandbox.",
+		"ui_plugin_privacy_builtin":                  "Built-in plugin",
+		"ui_plugin_privacy_builtin_desc":             "Built into Wox.",
+		"ui_plugin_privacy_llm":                      "Large Language Model (LLM)",
+		"ui_plugin_privacy_llm_desc":                 "Uses LLM",
+		"ui_plugin_privacy_browser_url":              "Active browser URL",
+		"ui_plugin_privacy_browser_url_desc":         "Reads active browser URL",
+	}
+
+	// Third-party non-WASM plugins with no features show the unsandboxed notice, never "no data access".
+	for _, tc := range []struct {
+		runtime string
+		want    string
+	}{
+		{runtime: "NODEJS", want: "Not sandboxed (Wox Node.js)"},
+		{runtime: "PYTHON", want: "Not sandboxed (Wox Python)"},
+		{runtime: "SCRIPT", want: "Not sandboxed (Wox Script)"},
+		{runtime: "FLOWJSONRPC", want: "Not sandboxed (Flow JSON-RPC)"},
+	} {
+		p := pluginSettingsPlugin{ID: "ext-" + tc.runtime, Name: tc.runtime, Runtime: tc.runtime}
+		meta := a.pluginSettings.pluginPrivacyMetadataProps(settingsSnapshot{palette: settingsPalette()}, p, 1)
+		require.NotNil(t, meta.Notice)
+		assert.Equal(t, "plugin-privacy-unsandboxed-notice", meta.Notice.AutomationID)
+		assert.Equal(t, tc.want, meta.Notice.Title)
+		assert.Equal(t, "Runs outside the Wox sandbox.", meta.Notice.Description)
+		assert.Equal(t, woxui.Color{}, meta.Notice.Accent)
+		assert.Empty(t, meta.EmptyTitle)
+		assert.Empty(t, meta.Items)
+
+		storeDetail := a.pluginSettings.pluginStoreDetailProps(settingsSnapshot{palette: settingsPalette()}, p, 600, 1)
+		require.NotNil(t, storeDetail.Metadata)
+		require.NotNil(t, storeDetail.Metadata.Notice)
+		assert.Equal(t, tc.want, storeDetail.Metadata.Notice.Title)
+		assert.Empty(t, storeDetail.Metadata.EmptyTitle)
+	}
+
+	// Third-party non-WASM plugin with features and stale Permissions keeps only Wox-mediated features.
+	withFeatures := pluginSettingsPlugin{
+		ID:      "ext-with-features",
+		Runtime: "NODEJS",
+		Features: []pluginFeature{
+			{Name: "queryEnv", Params: map[string]any{"requireActiveBrowserUrl": true}},
+			{Name: "llm"},
+		},
+		Permissions: &plugin.MetadataPermissions{
+			Network:               []string{"api.example.com"},
+			AllowCustomFilesystem: true,
+			Capabilities:          []plugin.PluginCapability{plugin.PluginCapabilityClipboardWrite},
+		},
+	}
+	meta := a.pluginSettings.pluginPrivacyMetadataProps(settingsSnapshot{}, withFeatures, 1)
+	require.NotNil(t, meta.Notice)
+	assert.Equal(t, woxui.Color{}, meta.Notice.Accent)
+	assert.Empty(t, meta.EmptyTitle)
+	require.Len(t, meta.Items, 2)
+	assert.Equal(t, "Active browser URL", meta.Items[0].Title)
+	assert.Equal(t, "Large Language Model (LLM)", meta.Items[1].Title)
+
+	// Built-in system plugins show a neutral row without an unsandboxed warning.
+	builtin := pluginSettingsPlugin{ID: "clipboard", Runtime: "Go", IsSystem: true}
+	builtinMeta := a.pluginSettings.pluginPrivacyMetadataProps(settingsSnapshot{palette: settingsPalette()}, builtin, 1)
+	assert.Nil(t, builtinMeta.Notice)
+	assert.Empty(t, builtinMeta.EmptyTitle)
+	require.Len(t, builtinMeta.Items, 1)
+	assert.Equal(t, "Built-in plugin", builtinMeta.Items[0].Title)
+	assert.Equal(t, "Built into Wox.", builtinMeta.Items[0].Description)
+
+	builtinWithLLM := pluginSettingsPlugin{ID: "ai-chat", Runtime: "Go", IsSystem: true, Features: []pluginFeature{{Name: "llm"}}}
+	builtinLLMMeta := a.pluginSettings.pluginPrivacyMetadataProps(settingsSnapshot{palette: settingsPalette()}, builtinWithLLM, 1)
+	assert.Nil(t, builtinLLMMeta.Notice)
+	require.Len(t, builtinLLMMeta.Items, 2)
+	assert.Equal(t, "Built-in plugin", builtinLLMMeta.Items[0].Title)
+	assert.Equal(t, "Large Language Model (LLM)", builtinLLMMeta.Items[1].Title)
+}

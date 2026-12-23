@@ -26,6 +26,7 @@ import (
 	"wox/network"
 	"wox/util"
 	"wox/util/fileicon"
+	_ "wox/util/ico"
 	"wox/util/imagecache"
 	woxsvg "wox/util/svg"
 	"wox/util/timetracking"

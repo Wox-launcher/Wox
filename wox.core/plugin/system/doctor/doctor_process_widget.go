@@ -285,7 +285,7 @@ func (p *DoctorPlugin) RunWidgetAction(ctx context.Context, option widget.RunWid
 		}
 		return widget.RunWidgetActionResult{Success: true}, nil
 	case doctorProcessActionRestart:
-		if item.disabled || backend.IsOffline() {
+		if item.disabled || (backend.IsOffline() && !item.sandboxed) {
 			return widget.RunWidgetActionResult{}, nil
 		}
 		if err := backend.ControlProcess(ctx, pluginID, true); err != nil {
@@ -458,7 +458,7 @@ func buildDoctorProcessItemActions(ctx context.Context, item doctorPluginProcess
 	if item.snapshot.IsRunning() {
 		actions = append(actions, makeAction(doctorProcessActionStop, "plugin_doctor_widget_action_stop_plugin", "ui_plugin_process_stop"))
 	}
-	if !offline {
+	if !offline || item.sandboxed {
 		actions = append(actions, makeAction(doctorProcessActionRestart, "plugin_doctor_widget_action_restart_plugin", "ui_plugin_process_restart"))
 	}
 	if item.snapshot.Policy.Background || item.snapshot.Policy.Scheduled {

@@ -34,27 +34,80 @@ func (s *queryResultStore) withQueryResultLifetime(ctx context.Context, sessionI
 // Hosts register after sending work so release cannot reach the host before that work.
 // Missing contexts retain compatibility with callers outside managed query execution.
 func QueryResultLifetime(ctx context.Context) (register func(owner any, release func()), managed bool) {
-	set, managed := ctx.Value(queryResultLifetimeKey{}).(*queryResultLifetime)
+	set, managed := queryResultLifetimeFromContext(ctx)
 	if !managed {
 		return nil, false
 	}
 	return func(owner any, release func()) {
-		if set == nil {
+		if !set.registerIfActive(owner, release) {
 			release()
-			return
 		}
-		set.mu.Lock()
-		if set.released {
-			set.mu.Unlock()
-			release()
-			return
-		}
-		if set.callbacks == nil {
-			set.callbacks = make(map[any]func())
-		}
-		set.callbacks[owner] = release
-		set.mu.Unlock()
 	}, true
+}
+
+func queryResultLifetimeFromContext(ctx context.Context) (*queryResultLifetime, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	set, managed := ctx.Value(queryResultLifetimeKey{}).(*queryResultLifetime)
+	return set, managed
+}
+
+// isActive reports whether the query result lifetime has not yet been released.
+func (s *queryResultLifetime) isActive() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	active := !s.released
+	s.mu.Unlock()
+	return active
+}
+
+// registerIfActive registers a cleanup callback atomically if the lifetime is still active.
+func (s *queryResultLifetime) registerIfActive(owner any, release func()) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	if s.released {
+		s.mu.Unlock()
+		return false
+	}
+	if s.callbacks == nil {
+		s.callbacks = make(map[any]func())
+	}
+	s.callbacks[owner] = release
+	s.mu.Unlock()
+	return true
+}
+
+// unregister removes a completed job's cleanup callback so chained requests do not accumulate.
+func (s *queryResultLifetime) unregister(owner any) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	delete(s.callbacks, owner)
+	s.mu.Unlock()
+}
+
+// AttachQueryResultLifetime resolves the query lifetime from SessionId/QueryId when an IPC
+// caller did not already carry the internal lifetime context value.
+func AttachQueryResultLifetime(ctx context.Context) context.Context {
+	if _, managed := QueryResultLifetime(ctx); managed {
+		return ctx
+	}
+	sessionID := util.GetContextSessionId(ctx)
+	queryID := util.GetContextQueryId(ctx)
+	if sessionID == "" || queryID == "" {
+		return ctx
+	}
+	manager := GetPluginManager()
+	if manager == nil || manager.resultStore == nil {
+		return ctx
+	}
+	return manager.resultStore.withQueryResultLifetime(ctx, sessionID, queryID)
 }
 
 // release invalidates registration before invoking callbacks outside the lock.

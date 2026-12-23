@@ -82,6 +82,8 @@ pub struct WidgetMetric {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub accessories: Option<Vec<WidgetTextSpan>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub fraction: Option<f64>,
 }
 
@@ -398,7 +400,13 @@ mod tests {
         assert_eq!(timer.paused_at_ms, Some(2000));
 
         let color = json!({"light": "$success", "dark": "#86efac"});
-        let metric: WidgetMetric = serde_json::from_value(json!({"Color": color})).unwrap();
+        let metric: WidgetMetric = serde_json::from_value(json!({
+            "Color": color,
+            "Accessories": [{"Text": "+9.1%", "Tone": "positive"}]
+        })).unwrap();
         assert_eq!(serde_json::to_value(metric.color).unwrap(), color);
+        let acc = metric.accessories.as_ref().unwrap();
+        assert_eq!(acc.len(), 1);
+        assert_eq!(acc[0].text, "+9.1%");
     }
 }

@@ -96,8 +96,9 @@ type cloudSettingsController struct {
 	updateSettingsText      func(bool)
 	setSettingChoiceTooltip func(inside bool, text string, anchor woxui.Rect)
 	// reloadSettings refreshes every Settings page after a cloud bootstrap replaces local data.
-	reloadSettings func() error
-	showToast      func(ctx context.Context, message string)
+	reloadSettings   func() error
+	selectSettingTab func(string)
+	showToast        func(ctx context.Context, message string)
 
 	account         cloudAccountStatus
 	sync            cloudSyncStatus
@@ -181,6 +182,7 @@ func (a *App) bindCloudSettings() {
 	c.updateSettingsText = a.updateSettingsTextInput
 	c.setSettingChoiceTooltip = a.settingsWindow.setSettingChoiceTooltip
 	c.reloadSettings = a.reloadSettings
+	c.selectSettingTab = a.selectSettingTab
 	c.showToast = func(ctx context.Context, message string) {
 		notifier.ShowToastAsync(ctx, notifier.Toast{Message: message, DisplaySeconds: 4})
 	}

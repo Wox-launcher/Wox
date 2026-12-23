@@ -7,6 +7,7 @@ import (
 	"wox/cloudsync"
 	"wox/common/icons"
 	"wox/ui/contract"
+	woxui "wox/ui/runtime"
 )
 
 func TestCloudSyncNeedsBootstrapAfterAuthentication(t *testing.T) {
@@ -366,5 +367,47 @@ func TestFormatCloudSoftDeletedNote(t *testing.T) {
 				t.Fatalf("formatCloudSoftDeletedNote(%d, %d) = %q, want %q", tc.softDeletedBytes, tc.retentionSeconds, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestCloudIntroViewPropsPopulatesSyncGuideAndOpensBackupTab(t *testing.T) {
+	app := bindTestApp(&App{
+		language: languageCatalog{
+			translations: map[string]string{
+				"ui_cloud_sync_guide_drive_title":         "Try a cloud drive first",
+				"ui_cloud_sync_guide_drive_badge":         "Free",
+				"ui_cloud_sync_guide_drive_description":   "Use iCloud Drive, OneDrive, or Dropbox.",
+				"ui_cloud_sync_guide_drive_action":        "Open Backup & Logs",
+				"ui_cloud_sync_guide_when_title":          "When to use Wox Cloud Sync",
+				"ui_cloud_sync_guide_when_cross_platform": "Cross-platform setups",
+				"ui_cloud_sync_guide_when_conflict_free":  "Multiple active devices",
+				"ui_cloud_sync_guide_when_encrypted":      "No third-party drive needed",
+				"ui_cloud_sync_guide_when_support":        "Support Wox development",
+			},
+		},
+		pluginSettings: newPluginSettingsController(CommonDeps{}),
+	})
+	app.cloudSettings.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+	var selectedTab string
+	app.cloudSettings.selectSettingTab = func(tab string) {
+		selectedTab = tab
+	}
+
+	intro := app.cloudSettings.cloudIntroViewProps(settingsSnapshot{}, 1)
+	if intro.Guide.DriveTitle != "Try a cloud drive first" || intro.Guide.DriveBadge != "Free" || intro.Guide.DriveActionLabel != "Open Backup & Logs" {
+		t.Fatalf("guide drive fields = %+v", intro.Guide)
+	}
+	if intro.Guide.WhenTitle != "When to use Wox Cloud Sync" || len(intro.Guide.WhenItems) != 4 {
+		t.Fatalf("guide when fields = %+v", intro.Guide)
+	}
+	if intro.Guide.WhenItems[3] != "Support Wox development" {
+		t.Fatalf("4th guide item = %q, want %q", intro.Guide.WhenItems[3], "Support Wox development")
+	}
+	if intro.Guide.OnOpenBackup == nil {
+		t.Fatal("OnOpenBackup callback must be wired")
+	}
+	intro.Guide.OnOpenBackup()
+	if selectedTab != "data" {
+		t.Fatalf("selected tab = %q, want %q", selectedTab, "data")
 	}
 }

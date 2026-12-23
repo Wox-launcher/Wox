@@ -4,7 +4,7 @@ Named, schema-checked operations that SDK and single-file SDK plugins register a
 
 Requires **Wox >= 2.4.5**. Set `MinWoxVersion` to `"2.4.5"` or newer before calling these APIs. Search-box subcommands (`Commands` / `RegisterQueryCommands`) are independent.
 
-Do not declare tools in `plugin.json`. Registration is the only source.
+For Node.js, Python, and single-file SDK plugins, register tools at runtime in `init()` and do not declare tools in `plugin.json`. WASM plugins declare static `PluginTools` in `plugin.json` (handled via `WoxPlugin::on_manifest_tool`) so Core can index them while the plugin is sleeping.
 
 For a user-facing operation on another plugin’s result, register a [cross-plugin result action](result_actions.md). A producer can publish a typed payload once and let Core match available consumers. A Plugin Tool remains the entry point for programmatic calls.
 
@@ -20,7 +20,7 @@ Skip a tool only when the feature is a launcher-only result row with no reusable
 
 List and invoke only see tools from plugins that finished init, are enabled, and still have the tool registered.
 
-In AI Chat, `@` is a typed mention picker. Plugins are one kind. Selecting a plugin inserts `{plugin:PluginId}` and displays its localized name; that plugin's tools become callable for the rest of the conversation. Tools are not dumped into every chat; `@` is the consent gate. Do not declare tools in `plugin.json`.
+In AI Chat, `@` is a typed mention picker. Plugins are one kind. Selecting a plugin inserts `{plugin:PluginId}` and displays its localized name; that plugin's tools become callable for the rest of the conversation. Tools are not dumped into every chat; `@` is the consent gate. For Node.js, Python, and single-file SDK plugins, keep tool registration in `init()` instead of `plugin.json`.
 
 ## Identity
 
@@ -141,7 +141,7 @@ const created = await this.api.InvokePluginTool(ctx, {
   Arguments: { title: "Roadmap", text: "Ship it" }
 })
 if (created.Error) {
-  await this.api.Notify(ctx, created.Error.Message)
+  await this.api.ShowToastMsg(ctx, { Message: created.Error.Message }) // ShowToastMsg requires Wox >= 2.5.0
   return
 }
 const opened = await this.api.InvokePluginTool(ctx, {
@@ -160,6 +160,7 @@ from wox_plugin import (
     RegisterPluginToolOption,
     InvokePluginToolHandlerResult,
     InvokePluginToolOption,
+    ShowToastMsgOption,
 )
 
 await self.api.register_plugin_tool(ctx, RegisterPluginToolOption(
@@ -179,7 +180,7 @@ created = await self.api.invoke_plugin_tool(ctx, InvokePluginToolOption(
     arguments={"title": "Roadmap", "text": "Ship it"},
 ))
 if created.error:
-    await self.api.notify(ctx, created.error.message)
+    await self.api.show_toast_msg(ctx, ShowToastMsgOption(message=created.error.message))  # show_toast_msg requires Wox >= 2.5.0
     return
 opened = await self.api.invoke_plugin_tool(ctx, InvokePluginToolOption(
     plugin_id=notes_plugin_id,

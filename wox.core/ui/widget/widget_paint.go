@@ -31,6 +31,8 @@ func (n *node) drawAtClipped(displayList *woxui.DisplayList, origin woxui.Point,
 		defer displayList.EndSnapshotScope()
 	}
 	if n.capturePaint != nil {
+		// Replay may use a different outer clip. Only cull against clips inside the capture.
+		hasClip = false
 		capture := displayList.BeginSnapshot(n.opacityPaintBounds(origin))
 		defer func() { n.capturePaint(displayList.EndSnapshot(capture)) }()
 	}

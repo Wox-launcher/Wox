@@ -3,6 +3,7 @@ package websearch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system/migrateapply"
 	"wox/setting/definition"
@@ -106,9 +108,13 @@ type WebSearchPlugin struct {
 	mu                 sync.Mutex
 	webSearches        []webSearch
 	registeredKeywords []string
+	iconIndexRunning   bool
+	iconIndexPending   bool
+	failedIconURLs     *util.HashMap[string, struct{}]
 }
 
 func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
+	installedBrowsers := browser.GetInstalledBrowsers()
 	return plugin.Metadata{
 		Id:            common.WebSearchPluginID,
 		Name:          "i18n:plugin_websearch_plugin_name",
@@ -142,7 +148,7 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 					Label:        "i18n:plugin_websearch_default_browser",
 					Tooltip:      "i18n:plugin_websearch_default_browser_tooltip",
 					DefaultValue: webSearchBrowserSystem,
-					Options:      r.getWebSearchDefaultBrowserOptions(),
+					Options:      r.getWebSearchDefaultBrowserOptions(installedBrowsers),
 				},
 			},
 			{
@@ -159,10 +165,11 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 					},
 					Columns: []definition.PluginSettingValueTableColumn{
 						{
-							Key:   "Icon",
-							Label: "i18n:plugin_websearch_icon",
-							Type:  definition.PluginSettingValueTableColumnTypeWoxImage,
-							Width: 40,
+							Key:     "Icon",
+							Label:   "i18n:plugin_websearch_icon",
+							Tooltip: "i18n:plugin_websearch_icon_tooltip",
+							Type:    definition.PluginSettingValueTableColumnTypeWoxImage,
+							Width:   40,
 						},
 						{
 							Key:     "Keyword",
@@ -212,7 +219,7 @@ func (r *WebSearchPlugin) GetMetadata() plugin.Metadata {
 							HideInTable:   true,
 							Type:          definition.PluginSettingValueTableColumnTypeSelect,
 							Width:         100,
-							SelectOptions: r.getWebSearchItemBrowserOptions(),
+							SelectOptions: r.getWebSearchItemBrowserOptions(installedBrowsers),
 						},
 						{
 							Key:     "Disabled",
@@ -362,43 +369,75 @@ func (r *WebSearchPlugin) searchesForKeyword(ctx context.Context, keyword string
 // registerTriggerKeywords makes enabled searches participate in core scoped routing.
 // Callers that share the plugin with queries hold r.mu; the method itself does not lock.
 func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
-	var keywords []string
-	parameterSets := make(map[string][]string)
-	variableSets := make(map[string][]plugin.QueryVariable)
-	debounceIntervals := make(map[string]int)
+	type keywordGroup struct {
+		keyword      string
+		names        []string
+		variables    []plugin.QueryVariable
+		debounceMs   int
+		entryIndices []int
+		descriptions []string
+	}
+	var order []string
+	groups := make(map[string]*keywordGroup)
 	for i := range r.webSearches {
 		search := &r.webSearches[i]
 		search.triggerRegistered = false
-		if !search.Disabled {
-			names, err := search.parameters()
-			if err != nil {
-				util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
-				continue
-			}
+		if search.Disabled {
+			continue
+		}
+		names, err := search.parameters()
+		if err != nil {
+			util.GetLogger().Warn(ctx, fmt.Sprintf("invalid web search configuration: %s", diagnostic.ErrorKind(err)))
+			continue
+		}
+		group, exists := groups[search.Keyword]
+		if !exists {
+			group = &keywordGroup{keyword: search.Keyword, names: names}
+			groups[search.Keyword] = group
+			order = append(order, search.Keyword)
+		} else if !slices.Equal(group.names, names) {
 			// A keyword has one hint. Entries sharing it must agree on input names and order.
-			if previous, exists := parameterSets[search.Keyword]; exists && !slices.Equal(previous, names) {
-				util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
-				continue
+			util.GetLogger().Warn(ctx, "web searches sharing a trigger keyword have different parameters")
+			continue
+		}
+		group.entryIndices = append(group.entryIndices, i)
+		for _, variable := range search.queryVariables() {
+			if variable == plugin.QueryVariableClipboardText && !slices.Contains(group.variables, variable) {
+				group.variables = append(group.variables, variable)
 			}
-			parameterSets[search.Keyword] = names
-			for _, variable := range search.queryVariables() {
-				if variable == plugin.QueryVariableClipboardText && !slices.Contains(variableSets[search.Keyword], variable) {
-					variableSets[search.Keyword] = append(variableSets[search.Keyword], variable)
-				}
-			}
-			if search.OpenInWebView && len(names) > 0 {
-				debounceIntervals[search.Keyword] = 500
-			}
-			debounceMs := debounceIntervals[search.Keyword]
-			search.triggerRegistered = r.api.RegisterTriggerKeyword(ctx, plugin.RegisterTriggerKeywordOption{
-				Keyword: search.Keyword, QueryHint: search.queryHint(names), QueryVariables: variableSets[search.Keyword],
-				DebounceMs: &debounceMs,
-			}).Success
-			if search.triggerRegistered {
-				keywords = append(keywords, search.Keyword)
-			} else {
-				util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
-			}
+		}
+		if search.OpenInWebView && len(names) > 0 {
+			group.debounceMs = 500
+		}
+		if desc := webSearchTriggerDescription(search.Title); desc != "" && !slices.Contains(group.descriptions, desc) {
+			group.descriptions = append(group.descriptions, desc)
+		}
+	}
+
+	var keywords []string
+	for _, keyword := range order {
+		group := groups[keyword]
+		first := r.webSearches[group.entryIndices[0]]
+		debounceMs := group.debounceMs
+		option := plugin.RegisterTriggerKeywordOption{
+			Keyword:        group.keyword,
+			Description:    strings.Join(group.descriptions, " / "),
+			QueryHint:      first.queryHint(group.names),
+			QueryVariables: group.variables,
+			DebounceMs:     &debounceMs,
+		}
+		if len(group.entryIndices) == 1 && !first.Icon.IsEmpty() {
+			iconCopy := first.Icon
+			option.Icon = &iconCopy
+		}
+		registered := r.api.RegisterTriggerKeyword(ctx, option).Success
+		for _, idx := range group.entryIndices {
+			r.webSearches[idx].triggerRegistered = registered
+		}
+		if registered {
+			keywords = append(keywords, group.keyword)
+		} else {
+			util.GetLogger().Warn(ctx, "failed to register web search trigger keyword: invalid or already occupied")
 		}
 	}
 	for _, keyword := range r.registeredKeywords {
@@ -409,68 +448,140 @@ func (r *WebSearchPlugin) registerTriggerKeywords(ctx context.Context) {
 	r.registeredKeywords = keywords
 }
 
+func (r *WebSearchPlugin) failedIconMap() *util.HashMap[string, struct{}] {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failedIconURLs == nil {
+		r.failedIconURLs = util.NewHashMap[string, struct{}]()
+	}
+	return r.failedIconURLs
+}
+
+// firstFetchableWebSearchIconURL skips non-HTTP(S) schemes so custom protocol
+// rows never trigger doomed favicon lookups or repeated settings saves.
+func firstFetchableWebSearchIconURL(urls []string) string {
+	// Preserve URL order on the row because it defines parameter order.
+	sorted := slices.Clone(urls)
+	slices.Sort(sorted)
+	for _, raw := range sorted {
+		parsed, err := url.Parse(raw)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil {
+			continue
+		}
+		return raw
+	}
+	return ""
+}
+
 func (r *WebSearchPlugin) indexIcons(ctx context.Context) {
 	r.mu.Lock()
-	pending := slices.Clone(r.webSearches)
-	r.mu.Unlock()
-
-	hasAnyIconIndexed := false
-	for i, search := range pending {
-		// Imported quicklinks keep the generic globe until this fetch stores the site icon.
-		if search.Icon.IsEmpty() || isGenericWebSearchIcon(search.Icon) {
-			pending[i].Icon = r.indexWebSearchIcon(ctx, search)
-			hasAnyIconIndexed = true
-		}
-	}
-	if !hasAnyIconIndexed {
+	if r.iconIndexRunning {
+		r.iconIndexPending = true
+		r.mu.Unlock()
 		return
 	}
-
-	r.mu.Lock()
-	wrote := false
-	if len(r.webSearches) == len(pending) {
-		for i := range r.webSearches {
-			if !webSearchIconNeedsFetch(r.webSearches[i].Icon) || r.webSearches[i].Keyword != pending[i].Keyword || sameWebSearchIcon(r.webSearches[i].Icon, pending[i].Icon) {
-				continue
-			}
-			r.webSearches[i].Icon = pending[i].Icon
-			wrote = true
-		}
-	}
-	var raw []byte
-	var err error
-	if wrote {
-		raw, err = json.Marshal(r.webSearches)
-	}
+	r.iconIndexRunning = true
 	r.mu.Unlock()
-	if wrote && err == nil {
-		r.api.SaveSetting(ctx, webSearchesSettingKey, string(raw), false)
+
+	defer func() {
+		r.mu.Lock()
+		r.iconIndexRunning = false
+		r.iconIndexPending = false
+		r.mu.Unlock()
+	}()
+
+	for {
+		r.mu.Lock()
+		pending := slices.Clone(r.webSearches)
+		r.mu.Unlock()
+
+		hasAnyIconIndexed := false
+		for i, search := range pending {
+			// Imported quicklinks keep the generic globe until this fetch stores the site icon.
+			if search.Icon.IsEmpty() || isGenericWebSearchIcon(search.Icon) {
+				img, updated := r.indexWebSearchIcon(ctx, search)
+				if updated {
+					pending[i].Icon = img
+					hasAnyIconIndexed = true
+				}
+			}
+		}
+		if hasAnyIconIndexed {
+			r.mu.Lock()
+			wrote := false
+			if len(r.webSearches) == len(pending) {
+				for i := range r.webSearches {
+					if !webSearchIconNeedsFetch(r.webSearches[i].Icon) || r.webSearches[i].Keyword != pending[i].Keyword || sameWebSearchIcon(r.webSearches[i].Icon, pending[i].Icon) {
+						continue
+					}
+					r.webSearches[i].Icon = pending[i].Icon
+					wrote = true
+				}
+			}
+			var raw []byte
+			var err error
+			if wrote {
+				raw, err = json.Marshal(r.webSearches)
+			}
+			r.mu.Unlock()
+			if wrote && err == nil {
+				// Persist before refreshing triggers/UI so any reload reads the fetched icon.
+				r.api.SaveSetting(ctx, webSearchesSettingKey, string(raw), false)
+				r.mu.Lock()
+				r.registerTriggerKeywords(ctx)
+				r.mu.Unlock()
+				if sharedUI := plugin.GetPluginManager().GetUI(); sharedUI != nil {
+					sharedUI.ReloadSettingPlugins(ctx)
+				}
+			}
+		}
+
+		r.mu.Lock()
+		if !r.iconIndexPending {
+			r.iconIndexRunning = false
+			r.mu.Unlock()
+			return
+		}
+		r.iconIndexPending = false
+		r.mu.Unlock()
 	}
 }
 
-func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSearch) common.WoxImage {
+func (r *WebSearchPlugin) indexWebSearchIcon(ctx context.Context, search webSearch) (common.WoxImage, bool) {
 	if len(search.Urls) == 0 {
-		return webSearchIcon
+		return webSearchIcon, false
 	}
 	// if search url is google, return google icon
 	if strings.Contains(search.Urls[0], "google.com") {
-		return icons.Get(icons.BrandGoogle)
+		return icons.Get(icons.BrandGoogle), true
 	}
 
-	// Preserve URL order because it defines parameter order.
-	urls := slices.Clone(search.Urls)
-	slices.Sort(urls)
+	targetURL := firstFetchableWebSearchIconURL(search.Urls)
+	if targetURL == "" {
+		return webSearchIcon, false
+	}
+	if network.IsOffline() {
+		return webSearchIcon, false
+	}
+	failed := r.failedIconMap()
+	if failed.Exist(targetURL) {
+		return webSearchIcon, false
+	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, urls[0])
+	img, err := fetchEmbeddedWebsiteIcon(fetchCtx, targetURL)
 	if err != nil || img.IsEmpty() {
+		if errors.Is(err, network.ErrOffline) || network.IsOffline() {
+			return webSearchIcon, false
+		}
+		failed.Store(targetURL, struct{}{})
 		if r.api != nil {
 			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get web search icon: %T", err))
 		}
-		return webSearchIcon
+		return webSearchIcon, false
 	}
-	return img
+	return img, true
 }
 
 func webSearchIconNeedsFetch(icon common.WoxImage) bool {
@@ -479,6 +590,13 @@ func webSearchIconNeedsFetch(icon common.WoxImage) bool {
 
 func isGenericWebSearchIcon(icon common.WoxImage) bool {
 	return sameWebSearchIcon(icon, webSearchIcon)
+}
+
+func (s webSearch) displayIcon() common.WoxImage {
+	if s.Icon.IsEmpty() {
+		return webSearchIcon
+	}
+	return s.Icon
 }
 
 func sameWebSearchIcon(left, right common.WoxImage) bool {
@@ -539,7 +657,7 @@ func (r *WebSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		values, complete := search.parameterValues(query, names)
 		if !complete {
 			results = append(results, plugin.QueryResult{
-				Title: "i18n:plugin_websearch_fill_parameters", SubTitle: strings.Join(names, " · "), Icon: search.Icon,
+				Title: "i18n:plugin_websearch_fill_parameters", SubTitle: strings.Join(names, " · "), Icon: search.displayIcon(),
 				Actions: []plugin.QueryResultAction{{Name: "i18n:plugin_websearch_fill_parameters", Icon: icons.Get(icons.ActionEdit), PreventHideAfterAction: true,
 					Action: func(ctx context.Context, _ plugin.ActionContext) {
 						hint := search.queryHint(names)
@@ -606,7 +724,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 				value, exists = *selectedText, true
 			}
 			if !exists || value == "" {
-				return plugin.QueryResult{Title: "i18n:plugin_websearch_missing_context", SubTitle: variable, Icon: search.Icon}
+				return plugin.QueryResult{Title: "i18n:plugin_websearch_missing_context", SubTitle: variable, Icon: search.displayIcon()}
 			}
 			values[variable] = value
 		}
@@ -642,7 +760,7 @@ func (r *WebSearchPlugin) searchResult(ctx context.Context, search webSearch, va
 		}
 	}
 	return plugin.QueryResult{
-		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.Icon, Actions: actions, Preview: preview,
+		Title: renderWebSearchTemplate(search.Title, values, false), IdentityKey: webSearchIdentityKey(search.Keyword, values), Score: 100, Icon: search.displayIcon(), Actions: actions, Preview: preview,
 		Restore: &plugin.QueryResultRestore{Data: mruContext},
 	}
 }
@@ -737,12 +855,12 @@ func (r *WebSearchPlugin) resolveWebSearchBrowser(itemBrowser string, defaultBro
 	}
 }
 
-func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions() []definition.PluginSettingValueSelectOption {
+func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions(installedBrowsers []browser.BrowserOption) []definition.PluginSettingValueSelectOption {
 	options := []definition.PluginSettingValueSelectOption{
 		{Label: "i18n:plugin_websearch_browser_system_default", Value: webSearchBrowserSystem, Icon: icons.Get(icons.PluginBrowser)},
 	}
 
-	for _, localBrowser := range browser.GetInstalledBrowsers() {
+	for _, localBrowser := range installedBrowsers {
 		options = append(options, definition.PluginSettingValueSelectOption{
 			Label: localBrowser.Label,
 			Value: localBrowser.ID,
@@ -753,12 +871,12 @@ func (r *WebSearchPlugin) getWebSearchDefaultBrowserOptions() []definition.Plugi
 	return options
 }
 
-func (r *WebSearchPlugin) getWebSearchItemBrowserOptions() []definition.PluginSettingValueSelectOption {
+func (r *WebSearchPlugin) getWebSearchItemBrowserOptions(installedBrowsers []browser.BrowserOption) []definition.PluginSettingValueSelectOption {
 	options := []definition.PluginSettingValueSelectOption{
 		{Label: "i18n:plugin_websearch_browser_use_default", Value: webSearchBrowserUseDefault, Icon: icons.Get(icons.PluginBrowser)},
 	}
 
-	for _, localBrowser := range browser.GetInstalledBrowsers() {
+	for _, localBrowser := range installedBrowsers {
 		options = append(options, definition.PluginSettingValueSelectOption{
 			Label: localBrowser.Label,
 			Value: localBrowser.ID,

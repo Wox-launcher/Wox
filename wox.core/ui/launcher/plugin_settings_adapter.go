@@ -109,6 +109,13 @@ func (c *pluginSettingsController) pluginListIconResolver(filtered []filteredPlu
 	}
 }
 
+func pluginSuspendedOffline(plugin pluginSettingsPlugin) bool {
+	if plugin.IsSystem {
+		return false
+	}
+	return network.IsOffline() && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(plugin.Runtime))
+}
+
 // pluginListEntries builds catalog rows. Installed plugins group by enabled state.
 // Store plugins group by catalog, with the official store first. A single visible
 // catalog stays a flat list so the header is not repeated above every row.
@@ -127,7 +134,7 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 			status = c.language.translate("i18n:ui_update") + "  " + status
 		}
 		badge := ""
-		if network.IsOffline() && !plugin.IsSystem {
+		if pluginSuspendedOffline(plugin) {
 			badge = c.language.translate("i18n:ui_plugin_offline_paused")
 		}
 		itemIndex := visibleIndex
@@ -267,7 +274,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		callbacks.serviceError = plugins.PluginSettingAction.errorText
 	}
 	editor.DescriptionDetail = c.pluginStoreDetailProps(snapshot, plugin, width, imageScale)
-	metadata := c.pluginMetadataProps(plugin, "privacy")
+	metadata := c.pluginPrivacyMetadataProps(snapshot, plugin, imageScale)
 	editor.Metadata = &metadata
 	keywordDefinition := form.definitions[0]
 	keywordTable := c.formTables.formTableFieldProps(form.formFieldsSnapshot, callbacks, snapshot.palette, 0, keywordDefinition, innerWidth, 0)
@@ -275,7 +282,11 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	keywordTable.Description = c.language.translate("i18n:ui_plugin_trigger_keywords_tip")
 	inactiveReason := pluginGlobalTriggerInactiveReason(c.language, plugin, form.values)
 	hasGlobalTrigger := false
+	staticRowKeywords := make([]string, len(keywordTable.Rows))
 	for index := range keywordTable.Rows {
+		if len(keywordTable.Rows[index].Cells) > 0 {
+			staticRowKeywords[index] = strings.TrimSpace(keywordTable.Rows[index].Cells[0].Text)
+		}
 		if len(keywordTable.Rows[index].Cells) > 0 && keywordTable.Rows[index].Cells[0].Text == "*" {
 			hasGlobalTrigger = true
 			keywordTable.Rows[index].Cells[0].Text = c.language.translate("i18n:ui_plugin_trigger_keyword_global")
@@ -287,13 +298,16 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	c.addPluginKeywordQueryTests(&keywordTable, plugin.ID, form.values["TriggerKeywords"], imageScale)
 	staticKeywords := make(map[string]struct{}, len(keywordTable.Rows))
-	if decodedRows, err := decodeFormTableRows(form.values["TriggerKeywords"]); err == nil {
+	if decodedRows, err := c.formTables.cachedFormTableRows(form.values["TriggerKeywords"]); err == nil {
 		for _, row := range decodedRows {
 			if kw := strings.TrimSpace(fmt.Sprint(row["keyword"])); kw != "" {
 				staticKeywords[kw] = struct{}{}
 			}
 		}
 	}
+	testKeywordIcon := c.pluginQueryTestIcon(keywordTable.Theme, imageScale)
+	testKeywordLabel := c.language.translate("i18n:ui_plugin_test_keyword")
+	rowKeywords := append([]string(nil), staticRowKeywords...)
 	for runtimeIdx, keyword := range plugin.RuntimeTriggerKeywords {
 		keyword = strings.TrimSpace(keyword)
 		if keyword == "" {
@@ -303,6 +317,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			continue
 		}
 		kw := keyword
+		rowKeywords = append(rowKeywords, kw)
 		keywordTable.Rows = append(keywordTable.Rows, launcherview.FormTableRow{
 			Index:    -(runtimeIdx + 1),
 			ReadOnly: true,
@@ -312,12 +327,13 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			}},
 			Status: c.language.translate("i18n:ui_plugin_trigger_keyword_dynamic"),
 			LeadingActions: []launcherview.FormTableRowAction{
-				c.pluginQueryTestAction(keywordTable.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_keyword"), func() {
+				c.pluginQueryTestActionWithIcon(testKeywordIcon, testKeywordLabel, func() {
 					c.runPluginKeywordQueryTest(plugin.ID, kw)
 				}),
 			},
 		})
 	}
+	c.applyPluginTriggerKeywordMetadata(&keywordTable, rowKeywords, plugin.TriggerKeywordMetadata, imageScale)
 	accent := snapshot.palette.Info
 	keywordField := pluginSettingFieldWithError(launcherview.FormTableField(keywordTable), form.fieldErrors[keywordDefinition.Value.Key], 0, snapshot.palette)
 	keywordRows := []woxwidget.Widget{woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField}}
@@ -408,12 +424,20 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	}
 	if plugin.HasNativeSettings {
 		pluginID := plugin.ID
+		buttonLabel := c.language.translate("i18n:ui_plugin_native_settings_open")
+		disabled := c.nativeSettingsPluginID == pluginID
+		onTap := func() { c.openNativePluginSettings(pluginID) }
+		if pluginSuspendedOffline(plugin) {
+			buttonLabel = c.language.translate("i18n:ui_plugin_offline_paused")
+			disabled = true
+			onTap = nil
+		}
 		field := launcherview.FormButtonField(launcherview.FormButtonFieldProps{
 			ID: "plugin-native-settings-field", Label: c.language.translate("i18n:ui_plugin_native_settings_title"),
 			Description: c.language.translate("i18n:ui_plugin_native_settings_description"),
-			ButtonID:    "plugin-native-settings", ButtonLabel: c.language.translate("i18n:ui_plugin_native_settings_open"),
-			Disabled: c.nativeSettingsPluginID == pluginID, Width: innerWidth, LabelWidth: callbacks.labelWidth, Theme: snapshot.palette,
-			OnTap: func() { c.openNativePluginSettings(pluginID) },
+			ButtonID:    "plugin-native-settings", ButtonLabel: buttonLabel,
+			Disabled: disabled, Width: innerWidth, LabelWidth: callbacks.labelWidth, Theme: snapshot.palette,
+			OnTap: onTap,
 		})
 		rows = append([]woxwidget.Widget{woxwidget.Keyed{Key: "plugin-native-settings-row", Child: field}}, rows...)
 	}
@@ -549,27 +573,66 @@ func (c *pluginSettingsController) pluginDetailEmptyFormProps(titleKey, subtitle
 	}
 }
 
+// applyPluginTriggerKeywordMetadata attaches optional per-trigger icons and a Description column to a keyword table.
+func (c *pluginSettingsController) applyPluginTriggerKeywordMetadata(table *launcherview.FormTableFieldProps, rowKeywords []string, metadata map[string]pluginTriggerKeywordMeta, imageScale float32) {
+	if table == nil || len(metadata) == 0 {
+		return
+	}
+	hasDescriptions := false
+	for _, keyword := range rowKeywords {
+		if meta, ok := metadata[keyword]; ok && strings.TrimSpace(meta.Description) != "" {
+			hasDescriptions = true
+			break
+		}
+	}
+	if hasDescriptions && len(table.Columns) == 1 {
+		table.Columns[0].Width = 180
+		table.Columns = append(table.Columns, launcherview.FormTableColumn{
+			Label: c.language.translate("i18n:ui_plugin_command_desc_column"),
+		})
+	}
+	for index := range table.Rows {
+		if index >= len(rowKeywords) || len(table.Rows[index].Cells) == 0 {
+			continue
+		}
+		meta := metadata[rowKeywords[index]]
+		if meta.Icon.ImageType != "" && meta.Icon.ImageData != "" {
+			iconSource := meta.Icon
+			table.Rows[index].Cells[0].IconSize = 16
+			table.Rows[index].Cells[0].ResolveIcon = func() *woxui.Image {
+				return c.imageForSurface(iconSource, physicalImageSize(16, imageScale), settingsPalette().Background)
+			}
+		}
+		if hasDescriptions {
+			table.Rows[index].Cells = append(table.Rows[index].Cells, launcherview.FormTableCell{Text: meta.Description})
+		}
+	}
+}
+
 // pluginKeywordsFormProps builds the keyword table with its shared title and help text.
 func (c *pluginSettingsController) pluginKeywordsFormProps(snapshot settingsSnapshot, plugin pluginSettingsPlugin, width, imageScale float32, readOnly bool) *launcherview.PluginFormProps {
 	if len(plugin.TriggerKeywords) == 0 {
 		return c.pluginDetailEmptyFormProps("i18n:ui_plugin_no_trigger_keywords", "i18n:ui_plugin_no_trigger_keywords_subtitle")
 	}
 	rows := make([]launcherview.FormTableRow, 0, len(plugin.TriggerKeywords))
+	rowKeywords := make([]string, 0, len(plugin.TriggerKeywords))
 	for index, keyword := range plugin.TriggerKeywords {
 		text := keyword
 		if text == "*" {
 			text = c.language.translate("i18n:ui_plugin_trigger_keyword_global")
 		}
+		rowKeywords = append(rowKeywords, strings.TrimSpace(keyword))
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: text}}})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: "plugin-keywords", Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: readOnly,
+		ID: "plugin-keywords", Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: readOnly,
 		Description: c.language.translate("i18n:ui_plugin_trigger_keywords_tip"),
 		Columns: []launcherview.FormTableColumn{
 			{Label: c.language.translate("i18n:ui_plugin_trigger_keyword_column"), Tooltip: c.language.translate("i18n:ui_plugin_trigger_keyword_tooltip")},
 		},
 		Rows: rows, EmptyLabel: c.language.translate("i18n:ui_plugin_no_trigger_keywords"), Theme: snapshot.palette,
 	}
+	c.applyPluginTriggerKeywordMetadata(&table, rowKeywords, plugin.TriggerKeywordMetadata, imageScale)
 	accent := snapshot.palette.Info
 	form := c.pluginDetailIntroFormProps(snapshot, imageScale, "", []woxwidget.Widget{
 		woxwidget.Keyed{Key: "plugin-keyword-table", Child: launcherview.FormTableField(table)},
@@ -589,7 +652,7 @@ func (c *pluginSettingsController) pluginCommandsFormProps(snapshot settingsSnap
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: []launcherview.FormTableCell{{Text: command.Command}, {Text: command.Description}}})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: "plugin-commands", Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: readOnly,
+		ID: "plugin-commands", Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: readOnly,
 		Description: c.language.translate("i18n:ui_plugin_commands_tip"),
 		Columns: []launcherview.FormTableColumn{
 			{Label: c.language.translate("i18n:ui_plugin_command_name_column"), Width: 120},
@@ -631,7 +694,7 @@ func (c *pluginSettingsController) pluginContributionTable(items []contract.Plug
 		rows = append(rows, launcherview.FormTableRow{Index: index, Cells: cells})
 	}
 	table := launcherview.FormTableFieldProps{
-		ID: id, Width: width, MaxHeight: 300, InlineTitle: true, ReadOnly: true,
+		ID: id, Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: true,
 		Description: c.language.translate("i18n:" + helpKey), Columns: columns, Rows: rows, Theme: theme,
 	}
 	return &launcherview.PluginFormProps{
@@ -670,10 +733,12 @@ func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []c
 // addPluginKeywordQueryTests puts a launcher test action first in each keyword row's operation column.
 // Global "*" keywords are skipped because they have no typed prefix to preview.
 func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launcherview.FormTableFieldProps, pluginID, value string, imageScale float32) {
-	rows, err := decodeFormTableRows(value)
+	rows, err := c.formTables.cachedFormTableRows(value)
 	if err != nil {
 		return
 	}
+	icon := c.pluginQueryTestIcon(table.Theme, imageScale)
+	label := c.language.translate("i18n:ui_plugin_test_keyword")
 	for viewIndex := range table.Rows {
 		sourceIndex := table.Rows[viewIndex].Index
 		if sourceIndex < 0 || sourceIndex >= len(rows) {
@@ -683,7 +748,7 @@ func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launchervie
 		if keyword == "*" {
 			continue
 		}
-		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestAction(table.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_keyword"), func() {
+		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestActionWithIcon(icon, label, func() {
 			c.runPluginKeywordQueryTest(pluginID, keyword)
 		}))
 	}
@@ -691,23 +756,33 @@ func (c *pluginSettingsController) addPluginKeywordQueryTests(table *launchervie
 
 // addPluginCommandQueryTests puts a launcher test action first in each command row's operation column.
 func (c *pluginSettingsController) addPluginCommandQueryTests(table *launcherview.FormTableFieldProps, commands []pluginCommand, triggers []string, imageScale float32) {
+	icon := c.pluginQueryTestIcon(table.Theme, imageScale)
+	label := c.language.translate("i18n:ui_plugin_test_command")
 	for viewIndex := range table.Rows {
 		sourceIndex := table.Rows[viewIndex].Index
 		if sourceIndex < 0 || sourceIndex >= len(commands) {
 			continue
 		}
 		command := commands[sourceIndex].Command
-		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestAction(table.Theme, imageScale, c.language.translate("i18n:ui_plugin_test_command"), func() {
+		table.Rows[viewIndex].LeadingActions = append(table.Rows[viewIndex].LeadingActions, c.pluginQueryTestActionWithIcon(icon, label, func() {
 			c.runPluginCommandQueryTest(triggers, command)
 		}))
 	}
 }
 
+func (c *pluginSettingsController) pluginQueryTestIcon(theme woxcomponent.ControlTheme, imageScale float32) *woxui.Image {
+	tint := theme.TextSecondary
+	return c.imageForTint(settingControlIconSource("bolt"), &tint, physicalImageSize(16, imageScale))
+}
+
 // pluginQueryTestAction is the shared bolt icon used by keyword and command test buttons.
 func (c *pluginSettingsController) pluginQueryTestAction(theme woxcomponent.ControlTheme, imageScale float32, label string, onTap func()) launcherview.FormTableRowAction {
-	tint := theme.TextSecondary
+	return c.pluginQueryTestActionWithIcon(c.pluginQueryTestIcon(theme, imageScale), label, onTap)
+}
+
+func (c *pluginSettingsController) pluginQueryTestActionWithIcon(icon *woxui.Image, label string, onTap func()) launcherview.FormTableRowAction {
 	return launcherview.FormTableRowAction{
-		ID: "test-query", Label: label, Icon: c.imageForTint(settingControlIconSource("bolt"), &tint, physicalImageSize(16, imageScale)),
+		ID: "test-query", Label: label, Icon: icon,
 		OnTap: onTap,
 		OnHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, label, anchor)
@@ -744,7 +819,21 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		props.DescriptionOnly = true
 		props.Description = plugin.Description
 	case "privacy":
-		props.Header = c.language.translate("i18n:ui_plugin_tab_privacy")
+		return c.pluginPrivacyMetadataProps(settingsSnapshot{palette: settingsPalette()}, plugin, 1)
+	}
+	return props
+}
+
+// pluginPrivacyMetadataProps partitions privacy disclosure into WASM sandboxed,
+// built-in system, and third-party unsandboxed plugins so non-WASM plugins never
+// display a misleading "requires no data access" message.
+func (c *pluginSettingsController) pluginPrivacyMetadataProps(snapshot settingsSnapshot, plugin pluginSettingsPlugin, imageScale float32) launcherview.PluginMetadataProps {
+	props := launcherview.PluginMetadataProps{
+		Header: c.language.translate("i18n:ui_plugin_tab_privacy"),
+	}
+	isWasm := strings.EqualFold(plugin.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM))
+	switch {
+	case isWasm:
 		props.Items = pluginPrivacyItemsWithAllActions(c.language, plugin, func(host string) {
 			c.revokePluginNetworkHost(plugin.ID, host)
 		}, func(path string) {
@@ -752,12 +841,49 @@ func (c *pluginSettingsController) pluginMetadataProps(plugin pluginSettingsPlug
 		}, func(path string) {
 			c.revokePluginFilesystemWritePath(plugin.ID, path)
 		})
-		if len(props.Items) == 0 {
-			props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
-			props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
+	case plugin.IsSystem:
+		props.Items = append([]launcherview.PluginMetadataItem{{
+			Title:       c.language.translate("i18n:ui_plugin_privacy_builtin"),
+			Description: c.language.translate("i18n:ui_plugin_privacy_builtin_desc"),
+		}}, pluginFeaturePrivacyItems(c.language, plugin.Features)...)
+	default:
+		warning := snapshot.palette.Warning
+		if warning.A == 0 {
+			warning = settingsPalette().Warning
 		}
+		title := c.language.translate("i18n:ui_plugin_privacy_unsandboxed")
+		if runtimeLabel := pluginRuntimeLabel(plugin.Runtime); runtimeLabel != "" {
+			title = fmt.Sprintf(c.language.translate("i18n:ui_plugin_privacy_unsandboxed_with_runtime"), runtimeLabel)
+		}
+		props.Notice = &launcherview.PluginMetadataNotice{
+			AutomationID: "plugin-privacy-unsandboxed-notice",
+			Title:        title,
+			Description:  c.language.translate("i18n:ui_plugin_privacy_unsandboxed_desc"),
+			Icon:         c.imageForTint(fromCoreImage(icons.Get(icons.ControlWarning)), &warning, physicalImageSize(16, imageScale)),
+		}
+		// Omit WASM-only Permissions rows because Wox cannot enforce them outside the sandbox.
+		props.Items = pluginFeaturePrivacyItems(c.language, plugin.Features)
+	}
+	if props.Notice == nil && len(props.Items) == 0 {
+		props.EmptyTitle = c.language.translate("i18n:ui_plugin_no_data_access")
+		props.EmptyDescription = c.language.translate("i18n:ui_plugin_no_data_access_subtitle")
 	}
 	return props
+}
+
+func pluginFeaturePrivacyItems(language *languageCatalog, features []pluginFeature) []launcherview.PluginMetadataItem {
+	accesses := pluginPrivacyAccessesWithPermissions(features, nil)
+	if len(accesses) == 0 {
+		return nil
+	}
+	items := make([]launcherview.PluginMetadataItem, 0, len(accesses))
+	for _, access := range accesses {
+		items = append(items, launcherview.PluginMetadataItem{
+			Title:       pluginPrivacyTitle(language, access),
+			Description: pluginPrivacyDescription(language, access),
+		})
+	}
+	return items
 }
 
 func pluginPrivacyItems(language *languageCatalog, plugin pluginSettingsPlugin) []launcherview.PluginMetadataItem {
@@ -1037,18 +1163,19 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 	var screenshot *woxui.Image
 	screenshotLoading := false
 	var onScreenshot func()
-	if len(plugin.ScreenshotURLs) > 0 {
+	if len(plugin.ScreenshotURLs) > 0 && !network.IsOffline() {
 		source := woxImage{ImageType: "url", ImageData: plugin.ScreenshotURLs[0]}
 		// Request a high-res decode from the detail width. Display height is derived later from
 		// the description content width so store padding cannot stretch the aspect ratio.
 		screenshotWidth := max(float32(1), width)
 		requestSize := int(min(float32(2048), max(float32(512), screenshotWidth*2)))
-		screenshot = c.imageForSurface(source, requestSize, settingsPalette().Background)
-		screenshotLoading = screenshot == nil
+		background := settingsPalette().Background
+		screenshot = c.imageForSurface(source, requestSize, background)
+		screenshotLoading = screenshot == nil && (c.imageErrorForSurface == nil || c.imageErrorForSurface(source, requestSize, background) == "")
 		onScreenshot = func() { c.openPreviewImage(source) }
 	}
 	contentWidth := max(float32(0), width-32)
-	metadata := c.pluginMetadataProps(plugin, "privacy")
+	metadata := c.pluginPrivacyMetadataProps(snapshot, plugin, imageScale)
 	props := &launcherview.PluginStoreDetailProps{
 		Name: plugin.Name, Version: plugin.Version, Author: plugin.Author, Description: plugin.Description, Runtime: runtimeLabel, Statistics: c.pluginHeaderStatistics(snapshot, plugin, imageScale),
 		WebsiteLabel: websiteLabel, WebsiteChipLabel: websiteChipLabel,
@@ -1287,8 +1414,10 @@ func (c *pluginSettingsController) pluginManagementActions(snapshot settingsSnap
 		})
 	}
 	if network.IsOffline() && !plugin.IsSystem {
+		suspended := pluginSuspendedOffline(plugin)
 		for index := range actions {
-			if actions[index].ID == "plugin-enable" || actions[index].ID == "plugin-disable" || actions[index].ID == "plugin-upgrade" {
+			id := actions[index].ID
+			if id == "plugin-upgrade" || (suspended && (id == "plugin-enable" || id == "plugin-disable")) {
 				actions[index].Enabled = false
 				actions[index].Label = c.language.translate("i18n:ui_plugin_offline_paused")
 				actions[index].OnTap = nil

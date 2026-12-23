@@ -80,6 +80,14 @@ func (waylandClipboard) isChanged() bool {
 	return false
 }
 
+func (waylandClipboard) isSensitive() bool {
+	sensitive, err := isDataControlSelectionSensitive()
+	if err == nil {
+		return sensitive
+	}
+	return waylandPasteIsSensitive()
+}
+
 func (waylandClipboard) watchSnapshot() string {
 	return dataControlWatchSnapshot()
 }
@@ -134,6 +142,18 @@ func waylandPasteContentType() Type {
 		return ""
 	}
 	return portalMimeTypesContentType(splitClipboardLines(string(output)))
+}
+
+func waylandPasteIsSensitive() bool {
+	bin, err := exec.LookPath("wl-paste")
+	if err != nil {
+		return false
+	}
+	output, pasteErr := runWaylandClipboardCommand(bin, []string{"--list-types"}, nil)
+	if pasteErr != nil {
+		return false
+	}
+	return isLinuxSensitiveMimeTypes(splitClipboardLines(string(output)))
 }
 
 func waylandPaste(mimeTypes ...string) ([]byte, error) {

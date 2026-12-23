@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
+	launcherview "wox/ui/launcher/view"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -18,6 +20,7 @@ import (
 type triggerConflictPreviewPlugin struct {
 	PluginID        string   `json:"PluginId"`
 	PluginName      string   `json:"PluginName"`
+	Icon            woxImage `json:"Icon"`
 	TriggerKeywords []string `json:"TriggerKeywords"`
 }
 
@@ -30,38 +33,74 @@ type triggerConflictPreviewData struct {
 
 type triggerConflictPreviewState struct {
 	formFieldsState
-	key       string
-	keyword   string
-	title     string
-	message   string
-	pluginIDs []string
-	initial   map[string]string
-	saving    bool
-	error     string
-	revision  uint64
+	key         string
+	keyword     string
+	title       string
+	message     string
+	pluginIDs   []string
+	pluginIcons []woxImage
+	initial     map[string]string
+	saving      bool
+	error       string
+	revision    uint64
 }
 
 type triggerConflictPreviewSnapshot struct {
 	formFieldsSnapshot
-	key     string
-	keyword string
-	title   string
-	message string
-	initial map[string]string
-	saving  bool
-	error   string
+	key         string
+	keyword     string
+	title       string
+	message     string
+	pluginIcons []woxImage
+	initial     map[string]string
+	saving      bool
+	error       string
 }
 
 // buildTriggerConflictPreview adapts conflict state and form rows to the pure preview view.
-func (a *App) buildTriggerConflictPreview(result queryResult, preview queryPreview, palette uiPalette, width, height float32) woxwidget.Widget {
+func (a *App) buildTriggerConflictPreview(result queryResult, preview queryPreview, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
 	state, err := a.conflicts.triggerConflictPreviewSnapshotFor(result, preview)
 	if err != nil {
 		return previewview.TriggerConflictPreviewView(previewview.TriggerConflictPreviewProps{Width: width, Height: height, Theme: palette.componentTheme(), FatalError: err.Error()})
 	}
-	callbacks := formFieldCallbacks{idPrefix: "trigger-conflict", focus: a.conflicts.focusTriggerConflictField, setText: a.conflicts.setTriggerConflictText, onKey: a.conflicts.onTriggerConflictPreviewKey}
+	controlTheme := palette.componentTheme().Controls
+	innerWidth := max(float32(0), width-36)
+	hasPluginIcons := false
+	for _, icon := range state.pluginIcons {
+		if icon.ImageType != "" && icon.ImageData != "" {
+			hasPluginIcons = true
+			break
+		}
+	}
+	labelWidth := float32(0)
+	if hasPluginIcons {
+		// Reserve icon + gap width without squeezing plugin names below the default 132px column on normal widths.
+		iconSlot := controlTheme.Scaled(launcherview.FormFieldLabelIconSize) + launcherview.FormFieldLabelIconGap
+		maxLabelWidth := max(float32(132), min(float32(220), float32(math.Floor(float64(innerWidth*0.35)))))
+		measured := a.measureFormLabelWidth(state.definitions, a.window, 132, max(float32(0), maxLabelWidth-iconSlot))
+		labelWidth = min(maxLabelWidth, float32(math.Ceil(float64(measured)))+iconSlot)
+	}
+	iconPixels := physicalImageSize(int(controlTheme.Scaled(launcherview.FormFieldLabelIconSize)), imageScale)
+	callbacks := formFieldCallbacks{
+		idPrefix:   "trigger-conflict",
+		labelWidth: labelWidth,
+		imageScale: imageScale,
+		labelIcon: func(index int) (*woxui.Image, bool) {
+			if !hasPluginIcons || index < 0 || index >= len(state.pluginIcons) {
+				return nil, false
+			}
+			if a.conflicts.imageForSurface == nil {
+				return nil, true
+			}
+			return a.conflicts.imageForSurface(state.pluginIcons[index], iconPixels, controlTheme.Background), true
+		},
+		focus:   a.conflicts.focusTriggerConflictField,
+		setText: a.conflicts.setTriggerConflictText,
+		onKey:   a.conflicts.onTriggerConflictPreviewKey,
+	}
 	rows := make([]woxwidget.Widget, 0, len(state.definitions))
 	for index, definition := range state.definitions {
-		rows = append(rows, woxwidget.Keyed{Key: formFieldRowKey("trigger-conflict", index), Child: a.buildFormField(state.formFieldsSnapshot, callbacks, palette.componentTheme().Controls, index, definition, width-36, 0)})
+		rows = append(rows, woxwidget.Keyed{Key: formFieldRowKey("trigger-conflict", index), Child: a.buildFormField(state.formFieldsSnapshot, callbacks, controlTheme, index, definition, innerWidth, 0)})
 	}
 	dirty := false
 	for key, value := range state.values {
@@ -107,6 +146,7 @@ func (a *triggerConflictController) activateTriggerConflictPreview(result queryR
 		values := make(map[string]string, len(data.Plugins))
 		initial := make(map[string]string, len(data.Plugins))
 		pluginIDs := make([]string, 0, len(data.Plugins))
+		pluginIcons := make([]woxImage, 0, len(data.Plugins))
 		for _, plugin := range data.Plugins {
 			if plugin.PluginID == "" {
 				continue
@@ -118,6 +158,7 @@ func (a *triggerConflictController) activateTriggerConflictPreview(result queryR
 			value := strings.Join(plugin.TriggerKeywords, ", ")
 			definitions = append(definitions, formDefinition{Type: "textbox", Value: formDefinitionValue{Key: plugin.PluginID, Label: label, Tooltip: "Comma-separated trigger keywords"}})
 			pluginIDs = append(pluginIDs, plugin.PluginID)
+			pluginIcons = append(pluginIcons, plugin.Icon)
 			values[plugin.PluginID] = value
 			initial[plugin.PluginID] = value
 		}
@@ -132,6 +173,7 @@ func (a *triggerConflictController) activateTriggerConflictPreview(result queryR
 			title:           data.Title,
 			message:         data.Message,
 			pluginIDs:       pluginIDs,
+			pluginIcons:     pluginIcons,
 			initial:         initial,
 		}
 	}
@@ -164,6 +206,7 @@ func snapshotTriggerConflictPreviewLocked(state *triggerConflictPreviewState) *t
 		keyword:            state.keyword,
 		title:              state.title,
 		message:            state.message,
+		pluginIcons:        append([]woxImage(nil), state.pluginIcons...),
 		initial:            initial,
 		saving:             state.saving,
 		error:              state.error,

@@ -5923,3 +5923,7 @@ int32_t wox_darwin_window_focus(WoxDarwinWindow *window) {
   });
   return result;
 }
+
+int32_t wox_darwin_prefers_reduced_motion(void) {
+  return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion] ? 1 : 0;
+}

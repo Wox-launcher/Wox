@@ -19,7 +19,7 @@ wpm install everything
 | `wpm install <name>` | 搜索商店并安装 |
 | `wpm update` | 列出可更新插件，可单独更新或全部更新 |
 | `wpm uninstall` | 列出已安装插件以供卸载 |
-| `wpm create` | 复制提示词并粘贴给 AI 编程助手。助手会先询问插件名 |
+| `wpm create [想法]` | 复制提示词并粘贴给 AI 编程助手（可选附带你的插件想法） |
 | 双击 `.wox` 文件 | 打开同一个本地安装器 |
 
 动作可以安装、更新、卸载、打开插件网站，或复制用于创建插件的 AI prompt。

@@ -12,6 +12,7 @@ import (
 	"time"
 	"wox/common"
 	"wox/common/icons"
+	"wox/network"
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/plugin/system/browser_bookmark/indexstats"
@@ -199,6 +200,9 @@ func (c *BrowserBookmarkPlugin) reloadBookmarks(ctx context.Context) {
 // - Skips if cache already exists
 // - Uses short timeout per request
 func (c *BrowserBookmarkPlugin) prefetchWebsiteIcons(ctx context.Context, urls []string) {
+	if network.IsOffline() {
+		return
+	}
 	// build unique hostnames
 	domainSet := map[string]struct{}{}
 	for _, raw := range urls {
@@ -232,6 +236,9 @@ func (c *BrowserBookmarkPlugin) prefetchWebsiteIcons(ctx context.Context, urls [
 					continue
 				}
 
+				if network.IsOffline() {
+					return
+				}
 				googleFaviconURL := fmt.Sprintf("https://www.google.com/s2/favicons?sz=96&domain_url=%s", url.QueryEscape(domain))
 				// ensure https cache
 				if os.IsNotExist(httpsErr) {

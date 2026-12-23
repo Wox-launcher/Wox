@@ -53,6 +53,29 @@ from .models.drag_out import (
     DragOutListenOption,
     DragOutListenResult,
 )
+from .models.fs import ReadFileOption, ReadFileResult
+from .models.http import (
+    CancelHttpRequestOption,
+    CancelHttpRequestResult,
+    GetHttpRequestStatusOption,
+    GetHttpRequestStatusResult,
+    StartHttpRequestOption,
+    StartHttpRequestResult,
+)
+from .models.clipboard import (
+    CopyIfUnchangedOption,
+    CopyIfUnchangedResult,
+    GetClipboardRevisionOption,
+    GetClipboardRevisionResult,
+)
+from .models.speech import (
+    ListSpeechVoicesOption,
+    ListSpeechVoicesResult,
+    SpeakTextOption,
+    SpeakTextResult,
+    StopSpeechOption,
+    StopSpeechResult,
+)
 from .models.lifecycle import (
     AcquireKeepAliveOption,
     AcquireKeepAliveResult,
@@ -1152,4 +1175,40 @@ class PublicAPI(Protocol):
 
     async def request_os_permission(self, ctx: Context, option: OSPermissionOption) -> OSPermissionResult:
         """Request Wox's OS permission in response to an explicit user action."""
+        ...
+
+    async def read_file(self, ctx: Context, option: ReadFileOption) -> ReadFileResult:
+        """Read a bounded file chunk inside an authorized directory."""
+        ...
+
+    async def start_http_request(self, ctx: Context, option: StartHttpRequestOption) -> StartHttpRequestResult:
+        """Start an asynchronous streaming HTTP request executed by Core."""
+        ...
+
+    async def cancel_http_request(self, ctx: Context, option: CancelHttpRequestOption) -> CancelHttpRequestResult:
+        """Cancel a running asynchronous HTTP request owned by this plugin."""
+        ...
+
+    async def get_http_request_status(self, ctx: Context, option: GetHttpRequestStatusOption) -> GetHttpRequestStatusResult:
+        """Inspect the current or recent status of an asynchronous HTTP request."""
+        ...
+
+    async def get_clipboard_revision(self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None) -> GetClipboardRevisionResult:
+        """Return an opaque monotonic clipboard revision token."""
+        ...
+
+    async def copy_if_unchanged(self, ctx: Context, option: CopyIfUnchangedOption) -> CopyIfUnchangedResult:
+        """Write text or an image only if the clipboard still matches expected_revision."""
+        ...
+
+    async def speak_text(self, ctx: Context, option: SpeakTextOption) -> SpeakTextResult:
+        """Synthesize text using the operating system's native TTS engine."""
+        ...
+
+    async def stop_speech(self, ctx: Context, option: Optional[StopSpeechOption] = None) -> StopSpeechResult:
+        """Stop an active speech task owned by this plugin."""
+        ...
+
+    async def list_speech_voices(self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None) -> ListSpeechVoicesResult:
+        """Enumerate installed system TTS voices."""
         ...

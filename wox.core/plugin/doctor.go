@@ -10,6 +10,7 @@ import (
 	"wox/common/icons"
 	"wox/database"
 	"wox/i18n"
+	"wox/network"
 	"wox/setting"
 	"wox/updater"
 	"wox/util"
@@ -188,6 +189,20 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 			Description: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_update_homebrew_instructions"), command),
 		}
 	}
+	if network.IsOffline() {
+		return DoctorCheckResult{
+			Name:                   "i18n:plugin_doctor_version",
+			Type:                   DoctorCheckUpdate,
+			Passed:                 true,
+			Severity:               DoctorCheckSeverityWarning,
+			Description:            i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_paused"),
+			ActionName:             "i18n:ui_offline_open_settings",
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext ActionContext) {
+				GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/privacy"})
+			},
+		}
+	}
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 	if woxSetting != nil && !woxSetting.EnableAutoUpdate.Get() {
 		return DoctorCheckResult{
@@ -202,20 +217,37 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 		}
 	}
 
-	updateInfo := updater.GetUpdateInfo()
+	return doctorCheckResultForUpdateInfo(ctx, updater.GetUpdateInfo())
+}
+
+// doctorCheckResultForUpdateInfo converts updater state into a Doctor check result.
+// Transient manifest fetch errors stay visible as warnings in Doctor without blocking the launcher toolbar.
+func doctorCheckResultForUpdateInfo(ctx context.Context, updateInfo updater.UpdateInfo) DoctorCheckResult {
 	if updateInfo.Status == updater.UpdateStatusError || updateInfo.UpdateError != nil {
 		description := i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version_update_error")
 		if updateInfo.UpdateError != nil {
 			description = updateInfo.UpdateError.Error()
 		}
+		passed := false
+		severity := DoctorCheckSeverityDefault
+		if updateInfo.ManifestFetchFailed {
+			passed = true
+			severity = DoctorCheckSeverityWarning
+		}
 
 		return DoctorCheckResult{
-			Name:        i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version"),
-			Type:        DoctorCheckUpdate,
-			Passed:      false,
-			Description: description,
-			ActionName:  "",
+			Name:                   i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_version"),
+			Type:                   DoctorCheckUpdate,
+			Passed:                 passed,
+			Severity:               severity,
+			Description:            description,
+			ActionName:             i18n.GetI18nManager().TranslateWox(ctx, "i18n:plugin_doctor_go_to_update"),
+			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext ActionContext) {
+				GetPluginManager().GetUI().ChangeQuery(ctx, common.PlainQuery{
+					QueryType: QueryTypeInput,
+					QueryText: "update ",
+				})
 			},
 		}
 	}

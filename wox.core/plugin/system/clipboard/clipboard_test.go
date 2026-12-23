@@ -488,14 +488,46 @@ func TestClipboardIgnoredApplicationsSettingUsesSharedAppPicker(t *testing.T) {
 		case *definition.PluginSettingValueHead:
 			if value.Content == "i18n:plugin_clipboard_privacy" {
 				privacyHeadFound = true
+				if len(item.DisabledInPlatforms) != 0 {
+					t.Fatalf("privacy head disabled platforms = %v, want empty", item.DisabledInPlatforms)
+				}
 			}
 		case *definition.PluginSettingValueTable:
 			if value.Key != ignoredApplicationsSettingKey {
 				continue
 			}
 			ignoredAppsFound = true
-			if !value.InlineTable || value.DefaultValue != "[]" || len(value.Columns) != 1 {
+			wantDefault := defaultIgnoredClipboardApplicationsJSON()
+			if !value.InlineTable || value.DefaultValue != wantDefault || len(value.Columns) != 1 {
 				t.Fatalf("ignored applications table = %+v", value)
+			}
+			parsedDefaults, parseErr := parseIgnoredClipboardApplications(value.DefaultValue)
+			if parseErr != nil {
+				t.Fatalf("parse default ignored applications: %v", parseErr)
+			}
+			expectedApps := clipboard.DefaultIgnoredApplications()
+			if len(parsedDefaults) != len(expectedApps) {
+				t.Fatalf("parsed defaults len = %d, want %d", len(parsedDefaults), len(expectedApps))
+			}
+			for _, app := range expectedApps {
+				if !isIgnoredClipboardApplication(parsedDefaults, app.Identity) {
+					t.Fatalf("default ignored applications missing %q", app.Identity)
+				}
+			}
+			if encoded := marshalIgnoredClipboardApplications([]clipboard.DefaultIgnoredApp{
+				{Name: "Passwords", Identity: "com.apple.Passwords", Path: "/System/Applications/Passwords.app"},
+				{Name: "Keychain Access", Identity: "com.apple.keychainaccess", Path: "/System/Library/CoreServices/Applications/Keychain Access.app"},
+			}); encoded != "" {
+				sampleRows, sampleErr := parseIgnoredClipboardApplications(encoded)
+				if sampleErr != nil || len(sampleRows) != 2 {
+					t.Fatalf("sample defaults = %+v, err=%v", sampleRows, sampleErr)
+				}
+				if sampleRows[0].App.Icon.ImageType != common.WoxImageTypeFileIcon || sampleRows[0].App.Icon.ImageData != "/System/Applications/Passwords.app" {
+					t.Fatalf("sample icon = %+v", sampleRows[0].App.Icon)
+				}
+				if !isIgnoredClipboardApplication(sampleRows, "com.apple.Passwords") || !isIgnoredClipboardApplication(sampleRows, "com.apple.keychainaccess") {
+					t.Fatalf("sample rows did not match expected identities: %+v", sampleRows)
+				}
 			}
 			if value.Columns[0].Type != definition.PluginSettingValueTableColumnTypeApp {
 				t.Fatalf("ignored applications column type = %q, want app", value.Columns[0].Type)
@@ -510,6 +542,47 @@ func TestClipboardIgnoredApplicationsSettingUsesSharedAppPicker(t *testing.T) {
 	}
 	if !privacyHeadFound || !ignoredAppsFound {
 		t.Fatalf("privacy head found=%v ignored applications found=%v", privacyHeadFound, ignoredAppsFound)
+	}
+}
+
+func TestClipboardIgnoreSensitiveContentSetting(t *testing.T) {
+	settings := (&ClipboardPlugin{}).GetMetadata().SettingDefinitions
+	var found bool
+	for _, item := range settings {
+		checkbox, ok := item.Value.(*definition.PluginSettingValueCheckBox)
+		if !ok || checkbox.Key != ignoreSensitiveContentSettingKey {
+			continue
+		}
+		found = true
+		if checkbox.DefaultValue != "true" {
+			t.Fatalf("default value = %q, want true", checkbox.DefaultValue)
+		}
+		if checkbox.Label != "i18n:plugin_clipboard_ignore_sensitive_content" {
+			t.Fatalf("label = %q", checkbox.Label)
+		}
+		if checkbox.Tooltip != "i18n:plugin_clipboard_ignore_sensitive_content_tooltip" {
+			t.Fatalf("tooltip = %q", checkbox.Tooltip)
+		}
+		if len(item.DisabledInPlatforms) != 0 {
+			t.Fatalf("disabled platforms = %v, want empty", item.DisabledInPlatforms)
+		}
+	}
+	if !found {
+		t.Fatal("ignore_sensitive_content checkbox setting not found")
+	}
+
+	api := &clipboardFavoritesTestAPI{settings: map[string]string{}}
+	p := &ClipboardPlugin{api: api}
+	if !p.isIgnoreSensitiveContentEnabled(context.Background()) {
+		t.Fatal("unset ignore_sensitive_content must default to true")
+	}
+	api.settings[ignoreSensitiveContentSettingKey] = "true"
+	if !p.isIgnoreSensitiveContentEnabled(context.Background()) {
+		t.Fatal("ignore_sensitive_content=true must be enabled")
+	}
+	api.settings[ignoreSensitiveContentSettingKey] = "false"
+	if p.isIgnoreSensitiveContentEnabled(context.Background()) {
+		t.Fatal("ignore_sensitive_content=false must be disabled")
 	}
 }
 

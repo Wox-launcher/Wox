@@ -509,3 +509,49 @@ func TestGlobalToolbarQueuesActionDuringAnotherOwnersHold(t *testing.T) {
 	require.Len(t, ui.shown, 2)
 	require.Equal(t, "finished", ui.shown[1].Title)
 }
+
+type glanceFixture struct {
+	fakeLifecyclePlugin
+	clicked string
+}
+
+func (f *glanceFixture) Glance(_ context.Context, request GlanceRequest) GlanceResponse {
+	return GlanceResponse{Items: []GlanceItem{
+		{Id: request.Ids[0], Action: &GlanceAction{Id: "open", Action: func(_ context.Context, action GlanceActionContext) { f.clicked = action.GlanceId }}},
+		{Id: "unselected"},
+	}}
+}
+
+// Only declared, selected items may wake an idle sandbox. A click must revalidate its action after unload.
+func TestWasmGlanceWakeAndClick(t *testing.T) {
+	manager := newPresentationTestManager()
+	instance := newInitTestInstance(nil)
+	instance.Metadata.Runtime = string(PLUGIN_RUNTIME_WASM)
+	instance.Metadata.Glances = []MetadataGlance{{Id: "clock"}, {Id: "unselected"}}
+	instance.process = &processLifecycle{}
+	instance.finishInit(true, nil)
+	manager.lifecycle.appendPluginInstance(instance)
+	fixture := &glanceFixture{}
+	wakes, releases := 0, 0
+	manager.presentation.wakeGlance = func(_ context.Context, i *Instance) (func(), error) {
+		wakes++
+		i.setImplementation(fixture)
+		return func() { releases++ }, nil
+	}
+	ctx := context.Background()
+	key := GlanceKey{PluginId: instance.Metadata.Id, GlanceId: "missing"}
+	require.Empty(t, manager.GetGlanceItems(ctx, []GlanceKey{key}, GlanceRefreshReasonWindowShown))
+	require.Zero(t, wakes)
+	key.GlanceId = "clock"
+	items := manager.GetGlanceItems(ctx, []GlanceKey{key}, GlanceRefreshReasonWindowShown)
+	require.Len(t, items, 1)
+	require.Equal(t, "clock", items[0].Id)
+	require.Equal(t, 1, releases)
+	manager.presentation.releasePlugin(key.PluginId)
+	instance.setImplementation(nil)
+	require.NoError(t, manager.ExecuteGlanceAction(ctx, key.PluginId, key.GlanceId, "open"))
+	require.Equal(t, "clock", fixture.clicked)
+	require.Equal(t, 2, wakes)
+	require.Equal(t, wakes, releases)
+	require.Error(t, manager.ExecuteGlanceAction(ctx, key.PluginId, key.GlanceId, "stale"))
+}

@@ -9,7 +9,6 @@ import (
 
 	"wox/common"
 	"wox/common/icons"
-	"wox/network"
 	"wox/setting"
 	"wox/util"
 )
@@ -105,7 +104,7 @@ func (m *Manager) HasRegisteredResultActions(pluginID string) bool {
 }
 
 func actionInjectionAllowed(owner *Instance) bool {
-	return !(network.IsOffline() && owner.Host != nil) && (owner.Setting == nil || owner.Setting.AllowActionInjection == nil || owner.Setting.AllowActionInjection.Get())
+	return !owner.IsOfflineSuspended() && (owner.Setting == nil || owner.Setting.AllowActionInjection == nil || owner.Setting.AllowActionInjection.Get())
 }
 
 // appendInjectedActions matches descriptors in memory. Only invocation crosses a host boundary.

@@ -7,10 +7,12 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -83,4 +85,132 @@ func TestDarwinClipboardAutoreleaseRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 16, decoded.Bounds().Dx())
 	require.Equal(t, 16, decoded.Bounds().Dy())
+}
+
+// TestDarwinSensitivePasteboardMarkers verifies ConcealedType and TransientType
+// detection without breaking direct ReadText, and checks watchChange drops them.
+func TestDarwinSensitivePasteboardMarkers(t *testing.T) {
+	previous, prevErr := Read()
+	t.Cleanup(func() {
+		if prevErr == nil && previous != nil {
+			_ = Write(previous)
+		}
+	})
+
+	runJXA := func(script string) {
+		t.Helper()
+		cmd := exec.Command("osascript", "-l", "JavaScript", "-e", script)
+		output, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(output))
+	}
+
+	// Normal text is not sensitive.
+	require.NoError(t, WriteText("wox-normal-clipboard-text"))
+	require.False(t, isClipboardSensitive())
+
+	// ConcealedType marks a password copy as sensitive while ReadText still works.
+	runJXA(`
+ObjC.import("AppKit");
+const pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+pb.setStringForType("s3cr3t-concealed", $.NSPasteboardTypeString);
+pb.setStringForType("", "org.nspasteboard.ConcealedType");
+`)
+	require.True(t, isClipboardSensitive())
+	text, err := ReadText()
+	require.NoError(t, err)
+	require.Equal(t, "s3cr3t-concealed", text)
+
+	// TransientType marks a transient copy as sensitive while ReadText still works.
+	runJXA(`
+ObjC.import("AppKit");
+const pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+pb.setStringForType("s3cr3t-transient", $.NSPasteboardTypeString);
+pb.setStringForType("", "org.nspasteboard.TransientType");
+`)
+	require.True(t, isClipboardSensitive())
+	text, err = ReadText()
+	require.NoError(t, err)
+	require.Equal(t, "s3cr3t-transient", text)
+
+	// Multi-item pasteboard where only one NSPasteboardItem carries ConcealedType.
+	runJXA(`
+ObjC.import("AppKit");
+const pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+const item1 = $.NSPasteboardItem.alloc.init;
+item1.setStringForType("plain-item", $.NSPasteboardTypeString);
+const item2 = $.NSPasteboardItem.alloc.init;
+item2.setStringForType("secret-item", $.NSPasteboardTypeString);
+item2.setStringForType("", "org.nspasteboard.ConcealedType");
+const items = $.NSMutableArray.array;
+items.addObject(item1);
+items.addObject(item2);
+pb.writeObjects(items);
+`)
+	require.True(t, isClipboardSensitive())
+
+	// End-to-end watchChange drops a concealed macOS pasteboard change and delivers a normal one.
+	delivered := make(chan Data, 2)
+	_, unsub := addWatchSubscription(func(data Data) {
+		delivered <- data
+	})
+	t.Cleanup(unsub)
+
+	// Sync revision baseline before writing concealed text.
+	_, _ = Revision()
+	lastWriteTimestamp.Store(time.Now().Add(-2 * selfWriteWindow).UnixMilli())
+
+	runJXA(`
+ObjC.import("AppKit");
+const pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+pb.setStringForType("s3cr3t-watched", $.NSPasteboardTypeString);
+pb.setStringForType("", "org.nspasteboard.ConcealedType");
+`)
+	watchChange()
+	select {
+	case data := <-delivered:
+		t.Fatalf("concealed macOS pasteboard change was delivered: %v", data)
+	default:
+	}
+
+	runJXA(`
+ObjC.import("AppKit");
+const pb = $.NSPasteboard.generalPasteboard;
+pb.clearContents;
+pb.setStringForType("wox-visible-after-secret", $.NSPasteboardTypeString);
+`)
+	watchChange()
+	select {
+	case data := <-delivered:
+		require.Equal(t, ClipboardTypeText, data.GetType())
+		require.Equal(t, "wox-visible-after-secret", data.String())
+	case <-time.After(time.Second):
+		t.Fatal("normal macOS pasteboard change after secret was not delivered")
+	}
+}
+
+func TestMacDefaultIgnoredApplications(t *testing.T) {
+	resolved := resolveDefaultIgnoredApplications(
+		macDefaultIgnoredAppSpecs,
+		func(path string) bool {
+			return path == "/System/Applications/Utilities/Keychain Access.app"
+		},
+		func(string) string { return "" },
+	)
+	require.Len(t, resolved, 1)
+	require.Equal(t, "com.apple.keychainaccess", resolved[0].Identity)
+	require.Equal(t, "Keychain Access", resolved[0].Name)
+	require.Equal(t, "/System/Applications/Utilities/Keychain Access.app", resolved[0].Path)
+
+	apps := DefaultIgnoredApplications()
+	require.NotEmpty(t, apps)
+	for _, app := range apps {
+		require.NotEmpty(t, app.Name)
+		require.NotEmpty(t, app.Identity)
+		_, err := os.Stat(app.Path)
+		require.NoError(t, err, "default ignored app path must exist: %s", app.Path)
+	}
 }

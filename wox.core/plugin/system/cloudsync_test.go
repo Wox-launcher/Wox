@@ -7,6 +7,9 @@ import (
 	"testing"
 	"wox/account"
 	"wox/cloudsync"
+	"wox/network"
+	"wox/plugin"
+	"wox/plugin/plugintest"
 )
 
 func TestCloudSyncPendingTail(t *testing.T) {
@@ -116,6 +119,44 @@ func TestCloudSyncHistorySummarySize(t *testing.T) {
 	record.Error = "request failed"
 	if got := p.historySubtitle(ctx, record); !strings.Contains(got, "request failed") {
 		t.Fatalf("failure subtitle lost its error: %q", got)
+	}
+}
+
+type cloudSyncToastAPI struct {
+	plugintest.StubAPI
+	lastToast string
+}
+
+func (a *cloudSyncToastAPI) ShowToastMsg(_ context.Context, option plugin.ShowToastMsgOption) plugin.ShowToastMsgResult {
+	a.lastToast = option.Message
+	return plugin.ShowToastMsgResult{Success: true}
+}
+
+func TestCloudSyncOfflineStatusAndSyncNow(t *testing.T) {
+	previous := network.IsOffline()
+	network.Default.SetOffline(true)
+	t.Cleanup(func() { network.Default.SetOffline(previous) })
+
+	api := &cloudSyncToastAPI{}
+	p := &CloudSyncPlugin{api: api}
+	ctx := context.Background()
+	accountStatus := account.Status{SyncEnabled: true, Plan: "pro"}
+	status := cloudsync.ServiceStatus{PendingCount: 2, State: &cloudsync.CloudSyncStateView{LastError: "old error"}}
+
+	if got := p.statusTitle(accountStatus, status); got != "i18n:ui_offline_title" {
+		t.Fatalf("statusTitle = %q, want i18n:ui_offline_title", got)
+	}
+	if got := p.statusSubtitle(ctx, accountStatus, status); got != p.tr(ctx, "ui_offline_paused") {
+		t.Fatalf("statusSubtitle = %q, want %q", got, p.tr(ctx, "ui_offline_paused"))
+	}
+	tails := p.statusTails(ctx, accountStatus, status)
+	if len(tails) != 2 || tails[1].Text != p.tr(ctx, "ui_offline_title") || tails[1].TextCategory != plugin.QueryResultTailTextCategoryWarning {
+		t.Fatalf("statusTails = %+v", tails)
+	}
+
+	p.syncNow(ctx)
+	if api.lastToast != p.tr(ctx, "ui_offline_unavailable") {
+		t.Fatalf("syncNow toast = %q, want %q", api.lastToast, p.tr(ctx, "ui_offline_unavailable"))
 	}
 }
 

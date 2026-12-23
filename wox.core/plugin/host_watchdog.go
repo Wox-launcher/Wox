@@ -107,7 +107,7 @@ func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 func (l *pluginLifecycle) fastScheduleInterval() time.Duration {
 	var shortest time.Duration
 	for _, i := range l.pluginInstancesSnapshot() {
-		if i.process == nil || pluginInstanceDisabled(i) {
+		if i.process == nil || pluginInstanceDisabled(i) || i.IsOfflineSuspended() {
 			continue
 		}
 		d := i.Metadata.Lifecycle
@@ -127,17 +127,17 @@ func (l *pluginLifecycle) fastScheduleInterval() time.Duration {
 
 // runDueScheduledPlugins fires sub-5s scheduled plugins without running full health/resource reconciliation.
 func (l *pluginLifecycle) runDueScheduledPlugins(ctx context.Context) {
-	if network.IsOffline() || l.stopping.Load() {
+	if l.stopping.Load() {
 		return
 	}
 	now := time.Now()
 	l.offlineLifecycle.RLock()
 	defer l.offlineLifecycle.RUnlock()
-	if network.IsOffline() || l.stopping.Load() {
+	if l.stopping.Load() {
 		return
 	}
 	for _, i := range l.pluginInstancesSnapshot() {
-		if i.process == nil || pluginInstanceDisabled(i) {
+		if i.process == nil || pluginInstanceDisabled(i) || i.IsOfflineSuspended() {
 			continue
 		}
 		d := i.Metadata.Lifecycle
@@ -184,9 +184,6 @@ func (l *pluginLifecycle) stopHostWatchdog() {
 
 // checkHostsHealth reconciles isolated plugins concurrently so a slow init cannot delay other idle exits.
 func (l *pluginLifecycle) checkHostsHealth(ctx context.Context) {
-	if network.IsOffline() {
-		return
-	}
 	if l.stopCtx != nil {
 		checkCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -208,22 +205,34 @@ func (l *pluginLifecycle) checkHostsHealth(ctx context.Context) {
 			defer workers.Done()
 			l.offlineLifecycle.RLock()
 			defer l.offlineLifecycle.RUnlock()
-			if !network.IsOffline() && !l.stopping.Load() {
+			if !l.stopping.Load() {
 				f()
 			}
 		})
 	}
 	for _, i := range l.pluginInstancesSnapshot() {
-		if i.process != nil {
-			reconcile(func() { l.maintainProcess(ctx, i, pinnedOwners[i.Metadata.Id], now) })
+		if i.process != nil && !i.IsOfflineSuspended() {
+			inst := i
+			reconcile(func() {
+				if !inst.IsOfflineSuspended() {
+					l.maintainProcess(ctx, inst, pinnedOwners[inst.Metadata.Id], now)
+				}
+			})
 		}
 	}
 	for _, pluginHost := range AllHosts {
-		if pool, ok := pluginHost.(*ProcessPool); ok {
-			reconcile(func() { l.maintainStandby(ctx, pool, visible, now) })
+		runtimeName := pluginHost.GetRuntime(ctx)
+		if network.IsOffline() && IsRuntimeSuspendedOffline(runtimeName) {
 			continue
 		}
-		runtimeName := pluginHost.GetRuntime(ctx)
+		if pool, ok := pluginHost.(*ProcessPool); ok {
+			reconcile(func() {
+				if !(network.IsOffline() && IsRuntimeSuspendedOffline(runtimeName)) {
+					l.maintainStandby(ctx, pool, visible, now)
+				}
+			})
+			continue
+		}
 		if runtimeName == PLUGIN_RUNTIME_GO || runtimeName == PLUGIN_RUNTIME_SCRIPT {
 			continue
 		}

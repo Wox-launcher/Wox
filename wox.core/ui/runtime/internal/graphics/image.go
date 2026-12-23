@@ -18,6 +18,7 @@ import (
 
 	_ "image/jpeg"
 	_ "image/png"
+	_ "wox/util/ico"
 )
 
 const (

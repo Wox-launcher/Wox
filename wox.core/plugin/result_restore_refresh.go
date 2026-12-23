@@ -4,7 +4,6 @@ import (
 	"context"
 	"maps"
 	"time"
-	"wox/network"
 	"wox/setting"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -25,7 +24,7 @@ func (m *Manager) ensureSnapshotRefreshStates() *util.HashMap[string, snapshotRe
 
 // isDynamicSnapshotRefreshEligible reports whether an item qualifies for an on-open dynamic refresh without claiming a slot.
 func isDynamicSnapshotRefreshEligible(pluginInstance *Instance, item setting.HomepageItem) bool {
-	if (!item.IsDynamic && !isLegacyDynamicMRUPlugin(pluginInstance)) || item.Hash == "" || pluginInstance == nil || pluginInstance.process == nil || pluginInstance.process.manualStop.Load() || pluginInstance.process.suspended.Load() || network.IsOffline() {
+	if (!item.IsDynamic && !isLegacyDynamicMRUPlugin(pluginInstance)) || item.Hash == "" || pluginInstance == nil || pluginInstance.process == nil || pluginInstance.process.manualStop.Load() || pluginInstance.process.suspended.Load() || pluginInstance.IsOfflineSuspended() {
 		return false
 	}
 	return true

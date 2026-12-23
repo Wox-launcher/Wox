@@ -33,7 +33,7 @@ func (m *Manager) prepareCachedAction(ctx context.Context, sessionID, queryID, r
 		return nil, nil, nil, fmt.Errorf("result cache not found for result id: %s", resultID)
 	}
 	i := cache.PluginInstance
-	if i.Host != nil && network.IsOffline() {
+	if i.IsOfflineSuspended() {
 		return nil, nil, nil, network.ErrOffline
 	}
 	restore := actionID == RestoreDefaultActionID && cache.Result.restoreItem != nil

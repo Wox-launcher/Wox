@@ -319,13 +319,15 @@ func (instance *runtimeTextOverlay) measure(window *woxui.Window, workArea woxui
 	viewportHeight := max(float32(1), contentHeight-copyReserve)
 
 	return runtimeTextLayout{
-		windowSize:       woxui.Size{Width: windowWidth, Height: windowHeight},
-		contentSize:      woxui.Size{Width: contentWidth, Height: contentHeight},
-		titleBarHeight:   titleBarHeight,
-		viewportHeight:   viewportHeight,
-		textWidth:        textWidth,
-		textLayout:       textLayout,
-		scrollable:       textHeight > viewportHeight,
+		windowSize:     woxui.Size{Width: windowWidth, Height: windowHeight},
+		contentSize:    woxui.Size{Width: contentWidth, Height: contentHeight},
+		titleBarHeight: titleBarHeight,
+		viewportHeight: viewportHeight,
+		textWidth:      textWidth,
+		textLayout:     textLayout,
+		// Compare against naturalHeight before padding round-trips can lose a float32 ULP
+		// and falsely mark an unclamped overlay as scrollable.
+		scrollable:       windowHeight < naturalHeight && textHeight > viewportHeight,
 		toastActionWidth: min(actionWidth, contentWidth),
 		toastActionBelow: actionBelow,
 		toastTitleLayout: toastTitleLayout,

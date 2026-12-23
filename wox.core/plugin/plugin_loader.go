@@ -168,7 +168,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 	var loadMu sync.Mutex
 	var loadErrors []error
 	for _, host := range AllHosts {
-		if network.IsOffline() {
+		if network.IsOffline() && IsRuntimeSuspendedOffline(host.GetRuntime(ctx)) {
 			l.startupHotkeysIncomplete.Store(true)
 			for _, metadata := range metaDataList {
 				if strings.EqualFold(metadata.Runtime, string(host.GetRuntime(ctx))) {
@@ -211,7 +211,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 				loadMu.Lock()
 				loadErrors = append(loadErrors, err)
 				loadMu.Unlock()
-				if !network.IsOffline() {
+				if !(network.IsOffline() && IsRuntimeSuspendedOffline(host.GetRuntime(newCtx))) {
 					util.GetLogger().Error(newCtx, fmt.Sprintf("plugin startup failed: runtime=%s error=%s", host.GetRuntime(newCtx), diagnostic.ErrorKind(err)))
 				}
 			}
@@ -234,7 +234,7 @@ func (l *pluginLifecycle) loadUserPlugins(ctx context.Context, wait bool) error 
 			}
 			if pool, ok := host.(*ProcessPool); ok {
 				l.offlineLifecycle.RLock()
-				if !l.stopping.Load() && !network.IsOffline() {
+				if !l.stopping.Load() && !(network.IsOffline() && IsRuntimeSuspendedOffline(pool.GetRuntime(newCtx))) {
 					l.maintainStandby(newCtx, pool, true, time.Now())
 				}
 				l.offlineLifecycle.RUnlock()
@@ -262,7 +262,7 @@ func (l *pluginLifecycle) loadHostPluginLocked(ctx context.Context, host Host, m
 		return context.Canceled
 	}
 	// Installs and reloads must not bypass the startup-only troubleshooting mode.
-	if err := ensureThirdPartyPluginsEnabled(ctx); err != nil {
+	if err := ensureThirdPartyPluginRuntimeAllowed(ctx, ConvertToRuntime(metadata.Runtime)); err != nil {
 		return err
 	}
 	if !supportsPluginPlatform(metadata) {
@@ -399,7 +399,7 @@ func (l *pluginLifecycle) initPlugin(ctx context.Context, instance *Instance) {
 
 // initPluginLocked runs Init while the caller holds the instance lifecycle lock.
 func (l *pluginLifecycle) initPluginLocked(ctx context.Context, instance *Instance) {
-	if network.IsOffline() && instance.Host != nil {
+	if instance.IsOfflineSuspended() {
 		instance.finishInit(false, network.ErrOffline)
 		return
 	}

@@ -67,6 +67,7 @@ type StatPathResult struct {
 // ReadFileOption configures a bounded file read inside an authorized directory.
 type ReadFileOption struct {
 	Path      string `json:"Path"`
+	Offset    int64  `json:"Offset,omitempty"`
 	MaxBytes  int    `json:"MaxBytes,omitempty"`
 	TailBytes int    `json:"TailBytes,omitempty"`
 	Binary    bool   `json:"Binary,omitempty"`
@@ -78,6 +79,8 @@ type ReadFileResult struct {
 	Data             string `json:"Data,omitempty"`
 	DataBase64       string `json:"DataBase64,omitempty"`
 	Size             int64  `json:"Size,omitempty"`
+	NextOffset       int64  `json:"NextOffset,omitempty"`
+	EOF              bool   `json:"EOF,omitempty"`
 	Version          string `json:"Version,omitempty"`
 	ModTimeUnix      int64  `json:"ModTimeUnix,omitempty"`
 	ModTimeUnixMilli int64  `json:"ModTimeUnixMilli,omitempty"`
@@ -547,6 +550,12 @@ func (a *APIImpl) StatPath(ctx context.Context, option StatPathOption) StatPathR
 
 // ReadFile reads a bounded regular file inside this plugin's user-configured directories or transient selection.
 func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileResult {
+	if option.Offset < 0 {
+		return ReadFileResult{ErrMsg: "Offset must not be negative"}
+	}
+	if option.Offset > 0 && option.TailBytes > 0 {
+		return ReadFileResult{ErrMsg: "Offset and TailBytes cannot be used together"}
+	}
 	realPath, info, err := resolveAuthorizedReadPath(ctx, a.pluginInstance, option.Path)
 	if err != nil {
 		return ReadFileResult{ErrMsg: err.Error()}
@@ -563,6 +572,8 @@ func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileR
 
 	var buf []byte
 	truncated := false
+	nextOffset := info.Size()
+	eof := true
 	if option.TailBytes > 0 {
 		tail := option.TailBytes
 		if tail > hardReadFileMaxBytes {
@@ -578,7 +589,17 @@ func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileR
 		if err != nil {
 			return ReadFileResult{ErrMsg: err.Error()}
 		}
+	} else if option.Offset >= info.Size() {
+		// Reading at or past EOF returns an empty chunk with EOF set rather than an error.
+		buf = nil
+		nextOffset = info.Size()
+		eof = true
 	} else {
+		if option.Offset > 0 {
+			if _, seekErr := f.Seek(option.Offset, io.SeekStart); seekErr != nil {
+				return ReadFileResult{ErrMsg: seekErr.Error()}
+			}
+		}
 		limit := option.MaxBytes
 		if limit <= 0 {
 			limit = defaultReadFileMaxBytes
@@ -594,17 +615,21 @@ func (a *APIImpl) ReadFile(ctx context.Context, option ReadFileOption) ReadFileR
 			buf = buf[:limit]
 			truncated = true
 		}
+		nextOffset = option.Offset + int64(len(buf))
+		eof = !truncated
 	}
 
 	res := ReadFileResult{
 		Success:          true,
 		Size:             info.Size(),
+		NextOffset:       nextOffset,
+		EOF:              eof,
 		ModTimeUnix:      info.ModTime().Unix(),
 		ModTimeUnixMilli: info.ModTime().UnixMilli(),
 		Truncated:        truncated,
 	}
-	// Only emit a Version token for complete, untailed reads so callers cannot save a truncated payload against it.
-	if !truncated && option.TailBytes == 0 {
+	// Only emit a Version token for complete reads starting at byte 0 so callers cannot mistake a chunk for the whole file.
+	if !truncated && option.TailBytes == 0 && option.Offset == 0 {
 		sum := sha256.Sum256(buf)
 		res.Version = "sha256:" + hex.EncodeToString(sum[:])
 	}

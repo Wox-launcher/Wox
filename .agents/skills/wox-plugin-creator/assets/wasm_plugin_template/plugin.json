@@ -1,0 +1,20 @@
+{
+  "Id": "{{PluginID}}",
+  "Name": "{{Name}}",
+  "Description": "{{Description}}",
+  "Author": "{{Author}}",
+  "Version": "{{Version}}",
+  "MinWoxVersion": "{{MinWoxVersion}}",
+  "Runtime": "WASM",
+  "Entry": "plugin.wasm",
+  "Icon": "emoji:🧩",
+  "TriggerKeywords": [],
+  "SupportedOS": ["Windows", "Darwin", "Linux"],
+  "Permissions": {
+    "Network": [],
+    "Capabilities": ["clipboard_write"]
+  },
+  "Lifecycle": {
+    "Mode": "on_demand"
+  }
+}

@@ -66,6 +66,22 @@ type viewBox struct {
 	x, y, width, height float64
 }
 
+// svgGradient stores a parsed gradient before href/xlink:href inheritance is resolved.
+type svgGradient struct {
+	id        string
+	isRadial  bool
+	href      string
+	stops     []rasterx.GradStop
+	points    [5]float64
+	hasPoint  [5]bool
+	units     rasterx.GradientUnits
+	hasUnits  bool
+	spread    rasterx.SpreadMethod
+	hasSpread bool
+	matrix    rasterx.Matrix2D
+	hasMatrix bool
+}
+
 // Icon is a parsed SVG document that can be rendered repeatedly at different sizes.
 type Icon struct {
 	viewBox             viewBox
@@ -113,7 +129,8 @@ func parseIcon(reader io.Reader, currentColor color.Color) (*Icon, error) {
 	decoder := xml.NewDecoder(bytes.NewReader(data))
 	defsDepth := 0
 	maskIDs := []string{}
-	var currentGradient *rasterx.Gradient
+	rawGradients := map[string]*svgGradient{}
+	var currentGradient *svgGradient
 
 	for {
 		token, err := decoder.Token()
@@ -156,21 +173,21 @@ func parseIcon(reader io.Reader, currentColor color.Color) (*Icon, error) {
 			case "mask":
 				maskIDs = append(maskIDs, attributes["id"])
 			case "linearGradient":
-				gradient, id, err := readLinearGradient(attributes)
+				gradient, id, err := readLinearGradient(attributes, gradientHref(element.Attr))
 				if err != nil {
 					return nil, err
 				}
 				if id != "" {
-					icon.gradients[id] = gradient
+					rawGradients[id] = gradient
 				}
 				currentGradient = gradient
 			case "radialGradient":
-				gradient, id, err := readRadialGradient(attributes)
+				gradient, id, err := readRadialGradient(attributes, gradientHref(element.Attr))
 				if err != nil {
 					return nil, err
 				}
 				if id != "" {
-					icon.gradients[id] = gradient
+					rawGradients[id] = gradient
 				}
 				currentGradient = gradient
 			case "stop":
@@ -179,7 +196,7 @@ func parseIcon(reader io.Reader, currentColor color.Color) (*Icon, error) {
 					if err != nil {
 						return nil, err
 					}
-					currentGradient.Stops = append(currentGradient.Stops, stop)
+					currentGradient.stops = append(currentGradient.stops, stop)
 				}
 			default:
 				// Mask contents live in <defs>, but they still have to be parsed so
@@ -229,6 +246,8 @@ func parseIcon(reader io.Reader, currentColor color.Color) (*Icon, error) {
 		}
 	}
 
+	// Resolve gradient href chains after parsing so forward references work.
+	icon.gradients = resolveGradients(rawGradients)
 	if icon.viewBox.width <= 0 || icon.viewBox.height <= 0 {
 		return nil, fmt.Errorf("SVG requires a positive viewBox or width and height")
 	}
@@ -627,66 +646,182 @@ func readShape(tag string, attributes map[string]string) (rasterx.Path, bool, er
 	}
 }
 
-func readLinearGradient(attributes map[string]string) (*rasterx.Gradient, string, error) {
-	gradient := &rasterx.Gradient{Points: [5]float64{0, 0, 1, 0, 0}, Matrix: rasterx.Identity}
+// gradientHref extracts the local #id referenced by href or xlink:href.
+// Per SVG 2, an unnamespaced href takes precedence over xlink:href when both are present.
+func gradientHref(attrs []xml.Attr) string {
+	xlinkHref := ""
+	for _, attr := range attrs {
+		if !strings.EqualFold(attr.Name.Local, "href") {
+			continue
+		}
+		value := strings.TrimSpace(attr.Value)
+		if attr.Name.Space == "" {
+			if strings.HasPrefix(value, "#") {
+				return value[1:]
+			}
+			return ""
+		}
+		if xlinkHref == "" {
+			xlinkHref = value
+		}
+	}
+	if strings.HasPrefix(xlinkHref, "#") {
+		return xlinkHref[1:]
+	}
+	return ""
+}
+
+func readLinearGradient(attributes map[string]string, href string) (*svgGradient, string, error) {
+	gradient := &svgGradient{
+		id:     attributes["id"],
+		href:   href,
+		points: [5]float64{0, 0, 1, 0, 0},
+		matrix: rasterx.Identity,
+	}
 	var err error
 	for index, key := range []string{"x1", "y1", "x2", "y2"} {
 		if value := attributes[key]; value != "" {
-			gradient.Points[index], err = parseFraction(value)
+			gradient.points[index], err = parseFraction(value)
 			if err != nil {
 				return nil, "", err
 			}
+			gradient.hasPoint[index] = true
 		}
 	}
 	if err := applyGradientAttributes(gradient, attributes); err != nil {
 		return nil, "", err
 	}
-	return gradient, attributes["id"], nil
+	return gradient, gradient.id, nil
 }
 
-func readRadialGradient(attributes map[string]string) (*rasterx.Gradient, string, error) {
-	gradient := &rasterx.Gradient{Points: [5]float64{0.5, 0.5, 0.5, 0.5, 0.5}, Matrix: rasterx.Identity, IsRadial: true}
+func readRadialGradient(attributes map[string]string, href string) (*svgGradient, string, error) {
+	gradient := &svgGradient{
+		id:       attributes["id"],
+		href:     href,
+		isRadial: true,
+		points:   [5]float64{0.5, 0.5, 0.5, 0.5, 0.5},
+		matrix:   rasterx.Identity,
+	}
 	var err error
 	for index, key := range []string{"cx", "cy", "fx", "fy", "r"} {
 		if value := attributes[key]; value != "" {
-			gradient.Points[index], err = parseFraction(value)
+			gradient.points[index], err = parseFraction(value)
 			if err != nil {
 				return nil, "", err
 			}
+			gradient.hasPoint[index] = true
 		}
-	}
-	if attributes["fx"] == "" {
-		gradient.Points[2] = gradient.Points[0]
-	}
-	if attributes["fy"] == "" {
-		gradient.Points[3] = gradient.Points[1]
 	}
 	if err := applyGradientAttributes(gradient, attributes); err != nil {
 		return nil, "", err
 	}
-	return gradient, attributes["id"], nil
+	return gradient, gradient.id, nil
 }
 
-func applyGradientAttributes(gradient *rasterx.Gradient, attributes map[string]string) error {
-	if strings.EqualFold(attributes["gradientunits"], "userSpaceOnUse") {
-		gradient.Units = rasterx.UserSpaceOnUse
+func applyGradientAttributes(gradient *svgGradient, attributes map[string]string) error {
+	if value := attributes["gradientunits"]; value != "" {
+		gradient.hasUnits = true
+		if strings.EqualFold(value, "userSpaceOnUse") {
+			gradient.units = rasterx.UserSpaceOnUse
+		} else {
+			gradient.units = rasterx.ObjectBoundingBox
+		}
 	}
-	switch strings.ToLower(attributes["spreadmethod"]) {
-	case "reflect":
-		gradient.Spread = rasterx.ReflectSpread
-	case "repeat":
-		gradient.Spread = rasterx.RepeatSpread
-	default:
-		gradient.Spread = rasterx.PadSpread
+	if value := attributes["spreadmethod"]; value != "" {
+		gradient.hasSpread = true
+		switch strings.ToLower(value) {
+		case "reflect":
+			gradient.spread = rasterx.ReflectSpread
+		case "repeat":
+			gradient.spread = rasterx.RepeatSpread
+		default:
+			gradient.spread = rasterx.PadSpread
+		}
 	}
 	if value := attributes["gradienttransform"]; value != "" {
 		matrix, err := parseTransform(rasterx.Identity, value)
 		if err != nil {
 			return err
 		}
-		gradient.Matrix = matrix
+		gradient.matrix = matrix
+		gradient.hasMatrix = true
 	}
 	return nil
+}
+
+// resolveGradients expands href/xlink:href inheritance chains for all parsed gradients.
+func resolveGradients(raw map[string]*svgGradient) map[string]*rasterx.Gradient {
+	resolved := make(map[string]*rasterx.Gradient, len(raw))
+	for id, source := range raw {
+		resolved[id] = resolveGradient(source, raw)
+	}
+	return resolved
+}
+
+// resolveGradient flattens one gradient's inheritance chain with cycle protection.
+func resolveGradient(source *svgGradient, raw map[string]*svgGradient) *rasterx.Gradient {
+	points := source.points
+	hasPoint := source.hasPoint
+	units := source.units
+	hasUnits := source.hasUnits
+	spread := source.spread
+	hasSpread := source.hasSpread
+	matrix := source.matrix
+	hasMatrix := source.hasMatrix
+	stops := append([]rasterx.GradStop(nil), source.stops...)
+
+	visited := map[string]bool{source.id: true}
+	for nextID := source.href; nextID != "" && !visited[nextID]; {
+		ancestor := raw[nextID]
+		if ancestor == nil {
+			break
+		}
+		visited[nextID] = true
+		if len(stops) == 0 && len(ancestor.stops) > 0 {
+			stops = append([]rasterx.GradStop(nil), ancestor.stops...)
+		}
+		if !hasUnits && ancestor.hasUnits {
+			units = ancestor.units
+			hasUnits = true
+		}
+		if !hasSpread && ancestor.hasSpread {
+			spread = ancestor.spread
+			hasSpread = true
+		}
+		if !hasMatrix && ancestor.hasMatrix {
+			matrix = ancestor.matrix
+			hasMatrix = true
+		}
+		// Only inherit geometry points from gradients of the same type.
+		if ancestor.isRadial == source.isRadial {
+			for i := 0; i < 5; i++ {
+				if !hasPoint[i] && ancestor.hasPoint[i] {
+					points[i] = ancestor.points[i]
+					hasPoint[i] = true
+				}
+			}
+		}
+		nextID = ancestor.href
+	}
+
+	if source.isRadial {
+		// Default focal point to the resolved center rather than the raw pre-inheritance center.
+		if !hasPoint[2] {
+			points[2] = points[0]
+		}
+		if !hasPoint[3] {
+			points[3] = points[1]
+		}
+	}
+
+	return &rasterx.Gradient{
+		Points:   points,
+		Stops:    stops,
+		Matrix:   matrix,
+		Spread:   spread,
+		Units:    units,
+		IsRadial: source.isRadial,
+	}
 }
 
 func readGradientStop(attributes map[string]string) (rasterx.GradStop, error) {

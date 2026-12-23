@@ -54,6 +54,20 @@ func (w *IPCHost) handleCopy(ctx context.Context, pluginInstance *plugin.Instanc
 	return "", nil
 }
 
+// handleGetClipboardRevision returns an opaque monotonic clipboard revision token.
+func (w *IPCHost) handleGetClipboardRevision(ctx context.Context, pluginInstance *plugin.Instance, _ JsonRpcRequest) (any, error) {
+	return pluginInstance.API.GetClipboardRevision(ctx, plugin.GetClipboardRevisionOption{}), nil
+}
+
+// handleCopyIfUnchanged conditionally writes text or an image if the clipboard revision matches.
+func (w *IPCHost) handleCopyIfUnchanged(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.CopyIfUnchangedOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, fmt.Errorf("invalid copyIfUnchanged option: %w", err)
+	}
+	return pluginInstance.API.CopyIfUnchanged(ctx, option), nil
+}
+
 // handlePaste decodes text or image content sent by the plugin.
 func (w *IPCHost) handlePaste(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.PasteOption

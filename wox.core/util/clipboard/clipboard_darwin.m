@@ -14,6 +14,33 @@ long long GetClipboardChangeCount() {
     }
 }
 
+// GetAppDisplayName returns the localized display name of an app bundle without a trailing ".app".
+char* GetAppDisplayName(const char *path) {
+    if (path == NULL) {
+        return NULL;
+    }
+    @autoreleasepool {
+        @try {
+            NSString *nsPath = [NSString stringWithUTF8String:path];
+            if (nsPath == nil || [nsPath length] == 0) {
+                return NULL;
+            }
+            NSString *name = [[NSFileManager defaultManager] displayNameAtPath:nsPath];
+            if (name == nil || [name length] == 0) {
+                return NULL;
+            }
+            if ([name hasSuffix:@".app"]) {
+                name = [name substringToIndex:[name length] - 4];
+            }
+            const char *utf8 = [name UTF8String];
+            return utf8 != NULL ? strdup(utf8) : NULL;
+        }
+        @catch (NSException *exception) {
+            return NULL;
+        }
+    }
+}
+
 _Bool hasClipboardChanged() {
     @autoreleasepool {
         NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
@@ -25,6 +52,32 @@ _Bool hasClipboardChanged() {
         }
 
         return 0;
+    }
+}
+
+// IsClipboardSensitive reports whether the general pasteboard carries macOS
+// concealed or transient markers without reading promised item payloads.
+_Bool IsClipboardSensitive() {
+    @autoreleasepool {
+        @try {
+            NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
+            NSArray<NSPasteboardType> *sensitiveTypes = @[
+                @"org.nspasteboard.ConcealedType",
+                @"org.nspasteboard.TransientType",
+            ];
+            if ([pasteboard availableTypeFromArray:sensitiveTypes] != nil) {
+                return 1;
+            }
+            for (NSPasteboardItem *item in [pasteboard pasteboardItems]) {
+                if ([item availableTypeFromArray:sensitiveTypes] != nil) {
+                    return 1;
+                }
+            }
+            return 0;
+        }
+        @catch (NSException *exception) {
+            return 0;
+        }
     }
 }
 

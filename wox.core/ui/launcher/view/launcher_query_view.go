@@ -184,6 +184,7 @@ type LauncherHeaderProps struct {
 	RefinementWidth   float32
 	Attention         woxwidget.Widget
 	AttentionWidth    float32
+	OfflineIndicator  woxwidget.Widget
 	MediaIndicator    woxwidget.Widget
 	StatusTags        []LauncherStatusTag
 	Glance            woxwidget.Widget
@@ -260,6 +261,7 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 	}
 	var accessories []woxwidget.Widget
 	for _, slot := range []woxwidget.Align{
+		{Width: scaledLauncherSize(OfflineIndicatorSize, props.DensityScale), Child: props.OfflineIndicator},
 		{Width: props.AttentionWidth, Child: props.Attention},
 		{Width: scaledLauncherSize(MediaIndicatorSize, props.DensityScale), Child: props.MediaIndicator},
 		{Width: props.GlanceWidth, Child: props.Glance},

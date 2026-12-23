@@ -2,7 +2,7 @@
 //   "Id": "{{.PluginID}}",
 //   "Name": "{{.Name}}",
 //   "Author": "{{.Author}}",
-//   "Version": "1.0.0",
+//   "Version": "{{.Version}}",
 //   "MinWoxVersion": "{{.MinWoxVersion}}",
 //   "Runtime": "{{.Runtime}}",
 //   "Description": "{{.Description}}",
@@ -18,8 +18,9 @@
  * Query and action calls reuse that host process; they do not start a
  * new Node process.
  *
- * Do not import @wox-launcher/wox-plugin. Use params.API for the full
- * Public API, and object literals for images and results.
+ * The host injects @wox-launcher/wox-plugin for CommonJS require()
+ * (for example, const { createWoxView } = require("@wox-launcher/wox-plugin")),
+ * alongside params.API for the full Public API.
  *
  * First version does not support ESM, TypeScript, npm dependencies, or
  * relative image paths. Use a packaged .wox SDK plugin for those.

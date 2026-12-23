@@ -161,14 +161,22 @@ only. The in-tree guest tests exercise serialization and callback lifetimes.
 | --- | --- | --- |
 | To Core | Compatibility entry, use the typed setting writer | `SaveSetting` |
 | To Core | Folder paths unavailable in the sandbox | `GetCacheFolder`, `GetDataFolder` |
-| To Core | No typed Rust query or metadata API yet | `GetPluginInfo`, `GetTriggerKeywords`, `GetUpdatableResult`, `PushResults`, `RegisterQueryCommands`, `RegisterTriggerKeyword`, `RemoveResult`, `UnregisterTriggerKeyword` |
-| To Core | No typed Rust consumer API yet | `InvokePluginTool`, `ListPluginTools` |
-| To Core | No typed Rust system API yet | `GetOSPermissionStatus`, `RequestOSPermission`, `Screenshot` |
-| To Core | No Rust subscription yet | `OnDragOut`, `OnGetDynamicSetting` |
-| To guest | No Rust callback yet | `onDragOut`, `onGetDynamicSetting` |
+| To Core | Deprecated, declare Commands in plugin.json | `RegisterQueryCommands` |
 | To guest | Rust supports toolbar display only | `retireToolbarSnapshot`, `toolbarMsgAction` |
 
 ### Runtime contracts
+
+The [Rust SDK guide](../../../wox.plugin.rust/README.md) covers the typed calls and manifest permissions.
+`TestWasmSDK` integration cases exercise the compiled Rust fixture through both ABI directions.
+Drag listeners stay registered across events. AI streams use a generation-bound callback and
+outlive the initiating guest call. Host shutdown cancels the stream. The SDK drops the callback
+on `finished` or `error`. Local image paths and file attachments cannot be resolved by a provider
+on behalf of a sandboxed plugin.
+
+A user-selected Glance can wake an idle WASM plugin. Core sends `glance` with the requested
+IDs and refresh reason. An optional action routes through `glanceAction` by stable ID and
+context data. Only the click is interactive. The plugin can request a refresh with `RefreshGlance`.
+
 
 The WASM PR workflow builds the Rust fixture and runs `TestRustToastActionContract`
 against the Go host. `ShowToastMsgOption::with_action` registers one callback

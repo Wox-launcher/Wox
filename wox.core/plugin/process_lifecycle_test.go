@@ -578,3 +578,42 @@ func TestTrackProcessActivityWithReasonPinReasons(t *testing.T) {
 	releaseGeneric()
 	require.Empty(t, inst.ProcessStatus().PinReasons)
 }
+
+func TestReviewInstalledProcessDefaultChoices(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
+	m := newManager()
+	scheduled := &Instance{
+		Metadata: Metadata{
+			Id:        "sched-review",
+			Name:      "Scheduled Plugin",
+			Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 600, Reason: "Refresh cache"},
+		},
+		process: newProcessLifecycleWithDB("sched-review", db),
+	}
+	background := &Instance{
+		Metadata: Metadata{
+			Id:        "bg-review",
+			Name:      "Background Plugin",
+			Lifecycle: &LifecycleDeclaration{Mode: LifecycleBackground, Reason: "Stay resident"},
+		},
+		process: newProcessLifecycleWithDB("bg-review", db),
+	}
+	m.lifecycle.appendPluginInstance(scheduled)
+	m.lifecycle.appendPluginInstance(background)
+
+	var seen []ProcessReviewItem
+	SetProcessReviewPresenter(func(_ context.Context, items []ProcessReviewItem) ([]bool, error) {
+		seen = append(seen, items...)
+		return nil, nil
+	})
+	t.Cleanup(func() { SetProcessReviewPresenter(nil) })
+
+	m.reviewInstalledProcess(t.Context(), scheduled.Metadata.Id)
+	m.reviewInstalledProcess(t.Context(), background.Metadata.Id)
+
+	require.Len(t, seen, 2)
+	require.Equal(t, PermissionScheduled, seen[0].Permission)
+	require.True(t, seen[0].Allowed)
+	require.Equal(t, PermissionBackground, seen[1].Permission)
+	require.False(t, seen[1].Allowed)
+}

@@ -1540,3 +1540,321 @@ func TestQueryHotkeyHidePreviewTagsPersistsAndPreservesPreviewPreset(t *testing.
 		t.Fatal("silent execution combined with HidePreviewTags must infer custom preset")
 	}
 }
+
+func TestCachedFormTableRowsReusesDecodedSliceAndProtectsAgainstMCPMutation(t *testing.T) {
+	controller := &formTableController{}
+	raw := `[{"Name":"demo","Tools":["old"]}]`
+	first, err := controller.cachedFormTableRows(raw)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first decode = %v, %v", first, err)
+	}
+	second, err := controller.cachedFormTableRows(raw)
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second decode = %v, %v", second, err)
+	}
+	if &first[0] != &second[0] {
+		t.Fatal("expected cachedFormTableRows to return the cached slice for identical JSON")
+	}
+
+	definition := formDefinition{Value: formDefinitionValue{Key: "AIMCPServers"}}
+	columns := []formTableColumn{{Key: "Tools", Type: "aiMCPServerTools"}}
+	controller.formTableViewRowsWithIconMode(definition, columns, second, woxcomponent.ControlTheme{}, 1, false)
+	if tools, ok := first[0]["Tools"].([]any); !ok || len(tools) != 1 || tools[0] != "old" {
+		t.Fatalf("cached row was mutated: %#v", first[0]["Tools"])
+	}
+}
+
+func TestDecodeFormTableWoxImageSupportsMapStringAndStruct(t *testing.T) {
+	img, ok := decodeFormTableWoxImage(map[string]any{"ImageType": "base64", "ImageData": "data:image/png;base64,abc"})
+	if !ok || img.ImageType != "base64" || img.ImageData != "data:image/png;base64,abc" {
+		t.Fatalf("map decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage(map[string]any{"imagetype": "emoji", "imagedata": "🔍"})
+	if !ok || img.ImageType != "emoji" || img.ImageData != "🔍" {
+		t.Fatalf("case-insensitive map decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage("emoji:🤖")
+	if !ok || img.ImageType != "emoji" || img.ImageData != "🤖" {
+		t.Fatalf("string decode = %+v, %v", img, ok)
+	}
+	img, ok = decodeFormTableWoxImage(woxImage{ImageType: "svg", ImageData: "<svg/>"})
+	if !ok || img.ImageType != "svg" || img.ImageData != "<svg/>" {
+		t.Fatalf("struct decode = %+v, %v", img, ok)
+	}
+	if _, ok := decodeFormTableWoxImage(""); ok {
+		t.Fatal("empty string should not decode as an image")
+	}
+}
+
+func TestFormTableFieldPropsDefersIconsForScrollableTables(t *testing.T) {
+	calls := 0
+	app := bindTestApp(&App{
+		language: languageCatalog{translations: map[string]string{}},
+	})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image {
+		return nil
+	}
+	app.formTables.imageForSurface = func(source woxImage, size int, background woxui.Color) *woxui.Image {
+		calls++
+		return &woxui.Image{Width: 1, Height: 1}
+	}
+	app.formTables.imageForSurfaceWithKey = nil
+	definition := formDefinition{
+		Type: "table",
+		Value: formDefinitionValue{
+			Key: "webSearches",
+			Columns: []formTableColumn{
+				{Key: "Icon", Type: "woxImage", Width: 40},
+				{Key: "Title", Type: "text"},
+			},
+		},
+	}
+	raw := `[{"Icon":{"ImageType":"emoji","ImageData":"🔍"},"Title":"One"},{"Icon":{"ImageType":"emoji","ImageData":"🌐"},"Title":"Two"}]`
+	form := newFormFieldsState([]formDefinition{definition}, map[string]string{"webSearches": raw}, true)
+	fields := snapshotFormFieldsLocked(&form)
+	props := app.formTables.formTableFieldProps(fields, formFieldCallbacks{idPrefix: "plugin-settings", imageScale: 1}, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	if calls != 0 {
+		t.Fatalf("imageForSurface called %d times eagerly for scrollable table, want 0", calls)
+	}
+	if props.Rows[0].Cells[0].Icon != nil || props.Rows[0].Cells[0].ResolveIcon == nil {
+		t.Fatalf("row 0 icon cell = %+v, want deferred ResolveIcon", props.Rows[0].Cells[0])
+	}
+	if got := props.Rows[0].Cells[0].ResolveIcon(); got == nil || calls != 1 {
+		t.Fatalf("ResolveIcon() = %v, calls = %d, want non-nil image and 1 call", got, calls)
+	}
+}
+
+func TestFormTableWoxImageCellOmitsBase64FromSearchTextAndReusesCachedKey(t *testing.T) {
+	var seenKeys []string
+	app := bindTestApp(&App{
+		language: languageCatalog{translations: map[string]string{}},
+	})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image {
+		return nil
+	}
+	app.formTables.imageForSurfaceWithKey = func(source woxImage, baseKey string, size int, background woxui.Color) *woxui.Image {
+		seenKeys = append(seenKeys, baseKey)
+		return &woxui.Image{Width: 1, Height: 1}
+	}
+	definition := formDefinition{
+		Type: "table",
+		Value: formDefinitionValue{
+			Key: "webSearches",
+			Columns: []formTableColumn{
+				{Key: "Icon", Type: "woxImage", Width: 40},
+				{Key: "Title", Type: "text"},
+			},
+		},
+	}
+	raw := `[{"Icon":{"ImageType":"base64","ImageData":"data:image/png;base64,iVBORw0KGgo="},"Title":"Google"}]`
+	form := newFormFieldsState([]formDefinition{definition}, map[string]string{"webSearches": raw}, true)
+	fields := snapshotFormFieldsLocked(&form)
+	callbacks := formFieldCallbacks{idPrefix: "plugin-settings", imageScale: 1}
+
+	props1 := app.formTables.formTableFieldProps(fields, callbacks, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	iconCell := props1.Rows[0].Cells[0]
+	if iconCell.Text != "" || iconCell.SearchText != "" {
+		t.Fatalf("woxImage cell leaked text/searchText: Text=%q SearchText=%q", iconCell.Text, iconCell.SearchText)
+	}
+	if iconCell.ResolveIcon() == nil {
+		t.Fatal("expected resolved icon")
+	}
+
+	props2 := app.formTables.formTableFieldProps(fields, callbacks, woxcomponent.ControlTheme{}, 0, definition, 640, 0)
+	if props2.Rows[0].Cells[0].ResolveIcon() == nil {
+		t.Fatal("expected resolved icon on second frame")
+	}
+	wantKey := imageKey(woxImage{ImageType: "base64", ImageData: "data:image/png;base64,iVBORw0KGgo="})
+	if len(seenKeys) != 2 || seenKeys[0] != wantKey || seenKeys[1] != wantKey {
+		t.Fatalf("seenKeys = %v, want [%q %q]", seenKeys, wantKey, wantKey)
+	}
+	entry := app.formTables.cachedFormTableEntry(raw)
+	if got := entry.imageKeys[formTableCellKey{row: 0, col: "Icon"}]; got != wantKey {
+		t.Fatalf("cached image key = %q, want %q", got, wantKey)
+	}
+}
+
+func TestFormTableOptionalAndRequiredWoxImageColumns(t *testing.T) {
+	t.Run("optional column defaults empty, round-trips, and clears", func(t *testing.T) {
+		optionalDef := formDefinition{
+			Type: "table",
+			Value: formDefinitionValue{
+				Key: "webSearches",
+				Columns: []formTableColumn{
+					{Key: "Icon", Label: "Icon", Type: "woxImage"},
+					{Key: "Title", Label: "Title", Type: "text"},
+				},
+			},
+		}
+		fields, _ := formTableRowFields(optionalDef, map[string]any{})
+		if got := fields.values["Icon"]; got != "" {
+			t.Fatalf("optional woxImage default = %q, want empty", got)
+		}
+		if errs := validateFormTableRow(optionalDef, &fields, nil, -1); errs != nil {
+			t.Fatalf("optional empty woxImage failed validation: %v", errs)
+		}
+		row := formTableRowFromFields(optionalDef, &fields, map[string]any{})
+		iconMap, ok := row["Icon"].(map[string]any)
+		if !ok || iconMap["ImageType"] != "" || iconMap["ImageData"] != "" {
+			t.Fatalf("saved empty woxImage = %#v, want empty ImageType/ImageData", row["Icon"])
+		}
+		if got := formTableColumnValue(optionalDef.Value.Columns[0], row); got != "" {
+			t.Fatalf("reloaded empty woxImage = %q, want empty", got)
+		}
+
+		placeholder := &woxui.Image{Width: 28, Height: 28}
+		app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
+			"ui_image_editor_clear": "Clear",
+		}}})
+		app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image {
+			return placeholder
+		}
+		app.formTables.imageForSurface = func(woxImage, int, woxui.Color) *woxui.Image {
+			return nil
+		}
+		app.formTables.settingsEditor = &formTableEditorState{
+			definition: optionalDef,
+			rowForm:    &fields,
+		}
+
+		emptyWidget := app.formTables.buildFormTableRowField(snapshotFormFieldsLocked(&fields), formFieldCallbacks{imageScale: 1}, woxcomponent.ControlTheme{}, 0, fields.definitions[0], 400, 100, "")
+		if !formTableWidgetContainsImage(emptyWidget, placeholder) {
+			t.Fatal("empty optional woxImage field should render placeholder image")
+		}
+		if formTableWidgetHasGestureID(emptyWidget, "form-table-row-field-0-clear") {
+			t.Fatal("empty optional woxImage field must not render Clear button")
+		}
+
+		fields.values["Icon"] = "🔍"
+		setWidget := app.formTables.buildFormTableRowField(snapshotFormFieldsLocked(&fields), formFieldCallbacks{imageScale: 1}, woxcomponent.ControlTheme{}, 0, fields.definitions[0], 400, 100, "")
+		if !formTableWidgetHasGestureID(setWidget, "form-table-row-field-0-clear") {
+			t.Fatal("non-empty optional woxImage field should render Clear button")
+		}
+		app.formTables.clearFormTableRowImage(0)
+		if got := fields.values["Icon"]; got != "" {
+			t.Fatalf("after clearFormTableRowImage = %q, want empty", got)
+		}
+	})
+
+	t.Run("required column defaults empty, rejects empty, and ignores clear", func(t *testing.T) {
+		requiredDef := formDefinition{
+			Type: "table",
+			Value: formDefinitionValue{
+				Key: "TrayQueries",
+				Columns: []formTableColumn{
+					{Key: "Icon", Label: "Icon", Type: "woxImage", Validators: []formValidator{{Type: "not_empty"}}},
+					{Key: "Query", Label: "Query", Type: "text"},
+				},
+			},
+		}
+		fields, _ := formTableRowFields(requiredDef, map[string]any{})
+		if got := fields.values["Icon"]; got != "" {
+			t.Fatalf("required woxImage default = %q, want empty", got)
+		}
+		if errs := validateFormTableRow(requiredDef, &fields, nil, -1); errs["Icon"] != "i18n:ui_validator_value_can_not_be_empty" {
+			t.Fatalf("required empty woxImage error = %q, want i18n:ui_validator_value_can_not_be_empty", errs["Icon"])
+		}
+
+		fields.values["Icon"] = "📋"
+		app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
+			"ui_image_editor_clear": "Clear",
+		}}})
+		app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+		app.formTables.imageForSurface = func(woxImage, int, woxui.Color) *woxui.Image { return nil }
+		app.formTables.settingsEditor = &formTableEditorState{
+			definition: requiredDef,
+			rowForm:    &fields,
+		}
+		widget := app.formTables.buildFormTableRowField(snapshotFormFieldsLocked(&fields), formFieldCallbacks{imageScale: 1}, woxcomponent.ControlTheme{}, 0, fields.definitions[0], 400, 100, "")
+		if formTableWidgetHasGestureID(widget, "form-table-row-field-0-clear") {
+			t.Fatal("required woxImage field must not render Clear button")
+		}
+		app.formTables.clearFormTableRowImage(0)
+		if got := fields.values["Icon"]; got != "📋" {
+			t.Fatalf("clearFormTableRowImage modified required icon to %q, want 📋", got)
+		}
+	})
+}
+
+func formTableWidgetContainsImage(widget woxwidget.Widget, target *woxui.Image) bool {
+	if widget == nil || target == nil {
+		return false
+	}
+	switch node := widget.(type) {
+	case woxwidget.Image:
+		return node.Source == target
+	case woxwidget.Container:
+		return formTableWidgetContainsImage(node.Child, target)
+	case woxwidget.Align:
+		return formTableWidgetContainsImage(node.Child, target)
+	case woxwidget.Semantics:
+		return formTableWidgetContainsImage(node.Child, target)
+	case woxwidget.Flex:
+		for _, child := range node.Children {
+			if formTableWidgetContainsImage(child, target) {
+				return true
+			}
+		}
+	case woxwidget.Wrap:
+		for _, child := range node.Children {
+			if formTableWidgetContainsImage(child, target) {
+				return true
+			}
+		}
+	case woxwidget.Stack:
+		for _, child := range node.Children {
+			if formTableWidgetContainsImage(child.Child, target) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func formTableWidgetHasGestureID(widget woxwidget.Widget, target string) bool {
+	if widget == nil {
+		return false
+	}
+	switch node := widget.(type) {
+	case woxwidget.Gesture:
+		if node.ID == target {
+			return true
+		}
+		return formTableWidgetHasGestureID(node.Child, target)
+	case woxwidget.Semantics:
+		if node.AutomationID == target {
+			return true
+		}
+		return formTableWidgetHasGestureID(node.Child, target)
+	case woxwidget.Container:
+		return formTableWidgetHasGestureID(node.Child, target)
+	case woxwidget.Align:
+		return formTableWidgetHasGestureID(node.Child, target)
+	case woxwidget.Focusable:
+		if node.Key == woxwidget.Key(target) {
+			return true
+		}
+		return formTableWidgetHasGestureID(node.Child, target)
+	case woxwidget.Stateful:
+		return node.Key == woxwidget.Key(target)
+	case woxwidget.Flex:
+		for _, child := range node.Children {
+			if formTableWidgetHasGestureID(child, target) {
+				return true
+			}
+		}
+	case woxwidget.Wrap:
+		for _, child := range node.Children {
+			if formTableWidgetHasGestureID(child, target) {
+				return true
+			}
+		}
+	case woxwidget.Stack:
+		for _, child := range node.Children {
+			if formTableWidgetHasGestureID(child.Child, target) {
+				return true
+			}
+		}
+	}
+	return false
+}

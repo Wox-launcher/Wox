@@ -75,6 +75,37 @@ func TestPortalOwnTextReachesWatcher(t *testing.T) {
 	}
 }
 
+func TestPortalSensitiveMimeType(t *testing.T) {
+	installOwnedPortalSelection(t, ClipboardTypeText, portalMimeTextUTF8, []byte("normal"))
+	linuxClipboardPortal.signals <- &dbus.Signal{
+		Name: portalSelectionOwnerChangedSignal,
+		Body: []any{linuxClipboardPortal.sessionPath, map[string]dbus.Variant{
+			"session_is_owner": dbus.MakeVariant(false),
+			"mime_types":       dbus.MakeVariant([]string{portalMimeTextUTF8, linuxSensitiveMimeType}),
+		}},
+	}
+	if !portalIsChanged() {
+		t.Fatal("expected sensitive owner change to be reported")
+	}
+	if !portalIsSensitive() {
+		t.Fatal("expected portalIsSensitive to report true for x-kde-passwordManagerHint")
+	}
+
+	linuxClipboardPortal.signals <- &dbus.Signal{
+		Name: portalSelectionOwnerChangedSignal,
+		Body: []any{linuxClipboardPortal.sessionPath, map[string]dbus.Variant{
+			"session_is_owner": dbus.MakeVariant(false),
+			"mime_types":       dbus.MakeVariant([]string{portalMimeTextUTF8}),
+		}},
+	}
+	if !portalIsChanged() {
+		t.Fatal("expected non-sensitive owner change to be reported")
+	}
+	if portalIsSensitive() {
+		t.Fatal("expected portalIsSensitive to reset to false after non-sensitive offer")
+	}
+}
+
 // TestPortalReadsOwnFiles checks that owned URI-list bytes pass through normal file decoding.
 func TestPortalReadsOwnFiles(t *testing.T) {
 	installOwnedPortalSelection(t, ClipboardTypeFile, portalMimeURIList, []byte("file:///tmp/a%20b.txt\r\nfile:///tmp/c.txt\r\n"))

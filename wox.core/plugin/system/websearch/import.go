@@ -46,7 +46,7 @@ func (r *WebSearchPlugin) ImportSearches(ctx context.Context, items []ImportedSe
 		if link == "" {
 			continue
 		}
-		icons[index] = r.indexWebSearchIcon(ctx, webSearch{Urls: []string{link}})
+		icons[index], _ = r.indexWebSearchIcon(ctx, webSearch{Urls: []string{link}})
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -101,7 +101,15 @@ func (r *WebSearchPlugin) importOneSearch(ctx context.Context, item ImportedSear
 		}
 		return ImportedSearchResult{Status: importStatusConflict, ErrorCode: "conflict"}, changed
 	}
-	registered := r.api.RegisterTriggerKeyword(ctx, plugin.RegisterTriggerKeywordOption{Keyword: keyword})
+	option := plugin.RegisterTriggerKeywordOption{
+		Keyword:     keyword,
+		Description: webSearchTriggerDescription(candidate.Title),
+	}
+	if !candidate.Icon.IsEmpty() {
+		iconCopy := candidate.Icon
+		option.Icon = &iconCopy
+	}
+	registered := r.api.RegisterTriggerKeyword(ctx, option)
 	if !registered.Success {
 		return ImportedSearchResult{Status: importStatusFailed, ErrorCode: "keyword_taken"}, changed
 	}

@@ -1,4 +1,4 @@
-package websiteicon
+package ico
 
 import (
 	"bytes"
@@ -8,10 +8,17 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"sort"
 )
 
+const maxICOBytes = 16 << 20
+
 var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+
+func init() {
+	image.RegisterFormat("ico", "\x00\x00\x01\x00", Decode, DecodeConfig)
+}
 
 type icoEntry struct {
 	width    int
@@ -21,8 +28,8 @@ type icoEntry struct {
 	offset   int
 }
 
-// isICO reports whether data starts with a valid Windows ICO directory header.
-func isICO(data []byte) bool {
+// IsICO reports whether data starts with a valid Windows ICO directory header.
+func IsICO(data []byte) bool {
 	if len(data) < 6 {
 		return false
 	}
@@ -32,50 +39,57 @@ func isICO(data []byte) bool {
 	return reserved == 0 && imgType == 1 && count > 0 && len(data) >= 6+count*16
 }
 
-// decodeICO decodes the highest-resolution valid icon image from an ICO container.
-func decodeICO(data []byte) (image.Image, error) {
-	if !isICO(data) {
+// Decode reads an ICO stream up to maxICOBytes and decodes its highest-resolution valid entry.
+func Decode(r io.Reader) (image.Image, error) {
+	data, err := io.ReadAll(io.LimitReader(r, maxICOBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxICOBytes {
+		return nil, fmt.Errorf("ICO exceeds %d bytes", maxICOBytes)
+	}
+	return DecodeBytes(data)
+}
+
+// DecodeConfig returns the dimensions and color model of the highest-resolution valid ICO entry.
+func DecodeConfig(r io.Reader) (image.Config, error) {
+	var header [6]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return image.Config{}, err
+	}
+	reserved := binary.LittleEndian.Uint16(header[0:2])
+	imgType := binary.LittleEndian.Uint16(header[2:4])
+	count := int(binary.LittleEndian.Uint16(header[4:6]))
+	if reserved != 0 || imgType != 1 || count <= 0 {
+		return image.Config{}, errors.New("invalid ICO header")
+	}
+
+	dir := make([]byte, count*16)
+	if _, err := io.ReadFull(r, dir); err != nil {
+		return image.Config{}, err
+	}
+	entries := parseICOEntries(dir, count, -1)
+	if len(entries) == 0 {
+		return image.Config{}, errors.New("ICO contains no valid image entries")
+	}
+	return image.Config{
+		ColorModel: color.NRGBAModel,
+		Width:      entries[0].width,
+		Height:     entries[0].height,
+	}, nil
+}
+
+// DecodeBytes decodes the highest-resolution valid icon image from an ICO container.
+func DecodeBytes(data []byte) (image.Image, error) {
+	if !IsICO(data) {
 		return nil, errors.New("invalid ICO header")
 	}
 
 	count := int(binary.LittleEndian.Uint16(data[4:6]))
-	entries := make([]icoEntry, 0, count)
-	for i := 0; i < count; i++ {
-		off := 6 + i*16
-		w := int(data[off])
-		if w == 0 {
-			w = 256
-		}
-		h := int(data[off+1])
-		if h == 0 {
-			h = 256
-		}
-		bitCount := int(binary.LittleEndian.Uint16(data[off+6 : off+8]))
-		size := int(binary.LittleEndian.Uint32(data[off+8 : off+12]))
-		imgOffset := int(binary.LittleEndian.Uint32(data[off+12 : off+16]))
-		if size <= 0 || imgOffset < 6+count*16 || uint64(imgOffset)+uint64(size) > uint64(len(data)) {
-			continue
-		}
-		entries = append(entries, icoEntry{
-			width:    w,
-			height:   h,
-			bitCount: bitCount,
-			size:     size,
-			offset:   imgOffset,
-		})
-	}
+	entries := parseICOEntries(data[6:6+count*16], count, len(data))
 	if len(entries) == 0 {
 		return nil, errors.New("ICO contains no valid image entries")
 	}
-
-	sort.SliceStable(entries, func(i, j int) bool {
-		areaI := entries[i].width * entries[i].height
-		areaJ := entries[j].width * entries[j].height
-		if areaI != areaJ {
-			return areaI > areaJ
-		}
-		return entries[i].bitCount > entries[j].bitCount
-	})
 
 	var lastErr error
 	for _, entry := range entries {
@@ -87,6 +101,49 @@ func decodeICO(data []byte) (image.Image, error) {
 		lastErr = err
 	}
 	return nil, fmt.Errorf("decode ICO entries: %w", lastErr)
+}
+
+// parseICOEntries parses and sorts directory entries by area and bit depth descending.
+// A non-negative totalLen also rejects entries whose payload extends past the buffer.
+func parseICOEntries(dir []byte, count int, totalLen int) []icoEntry {
+	headerLen := 6 + count*16
+	entries := make([]icoEntry, 0, count)
+	for i := 0; i < count; i++ {
+		off := i * 16
+		w := int(dir[off])
+		if w == 0 {
+			w = 256
+		}
+		h := int(dir[off+1])
+		if h == 0 {
+			h = 256
+		}
+		bitCount := int(binary.LittleEndian.Uint16(dir[off+6 : off+8]))
+		size := int(binary.LittleEndian.Uint32(dir[off+8 : off+12]))
+		imgOffset := int(binary.LittleEndian.Uint32(dir[off+12 : off+16]))
+		if size <= 0 || imgOffset < headerLen {
+			continue
+		}
+		if totalLen >= 0 && uint64(imgOffset)+uint64(size) > uint64(totalLen) {
+			continue
+		}
+		entries = append(entries, icoEntry{
+			width:    w,
+			height:   h,
+			bitCount: bitCount,
+			size:     size,
+			offset:   imgOffset,
+		})
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		areaI := entries[i].width * entries[i].height
+		areaJ := entries[j].width * entries[j].height
+		if areaI != areaJ {
+			return areaI > areaJ
+		}
+		return entries[i].bitCount > entries[j].bitCount
+	})
+	return entries
 }
 
 func decodeICOEntry(payload []byte) (image.Image, error) {

@@ -77,6 +77,8 @@ type TextFieldRichRun struct {
 	ChipLabel string
 	// ChipIcon is an optional leading glyph painted inside a token chip.
 	ChipIcon *woxui.Image
+	// chipHoverProgress tracks how much of tokenChipHoverExtra has already been added to Advance.
+	chipHoverProgress float32
 	// LineGutter paints a leading decoration on every soft-wrapped line that intersects this run
 	// and reserves LineGutterWidth via line.indent on wrapped continuation lines and subsequent
 	// hard-line paragraphs inside the run.
@@ -1038,7 +1040,7 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 		Duration: tokenChipDismissMs * time.Millisecond, Curve: woxwidget.AnimationEaseInOutCubic,
 		Builder: func(progress float32) woxwidget.Widget {
 			animated := props
-			animated.RichRuns = withDismissibleChipHover(baseRuns, s.hoveredDismissStart, animated.Window, animated.Theme, progress)
+			animated.RichRuns = withDismissibleChipHover(baseRuns, s.hoveredDismissStart, animated.textMeasurer(), animated.Theme, progress)
 			animated.dismissHoverProgress = progress
 			return buildWoxTextField(animated, realState, copySelection, cutSelection, pasteClipboard, runContextAction)
 		},
@@ -1179,6 +1181,7 @@ func equalTextFieldRichRuns(a, b []TextFieldRichRun) bool {
 			left.Advance != right.Advance || left.HideText != right.HideText ||
 			left.Dismissible != right.Dismissible || left.ChipEditable != right.ChipEditable ||
 			left.ChipLabel != right.ChipLabel || left.ChipIcon != right.ChipIcon ||
+			left.chipHoverProgress != right.chipHoverProgress ||
 			left.LineGutter != right.LineGutter || left.LineGutterWidth != right.LineGutterWidth ||
 			left.HangingIndent != right.HangingIndent || left.BlockGapBefore != right.BlockGapBefore ||
 			left.BlockGap != right.BlockGap || left.LineBox != right.LineBox {
@@ -1783,7 +1786,7 @@ func buildWoxTextField(props TextFieldProps, realState woxui.TextEditingState, c
 		if (props.OnDismissRun == nil && props.OnEditRun == nil) || props.Disabled || props.ReadOnly {
 			return 0, 0, tokenChipActionNone, false
 		}
-		return textFieldDismissibleHit(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, softWrap, props.Focused, contentPoint(position), props.dismissHoverProgress, props.dismissHoverStart)
+		return textFieldDismissibleHit(state, props.textMeasurer(), style, props.RichRuns, maxLines, props.LineHeight, props.verticalOffset, innerWidth, props.wrapped.lines, props.Focused, contentPoint(position), props.dismissHoverProgress, props.dismissHoverStart)
 	}
 	onHoverAt := props.onHoverAt
 	if props.OnHoverOffset != nil {
@@ -2315,6 +2318,7 @@ func textFieldRichLines(value string, window textFieldMeasurer, style woxui.Text
 					break
 				}
 				breakAt := textFieldWrapBreak(remaining, fit, skipBefore)
+				breakAt = adjustTextFieldWrapBreakForAtomicRuns(remaining, breakAt, fit, richRuns)
 				end := remaining[breakAt-1].End
 				start := remaining[0].Start
 				lines = append(lines, textFieldLine{start: start, end: end, text: string(runes[start:end]), indent: lineIndent})
@@ -2496,14 +2500,50 @@ func fittingRichGraphemePrefix(window textFieldMeasurer, runes []rune, spans []w
 	low, high := 1, len(spans)
 	for low < high {
 		mid := low + (high-low+1)/2
-		measured := textFieldMeasureRange(window, runes, spans[0].Start, spans[mid-1].End, style, richRuns)
+		measured := textFieldMeasureRangeForWrap(window, runes, spans[0].Start, spans[mid-1].End, style, richRuns)
 		if measured <= width {
 			low = mid
 		} else {
 			high = mid - 1
 		}
 	}
-	return max(1, low)
+	low = max(1, low)
+	// Never split an atomic chip run starting at spans[0].Start even if its expanded width exceeds width.
+	if run, ok := textFieldAtomicChipRunContaining(richRuns, spans[low-1].End); ok && run.Start == spans[0].Start {
+		for low < len(spans) && spans[low].Start < run.End {
+			low++
+		}
+	}
+	return low
+}
+
+// textFieldAtomicChipRunContaining returns the HideText+Advance run that strictly contains offset.
+func textFieldAtomicChipRunContaining(richRuns []TextFieldRichRun, offset int) (TextFieldRichRun, bool) {
+	for _, run := range richRuns {
+		if run.HideText && run.Advance > 0 && run.Start < offset && offset < run.End {
+			return run, true
+		}
+	}
+	return TextFieldRichRun{}, false
+}
+
+// adjustTextFieldWrapBreakForAtomicRuns prevents breaking inside an atomic chip (e.g. a parameter name with spaces).
+func adjustTextFieldWrapBreakForAtomicRuns(spans []woxui.GraphemeSpan, breakAt, fit int, richRuns []TextFieldRichRun) int {
+	if breakAt <= 0 || breakAt >= len(spans) {
+		return breakAt
+	}
+	run, ok := textFieldAtomicChipRunContaining(richRuns, spans[breakAt-1].End)
+	if !ok {
+		return breakAt
+	}
+	if run.Start > spans[0].Start {
+		for idx := 0; idx < breakAt; idx++ {
+			if spans[idx].Start >= run.Start {
+				return max(1, idx)
+			}
+		}
+	}
+	return fit
 }
 
 type textFieldMeasurer interface {
@@ -2965,6 +3005,34 @@ func textFieldCursorRect(state woxui.TextEditingState, style woxui.TextStyle, ri
 	}
 }
 
+// textFieldMeasureRangeForWrap reserves hover action space on dismissible chips so edge chips
+// wrap before their edit/close controls are clipped, without forcing trailing text to wrap early.
+func textFieldMeasureRangeForWrap(window textFieldMeasurer, runes []rune, start, end int, base woxui.TextStyle, richRuns []TextFieldRichRun) float32 {
+	width := float32(0)
+	maxRight := float32(0)
+	for _, segment := range textFieldRichSegments(start, end, base, richRuns) {
+		if segment.Advance > 0 {
+			width += segment.Advance
+			if segment.Dismissible {
+				remaining := tokenChipHoverExtra(segment) * (1 - segment.chipHoverProgress)
+				if remaining > 0 {
+					maxRight = max(maxRight, width+remaining)
+				}
+			}
+			continue
+		}
+		if segment.LineGutter && segment.Paint == nil && !segment.HideText {
+			width += lineGutterWidth(segment)
+			continue
+		}
+		if window != nil {
+			metrics, _ := window.MeasureText(string(runes[segment.Start:segment.End]), segment.Style)
+			width += metrics.Size.Width
+		}
+	}
+	return max(width, maxRight)
+}
+
 func textFieldMeasureRange(window textFieldMeasurer, runes []rune, start, end int, base woxui.TextStyle, richRuns []TextFieldRichRun) float32 {
 	width := float32(0)
 	for _, segment := range textFieldRichSegments(start, end, base, richRuns) {
@@ -3158,12 +3226,8 @@ func lineGutterWidth(run TextFieldRichRun) float32 {
 }
 
 // textFieldDismissibleHit reports a painted token chip under a content-local point.
-func textFieldDismissibleHit(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, softWrap, focused bool, point woxui.Point, progress float32, hoveredStart int) (int, int, tokenChipAction, bool) {
-	if lineHeight <= 0 {
-		return 0, 0, tokenChipActionNone, false
-	}
-	lines := textFieldRichLines(state.Text, window, style, width, softWrap, richRuns)
-	if len(lines) == 0 {
+func textFieldDismissibleHit(state woxui.TextEditingState, window textFieldMeasurer, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset, width float32, lines []textFieldLine, focused bool, point woxui.Point, progress float32, hoveredStart int) (int, int, tokenChipAction, bool) {
+	if lineHeight <= 0 || len(lines) == 0 {
 		return 0, 0, tokenChipActionNone, false
 	}
 	layout := textFieldLayoutLines(lines, lineHeight)

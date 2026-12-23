@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"wox/common"
-	"wox/network"
 	"wox/util"
 )
 
@@ -29,14 +28,14 @@ type ProcessWakeup struct {
 
 // ProcessWakeups samples scheduler-owned deadlines without loading a plugin or claiming work.
 func (m *Manager) ProcessWakeups(ctx context.Context, instances []*Instance) map[string][]ProcessWakeup {
-	if m.lifecycle.stopping.Load() || network.IsOffline() || util.IsThirdPartyPluginsDisabled() {
+	if m.lifecycle.stopping.Load() || util.IsThirdPartyPluginsDisabled() {
 		return nil
 	}
 	now := time.Now()
 	runs := make(map[string][]ProcessWakeup)
 	for _, i := range instances {
 		p := i.process
-		if p == nil || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(i) {
+		if p == nil || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(i) || i.IsOfflineSuspended() {
 			continue
 		}
 		id := i.Metadata.Id

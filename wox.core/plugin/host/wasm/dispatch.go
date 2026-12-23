@@ -15,8 +15,13 @@ import (
 type apiHandler func(p *WasmPlugin, ctx context.Context, api plugin.API, rawParams json.RawMessage) (any, error)
 
 var apiHandlers = map[string]apiHandler{
+	"AIChatStream":             handleAIChatStream,
+	"RefreshGlance":            handleRefreshGlance,
 	"HttpFetch":                handleHttpFetch,
 	"HttpFetchBatch":           handleHttpFetchBatch,
+	"StartHttpRequest":         handleStartHttpRequest,
+	"CancelHttpRequest":        handleCancelHttpRequest,
+	"GetHttpRequestStatus":     handleGetHttpRequestStatus,
 	"RequestNetworkPermission": handleRequestNetworkPermission,
 	"ListNetworkPermissions":   handleListNetworkPermissions,
 	"RevokeNetworkPermission":  handleRevokeNetworkPermission,
@@ -67,6 +72,8 @@ var apiHandlers = map[string]apiHandler{
 	"GetThemeColors":    handleGetThemeColors,
 
 	"Copy":                        handleCopy,
+	"GetClipboardRevision":        handleGetClipboardRevision,
+	"CopyIfUnchanged":             handleCopyIfUnchanged,
 	"Paste":                       handlePaste,
 	"ListQueryHotkeys":            handleListQueryHotkeys,
 	"PromptQueryHotkey":           handlePromptQueryHotkey,
@@ -91,6 +98,9 @@ var apiHandlers = map[string]apiHandler{
 	"PlayAudio":                   handlePlayAudio,
 	"ControlAudio":                handleControlAudio,
 	"GetAudioState":               handleGetAudioState,
+	"SpeakText":                   handleSpeakText,
+	"StopSpeech":                  handleStopSpeech,
+	"ListSpeechVoices":            handleListSpeechVoices,
 	"ListPluginTools":             handleListPluginTools,
 	"InvokePluginTool":            handleInvokePluginTool,
 	"RegisterPluginTool":          handleRegisterPluginTool,
@@ -336,7 +346,12 @@ func handlePushResults(p *WasmPlugin, ctx context.Context, api plugin.API, raw j
 	if err := unmarshalParams(raw, &params); err != nil {
 		return nil, err
 	}
-	host := &wasmPreviewHost{plugin: p, generation: p.moduleGeneration.Load()}
+	host := &wasmPreviewHost{
+		plugin:     p,
+		generation: p.moduleGeneration.Load(),
+		sessionID:  params.Query.SessionId,
+		queryID:    params.Query.Id,
+	}
 	for i := range params.Results {
 		host.bindRow(&params.Results[i].Preview)
 	}
@@ -522,6 +537,18 @@ func handleCopy(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.Raw
 	}
 	api.Copy(ctx, params)
 	return "", nil
+}
+
+func handleGetClipboardRevision(_ *WasmPlugin, ctx context.Context, api plugin.API, _ json.RawMessage) (any, error) {
+	return api.GetClipboardRevision(ctx, plugin.GetClipboardRevisionOption{}), nil
+}
+
+func handleCopyIfUnchanged(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CopyIfUnchangedOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CopyIfUnchanged(ctx, option), nil
 }
 
 func handlePaste(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
@@ -768,6 +795,46 @@ func handleGetAudioState(_ *WasmPlugin, ctx context.Context, api plugin.API, raw
 	return api.GetAudioState(ctx, option), nil
 }
 
+// handleSpeakText wires the optional guest lifecycle callback to the speech task.
+func handleSpeakText(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var params struct {
+		plugin.SpeakTextOption
+		CallbackID string `json:"CallbackID"`
+	}
+	if err := unmarshalParams(raw, &params); err != nil {
+		return nil, err
+	}
+	option := params.SpeakTextOption
+	if params.CallbackID != "" {
+		callbackID := params.CallbackID
+		call := p.bindSubscription()
+		option.OnEvent = func(cbCtx context.Context, ev plugin.SpeechEvent) {
+			_, _ = call(cbCtx, "speechEvent", map[string]any{"CallbackID": callbackID, "Event": ev})
+		}
+	}
+	return api.SpeakText(ctx, option), nil
+}
+
+func handleStopSpeech(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.StopSpeechOption
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := unmarshalParams(raw, &option); err != nil {
+			return nil, err
+		}
+	}
+	return api.StopSpeech(ctx, option), nil
+}
+
+func handleListSpeechVoices(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ListSpeechVoicesOption
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := unmarshalParams(raw, &option); err != nil {
+			return nil, err
+		}
+	}
+	return api.ListSpeechVoices(ctx, option), nil
+}
+
 func handleListDir(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
 	var option plugin.ListDirOption
 	if err := unmarshalParams(raw, &option); err != nil {
@@ -908,6 +975,44 @@ func handleStartDownload(p *WasmPlugin, ctx context.Context, api plugin.API, raw
 		}
 	}
 	return api.StartDownload(ctx, option), nil
+}
+
+// handleStartHttpRequest wires the optional guest streaming callback to the HTTP request job.
+func handleStartHttpRequest(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var params struct {
+		plugin.StartHttpRequestOption
+		CallbackID string `json:"CallbackID"`
+	}
+	if err := unmarshalParams(raw, &params); err != nil {
+		return nil, err
+	}
+	option := params.StartHttpRequestOption
+	if params.CallbackID != "" {
+		callbackID := params.CallbackID
+		call := p.bindSubscription()
+		option.OnEvent = func(cbCtx context.Context, ev plugin.HttpRequestEvent) bool {
+			raw, err := call(cbCtx, "httpRequestEvent", map[string]any{"CallbackID": callbackID, "Event": ev})
+			var out struct{ Continue bool }
+			return err == nil && json.Unmarshal(raw, &out) == nil && out.Continue
+		}
+	}
+	return api.StartHttpRequest(ctx, option), nil
+}
+
+func handleCancelHttpRequest(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.CancelHttpRequestOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.CancelHttpRequest(ctx, option), nil
+}
+
+func handleGetHttpRequestStatus(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.GetHttpRequestStatusOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.GetHttpRequestStatus(ctx, option), nil
 }
 
 func handleGetDownloadStatus(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
@@ -1369,4 +1474,65 @@ func handleOnDragOut(p *WasmPlugin, ctx context.Context, api plugin.API, raw jso
 			})
 		},
 	}), nil
+}
+
+// handleAIChatStream keeps the stream alive after the initiating guest call returns.
+func handleAIChatStream(p *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var request struct {
+		CallbackId    string
+		Model         common.Model
+		Conversations []common.Conversation
+		Options       struct {
+			ThinkingMode common.ChatThinkingMode
+			LoopPolicy   common.LoopPolicy
+		}
+	}
+	if err := unmarshalParams(raw, &request); err != nil {
+		return nil, err
+	}
+	if request.CallbackId == "" {
+		return nil, errors.New("AIChatStream requires CallbackId")
+	}
+	// Providers resolve local images outside WASI. Only pass content already available to the guest.
+	for _, message := range request.Conversations {
+		for _, image := range message.Images {
+			if image.ImageType != common.WoxImageTypeBase64 && image.ImageType != common.WoxImageTypeUrl {
+				return nil, errors.New("AIChatStream requires inline or URL images")
+			}
+		}
+		for _, attachment := range message.Attachments {
+			if attachment.Kind != common.AIChatAttachmentQuote {
+				return nil, errors.New("AIChatStream supports only quote attachments")
+			}
+		}
+	}
+	// Tool executors and debug traces are owned by Core and cannot cross the guest boundary.
+	options := common.ChatOptions{ThinkingMode: request.Options.ThinkingMode, LoopPolicy: request.Options.LoopPolicy}
+	call := p.bindSubscription()
+	streamCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(p.hostCtx, cancel)
+	finish := func() {
+		stop()
+		cancel()
+	}
+	err := api.AIChatStream(streamCtx, request.Model, request.Conversations, options, func(event common.ChatStreamData) {
+		_, callErr := call(streamCtx, "onAIChatStream", map[string]any{"CallbackId": request.CallbackId, "Event": event})
+		if callErr != nil || event.Status == common.ChatStreamStatusFinished || event.Status == common.ChatStreamStatusError {
+			finish()
+		}
+	})
+	if err != nil {
+		finish()
+		return nil, err
+	}
+	return "", nil
+}
+
+func handleRefreshGlance(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var request struct{ Ids []string }
+	if err := unmarshalParams(raw, &request); err != nil {
+		return nil, err
+	}
+	api.RefreshGlance(ctx, request.Ids)
+	return "", nil
 }

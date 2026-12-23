@@ -187,6 +187,32 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       return onDragOut(ctx, request)
     case "onLLMStream":
       return onLLMStream(ctx, request)
+    case "onHttpRequestEvent": {
+      const api = pluginInstances.get(request.PluginId)?.API
+      const callbackId = request.Params.callbackId
+      const callback = api?.httpRequestCallbacks.get(callbackId)
+      if (!callback) return { Continue: true }
+      const event = JSON.parse(request.Params.event)
+      const terminal = event.Type === "completed" || event.Type === "failed" || event.Type === "canceled"
+      if (terminal) api?.httpRequestCallbacks.delete(callbackId)
+      const res = await callback(ctx, event)
+      if (res === false) {
+        api?.httpRequestCallbacks.delete(callbackId)
+        return { Continue: false }
+      }
+      return { Continue: true }
+    }
+    case "onSpeechEvent": {
+      const api = pluginInstances.get(request.PluginId)?.API
+      const callbackId = request.Params.callbackId
+      const callback = api?.speechCallbacks.get(callbackId)
+      if (!callback) return
+      const event = JSON.parse(request.Params.event)
+      const terminal = event.Type === "completed" || event.Type === "canceled" || event.Type === "failed"
+      if (terminal) api?.speechCallbacks.delete(callbackId)
+      await callback(ctx, event)
+      return
+    }
     case "getWidgetSnapshots": {
       const instance = pluginInstances.get(request.PluginId)?.Plugin
       if (!instance?.getWidgetSnapshots) throw new Error("Widget handler getWidgetSnapshots is unavailable")
@@ -365,6 +391,7 @@ async function onUnload(ctx: Context, request: PluginJsonRpcRequest) {
   plugin.API.toastCallbacks.clear()
   plugin.API.releaseHotkeys()
   plugin.API.releaseWindows()
+  plugin.API.releaseStreamCallbacks()
   await plugin.API.unloadCallbacks.get(callbackId)?.(ctx)
 }
 
