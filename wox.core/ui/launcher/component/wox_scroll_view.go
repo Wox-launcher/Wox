@@ -295,7 +295,8 @@ func buildWoxScrollView(context woxwidget.StateContext, props ScrollViewProps, s
 	viewport := scrollAxisViewport(props)
 	content := scrollAxisContent(props)
 	if !props.HideScrollbar && content > viewport && viewport > 0 {
-		thumbLength := max(float32(24), viewport*viewport/content)
+		// Clamp to the viewport so short surfaces never overflow or produce a negative offset.
+		thumbLength := min(viewport, max(float32(24), viewport*viewport/content))
 		thumbOffset := (viewport - thumbLength) * offset / (content - viewport)
 		thumbColor := props.ThumbColor
 		thumbColor.A = min(150, thumbColor.A)

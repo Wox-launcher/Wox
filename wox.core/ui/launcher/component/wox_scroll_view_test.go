@@ -548,3 +548,51 @@ func TestWoxScrollWheelDeltaUsesDominantAxis(t *testing.T) {
 		t.Fatalf("standalone horizontal scroll horizontal-dominant delta = %v, want 30", got)
 	}
 }
+
+func TestWoxScrollViewClampsThumbToSmallViewport(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		props ScrollViewProps
+	}{
+		{
+			name: "vertical",
+			props: ScrollViewProps{
+				Key: "small-vertical", Width: 100, Height: 18, ContentHeight: 60,
+				Offset: 10, AlwaysShowScrollbar: true,
+			},
+		},
+		{
+			name: "horizontal",
+			props: ScrollViewProps{
+				Key: "small-horizontal", Width: 18, Height: 40, ContentWidth: 60,
+				Offset: 10, Horizontal: true, AlwaysShowScrollbar: true,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view := buildWoxScrollView(woxwidget.StateContext{}, tc.props, &scrollViewState{}).(woxwidget.Gesture)
+			stack := view.Child.(woxwidget.Stack)
+			scrollbar := stack.Children[1]
+			opacityAnim := scrollbar.Child.(woxwidget.Gesture).Child.(woxwidget.AnimatedFloat)
+			widthAnim := opacityAnim.Builder(1).(woxwidget.AnimatedFloat)
+			align := widthAnim.Builder(widthAnim.Target).(woxwidget.Align)
+			fill := align.Child.(woxwidget.Container)
+
+			if tc.props.Horizontal {
+				if align.Width != 18 || fill.Width != 18 {
+					t.Fatalf("horizontal thumb width = align %v fill %v, want 18", align.Width, fill.Width)
+				}
+				if scrollbar.Left != 0 {
+					t.Fatalf("horizontal thumb offset = %v, want 0", scrollbar.Left)
+				}
+			} else {
+				if align.Height != 18 || fill.Height != 18 {
+					t.Fatalf("vertical thumb height = align %v fill %v, want 18", align.Height, fill.Height)
+				}
+				if scrollbar.Top != 0 {
+					t.Fatalf("vertical thumb offset = %v, want 0", scrollbar.Top)
+				}
+			}
+		})
+	}
+}
