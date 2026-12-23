@@ -566,10 +566,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 	if len(firstRow.Children) != 3 {
 		t.Fatalf("selected theme row children = %d, want swatch, title, and check badge", len(firstRow.Children))
 	}
-	badge := firstRow.Children[2].(woxwidget.Container)
-	if badge.Color != accent {
-		t.Fatalf("selected theme badge color = %#v, want accent %#v", badge.Color, accent)
-	}
+	assertOnboardingCheck(t, firstRow.Children[2], 16, accent)
 	secondItem := list.Children[1].(woxwidget.Semantics)
 	focusedControlGesture(secondItem).OnTap()
 	if selectedID != "dark" {
@@ -668,6 +665,10 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 	if len(rows.Children) != 7 {
 		t.Fatalf("finish summary children = %d, want four rows and three dividers", len(rows.Children))
 	}
+	for index := 0; index < len(rows.Children); index += 2 {
+		row := rows.Children[index].(woxwidget.Container).Child.(woxwidget.Flex)
+		assertOnboardingCheck(t, row.Children[0], 16, woxui.Color{G: 184, A: 255})
+	}
 	clipboard := rows.Children[2].(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Text)
 	if clipboard.Value != "Ctrl + Shift + V" {
 		t.Fatalf("clipboard shortcut = %q", clipboard.Value)
@@ -737,7 +738,7 @@ func TestOnboardingPermissionsCenterCopyAndUseMonochromeIcons(t *testing.T) {
 			{ID: "fullDiskAccess", Title: "Full Disk Access", Description: "Search protected folders."},
 		},
 		Labels: map[string]string{"permission.authorize": "Authorize"},
-	}, 720, 172).(woxwidget.Container)
+	}, 720, 172, woxui.Color{}).(woxwidget.Container)
 	row := card.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
 	if row.Padding.Top != row.Padding.Bottom {
 		t.Fatalf("permission row padding = %#v, want equal vertical inset so title and subtitle can center", row.Padding)
@@ -1570,6 +1571,16 @@ func TestOnboardingMigrationFooterKeepsSkipBesideImport(t *testing.T) {
 	}
 }
 
+// Verify both the tinted vector and its logical size across onboarding pages.
+func assertOnboardingCheck(t *testing.T, mark woxwidget.Widget, size float32, accent woxui.Color) {
+	t.Helper()
+	got, ok := mark.(woxwidget.Image)
+	want := woxcomponent.CheckCircleGlyph(size, accent).(woxwidget.Image)
+	if !ok || got.Source != want.Source || got.Width != size || got.Height != size {
+		t.Fatalf("got %T (%v x %v), want accent check circle of size %v", mark, got.Width, got.Height, size)
+	}
+}
+
 func TestOnboardingPermissionsUseSharedTypographyAndVectorCheck(t *testing.T) {
 	props := OnboardingProps{
 		Width: 1040,
@@ -1584,7 +1595,8 @@ func TestOnboardingPermissionsUseSharedTypographyAndVectorCheck(t *testing.T) {
 		},
 		Labels: map[string]string{"permission.authorize": "Authorize", "permissions.body": "Grant permissions."},
 	}
-	card := onboardingPermissions(props, 720, 172).(woxwidget.Container)
+	accent := woxui.Color{R: 20, G: 184, B: 166, A: 255}
+	card := onboardingPermissions(props, 720, 172, accent).(woxwidget.Container)
 	if card.Radius != 10 || card.BorderWidth != 1 {
 		t.Fatalf("permission card = radius %v border %v, want 10 and 1", card.Radius, card.BorderWidth)
 	}
@@ -1606,17 +1618,13 @@ func TestOnboardingPermissionsUseSharedTypographyAndVectorCheck(t *testing.T) {
 		t.Fatalf("permission description = size %v lineHeight %v, want %v with natural line height",
 			desc.Style.Size, desc.LineHeight, woxcomponent.SettingsHelpFontSize)
 	}
-	badge := firstContent.Children[2].(woxwidget.Align).Child.(woxwidget.Container)
-	if badge.Width != 32 || badge.Height != 32 || badge.Radius != 16 {
-		t.Fatalf("ready badge = %#v, want 32x32 circle", badge)
-	}
-	if _, ok := badge.Child.(woxwidget.Align).Child.(woxwidget.Image); !ok {
-		t.Fatalf("ready badge icon = %T, want vector Image glyph", badge.Child.(woxwidget.Align).Child)
-	}
+	assertOnboardingCheck(t, firstContent.Children[2].(woxwidget.Align).Child, 16, accent)
 
 	scaledProps := props
 	scaledProps.Theme.DensityScale = 1.2
-	scaledCard := onboardingPermissions(scaledProps, 720, 172).(woxwidget.Container)
+	scaledCard := onboardingPermissions(scaledProps, 720, 172, accent).(woxwidget.Container)
+	scaledRow := scaledCard.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	assertOnboardingCheck(t, scaledRow.Children[2].(woxwidget.Align).Child, scaledProps.Theme.Scaled(16), accent)
 	if scaledCard.Height <= card.Height {
 		t.Fatalf("scaled permission card height = %v, want greater than normal %v", scaledCard.Height, card.Height)
 	}
@@ -1683,9 +1691,12 @@ func TestOnboardingHeaderShowsSkipSetupBeforeFinish(t *testing.T) {
 }
 
 func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
+	var tried string
 	props := OnboardingProps{
-		Width: 1040,
+		OnTryQuery: func(text string) { tried = text },
+		Width:      1040,
 		Labels: map[string]string{
+			"queryConcept.try":                   "Try it",
 			"queryConcept.body":                  "A query combines an optional trigger keyword, an optional command, and a search term.",
 			"queryConcept.trigger":               "Trigger Keyword",
 			"queryConcept.command":               "Command",
@@ -1694,7 +1705,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 			"queryConcept.example.global.title":  "Global search",
 			"queryConcept.example.global.desc":   "Search apps and files directly.",
 			"queryConcept.example.trigger.title": "Target a plugin",
-			"queryConcept.example.trigger.desc":  "Start with cb for Clipboard history.",
+			"queryConcept.example.trigger.desc":  "Search for a rocket in the Emoji plugin.",
 			"queryConcept.example.command.title": "Run a plugin command",
 			"queryConcept.example.command.desc":  "Run wpm install to add plugins.",
 		},
@@ -1738,21 +1749,43 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 		title  string
 		desc   string
 	}{
-		{[]string{"1+1"}, "Global search", "Search apps and files directly."},
-		{[]string{"cb", "wox"}, "Target a plugin", "Start with cb for Clipboard history."},
+		{[]string{"", "", "1+1"}, "Global search", "Search apps and files directly."},
+		{[]string{"emoji", "", "rocket"}, "Target a plugin", "Search for a rocket in the Emoji plugin."},
 		{[]string{"wpm", "install", "awake"}, "Run a plugin command", "Run wpm install to add plugins."},
 	}
 	for index, want := range wantRows {
-		row := examplesCard.Children[index].(woxwidget.Container).Child.(woxwidget.Flex)
+		row := examplesCard.Children[index].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
 		pillFlex := row.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
 		if len(pillFlex.Children) != len(want.tokens) {
 			t.Fatalf("row %d pills = %d, want %d", index, len(pillFlex.Children), len(want.tokens))
 		}
 		for pillIndex, wantToken := range want.tokens {
-			gotToken := pillFlex.Children[pillIndex].(woxwidget.Container).Child.(woxwidget.TextBlock).Value
+			pill := pillFlex.Children[pillIndex].(woxwidget.Container)
+			if pill.Width <= 0 || pill.Width*3+2*pillFlex.Gap != row.Children[0].(woxwidget.Container).Width {
+				t.Fatalf("row %d column %d has incorrect width %v", index, pillIndex, pill.Width)
+			}
+			if wantToken == "" {
+				if pill.Child != nil || pill.Color.A != 0 || pill.BorderWidth != 0 {
+					t.Fatalf("row %d column %d should be blank", index, pillIndex)
+				}
+				continue
+			}
+			label := pill.Child.(woxwidget.TextBlock)
+			if !label.Centered || label.ShrinkWrap {
+				t.Fatalf("row %d column %d should center its label", index, pillIndex)
+			}
+			gotToken := label.Value
 			if gotToken != wantToken {
 				t.Fatalf("row %d pill %d = %q, want %q", index, pillIndex, gotToken, wantToken)
 			}
+		}
+		button := row.Children[2].(woxwidget.Semantics)
+		if button.Label != "Try it" || button.Disabled {
+			t.Fatalf("row %d has no active example button", index)
+		}
+		focusedControlGesture(button).OnTap()
+		if expected := []string{"1+1", "emoji rocket", "wpm install awake"}[index]; tried != expected {
+			t.Fatalf("row %d tried %q, want %q", index, tried, expected)
 		}
 		textCol := row.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
 		if gotTitle := textCol.Children[0].(woxwidget.Text).Value; gotTitle != want.title {
@@ -1761,5 +1794,37 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 		if gotDesc := textCol.Children[1].(woxwidget.TextBlock).Value; gotDesc != want.desc {
 			t.Fatalf("row %d desc = %q, want %q", index, gotDesc, want.desc)
 		}
+	}
+}
+
+// Measure the actual button center against each full row, including wrapped descriptions.
+func TestOnboardingQueryExampleRowCenters(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.2} {
+		props := OnboardingProps{
+			Theme: woxcomponent.ControlTheme{DensityScale: density},
+			Labels: map[string]string{
+				"queryConcept.try":                   "Try it",
+				"queryConcept.example.global.title":  "Global search",
+				"queryConcept.example.global.desc":   "Calculate an expression directly in Wox.",
+				"queryConcept.example.trigger.title": "Target a plugin",
+				"queryConcept.example.trigger.desc":  "Search for a rocket\nin the Emoji plugin.",
+				"queryConcept.example.command.title": "Run a plugin command",
+				"queryConcept.example.command.desc":  "Find Awake in the plugin store.",
+			},
+			OnTryQuery: func(string) {},
+		}
+		card := onboardingQueryConceptVisual(props, 660).(woxwidget.Flex).Children[1].(woxwidget.Container)
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return card })
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: card.Width, Height: card.Height}, Scale: 1.5})
+		for i, id := range []woxwidget.Key{"onboarding-try-global", "onboarding-try-trigger", "onboarding-try-command"} {
+			bounds, ok := host.BoundsForKey(id)
+			center := bounds.Y + bounds.Height/2
+			want := (float32(i) + 0.5) * (card.Height / 3)
+			if !ok || center < want-0.5 || center > want+0.5 {
+				t.Errorf("density %v: %s center = %v, want %v (bounds %+v)", density, id, center, want, bounds)
+			}
+		}
+		host.Dispose()
 	}
 }

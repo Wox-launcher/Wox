@@ -70,9 +70,11 @@ type onboardingPluginState struct {
 
 // onboardingThemeState tracks the theme being applied from the onboarding catalog.
 type onboardingThemeState struct {
-	loading  bool
-	applying bool
-	error    string
+	generation uint64
+	catalog    []themeSettingsTheme
+	loading    bool
+	applying   bool
+	error      string
 	// defaultThemeSelected remembers that Omarchy Auto was already chosen for a
 	// new install, so a later explicit pick of Wox Glass stays selected.
 	defaultThemeSelected bool
@@ -81,6 +83,7 @@ type onboardingThemeState struct {
 // beginSessionLocked starts a fresh guide session on the first page.
 func (c *onboardingController) beginSessionLocked(installations []migrate.Installation) {
 	c.open = true
+	c.reducedMotion = woxui.PrefersReducedMotion()
 	c.finishing = false
 	c.mainHotkeyTried = false
 	c.firstSearchDone = false
@@ -91,16 +94,20 @@ func (c *onboardingController) beginSessionLocked(installations []migrate.Instal
 	c.queryHotkey.cancelAvailability()
 	c.queryHotkey = nil
 	c.plugins = onboardingPluginState{}
-	c.themes = onboardingThemeState{}
+	c.themes = onboardingThemeState{generation: c.themes.generation + 1}
 	c.migration = newOnboardingMigrationState(installations)
 }
 
-// leaveLocked ends the guide session and reports whether it was open. Callers hide the
+// leaveLocked ends the guide session and reports whether it was open. Callers close the
 // window and notify Core outside the UI lock.
 func (c *onboardingController) leaveLocked() bool {
 	wasOpen := c.open
 	if wasOpen {
 		c.releaseOnboardingMigrationSession()
+		c.themes = onboardingThemeState{generation: c.themes.generation + 1}
+		if ts := c.themeSettings(); ts != nil {
+			ts.releaseDemoWallpaperLocked()
+		}
 	}
 	c.open = false
 	c.queryHotkey.cancelAvailability()
@@ -199,14 +206,14 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 		_ = c.runOnUI("leave onboarding", func() {
 			c.leaveLocked()
 			c.stopHotkeyRecording()
-			c.releaseDemoWallpaperLocked()
 			onboardingView = c.view
 		})
 		if err := c.notifyOnboardingViewChanged(false); err != nil {
 			util.GetLogger().Warn(context.Background(), "notify Wox core after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
 		if onboardingView != nil {
-			_ = onboardingView.Hide()
+			// The retained widget tree still references the last frame's wallpaper.
+			_ = onboardingView.Close()
 		}
 		// The migration page temporarily overlays the imported chord on the settings snapshot.
 		if restoreShortcut {
@@ -222,6 +229,29 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 				util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
 			}
 		}
+	})
+}
+
+// tryOnboardingQuery presents real results in the primary launcher without running a result action.
+func (c *onboardingController) tryOnboardingQuery(text string) {
+	util.Go(c.lifecycleCtx, "prepare onboarding example", func() {
+		show := c.services.LauncherShowOptions(c.lifecycleCtx, c.sessionID)
+		// Fresh mode would clear the injected example as the launcher opens.
+		show.LaunchMode = setting.LaunchModeContinue
+		show.SelectAll = false
+		_ = c.runOnUI("show onboarding example", func() {
+			steps := c.onboardingSteps()
+			if !c.open || c.finishing || c.confirmSkip || c.step < 0 || c.step >= len(steps) || steps[c.step].ID != launcherview.StepQueryConcept {
+				return
+			}
+			c.pageError = ""
+			if err := c.openQuery(contract.OpenInstanceOptions{
+				Query: common.PlainQuery{QueryType: "input", QueryText: text}, Show: show,
+			}); err != nil {
+				c.showPageError(err.Error())
+			}
+			c.invalidateOnboardingWindow()
+		})
 	})
 }
 
@@ -442,7 +472,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			Disabled:   c.plugins.operationID != "",
 		}
 	}
-	themes := onboardingThemeItems(snapshot.theme.Themes, snapshot.general.Data.ThemeID)
+	themes := onboardingThemeItems(c.themes.catalog, snapshot.general.Data.ThemeID)
 	previewTexts := []string{
 		c.language.translate("i18n:ui_theme_preview_text_1"),
 		c.language.translate("i18n:ui_theme_preview_text_2"),
@@ -494,7 +524,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource),
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
-		Steps: steps, ActiveStep: active, Labels: labels, Language: language,
+		Steps: steps, ActiveStep: active, ReducedMotion: c.reducedMotion, Labels: labels, Language: language,
 		GlanceEnabled: snapshot.general.Data.EnableGlance, GlanceLabel: glanceLabel, GlanceValue: glanceValue, GlanceIcon: glanceIcon,
 		MainHotkeyLabels: mainHotkeyLabels, SelectHotkeyLabels: selectionHotkeyLabels,
 		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried,
@@ -547,6 +577,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		OnUnlockMigration:       c.unlockOnboardingMigration,
 		OnToggleMigrationOption: c.toggleOnboardingMigrationOption,
 		OnOpenChoice:            c.openOnboardingChoice, OnSelectChoice: c.selectOnboardingChoice, OnPermission: c.openOnboardingPermission,
+		OnTryQuery: c.tryOnboardingQuery,
 	})
 }
 
@@ -607,7 +638,7 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"queryConcept.example.trigger.desc":  c.language.translate("i18n:onboarding_query_concept_example_trigger_desc"),
 		"queryConcept.example.command.title": c.language.translate("i18n:onboarding_query_concept_example_command_title"),
 		"queryConcept.example.command.desc":  c.language.translate("i18n:onboarding_query_concept_example_command_desc"),
-		"queryConcept.query":                 "wpm install awake",
+		"queryConcept.try":                   c.language.translate("i18n:onboarding_query_concept_try"),
 		"selectionHotkey.body":               c.language.translate("i18n:onboarding_selection_hotkey_description"),
 		"glance.body":                        c.language.translate("i18n:onboarding_glance_description"),
 		"queryHotkeys.body":                  c.language.translate("i18n:onboarding_query_hotkeys_body"),
@@ -1114,32 +1145,48 @@ func onboardingThemeItems(catalog []themeSettingsTheme, currentID string) []laun
 	return themes
 }
 
-// loadOnboardingThemes loads installed system themes through the shared theme catalog.
+// loadOnboardingThemes keeps preview data scoped to this guide session, independent of Settings.
 func (c *onboardingController) loadOnboardingThemes() {
 	if c.themeSettings != nil {
 		if ts := c.themeSettings(); ts != nil {
 			ts.preloadDemoWallpaper(true)
 		}
 	}
-	if c.themes.loading || len(onboardingSystemThemes(c.themeSettings().Themes())) == 4 {
+	if c.themes.loading || len(onboardingSystemThemes(c.themes.catalog)) == 4 {
 		c.selectDefaultOnboardingTheme()
 		return
 	}
 	c.themes.loading = true
 	c.themes.error = ""
-	themeID := c.currentThemeID()
+	generation := c.themes.generation
 	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "load onboarding themes", func() {
 		util.GetLogger().Info(c.lifecycleCtx, "loading onboarding system themes")
-		err := c.reloadThemes("installed", themeID)
+		ctx, cancel := context.WithTimeout(c.lifecycleCtx, 15*time.Second)
+		defer cancel()
+		items, err := c.services.Themes(ctx, c.sessionID, contract.ThemeCatalogSystem)
+		catalog := make([]themeSettingsTheme, 0, len(items))
+		for _, item := range items {
+			source := item.Theme
+			catalog = append(catalog, themeSettingsTheme{
+				ID: source.ThemeId, Name: source.GetName(ctx), IsAuto: source.IsAutoAppearance,
+				DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
+				previewTheme: fromCoreTheme(source),
+			})
+		}
 		if applyErr := c.runOnUI("apply onboarding themes", func() {
+			// A slow load may finish after closing or reopening the guide.
+			if c.themes.generation != generation {
+				return
+			}
+			c.themes.catalog = catalog
 			c.themes.loading = false
 			if err != nil {
 				c.themes.error = err.Error()
 			} else {
 				c.themes.error = ""
 			}
-			util.GetLogger().Info(c.lifecycleCtx, fmt.Sprintf("onboarding system themes loaded: count=%d error=%v", len(onboardingSystemThemes(c.themeSettings().Themes())), err))
+			util.GetLogger().Info(c.lifecycleCtx, fmt.Sprintf("onboarding system themes loaded: count=%d error=%v", len(onboardingSystemThemes(c.themes.catalog)), err))
 			c.selectDefaultOnboardingTheme()
 			c.invalidateOnboardingWindow()
 		}); applyErr != nil {
@@ -1150,14 +1197,14 @@ func (c *onboardingController) loadOnboardingThemes() {
 
 // selectDefaultOnboardingTheme selects Omarchy Auto when a new install is still on Wox Glass.
 func (c *onboardingController) selectDefaultOnboardingTheme() {
-	if c.themes.defaultThemeSelected || c.themes.loading || c.themes.applying || c.themeSettings() == nil || c.currentThemeID == nil {
+	if c.themes.defaultThemeSelected || c.themes.loading || c.themes.applying || c.currentThemeID == nil {
 		return
 	}
 	currentID := c.currentThemeID()
 	if currentID != "" && currentID != onboardingGlassID {
 		return
 	}
-	for _, theme := range onboardingSystemThemes(c.themeSettings().Themes()) {
+	for _, theme := range onboardingSystemThemes(c.themes.catalog) {
 		if theme.ID != omarchytheme.ThemeID {
 			continue
 		}
@@ -1175,7 +1222,7 @@ func (c *onboardingController) selectOnboardingTheme(themeID string) {
 		return
 	}
 	found := false
-	for _, theme := range onboardingSystemThemes(c.themeSettings().Themes()) {
+	for _, theme := range onboardingSystemThemes(c.themes.catalog) {
 		if theme.ID == themeID {
 			found = true
 			break

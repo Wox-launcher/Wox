@@ -752,6 +752,68 @@ func (s *onboardingThemeApplyStub) applied() string {
 	return s.id
 }
 
+type onboardingCatalogStub struct{ contract.Services }
+
+func (*onboardingCatalogStub) Themes(_ context.Context, _ string, catalog contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
+	if catalog != contract.ThemeCatalogSystem {
+		return nil, fmt.Errorf("unexpected catalog %q", catalog)
+	}
+	return []contract.ThemeCatalogItem{{Theme: common.Theme{ThemeId: onboardingGlassID}}}, nil
+}
+
+// Hold the UI callback to simulate a load completing after the guide is reopened.
+func TestOnboardingThemePreviewsStayInTheirSession(t *testing.T) {
+	app := bindTestApp(&App{
+		services: &onboardingCatalogStub{}, lifecycleCtx: context.Background(),
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		themeSettings:   newThemeSettingsController(CommonDeps{}),
+	})
+	app.themeSettings.SetThemes([]themeSettingsTheme{{ID: "custom"}})
+	c := &app.onboarding
+	pending := make(chan func(), 1)
+	c.runOnUI = func(name string, apply func()) error {
+		if name == "apply onboarding themes" {
+			pending <- apply
+		} else {
+			apply()
+		}
+		return nil
+	}
+	load := func() func() {
+		t.Helper()
+		app.themeSettings.SetThemeWallpaperImage(&woxui.Image{})
+		app.themeSettings.SetThemeWallpaperBlurred(&woxui.Image{})
+		c.loadOnboardingThemes()
+		select {
+		case apply := <-pending:
+			return apply
+		case <-time.After(2 * time.Second):
+			t.Fatal("theme load timed out")
+			return nil
+		}
+	}
+	c.beginSessionLocked(nil)
+	stale := load()
+	c.leaveLocked()
+	c.beginSessionLocked(nil)
+	apply := load()
+	stale()
+	if !c.themes.loading || c.themes.catalog != nil {
+		t.Fatal("stale previews reached the next session")
+	}
+	apply()
+	if len(c.themes.catalog) != 1 || c.themes.catalog[0].ID != onboardingGlassID {
+		t.Fatalf("system preview missing: %s", c.themes.error)
+	}
+	c.leaveLocked()
+	if c.themes.catalog != nil || app.themeSettings.ThemeWallpaperImage() != nil || app.themeSettings.ThemeWallpaperBlurred() != nil {
+		t.Fatal("guide retained preview images")
+	}
+	if themes := app.themeSettings.Themes(); len(themes) != 1 || themes[0].ID != "custom" {
+		t.Fatal("guide replaced the settings catalog")
+	}
+}
+
 func TestOnboardingThemeStepAppliesOmarchyAutoWhenStillDefault(t *testing.T) {
 	if !omarchytheme.Available() {
 		t.Skip("Omarchy Auto is offered only when Omarchy is installed")
@@ -766,13 +828,13 @@ func TestOnboardingThemeStepAppliesOmarchyAutoWhenStillDefault(t *testing.T) {
 	})
 	app.appearance.applyTheme = func(themeData) {}
 	app.generalSettings.Update(func(data *settingsData) { data.ThemeID = onboardingGlassID })
-	app.themeSettings.SetThemes([]themeSettingsTheme{
+	app.onboarding.themes.catalog = []themeSettingsTheme{
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
 		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: omarchytheme.ThemeID, Name: omarchytheme.ThemeName},
-	})
+	}
 	enterOnboardingThemeStep(t, app)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && (app.onboarding.themes.applying || app.generalSettings.Data().ThemeID != omarchytheme.ThemeID) {
@@ -781,7 +843,7 @@ func TestOnboardingThemeStepAppliesOmarchyAutoWhenStillDefault(t *testing.T) {
 	if app.generalSettings.Data().ThemeID != omarchytheme.ThemeID || services.applied() != omarchytheme.ThemeID || app.onboarding.themes.applying || app.onboarding.themes.error != "" {
 		t.Fatalf("theme = %s applied = %s applying=%v error=%s", app.generalSettings.Data().ThemeID, services.applied(), app.onboarding.themes.applying, app.onboarding.themes.error)
 	}
-	items := onboardingThemeItems(app.themeSettings.Themes(), app.generalSettings.Data().ThemeID)
+	items := onboardingThemeItems(app.onboarding.themes.catalog, app.generalSettings.Data().ThemeID)
 	if len(items) != 4 || items[3].ID != omarchytheme.ThemeID || !items[3].Selected || items[0].Name != "Wox Glass" {
 		t.Fatalf("theme cards = %#v", items)
 	}
@@ -817,7 +879,7 @@ func TestOnboardingThemeStepKeepsAnExplicitTheme(t *testing.T) {
 		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
 	})
 	app.generalSettings.Update(func(data *settingsData) { data.ThemeID = "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03" })
-	app.themeSettings.SetThemes(catalog)
+	app.onboarding.themes.catalog = catalog
 	enterOnboardingThemeStep(t, app)
 	if app.generalSettings.Data().ThemeID != "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03" || app.onboarding.themes.applying {
 		t.Fatalf("chosen theme = %s applying=%v", app.generalSettings.Data().ThemeID, app.onboarding.themes.applying)
@@ -856,7 +918,7 @@ func TestOnboardingThemeSelectionFollowsCurrentSetting(t *testing.T) {
 					hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
 				})
 				app.generalSettings.Update(func(data *settingsData) { data.ThemeID = onboardingGlassID })
-				app.themeSettings.SetThemes(catalog)
+				app.onboarding.themes.catalog = catalog
 				app.onboarding.loadOnboardingThemes()
 				if imported {
 					// Raycast appearance is imported as a general ThemeId setting.
@@ -868,7 +930,7 @@ func TestOnboardingThemeSelectionFollowsCurrentSetting(t *testing.T) {
 				}
 				assertSelection := func() {
 					t.Helper()
-					items := onboardingThemeItems(app.themeSettings.Snapshot().Themes, app.generalSettings.Snapshot().Data.ThemeID)
+					items := onboardingThemeItems(app.onboarding.themes.catalog, app.generalSettings.Snapshot().Data.ThemeID)
 					var selected []string
 					for _, item := range items {
 						if item.Selected {
@@ -1056,6 +1118,36 @@ func (s *onboardingSkipServices) OnboardingViewChanged(_ context.Context, _ stri
 	defer s.mu.Unlock()
 	s.onboardingStates = append(s.onboardingStates, inOnboarding)
 	return nil
+}
+
+type onboardingExampleServices struct{ contract.Services }
+
+func (*onboardingExampleServices) LauncherShowOptions(context.Context, string) contract.ShowOptions {
+	return contract.ShowOptions{LaunchMode: setting.LaunchModeFresh, SelectAll: true}
+}
+
+// An injected query must survive fresh launch mode without leaving the guide.
+func TestOnboardingTryQuery(t *testing.T) {
+	app := bindTestApp(&App{services: &onboardingExampleServices{}, lifecycleCtx: t.Context()})
+	c := app.onboarding
+	c.open = true
+	for i, step := range c.onboardingSteps() {
+		if step.ID == "queryConcept" {
+			c.step = i
+			break
+		}
+	}
+	shown := make(chan contract.OpenInstanceOptions, 1)
+	c.openQuery = func(options contract.OpenInstanceOptions) error { shown <- options; return nil }
+	c.tryOnboardingQuery("emoji rocket")
+	select {
+	case options := <-shown:
+		if options.Query.QueryType != "input" || options.Query.QueryText != "emoji rocket" || options.Show.LaunchMode != setting.LaunchModeContinue || options.Show.SelectAll || !c.open {
+			t.Fatalf("unexpected example launch: %+v", options)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("example never opened")
+	}
 }
 
 func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
@@ -1252,6 +1344,7 @@ func TestOnboardingIncludesQueryConceptBeforeQueryHotkeys(t *testing.T) {
 		"queryConcept.command",
 		"queryConcept.search",
 		"queryConcept.optional",
+		"queryConcept.try",
 		"queryConcept.example.global.title",
 		"queryConcept.example.global.desc",
 		"queryConcept.example.trigger.title",

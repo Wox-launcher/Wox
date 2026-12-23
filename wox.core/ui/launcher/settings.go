@@ -325,16 +325,13 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	var onboardingView *woxui.ManagedWindow
 	if err := a.runOnUI("leave onboarding for settings", func() {
 		wasOnboarding = a.onboarding.leaveLocked()
-		if wasOnboarding {
-			a.themeSettings.releaseDemoWallpaperLocked()
-		}
 		onboardingView = a.onboarding.view
 	}); err != nil {
 		return err
 	}
 	if wasOnboarding {
 		if onboardingView != nil {
-			_ = onboardingView.Hide()
+			_ = onboardingView.Close()
 		}
 		if err := a.onboarding.notifyOnboardingViewChanged(false); err != nil {
 			return err

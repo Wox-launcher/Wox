@@ -27,6 +27,19 @@ func (s *CoreServices) CurrentTheme(ctx context.Context, sessionID string) (comm
 // Themes returns one resolved theme catalog for the current platform.
 func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
 	ctx = uiServiceContext(ctx, sessionID)
+	// The guide needs only built-in previews. Skip user package reads and image decoding entirely.
+	if catalog == contract.ThemeCatalogSystem {
+		manager := GetUIManager()
+		items := make([]contract.ThemeCatalogItem, 0, len(manager.systemThemeIds))
+		for _, id := range manager.systemThemeIds {
+			theme := manager.GetThemeById(id)
+			if theme.ThemeId == "" || !omarchyAutoThemeForDisplay(id) {
+				continue
+			}
+			items = append(items, contract.ThemeCatalogItem{Theme: manager.resolvePlatformTheme(ctx, theme)})
+		}
+		return items, nil
+	}
 	installedIDs := make(map[string]bool)
 	for _, theme := range GetUIManager().GetAllThemes(ctx) {
 		installedIDs[theme.ThemeId] = true

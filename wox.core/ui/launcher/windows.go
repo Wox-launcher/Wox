@@ -499,7 +499,6 @@ func (a *App) openOnboarding() error {
 func (a *App) onOnboardingWindowClosed() {
 	wasRecording := a.hotkeyRecordingUsesOnboardingWindow()
 	wasOpen := a.onboarding.leaveLocked()
-	a.themeSettings.releaseDemoWallpaperLocked()
 	if wasRecording {
 		a.hotkeyRecording.ClearRecording()
 		a.hotkeyRecording.postHotkeyRecordingStopped()

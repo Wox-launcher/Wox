@@ -430,6 +430,7 @@ type ThemeCatalog string
 
 const (
 	ThemeCatalogInstalled ThemeCatalog = "installed"
+	ThemeCatalogSystem    ThemeCatalog = "system"
 	ThemeCatalogStore     ThemeCatalog = "store"
 )
 
@@ -441,7 +442,7 @@ type ThemeCatalogItem struct {
 	IsUpgradable bool
 }
 
-// ThemeCatalogSettingsServices exposes installed and store theme collections.
+// ThemeCatalogSettingsServices exposes system, installed and store theme collections.
 type ThemeCatalogSettingsServices interface {
 	Themes(ctx context.Context, sessionID string, catalog ThemeCatalog) ([]ThemeCatalogItem, error)
 }

@@ -17,6 +17,7 @@ type onboardingServices interface {
 	contract.HotkeyInteractionSettingsServices
 	contract.PluginCatalogSettingsServices
 	contract.PluginOperationSettingsServices
+	contract.ThemeCatalogSettingsServices
 	contract.ThemeOperationSettingsServices
 	contract.MigrationImportServices
 }
@@ -49,17 +50,16 @@ type onboardingController struct {
 	imageForSurface    func(woxImage, int, woxui.Color) *woxui.Image
 	reloadSettings     func() error
 	reloadTranslations func() error
-	reloadThemes       func(mode, preferredID string) error
 	currentThemeID     func() string
 	loadGlanceCatalog  func()
 	showLauncher       func(showAppParams) error
+	openQuery          func(contract.OpenInstanceOptions) error
 
 	startHotkeyRecording       func(idPrefix string, target *formFieldsState, index int, persistKey string, allowedKinds []string, onKey func(woxui.KeyEvent) bool)
 	stopHotkeyRecording        func()
 	hotkeyRecordingFieldStatus func(idPrefix string, index int) hotkeyRecordingPresentation
 	recordHotkeySettingsField  func(index int)
 	hotkeyConflictMessage      func(kind, value string) string
-	releaseDemoWallpaperLocked func()
 	openMacOSPermissionFlow    func(permissionType string) error
 	// permissionFlowTarget reports the permission the open macOS guide is waiting for, if any.
 	permissionFlowTarget func() permission.MacOSPermissionType
@@ -71,6 +71,7 @@ type onboardingController struct {
 	view              *woxui.ManagedWindow
 	host              *woxwidget.Host
 	open              bool
+	reducedMotion     bool
 	finishing         bool
 	mainHotkeyTried   bool
 	firstSearchDone   bool
@@ -119,17 +120,18 @@ func (a *App) bindOnboarding() {
 	c.imageForSurface = a.imageForSurface
 	c.reloadSettings = a.reloadSettings
 	c.reloadTranslations = a.reloadTranslations
-	c.reloadThemes = func(mode, preferredID string) error { return a.themeSettings.reloadThemes(mode, preferredID) }
 	c.currentThemeID = func() string { return a.themeSettings.currentThemeID() }
 	c.loadGlanceCatalog = a.loadGlanceCatalog
 	c.showLauncher = a.showWindow
+	c.openQuery = func(options contract.OpenInstanceOptions) error {
+		return openAppInstance(a.lifecycleCtx, a, options)
+	}
 
 	c.startHotkeyRecording = a.hotkeyRecording.startHotkeyRecording
 	c.stopHotkeyRecording = a.hotkeyRecording.stopHotkeyRecording
 	c.hotkeyRecordingFieldStatus = a.hotkeyRecording.hotkeyRecordingFieldStatus
 	c.recordHotkeySettingsField = func(index int) { a.hotkeySettings.recordHotkeySettingsField(index) }
 	c.hotkeyConflictMessage = a.hotkeyRecording.hotkeyConflictMessage
-	c.releaseDemoWallpaperLocked = func() { a.themeSettings.releaseDemoWallpaperLocked() }
 	c.openMacOSPermissionFlow = a.openMacOSPermissionFlow
 	c.permissionFlowTarget = func() permission.MacOSPermissionType {
 		if a.permissionFlow == nil {
