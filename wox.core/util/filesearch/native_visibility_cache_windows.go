@@ -70,39 +70,40 @@ func (f *nativeQueryVisibility) loadCache(v column.View) *nativeBaseVisibility {
 }
 
 // Incomplete cache writes are disposable and never replace a usable mask.
-func (f *nativeQueryVisibility) saveCache(generation string, mask *nativeBaseVisibility) {
+func (f *nativeQueryVisibility) saveCache(generation string, mask *nativeBaseVisibility) bool {
 	if f.cacheDir == "" {
-		return
+		return false
 	}
 	file, err := os.CreateTemp(f.cacheDir, ".visibility-*")
 	if err != nil {
-		return
+		return false
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
 	if _, err = file.Seek(sha256.Size, io.SeekStart); err != nil {
-		return
+		return false
 	}
 	h := sha256.New()
 	h.Write(f.cacheKey(generation))
 	w := io.MultiWriter(file, h)
 	if _, err = w.Write(mask.flags); err != nil {
-		return
+		return false
 	}
 	if binary.Write(w, binary.LittleEndian, mask.names) != nil || binary.Write(w, binary.LittleEndian, uint32(len(mask.frequentMatches))) != nil {
-		return
+		return false
 	}
 	for name, candidates := range mask.frequentMatches {
 		var key [4]byte
 		copy(key[:], name)
 		if _, err = w.Write(key[:]); err != nil {
-			return
+			return false
 		}
 		if binary.Write(w, binary.LittleEndian, uint32(len(candidates))) != nil || binary.Write(w, binary.LittleEndian, candidates) != nil {
-			return
+			return false
 		}
 	}
-	if _, err = file.WriteAt(h.Sum(nil), 0); err == nil && file.Close() == nil {
-		_ = os.Rename(file.Name(), filepath.Join(f.cacheDir, "visibility.cache"))
+	if _, err = file.WriteAt(h.Sum(nil), 0); err != nil || file.Close() != nil {
+		return false
 	}
+	return os.Rename(file.Name(), filepath.Join(f.cacheDir, "visibility.cache")) == nil
 }

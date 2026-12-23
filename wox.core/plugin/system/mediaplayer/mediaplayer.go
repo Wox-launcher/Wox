@@ -80,6 +80,7 @@ type MediaPlayerPlugin struct {
 	pluginDirectory          string
 	retriever                MediaRetriever
 	playbackIndicatorEnabled atomic.Bool
+	widgetCover              atomic.Pointer[widgetCover]
 
 	// Track results that need periodic refresh
 	trackedResults *util.HashMap[string, mediaTrackedResult]

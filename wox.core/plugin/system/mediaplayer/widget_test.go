@@ -1,7 +1,11 @@
 package mediaplayer
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -46,6 +50,41 @@ func (r *delayedMediaRetriever) GetCurrentMedia(ctx context.Context) (*MediaInfo
 		return nil, nil
 	}
 	return r.widgetRetriever.GetCurrentMedia(ctx)
+}
+
+// Progress refreshes reuse the thumbnail, but late and missing artwork replace it.
+func TestNowPlayingWidgetCoverRefresh(t *testing.T) {
+	r := &widgetRetriever{}
+	r.info = &MediaInfo{Title: "Track", Duration: 180}
+	m := &MediaPlayerPlugin{retriever: r}
+	read := func() *widget.MediaData {
+		result, err := m.GetWidgetSnapshots(t.Context(), widget.GetWidgetSnapshotsOption{
+			Instances: []widget.Request{{WidgetId: nowPlayingWidget}},
+		})
+		require.NoError(t, err)
+		return result.Snapshots[0].Media
+	}
+	require.Empty(t, read().Cover)
+	var buf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	require.NoError(t, png.Encode(&buf, img))
+	r.info.Artwork = buf.Bytes()
+	first := read().Cover
+	require.NotEmpty(t, first)
+	cached := m.widgetCover.Load()
+	r.info.Position = 5
+	next := read()
+	require.Equal(t, int64(5000), next.Position.ElapsedMs)
+	require.Equal(t, first, next.Cover)
+	require.Same(t, cached, m.widgetCover.Load())
+	buf.Reset()
+	img.Set(0, 0, color.White)
+	require.NoError(t, png.Encode(&buf, img))
+	r.info.Artwork = buf.Bytes()
+	require.NotEqual(t, first, read().Cover)
+	r.info.Artwork = nil
+	require.Empty(t, read().Cover)
+	require.Nil(t, m.widgetCover.Load())
 }
 
 func TestNowPlayingWidgetRefreshAfterTrackChange(t *testing.T) {

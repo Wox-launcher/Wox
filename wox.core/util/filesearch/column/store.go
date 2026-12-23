@@ -426,7 +426,16 @@ type QueryProjection interface {
 func (s *Store) SetQueryProjection(project QueryProjection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.projectQuery, s.query, s.projected = project, nil, View{}
+	s.projectQuery = project
+	s.discardQuery()
+}
+
+// discardQuery drops both references to the overlay under the exclusive store
+// lease. Pending changes are already in delta and the next search rebuilds from it.
+func (s *Store) discardQuery() {
+	s.query = nil
+	s.queryPending = nil
+	s.projected = View{}
 }
 
 // ReadQuery prepares or incrementally patches one shared overlay only when a search needs it.
@@ -463,13 +472,17 @@ func (s *Store) Revision() uint64 {
 	return s.revision
 }
 
-// ReleaseIdleMemory waits for borrowed views before evicting cold mapped pages.
+// ReleaseIdleMemory waits for borrowed views before dropping derived search data.
 // Hot name bitmaps and hints stay resident so resume queries avoid page faults.
 func (s *Store) ReleaseIdleMemory() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.base == nil {
 		return nil
+	}
+	s.discardQuery()
+	if projection, ok := s.projectQuery.(interface{ ReleaseIdleMemory() }); ok {
+		projection.ReleaseIdleMemory()
 	}
 	return s.base.releaseIdlePages()
 }
@@ -744,9 +757,7 @@ func (s *Store) commitMappedGeneration(mapped *Snapshot, generation, columnPath,
 	droppedDelta = len(s.delta)
 	s.base, s.log, s.manifest, s.cursor = mapped, logFile, next, cursor
 	s.delta = make(map[uint64]Change)
-	s.query = nil
-	s.queryPending = nil
-	s.projected = View{}
+	s.discardQuery()
 	if resetter, ok := s.projectQuery.(interface{ Reset() }); ok {
 		resetter.Reset()
 	}
@@ -945,8 +956,7 @@ func (s *Store) applyMemory(changes []Change, cursor string) {
 			if dirInvolved || len(s.queryPending) >= 2048 {
 				// Directory mutations or huge pending batches invalidate the overlay;
 				// ordinary file updates stay queued for incremental ReadQuery patching.
-				s.query = nil
-				s.queryPending = nil
+				s.discardQuery()
 			} else {
 				s.queryPending = append(s.queryPending, change.ID)
 			}
@@ -1322,8 +1332,7 @@ func (s *Store) Close() error {
 		err = errors.Join(err, s.log.Close())
 	}
 	s.delta = nil
-	s.projectQuery, s.projected = nil, View{}
-	s.query = nil
-	s.queryPending = nil
+	s.projectQuery = nil
+	s.discardQuery()
 	return err
 }

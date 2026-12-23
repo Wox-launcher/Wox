@@ -161,8 +161,8 @@ func (c *FileSearchPlugin) CheckAfterWake(ctx context.Context) {
 	}
 }
 
-// ReleasePreparedSearchText uses the shared long-hide lifecycle to return clean
-// index pages. Query columns stay mapped and incur no heap rebuild on next use.
+// ReleasePreparedSearchText returns clean index pages and drops derived search
+// data on long hides. The durable index stays mapped across searches.
 func (c *FileSearchPlugin) ReleasePreparedSearchText() {
 	if c.engine != nil {
 		if err := c.engine.ReleaseIdleMemory(); err != nil {

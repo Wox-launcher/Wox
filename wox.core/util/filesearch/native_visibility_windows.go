@@ -20,6 +20,7 @@ type nativeQueryVisibility struct {
 	rules             FilenameIgnoreRules
 	cacheDir          string
 	source            *column.Snapshot
+	cached            bool
 	base              column.Snapshot
 	baseFlags         []byte
 	visibleNames      []uint64
@@ -44,8 +45,13 @@ type nativeBaseVisibility struct {
 // PreparePublication computes visibility while the builder's columns are resident.
 func (f *nativeQueryVisibility) PreparePublication(b *column.Snapshot, generation string) {
 	mask := f.buildMask(b)
+	// Compaction can publish after the last idle trim. Only stage a heap copy
+	// when the next search cannot reload the mask from the generation cache.
+	if f.saveCache(generation, mask) {
+		f.prepared.Store(nil)
+		return
+	}
 	mask.generation = generation
-	f.saveCache(generation, mask)
 	f.prepared.Store(mask)
 }
 
@@ -116,11 +122,13 @@ func (f *nativeQueryVisibility) buildMask(b *column.Snapshot) *nativeBaseVisibil
 // without a cache. Only a missing or invalid generation mask needs recomputing.
 func (f *nativeQueryVisibility) prepareBase(v column.View) {
 	mask := f.prepared.Swap(nil)
+	f.cached = false
 	if mask == nil || mask.generation != v.Generation {
 		mask = f.loadCache(v)
+		f.cached = mask != nil
 		if mask == nil {
 			mask = f.buildMask(v.Base)
-			f.saveCache(v.Generation, mask)
+			f.cached = f.saveCache(v.Generation, mask)
 		}
 	}
 	f.source, f.base = v.Base, *v.Base
@@ -185,10 +193,19 @@ func (f *nativeQueryVisibility) refreshMovedRows(v column.View) {
 	}
 }
 
+// ReleaseIdleMemory keeps an unsaved mask to avoid scanning the entire volume
+// on resume when the cache directory is unavailable or unwritable.
+func (f *nativeQueryVisibility) ReleaseIdleMemory() {
+	if f.cached {
+		f.Reset()
+	}
+}
+
 // Reset releases cached state from the previous generation while keeping any
 // newly staged publication mask in prepared.
 func (f *nativeQueryVisibility) Reset() {
 	f.source = nil
+	f.cached = false
 	f.base = column.Snapshot{}
 	f.baseFlags = nil
 	f.visibleNames = nil

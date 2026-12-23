@@ -32,7 +32,9 @@ type DirectoryWatch struct {
 	onError   func(error)
 	// queue keeps each subscriber on its own goroutine so ordering per subscriber is preserved
 	// and a slow or panicking callback cannot affect the shared dispatch loop.
-	queue  chan directoryWatchMessage
+	// Share an immutable message across subscribers. Idle queues reserve only
+	// pointers while retaining room for the same installer bursts.
+	queue  chan *directoryWatchMessage
 	closed bool
 }
 
@@ -121,7 +123,7 @@ func (w *DirectoryWatch) Close() {
 // run drains the subscriber queue until Close closes it.
 func (w *DirectoryWatch) run() {
 	for message := range w.queue {
-		w.deliver(message)
+		w.deliver(*message)
 	}
 }
 
@@ -153,7 +155,7 @@ func (s *DirectoryWatcher) subscribe(directory string, onEvent func(fsnotify.Eve
 		go s.dispatch(watcher)
 	}
 	watcher := s.watcher
-	watch := &DirectoryWatch{owner: s, directory: directory, onEvent: onEvent, onError: onError, queue: make(chan directoryWatchMessage, directoryWatchQueueSize)}
+	watch := &DirectoryWatch{owner: s, directory: directory, onEvent: onEvent, onError: onError, queue: make(chan *directoryWatchMessage, directoryWatchQueueSize)}
 	first := len(s.subscribers[directory]) == 0
 	s.subscribers[directory] = append(s.subscribers[directory], watch)
 	if !first {
@@ -241,7 +243,7 @@ func (s *DirectoryWatcher) enqueue(message directoryWatchMessage, directories ..
 	defer s.mu.Unlock()
 	for _, directory := range directories {
 		for _, watch := range s.subscribers[directory] {
-			watch.offer(message)
+			watch.offer(&message)
 		}
 	}
 }
@@ -251,14 +253,14 @@ func (s *DirectoryWatcher) enqueueAll(message directoryWatchMessage) {
 	defer s.mu.Unlock()
 	for _, watches := range s.subscribers {
 		for _, watch := range watches {
-			watch.offer(message)
+			watch.offer(&message)
 		}
 	}
 }
 
 // offer never blocks the dispatch loop. A subscriber that has fallen a full queue behind loses
 // the event and is told so through the same overflow error fsnotify uses.
-func (w *DirectoryWatch) offer(message directoryWatchMessage) {
+func (w *DirectoryWatch) offer(message *directoryWatchMessage) {
 	select {
 	case w.queue <- message:
 		return
@@ -268,7 +270,7 @@ func (w *DirectoryWatch) offer(message directoryWatchMessage) {
 		return
 	}
 	select {
-	case w.queue <- directoryWatchMessage{err: fsnotify.ErrEventOverflow}:
+	case w.queue <- &directoryWatchMessage{err: fsnotify.ErrEventOverflow}:
 	default:
 	}
 }

@@ -12,6 +12,31 @@ import (
 
 const nowPlayingWidget = "now-playing"
 
+// The homepage and desktop share one encoded thumbnail, never the source image.
+type widgetCover struct {
+	fingerprint [sha256.Size]byte
+	image       string
+}
+
+// Cover art can arrive after the track starts or change without a title change.
+// Key by its bytes so progress updates skip decoding, resizing and PNG encoding.
+func (m *MediaPlayerPlugin) widgetCoverImage(artwork []byte) string {
+	if len(artwork) == 0 {
+		m.widgetCover.Store(nil)
+		return ""
+	}
+	fingerprint := sha256.Sum256(artwork)
+	if cached := m.widgetCover.Load(); cached != nil && cached.fingerprint == fingerprint {
+		return cached.image
+	}
+	cover := &widgetCover{fingerprint: fingerprint}
+	if thumbnail, ok := artworkThumbnail(artwork, 128, false); ok {
+		cover.image = common.NewWoxImageBase64(thumbnail).String()
+	}
+	m.widgetCover.Store(cover)
+	return cover.image
+}
+
 // GetWidgetSnapshots reads the active session once for all instances in this refresh.
 func (m *MediaPlayerPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (widget.GetWidgetSnapshotsResult, error) {
 	info, err := m.retriever.GetCurrentMedia(ctx)
@@ -20,6 +45,7 @@ func (m *MediaPlayerPlugin) GetWidgetSnapshots(ctx context.Context, option widge
 	}
 	s := widget.Snapshot{}
 	if info == nil {
+		m.widgetCover.Store(nil)
 		s.EmptyState = &widget.EmptyState{Title: "i18n:plugin_mediaplayer_no_media"}
 	} else {
 		s.Media = &widget.MediaData{}
@@ -28,9 +54,7 @@ func (m *MediaPlayerPlugin) GetWidgetSnapshots(ctx context.Context, option widge
 		if s.Media.Title == "" {
 			s.Media.Title = info.AppName
 		}
-		if cover, ok := artworkThumbnail(info.Artwork, 128, false); ok {
-			s.Media.Cover = common.NewWoxImageBase64(cover).String()
-		}
+		s.Media.Cover = m.widgetCoverImage(info.Artwork)
 		duration, position := max(0, info.Duration), max(0, info.Position)
 		if duration > 0 {
 			position = min(position, duration)

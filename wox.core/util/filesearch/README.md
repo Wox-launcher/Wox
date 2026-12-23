@@ -147,6 +147,11 @@ the shared pinyin dictionary, and asks filename stores to release clean mapped
 pages under their read-lease locks. Windows uses `VirtualUnlock` on the file
 mapping (the documented `ERROR_NOT_LOCKED` result is expected); Unix uses
 `MADV_DONTNEED`. Mappings remain valid and subsequent access faults pages back in.
+The same exclusive lease drops the derived query overlay and pending ID list.
+The next search rebuilds them from the current delta, including changes received
+while hidden. Windows also drops the active visibility mask when a saved copy
+exists. Resume validates the cache against the generation and ignore rules.
+An unsaved mask stays resident to avoid a full scan on every resume.
 Durable delta records are not discarded. This reduces resident memory rather
 than merely moving allocations outside Go's accounting; it does not guarantee
 that the OS removes the underlying data from its system file cache.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,6 +24,60 @@ func fixtureStore(t *testing.T) (*Store, string) {
 	}
 	t.Cleanup(func() { s.Close() })
 	return s, dir
+}
+
+// A directory change can invalidate a projection long before the next search.
+func TestDirectoryChangeDropsProjectedOverlay(t *testing.T) {
+	s, _ := fixtureStore(t)
+	s.SetQueryProjection(&recordingProjection{})
+	if err := s.ReadQuery(func(View) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if s.projected.Query == nil {
+		t.Fatal("expected a cached projection")
+	}
+	change := Change{Record: Record{ID: 10, ParentID: 5, Name: "renamed", Flags: Directory, Version: 10}}
+	if err := s.Apply([]Change{change}, "scan:10"); err != nil {
+		t.Fatal(err)
+	}
+	if s.query != nil || s.projected.Query != nil {
+		t.Fatal("invalidated overlay still retained")
+	}
+	if err := s.ReadQuery(func(v View) error {
+		if path, ok := v.Path(12); !ok || !strings.Contains(path, "renamed") {
+			t.Fatalf("unexpected path after rebuild: %q", path)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Idle release must include pending file updates in the next lazy rebuild.
+func TestIdleReleaseRebuildsPendingQuery(t *testing.T) {
+	s, _ := fixtureStore(t)
+	s.SetQueryProjection(&recordingProjection{})
+	if err := s.ReadQuery(func(View) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	change := Change{Record: Record{ID: 12, ParentID: 10, Name: "pending.txt", Version: 10}}
+	if err := s.Apply([]Change{change}, "scan:10"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReleaseIdleMemory(); err != nil {
+		t.Fatal(err)
+	}
+	if s.query != nil || s.projected.Query != nil || s.queryPending != nil {
+		t.Fatal("idle store retained derived query data")
+	}
+	if err := s.ReadQuery(func(v View) error {
+		if len(v.Query.Names) != 1 || v.Query.Names[0].ID != 12 || v.Delta[12].Name != "pending.txt" {
+			t.Fatal("pending change missing after idle rebuild")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestJournalRecovery pins cursor advancement to complete, durable batches.

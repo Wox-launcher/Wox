@@ -139,6 +139,11 @@ func TestNativeIgnoreSearchAndReplay(t *testing.T) {
 	search("needle", 10, "C:\\normal\\sub\\needle.txt", "C:\\normal\\sub\\needle2.txt")
 	apply(column.Record{ID: 31, ParentID: 4, Name: "fresh", Flags: column.Directory})
 	search("node_modules/fresh", 10)
+	if err := store.ReleaseIdleMemory(); err != nil {
+		t.Fatal(err)
+	}
+	search("needle", 10, "C:\\normal\\sub\\needle.txt", "C:\\normal\\sub\\needle2.txt")
+	search("node_modules/fresh", 10)
 	if err := store.Compact(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -217,6 +222,9 @@ func TestNativeIgnoreFrequentNameRanking(t *testing.T) {
 	if err := store.Publish(base, "", "ntfs-v3", 0); err != nil {
 		t.Fatal(err)
 	}
+	if filter.prepared.Load() != nil {
+		t.Fatal("publication retained a saved mask before the first search")
+	}
 	compare := func() {
 		t.Helper()
 		err := store.ReadQuery(func(v column.View) error {
@@ -253,8 +261,26 @@ func TestNativeIgnoreFrequentNameRanking(t *testing.T) {
 		}
 	}
 	compare()
-	store.SetQueryProjection(&nativeQueryVisibility{rules: cachedVisibilityRules{p.FilenameMatcher()}, cacheDir: filter.cacheDir})
+	filter.rules = cachedVisibilityRules{p.FilenameMatcher()}
+	for range 2 {
+		if err := store.ReleaseIdleMemory(); err != nil {
+			t.Fatal(err)
+		}
+		if filter.baseFlags != nil || filter.source != nil || filter.frequentMatches != nil {
+			t.Fatal("idle projection retained a saved visibility mask")
+		}
+		compare()
+	}
+	// Without a cache directory the next search would have to rescan every row.
+	unsaved := &nativeQueryVisibility{rules: p.FilenameMatcher()}
+	store.SetQueryProjection(unsaved)
 	compare()
+	if err := store.ReleaseIdleMemory(); err != nil {
+		t.Fatal(err)
+	}
+	if unsaved.baseFlags == nil {
+		t.Fatal("idle release discarded the only visibility mask")
+	}
 	store.SetQueryProjection(&nativeQueryVisibility{rules: p.FilenameMatcher(), cacheDir: filter.cacheDir})
 	if err := store.Apply([]column.Change{{Record: column.Record{ID: 500, ParentID: 2, Name: "test"}}, {Record: column.Record{ID: 1001, ParentID: 1, Name: "test_new"}}}, ""); err != nil {
 		t.Fatal(err)
