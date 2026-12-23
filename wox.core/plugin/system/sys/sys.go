@@ -375,6 +375,10 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS: []string{util.PlatformWindows, util.PlatformMacOS, util.PlatformLinux},
 			IsAvailable: isShowDesktopCommandAvailable,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				// Hide before triggering Show Desktop so launcher focus handoff does not cancel it.
+				if r.api != nil {
+					r.api.HideApp(ctx)
+				}
 				r.runSystemAction(ctx, "show-desktop", runShowDesktopCommand)
 			},
 		},
