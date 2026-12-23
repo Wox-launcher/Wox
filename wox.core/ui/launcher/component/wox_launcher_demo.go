@@ -113,6 +113,11 @@ type LauncherDemoGeometry struct {
 
 // WoxLauncherDemo builds the complete query, results, preview, action panel, and toolbar demo.
 func WoxLauncherDemo(props LauncherDemoProps) woxwidget.Widget {
+	return LauncherDemoWindow(props)
+}
+
+// LauncherDemoWindow exposes the rendered bounds for split previews that draw shared chrome.
+func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	opacity := min(max(float32(0), props.Opacity), float32(1))
 	alpha := demoAlpha(opacity)
 	background := props.Background

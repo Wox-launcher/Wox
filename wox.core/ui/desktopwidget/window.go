@@ -17,6 +17,9 @@ import (
 
 const positionSaveDebounce = 250 * time.Millisecond
 
+// AppKit clips the entire background and supplies the window edge and shadow.
+const nativeCardFrame = runtime.GOOS == "darwin"
+
 // desktopWindow owns a single pinned desktop widget's native window and local render state.
 type desktopWindow struct {
 	controller *Controller
@@ -69,6 +72,7 @@ func (w *desktopWindow) open(initialRect ui.Rect, display screen.Display, snap T
 		Size:          ui.Size{Width: initialRect.Width, Height: initialRect.Height},
 		Role:          ui.WindowRoleDesktop,
 		Nonactivating: true,
+		Transparent:   !nativeCardFrame,
 		Topmost:       w.instance.Layer.Normalized() == widgetmodel.DesktopLayerTopmost,
 		Resizable:     false,
 		OnFrame:       host.Frame,
@@ -490,6 +494,7 @@ func (w *desktopWindow) build(frame ui.FrameInfo) widget.Widget {
 		Failed:           w.failed,
 		Hovered:          w.hovered,
 		Surface:          widgetview.CardSurfaceDesktop,
+		Frameless:        nativeCardFrame,
 		CardRadius:       snap.CornerRadius,
 		Occluded:         w.occluded,
 		NoData:           tr("i18n:ui_no_data"),

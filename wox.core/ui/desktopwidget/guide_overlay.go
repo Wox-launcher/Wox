@@ -95,6 +95,9 @@ func (g *guideOverlay) ensureOpen(workArea screen.Rect, display screen.Display) 
 
 // Update refreshes the overlay only when the active snap geometry or styling changes.
 func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, result SnapResult, radius float32, accent ui.Color, densityScale float32) {
+	if nativeCardFrame {
+		radius = ui.DefaultWindowCornerRadius
+	}
 	if densityScale <= 0 {
 		densityScale = 1
 	}

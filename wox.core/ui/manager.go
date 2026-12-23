@@ -492,7 +492,7 @@ func (m *Manager) handleMainHotkeyTrigger(combineKey string) {
 	activationStartedAt := util.GetSystemTimestamp()
 	m.ui.ToggleApp(triggerCtx, common.ShowContext{
 		SelectAll:           true,
-		ShowSource:          common.ShowSourceDefault,
+		ShowSource:          common.ShowSourceMainHotkey,
 		ActivationStartedAt: activationStartedAt,
 	})
 }

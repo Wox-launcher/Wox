@@ -8,7 +8,7 @@ When the source launcher has a main shortcut that can be written as a Wox chord,
 
 - Catalog id is `setting:main_hotkey`, title key is `main_hotkey`, and the row stays selectable.
 - `Import` returns one `SettingWrite` with key `MainHotkey` and that chord. Do not register the shortcut with the operating system here.
-- Onboarding keeps the chord and shows it on the next hotkey step, where the user confirms it.
+- Onboarding marks the chord as pending until the main hotkey step registers it. Jumping ahead still visits that step. Skipping or closing the guide with a pending chord asks for confirmation and preserves the existing shortcut.
 - A chord that matches Wox's current main hotkey, or that another program already holds, is still listed and still imported. The hotkey step shows the imported chord and reports the conflict there. Do not drop the row, mark it unsupported, or leave the previous shortcut on that page.
 
 Omit the row only when the source shortcut cannot be expressed as a Wox chord. There is then nothing for the hotkey step to confirm.

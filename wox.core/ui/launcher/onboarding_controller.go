@@ -73,6 +73,8 @@ type onboardingController struct {
 	open              bool
 	finishing         bool
 	mainHotkeyTried   bool
+	firstSearchDone   bool
+	confirmSkip       bool
 	step              int
 	choice            string
 	choiceAnchor      woxui.Rect
@@ -163,6 +165,7 @@ func (c *onboardingController) clearStagedMainHotkey() {
 	c.migration.stagedMainHotkey = ""
 	c.migration.stagedMainHotkeyError = ""
 	c.mainHotkeyTried = false
+	c.firstSearchDone = false
 }
 
 // visibleWindow returns the guide window while the guide is open and on screen.

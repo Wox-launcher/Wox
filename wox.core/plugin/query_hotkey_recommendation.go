@@ -28,7 +28,7 @@ func recommendationUsage(row *QueryResultCache) (setting.QueryEntrance, bool) {
 	if row.PluginInstance == nil || !slices.Contains(row.PluginInstance.GetTriggerKeywords(), q.TriggerKeyword) {
 		return setting.QueryEntrance{}, false
 	}
-	if r.isFallback || r.isHomepageHighlight || r.isSnapshotPlaceholder || row.AliasMatchKind != aliasMatchNone ||
+	if r.isFallback || r.isSnapshotPlaceholder || row.AliasMatchKind != aliasMatchNone ||
 		strings.TrimSpace(r.IdentityKey) == "" || r.Restore == nil || len(r.Actions) == 0 {
 		return setting.QueryEntrance{}, false
 	}

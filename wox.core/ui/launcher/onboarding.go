@@ -12,6 +12,7 @@ import (
 	"wox/common"
 	"wox/i18n"
 	"wox/plugin/thirdparty/migrate"
+	"wox/setting"
 	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	"wox/ui/omarchytheme"
@@ -35,19 +36,28 @@ const (
 var onboardingAccentColor = woxui.Color{R: 20, G: 184, B: 166, A: 255}
 
 type onboardingStepSpec struct {
-	id     string
-	key    string
-	accent woxui.Color
+	id  launcherview.OnboardingStepID
+	key string
 }
 
 type onboardingQueryHotkeyState struct {
-	form     formFieldsState
-	ready    bool
-	selected bool
-	saved    bool
-	saving   bool
-	tried    bool
-	error    string
+	form        formFieldsState
+	ready       bool
+	selected    bool
+	saved       bool
+	cancelCheck context.CancelFunc
+	saving      bool
+	tried       bool
+	error       string
+}
+
+// cancelAvailability revokes permission to save even if the platform check ignores cancellation.
+func (s *onboardingQueryHotkeyState) cancelAvailability() {
+	if s != nil && s.cancelCheck != nil {
+		s.cancelCheck()
+		s.cancelCheck = nil
+		s.selected = false
+	}
 }
 
 // onboardingPluginState tracks the catalog and the single install operation shown during onboarding.
@@ -73,9 +83,12 @@ func (c *onboardingController) beginSessionLocked(installations []migrate.Instal
 	c.open = true
 	c.finishing = false
 	c.mainHotkeyTried = false
+	c.firstSearchDone = false
+	c.confirmSkip = false
 	c.step = 0
 	c.setOnboardingChoice("")
 	c.pageError = ""
+	c.queryHotkey.cancelAvailability()
 	c.queryHotkey = nil
 	c.plugins = onboardingPluginState{}
 	c.themes = onboardingThemeState{}
@@ -90,8 +103,12 @@ func (c *onboardingController) leaveLocked() bool {
 		c.releaseOnboardingMigrationSession()
 	}
 	c.open = false
+	c.queryHotkey.cancelAvailability()
+	c.queryHotkey = nil
 	c.finishing = false
 	c.mainHotkeyTried = false
+	c.firstSearchDone = false
+	c.confirmSkip = false
 	c.setOnboardingChoice("")
 	return wasOpen
 }
@@ -135,14 +152,32 @@ func (c *onboardingController) finishOnboarding() {
 
 // skipOnboarding dismisses the guide from any step without playing the completion overlay.
 func (c *onboardingController) skipOnboarding() {
+	if c.confirmSkip || c.completionBlocked() {
+		return
+	}
+	if c.migration.stagedMainHotkey != "" {
+		c.setOnboardingChoice("")
+		c.stopHotkeyRecording()
+		c.confirmSkip = true
+		c.invalidateOnboardingWindow()
+		return
+	}
 	c.completeOnboarding(false)
 }
 
+func (c *onboardingController) completionBlocked() bool {
+	return !c.open || c.finishing || c.migration.importing || c.migration.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving)
+}
+
+// completeOnboarding invalidates outstanding checks before persisting the first-run flag.
 func (c *onboardingController) completeOnboarding(celebrate bool) {
-	if c.finishing || c.migration.importing {
+	if c.completionBlocked() {
 		return
 	}
+	restoreShortcut := c.migration.stagedMainHotkey != ""
+	c.confirmSkip = false
 	c.finishing = true
+	c.queryHotkey.cancelAvailability()
 	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "finish onboarding", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -157,6 +192,8 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 			return
 		}
 		show := fromCoreShowOptions(c.services.LauncherShowOptions(ctx, c.sessionID))
+		// A tutorial query such as "cb " should not scope the first real search.
+		show.LaunchMode = setting.LaunchModeFresh
 		cancel()
 		var onboardingView *woxui.ManagedWindow
 		_ = c.runOnUI("leave onboarding", func() {
@@ -171,6 +208,12 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 		if onboardingView != nil {
 			_ = onboardingView.Hide()
 		}
+		// The migration page temporarily overlays the imported chord on the settings snapshot.
+		if restoreShortcut {
+			if err := c.reloadSettings(); err != nil {
+				util.GetLogger().Warn(c.lifecycleCtx, "restore current shortcut after skipping onboarding: "+diagnostic.ErrorKind(err))
+			}
+		}
 		if err := c.showLauncher(show); err != nil {
 			util.GetLogger().Warn(context.Background(), "show launcher after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
@@ -183,7 +226,7 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 }
 
 // noteLauncherShownOnUI records when the user tries the configured hotkey from the onboarding guide.
-func (c *onboardingController) noteLauncherShownOnUI(showSource, queryText string) {
+func (c *onboardingController) noteLauncherShownOnUI(showSource common.ShowSource, queryText string) {
 	if !c.open {
 		return
 	}
@@ -192,17 +235,35 @@ func (c *onboardingController) noteLauncherShownOnUI(showSource, queryText strin
 		return
 	}
 	switch steps[c.step].ID {
-	case "mainHotkey":
-		if showSource == string(common.ShowSourceDefault) && !c.generalSettings().Data().MainHotkeyRegistrationFailed && !c.mainHotkeyTried {
+	case launcherview.StepMainHotkey:
+		if showSource == common.ShowSourceMainHotkey && !c.migration.mainHotkeyPending && !c.generalSettings().Data().MainHotkeyRegistrationFailed && !c.mainHotkeyTried {
 			c.mainHotkeyTried = true
 			c.invalidateOnboardingWindow()
 		}
-	case "queryHotkeys":
+	case launcherview.StepQueryHotkeys:
 		state := c.queryHotkey
 		if state != nil && state.ready && state.selected && !state.tried &&
-			showSource == string(common.ShowSourceQueryHotkey) && strings.EqualFold(strings.TrimSpace(queryText), "cb") {
+			showSource == common.ShowSourceQueryHotkey && strings.EqualFold(strings.TrimSpace(queryText), "cb") {
 			state.tried = true
 			c.invalidateOnboardingWindow()
+		}
+	}
+}
+
+// noteSearchResults only acknowledges the exercise once a real calculator result is visible.
+func (c *onboardingController) noteSearchResults(text string, results []queryResult) {
+	if !c.mainHotkeyTried || c.firstSearchDone || strings.ReplaceAll(text, " ", "") != "1+1" {
+		return
+	}
+	steps := c.onboardingSteps()
+	if c.step < 0 || c.step >= len(steps) || steps[c.step].ID != launcherview.StepMainHotkey {
+		return
+	}
+	for _, row := range results {
+		if !row.IsGroup && row.Title == "2" {
+			c.firstSearchDone = true
+			c.invalidateOnboardingWindow()
+			return
 		}
 	}
 }
@@ -226,9 +287,6 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	snapshot := c.settingsSnapshot()
 	snapshot.palette.DensityScale = c.appearance.densityMetrics.normalized().scale
 	steps := c.onboardingSteps()
-	for index := range steps {
-		steps[index].Accent = onboardingAccentColor
-	}
 	active := min(max(0, c.step), len(steps)-1)
 	step := steps[active]
 	labels := c.onboardingLabels()
@@ -238,6 +296,9 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	labels["next"] = c.language.translate("i18n:onboarding_next")
 	labels["finish"] = c.language.translate("i18n:onboarding_finish")
 	labels["skipOnboarding"] = c.language.translate("i18n:onboarding_skip")
+	labels["cancel"] = c.language.translate("i18n:ui_cancel")
+	labels["skip.title"] = c.language.translate("i18n:onboarding_skip_pending_title")
+	labels["skip.message"] = strings.ReplaceAll(c.language.translate("i18n:onboarding_skip_pending_body"), "{hotkey}", c.migration.stagedMainHotkey)
 	labels["language"] = c.language.translate("i18n:ui_lang")
 	labels["permission.authorize"] = c.language.translate("i18n:onboarding_permission_authorize")
 	labels["permission.checking"] = c.language.translate("i18n:onboarding_permission_checking")
@@ -253,9 +314,9 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	labels["queryHotkeys.tried"] = c.language.translate("i18n:onboarding_query_hotkeys_tried")
 	labels["queryHotkeys.change"] = c.language.translate("i18n:onboarding_query_hotkeys_change")
 	if c.pageError != "" {
-		labels[step.ID+".body"] = c.pageError
+		labels[string(step.ID)+".body"] = c.pageError
 	}
-	if step.ID == "migrate" && c.migration.choosing && len(c.migration.installations) > 1 {
+	if step.ID == launcherview.StepMigrate && c.migration.choosing && len(c.migration.installations) > 1 {
 		labels["migrate.body"] = labels["migrate.choose"]
 	}
 
@@ -329,14 +390,16 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		mainHotkeyLabels = formatHotkeyLabels(mainHotkey)
 		selectionHotkeyLabels = formatHotkeyLabels(snapshot.hotkey.Form.values["SelectionHotkey"])
 	}
-	if step.ID == "mainHotkey" && !hotkeyRecording && !hotkeyError {
-		if c.mainHotkeyTried && labels["hotkey.tried"] != "" {
+	if step.ID == launcherview.StepMainHotkey && !hotkeyRecording && !hotkeyError {
+		if c.firstSearchDone {
+			hotkeyStatus = c.language.translate("i18n:onboarding_search_done")
+		} else if c.mainHotkeyTried && labels["hotkey.tried"] != "" {
 			hotkeyStatus = labels["hotkey.tried"]
 		} else if len(mainHotkeyLabels) > 0 && labels["hotkey.try"] != "" {
 			hotkeyStatus = strings.ReplaceAll(labels["hotkey.try"], "{hotkey}", strings.Join(mainHotkeyLabels, " + "))
 		}
 	}
-	nextDisabled := step.ID == "mainHotkey" && hotkeyBlocked
+	nextDisabled := step.ID == launcherview.StepMainHotkey && hotkeyBlocked
 	var queryHotkeyLabels []string
 	queryHotkeyStatus := labels["queryHotkeys.checking"]
 	queryHotkeyError := false
@@ -354,7 +417,9 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		queryHotkeyError = state.error != ""
 		if state.error != "" {
 			queryHotkeyStatus = state.error
-		} else if state.ready {
+		} else if !state.selected && !state.saving {
+			queryHotkeyStatus = labels["queryHotkeys.notConfigured"]
+		} else if state.ready && !state.saving {
 			queryHotkeyStatus = labels["queryHotkeys.configured"]
 		}
 		presentation := c.hotkeyRecordingFieldStatus("onboarding-query-hotkey", 0)
@@ -365,7 +430,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			queryHotkeyRecording = true
 		}
 	}
-	if step.ID == "queryHotkeys" {
+	if step.ID == launcherview.StepQueryHotkeys {
 		nextDisabled = queryHotkeyBusy || queryHotkeyRecording || (queryHotkeySelected && !queryHotkeyReady)
 	}
 	plugins := make([]launcherview.OnboardingPlugin, len(c.plugins.plugins))
@@ -388,21 +453,29 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", "2"),
 		strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", "3"),
 	}
-	if step.ID == "themeInstall" {
+	if step.ID == launcherview.StepTheme {
 		nextDisabled = c.themes.loading || len(themes) == 0
 	}
 	migrationSources, migrationCategories := c.onboardingMigrationView(frame.Scale, snapshot.palette.Background, labels)
 	nextLabel := ""
 	skipLabel := ""
 	var onSkip func()
-	if step.ID == "migrate" {
+	if step.ID == launcherview.StepPermissions {
+		for _, permission := range permissions {
+			if !permission.Ready {
+				nextLabel = c.language.translate("i18n:onboarding_permission_later")
+				break
+			}
+		}
+	}
+	if step.ID == launcherview.StepMigrate {
 		if c.migration.importing || (c.migration.loading && !c.migration.loaded && !c.migration.choosing) {
 			nextDisabled = true
 		}
 		if !c.migration.done && (c.onboardingMigrationCanImport() || c.migration.importing) {
 			nextLabel = labels["migrate.import"]
 			if c.migration.importing {
-				nextLabel = labels["migrate.importing"]
+				nextLabel = fmt.Sprintf("%s %d/%d", labels["migrate.importing"], c.migration.completed, c.migration.total)
 			}
 			if !c.migration.importing {
 				skipLabel = labels["migrate.skip"]
@@ -412,10 +485,10 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			nextLabel = labels["migrate.skip"]
 		}
 	}
-	if step.ID == "mainHotkey" && c.migration.mainHotkeyPending {
-		nextDisabled = true
+	if step.ID == launcherview.StepMainHotkey && c.migration.mainHotkeyPending {
+		hotkeyStatus = labels["queryHotkeys.checking"]
 	}
-	if c.finishing {
+	if c.finishing || c.migration.mainHotkeyPending {
 		nextDisabled = true
 	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
@@ -446,16 +519,24 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			}
 		},
 		NextDisabled: nextDisabled, NextLabel: nextLabel, SkipLabel: skipLabel, OnSkip: onSkip,
-		SkipOnboardingDisabled: c.finishing || c.migration.importing,
+		SkipOnboardingDisabled: c.completionBlocked(),
+		ConfirmSkip:            c.confirmSkip,
+		OnCancelSkip:           func() { c.confirmSkip = false; c.invalidateOnboardingWindow() },
+		OnConfirmSkip:          func() { c.completeOnboarding(false) },
 		OnStep:                 c.selectOnboardingStep, OnBack: func() { c.selectOnboardingStep(active - 1) }, OnNext: func() {
-			if step.ID == "migrate" && !c.migration.done && c.onboardingMigrationCanImport() {
+			if step.ID == launcherview.StepMigrate && !c.migration.done && c.onboardingMigrationCanImport() {
 				c.importOnboardingMigration()
 				return
 			}
 			c.selectOnboardingStep(active + 1)
 		},
 		OnFinish: c.finishOnboarding, OnSkipOnboarding: c.skipOnboarding, OnToggleGlance: c.setOnboardingGlanceEnabled,
-		OnRecordHotkey:          func() { c.focusOnboardingHotkey(0); c.recordHotkeySettingsField(0) },
+		OnRecordHotkey: func() {
+			if !c.migration.mainHotkeyPending && !c.finishing {
+				c.focusOnboardingHotkey(0)
+				c.recordHotkeySettingsField(0)
+			}
+		},
 		OnRecordQueryHotkey:     c.recordOnboardingQueryHotkey,
 		OnToggleQueryHotkey:     c.toggleOnboardingQueryHotkey,
 		OnInstallPlugin:         c.installOnboardingPlugin,
@@ -472,39 +553,41 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 func (c *onboardingController) onboardingSteps() []launcherview.OnboardingStep {
 	// Recording the main hotkey needs Accessibility. On macOS that permission
 	// step comes first, otherwise a denied recording disables Continue.
-	specs := []onboardingStepSpec{
-		{"welcome", "onboarding_welcome_title", woxui.Color{R: 45, G: 212, B: 191, A: 255}},
-	}
+	specs := []onboardingStepSpec{{launcherview.StepWelcome, "onboarding_welcome_title"}}
 	if runtime.GOOS == "darwin" {
-		specs = append(specs, onboardingStepSpec{"permissions", "onboarding_permissions_title", woxui.Color{R: 249, G: 115, B: 22, A: 255}})
+		specs = append(specs, onboardingStepSpec{launcherview.StepPermissions, "onboarding_permissions_title"})
 	}
-	// Migration is the next page, after permissions on macOS, so the hotkey pages can still adjust what was imported.
 	if len(c.migration.installations) > 0 {
-		specs = append(specs, onboardingStepSpec{"migrate", "onboarding_migrate_title", woxui.Color{R: 20, G: 184, B: 166, A: 255}})
+		specs = append(specs, onboardingStepSpec{launcherview.StepMigrate, "onboarding_migrate_title"})
 	}
 	specs = append(specs,
-		onboardingStepSpec{"mainHotkey", "onboarding_main_hotkey_title", woxui.Color{R: 249, G: 115, B: 22, A: 255}},
-		onboardingStepSpec{"queryConcept", "onboarding_query_concept_page_title", woxui.Color{R: 56, G: 189, B: 248, A: 255}},
-		onboardingStepSpec{"glance", "onboarding_glance_title", woxui.Color{R: 250, G: 204, B: 21, A: 255}},
-		onboardingStepSpec{"queryHotkeys", "onboarding_query_hotkeys_title", woxui.Color{R: 244, G: 63, B: 94, A: 255}},
+		onboardingStepSpec{launcherview.StepMainHotkey, "onboarding_main_hotkey_title"},
+		onboardingStepSpec{launcherview.StepQueryConcept, "onboarding_query_concept_page_title"},
+		onboardingStepSpec{launcherview.StepQueryHotkeys, "onboarding_query_hotkeys_title"},
 	)
-	specs = append(specs,
-		onboardingStepSpec{"wpmInstall", "onboarding_wpm_install_title", woxui.Color{R: 56, G: 189, B: 248, A: 255}},
-	)
-	// The migration page already installed and selected a theme. Showing the bundled picker would replace it.
-	if !c.migration.themeImported {
-		specs = append(specs, onboardingStepSpec{"themeInstall", "onboarding_theme_install_title", woxui.Color{R: 232, G: 121, B: 249, A: 255}})
+	// Keep Glance available without offering to replace an imported theme.
+	if c.migration.themeImported {
+		specs = append(specs, onboardingStepSpec{launcherview.StepGlance, "onboarding_glance_title"})
+	} else {
+		specs = append(specs, onboardingStepSpec{launcherview.StepTheme, "onboarding_theme_install_title"})
 	}
-	specs = append(specs, onboardingStepSpec{"finish", "onboarding_finish_title", woxui.Color{R: 45, G: 212, B: 191, A: 255}})
+	specs = append(specs,
+		onboardingStepSpec{launcherview.StepPlugins, "onboarding_wpm_install_title"},
+		onboardingStepSpec{launcherview.StepFinish, "onboarding_finish_title"},
+	)
 	steps := make([]launcherview.OnboardingStep, len(specs))
 	for index, spec := range specs {
-		steps[index] = launcherview.OnboardingStep{ID: spec.id, Title: c.language.translate("i18n:" + spec.key), Accent: spec.accent}
+		steps[index] = launcherview.OnboardingStep{ID: spec.id, Title: c.language.translate("i18n:" + spec.key), Accent: onboardingAccentColor}
 	}
 	return steps
 }
 
 func (c *onboardingController) onboardingLabels() map[string]string {
 	labels := map[string]string{
+		"migrate.pending":                    c.language.translate("i18n:onboarding_migrate_status_pending"),
+		"queryHotkeys.link":                  c.language.translate("i18n:onboarding_copied_link"),
+		"queryHotkeys.text":                  c.language.translate("i18n:onboarding_copied_text"),
+		"finish.clipboard":                   c.language.translate("i18n:onboarding_finish_summary_clipboard"),
 		"welcome.body":                       c.language.translate("i18n:onboarding_welcome_description"),
 		"welcome.apps":                       c.language.translate("i18n:onboarding_welcome_apps"),
 		"welcome.files":                      c.language.translate("i18n:onboarding_welcome_files"),
@@ -524,7 +607,7 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"queryConcept.example.trigger.desc":  c.language.translate("i18n:onboarding_query_concept_example_trigger_desc"),
 		"queryConcept.example.command.title": c.language.translate("i18n:onboarding_query_concept_example_command_title"),
 		"queryConcept.example.command.desc":  c.language.translate("i18n:onboarding_query_concept_example_command_desc"),
-		"queryConcept.query":                 "wpm install everything",
+		"queryConcept.query":                 "wpm install awake",
 		"selectionHotkey.body":               c.language.translate("i18n:onboarding_selection_hotkey_description"),
 		"glance.body":                        c.language.translate("i18n:onboarding_glance_description"),
 		"queryHotkeys.body":                  c.language.translate("i18n:onboarding_query_hotkeys_body"),
@@ -616,10 +699,19 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 
 func (c *onboardingController) selectOnboardingStep(index int) {
 	steps := c.onboardingSteps()
-	if index < 0 || index >= len(steps) {
+	if index < 0 || index >= len(steps) || c.confirmSkip || c.finishing || c.migration.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving) {
 		return
 	}
-	if c.step >= 0 && c.step < len(steps) && steps[c.step].ID == "migrate" && index != c.step {
+	// A progress-dot jump must not bypass review of a staged shortcut.
+	if c.migration.stagedMainHotkey != "" && index > c.step {
+		for i := c.step + 1; i < index; i++ {
+			if steps[i].ID == launcherview.StepMainHotkey {
+				index = i
+				break
+			}
+		}
+	}
+	if c.step >= 0 && c.step < len(steps) && steps[c.step].ID == launcherview.StepMigrate && index != c.step {
 		if c.migration.importing {
 			return
 		}
@@ -628,45 +720,42 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 		}
 		c.releaseOnboardingMigrationSession()
 	}
-	if index > c.step && steps[c.step].ID == "mainHotkey" {
+	if index > c.step && steps[c.step].ID == launcherview.StepMainHotkey {
 		data := c.generalSettings().Data()
 		presentation := c.hotkeyRecordingFieldStatus("hotkey-settings", 0)
 		if (presentation.Active && presentation.Error) || (data.MainHotkeyRegistrationFailed && (!presentation.Active || presentation.Value == data.MainHotkey)) {
 			return
 		}
 	}
-	if index > c.step && steps[c.step].ID == "queryHotkeys" && (c.queryHotkey == nil || (c.queryHotkey.selected && !c.queryHotkey.ready)) {
+	if index > c.step && steps[c.step].ID == launcherview.StepQueryHotkeys && (c.queryHotkey == nil || (c.queryHotkey.selected && !c.queryHotkey.ready)) {
 		return
 	}
 	if index != c.step {
+		c.queryHotkey.cancelAvailability()
 		c.stopHotkeyRecording()
 	}
 	c.step = index
 	c.setOnboardingChoice("")
 	if form := c.hotkeySettings().Form(); form != nil {
 		form.active = true
-		if steps[index].ID == "mainHotkey" {
+		if steps[index].ID == launcherview.StepMainHotkey {
 			setFormFieldsFocusLocked(form, 0)
 		} else if steps[index].ID == "selectionHotkey" && len(form.definitions) > 1 {
 			setFormFieldsFocusLocked(form, 1)
 		}
 	}
-	if steps[index].ID == "mainHotkey" {
+	switch steps[index].ID {
+	case launcherview.StepMainHotkey:
 		c.applyStagedMigrationHotkey()
-	}
-	if steps[index].ID == "permissions" && runtime.GOOS == "darwin" {
+	case launcherview.StepPermissions:
 		util.Go(c.lifecycleCtx, "refresh onboarding permission status", c.loadOnboardingPermissionStatus)
-	}
-	if steps[index].ID == "queryHotkeys" {
+	case launcherview.StepQueryHotkeys:
 		c.prepareOnboardingQueryHotkey()
-	}
-	if steps[index].ID == "wpmInstall" {
+	case launcherview.StepPlugins:
 		c.loadOnboardingPlugins()
-	}
-	if steps[index].ID == "themeInstall" {
+	case launcherview.StepTheme:
 		c.loadOnboardingThemes()
-	}
-	if steps[index].ID == "migrate" {
+	case launcherview.StepMigrate:
 		c.prepareOnboardingMigration()
 	}
 	c.invalidateOnboardingWindow()
@@ -683,29 +772,48 @@ func defaultOnboardingQueryHotkey() string {
 	return "Ctrl+Shift+V"
 }
 
+// prepareOnboardingQueryHotkey reflects existing settings without binding a global shortcut on page entry.
 func (c *onboardingController) prepareOnboardingQueryHotkey() {
 	if c.queryHotkey != nil {
 		return
 	}
 	hotkey := defaultOnboardingQueryHotkey()
 	form := newFormFieldsState([]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "Hotkey"}}}, map[string]string{"Hotkey": hotkey}, true)
-	state := &onboardingQueryHotkeyState{form: form, selected: true}
+	state := &onboardingQueryHotkeyState{form: form}
 	c.queryHotkey = state
 	for _, item := range c.generalSettings().Data().QueryHotkeys {
-		if !item.Disabled && strings.EqualFold(strings.TrimSpace(item.Query), "cb") {
+		if strings.EqualFold(strings.TrimSpace(item.Query), "cb") {
 			state.form.values["Hotkey"] = item.Hotkey
+			if item.Disabled {
+				continue
+			}
+			state.selected = true
 			state.ready = true
 			state.saved = true
 			return
 		}
 	}
+}
+
+// enableOnboardingQueryHotkey checks the suggested chord only after explicit opt-in.
+func (c *onboardingController) enableOnboardingQueryHotkey() {
+	state := c.queryHotkey
+	hotkey := state.form.values["Hotkey"]
+	state.selected = true
+	state.error = ""
+	ctx, cancel := context.WithTimeout(c.lifecycleCtx, 8*time.Second)
+	state.cancelCheck = cancel
+	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "check onboarding query hotkey", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
 		availability, err := c.services.CheckHotkeyAvailability(ctx, c.sessionID, hotkey)
-		cancel()
 		_ = c.runOnUI("apply onboarding query hotkey availability", func() {
-			if c.queryHotkey != state {
+			if !c.open || c.finishing || c.queryHotkey != state || !state.selected || ctx.Err() == context.Canceled {
 				return
+			}
+			state.cancelCheck = nil
+			if ctx.Err() != nil {
+				err = ctx.Err()
 			}
 			if err != nil {
 				state.error = err.Error()
@@ -721,24 +829,24 @@ func (c *onboardingController) prepareOnboardingQueryHotkey() {
 
 func (c *onboardingController) recordOnboardingQueryHotkey() {
 	state := c.queryHotkey
-	if state == nil || state.saving {
+	if c.finishing || state == nil || state.saving {
 		return
 	}
-	if !state.selected {
-		c.toggleOnboardingQueryHotkey(true)
-		return
-	}
+	// Recording a custom chord must never register the suggested one in the meantime.
+	state.cancelAvailability()
+	state.selected = state.ready
 	state.error = ""
 	c.startHotkeyRecording("onboarding-query-hotkey", &state.form, 0, "", defaultHotkeyRecordingKinds, nil)
 }
 
 func (c *onboardingController) saveOnboardingQueryHotkey(hotkey string) {
 	state := c.queryHotkey
-	if state == nil || state.saving {
+	if !c.open || c.finishing || state == nil || state.saving {
 		return
 	}
 	state.saving = true
 	state.error = ""
+	c.invalidateOnboardingWindow()
 	items := upsertOnboardingQueryHotkey(c.generalSettings().Data().QueryHotkeys, hotkey)
 	raw, err := json.Marshal(items)
 	if err != nil {
@@ -775,16 +883,15 @@ func (c *onboardingController) saveOnboardingQueryHotkey(hotkey string) {
 
 func (c *onboardingController) toggleOnboardingQueryHotkey(enabled bool) {
 	state := c.queryHotkey
-	if state == nil || state.saving || state.selected == enabled {
-		return
-	}
-	if enabled {
-		c.queryHotkey = nil
-		c.prepareOnboardingQueryHotkey()
-		c.invalidateOnboardingWindow()
+	if !c.open || c.finishing || state == nil || state.saving || state.selected == enabled {
 		return
 	}
 	c.stopHotkeyRecording()
+	if enabled {
+		c.enableOnboardingQueryHotkey()
+		return
+	}
+	state.cancelAvailability()
 	state.selected = false
 	state.ready = false
 	state.tried = false
@@ -794,6 +901,7 @@ func (c *onboardingController) toggleOnboardingQueryHotkey(enabled bool) {
 		return
 	}
 	state.saving = true
+	c.invalidateOnboardingWindow()
 	raw, err := json.Marshal(removeOnboardingQueryHotkey(c.generalSettings().Data().QueryHotkeys))
 	if err != nil {
 		state.saving = false
@@ -1291,6 +1399,13 @@ func (c *onboardingController) notifyOnboardingViewChanged(inOnboardingView bool
 func (c *onboardingController) onOnboardingKey(event woxui.KeyEvent) bool {
 	if !c.open {
 		return false
+	}
+	if c.confirmSkip {
+		if event.Key == woxui.KeyEscape {
+			c.confirmSkip = false
+			c.invalidateOnboardingWindow()
+		}
+		return true
 	}
 	switch event.Key {
 	case woxui.KeyEscape:

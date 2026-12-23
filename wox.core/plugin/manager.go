@@ -106,9 +106,8 @@ type Manager struct {
 	hiddenListenersMu sync.Mutex
 	hiddenListeners   []func(ctx context.Context)
 
-	homepageHighlightOwnerOnce sync.Once
-	homepageHighlightOwner     *Instance
-	homepageHighlightsOverride []HomepageHighlight
+	featureTips         featureTipSession
+	featureTipsOverride []FeatureTip
 
 	systemActionOnce           sync.Once
 	pinInQueryActionFn         func(context.Context, ActionContext)
@@ -1675,14 +1674,9 @@ func (m *Manager) buildQueryResultsSnapshot(sessionId string, queryId string, sh
 		return []QueryResultUI{}
 	}
 
-	var highlightResults []*QueryResultCache
 	var aliasResults []*QueryResultCache
 	var ordinaryResults []*QueryResultCache
 	for _, resultCache := range resultCaches {
-		if resultCache.Result.isHomepageHighlight {
-			highlightResults = append(highlightResults, resultCache)
-			continue
-		}
 		if resultCache.AliasMatchKind != aliasMatchNone {
 			aliasResults = append(aliasResults, resultCache)
 			continue
@@ -1696,11 +1690,8 @@ func (m *Manager) buildQueryResultsSnapshot(sessionId string, queryId string, sh
 	ordinaryResults = dropResultCachesDuplicateOfAlias(aliasResults, ordinaryResults)
 
 	resultCaches = ordinaryResults
-	if len(resultCaches) == 0 && (len(highlightResults) > 0 || len(aliasResults) > 0) {
-		finalResults := make([]QueryResultUI, 0, len(highlightResults)+len(aliasResults))
-		for _, resultCache := range highlightResults {
-			finalResults = append(finalResults, m.buildResultUI(resultCache, queryId))
-		}
+	if len(resultCaches) == 0 && len(aliasResults) > 0 {
+		finalResults := make([]QueryResultUI, 0, len(aliasResults))
 		for _, resultCache := range aliasResults {
 			finalResults = append(finalResults, m.buildResultUI(resultCache, queryId))
 		}
@@ -1750,10 +1741,7 @@ func (m *Manager) buildQueryResultsSnapshot(sessionId string, queryId string, sh
 		groupedResults[group] = groupResults
 	}
 
-	finalResults := make([]QueryResultUI, 0, len(highlightResults)+len(aliasResults)+len(resultCaches)+len(groups))
-	for _, resultCache := range highlightResults {
-		finalResults = append(finalResults, m.buildResultUI(resultCache, queryId))
-	}
+	finalResults := make([]QueryResultUI, 0, len(aliasResults)+len(resultCaches)+len(groups))
 	for _, resultCache := range aliasResults {
 		finalResults = append(finalResults, m.buildResultUI(resultCache, queryId))
 	}
@@ -2361,7 +2349,7 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 	if err != nil {
 		return err
 	}
-	if util.IsHeadlessSession(sessionId) || resultCache.Result.isHomepageHighlight {
+	if util.IsHeadlessSession(sessionId) {
 		return nil
 	}
 	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
@@ -2404,7 +2392,7 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 	if err != nil {
 		return err
 	}
-	if util.IsHeadlessSession(sessionId) || resultCache.Result.isHomepageHighlight {
+	if util.IsHeadlessSession(sessionId) {
 		return nil
 	}
 	analytics.TrackActionExecuted(ctx, meta.Id, resultCache.PluginInstance.GetName(ctx))
@@ -2591,6 +2579,11 @@ func (m *Manager) ExecutePluginDeeplink(ctx context.Context, pluginId string, ar
 const resultRestoreTimeout = 300 * time.Millisecond
 
 func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId string) []QueryResultUI {
+	return m.queryHomepage(ctx, sessionId, queryId, &FeatureTipContext{})
+}
+
+// queryHomepage reports automatic recommendations only after restoration and deduplication.
+func (m *Manager) queryHomepage(ctx context.Context, sessionId, queryId string, eval *FeatureTipContext) []QueryResultUI {
 	ctx = util.WithQueryIdContext(util.WithSessionContext(ctx, sessionId), queryId)
 	m.ensureSystemActionHandlers()
 	query := Query{
@@ -2606,17 +2599,8 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 	m.resultStore.startQuery(ctx, query)
 	ctx = m.resultStore.withQueryResultLifetime(ctx, query.SessionId, query.Id)
 
-	hasResults := false
-	if highlightResult, ok := m.buildHomepageHighlightResult(ctx, query); ok {
-		m.polishResultWithSource(ctx, m.homepageHighlightOwnerInstance(), query, QueryLayout{}, highlightResult, "", aliasMatchNone)
-		hasResults = true
-	}
-
 	if !settings.ShowHomepageResults.Get() {
-		if !hasResults {
-			return nil
-		}
-		return m.BuildQueryResultsSnapshot(query.SessionId, query.Id)
+		return nil
 	}
 	activeWindowSnapshot := m.GetUI().GetActiveWindowSnapshot(ctx)
 	query.Env.ActiveWindowTitle = activeWindowSnapshot.Name
@@ -2630,10 +2614,7 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 	homepageItems, err := setting.GetSettingManager().GetHomepageItems(ctx, settings.HomepageResultLimit())
 	if err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to get homepage items: %s", diagnostic.ErrorKind(err)))
-		if !hasResults {
-			return []QueryResultUI{}
-		}
-		return m.BuildQueryResultsSnapshot(query.SessionId, query.Id)
+		return nil
 	}
 
 	// Deduplicate restored homepage results by (pluginId, title, subTitle, contextData)
@@ -2701,6 +2682,7 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 			}
 			polishedResult := m.polishResultWithSource(ctx, pluginInstance, query, QueryLayout{}, *restored, item.Hash, aliasMatchNone)
 			results = append(results, polishedResult.ToUI())
+			eval.HasAutomaticResult = eval.HasAutomaticResult || item.Automatic
 
 			// A live restore already timed out. Keep its snapshot for this visit.
 			if deferred && !restored.restoreTimedOut && isDynamicSnapshotRefreshEligible(pluginInstance, item) {
@@ -2715,7 +2697,7 @@ func (m *Manager) QueryHomepage(ctx context.Context, sessionId string, queryId s
 		}
 	}
 
-	if len(results) == 0 && !hasResults {
+	if len(results) == 0 {
 		return results
 	}
 

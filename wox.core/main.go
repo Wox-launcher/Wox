@@ -302,6 +302,9 @@ func run() {
 	util.GetLogger().Info(ctx, "no existing instance found, proceeding with full startup")
 	util.LogPlatformDiagnostics(ctx)
 
+	// Capture first creation before SQLite opens the file. Replaying onboarding
+	// on an existing profile must never opt it into the first-use guide.
+	_, profileErr := os.Stat(filepath.Join(util.GetLocation().GetUserDataDirectory(), database.FileName))
 	if err := database.Init(ctx); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize database: %s", err.Error()))
 		return
@@ -334,11 +337,21 @@ func run() {
 		return
 	}
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	// Both a manual restore and an integrity recovery can bring back a
+	// partially used guide. Neither constitutes a new local installation.
+	restored := recoveredDatabase.Timestamp != 0 || cloudsync.HasPendingRestoreSnapshot()
+	usage := woxSetting.FeatureTipUsage.Get()
+	if (os.IsNotExist(profileErr) && !restored) || (restored && usage.HomepageGuideEligible) {
+		usage.HomepageGuideEligible = !restored
+		if err := woxSetting.FeatureTipUsage.SetLocal(usage); err != nil {
+			util.GetLogger().Warn(ctx, "save feature tip eligibility: "+err.Error())
+		}
+	}
 	if err := privacy.ApplyPreservedSettings(woxSetting); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to restore private mode settings: %s", err.Error()))
 		return
 	}
-	plugin.SyncHomepageHighlightVersionState(ctx, updater.CURRENT_VERSION)
+	plugin.SyncFeatureTipVersion(ctx, updater.CURRENT_VERSION)
 	// Default the main Windows UI to WARP to avoid hardware GPU driver memory overhead.
 	// Short-lived helper subprocesses (such as screenshot capture via apphelpers.Dispatch)
 	// exit before reaching run() and keep the default hardware GPU backend.

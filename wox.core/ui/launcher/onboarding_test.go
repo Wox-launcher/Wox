@@ -17,6 +17,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/ui/omarchytheme"
+	woxui "wox/ui/runtime"
 	"wox/util/keyboard"
 )
 
@@ -77,7 +78,7 @@ func TestOnboardingMigrationStepFollowsWelcome(t *testing.T) {
 		}
 	}
 	if steps[0].ID != "welcome" || steps[wantIndex].ID != "migrate" || steps[wantIndex+1].ID != "mainHotkey" {
-		t.Fatalf("steps start %#v", []string{steps[0].ID, steps[wantIndex].ID, steps[wantIndex+1].ID})
+		t.Fatalf("steps start %#v", []any{steps[0].ID, steps[wantIndex].ID, steps[wantIndex+1].ID})
 	}
 	app.onboarding.step = wantIndex
 	app.onboarding.migration.selectedID = "flow"
@@ -583,6 +584,9 @@ func TestImportShowsEachRowBeforeWritingIt(t *testing.T) {
 		t.Fatal("import did not finish")
 	}
 	want := []string{"quicklink:1=quicklink:1", migrate.ClipboardSummaryID + "=" + migrate.ClipboardSummaryID, "setting:autostart=setting:autostart"}
+	if app.onboarding.migration.completed != len(want) || app.onboarding.migration.total != len(want) {
+		t.Fatalf("progress = %d/%d", app.onboarding.migration.completed, app.onboarding.migration.total)
+	}
 	if strings.Join(services.seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("write order = %#v", services.seen)
 	}
@@ -615,7 +619,7 @@ func TestOnboardingStepsStartWithIntroductionAndOmitAdvancedQuerySetup(t *testin
 		t.Fatalf("onboarding steps = %#v, want prefix %v", steps, want)
 	}
 	for index, id := range want {
-		if steps[index].ID != id {
+		if string(steps[index].ID) != id {
 			t.Fatalf("onboarding step %d = %q, want %q in %#v", index, steps[index].ID, id, steps)
 		}
 	}
@@ -704,7 +708,7 @@ func TestOnboardingSystemThemesUsesBundledOrder(t *testing.T) {
 	}
 }
 
-func TestOnboardingReplacesWoxAutoWithOmarchyAuto(t *testing.T) {
+func TestOnboardingReplacesWoxJadeWithOmarchyAuto(t *testing.T) {
 	themes := []themeSettingsTheme{
 		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
@@ -1022,10 +1026,17 @@ func TestOnboardingSessionStartsFreshAndLeavesOnce(t *testing.T) {
 
 type onboardingSkipServices struct {
 	contract.Services
+	availability     chan struct{}
 	mu               sync.Mutex
 	updatedKey       string
 	updatedValue     string
 	onboardingStates []bool
+}
+
+// CheckHotkeyAvailability simulates a platform that returns success after cancellation.
+func (s *onboardingSkipServices) CheckHotkeyAvailability(context.Context, string, string) (contract.HotkeyAvailability, error) {
+	<-s.availability
+	return contract.HotkeyAvailability{Available: true}, nil
 }
 
 func (s *onboardingSkipServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
@@ -1037,7 +1048,7 @@ func (s *onboardingSkipServices) UpdateGeneralSetting(_ context.Context, _, key,
 }
 
 func (s *onboardingSkipServices) LauncherShowOptions(context.Context, string) contract.ShowOptions {
-	return contract.ShowOptions{}
+	return contract.ShowOptions{LaunchMode: setting.LaunchModeContinue}
 }
 
 func (s *onboardingSkipServices) OnboardingViewChanged(_ context.Context, _ string, inOnboarding bool) error {
@@ -1048,7 +1059,8 @@ func (s *onboardingSkipServices) OnboardingViewChanged(_ context.Context, _ stri
 }
 
 func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
-	services := &onboardingSkipServices{}
+	services := &onboardingSkipServices{availability: make(chan struct{}, 2)}
+	checked := make(chan struct{}, 2)
 	done := make(chan struct{}, 1)
 	var mu sync.Mutex
 	launcherShown := false
@@ -1060,11 +1072,17 @@ func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
 	})
 	app.onboarding.open = true
 	app.onboarding.step = 1
-	app.onboarding.runOnUI = func(_ string, fn func()) error {
+	app.onboarding.runOnUI = func(label string, fn func()) error {
 		fn()
+		if label == "apply onboarding query hotkey availability" {
+			checked <- struct{}{}
+		}
 		return nil
 	}
-	app.onboarding.showLauncher = func(showAppParams) error {
+	app.onboarding.showLauncher = func(params showAppParams) error {
+		if params.LaunchMode != setting.LaunchModeFresh {
+			t.Errorf("tutorial query would be retained in mode %q", params.LaunchMode)
+		}
 		mu.Lock()
 		launcherShown = true
 		mu.Unlock()
@@ -1079,12 +1097,47 @@ func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
 	}
 
 	app.onboarding.migration.importing = false
+	app.onboarding.stageMigratedMainHotkey("Ctrl+Space")
+	app.onboarding.skipOnboarding()
+	if !app.onboarding.confirmSkip || app.onboarding.finishing {
+		t.Fatal("skipping an unconfirmed import must explain that the existing shortcut is retained")
+	}
+	pending := app.onboarding.onboardingMigrationItemView(onboardingMigrationItem{
+		item: migrate.Item{ID: "setting:main_hotkey"}, copied: true,
+	}, migrate.CategoryHotkeys, 1, woxui.Color{}, map[string]string{"migrate.pending": "Pending"}, "")
+	if pending.Succeeded || pending.Status != "Pending" {
+		t.Fatalf("staged shortcut reported as imported: %+v", pending)
+	}
+	app.onboarding.onOnboardingKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true})
+	app.onboarding.clearStagedMainHotkey()
+
+	app.onboarding.prepareOnboardingQueryHotkey()
+	if state := app.onboarding.queryHotkey; state.selected || state.cancelCheck != nil || state.saving {
+		t.Fatal("visiting the page must not opt in to the clipboard shortcut")
+	}
+	releaseCheck := func() {
+		t.Helper()
+		services.availability <- struct{}{}
+		select {
+		case <-checked:
+		case <-time.After(2 * time.Second):
+			t.Fatal("availability result did not reach the UI")
+		}
+	}
+	app.onboarding.toggleOnboardingQueryHotkey(true)
+	app.onboarding.toggleOnboardingQueryHotkey(false)
+	releaseCheck()
+	if state := app.onboarding.queryHotkey; state.selected || state.saving {
+		t.Fatal("a late availability result re-enabled the shortcut")
+	}
+	app.onboarding.toggleOnboardingQueryHotkey(true)
 	app.onboarding.skipOnboarding()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("skipOnboarding did not finish and show the launcher")
 	}
+	releaseCheck()
 	services.mu.Lock()
 	key, value := services.updatedKey, services.updatedValue
 	states := append([]bool(nil), services.onboardingStates...)
@@ -1116,7 +1169,7 @@ func TestOnboardingNoteLauncherShownMarksTriedHotkeys(t *testing.T) {
 
 	stepIndex := func(id string) int {
 		for index, step := range steps {
-			if step.ID == id {
+			if string(step.ID) == id {
 				return index
 			}
 		}
@@ -1125,13 +1178,25 @@ func TestOnboardingNoteLauncherShownMarksTriedHotkeys(t *testing.T) {
 	}
 
 	app.onboarding.step = stepIndex("mainHotkey")
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "")
 	if app.onboarding.mainHotkeyTried {
 		t.Fatal("ShowSourceQueryHotkey should not mark main hotkey tried")
 	}
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceDefault), "")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceDefault, "")
+	if app.onboarding.mainHotkeyTried {
+		t.Fatal("a tray reveal must not validate the main hotkey")
+	}
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceMainHotkey, "")
 	if !app.onboarding.mainHotkeyTried {
-		t.Fatal("ShowSourceDefault did not mark main hotkey tried")
+		t.Fatal("main hotkey did not register as tried")
+	}
+	app.onboarding.noteSearchResults("1+1", []queryResult{{Title: "3"}})
+	if app.onboarding.firstSearchDone {
+		t.Fatal("unrelated result completed the search")
+	}
+	app.onboarding.noteSearchResults("1+1", []queryResult{{Title: "2"}})
+	if !app.onboarding.firstSearchDone {
+		t.Fatal("missing first search acknowledgement")
 	}
 	app.onboarding.clearStagedMainHotkey()
 	if app.onboarding.mainHotkeyTried {
@@ -1140,21 +1205,21 @@ func TestOnboardingNoteLauncherShownMarksTriedHotkeys(t *testing.T) {
 
 	app.onboarding.step = stepIndex("queryHotkeys")
 	app.onboarding.queryHotkey = &onboardingQueryHotkeyState{ready: true, selected: true}
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceDefault), "cb ")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceDefault, "cb ")
 	if app.onboarding.queryHotkey.tried {
 		t.Fatal("ShowSourceDefault should not mark query hotkey tried")
 	}
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "calc 1+1")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "calc 1+1")
 	if app.onboarding.queryHotkey.tried {
 		t.Fatal("non-clipboard query should not mark query hotkey tried")
 	}
 	app.onboarding.queryHotkey.selected = false
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "cb ")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "cb ")
 	if app.onboarding.queryHotkey.tried {
 		t.Fatal("disabled query hotkey should not mark tried")
 	}
 	app.onboarding.queryHotkey.selected = true
-	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "cb ")
+	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "cb ")
 	if !app.onboarding.queryHotkey.tried {
 		t.Fatal("ShowSourceQueryHotkey with cb should mark query hotkey tried")
 	}
@@ -1165,7 +1230,7 @@ func TestOnboardingIncludesQueryConceptBeforeQueryHotkeys(t *testing.T) {
 	steps := app.onboarding.onboardingSteps()
 	find := func(id string) int {
 		for index, step := range steps {
-			if step.ID == id {
+			if string(step.ID) == id {
 				return index
 			}
 		}
@@ -1177,7 +1242,7 @@ func TestOnboardingIncludesQueryConceptBeforeQueryHotkeys(t *testing.T) {
 	if mainIdx < 0 || conceptIdx < 0 || queryHotkeyIdx < 0 {
 		t.Fatalf("missing expected steps in %#v", steps)
 	}
-	if conceptIdx != mainIdx+1 || conceptIdx >= queryHotkeyIdx {
+	if conceptIdx != mainIdx+1 || conceptIdx+1 != queryHotkeyIdx || find("themeInstall") != queryHotkeyIdx+1 || find("wpmInstall") != queryHotkeyIdx+2 || find("glance") != -1 {
 		t.Fatalf("unexpected step order: mainHotkey=%d queryConcept=%d queryHotkeys=%d", mainIdx, conceptIdx, queryHotkeyIdx)
 	}
 	labels := app.onboarding.onboardingLabels()

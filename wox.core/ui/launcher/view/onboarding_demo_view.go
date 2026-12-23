@@ -22,7 +22,7 @@ type onboardingDemoWindowProps = woxcomponent.LauncherDemoProps
 
 // onboardingPreview selects the Flutter-equivalent scene instead of reusing one generic launcher mock.
 func onboardingPreview(props OnboardingProps, step OnboardingStep, width, height float32) woxwidget.Widget {
-	duration := onboardingDemoDuration(step.ID)
+	duration := onboardingDemoDuration(string(step.ID))
 	if duration == 0 {
 		return onboardingDemoScene(props, step, width, height, 1)
 	}
@@ -401,7 +401,7 @@ func onboardingWelcomeDemo(props OnboardingProps, step OnboardingStep, width, he
 		cardOpacity = 1 - demoEaseOutCubic(demoInterval(progress, .20, .28))
 	}
 	windowProgress := demoEaseOutCubic(demoInterval(progress, .20, .28))
-	query, resultsOpacity := demoTypedQueryScene("wpm install everything", progress, .28, onboardingDemoDuration(step.ID))
+	query, resultsOpacity := demoTypedQueryScene("wpm install everything", progress, .28, onboardingDemoDuration(string(step.ID)))
 	actionProgress := float32(0)
 	if progress >= .56 && progress < .62 {
 		actionProgress = demoEaseOutCubic(demoInterval(progress, .56, .62))
@@ -508,7 +508,7 @@ func onboardingMainHotkeyDemo(props OnboardingProps, step OnboardingStep, width,
 		children = append(children, onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
 			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "app", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress, ShowQuery: true, ShowToolbar: true,
 			Results: []onboardingDemoResult{
-				{Title: step.Title, Subtitle: props.Labels[step.ID+".body"], Tail: strings.Join(labels, "+"), Glyph: "⌨", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
+				{Title: step.Title, Subtitle: props.Labels[string(step.ID)+".body"], Tail: strings.Join(labels, "+"), Glyph: "⌨", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
 				{Title: "Applications", Subtitle: "Open installed applications", Tail: "Apps", Glyph: "▦", GlyphColor: step.Accent},
 				{Title: "Files", Subtitle: "Search files and folders", Tail: "Files", Glyph: "◆", GlyphColor: woxui.Color{R: 250, G: 204, B: 21, A: 255}},
 				{Title: "Plugins", Subtitle: "Wox.Plugin.Template.Nodejs", Tail: "51 day ago", Glyph: "⬡", GlyphColor: woxui.Color{R: 96, G: 165, B: 250, A: 255}},
@@ -775,7 +775,7 @@ func onboardingQueryHotkeysDemo(props OnboardingProps, step OnboardingStep, widt
 				Width: contentWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "github repo", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress * example1Opacity, ShowQuery: true, ShowToolbar: true,
 				Results: []onboardingDemoResult{
 					{Title: "Wox repository", Subtitle: "Open Wox-launcher/Wox on GitHub", Tail: strings.Join(hotkey1, "+"), Glyph: "</>", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
-					{Title: step.Title, Subtitle: props.Labels[step.ID+".body"], Tail: "Query Hotkeys", Glyph: "ϟ", GlyphColor: step.Accent},
+					{Title: step.Title, Subtitle: props.Labels[string(step.ID)+".body"], Tail: "Query Hotkeys", Glyph: "ϟ", GlyphColor: step.Accent},
 					{Title: "Issues", Subtitle: "github repo issues", Tail: "GitHub", Glyph: "!", GlyphColor: woxui.Color{R: 250, G: 204, B: 21, A: 255}},
 				},
 			}))
@@ -867,7 +867,7 @@ func onboardingColorFlag(color woxui.Color) woxwidget.Widget {
 
 // onboardingQueryAliasesDemo shows that the visible alias stays unchanged while its provider query expands.
 func onboardingQueryAliasesDemo(props OnboardingProps, step OnboardingStep, width, height, progress float32) woxwidget.Widget {
-	query, resultsOpacity := demoTypedQueryScene("gh repo", progress, .18, onboardingDemoDuration(step.ID))
+	query, resultsOpacity := demoTypedQueryScene("gh repo", progress, .18, onboardingDemoDuration(string(step.ID)))
 	expanded := progress >= .68 && progress < .94
 	contentLeft := float32(48)
 	contentTop := demoHintTop()
@@ -923,7 +923,7 @@ func onboardingTrayQueriesDemo(props OnboardingProps, step OnboardingStep, width
 			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress, ShowQuery: false, ShowToolbar: false,
 			Results: []onboardingDemoResult{
 				{Title: "Weather", Subtitle: "Sunny, 24 C", Tail: "Tray Queries", Glyph: "☀", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
-				{Title: step.Title, Subtitle: props.Labels[step.ID+".body"], Tail: "Tray", Glyph: "◎", GlyphColor: step.Accent},
+				{Title: step.Title, Subtitle: props.Labels[string(step.ID)+".body"], Tail: "Tray", Glyph: "◎", GlyphColor: step.Accent},
 				{Title: "Calendar", Subtitle: "Next meeting in 25 minutes", Glyph: "▣", GlyphColor: woxui.Color{R: 96, G: 165, B: 250, A: 255}},
 			},
 		}))
@@ -961,7 +961,7 @@ func onboardingPluginStoreDemo(props OnboardingProps, step OnboardingStep, width
 		} else if progress >= .90 && progress < .97 {
 			tail = props.Labels["demo.installed"]
 		}
-		query, resultsOpacity := demoTypedQueryScene("wpm install", progress, .50, onboardingDemoDuration(step.ID))
+		query, resultsOpacity := demoTypedQueryScene("wpm install", progress, .50, onboardingDemoDuration(string(step.ID)))
 		children = append(children, onboardingPlaceExpandedWidget(
 			width, areaTop, areaBottom,
 			onboardingPluginStoreWindow(
@@ -1063,7 +1063,7 @@ func onboardingThemeInstallDemo(props OnboardingProps, step OnboardingStep, widt
 		tail = props.Labels["demo.apply"]
 	}
 	windowHeight := height - contentTop - 82
-	query, resultsOpacity := demoTypedQueryScene("theme ocean dark", progress, .08, onboardingDemoDuration(step.ID))
+	query, resultsOpacity := demoTypedQueryScene("theme ocean dark", progress, .08, onboardingDemoDuration(string(step.ID)))
 	results := []onboardingDemoResult{
 		{Title: "Ocean Dark", Subtitle: "A calm blue dark theme", Tail: tail, Glyph: "◈", GlyphColor: woxui.Color{R: 56, G: 189, B: 248, A: 255}, Selected: true},
 		{Title: "Aurora", Subtitle: "Theme Store", Tail: props.Labels["demo.install"], Glyph: "◈", GlyphColor: woxui.Color{R: 232, G: 121, B: 249, A: 255}},

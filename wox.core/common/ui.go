@@ -9,6 +9,7 @@ type ShowSource string
 
 const (
 	ShowSourceDefault     ShowSource = "default"
+	ShowSourceMainHotkey  ShowSource = "main_hotkey"
 	ShowSourceQueryHotkey ShowSource = "query_hotkey"
 	ShowSourceSelection   ShowSource = "selection"
 	ShowSourceTrayQuery   ShowSource = "tray_query"

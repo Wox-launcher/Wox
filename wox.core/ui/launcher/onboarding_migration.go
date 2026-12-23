@@ -32,6 +32,7 @@ type onboardingMigrationState struct {
 	loading                bool
 	loaded                 bool
 	importing              bool
+	completed, total       int
 	activeID               string
 	done                   bool
 	error                  string
@@ -249,6 +250,7 @@ func (c *onboardingController) importOnboardingMigration() {
 		}
 	}
 	c.migration.importing = true
+	c.migration.completed, c.migration.total = 0, len(itemIDs)
 	c.migration.activeID = itemIDs[0]
 	c.migration.error = ""
 	session, sessionCancel := context.WithCancel(context.Background())
@@ -260,6 +262,7 @@ func (c *onboardingController) importOnboardingMigration() {
 	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "import onboarding migration", func() {
 		defer sessionCancel()
+		started := time.Now()
 		dataCtx, dataCancel := context.WithTimeout(session, 2*time.Minute)
 		defer dataCancel()
 		groups, failures := c.prepareOnboardingMigrationSettings(dataCtx, installation, itemIDs)
@@ -271,14 +274,13 @@ func (c *onboardingController) importOnboardingMigration() {
 				continue
 			}
 			c.showOnboardingMigrationItem(id)
-			started := time.Now()
 			itemErr, status := c.importVisibleOnboardingMigrationItem(dataCtx, installation, id, kinds[id], groups, failures)
-			waitOnboardingMigrationDisplay(session, started)
 			c.finishOnboardingMigrationItem(id, itemErr, status)
 			if kinds[id] == migrate.ItemKindCloseLauncher && itemErr != "" {
 				closed = false
 			}
 		}
+		waitOnboardingMigrationDisplay(session, started)
 		_ = c.runOnUI("finish onboarding migration", func() {
 			state := &c.migration
 			state.importing = false
@@ -291,7 +293,7 @@ func (c *onboardingController) importOnboardingMigration() {
 }
 
 func waitOnboardingMigrationDisplay(ctx context.Context, started time.Time) {
-	remain := onboardingMigrationStepDelay - time.Since(started)
+	remain := onboardingMigrationDisplayTime - time.Since(started)
 	if remain <= 0 {
 		return
 	}
@@ -303,8 +305,8 @@ func waitOnboardingMigrationDisplay(ctx context.Context, started time.Time) {
 	}
 }
 
-// Each row keeps its status icon up long enough to read before the next row starts.
-const onboardingMigrationStepDelay = 400 * time.Millisecond
+// Keep the progress indicator visible briefly for the whole batch, regardless of row count.
+const onboardingMigrationDisplayTime = 400 * time.Millisecond
 
 const migrationHotkeyTaken = "hotkey_taken"
 
@@ -483,6 +485,7 @@ func (c *onboardingController) showOnboardingMigrationItem(id string) {
 
 func (c *onboardingController) finishOnboardingMigrationItem(id, itemErr, status string) {
 	_ = c.runOnUI("finish onboarding migration item", func() {
+		c.migration.completed++
 		if c.migration.activeID == id {
 			c.migration.activeID = ""
 		}
@@ -513,7 +516,6 @@ func (c *onboardingController) stageMigratedMainHotkey(hotkey string) {
 	if hotkey == "" {
 		return
 	}
-	c.migration.stagedMainHotkey = hotkey
 	c.rememberOnboardingMigrationSetting("MainHotkey", hotkey)
 }
 
@@ -771,6 +773,18 @@ func queryAliasIdentity(alias string) string {
 // Later onboarding steps read that snapshot, so an imported hotkey is already filled in when that page opens.
 func (c *onboardingController) rememberOnboardingMigrationSetting(key, value string) {
 	_ = c.runOnUI("remember migrated setting", func() {
+		switch key {
+		case "MainHotkey":
+			c.migration.stagedMainHotkey = value
+			c.migration.stagedMainHotkeyError = ""
+			c.migration.mainHotkeyApplyStarted = false
+			c.mainHotkeyTried = false
+			c.firstSearchDone = false
+		case "QueryHotkeys":
+			// A second import may have replaced the chord previously shown in the guide.
+			c.queryHotkey.cancelAvailability()
+			c.queryHotkey = nil
+		}
 		if c.generalSettings() != nil {
 			c.generalSettings().Update(func(data *settingsData) {
 				switch key {
@@ -916,7 +930,10 @@ func (c *onboardingController) onboardingMigrationItemView(item onboardingMigrat
 		reason = c.migrationExportMessage(reason)
 	}
 	status := ""
+	pending := item.copied && item.item.ID == "setting:main_hotkey" && c.migration.stagedMainHotkey != ""
 	switch {
+	case pending:
+		status = labels["migrate.pending"]
 	case item.item.Status == migrate.PluginImported && item.err == "" && !item.copied:
 		status = labels["migrate.imported"]
 	case item.item.Status == migrate.PluginUnsupported && item.err == "" && !item.copied:
@@ -937,7 +954,7 @@ func (c *onboardingController) onboardingMigrationItemView(item onboardingMigrat
 	return launcherview.OnboardingMigrationItem{
 		ID: item.item.ID, Title: title, Detail: detail, DetailLines: detailLines, Status: status, Error: reason, Icon: icon,
 		Selected: item.selected, Selectable: item.item.Selectable, Required: item.item.Required, ShowIcon: categoryID == migrate.CategoryPlugins,
-		Active: activeID != "" && activeID == item.item.ID && item.err == "" && !item.copied, Succeeded: item.copied,
+		Active: activeID != "" && activeID == item.item.ID && item.err == "" && !item.copied, Succeeded: item.copied && !pending,
 		OptionLabel: option, OptionOn: item.item.OptionOn,
 	}
 }

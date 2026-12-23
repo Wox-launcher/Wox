@@ -251,16 +251,22 @@ func (s *CoreServices) StartQuery(ctx context.Context, request contract.QueryReq
 	return nil
 }
 
-// QueryHomepage restores homepage results for the current launcher session.
-func (s *CoreServices) QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error) {
-	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
+// QueryStartPage returns the empty-query content for this launcher generation.
+func (s *CoreServices) QueryStartPage(ctx context.Context, req plugin.StartPageRequest) (plugin.StartPageResponse, error) {
+	ctx = util.WithQueryIdContext(uiServiceContext(ctx, req.SessionID), req.QueryID)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return plugin.StartPageResponse{}, ctx.Err()
 	}
 	GetUIManager().refreshDoctorToolbar(ctx)
-	results := plugin.GetPluginManager().QueryHomepage(ctx, sessionID, queryID)
-	logger.Info(ctx, fmt.Sprintf("found %d homepage results from UI", len(results)))
-	return results, nil
+	return plugin.GetPluginManager().QueryStartPage(ctx, req), ctx.Err()
+}
+
+func (*CoreServices) FeatureTipPresented(ctx context.Context, ref plugin.FeatureTipRef) error {
+	return plugin.GetPluginManager().FeatureTipPresented(ctx, ref)
+}
+
+func (*CoreServices) FinishFeatureTip(ctx context.Context, ref plugin.FeatureTipRef, actionID string) error {
+	return plugin.GetPluginManager().FinishFeatureTip(uiServiceContext(ctx, ref.SessionID), ref, actionID)
 }
 
 // PrepareResultDrag captures ownership before the native drag can invalidate the

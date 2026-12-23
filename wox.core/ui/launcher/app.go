@@ -194,22 +194,21 @@ type queryRefinementOption struct {
 }
 
 type queryResult struct {
-	QueryID              string               `json:"QueryId"`
-	ID                   string               `json:"Id"`
-	Title                string               `json:"Title"`
-	SubTitle             string               `json:"SubTitle"`
-	Icon                 woxImage             `json:"Icon"`
-	IconShowContainer    bool                 `json:"IconShowContainer"`
-	Preview              queryPreview         `json:"Preview"`
-	TitleTags            []resultTitleTag     `json:"TitleTags"`
-	Tails                []resultTail         `json:"Tails"`
-	Actions              []resultAction       `json:"Actions"`
-	DragData             *queryResultDragData `json:"DragData"`
-	IsGroup              bool                 `json:"IsGroup"`
-	SkipDefaultSelection bool                 `json:"SkipDefaultSelection"`
-	Revision             uint64               `json:"-"`
-	score, groupScore    int64
-	localShellRow        bool
+	QueryID           string               `json:"QueryId"`
+	ID                string               `json:"Id"`
+	Title             string               `json:"Title"`
+	SubTitle          string               `json:"SubTitle"`
+	Icon              woxImage             `json:"Icon"`
+	IconShowContainer bool                 `json:"IconShowContainer"`
+	Preview           queryPreview         `json:"Preview"`
+	TitleTags         []resultTitleTag     `json:"TitleTags"`
+	Tails             []resultTail         `json:"Tails"`
+	Actions           []resultAction       `json:"Actions"`
+	DragData          *queryResultDragData `json:"DragData"`
+	IsGroup           bool                 `json:"IsGroup"`
+	Revision          uint64               `json:"-"`
+	score, groupScore int64
+	localShellRow     bool
 }
 
 type queryResultDragData struct {
@@ -486,6 +485,7 @@ type App struct {
 	chatWindow       chatWindowController
 	chat             chatController
 	querySession     queryController
+	featureTip       featureTipState
 	resultList       resultController
 	actions          actionPanelController
 	shellPreview     shellPreviewState
@@ -716,7 +716,10 @@ func (a *App) start() error {
 	var onPresented func(uint64, time.Time)
 	var onEnvironmentChanged func()
 	if a.isPrimary {
-		onPresented = a.wakeMetrics.presented
+		onPresented = func(id uint64, at time.Time) {
+			a.wakeMetrics.presented(id, at)
+			a.onFeatureTipPresented(id)
+		}
 		// Every top-level window receives the broadcast. Refresh once on the primary launcher.
 		onEnvironmentChanged = func() {
 			if err := shell.RefreshSearchPath(); err != nil {
@@ -735,6 +738,7 @@ func (a *App) start() error {
 		Topmost: launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame: func(list *woxui.DisplayList, frame woxui.FrameInfo) {
 			host.Frame(list, frame)
+			a.trackFeatureTipFrame(host, list.FrameMetricsID(), frame.Size.Height)
 			if a.shellPreview.focusPending && host.RequestFocus(shellPreviewFocusKey) {
 				a.shellPreview.focusPending = false
 			}
@@ -882,10 +886,15 @@ func (a *App) Close() error {
 func (a *App) setLauncherVisible(visible bool) {
 	if visible && !a.visible {
 		a.decoration.opening = true
+		if a.isPrimary {
+			a.featureTip.showID = newID()
+		}
 	}
 	a.visible = visible
 	a.syncHomepageWidgetRow()
 	if !visible {
+		a.clearFeatureTip()
+		a.featureTip.showID = ""
 		a.widgets.cachedCharts = nil
 		a.prepareOnOpenAutoPageForNextShow()
 		a.syncHolidayDecoration()
@@ -929,7 +938,8 @@ func (a *App) showWindow(params showAppParams) error {
 		// Look preview or a selection-bearing query hotkey). Reopening through the
 		// main hotkey must start fresh; otherwise the stale selection context keeps
 		// every keystroke pinned to the previous selection query.
-		if params.ShowSource == string(common.ShowSourceDefault) && a.querySession.query.QueryType == "selection" {
+		source := common.ShowSource(params.ShowSource)
+		if (source == common.ShowSourceDefault || source == common.ShowSourceMainHotkey) && a.querySession.query.QueryType == "selection" {
 			a.querySession.queryHintEditorState = queryHintEditor{}
 			a.querySession.resetToGlobalInputLocked()
 		}
@@ -969,8 +979,8 @@ func (a *App) showWindow(params showAppParams) error {
 			return
 		}
 		// Bind the startup homepage generation before native input can replace it.
-		if setting.NormalizeStartPage(params.StartPage) == setting.StartPageHomepage && !preserveQuery && a.querySession.query.QueryText == "" {
-			if showErr = a.requestHomepage(); showErr != nil {
+		if !preserveQuery && a.shouldRequestStartPage() {
+			if showErr = a.requestStartPage(); showErr != nil {
 				return
 			}
 		}
@@ -982,7 +992,7 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.cancel(started)
 			return
 		}
-		a.onboarding.noteLauncherShownOnUI(params.ShowSource, a.querySession.query.QueryText)
+		a.onboarding.noteLauncherShownOnUI(source, a.querySession.query.QueryText)
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
 		a.scheduleHolidayDecorationOnShow()
@@ -1479,6 +1489,9 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 		a.applyRefinementsLocked(*refinements)
 	}
 	a.resultList.publishRows(queryID, results)
+	if a.visible && a.onboarding.open && common.ShowSource(a.show.ShowSource) == common.ShowSourceMainHotkey {
+		a.onboarding.noteSearchResults(a.querySession.query.QueryText, results)
+	}
 	a.querySession.queryComplete = complete
 	enterChatMode := layout != nil && layout.ChatMode
 	if layout != nil {
@@ -1670,7 +1683,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	aboutMenuOpen := actionPanel && a.actions.actionPanelPurpose == actionPanelPurposeAbout
 	toolbarHasContent := launcherToolbarHasContent(resultCount > 0 || widgetHeight > 0, toolbarMessageVisible, aboutMenuOpen || a.forms.form != nil)
 	toolbarHeightIncluded := launcherToolbarHeightIncluded(params.HideToolbar, toolbarHasContent, previewFullscreen, chatFullscreen || a.webView.webViewFullscreen)
-	height := widgetHeight
+	height := widgetHeight + int(a.featureTipHeight())
 	minimumPickerWindowHeight := 0
 	if !params.HideQueryBox {
 		height += queryAreaHeight
@@ -1705,7 +1718,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		maximumResultWindowHeight += int(densityMetrics.toolbarHeight)
 	}
 	if launcherReservesFullPreviewHeight(params, previewVisible) {
-		height = max(height, widgetHeight+maximumResultWindowHeight)
+		height = max(height, widgetHeight+int(a.featureTipHeight())+maximumResultWindowHeight)
 	}
 	if guidanceFormPreview {
 		minimumHeight := 360
@@ -2162,6 +2175,14 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if a.actions.onResultActionHotkey(event) {
 		return true
 	}
+	// Give configured navigation, widget, preview and result shortcuts first refusal.
+	if event.Key == woxui.KeyEscape && event.Modifiers == woxui.KeyModifierShift && a.featureTipVisible() &&
+		!a.actions.actionPanel && (a.host == nil || (a.featureTip.tracked && a.featureTip.pending.Load() == nil && !a.host.HasInteractiveOverlay())) {
+		if !event.Repeat {
+			a.finishFeatureTip(a.featureTip.ref, "")
+		}
+		return true
+	}
 	if a.resultList.layout.GridLayout != nil {
 		switch event.Key {
 		case woxui.KeyArrowLeft:
@@ -2572,19 +2593,12 @@ func (a *App) activateResult(index int) {
 }
 
 func selectableIndex(results []queryResult) int {
-	fallback := -1
 	for index, result := range results {
-		if result.IsGroup {
-			continue
-		}
-		if !result.SkipDefaultSelection {
+		if !result.IsGroup {
 			return index
 		}
-		if fallback < 0 {
-			fallback = index
-		}
 	}
-	return fallback
+	return -1
 }
 
 // queryGroupJumpModifier is Option on macOS so it does not collide with Cocoa

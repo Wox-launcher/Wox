@@ -208,6 +208,7 @@ var launcherHoverTooltipNames = []string{
 	"go-ui-titlebar-action",
 	"go-ui-result-tail",
 	aboutMenuTooltipName,
+	featureTipTooltipName,
 }
 
 // dismissLauncherHoverTooltipsOnUI closes launcher overlay tooltips on the current
@@ -220,6 +221,7 @@ func (a *App) dismissLauncherHoverTooltipsOnUI() {
 	a.attention.attentionTooltipRevision.Add(1)
 	a.resultList.refinementTooltipRevision.Add(1)
 	a.resultList.refinementDefaultTooltip.Add(1)
+	a.featureTip.tooltipRevision.Add(1)
 	a.actions.aboutMenuTooltipRevision.Add(1)
 	a.tooltips.dismissOnUI(launcherHoverTooltipNames)
 }

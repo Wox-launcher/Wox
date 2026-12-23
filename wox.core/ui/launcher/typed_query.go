@@ -56,10 +56,16 @@ func (a *App) submitQueryOnUI(extra common.ContextData) error {
 	c := &a.querySession
 	// A selection carries its payload outside QueryText. Only a blank global
 	// input goes to the homepage, even when opened through a query hotkey.
-	if c.query.QueryType != "selection" && c.query.QueryText == "" && len(c.query.QueryScope.Plugins) == 0 && setting.NormalizeStartPage(a.show.StartPage) == setting.StartPageHomepage {
-		return a.requestHomepage()
+	if len(extra) == 0 && a.shouldRequestStartPage() {
+		return a.requestStartPage()
 	}
 
+	if a.featureTip.view != nil {
+		a.clearFeatureTip()
+		if a.window != nil {
+			_ = a.applyWindowBoundsOnUI(false)
+		}
+	}
 	query := toCorePlainQuery(c.query)
 	if len(extra) > 0 {
 		if query.ContextData == nil {
@@ -85,12 +91,17 @@ func (a *App) submitQueryOnUI(extra common.ContextData) error {
 	return err
 }
 
-// requestHomepage runs on the UI thread, including during a fresh show. Register
+func (a *App) shouldRequestStartPage() bool {
+	return a.globalInputEmpty() && (setting.NormalizeStartPage(a.show.StartPage) == setting.StartPageHomepage || a.canShowFeatureTip())
+}
+
+// requestStartPage runs on the UI thread, including during a fresh show. Register
 // the replacement query before returning to the event loop, then load asynchronously.
-func (a *App) requestHomepage() error {
+func (a *App) requestStartPage() error {
 	if a.isDestroyed() {
 		return context.Canceled
 	}
+	requestTip := a.canShowFeatureTip()
 	previousQueryID := a.querySession.query.QueryID
 	a.querySession.queryComplete = false
 	a.querySession.resetToGlobalInputLocked()
@@ -106,8 +117,12 @@ func (a *App) requestHomepage() error {
 	if services, ok := a.services.(contract.QuerySelectionServices); ok {
 		ctx = services.BeginSessionQuery(ctx, a.sessionID, queryID)
 	}
-	util.Go(ctx, "load homepage results", func() {
-		a.loadTypedHomepage(ctx, queryID)
+	req := plugin.StartPageRequest{SessionID: a.sessionID, QueryID: queryID, Page: setting.NormalizeStartPage(a.show.StartPage)}
+	if requestTip {
+		req.ShowID = a.featureTip.showID
+	}
+	util.Go(ctx, "load start page", func() {
+		a.loadStartPage(ctx, req)
 	})
 	return nil
 }
@@ -271,13 +286,15 @@ func (a *App) ApplyQueryError(ctx context.Context, queryID string, err error) {
 	}
 }
 
-func (a *App) loadTypedHomepage(ctx context.Context, queryID string) {
-	results, err := a.services.QueryHomepage(ctx, a.sessionID, queryID)
+// loadStartPage applies the tip and results together, only to their originating wake.
+func (a *App) loadStartPage(ctx context.Context, req plugin.StartPageRequest) {
+	response, err := a.services.QueryStartPage(ctx, req)
+	queryID, results := req.QueryID, response.Results
 	if ctx.Err() != nil {
 		return
 	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, "load homepage results failed: "+diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(ctx, "load start page failed: "+diagnostic.ErrorKind(err))
 		return
 	}
 	converted := make([]queryResult, len(results))
@@ -286,12 +303,18 @@ func (a *App) loadTypedHomepage(ctx context.Context, queryID string) {
 		converted[index] = fromCoreQueryResultWithCache(results[index], &formCache)
 		converted[index].QueryID = queryID
 	}
-	if err := a.runOnUI("apply homepage results", func() {
-		if ctx.Err() == nil {
-			a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
+	if err := a.runOnUI("apply start page", func() {
+		if ctx.Err() != nil || a.isDestroyed() || a.querySession.query.QueryID != queryID || (req.ShowID != "" && req.ShowID != a.featureTip.showID) {
+			return
 		}
+		a.clearFeatureTip()
+		if response.Tip != nil && req.ShowID != "" && a.canShowFeatureTip() && req.Page == setting.NormalizeStartPage(a.show.StartPage) {
+			a.featureTip.view = response.Tip
+			a.featureTip.ref = plugin.FeatureTipRef{StartPageRequest: req, TipID: response.Tip.ID}
+		}
+		a.applyResults(queryID, converted, &queryLayout{}, nil, &queryContext{IsGlobalQuery: true}, 0, true)
 	}); err != nil {
-		util.GetLogger().Warn(ctx, "dispatch homepage results failed: "+diagnostic.ErrorKind(err))
+		util.GetLogger().Warn(ctx, "dispatch start page failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
@@ -355,10 +378,9 @@ func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDe
 			}
 			return &queryResultDragData{Type: result.DragData.Type, Files: append([]string(nil), result.DragData.Files...), PreventHideAfterDrag: result.DragData.PreventHideAfterDrag}
 		}(),
-		IsGroup:              result.IsGroup,
-		SkipDefaultSelection: result.SkipDefaultSelection,
-		score:                result.Score,
-		groupScore:           result.GroupScore,
+		IsGroup:    result.IsGroup,
+		score:      result.Score,
+		groupScore: result.GroupScore,
 	}
 }
 

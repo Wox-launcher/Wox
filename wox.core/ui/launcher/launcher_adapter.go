@@ -286,7 +286,7 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)
 	// Only results extend behind the footer; previews and bottom query chrome
 	// retain their usable height so native children never cover the toolbar.
-	hasWall := widgetHeight > 0 && snapshot.layout.GridLayout == nil && !previewFullscreen
+	hasWall := (widgetHeight > 0 || a.featureTipHeight() > 0) && snapshot.layout.GridLayout == nil && !previewFullscreen
 	footerOverlay := !hasWall && toolbarHeight > 0 && !queryAtBottom && len(snapshot.results) > 0 && !previewFullscreen
 	underlayHeight := float32(0)
 	if footerOverlay {

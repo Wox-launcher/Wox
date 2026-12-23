@@ -153,6 +153,7 @@ type HomepageRecord struct {
 	IsDynamic   bool   `gorm:"default:false"`
 	LastUsed    int64  `gorm:"not null"`
 	UseCount    int    `gorm:"default:1"`
+	Automatic   bool   `gorm:"default:false"`
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 }

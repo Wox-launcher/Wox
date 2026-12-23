@@ -186,7 +186,7 @@ func TestOnboardingHotkeyConflictDisablesNext(t *testing.T) {
 		t.Fatalf("next semantics = %#v, want disabled while hotkey conflicts", next)
 	}
 	dots := stack.Children[0].Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	future := dots.Children[1].(woxwidget.Semantics)
+	future := dots.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Semantics)
 	if !future.Disabled || len(future.Actions) != 0 {
 		t.Fatalf("future progress dot = %#v, want disabled while hotkey conflicts", future)
 	}
@@ -208,7 +208,7 @@ func TestOnboardingQueryHotkeyVisualShowsClipboardMapping(t *testing.T) {
 			"hotkey.change":       "Click the hotkey to record another one",
 		},
 		Theme: woxcomponent.ControlTheme{Text: title, TextSecondary: subtitle, SelectionBackground: selected}, PreviewTheme: woxcomponent.Theme{ResultTitle: title, ResultSubtitle: subtitle, SelectedBackground: selected}, OnToggleQueryHotkey: func(value bool) { toggled = value },
-	}, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
+	}, 760, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	showcase := visual.Children[0].(woxwidget.Flex)
 	shortcutBox := showcase.Children[0].(woxwidget.Container)
 	if shortcutBox.Width != 264 {
@@ -234,11 +234,12 @@ func TestOnboardingQueryHotkeyVisualShowsClipboardMapping(t *testing.T) {
 	queryWindow := window.Child.(woxwidget.Flex)
 	query := queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Text)
 	caret := queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	accessory := queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Container)
-	accessoryText := accessory.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
+	if len(queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children) != 2 {
+		t.Fatal("Glance should not appear before the theme step")
+	}
 	firstResult := queryWindow.Children[1].(woxwidget.Align).Child.(woxwidget.Container)
 	firstTitle := firstResult.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Text)
-	if query.Value != "cb" || query.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || caret.Width != 2 || caret.Height != 22 || caret.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || accessoryText.Value != "62%" || firstResult.Color != selected || firstTitle.Value != "https://www.woxlauncher.com" || window.Width != 420 || window.Height != 188 {
+	if query.Value != "cb" || query.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || caret.Width != 2 || caret.Height != 22 || caret.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || firstResult.Color != selected || firstTitle.Value != "https://www.woxlauncher.com" || window.Width != 420 || window.Height != 188 {
 		t.Fatalf("query demo = value %q color %#v caret %#v result %#v first %q window %.0f", query.Value, query.Color, caret, firstResult.Color, firstTitle.Value, window.Height)
 	}
 	if spacer := visual.Children[1].(woxwidget.Container); spacer.Height != 44 {
@@ -441,6 +442,20 @@ func TestOnboardingHotkeyTryAndTriedVisualFeedback(t *testing.T) {
 		t.Fatalf("query preview border after try = %#v, want neutral %#v", queryWindow.BorderColor, wantBorder)
 	}
 
+	checking := props
+	checking.QueryHotkeyReady = false
+	checking.QueryHotkeyStatus = "Checking shortcut…"
+	checking.QueryHotkeyLabels = []string{"Ctrl", "Shift", "Alt", "Backspace"}
+	checking.Theme.DensityScale = 1.2
+	wide := onboardingQueryHotkeysVisual(checking, 760, accent).(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	left := wide.Children[0].(woxwidget.Container)
+	if wide.Axis == woxwidget.Horizontal && left.Width+64+wide.Children[2].(woxwidget.Container).Width > 760 {
+		t.Fatal("wide chord overlaps the query demo")
+	}
+	if got := left.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[1].(woxwidget.TextBlock).Value; got != checking.QueryHotkeyStatus {
+		t.Fatalf("missing availability feedback: %q", got)
+	}
+
 	disabledProps := props
 	disabledProps.QueryHotkeySelected = false
 	queryDisabled := onboardingQueryHotkeysVisual(disabledProps, 760, accent).(woxwidget.Flex)
@@ -500,7 +515,9 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 	wallpaper := &woxui.Image{Width: 64, Height: 32}
 	blurred := &woxui.Image{Width: 64, Height: 32}
 	accent := woxui.Color{R: 20, G: 184, B: 166, A: 255}
-	visual := onboardingThemesVisual(OnboardingProps{
+	props := OnboardingProps{
+		Width: 1040, Height: 800, Steps: []OnboardingStep{{ID: StepTheme, Title: "Personalize Wox", Accent: accent}},
+		Labels: map[string]string{"glance.enable": "Enable Glance", "glance.enable.body": "You can always change this in Settings."},
 		Themes: []OnboardingTheme{
 			{ID: "glass", Name: "Wox Glass", Selected: true},
 			{ID: "dark", Name: "Wox Dark"},
@@ -510,20 +527,32 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 		Wallpaper:         wallpaper,
 		WallpaperBlurred:  blurred,
 		ThemePreviewTitle: "wox",
+		GlanceEnabled:     true, GlanceLabel: "Time", GlanceValue: "12:00", OnToggleGlance: func(bool) {},
 		ThemePreviewTexts: []string{"Wox", "Wox Settings", "Wox Plugins"},
 		ThemePreviewSubs:  []string{"Launcher", "Settings", "Plugins"},
 		ThemePreviewOpen:  "Open",
 		ThemePreviewMore:  "动作",
 		Theme:             woxcomponent.ControlTheme{},
 		OnSelectTheme:     func(id string) { selectedID = id },
-	}, 840, 440, accent).(woxwidget.Flex)
+	}
+	visual := onboardingFeatureVisual(props, props.Steps[0], 880, 516).(woxwidget.Align).Child.(woxwidget.Flex)
 	split := visual.Children[0].(woxwidget.Flex)
 	if split.Axis != woxwidget.Horizontal || len(split.Children) != 2 {
 		t.Fatalf("theme layout = axis %v children %d, want horizontal list + preview", split.Axis, len(split.Children))
 	}
-	list := split.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	column := split.Children[0].(woxwidget.Align)
+	list := column.Child.(woxwidget.Flex)
 	if list.Axis != woxwidget.Vertical || len(list.Children) != 4 {
-		t.Fatalf("theme list = axis %v items %d, want 4 vertical rows", list.Axis, len(list.Children))
+		t.Fatalf("theme list = axis %v items %d, want just the four themes", list.Axis, len(list.Children))
+	}
+	stage := split.Children[1].(woxwidget.Stack)
+	glance := visual.Children[2].(woxwidget.Align)
+	if stage.Height != column.Height || glance.Width != column.Width+split.Gap+stage.Width || visual.Children[1].(woxwidget.Container).Width != glance.Width {
+		t.Fatal("Glance must span both aligned theme columns")
+	}
+	row := glance.Child.(woxwidget.Flex)
+	if !row.Children[3].(woxwidget.Semantics).Checked || row.Children[2].(woxwidget.Semantics).Value != "Time" {
+		t.Fatal("theme page did not reflect the configured Glance")
 	}
 	firstItem := list.Children[0].(woxwidget.Semantics)
 	if !firstItem.Selected {
@@ -533,7 +562,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 	if firstContainer.BorderColor != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) {
 		t.Fatalf("selected theme border = %#v, want white", firstContainer.BorderColor)
 	}
-	firstRow := firstContainer.Child.(woxwidget.Flex)
+	firstRow := firstContainer.Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	if len(firstRow.Children) != 3 {
 		t.Fatalf("selected theme row children = %d, want swatch, title, and check badge", len(firstRow.Children))
 	}
@@ -547,14 +576,48 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 		t.Fatalf("selected theme id = %q, want dark", selectedID)
 	}
 
-	previewContainer := split.Children[1].(woxwidget.Container)
-	stage := previewContainer.Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child.(woxwidget.Stack)
 	if stageWallpaper := stage.Children[1].Child.(woxwidget.Image); stageWallpaper.Source != wallpaper {
 		t.Fatal("onboarding theme preview stage did not forward sharp wallpaper")
 	}
 	demo := stage.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	if demo.Height != themeCatalogDemoWindow(ThemeSettingsProps{PreviewTexts: props.ThemePreviewTexts}, props.Themes[0].PreviewTheme, demo.Width, 500).Height {
+		t.Fatal("the compact theme stage clipped the launcher demo")
+	}
 	if demoBackdrop := demo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); demoBackdrop.Source != blurred {
 		t.Fatal("onboarding theme preview demo did not forward blurred wallpaper")
+	}
+
+	loading := props
+	loading.Themes, loading.ThemesLoading = nil, true
+	waiting := onboardingThemesVisual(loading, glance.Width, accent).(woxwidget.Flex)
+	if waiting.Children[0].(woxwidget.Align).Height != stage.Height || waiting.Children[2].(woxwidget.Align).Width != glance.Width {
+		t.Fatal("loading themes moved the Glance row")
+	}
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(props) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		props.Theme.DensityScale = density
+		var enabledSwitch woxui.Rect
+		for _, enabled := range []bool{true, false} {
+			props.GlanceEnabled = enabled
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 1.5})
+			last, hasLast := host.BoundsForKey("onboarding-theme-jade")
+			toggle, hasToggle := host.BoundsForKey("onboarding-glance-enable")
+			picker, hasPicker := host.BoundsForKey("onboarding-glance-choice")
+			if !hasLast || !hasToggle || toggle.Y <= last.Y+last.Height || toggle.Y+toggle.Height > props.Height-OnboardingFooterHeight || toggle.X+toggle.Width != props.Width-last.X {
+				t.Fatalf("density %v: last theme %+v, Glance switch %+v outside its row", density, last, toggle)
+			}
+			if hasPicker != enabled || enabled && (picker.X+picker.Width >= toggle.X || picker.Y+picker.Height/2 != toggle.Y+toggle.Height/2) {
+				t.Fatalf("density %v: picker %+v, switch %+v, enabled %v", density, picker, toggle, enabled)
+			}
+			if enabled {
+				enabledSwitch = toggle
+			} else if toggle != enabledSwitch {
+				t.Fatalf("density %v: Glance switch moved from %+v to %+v", density, enabledSwitch, toggle)
+			}
+		}
 	}
 }
 
@@ -568,7 +631,9 @@ func TestOnboardingThemeStepUsesContinueLabel(t *testing.T) {
 		t.Fatalf("theme step action = %q", button.Label)
 	}
 	dots := footer.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	if !dots.Children[0].(woxwidget.Semantics).Selected || dots.Children[1].(woxwidget.Semantics).Selected {
+	active := dots.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Semantics)
+	next := dots.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Semantics)
+	if !active.Selected || next.Selected {
 		t.Fatal("active onboarding step dot is not the selected step")
 	}
 }
@@ -576,6 +641,7 @@ func TestOnboardingThemeStepUsesContinueLabel(t *testing.T) {
 func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.T) {
 	visual := onboardingFinishVisual(OnboardingProps{
 		MainHotkeyLabels: []string{"Alt", "Space"}, GlanceEnabled: true, GlanceLabel: "Current time",
+		QueryHotkeySelected: true, QueryHotkeyReady: true, QueryHotkeyLabels: []string{"Ctrl", "Shift", "V"},
 		Plugins: []OnboardingPlugin{{Name: "Awake", Installed: true}, {Name: "Everything", Installed: true}},
 		Labels: map[string]string{
 			"finish.query": "setting", "finish.hotkey": "Open hotkey", "finish.glance": "Glance",
@@ -584,8 +650,8 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 		Theme: woxcomponent.ControlTheme{},
 	}, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	queryStage := visual.Children[0].(woxwidget.Stack)
-	if queryStage.Height != 224 {
-		t.Fatalf("finish query stage height = %.0f, want 224", queryStage.Height)
+	if queryStage.Height != 180 {
+		t.Fatalf("finish query stage height = %.0f, want 180", queryStage.Height)
 	}
 	if _, ok := queryStage.Children[0].Child.(woxwidget.Painter); !ok {
 		t.Fatalf("finish query backdrop = %T, want fading grid painter", queryStage.Children[0].Child)
@@ -599,10 +665,14 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 		t.Fatalf("finish caret = %#v", caret)
 	}
 	rows := visual.Children[1].(woxwidget.Flex)
-	if len(rows.Children) != 5 {
-		t.Fatalf("finish summary children = %d, want three rows and two dividers", len(rows.Children))
+	if len(rows.Children) != 7 {
+		t.Fatalf("finish summary children = %d, want four rows and three dividers", len(rows.Children))
 	}
-	pluginRow := rows.Children[4].(woxwidget.Container).Child.(woxwidget.Flex)
+	clipboard := rows.Children[2].(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if clipboard.Value != "Ctrl + Shift + V" {
+		t.Fatalf("clipboard shortcut = %q", clipboard.Value)
+	}
+	pluginRow := rows.Children[6].(woxwidget.Container).Child.(woxwidget.Flex)
 	pluginIcons := pluginRow.Children[2].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	if len(pluginIcons.Children) != 2 {
 		t.Fatalf("finish plugin icons = %d, want all two installed plugins", len(pluginIcons.Children))
@@ -645,7 +715,7 @@ func TestOnboardingGlanceVisualIncludesLiveQueryBox(t *testing.T) {
 	if divider := visual.Children[1].(woxwidget.Container); divider.Color.A != 48 {
 		t.Fatalf("divider alpha = %d, want 48", divider.Color.A)
 	}
-	glanceRow := visual.Children[3].(woxwidget.Container).Child.(woxwidget.Flex)
+	glanceRow := visual.Children[3].(woxwidget.Align).Child.(woxwidget.Flex)
 	if icon := glanceRow.Children[0].(woxwidget.Container); icon.Width != 40 || icon.Height != 40 || icon.Color != settingsColorAlpha(props.Theme.Text, 14) {
 		t.Fatalf("glance row icon = %#v", icon)
 	}
@@ -721,7 +791,11 @@ func TestOnboardingHeaderAndFooterUseCompactChrome(t *testing.T) {
 		t.Fatalf("first-step footer children = %d, want progress and continue only", len(stack.Children))
 	}
 	progress := stack.Children[0].Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	activeDot := progress.Children[0].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Align).Child.(woxwidget.Container)
+	tip := progress.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
+	if tip.Message != "Welcome" {
+		t.Fatalf("step tooltip = %q", tip.Message)
+	}
+	activeDot := tip.Child.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Align).Child.(woxwidget.Container)
 	if activeDot.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) {
 		t.Fatalf("active progress color = %#v, want white", activeDot.Color)
 	}
@@ -1287,28 +1361,23 @@ func TestOnboardingGlanceAccessoryWidthStaysContentSized(t *testing.T) {
 }
 
 func TestOnboardingGlanceUsesCompactInlineSettings(t *testing.T) {
-	settings := onboardingGlance(OnboardingProps{
-		GlanceEnabled: true, GlanceLabel: "CPU", GlanceValue: "62%",
+	props := OnboardingProps{
+		GlanceEnabled: true, GlanceLabel: "CPU", GlanceValue: "62%", GlanceIcon: &woxui.Image{Width: 18, Height: 18},
 		Labels: map[string]string{"glance.enable": "Glance", "glance.enable.body": "Status", "glance.primary": "Primary"},
 		Theme:  woxcomponent.ControlTheme{},
-	}, 720, 150).(woxwidget.Container)
+	}
+	settings := onboardingGlanceVisual(props, 640).(woxwidget.Flex).Children[3].(woxwidget.Align)
 	row := settings.Child.(woxwidget.Flex)
-	controls := row.Children[3].(woxwidget.Flex)
-	semantics := controls.Children[1].(woxwidget.Semantics)
+	semantics := row.Children[2].(woxwidget.Semantics)
 	trigger := focusedControlGesture(semantics).Child.(woxwidget.Container)
 	content := trigger.Child.(woxwidget.Flex)
-
-	if settings.Color.A != 0 || settings.BorderWidth != 0 || trigger.Width != 220 {
-		t.Fatalf("glance settings = surface %#v, border %v, dropdown width %v", settings.Color, settings.BorderWidth, trigger.Width)
+	if trigger.Width != 220 || content.Children[0].(woxwidget.Align).Child.(woxwidget.Image).Source != props.GlanceIcon {
+		t.Fatal("Glance picker must show the selected provider icon at the compact width")
 	}
-	if len(content.Children) == 0 {
-		t.Fatal("glance dropdown has no content")
-	}
-	disabled := onboardingGlance(OnboardingProps{
-		GlanceLabel: "CPU", Labels: map[string]string{"glance.enable": "Glance", "glance.enable.body": "Status", "glance.primary": "Primary"}, Theme: woxcomponent.ControlTheme{},
-	}, 720, 150).(woxwidget.Container).Child.(woxwidget.Flex).Children[3].(woxwidget.Flex)
-	if len(disabled.Children) != 2 {
-		t.Fatalf("disabled Glance controls = %d, want stable switch and dropdown", len(disabled.Children))
+	props.GlanceEnabled = false
+	disabled := onboardingGlanceVisual(props, 640).(woxwidget.Flex).Children[3].(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(disabled.Children) != len(row.Children) {
+		t.Fatal("the standalone Glance page must keep the picker available when disabled")
 	}
 }
 
@@ -1669,9 +1738,9 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 		title  string
 		desc   string
 	}{
-		{[]string{"chrome"}, "Global search", "Search apps and files directly."},
+		{[]string{"1+1"}, "Global search", "Search apps and files directly."},
 		{[]string{"cb", "wox"}, "Target a plugin", "Start with cb for Clipboard history."},
-		{[]string{"wpm", "install", "everything"}, "Run a plugin command", "Run wpm install to add plugins."},
+		{[]string{"wpm", "install", "awake"}, "Run a plugin command", "Run wpm install to add plugins."},
 	}
 	for index, want := range wantRows {
 		row := examplesCard.Children[index].(woxwidget.Container).Child.(woxwidget.Flex)

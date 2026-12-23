@@ -117,6 +117,8 @@ has no dependency on plugin-window implementations.
 
 Settings uses the fixed Glass-derived dark palette in `launcher/settings_theme.go`, with a translucent window tint, system blur where supported, and translucent popup tints over floating blur materials. Onboarding management uses the same fixed colors and system material, with a separate launcher theme for its demos. Launcher themes and system appearance do not restyle Settings or onboarding management; theme previews continue to show their own theme colors.
 
+The first-run guide offers an optional calculator exercise after a real main-hotkey activation. The query examples lead into an opt-in clipboard shortcut. Theme and Glance share one preview unless an import already supplied a theme, in which case only Glance is offered. Finishing or skipping opens an empty launcher once without changing the saved launch mode.
+
 macOS caption controls use AppKit's standard window buttons through `WindowOptions.TitleBarControls` and `Window.SetTitleBarControls`. They retain the running OS's appearance, including macOS 27 glass, while Go title bars reserve their layout space. Close and maximize requests flow through the host callbacks; Settings keeps zoom disabled. Ordinary launcher, onboarding, and screenshot windows leave captions hidden. Caption coordinates are AppKit points and do not use the display's backing pixel scale.
 
 Core callers choose `ShowToast` for transient notifications or `ShowToolbarMsg` for toolbar state. Toasts do not inspect or replace toolbar messages; plugin Toasts use the `ShowToastMsg` API so their ownership and callbacks follow the plugin lifecycle. System ToolbarMsg calls are independent of plugin contexts. They take priority over plugin status except for empty-query fallbacks, such as Doctor's warning, which appear only when the query is empty and no plugin status is active. System messages are retained by ID; higher priority wins, with the newest message breaking ties. Update confirmation outranks the persistent main-hotkey warning and expires after five seconds. Clearing or expiring a system message reveals the next system message, or the latest still-valid plugin status.
@@ -191,9 +193,16 @@ and final-response handling remain separate policies.
 Query submission runs in one UI turn. `submitQueryOnUI` copies the current
 editor payload, merges one-shot refresh data into that copy and calls
 `StartQuery`. Core registers the generation before scheduling plugin work.
-Homepage loads register through `BeginSessionQuery` before their worker starts.
+Start-page loads register through `BeginSessionQuery` before their worker starts.
 Neither worker registers again. This ordering matters because registration
 cancels the previous request for the session.
+
+On an empty global query, the primary launcher gets one optional feature tip
+alongside the start-page results. Blank Page evaluates only bounded universal
+tips and skips homepage restoration. The tip scrolls above widgets and results
+without entering result selection. The renderer acknowledges a visible frame
+by query and wake ID. Impression limits are device-local, while explicit
+dismissals and link activations use the existing synced dismissal list.
 
 Core's `windowState` synchronizes launcher visibility by session, independent
 Settings and onboarding windows, and hotkey recording. A hidden primary launcher

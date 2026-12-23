@@ -14,7 +14,7 @@ func TestWoxSettingSyncClassification(t *testing.T) {
 			NavigationUpHotkey NavigationDownHotkey NavigationLeftHotkey NavigationRightHotkey IgnoreHotkeysOnFullscreen
 			IgnoredHotkeyApps QueryHotkeys ResultBindings AppFontFamily`,
 		"local": `QueryHotkeyUsage DisableQueryHotkeySuggestions DesktopWidgetLayout ShowDisplay CloudSyncServerUrl DeveloperAPIEnabled DeveloperAPIPort LastWindowPosition LastWindowX LastWindowY EnableOfflineMode InjectedActionUsages
-			EnablePluginStandby CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AIMCPServers DebugHolidayDecoration HomepageHighlightState DebugHomepageHighlight DebugQueryShortcuts`,
+			EnablePluginStandby CustomPythonPath CustomNodejsPath HttpProxyEnabled HttpProxyUrl AIMCPServers DebugHolidayDecoration FeatureTipUsage FeatureTipVersion DebugHomepageHighlight DebugQueryShortcuts`,
 		"global": `HomepageWidgetLayout NavigationBindings LogLevel UsePinYin SwitchInputMethodABC HideOnStart OnboardingFinished HideOnLostFocus ShowTray
 			LangCode QueryAliases TrayQueries LaunchMode StartPage ShowPosition AIProviders AISkills AIDisabledBuiltinTools
 			EnableAutoBackup EnableAutoUpdate ReleaseChannel CloudSyncDisabledPlugins

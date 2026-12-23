@@ -103,7 +103,7 @@ func TestRequestHomepageClearsRadioPluginPreview(t *testing.T) {
 	}
 	t.Cleanup(app.previews.clearWoxViewPreview)
 
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	app.querySession.resetQueryTransitionLocked()

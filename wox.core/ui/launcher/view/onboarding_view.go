@@ -14,9 +14,25 @@ const (
 	OnboardingFooterHeight = float32(72)
 )
 
+// OnboardingStepID also identifies the page to automation and navigation controls.
+type OnboardingStepID string
+
+const (
+	StepWelcome      OnboardingStepID = "welcome"
+	StepPermissions  OnboardingStepID = "permissions"
+	StepMigrate      OnboardingStepID = "migrate"
+	StepMainHotkey   OnboardingStepID = "mainHotkey"
+	StepQueryConcept OnboardingStepID = "queryConcept"
+	StepQueryHotkeys OnboardingStepID = "queryHotkeys"
+	StepTheme        OnboardingStepID = "themeInstall"
+	StepGlance       OnboardingStepID = "glance"
+	StepPlugins      OnboardingStepID = "wpmInstall"
+	StepFinish       OnboardingStepID = "finish"
+)
+
 // OnboardingStep describes one first-run page and its demo accent.
 type OnboardingStep struct {
-	ID     string
+	ID     OnboardingStepID
 	Title  string
 	Accent woxui.Color
 }
@@ -150,29 +166,31 @@ type OnboardingProps struct {
 	Window                  *woxui.Window
 	Theme                   woxcomponent.ControlTheme
 	// PreviewTheme belongs only to illustrative launcher content.
-	PreviewTheme           woxcomponent.Theme
-	NextDisabled           bool
-	NextLabel              string
-	SkipLabel              string
-	SkipOnboardingDisabled bool
-	OnDrag                 func()
-	OnStep                 func(int)
-	OnBack                 func()
-	OnNext                 func()
-	OnFinish               func()
-	OnSkipOnboarding       func()
-	OnRecordHotkey         func()
-	OnRecordQueryHotkey    func()
-	OnToggleQueryHotkey    func(bool)
-	OnToggleGlance         func(bool)
-	OnInstallPlugin        func(string)
-	OnSelectTheme          func(string)
-	OnChooseMigration      func(string)
-	OnToggleMigrationItem  func(string, bool)
-	OnSkip                 func()
-	OnOpenChoice           func(string)
-	OnSelectChoice         func(string)
-	OnPermission           func(string)
+	PreviewTheme                woxcomponent.Theme
+	NextDisabled                bool
+	NextLabel                   string
+	SkipLabel                   string
+	SkipOnboardingDisabled      bool
+	ConfirmSkip                 bool
+	OnCancelSkip, OnConfirmSkip func()
+	OnDrag                      func()
+	OnStep                      func(int)
+	OnBack                      func()
+	OnNext                      func()
+	OnFinish                    func()
+	OnSkipOnboarding            func()
+	OnRecordHotkey              func()
+	OnRecordQueryHotkey         func()
+	OnToggleQueryHotkey         func(bool)
+	OnToggleGlance              func(bool)
+	OnInstallPlugin             func(string)
+	OnSelectTheme               func(string)
+	OnChooseMigration           func(string)
+	OnToggleMigrationItem       func(string, bool)
+	OnSkip                      func()
+	OnOpenChoice                func(string)
+	OnSelectChoice              func(string)
+	OnPermission                func(string)
 }
 
 // OnboardingView builds the first-run setup surface.
@@ -209,6 +227,13 @@ func OnboardingView(props OnboardingProps) woxwidget.Widget {
 					props.OnOpenChoice(kind)
 				}
 			},
+		})})
+	}
+	if props.ConfirmSkip {
+		layers = append(layers, woxwidget.StackChild{Child: woxcomponent.WoxConfirmationDialog(woxcomponent.ConfirmationDialogProps{
+			ID: "onboarding-confirm-skip", Title: props.Labels["skip.title"], Message: props.Labels["skip.message"],
+			CancelLabel: props.Labels["cancel"], ConfirmLabel: props.Labels["skipOnboarding"], Theme: props.Theme,
+			OnCancel: props.OnCancelSkip, OnConfirm: props.OnConfirmSkip,
 		})})
 	}
 	return woxwidget.Semantics{
@@ -276,7 +301,7 @@ func onboardingPage(props OnboardingProps, step OnboardingStep, height float32) 
 		woxwidget.Container{Width: innerWidth, Height: 20},
 		woxwidget.TextBlock{Value: step.Title, Width: innerWidth, Height: titleHeight, LineHeight: titleHeight, MaxLines: 1, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(32), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
 		woxwidget.Container{Width: innerWidth, Height: 12},
-		woxwidget.TextBlock{Value: props.Labels[step.ID+".body"], Width: innerWidth, Height: bodyHeight, LineHeight: bodyLineHeight, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(14)}, Color: props.Theme.TextSecondary},
+		woxwidget.TextBlock{Value: props.Labels[string(step.ID)+".body"], Width: innerWidth, Height: bodyHeight, LineHeight: bodyLineHeight, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(14)}, Color: props.Theme.TextSecondary},
 		onboardingFeatureVisual(props, step, innerWidth, visualHeight),
 	}
 	page := woxwidget.Container{
@@ -298,23 +323,23 @@ func onboardingFeatureVisual(props OnboardingProps, step OnboardingStep, width, 
 	contentWidth := min(float32(640), width)
 	var content woxwidget.Widget
 	switch step.ID {
-	case "permissions":
+	case StepPermissions:
 		content = onboardingPermissions(props, contentWidth, 172)
-	case "mainHotkey", "selectionHotkey":
+	case StepMainHotkey, "selectionHotkey":
 		content = onboardingMainHotkeyVisual(props, contentWidth, step.Accent)
-	case "queryConcept":
+	case StepQueryConcept:
 		content = onboardingQueryConceptVisual(props, min(float32(660), width))
-	case "glance":
+	case StepGlance:
 		content = onboardingGlanceVisual(props, contentWidth)
-	case "queryHotkeys":
+	case StepQueryHotkeys:
 		content = onboardingQueryHotkeysVisual(props, min(float32(760), width), step.Accent)
-	case "wpmInstall":
+	case StepPlugins:
 		content = onboardingPluginsVisual(props, contentWidth)
-	case "themeInstall":
-		content = onboardingThemesVisual(props, min(float32(840), width), height, step.Accent)
-	case "migrate":
+	case StepTheme:
+		content = onboardingThemesVisual(props, min(float32(816), width), step.Accent)
+	case StepMigrate:
 		content = onboardingMigrationVisual(props, contentWidth, height)
-	case "finish":
+	case StepFinish:
 		content = onboardingFinishVisual(props, contentWidth, step.Accent)
 	default:
 		content = onboardingWelcomeVisual(props, contentWidth)
@@ -342,6 +367,7 @@ func (s *onboardingHotkeyButtonState) DidUpdateWidget(_ woxwidget.StateContext, 
 
 func (s *onboardingHotkeyButtonState) Dispose() {}
 
+// Build keeps hover local so changing a keycap does not rebuild the entire guide.
 func (s *onboardingHotkeyButtonState) Build(ctx woxwidget.StateContext, widget any) woxwidget.Widget {
 	p := widget.(onboardingHotkeyButtonProps)
 	keyHeight := p.theme.Scaled(44)
@@ -466,9 +492,9 @@ func onboardingMainHotkeyVisual(props OnboardingProps, width float32, accent wox
 	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		woxwidget.Align{Width: width, Height: keyHeight, Horizontal: 0.5, Child: hotkeyControl},
-		woxwidget.Align{Width: width, Height: 24, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		woxwidget.Align{Width: width, Height: props.Theme.Scaled(40), Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			statusIcon,
-			woxwidget.Text{Value: props.HotkeyStatus, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: statusColor},
+			woxwidget.TextBlock{Value: props.HotkeyStatus, Width: width - 32, MaxLines: 2, LineHeight: props.Theme.Scaled(18), ShrinkWrap: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: statusColor},
 		}}},
 		onboardingHotkeyPreview(props, width),
 	}}
@@ -615,7 +641,7 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 	parts := []anatomyPart{
 		{token: "wpm", label: props.Labels["queryConcept.trigger"], color: triggerColor, optional: true},
 		{token: "install", label: props.Labels["queryConcept.command"], color: commandColor, optional: true},
-		{token: "everything", label: props.Labels["queryConcept.search"], color: searchColor, optional: false},
+		{token: "awake", label: props.Labels["queryConcept.search"], color: searchColor, optional: false},
 	}
 
 	const (
@@ -682,7 +708,7 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 	}
 	examples := []queryExample{
 		{
-			tokens: []queryToken{{text: "chrome", color: searchColor}},
+			tokens: []queryToken{{text: "1+1", color: searchColor}},
 			title:  props.Labels["queryConcept.example.global.title"],
 			desc:   props.Labels["queryConcept.example.global.desc"],
 		},
@@ -692,7 +718,7 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 			desc:   props.Labels["queryConcept.example.trigger.desc"],
 		},
 		{
-			tokens: []queryToken{{text: "wpm", color: triggerColor}, {text: "install", color: commandColor}, {text: "everything", color: searchColor}},
+			tokens: []queryToken{{text: "wpm", color: triggerColor}, {text: "install", color: commandColor}, {text: "awake", color: searchColor}},
 			title:  props.Labels["queryConcept.example.command.title"],
 			desc:   props.Labels["queryConcept.example.command.desc"],
 		},
@@ -737,17 +763,27 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 	}}
 }
 
+// onboardingQueryHotkeysVisual pairs the opt-in shortcut with a localized clipboard example.
 func onboardingQueryHotkeysVisual(props OnboardingProps, width float32, accent woxui.Color) woxwidget.Widget {
-	const (
-		leftWidth = float32(264)
-		demoWidth = float32(420)
-	)
 	if accent.A == 0 {
 		accent = props.Theme.Focus
 	}
 	labels := props.QueryHotkeyLabels
 	if len(labels) == 0 {
 		labels = []string{"Ctrl", "Shift", "V"}
+	}
+	// Measure the whole chord before splitting the row. Wide chords borrow space from the preview.
+	style := woxui.TextStyle{Size: props.Theme.Scaled(14), Weight: woxui.FontWeightSemibold}
+	chordWidth := float32(len(labels)-1) * (20 + props.Theme.Scaled(14))
+	for _, label := range labels {
+		chordWidth += onboardingHotkeyKeycapWidth(props.Window, props.Theme, label, style)
+	}
+	leftWidth := max(props.Theme.Scaled(264), chordWidth)
+	demoWidth := min(float32(420), width-leftWidth-64)
+	stacked := demoWidth < props.Theme.Scaled(244)
+	if stacked {
+		leftWidth = width
+		demoWidth = min(float32(420), width)
 	}
 	keyControl := woxwidget.Semantics{
 		Key: "onboarding-query-hotkey", AutomationID: "onboarding.query_hotkey", Role: woxui.AccessibilityRoleButton,
@@ -782,17 +818,14 @@ func onboardingQueryHotkeysVisual(props OnboardingProps, width float32, accent w
 		woxwidget.Text{Value: "cb", Style: woxui.TextStyle{Size: props.Theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: woxui.Color{R: 255, G: 255, B: 255, A: 255}},
 		woxwidget.Container{Width: 2, Height: 22, Color: woxui.Color{R: 255, G: 255, B: 255, A: 255}},
 	}
-	if glance := onboardingConfiguredGlanceAccessory(props, props.Theme.TextSecondary); glance != nil {
-		queryHeader = append(queryHeader, woxwidget.Expanded{Child: woxwidget.Align{Height: 30, Horizontal: 1, Vertical: 0.5, Child: glance}})
-	}
 	queryWindow := woxwidget.Container{
 		Width: demoWidth, Height: 188, Radius: 10, Color: props.Theme.Surface,
 		BorderColor: settingsColorAlpha(props.Theme.Border, 48), BorderWidth: 1,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
 			woxwidget.Container{Width: demoWidth, Height: 52, Padding: woxwidget.Insets{Left: 16, Top: 11, Right: 8, Bottom: 11}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: queryHeader}},
-			onboardingQueryHotkeyResult(props, demoWidth, "https://www.woxlauncher.com", "Copied link", true),
-			onboardingQueryHotkeyResult(props, demoWidth, "Wox", "Copied text", false),
-			onboardingQueryHotkeyResult(props, demoWidth, "#14B8A6", "Copied text", false),
+			onboardingQueryHotkeyResult(props, demoWidth, "https://www.woxlauncher.com", props.Labels["queryHotkeys.link"], true),
+			onboardingQueryHotkeyResult(props, demoWidth, "Wox", props.Labels["queryHotkeys.text"], false),
+			onboardingQueryHotkeyResult(props, demoWidth, "#14B8A6", props.Labels["queryHotkeys.text"], false),
 		}},
 	}
 	changeHint := props.Labels["queryHotkeys.change"]
@@ -813,7 +846,7 @@ func onboardingQueryHotkeysVisual(props OnboardingProps, width float32, accent w
 			woxcomponent.ErrorGlyph(16, props.Theme.Error),
 			woxwidget.TextBlock{Value: props.QueryHotkeyStatus, Width: leftWidth - 22, MaxLines: 2, ShrinkWrap: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Error},
 		}})
-	case props.QueryHotkeyRecording:
+	case props.QueryHotkeyRecording || props.QueryHotkeyBusy || (props.QueryHotkeySelected && !props.QueryHotkeyReady):
 		leftChildren = append(leftChildren, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxcomponent.KeyboardGlyph(16, props.Theme.TextSecondary),
 			woxwidget.TextBlock{Value: props.QueryHotkeyStatus, Width: leftWidth - 22, MaxLines: 2, ShrinkWrap: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.TextSecondary},
@@ -835,13 +868,20 @@ func onboardingQueryHotkeysVisual(props OnboardingProps, width float32, accent w
 			woxwidget.TextBlock{Value: statusText, Width: leftWidth - 22, MaxLines: 2, ShrinkWrap: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: accent},
 		}})
 	}
+	showcase := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 20, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		woxwidget.Container{Width: leftWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: leftChildren}},
+		woxcomponent.ArrowRightGlyph(24, props.Theme.TextSecondary),
+		queryWindow,
+	}}
+	spacing := float32(44)
+	if stacked {
+		showcase.Axis, showcase.Gap = woxwidget.Vertical, 8
+		showcase.Children[1] = woxcomponent.KeyboardArrowDownGlyph(20, props.Theme.TextSecondary)
+		spacing = 12
+	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 20, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Container{Width: leftWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: leftChildren}},
-			woxcomponent.ArrowRightGlyph(24, props.Theme.TextSecondary),
-			queryWindow,
-		}},
-		woxwidget.Container{Width: width, Height: 44},
+		showcase,
+		woxwidget.Container{Width: width, Height: spacing},
 		woxwidget.Container{Width: width, Height: 1, Color: settingsColorAlpha(props.Theme.Border, 48)},
 		woxwidget.Container{Width: width, Height: 20},
 		woxwidget.Container{Width: width, Height: 64, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
@@ -849,7 +889,7 @@ func onboardingQueryHotkeysVisual(props OnboardingProps, width float32, accent w
 			woxwidget.Container{Width: 12},
 			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: []woxwidget.Widget{
 				woxwidget.Text{Value: props.Labels["queryHotkeys.status.title"], Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
-				woxwidget.Text{Value: props.Labels["queryHotkeys.status.body"], Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary},
+				woxwidget.TextBlock{Value: props.Labels["queryHotkeys.status.body"], MaxLines: 2, LineHeight: props.Theme.Scaled(16), Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary},
 			}}},
 			woxwidget.Container{Width: 16},
 			woxcomponent.WoxSwitch(woxcomponent.SwitchProps{ID: "onboarding-query-hotkey-enabled", Label: props.Labels["queryHotkeys.status.title"], Value: props.QueryHotkeySelected, Disabled: props.QueryHotkeyBusy, OnChange: props.OnToggleQueryHotkey, Theme: props.Theme}),
@@ -942,16 +982,32 @@ func onboardingPluginsVisual(props OnboardingProps, width float32) woxwidget.Wid
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 20, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
 }
 
-// onboardingThemesVisual pairs a selectable swatch list on the left with the Settings preview stage on the right.
-func onboardingThemesVisual(props OnboardingProps, width, height float32, accent woxui.Color) woxwidget.Widget {
+// onboardingThemesVisual keeps Glance available while the theme catalog loads or fails.
+func onboardingThemesVisual(props OnboardingProps, width float32, accent woxui.Color) woxwidget.Widget {
+	children := []woxwidget.Widget{
+		onboardingThemePicker(props, width, accent),
+		woxwidget.Container{Width: width, Height: 1, Color: settingsColorAlpha(props.Theme.Border, 48)},
+		onboardingGlance(props, width, props.GlanceEnabled),
+	}
+	if len(props.Themes) > 0 && props.ThemesError != "" {
+		children = append(children, woxwidget.TextBlock{Value: props.ThemesError, Width: width, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.Error})
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+}
+
+// onboardingThemePicker reserves the four bundled rows so loading never shifts the controls below.
+func onboardingThemePicker(props OnboardingProps, width float32, accent woxui.Color) woxwidget.Widget {
+	const columnGap, rowGap = 32, 12
+	rowHeight := max(float32(68), props.Theme.Scaled(64))
+	previewHeight := 4*rowHeight + 3*rowGap
 	if props.ThemesLoading && len(props.Themes) == 0 {
-		return woxwidget.Align{Width: width, Height: 260, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		return woxwidget.Align{Width: width, Height: previewHeight, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxcomponent.HourglassGlyph(20, props.Theme.TextSecondary),
 			woxwidget.Text{Value: props.Labels["theme.loading"], Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary},
 		}}}
 	}
 	if len(props.Themes) == 0 {
-		return woxwidget.Align{Width: width, Height: 260, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.TextBlock{
+		return woxwidget.Align{Width: width, Height: previewHeight, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.TextBlock{
 			Value: props.ThemesError, Width: width, MaxLines: 3, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Error,
 		}}
 	}
@@ -965,35 +1021,28 @@ func onboardingThemesVisual(props OnboardingProps, width, height float32, accent
 			break
 		}
 	}
-	const listWidth = float32(224)
+	listWidth := min(props.Theme.Scaled(224), width/3)
 	items := make([]woxwidget.Widget, 0, len(props.Themes))
 	for _, theme := range props.Themes {
-		items = append(items, onboardingThemeListItem(props, theme, listWidth, accent))
+		items = append(items, onboardingThemeListItem(props, theme, listWidth, rowHeight, accent))
 	}
-	list := woxwidget.Container{
-		Width: listWidth, Padding: woxwidget.Insets{Top: 12},
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: items},
+	list := woxwidget.Align{
+		Width: listWidth, Height: previewHeight, Vertical: 0.5,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: rowGap, Children: items},
 	}
-	previewWidth := max(float32(320), width-listWidth-16)
-	previewHeight := min(float32(416), max(float32(280), height-24))
 	previewProps := ThemeSettingsProps{
 		Theme: props.Theme, Wallpaper: props.Wallpaper, WallpaperBlurred: props.WallpaperBlurred,
 		PreviewTitle: props.ThemePreviewTitle, PreviewTexts: props.ThemePreviewTexts,
 		PreviewSubtitles: props.ThemePreviewSubs, PreviewOpenLabel: props.ThemePreviewOpen,
 		PreviewMoreLabel: props.ThemePreviewMore, Window: props.Window,
+		PreviewAccessory: func(color woxui.Color) woxwidget.Widget { return onboardingConfiguredGlanceAccessory(props, color) },
 	}
 	catalogItem := ThemeCatalogItem{
 		ID: activeTheme.ID, Name: activeTheme.Name, IsAuto: activeTheme.IsAuto, IsSystem: true,
 		PreviewTheme: activeTheme.PreviewTheme, LightPreviewTheme: activeTheme.LightPreviewTheme, DarkPreviewTheme: activeTheme.DarkPreviewTheme,
 	}
-	stage := themePreviewTab(previewProps, catalogItem, previewWidth, previewHeight)
-	children := []woxwidget.Widget{
-		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: []woxwidget.Widget{list, stage}},
-	}
-	if props.ThemesError != "" {
-		children = append(children, woxwidget.TextBlock{Value: props.ThemesError, Width: width, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
-	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+	stage := themePreviewStage(previewProps, catalogItem, width-listWidth-columnGap, previewHeight)
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: columnGap, Children: []woxwidget.Widget{list, stage}}
 }
 
 // onboardingSelectedBadge is the theme selection mark: an accent disc with a white check.
@@ -1005,7 +1054,7 @@ func onboardingSelectedBadge(size float32, fill woxui.Color) woxwidget.Widget {
 }
 
 // onboardingThemeListItem renders one theme choice with the shared Settings swatch.
-func onboardingThemeListItem(props OnboardingProps, theme OnboardingTheme, width float32, accent woxui.Color) woxwidget.Widget {
+func onboardingThemeListItem(props OnboardingProps, theme OnboardingTheme, width, height float32, accent woxui.Color) woxwidget.Widget {
 	var swatch woxwidget.Widget = themeSwatch(theme.PreviewTheme, common.ThemeSwatchSize)
 	if theme.IsAuto {
 		swatch = themeAutoSwatch(theme.LightPreviewTheme, theme.DarkPreviewTheme, common.ThemeSwatchSize)
@@ -1014,7 +1063,7 @@ func onboardingThemeListItem(props OnboardingProps, theme OnboardingTheme, width
 	border := settingsColorAlpha(props.Theme.Border, 72)
 	rowChildren := []woxwidget.Widget{
 		swatch,
-		woxwidget.Expanded{Child: woxwidget.Text{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}},
+		woxwidget.Expanded{Child: woxwidget.Text{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}},
 	}
 	if theme.Selected {
 		background = settingsColorAlpha(props.Theme.Text, 14)
@@ -1031,11 +1080,11 @@ func onboardingThemeListItem(props OnboardingProps, theme OnboardingTheme, width
 	}
 	radius := float32(10)
 	return woxcomponent.WoxListItem(woxcomponent.ListItemProps{
-		ID: "onboarding-theme-" + theme.ID, Label: theme.Name, Width: width, Height: 56, Radius: &radius,
-		Padding: woxwidget.Insets{Left: 12, Top: 10, Right: 12, Bottom: 10}, Background: &background,
-		HoverBackground: &background, BorderColor: border, BorderWidth: 1, Selected: theme.Selected,
+		ID: "onboarding-theme-" + theme.ID, Label: theme.Name, Width: width, Height: height, Radius: &radius,
+		Padding: woxwidget.Insets{Left: 16, Right: 16}, Background: &background,
+		BorderColor: border, BorderWidth: 1, Selected: theme.Selected,
 		Disabled: props.ThemesApplying, Theme: props.Theme, OnTap: selectTheme,
-		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren},
+		Child: woxwidget.Align{Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren}},
 	})
 }
 
@@ -1052,20 +1101,22 @@ func onboardingFinishVisual(props OnboardingProps, width float32, accent woxui.C
 	}
 	queryWidth := min(float32(480), max(float32(0), width-80))
 	query := onboardingQueryPreview(props, queryWidth, props.Labels["finish.query"], true, true)
-	queryStage := woxwidget.Stack{Width: width, Height: 224, Children: []woxwidget.StackChild{
-		{Child: woxcomponent.FadingGrid(woxcomponent.FadingGridProps{Width: width, Height: 224, CenterY: 132, RadiusY: 72, Color: props.Theme.Border})},
+	stageHeight := float32(224)
+	if props.QueryHotkeyReady {
+		stageHeight = 180
+	}
+	queryStage := woxwidget.Stack{Width: width, Height: stageHeight, Children: []woxwidget.StackChild{
+		{Child: woxcomponent.FadingGrid(woxcomponent.FadingGridProps{Width: width, Height: stageHeight, CenterY: 132, RadiusY: 72, Color: props.Theme.Border})},
 		{Child: woxwidget.Align{Width: width, Height: 56, Horizontal: 0.5, Vertical: 0.5, Child: logo}},
-		{Top: 88, Child: woxwidget.Align{Width: width, Height: 104, Horizontal: 0.5, Vertical: 0.5, Child: query}},
+		{Top: min(88, stageHeight-104), Child: woxwidget.Align{Width: width, Height: 104, Horizontal: 0.5, Vertical: 0.5, Child: query}},
 	}}
-	summaries := []struct {
-		label string
-		value string
-	}{{props.Labels["finish.hotkey"], strings.Join(props.MainHotkeyLabels, " + ")}}
+	type summaryRow struct{ label, value string }
+	summaries := []summaryRow{{props.Labels["finish.hotkey"], strings.Join(props.MainHotkeyLabels, " + ")}}
+	if props.QueryHotkeySelected && props.QueryHotkeyReady {
+		summaries = append(summaries, summaryRow{props.Labels["finish.clipboard"], strings.Join(props.QueryHotkeyLabels, " + ")})
+	}
 	if props.GlanceEnabled {
-		summaries = append(summaries, struct {
-			label string
-			value string
-		}{props.Labels["finish.glance"], props.GlanceLabel})
+		summaries = append(summaries, summaryRow{props.Labels["finish.glance"], props.GlanceLabel})
 	}
 	rows := make([]woxwidget.Widget, 0, len(summaries)*2-1)
 	for index, summary := range summaries {
@@ -1165,32 +1216,32 @@ func onboardingPermissions(props OnboardingProps, width, height float32) woxwidg
 	}
 }
 
-func onboardingGlance(props OnboardingProps, width, height float32) woxwidget.Widget {
-	switchControl := woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
-		ID: "onboarding-glance-enable", Label: props.Labels["glance.enable"], Value: props.GlanceEnabled, Theme: props.Theme, OnChange: props.OnToggleGlance,
-	})
-	openChoice := func() {
-		if props.OnOpenChoice != nil {
-			props.OnOpenChoice("glance")
-		}
-	}
-	controls := []woxwidget.Widget{
-		switchControl,
-		woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-			ID: "onboarding-glance-choice", Label: props.Labels["glance.primary"], Value: props.GlanceLabel,
-			Width: 220, Height: woxcomponent.SettingsControlHeight, Outline: settingsColorAlpha(props.Theme.TextSecondary, 96),
-			Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: openChoice,
-		}),
-	}
-	return woxwidget.Container{Width: width, Height: height, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+// onboardingGlance keeps the switch at the trailing edge as the optional picker appears or disappears.
+func onboardingGlance(props OnboardingProps, width float32, showPicker bool) woxwidget.Widget {
+	children := []woxwidget.Widget{
 		woxwidget.Container{Width: 40, Height: 40, Radius: 8, Color: settingsColorAlpha(props.Theme.Text, 14), Child: woxwidget.Align{Width: 40, Height: 40, Horizontal: 0.5, Vertical: 0.5, Child: woxcomponent.ClockGlyph(20, props.Theme.TextSecondary)}},
-		woxwidget.Container{Width: 12},
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: props.Labels["glance.enable"], Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
-			woxwidget.Text{Value: props.Labels["glance.enable.body"], Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary},
+			woxwidget.Text{Value: props.Labels["glance.enable"], Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
+			woxwidget.TextBlock{Value: props.Labels["glance.enable.body"], MaxLines: 2, LineHeight: props.Theme.Scaled(16), Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary},
 		}}},
-		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: controls},
-	}}}
+	}
+	if showPicker {
+		children = append(children, woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
+			ID: "onboarding-glance-choice", Label: props.Labels["glance.primary"], Value: props.GlanceLabel, Leading: props.GlanceIcon,
+			Width: props.Theme.Scaled(220), Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Outline: settingsColorAlpha(props.Theme.TextSecondary, 96),
+			Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: func() {
+				if props.OnOpenChoice != nil {
+					props.OnOpenChoice("glance")
+				}
+			},
+		}))
+	}
+	children = append(children, woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+		ID: "onboarding-glance-enable", Label: props.Labels["glance.enable"], Value: props.GlanceEnabled, Theme: props.Theme, OnChange: props.OnToggleGlance,
+	}))
+	return woxwidget.Align{Width: width, Height: props.Theme.Scaled(64), Vertical: 0.5, Child: woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
+	}}
 }
 
 func onboardingGlanceVisual(props OnboardingProps, width float32) woxwidget.Widget {
@@ -1231,7 +1282,7 @@ func onboardingGlanceVisual(props OnboardingProps, width float32) woxwidget.Widg
 		queryStage,
 		woxwidget.Container{Width: queryWidth, Height: 1, Color: settingsColorAlpha(props.PreviewTheme.PreviewSplit, 48)},
 		woxwidget.Container{Width: queryWidth, Height: 20},
-		onboardingGlance(props, queryWidth, 64),
+		onboardingGlance(props, queryWidth, true),
 	}}
 }
 
@@ -1583,7 +1634,7 @@ func onboardingFooter(props OnboardingProps, active int) woxwidget.Widget {
 			color = woxui.Color{R: 255, G: 255, B: 255, A: 255}
 			size = 8
 		}
-		id := "onboarding-step-" + step.ID
+		id := "onboarding-step-" + string(step.ID)
 		onTap := func() {
 			if props.OnStep != nil {
 				props.OnStep(index)
@@ -1594,11 +1645,14 @@ func onboardingFooter(props OnboardingProps, active int) woxwidget.Widget {
 			onTap = nil
 			actions = nil
 		}
-		dots = append(dots, woxwidget.Semantics{
+		dot := woxwidget.Semantics{
 			Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleButton, Label: step.Title,
 			Actions: actions, Disabled: disabled, Selected: index == active,
 			Child: woxwidget.Gesture{ID: id, OnTap: onTap, Child: woxwidget.Align{Width: 22, Height: 36, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Container{Width: size, Height: size, Radius: size / 2, Color: color}}},
-		})
+		}
+		dots = append(dots, woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+			Key: woxwidget.Key(id + "-tooltip"), Message: step.Title, Theme: props.Theme, PreferAbove: true, CenterX: true, Child: dot,
+		}))
 	}
 	nextButton := woxcomponent.WoxButton(woxcomponent.ButtonProps{
 		ID: nextID, Label: nextLabel, FontWeight: woxui.FontWeightSemibold, Variant: woxcomponent.ButtonPrimary, Disabled: props.NextDisabled, Theme: props.Theme, Padding: woxwidget.Insets{Left: 28, Right: 28}, OnTap: nextAction,

@@ -67,7 +67,9 @@ type QueryServices interface {
 	// StartQuery registers the generation synchronously in UI submission order.
 	// Core schedules plugin work asynchronously and never registers it a second time.
 	StartQuery(ctx context.Context, request QueryRequest, view QueryView) error
-	QueryHomepage(ctx context.Context, sessionID string, queryID string) ([]plugin.QueryResultUI, error)
+	QueryStartPage(ctx context.Context, request plugin.StartPageRequest) (plugin.StartPageResponse, error)
+	FeatureTipPresented(ctx context.Context, ref plugin.FeatureTipRef) error
+	FinishFeatureTip(ctx context.Context, ref plugin.FeatureTipRef, actionID string) error
 	PrepareResultDrag(ctx context.Context, sessionID string, queryID string, resultID string) func(plugin.DragOutEvent)
 	ResolveDefaultAction(ctx context.Context, sessionID, queryID, resultID string) (plugin.QueryResultUI, string, error)
 	ExecuteAction(ctx context.Context, sessionID string, queryID string, resultID string, actionID string) error

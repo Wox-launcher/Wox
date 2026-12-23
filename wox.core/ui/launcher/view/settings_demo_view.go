@@ -27,8 +27,8 @@ func SettingsDemoOverlay(props OnboardingProps, step OnboardingStep, anchor woxu
 		Child: woxwidget.Clip{Width: width, Height: height, Child: DemoPreview(props, step, width, height)},
 	}
 	overlay := woxwidget.Semantics{
-		Key: woxwidget.Key("settings-demo-overlay-" + step.ID), AutomationID: "settings-demo-overlay-" + step.ID, Role: woxui.AccessibilityRoleGroup, Label: step.Title,
-		Child: woxwidget.Gesture{ID: "settings-demo-overlay-hover-" + step.ID, OnHover: onHover, Child: preview},
+		Key: woxwidget.Key("settings-demo-overlay-" + string(step.ID)), AutomationID: "settings-demo-overlay-" + string(step.ID), Role: woxui.AccessibilityRoleGroup, Label: step.Title,
+		Child: woxwidget.Gesture{ID: "settings-demo-overlay-hover-" + string(step.ID), OnHover: onHover, Child: preview},
 	}
 	return overlay, left, top
 }

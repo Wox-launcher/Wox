@@ -215,7 +215,8 @@ func ApplyPreservedSettings(woxSetting *setting.WoxSetting) error {
 	}
 	// A privacy profile can only be enabled after onboarding, so a cleaned session must not show it again.
 	applyErrors = appendIfError(applyErrors, woxSetting.OnboardingFinished.SetLocal(true))
-	applyErrors = appendIfError(applyErrors, woxSetting.HomepageHighlightState.SetLocal(setting.HomepageHighlightState{
+	applyErrors = appendIfError(applyErrors, woxSetting.FeatureTipUsage.SetLocal(setting.FeatureTipUsage{}))
+	applyErrors = appendIfError(applyErrors, woxSetting.FeatureTipVersion.SetLocal(setting.FeatureTipVersion{
 		LastSeenVersion: updater.CURRENT_VERSION,
 	}))
 

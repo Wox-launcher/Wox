@@ -2,6 +2,7 @@ package desktopwidget
 
 import (
 	"context"
+	"runtime"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"wox/plugin"
 	component "wox/ui/launcher/component"
 	ui "wox/ui/runtime"
+	"wox/ui/widget"
 	"wox/util/screen"
 )
 
@@ -208,6 +210,33 @@ func TestInvalidatePendingImagesTargetsOnlyUnresolvedWindows(t *testing.T) {
 	c.InvalidatePendingImages()
 	require.Equal(t, 0, loadedInv, "window with all images loaded must not be invalidated")
 	require.Equal(t, 1, pendingInv, "window with pending image must be invalidated")
+}
+
+// Only one layer should draw the outline, and the snap preview must follow that layer.
+func TestDesktopCardWindowOutline(t *testing.T) {
+	snap := ThemeSnapshot{Dark: true, DensityScale: 1.1, CornerRadius: 30.8}
+	c := NewController(Deps{
+		Theme:     func() ThemeSnapshot { return snap },
+		Translate: func(s string) string { return s },
+	})
+	w := desktopWindow{controller: c, decl: widgetmodel.Declaration{Template: widgetmodel.List}}
+	frame := ui.FrameInfo{Size: ui.Size{Width: 264, Height: 132}, PixelSize: ui.PixelSize{Width: 528, Height: 264}, Scale: 2}
+	guide := newGuideOverlay(nil)
+	for _, radius := range []float32{30.8, 8} {
+		snap.CornerRadius = radius
+		card := w.build(frame).(widget.Semantics).Child.(widget.Gesture).Child.(widget.Container)
+		guide.Update(screen.Rect{}, screen.Display{}, SnapResult{SnappedX: true}, radius, ui.Color{}, snap.DensityScale)
+		require.NotZero(t, card.Color.A)
+		if runtime.GOOS == "darwin" {
+			require.Zero(t, card.Radius)
+			require.Zero(t, card.BorderWidth)
+			require.Equal(t, ui.DefaultWindowCornerRadius, guide.radius)
+		} else {
+			require.Equal(t, radius, card.Radius)
+			require.NotZero(t, card.BorderWidth)
+			require.Equal(t, radius, guide.radius)
+		}
+	}
 }
 
 func TestDesktopCardSurfaceHighOpacityThemeBacking(t *testing.T) {

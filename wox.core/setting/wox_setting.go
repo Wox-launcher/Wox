@@ -144,7 +144,8 @@ type WoxSetting struct {
 	ShowPerformanceTailBackendPrepared *WoxSettingValue[bool]
 	ShowPerformanceTailUiReceived      *WoxSettingValue[bool]
 	DebugHolidayDecoration             *WoxSettingValue[string]
-	HomepageHighlightState             *WoxSettingValue[HomepageHighlightState]
+	FeatureTipUsage                    *WoxSettingValue[FeatureTipUsage]
+	FeatureTipVersion                  *WoxSettingValue[FeatureTipVersion]
 	DismissedHomepageHighlights        *WoxSettingValue[[]string]
 	DebugHomepageHighlight             *WoxSettingValue[string]
 	DebugQueryShortcuts                *WoxSettingValue[bool]
@@ -178,8 +179,19 @@ type StartPage = string
 type UiDensity string
 type ReleaseChannel string
 
-// HomepageHighlightState tracks local app version transitions for post-upgrade homepage highlights.
-type HomepageHighlightState struct {
+// FeatureTipUsage stays on this device across upgrades. Explicit dismissals sync separately.
+type FeatureTipUsage struct {
+	HomepageGuideEligible bool
+	Impressions           []FeatureTipImpression
+}
+
+type FeatureTipImpression struct {
+	ID    string
+	Count int
+}
+
+// FeatureTipVersion tracks local app version transitions for post-upgrade tips.
+type FeatureTipVersion struct {
 	LastSeenVersion    string `json:"LastSeenVersion,omitempty"`
 	UpgradeFromVersion string `json:"UpgradeFromVersion,omitempty"`
 	UpgradeToVersion   string `json:"UpgradeToVersion,omitempty"`
@@ -582,32 +594,34 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		LangCode: NewWoxSettingValueWithValidator(store, "LangCode", defaultLangCode, func(code i18n.LangCode) bool {
 			return i18n.IsSupportedLangCode(string(code))
 		}),
-		LaunchMode:                            NewWoxSettingValue(store, "LaunchMode", LaunchModeContinue),
-		StartPage:                             NewWoxSettingValue(store, "StartPage", StartPageHomepage),
-		ShowPosition:                          NewWoxSettingValue(store, "ShowPosition", PositionTypeMouseScreen),
-		ShowDisplay:                           NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
-		AppWidth:                              NewWoxSettingValue(store, "AppWidth", 750),
-		MaxResultCount:                        NewWoxSettingValue(store, "MaxResultCount", DefaultDisplayResultCount),
-		PluginIdleExitSeconds:                 NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
-		EnablePluginStandby:                   NewLocalWoxSettingValue(store, "EnablePluginStandby", true),
-		UiDensity:                             NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
-		ThemeId:                               NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
-		AppFontFamily:                         NewPlatformValue(store, "AppFontFamily", "", "", ""),
-		HolidayDecorations:                    NewWoxSettingValue(store, "HolidayDecorations", true),
-		ShowHomepageResults:                   NewWoxSettingValue(store, "ShowHomepageResults", true),
-		HomepageMaxResultCount:                NewWoxSettingValue(store, "HomepageMaxResultCount", DefaultDisplayResultCount),
-		EnableQueryCompletionHint:             NewWoxSettingValue(store, "EnableQueryCompletionHint", false),
-		EnableGlance:                          NewWoxSettingValue(store, "EnableGlance", true),
-		PrimaryGlance:                         NewWoxSettingValue(store, "PrimaryGlance", GlanceRef{PluginId: common.GlancePluginID /* system glance plugin id*/, GlanceId: "time"}),
-		HideGlanceIcon:                        NewWoxSettingValue(store, "HideGlanceIcon", false),
-		ShowScoreTail:                         NewWoxSettingValue(store, "ShowScoreTail", false),
-		ShowPerformanceTail:                   NewWoxSettingValue(store, "ShowPerformanceTail", false),
-		ShowPerformanceTailBatch:              NewWoxSettingValue(store, "ShowPerformanceTailBatch", true),
-		ShowPerformanceTailPluginQuery:        NewWoxSettingValue(store, "ShowPerformanceTailPluginQuery", true),
-		ShowPerformanceTailBackendPrepared:    NewWoxSettingValue(store, "ShowPerformanceTailBackendPrepared", true),
-		ShowPerformanceTailUiReceived:         NewWoxSettingValue(store, "ShowPerformanceTailUiReceived", true),
-		DebugHolidayDecoration:                NewLocalWoxSettingValue(store, "DebugHolidayDecoration", ""),
-		HomepageHighlightState:                NewLocalWoxSettingValue(store, "HomepageHighlightState", HomepageHighlightState{}),
+		LaunchMode:                         NewWoxSettingValue(store, "LaunchMode", LaunchModeContinue),
+		StartPage:                          NewWoxSettingValue(store, "StartPage", StartPageHomepage),
+		ShowPosition:                       NewWoxSettingValue(store, "ShowPosition", PositionTypeMouseScreen),
+		ShowDisplay:                        NewLocalWoxSettingValue(store, "ShowDisplay", ShowDisplayTarget{}),
+		AppWidth:                           NewWoxSettingValue(store, "AppWidth", 750),
+		MaxResultCount:                     NewWoxSettingValue(store, "MaxResultCount", DefaultDisplayResultCount),
+		PluginIdleExitSeconds:              NewWoxSettingValue(store, "PluginIdleExitSeconds", DefaultPluginIdleExitSeconds),
+		EnablePluginStandby:                NewLocalWoxSettingValue(store, "EnablePluginStandby", true),
+		UiDensity:                          NewWoxSettingValueWithValidator(store, "UiDensity", UiDensityNormal, IsValidUiDensity),
+		ThemeId:                            NewWoxSettingValue(store, "ThemeId", DefaultThemeId),
+		AppFontFamily:                      NewPlatformValue(store, "AppFontFamily", "", "", ""),
+		HolidayDecorations:                 NewWoxSettingValue(store, "HolidayDecorations", true),
+		ShowHomepageResults:                NewWoxSettingValue(store, "ShowHomepageResults", true),
+		HomepageMaxResultCount:             NewWoxSettingValue(store, "HomepageMaxResultCount", DefaultDisplayResultCount),
+		EnableQueryCompletionHint:          NewWoxSettingValue(store, "EnableQueryCompletionHint", false),
+		EnableGlance:                       NewWoxSettingValue(store, "EnableGlance", true),
+		PrimaryGlance:                      NewWoxSettingValue(store, "PrimaryGlance", GlanceRef{PluginId: common.GlancePluginID /* system glance plugin id*/, GlanceId: "time"}),
+		HideGlanceIcon:                     NewWoxSettingValue(store, "HideGlanceIcon", false),
+		ShowScoreTail:                      NewWoxSettingValue(store, "ShowScoreTail", false),
+		ShowPerformanceTail:                NewWoxSettingValue(store, "ShowPerformanceTail", false),
+		ShowPerformanceTailBatch:           NewWoxSettingValue(store, "ShowPerformanceTailBatch", true),
+		ShowPerformanceTailPluginQuery:     NewWoxSettingValue(store, "ShowPerformanceTailPluginQuery", true),
+		ShowPerformanceTailBackendPrepared: NewWoxSettingValue(store, "ShowPerformanceTailBackendPrepared", true),
+		ShowPerformanceTailUiReceived:      NewWoxSettingValue(store, "ShowPerformanceTailUiReceived", true),
+		DebugHolidayDecoration:             NewLocalWoxSettingValue(store, "DebugHolidayDecoration", ""),
+		FeatureTipUsage:                    NewLocalWoxSettingValue(store, "FeatureTipUsage", FeatureTipUsage{}),
+		// Keep the original storage and sync keys across the rename.
+		FeatureTipVersion:                     NewLocalWoxSettingValue(store, "HomepageHighlightState", FeatureTipVersion{}),
 		DismissedHomepageHighlights:           NewWoxSettingValue(store, "DismissedHomepageHighlights", []string{}),
 		DebugHomepageHighlight:                NewLocalWoxSettingValue(store, "DebugHomepageHighlight", ""),
 		DebugQueryShortcuts:                   NewLocalWoxSettingValue(store, "DebugQueryShortcuts", false),

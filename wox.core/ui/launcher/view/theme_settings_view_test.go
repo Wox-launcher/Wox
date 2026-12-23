@@ -463,6 +463,10 @@ func TestThemeAutoPreviewUsesV2WindowChrome(t *testing.T) {
 		t.Fatalf("AUTO right half = %#v at left %v, want 200-wide Clip at 200", preview.Children[1].Child, preview.Children[1].Left)
 	}
 	border := preview.Children[len(preview.Children)-1].Child.(woxwidget.Container)
+	window := leftClip.Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	if border.Height != window.Height || preview.Children[2].Child.(woxwidget.Container).Height != window.Height || window.Height >= 240 {
+		t.Fatalf("AUTO chrome height = %v, want compact demo height %v", border.Height, window.Height)
+	}
 	if border.Radius != 28 || border.BorderWidth != 3 || border.BorderColor != color {
 		t.Fatalf("AUTO preview chrome = radius %.0f width %.0f color %#v, want authored outline", border.Radius, border.BorderWidth, border.BorderColor)
 	}

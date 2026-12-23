@@ -431,6 +431,11 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		// Reset the shared built-in editor and any open choice picker on settings open.
 		a.generalSettings.EndEdit()
 		a.generalSettings.SetChoicePicker(nil)
+		if windowContext.Path == "/general/homepage" {
+			a.settingsSearch.SetFocused(false)
+			a.settingsSearch.focusBuiltInSettingsSearchTarget("general", "ShowHomepageResults")
+			a.settingsWindow.flashLocked(settingsSearchHighlightTarget(settingsSearchResult{settingKey: "ShowHomepageResults"}))
+		}
 		a.reconcileShellPreview(queryResult{})
 		a.chat.resetChatPreview()
 		a.webView.clearWebViewPreviewModeLocked()
@@ -722,7 +727,7 @@ func (a *App) reloadSettingsSnapshot() (uint64, error) {
 		}
 		// Check visibility and register the refresh in one UI turn so it cannot replace a newer edit.
 		if applyErr == nil && homepageChanged && a.showsHomepageWidgetRow() {
-			applyErr = a.requestHomepage()
+			applyErr = a.requestStartPage()
 		}
 		if applyErr == nil && densityChanged && a.window != nil {
 			applyErr = a.applyWindowBoundsOnUI(false)
@@ -1680,7 +1685,7 @@ func (a *App) openInstalledPluginSettings(pluginID string) {
 
 func settingTabForPath(path string) string {
 	switch strings.TrimSpace(path) {
-	case "", "/", "/general", widgetSettingsPath, legacyWidgetSettingsPath:
+	case "", "/", "/general", "/general/homepage", widgetSettingsPath, legacyWidgetSettingsPath:
 		return "general"
 	case "/ui", "/appearance":
 		return "appearance"
@@ -1793,8 +1798,8 @@ func debugHolidayDecorationSettingItem(current string) settingItem {
 	}
 }
 
-func debugHomepageHighlightSettingItem(current string) settingItem {
-	all := plugin.ListHomepageHighlights()
+func debugFeatureTipSettingItem(current string) settingItem {
+	all := plugin.ListFeatureTips()
 	choices := make([]settingChoice, 0, len(all)+1)
 	choices = append(choices, settingChoice{value: "", label: "Automatic"})
 	value := ""
@@ -1806,8 +1811,8 @@ func debugHomepageHighlightSettingItem(current string) settingItem {
 	}
 	return settingItem{
 		key:         "DebugHomepageHighlight",
-		title:       "Homepage highlight preview",
-		description: "Preview any registered homepage highlight without simulating a version upgrade",
+		title:       "Feature tip preview",
+		description: "Preview a registered feature tip without meeting its display conditions",
 		value:       value,
 		choices:     choices,
 	}
@@ -1937,7 +1942,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, disabled: performanceDisabled},
 			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
 			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
-			debugHomepageHighlightSettingItem(data.DebugHomepageHighlight),
+			debugFeatureTipSettingItem(data.DebugHomepageHighlight),
 			{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
 		}
 	case "updates":

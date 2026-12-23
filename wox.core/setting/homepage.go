@@ -32,6 +32,7 @@ type HomepageItem struct {
 	SnapshotSavedAt time.Time
 	LastUsed        int64
 	UseCount        int
+	Automatic       bool
 	Score           int64
 }
 
@@ -115,6 +116,11 @@ func (m *HomepageManager) upsertHomepageItem(ctx context.Context, item HomepageI
 		"is_dynamic":   item.IsDynamic,
 		"updated_at":   now,
 	}
+	// Manual additions also reach the threshold. Later use of those items must
+	// not turn them into evidence that automatic recommendations have started.
+	if !ensureVisible && nextUseCount == HomepageMinUseCount {
+		updates["automatic"] = true
+	}
 	return m.db.Model(&existingRecord).Updates(updates).Error
 }
 
@@ -175,6 +181,7 @@ func (m *HomepageManager) GetHomepageItems(ctx context.Context, limit int) ([]Ho
 			SnapshotSavedAt: record.UpdatedAt,
 			LastUsed:        record.LastUsed,
 			UseCount:        record.UseCount,
+			Automatic:       record.Automatic,
 			Score:           sr.score,
 		})
 	}

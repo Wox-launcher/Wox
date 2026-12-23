@@ -25,16 +25,16 @@ type requestHomepageTestServices struct {
 	contract.Services
 }
 
-func (requestHomepageTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	return nil, errors.New("stop after request")
+func (requestHomepageTestServices) QueryStartPage(context.Context, plugin.StartPageRequest) (plugin.StartPageResponse, error) {
+	return plugin.StartPageResponse{}, errors.New("stop after request")
 }
 
 type homepageResultsTestServices struct {
 	contract.Services
 }
 
-func (homepageResultsTestServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
-	return []plugin.QueryResultUI{{Id: "homepage"}}, nil
+func (homepageResultsTestServices) QueryStartPage(context.Context, plugin.StartPageRequest) (plugin.StartPageResponse, error) {
+	return plugin.StartPageResponse{Results: []plugin.QueryResultUI{{Id: "homepage"}}}, nil
 }
 
 type remotePreviewTestServices struct {
@@ -273,7 +273,7 @@ func TestHomepageResultsResetGridLayout(t *testing.T) {
 	app.resultList.layout = queryLayout{GridLayout: &gridLayout{Columns: 4}}
 	defer app.cancel()
 
-	app.loadTypedHomepage(context.Background(), app.querySession.query.QueryID)
+	app.loadStartPage(context.Background(), plugin.StartPageRequest{QueryID: app.querySession.query.QueryID, Page: "homepage"})
 
 	if app.resultList.layout.GridLayout != nil {
 		t.Fatal("homepage results retained the previous query's grid layout")
@@ -1310,7 +1310,7 @@ func TestRequestHomepagePreservesGlance(t *testing.T) {
 		},
 	})
 
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	if app.glance.glanceItem != item {
@@ -1337,7 +1337,7 @@ func TestRequestHomepagePreservesVisibleResultsDuringTransition(t *testing.T) {
 	})
 
 	oldQueryID := app.querySession.query.QueryID
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	if app.querySession.queryTransitionTimer == nil {
@@ -1408,7 +1408,7 @@ func TestInPlaceQueryGenerationsClearPreviousCompletion(t *testing.T) {
 func TestEmptyHomepageResponseDropsRetainedResults(t *testing.T) {
 	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	homeQueryID := app.querySession.query.QueryID
@@ -1428,7 +1428,7 @@ func TestEmptyHomepageResponseDropsRetainedResults(t *testing.T) {
 func TestQueryTransitionTimerDropsRetainedResultsWhenHomepageNeverApplies(t *testing.T) {
 	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	homeQueryID := app.querySession.query.QueryID
@@ -1448,7 +1448,7 @@ func TestQueryTransitionTimerDropsRetainedResultsWhenHomepageNeverApplies(t *tes
 func TestStaleHomepageResponseStillDropsRetainedResults(t *testing.T) {
 	app := newRetainedHomepageTestApp(t)
 
-	if err := app.requestHomepage(); err != nil {
+	if err := app.requestStartPage(); err != nil {
 		t.Fatalf("request homepage: %v", err)
 	}
 	staleQueryID := app.querySession.query.QueryID
@@ -1493,12 +1493,12 @@ func (s *sendQueryRecorderServices) BeginSessionQuery(ctx context.Context, _, id
 
 func (*sendQueryRecorderServices) SelectedResultChanged(context.Context, string, string, string) {}
 
-func (s *sendQueryRecorderServices) QueryHomepage(context.Context, string, string) ([]plugin.QueryResultUI, error) {
+func (s *sendQueryRecorderServices) QueryStartPage(context.Context, plugin.StartPageRequest) (plugin.StartPageResponse, error) {
 	select {
 	case s.homepageCalled <- struct{}{}:
 	default:
 	}
-	return nil, errors.New("stop after request")
+	return plugin.StartPageResponse{}, errors.New("stop after request")
 }
 
 func newSendQueryTestApp(services *sendQueryRecorderServices, query plainQuery, show showAppParams) *App {

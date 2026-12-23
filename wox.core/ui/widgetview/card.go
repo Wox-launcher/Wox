@@ -23,6 +23,7 @@ type WidgetCardProps struct {
 	Preview                           bool
 	Surface                           CardSurface
 	CardRadius                        float32
+	Frameless                         bool // Fill the bounds when the host supplies the outline and clipping.
 	Occluded                          bool
 	HoverBackground, SelectedSubtitle ui.Color
 	OnHover                           func(bool)
@@ -342,14 +343,18 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			content = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{content, widgetPageDots(p, dotWidth)}}
 		}
 	}
-	radius := p.CardRadius
-	if radius <= 0 {
-		radius = t.Scaled(8)
-	}
 	body := widget.Container{
-		Width: w, Height: h, Color: background, Radius: radius, BorderWidth: 1, BorderColor: p.Border,
+		Width: w, Height: h, Color: background,
 		Padding: widget.Insets{Left: pad, Right: rightPad, Top: verticalPad, Bottom: verticalPad},
 		Child:   content,
+	}
+	if !p.Frameless {
+		body.Radius = p.CardRadius
+		if body.Radius <= 0 {
+			body.Radius = t.Scaled(8)
+		}
+		body.BorderWidth = 1
+		body.BorderColor = p.Border
 	}
 	if p.Preview {
 		return widget.Semantics{Key: widget.Key("preview-" + id), AutomationID: "preview-" + id, Role: ui.AccessibilityRoleText, Label: title, Value: value, Description: description, Child: body}

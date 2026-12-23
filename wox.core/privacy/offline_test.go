@@ -84,8 +84,15 @@ func TestOfflineAndRenderingPreferencesSurviveCleanup(t *testing.T) {
 		}
 		return
 	}
+	// Startup sees a new SQLite file after cleanup, but this is a returning user.
+	if err := settings.FeatureTipUsage.SetLocal(setting.FeatureTipUsage{HomepageGuideEligible: true}); err != nil {
+		t.Fatal(err)
+	}
 	if err := ApplyPreservedSettings(settings); err != nil {
 		t.Fatal(err)
+	}
+	if settings.FeatureTipUsage.Get().HomepageGuideEligible {
+		t.Fatal("privacy cleanup enabled the first-use guide")
 	}
 	if !settings.EnableOfflineMode.Get() {
 		t.Fatal("cleanup unexpectedly enabled networking")

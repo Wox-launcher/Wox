@@ -14,6 +14,9 @@ func (a *App) buildHomepageWall(s viewSnapshot, width, height, wallHeight, scale
 		a.widgets.homeScroll = widget.NewScrollController(0)
 	}
 	scroll := a.widgets.homeScroll
+	widgetHeight := wallHeight
+	tipHeight := a.featureTipHeight()
+	wallHeight += tipHeight
 	density := s.densityMetrics.normalized()
 	rowHeight, groupHeight := density.resultRowHeight(s.palette), density.groupHeaderHeight()
 	padding := launcherListPadding(s.palette, s.show)
@@ -47,9 +50,15 @@ func (a *App) buildHomepageWall(s viewSnapshot, width, height, wallHeight, scale
 			keepVisibleKey = ""
 		}
 	}
-	body := widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{
-		a.widgetRow(s, width, wallHeight, scale), a.buildContent(s, width, resultsHeight, scale, 0),
-	}}
+	children := make([]widget.Widget, 0, 3)
+	if tipHeight > 0 {
+		children = append(children, a.buildFeatureTip(s, width, tipHeight, scale))
+	}
+	if widgetHeight > 0 {
+		children = append(children, a.widgetRow(s, width, widgetHeight, scale))
+	}
+	children = append(children, a.buildContent(s, width, resultsHeight, scale, 0))
+	body := widget.Flex{Axis: widget.Vertical, Children: children}
 	return component.WoxScrollView(component.ScrollViewProps{Key: "homepage-scroll", AutomationID: "launcher.homepage", Label: a.language.translate("i18n:ui_start_page_homepage"),
 		Width: width, Height: height, ContentHeight: total, Content: body, Controller: scroll, KeepVisible: keepVisible, KeepVisibleKey: keepVisibleKey,
 		Theme: s.palette.componentTheme().Controls, OnOffsetChanged: func(float32) {

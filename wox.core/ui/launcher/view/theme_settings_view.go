@@ -93,6 +93,7 @@ type ThemeSettingsProps struct {
 	ImageLabel            string
 	ImageMemoryLabel      string
 	PreviewTitle          string
+	PreviewAccessory      func(woxui.Color) woxwidget.Widget
 	PreviewTexts          []string
 	PreviewSubtitles      []string
 	PreviewOpenLabel      string
@@ -461,8 +462,6 @@ func themePreviewTab(props ThemeSettingsProps, theme ThemeCatalogItem, width, he
 	const horizontalPadding = float32(20)
 	const topPadding = float32(12)
 	const bottomPadding = float32(24)
-	const previewInset = float32(20)
-	children := make([]woxwidget.Widget, 0, 1)
 	stageSlotHeight := max(float32(0), height-topPadding-bottomPadding)
 	stageSlotWidth := max(float32(0), width-horizontalPadding*2)
 	stageWidth := stageSlotWidth
@@ -472,6 +471,17 @@ func themePreviewTab(props ThemeSettingsProps, theme ThemeCatalogItem, width, he
 		stageHeight = stageSlotHeight
 		stageWidth = stageHeight * 900 / 620
 	}
+	stage := themePreviewStage(props, theme, stageWidth, stageHeight)
+	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: horizontalPadding, Top: topPadding, Right: horizontalPadding, Bottom: bottomPadding}, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: 12, Children: []woxwidget.Widget{
+			woxwidget.Align{Width: stageSlotWidth, Height: stageSlotHeight, Horizontal: 0.5, Child: stage},
+		},
+	}}
+}
+
+// themePreviewStage shares the wallpaper and launcher without imposing the Settings tab's gutters on onboarding.
+func themePreviewStage(props ThemeSettingsProps, theme ThemeCatalogItem, stageWidth, stageHeight float32) woxwidget.Stack {
+	const previewInset = float32(20)
 	stageRadius := 29 * stageWidth / 1440
 	previewWidth := min(float32(780), max(float32(0), stageWidth-previewInset*2))
 	previewHeight := max(float32(0), stageHeight-previewInset*2)
@@ -494,10 +504,7 @@ func themePreviewTab(props ThemeSettingsProps, theme ThemeCatalogItem, width, he
 		woxwidget.StackChild{Left: (stageWidth - previewWidth) / 2, Top: previewInset, Child: preview},
 		woxwidget.StackChild{Child: woxwidget.Container{Width: stageWidth, Height: stageHeight, Radius: stageRadius, BorderColor: props.Theme.Border, BorderWidth: 1}},
 	)
-	children = append(children, woxwidget.Align{Width: stageSlotWidth, Height: stageSlotHeight, Horizontal: 0.5, Vertical: 0, Child: woxwidget.Stack{Width: stageWidth, Height: stageHeight, Children: stageChildren}})
-	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: horizontalPadding, Top: topPadding, Right: horizontalPadding, Bottom: bottomPadding}, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: 12, Children: children,
-	}}
+	return woxwidget.Stack{Width: stageWidth, Height: stageHeight, Children: stageChildren}
 }
 
 // themeCatalogPreview reuses the shared launcher demo so catalog cards show v2 chrome.
@@ -505,13 +512,23 @@ func themeCatalogPreview(props ThemeSettingsProps, theme woxcomponent.Theme, wid
 	if width <= 0 || height <= 0 {
 		return woxwidget.Container{Width: max(float32(0), width), Height: max(float32(0), height)}
 	}
-	return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0, Child: woxcomponent.WoxLauncherDemo(woxcomponent.LauncherDemoProps{
-		Width: width, Height: height, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
+	return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0, Child: themeCatalogDemoWindow(props, theme, width, height)}
+}
+
+// themeCatalogDemoWindow resolves accessories separately for light and dark variants.
+func themeCatalogDemoWindow(props ThemeSettingsProps, theme woxcomponent.Theme, width, height float32) woxwidget.Clip {
+	var accessory woxwidget.Widget
+	if props.PreviewAccessory != nil {
+		accessory = props.PreviewAccessory(theme.ResultSubtitle)
+	}
+	return woxcomponent.LauncherDemoWindow(woxcomponent.LauncherDemoProps{
+		QueryAccessory: accessory,
+		Width:          width, Height: height, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
 		Query: props.PreviewTitle, Results: themeCatalogDemoResults(props, theme), ShowQuery: true, ShowToolbar: true,
 		PrimaryAction: props.PreviewOpenLabel, ActionCopy: props.PreviewOpenLabel, ActionMore: props.PreviewMoreLabel,
 		QueryFontSize: props.Theme.Scaled(themeCatalogDemoQueryFontSize), ResultTitleFontSize: props.Theme.Scaled(themeCatalogDemoTitleFontSize), ResultSubtitleFontSize: props.Theme.Scaled(themeCatalogDemoSubtitleFontSize),
 		QueryHeight: themeCatalogDemoQueryHeight, RowHeight: themeCatalogDemoRowHeight, RowGap: themeCatalogDemoRowGap, ToolbarHeight: themeCatalogDemoToolbarHeight,
-	})}
+	})
 }
 
 // themeCatalogDemoResults maps localized catalog copy onto the shared launcher demo rows.
@@ -534,14 +551,18 @@ func themeAutoCatalogPreview(props ThemeSettingsProps, light, dark woxcomponent.
 	if width <= 0 || height <= 0 {
 		return woxwidget.Container{Width: max(float32(0), width), Height: max(float32(0), height)}
 	}
+	lightWindow := themeCatalogDemoWindow(props, light, width, height)
+	darkWindow := themeCatalogDemoWindow(props, dark, width, height)
+	// The demo shrinks to its result count. Do not extend the seam into the wallpaper.
+	height = min(lightWindow.Height, darkWindow.Height)
 	windowRadius, borderColor, borderWidth := themePreviewWindowChrome(dark, width, height)
 	half := float32(int(width / 2))
 	rightWidth := max(float32(0), width-half)
-	leftHalf := woxwidget.Clip{Width: half, Height: height, OverflowX: true, Child: themeCatalogPreview(props, light, width, height)}
+	leftHalf := woxwidget.Clip{Width: half, Height: height, OverflowX: true, Child: woxwidget.Align{Width: width, Height: height, Child: lightWindow}}
 	rightHalf := woxwidget.Clip{
 		Width: rightWidth, Height: height, OverflowX: true,
 		Child: woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
-			{Left: -half, Child: themeCatalogPreview(props, dark, width, height)},
+			{Left: -half, Child: woxwidget.Align{Width: width, Height: height, Child: darkWindow}},
 		}},
 	}
 	seam := woxwidget.Container{Width: 1, Height: height, Color: themeAlpha(woxui.Color{R: 255, G: 255, B: 255, A: 255}, 48)}
