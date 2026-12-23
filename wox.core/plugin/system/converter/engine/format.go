@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -237,15 +236,22 @@ func formatDurationParts(seconds *big.Rat, units []string, o FormatOptions, long
 	}
 	negative := seconds.Sign() < 0
 	remain := new(big.Rat).Abs(seconds)
+	// Round fractional seconds before splitting, so that the carry reaches the larger units.
+	// Rounding only the last part turned 119.6 s into "1 min 60 s". Durations shorter than
+	// every larger unit keep their fractional seconds.
+	if last := len(units) - 1; units[last] == "s" && !remain.IsInt() {
+		for _, symbol := range units[:last] {
+			if remain.Cmp(durationScale(symbol)) >= 0 {
+				remain.SetInt(roundHalfAwayRat(remain))
+				break
+			}
+		}
+	}
 	var parts []string
 	for i, symbol := range units {
 		scale := durationScale(symbol)
 		if i == len(units)-1 {
 			amount := new(big.Rat).Quo(remain, scale)
-			if symbol == "s" && !amount.IsInt() && len(parts) > 0 {
-				f, _ := amount.Float64()
-				amount = big.NewRat(int64(math.Round(f)), 1)
-			}
 			if amount.Sign() == 0 && len(parts) > 0 {
 				break
 			}
