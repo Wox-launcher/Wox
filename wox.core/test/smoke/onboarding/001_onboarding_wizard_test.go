@@ -86,7 +86,7 @@ func onboardingWizardSteps() []string {
 	if runtime.GOOS == "darwin" {
 		steps = append(steps, "permissions")
 	}
-	return append(steps, "migrate", "mainHotkey", "glance", "queryHotkeys", "wpmInstall", "themeInstall", "finish")
+	return append(steps, "migrate", "mainHotkey", "queryConcept", "glance", "queryHotkeys", "wpmInstall", "themeInstall", "finish")
 }
 
 func openOnboarding(t *testing.T, ctx context.Context, client *automationdriver.Client) {

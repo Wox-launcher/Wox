@@ -529,67 +529,30 @@ func themeCatalogDemoResults(props ThemeSettingsProps, theme woxcomponent.Theme)
 	return results
 }
 
-// themeAutoCatalogPreview layers shared preview content over diagonally split light and dark surfaces.
+// themeAutoCatalogPreview splits two real catalog demos side by side so light and dark colors stay faithful.
 func themeAutoCatalogPreview(props ThemeSettingsProps, light, dark woxcomponent.Theme, width, height float32) woxwidget.Widget {
 	if width <= 0 || height <= 0 {
 		return woxwidget.Container{Width: max(float32(0), width), Height: max(float32(0), height)}
 	}
-	const queryAreaHeight = float32(60)
-	const toolbarHeight = float32(40)
 	windowRadius, borderColor, borderWidth := themePreviewWindowChrome(dark, width, height)
-	rowsHeight := max(float32(0), height-queryAreaHeight-toolbarHeight)
-	rowHeight := themeCatalogRowHeight(rowsHeight, len(props.PreviewTexts))
-	background := woxwidget.Painter{Width: width, Height: height, Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
-		fillThemeDiagonalPolygon(displayList, themeRoundedRectPoints(bounds, windowRadius), bounds, light.Background, dark.Background)
-		query := woxui.Rect{X: bounds.X + 10, Y: bounds.Y + 10, Width: max(float32(0), bounds.Width-20), Height: 40}
-		fillThemeDiagonalRect(displayList, query, bounds, light.QueryBackground, dark.QueryBackground)
-		for index := range props.PreviewTexts {
-			row := woxui.Rect{X: bounds.X + 10, Y: bounds.Y + queryAreaHeight + float32(index)*rowHeight, Width: max(float32(0), bounds.Width-20), Height: rowHeight}
-			lightColor, darkColor := light.Background, dark.Background
-			if index == 1 {
-				lightColor, darkColor = light.SelectedBackground, dark.SelectedBackground
-			}
-			fillThemeDiagonalRect(displayList, row, bounds, lightColor, darkColor)
-		}
-		toolbar := woxui.Rect{X: bounds.X, Y: bounds.Y + bounds.Height - toolbarHeight, Width: bounds.Width, Height: toolbarHeight}
-		fillThemeDiagonalPolygon(displayList, themeRoundedRectPoints(toolbar, windowRadius), bounds, light.ToolbarBackground, dark.ToolbarBackground)
-		fillThemeDiagonalRect(displayList, woxui.Rect{X: toolbar.X, Y: toolbar.Y, Width: toolbar.Width, Height: 1}, bounds, themeAlpha(light.ToolbarText, 26), themeAlpha(dark.ToolbarText, 26))
-		drawThemeDiagonalLine(displayList, bounds, 2)
-	}}
-	rows := make([]woxwidget.Widget, 0, len(props.PreviewTexts))
-	for index, title := range props.PreviewTexts {
-		selected := index == 1
-		titleColor := light.ResultTitle
-		if selected {
-			titleColor = light.SelectedTitle
-		}
-		rows = append(rows, woxwidget.Constrained{FillWidth: true, Child: woxwidget.Container{Height: rowHeight, Padding: woxwidget.Insets{Left: 12, Right: 10}, Child: woxwidget.Align{Height: rowHeight, Vertical: 0.5, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: 12, Children: []woxwidget.Widget{
-				woxwidget.Align{Width: 30, Height: 42, Vertical: 0.5, Child: woxwidget.Text{Value: "📁", Style: woxui.TextStyle{Size: props.Theme.Scaled(22)}, Color: titleColor}},
-				woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
-					return themeCatalogRowText(size.Width, title, titleColor, props.Theme)
-				}}},
-			},
-		}}}})
+	half := float32(int(width / 2))
+	rightWidth := max(float32(0), width-half)
+	leftHalf := woxwidget.Clip{Width: half, Height: height, OverflowX: true, Child: themeCatalogPreview(props, light, width, height)}
+	rightHalf := woxwidget.Clip{
+		Width: rightWidth, Height: height, OverflowX: true,
+		Child: woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
+			{Left: -half, Child: themeCatalogPreview(props, dark, width, height)},
+		}},
 	}
-	query := woxwidget.Constrained{FillWidth: true, Child: woxwidget.Container{Height: 40, Padding: woxwidget.Insets{Left: 10}, Child: woxwidget.Align{Height: 40, Vertical: 0.5, Child: woxwidget.Text{
-		Value: props.PreviewTitle, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: light.QueryText,
-	}}}}
-	rowList := woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: "theme-auto-preview-results", FillWidth: true, Height: rowsHeight, Content: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}, ThumbColor: dark.ResultTitle})
-	toolbar := themeCatalogToolbar(props, dark, width, false)
-	content := woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: width, Height: queryAreaHeight, Padding: woxwidget.UniformInsets(10), Child: query},
-		woxwidget.Container{Width: width, Height: rowsHeight, Padding: woxwidget.Insets{Left: 10, Right: 10}, Child: rowList},
-		toolbar,
+	seam := woxwidget.Container{Width: 1, Height: height, Color: themeAlpha(woxui.Color{R: 255, G: 255, B: 255, A: 255}, 48)}
+	return woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
+		{Child: leftHalf},
+		{Left: half, Child: rightHalf},
+		{Left: half, Child: seam},
+		{Child: woxwidget.Container{
+			Width: width, Height: height, Radius: windowRadius, BorderColor: borderColor, BorderWidth: borderWidth,
+		}},
 	}}
-	children := make([]woxwidget.StackChild, 0, 4)
-	if props.WallpaperBlurred != nil {
-		children = append(children, woxwidget.StackChild{Child: woxwidget.Image{Source: props.WallpaperBlurred, Width: width, Height: height, Radius: windowRadius}})
-	}
-	children = append(children, woxwidget.StackChild{Child: background}, woxwidget.StackChild{Child: content}, woxwidget.StackChild{Child: woxwidget.Container{
-		Width: width, Height: height, Radius: windowRadius, BorderColor: borderColor, BorderWidth: borderWidth,
-	}})
-	return woxwidget.Stack{Width: width, Height: height, Children: children}
 }
 
 // themePreviewWindowChrome mirrors the shared launcher demo's authored outline and corners.

@@ -982,6 +982,7 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.cancel(started)
 			return
 		}
+		a.onboarding.noteLauncherShownOnUI(params.ShowSource, a.querySession.query.QueryText)
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
 		a.scheduleHolidayDecorationOnShow()
@@ -2285,7 +2286,9 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		util.Go(a.lifecycleCtx, "hide launcher from escape", func() {
 			if err := a.hideWindow(true); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, "hide launcher failed: "+diagnostic.ErrorKind(err))
+				return
 			}
+			a.onboarding.refocusIfOpen()
 		})
 		return true
 	default:

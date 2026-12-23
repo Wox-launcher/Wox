@@ -128,8 +128,8 @@ func (c *onboardingController) ensureOnboardingWindow() (*woxui.ManagedWindow, e
 			OnTextInput: func(event woxui.TextInputEvent) {
 				host.TextInput(event)
 			},
-			// First-run setup must complete through its finish action.
-			OnCloseRequested: func() {},
+			// Closing the guide skips remaining setup unless a migration import is active.
+			OnCloseRequested: c.skipOnboarding,
 			OnClosed: func() {
 				host.Dispose()
 				c.onOnboardingWindowClosed()

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"wox/common"
 	"wox/i18n"
 	"wox/plugin/thirdparty/migrate"
 	"wox/ui/contract"
@@ -45,6 +46,7 @@ type onboardingQueryHotkeyState struct {
 	selected bool
 	saved    bool
 	saving   bool
+	tried    bool
 	error    string
 }
 
@@ -69,6 +71,8 @@ type onboardingThemeState struct {
 // beginSessionLocked starts a fresh guide session on the first page.
 func (c *onboardingController) beginSessionLocked(installations []migrate.Installation) {
 	c.open = true
+	c.finishing = false
+	c.mainHotkeyTried = false
 	c.step = 0
 	c.setOnboardingChoice("")
 	c.pageError = ""
@@ -86,6 +90,8 @@ func (c *onboardingController) leaveLocked() bool {
 		c.releaseOnboardingMigrationSession()
 	}
 	c.open = false
+	c.finishing = false
+	c.mainHotkeyTried = false
 	c.setOnboardingChoice("")
 	return wasOpen
 }
@@ -124,12 +130,27 @@ func (c *onboardingController) present() error {
 
 // finishOnboarding durably dismisses the guide and restores the launcher.
 func (c *onboardingController) finishOnboarding() {
+	c.completeOnboarding(true)
+}
+
+// skipOnboarding dismisses the guide from any step without playing the completion overlay.
+func (c *onboardingController) skipOnboarding() {
+	c.completeOnboarding(false)
+}
+
+func (c *onboardingController) completeOnboarding(celebrate bool) {
+	if c.finishing || c.migration.importing {
+		return
+	}
+	c.finishing = true
+	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "finish onboarding", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "OnboardingFinished", "true")
 		if err != nil {
 			cancel()
 			_ = c.runOnUI("show onboarding finish error", func() {
+				c.finishing = false
 				c.pageError = err.Error()
 				c.invalidateOnboardingWindow()
 			})
@@ -153,10 +174,52 @@ func (c *onboardingController) finishOnboarding() {
 		if err := c.showLauncher(show); err != nil {
 			util.GetLogger().Warn(context.Background(), "show launcher after onboarding failed: "+diagnostic.ErrorKind(err))
 		}
-		if err := confettioverlay.Show(); err != nil {
-			util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
+		if celebrate {
+			if err := confettioverlay.Show(); err != nil {
+				util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
+			}
 		}
 	})
+}
+
+// noteLauncherShownOnUI records when the user tries the configured hotkey from the onboarding guide.
+func (c *onboardingController) noteLauncherShownOnUI(showSource, queryText string) {
+	if !c.open {
+		return
+	}
+	steps := c.onboardingSteps()
+	if c.step < 0 || c.step >= len(steps) {
+		return
+	}
+	switch steps[c.step].ID {
+	case "mainHotkey":
+		if showSource == string(common.ShowSourceDefault) && !c.generalSettings().Data().MainHotkeyRegistrationFailed && !c.mainHotkeyTried {
+			c.mainHotkeyTried = true
+			c.invalidateOnboardingWindow()
+		}
+	case "queryHotkeys":
+		state := c.queryHotkey
+		if state != nil && state.ready && state.selected && !state.tried &&
+			showSource == string(common.ShowSourceQueryHotkey) && strings.EqualFold(strings.TrimSpace(queryText), "cb") {
+			state.tried = true
+			c.invalidateOnboardingWindow()
+		}
+	}
+}
+
+// refocusIfOpen returns keyboard focus to the onboarding guide after the user dismisses the launcher with Escape.
+func (c *onboardingController) refocusIfOpen() {
+	var onboardingView *woxui.ManagedWindow
+	if c.runOnUI != nil {
+		_ = c.runOnUI("resolve visible onboarding window", func() {
+			onboardingView = c.visibleWindow()
+		})
+	} else {
+		onboardingView = c.visibleWindow()
+	}
+	if onboardingView != nil {
+		_, _ = onboardingView.Show()
+	}
 }
 
 func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.Widget {
@@ -174,6 +237,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	labels["back"] = c.language.translate("i18n:onboarding_back")
 	labels["next"] = c.language.translate("i18n:onboarding_next")
 	labels["finish"] = c.language.translate("i18n:onboarding_finish")
+	labels["skipOnboarding"] = c.language.translate("i18n:onboarding_skip")
 	labels["language"] = c.language.translate("i18n:ui_lang")
 	labels["permission.authorize"] = c.language.translate("i18n:onboarding_permission_authorize")
 	labels["permission.checking"] = c.language.translate("i18n:onboarding_permission_checking")
@@ -181,8 +245,13 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	labels["glance.enable.body"] = c.language.translate("i18n:onboarding_glance_enable_tips")
 	labels["glance.primary"] = c.language.translate("i18n:ui_glance_primary")
 	labels["hotkey.available"] = c.language.translate("i18n:onboarding_hotkey_available")
+	labels["hotkey.try"] = c.language.translate("i18n:onboarding_hotkey_try")
+	labels["hotkey.tried"] = c.language.translate("i18n:onboarding_hotkey_tried")
 	labels["hotkey.change"] = c.language.translate("i18n:onboarding_hotkey_change")
 	labels["hotkey.preview"] = c.language.translate("i18n:onboarding_hotkey_preview")
+	labels["queryHotkeys.try"] = c.language.translate("i18n:onboarding_query_hotkeys_try")
+	labels["queryHotkeys.tried"] = c.language.translate("i18n:onboarding_query_hotkeys_tried")
+	labels["queryHotkeys.change"] = c.language.translate("i18n:onboarding_query_hotkeys_change")
 	if c.pageError != "" {
 		labels[step.ID+".body"] = c.pageError
 	}
@@ -260,6 +329,13 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		mainHotkeyLabels = formatHotkeyLabels(mainHotkey)
 		selectionHotkeyLabels = formatHotkeyLabels(snapshot.hotkey.Form.values["SelectionHotkey"])
 	}
+	if step.ID == "mainHotkey" && !hotkeyRecording && !hotkeyError {
+		if c.mainHotkeyTried && labels["hotkey.tried"] != "" {
+			hotkeyStatus = labels["hotkey.tried"]
+		} else if len(mainHotkeyLabels) > 0 && labels["hotkey.try"] != "" {
+			hotkeyStatus = strings.ReplaceAll(labels["hotkey.try"], "{hotkey}", strings.Join(mainHotkeyLabels, " + "))
+		}
+	}
 	nextDisabled := step.ID == "mainHotkey" && hotkeyBlocked
 	var queryHotkeyLabels []string
 	queryHotkeyStatus := labels["queryHotkeys.checking"]
@@ -268,11 +344,13 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	queryHotkeyReady := false
 	queryHotkeySelected := false
 	queryHotkeyBusy := false
+	queryHotkeyTried := false
 	if state := c.queryHotkey; state != nil {
 		queryHotkeyLabels = formatHotkeyLabels(state.form.values["Hotkey"])
 		queryHotkeyReady = state.ready
 		queryHotkeySelected = state.selected
 		queryHotkeyBusy = state.saving
+		queryHotkeyTried = state.tried
 		queryHotkeyError = state.error != ""
 		if state.error != "" {
 			queryHotkeyStatus = state.error
@@ -300,10 +378,15 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		}
 	}
 	themes := onboardingThemeItems(snapshot.theme.Themes, snapshot.general.Data.ThemeID)
-	previewTexts := []string{c.language.translate("i18n:ui_theme_preview_text_1"), c.language.translate("i18n:ui_theme_preview_text_2")}
+	previewTexts := []string{
+		c.language.translate("i18n:ui_theme_preview_text_1"),
+		c.language.translate("i18n:ui_theme_preview_text_2"),
+		c.language.translate("i18n:ui_theme_preview_text_3"),
+	}
 	previewSubtitles := []string{
 		strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", "1"),
 		strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", "2"),
+		strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", "3"),
 	}
 	if step.ID == "themeInstall" {
 		nextDisabled = c.themes.loading || len(themes) == 0
@@ -332,15 +415,18 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	if step.ID == "mainHotkey" && c.migration.mainHotkeyPending {
 		nextDisabled = true
 	}
+	if c.finishing {
+		nextDisabled = true
+	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource),
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
 		Steps: steps, ActiveStep: active, Labels: labels, Language: language,
 		GlanceEnabled: snapshot.general.Data.EnableGlance, GlanceLabel: glanceLabel, GlanceValue: glanceValue, GlanceIcon: glanceIcon,
 		MainHotkeyLabels: mainHotkeyLabels, SelectHotkeyLabels: selectionHotkeyLabels,
-		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording,
+		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried,
 		QueryHotkeyLabels: queryHotkeyLabels, QueryHotkeyStatus: queryHotkeyStatus, QueryHotkeyError: queryHotkeyError,
-		QueryHotkeyRecording: queryHotkeyRecording, QueryHotkeyReady: queryHotkeyReady, QueryHotkeySelected: queryHotkeySelected, QueryHotkeyBusy: queryHotkeyBusy,
+		QueryHotkeyRecording: queryHotkeyRecording, QueryHotkeyReady: queryHotkeyReady, QueryHotkeySelected: queryHotkeySelected, QueryHotkeyBusy: queryHotkeyBusy, QueryHotkeyTried: queryHotkeyTried,
 		Plugins: plugins, PluginsLoading: c.plugins.loading, PluginsError: c.plugins.error,
 		Themes: themes, ThemesLoading: c.themes.loading, ThemesApplying: c.themes.applying, ThemesError: c.themes.error,
 		MigrationChoosing: c.migration.choosing, MigrationSources: migrationSources, MigrationCategories: migrationCategories,
@@ -350,7 +436,8 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		MigrationExportPath: c.migration.exportPath, MigrationPassphrase: c.migrationPassphraseController(),
 		ThemePreviewTitle: c.language.translate("i18n:ui_theme_preview_title"), ThemePreviewTexts: previewTexts,
 		ThemePreviewSubs: previewSubtitles, ThemePreviewOpen: c.language.translate("i18n:ui_theme_preview_open"),
-		Permissions: permissions, PermissionLoading: c.permissionLoading,
+		ThemePreviewMore: c.language.translate("i18n:toolbar_more_actions"),
+		Permissions:      permissions, PermissionLoading: c.permissionLoading,
 		ChoiceKind: c.choice, ChoiceValue: choiceValue, ChoiceAnchor: c.choiceAnchor, Choices: choices,
 		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme,
 		OnDrag: func() {
@@ -359,14 +446,15 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			}
 		},
 		NextDisabled: nextDisabled, NextLabel: nextLabel, SkipLabel: skipLabel, OnSkip: onSkip,
-		OnStep: c.selectOnboardingStep, OnBack: func() { c.selectOnboardingStep(active - 1) }, OnNext: func() {
+		SkipOnboardingDisabled: c.finishing || c.migration.importing,
+		OnStep:                 c.selectOnboardingStep, OnBack: func() { c.selectOnboardingStep(active - 1) }, OnNext: func() {
 			if step.ID == "migrate" && !c.migration.done && c.onboardingMigrationCanImport() {
 				c.importOnboardingMigration()
 				return
 			}
 			c.selectOnboardingStep(active + 1)
 		},
-		OnFinish: c.finishOnboarding, OnToggleGlance: c.setOnboardingGlanceEnabled,
+		OnFinish: c.finishOnboarding, OnSkipOnboarding: c.skipOnboarding, OnToggleGlance: c.setOnboardingGlanceEnabled,
 		OnRecordHotkey:          func() { c.focusOnboardingHotkey(0); c.recordHotkeySettingsField(0) },
 		OnRecordQueryHotkey:     c.recordOnboardingQueryHotkey,
 		OnToggleQueryHotkey:     c.toggleOnboardingQueryHotkey,
@@ -396,6 +484,7 @@ func (c *onboardingController) onboardingSteps() []launcherview.OnboardingStep {
 	}
 	specs = append(specs,
 		onboardingStepSpec{"mainHotkey", "onboarding_main_hotkey_title", woxui.Color{R: 249, G: 115, B: 22, A: 255}},
+		onboardingStepSpec{"queryConcept", "onboarding_query_concept_page_title", woxui.Color{R: 56, G: 189, B: 248, A: 255}},
 		onboardingStepSpec{"glance", "onboarding_glance_title", woxui.Color{R: 250, G: 204, B: 21, A: 255}},
 		onboardingStepSpec{"queryHotkeys", "onboarding_query_hotkeys_title", woxui.Color{R: 244, G: 63, B: 94, A: 255}},
 	)
@@ -416,98 +505,110 @@ func (c *onboardingController) onboardingSteps() []launcherview.OnboardingStep {
 
 func (c *onboardingController) onboardingLabels() map[string]string {
 	labels := map[string]string{
-		"welcome.body":                  c.language.translate("i18n:onboarding_welcome_description"),
-		"welcome.apps":                  c.language.translate("i18n:onboarding_welcome_apps"),
-		"welcome.files":                 c.language.translate("i18n:onboarding_welcome_files"),
-		"welcome.plugins":               c.language.translate("i18n:onboarding_welcome_plugins"),
-		"welcome.ai":                    c.language.translate("i18n:onboarding_welcome_ai"),
-		"welcome.hint":                  c.language.translate("i18n:onboarding_welcome_hint"),
-		"permissions.body":              c.language.translate("i18n:onboarding_permissions_description"),
-		"mainHotkey.body":               c.language.translate("i18n:onboarding_main_hotkey_description"),
-		"selectionHotkey.body":          c.language.translate("i18n:onboarding_selection_hotkey_description"),
-		"glance.body":                   c.language.translate("i18n:onboarding_glance_description"),
-		"queryHotkeys.body":             c.language.translate("i18n:onboarding_query_hotkeys_body"),
-		"queryHotkeys.checking":         c.language.translate("i18n:onboarding_query_hotkeys_checking"),
-		"queryHotkeys.configured":       c.language.translate("i18n:onboarding_query_hotkeys_configured"),
-		"queryHotkeys.notConfigured":    c.language.translate("i18n:onboarding_query_hotkeys_not_configured"),
-		"queryHotkeys.status.title":     c.language.translate("i18n:onboarding_query_hotkeys_status_title"),
-		"queryHotkeys.status.body":      c.language.translate("i18n:onboarding_query_hotkeys_status_body"),
-		"queryHotkeys.clipboard":        c.language.translate("i18n:onboarding_query_hotkeys_clipboard"),
-		"queryHotkeys.shortcut":         c.language.translate("i18n:onboarding_query_hotkeys_shortcut"),
-		"plugins.loading":               c.language.translate("i18n:onboarding_plugins_loading"),
-		"plugins.install":               c.language.translate("i18n:ui_plugin_install"),
-		"plugins.installing":            c.language.translate("i18n:ui_plugin_installing"),
-		"plugins.installed":             c.language.translate("i18n:onboarding_plugin_installed"),
-		"plugins.more":                  c.language.translate("i18n:onboarding_plugins_more"),
-		"theme.loading":                 c.language.translate("i18n:onboarding_theme_loading"),
-		"queryAliases.body":             c.language.translate("i18n:onboarding_query_shortcuts_body"),
-		"queryAliases.title":            c.language.translate("i18n:ui_query_shortcuts"),
-		"trayQueries.body":              c.language.translate("i18n:onboarding_tray_queries_body"),
-		"wpmInstall.body":               c.language.translate("i18n:onboarding_wpm_install_body"),
-		"themeInstall.body":             c.language.translate("i18n:onboarding_theme_install_body"),
-		"migrate.body":                  c.language.translate("i18n:onboarding_migrate_body"),
-		"migrate.choose":                c.language.translate("i18n:onboarding_migrate_choose_body"),
-		"migrate.import":                c.language.translate("i18n:onboarding_migrate_import"),
-		"migrate.importing":             c.language.translate("i18n:onboarding_migrate_importing"),
-		"migrate.skip":                  c.language.translate("i18n:onboarding_migrate_skip"),
-		"migrate.empty":                 c.language.translate("i18n:onboarding_migrate_empty"),
-		"migrate.loading":               c.language.translate("i18n:onboarding_migrate_loading"),
-		"migrate.imported":              c.language.translate("i18n:onboarding_migrate_status_imported"),
-		"migrate.unsupported":           c.language.translate("i18n:onboarding_migrate_status_unsupported"),
-		"migrate.copying":               c.language.translate("i18n:onboarding_migrate_status_importing"),
-		"migrate.copied":                c.language.translate("i18n:onboarding_migrate_status_done"),
-		"migrate.failed":                c.language.translate("i18n:onboarding_migrate_status_failed"),
-		"migrate.conflict":              c.language.translate("i18n:onboarding_migrate_status_conflict"),
-		"migrate.cancelled":             c.language.translate("i18n:onboarding_migrate_status_cancelled"),
-		"migrate.help":                  c.language.translate("i18n:onboarding_migrate_raycast_help"),
-		"migrate.file":                  c.language.translate("i18n:onboarding_migrate_raycast_file"),
-		"migrate.passphrase":            c.language.translate("i18n:onboarding_migrate_raycast_passphrase"),
-		"migrate.continue":              c.language.translate("i18n:onboarding_migrate_raycast_continue"),
-		"migrate.unlocking":             c.language.translate("i18n:onboarding_migrate_raycast_unlocking"),
-		"migrate.python":                c.language.translate("i18n:onboarding_migrate_python"),
-		"finish.body":                   c.language.translate("i18n:onboarding_finish_card_body"),
-		"finish.hotkey":                 c.language.translate("i18n:onboarding_finish_summary_hotkey"),
-		"finish.glance":                 c.language.translate("i18n:onboarding_finish_summary_glance"),
-		"finish.plugins":                c.language.translate("i18n:onboarding_finish_summary_plugins"),
-		"finish.hint":                   c.language.translate("i18n:onboarding_finish_summary_hint"),
-		"welcome.query":                 "wpm install everything",
-		"permissions.query":             "permissions",
-		"mainHotkey.query":              "apps",
-		"selectionHotkey.query":         "Roadmap.md",
-		"glance.query":                  "wox",
-		"queryHotkeys.query":            "github repo",
-		"trayQueries.query":             "weather",
-		"wpmInstall.query":              "wpm install",
-		"themeInstall.query":            "theme",
-		"finish.query":                  "setting",
-		"preview.more":                  c.language.translate("i18n:onboarding_action_panel_title"),
-		"demo.concept.title":            c.language.translate("i18n:onboarding_query_concept_title"),
-		"demo.concept.trigger":          c.language.translate("i18n:onboarding_query_concept_trigger_keyword"),
-		"demo.concept.command":          c.language.translate("i18n:onboarding_query_concept_command"),
-		"demo.concept.search":           c.language.translate("i18n:onboarding_query_concept_search_term"),
-		"demo.concept.optional":         c.language.translate("i18n:onboarding_query_concept_optional"),
-		"demo.concept.result1.subtitle": c.language.translate("i18n:onboarding_query_concept_result1_subtitle"),
-		"demo.concept.result2.subtitle": c.language.translate("i18n:onboarding_query_concept_result2_subtitle"),
-		"demo.concept.result3.subtitle": c.language.translate("i18n:onboarding_query_concept_result3_subtitle"),
-		"demo.install":                  c.language.translate("i18n:plugin_wpm_install"),
-		"demo.installing":               c.language.translate("i18n:plugin_wpm_installing"),
-		"demo.installed":                c.language.translate("i18n:plugin_wpm_start_using"),
-		"demo.apply":                    c.language.translate("i18n:ui_setting_theme_apply"),
-		"demo.actions":                  c.language.translate("i18n:onboarding_action_panel_title"),
-		"demo.action.copy":              c.language.translate("i18n:onboarding_action_panel_copy"),
-		"demo.action.more":              c.language.translate("i18n:onboarding_action_panel_more"),
-		"demo.selection.preview":        c.language.translate("i18n:selection_preview"),
-		"demo.selection.copy_path":      c.language.translate("i18n:selection_copy_path"),
-		"demo.selection.open_folder":    c.language.translate("i18n:selection_open_containing_folder"),
-		"demo.glance.provider":          c.language.translate("i18n:onboarding_glance_sample_provider"),
-		"demo.glance.value":             c.language.translate("i18n:onboarding_glance_sample_time"),
-		"demo.permission.ready":         c.language.translate("i18n:onboarding_permission_ready"),
-		"demo.finish.title":             c.language.translate("i18n:onboarding_finish_card_title"),
-		"demo.finish.badge":             c.language.translate("i18n:onboarding_finish_badge"),
-		"demo.finish.settings":          c.language.translate("i18n:plugin_sys_open_wox_settings"),
-		"demo.finish.system_settings":   c.language.translate("i18n:plugin_sys_open_system_settings"),
+		"welcome.body":                       c.language.translate("i18n:onboarding_welcome_description"),
+		"welcome.apps":                       c.language.translate("i18n:onboarding_welcome_apps"),
+		"welcome.files":                      c.language.translate("i18n:onboarding_welcome_files"),
+		"welcome.plugins":                    c.language.translate("i18n:onboarding_welcome_plugins"),
+		"welcome.ai":                         c.language.translate("i18n:onboarding_welcome_ai"),
+		"welcome.hint":                       c.language.translate("i18n:onboarding_welcome_hint"),
+		"permissions.body":                   c.language.translate("i18n:onboarding_permissions_description"),
+		"mainHotkey.body":                    c.language.translate("i18n:onboarding_main_hotkey_description"),
+		"queryConcept.body":                  c.language.translate("i18n:onboarding_query_concept_description"),
+		"queryConcept.trigger":               c.language.translate("i18n:onboarding_query_concept_trigger_keyword"),
+		"queryConcept.command":               c.language.translate("i18n:onboarding_query_concept_command"),
+		"queryConcept.search":                c.language.translate("i18n:onboarding_query_concept_search_term"),
+		"queryConcept.optional":              c.language.translate("i18n:onboarding_query_concept_optional"),
+		"queryConcept.example.global.title":  c.language.translate("i18n:onboarding_query_concept_example_global_title"),
+		"queryConcept.example.global.desc":   c.language.translate("i18n:onboarding_query_concept_example_global_desc"),
+		"queryConcept.example.trigger.title": c.language.translate("i18n:onboarding_query_concept_example_trigger_title"),
+		"queryConcept.example.trigger.desc":  c.language.translate("i18n:onboarding_query_concept_example_trigger_desc"),
+		"queryConcept.example.command.title": c.language.translate("i18n:onboarding_query_concept_example_command_title"),
+		"queryConcept.example.command.desc":  c.language.translate("i18n:onboarding_query_concept_example_command_desc"),
+		"queryConcept.query":                 "wpm install everything",
+		"selectionHotkey.body":               c.language.translate("i18n:onboarding_selection_hotkey_description"),
+		"glance.body":                        c.language.translate("i18n:onboarding_glance_description"),
+		"queryHotkeys.body":                  c.language.translate("i18n:onboarding_query_hotkeys_body"),
+		"queryHotkeys.checking":              c.language.translate("i18n:onboarding_query_hotkeys_checking"),
+		"queryHotkeys.configured":            c.language.translate("i18n:onboarding_query_hotkeys_configured"),
+		"queryHotkeys.notConfigured":         c.language.translate("i18n:onboarding_query_hotkeys_not_configured"),
+		"queryHotkeys.status.title":          c.language.translate("i18n:onboarding_query_hotkeys_status_title"),
+		"queryHotkeys.status.body":           c.language.translate("i18n:onboarding_query_hotkeys_status_body"),
+		"queryHotkeys.clipboard":             c.language.translate("i18n:onboarding_query_hotkeys_clipboard"),
+		"queryHotkeys.shortcut":              c.language.translate("i18n:onboarding_query_hotkeys_shortcut"),
+		"plugins.loading":                    c.language.translate("i18n:onboarding_plugins_loading"),
+		"plugins.install":                    c.language.translate("i18n:ui_plugin_install"),
+		"plugins.installing":                 c.language.translate("i18n:ui_plugin_installing"),
+		"plugins.installed":                  c.language.translate("i18n:onboarding_plugin_installed"),
+		"plugins.more":                       c.language.translate("i18n:onboarding_plugins_more"),
+		"theme.loading":                      c.language.translate("i18n:onboarding_theme_loading"),
+		"queryAliases.body":                  c.language.translate("i18n:onboarding_query_shortcuts_body"),
+		"queryAliases.title":                 c.language.translate("i18n:ui_query_shortcuts"),
+		"trayQueries.body":                   c.language.translate("i18n:onboarding_tray_queries_body"),
+		"wpmInstall.body":                    c.language.translate("i18n:onboarding_wpm_install_body"),
+		"themeInstall.body":                  c.language.translate("i18n:onboarding_theme_install_body"),
+		"migrate.body":                       c.language.translate("i18n:onboarding_migrate_body"),
+		"migrate.choose":                     c.language.translate("i18n:onboarding_migrate_choose_body"),
+		"migrate.import":                     c.language.translate("i18n:onboarding_migrate_import"),
+		"migrate.importing":                  c.language.translate("i18n:onboarding_migrate_importing"),
+		"migrate.skip":                       c.language.translate("i18n:onboarding_migrate_skip"),
+		"migrate.empty":                      c.language.translate("i18n:onboarding_migrate_empty"),
+		"migrate.loading":                    c.language.translate("i18n:onboarding_migrate_loading"),
+		"migrate.imported":                   c.language.translate("i18n:onboarding_migrate_status_imported"),
+		"migrate.unsupported":                c.language.translate("i18n:onboarding_migrate_status_unsupported"),
+		"migrate.copying":                    c.language.translate("i18n:onboarding_migrate_status_importing"),
+		"migrate.copied":                     c.language.translate("i18n:onboarding_migrate_status_done"),
+		"migrate.failed":                     c.language.translate("i18n:onboarding_migrate_status_failed"),
+		"migrate.conflict":                   c.language.translate("i18n:onboarding_migrate_status_conflict"),
+		"migrate.cancelled":                  c.language.translate("i18n:onboarding_migrate_status_cancelled"),
+		"migrate.help":                       c.language.translate("i18n:onboarding_migrate_raycast_help"),
+		"migrate.file":                       c.language.translate("i18n:onboarding_migrate_raycast_file"),
+		"migrate.passphrase":                 c.language.translate("i18n:onboarding_migrate_raycast_passphrase"),
+		"migrate.continue":                   c.language.translate("i18n:onboarding_migrate_raycast_continue"),
+		"migrate.unlocking":                  c.language.translate("i18n:onboarding_migrate_raycast_unlocking"),
+		"migrate.python":                     c.language.translate("i18n:onboarding_migrate_python"),
+		"finish.body":                        c.language.translate("i18n:onboarding_finish_card_body"),
+		"finish.hotkey":                      c.language.translate("i18n:onboarding_finish_summary_hotkey"),
+		"finish.glance":                      c.language.translate("i18n:onboarding_finish_summary_glance"),
+		"finish.plugins":                     c.language.translate("i18n:onboarding_finish_summary_plugins"),
+		"finish.hint":                        c.language.translate("i18n:onboarding_finish_summary_hint"),
+		"welcome.query":                      "wpm install everything",
+		"permissions.query":                  "permissions",
+		"mainHotkey.query":                   "apps",
+		"selectionHotkey.query":              "Roadmap.md",
+		"glance.query":                       "wox",
+		"queryHotkeys.query":                 "github repo",
+		"trayQueries.query":                  "weather",
+		"wpmInstall.query":                   "wpm install",
+		"themeInstall.query":                 "theme",
+		"finish.query":                       "setting",
+		"preview.more":                       c.language.translate("i18n:onboarding_action_panel_title"),
+		"demo.concept.title":                 c.language.translate("i18n:onboarding_query_concept_title"),
+		"demo.concept.trigger":               c.language.translate("i18n:onboarding_query_concept_trigger_keyword"),
+		"demo.concept.command":               c.language.translate("i18n:onboarding_query_concept_command"),
+		"demo.concept.search":                c.language.translate("i18n:onboarding_query_concept_search_term"),
+		"demo.concept.optional":              c.language.translate("i18n:onboarding_query_concept_optional"),
+		"demo.concept.result1.subtitle":      c.language.translate("i18n:onboarding_query_concept_result1_subtitle"),
+		"demo.concept.result2.subtitle":      c.language.translate("i18n:onboarding_query_concept_result2_subtitle"),
+		"demo.concept.result3.subtitle":      c.language.translate("i18n:onboarding_query_concept_result3_subtitle"),
+		"demo.install":                       c.language.translate("i18n:plugin_wpm_install"),
+		"demo.installing":                    c.language.translate("i18n:plugin_wpm_installing"),
+		"demo.installed":                     c.language.translate("i18n:plugin_wpm_start_using"),
+		"demo.apply":                         c.language.translate("i18n:ui_setting_theme_apply"),
+		"demo.actions":                       c.language.translate("i18n:onboarding_action_panel_title"),
+		"demo.action.copy":                   c.language.translate("i18n:onboarding_action_panel_copy"),
+		"demo.action.more":                   c.language.translate("i18n:onboarding_action_panel_more"),
+		"demo.selection.preview":             c.language.translate("i18n:selection_preview"),
+		"demo.selection.copy_path":           c.language.translate("i18n:selection_copy_path"),
+		"demo.selection.open_folder":         c.language.translate("i18n:selection_open_containing_folder"),
+		"demo.glance.provider":               c.language.translate("i18n:onboarding_glance_sample_provider"),
+		"demo.glance.value":                  c.language.translate("i18n:onboarding_glance_sample_time"),
+		"demo.permission.ready":              c.language.translate("i18n:onboarding_permission_ready"),
+		"demo.finish.title":                  c.language.translate("i18n:onboarding_finish_card_title"),
+		"demo.finish.badge":                  c.language.translate("i18n:onboarding_finish_badge"),
+		"demo.finish.settings":               c.language.translate("i18n:plugin_sys_open_wox_settings"),
+		"demo.finish.system_settings":        c.language.translate("i18n:plugin_sys_open_system_settings"),
 	}
-	for _, step := range []string{"welcome", "permissions", "mainHotkey", "selectionHotkey", "glance", "queryHotkeys", "trayQueries", "wpmInstall", "themeInstall", "migrate", "finish"} {
+	for _, step := range []string{"welcome", "permissions", "mainHotkey", "queryConcept", "selectionHotkey", "glance", "queryHotkeys", "trayQueries", "wpmInstall", "themeInstall", "migrate", "finish"} {
 		labels[step+".preview"] = labels[step+".body"]
 	}
 	return labels
@@ -664,6 +765,7 @@ func (c *onboardingController) saveOnboardingQueryHotkey(hotkey string) {
 				state.ready = true
 				state.selected = true
 				state.saved = true
+				state.tried = false
 				state.error = ""
 			}
 			c.invalidateOnboardingWindow()
@@ -685,6 +787,7 @@ func (c *onboardingController) toggleOnboardingQueryHotkey(enabled bool) {
 	c.stopHotkeyRecording()
 	state.selected = false
 	state.ready = false
+	state.tried = false
 	state.error = ""
 	if !state.saved {
 		c.invalidateOnboardingWindow()
@@ -852,13 +955,13 @@ func (c *onboardingController) installOnboardingPlugin(pluginID string) {
 }
 
 // onboardingSystemThemes keeps the four bundled themes in the onboarding presentation order.
-// On Omarchy, Omarchy Auto takes the Wox Auto slot.
+// On Omarchy, Omarchy Auto takes the fourth slot.
 func onboardingSystemThemes(themes []themeSettingsTheme) []themeSettingsTheme {
-	autoID := "532238bc-6eda-4011-a080-c365b67486fc"
+	fourthID := "00bd6884-bd4c-49c7-9053-1af14f00fe36" // Wox Jade
 	if omarchytheme.Available() {
 		for _, theme := range themes {
 			if theme.ID == omarchytheme.ThemeID {
-				autoID = omarchytheme.ThemeID
+				fourthID = omarchytheme.ThemeID
 				break
 			}
 		}
@@ -867,7 +970,7 @@ func onboardingSystemThemes(themes []themeSettingsTheme) []themeSettingsTheme {
 		onboardingGlassID,
 		"53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03",
 		"92dc0ea7-a52f-4b0a-9f0d-7cb36a634860",
-		autoID,
+		fourthID,
 	}
 	byID := make(map[string]themeSettingsTheme, len(themes))
 	for _, theme := range themes {
@@ -905,6 +1008,11 @@ func onboardingThemeItems(catalog []themeSettingsTheme, currentID string) []laun
 
 // loadOnboardingThemes loads installed system themes through the shared theme catalog.
 func (c *onboardingController) loadOnboardingThemes() {
+	if c.themeSettings != nil {
+		if ts := c.themeSettings(); ts != nil {
+			ts.preloadDemoWallpaper(true)
+		}
+	}
 	if c.themes.loading || len(onboardingSystemThemes(c.themeSettings().Themes())) == 4 {
 		c.selectDefaultOnboardingTheme()
 		return

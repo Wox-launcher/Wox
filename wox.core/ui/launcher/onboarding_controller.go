@@ -71,6 +71,8 @@ type onboardingController struct {
 	view              *woxui.ManagedWindow
 	host              *woxwidget.Host
 	open              bool
+	finishing         bool
+	mainHotkeyTried   bool
 	step              int
 	choice            string
 	choiceAnchor      woxui.Rect
@@ -160,6 +162,7 @@ func (c *onboardingController) showPageError(message string) {
 func (c *onboardingController) clearStagedMainHotkey() {
 	c.migration.stagedMainHotkey = ""
 	c.migration.stagedMainHotkeyError = ""
+	c.mainHotkeyTried = false
 }
 
 // visibleWindow returns the guide window while the guide is open and on screen.

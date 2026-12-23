@@ -189,7 +189,7 @@ func WoxLauncherDemo(props LauncherDemoProps) woxwidget.Widget {
 		tint = background
 	}
 	mica := woxwidget.Container{Width: windowWidth, Height: windowHeight, Radius: windowRadius, Color: tint}
-	underlay := woxwidget.Widget(woxwidget.Container{Width: windowWidth, Height: windowHeight, Radius: windowRadius, Color: woxui.Color{A: 255}})
+	underlay := woxwidget.Widget(woxwidget.Container{Width: windowWidth, Height: windowHeight, Radius: windowRadius, Color: demoFallbackUnderlay(background)})
 	if props.Backdrop != nil {
 		underlay = woxwidget.Image{Source: props.Backdrop, Width: windowWidth, Height: windowHeight, Radius: windowRadius, Fit: woxwidget.ImageFitCover}
 	}
@@ -698,20 +698,32 @@ func demoColorOpacity(color woxui.Color, opacity float32) woxui.Color {
 	return color
 }
 
+func demoFallbackUnderlay(background woxui.Color) woxui.Color {
+	if .2126*float32(background.R)+.7152*float32(background.G)+.0722*float32(background.B) >= 127.5 {
+		return woxui.Color{R: 234, G: 238, B: 242, A: 255}
+	}
+	return woxui.Color{A: 255}
+}
+
 func demoMicaColor(color woxui.Color) woxui.Color {
 	if color.A >= 245 {
 		color.A = 255
 		return color
 	}
+	isLight := .2126*float32(color.R)+.7152*float32(color.G)+.0722*float32(color.B) >= 127.5
 	tint := float32(32)
-	if .2126*float32(color.R)+.7152*float32(color.G)+.0722*float32(color.B) >= 127.5 {
+	if isLight {
 		tint = 242
 	}
 	const mix = float32(.18)
 	color.R = uint8(float32(color.R)*(1-mix) + tint*mix + .5)
 	color.G = uint8(float32(color.G)*(1-mix) + tint*mix + .5)
 	color.B = uint8(float32(color.B)*(1-mix) + tint*mix + .5)
-	color.A = uint8(min(max(float32(.64)+float32(color.A)/255*.18, float32(.64)), float32(.86))*255 + .5)
+	alpha := min(max(float32(.64)+float32(color.A)/255*.18, float32(.64)), float32(.86))
+	if isLight {
+		alpha = min(max(float32(.84)+float32(color.A)/255*.10, float32(.84)), float32(.94))
+	}
+	color.A = uint8(alpha*255 + .5)
 	return color
 }
 

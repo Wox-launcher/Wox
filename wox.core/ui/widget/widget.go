@@ -622,7 +622,9 @@ type Clip struct {
 	// SizeToChild clips to the child's constrained layout bounds without imposing
 	// a new viewport size. Width/Height are ignored in this mode.
 	SizeToChild bool
-	Child       Widget
+	// OverflowX lets children lay out wider than the clip bounds for side-by-side split previews.
+	OverflowX bool
+	Child     Widget
 }
 
 func (w Clip) layout(ctx context, available constraints) *node {
@@ -639,7 +641,11 @@ func (w Clip) layout(ctx context, available constraints) *node {
 	height := available.constrainHeight(min(w.Height, available.height))
 	result := &node{bounds: woxui.Rect{Width: width, Height: height}, clip: true}
 	if w.Child != nil {
-		result.children = []*node{w.Child.layout(ctx, constraints{width: width, height: height})}
+		childWidth := width
+		if w.OverflowX {
+			childWidth = math.MaxFloat32
+		}
+		result.children = []*node{w.Child.layout(ctx, constraints{width: childWidth, height: height})}
 	}
 	return result
 }

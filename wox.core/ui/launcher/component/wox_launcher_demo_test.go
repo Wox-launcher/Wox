@@ -388,6 +388,23 @@ func TestWoxLauncherDemoPreservesTransparentThemeColors(t *testing.T) {
 	}
 }
 
+func TestWoxLauncherDemoUsesLightUnderlayForLightThemesWithoutBackdrop(t *testing.T) {
+	lightBg := woxui.Color{R: 236, G: 240, B: 240, A: 165}
+	demo := WoxLauncherDemo(LauncherDemoProps{
+		Width: 400, Height: 240, Background: lightBg, ShowQuery: true, ShowToolbar: true,
+		Theme: Theme{QueryText: woxui.Color{A: 255}, Background: lightBg}, Query: "query", Opacity: 1,
+	}).(woxwidget.Clip)
+	children := demo.Child.(woxwidget.Stack).Children
+	underlay := children[0].Child.(woxwidget.Container)
+	if underlay.Color.R < 200 || underlay.Color.G < 200 || underlay.Color.B < 200 {
+		t.Fatalf("light theme fallback underlay = %#v, want bright neutral instead of black", underlay.Color)
+	}
+	mica := demoMicaColor(lightBg)
+	if mica.A < 214 || mica.A > 240 {
+		t.Fatalf("light demo mica alpha = %d, want 0.84-0.94", mica.A)
+	}
+}
+
 func TestWoxLauncherDemoActionRowsLeadWithIcons(t *testing.T) {
 	demo := WoxLauncherDemo(LauncherDemoProps{
 		Width: 400, Height: 280, Opacity: 1, ShowQuery: true, ShowToolbar: true, ActionProgress: 1,

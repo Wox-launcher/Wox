@@ -689,14 +689,14 @@ func TestOnboardingRecommendedPluginsUsesStableOrderAndPlatformFilter(t *testing
 
 func TestOnboardingSystemThemesUsesBundledOrder(t *testing.T) {
 	themes := []themeSettingsTheme{
-		{ID: "532238bc-6eda-4011-a080-c365b67486fc", Name: "Wox Auto"},
+		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
 		{ID: "community", Name: "Community"},
 	}
 	got := onboardingSystemThemes(themes)
-	if len(got) != 4 || got[0].Name != "Wox Glass" || got[1].Name != "Wox Dark" || got[2].Name != "Wox Light" || got[3].Name != "Wox Auto" {
+	if len(got) != 4 || got[0].Name != "Wox Glass" || got[1].Name != "Wox Dark" || got[2].Name != "Wox Light" || got[3].Name != "Wox Jade" {
 		t.Fatalf("onboarding system themes = %#v", got)
 	}
 	if onboardingGlassID != setting.DefaultThemeId {
@@ -706,7 +706,7 @@ func TestOnboardingSystemThemesUsesBundledOrder(t *testing.T) {
 
 func TestOnboardingReplacesWoxAutoWithOmarchyAuto(t *testing.T) {
 	themes := []themeSettingsTheme{
-		{ID: "532238bc-6eda-4011-a080-c365b67486fc", Name: "Wox Auto"},
+		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
@@ -716,12 +716,12 @@ func TestOnboardingReplacesWoxAutoWithOmarchyAuto(t *testing.T) {
 	if len(got) != 4 || got[0].Name != "Wox Glass" || got[1].Name != "Wox Dark" || got[2].Name != "Wox Light" {
 		t.Fatalf("onboarding themes = %#v", got)
 	}
-	want := "Wox Auto"
+	want := "Wox Jade"
 	if omarchytheme.Available() {
 		want = "Omarchy Auto"
 	}
 	if got[3].Name != want {
-		t.Fatalf("auto theme = %s, want %s", got[3].Name, want)
+		t.Fatalf("fourth theme = %s, want %s", got[3].Name, want)
 	}
 }
 
@@ -766,7 +766,7 @@ func TestOnboardingThemeStepAppliesOmarchyAutoWhenStillDefault(t *testing.T) {
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
-		{ID: "532238bc-6eda-4011-a080-c365b67486fc", Name: "Wox Auto"},
+		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: omarchytheme.ThemeID, Name: omarchytheme.ThemeName},
 	})
 	enterOnboardingThemeStep(t, app)
@@ -803,7 +803,7 @@ func TestOnboardingThemeStepKeepsAnExplicitTheme(t *testing.T) {
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
-		{ID: "532238bc-6eda-4011-a080-c365b67486fc", Name: "Wox Auto"},
+		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 		{ID: omarchytheme.ThemeID, Name: omarchytheme.ThemeName},
 	}
 	app := bindTestApp(&App{
@@ -839,8 +839,7 @@ func TestOnboardingThemeSelectionFollowsCurrentSetting(t *testing.T) {
 		{ID: onboardingGlassID, Name: "Wox Glass"},
 		{ID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03", Name: "Wox Dark"},
 		{ID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", Name: "Wox Light"},
-		{ID: "532238bc-6eda-4011-a080-c365b67486fc", Name: "Wox Auto", IsAuto: true,
-			LightThemeID: "92dc0ea7-a52f-4b0a-9f0d-7cb36a634860", DarkThemeID: "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03"},
+		{ID: "00bd6884-bd4c-49c7-9053-1af14f00fe36", Name: "Wox Jade"},
 	}
 	for _, theme := range append(catalog, themeSettingsTheme{ID: "custom", Name: "Custom"}) {
 		for _, imported := range []bool{false, true} {
@@ -1018,5 +1017,186 @@ func TestOnboardingSessionStartsFreshAndLeavesOnce(t *testing.T) {
 	}
 	if c.leaveLocked() {
 		t.Fatal("leaving twice must not report an open guide")
+	}
+}
+
+type onboardingSkipServices struct {
+	contract.Services
+	mu               sync.Mutex
+	updatedKey       string
+	updatedValue     string
+	onboardingStates []bool
+}
+
+func (s *onboardingSkipServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.updatedKey = key
+	s.updatedValue = value
+	return nil
+}
+
+func (s *onboardingSkipServices) LauncherShowOptions(context.Context, string) contract.ShowOptions {
+	return contract.ShowOptions{}
+}
+
+func (s *onboardingSkipServices) OnboardingViewChanged(_ context.Context, _ string, inOnboarding bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onboardingStates = append(s.onboardingStates, inOnboarding)
+	return nil
+}
+
+func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
+	services := &onboardingSkipServices{}
+	done := make(chan struct{}, 1)
+	var mu sync.Mutex
+	launcherShown := false
+	app := bindTestApp(&App{
+		services:        services,
+		lifecycleCtx:    t.Context(),
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
+	})
+	app.onboarding.open = true
+	app.onboarding.step = 1
+	app.onboarding.runOnUI = func(_ string, fn func()) error {
+		fn()
+		return nil
+	}
+	app.onboarding.showLauncher = func(showAppParams) error {
+		mu.Lock()
+		launcherShown = true
+		mu.Unlock()
+		done <- struct{}{}
+		return nil
+	}
+
+	app.onboarding.migration.importing = true
+	app.onboarding.skipOnboarding()
+	if app.onboarding.finishing || !app.onboarding.open {
+		t.Fatal("skipOnboarding ran while migration import was active")
+	}
+
+	app.onboarding.migration.importing = false
+	app.onboarding.skipOnboarding()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("skipOnboarding did not finish and show the launcher")
+	}
+	services.mu.Lock()
+	key, value := services.updatedKey, services.updatedValue
+	states := append([]bool(nil), services.onboardingStates...)
+	services.mu.Unlock()
+	mu.Lock()
+	shown := launcherShown
+	mu.Unlock()
+	if key != "OnboardingFinished" || value != "true" {
+		t.Fatalf("persisted setting = %q=%q, want OnboardingFinished=true", key, value)
+	}
+	if app.onboarding.open || app.onboarding.finishing {
+		t.Fatalf("onboarding state after skip: open=%t finishing=%t, want false/false", app.onboarding.open, app.onboarding.finishing)
+	}
+	if !reflect.DeepEqual(states, []bool{false}) {
+		t.Fatalf("OnboardingViewChanged calls = %v, want [false]", states)
+	}
+	if !shown {
+		t.Fatal("launcher was not shown after skipping onboarding")
+	}
+}
+
+func TestOnboardingNoteLauncherShownMarksTriedHotkeys(t *testing.T) {
+	app := bindTestApp(&App{
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
+	})
+	app.onboarding.open = true
+	steps := app.onboarding.onboardingSteps()
+
+	stepIndex := func(id string) int {
+		for index, step := range steps {
+			if step.ID == id {
+				return index
+			}
+		}
+		t.Fatalf("step %q not found", id)
+		return -1
+	}
+
+	app.onboarding.step = stepIndex("mainHotkey")
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "")
+	if app.onboarding.mainHotkeyTried {
+		t.Fatal("ShowSourceQueryHotkey should not mark main hotkey tried")
+	}
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceDefault), "")
+	if !app.onboarding.mainHotkeyTried {
+		t.Fatal("ShowSourceDefault did not mark main hotkey tried")
+	}
+	app.onboarding.clearStagedMainHotkey()
+	if app.onboarding.mainHotkeyTried {
+		t.Fatal("clearStagedMainHotkey should reset mainHotkeyTried")
+	}
+
+	app.onboarding.step = stepIndex("queryHotkeys")
+	app.onboarding.queryHotkey = &onboardingQueryHotkeyState{ready: true, selected: true}
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceDefault), "cb ")
+	if app.onboarding.queryHotkey.tried {
+		t.Fatal("ShowSourceDefault should not mark query hotkey tried")
+	}
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "calc 1+1")
+	if app.onboarding.queryHotkey.tried {
+		t.Fatal("non-clipboard query should not mark query hotkey tried")
+	}
+	app.onboarding.queryHotkey.selected = false
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "cb ")
+	if app.onboarding.queryHotkey.tried {
+		t.Fatal("disabled query hotkey should not mark tried")
+	}
+	app.onboarding.queryHotkey.selected = true
+	app.onboarding.noteLauncherShownOnUI(string(common.ShowSourceQueryHotkey), "cb ")
+	if !app.onboarding.queryHotkey.tried {
+		t.Fatal("ShowSourceQueryHotkey with cb should mark query hotkey tried")
+	}
+}
+
+func TestOnboardingIncludesQueryConceptBeforeQueryHotkeys(t *testing.T) {
+	app := bindTestApp(&App{})
+	steps := app.onboarding.onboardingSteps()
+	find := func(id string) int {
+		for index, step := range steps {
+			if step.ID == id {
+				return index
+			}
+		}
+		return -1
+	}
+	mainIdx := find("mainHotkey")
+	conceptIdx := find("queryConcept")
+	queryHotkeyIdx := find("queryHotkeys")
+	if mainIdx < 0 || conceptIdx < 0 || queryHotkeyIdx < 0 {
+		t.Fatalf("missing expected steps in %#v", steps)
+	}
+	if conceptIdx != mainIdx+1 || conceptIdx >= queryHotkeyIdx {
+		t.Fatalf("unexpected step order: mainHotkey=%d queryConcept=%d queryHotkeys=%d", mainIdx, conceptIdx, queryHotkeyIdx)
+	}
+	labels := app.onboarding.onboardingLabels()
+	for _, key := range []string{
+		"queryConcept.body",
+		"queryConcept.trigger",
+		"queryConcept.command",
+		"queryConcept.search",
+		"queryConcept.optional",
+		"queryConcept.example.global.title",
+		"queryConcept.example.global.desc",
+		"queryConcept.example.trigger.title",
+		"queryConcept.example.trigger.desc",
+		"queryConcept.example.command.title",
+		"queryConcept.example.command.desc",
+		"queryConcept.preview",
+	} {
+		if labels[key] == "" {
+			t.Fatalf("onboarding label %q is empty", key)
+		}
 	}
 }

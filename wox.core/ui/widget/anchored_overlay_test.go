@@ -21,3 +21,20 @@ func TestAnchoredOverlayClampsAndFlips(t *testing.T) {
 		}
 	}
 }
+
+// TestAnchoredOverlayPreferAboveAndCenterX checks above-first and centered tooltip positioning.
+func TestAnchoredOverlayPreferAboveAndCenterX(t *testing.T) {
+	for _, test := range []struct{ anchor, want ui.Rect }{
+		{ui.Rect{X: 70, Y: 50, Width: 60, Height: 20}, ui.Rect{X: 50, Y: 16, Width: 100, Height: 30}},
+		{ui.Rect{X: 70, Y: 10, Width: 60, Height: 20}, ui.Rect{X: 50, Y: 34, Width: 100, Height: 30}},
+		{ui.Rect{X: 0, Y: 50, Width: 20, Height: 20}, ui.Rect{X: 8, Y: 16, Width: 100, Height: 30}},
+	} {
+		n := (AnchoredOverlay{
+			Anchor: test.anchor, Gap: 4, Margin: 8, PreferAbove: true, CenterX: true,
+			Child: Container{Width: 100, Height: 30},
+		}).layout(context{}, constraints{width: 200, height: 100})
+		if n.children[0].bounds != test.want {
+			t.Fatalf("anchor %+v: got %+v want %+v", test.anchor, n.children[0].bounds, test.want)
+		}
+	}
+}

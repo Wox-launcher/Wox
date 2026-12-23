@@ -392,3 +392,10 @@ func TestContainerRoundedEdgesStayInsideSilhouette(t *testing.T) {
 		}
 	}
 }
+
+func TestClipOverflowXPreservesChildWidth(t *testing.T) {
+	node := (Clip{Width: 100, Height: 40, OverflowX: true, Child: Container{Width: 200, Height: 40}}).layout(context{}, constraints{width: 240, height: 100})
+	if node.bounds.Width != 100 || node.children[0].bounds.Width != 200 {
+		t.Fatalf("clip=%v child=%v, want clip width 100 and child width 200", node.bounds, node.children[0].bounds)
+	}
+}

@@ -439,7 +439,8 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 	if stageWallpaper := stage.Children[1].Child.(woxwidget.Image); stageWallpaper.Source != wallpaper || stageWallpaper.Radius != 29*stage.Width/1440 {
 		t.Fatal("theme preview wallpaper should clip to the stage rounded corners")
 	}
-	if autoWallpaper := autoPreview.Children[0].Child.(woxwidget.Image); autoWallpaper.Source != blurred || autoWallpaper.Radius != 12 {
+	leftDemo := autoPreview.Children[0].Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	if autoWallpaper := leftDemo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); autoWallpaper.Source != blurred || autoWallpaper.Radius != 12 {
 		t.Fatal("theme preview did not reuse the loaded wallpaper layers")
 	}
 }
@@ -447,8 +448,20 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 func TestThemeAutoPreviewUsesV2WindowChrome(t *testing.T) {
 	radius, width := 28, 3
 	color := woxui.Color{R: 79, G: 174, B: 133, A: 255}
-	dark := woxcomponent.Theme{AppBorderRadius: &radius, AppBorderWidth: &width, AppBorderColor: &color}
-	preview := themeAutoCatalogPreview(ThemeSettingsProps{}, woxcomponent.Theme{}, dark, 400, 240).(woxwidget.Stack)
+	light := woxcomponent.Theme{Background: woxui.Color{R: 236, G: 240, B: 240, A: 255}, ResultTitle: woxui.Color{A: 255}}
+	dark := woxcomponent.Theme{AppBorderRadius: &radius, AppBorderWidth: &width, AppBorderColor: &color, Background: woxui.Color{R: 35, G: 41, B: 51, A: 255}, ResultTitle: woxui.Color{R: 255, G: 255, B: 255, A: 255}}
+	preview := themeAutoCatalogPreview(ThemeSettingsProps{PreviewTitle: "wox", PreviewTexts: []string{"One", "Two"}}, light, dark, 400, 240).(woxwidget.Stack)
+	if len(preview.Children) != 4 {
+		t.Fatalf("AUTO preview children = %d, want left half, right half, seam, and border", len(preview.Children))
+	}
+	leftClip, ok := preview.Children[0].Child.(woxwidget.Clip)
+	if !ok || leftClip.Width != 200 {
+		t.Fatalf("AUTO left half = %#v, want 200-wide Clip", preview.Children[0].Child)
+	}
+	rightClip, ok := preview.Children[1].Child.(woxwidget.Clip)
+	if !ok || rightClip.Width != 200 || preview.Children[1].Left != 200 {
+		t.Fatalf("AUTO right half = %#v at left %v, want 200-wide Clip at 200", preview.Children[1].Child, preview.Children[1].Left)
+	}
 	border := preview.Children[len(preview.Children)-1].Child.(woxwidget.Container)
 	if border.Radius != 28 || border.BorderWidth != 3 || border.BorderColor != color {
 		t.Fatalf("AUTO preview chrome = radius %.0f width %.0f color %#v, want authored outline", border.Radius, border.BorderWidth, border.BorderColor)
