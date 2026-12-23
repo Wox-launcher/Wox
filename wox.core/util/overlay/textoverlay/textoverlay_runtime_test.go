@@ -2,9 +2,11 @@ package textoverlay
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"wox/common"
+	"wox/setting"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -17,6 +19,99 @@ func TestRuntimeTextWindowGrowsUntilMaximumHeight(t *testing.T) {
 	}
 	if height := runtimeTextWindowHeight(720, 0, 600); height != 600 {
 		t.Fatalf("long content height = %v, want 600", height)
+	}
+}
+
+func TestRuntimeTextOverlayScrollableLayout(t *testing.T) {
+	window := &woxui.Window{}
+	workArea := woxui.Rect{Width: 1200, Height: 800}
+	compactFontSize := setting.ScaleUiDensity(12, setting.UiDensityCompact)
+
+	for _, tc := range []struct {
+		name           string
+		options        Options
+		wantScrollable bool
+		checkNoScroll  bool
+	}{
+		{
+			name: "compact single-line tooltip",
+			options: Options{
+				Message:  "内置系统插件",
+				FontSize: compactFontSize,
+				Padding:  woxwidget.Insets{Left: 11, Top: 8, Right: 11, Bottom: 8},
+				Window:   overlay.WindowOptions{MinWidth: 1, MaxWidth: 400, MaxHeight: 600},
+			},
+			wantScrollable: false,
+			checkNoScroll:  true,
+		},
+		{
+			name: "compact single-line quickjump dialog hint",
+			options: Options{
+				Message:  "可用 Wox 搜索当前文件夹，按 Cmd+G 或点击开始搜索。",
+				FontSize: compactFontSize,
+				Window:   overlay.WindowOptions{MaxWidth: 500},
+			},
+			wantScrollable: false,
+		},
+		{
+			name: "adaptive-height overlay with title bar",
+			options: Options{
+				Title:    "Translate",
+				Message:  "Hello",
+				FontSize: 12,
+				Window:   overlay.WindowOptions{MaxWidth: 400, MaxHeight: 600},
+			},
+			wantScrollable: false,
+		},
+		{
+			name: "long text exceeding max height",
+			options: Options{
+				Message:  strings.Repeat("line\n", 30) + "line",
+				FontSize: 12,
+				Window:   overlay.WindowOptions{MaxWidth: 400, MaxHeight: 160},
+			},
+			wantScrollable: true,
+		},
+		{
+			name: "explicit small window height",
+			options: Options{
+				Message:  "line1\nline2\nline3\nline4\nline5",
+				FontSize: 12,
+				Window:   overlay.WindowOptions{MaxWidth: 400, Height: 60},
+			},
+			wantScrollable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instance := &runtimeTextOverlay{
+				options: tc.options,
+				scroll:  woxwidget.NewScrollController(0),
+			}
+			instance.window = window
+			instance.layout = instance.measure(window, workArea)
+			if instance.layout.scrollable != tc.wantScrollable {
+				t.Fatalf("scrollable = %v, want %v (windowHeight=%v viewportHeight=%v textHeight=%v)",
+					instance.layout.scrollable, tc.wantScrollable,
+					instance.layout.windowSize.Height, instance.layout.viewportHeight,
+					instance.layout.textLayout.Size.Height+runtimeTextBottomPadding)
+			}
+			if tc.checkNoScroll {
+				root := instance.build(woxui.FrameInfo{Size: instance.layout.windowSize})
+				hasScrollView := false
+				walkTextOverlayWidget(root, func(widget woxwidget.Widget) {
+					stateful, ok := widget.(woxwidget.Stateful)
+					if !ok {
+						return
+					}
+					if _, ok := stateful.Widget.(woxcomponent.ScrollViewProps); ok {
+						hasScrollView = true
+					}
+				})
+				if hasScrollView {
+					t.Fatal("unclamped single-line tooltip unexpectedly rendered a WoxScrollView")
+				}
+			}
+		})
 	}
 }
 
