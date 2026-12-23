@@ -43,6 +43,9 @@ func installFakeClipboardEdge(t *testing.T) *fakeClipboardEdge {
 	lastWatchedRevision = 1
 	revisionInitialized = true
 	revisionMu.Unlock()
+	// Clear any prior test's write timestamp (for example Test_Copy) so
+	// withinSelfWriteWindow does not suppress ticks in TestWatchChange*.
+	lastWriteTimestamp.Store(0)
 	pendingOwnChange.Store(false)
 	t.Cleanup(func() {
 		detectClipboardChange = previousDetect

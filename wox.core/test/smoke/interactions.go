@@ -460,6 +460,48 @@ func WaitForResultActionsClosed(t *testing.T, ctx context.Context, client *autom
 	}
 }
 
+// ApproveInstallPermissionReview approves the install permission review overlay
+// shown for first-time non-WASM plugin installs, waits for it to close, and restores
+// automation focus to returnInstance (defaulting to "primary").
+func ApproveInstallPermissionReview(t *testing.T, ctx context.Context, client *automationdriver.Client, returnInstance string) {
+	t.Helper()
+	if returnInstance == "" {
+		returnInstance = "primary"
+	}
+	approveLabel := LocalizedText(t, ctx, client, "ui_plugin_install_permissions_approve")
+	if _, err := client.WaitForWindowState(ctx, "plugin-window", func(state automationdriver.WindowState) bool {
+		return state.Exists && state.Visible
+	}); err != nil {
+		t.Fatalf("wait for install permission review window: %v", err)
+	}
+	if err := client.FocusInstance(ctx, "plugin-window"); err != nil {
+		t.Fatalf("focus install permission review window: %v", err)
+	}
+	var approveID string
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		for _, node := range snapshot.Tree.Nodes {
+			if node.Role == woxui.AccessibilityRoleButton && node.Label == approveLabel && node.Enabled {
+				approveID = node.AutomationID
+				return true
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatalf("wait for install permission approve button %q: %v", approveLabel, err)
+	}
+	if err := client.Perform(ctx, approveID, woxui.AccessibilityActionActivate, ""); err != nil {
+		t.Fatalf("activate install permission approve button %q: %v", approveLabel, err)
+	}
+	if _, err := client.WaitForWindowState(ctx, "plugin-window", func(state automationdriver.WindowState) bool {
+		return !state.Exists || !state.Visible
+	}); err != nil {
+		t.Fatalf("wait for install permission review window to close: %v", err)
+	}
+	if err := client.FocusInstance(ctx, returnInstance); err != nil {
+		t.Fatalf("restore focus to %q: %v", returnInstance, err)
+	}
+}
+
 // OpenInstalledPluginSettings opens one installed plugin through the shared settings route.
 func OpenInstalledPluginSettings(t *testing.T, ctx context.Context, client *automationdriver.Client, pluginID string) {
 	t.Helper()
