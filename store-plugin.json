@@ -1531,7 +1531,7 @@
     "Id": "a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "2.1.0",
+    "Version": "2.1.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -1547,7 +1547,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:37:00",
-    "DateUpdated": "2026-12-13 06:46:07",
+    "DateUpdated": "2026-12-24 09:38:54",
     "I18n": {
       "en_US": {
         "plugin_description": "Browse Hacker News stories and discussions",
@@ -2072,7 +2072,7 @@
     "Id": "074ff6c9-50d1-4c26-9583-c6e48b3c48f2",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.4.0",
+    "Version": "1.5.0",
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
@@ -2089,7 +2089,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-23 22:07:37",
-    "DateUpdated": "2026-12-13 08:22:43",
+    "DateUpdated": "2026-12-24 09:38:50",
     "I18n": {
       "en_US": {
         "plugin_description": "Look up A-share, Hong Kong, and US quotes.",
@@ -2097,7 +2097,7 @@
         "setting_watchlist": "Watchlist",
         "widget_stock_chart": "Stock chart",
         "widget_stock_chart_description": "Latest price, daily change and price history, one stock per page.",
-        "widget_watchlist_description": "Prices and daily changes for the first 12 stocks in your watchlist."
+        "widget_watchlist_description": "Prices and daily changes for all stocks in your watchlist."
       },
       "zh_CN": {
         "plugin_description": "查询 A 股、港股和美股报价。",
@@ -2105,7 +2105,7 @@
         "setting_watchlist": "自选股",
         "widget_stock_chart": "个股走势",
         "widget_stock_chart_description": "每页显示一只股票的最新价、当日涨跌幅和历史走势。",
-        "widget_watchlist_description": "查看自选列表中前 12 只股票的价格和当日涨跌幅。"
+        "widget_watchlist_description": "查看自选列表中所有股票的价格和当日涨跌幅。"
       }
     },
     "StarCount": 0,
