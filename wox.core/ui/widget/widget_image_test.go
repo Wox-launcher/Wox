@@ -42,7 +42,7 @@ func TestImageCoverRadiusFollowsWidgetBox(t *testing.T) {
 	actual := &woxui.DisplayList{}
 	root.draw(actual, 0, 0, false, false, false, nil)
 	expected := &woxui.DisplayList{}
-	expected.DrawRotatedRoundedImage(source, woxui.Rect{Width: 100, Height: 100}, 0, 20)
+	expected.DrawRoundedImageRegion(source, woxui.Rect{X: 50, Width: 100, Height: 100}, woxui.Rect{Width: 100, Height: 100}, 20)
 	if err := actual.Compare(expected); err != nil {
 		t.Fatalf("covered rounded image dest: %v", err)
 	}

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strconv"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -344,6 +345,47 @@ func TestActionKeepVisibleAccountsForGroupDivider(t *testing.T) {
 	start := float32(ActionRowHeight + ActionGroupDividerHeight)
 	if actionList.KeepVisible.Start != start || actionList.KeepVisible.End != start+ActionRowHeight {
 		t.Fatalf("KeepVisible = %+v, want [%v, %v] after the group divider", actionList.KeepVisible, start, start+ActionRowHeight)
+	}
+}
+
+// A selection crossing the fold must paint in the first frame, even across a divider.
+func TestActionPanelPaintsSelectionOnFirstScrollFrame(t *testing.T) {
+	highlight := woxui.Color{B: 255, A: 255}
+	props := ActionsProps{
+		WindowWidth: 400, WindowHeight: 500, DensityScale: 1,
+		Theme: woxcomponent.Theme{ActionSelected: highlight}, FilterHint: "Search actions",
+	}
+	for i := 0; i < MaxVisibleActions+2; i++ {
+		if i == MaxVisibleActions {
+			props.Items = append(props.Items, ActionItem{Kind: ActionItemKindSeparator})
+		}
+		props.Items = append(props.Items, ActionItem{Index: i, ID: strconv.Itoa(i), Label: "Action " + strconv.Itoa(i)})
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		panel, _, _ := ActionsView(props)
+		return panel
+	})
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 500}, PixelSize: woxui.PixelSize{Width: 800, Height: 1000}, Scale: 2}
+	renderer, err := woxui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sample the last visible row away from text and the scrollbar.
+	const y = ActionHeaderHeight + ActionHeaderGap + MaxVisibleActions*ActionRowHeight - ActionRowHeight/2
+	for selected := MaxVisibleActions - 1; selected <= MaxVisibleActions+1; selected++ {
+		props.Selected = selected
+		list := &woxui.DisplayList{}
+		host.Frame(list, frame)
+		list.TransformScene(frame.Scale, woxui.Point{})
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		pixel := renderer.RGBA().RGBAAt(int(240*frame.Scale), int(y*frame.Scale))
+		if woxui.Color(pixel) != highlight {
+			t.Fatalf("selection %d: last visible row has pixel %v, want %v", selected, pixel, highlight)
+		}
 	}
 }
 

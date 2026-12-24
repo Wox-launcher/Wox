@@ -142,7 +142,7 @@ func (a *quickSelectController) quickSelectVisibleLocked() []bool {
 		return allQuickSelectVisible(len(a.resultList.results))
 	}
 	if viewport.grid {
-		return quickSelectVisibleGridResults(a.resultList.results, viewport.columns, viewport.cellHeight, viewport.offset, viewport.height)
+		return quickSelectVisibleGridResults(a.resultList.results, viewport.columns, viewport.cellHeight, viewport.groupHeight, viewport.offset, viewport.height)
 	}
 	return quickSelectVisibleListResults(a.resultList.results, viewport.offset, viewport.height, viewport.topPadding, viewport.rowHeight, viewport.groupHeight, viewport.gap)
 }
@@ -220,7 +220,7 @@ func quickSelectVisibleListResults(results []queryResult, offset, viewport, topP
 }
 
 // quickSelectVisibleGridResults marks cells whose row intersects the viewport without overscan.
-func quickSelectVisibleGridResults(results []queryResult, columns int, rowHeight, offset, viewport float32) []bool {
+func quickSelectVisibleGridResults(results []queryResult, columns int, rowHeight, groupHeight, offset, viewport float32) []bool {
 	visible := make([]bool, len(results))
 	if columns <= 0 || rowHeight <= 0 || viewport <= 0 {
 		return visible
@@ -229,7 +229,7 @@ func quickSelectVisibleGridResults(results []queryResult, columns int, rowHeight
 	y := float32(0)
 	for index := 0; index < len(results); {
 		if results[index].IsGroup {
-			y += gridGroupHeaderHeight
+			y += groupHeight
 			index++
 			continue
 		}

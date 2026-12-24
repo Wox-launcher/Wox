@@ -1452,7 +1452,7 @@ func resolveResultScroll(results []queryResult, layout *gridLayout, selected int
 	top := listResultOffset(results, selected, 0, rowHeight, groupHeight, resultRowGap)
 	bottom := top + listItemRowHeight(results[selected], rowHeight, groupHeight)
 	if layout != nil {
-		top, bottom = gridResultVerticalBounds(results, selected, width, layout)
+		top, bottom = gridResultVerticalBounds(results, selected, gridLayoutProps(width, layout, densityMetrics))
 	} else {
 		for index := selected - 1; index >= 0; index-- {
 			if results[index].IsGroup {

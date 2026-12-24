@@ -35,6 +35,40 @@ func TestLazyListBuildsSameVisibleCountForGrowingItemSets(t *testing.T) {
 	}
 }
 
+// A changed target must reach lazy layout before it chooses which rows to build.
+func TestLazyListKeepVisibleOnFirstFrame(t *testing.T) {
+	controller := NewScrollController(0)
+	target := &ScrollRange{Start: 0, End: 20}
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		return ScrollView{
+			Key: "list", Width: 80, Height: 40, Controller: controller, KeepVisible: target,
+			Child: LazyList{
+				Width: 80, ItemCount: 50, ItemExtent: 20, Overscan: NoLazyOverscan,
+				ItemKey:     func(index int) Key { return Key(fmt.Sprintf("row-%d", index)) },
+				ItemBuilder: func(int) Widget { return Container{Width: 80, Height: 20} },
+			},
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	renderTestFrame(host)
+	target = &ScrollRange{Start: 980, End: 1000}
+	renderTestFrame(host)
+	if row, ok := host.BoundsForKey("row-49"); !ok || row.Y != 20 {
+		t.Fatalf("last row on first frame = %+v, found %v, want y=20", row, ok)
+	}
+	controller.ScrollBy(-100)
+	renderTestFrame(host)
+	if controller.Offset() != 860 {
+		t.Fatalf("unchanged target overrode manual scroll: offset = %v, want 860", controller.Offset())
+	}
+	target = &ScrollRange{Start: 0, End: 20}
+	renderTestFrame(host)
+	if row, ok := host.BoundsForKey("row-0"); !ok || row.Y != 0 {
+		t.Fatalf("first row after scrolling back = %+v, found %v, want y=0", row, ok)
+	}
+}
+
 func TestLazyListVariableExtentsUsePrefixBinarySearch(t *testing.T) {
 	extents := []float32{10, 40, 10, 80, 10, 10, 10}
 	built := map[int]bool{}

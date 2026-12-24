@@ -657,7 +657,6 @@ func (w ScrollView) layout(ctx context, available constraints) *node {
 	if ownsViewport {
 		ctx.viewportPass = &viewportPass{}
 	}
-	ctx.useScroll(w.dynamicController, w.Offset)
 	width := available.width
 	if w.Width > 0 {
 		width = available.constrainWidth(w.Width)
@@ -668,6 +667,16 @@ func (w ScrollView) layout(ctx context, available constraints) *node {
 	} else if w.MaxHeight > 0 {
 		height = available.constrainHeight(w.MaxHeight)
 	}
+	// Use the new range before lazy children choose their rows. Waiting for
+	// onGeometry would paint the new selection at the old offset for one frame.
+	if w.dynamicController != nil && w.KeepVisible != nil {
+		viewport := height
+		if w.Horizontal {
+			viewport = width
+		}
+		w.Offset = scrollOffsetForRange(w.Offset, viewport, w.KeepVisible.Start, w.KeepVisible.End)
+	}
+	ctx.useScroll(w.dynamicController, w.Offset)
 	if w.Horizontal {
 		contentWidth := max(width, w.ContentWidth)
 		// ctx.scroll carries the vertical scroll viewport for LazyList/LazyGrid
@@ -1450,9 +1459,16 @@ func (w Image) layout(ctx context, available constraints) *node {
 					displayList.DrawRotatedRoundedImage(w.Source, imageBounds, 0, w.Radius)
 					return
 				}
-				// Corner radius belongs to the widget box. Cover's overflowing
-				// destination would round the hidden overflow corners and leave
-				// the visible window corners filled with wallpaper.
+				// Clip the visible box, but sample only the centered source region
+				// that cover would show. Drawing the full source here stretches it.
+				if w.Fit == ImageFitCover && w.Source != nil && imageBounds.Width > 0 && imageBounds.Height > 0 {
+					width, height := float32(w.Source.Width), float32(w.Source.Height)
+					sw := width * min(1, bounds.Width/imageBounds.Width)
+					sh := height * min(1, bounds.Height/imageBounds.Height)
+					source := woxui.Rect{X: (width - sw) / 2, Y: (height - sh) / 2, Width: sw, Height: sh}
+					displayList.DrawRoundedImageRegion(w.Source, source, bounds, w.Radius)
+					return
+				}
 				displayList.DrawRotatedRoundedImage(w.Source, bounds, 0, w.Radius)
 				return
 			}

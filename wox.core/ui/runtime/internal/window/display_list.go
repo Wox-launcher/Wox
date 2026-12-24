@@ -824,10 +824,15 @@ func (d *DisplayList) EndOpacity(bounds Rect, opacity float32) {
 // DrawImageRegion samples a source-pixel rectangle from a shared immutable atlas.
 // Destination geometry stays logical; source coordinates never follow display DPI.
 func (d *DisplayList) DrawImageRegion(image *Image, source, destination Rect) {
+	d.DrawRoundedImageRegion(image, source, destination, 0)
+}
+
+// DrawRoundedImageRegion clips the destination in logical units while sampling the source in pixels.
+func (d *DisplayList) DrawRoundedImageRegion(image *Image, source, destination Rect, radius float32) {
 	if image == nil || len(image.NativePixels()) == 0 || (math.IsNaN(float64(source.X+source.Y+source.Width+source.Height)) || math.IsInf(float64(source.X+source.Y+source.Width+source.Height), 0)) || source.X < 0 || source.Y < 0 || source.Width <= 0 || source.Height <= 0 || source.X+source.Width > float32(image.Width) || source.Y+source.Height > float32(image.Height) || destination.Width <= 0 || destination.Height <= 0 || !d.shouldRecord(destination) {
 		return
 	}
-	d.appendCommand(displayCommand{kind: displayCommandDrawImage, rect: destination, image: image, imageSource: source})
+	d.appendCommand(displayCommand{kind: displayCommandDrawImage, rect: destination, image: image, imageSource: source, radius: min(max(0, radius), min(destination.Width, destination.Height)/2)})
 }
 
 // sourceRect resolves the backward-compatible full-image default at encoder boundaries.

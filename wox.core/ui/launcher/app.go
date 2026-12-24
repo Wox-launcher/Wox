@@ -1525,16 +1525,16 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 // The full-height budget is the list contract: container padding plus
 // MaxResultCount list rows. Grid content is capped to that same row budget so a
 // full grid window matches a full list window.
-func launcherResultAreaHeight(results []queryResult, layout queryLayout, width float32, maxResults, resultRowHeight, resultPaddingTop, resultPaddingBottom int, groupHeaderHeight float32) int {
+func launcherResultAreaHeight(results []queryResult, layout queryLayout, width float32, maxResults, resultRowHeight, resultPaddingTop, resultPaddingBottom int, density launcherDensityMetrics) int {
 	if len(results) == 0 || maxResults <= 0 {
 		return 0
 	}
 	contentHeight := 0
 	if layout.GridLayout != nil {
-		contentHeight = min(gridResultsHeight(results, width, layout.GridLayout), maxResults*resultRowHeight)
+		contentHeight = min(gridResultsHeight(results, gridLayoutProps(width, layout.GridLayout, density)), maxResults*resultRowHeight)
 	} else {
 		visibleRows := listVisibleRowCount(results, maxResults)
-		contentHeight = int(listResultsContentHeight(results[:visibleRows], 0, 0, float32(resultRowHeight), groupHeaderHeight, float32(resultRowGap)))
+		contentHeight = int(listResultsContentHeight(results[:visibleRows], 0, 0, float32(resultRowHeight), density.groupHeaderHeight(), float32(resultRowGap)))
 	}
 	return resultPaddingTop + resultPaddingBottom + contentHeight
 }
@@ -1566,7 +1566,7 @@ func (a *App) resultAreaHeightLocked(results []queryResult, layout queryLayout) 
 		paddingTop, paddingBottom = int(padding.Top), int(padding.Bottom)
 	}
 	density := a.appearance.densityMetrics.normalized()
-	return launcherResultAreaHeight(results, layout, contentWidth, maxResults, int(density.resultRowHeight(a.appearance.palette)), paddingTop, paddingBottom, density.groupHeaderHeight())
+	return launcherResultAreaHeight(results, layout, contentWidth, maxResults, int(density.resultRowHeight(a.appearance.palette)), paddingTop, paddingBottom, density)
 }
 
 func (a *App) applyWindowBounds() error {
