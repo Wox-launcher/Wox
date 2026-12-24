@@ -11,6 +11,7 @@ import (
 	"wox/common"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
+	"wox/ui/widget"
 )
 
 func TestChatDataContractRoundTrip(t *testing.T) {
@@ -52,7 +53,8 @@ func TestChatRenderItemsCollapseCompletedReasoningRound(t *testing.T) {
 	if collapsed[1].roundStart != 1_000 || collapsed[1].roundEnd != 2_400 {
 		t.Fatalf("round span = %d-%d, want user-to-assistant timestamps", collapsed[1].roundStart, collapsed[1].roundEnd)
 	}
-	if duration := formatChatRoundDuration(collapsed[1].roundStart, collapsed[1].roundEnd); duration != "1s" {
+	lang := &languageCatalog{translations: map[string]string{"ui_ai_chat_duration_seconds": "%ss", "ui_ai_chat_duration_minutes": "%dm"}}
+	if duration := formatChatRoundDuration(lang, collapsed[1].roundStart, collapsed[1].roundEnd); duration != "1s" {
 		t.Fatalf("single-assistant round duration = %q, want 1s", duration)
 	}
 	expanded := chatRenderItems(conversations, false, map[string]bool{collapsed[1].roundID: true})
@@ -63,7 +65,7 @@ func TestChatRenderItemsCollapseCompletedReasoningRound(t *testing.T) {
 	if len(streaming) != 2 || streaming[1].kind == "round" || streaming[1].hideReasoning {
 		t.Fatalf("streaming render items = %+v", streaming)
 	}
-	if duration := formatChatRoundDuration(1_000, 62_400); duration != "1m 1s" {
+	if duration := formatChatRoundDuration(lang, 1_000, 62_400); duration != "1m 1s" {
 		t.Fatalf("duration = %q", duration)
 	}
 }
@@ -86,6 +88,10 @@ func TestChatRenderItemsGroupsConsecutiveToolCalls(t *testing.T) {
 		t.Fatalf("tool activity status = %q, want running", status)
 	}
 	tools[0].ToolCallInfo.Status = "failed"
+	if status := chatToolActivityStatus(tools); status != "running" {
+		t.Fatalf("a past failure hid the active tool: %s", status)
+	}
+	tools[1].ToolCallInfo.Status = "succeeded"
 	if status := chatToolActivityStatus(tools); status != "failed" {
 		t.Fatalf("failed tool activity status = %q", status)
 	}
@@ -378,5 +384,171 @@ func TestDeletedActiveChatStaysOutOfHistory(t *testing.T) {
 	app.chat.startNewChat()
 	if len(state.chats) != 1 || state.chats[0].ID != "other" {
 		t.Fatalf("empty draft appeared in history: %+v", state.chats)
+	}
+}
+
+// chatQuestionTestServices records the wire answer separately from the option's display title.
+type chatQuestionTestServices struct {
+	chatHistoryTestServices
+	answers chan string
+}
+
+func (s chatQuestionTestServices) AnswerAIQuestion(_ context.Context, _, _, answer string) error {
+	s.answers <- answer
+	return nil
+}
+
+func TestChatQuestionKeysPreserveDraftAndIgnoreEmptyAnswers(t *testing.T) {
+	for _, want := range []string{"stable-value", "custom answer", "keyboard answer", "User cancelled"} {
+		t.Run(want, func(t *testing.T) {
+			app := newChatAttachmentTestApp(t)
+			answers := make(chan string, 1)
+			app.chat.services = chatQuestionTestServices{answers: answers}
+			state := app.chat.chatPreview
+			state.question = &aiQuestion{QuestionID: "q1", Question: "Choose", Options: []aiQuestionOption{{Title: "Choice", Value: "stable-value"}, {Title: "Other"}}}
+			state.questionEditor = woxui.NewTextEditor("  ")
+			host := widget.NewHost(app.buildChatWindow)
+			host.AttachServices(&chatEditorHostServices{})
+			defer host.Dispose()
+			frame := func() {
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 480}, PixelSize: woxui.PixelSize{Width: 1280, Height: 960}, Scale: 2, WindowFocused: true})
+			}
+			frame()
+			click := func(id string) {
+				t.Helper()
+				for _, node := range host.Snapshot().Tree.Nodes {
+					if node.AutomationID == id {
+						b := node.Bounds
+						for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+							host.Pointer(woxui.PointerEvent{Kind: kind, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}, Button: woxui.PointerButtonPrimary})
+						}
+						return
+					}
+				}
+				t.Fatalf("missing control %s", id)
+			}
+			press := func(key woxui.Key) {
+				t.Helper()
+				if !app.dispatchWindowKey(woxui.KeyEvent{Key: key, Down: true}, host, common.AIChatPluginID, nil, app.chat.onDedicatedChatKey) {
+					t.Fatalf("key %v unhandled", key)
+				}
+			}
+			if want == "custom answer" {
+				click("chat-question-q1-1")
+			} else {
+				press(woxui.KeyArrowDown)
+			}
+			frame()
+			frame()
+			press(woxui.KeyEnter)
+			if state.question == nil || state.questionSelected != 1 {
+				t.Fatal("blank custom answer closed the question")
+			}
+			switch want {
+			case "stable-value":
+				press(woxui.KeyArrowUp)
+				frame()
+				press(woxui.KeyEnter)
+			case "custom answer", "keyboard answer":
+				if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: want}) {
+					t.Fatalf("answer field did not receive typing, focused %s", host.FocusedKey())
+				}
+				frame()
+				if want == "custom answer" {
+					click("chat-question-submit")
+				} else {
+					press(woxui.KeyEnter)
+				}
+			default:
+				press(woxui.KeyEscape)
+			}
+			select {
+			case got := <-answers:
+				if got != want {
+					t.Fatalf("got %q, want %q", got, want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("answer did not reach the tool")
+			}
+			if state.question != nil || state.editor.State().Text != "keep this draft" || len(state.attachments) != 1 {
+				t.Fatal("question changed draft or left a stale panel")
+			}
+			state.editor.SetText("  ", false)
+			frame()
+			press(woxui.KeyEnter)
+			if state.error != "" || state.sending || state.chat.IsStreaming {
+				t.Fatal("blank Enter should leave the composer idle")
+			}
+		})
+	}
+}
+
+func TestChatStopResolvesOnlyOriginalQuestion(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		app := newChatAttachmentTestApp(t)
+		state := app.chat.chatPreview
+		state.chat.IsStreaming = true
+		state.question = &aiQuestion{QuestionID: "pending"}
+		state.questionEditor = woxui.NewTextEditor("pending")
+		service := blockingStopChatServices{started: make(chan struct{}), release: make(chan struct{})}
+		app.chat.services = service
+		done := make(chan struct{})
+		app.chat.runOnUI = func(_ string, fn func()) error { fn(); close(done); return nil }
+		app.chat.stopChatMessage()
+		<-service.started
+		if replaced {
+			state.question = &aiQuestion{QuestionID: "replacement"}
+		}
+		close(service.release)
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("stop did not return")
+		}
+		if (state.question != nil) != replaced || (state.questionEditor != nil) != replaced || state.editor.State().Text != "keep this draft" {
+			t.Fatal("stop affected the wrong editor")
+		}
+	}
+}
+
+func TestChatToolSummarySeparatesActiveAndCompletedCalls(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.language.translations = map[string]string{
+		"ui_ai_chat_tool_activity_status_running": "Running", "ui_ai_chat_tool_action_web_fetch": "Fetch page",
+		"ui_ai_chat_tools_completed": "%d completed", "ui_ai_chat_tools_failed": "%d failed",
+		"ui_ai_chat_duration_seconds": "%s s", "ui_ai_chat_duration_milliseconds": "%d ms",
+		"ui_ai_chat_round_worked_duration": "Took %s", "ui_ai_chat_waiting_answer": "Waiting for your answer",
+	}
+	tools := []chatConversation{
+		{Role: "tool", ID: "search", ToolCallInfo: chatToolCallInfo{Source: "builtin", Name: "web_search", Status: "succeeded"}},
+		{Role: "tool", ID: "fetch", ToolCallInfo: chatToolCallInfo{Source: "builtin", Name: "web_fetch", Status: "running"}},
+	}
+	summary, leading := app.chatToolSummary(tools, chatToolActivityStatus(tools))
+	if leading != "document" || summary != "Running · Fetch page · 1 completed" {
+		t.Fatalf("summary=%q, leading=%s", summary, leading)
+	}
+	tools[1].ToolCallInfo.Name = "ask_user"
+	summary, leading = app.chatToolSummary(tools, chatToolActivityStatus(tools))
+	if summary != "Waiting for your answer · 1 completed" || leading != "question" {
+		t.Fatalf("question status=%q", summary)
+	}
+	if name := app.chatToolActionLabel(chatToolCallInfo{Name: "web_fetch", Source: "mcp", Server: "remote"}); name != "remote/web_fetch" {
+		t.Fatalf("MCP tool lost its origin: %q", name)
+	}
+	tools[1].ToolCallInfo.Status = "failed"
+	messages := append([]chatConversation{{Role: "user", Timestamp: 1000}}, tools...)
+	messages = append(messages, chatConversation{ID: "result", Role: "assistant", Text: "answer", Timestamp: 19000})
+	round := chatRenderItems(messages, false, nil)[1]
+	props := app.chatRoundProps(round, defaultPalette().componentTheme(), nil)
+	if props.RoundLabel != "Took 18 s · 1 failed" || props.ToolStatus != "failed" {
+		t.Fatalf("collapsed failure = %q", props.RoundLabel)
+	}
+	for ms, want := range map[int64]string{150: "150 ms", 1000: "1 s", 3650: "3.7 s"} {
+		if got := chatToolDuration(&app.language, 1000, 1000+ms); got != want {
+			t.Fatalf("duration %d = %q", ms, got)
+		}
+	}
+	if chatToolDuration(&app.language, 0, time.Now().UnixMilli()) != "" {
+		t.Fatal("missing tool start produced a bogus duration")
 	}
 }

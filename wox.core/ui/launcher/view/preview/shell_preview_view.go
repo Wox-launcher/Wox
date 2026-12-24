@@ -1,6 +1,7 @@
 package preview
 
 import (
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -29,7 +30,7 @@ type ShellPreviewProps struct {
 	AutomationID                      string
 	Interactive                       bool
 	Label                             string
-	Open, Reopen, Help                string
+	Open, Reopen                      string
 	Error, MarkedText                 string
 	OnOpen, OnFocus, OnBlur           func()
 	OnKey                             func(woxui.KeyEvent) bool
@@ -43,54 +44,25 @@ type ShellPreviewProps struct {
 
 // ShellPreviewView renders the unified Ghostty grid and toolbar from a single frame snapshot.
 func ShellPreviewView(p ShellPreviewProps) woxwidget.Widget {
-	if p.Frame == nil && p.Error == "" {
-		if p.Footer == nil || p.BarHeight <= 0 {
-			return woxwidget.Container{Width: p.Width, Height: p.Height}
-		}
-		gridWidth := max(0, p.Width-2*p.Padding)
-		gridHeight := max(0, p.Height-p.BarHeight-p.Padding)
-		return woxwidget.Stack{Width: p.Width, Height: p.Height, Children: []woxwidget.StackChild{
-			{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: p.Footer}},
-		}}
-	}
-	button := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "shell-interactive-open", Label: p.Reopen, Variant: woxcomponent.ButtonOutlinedSurface,
-		Theme: p.Theme.Controls, OnTap: p.OnOpen,
-	})
-	status := func(label string) woxwidget.Widget {
-		return woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary}
-	}
-	if p.Frame == nil {
+	if p.Frame == nil && p.Error != "" {
+		status := woxwidget.Text{Value: p.Error, Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary}
+		reopen := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "shell-interactive-open", Label: p.Reopen, Variant: woxcomponent.ButtonOutlinedSurface,
+			Theme: p.Theme.Controls, OnTap: p.OnOpen,
+		})
 		return woxwidget.Align{
 			Width: p.Width, Height: p.Height, Horizontal: 0.5, Vertical: 0.5,
-			Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: p.Padding, Children: []woxwidget.Widget{status(p.Error), button}},
+			Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: p.Padding, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{status, reopen}},
 		}
 	}
-
 	gridWidth := max(0, p.Width-2*p.Padding)
-	bottomInset := p.BarHeight
-	if bottomInset <= 0 {
-		bottomInset = p.Padding
+	gridHeight := max(0, p.Height-max(p.Padding, p.BarHeight)-p.Padding)
+	var children []woxwidget.StackChild
+	if p.Frame != nil {
+		children = append(children, woxwidget.StackChild{Top: p.Padding, Left: p.Padding, Child: shellGrid(p, gridWidth, gridHeight)})
 	}
-	gridHeight := max(0, p.Height-bottomInset-p.Padding)
-	children := []woxwidget.StackChild{
-		{Top: p.Padding, Left: p.Padding, Child: shellGrid(p, gridWidth, gridHeight)},
-	}
-	if p.BarHeight > 0 {
-		footer := p.Footer
-		if footer == nil {
-			footerStatus := func(label string) woxwidget.Widget {
-				return woxwidget.TextBlock{
-					Value: label, Height: p.BarHeight, LineHeight: p.BarHeight, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5,
-					Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
-				}
-			}
-			footer = footerStatus(p.Help)
-			if p.Interactive && (p.Frame.Exited || p.Error != "") {
-				footer = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: p.Padding, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{button, woxwidget.Expanded{Child: footerStatus(p.Error)}}}
-			}
-		}
-		children = append(children, woxwidget.StackChild{Top: p.Padding + gridHeight, Left: p.Padding, Child: woxwidget.Align{Width: gridWidth, Height: p.BarHeight, Vertical: 0.5, Child: footer}})
+	if p.BarHeight > 0 && p.Footer != nil {
+		children = append(children, woxwidget.StackChild{Left: p.Padding, AnchorBottom: true, Child: p.Footer})
 	}
 	return woxwidget.Stack{Width: p.Width, Height: p.Height, Children: children}
 }
@@ -257,7 +229,8 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 	rows := len(frame.Cells) / columns
 	first, last := shellSelectionRange(frame, p.Selection)
 	selectedColor := p.Theme.Controls.TextSelectionBackground
-	activeMatchColor := p.Theme.Controls.Focus
+	matchColor := previewColorWithOpacity(themeFG, 0.16)
+	activeMatchColor, activeMatchText := shellActiveMatchColors(p.Theme)
 
 	for row := 0; row < rows; row++ {
 		// runStart is the first column of the open background span, or -1 when none is open.
@@ -277,19 +250,14 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 			if cell.Inverse {
 				bg = shellRGBA(cell.Foreground, themeFG)
 			}
-			highlighted := false
-			if cell.SearchMatch == 2 {
+			switch {
+			case index >= first && index < last:
+				bg = selectedColor
+			case cell.SearchMatch == 2:
 				bg = activeMatchColor
-				highlighted = true
-			} else if cell.SearchMatch == 1 {
-				bg = selectedColor
-				highlighted = true
-			}
-			if index >= first && index < last {
-				bg = selectedColor
-				highlighted = true
-			}
-			if bg == themeBG && !highlighted {
+			case cell.SearchMatch == 1:
+				bg = matchColor
+			case bg == themeBG:
 				flushBackground(column)
 				continue
 			}
@@ -351,8 +319,13 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 			if cell.Inverse {
 				fg = shellRGBA(cell.Background, p.Theme.Controls.Surface)
 			}
-			if cell.SearchMatch > 0 || (index >= first && index < last) {
+			switch {
+			case index >= first && index < last:
 				fg = p.Theme.Controls.TextSelectionText
+			case cell.SearchMatch == 2:
+				fg = activeMatchText
+			case cell.SearchMatch == 1:
+				fg = themeFG
 			}
 			if isCoalescableShellCell(cell) {
 				if run.length > 0 && (run.foreground != fg || run.bold != cell.Bold || run.italic != cell.Italic || run.underline != cell.Underline) {
@@ -396,6 +369,28 @@ func paintShellGrid(list *woxui.DisplayList, bounds woxui.Rect, p ShellPreviewPr
 		cursor.Width = 2
 		list.DrawCaret(cursor, themeFG, caretVisible)
 	}
+}
+
+// shellActiveMatchColors pairs the opaque focus fill with the higher-contrast
+// foreground. The theme's selection text belongs to a different background.
+func shellActiveMatchColors(theme woxcomponent.Theme) (woxui.Color, woxui.Color) {
+	fill := theme.Controls.Focus
+	if fill.A == 0 {
+		fill = theme.PreviewText
+	}
+	fill.A = 255
+	linear := func(channel uint8) float64 {
+		v := float64(channel) / 255
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	luminance := 0.2126*linear(fill.R) + 0.7152*linear(fill.G) + 0.0722*linear(fill.B)
+	if (luminance+0.05)/0.05 >= 1.05/(luminance+0.05) {
+		return fill, woxui.Color{A: 255}
+	}
+	return fill, woxui.Color{R: 255, G: 255, B: 255, A: 255}
 }
 
 // shellTextRun accumulates adjacent printable ASCII cells that share one text style.

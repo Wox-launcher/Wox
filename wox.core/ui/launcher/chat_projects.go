@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -144,21 +145,24 @@ func (a *chatController) saveChatProjectChoice() {
 
 // chatProjectUI owns device-local editor state; it is copied into each render snapshot.
 type chatProjectUI struct {
-	Projects       []common.AIChatProject
-	Collapsed      map[string]bool
-	Loaded         bool
-	Loading        bool
-	ReloadPending  bool
-	Editor         *common.AIChatProject
-	Error          string
-	Busy           bool
-	DeleteID       string
-	DirectoryInput string
+	Projects          []common.AIChatProject
+	Unavailable       map[string]bool
+	DirectoryPromptID string
+	Collapsed         map[string]bool
+	Loaded            bool
+	Loading           bool
+	ReloadPending     bool
+	Editor            *common.AIChatProject
+	Error             string
+	Busy              bool
+	DeleteID          string
+	DirectoryInput    string
 }
 
 // cloneChatProjectUI isolates view props from asynchronous resource refreshes.
 func cloneChatProjectUI(source chatProjectUI) chatProjectUI {
 	result := source
+	result.Unavailable = maps.Clone(source.Unavailable)
 	result.Projects = slices.Clone(source.Projects)
 	for i := range result.Projects {
 		result.Projects[i].Directories = slices.Clone(result.Projects[i].Directories)
@@ -175,6 +179,26 @@ func cloneChatProjectUI(source chatProjectUI) chatProjectUI {
 	return result
 }
 
+// Project metadata can sync without a binding. Check paths off the render thread,
+// retaining the original paths so users can repair them in the project editor.
+func unavailableChatProjects(projects []common.AIChatProject) map[string]bool {
+	unavailable := make(map[string]bool)
+	for _, project := range projects {
+		if !chatProjectDirectoryAvailable(project.PrimaryDirectory) {
+			unavailable[project.Id] = true
+		}
+	}
+	return unavailable
+}
+
+func chatProjectDirectoryAvailable(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
 // loadChatProjects refreshes metadata independently of model/skill discovery.
 func (a *chatController) loadChatProjects() {
 	service, ok := a.services.(chatProjectServices)
@@ -189,6 +213,7 @@ func (a *chatController) loadChatProjects() {
 	state.projects.Loading = true
 	util.Go(a.lifecycleCtx, "load chat projects", func() {
 		projects, err := service.ChatProjects(a.lifecycleCtx, a.sessionID)
+		unavailable := unavailableChatProjects(projects)
 		a.runOnUI("apply chat projects", func() {
 			if a.chatPreview != state {
 				return
@@ -203,6 +228,10 @@ func (a *chatController) loadChatProjects() {
 				state.error = err.Error()
 			} else {
 				state.projects.Projects, state.projects.Loaded = projects, true
+				state.projects.Unavailable = unavailable
+				if !unavailable[state.projects.DirectoryPromptID] {
+					state.projects.DirectoryPromptID = ""
+				}
 				// Missing identities are displayed as ordinary chats without rewriting sync data.
 				if !chatProjectExists(projects, state.chat.ProjectID) && !state.chat.IsStreaming {
 					state.chat.ProjectID = ""
@@ -233,6 +262,7 @@ func (a *chatController) chooseChatProject(id string) {
 		restoreChatHistoryPanelLocked(state)
 	}
 	if len(state.chat.Conversations) == 0 && !state.chat.IsSummary {
+		state.projects.DirectoryPromptID = ""
 		state.chat.ProjectID = id
 		a.refreshChatProjectSkills()
 		a.rememberChatProject(id)
@@ -257,6 +287,7 @@ func (a *chatController) chooseChatProject(id string) {
 					}
 				}
 				if state.chat.ID == chatID {
+					state.projects.DirectoryPromptID = ""
 					state.chat.ProjectID = id
 					a.refreshChatProjectSkills()
 				}
@@ -266,6 +297,20 @@ func (a *chatController) chooseChatProject(id string) {
 			a.invalidateChatSurfaces()
 		})
 	})
+}
+
+// A one-off draft must not move saved history or change the synced default.
+func (a *chatController) continueChatWithoutProject() {
+	state := a.chatPreview
+	if state == nil || state.sending || state.chat.IsStreaming || state.projects.Busy || state.chat.IsSummary || len(state.chat.Conversations) != 0 {
+		return
+	}
+	if state.chat.ProjectID == "" || state.projects.DirectoryPromptID != state.chat.ProjectID {
+		return
+	}
+	state.chat.ProjectID, state.projects.DirectoryPromptID = "", ""
+	a.refreshChatProjectSkills()
+	a.dismissChatProject()
 }
 
 // editChatProject opens a detached draft so cancellation never mutates saved paths.
@@ -368,6 +413,10 @@ func (a *chatController) saveChatProject() {
 			if err != nil {
 				state.projects.Error = err.Error()
 			} else {
+				delete(state.projects.Unavailable, project.Id)
+				if state.projects.DirectoryPromptID == project.Id {
+					state.projects.DirectoryPromptID = ""
+				}
 				index := slices.IndexFunc(state.projects.Projects, func(p common.AIChatProject) bool { return p.Id == project.Id })
 				if index < 0 {
 					state.projects.Projects = append(state.projects.Projects, project)
@@ -444,10 +493,18 @@ func (a *chatController) validateChatProjectDraft() bool {
 	}
 	for _, project := range state.projects.Projects {
 		if project.Id == state.chat.ProjectID {
-			if info, err := os.Stat(project.PrimaryDirectory); err == nil && info.IsDir() {
+			// A volume may have been disconnected or remounted since the catalog loaded.
+			if chatProjectDirectoryAvailable(project.PrimaryDirectory) {
+				delete(state.projects.Unavailable, project.Id)
+				state.projects.DirectoryPromptID = ""
 				return true
 			}
-			state.error = a.language.translate("i18n:plugin_ai_chat_project_bind_directories")
+			if state.projects.Unavailable == nil {
+				state.projects.Unavailable = make(map[string]bool)
+			}
+			state.projects.Unavailable[project.Id] = true
+			state.projects.DirectoryPromptID = project.Id
+			state.error = ""
 			a.invalidateChatSurfaces()
 			return false
 		}

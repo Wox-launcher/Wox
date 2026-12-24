@@ -1440,6 +1440,9 @@ func (c *generalSettingsController) finishSettingsPointer(event woxui.PointerEve
 
 // onBuiltInSettingsEditorKey keeps text editing separate from rail and choice navigation.
 func (c *generalSettingsController) onBuiltInSettingsEditorKey(event woxui.KeyEvent) bool {
+	if !event.Down || event.Composing {
+		return false
+	}
 	active := c.settings.open && c.EditKey() != "" && c.Editor() != nil
 	saving := c.settings.saving
 	if !active {

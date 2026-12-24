@@ -212,6 +212,7 @@ func TestHidePreviewTagsOmitsTagStripAcrossPreviewPaths(t *testing.T) {
 func TestShellPreviewInPreviewQueryWindowHidesToolbarAndDismissesOnEscape(t *testing.T) {
 	app := New(false, nil)
 	defer app.cancel()
+	app.language.translations = map[string]string{"plugin_shell_find_no_matches": "No matches"}
 
 	result := queryResult{
 		QueryID: "q1",
@@ -248,8 +249,9 @@ func TestShellPreviewInPreviewQueryWindowHidesToolbarAndDismissesOnEscape(t *tes
 	if len(searchView.Children) != 2 {
 		t.Fatalf("preview-only shell with Find open should show search bar, got %d stack children", len(searchView.Children))
 	}
-	if _, ok := searchView.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Container); !ok {
-		t.Fatalf("preview-only Find footer should render only the search bar without hint/icon row, got %T", searchView.Children[1].Child.(woxwidget.Align).Child)
+	footer := searchView.Children[1]
+	if bar, ok := footer.Child.(woxwidget.Container); !ok || !footer.AnchorBottom || bar.Height != 36 {
+		t.Fatalf("preview-only Find should occupy one bottom row, got %T with height %v", footer.Child, bar.Height)
 	}
 	app.shellPreview.searchOpen = false
 

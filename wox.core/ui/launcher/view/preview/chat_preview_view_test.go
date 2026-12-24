@@ -273,7 +273,7 @@ func TestChatPreviewCanHostHeaderOutsideContent(t *testing.T) {
 		Input:    ChatInputProps{Width: 480, Height: ChatComposerHeight(0)},
 	}).(woxwidget.Stack)
 
-	body := view.Children[0].Child.(woxwidget.Flex)
+	body := view.Children[0].Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	if len(body.Children) != 2 {
 		t.Fatalf("chat body children = %d, want messages and input without an internal header", len(body.Children))
 	}
@@ -294,7 +294,7 @@ func TestChatPreviewHistorySidebarPushesContent(t *testing.T) {
 		t.Fatalf("history sidebar = %T, want an in-flow catalog without a dismiss overlay", view.Children[0])
 	}
 	content := view.Children[1].(woxwidget.Container)
-	if content.Width != 540 || content.Padding.Left != 10 {
+	if content.Width != 540 || content.Child.(woxwidget.Align).Horizontal != 0.5 {
 		t.Fatalf("history content = width %.0f padding %+v, want 540-wide pushed content", content.Width, content.Padding)
 	}
 }
@@ -317,12 +317,12 @@ func TestChatPreviewKeepsHistoryWhileCommandOverlayIsOpen(t *testing.T) {
 	}
 }
 
-func TestDedicatedChatPickerFollowsCenteredComposer(t *testing.T) {
+func TestChatPickerFollowsCenteredComposer(t *testing.T) {
 	for _, sidebar := range []bool{false, true} {
 		props := ChatPreviewProps{
-			Dedicated: true, Width: 1400, Height: 600, Key: "dedicated",
-			Messages: ChatMessagesProps{Width: 760, Height: 480},
-			Input:    ChatInputProps{Width: 760, Height: ChatComposerHeight(0)},
+			Width: 1400, Height: 600, Key: "dedicated",
+			Messages: ChatMessagesProps{Width: 680, Height: 480},
+			Input:    ChatInputProps{Width: 700, Height: ChatComposerHeight(0)},
 			Catalog:  &ChatCatalogProps{Width: 560, Height: 80, Picker: true},
 		}
 		if sidebar {
@@ -334,9 +334,9 @@ func TestDedicatedChatPickerFollowsCenteredComposer(t *testing.T) {
 		} else {
 			stack = ChatPreview(props).(woxwidget.Stack)
 		}
-		want := float32(320)
+		want := float32(350)
 		if sidebar {
-			want = 200
+			want = 230
 		}
 		if got := stack.Children[len(stack.Children)-1].Left; got != want {
 			t.Fatalf("sidebar=%v: picker left=%v, want %v", sidebar, got, want)
@@ -384,12 +384,12 @@ func TestChatHistoryUsesInsetRoundedPanel(t *testing.T) {
 		t.Fatalf("floating sidebar position = %+v", drawer.Children)
 	}
 	panel := drawer.Children[0].Child.(woxwidget.Container)
-	if panel.Width != 224 || panel.Height != 576 || panel.Radius != 12 || panel.Color.A == 0 || panel.BorderWidth != 1 || panel.BorderColor.A == 0 {
-		t.Fatalf("floating sidebar surface = %+v", panel)
+	if panel.Width != 224 || panel.Height != 572 || panel.Radius != 12 || panel.Color.A == 0 || panel.BorderWidth != 1 || panel.BorderColor.A == 0 {
+		t.Fatalf("floating sidebar surface size = %.0f x %.0f", panel.Width, panel.Height)
 	}
 	scroll := panel.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
-	if scroll.Width != 208 || scroll.Height != 552 || scroll.ContentHeight != 900 {
-		t.Fatalf("floating sidebar scroll geometry = %+v", scroll)
+	if scroll.Width != 208 || scroll.Height != 548 || scroll.ContentHeight != 900 {
+		t.Fatalf("floating sidebar scroll geometry = %.0f x %.0f, content height %.0f", scroll.Width, scroll.Height, scroll.ContentHeight)
 	}
 }
 
@@ -991,27 +991,32 @@ func TestChatFileAndImageAttachmentsUseCompactTiles(t *testing.T) {
 	folder := ChatAttachmentProps{ID: "folder", Kind: "folder", Label: "project", Text: "/original/dir", Image: &woxui.Image{Width: 24, Height: 24}}
 	image := ChatAttachmentProps{ID: "image", Kind: "image", Label: "snapshot.png", Text: "Image", Image: &woxui.Image{Width: 400, Height: 100}}
 	for _, sent := range []bool{false, true} {
-		fileView := chatAttachmentCard(file, 400, theme, "Remove", nil, sent, 0).(woxwidget.Semantics)
+		fileView := chatAttachmentRow{theme: theme, sent: sent}.tile(file)
 		fileTile := fileView.Child.(woxwidget.Stack)
-		if fileTile.Width != chatAttachmentTileSize || fileTile.Height != chatAttachmentTileSize || fileView.Label != file.Label+": "+file.Text {
+		if fileTile.Width != chatFileWidth || fileTile.Height != chatFileHeight || fileView.Label != file.Label+": "+file.Text {
 			t.Fatalf("file tile = %#v", fileView)
 		}
-		fileIcon := fileTile.Children[0].Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Image)
+		fileIcon := fileTile.Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
 		if fileIcon.Fit != woxwidget.ImageFitContain || fileIcon.Width != chatAttachmentTileIconSize {
 			t.Fatal("file icons must stay contained inside the tile")
 		}
-		folderView := chatAttachmentCard(folder, 400, theme, "Remove", nil, sent, 0).(woxwidget.Semantics)
-		if folderView.Child.(woxwidget.Stack).Width != chatAttachmentTileSize || folderView.Label != folder.Label+": "+folder.Text {
+		folderView := chatAttachmentRow{theme: theme, sent: sent}.tile(folder)
+		if folderView.Child.(woxwidget.Stack).Width != chatFileWidth || folderView.Label != folder.Label+": "+folder.Text {
 			t.Fatalf("folder tile = %#v", folderView)
 		}
 
-		imageView := chatAttachmentCard(image, 180, theme, "Remove", nil, sent, 0).(woxwidget.Semantics)
+		imageView := chatAttachmentRow{theme: theme, sent: sent}.tile(image)
+		pending := image
+		pending.Image = nil
+		if chatAttachmentSize(pending, 1) != chatAttachmentSize(image, 1) {
+			t.Fatal("image decoding must not change scroll geometry")
+		}
 		thumbnail := imageView.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image)
 		if thumbnail.Fit != woxwidget.ImageFitCover || thumbnail.Width != chatAttachmentTileSize || thumbnail.Height != chatAttachmentTileSize {
 			t.Fatalf("image tile = %#v", thumbnail)
 		}
 	}
-	dismissed := chatAttachmentCard(file, 400, theme, "Remove file", func() {}, false, 0).(woxwidget.Semantics)
+	dismissed := chatAttachmentRow{theme: theme, dismissLabel: "Remove file", dismiss: func(string) {}}.tile(file)
 	dismiss := dismissed.Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
 	if dismiss.ID != "chat-attachment-dismiss-file" || dismiss.Width != chatAttachmentTileDismissSize || dismiss.Background != chatAttachmentTileDismissBackground(theme) || dismiss.HoverBackground != chatIconHoverBackground(theme) || dismiss.HoverBackground.A == 0 {
 		t.Fatalf("attachment dismiss = %#v, want compact overlay hover", dismiss)
@@ -1030,10 +1035,10 @@ func TestChatFileAndImageAttachmentsUseCompactTiles(t *testing.T) {
 		t.Fatal("many file tiles should use one strip above the editor")
 	}
 	strip := card.Children[0].(woxwidget.Container)
-	if strip.Height != chatComposerAttachmentStripHeight {
-		t.Fatalf("tile strip height = %.0f, want %.0f", strip.Height, chatComposerAttachmentStripHeight)
+	if strip.Height != chatComposerAttachmentInset+chatFileHeight+chatAttachmentBottomGap {
+		t.Fatalf("tile strip height = %.0f, want %.0f", strip.Height, chatComposerAttachmentInset+chatFileHeight+chatAttachmentBottomGap)
 	}
-	if _, ok := strip.Child.(woxwidget.Stateful); !ok {
+	if _, ok := strip.Child.(woxwidget.Flex).Children[0].(woxwidget.Stateful); !ok {
 		t.Fatal("overflowing tiles must own retained horizontal scroll state")
 	}
 
@@ -1049,10 +1054,10 @@ func TestChatFileAndImageAttachmentsUseCompactTiles(t *testing.T) {
 	oneTile.Attachments = []ChatAttachmentProps{file}
 	twoTiles := plain
 	twoTiles.Attachments = []ChatAttachmentProps{file, image}
-	if chatMessageHeight(oneTile)-chatMessageHeight(plain) != chatAttachmentTileSize+3 {
-		t.Fatal("sent file tiles must use the compact square height")
+	if chatMessageHeight(oneTile)-chatMessageHeight(plain) != chatFileHeight+chatAttachmentBottomGap+3 {
+		t.Fatal("sent file tiles must use the compact file height")
 	}
-	if chatMessageHeight(twoTiles) != chatMessageHeight(oneTile) {
+	if chatMessageHeight(twoTiles) != chatMessageHeight(plain)+chatAttachmentTileSize+chatAttachmentBottomGap+3 {
 		t.Fatal("multiple sent file tiles must share one row")
 	}
 }
@@ -1139,6 +1144,54 @@ func TestChatInputCapabilityLayout(t *testing.T) {
 					t.Fatal("context button or validation message lost")
 				}
 			}
+		}
+	}
+}
+
+func TestChatAttachmentsScrollToLastFileAndRevealFullPath(t *testing.T) {
+	files := []ChatAttachmentProps{}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		files = append(files, ChatAttachmentProps{Kind: "file", ID: id, Label: id + ".pdf", TypeLabel: "PDF", Text: "/example/" + id + ".pdf"})
+	}
+	for _, sent := range []bool{false, true} {
+		row := chatAttachmentRow{width: 400, key: "test", sent: sent}
+		if !sent {
+			row.dismiss = func(string) {}
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return row.build(files) })
+		host.AttachServices(terminalPreviewHostServices{})
+		defer host.Dispose()
+		frame := func() {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 100}, PixelSize: woxui.PixelSize{Width: 400, Height: 100}, Scale: 1})
+		}
+		frame()
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 100, Y: 20}, Scroll: woxui.Point{X: -2000}})
+		frame()
+		target := woxwidget.Key("chat-file-test-h/trigger")
+		last, ok := host.BoundsForKey(target)
+		if !ok || last.X < 0 || last.Width != chatFileWidth || last.X+last.Width > 400 {
+			t.Fatalf("last attachment out of view: %+v", last)
+		}
+		if !host.RequestFocus(target) {
+			t.Fatal("filename cannot receive keyboard focus")
+		}
+		frame()
+		if !host.HasOverlay() || host.HasInteractiveOverlay() {
+			t.Fatal("file focus must show a non-interactive hint")
+		}
+		hint := ""
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "chat-file-test-h/hint" {
+				hint = node.Label
+			}
+		}
+		if hint != "h.pdf\n/example/h.pdf" {
+			t.Fatalf("file hint = %q", hint)
+		}
+		host.ClearFocus()
+		frame()
+		if host.HasOverlay() {
+			t.Fatal("attachment hint remained open after blur")
 		}
 	}
 }

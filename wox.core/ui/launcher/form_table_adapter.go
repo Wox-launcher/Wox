@@ -939,12 +939,19 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 			}
 		},
 		OnSelectionChanged: func(selection woxui.TextSelection) {
-			if state := c.activeFormTableEditor(); state != nil && state.rowForm != nil && state.rowForm.focused == index && state.rowForm.editor != nil {
-				state.rowForm.editor.SetSelection(selection.Anchor, selection.Focus)
-				if formTableQueryVariableKindForField(state, index) != "" {
-					c.snapFormTableQueryVariableSelection()
-					c.updateFormTableQueryVariableTrigger(index)
-				}
+			state := c.activeFormTableEditor()
+			if state == nil || state.rowForm == nil || state.rowForm.focused != index || state.rowForm.editor == nil {
+				return
+			}
+			// The focused field already owns the row editor. Echoing its selection
+			// back through SetSelection cancels marked text on every IME update.
+			editor := state.rowForm.editor
+			if editor != controller {
+				editor.SetSelection(selection.Anchor, selection.Focus)
+			}
+			if formTableQueryVariableKindForField(state, index) != "" && editor.State().Composition == "" {
+				c.snapFormTableQueryVariableSelection()
+				c.updateFormTableQueryVariableTrigger(index)
 			}
 		},
 		OnKey: callbacks.onKey,

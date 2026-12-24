@@ -93,7 +93,7 @@ func TestInspectPreviewFileUsesNativeMedia(t *testing.T) {
 		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got := inspectPreviewFile(path, extension, false)
+		got := inspectPreviewFile(t.Context(), path, extension, false)
 		if want == filePDF && !pdfpreview.Available() {
 			if got.Kind != filePreviewOpenOnly {
 				t.Fatalf("missing PDF renderer: %+v", got)
@@ -107,7 +107,7 @@ func TestInspectPreviewFileUsesNativeMedia(t *testing.T) {
 }
 
 func TestInspectPreviewFileKeepsMissingMP4AsError(t *testing.T) {
-	content := inspectPreviewFile(filepath.Join(t.TempDir(), "missing.mp4"), ".mp4", false)
+	content := inspectPreviewFile(t.Context(), filepath.Join(t.TempDir(), "missing.mp4"), ".mp4", false)
 	if content.Kind != "error" {
 		t.Fatalf("missing MP4 preview kind = %q, want error", content.Kind)
 	}
@@ -143,7 +143,7 @@ func TestOfficeDocumentPreviewAvailability(t *testing.T) {
 		if runtime.GOOS == "linux" {
 			want = filePreviewOpenOnly
 		}
-		actual := inspectPreviewFile(path, ".docx", tc.force)
+		actual := inspectPreviewFile(t.Context(), path, ".docx", tc.force)
 		if actual.Kind != want || actual.Path != path || actual.Size != tc.size || actual.Text != "" {
 			t.Fatalf("unexpected inspected file: %+v, want %s", actual, want)
 		}
@@ -216,7 +216,7 @@ func TestInspectPreviewFileAutomaticallyBoundsLargeText(t *testing.T) {
 	for _, extension := range []string{".js", ".txt", ".md"} {
 		t.Run(extension, func(t *testing.T) {
 			filePath := writeSizedPreviewFile(t, "large"+extension, 6*1024*1024, 'a')
-			content := inspectPreviewFile(filePath, extension, false)
+			content := inspectPreviewFile(t.Context(), filePath, extension, false)
 			want := map[string]filePreviewKind{".js": "code", ".txt": "text", ".md": "markdown"}[extension]
 			if content.Kind != want || !strings.Contains(content.Text, "aaa") {
 				t.Fatalf("automatic preview = kind %q, want %q with contents", content.Kind, want)
@@ -236,7 +236,7 @@ func TestInspectPreviewCodeKeepsSourceAndFallsBackForPlainText(t *testing.T) {
 			if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 				t.Fatal(err)
 			}
-			content := inspectPreviewFile(path, filepath.Ext(path), false)
+			content := inspectPreviewFile(t.Context(), path, filepath.Ext(path), false)
 			want := filePreviewCode
 			if name == "notes.txt" || name == "file.unknown" {
 				want = "text"
@@ -297,7 +297,7 @@ func TestBoundFilePreviewTextStopsAtLineBudget(t *testing.T) {
 
 func TestInspectPreviewFileStillAutoloadsSmallText(t *testing.T) {
 	filePath := writeSizedPreviewFile(t, "notes.txt", 32, 'b')
-	content := inspectPreviewFile(filePath, ".txt", false)
+	content := inspectPreviewFile(t.Context(), filePath, ".txt", false)
 	if content.Kind != "text" || !strings.Contains(content.Text, "bbb") {
 		t.Fatalf("small text preview = kind %q text %q, want autoloaded text", content.Kind, content.Text)
 	}
@@ -305,7 +305,7 @@ func TestInspectPreviewFileStillAutoloadsSmallText(t *testing.T) {
 
 func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
 	filePath := writeSizedPreviewFile(t, "manual.pdf", officePreviewManualLoadBytes+1, '%')
-	content := inspectPreviewFile(filePath, ".pdf", false)
+	content := inspectPreviewFile(t.Context(), filePath, ".pdf", false)
 	if !pdfpreview.Available() {
 		if content.Kind != filePreviewOpenOnly {
 			t.Fatalf("PDF without a renderer must open directly: %+v", content)
@@ -316,7 +316,7 @@ func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
 		t.Fatalf("large PDF preview kind = %q, want large", content.Kind)
 	}
 
-	loaded := inspectPreviewFile(filePath, ".pdf", true)
+	loaded := inspectPreviewFile(t.Context(), filePath, ".pdf", true)
 	if loaded.Kind != "media" || loaded.MediaKind != filePDF {
 		t.Fatalf("requested PDF preview kind = %q, want native PDF", loaded.Kind)
 	}
@@ -487,7 +487,7 @@ func TestInspectPreviewFilePreservesUTF8AndMarkdown(t *testing.T) {
 			if err := os.WriteFile(path, []byte(test.source), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			content := inspectPreviewFile(path, filepath.Ext(path), false)
+			content := inspectPreviewFile(t.Context(), path, filepath.Ext(path), false)
 			if content.Kind != test.kind || content.Limited != test.limited || !utf8.ValidString(content.Text) {
 				t.Fatalf("kind=%s limited=%v, want %s limited=%v", content.Kind, content.Limited, test.kind, test.limited)
 			}
@@ -521,8 +521,8 @@ func TestPreviewBodyTagsIncludeFullPathTagForFilesAndFolders(t *testing.T) {
 			},
 		},
 	})
-	app.filePreview.filePreviews[codePath] = inspectPreviewFile(codePath, ".go", false)
-	app.filePreview.filePreviews[subDir] = inspectPreviewFile(subDir, "", false)
+	app.filePreview.filePreviews[codePath] = inspectPreviewFile(t.Context(), codePath, ".go", false)
+	app.filePreview.filePreviews[subDir] = inspectPreviewFile(t.Context(), subDir, "", false)
 	missingPath := filepath.Join(dir, "missing.txt")
 
 	assertLastPathTag := func(name string, tags []previewTag, wantPath string) {
@@ -542,7 +542,7 @@ func TestPreviewBodyTagsIncludeFullPathTagForFilesAndFolders(t *testing.T) {
 	assertLastPathTag("folder", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: subDir}), subDir)
 
 	errDir := filepath.Join(dir, "unreadable")
-	app.filePreview.filePreviews[errDir] = filePreviewContent{Kind: "folder", Path: errDir, Folder: folderPreviewContent{Path: errDir, Error: "permission denied"}}
+	app.filePreview.filePreviews[errDir] = filePreviewContent{Kind: "folder", Path: errDir, Folder: folderPreviewContent{Error: "permission denied"}}
 	errTags := app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: errDir})
 	if len(errTags) != 1 {
 		t.Fatalf("unreadable folder tags = %#v, want only the path tag", errTags)

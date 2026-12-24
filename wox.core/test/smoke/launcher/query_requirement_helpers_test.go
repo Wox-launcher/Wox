@@ -18,9 +18,10 @@ import (
 )
 
 const (
-	queryRequirementFieldID = "requirement-form-field-0"
-	queryRequirementSaveID  = "requirement-form-save"
-	queryRequirementErrorID = "requirement-form-field-0-error"
+	queryRequirementFieldID     = "requirement-form-field-0"
+	queryRequirementConfigureID = "toolbar-action-requirement-form-configure"
+	queryRequirementSaveID      = "toolbar-action-requirement-form-save"
+	queryRequirementErrorID     = "requirement-form-field-0-error"
 )
 
 // writeQueryRequirementPlugin installs one single-file Python plugin used by query-requirement cases.
@@ -220,10 +221,34 @@ func queryRequirementErrorAutomationID(index int) string {
 	return queryRequirementFieldAutomationID(index) + "-error"
 }
 
-// fillQueryRequirementField commits one setup-form textbox without saving.
-func fillQueryRequirementField(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID, value string) {
+// waitForRequirementFocus checks that the actual editor and the toolbar agree about focus.
+func waitForRequirementFocus(t *testing.T, ctx context.Context, client *automationdriver.Client, fieldID string) {
 	t.Helper()
-	if err := client.Perform(ctx, fieldID, woxui.AccessibilityActionSetValue, value); err != nil {
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		field, found := automationdriver.Find(snapshot, fieldID)
+		_, save := automationdriver.Find(snapshot, queryRequirementSaveID)
+		_, invalid := automationdriver.Find(snapshot, queryRequirementErrorID)
+		return found && field.Focused && save && !invalid
+	}); err != nil {
+		t.Fatalf("expected focus on %s and Save without premature validation: %v", fieldID, err)
+	}
+}
+
+// Enter through the toolbar and type through the focused editor so a broken Tab path cannot pass.
+func fillQueryRequirementField(t *testing.T, ctx context.Context, client *automationdriver.Client, index int, value string) {
+	t.Helper()
+	if err := client.Perform(ctx, queryRequirementConfigureID, woxui.AccessibilityActionActivate, ""); err != nil {
+		t.Fatalf("start editing query requirement settings: %v", err)
+	}
+	waitForRequirementFocus(t, ctx, client, queryRequirementFieldID)
+	for i := 1; i <= index; i++ {
+		if err := client.PressKey(ctx, woxui.KeyTab, 0); err != nil {
+			t.Fatalf("tab to field %d: %v", i, err)
+		}
+		waitForRequirementFocus(t, ctx, client, queryRequirementFieldAutomationID(i))
+	}
+	fieldID := queryRequirementFieldAutomationID(index)
+	if err := client.EnterText(ctx, value); err != nil {
 		t.Fatalf("enter query requirement value on %s: %v", fieldID, err)
 	}
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
@@ -306,23 +331,24 @@ func waitForQueryRequirementRefresh(t *testing.T, ctx context.Context, client *a
 // fillAndSaveQueryRequirementField commits one required text field through the setup form save action.
 func fillAndSaveQueryRequirementField(t *testing.T, ctx context.Context, client *automationdriver.Client, value string) {
 	t.Helper()
-	fillQueryRequirementField(t, ctx, client, queryRequirementFieldID, value)
+	fillQueryRequirementField(t, ctx, client, 0, value)
 	saveQueryRequirementForm(t, ctx, client)
 }
 
 func queryRequirementFormVisible(snapshot woxwidget.AutomationSnapshot) bool {
 	results, resultsFound := automationdriver.Find(snapshot, "launcher.results")
 	_, fieldFound := automationdriver.Find(snapshot, queryRequirementFieldID)
+	_, configureFound := automationdriver.Find(snapshot, queryRequirementConfigureID)
 	_, saveFound := automationdriver.Find(snapshot, queryRequirementSaveID)
-	return resultsFound && results.Value == "complete" && fieldFound && saveFound
+	return resultsFound && results.Value == "complete" && fieldFound && configureFound != saveFound
 }
 
 func queryRequirementResultVisible(snapshot woxwidget.AutomationSnapshot, title string) bool {
 	results, resultsFound := automationdriver.Find(snapshot, "launcher.results")
-	_, formFound := automationdriver.Find(snapshot, queryRequirementSaveID)
+	_, formFound := automationdriver.Find(snapshot, queryRequirementFieldID)
 	return resultsFound && results.Value == "complete" && !formFound && smoke.HasLauncherResultLabel(snapshot, title)
 }
 
 func describeQueryRequirementSnapshot(snapshot woxwidget.AutomationSnapshot) string {
-	return automationdriver.DescribeNodes(snapshot, "launcher.results", queryRequirementFieldID, queryRequirementFieldAutomationID(1), queryRequirementSaveID, queryRequirementErrorID, queryRequirementErrorAutomationID(1), "launcher.query.input")
+	return automationdriver.DescribeNodes(snapshot, "launcher.results", queryRequirementFieldID, queryRequirementFieldAutomationID(1), queryRequirementConfigureID, queryRequirementSaveID, queryRequirementErrorID, queryRequirementErrorAutomationID(1), "launcher.query.input")
 }

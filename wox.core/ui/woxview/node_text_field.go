@@ -3,7 +3,6 @@ package woxview
 import (
 	"errors"
 	"reflect"
-	"runtime"
 	"slices"
 
 	component "wox/ui/launcher/component"
@@ -186,11 +185,7 @@ func (s *textFieldState) Build(_ widget.StateContext, value any) widget.Widget {
 			},
 			OnKey: func(event woxui.KeyEvent) bool {
 				// Multiline fields reserve plain Enter for a newline.
-				modifier := woxui.KeyModifierControl
-				if runtime.GOOS == "darwin" {
-					modifier = woxui.KeyModifierMeta
-				}
-				if props.Disabled || !event.Down || event.Key != woxui.KeyEnter || (maxLines > 1 && event.Modifiers&modifier == 0) {
+				if props.Disabled || !event.Down || event.Composing || event.Key != woxui.KeyEnter || (maxLines > 1 && !event.Modifiers.HasPrimary()) {
 					return false
 				}
 				if config.onSubmit != nil {

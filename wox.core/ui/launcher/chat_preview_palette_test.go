@@ -743,7 +743,11 @@ func TestHistoryDrawerLeavesComposerKeysToTheEditor(t *testing.T) {
 			t.Fatalf("history drawer intercepted composer key %+v", event)
 		}
 	}
-	// Empty-submit validation proves Enter reached send rather than history activation.
+	// Blank Enter is consumed quietly. A nonempty draft must still reach model validation.
+	if !app.chat.onChatPreviewKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || app.chat.chatPreview.error != "" || app.chat.chatPreview.panel != "history" {
+		t.Fatal("empty Enter activated history or surfaced a validation error")
+	}
+	app.chat.chatPreview.editor.SetText("test", false)
 	if !app.chat.onChatPreviewKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || app.chat.chatPreview.error == "" {
 		t.Fatal("Enter did not reach composer submission")
 	}

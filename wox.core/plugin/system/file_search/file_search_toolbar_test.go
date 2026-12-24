@@ -191,3 +191,15 @@ func TestFileIndexErrorActionsPreserveOriginalDetails(t *testing.T) {
 		t.Fatalf("unscoped index error = %+v, found %v", msg, found)
 	}
 }
+
+// TestFileSearchFolderPreviewVisibility keeps search previews aligned with the index preference.
+func TestFileSearchFolderPreviewVisibility(t *testing.T) {
+	item := filesearch.SearchResult{Path: t.TempDir(), Name: "folder", IsDir: true}
+	for _, skip := range []string{"", "true", "false"} {
+		c := &FileSearchPlugin{api: fileSearchSettingAPI{settings: map[string]string{fileSkipHiddenFilesSettingKey: skip}}}
+		results := c.materializeFileSearchResults(t.Context(), plugin.Query{}, []filesearch.SearchResult{item}, false, &fileSearchQueryDiagnostics{})
+		if len(results) != 1 || results[0].Preview.ShowHiddenFiles != (skip == "false") {
+			t.Fatalf("folder preview visibility for skipHiddenFiles=%q", skip)
+		}
+	}
+}

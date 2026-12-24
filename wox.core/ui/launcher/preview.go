@@ -31,7 +31,7 @@ type previewListItem struct {
 func (p queryPreview) equalContent(other queryPreview) bool {
 	return p.PreviewType == other.PreviewType && p.PreviewData == other.PreviewData &&
 		p.PreviewOverlayData == other.PreviewOverlayData && p.WoxViewID == other.WoxViewID &&
-		p.DefaultHidden == other.DefaultHidden && p.FallbackText == other.FallbackText &&
+		p.DefaultHidden == other.DefaultHidden && p.showHiddenFiles == other.showHiddenFiles && p.FallbackText == other.FallbackText &&
 		p.ScrollPosition == other.ScrollPosition && slices.Equal(p.PreviewTags, other.PreviewTags) &&
 		maps.Equal(p.PreviewProperties, other.PreviewProperties)
 }

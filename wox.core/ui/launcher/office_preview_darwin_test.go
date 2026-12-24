@@ -11,7 +11,7 @@ import (
 // Quick Look owns the full viewport and scrollbars. Keyboard paging stays with the selected result.
 func TestOfficePreviewQuickLookControls(t *testing.T) {
 	path := writeSizedPreviewFile(t, "预览 #1.docx", 2048, 'x')
-	file := inspectPreviewFile(path, ".docx", false)
+	file := inspectPreviewFile(t.Context(), path, ".docx", false)
 	app := bindTestApp(&App{
 		lifecycleCtx: t.Context(),
 		filePreview:  filePreviewController{filePreviews: map[string]filePreviewContent{path: file}},

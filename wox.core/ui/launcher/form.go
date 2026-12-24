@@ -218,6 +218,9 @@ func handleFormEditorKey(editor formEditingController, definition formDefinition
 }
 
 func formDefinitionFocusable(definition formDefinition) bool {
+	if definition.readOnly {
+		return false
+	}
 	return formDefinitionTextEditable(definition) || definition.Type == "checkbox" || definition.Type == "select" || definition.Type == "selectAIModel" || definition.Type == "hotkey" || definition.Type == "app" || definition.Type == "table" || definition.Type == "ocrModel" || definition.Type == "fileIndexService"
 }
 

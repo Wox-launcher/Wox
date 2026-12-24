@@ -964,6 +964,11 @@ func TestQueryHotkeyVariablePickerEnterUsesFocusedHost(t *testing.T) {
 	if !host.HasFocus(queryKey) {
 		t.Fatal("opening the variable picker after an already-focused frame should preserve query-field focus")
 	}
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose, Text: "ni"})
+	if host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Composing: true}) || fields.editor.State().Composition != "ni" {
+		t.Fatal("the variable picker must not intercept candidate confirmation")
+	}
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose})
 	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Composing: true}) {
 		t.Fatal("Enter should be handled by the variable picker")
 	}
@@ -1077,9 +1082,10 @@ func TestQueryHotkeyOptionalMaxResultCountZeroIsValid(t *testing.T) {
 	}
 }
 
-func TestPluginTriggerKeywordRowAcceptsTextInput(t *testing.T) {
-	definition := pluginTriggerKeywordDefinition()
-	target := newFormFieldsState([]formDefinition{definition}, map[string]string{"TriggerKeywords": "[]"}, true)
+// Mount the real row editor so key events pass through the focused field and the settings window.
+func newPluginTableRowEditor(t *testing.T, definition formDefinition) (*App, *woxwidget.Host, woxui.FrameInfo) {
+	t.Helper()
+	target := newFormFieldsState([]formDefinition{definition}, map[string]string{definition.Value.Key: "[]"}, true)
 	deps := CommonDeps{}
 	plugins := newPluginSettingsController(deps)
 	plugins.SetForm(&pluginSettingsFormState{formFieldsState: target})
@@ -1098,11 +1104,69 @@ func TestPluginTriggerKeywordRowAcceptsTextInput(t *testing.T) {
 		return app.formTables.buildFormTableOverlay(snapshotFormTableEditorLocked(app.formTables.settingsEditor), settingsPalette(), 800, 600, 1)
 	})
 	host.AttachServices(formTableHostServices{})
+	t.Cleanup(host.Dispose)
 	app.settingsWindow.host = host
 	displayList := woxui.DisplayList{}
 	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 600}, PixelSize: woxui.PixelSize{Width: 800, Height: 600}, Scale: 1}
 	host.Frame(&displayList, frame)
 	host.Frame(&displayList, frame)
+	return app, host, frame
+}
+
+func TestPluginTriggerKeywordEnterValidatesAndSavesOnce(t *testing.T) {
+	app, host, frame := newPluginTableRowEditor(t, pluginTriggerKeywordDefinition())
+	app.pluginSettings.SetPlugins([]pluginSettingsPlugin{{ID: "color", Name: "Color", TriggerKeywords: []string{"color"}}})
+	saves := 0
+	app.formTables.submitPluginSettings = func() { saves++ }
+	editor := app.formTables.settingsEditor
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose, Text: "co"})
+	app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Composing: true})
+	if saves != 0 || len(editor.fieldErrors) > 0 || editor.rowForm.editor.State().Composition != "co" {
+		t.Fatal("candidate confirmation must stay with the IME")
+	}
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "color"})
+	enter := woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}
+	app.settingsWindow.onKey(enter)
+	if saves != 0 || app.formTables.settingsEditor != editor || editor.fieldErrors["keyword"] == "" {
+		t.Fatal("Enter should show a conflicting keyword inline and keep the draft open")
+	}
+	host.Frame(&woxui.DisplayList{}, frame)
+	editor.rowForm.editor.SelectAll()
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "聊天"})
+	app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Repeat: true})
+	if saves != 0 || app.formTables.settingsEditor != editor {
+		t.Fatal("a repeated Enter must not save the draft")
+	}
+	if !app.settingsWindow.onKey(enter) || saves != 1 || app.formTables.settingsEditor != nil {
+		t.Fatalf("Enter should close the row and submit once, got %d submissions", saves)
+	}
+	keywords, err := decodePluginTriggerKeywordRows(app.pluginSettings.Form().values["TriggerKeywords"])
+	if err != nil || len(keywords) != 1 || keywords[0] != "聊天" {
+		t.Fatalf("saved keywords = %v, error = %v", keywords, err)
+	}
+}
+
+func TestFormTableMultilineEnterInsertsNewline(t *testing.T) {
+	definition := formDefinition{Type: "table", Value: formDefinitionValue{
+		Key: "Notes", Columns: []formTableColumn{{Key: "note", Type: "text", TextMaxLines: 3}},
+	}}
+	app, host, _ := newPluginTableRowEditor(t, definition)
+	saves := 0
+	app.formTables.submitPluginSettings = func() { saves++ }
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "a"})
+	app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "b"})
+	if saves != 0 || app.formTables.settingsEditor.rowForm.values["note"] != "a\nb" {
+		t.Fatal("plain Enter should insert a newline without saving")
+	}
+	app.settingsWindow.onKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Modifiers: woxui.KeyModifierMeta | woxui.KeyModifierControl})
+	if saves != 1 {
+		t.Fatalf("primary+Enter submitted %d times, want once", saves)
+	}
+}
+
+func TestPluginTriggerKeywordRowAcceptsTextInput(t *testing.T) {
+	app, host, frame := newPluginTableRowEditor(t, pluginTriggerKeywordDefinition())
 
 	key := woxui.KeyEvent{Key: "c", Down: true}
 	if host.Key(key) {
@@ -1111,6 +1175,21 @@ func TestPluginTriggerKeywordRowAcceptsTextInput(t *testing.T) {
 	if app.onSettingsWindowKey(key) {
 		t.Fatal("settings window should not route a table editor key to the underlying plugin form")
 	}
+	row := app.formTables.settingsEditor.rowForm
+	for _, marked := range []string{"n", "ni", "nihao"} {
+		if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose, Text: marked}) {
+			t.Fatal("trigger keyword input did not handle IME composition")
+		}
+		host.Frame(&woxui.DisplayList{}, frame)
+		if got := row.editor.State().Composition; got != marked || row.values["keyword"] != "" {
+			t.Fatalf("composition = %q, committed keyword = %q, want %q still composing", got, row.values["keyword"], marked)
+		}
+	}
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "你好"})
+	if state := row.editor.State(); state.Composition != "" || row.values["keyword"] != "你好" {
+		t.Fatalf("committing a candidate should replace the composition: %+v", state)
+	}
+	row.editor.SelectAll()
 	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "chat"}) {
 		t.Fatal("trigger keyword input did not handle committed text")
 	}

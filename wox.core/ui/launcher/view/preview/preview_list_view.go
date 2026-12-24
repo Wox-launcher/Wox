@@ -25,11 +25,17 @@ type PreviewListItem struct {
 
 // PreviewListProps contains the rows rendered by a list preview.
 type PreviewListProps struct {
-	ID        string
-	Width     float32
-	Height    float32
-	Items     []PreviewListItem
+	ID     string
+	Width  float32
+	Height float32
+	Items  []PreviewListItem
+	// For long, single-line lists with an icon column, supply Count and ItemAt
+	// instead of Items. Only rows in or near the viewport are requested.
+	Count     int
+	ItemAt    func(int) PreviewListItem
+	Error     string
 	Empty     string
+	EmptyIcon string // Optional monochrome catalog icon above the empty message.
 	Theme     woxcomponent.Theme
 	OnTooltip func(bool, string, woxui.Rect)
 }
@@ -37,41 +43,67 @@ type PreviewListProps struct {
 // PreviewList keeps the complete supplied list reachable in short preview panes.
 func PreviewList(props PreviewListProps) woxwidget.Widget {
 	s := props.Theme.Controls.Scaled
-	if len(props.Items) == 0 {
-		return woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
-			Child: woxwidget.Text{Value: props.Empty, Style: woxui.TextStyle{Size: s(13)}, Color: props.Theme.ResultSubtitle}}
+	count := len(props.Items)
+	if props.ItemAt != nil {
+		count = props.Count
+	}
+	if count == 0 || props.Error != "" {
+		text, color := props.Empty, props.Theme.ResultSubtitle
+		if props.Error != "" {
+			text, color = props.Error, props.Theme.ErrorText
+		}
+		label := woxwidget.TextBlock{Value: text, Style: woxui.TextStyle{Size: s(13)}, Color: color,
+			Width: max(0, props.Width-s(24)), MinLineHeight: s(18), Centered: true, AlignmentY: 0.5}
+		center := woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5, Child: label}
+		size, gap := s(40), s(8)
+		// Give a wrapped message priority over the decorative icon in short panes.
+		if props.Error == "" && props.EmptyIcon != "" && label.Width >= size && props.Height >= size+gap+2*label.MinLineHeight {
+			icon := woxcomponent.IconGlyph(props.EmptyIcon, size, previewColorWithOpacity(color, 0.65))
+			center.Child = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+				Children: []woxwidget.Widget{icon, label}}
+		}
+		return center
 	}
 	padX, padY := s(12), s(8)
 	scroll := woxcomponent.ScrollViewProps{
 		Key: woxwidget.Key("preview-list-" + props.ID), Width: max(0, props.Width-2*padX), Height: max(0, props.Height-2*padY),
 		Theme: props.Theme.Controls, ThumbColor: props.Theme.PreviewPropertyContent, RetainState: true,
 	}
-	heightAt := func(index int) float32 {
-		if props.Items[index].Subtitle != "" {
-			return s(48)
+	rows := woxwidget.LazyList{Key: scroll.Key + "-rows", ItemCount: count}
+	itemAt := props.ItemAt
+	showIcons := itemAt != nil
+	singleHeight, doubleHeight := s(36), s(48)
+	rowHeight := func(item PreviewListItem) float32 {
+		if item.Subtitle != "" {
+			return doubleHeight
 		}
-		return s(36)
+		return singleHeight
 	}
-	showIcons := false
-	for i, item := range props.Items {
-		showIcons = showIcons || item.Icon != nil || item.Loading
-		scroll.ContentHeight += heightAt(i)
+	if itemAt != nil {
+		rows.ItemExtent = singleHeight
+		scroll.ContentHeight = float32(count) * singleHeight
+	} else {
+		itemAt = func(index int) PreviewListItem { return props.Items[index] }
+		rows.ItemExtentAt = func(index int) float32 { return rowHeight(props.Items[index]) }
+		for _, item := range props.Items {
+			showIcons = showIcons || item.Icon != nil || item.Loading
+			scroll.ContentHeight += rowHeight(item)
+		}
 	}
 	scroll.ReserveScrollbarSpace = scroll.ContentHeight > scroll.Height
 	width := scroll.ContentViewportWidth()
-	scroll.Content = woxwidget.LazyList{
-		Key: scroll.Key + "-rows", Width: width, ItemCount: len(props.Items), ItemExtentAt: heightAt,
-		ItemBuilder: func(index int) woxwidget.Widget {
-			return previewListRow(props, index, width, heightAt(index), showIcons)
-		},
+	rows.Width = width
+	rows.ItemBuilder = func(index int) woxwidget.Widget {
+		item := itemAt(index)
+		return previewListRow(props, item, index, width, rowHeight(item), showIcons)
 	}
+	scroll.Content = rows
 	return woxwidget.Container{Width: props.Width, Height: props.Height,
 		Padding: woxwidget.Insets{Left: padX, Right: padX, Top: padY, Bottom: padY}, Child: woxcomponent.WoxScrollView(scroll)}
 }
 
 // previewListRow reserves a consistent column while native icons load, without painting placeholder tiles.
-func previewListRow(props PreviewListProps, index int, width, height float32, showIcons bool) woxwidget.Widget {
-	item := props.Items[index]
+func previewListRow(props PreviewListProps, item PreviewListItem, index int, width, height float32, showIcons bool) woxwidget.Widget {
 	s := props.Theme.Controls.Scaled
 	var icon, tail woxwidget.Widget
 	if showIcons {

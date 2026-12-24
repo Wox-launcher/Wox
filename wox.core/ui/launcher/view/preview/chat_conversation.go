@@ -12,7 +12,8 @@ import (
 // Hosts supply data and actions; pane geometry and the composer toolbar belong here.
 type ChatConversationProps struct {
 	ChatPreviewProps
-	Footer woxwidget.Widget
+	Footer   woxwidget.Widget
+	Question *ChatQuestionProps
 	// PrepareMessages supports cached rich messages and tool rounds in AI Chat.
 	// It runs before building widgets, never inside a cached Boundary.Build.
 	PrepareMessages func(width, height float32) ChatMessagesProps
@@ -31,45 +32,59 @@ func ChatConversation(props ChatConversationProps) woxwidget.Widget {
 	}}
 }
 
+const (
+	chatMaxColumnWidth = float32(700)
+	chatColumnInset    = float32(24)
+	chatMessageEdge    = float32(2)
+)
+
+// chatColumnWidths uses the space left after the history split. The message stack
+// already insets its bubbles, so only the remaining editor padding belongs here.
+func chatColumnWidths(available, scale float32) (composer, messages float32) {
+	// Keep compact panes usable when history is open, then grow the margins from 10 at 540 units to 24 at 680.
+	inset := min(chatColumnInset, max(10, 10+(available-540)/10))
+	composer = max(0, min(available-2*inset, ChatScaledSize(scale, chatMaxColumnWidth)))
+	messages = max(0, composer-2*(chatComposerEditorPaddingX-chatMessageEdge))
+	return composer, messages
+}
+
 // prepareChatConversation measures all common panes in the host window's logical units.
 func prepareChatConversation(props ChatConversationProps) ChatPreviewProps {
 	p := props.ChatPreviewProps
 	if props.Footer != nil {
 		p.Height = max(float32(0), p.Height-40)
 	}
-	width := p.Width
+	available := p.Width
 	if p.History != nil {
-		width -= p.History.Width
+		available = max(0, available-p.History.Width)
 	}
+	width, messageWidth := available, available
 	if !p.FlushHorizontal {
-		width -= 20
-	}
-	width = max(float32(0), width)
-	if p.Dedicated {
-		width = min(width, ChatScaledSize(p.Input.DensityScale, 760))
-		if p.Question != nil {
-			question := *p.Question
-			question.Width = width
-			p.Question = &question
-		}
+		width, messageWidth = chatColumnWidths(available, p.Input.DensityScale)
 	}
 	p.Input.Width = width
-	p.Input.Height = chatComposerHeightForAttachments(p.Input.Attachments, chatComposerVisibleLines(p.Input.Editing.Text, width, p.Input.Window, p.Input.RichRuns, p.Input.DensityScale), p.Input.DensityScale) + ChatProjectToolbarExtra(p.Input, width) + chatStatusHeight(p.Input)
-	height := max(float32(0), p.Height-14-p.Input.Height)
+	padding := p.contentPadding()
+	height := p.Height - padding.Top - padding.Bottom
 	if p.Header != nil {
 		height -= p.Header.Height
 	}
-	if p.Question != nil {
-		height -= p.Question.Height
-	}
 	height = max(float32(0), height)
+	if props.Question != nil {
+		// Only the active editor participates in layout and IME focus. The host retains the draft.
+		var panelHeight float32
+		p.questionPanel, panelHeight = chatQuestionPanel(*props.Question, width, height, p.Input)
+		height = max(float32(0), height-panelHeight)
+	} else {
+		p.Input.Height = chatComposerHeightForAttachments(p.Input.Attachments, chatComposerVisibleLines(p.Input.Editing.Text, width, p.Input.Window, p.Input.RichRuns, p.Input.DensityScale), p.Input.DensityScale) + ChatProjectToolbarExtra(p.Input, width) + chatStatusHeight(p.Input)
+		height = max(float32(0), height-p.Input.Height)
+	}
 	if props.PrepareMessages != nil {
-		p.Messages = props.PrepareMessages(width, height)
+		p.Messages = props.PrepareMessages(messageWidth, height)
 	} else {
 		// Copy before measuring: callers may retain their message snapshots across frames.
 		p.Messages.Messages = append([]ChatMessageProps(nil), p.Messages.Messages...)
 		for i := range p.Messages.Messages {
-			p.Messages.Messages[i] = MeasureChatMessage(p.Messages.Messages[i], p.Input.Window, width, nil)
+			p.Messages.Messages[i] = MeasureChatMessage(p.Messages.Messages[i], p.Input.Window, messageWidth, nil)
 		}
 		p.Messages.ContentHeight, p.Messages.ExtentRevision = ChatMessagesScrollMetrics(p.Messages.Messages, height-14)
 		style, lineHeight := p.Messages.EmptyTextStyle, p.Messages.EmptyLineHeight
@@ -84,17 +99,21 @@ func prepareChatConversation(props ChatConversationProps) ChatPreviewProps {
 			lineHeight = ChatScaledSize(p.Messages.DensityScale, lineHeight)
 		}
 		p.Messages.EmptyTextStyle, p.Messages.EmptyLineHeight = style, lineHeight
-		p.Messages.EmptyTextWidth = max(float32(0), width-24)
+		p.Messages.EmptyTextWidth = max(float32(0), messageWidth-24)
 		layout := woxwidget.LayoutTextBlock(p.Input.Window, p.Messages.EmptyMessage, style, p.Messages.EmptyTextWidth, 0, lineHeight)
 		p.Messages.EmptyTextHeight, p.Messages.EmptyTextLayout = layout.Size.Height, &layout
 	}
-	p.Messages.Width, p.Messages.Height = width, height
+	p.Messages.Width, p.Messages.Height = messageWidth, height
+	if props.Question != nil {
+		p.Catalog = nil
+		return p
+	}
 	hostKey := p.Input.OnKey
 	p.Input.OnKey = func(event woxui.KeyEvent) bool {
 		if hostKey != nil && hostKey(event) {
 			return true
 		}
-		return ChatComposerKey(event, p.Input.Sending, p.Input.Disabled || p.Input.Importing, p.Input.OnSend, func(delta float32) {
+		return ChatComposerKey(event, p.Input.Sending, p.Input.sendDisabled(), p.Input.OnSend, func(delta float32) {
 			if p.Messages.OnScroll != nil {
 				p.Messages.OnScroll(delta, max(float32(0), p.Messages.ContentHeight-max(float32(0), height-14)))
 			}
@@ -194,9 +213,9 @@ func SubmitChatMessage(text string, accept func(string) bool, clearDraft func())
 // ChatMessageTextWidth is the shared wrapping limit for plain text, reasoning and Markdown.
 func ChatMessageTextWidth(width float32, role string) float32 {
 	if role == "user" {
-		return max(float32(24), (width-4)*.82-24)
+		return max(float32(24), (width-2*chatMessageEdge)*.82-24)
 	}
-	return max(float32(24), width-8)
+	return max(float32(24), width-2*chatMessageEdge-4)
 }
 
 // MeasureChatMessage owns message geometry for every host; layout optionally supplies a cache.
@@ -245,7 +264,14 @@ func MeasureChatMessage(props ChatMessageProps, window *woxui.Window, width floa
 			props.ContentWidth = max(props.ContentWidth, float32(len(props.Images))*82+float32(len(props.Images)-1)*8)
 		}
 		if len(props.Attachments) > 0 {
-			props.ContentWidth = textWidth
+			row := chatAttachmentRowSize(props.Attachments, props.DensityScale)
+			props.ContentWidth = max(props.ContentWidth, row.Width)
+			for _, attachment := range props.Attachments {
+				if !chatAttachmentIsTile(attachment) {
+					props.ContentWidth = textWidth
+					break
+				}
+			}
 		}
 		props.ContentWidth = min(textWidth, props.ContentWidth)
 	}

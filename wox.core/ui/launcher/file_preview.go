@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -65,26 +66,6 @@ type filePreviewContent struct {
 	Limited            bool
 	DisplayLines       int
 	Folder             folderPreviewContent
-}
-
-// folderPreviewContent is a shallow directory peek used by the folder file-preview kind.
-type folderPreviewContent struct {
-	Name        string
-	Path        string
-	Modified    time.Time
-	FolderCount int
-	FileCount   int
-	CountedAll  bool
-	Entries     []folderPreviewEntry
-	Error       string
-}
-
-// folderPreviewEntry is one child shown in the folder preview list.
-type folderPreviewEntry struct {
-	Name    string
-	IsDir   bool
-	Size    int64
-	HasSize bool
 }
 
 // filePreviewFor returns cached file content without starting I/O from the frame builder.
@@ -237,9 +218,14 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 	if a.isDestroyed() {
 		return
 	}
-	content := inspectPreviewFile(path, extension, forceLoad)
+	content := inspectPreviewFile(a.lifecycleCtx, path, extension, forceLoad)
 	if err := a.runOnUI("apply file preview", func() {
 		if a.isDestroyed() {
+			return
+		}
+		// A slow directory must not evict the folder selected while it was loading.
+		if content.Kind == filePreviewFolder && !a.isSelected(path) {
+			delete(a.fileRequests, path)
 			return
 		}
 		if len(a.filePreviews) >= 128 {
@@ -252,6 +238,15 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 				a.filePreviewManualPaths = map[string]bool{}
 			}
 		}
+		// Directory listings are unbounded. Retain only the last directory alongside the small file previews.
+		if content.Kind == filePreviewFolder {
+			for key, previous := range a.filePreviews {
+				if previous.Kind == filePreviewFolder && key != path {
+					delete(a.filePreviews, key)
+					delete(a.fileRequests, key)
+				}
+			}
+		}
 		a.contentRevision++
 		content.revision = a.contentRevision
 		a.filePreviews[path] = content
@@ -262,13 +257,13 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 }
 
 // inspectPreviewFile reads metadata first and only opens content within the preview budget.
-func inspectPreviewFile(path, extension string, forceLoad bool) filePreviewContent {
+func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad bool) filePreviewContent {
 	info, err := os.Stat(path)
 	if err != nil {
 		return filePreviewContent{Kind: filePreviewError, Text: fmt.Sprintf("Unable to inspect file:\n%s\n\n%v", path, err)}
 	}
 	if info.IsDir() {
-		return inspectFolderPreview(path, info)
+		return inspectFolderPreview(ctx, path, info)
 	}
 	typeLabel, tags := previewFileTypeAndTags(extension, info.Size())
 	base := filePreviewMetadata(path, typeLabel, info, tags)

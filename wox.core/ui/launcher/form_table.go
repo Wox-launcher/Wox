@@ -2116,20 +2116,21 @@ func (c *formTableController) pickFormTableRowPath(index int) {
 // onFormTableKey gives the modal table editor first refusal before launcher or settings navigation.
 func (c *formTableController) onFormTableKey(event woxui.KeyEvent) bool {
 	state := c.activeFormTableEditor()
-	if state == nil || !c.targetCurrent(state.target) {
+	if !event.Down || state == nil || !c.targetCurrent(state.target) {
 		return false
 	}
 	rowForm := state.rowForm
 	focused := -1
 	fieldType := ""
 	if rowForm != nil {
+		// The variable picker may handle composing keys, but never while the IME has marked text.
+		if rowForm.active && rowForm.editor != nil && rowForm.editor.State().Composition != "" {
+			return false
+		}
 		focused = rowForm.focused
 		if focused >= 0 && focused < len(rowForm.definitions) {
 			fieldType = rowForm.definitions[focused].Type
 		}
-	}
-	if !event.Down {
-		return false
 	}
 	if queryVariable := state.queryVariable; queryVariable != nil {
 		switch event.Key {
@@ -2278,7 +2279,9 @@ func (c *formTableController) onFormTableKey(event woxui.KeyEvent) bool {
 		return true
 	}
 	if event.Modifiers.HasPrimary() && (event.Key == woxui.KeyEnter || event.Key == woxui.Key("s")) {
-		c.saveFormTableRowEdit()
+		if !event.Repeat {
+			c.saveFormTableRowEdit()
+		}
 		return true
 	}
 	if fieldType == "hotkey" {
@@ -2300,6 +2303,9 @@ func (c *formTableController) onFormTableKey(event woxui.KeyEvent) bool {
 				return true
 			}
 		case woxui.KeyEnter:
+			if !multiline && rowForm.active && event.Modifiers == 0 && !event.Repeat {
+				c.saveFormTableRowEdit()
+			}
 			return !multiline
 		}
 		return false

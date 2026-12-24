@@ -8,6 +8,100 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// ChatProjectWarning describes a device-local binding problem. Recovery actions
+// are shown only in the composer after an attempt to send.
+type ChatProjectWarning struct {
+	Icon                         *woxui.Image
+	Hint                         string
+	OnTooltip                    func(bool, string, woxui.Rect)
+	ConfigureLabel, WithoutLabel string
+	OnConfigure, OnWithout       func()
+}
+
+func (warning *ChatProjectWarning) description() string {
+	if warning == nil {
+		return ""
+	}
+	return warning.Hint
+}
+
+// Keep the marker beside short names and reserve its space before truncating long names.
+func chatProjectTitle(id string, title woxwidget.TextBlock, warning *ChatProjectWarning, scale float32) woxwidget.Widget {
+	if warning == nil {
+		return title
+	}
+	title.ShrinkWrap, title.HardEllipsis = true, true
+	size := ChatScaledSize(scale, 14)
+	marker := woxwidget.Gesture{ID: id + "-warning", DeferPressToParent: true, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+		if warning.OnTooltip != nil {
+			warning.OnTooltip(inside, warning.Hint, bounds)
+		}
+	}, Child: woxwidget.Image{Source: warning.Icon, Width: size, Height: size}}
+	if title.Value == "" {
+		return marker
+	}
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: ChatScaledSize(scale, 4),
+		Children: []woxwidget.Widget{woxwidget.Flexible{Child: title}, marker}}
+}
+
+// Reserve room for translated actions before laying out the composer and its scroll viewport.
+func chatProjectPromptLayout(p ChatInputProps) (height float32, below, stacked bool) {
+	s := func(n float32) float32 { return ChatScaledSize(p.DensityScale, n) }
+	inner := max(0, p.Width-2*chatComposerEditorPaddingX)
+	warning := p.ProjectWarning
+	buttonWidth := func(label string) float32 {
+		metrics, err := p.Window.MeasureText(label, woxui.TextStyle{Size: s(11)})
+		if err != nil {
+			return s(145)
+		}
+		return metrics.Size.Width + 2*s(9)
+	}
+	actions := buttonWidth(warning.ConfigureLabel)
+	if warning.OnWithout != nil {
+		actions += s(6) + buttonWidth(warning.WithoutLabel)
+	}
+	height = s(32)
+	below = inner < actions+s(220)
+	stacked = warning.OnWithout != nil && inner < actions
+	if below {
+		height += s(4) + s(26)
+	}
+	if stacked {
+		height += s(6) + s(26)
+	}
+	return
+}
+
+// chatProjectPrompt keeps the draft editable while offering a path to recovery.
+func chatProjectPrompt(p ChatInputProps) woxwidget.Widget {
+	warning := p.ProjectWarning
+	s := func(n float32) float32 { return ChatScaledSize(p.DensityScale, n) }
+	theme := p.Theme.Controls
+	theme.DensityScale = p.DensityScale
+	height, below, stacked := chatProjectPromptLayout(p)
+	actions := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: s(6)}
+	if stacked {
+		actions.Axis = woxwidget.Vertical
+	}
+	button := func(id, label string, variant woxcomponent.ButtonVariant, onTap func()) woxwidget.Widget {
+		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: id + "-" + p.Key, Label: label, Variant: variant, Theme: theme,
+			Height: s(26), Radius: s(6), FontSize: 11, Padding: woxwidget.Insets{Left: s(9), Right: s(9)}, Disabled: p.ProjectBusy, OnTap: onTap})
+	}
+	actions.Children = append(actions.Children, button("chat-project-configure", warning.ConfigureLabel, woxcomponent.ButtonMuted, warning.OnConfigure))
+	if warning.OnWithout != nil {
+		actions.Children = append(actions.Children, button("chat-project-without", warning.WithoutLabel, woxcomponent.ButtonText, warning.OnWithout))
+	}
+	message := woxwidget.Align{Height: s(32), Vertical: .5, Child: woxwidget.TextBlock{Value: warning.Hint, LineHeight: s(16), MaxLines: 2, AlignmentY: .5,
+		Style: woxui.TextStyle{Size: s(woxcomponent.SettingsHelpFontSize)}, Color: p.Theme.ResultSubtitle}}
+	row := woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: s(8),
+		Children: []woxwidget.Widget{woxwidget.Expanded{Child: message}, actions}}
+	if below {
+		message.Width = max(0, p.Width-2*chatComposerEditorPaddingX)
+		row = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: []woxwidget.Widget{message, actions}}
+	}
+	return woxwidget.Container{Width: p.Width, Height: height, Padding: woxwidget.Insets{Left: chatComposerEditorPaddingX, Right: chatComposerEditorPaddingX}, Child: row}
+}
+
 // ChatProjectRow carries immutable display data and callbacks for one source or project.
 type ChatProjectRow struct {
 	ID, Label          string
@@ -119,10 +213,14 @@ func ChatProjectDialog(p ChatProjectDialogProps) woxwidget.Widget {
 			Theme: p.Theme, Content: body,
 		})
 	}
+	focus := woxwidget.Key("chat-project-name")
+	if p.Name != "" && len(p.Rows) == 0 {
+		focus = "chat-project-directory-input"
+	}
 	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
 		ID: "chat-project-dialog", Label: p.Title, Width: width, Height: height, OverlayWidth: p.Width, OverlayHeight: p.Height,
 		BackdropID: "chat-project-backdrop", BackdropAlpha: 160, Theme: p.Theme, Padding: woxwidget.UniformInsets(s(16)),
-		InitialFocus: "chat-project-name", OnEscape: p.OnCancel, OnBackdrop: p.OnCancel,
+		InitialFocus: focus, OnEscape: p.OnCancel, OnBackdrop: p.OnCancel,
 		Child: body,
 	})
 }
@@ -190,7 +288,8 @@ func ChatProjectToolbarExtra(props ChatInputProps, width float32) float32 {
 func ChatProjectSelector(p ChatInputProps, width float32) woxwidget.Widget {
 	return chatComposerSelector(chatComposerSelectorProps{
 		ID: "chat-project-selector-" + p.Key, Label: p.ProjectLabel, Icon: p.ProjectIcon,
-		Width: width, DensityScale: p.DensityScale, Theme: p.Theme, Disabled: p.Sending || p.ProjectBusy,
+		ProjectWarning: p.ProjectWarning,
+		Width:          width, DensityScale: p.DensityScale, Theme: p.Theme, Disabled: p.Sending || p.ProjectBusy,
 		OnTap: p.OnProjects,
 	})
 }
@@ -198,7 +297,11 @@ func ChatProjectSelector(p ChatInputProps, width float32) woxwidget.Widget {
 // ChatProjectSelectorWidth measures the label so short project names stay next to the model.
 func ChatProjectSelectorWidth(p ChatInputProps, available float32) float32 {
 	metrics, _ := p.Window.MeasureText(p.ProjectLabel, woxui.TextStyle{Size: ChatScaledSize(p.DensityScale, 11)})
-	return min(available, ChatScaledSize(p.DensityScale, 180), metrics.Size.Width+chatComposerSelectorChromeWidth(p.DensityScale))
+	width := metrics.Size.Width + chatComposerSelectorChromeWidth(p.DensityScale)
+	if p.ProjectWarning != nil {
+		width += ChatScaledSize(p.DensityScale, 4) + ChatScaledSize(p.DensityScale, 14)
+	}
+	return min(available, ChatScaledSize(p.DensityScale, 180), width)
 }
 
 // chatProjectHistoryGroup shares retained row hover with chat history and keeps actions keyboard reachable.
@@ -234,7 +337,7 @@ func chatProjectHistoryGroup(item ChatCatalogItemProps, width float32, theme wox
 	if item.Kind == "projects-section" {
 		title.Style.Weight = woxui.FontWeightSemibold
 	}
-	label = append(label, woxwidget.Flexible{Child: title}, woxwidget.Container{Width: s(16), Height: s(16), Child: arrow})
+	label = append(label, woxwidget.Flexible{Child: chatProjectTitle(item.SelectID, title, item.ProjectWarning, item.DensityScale)}, woxwidget.Container{Width: s(16), Height: s(16), Child: arrow})
 	labelActionsWidth := float32(0)
 	if hovered || newFocused || editFocused || deleteFocused {
 		labelActionsWidth = reserved
@@ -292,7 +395,7 @@ func chatProjectHistoryGroup(item ChatCatalogItemProps, width float32, theme wox
 			OnFocusChange: onDeleteFocus, FocusRingColor: theme.Cursor,
 		}))
 	}
-	return woxwidget.Semantics{AutomationID: item.SelectID + "-group", Role: woxui.AccessibilityRoleGroup, Label: item.Title, Expanded: !item.Collapsed, Hovered: hovered,
+	return woxwidget.Semantics{AutomationID: item.SelectID + "-group", Role: woxui.AccessibilityRoleGroup, Label: item.Title, Description: item.ProjectWarning.description(), Expanded: !item.Collapsed, Hovered: hovered,
 		Child: woxwidget.Gesture{ID: item.SelectID + "-hover", CoverHover: true, OnHover: onHover, Child: woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
 			{Child: row},
 			{Right: s(4), AnchorRight: true, Child: woxwidget.Align{Width: reserved, Height: height, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: actions}}},

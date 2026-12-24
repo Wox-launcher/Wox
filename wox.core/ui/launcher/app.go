@@ -263,6 +263,7 @@ func appendUIReceivedTails(results []queryResult, elapsed int64) {
 type queryPreview struct {
 	// woxViewTree carries validation work across the UI handoff; it is never wire data.
 	woxViewTree        *woxview.Tree
+	showHiddenFiles    bool
 	FallbackText       string            `json:"FallbackText,omitempty"`
 	DefaultHidden      bool              `json:"DefaultHidden"`
 	PreviewType        string            `json:"PreviewType"`
@@ -302,6 +303,7 @@ type resultAction struct {
 type formDefinition struct {
 	// Dynamic row fields keep their indices while an asynchronous catalog changes visibility.
 	hidden        bool
+	readOnly      bool
 	Type          string              `json:"Type"`
 	Value         formDefinitionValue `json:"Value"`
 	SearchAliases []string            `json:"SearchAliases"`
@@ -1638,17 +1640,19 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	toolbarMessageVisible := a.toolbar.effectiveToolbarMessage() != nil
 	chatFullscreen := a.chat.chatFullscreen
 	previewFullscreen := a.isPreviewFullscreen()
-	var requirementResult *queryResult
-	triggerConflictPreview, previewVisible := false, false
+	var queryFormResult *queryResult
+	previewVisible := false
 	if result, ok := a.previews.pluginPreview.result(); ok {
 		previewVisible = launcherPreviewVisible(layout, result.Preview)
 	} else if a.resultList.selected >= 0 && a.resultList.selected < len(a.resultList.results) {
 		result := &a.resultList.results[a.resultList.selected]
-		triggerConflictPreview = result.Preview.PreviewType == plugin.WoxPreviewTypeTriggerKeywordConflict
 		// Grid results can carry preview data without displaying a preview pane.
 		previewVisible = launcherPreviewVisible(layout, result.Preview)
-		if previewVisible && result.Preview.PreviewType == plugin.WoxPreviewTypeQueryRequirementSettings && launcherPreviewRatio(layout, false) == 0 {
-			requirementResult = result
+		if previewVisible && launcherPreviewRatio(layout, false) == 0 {
+			switch result.Preview.PreviewType {
+			case plugin.WoxPreviewTypeQueryRequirementSettings, plugin.WoxPreviewTypeTriggerKeywordConflict:
+				queryFormResult = result
+			}
 		}
 	}
 	width := params.WindowWidth
@@ -1710,8 +1714,11 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height += int(densityMetrics.toolbarHeight)
 	}
 	height = max(height, minimumPickerWindowHeight)
-	maximumResultHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
-	maximumResultWindowHeight := maximumResultHeight
+	maximumResultWindowHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
+	// Use the same content height with the action panel open so its toolbar anchor stays put.
+	if queryFormResult != nil {
+		maximumResultWindowHeight = a.queryFormPreviewHeight(*queryFormResult, palette, width, maximumResultWindowHeight)
+	}
 	if !params.HideQueryBox {
 		maximumResultWindowHeight += queryAreaHeight
 	} else {
@@ -1724,27 +1731,7 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		maximumResultWindowHeight += int(densityMetrics.toolbarHeight)
 	}
 	if launcherReservesFullPreviewHeight(params, previewVisible) {
-		previewHeight := maximumResultHeight
-		if requirementResult != nil {
-			previewHeight = a.requirementPreviewHeight(*requirementResult, palette, width, maximumResultHeight)
-		}
-		chromeHeight := maximumResultWindowHeight - maximumResultHeight
-		height = max(height, widgetHeight+int(a.featureTipHeight())+chromeHeight+previewHeight)
-	}
-	if triggerConflictPreview {
-		minimumHeight := 360
-		if !params.HideQueryBox {
-			minimumHeight += queryAreaHeight
-		} else {
-			minimumHeight += resultBottomInset
-		}
-		if refinementVisible {
-			minimumHeight += int(densityMetrics.refinementBarHeight)
-		}
-		if toolbarHeightIncluded {
-			minimumHeight += int(densityMetrics.toolbarHeight)
-		}
-		height = max(height, minimumHeight)
+		height = max(height, widgetHeight+int(a.featureTipHeight())+maximumResultWindowHeight)
 	}
 	if actionPanel {
 		entries := a.actions.currentActionPanelEntries()
@@ -2048,8 +2035,9 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 	if !a.formTables.formTableUsesSettingsWindow() && a.formTables.launcherEditor != nil {
 		return a.formTables.onFormTableKey(event)
 	}
+	queryForm := a.selectedQueryForm(a.resultList.results, a.resultList.selected)
 	// Passive hover tooltips must not block widget shortcuts; interactive overlays (such as context menus) still do.
-	if !a.actions.actionPanel && a.forms.form == nil && a.requirements.requirementForm == nil && (a.host == nil || !a.host.HasInteractiveOverlay()) {
+	if !a.actions.actionPanel && a.forms.form == nil && queryForm == "" && (a.host == nil || !a.host.HasInteractiveOverlay()) {
 		if id, action := a.widgetShortcutAction(event); action != "" {
 			if !event.Repeat {
 				a.quickSelect.stopQuickSelectLocked()
@@ -2067,8 +2055,13 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		// Falling through could execute a shortcut on the result behind the form.
 		return a.forms.onFormKey(event)
 	}
-	if a.requirements.onRequirementFormKey(event) {
-		return true
+	if !a.actions.actionPanel {
+		if queryForm == plugin.WoxPreviewTypeQueryRequirementSettings && a.requirements.onRequirementFormKey(event) {
+			return true
+		}
+		if queryForm == plugin.WoxPreviewTypeTriggerKeywordConflict && a.conflicts.onTriggerConflictPreviewKey(event) {
+			return true
+		}
 	}
 	if event.Modifiers == 0 && !a.actions.actionPanel && a.navigateWidgetCards(event.Key) {
 		return true
@@ -2085,9 +2078,6 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 		return true
 	}
 	if hotkeyMatches(a.previewToggleHotkey(), event) && !event.Repeat && a.toggleSelectedPreview() {
-		return true
-	}
-	if a.conflicts.onTriggerConflictPreviewKey(event) {
 		return true
 	}
 	if a.chat.onChatPreviewKey(event) {
@@ -2579,14 +2569,14 @@ func (a *App) activateResult(index int) {
 	if len(a.resultList.results) > 0 && (index < 0 || index >= len(a.resultList.results) || a.resultList.results[index].IsGroup) {
 		return
 	}
-	entries := unifiedActionPanelEntries(a.resultList.results, index, nil)
+	entries := a.launcherActionEntries(a.resultList.results, index, nil)
 	if len(entries) == 0 {
 		return
 	}
 	var entry actionPanelEntry
 	found := false
 	for _, candidate := range entries {
-		if candidate.Source == actionPanelSourceLocal || candidate.IsInjectedAction {
+		if candidate.IsInjectedAction || (candidate.Source == actionPanelSourceLocal && !candidate.IsDefault) {
 			continue
 		}
 		if !found {

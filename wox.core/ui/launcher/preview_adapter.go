@@ -66,11 +66,22 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 	if !hidePreviewTags {
 		tags = append(a.previews.previewTags(preview.PreviewTags), a.previews.previewTags(a.previews.previewBodyTags(preview))...)
 	}
-	layout := previewview.ResolvePreviewLayout(width, height, len(tags) > 0, palette.componentTheme(), fullBleed)
+	theme := a.previewTheme(palette, preview.PreviewType)
+	layout := previewview.ResolvePreviewLayout(width, height, len(tags) > 0, theme, fullBleed)
 	body := a.buildPreviewBody(result, scrollKey, preview, palette, layout.BodyWidth, layout.BodyHeight, imageScale, fullBleed)
 	return previewview.PreviewView(previewview.PreviewProps{
-		Width: width, Height: height, Tags: tags, Body: body, Theme: palette.componentTheme(), Window: a.window, OnTagHover: a.previews.setPreviewTooltip, FullBleed: fullBleed,
+		Width: width, Height: height, Tags: tags, Body: body, Theme: theme, Window: a.window, OnTagHover: a.previews.setPreviewTooltip, FullBleed: fullBleed,
 	})
+}
+
+// previewTheme keeps the preview's tag strip and body on the same density.
+func (a *App) previewTheme(palette uiPalette, kind plugin.WoxPreviewType) woxcomponent.Theme {
+	theme := palette.componentTheme()
+	switch kind {
+	case plugin.WoxPreviewTypeFile, plugin.WoxPreviewTypeList, plugin.WoxPreviewTypeShell:
+		theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
+	}
+	return theme
 }
 
 func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview queryPreview, palette uiPalette, width, height, imageScale float32, fullBleed bool) woxwidget.Widget {
@@ -80,10 +91,11 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		}
 		return a.previews.buildScrollablePreviewText(scrollKey, value, color, preview.ScrollPosition, width, height, palette.componentTheme())
 	}
-	errorText := palette.componentTheme().ErrorText
+	theme := a.previewTheme(palette, preview.PreviewType)
+	errorText := theme.ErrorText
 	switch preview.PreviewType {
 	case plugin.WoxPreviewTypeShell:
-		return a.buildShellPreview(result, palette.componentTheme(), width, height, imageScale, fullBleed)
+		return a.buildShellPreview(result, theme, width, height, imageScale, fullBleed)
 	case "woxview":
 		return a.buildWoxViewPreview(result, scrollKey, preview, palette, width, height)
 	case "text":
@@ -101,7 +113,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		}
 		return a.previews.buildPreviewImage(source, overlay, palette, width, height)
 	case "file":
-		file := a.previews.displayFilePreview(preview.PreviewData)
+		file := a.previews.displayFilePreview(preview)
 		switch file.Kind {
 		case filePreviewImage:
 			return a.previews.buildPreviewImage(file.Image, file.Image, palette, width, height)
@@ -131,7 +143,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
 			return a.previews.buildLargeFilePreview(file, palette, width, height, imageScale)
 		case filePreviewFolder:
-			return a.previews.buildFolderPreview(file, palette, width, height, imageScale)
+			return a.previews.buildFolderPreview(scrollKey, file, palette, width, height, imageScale)
 		default:
 			// File contents are structured reader data, so keep them top-left aligned instead of using the centered quote treatment for standalone text previews.
 			return content(a.previews.filePreviewDisplayText(file), previewColorWithOpacity(palette.previewText, 0.86))
@@ -447,11 +459,14 @@ func (a *previewController) filePreviewDisplayText(file filePreviewContent) stri
 	return text + "\n\n" + note
 }
 
-// displayFilePreview projects renderer failures onto the details view without
-// changing the cached kind that owns the native or media session.
-func (a *previewController) displayFilePreview(path string) filePreviewContent {
-	file := a.filePreview.filePreviewFor(path)
+// displayFilePreview applies per-result visibility and renderer failures without changing the cached inspection.
+func (a *previewController) displayFilePreview(preview queryPreview) filePreviewContent {
+	file := a.filePreview.filePreviewFor(preview.PreviewData)
 	switch file.Kind {
+	case filePreviewFolder:
+		if preview.showHiddenFiles && file.Folder.WithHidden != nil {
+			file.Folder = *file.Folder.WithHidden
+		}
 	case filePreviewMedia:
 		if session := a.filePreview.media; session != nil && session.path == file.Path && session.failed {
 			file.Kind = filePreviewOpenOnly
@@ -524,50 +539,38 @@ func previewLocation(location string) string {
 	return location
 }
 
-// buildFolderPreview maps inspected directory metadata into the dedicated folder preview.
-func (a *previewController) buildFolderPreview(file filePreviewContent, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
-	folder := file.Folder
-	entries := make([]previewview.FolderPreviewEntry, 0, len(folder.Entries))
-	for _, entry := range folder.Entries {
-		item := previewview.FolderPreviewEntry{Name: entry.Name, IsDir: entry.IsDir}
-		if !entry.IsDir && entry.HasSize {
-			item.Size = formatFileSize(entry.Size)
+// buildFolderPreview uses the list's fixed-height path so each frame only
+// formats sizes, joins paths and resolves artwork for the visible rows.
+func (a *previewController) buildFolderPreview(scrollKey string, file filePreviewContent, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	props, size := a.listPreviewProps(scrollKey+"\x00"+file.Path, palette, width, height, imageScale)
+	props.Empty = a.language.translate("i18n:ui_file_preview_folder_empty")
+	props.EmptyIcon = icons.ControlFolderOpen
+	if file.Folder.Error != "" {
+		props.Error = a.language.translate("i18n:ui_file_preview_folder_read_failed")
+	}
+	entries, root := file.Folder.Entries, file.Path
+	props.Count = len(entries)
+	props.ItemAt = func(index int) previewview.PreviewListItem {
+		entry := entries[index]
+		path := filepath.Join(root, entry.Name)
+		row := previewview.PreviewListItem{Title: entry.Name, FilePath: path}
+		if entry.HasSize {
+			row.Tail = formatFileSize(entry.Size)
 		}
-		entries = append(entries, item)
+		row.Icon = a.listPreviewIcon(fromCoreImage(icons.ForPath(path, entry.IsDir)), size)
+		return row
 	}
-	more := ""
-	if remaining := folderPreviewMoreCount(folder); remaining > 0 {
-		more = strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_more_entries_not_shown"), "{count}", strconv.Itoa(remaining))
-	}
-	errorText := ""
-	if folder.Error != "" {
-		errorText = a.language.translate("i18n:ui_file_preview_folder_read_failed")
-	}
-	folderIcon := fromCoreImage(icons.Get(icons.PluginFolder))
-	fileIcon := fromCoreImage(icons.Get(icons.PluginFile))
-	return previewview.FolderPreviewView(previewview.FolderPreviewProps{
-		Width: width, Height: height, Theme: palette.componentTheme(),
-		Path:       folder.Path,
-		FolderIcon: a.imageForSize(folderIcon, physicalImageSize(20, imageScale)),
-		FileIcon:   a.imageForSize(fileIcon, physicalImageSize(20, imageScale)),
-		Entries:    entries, More: more,
-		Empty: a.language.translate("i18n:ui_file_preview_folder_empty"), Error: errorText,
-	})
+	return previewview.PreviewList(props)
 }
 
-// folderPreviewTags shows separate shallow counts; incomplete scans remain lower bounds.
+// folderPreviewTags counts only children shown by the current visibility policy.
 func (a *previewController) folderPreviewTags(folder folderPreviewContent) []previewTag {
 	if folder.Error != "" {
 		return nil
 	}
-	folders, files := strconv.Itoa(folder.FolderCount), strconv.Itoa(folder.FileCount)
-	if !folder.CountedAll {
-		folders += "+"
-		files += "+"
-	}
 	return []previewTag{
-		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_folders_count"), "{count}", folders)},
-		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_files_count"), "{count}", files)},
+		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_folders_count"), "{count}", strconv.Itoa(folder.FolderCount))},
+		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_files_count"), "{count}", strconv.Itoa(folder.FileCount))},
 	}
 }
 
@@ -587,7 +590,7 @@ func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag
 func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 	switch preview.PreviewType {
 	case "file":
-		file := a.displayFilePreview(preview.PreviewData)
+		file := a.displayFilePreview(preview)
 		var tags []previewTag
 		switch file.Kind {
 		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
@@ -739,18 +742,35 @@ func (a *previewController) openPreviewImageOverlay(image woxImage) {
 	})
 }
 
-// buildListPreview defers native icon requests until the scroller lays out a row.
-func (a *previewController) buildListPreview(scrollKey string, data previewListData, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+// listPreviewProps shares logical density and backing image resolution between list previews.
+func (a *previewController) listPreviewProps(scrollKey string, palette uiPalette, width, height, imageScale float32) (previewview.PreviewListProps, int) {
 	theme := palette.componentTheme()
+	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	size := physicalImageSize(int(theme.Controls.Scaled(previewview.PreviewListIconSize)), imageScale)
-	props := previewview.PreviewListProps{
+	return previewview.PreviewListProps{
 		ID: scrollKey, Width: width, Height: height, Theme: theme, OnTooltip: a.setPreviewTooltip,
-		Items: a.listPreviewItems(data, size),
-	}
+	}, size
+}
+
+// buildListPreview preserves plugin status rows and shared file locations.
+func (a *previewController) buildListPreview(scrollKey string, data previewListData, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	props, size := a.listPreviewProps(scrollKey, palette, width, height, imageScale)
+	props.Items = a.listPreviewItems(data, size)
 	if len(props.Items) == 0 {
 		props.Empty = a.language.translate("i18n:ui_no_data")
 	}
 	return previewview.PreviewList(props)
+}
+
+// listPreviewIcon keeps native extraction lazy and uses the catalog while it loads.
+func (a *previewController) listPreviewIcon(source woxImage, size int) func() *woxui.Image {
+	return func() *woxui.Image {
+		icon := a.imageForSize(source, size)
+		if icon == nil && source.ImageType == common.WoxImageTypeFileIcon {
+			return a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
+		}
+		return icon
+	}
 }
 
 // listPreviewItems groups only file identities. Repeated plugin status messages
@@ -771,13 +791,7 @@ func (a *previewController) listPreviewItems(data previewListData, size int) []p
 				row.Subtitle = previewLocation(item.Subtitle)
 			}
 			if !row.Loading {
-				row.Icon = func() *woxui.Image {
-					icon := a.imageForSize(source, size)
-					if icon == nil && source.ImageType == common.WoxImageTypeFileIcon {
-						return a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
-					}
-					return icon
-				}
+				row.Icon = a.listPreviewIcon(source, size)
 			}
 		}
 		sharedDirectory = sharedDirectory && row.FilePath != "" && item.Subtitle == data.Items[0].Subtitle

@@ -7,3 +7,5 @@ expansion, and directory browsing separators. It has no plugin or UI dependencie
 variable paths. `IsBrowseQuery` recognizes existing paths and child-name prefixes
 inside existing directories. Callers decide how those queries affect routing and
 result presentation.
+
+`SortChildren` and `IsHiddenChild` keep directory browsing and folder previews in the same folders-first order with the same dotfile convention.

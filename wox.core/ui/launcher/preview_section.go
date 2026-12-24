@@ -19,7 +19,7 @@ type previewSectionKey struct {
 	QueryID, ResultID                              string
 	Kind, Data, Overlay, WoxViewID, ScrollPosition string
 	Width, Height, Scale                           float32
-	FullBleed, HidePreviewTags                     bool
+	FullBleed, HidePreviewTags, ShowHiddenFiles    bool
 	Palette                                        uiPalette
 	Density                                        launcherDensityMetrics
 	FontFamily                                     string
@@ -66,7 +66,7 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 	props := previewSectionProps{
 		Key: previewSectionKey{
 			QueryID: result.QueryID, ResultID: result.ID,
-			Kind: resolved.PreviewType, Data: resolved.PreviewData, Overlay: resolved.PreviewOverlayData,
+			Kind: resolved.PreviewType, Data: resolved.PreviewData, Overlay: resolved.PreviewOverlayData, ShowHiddenFiles: resolved.showHiddenFiles,
 			WoxViewID: resolved.WoxViewID, ScrollPosition: resolved.ScrollPosition,
 			Width: width, Height: height, Scale: imageScale, FullBleed: fullBleed, HidePreviewTags: hidePreviewTags,
 			Palette: snapshot.palette, Density: snapshot.densityMetrics.normalized(),
@@ -101,11 +101,11 @@ func (a *App) preparePreviewState(props *previewSectionProps) {
 	switch key.Kind {
 	case "query_requirement_settings":
 		if form := a.requirements.requirementForm; form != nil {
-			key.ControllerSignature = launcherSectionSignature(snapshotRequirementFormLocked(form, a.aiSettings.ModelsError()))
+			key.ControllerSignature = launcherSectionSignature(snapshotRequirementFormLocked(form, a.aiSettings.ModelsError()), a.show.HideToolbar, a.actions.actionPanel)
 		}
 	case "trigger_keyword_conflict":
 		if conflict := a.conflicts.triggerConflict; conflict != nil {
-			key.ControllerSignature = launcherSectionSignature(snapshotTriggerConflictPreviewLocked(conflict))
+			key.ControllerSignature = launcherSectionSignature(snapshotTriggerConflictPreviewLocked(conflict), a.show.HideToolbar, a.actions.actionPanel)
 		}
 	case "file":
 		file := a.filePreview.filePreviewFor(key.Data)

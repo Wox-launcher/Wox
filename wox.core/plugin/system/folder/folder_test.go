@@ -536,3 +536,38 @@ func assertFolderActionIDs(t *testing.T, actions []plugin.QueryResultAction, exp
 		}
 	}
 }
+
+// TestFolderPreviewFollowsHiddenToggle keeps parent, favorite and path previews aligned with browsing.
+func TestFolderPreviewFollowsHiddenToggle(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"public", ".private"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := &folderNavigationTestAPI{}
+	p := &FolderPlugin{api: api}
+	for _, show := range []bool{false, true, false} {
+		results := p.queryChildren(t.Context(), root, "")
+		want := 2
+		if show {
+			want++
+		}
+		if len(results) != want {
+			t.Fatalf("show=%v: got %d results including the parent", show, len(results))
+		}
+		for _, result := range append(results, p.buildFavoriteResult("Root", root, true, 0, 0)) {
+			if result.Preview.ShowHiddenFiles != show || !result.Preview.DefaultHidden {
+				t.Fatalf("show=%v: %s preview did not follow toggle", show, result.Title)
+			}
+		}
+		public := results[len(results)-1]
+		if public.Title != "public" || public.Id == "" || (api.refresh.SelectedResultId != "" && api.refresh.SelectedResultId != public.Id) {
+			t.Fatalf("changed folder identity: title=%q id=%q previous=%q", public.Title, public.Id, api.refresh.SelectedResultId)
+		}
+		p.buildToggleHiddenFilesAction().Action(t.Context(), plugin.ActionContext{ResultId: public.Id})
+		if api.refresh.SelectedResultId != public.Id || !api.refresh.PreserveSelectedIndex {
+			t.Fatalf("toggle should follow the same path with an index fallback: %+v", api.refresh)
+		}
+	}
+}

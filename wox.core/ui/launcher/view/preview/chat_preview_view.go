@@ -2,6 +2,7 @@ package preview
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,7 +19,7 @@ const ChatHistoryRowHeight = woxcomponent.SidebarRowHeight
 const ChatHistoryFloatingInset = float32(8)
 
 const (
-	chatContentBottomInset  = float32(8)
+	chatContentBottomInset  = float32(12)
 	chatComposerBottomInset = float32(8)
 	// ChatHistoryFloatingBottomInset aligns the sidebar with the composer surface.
 	ChatHistoryFloatingBottomInset = chatContentBottomInset + chatComposerBottomInset
@@ -44,7 +45,7 @@ const (
 	chatSidebarDrawerPaddingY = float32(12)
 )
 
-const chatMessageGap = float32(12)
+const chatMessageGap = float32(8)
 
 const chatCopyFeedbackDuration = 1200 * time.Millisecond
 
@@ -59,22 +60,13 @@ const (
 	// Favor the outer inset; the centered toolbar already supplies space below the editor.
 	chatComposerEditorPaddingTop    = float32(12)
 	chatComposerEditorPaddingBottom = float32(3)
-	chatComposerEditorPaddingX      = float32(14)
+	chatComposerEditorPaddingX      = float32(12)
 	chatComposerToolbarHeight       = float32(42)
 	chatComposerButtonSize          = float32(24)
 	chatComposerButtonGap           = float32(4)
 	chatComposerToolbarGap          = float32(1)
 	chatComposerOuterPaddingY       = float32(14)
 	chatQuoteCardHeight             = float32(56)
-	// File and image drafts share one compact tile strip instead of stacked rows.
-	chatAttachmentTileSize            = float32(80)
-	chatAttachmentTileGap             = float32(8)
-	chatAttachmentTileRadius          = float32(8)
-	chatAttachmentTileLabelHeight     = float32(22)
-	chatAttachmentTileIconSize        = float32(24)
-	chatAttachmentTileDismissSize     = float32(20)
-	chatComposerAttachmentInset       = float32(8)
-	chatComposerAttachmentStripHeight = chatComposerAttachmentInset + chatAttachmentTileSize
 )
 
 // ChatScaledSize rounds a normal-density chat metric into the active interface size.
@@ -160,17 +152,15 @@ func chatComposerAttachmentsExtent(attachments []ChatAttachmentProps) float32 {
 }
 
 func chatComposerAttachmentsExtentFor(attachments []ChatAttachmentProps, scale float32) float32 {
-	quotes, tiles := 0, 0
-	for _, attachment := range attachments {
-		if chatAttachmentIsTile(attachment) {
-			tiles++
-			continue
-		}
-		quotes++
+	quotes := 0
+	height := chatAttachmentRowSize(attachments, scale).Height
+	if height > 0 {
+		height += chatComposerAttachmentInset
 	}
-	height := float32(0)
-	if tiles > 0 {
-		height += chatComposerAttachmentStripHeight
+	for _, attachment := range attachments {
+		if !chatAttachmentIsTile(attachment) {
+			quotes++
+		}
 	}
 	return height + float32(min(quotes, 3))*chatQuoteCardHeightFor(scale)
 }
@@ -186,7 +176,6 @@ func chatAttachmentIsTile(attachment ChatAttachmentProps) bool {
 
 // ChatPreviewProps contains the typed chat panes and optional catalog drawer.
 type ChatPreviewProps struct {
-	Dedicated       bool
 	FlushHorizontal bool
 	Width           float32
 	Height          float32
@@ -194,76 +183,67 @@ type ChatPreviewProps struct {
 	Panel           string
 	Header          *ChatHeaderProps
 	Messages        ChatMessagesProps
-	Question        *ChatQuestionProps
+	questionPanel   woxwidget.Widget
 	Input           ChatInputProps
 	History         *ChatCatalogProps
 	Catalog         *ChatCatalogProps
 	OnDismiss       func()
 }
 
-// ChatPreview builds the chat reading flow and floating catalog layers.
+// contentPadding keeps the theme editor flush with the surrounding inspector.
+func (p ChatPreviewProps) contentPadding() woxwidget.Insets {
+	padding := woxwidget.Insets{Top: 6, Bottom: chatContentBottomInset}
+	if p.FlushHorizontal {
+		padding.Bottom = 8
+	}
+	return padding
+}
+
+// ChatPreview centers the message and input panes independently. Only the sidebar
+// participates in the split, so opening a picker never shifts the reading column.
 func ChatPreview(props ChatPreviewProps) woxwidget.Widget {
-	headerHeight := float32(52)
-	inputHeight := props.Input.Height
-	if inputHeight <= 0 {
-		inputHeight = chatComposerHeightForAttachments(props.Input.Attachments, chatComposerVisibleLines(props.Input.Editing.Text, props.Input.Width, props.Input.Window, props.Input.RichRuns, props.Input.DensityScale), props.Input.DensityScale) + chatStatusHeight(props.Input) + ChatProjectToolbarExtra(props.Input, props.Input.Width)
-	}
-	inset := float32(10)
-	if props.FlushHorizontal {
-		inset = 0
-	}
-	innerWidth := max(float32(0), props.Width-2*inset)
-	innerHeight := max(float32(0), props.Height-14)
-	children := make([]woxwidget.Widget, 0, 5)
-	if props.Header != nil {
-		children = append(children, ChatHeader(*props.Header))
-	} else {
-		headerHeight = 0
-	}
-	children = append(children, ChatMessages(props.Messages))
-	if props.Question != nil {
-		children = append(children, ChatQuestion(*props.Question))
-	}
-	children = append(children, ChatInput(props.Input))
-	history := props.History
-	overlay := props.Catalog
+	history, overlay := props.History, props.Catalog
 	if history == nil && props.Panel == "history" {
-		history = props.Catalog
-		overlay = nil
+		history, overlay = props.Catalog, nil
 	}
+	width := props.Width
 	if history != nil {
-		contentWidth := max(float32(0), props.Width-history.Width)
-		column := woxwidget.Widget(woxwidget.Flex{Axis: woxwidget.Vertical, Children: children})
-		if props.Dedicated {
-			column = woxwidget.Align{Width: max(float32(0), contentWidth-2*inset), Horizontal: 0.5, Child: column}
-		}
-		content := woxwidget.Container{Width: contentWidth, Height: props.Height, Padding: woxwidget.Insets{Left: inset, Top: 6, Right: inset, Bottom: chatContentBottomInset}, Child: column}
-		if overlay == nil {
-			return woxcomponent.SidebarSplit(ChatCatalog(*history), content)
-		}
-		contentInnerWidth := max(float32(0), contentWidth-2*inset)
-		contentInnerHeight := max(float32(0), props.Height-14)
-		left := inset + chatCatalogLeft(props, contentInnerWidth, *overlay)
-		top := 6 + max(headerHeight, contentInnerHeight-inputHeight-overlay.Height-6)
-		return woxcomponent.SidebarSplit(ChatCatalog(*history),
-			woxwidget.Stack{Width: contentWidth, Height: props.Height, Children: []woxwidget.StackChild{
-				{Child: content},
-				{Child: woxwidget.Gesture{ID: "chat-panel-dismiss-" + props.Key, OnTap: props.OnDismiss, Child: woxwidget.Container{Width: contentWidth, Height: props.Height}}},
-				{Left: left, Top: top, Child: ChatCatalog(*overlay)},
-			}})
+		width = max(0, width-history.Width)
 	}
-	column := woxwidget.Widget(woxwidget.Flex{Axis: woxwidget.Vertical, Children: children})
-	if props.Dedicated {
-		column = woxwidget.Align{Width: innerWidth, Horizontal: 0.5, Child: column}
+	padding := props.contentPadding()
+	headerHeight := float32(0)
+	column := woxwidget.Flex{Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter}
+	if props.Header != nil {
+		header := *props.Header
+		// The two end controls already inset their glyphs by about 12 units.
+		header.Width = max(0, width-2*(chatColumnInset-12))
+		headerHeight = header.Height
+		column.Children = append(column.Children, ChatHeader(header))
 	}
-	layers := []woxwidget.StackChild{{Left: inset, Top: 6, Child: column}}
+	if props.questionPanel == nil || props.Messages.Height >= 14 {
+		column.Children = append(column.Children, ChatMessages(props.Messages))
+	}
+	if props.questionPanel != nil {
+		column.Children = append(column.Children, props.questionPanel)
+	} else {
+		column.Children = append(column.Children, ChatInput(props.Input))
+	}
+	content := woxwidget.Container{Width: width, Height: props.Height, Padding: padding, Child: woxwidget.Align{Width: width, Horizontal: 0.5, Child: column}}
+	if history != nil && overlay == nil {
+		return woxcomponent.SidebarSplit(ChatCatalog(*history), content)
+	}
+	layers := []woxwidget.StackChild{{Child: content}}
 	if overlay != nil {
-		layers = append(layers, woxwidget.StackChild{Child: woxwidget.Gesture{ID: "chat-panel-dismiss-" + props.Key, OnTap: props.OnDismiss, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}})
-		left := inset + chatCatalogLeft(props, innerWidth, *overlay)
-		top := 6 + max(headerHeight, innerHeight-inputHeight-overlay.Height-6)
-		layers = append(layers, woxwidget.StackChild{Left: left, Top: top, Child: ChatCatalog(*overlay)})
+		left := chatCatalogLeft(props, width, *overlay)
+		top := padding.Top + headerHeight + max(0, props.Messages.Height-overlay.Height-6)
+		layers = append(layers, woxwidget.StackChild{Child: woxwidget.Gesture{ID: "chat-panel-dismiss-" + props.Key, OnTap: props.OnDismiss, Child: woxwidget.Container{Width: width, Height: props.Height}}},
+			woxwidget.StackChild{Left: left, Top: top, Child: ChatCatalog(*overlay)})
 	}
-	return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: layers}
+	stack := woxwidget.Stack{Width: width, Height: props.Height, Children: layers}
+	if history != nil {
+		return woxcomponent.SidebarSplit(ChatCatalog(*history), stack)
+	}
+	return stack
 }
 
 // ChatHeaderProps contains the current conversation title and header actions.
@@ -416,19 +396,20 @@ func chatHeaderButton(id, label string, selected bool, theme woxcomponent.Theme,
 
 // ChatCatalogItemProps contains one selectable history, model, or skill entry.
 type ChatCatalogItemProps struct {
-	ModeChoice    bool
-	Features      ChatModelFeatures
-	OnTooltip     func(bool, string, woxui.Rect)
-	SelectID      string
-	DeleteID      string
-	DensityScale  float32
-	Kind          string
-	Title         string
-	Subtitle      string
-	Picker        bool
-	RowHeight     float32
-	SpacingBefore float32
-	DeleteLabel   string
+	ProjectWarning *ChatProjectWarning
+	ModeChoice     bool
+	Features       ChatModelFeatures
+	OnTooltip      func(bool, string, woxui.Rect)
+	SelectID       string
+	DeleteID       string
+	DensityScale   float32
+	Kind           string
+	Title          string
+	Subtitle       string
+	Picker         bool
+	RowHeight      float32
+	SpacingBefore  float32
+	DeleteLabel    string
 	// ConfirmDeleteLabel describes the destructive second activation for assistive technology.
 	ConfirmDeleteLabel string
 	GroupLabel         string
@@ -921,12 +902,13 @@ type ChatToolCallProps struct {
 
 // ChatAttachmentProps carries reference content and an optional measured message layout.
 type ChatAttachmentProps struct {
-	Kind   string
-	Image  *woxui.Image
-	ID     string
-	Label  string
-	Text   string
-	Layout woxwidget.TextBlockLayout
+	DisplayName, TypeLabel string
+	Kind                   string
+	Image                  *woxui.Image
+	ID                     string
+	Label                  string
+	Text                   string
+	Layout                 woxwidget.TextBlockLayout
 }
 
 // ChatMessageProps contains one prepared conversation and its controller callbacks.
@@ -1182,11 +1164,13 @@ func chatMessageContent(props ChatMessageProps, width float32, hovered bool, onH
 		if props.RoundExpanded {
 			disclosure = woxcomponent.KeyboardArrowDownGlyph(16, props.Theme.ResultSubtitle)
 		}
+		children := []woxwidget.Widget{disclosure}
+		if props.ToolStatus == "failed" {
+			children = append(children, chatToolStatusGlyph("failed", props.Theme.ErrorText))
+		}
+		children = append(children, woxwidget.Text{Value: props.RoundLabel, Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 11), Weight: woxui.FontWeightSemibold}, Color: props.Theme.ResultSubtitle})
 		return woxwidget.Gesture{ID: "chat-round-" + props.Key, OnTap: props.OnToggleRound, Child: woxwidget.Container{
-			Width: width, Height: 30, Padding: woxwidget.Insets{Left: 4, Top: 7, Right: 2, Bottom: 7}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				disclosure,
-				woxwidget.Text{Value: props.RoundLabel, Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 11), Weight: woxui.FontWeightSemibold}, Color: props.Theme.ResultSubtitle},
-			}},
+			Width: width, Height: 30, Padding: woxwidget.Insets{Left: 4, Top: 7, Right: 2, Bottom: 7}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children},
 		}}
 	}
 	if props.Kind == "tool-activity" {
@@ -1198,14 +1182,14 @@ func chatMessageContent(props ChatMessageProps, width float32, hovered bool, onH
 			Child: woxwidget.Container{Width: width, Height: ChatScaledSize(props.DensityScale, 24), Padding: woxwidget.Insets{Left: ChatScaledSize(props.DensityScale, 2)}, Child: woxwidget.Align{Height: ChatScaledSize(props.DensityScale, 24), Vertical: 0.5, Child: woxcomponent.WoxLoadingIndicator(size, props.Theme.ResultSubtitle)}},
 		}
 	}
-	cardWidth := max(float32(0), width-4)
-	left := float32(2)
+	cardWidth := max(float32(0), width-2*chatMessageEdge)
+	left := chatMessageEdge
 	background := woxui.Color{}
 	textColor := props.Theme.PreviewText
 	role := strings.ToUpper(props.Role)
 	if props.Role == "user" {
 		cardWidth = min(cardWidth*0.82, max(float32(24), props.ContentWidth+24))
-		left = max(float32(2), width-cardWidth-2)
+		left = max(chatMessageEdge, width-cardWidth-chatMessageEdge)
 		background = props.Theme.SelectedBackground
 		textColor = props.Theme.SelectedTitle
 		role = "YOU"
@@ -1244,23 +1228,16 @@ func chatMessageContent(props ChatMessageProps, width float32, hovered bool, onH
 		}
 		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: headerChildren})
 	}
-	pendingTiles := make([]woxwidget.Widget, 0, len(props.Attachments))
-	flushTiles := func() {
-		if len(pendingTiles) == 0 {
-			return
+	for i := 0; i < len(props.Attachments); {
+		end := chatAttachmentGroupEnd(props.Attachments, i)
+		if chatAttachmentIsTile(props.Attachments[i]) {
+			row := chatAttachmentRow{key: "message-" + props.Key + "-" + strconv.Itoa(i), width: innerWidth, window: props.Window, theme: props.Theme, scale: props.DensityScale, sent: props.Role == "user"}
+			children = append(children, row.build(props.Attachments[i:end]))
+		} else {
+			children = append(children, chatQuoteCard(props.Attachments[i], innerWidth, props.Theme, "", nil, true, props.DensityScale))
 		}
-		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: chatAttachmentTileGap, Children: append([]woxwidget.Widget{}, pendingTiles...)})
-		pendingTiles = pendingTiles[:0]
+		i = end
 	}
-	for _, attachment := range props.Attachments {
-		if chatAttachmentIsTile(attachment) {
-			pendingTiles = append(pendingTiles, chatAttachmentCard(attachment, innerWidth, props.Theme, "", nil, true, props.DensityScale))
-			continue
-		}
-		flushTiles()
-		children = append(children, chatAttachmentCard(attachment, innerWidth, props.Theme, "", nil, true, props.DensityScale))
-	}
-	flushTiles()
 	if props.ToolText != "" {
 		children = append(children, woxwidget.TextBlock{Value: props.ToolText, Width: innerWidth, Height: props.ToolLayout.Size.Height, Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 11)}, LineHeight: ChatScaledSize(props.DensityScale, 17), Color: textColor, Layout: &props.ToolLayout})
 	} else {
@@ -1364,7 +1341,9 @@ func chatToolActivity(props ChatMessageProps, width float32) woxwidget.Widget {
 		leadingColor = props.ToolStatusColor
 	}
 	leading := woxcomponent.TerminalGlyph(16, leadingColor)
-	if props.ToolLeading == "search" {
+	if props.ToolLeading == "question" {
+		leading = woxcomponent.ChatBubbleGlyph(16, leadingColor)
+	} else if props.ToolLeading == "search" {
 		leading = woxcomponent.SearchGlyph(16, leadingColor)
 	} else if props.ToolLeading == "document" {
 		leading = woxcomponent.ArticleGlyph(16, leadingColor)
@@ -1570,20 +1549,14 @@ func chatMessageHeight(props ChatMessageProps) float32 {
 	if showRoleHeader {
 		add(18)
 	}
-	pendingTiles := 0
-	for _, attachment := range props.Attachments {
-		if chatAttachmentIsTile(attachment) {
-			pendingTiles++
-			continue
+	for i := 0; i < len(props.Attachments); {
+		end := chatAttachmentGroupEnd(props.Attachments, i)
+		if chatAttachmentIsTile(props.Attachments[i]) {
+			add(chatAttachmentRowSize(props.Attachments[i:end], props.DensityScale).Height)
+		} else {
+			add(props.Attachments[i].Layout.Size.Height + 36)
 		}
-		if pendingTiles > 0 {
-			add(chatAttachmentTileSize)
-			pendingTiles = 0
-		}
-		add(chatAttachmentHeight(attachment))
-	}
-	if pendingTiles > 0 {
-		add(chatAttachmentTileSize)
+		i = end
 	}
 	if props.ToolText != "" {
 		add(props.ToolLayout.Size.Height)
@@ -1620,6 +1593,7 @@ func chatMessageHeight(props ChatMessageProps) float32 {
 
 // ChatInputProps contains the committed input value and toolbar state.
 type ChatInputProps struct {
+	ProjectWarning               *ChatProjectWarning
 	ReasoningLabel, ContextLabel string
 	ContextPercent               int
 	OnReasoning, OnContext       func()
@@ -1665,6 +1639,7 @@ type ChatInputProps struct {
 
 // chatComposerSelectorProps keeps the project and model chips on the same compact layout.
 type chatComposerSelectorProps struct {
+	ProjectWarning      *ChatProjectWarning
 	ID, Label           string
 	Width, DensityScale float32
 	Icon                *woxui.Image
@@ -1717,16 +1692,20 @@ func (s *chatModelSelectorState) Build(context woxwidget.StateContext, widget an
 	if props.Icon != nil {
 		icon = woxwidget.Image{Source: props.Icon, Width: scale(16), Height: scale(16)}
 	}
+	label := woxwidget.TextBlock{Value: props.Label, Height: scale(18), LineHeight: scale(18), MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: scale(11)}, Color: color}
 	child := woxwidget.Container{Width: props.Width, Height: scale(20), Radius: scale(4), Color: background,
 		Padding: woxwidget.Insets{Left: scale(4), Right: scale(4)}, Child: woxwidget.Align{Height: scale(20), Vertical: 0.5, Child: woxwidget.Flex{
 			Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 				icon, woxwidget.Container{Width: scale(5)},
 				// AlignmentY centers the measured glyphs in the 18 slot; Align then shares that centerline with the icon.
-				woxwidget.Expanded{Child: woxwidget.Align{Height: scale(20), Vertical: 0.5, Child: woxwidget.TextBlock{Value: props.Label, Height: scale(18), LineHeight: scale(18), MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: scale(11)}, Color: color}}},
+				woxwidget.Expanded{Child: woxwidget.Align{Height: scale(20), Vertical: 0.5, Child: chatProjectTitle(props.ID, label, props.ProjectWarning, props.DensityScale)}},
 				woxwidget.Container{Width: scale(4)}, woxcomponent.KeyboardArrowDownGlyph(scale(14), arrowColor),
 			},
 		}}}
 	if props.Width < scale(64) {
+		if props.ProjectWarning != nil {
+			icon = chatProjectTitle(props.ID, woxwidget.TextBlock{}, props.ProjectWarning, props.DensityScale)
+		}
 		child.Padding = woxwidget.Insets{}
 		child.Child = woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: icon}
 	}
@@ -1735,13 +1714,13 @@ func (s *chatModelSelectorState) Build(context woxwidget.StateContext, widget an
 	if props.Disabled {
 		onTap, actions = nil, nil
 	}
-	gesture := woxwidget.Gesture{ID: props.ID, OnTap: onTap, OnHover: func(inside bool) {
+	gesture := woxwidget.Gesture{ID: props.ID, OnTap: onTap, CoverHover: props.ProjectWarning != nil, OnHover: func(inside bool) {
 		if inside != s.hovered {
 			context.SetState(func() { s.hovered = inside })
 		}
 	}, Child: child}
 	key := woxwidget.Key(props.ID)
-	return woxwidget.Semantics{Key: key, AutomationID: props.ID, Role: woxui.AccessibilityRoleButton, Label: props.Label,
+	return woxwidget.Semantics{Key: key, AutomationID: props.ID, Role: woxui.AccessibilityRoleButton, Label: props.Label, Description: props.ProjectWarning.description(),
 		Disabled: props.Disabled, Actions: actions,
 		Child: woxwidget.Focusable{Key: key, Disabled: props.Disabled, FocusRingColor: props.Theme.Cursor, FocusRingRadius: scale(4), OnKey: func(event woxui.KeyEvent) bool {
 			if event.Key != woxui.KeyEnter && event.Key != woxui.KeySpace {
@@ -1757,6 +1736,10 @@ func (s *chatModelSelectorState) Dispose() {}
 
 // Status gets its own line so a long model or project label cannot hide a validation error.
 func chatStatusHeight(props ChatInputProps) float32 {
+	if props.ProjectWarning != nil && props.ProjectWarning.OnConfigure != nil {
+		height, _, _ := chatProjectPromptLayout(props)
+		return height
+	}
 	if props.Status == "" {
 		return 0
 	}
@@ -1783,7 +1766,8 @@ func ChatInput(props ChatInputProps) woxwidget.Widget {
 	lineCount := chatComposerClampLines(contentLines)
 	editorHeight := chatComposerEditorHeightFor(lineCount, props.DensityScale)
 	extraToolbar := ChatProjectToolbarExtra(props, props.Width)
-	cardHeight := editorHeight + chatComposerToolbarHeight + quoteHeight + chatComposerToolbarGap + extraToolbar + chatStatusHeight(props)
+	statusHeight := chatStatusHeight(props)
+	cardHeight := editorHeight + chatComposerToolbarHeight + quoteHeight + chatComposerToolbarGap + extraToolbar + statusHeight
 	fieldHeight := editorHeight
 	maxLines := chatComposerMaxLines
 	if contentLines > chatComposerMaxLines {
@@ -1828,8 +1812,10 @@ func ChatInput(props ChatInputProps) woxwidget.Widget {
 	cardChildren := make([]woxwidget.Widget, 0, 5)
 	cardChildren = append(cardChildren, chatComposerAttachmentPanes(props)...)
 	cardChildren = append(cardChildren, input)
-	if props.Status != "" {
-		cardChildren = append(cardChildren, woxwidget.Container{Width: props.Width, Height: chatStatusHeight(props), Padding: woxwidget.Insets{Left: scale(8), Right: scale(8)}, Child: woxwidget.TextBlock{Value: props.Status, Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsHelpFontSize)}, Height: chatStatusHeight(props), LineHeight: scale(16), MaxLines: 2, Color: props.StatusColor}})
+	if props.ProjectWarning != nil && props.ProjectWarning.OnConfigure != nil {
+		cardChildren = append(cardChildren, chatProjectPrompt(props))
+	} else if props.Status != "" {
+		cardChildren = append(cardChildren, woxwidget.Container{Width: props.Width, Height: statusHeight, Padding: woxwidget.Insets{Left: scale(8), Right: scale(8)}, Child: woxwidget.TextBlock{Value: props.Status, Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsHelpFontSize)}, Height: statusHeight, LineHeight: scale(16), MaxLines: 2, Color: props.StatusColor}})
 	}
 	if extraToolbar > 0 {
 		cardChildren = append(cardChildren, woxwidget.Container{Width: props.Width, Height: extraToolbar, Padding: woxwidget.Insets{Left: 8, Right: 8}, Child: ChatProjectSelector(props, ChatProjectSelectorWidth(props, max(0, props.Width-16)))})
@@ -1839,7 +1825,7 @@ func ChatInput(props ChatInputProps) woxwidget.Widget {
 		chatComposerToolbar(props),
 	)
 	card := woxwidget.Container{Width: props.Width, Height: cardHeight, Radius: ChatScaledSize(props.DensityScale, 12), Color: background, BorderColor: border, BorderWidth: 1, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: cardChildren}}
-	return woxwidget.Container{Width: props.Width, Height: chatComposerHeightForAttachments(props.Attachments, lineCount, props.DensityScale) + extraToolbar + chatStatusHeight(props), Padding: woxwidget.Insets{Top: 6, Bottom: chatComposerBottomInset}, Child: card}
+	return woxwidget.Container{Width: props.Width, Height: chatComposerHeightForAttachments(props.Attachments, lineCount, props.DensityScale) + extraToolbar + statusHeight, Padding: woxwidget.Insets{Top: 6, Bottom: chatComposerBottomInset}, Child: card}
 }
 
 // Both the flexible toolbar and its floating menus use these logical widths.
@@ -1885,6 +1871,10 @@ func chatToolbarLayout(p ChatInputProps) chatToolbarSizes {
 	}
 	sizes.model = min(sizes.model, max(0, remaining))
 	return sizes
+}
+
+func (p ChatInputProps) sendDisabled() bool {
+	return p.Disabled || p.Importing || p.Sending || strings.TrimSpace(p.Editing.Text) == ""
 }
 
 // A single flex row keeps the context button next to Send at every width.
@@ -1936,17 +1926,23 @@ func chatComposerToolbar(p ChatInputProps) woxwidget.Widget {
 			},
 		}))
 	}
-	if p.Importing && !p.Sending {
-		iconColor.A = woxcomponent.DisabledContentAlpha
+	stopping := p.Sending && p.OnStop != nil
+	disabled := !stopping && p.sendDisabled()
+	fill, fg := p.Theme.Controls.Accent, p.Theme.Controls.AccentText
+	if disabled {
+		fill, fg = chatIconHoverBackground(p.Theme), p.Theme.ResultTitle
+		fg.A = woxcomponent.DisabledContentAlpha
 	}
-	icon := woxcomponent.SendGlyph(s(16), iconColor)
-	if p.Sending && p.OnStop != nil {
-		icon = woxcomponent.StopGlyph(s(16), iconColor)
+	icon := woxcomponent.SendGlyph(s(16), fg)
+	if stopping {
+		icon = woxcomponent.StopGlyph(s(16), fg)
 	}
+	hoverFill := fill
+	hoverFill.A = uint8(float32(fill.A) * 0.85)
 	buttons = append(buttons, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
 		ID: "chat-send-" + p.Key, Label: p.ActionLabel, Icon: icon,
-		Width: sizes.button, Height: sizes.button, Radius: s(4),
-		HoverBackground: hover, FocusRingColor: p.Theme.Cursor, Disabled: p.Importing && !p.Sending, OnTap: p.OnSend,
+		Width: sizes.button, Height: sizes.button, Radius: s(8), Background: fill,
+		HoverBackground: hoverFill, FocusRingColor: p.Theme.Cursor, Disabled: disabled, OnTap: p.OnSend,
 	}))
 	return woxwidget.Container{Width: p.Width, Height: chatComposerToolbarHeight, Padding: woxwidget.Insets{Left: sizes.inset, Right: sizes.inset},
 		Child: woxwidget.Align{Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: sizes.gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: buttons}}}
@@ -1954,108 +1950,36 @@ func chatComposerToolbar(p ChatInputProps) woxwidget.Widget {
 
 // chatComposerAttachmentPanes stacks a horizontal file/image strip above quote cards.
 func chatComposerAttachmentPanes(props ChatInputProps) []woxwidget.Widget {
-	tiles := make([]woxwidget.Widget, 0, len(props.Attachments))
-	quotes := make([]woxwidget.Widget, 0, len(props.Attachments))
+	tiles := make([]ChatAttachmentProps, 0, len(props.Attachments))
+	var quotes []woxwidget.Widget
 	for _, attachment := range props.Attachments {
-		id := attachment.ID
-		var dismiss func()
-		if props.OnDismissAttachment != nil {
-			dismiss = func() { props.OnDismissAttachment(id) }
-		}
-		card := chatAttachmentCard(attachment, props.Width, props.Theme, props.QuoteDismissLabel, dismiss, false, props.DensityScale)
 		if chatAttachmentIsTile(attachment) {
-			tiles = append(tiles, card)
+			tiles = append(tiles, attachment)
 			continue
 		}
-		quotes = append(quotes, card)
+		var dismiss func()
+		if props.OnDismissAttachment != nil {
+			dismiss = func() { props.OnDismissAttachment(attachment.ID) }
+		}
+		quotes = append(quotes, chatQuoteCard(attachment, props.Width, props.Theme, props.QuoteDismissLabel, dismiss, false, props.DensityScale))
 	}
 	panes := make([]woxwidget.Widget, 0, 2)
 	if len(tiles) > 0 {
-		panes = append(panes, chatComposerAttachmentStrip(props.Key, props.Width, tiles, props.Theme))
+		row := chatAttachmentRow{key: "draft-" + props.Key, width: max(0, props.Width-2*chatComposerAttachmentInset), window: props.Window, theme: props.Theme, scale: props.DensityScale, dismiss: props.OnDismissAttachment, dismissLabel: props.QuoteDismissLabel}
+		panes = append(panes, woxwidget.Container{Width: props.Width, Height: chatComposerAttachmentInset + chatAttachmentRowSize(tiles, props.DensityScale).Height,
+			Padding: woxwidget.Insets{Left: chatComposerAttachmentInset, Right: chatComposerAttachmentInset, Top: chatComposerAttachmentInset}, Child: row.build(tiles)})
 	}
 	if len(quotes) > 3 {
 		// A large selection must not push the editor and Send button out of the window.
 		panes = append(panes, woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: woxwidget.Key("chat-attachments-" + props.Key), Width: props.Width, Height: float32(3) * chatQuoteCardHeight,
-			ContentHeight: float32(len(quotes)) * chatQuoteCardHeight, Theme: props.Theme.Controls, ThumbColor: props.Theme.ResultSubtitle,
+			Key: woxwidget.Key("chat-attachments-" + props.Key), Width: props.Width, Height: 3 * chatQuoteCardHeightFor(props.DensityScale),
+			ContentHeight: float32(len(quotes)) * chatQuoteCardHeightFor(props.DensityScale), Theme: props.Theme.Controls, ThumbColor: props.Theme.ResultSubtitle,
 			Content: woxwidget.Flex{Axis: woxwidget.Vertical, Children: quotes},
 		}))
 	} else {
 		panes = append(panes, quotes...)
 	}
 	return panes
-}
-
-// chatComposerAttachmentStrip keeps every file/image on one reserved row.
-func chatComposerAttachmentStrip(key string, width float32, tiles []woxwidget.Widget, theme woxcomponent.Theme) woxwidget.Widget {
-	innerWidth := max(float32(0), width-chatComposerAttachmentInset*2)
-	contentWidth := float32(len(tiles))*chatAttachmentTileSize + float32(max(0, len(tiles)-1))*chatAttachmentTileGap
-	row := woxwidget.Widget(woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: chatAttachmentTileGap, Children: tiles})
-	if contentWidth > innerWidth {
-		row = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: woxwidget.Key("chat-attachments-" + key), Width: innerWidth, Height: chatAttachmentTileSize,
-			ContentWidth: contentWidth, Horizontal: true, Theme: theme.Controls, ThumbColor: theme.ResultSubtitle, Content: row,
-		})
-	}
-	return woxwidget.Container{Width: width, Height: chatComposerAttachmentStripHeight, Padding: woxwidget.Insets{Left: chatComposerAttachmentInset, Top: chatComposerAttachmentInset, Right: chatComposerAttachmentInset}, Child: row}
-}
-
-// chatAttachmentHeight matches quote-card geometry used by the message scroll list.
-func chatAttachmentHeight(attachment ChatAttachmentProps) float32 {
-	if chatAttachmentIsTile(attachment) {
-		return chatAttachmentTileSize
-	}
-	return attachment.Layout.Size.Height + 36
-}
-
-// chatAttachmentCard renders file/image tiles or a quote reference card.
-func chatAttachmentCard(attachment ChatAttachmentProps, width float32, theme woxcomponent.Theme, dismissLabel string, dismiss func(), sent bool, scale float32) woxwidget.Widget {
-	if chatAttachmentIsTile(attachment) {
-		return chatAttachmentTile(attachment, theme, dismissLabel, dismiss)
-	}
-	return chatQuoteCard(attachment, width, theme, dismissLabel, dismiss, sent, scale)
-}
-
-// chatAttachmentTile is a fixed square so many drafts share one composer row.
-func chatAttachmentTile(attachment ChatAttachmentProps, theme woxcomponent.Theme, dismissLabel string, dismiss func()) woxwidget.Widget {
-	fill := theme.ResultSubtitle
-	fill.A = uint8(float32(fill.A) * 0.10)
-	border := theme.ResultSubtitle
-	border.A = uint8(float32(border.A) * 0.14)
-	labelColor := theme.PreviewText
-	iconColor := theme.ResultSubtitle
-	var body woxwidget.Widget
-	if attachment.Kind == "image" && attachment.Image != nil {
-		body = woxwidget.Image{Source: attachment.Image, Width: chatAttachmentTileSize, Height: chatAttachmentTileSize, Fit: woxwidget.ImageFitCover, Radius: chatAttachmentTileRadius}
-	} else {
-		icon := woxwidget.Widget(woxcomponent.ArticleGlyph(chatAttachmentTileIconSize, iconColor))
-		if attachment.Image != nil {
-			icon = woxwidget.Image{Source: attachment.Image, Width: chatAttachmentTileIconSize, Height: chatAttachmentTileIconSize, Fit: woxwidget.ImageFitContain}
-		}
-		labelWidth := max(float32(0), chatAttachmentTileSize-32)
-		body = woxwidget.Container{Width: chatAttachmentTileSize, Height: chatAttachmentTileSize, Radius: chatAttachmentTileRadius, Color: fill, BorderColor: border, BorderWidth: 1, Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisStretch, Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: icon}},
-				woxwidget.Container{Height: chatAttachmentTileLabelHeight, Padding: woxwidget.Insets{Left: 6, Right: 6, Bottom: 6}, Child: woxwidget.Flex{
-					Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-						woxcomponent.ArticleGlyph(12, iconColor),
-						woxwidget.TextBlock{Value: attachment.Label, Width: labelWidth, Height: 16, MaxLines: 1, Style: woxui.TextStyle{Size: woxcomponent.CompactButtonFontSize}, LineHeight: 16, Color: labelColor},
-					},
-				}},
-			},
-		}}
-	}
-	layers := []woxwidget.StackChild{{Child: body}}
-	if dismiss != nil {
-		layers = append(layers, woxwidget.StackChild{Top: 4, Right: 4, AnchorRight: true, Child: woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-			ID: "chat-attachment-dismiss-" + attachment.ID, Label: dismissLabel, Icon: woxcomponent.CloseGlyph(12, iconColor),
-			Width: chatAttachmentTileDismissSize, Height: chatAttachmentTileDismissSize, Radius: 10, Background: chatAttachmentTileDismissBackground(theme),
-			HoverBackground: chatIconHoverBackground(theme), FocusRingColor: theme.Cursor, OnTap: dismiss,
-		})})
-	}
-	return woxwidget.Semantics{AutomationID: "chat-attachment-" + attachment.ID, Role: woxui.AccessibilityRoleGroup, Label: attachment.Label + ": " + attachment.Text,
-		Child: woxwidget.Stack{Width: chatAttachmentTileSize, Height: chatAttachmentTileSize, Children: layers},
-	}
 }
 
 // chatAttachmentTileDismissBackground stays opaque enough to read on photos and glass chrome.
@@ -2136,74 +2060,4 @@ func chatQuoteCard(attachment ChatAttachmentProps, width float32, theme woxcompo
 // chatQuotePreviewText collapses selected text into a compact composer preview.
 func chatQuotePreviewText(quote string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(quote)), " ")
-}
-
-// ChatQuestionOptionProps contains one ask-user option.
-type ChatQuestionOptionProps struct {
-	ID       string
-	Label    string
-	Selected bool
-	OnSelect func()
-}
-
-// ChatQuestionInputProps contains the optional committed free-form answer.
-type ChatQuestionInputProps struct {
-	ID        string
-	Height    float32
-	Editing   woxui.TextEditingState
-	Focused   bool
-	Window    *woxui.Window
-	OnFocus   func()
-	OnChanged func(string)
-	OnKey     func(woxui.KeyEvent) bool
-}
-
-// ChatQuestionProps contains the typed ask-user options and actions.
-type ChatQuestionProps struct {
-	Width        float32
-	Height       float32
-	DensityScale float32
-	Question     string
-	Options      []ChatQuestionOptionProps
-	Input        *ChatQuestionInputProps
-	Theme        woxcomponent.Theme
-	OnCancel     func()
-	OnSubmit     func()
-}
-
-// ChatQuestion builds the inline ask-user panel.
-func ChatQuestion(props ChatQuestionProps) woxwidget.Widget {
-	innerWidth := max(float32(0), props.Width-24)
-	questionLine := ChatScaledSize(props.DensityScale, 17)
-	questionHeight := max(float32(34), questionLine*2)
-	children := []woxwidget.Widget{woxwidget.Container{Width: innerWidth, Height: questionHeight, Child: woxwidget.TextBlock{Value: props.Question, Width: innerWidth, Height: questionHeight, MaxLines: 2, Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 12), Weight: woxui.FontWeightSemibold}, LineHeight: questionLine, Color: props.Theme.PreviewText}}}
-	for _, option := range props.Options {
-		background := props.Theme.QueryBackground
-		if option.Selected {
-			background = props.Theme.SelectedBackground
-		}
-		children = append(children, woxwidget.Gesture{ID: option.ID, OnTap: option.OnSelect, Child: woxwidget.Container{
-			Width: innerWidth, Height: 40, Radius: 7, Color: background, Padding: woxwidget.Insets{Left: 10, Right: 10}, Child: woxwidget.Align{Height: 40, Vertical: 0.5, Child: woxwidget.Text{Value: option.Label, Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 11)}, Color: props.Theme.PreviewText}},
-		}})
-	}
-	if props.Input != nil {
-		children = append(children, woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
-			ID: props.Input.ID, Label: "Answer", Hint: "Type an answer…", Width: innerWidth, Height: props.Input.Height,
-			Radius: 7, Padding: woxwidget.Insets{Left: 10, Top: 8, Right: 10, Bottom: 8}, Background: props.Theme.QueryBackground,
-			Style: woxui.TextStyle{Size: ChatScaledSize(props.DensityScale, 12)}, Value: props.Input.Editing.Text, Focused: props.Input.Focused, MaxLines: 4,
-			Window: props.Input.Window, Theme: props.Theme.Controls, OnChanged: props.Input.OnChanged, OnKey: props.Input.OnKey,
-			OnFocusChange: func(focused bool) {
-				if focused && props.Input.OnFocus != nil {
-					props.Input.OnFocus()
-				}
-			},
-		}))
-	}
-	children = append(children, woxwidget.Align{Width: innerWidth, Height: 32, Horizontal: 1, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "chat-question-cancel", Label: "Cancel", Variant: woxcomponent.ButtonSurface, OnTap: props.OnCancel, Theme: props.Theme.Controls}),
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "chat-question-submit", Label: "Submit", Variant: woxcomponent.ButtonPrimary, OnTap: props.OnSubmit, Theme: props.Theme.Controls}),
-	}}})
-	return woxwidget.Container{Width: props.Width, Height: props.Height, Radius: 9, Color: props.Theme.ActionBackground, Padding: woxwidget.Insets{Left: 12, Top: 8, Right: 12, Bottom: 8}, Child: woxwidget.Clip{
-		Width: innerWidth, Height: max(float32(0), props.Height-16), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: children},
-	}}
 }

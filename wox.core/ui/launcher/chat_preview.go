@@ -1209,6 +1209,7 @@ func (a *chatController) startNewChat() {
 	upsertChatSummaryLocked(state, state.chat)
 	now := time.Now().UnixMilli()
 	model := state.chat.Model
+	state.projects.DirectoryPromptID = ""
 	state.chat = chatData{ProjectID: state.chat.ProjectID, ID: newID(), Model: model, CreatedAt: now, UpdatedAt: now}
 	state.nextModel = nil
 	state.compacting = false
@@ -1332,6 +1333,7 @@ func (a *chatController) selectChatHistory(chatID string) {
 		upsertChatSummaryLocked(state, state.chat)
 	}
 	state.chat = *selected
+	state.projects.DirectoryPromptID = ""
 	a.refreshChatProjectSkills()
 	state.nextModel = nil
 	state.compacting = false
@@ -1928,21 +1930,24 @@ func (a *chatController) submitSelectedAIQuestionAnswer() {
 	if state == nil || state.question == nil {
 		return
 	}
-	question := cloneChatQuestion(state.question)
-	selected := state.questionSelected
-	answer := ""
-	if len(question.Options) == 0 && state.questionEditor != nil {
+	options, selected := state.question.Options, state.questionSelected
+	var answer string
+	if len(options) == 0 || selected == len(options)-1 {
+		// Enter on an empty custom answer must not send the fallback option or cancel the question.
+		if state.questionEditor == nil {
+			return
+		}
 		answer = strings.TrimSpace(state.questionEditor.State().Text)
-	} else if selected >= 0 && selected < len(question.Options) {
-		if selected == len(question.Options)-1 && state.questionEditor != nil {
-			answer = strings.TrimSpace(state.questionEditor.State().Text)
-		}
 		if answer == "" {
-			answer = question.Options[selected].Value
+			return
 		}
-	}
-	if answer == "" {
-		answer = "User cancelled"
+	} else if selected >= 0 && selected < len(options) {
+		answer = options[selected].Value
+		if answer == "" {
+			answer = options[selected].Title
+		}
+	} else {
+		return
 	}
 	a.submitAIQuestionAnswer(answer)
 }
@@ -2029,12 +2034,12 @@ func (a *chatController) submitChatMessage(text string) bool {
 		return false
 	}
 	if text == "" {
-		state.error = "Enter a message first."
+		state.error = a.language.translate("i18n:ui_ai_chat_enter_message")
 		a.invalidateChatSurfaces()
 		return false
 	}
 	if strings.TrimSpace(state.chat.Model.Name) == "" {
-		state.error = "Select an AI model in Wox settings first."
+		state.error = a.language.translate("i18n:ui_ai_chat_select_model")
 		a.invalidateChatSurfaces()
 		return false
 	}
@@ -2044,7 +2049,7 @@ func (a *chatController) submitChatMessage(text string) bool {
 		if requestSkills {
 			a.aiSettings().SetSkillsLoading(true)
 		}
-		state.error = "Loading skills; send again when the catalog is ready."
+		state.error = a.language.translate("i18n:ui_ai_chat_skills_not_ready")
 		if requestSkills {
 			util.Go(a.lifecycleCtx, "load AI skills before chat send", a.loadAISkills)
 		}
@@ -2052,7 +2057,7 @@ func (a *chatController) submitChatMessage(text string) bool {
 		return false
 	}
 	if hasSkillTags && state.projectSkillsLoading {
-		state.error = "Loading skills; send again when the catalog is ready."
+		state.error = a.language.translate("i18n:ui_ai_chat_skills_not_ready")
 		a.invalidateChatSurfaces()
 		return false
 	}
@@ -2103,7 +2108,7 @@ func (a *chatController) stopChatMessage() {
 	if state == nil || state.chat.ID == "" || (!state.chat.IsStreaming && !state.sending) {
 		return
 	}
-	chatID := state.chat.ID
+	chatID, pending := state.chat.ID, state.question
 	util.Go(a.lifecycleCtx, "stop chat message", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -2116,9 +2121,15 @@ func (a *chatController) stopChatMessage() {
 					} else {
 						state.chat.IsStreaming = false
 						state.sending = false
+						// Stop cancels the tool context. Never dismiss a newer question while the call was in flight.
+						if pending != nil && state.question == pending {
+							state.question = nil
+							state.questionEditor = nil
+							state.questionSelected = 0
+						}
 						upsertChatSummaryLocked(state, state.chat)
 						if !stopped {
-							state.error = "The chat stream was already stopped."
+							state.error = a.language.translate("i18n:ui_ai_chat_already_stopped")
 						}
 					}
 				} else if err == nil {
@@ -2384,7 +2395,8 @@ func (a *chatController) handleChatKey(event woxui.KeyEvent, dedicated bool) boo
 		}
 		return true
 	}
-	return chatview.ChatComposerKey(event, state.chat.IsStreaming || state.sending, state.importing, a.sendChatMessage, func(delta float32) {
+	disabled := state.importing || state.compacting || state.loading || state.editor == nil || (event.Key == woxui.KeyEnter && strings.TrimSpace(state.editor.State().Text) == "")
+	return chatview.ChatComposerKey(event, state.chat.IsStreaming || state.sending, disabled, a.sendChatMessage, func(delta float32) {
 		state.scroll.ScrollPage(delta)
 		a.invalidateChatSurfaces()
 	})

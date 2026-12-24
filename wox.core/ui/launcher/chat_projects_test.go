@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -699,4 +701,102 @@ func (s *chatEditorHostServices) SetPointerCursor(woxui.PointerCursor) error { r
 
 func (s *chatEditorHostServices) UpdateAccessibility(woxui.AccessibilityTree, woxui.AccessibilityActionHandler) error {
 	return nil
+}
+
+// chatProjectTestApp supplies the same image cache used by the three project surfaces.
+func chatProjectTestApp(state *chatPreviewState) *App {
+	return bindTestApp(&App{
+		lifecycleCtx: context.Background(), services: projectTestServices{}, chat: chatController{chatPreview: state},
+		imageStore: imageStore{images: map[string]*woxui.Image{}, imageRequested: map[string]string{}, imageLastUsed: map[string]uint64{}, imageErrors: map[string]string{}},
+	})
+}
+
+// A synced project can have metadata but no usable local directory.
+func TestChatProjectDirectoryAvailability(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "not-a-folder")
+	if err := os.WriteFile(file, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "restored")
+	projects := []common.AIChatProject{
+		{Id: "missing", PrimaryDirectory: path},
+		{Id: "unbound"},
+		{Id: "file", PrimaryDirectory: file},
+		{Id: "ready", PrimaryDirectory: root},
+	}
+	ui := chatProjectUI{Loaded: true, Projects: projects, Unavailable: unavailableChatProjects(projects)}
+	if len(ui.Unavailable) != 3 || !ui.Unavailable["missing"] || !ui.Unavailable["unbound"] || !ui.Unavailable["file"] {
+		t.Fatalf("unavailable projects: %v", ui.Unavailable)
+	}
+	state := &chatPreviewState{chat: chatData{ID: "chat", ProjectID: "missing", IsSummary: true}, projects: ui, editor: woxui.NewTextEditor("unsent")}
+	app := chatProjectTestApp(state)
+	if app.chat.validateChatProjectDraft() {
+		t.Fatal("accepted an unavailable directory")
+	}
+	snapshot := snapshotChatPreviewLocked(state)
+	props := app.chatInputProps(snapshot, defaultPalette(), 700, 100, nil, nil)
+	if props.ProjectWarning == nil || props.ProjectWarning.OnConfigure == nil || props.ProjectWarning.OnWithout != nil {
+		t.Fatal("saved history should only offer directory configuration")
+	}
+	app.chat.continueChatWithoutProject()
+	if state.chat.ProjectID != "missing" {
+		t.Fatal("detached a saved conversation")
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if !app.chat.validateChatProjectDraft() || state.projects.Unavailable["missing"] || state.projects.DirectoryPromptID != "" {
+		t.Fatal("restored directory is still blocked")
+	}
+	if !snapshot.projects.Unavailable["missing"] {
+		t.Fatal("validation mutated an earlier snapshot")
+	}
+	if err := os.Rename(path, path+"-moved"); err != nil {
+		t.Fatal(err)
+	}
+	if app.chat.validateChatProjectDraft() || !state.projects.Unavailable["missing"] {
+		t.Fatal("send ignored a directory moved after load")
+	}
+}
+
+// Recovery is local to the unsent draft, including its attachments and project-scoped skills.
+func TestChatProjectWarningAndDraftRecovery(t *testing.T) {
+	state := &chatPreviewState{
+		chat: chatData{ID: "draft", ProjectID: "p", Model: aiModel{Name: "model"}}, editor: woxui.NewTextEditor("unsent"),
+		attachments:            []common.AIChatAttachment{{ID: "doc", Kind: common.AIChatAttachmentFile, Name: "Hello.docx"}},
+		projects:               chatProjectUI{Loaded: true, Projects: []common.AIChatProject{{Id: "p", Name: "Wox"}}, Unavailable: map[string]bool{"p": true}},
+		projectSkillsProjectID: "p", projectSkills: []chatSkill{{Name: "local"}},
+	}
+	app := chatProjectTestApp(state)
+	snapshot := snapshotChatPreviewLocked(state)
+	input := app.chatInputProps(snapshot, defaultPalette(), 700, 100, nil, nil)
+	if input.ProjectWarning == nil || input.ProjectWarning.Hint == "" || input.ProjectWarning.OnConfigure != nil || input.Status != "" {
+		t.Fatal("the unbound project should start with a warning icon only")
+	}
+	picker := app.chatProjectPickerProps(snapshot, defaultPalette(), 700, 320)
+	history := app.chatProjectHistoryProps(snapshot, defaultPalette(), 240, 500)
+	for _, items := range [][]chatview.ChatCatalogItemProps{picker.Items, history.Items} {
+		if len(items) < 2 || items[0].ProjectWarning != nil || items[1].Title != "Wox" || items[1].ProjectWarning == nil {
+			t.Fatal("the warning must appear beside the project only")
+		}
+	}
+	app.chat.sendChatMessage()
+	input = app.chatInputProps(snapshotChatPreviewLocked(state), defaultPalette(), 700, 100, nil, nil)
+	warning := input.ProjectWarning
+	if warning == nil || warning.OnConfigure == nil || warning.OnWithout == nil || state.sending || state.error != "" {
+		t.Fatal("blocked send should expose both draft recovery actions")
+	}
+	warning.OnConfigure()
+	if state.projects.Editor == nil || state.projects.Editor.Id != "p" {
+		t.Fatal("opened the wrong project editor")
+	}
+	app.chat.dismissChatProject()
+	warning.OnWithout()
+	if state.chat.ProjectID != "" || app.chat.chatProjectChoiceRevision != 0 || len(state.projectSkills) != 0 || state.editor.State().Text != "unsent" || len(state.attachments) != 1 || state.attachments[0].ID != "doc" || len(state.chat.Conversations) != 0 {
+		t.Fatal("draft recovery changed the default, lost draft content, retained project skills, or sent the message")
+	}
+	if app.chatInputProps(snapshotChatPreviewLocked(state), defaultPalette(), 700, 100, nil, nil).ProjectWarning != nil {
+		t.Fatal("warning remained on ordinary draft")
+	}
 }

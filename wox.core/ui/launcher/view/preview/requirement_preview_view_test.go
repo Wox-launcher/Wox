@@ -10,7 +10,7 @@ import (
 
 func TestRequirementPreviewMessageRendersMarkdownLinks(t *testing.T) {
 	opened := ""
-	view := RequirementPreviewView(RequirementPreviewProps{
+	view := QueryFormPreviewView(QueryFormPreviewProps{ID: "requirement-form",
 		Width: 420, Height: 280, Title: "Spotify needs configuration",
 		Message: "Create an app at [Spotify Dashboard](https://developer.spotify.com/dashboard).",
 		Theme:   woxcomponent.Theme{}, OnOpenLink: func(target string) { opened = target },
@@ -27,7 +27,7 @@ func TestRequirementPreviewMessageRendersMarkdownLinks(t *testing.T) {
 
 func TestRequirementPreviewExposesSaveError(t *testing.T) {
 	const message = "failed to persist setting"
-	view := RequirementPreviewView(RequirementPreviewProps{
+	view := QueryFormPreviewView(QueryFormPreviewProps{ID: "requirement-form",
 		Width: 420, Height: 280, Title: "Query Requirement Smoke needs configuration",
 		Error: message, Theme: woxcomponent.Theme{},
 	})

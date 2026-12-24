@@ -300,3 +300,30 @@ func TestChatProjectSelectorUsesModelChipLayout(t *testing.T) {
 		t.Fatalf("project label slot = height %.0f line %.0f alignment %.1f; want an optically centered 18 slot", label.Height, label.LineHeight, label.AlignmentY)
 	}
 }
+
+// Hovering the warning must explain the problem without intercepting project selection.
+func TestChatProjectDirectoryWarningTarget(t *testing.T) {
+	var hint string
+	clicks := 0
+	warning := &ChatProjectWarning{Hint: "Folder unavailable", OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+		if inside {
+			hint = text
+		}
+	}}
+	p := ChatInputProps{Key: "draft", ProjectVisible: true, ProjectLabel: "Long project name for a narrow composer", ProjectWarning: warning, OnProjects: func() { clicks++ }}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return ChatProjectSelector(p, 120) })
+	host.AttachServices(terminalPreviewHostServices{})
+	defer host.Dispose()
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 120, Height: 24}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: 180, Height: 36}})
+	box, ok := host.BoundsForKey("chat-project-selector-draft-warning")
+	if !ok || box.Width != 14 || box.X+box.Width > 120 {
+		t.Fatalf("warning lost to title: %+v", box)
+	}
+	pos := woxui.Point{X: box.X + box.Width/2, Y: box.Y + box.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: pos})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: pos, Button: woxui.PointerButtonPrimary})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: pos, Button: woxui.PointerButtonPrimary})
+	if hint != warning.Hint || clicks != 1 {
+		t.Fatalf("hint=%q, selector clicks=%d", hint, clicks)
+	}
+}

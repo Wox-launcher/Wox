@@ -1325,6 +1325,9 @@ func (c *pluginSettingsController) onPluginSettingsKey(event woxui.KeyEvent) boo
 				return true
 			}
 		case woxui.KeyEnter:
+			if !multiline && event.Modifiers == 0 && !event.Repeat {
+				c.submitPluginSettings()
+			}
 			return !multiline
 		}
 		return false

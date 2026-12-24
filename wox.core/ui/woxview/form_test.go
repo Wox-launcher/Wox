@@ -162,12 +162,19 @@ func TestTextFieldSubmitsFormWithKeyboard(t *testing.T) {
 					event.Modifiers = woxui.KeyModifierMeta
 				}
 			}
+			host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose, Text: "ni"})
+			confirm := event
+			confirm.Composing = true
+			if host.Key(confirm) || len(events) != 0 {
+				t.Fatalf("IME confirmation should not submit: %+v", events)
+			}
+			host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "你"})
 			host.Key(event)
 			want := HandlerID("form")
 			if ownHandler {
 				want = "field"
 			}
-			if len(events) != 1 || events[0].handler != want || !strings.Contains(events[0].args, "hello") {
+			if len(events) != 1 || events[0].handler != want || !strings.Contains(events[0].args, "hello") || !strings.Contains(events[0].args, "你") {
 				t.Fatalf("submission: %+v", events)
 			}
 		}

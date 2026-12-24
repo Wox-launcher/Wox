@@ -16,6 +16,28 @@ func newSettingsWindowKeyTestApp() *App {
 	})
 }
 
+func TestSettingsTextFieldsIgnoreIMEConfirmationAndKeyRelease(t *testing.T) {
+	for _, event := range []woxui.KeyEvent{{Key: woxui.KeyEnter, Down: true, Composing: true}, {Key: woxui.KeyEnter}} {
+		app := newSettingsWindowKeyTestApp()
+		app.generalSettings.settingsSnapshot = func() settingsSnapshot { return settingsSnapshot{} }
+		app.generalSettings.StartEdit("draft", "value", -1)
+		if app.generalSettings.onBuiltInSettingsEditorKey(event) || app.generalSettings.EditKey() != "draft" {
+			t.Errorf("built-in editor handled %+v", event)
+		}
+		app.settingsWindow.tab = "theme"
+		themes := app.themeSettings
+		themes.SetThemeSearchFocused(true)
+		themes.SetThemeSearchEditor(woxui.NewTextEditor(""))
+		if themes.onThemeSearchKey(event) {
+			t.Errorf("theme search handled %+v", event)
+		}
+		themes.SetThemeEditor(&themeEditorPreviewState{formFieldsState: formFieldsState{active: true}, dialogMode: "name"})
+		if themes.onThemeEditorPreviewKey(event) {
+			t.Errorf("theme editor handled %+v", event)
+		}
+	}
+}
+
 // A repeated Enter on Regenerate must never invalidate a token without an explicit choice.
 func TestDeveloperTokenRotationRequiresConfirmation(t *testing.T) {
 	app := newSettingsWindowKeyTestApp()

@@ -5,10 +5,29 @@ import (
 	"strings"
 	"testing"
 
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// TestPreviewListEmptyIcon keeps plain lists text-only and protects the message at larger densities.
+func TestPreviewListEmptyIcon(t *testing.T) {
+	props := PreviewListProps{Width: 280, Height: 180, Empty: "No items",
+		Theme: woxcomponent.Theme{Controls: woxcomponent.ControlTheme{DensityScale: 1.2}}}
+	if _, ok := PreviewList(props).(woxwidget.Align).Child.(woxwidget.TextBlock); !ok {
+		t.Fatal("ordinary lists should not inherit the folder icon")
+	}
+	props.EmptyIcon = icons.ControlFolderOpen
+	column := PreviewList(props).(woxwidget.Align).Child.(woxwidget.Flex)
+	if image := column.Children[0].(woxwidget.Image); image.Width != 48 || image.Height != 48 || column.Gap != props.Theme.Controls.Scaled(8) {
+		t.Fatalf("unscaled empty state: image=%+v gap=%v", image, column.Gap)
+	}
+	props.Height = 60
+	if label, ok := PreviewList(props).(woxwidget.Align).Child.(woxwidget.TextBlock); !ok || label.Value != props.Empty {
+		t.Fatal("short pane should retain the message without the icon")
+	}
+}
 
 // TestPreviewListScroll reaches the last supplied file, and switching results restores the top.
 func TestPreviewListScroll(t *testing.T) {
@@ -71,7 +90,7 @@ func TestPreviewListLoadingAndMissingIcons(t *testing.T) {
 	image := &woxui.Image{}
 	props := PreviewListProps{Items: []PreviewListItem{{Loading: true}, {Icon: func() *woxui.Image { return image }}, {}}}
 	icon := func(index int) woxwidget.Widget {
-		row := previewListRow(props, index, 300, 36, true).(woxwidget.Semantics)
+		row := previewListRow(props, props.Items[index], index, 300, 36, true).(woxwidget.Semantics)
 		return row.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0]
 	}
 	if indicator, ok := icon(0).(woxwidget.LoopAnimation); !ok || indicator.Key != "wox-loading-indicator" {

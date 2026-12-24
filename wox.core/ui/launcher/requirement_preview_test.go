@@ -124,8 +124,79 @@ func requirementTestPreview(t *testing.T, help string) (*App, queryResult) {
 	return app, result
 }
 
-func TestRequirementPreviewSaveAction(t *testing.T) {
+func TestRequirementPreviewToolbarAndPanelFollowFocus(t *testing.T) {
+	app, result := requirementTestPreview(t, "Setup instructions")
+	result.Actions = []resultAction{{ID: "settings", Name: "Open settings", IsSystemAction: true, IsDefault: true, ShowInToolbar: true, Hotkey: "enter"}}
+	app.resultList.results = []queryResult{result}
+	app.resultList.selected = 0
+	entries := app.resultActionPanelEntries()
+	if len(entries) != 2 || entries[0].ID != localActionRequirementConfigureID || entries[0].Name != "Configure Example" || !entries[0].IsDefault || entries[0].Hotkey != "enter" {
+		t.Fatalf("expected configure as the default panel action: %+v", entries)
+	}
+	if settings := entries[1]; settings.Name != "Open settings" || settings.ActionIndex != 0 || settings.Hotkey != "" || settings.IsDefault {
+		t.Fatalf("settings must remain available without taking Enter: %+v", settings)
+	}
+	for _, message := range []bool{false, true} {
+		shown := toolbarActionEntries(entries, message)
+		if len(shown) != 1 || shown[0].ID != localActionRequirementConfigureID {
+			t.Fatalf("toolbar with message=%v: %+v", message, shown)
+		}
+	}
+	if !result.Actions[0].IsDefault || result.Actions[0].Hotkey != "enter" {
+		t.Fatal("setup changed the original plugin action")
+	}
+	view := app.buildRequirementPreview(result, result.Preview, defaultPalette(), 440, 260)
+	if _, ok := findSemantics(view, "requirement-form-save"); ok {
+		t.Fatal("save button duplicated in the preview")
+	}
+	form := app.requirements.requirementForm
+	form.definitions[0].Value.Validators = []formValidator{{Type: "not_empty"}}
+	if app.requirements.onRequirementFormKey(woxui.KeyEvent{Key: woxui.KeyTab, Down: true}) {
+		t.Fatal("an inactive form must leave Tab to query completion")
+	}
+	app.activateSelected()
+	if !form.active || form.focused != 0 || len(form.fieldErrors) != 0 {
+		t.Fatal("first Enter must focus the first field without validation")
+	}
+	if shown := toolbarActionEntries(app.resultActionPanelEntries(), false); len(shown) != 1 || shown[0].ID != localActionRequirementSaveID || shown[0].Hotkey != "enter" {
+		t.Fatalf("expected save when editing: %+v", shown)
+	}
+	form.editor.SetText("draft", false)
+	app.requirements.onRequirementFormKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true})
+	if form.active || form.values["api"] != "draft" || app.resultActionPanelEntries()[0].ID != localActionRequirementConfigureID {
+		t.Fatal("Escape must retain the draft and restore Configure")
+	}
+	app.activateSelected()
+	if form.editor.Text() != "draft" {
+		t.Fatal("re-entering the form lost its value")
+	}
+	form.editor.SetText("", false)
+	if !app.requirements.onRequirementFormKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || form.fieldErrors["api"] == "" {
+		t.Fatal("Enter in a single-line editor did not run validation")
+	}
+	form.definitions[0].Type = "textbox"
+	form.definitions[0].Value.MaxLines = 3
+	if app.requirements.onRequirementFormKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || app.resultActionPanelEntries()[0].Hotkey != primaryHotkey("enter") {
+		t.Fatal("a multiline editor must retain Enter for line breaks")
+	}
+	form.saving = true
+	form.active = false
+	if entry := app.resultActionPanelEntries()[0]; entry.Hotkey != "" || entry.Name != "i18n:ui_saving" {
+		t.Fatalf("saving entry = %+v", entry)
+	}
+	app.resultList.results[0].Preview = queryPreview{}
+	if next := app.resultActionPanelEntries(); len(next) != 1 || !next[0].IsDefault || next[0].Hotkey != "enter" {
+		t.Fatalf("setup action leaked into a regular result: %+v", next)
+	}
+}
+
+func TestRequirementPreviewInlineSaveWhenToolbarHidden(t *testing.T) {
 	app, result := requirementTestPreview(t, "")
+	defaultHeight := app.queryFormPreviewHeight(result, defaultPalette(), 440, 540)
+	app.show.HideToolbar = true
+	if height := app.queryFormPreviewHeight(result, defaultPalette(), 440, 540); height != defaultHeight+48 {
+		t.Fatalf("inline height = %d, toolbar height = %d", height, defaultHeight)
+	}
 	button := func() woxwidget.Semantics {
 		view := app.buildRequirementPreview(result, result.Preview, defaultPalette(), 440, 260)
 		save, ok := findSemantics(view, "requirement-form-save")
@@ -149,7 +220,7 @@ func TestRequirementPreviewHeightFitsContentAndCapsLongHelp(t *testing.T) {
 	palette := defaultPalette()
 	height := func(help string, limit int) int {
 		app, result := requirementTestPreview(t, help)
-		return app.requirementPreviewHeight(result, palette, 760, limit)
+		return app.queryFormPreviewHeight(result, palette, 760, limit)
 	}
 	short := height("", 540)
 	long := height(strings.Repeat("1. A step\n", 6), 540)
@@ -173,7 +244,7 @@ func TestRequirementPreviewMultipleControls(t *testing.T) {
 	}, nil, false)
 	const width = 440
 	palette := defaultPalette()
-	height := app.requirementPreviewHeight(result, palette, width, 540)
+	height := app.queryFormPreviewHeight(result, palette, width, 540)
 	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
 		return app.buildRequirementPreview(result, result.Preview, palette, width, frame.Size.Height)
 	})
@@ -190,12 +261,12 @@ func TestRequirementPreviewMultipleControls(t *testing.T) {
 	}
 	text, path := bounds("requirement-form-field-0"), bounds("requirement-form-field-1")
 	browse, choice := bounds("requirement-form-field-1-browse"), bounds("requirement-form-field-2")
-	toggle, save := bounds("requirement-form-field-3"), bounds("requirement-form-save")
+	toggle := bounds("requirement-form-field-3")
 	if text.Width != width-40 || choice.Width != text.Width || path.X != text.X || browse.X+browse.Width != text.X+text.Width || path.Height != browse.Height {
 		t.Fatalf("text = %+v, path = %+v, browse = %+v, select = %+v", text, path, browse, choice)
 	}
-	if text.Y >= path.Y || path.Y >= choice.Y || choice.Y >= toggle.Y || toggle.Y+toggle.Height > save.Y {
-		t.Fatalf("unexpected control positions: %+v", []woxui.Rect{text, path, choice, toggle, save})
+	if text.Y >= path.Y || path.Y >= choice.Y || choice.Y >= toggle.Y || toggle.Y+toggle.Height > float32(height) {
+		t.Fatalf("unexpected control positions: %+v", []woxui.Rect{text, path, choice, toggle})
 	}
 }
 
@@ -204,6 +275,7 @@ func TestRequirementPreviewScrollAndDensity(t *testing.T) {
 	for _, density := range []string{"compact", "normal", "comfortable", "large"} {
 		t.Run(density, func(t *testing.T) {
 			app, result := requirementTestPreview(t, strings.Repeat("1. A setup step\n", 18)+"\n[Last step](https://example.com)")
+			app.show.HideToolbar = true
 			metrics := launcherDensityMetricsFor(density)
 			app.appearance.densityMetrics = metrics
 			frame := woxui.FrameInfo{Size: woxui.Size{Width: 420, Height: 300}, PixelSize: woxui.PixelSize{Width: 630, Height: 450}, Scale: 1.5}

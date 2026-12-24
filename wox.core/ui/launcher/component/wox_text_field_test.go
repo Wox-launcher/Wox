@@ -219,6 +219,31 @@ func TestTextFieldScrolledOffsetConsumesOnlyMovableWheelDeltas(t *testing.T) {
 	}
 }
 
+func TestTextFieldCompositionDoesNotPublishCommittedSelection(t *testing.T) {
+	controller := woxwidget.NewTextEditingController("")
+	var selections []woxui.TextSelection
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return WoxTextField(TextFieldProps{
+			ID: "compose", Width: 200, Height: 32, Controller: controller,
+			OnSelectionChanged: func(selection woxui.TextSelection) { selections = append(selections, selection) },
+		})
+	})
+	host.AttachServices(&hotkeyRecorderHostServices{})
+	defer host.Dispose()
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 32}, Scale: 1})
+	host.RequestFocus("compose")
+	for _, marked := range []string{"n", "ni", "", "ni"} {
+		host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCompose, Text: marked})
+		if len(selections) != 0 || controller.State().Composition != marked {
+			t.Fatalf("composition %q should leave the committed selection alone, got %v", marked, selections)
+		}
+	}
+	host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "你"})
+	if len(selections) != 1 || selections[0] != (woxui.TextSelection{Anchor: 1, Focus: 1}) {
+		t.Fatalf("selection after commit = %v", selections)
+	}
+}
+
 func TestMultilineTextFieldOwnsStandardEditingShortcutsBeforeParent(t *testing.T) {
 	controller := woxwidget.NewTextEditingController("alpha\nbeta")
 	controller.SetCaret(5)

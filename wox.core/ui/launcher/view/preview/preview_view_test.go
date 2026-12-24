@@ -353,10 +353,17 @@ func TestChatComposerSendIconAlignmentAndActions(t *testing.T) {
 		if !hasAttach || !hasSend || send.Y+send.Height/2 != attach.Y+attach.Height/2 || send.Width != attach.Width || send.Height != attach.Height {
 			t.Fatalf("scale %v: attach %+v, send %+v", scale, attach, send)
 		}
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "chat-send-test" && node.Enabled {
+				t.Fatalf("scale %v: blank send was enabled", scale)
+			}
+		}
+		props.Editing.Text = "hello"
+		frame()
 		if !host.FocusAutomationID("chat-send-test") || !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || sent != 1 {
 			t.Fatalf("scale %v: send was not activated", scale)
 		}
-		props.Sending = true
+		props.Sending, props.Importing, props.Editing.Text = true, true, ""
 		frame()
 		for _, node := range host.Snapshot().Tree.Nodes {
 			if node.AutomationID == "chat-send-test" && node.Label != "Stop" {
@@ -366,7 +373,7 @@ func TestChatComposerSendIconAlignmentAndActions(t *testing.T) {
 		if !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || stopped != 1 {
 			t.Fatalf("scale %v: stop was not activated", scale)
 		}
-		props.Sending, props.Importing = false, true
+		props.Sending, props.Importing, props.Editing.Text = false, true, "hello"
 		frame()
 		for _, node := range host.Snapshot().Tree.Nodes {
 			if node.AutomationID == "chat-send-test" && node.Enabled {

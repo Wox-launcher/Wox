@@ -170,13 +170,15 @@ type triggerKeywordConflictPreviewPlugin struct {
 	// plugin settings instead of inventing a preview-only icon fallback.
 	Icon            common.WoxImage
 	TriggerKeywords []string
+	ReadOnly        bool
 }
 
 type triggerKeywordConflictPreviewData struct {
-	Keyword string
-	Title   string
-	Message string
-	Plugins []triggerKeywordConflictPreviewPlugin
+	Keyword          string
+	Title            string
+	Message          string
+	Plugins          []triggerKeywordConflictPreviewPlugin
+	ReservedKeywords map[string]string
 }
 
 func (m *Manager) findTriggerKeywordConflict(keyword string) (TriggerKeywordConflict, bool) {
@@ -250,6 +252,32 @@ func triggerKeywordConflictPluginNames(ctx context.Context, pluginInstances []*I
 	return names
 }
 
+// reservedTriggerKeywords lets the editor check a replacement against enabled plugins
+// without querying the plugin manager on every keystroke.
+func (m *Manager) reservedTriggerKeywords(ctx context.Context, conflict TriggerKeywordConflict) map[string]string {
+	reserved := make(map[string]string)
+	for _, instance := range m.pluginInstancesSnapshot() {
+		if instance == nil || instance.Setting == nil || instance.Setting.Disabled.Get() {
+			continue
+		}
+		keywords := instance.GetTriggerKeywords()
+		if slices.Contains(conflict.PluginInstances, instance) {
+			// Editable static keywords are validated against the draft instead.
+			keywords = instance.RuntimeOnlyTriggerKeywords()
+			if slices.Contains(instance.RuntimeTriggerKeywords(), conflict.Keyword) {
+				continue
+			}
+		}
+		name := instance.GetName(ctx)
+		for _, key := range keywords {
+			if key = strings.TrimSpace(key); key != "" && key != "*" {
+				reserved[key] = name
+			}
+		}
+	}
+	return reserved
+}
+
 func (m *Manager) buildTriggerKeywordConflictResponse(ctx context.Context, query Query, conflict TriggerKeywordConflict) QueryResponseUI {
 	ownerPlugin := conflict.PluginInstances[0]
 	pluginNames := triggerKeywordConflictPluginNames(ctx, conflict.PluginInstances)
@@ -261,18 +289,26 @@ func (m *Manager) buildTriggerKeywordConflictResponse(ctx context.Context, query
 	previewPlugins := make([]triggerKeywordConflictPreviewPlugin, 0, len(conflict.PluginInstances))
 	for _, pluginInstance := range conflict.PluginInstances {
 		icon := pluginInstance.Metadata.GetIconOrDefault(pluginInstance.PluginDirectory, icons.Get(icons.BrandWox))
+		// Runtime registrations cannot be removed by writing static settings.
+		keywords := pluginInstance.StaticTriggerKeywords()
+		readOnly := slices.Contains(pluginInstance.RuntimeTriggerKeywords(), conflict.Keyword)
+		if readOnly {
+			keywords = pluginInstance.GetTriggerKeywords()
+		}
 		previewPlugins = append(previewPlugins, triggerKeywordConflictPreviewPlugin{
 			PluginId:        pluginInstance.Metadata.Id,
 			PluginName:      pluginInstance.GetName(ctx),
 			Icon:            pluginInstance.ConvertIcon(ctx, icon),
-			TriggerKeywords: append([]string{}, pluginInstance.GetTriggerKeywords()...),
+			TriggerKeywords: keywords,
+			ReadOnly:        readOnly,
 		})
 	}
 	previewData, marshalErr := json.Marshal(triggerKeywordConflictPreviewData{
-		Keyword: conflict.Keyword,
-		Title:   title,
-		Message: subtitle,
-		Plugins: previewPlugins,
+		Keyword:          conflict.Keyword,
+		Title:            title,
+		Message:          fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_manager_trigger_keyword_conflict_resolution_message"), conflict.Keyword),
+		Plugins:          previewPlugins,
+		ReservedKeywords: m.reservedTriggerKeywords(ctx, conflict),
 	})
 	if marshalErr != nil {
 		logger.Error(ctx, fmt.Sprintf("failed to marshal trigger keyword conflict preview: %s", marshalErr.Error()))

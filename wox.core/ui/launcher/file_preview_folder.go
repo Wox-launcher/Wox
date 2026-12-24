@@ -1,117 +1,76 @@
 package launcher
 
 import (
-	"io"
+	"context"
 	"os"
-	"path/filepath"
-	"sort"
-	"strings"
+
+	"wox/util/filesearch/directoryread"
+	"wox/util/pathquery"
 )
 
-const (
-	maxFolderPreviewScan    = 512
-	maxFolderPreviewEntries = 12
-)
-
-// inspectFolderPreview builds a shallow directory peek without recursive size or inode tags.
-func inspectFolderPreview(path string, info os.FileInfo) filePreviewContent {
-	folder := inspectFolderPreviewContents(path)
-	folder.Name = folderPreviewDisplayName(path)
-	folder.Path = path
-	folder.Modified = info.ModTime()
-	return filePreviewContent{
-		Kind:      filePreviewFolder,
-		Path:      path,
-		Modified:  info.ModTime(),
-		TypeLabel: "Folder",
-		Folder:    folder,
-	}
+// A path can be shared by results with different hidden-file settings. Keep the
+// alternate listing only when needed, so a toggle never reuses the wrong counts.
+type folderPreviewContent struct {
+	Entries     []folderPreviewEntry
+	FolderCount int
+	FileCount   int
+	Error       string
+	WithHidden  *folderPreviewContent
 }
 
-// inspectFolderPreviewContents lists one directory level and keeps only a folders-first peek.
-func inspectFolderPreviewContents(path string) folderPreviewContent {
-	file, err := os.Open(path)
+type folderPreviewEntry struct {
+	Name    string
+	Size    int64
+	IsDir   bool
+	HasSize bool
+}
+
+// inspectFolderPreview sorts the entire level before publishing any rows. The
+// bulk reader provides sizes on macOS without a separate stat for each file.
+func inspectFolderPreview(ctx context.Context, path string, info os.FileInfo) filePreviewContent {
+	content := filePreviewContent{Kind: filePreviewFolder, Path: path, Modified: info.ModTime(), TypeLabel: "Folder"}
+	entries, err := directoryread.ReadDir(ctx, path)
 	if err != nil {
-		return folderPreviewContent{Error: err.Error()}
+		content.Folder.Error = err.Error()
+		return content
 	}
-	defer file.Close()
-
-	entries, err := file.ReadDir(maxFolderPreviewScan + 1)
-	if err != nil && err != io.EOF {
-		return folderPreviewContent{Error: err.Error()}
-	}
-	countedAll := len(entries) <= maxFolderPreviewScan
-	if !countedAll {
-		entries = entries[:maxFolderPreviewScan]
-	}
-
-	folders := make([]folderPreviewEntry, 0, maxFolderPreviewEntries)
-	files := make([]folderPreviewEntry, 0, maxFolderPreviewEntries)
-	folderCount := 0
-	fileCount := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == "." || name == ".." {
-			continue
+	pathquery.SortChildren(entries)
+	all := folderPreviewContent{Entries: make([]folderPreviewEntry, 0, len(entries))}
+	var visible *folderPreviewContent
+	for index, entry := range entries {
+		if ctx.Err() != nil {
+			return filePreviewContent{}
 		}
-		if entry.IsDir() {
-			folderCount++
-			if len(folders) < maxFolderPreviewEntries {
-				folders = append(folders, folderPreviewEntry{Name: name, IsDir: true})
+		hidden := pathquery.IsHiddenChild(entry.Name())
+		if hidden && visible == nil {
+			visible = &folderPreviewContent{Entries: make([]folderPreviewEntry, index, len(entries)), FolderCount: all.FolderCount, FileCount: all.FileCount}
+			copy(visible.Entries, all.Entries)
+		}
+		item := folderPreviewEntry{Name: entry.Name(), IsDir: entry.IsDir()}
+		if !item.IsDir {
+			if stat, err := entry.Info(); err == nil {
+				item.Size, item.HasSize = stat.Size(), true
 			}
-			continue
 		}
-		fileCount++
-		if len(files) >= maxFolderPreviewEntries {
-			continue
+		all.appendEntry(item)
+		if visible != nil && !hidden {
+			visible.appendEntry(item)
 		}
-		item := folderPreviewEntry{Name: name}
-		if info, infoErr := entry.Info(); infoErr == nil {
-			item.Size = info.Size()
-			item.HasSize = true
-		}
-		files = append(files, item)
 	}
-
-	sort.SliceStable(folders, func(i, j int) bool { return folderPreviewNameLess(folders[i].Name, folders[j].Name) })
-	sort.SliceStable(files, func(i, j int) bool { return folderPreviewNameLess(files[i].Name, files[j].Name) })
-	peek := append(folders, files...)
-	if len(peek) > maxFolderPreviewEntries {
-		peek = peek[:maxFolderPreviewEntries]
+	content.Folder = all
+	if visible != nil {
+		visible.WithHidden = &all
+		content.Folder = *visible
 	}
-	return folderPreviewContent{
-		FolderCount: folderCount,
-		FileCount:   fileCount,
-		CountedAll:  countedAll,
-		Entries:     peek,
-	}
+	return content
 }
 
-// folderPreviewDisplayName prefers the leaf name and keeps volume roots readable.
-func folderPreviewDisplayName(path string) string {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	name := filepath.Base(clean)
-	if name == "" || name == "." || name == string(os.PathSeparator) {
-		return clean
+// appendEntry keeps counts in sync with the rows represented by each visibility mode.
+func (folder *folderPreviewContent) appendEntry(item folderPreviewEntry) {
+	folder.Entries = append(folder.Entries, item)
+	if item.IsDir {
+		folder.FolderCount++
+	} else {
+		folder.FileCount++
 	}
-	return name
-}
-
-// folderPreviewNameLess matches Folder plugin ordering so the peek and result list agree.
-func folderPreviewNameLess(left, right string) bool {
-	leftName := strings.ToLower(left)
-	rightName := strings.ToLower(right)
-	if leftName == rightName {
-		return left < right
-	}
-	return leftName < rightName
-}
-
-// folderPreviewMoreCount is the remaining shallow entries after the visible peek.
-func folderPreviewMoreCount(folder folderPreviewContent) int {
-	remaining := folder.FolderCount + folder.FileCount - len(folder.Entries)
-	if remaining < 0 {
-		return 0
-	}
-	return remaining
 }

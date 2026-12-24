@@ -16,12 +16,13 @@ type LauncherToolbarAction struct {
 	HotkeyLabels []string
 	Pinned       bool
 	Active       bool
+	Disabled     bool
 	OnTap        func() `boundary:"stable"`
 }
 
 // Equal compares every visual dependency for one prepared toolbar action.
 func (a LauncherToolbarAction) Equal(other LauncherToolbarAction) bool {
-	if a.ID != other.ID || a.Label != other.Label || a.Pinned != other.Pinned || a.Active != other.Active || len(a.HotkeyLabels) != len(other.HotkeyLabels) {
+	if a.ID != other.ID || a.Label != other.Label || a.Pinned != other.Pinned || a.Active != other.Active || a.Disabled != other.Disabled || len(a.HotkeyLabels) != len(other.HotkeyLabels) {
 		return false
 	}
 	for index := range a.HotkeyLabels {
@@ -322,7 +323,13 @@ func launcherToolbarAboutMenuButton(props LauncherToolbarProps, contentHeight, w
 
 // launcherToolbarActionView builds one label-and-keycap unit and reports its width.
 func launcherToolbarActionView(action LauncherToolbarAction, theme woxcomponent.Theme, window *woxui.Window, densityScale float32) (woxwidget.Widget, float32) {
-	_, width := launcherToolbarActionSurface(action, theme, window, densityScale, false)
+	surface, width := launcherToolbarActionSurface(action, theme, window, densityScale, false)
+	if action.Disabled {
+		return woxwidget.Semantics{
+			Key: woxwidget.Key(action.ID + "-semantics"), AutomationID: action.ID, Role: woxui.AccessibilityRoleButton,
+			Label: action.Label, Disabled: true, Child: woxwidget.Opacity{Value: float32(woxcomponent.DisabledContentAlpha) / 255, Child: surface},
+		}, width
+	}
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(action.ID + "-semantics"), AutomationID: action.ID, Role: woxui.AccessibilityRoleButton, Label: action.Label,
 		Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate}, OnAction: func(semanticAction woxui.AccessibilityAction, _ string) error {

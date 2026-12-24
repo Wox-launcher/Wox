@@ -118,6 +118,7 @@ func (a *App) RefreshQuery(_ context.Context, options common.RefreshQueryOptions
 			return
 		}
 		selected := a.resultList.selected
+		previousQueryID := a.querySession.query.QueryID
 		a.beginQueryGenerationLocked()
 		a.querySession.completionHint = nil
 		// Keep the visible glance through the refresh. Clearing it blanks the query accessory until results return.
@@ -126,6 +127,11 @@ func (a *App) RefreshQuery(_ context.Context, options common.RefreshQueryOptions
 			a.resultList.selected = -1
 			a.resultList.resultScrollDetached = false
 		} else {
+			// A selection-preserving refresh (e.g. showing hidden files) changes
+			// the generation, but the user's manual preview choice still applies.
+			if a.previews.previewVisibility.queryID == previousQueryID {
+				a.previews.previewVisibility.queryID = a.querySession.query.QueryID
+			}
 			a.resultList.pendingSelection = &pendingResultSelection{
 				queryID:       a.querySession.query.QueryID,
 				index:         selected,
@@ -1007,6 +1013,7 @@ func fromCorePreview(preview plugin.WoxPreview) queryPreview {
 	return normalizePreviewMetadata(queryPreview{
 		PreviewType: preview.PreviewType, PreviewData: preview.PreviewData, WoxViewID: preview.WoxViewID, PreviewOverlayData: preview.PreviewOverlayData, DefaultHidden: preview.DefaultHidden, FallbackText: preview.FallbackText,
 		PreviewTags: tags, PreviewProperties: cloneStringMap(preview.PreviewProperties), ScrollPosition: preview.ScrollPosition,
+		showHiddenFiles: preview.ShowHiddenFiles,
 	})
 }
 

@@ -538,7 +538,7 @@ func FormSwitchField(props FormSwitchFieldProps) woxwidget.Widget {
 	}
 	control = formFieldControlWithError(props.ID, props.Error, control, props.Theme)
 	if props.Stacked {
-		return stackedFormField(props.ID, props.Label, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
+		return stackedFormField(props.ID, props.Label, nil, false, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
 	}
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, control, 24, props.Theme, props.OnOpenLink, nil)
 }
@@ -577,7 +577,7 @@ func FormSelectField(props FormSelectFieldProps) woxwidget.Widget {
 	})
 	control = formFieldControlWithError(props.ID, props.Error, control, props.Theme)
 	if props.Stacked {
-		return stackedFormField(props.ID, props.Label, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
+		return stackedFormField(props.ID, props.Label, nil, false, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
 	}
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, control, controlHeight, props.Theme, props.OnOpenLink, nil)
 }
@@ -727,6 +727,8 @@ type FormTextFieldProps struct {
 	ID           string
 	Label        string
 	LabelIcon    *woxui.Image
+	RichRuns     []woxcomponent.TextFieldRichRun
+	Disabled     bool
 	HasLabelIcon bool
 	Description  string
 	Error        string
@@ -787,7 +789,8 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 		ID: props.ID, Label: props.Label, Width: inputWidth, Height: fieldHeight, Radius: 4,
 		Padding: padding, LineHeight: lineHeight, Transparent: true,
 		BorderColor: formFieldOutline(props.Focused, props.Theme), BorderWidth: 1,
-		Style: woxui.TextStyle{Size: 13}, Value: props.State.Text, Controller: props.Controller, Focused: props.Focused, Protected: props.Protected,
+		Style: woxui.TextStyle{Size: woxcomponent.SettingsControlFontSize}, Value: props.State.Text, Controller: props.Controller, Focused: props.Focused, Protected: props.Protected,
+		RichRuns: props.RichRuns, Disabled: props.Disabled,
 		MaxLines: props.MaxLines, Window: props.Window, Theme: props.Theme, OnChanged: props.OnChanged, OnKey: props.OnKey,
 		OnFocusChange: func(focused bool) {
 			if focused && props.OnFocus != nil {
@@ -818,19 +821,16 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 	}
 	valueField = formFieldControlWithError(props.ID, props.Error, valueField, props.Theme)
 	if props.Stacked {
-		return stackedFormField(props.ID, props.Label, props.Description, props.Width, valueField, props.Theme, props.OnOpenLink, props.Window)
+		return stackedFormField(props.ID, props.Label, props.LabelIcon, props.HasLabelIcon, props.Description, props.Width, valueField, props.Theme, props.OnOpenLink, props.Window)
 	}
 	return formFieldLayoutWithIcon(props.ID, props.Label, props.LabelIcon, props.HasLabelIcon, props.Description, props.Width, props.Height, props.LabelWidth, valueField, fieldHeight, props.Theme, props.OnOpenLink, props.Window)
 }
 
 // stackedFormField keeps the label, control and validation together even when the help spans a whole viewport.
-func stackedFormField(id, label, description string, width float32, control woxwidget.Widget, theme woxcomponent.ControlTheme, onOpenLink func(string), window *woxui.Window) woxwidget.Widget {
+func stackedFormField(id, label string, labelIcon *woxui.Image, hasLabelIcon bool, description string, width float32, control woxwidget.Widget, theme woxcomponent.ControlTheme, onOpenLink func(string), window *woxui.Window) woxwidget.Widget {
 	var children []woxwidget.Widget
 	if label != "" {
-		children = append(children, woxwidget.TextBlock{
-			Value: label, Width: width, MinLineHeight: theme.Scaled(24), AlignmentY: 0.5,
-			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightMedium}, Color: theme.Text,
-		})
+		children = append(children, formRowLabel(label, labelIcon, hasLabelIcon, width, theme.Scaled(24), woxui.FontWeightMedium, theme))
 	}
 	// Give the scroll target its own node so an omitted label cannot replace the input's focus key.
 	group := woxwidget.Keyed{Key: woxwidget.Key(id + "-control"), Child: woxwidget.Flex{
@@ -918,39 +918,33 @@ func formFieldLayoutWithIcon(id, label string, labelIcon *woxui.Image, hasLabelI
 	}
 	// Center the first label line on the control and let wrapped lines grow the row.
 	labelHeight := theme.Scaled(min(controlHeight, woxcomponent.SettingsControlHeight))
-	var labelWidget woxwidget.Widget
-	if !hasLabelIcon && labelIcon == nil {
-		labelWidget = woxwidget.TextBlock{Width: labelWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
-			Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
-		}
-	} else {
-		iconSize := theme.Scaled(FormFieldLabelIconSize)
-		textWidth := max(float32(0), labelWidth-iconSize-FormFieldLabelIconGap)
-		// Reserve the icon slot while asynchronous decoding finishes so plugin labels stay aligned.
-		var icon woxwidget.Widget = woxwidget.Painter{Width: iconSize, Height: iconSize}
-		if labelIcon != nil {
-			icon = woxwidget.Image{Source: labelIcon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
-		}
-		labelWidget = woxwidget.Container{
-			Width: labelWidth,
-			Child: woxwidget.Flex{
-				Axis:               woxwidget.Horizontal,
-				Gap:                FormFieldLabelIconGap,
-				CrossAxisAlignment: woxwidget.CrossAxisStart,
-				Children: []woxwidget.Widget{
-					woxwidget.Align{Width: iconSize, Height: labelHeight, Horizontal: 0.5, Vertical: 0.5, Child: icon},
-					woxwidget.TextBlock{
-						Width: textWidth, MinLineHeight: labelHeight, AlignmentY: 0.5,
-						Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text,
-					},
-				},
-			},
-		}
-	}
+	labelWidget := formRowLabel(label, labelIcon, hasLabelIcon, labelWidth, labelHeight, woxui.FontWeightRegular, theme)
 	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
 		labelWidget,
 		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: rightChildren}},
 	}}}
+}
+
+// formRowLabel keeps the first line aligned with the icon while long names wrap.
+func formRowLabel(label string, icon *woxui.Image, reserveIcon bool, width, height float32, weight woxui.FontWeight, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	text := woxwidget.TextBlock{Width: width, MinLineHeight: height, AlignmentY: 0.5, Value: label,
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: weight}, Color: theme.Text}
+	if !reserveIcon && icon == nil {
+		return text
+	}
+	size, gap := theme.Scaled(FormFieldLabelIconSize), FormFieldLabelIconGap
+	text.Width = max(0, width-size-gap)
+	// Reserve the same slot while the plugin icon is decoding.
+	var leading woxwidget.Widget = woxwidget.Painter{Width: size, Height: size}
+	if icon != nil {
+		leading = woxwidget.Image{Source: icon, Width: size, Height: size, Fit: woxwidget.ImageFitContain}
+	}
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisStart,
+		Children: []woxwidget.Widget{
+			woxwidget.Align{Width: size, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: leading}, text,
+		},
+	}}
 }
 
 func formFieldControlWidth(width, labelWidth float32) float32 {

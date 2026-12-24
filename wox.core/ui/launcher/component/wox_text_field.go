@@ -951,7 +951,11 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 		if changed {
 			notifyChanged()
 		}
-		notifySelection()
+		// Marked text only changes the IME overlay. Publishing the unchanged
+		// selection can make a parent write it back and cancel composition.
+		if event.Kind == woxui.TextInputCommit {
+			notifySelection()
+		}
 		invalidate()
 		return true
 	}

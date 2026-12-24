@@ -20,6 +20,8 @@ type formFieldCallbacks struct {
 	hotkeyError       string
 	imageScale        float32
 	labelIcon         func(index int) (*woxui.Image, bool)
+	richRuns          func(value string) []woxcomponent.TextFieldRichRun
+	disabled          bool
 	focus             func(index int)
 	blur              func(index int)
 	change            func(index, delta int)
@@ -404,9 +406,13 @@ func (a *App) buildFormTextbox(fields formFieldsSnapshot, callbacks formFieldCal
 	if callbacks.labelIcon != nil {
 		labelIcon, hasLabelIcon = callbacks.labelIcon(index)
 	}
+	var richRuns []woxcomponent.TextFieldRichRun
+	if callbacks.richRuns != nil {
+		richRuns = callbacks.richRuns(state.Text)
+	}
 	return launcherview.FormTextField(launcherview.FormTextFieldProps{
-		Stacked: callbacks.stacked,
-		ID:      fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
+		Stacked: callbacks.stacked, RichRuns: richRuns, Disabled: callbacks.disabled || definition.readOnly,
+		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
 		Error: callbacks.fieldErrors[definition.Value.Key], Width: width, Height: height, LabelWidth: callbacks.labelWidth,
 		State: state, Controller: controller, Focused: focused, Protected: definition.Type == "password", MaxLines: maxLines,
 		Window: a.formFieldNativeWindow(callbacks.idPrefix), Theme: palette, OnBrowse: onBrowse, BrowseLabel: a.language.translate("i18n:ui_runtime_browse"),

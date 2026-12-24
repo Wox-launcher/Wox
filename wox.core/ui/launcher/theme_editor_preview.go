@@ -304,6 +304,9 @@ func (c *themeSettingsController) applySettingsThemeEditorDraft() {
 
 // onThemeEditorPreviewKey gives the draft form keyboard ownership only after a field is focused.
 func (c *themeSettingsController) onThemeEditorPreviewKey(event woxui.KeyEvent) bool {
+	if !event.Down || event.Composing {
+		return false
+	}
 	state := c.ThemeEditor()
 	active := state != nil && state.active
 	dialogOpen := state != nil && state.dialogMode != ""

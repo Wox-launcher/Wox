@@ -2,21 +2,18 @@ package launcher
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"math"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
-	"wox/util/diagnostic"
 
-	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/diagnostic"
 )
 
 type queryRequirementPreviewRequirement struct {
@@ -64,29 +61,15 @@ type aiModel struct {
 	ProviderAlias string `json:"ProviderAlias"`
 }
 
-// requirementPreviewHeight keeps the previous guidance viewport available for long
-// instructions even when the user sets a very small result count.
-func (a *App) requirementPreviewHeight(result queryResult, palette uiPalette, width, resultLimit int) int {
-	limit := max(resultLimit, int(a.appearance.densityMetrics.scaled(360)))
-	bounds := woxcomponent.LauncherContentBounds(float32(width), float32(limit), palette.AppContentInset, palette.Surfaces)
-	props := a.requirementPreviewProps(result, result.Preview, palette, bounds.Width)
-	if props.FatalError != "" {
-		return limit
-	}
-	return min(limit, int(math.Ceil(float64(props.PreferredHeight()))))
-}
-
 // buildRequirementPreview uses the actual viewport after the launcher has applied its height limit.
 func (a *App) buildRequirementPreview(result queryResult, preview queryPreview, palette uiPalette, width, height float32) woxwidget.Widget {
-	props := a.requirementPreviewProps(result, preview, palette, width)
-	props.Height = height
-	return previewview.RequirementPreviewView(props)
+	props := a.requirementPreviewProps(result, preview, palette, width, height)
+	return previewview.QueryFormPreviewView(props)
 }
 
 // requirementPreviewProps builds the same rows for window measurement and rendering.
-func (a *App) requirementPreviewProps(result queryResult, preview queryPreview, palette uiPalette, width float32) previewview.RequirementPreviewProps {
-	props := previewview.RequirementPreviewProps{Width: width, Theme: palette.componentTheme(), Window: a.window}
-	props.Theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
+func (a *App) requirementPreviewProps(result queryResult, preview queryPreview, palette uiPalette, width, height float32) previewview.QueryFormPreviewProps {
+	props := a.queryFormProps(requirementFormID, palette, width, height)
 	form, err := a.requirements.requirementFormSnapshotFor(result, preview)
 	if err != nil {
 		props.FatalError = err.Error()
@@ -97,36 +80,13 @@ func (a *App) requirementPreviewProps(result queryResult, preview queryPreview, 
 	if props.Error == "" && form.modelsError != "" && hasFormDefinitionType(form.definitions, "selectAIModel") {
 		props.Error = fmt.Sprintf(a.language.translate("i18n:plugin_query_requirement_models_error"), form.modelsError)
 	}
-	props.EmptyMessage = a.language.translate("i18n:ui_plugin_no_settings")
-	props.Saving = form.saving
-	if form.saving {
-		props.SaveLabel = a.language.translate("i18n:ui_saving")
-	} else {
-		props.SaveLabel = a.language.translate("i18n:plugin_query_requirement_settings_save")
-		props.SaveHotkey = primaryHotkey("enter")
-	}
-	props.OnSubmit = a.requirements.submitRequirementForm
 	props.OnOpenLink = a.requirements.openRequirementFormLink
 	callbacks := formFieldCallbacks{
-		idPrefix: "requirement-form", stacked: true, focus: a.requirements.focusRequirementFormField, change: a.requirements.changeRequirementFormChoice,
+		focus: a.requirements.focusRequirementFormField, change: a.requirements.changeRequirementFormChoice,
 		setText: a.requirements.setRequirementFormText, onKey: a.requirements.onRequirementFormKey, openTable: a.openRequirementFormTable,
 		openLink: props.OnOpenLink, pickPath: a.requirements.pickRequirementFormPath, fieldErrors: form.fieldErrors,
 	}
-	props.Rows = make([]woxwidget.Widget, 0, len(form.definitions))
-	contentWidth := props.ContentWidth()
-	for index, definition := range form.definitions {
-		row := a.buildFormField(form.formFieldsSnapshot, callbacks, props.Theme.Controls, index, definition, contentWidth, 0)
-		// Scroll to the control and its validation message. Specialized editors such as
-		// tables own their entire row and do not have a separate help section.
-		key := woxwidget.Key(fmt.Sprintf("%s-field-%d-control", callbacks.idPrefix, index))
-		if !formDefinitionTextEditable(definition) && definition.Type != "checkbox" && definition.Type != "select" && definition.Type != "selectAIModel" {
-			row = woxwidget.Keyed{Key: key, Child: row}
-		}
-		if form.active && form.focused == index {
-			props.KeepVisibleKey = key
-		}
-		props.Rows = append(props.Rows, row)
-	}
+	a.populateQueryForm(&props, form.formFieldsSnapshot, callbacks, form.saving, a.requirements.submitRequirementForm)
 	return props
 }
 
@@ -144,31 +104,19 @@ func (a *requirementController) openRequirementFormLink(target string) {
 	}
 }
 
-// requirementPreviewDataAndKey validates the payload and derives its stable controller identity.
-func requirementPreviewDataAndKey(result queryResult, preview queryPreview) (queryRequirementPreviewData, string, error) {
-	var data queryRequirementPreviewData
-	if err := json.Unmarshal([]byte(preview.PreviewData), &data); err != nil {
-		return queryRequirementPreviewData{}, "", fmt.Errorf("decode requirement settings: %w", err)
-	}
-	if data.PluginID == "" {
-		return queryRequirementPreviewData{}, "", fmt.Errorf("requirement settings are missing PluginId")
-	}
-	hash := sha256.Sum256([]byte(preview.PreviewData))
-	return data, fmt.Sprintf("%s|%s|%x", result.QueryID, result.ID, hash), nil
-}
-
 // activateRequirementPreview prepares form state and optional model data before rendering.
 func (a *requirementController) activateRequirementPreview(result queryResult, preview queryPreview) error {
-	data, key, err := requirementPreviewDataAndKey(result, preview)
-	if err != nil {
-		return err
-	}
-	changed := a.requirementForm != nil && a.requirementForm.key != key
-	if changed {
-		a.deactivateRequirementForm()
-	}
-
+	key := queryFormPreviewKey(result, preview)
 	if a.requirementForm == nil || a.requirementForm.key != key {
+		a.deactivateRequirementForm()
+		a.requirementForm = nil
+		var data queryRequirementPreviewData
+		if err := json.Unmarshal([]byte(preview.PreviewData), &data); err != nil {
+			return fmt.Errorf("decode requirement settings: %w", err)
+		}
+		if data.PluginID == "" {
+			return fmt.Errorf("requirement settings are missing PluginId")
+		}
 		fields := newFormFieldsState(data.SettingDefinitions, data.Values, false)
 		a.requirementForm = &requirementFormState{
 			formFieldsState: fields,
@@ -194,11 +142,7 @@ func (a *requirementController) activateRequirementPreview(result queryResult, p
 
 // requirementFormSnapshotFor returns only the state prepared by the lifecycle coordinator.
 func (a *requirementController) requirementFormSnapshotFor(result queryResult, preview queryPreview) (*requirementFormSnapshot, error) {
-	_, key, err := requirementPreviewDataAndKey(result, preview)
-	if err != nil {
-		return nil, err
-	}
-	if a.requirementForm == nil || a.requirementForm.key != key {
+	if a.requirementForm == nil || a.requirementForm.key != queryFormPreviewKey(result, preview) {
 		return nil, fmt.Errorf("requirement settings are not ready")
 	}
 	return snapshotRequirementFormLocked(a.requirementForm, a.aiSettings().ModelsError()), nil
@@ -318,6 +262,31 @@ func aiModelLabel(model aiModel) string {
 	return provider + " / " + model.Name
 }
 
+// Single-line editors can submit on Enter. Other controls own Enter for editing or selection.
+func (state *requirementFormState) singleLineFieldFocused() bool {
+	if !state.active || state.focused < 0 || state.focused >= len(state.definitions) {
+		return false
+	}
+	field := state.definitions[state.focused]
+	return formDefinitionTextEditable(field) && (field.Type != "textbox" || field.Value.MaxLines <= 1)
+}
+
+// focusFirstRequirementField starts editing without validating or discarding a draft.
+func (a *requirementController) focusFirstRequirementField() {
+	state := a.requirementForm
+	if state == nil || state.saving || state.active {
+		return
+	}
+	if index := nextQueryFormField(state.definitions, -1, 1); index >= 0 {
+		a.requestRequirementFieldFocus(index)
+	}
+}
+
+// Keep the controller and native input target in sync for keyboard navigation and validation.
+func (a *requirementController) requestRequirementFieldFocus(index int) {
+	requestQueryFormFocus(a.host(), requirementFormID, a.focusRequirementFormField, index)
+}
+
 // onRequirementFormKey keeps navigation and editing inside the inline form while it owns focus.
 func (a *requirementController) onRequirementFormKey(event woxui.KeyEvent) bool {
 	if !event.Down || event.Composing {
@@ -327,8 +296,10 @@ func (a *requirementController) onRequirementFormKey(event woxui.KeyEvent) bool 
 	if state == nil {
 		return false
 	}
-	if event.Key == woxui.KeyEnter && event.Modifiers.HasPrimary() {
-		a.submitRequirementForm()
+	if event.Key == woxui.KeyEnter && (event.Modifiers.HasPrimary() || event.Modifiers == 0 && state.singleLineFieldFocused()) {
+		if !event.Repeat {
+			a.submitRequirementForm()
+		}
 		return true
 	}
 	if !state.active {
@@ -347,28 +318,7 @@ func (a *requirementController) onRequirementFormKey(event woxui.KeyEvent) bool 
 	}
 	textEditable := fieldType == "textbox" || fieldType == "password" || fieldType == "dirPath" || fieldType == "filePath"
 	if textEditable {
-		switch event.Key {
-		case woxui.KeyTab:
-			delta := 1
-			if event.Modifiers&woxui.KeyModifierShift != 0 {
-				delta = -1
-			}
-			a.moveRequirementFormFocus(delta)
-			return true
-		case woxui.KeyArrowDown:
-			if !multiline {
-				a.moveRequirementFormFocus(1)
-				return true
-			}
-		case woxui.KeyArrowUp:
-			if !multiline {
-				a.moveRequirementFormFocus(-1)
-				return true
-			}
-		case woxui.KeyEnter:
-			return !multiline
-		}
-		return false
+		return queryFormTextKey(event, multiline, a.moveRequirementFormFocus)
 	}
 	switch event.Key {
 	case woxui.KeyTab, woxui.KeyArrowDown:
@@ -436,18 +386,9 @@ func (a *requirementController) moveRequirementFormFocus(delta int) {
 	if state == nil || len(state.definitions) == 0 {
 		return
 	}
-	syncFormFieldsEditorLocked(&state.formFieldsState)
-	index := state.focused
-	for step := 0; step < len(state.definitions); step++ {
-		index = (index + delta + len(state.definitions)) % len(state.definitions)
-		if formDefinitionFocusable(state.definitions[index]) {
-			setFormFieldsFocusLocked(&state.formFieldsState, index)
-			break
-		}
+	if index := nextQueryFormField(state.definitions, state.focused, delta); index >= 0 {
+		a.requestRequirementFieldFocus(index)
 	}
-	textInput := state.editor != nil
-	a.updateFormTextInput(textInput)
-	_ = a.window().Invalidate()
 }
 
 func (a *requirementController) focusRequirementFormField(index int) {
@@ -642,7 +583,7 @@ func editableFormKeys(definitions []formDefinition) []string {
 // submitRequirementForm validates and persists the compact form before issuing a fresh query ID.
 func (a *requirementController) submitRequirementForm() {
 	state := a.requirementForm
-	if state == nil || state.saving {
+	if state == nil || state.saving || len(state.definitions) == 0 {
 		return
 	}
 	syncFormFieldsEditorLocked(&state.formFieldsState)
@@ -653,10 +594,7 @@ func (a *requirementController) submitRequirementForm() {
 			a.requirementForm.error = ""
 			if index := firstFormFieldErrorIndex(state.definitions, fieldErrors); index >= 0 {
 				// Keep the editor bound to the focused field before the next value sync.
-				a.focusRequirementFormField(index)
-				if a.host() != nil {
-					a.host().RequestFocus(woxwidget.Key(fmt.Sprintf("requirement-form-field-%d", index)))
-				}
+				a.requestRequirementFieldFocus(index)
 			}
 		}
 		_ = a.window().Invalidate()

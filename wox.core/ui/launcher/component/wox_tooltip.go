@@ -17,10 +17,12 @@ type TooltipProps struct {
 	Message           string
 	Delay             time.Duration
 	OnlyWhenTruncated bool
-	PreferAbove       bool
-	CenterX           bool
-	Theme             ControlTheme
-	Child             widget.Widget
+	// ShowOnFocus makes a passive trigger keyboard accessible as well as hoverable.
+	ShowOnFocus bool
+	PreferAbove bool
+	CenterX     bool
+	Theme       ControlTheme
+	Child       widget.Widget
 	// DeferPressToParent keeps a noninteractive label inside its enclosing button's hit area.
 	DeferPressToParent bool
 }
@@ -34,13 +36,13 @@ func WoxTooltip(p TooltipProps) widget.Widget {
 }
 
 type tooltipState struct {
-	hovered  bool
-	timer    *time.Timer
-	showAt   time.Time
-	dirty    bool
-	anchor   ui.Rect
-	viewport ui.Size
-	token    uint64
+	hovered, focused bool
+	timer            *time.Timer
+	showAt           time.Time
+	dirty            bool
+	anchor           ui.Rect
+	viewport         ui.Size
+	token            uint64
 }
 
 func (*tooltipState) InitState(widget.StateContext, any) {}
@@ -77,7 +79,7 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 		})
 	}
 	ctx.PostFrame(func() {
-		if !s.hovered || !ctx.Mounted() {
+		if (!s.hovered && !s.focused) || !ctx.Mounted() {
 			return
 		}
 		owner := ctx.HostOverlayOwner()
@@ -100,12 +102,16 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 	if delay <= 0 {
 		delay = HoverTooltipDelay
 	}
-	onHoverAt := func(inside bool, _ ui.Rect) {
-		if inside == s.hovered {
-			return
-		}
-		s.hovered = inside
-		if inside {
+	update := func() {
+		if s.focused {
+			s.cancelDwell()
+			if anchor, ok := ctx.HostBoundsForKey(key); ok && (ctx.HostOverlayOwner() == "" || ctx.HostOverlayOwner() == key) {
+				show(anchor)
+			}
+		} else if s.hovered {
+			if s.timer != nil || ctx.HostOverlayOwner() == key {
+				return
+			}
 			s.showAt = time.Now().Add(delay)
 			// The timer only requests a frame. That frame uses the latest hover, bounds and message.
 			s.timer = time.AfterFunc(delay, func() { _ = ui.Post(ctx.Invalidate) })
@@ -113,6 +119,15 @@ func (s *tooltipState) Build(ctx widget.StateContext, value any) widget.Widget {
 			s.cancelDwell()
 			ctx.ClearHostOverlay(key, s.token)
 		}
+	}
+	onHoverAt := func(inside bool, _ ui.Rect) {
+		if s.hovered != inside {
+			s.hovered = inside
+			update()
+		}
+	}
+	if p.ShowOnFocus {
+		p.Child = widget.Focusable{Key: key, FocusRingColor: p.Theme.Accent, FocusRingRadius: p.Theme.Scaled(8), OnFocusChange: func(focused bool) { s.focused = focused; update() }, Child: p.Child}
 	}
 	return widget.Gesture{
 		ID: string(key), CoverHover: true, CoverHoverGroup: "tooltip", OnHoverAt: onHoverAt,

@@ -11,6 +11,11 @@ import (
 type folderNavigationTestAPI struct {
 	plugin.API
 	changed common.PlainQuery
+	refresh plugin.RefreshQueryParam
+}
+
+func (a *folderNavigationTestAPI) RefreshQuery(_ context.Context, param plugin.RefreshQueryParam) {
+	a.refresh = param
 }
 
 func (a *folderNavigationTestAPI) ChangeQuery(_ context.Context, query common.PlainQuery) {

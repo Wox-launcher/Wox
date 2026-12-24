@@ -457,7 +457,9 @@ func (a *App) returnShellFocus() {
 	a.invalidateShellPreview()
 }
 
-func (a *App) shellViewportProps(theme woxcomponent.Theme, width, height, scale, barHeight float32) (previewview.ShellPreviewProps, interactive.Size) {
+// shellViewportProps sizes the grid from the same measured footer that the preview paints.
+func (a *App) shellViewportProps(width, height, scale float32, toolbar previewview.ShellOutputToolbarProps) (previewview.ShellPreviewProps, interactive.Size) {
+	theme := toolbar.Theme
 	style := woxui.TextStyle{Size: theme.Controls.Scaled(woxcomponent.PreviewCodeFontSize), Family: woxui.FontFamilyMonospace}
 	var measure func(string, woxui.TextStyle) (woxui.TextMetrics, error)
 	if a.window != nil {
@@ -465,13 +467,12 @@ func (a *App) shellViewportProps(theme woxcomponent.Theme, width, height, scale,
 	}
 	cellWidth, cellHeight := shellCellMetrics(style, measure)
 	padding := theme.Controls.Scaled(8)
-	bottomInset := barHeight
-	if bottomInset <= 0 {
-		bottomInset = padding
-	}
+	toolbar.Width = max(0, width-2*padding)
+	footer, barHeight := previewview.ShellOutputToolbar(toolbar)
+	bottomInset := max(padding, barHeight)
 	size, cellWidth, cellHeight := shellGridMetrics(width-2*padding, height-bottomInset-padding, cellWidth, cellHeight, scale)
 	return previewview.ShellPreviewProps{
-		Width: width, Height: height, Padding: padding, BarHeight: barHeight, Theme: theme,
+		Width: width, Height: height, Padding: padding, BarHeight: barHeight, Footer: footer, Theme: theme,
 		CellWidth: cellWidth, CellHeight: cellHeight, Style: style, FocusKey: shellPreviewFocusKey,
 	}, size
 }
@@ -493,151 +494,121 @@ func shellCellMetrics(style woxui.TextStyle, measure func(string, woxui.TextStyl
 // buildShellPreview paints the unified Ghostty surface, status/help bar, Find bar, and Fullscreen toggle.
 func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, width, height, scale float32, fullBleed bool) woxwidget.Widget {
 	state := &a.shellPreview
-	searchHeight := float32(0)
-	if state.searchOpen {
-		searchHeight = 58
-	}
-	openLabel := a.language.translate("i18n:plugin_shell_interactive_open")
-	reopenText := a.language.translate("i18n:plugin_shell_interactive_reopen")
-	helpText := a.language.translate("i18n:plugin_shell_interactive_keys")
+	translate := a.language.translate
+	openLabel := translate("i18n:plugin_shell_interactive_open")
+	reopenText := translate("i18n:plugin_shell_interactive_reopen")
+	helpText := translate("i18n:plugin_shell_interactive_keys")
 	onOpen := func() { a.openShellPreview(result) }
 
-	isInteractiveMode := state.options.Mode == interactive.PreviewModeInteractive
-	if state.queryID != result.QueryID || state.resultID != result.ID {
-		rowHeight := float32(0)
-		if !fullBleed {
-			rowHeight = theme.Controls.Scaled(34)
-		}
-		barHeight := rowHeight + searchHeight
-		props, _ := a.shellViewportProps(theme, width, height, scale, barHeight)
-		state.cellHeight = props.CellHeight
-		props.SessionKey = state.sessionKey
-		props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
-		if isInteractiveMode {
-			props.AutomationID, props.Label, props.Interactive = "shell-interactive-screen", openLabel, true
-		} else {
-			props.AutomationID, props.Label = "launcher.preview.terminal.output", state.options.Command
-			if props.Label == "" {
-				props.Label = result.Title
-			}
-			props.Interactive = state.options.Mode == interactive.PreviewModeSession
-		}
-		props.Frame = state.lastFrame
-		var fallbackOpts interactive.Options
-		_ = json.Unmarshal([]byte(result.Preview.PreviewData), &fallbackOpts)
-		fallbackStatus := fallbackOpts.Status
-		fallbackLabel := a.shellStatusLabel(fallbackStatus)
-		if fallbackOpts.Mode == interactive.PreviewModeInteractive {
-			fallbackLabel = props.Help
-		}
-		if barHeight > 0 {
-			props.Footer = previewview.ShellOutputToolbar(previewview.ShellOutputToolbarProps{
-				Width: max(float32(0), width-2*props.Padding), RowHeight: rowHeight, SearchHeight: searchHeight, Theme: theme, Window: a.window,
-				SessionID: state.sessionKey, Status: fallbackStatus, StatusLabel: fallbackLabel,
-				Fullscreen: state.fullscreen, HideActions: fullBleed,
-				SearchHotkey:     strings.Join(formatHotkeyLabels(primaryHotkey("shift+f")), "+"),
-				FullscreenHotkey: strings.Join(formatHotkeyLabels(primaryHotkey("b")), "+"),
-				OnOpenSearch:     a.openShellSearch, OnToggleFullscreen: a.toggleShellFullscreen,
-				OnTagHover: a.previews.setPreviewTooltip,
-			})
-		}
-		return previewview.ShellPreviewView(props)
-	}
-
-	status := state.options.Status
-	matchCount := 0
-	matchIndex := -1
+	// A result can change one frame before its session attaches. Keep painting
+	// the last grid, without resizing it or routing input to the previous session.
+	pending := state.queryID != result.QueryID || state.resultID != result.ID
+	options := state.options
 	var frame *interactive.Frame
+	var matchCount, matchIndex int
 	errText := ""
-	if run := state.run; run != nil {
+	if pending {
+		options = interactive.Options{}
+		_ = json.Unmarshal([]byte(result.Preview.PreviewData), &options)
+		frame = state.lastFrame
+	} else if run := state.run; run != nil {
 		frame = run.frame
-		if frame == nil && run.err == nil {
-			frame = state.lastFrame
-		}
-		if run.frame != nil {
-			if run.frame.Status != "" {
-				status = run.frame.Status
+		if frame != nil {
+			if frame.Status != "" {
+				options.Status = frame.Status
 			}
-			matchCount = run.frame.SearchTotal
-			matchIndex = run.frame.SearchIndex
+			matchCount, matchIndex = frame.SearchTotal, frame.SearchIndex
 		}
 		if run.err != nil {
-			errText = a.language.translate("i18n:plugin_shell_interactive_failed")
-		} else if isInteractiveMode && run.frame != nil && run.frame.Err != nil {
-			errText = a.language.translate("i18n:plugin_shell_interactive_exited")
-		}
-		if run.frame != nil && run.frame.PasteBlocked {
-			helpText = a.language.translate("i18n:plugin_shell_interactive_paste_blocked")
+			errText = translate("i18n:plugin_shell_interactive_failed")
+		} else if frame == nil {
+			frame = state.lastFrame
+		} else if options.Mode == interactive.PreviewModeInteractive && frame.Err != nil {
+			errText = translate("i18n:plugin_shell_interactive_exited")
 		}
 	}
-	if state.pasteTooLarge {
-		helpText = a.language.translate("i18n:plugin_shell_interactive_paste_large")
-	}
-
-	statusLabel := helpText
-	reopenLabel := ""
+	isInteractiveMode := options.Mode == interactive.PreviewModeInteractive
+	statusLabel, keepStatus := a.shellStatusLabel(options.Status)
+	keepStatus = keepStatus && !fullBleed && !isInteractiveMode
 	if isInteractiveMode {
-		if frame != nil && frame.Exited {
+		statusLabel = helpText
+	}
+	reopenLabel := ""
+	// Keep actionable feedback above Find. Ordinary completion and keyboard
+	// hints yield their row to search, and preview-only windows stay chrome-free.
+	if !pending {
+		switch {
+		case isInteractiveMode && frame != nil && frame.Exited:
 			reopenLabel = reopenText
-			if errText != "" {
-				statusLabel = errText
-			} else {
-				statusLabel = a.language.translate("i18n:plugin_shell_interactive_exited")
-			}
+			statusLabel = translate("i18n:plugin_shell_interactive_exited")
+			keepStatus = true
+		case errText != "":
+			statusLabel = errText
+			keepStatus = true
+		case state.pasteTooLarge:
+			statusLabel = translate("i18n:plugin_shell_interactive_paste_large")
+			keepStatus = true
+		case frame != nil && frame.PasteBlocked:
+			statusLabel = translate("i18n:plugin_shell_interactive_paste_blocked")
+			keepStatus = true
 		}
-	} else {
-		statusLabel = a.shellStatusLabel(status)
 	}
 
-	// Preview-only windows omit the idle hint and action strip; only search or
-	// exited/error states claim bottom chrome so the terminal fills the window.
-	showStatusRow := !fullBleed || reopenLabel != "" || errText != "" || state.pasteTooLarge || (frame != nil && frame.PasteBlocked)
-	rowHeight := float32(0)
-	if showStatusRow {
-		rowHeight = theme.Controls.Scaled(34)
+	searchOpen := !pending && state.searchOpen
+	toolbar := previewview.ShellOutputToolbarProps{
+		Theme: theme, Window: a.window, SessionID: state.sessionKey, Status: options.Status, StatusLabel: statusLabel,
+		ShowStatus: keepStatus || (!fullBleed && !searchOpen), HideActions: fullBleed,
+		ReopenLabel: reopenLabel, OnReopen: onOpen, Fullscreen: state.fullscreen,
+		SearchOpen: searchOpen, CaseSensitive: state.caseSensitive, MatchCount: matchCount, MatchIndex: matchIndex,
+		SearchHotkey:     strings.Join(formatHotkeyLabels(primaryHotkey("shift+f")), "+"),
+		FullscreenHotkey: strings.Join(formatHotkeyLabels(primaryHotkey("b")), "+"),
+		OnOpenSearch:     a.openShellSearch, OnToggleFullscreen: a.toggleShellFullscreen, OnTagHover: a.previews.setPreviewTooltip,
 	}
-	barHeight := rowHeight + searchHeight
-	props, size := a.shellViewportProps(theme, width, height, scale, barHeight)
+	toolbar.Labels.FindInOutput = translate("i18n:plugin_shell_find_in_output")
+	toolbar.Labels.Fullscreen = translate("i18n:ui_action_toggle_fullscreen")
+	if state.fullscreen {
+		toolbar.Labels.Fullscreen = translate("i18n:ui_action_exit_fullscreen")
+	}
+	if searchOpen {
+		toolbar.Labels.Find = translate("i18n:plugin_shell_find")
+		toolbar.Labels.Matches = translate("i18n:plugin_shell_find_matches")
+		toolbar.Labels.NoMatches = translate("i18n:plugin_shell_find_no_matches")
+		toolbar.Labels.Previous = translate("i18n:plugin_shell_find_previous")
+		toolbar.Labels.Next = translate("i18n:plugin_shell_find_next")
+		toolbar.Labels.MatchCase = translate("i18n:plugin_shell_find_match_case")
+		toolbar.Labels.Close = translate("i18n:plugin_shell_find_close")
+		if state.searchEditor != nil {
+			toolbar.SearchText = state.searchEditor.State().Text
+		}
+		toolbar.OnCloseSearch = a.closeShellSearch
+		toolbar.OnSetSearch = a.setShellSearchQuery
+		toolbar.OnSearchChanged = func(value string) { _ = a.setShellSearchQuery(value) }
+		toolbar.OnSearchKey = a.onShellPreviewShortcutKey
+		toolbar.OnMoveSearch = a.moveShellSearch
+		toolbar.OnToggleSearchCase = a.toggleShellSearchCase
+	}
+	props, size := a.shellViewportProps(width, height, scale, toolbar)
 	state.cellHeight = props.CellHeight
 	props.SessionKey = state.sessionKey
-	props.Open, props.Reopen, props.Help, props.OnOpen = openLabel, reopenText, helpText, onOpen
+	props.Open, props.Reopen, props.OnOpen = openLabel, reopenText, onOpen
 	props.Frame, props.Error = frame, errText
 	if isInteractiveMode {
 		props.AutomationID, props.Label, props.Interactive = "shell-interactive-screen", openLabel, true
 	} else {
-		props.AutomationID, props.Label = "launcher.preview.terminal.output", state.options.Command
+		props.AutomationID, props.Label = "launcher.preview.terminal.output", options.Command
 		if props.Label == "" {
 			props.Label = result.Title
 		}
-		props.Interactive = state.options.Mode == interactive.PreviewModeSession
+		props.Interactive = options.Mode == interactive.PreviewModeSession
+	}
+	if pending {
+		return previewview.ShellPreviewView(props)
 	}
 	if state.size != size {
 		state.size = size
 		if state.run != nil && state.run.session != nil {
 			state.run.session.Resize(size)
 		}
-	}
-
-	if barHeight > 0 {
-		var searchEditing woxui.TextEditingState
-		if state.searchEditor != nil {
-			searchEditing = state.searchEditor.State()
-		}
-		toolbarWidth := max(float32(0), width-2*props.Padding)
-		props.Footer = previewview.ShellOutputToolbar(previewview.ShellOutputToolbarProps{
-			Width: toolbarWidth, RowHeight: rowHeight, SearchHeight: searchHeight, Theme: theme, Window: a.window,
-			SessionID: state.sessionKey, Status: status, StatusLabel: statusLabel,
-			ReopenLabel: reopenLabel, OnReopen: props.OnOpen,
-			SearchEditing: searchEditing, SearchOpen: state.searchOpen, CaseSensitive: state.caseSensitive,
-			Fullscreen: state.fullscreen, HideActions: fullBleed, MatchCount: matchCount, MatchIndex: matchIndex,
-			SearchHotkey:     strings.Join(formatHotkeyLabels(primaryHotkey("shift+f")), "+"),
-			FullscreenHotkey: strings.Join(formatHotkeyLabels(primaryHotkey("b")), "+"),
-			OnOpenSearch:     a.openShellSearch, OnCloseSearch: a.closeShellSearch,
-			OnSetSearch: a.setShellSearchQuery, OnSearchChanged: func(value string) { _ = a.setShellSearchQuery(value) },
-			OnSearchKey: a.onShellPreviewShortcutKey, OnMoveSearch: a.moveShellSearch,
-			OnToggleSearchCase: a.toggleShellSearchCase, OnToggleFullscreen: a.toggleShellFullscreen,
-			OnTagHover: a.previews.setPreviewTooltip,
-		})
 	}
 
 	props.MarkedText, props.Selection = state.markedText, state.selection
@@ -689,20 +660,21 @@ func (a *App) buildShellPreview(result queryResult, theme woxcomponent.Theme, wi
 	return previewview.ShellPreviewView(props)
 }
 
-func (a *App) shellStatusLabel(status string) string {
+// shellStatusLabel reports which command states must remain visible during Find.
+func (a *App) shellStatusLabel(status string) (string, bool) {
 	switch status {
 	case "running":
-		return a.language.translate("i18n:plugin_shell_status_running")
+		return a.language.translate("i18n:plugin_shell_status_running"), true
 	case "completed":
-		return a.language.translate("i18n:plugin_shell_status_success")
+		return a.language.translate("i18n:plugin_shell_status_success"), false
 	case "failed":
-		return a.language.translate("i18n:plugin_shell_status_failed")
+		return a.language.translate("i18n:plugin_shell_status_failed"), true
 	case "killed":
-		return a.language.translate("i18n:plugin_shell_status_killed")
+		return a.language.translate("i18n:plugin_shell_status_killed"), true
 	case "idle":
-		return a.language.translate("i18n:plugin_shell_enter_to_execute")
+		return a.language.translate("i18n:plugin_shell_enter_to_execute"), false
 	default:
-		return ""
+		return "", false
 	}
 }
 

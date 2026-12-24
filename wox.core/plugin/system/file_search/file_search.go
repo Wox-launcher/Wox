@@ -1214,6 +1214,7 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 	// are deferred until a visible result requests hydration.
 	fileTypeIcons := map[string]common.WoxImage{}
 	showPreview := c.getConfiguredShowPreview(ctx)
+	showHiddenFiles := !c.getConfiguredSkipHiddenFiles(ctx)
 	contentSearchEnabled := c.isContentSearchEnabled(ctx)
 	queryResults := make([]plugin.QueryResult, 0, len(results))
 	for _, item := range results {
@@ -1243,9 +1244,10 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 			queryResult.ListSubTitle = parent
 		}
 		queryResult.Preview = plugin.WoxPreview{
-			PreviewType:   plugin.WoxPreviewTypeFile,
-			PreviewData:   item.Path,
-			DefaultHidden: !showPreview,
+			PreviewType:     plugin.WoxPreviewTypeFile,
+			PreviewData:     item.Path,
+			DefaultHidden:   !showPreview,
+			ShowHiddenFiles: item.IsDir && showHiddenFiles,
 		}
 		queryResults = append(queryResults, queryResult)
 	}

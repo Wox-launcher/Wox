@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -288,19 +287,7 @@ func (p *FolderPlugin) queryChildren(ctx context.Context, folderPath string, nam
 		return []plugin.QueryResult{}
 	}
 
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].IsDir() != entries[j].IsDir() {
-			return entries[i].IsDir()
-		}
-
-		leftName := strings.ToLower(entries[i].Name())
-		rightName := strings.ToLower(entries[j].Name())
-		if leftName == rightName {
-			return entries[i].Name() < entries[j].Name()
-		}
-		return leftName < rightName
-	})
-
+	pathquery.SortChildren(entries)
 	results := make([]plugin.QueryResult, 0, len(entries)+1)
 	showHiddenFiles := p.showHiddenFiles.Load()
 	favorites := p.loadFavorites(ctx)
@@ -308,7 +295,7 @@ func (p *FolderPlugin) queryChildren(ctx context.Context, folderPath string, nam
 		results = append(results, parent)
 	}
 	for _, entry := range entries {
-		if !showHiddenFiles && isHiddenFolderEntry(entry) {
+		if !showHiddenFiles && pathquery.IsHiddenChild(entry.Name()) {
 			continue
 		}
 		if namePrefix != "" && !plugin.IsStringMatchNoPinYin(ctx, entry.Name(), namePrefix) {
@@ -352,11 +339,12 @@ func folderParentPath(folderPath string) (string, bool) {
 
 // folderPathPreview keeps the file preview available without opening the panel on selection.
 // Folder browsing changes the selected path often, so the preview stays collapsed until the user opens it.
-func folderPathPreview(path string) plugin.WoxPreview {
+func (p *FolderPlugin) folderPathPreview(path string) plugin.WoxPreview {
 	return plugin.WoxPreview{
-		PreviewType:   plugin.WoxPreviewTypeFile,
-		PreviewData:   path,
-		DefaultHidden: true,
+		PreviewType:     plugin.WoxPreviewTypeFile,
+		PreviewData:     path,
+		DefaultHidden:   true,
+		ShowHiddenFiles: p.showHiddenFiles.Load(),
 	}
 }
 
@@ -367,11 +355,11 @@ func (p *FolderPlugin) buildParentDirectoryResult(parentPath string, favoriteMat
 		Payloads:       []plugin.QueryResultPayload{plugin.PathResultPayload(parentPath, filepath.Base(parentPath), true)},
 		Title:          "..",
 		SubTitle:       parentPath,
-		Icon:           getFolderPluginPathIcon(parentPath, true),
+		Icon:           icons.ForPath(parentPath, true),
 		Score:          folderResultScore,
 		RankAboveUsage: true,
 		IdentityKey:    parentPath,
-		Preview:        folderPathPreview(parentPath),
+		Preview:        p.folderPathPreview(parentPath),
 		Tails:          buildFolderFavoriteTails(favoriteMatch),
 		Actions:        p.buildParentDirectoryActions(parentPath, favoriteMatch),
 		Restore:        &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: parentPath}},
@@ -424,13 +412,15 @@ func (p *FolderPlugin) buildPathResult(path string, title string, isDir bool, sc
 	}
 
 	return plugin.QueryResult{
+		// Showing dotfiles can insert rows before the current path.
+		Id:          "folder-" + util.Md5([]byte(path)),
 		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(path, title, isDir)},
 		Title:       title,
 		SubTitle:    path,
-		Icon:        getFolderPluginPathIcon(path, isDir),
+		Icon:        icons.ForPath(path, isDir),
 		Score:       score,
 		IdentityKey: path,
-		Preview:     folderPathPreview(path),
+		Preview:     p.folderPathPreview(path),
 		Tails:       buildFolderFavoriteTails(favoriteMatch),
 		Actions:     p.buildPathActions(path, isDir, favoriteMatch),
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: path}},
@@ -447,11 +437,11 @@ func (p *FolderPlugin) buildFavoriteResult(name string, path string, isDir bool,
 		Payloads:    []plugin.QueryResultPayload{plugin.PathResultPayload(path, name, isDir)},
 		Title:       name,
 		SubTitle:    path,
-		Icon:        getFolderPluginPathIcon(path, isDir),
+		Icon:        icons.ForPath(path, isDir),
 		Score:       folderResultScore + scoreBoost,
 		IdentityKey: path,
 		Group:       "i18n:plugin_folder_favorites",
-		Preview:     folderPathPreview(path),
+		Preview:     p.folderPathPreview(path),
 		Actions:     p.buildFavoriteActions(name, path, isDir, favoriteIndex),
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{folderMRUPathKey: path, folderFavoriteContextNameKey: strings.TrimSpace(name)}},
 		DragData: &plugin.QueryResultDragData{
@@ -616,7 +606,7 @@ func (p *FolderPlugin) buildToggleHiddenFilesAction() plugin.QueryResultAction {
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			p.showHiddenFiles.Store(!showHiddenFiles)
 			if p.api != nil {
-				p.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+				p.api.RefreshQuery(ctx, plugin.RefreshQueryParam{SelectedResultId: actionContext.ResultId, PreserveSelectedIndex: true})
 			}
 		},
 	}
@@ -980,22 +970,4 @@ func folderFavoriteDataFromActionContext(actionContext plugin.ActionContext, fal
 	}
 
 	return name, path, favoriteIndex
-}
-
-// getFolderPluginPathIcon mirrors Explorer behavior for folders and app bundles.
-func getFolderPluginPathIcon(path string, isDir bool) common.WoxImage {
-	if !isDir {
-		return common.NewWoxImageFileIcon(path)
-	}
-
-	if util.IsMacOS() && strings.EqualFold(filepath.Ext(strings.TrimRight(path, `/\`)), ".app") {
-		return common.NewWoxImageFileIcon(path)
-	}
-	return icons.Get(icons.PluginFolder)
-}
-
-// isHiddenFolderEntry follows the same dotfile convention as File Search hidden filtering.
-func isHiddenFolderEntry(entry os.DirEntry) bool {
-	name := entry.Name()
-	return strings.HasPrefix(name, ".") && name != "." && name != ".."
 }

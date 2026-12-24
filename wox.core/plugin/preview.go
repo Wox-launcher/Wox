@@ -72,6 +72,8 @@ type WoxPreview struct {
 	HostCallbacks PluginPreviewHost `json:"-"`
 	// DefaultHidden keeps content available for manual opening. Manual visibility overrides last until the next query.
 	DefaultHidden bool
+	// ShowHiddenFiles carries the built-in browser's directory visibility into the embedded UI.
+	ShowHiddenFiles bool `json:"-"`
 	// PreviewOverlayData is the optional full-size image payload used when the UI opens an image
 	// preview in the native overlay. PreviewData often points at a lightweight thumbnail, which is
 	// correct for the inline preview but not enough for the click-to-enlarge flow.

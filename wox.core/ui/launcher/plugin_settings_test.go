@@ -417,6 +417,36 @@ func TestPluginSettingKeepVisibleUsesMeasuredRowKey(t *testing.T) {
 	}
 }
 
+func TestPluginSettingEnterValidatesSingleLineOnly(t *testing.T) {
+	app := newSettingsWindowKeyTestApp()
+	app.settingsWindow.tab = "plugins"
+	app.language.translations = map[string]string{"ui_validator_value_can_not_be_empty": "Required"}
+	definition := formDefinition{Type: "textbox", Value: formDefinitionValue{
+		Key: "name", Validators: []formValidator{{Type: "not_empty"}},
+	}}
+	form := &pluginSettingsFormState{formFieldsState: newFormFieldsState([]formDefinition{definition}, nil, true)}
+	app.pluginSettings.SetForm(form)
+	enter := woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}
+	for _, event := range []woxui.KeyEvent{
+		{Key: woxui.KeyEnter, Down: true, Composing: true},
+		{Key: woxui.KeyEnter, Down: true, Repeat: true},
+		{Key: woxui.KeyEnter},
+	} {
+		app.pluginSettings.onPluginSettingsKey(event)
+		if len(form.fieldErrors) != 0 {
+			t.Fatalf("unexpected validation on %+v", event)
+		}
+	}
+	form.definitions[0].Value.MaxLines = 3
+	if app.pluginSettings.onPluginSettingsKey(enter) || len(form.fieldErrors) != 0 {
+		t.Fatal("multiline settings should keep Enter for newlines")
+	}
+	form.definitions[0].Value.MaxLines = 1
+	if !app.pluginSettings.onPluginSettingsKey(enter) || form.fieldErrors["name"] != "Required" {
+		t.Fatalf("Enter should run save validation, got %v", form.fieldErrors)
+	}
+}
+
 func TestPluginSettingTabMovesOneHostFocusPerPress(t *testing.T) {
 	fields := newFormFieldsState([]formDefinition{
 		{Type: "textbox", Value: formDefinitionValue{Key: "days"}},

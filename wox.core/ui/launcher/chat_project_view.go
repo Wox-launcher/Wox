@@ -21,6 +21,18 @@ func (a *App) chatProjectLabel(snapshot *chatPreviewSnapshot) string {
 	return a.language.translate("i18n:plugin_ai_chat_project_none")
 }
 
+// chatProjectWarning shares one device-local status across the composer, picker and history.
+func (a *App) chatProjectWarning(snapshot *chatPreviewSnapshot, palette uiPalette, id string) *previewview.ChatProjectWarning {
+	if id == "" || !snapshot.projects.Unavailable[id] {
+		return nil
+	}
+	return &previewview.ChatProjectWarning{
+		Icon:      a.imageForSurface(fromCoreImage(icons.Get(icons.StatusWarning)), 64, palette.background),
+		Hint:      a.language.translate("i18n:plugin_ai_chat_project_directory_unavailable"),
+		OnTooltip: a.previews.setPreviewTooltip,
+	}
+}
+
 // chatProjectOverlay mounts the same modal in launcher and dedicated chat windows.
 func (a *App) chatProjectOverlay(snapshot *chatPreviewSnapshot, palette uiPalette, width, height float32, window *woxui.Window, body woxwidget.Widget) woxwidget.Widget {
 	ui := snapshot.projects
@@ -133,6 +145,7 @@ func (a *App) chatProjectHistoryProps(snapshot *chatPreviewSnapshot, palette uiP
 				item.SpacingBefore = previewview.ChatHistorySectionGap
 			} else {
 				item.Icon = a.imageForSurface(fromCoreImage(icons.Get(icons.ControlFolderOpen)), 64, palette.background)
+				item.ProjectWarning = a.chatProjectWarning(snapshot, palette, row.ProjectID)
 				item.EditLabel = tr("edit")
 				item.OnEdit = func() { a.chat.editChatProject(row.ProjectID) }
 				item.DeleteLabel = tr("delete")
@@ -281,7 +294,8 @@ func (a *App) chatProjectPickerProps(snapshot *chatPreviewSnapshot, palette uiPa
 		}
 		props.Items = append(props.Items, previewview.ChatCatalogItemProps{
 			SelectID: automationID, Kind: chatProjectPanel, Picker: true, SectionLabel: tr("section"),
-			Title: command.title, RowHeight: chatCatalogRowHeight, Current: command.current, Selected: index == snapshot.panelSelected,
+			ProjectWarning: a.chatProjectWarning(snapshot, palette, id),
+			Title:          command.title, RowHeight: chatCatalogRowHeight, Current: command.current, Selected: index == snapshot.panelSelected,
 			Icon:     a.imageForSurface(fromCoreImage(icons.Get(icons.ControlFolderOpen)), 64, palette.background),
 			OnSelect: func() { a.chat.chooseChatProject(id); a.focusChatCatalogComposer(snapshot.key) },
 		})

@@ -42,7 +42,7 @@ func Test030LauncherQueryRequirementPartialValidation(t *testing.T) {
 		}
 		smoke.AssertNoDiagnostics(t, blocked)
 
-		fillQueryRequirementField(t, ctx, client, queryRequirementFieldAutomationID(1), queryRequirementPartialClientID)
+		fillQueryRequirementField(t, ctx, client, 1, queryRequirementPartialClientID)
 		saveQueryRequirementForm(t, ctx, client)
 
 		snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {

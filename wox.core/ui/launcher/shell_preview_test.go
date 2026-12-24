@@ -3,9 +3,11 @@ package launcher
 import (
 	"testing"
 
+	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
 )
 
 func TestShellViewportUsesMonospaceFont(t *testing.T) {
@@ -13,7 +15,7 @@ func TestShellViewportUsesMonospaceFont(t *testing.T) {
 	theme := defaultPalette().componentTheme()
 	for _, font := range []string{"", "Roboto", "Pixel Operator"} {
 		app.generalSettings.ApplyData(settingsData{AppFontFamily: font})
-		props, _ := app.shellViewportProps(theme, 400, 300, 1.5, 34)
+		props, _ := app.shellViewportProps(400, 300, 1.5, previewview.ShellOutputToolbarProps{Theme: theme, ShowStatus: true})
 		if props.Style.Family != woxui.FontFamilyMonospace {
 			t.Errorf("font %q: got family %v, want %v", font, props.Style.Family, woxui.FontFamilyMonospace)
 		}
@@ -102,5 +104,59 @@ func TestShellCopyTextUsesFullScrollbackForSelectAll(t *testing.T) {
 	}
 	if got := shellCopyText(run, previewview.ShellSelection{}, true); got != "first\nsecond" {
 		t.Fatalf("empty selection with fallback = %q", got)
+	}
+}
+
+// TestShellSearchAcrossLayouts exercises focus and actual session navigation through the launcher adapter.
+func TestShellSearchAcrossLayouts(t *testing.T) {
+	session, err := interactive.NewStatic("cache\nCACHE", "completed", interactive.DefaultSize())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	app := bindTestApp(&App{})
+	result := queryResult{ID: "r", QueryID: "q", Title: "Output", Preview: queryPreview{PreviewType: plugin.WoxPreviewTypeShell}}
+	app.shellPreview = shellPreviewState{queryID: "q", resultID: "r", sessionKey: "s", options: interactive.Options{Mode: interactive.PreviewModeStatic}, run: &shellPreviewRun{session: session}}
+	app.language.translations = map[string]string{"plugin_shell_find_no_matches": "无匹配", "plugin_shell_find_in_output": "在终端输出中查找"}
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+		app.shellPreview.run.frame = session.Frame()
+		return app.buildPreview(result, defaultPalette(), frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	app.host = host
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	frame := func(width float32) woxui.AccessibilityNode {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 300}, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 450}, Scale: 1.5})
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "launcher.preview.terminal.search.match-count" {
+				return node
+			}
+		}
+		return woxui.AccessibilityNode{}
+	}
+	app.openShellSearch()
+	frame(560)
+	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "cache"}) || frame(560).Value != "1/2" {
+		t.Fatalf("search did not receive input, focus %q", host.FocusedKey())
+	}
+	normal := app.shellPreview.size
+	app.appearance.densityMetrics = launcherDensityMetricsFor("large")
+	if got := frame(300); got.Value != "1/2" || !app.shellSearchFocused() || app.shellPreview.size.Rows >= normal.Rows || app.shellPreview.size.CellHeightPixels <= normal.CellHeightPixels {
+		t.Fatalf("reflow lost focus, count or density: %q, %+v -> %+v", got.Value, normal, app.shellPreview.size)
+	}
+	for _, tc := range []struct {
+		mods woxui.KeyModifiers
+		want string
+	}{{0, "2/2"}, {woxui.KeyModifierShift, "1/2"}} {
+		if !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true, Modifiers: tc.mods}) || frame(300).Value != tc.want {
+			t.Fatalf("Enter did not navigate to %s", tc.want)
+		}
+	}
+	app.toggleShellSearchCase()
+	if got := frame(300).Value; got != "1/1" {
+		t.Fatalf("case-sensitive search: %s", got)
+	}
+	if !host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) || frame(300).AutomationID != "" || session.Frame().SearchTotal != 0 {
+		t.Fatal("Escape did not dismiss search and clear highlights")
 	}
 }

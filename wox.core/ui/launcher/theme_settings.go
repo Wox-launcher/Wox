@@ -448,14 +448,8 @@ func (c *themeSettingsController) setThemeSearchValue(value string) error {
 }
 
 func (c *themeSettingsController) onThemeSearchKey(event woxui.KeyEvent) bool {
-	active := c.settings.open && c.settings.tab == "theme" && c.ThemesMode() != "editor" && c.ThemeSearchFocused() && c.ThemeSearchEditor() != nil
-	if !active {
-		return false
-	}
-	if event.Key == woxui.KeyEnter {
-		return true
-	}
-	return false
+	return event.Down && !event.Composing && event.Key == woxui.KeyEnter &&
+		c.settings.open && c.settings.tab == "theme" && c.ThemesMode() != "editor" && c.ThemeSearchFocused() && c.ThemeSearchEditor() != nil
 }
 
 func (c *themeSettingsController) onThemeSearchTextInput(_ woxui.TextInputEvent) bool {

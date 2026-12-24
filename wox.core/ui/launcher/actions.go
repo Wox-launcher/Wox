@@ -45,6 +45,10 @@ const (
 )
 
 const (
+	localActionRequirementConfigureID = requirementFormID + "-configure"
+	localActionRequirementSaveID      = requirementFormID + "-save"
+	localActionConflictEditID         = triggerConflictFormID + "-edit"
+	localActionConflictSaveID         = triggerConflictFormID + "-save"
 	localActionWebViewReloadID        = "webview-reload"
 	localActionWebViewGoBackID        = "webview-go-back"
 	localActionWebViewGoForwardID     = "webview-go-forward"
@@ -67,6 +71,7 @@ type actionPanelEntry struct {
 	Tail                 string
 	TailIcon             woxImage
 	IsDefault            bool
+	Disabled             bool
 	ShowInToolbar        bool
 	Source               actionPanelSource
 	ResultIndex          int
@@ -181,9 +186,66 @@ func (a *actionPanelController) currentActionPanelEntries() []actionPanelEntry {
 	return entries
 }
 
+// launcherActionEntries gives the toolbar, action panel and default activation the
+// same command without changing the plugin's original settings action or its index.
+func (a *App) launcherActionEntries(results []queryResult, selected int, message *toolbarMessage) []actionPanelEntry {
+	entries := unifiedActionPanelEntriesWithHide(results, selected, message, a.webView.canHideWebViewPage())
+	kind := a.selectedQueryForm(results, selected)
+	if kind == "" {
+		return entries
+	}
+	for i := range entries {
+		entry := &entries[i]
+		if entry.Source == actionPanelSourceResult {
+			entry.IsDefault = false
+			entry.ShowInToolbar = false
+			if isBareEnterHotkey(entry.Hotkey) {
+				entry.Hotkey = ""
+			}
+		}
+	}
+	primary := a.queryFormPrimaryAction(kind)
+	primary.Key = "local:" + primary.ID
+	primary.Source, primary.IsDefault = actionPanelSourceLocal, true
+	return slices.Insert(entries, 0, primary)
+}
+
+// Enter edits from the query, then submits single-line fields. Multiline controls keep Enter.
+func (a *App) queryFormPrimaryAction(kind plugin.WoxPreviewType) actionPanelEntry {
+	primary := actionPanelEntry{Hotkey: "enter"}
+	var saving bool
+	if kind == plugin.WoxPreviewTypeQueryRequirementSettings {
+		form := a.requirements.requirementForm
+		if !form.active && !form.saving {
+			primary.ID, primary.Name = localActionRequirementConfigureID, form.title
+			primary.Icon = fromCoreImage(icons.Get(icons.ActionEdit))
+			return primary
+		}
+		primary.ID, saving = localActionRequirementSaveID, form.saving
+		if !form.singleLineFieldFocused() {
+			primary.Hotkey = primaryHotkey("enter")
+		}
+	} else {
+		form := a.conflicts.triggerConflict
+		if !form.active && !form.saving {
+			primary.ID, primary.Name = localActionConflictEditID, "i18n:plugin_manager_trigger_keyword_conflict_edit_keywords"
+			primary.Icon = fromCoreImage(icons.Get(icons.ActionEdit))
+			return primary
+		}
+		primary.ID, saving = localActionConflictSaveID, form.saving
+		primary.Disabled = !form.validation.canSave()
+	}
+	primary.Name = "i18n:plugin_query_requirement_settings_save"
+	primary.Icon = fromCoreImage(icons.Get(icons.ControlSave))
+	if saving {
+		primary.Name, primary.Hotkey, primary.Disabled = "i18n:ui_saving", "", true
+	}
+	return primary
+}
+
 // resultActionPanelEntries is the right-hand Action Panel list, independent of About Menu.
 func (a *App) resultActionPanelEntries() []actionPanelEntry {
-	entries := unifiedActionPanelEntriesWithHide(a.resultList.results, a.resultList.selected, a.toolbar.toolbarMsg, a.webView.canHideWebViewPage())
+	entries := a.launcherActionEntries(a.resultList.results, a.resultList.selected, a.toolbar.toolbarMsg)
 	entries = slices.DeleteFunc(entries, func(entry actionPanelEntry) bool { return entry.Source == actionPanelSourceToolbar })
 	if a.toolbar.effectiveToolbarMessage() != nil && a.toolbar.messageTruncated {
 		for index := range entries {
@@ -421,7 +483,7 @@ func actionPanelVisibleListHeight(entries []actionPanelEntry, indices []int) flo
 func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 	indices := make([]int, 0, len(entries))
 	for index, entry := range entries {
-		if entry.IsGroupHeader {
+		if entry.IsGroupHeader || entry.Disabled {
 			continue
 		}
 		indices = append(indices, index)
@@ -808,7 +870,7 @@ func filteredActionIndices(actions []actionPanelEntry, query string, translation
 	}
 	matches := make([]rankedAction, 0, len(actions))
 	for index, action := range actions {
-		if action.IsGroupHeader {
+		if action.IsGroupHeader || action.Disabled {
 			continue
 		}
 		score, matched := actionFilterMatchScore(action, query, translations, usePinYin)
@@ -884,6 +946,9 @@ func (a *actionPanelController) activateSelectedAction() {
 }
 
 func (a *App) activateActionPanelEntry(entry actionPanelEntry) {
+	if entry.Disabled {
+		return
+	}
 	if entry.Source == actionPanelSourceWidget {
 		a.activateWidgetCardAction(entry)
 		return
@@ -901,6 +966,26 @@ func (a *App) activateActionPanelEntry(entry actionPanelEntry) {
 
 // activateLocalActionPanelEntry dispatches preview-owned actions without crossing the plugin action API.
 func (a *App) activateLocalActionPanelEntry(entry actionPanelEntry) {
+	if entry.ID == localActionRequirementConfigureID {
+		a.actions.hideActionPanel()
+		a.requirements.focusFirstRequirementField()
+		return
+	}
+	if entry.ID == localActionRequirementSaveID {
+		a.actions.hideActionPanel()
+		a.requirements.submitRequirementForm()
+		return
+	}
+	if entry.ID == localActionConflictEditID {
+		a.actions.hideActionPanel()
+		a.conflicts.focusFirstConflictField()
+		return
+	}
+	if entry.ID == localActionConflictSaveID {
+		a.actions.hideActionPanel()
+		a.conflicts.submitTriggerConflictPreview()
+		return
+	}
 	if entry.ID == "toolbar-show-message" {
 		a.showFullToolbarMessage()
 		return

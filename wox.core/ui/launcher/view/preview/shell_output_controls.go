@@ -2,23 +2,36 @@ package preview
 
 import (
 	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
-// ShellOutputToolbarProps supplies the status/help line, find bar, and fullscreen button below the Ghostty grid.
+const shellToolbarControlSize = 28
+
+// ShellOutputLabels describes the actions available in the current preview mode.
+type ShellOutputLabels struct {
+	Find, FindInOutput, Matches, NoMatches       string
+	Previous, Next, MatchCase, Close, Fullscreen string
+}
+
+// ShellOutputToolbarProps supplies the status line and controls below the Ghostty grid.
 type ShellOutputToolbarProps struct {
-	Width, RowHeight, SearchHeight         float32
+	Width                                  float32
 	Theme                                  woxcomponent.Theme
 	Window                                 *woxui.Window
+	Labels                                 ShellOutputLabels
 	SessionID, Status, StatusLabel         string
 	ReopenLabel                            string
 	SearchHotkey, FullscreenHotkey         string
-	SearchEditing                          woxui.TextEditingState
+	SearchText                             string
 	SearchOpen, CaseSensitive, Fullscreen  bool
-	HideActions                            bool
+	ShowStatus, HideActions                bool
 	MatchCount, MatchIndex                 int
 	OnReopen                               func()
 	OnOpenSearch, OnCloseSearch            func()
@@ -35,103 +48,176 @@ func TerminalSearchInputKey(sessionID string) woxwidget.Key {
 	return woxwidget.Key("terminal-search-input-" + sessionID)
 }
 
-// ShellOutputToolbar keeps status/help and Find/Fullscreen actions below the Ghostty grid.
-func ShellOutputToolbar(p ShellOutputToolbarProps) woxwidget.Widget {
-	if p.RowHeight <= 0 {
-		if p.SearchOpen {
-			return shellOutputSearchBar(p, p.SearchHeight)
+// ShellOutputToolbar returns the exact logical inset to reserve before resizing the PTY.
+func ShellOutputToolbar(p ShellOutputToolbarProps) (woxwidget.Widget, float32) {
+	if !p.ShowStatus && !p.SearchOpen {
+		return nil, 0
+	}
+	scale := p.Theme.Controls.Scaled
+	size, gap := scale(shellToolbarControlSize), scale(4)
+	glyph := scale(18)
+	var fullscreen woxwidget.Widget
+	if !p.HideActions {
+		fullscreen = p.button("terminal-fullscreen", p.Labels.Fullscreen, p.FullscreenHotkey,
+			woxcomponent.FullscreenGlyph(glyph, p.Theme.PreviewText, p.Fullscreen), false, false, p.OnToggleFullscreen)
+	}
+
+	var height float32
+	var children []woxwidget.StackChild
+	if p.ShowStatus {
+		height = size
+		right := float32(0)
+		if !p.SearchOpen && !p.HideActions {
+			right = 2 * (size + gap)
 		}
-		return nil
+		children = append(children, woxwidget.StackChild{StretchWidth: true, Right: right, Child: p.statusRow(size)})
 	}
-	size := p.Theme.Controls.Scaled(28)
-	button := func(id, label, hotkey string, icon woxwidget.Widget, action func()) woxwidget.Widget {
-		return woxwidget.Align{Width: size, Height: p.RowHeight, Vertical: 0.5, Child: woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-			ID: id + p.SessionID, Label: label, Icon: icon, Width: size, Height: size, Radius: size / 2,
-			HoverBackground: previewColorWithOpacity(p.Theme.PreviewText, 0.1), FocusRingColor: p.Theme.Cursor, OnTap: action,
-			OnHoverAt: func(inside bool, bounds woxui.Rect) {
-				if p.OnTagHover != nil {
-					p.OnTagHover(inside, hotkey, bounds)
-				}
-			},
-		})}
+	if p.SearchOpen {
+		if p.ShowStatus {
+			height += gap
+		}
+		search, searchHeight := p.searchBar(fullscreen)
+		children = append(children, woxwidget.StackChild{Top: height, Child: search})
+		height += searchHeight
+	} else if !p.HideActions {
+		find := p.button("terminal-search-open", p.Labels.FindInOutput, p.SearchHotkey, woxcomponent.SearchGlyph(glyph, p.Theme.PreviewText), false, false, p.OnOpenSearch)
+		children = append(children, woxwidget.StackChild{AnchorRight: true, Right: size + gap, Child: find}, woxwidget.StackChild{AnchorRight: true, Child: fullscreen})
 	}
-	var left woxwidget.Widget = woxwidget.Semantics{
+	return woxwidget.Container{Width: p.Width, Height: height + 2*gap, Padding: woxwidget.Insets{Top: gap, Bottom: gap},
+		Child: woxwidget.Stack{Width: p.Width, Height: height, Children: children}}, height + 2*gap
+}
+
+// statusRow keeps the recovery action visible when the localized hint needs to truncate.
+func (p ShellOutputToolbarProps) statusRow(height float32) woxwidget.Widget {
+	theme := p.Theme.Controls
+	status := woxwidget.Semantics{
 		AutomationID: "launcher.preview.terminal.status", Role: woxui.AccessibilityRoleText, Label: p.StatusLabel,
 		Value: p.Status, LiveRegion: woxui.AccessibilityLiveRegionPolite,
 		Child: woxwidget.TextBlock{
-			Value: p.StatusLabel, Height: p.RowHeight, LineHeight: p.RowHeight, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5,
-			Style: woxui.TextStyle{Size: p.Theme.Controls.Scaled(woxcomponent.ResultSubtitleFontSize)}, Color: p.Theme.Controls.TextSecondary,
+			Value: p.StatusLabel, Height: height, LineHeight: height, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.ToolbarFontSize)}, Color: theme.TextSecondary,
 		},
 	}
-	if p.ReopenLabel != "" && p.OnReopen != nil {
-		reopen := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "shell-interactive-open", Label: p.ReopenLabel, Variant: woxcomponent.ButtonOutlinedSurface,
-			Theme: p.Theme.Controls, OnTap: p.OnReopen,
-		})
-		left = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{reopen, woxwidget.Expanded{Child: left}}}
+	if p.ReopenLabel == "" || p.OnReopen == nil {
+		return status
 	}
-	var rowChildren []woxwidget.StackChild
-	if p.HideActions {
-		rowChildren = []woxwidget.StackChild{{StretchWidth: true, Child: left}}
-	} else {
-		glyphSize := p.Theme.Controls.Scaled(18)
-		rowChildren = []woxwidget.StackChild{
-			{Right: 2 * size, StretchWidth: true, Child: left},
-			{Right: size, AnchorRight: true, Child: button("terminal-search-open-", "Find", p.SearchHotkey, woxcomponent.SearchGlyph(glyphSize, p.Theme.PreviewText), p.OnOpenSearch)},
-			{AnchorRight: true, Child: button("terminal-fullscreen-", "Toggle fullscreen", p.FullscreenHotkey, woxcomponent.FullscreenGlyph(glyphSize, p.Theme.PreviewText, p.Fullscreen), p.OnToggleFullscreen)},
-		}
-	}
-	row := woxwidget.Stack{Width: p.Width, Height: p.RowHeight, Children: rowChildren}
-	if !p.SearchOpen {
-		return row
-	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{shellOutputSearchBar(p, p.SearchHeight), row}}
+	reopen := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: "shell-interactive-open", Label: p.ReopenLabel, Variant: woxcomponent.ButtonOutlinedSurface, Height: height, HardEllipsis: true,
+		Theme: theme, OnTap: p.OnReopen,
+	})
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{reopen, woxwidget.Expanded{Child: status}}}
 }
 
-func shellOutputSearchBar(props ShellOutputToolbarProps, height float32) woxwidget.Widget {
-	innerWidth := max(float32(0), props.Width-20)
-	actionWidth := float32(32)
-	countWidth := float32(46)
-	gap := float32(5)
-	inputWidth := max(float32(90), innerWidth-countWidth-actionWidth*4-gap*5)
-	input := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
-		ID: string(TerminalSearchInputKey(props.SessionID)), Label: "Find in terminal output", Width: inputWidth, Height: 34,
-		Radius: 7, Padding: woxwidget.Insets{Left: 10, Top: 7, Right: 10, Bottom: 5}, Background: previewColorWithOpacity(props.Theme.Background, 0.2),
-		BorderColor: props.Theme.PreviewSplit, BorderWidth: 1, FocusRingColor: props.Theme.Cursor, Value: props.SearchEditing.Text,
-		Focused: true, Autofocus: true, MaxLines: 1, Window: props.Window, Theme: props.Theme.Controls,
-		OnChanged: props.OnSearchChanged, OnSetValue: props.OnSetSearch, OnKey: props.OnSearchKey,
+// button uses one interaction frame for idle and find controls, including the fullscreen toggle.
+func (p ShellOutputToolbarProps) button(id, label, hotkey string, icon woxwidget.Widget, selected, disabled bool, action func()) woxwidget.Widget {
+	theme := p.Theme.Controls
+	size := theme.Scaled(shellToolbarControlSize)
+	tooltip := label
+	if hotkey != "" {
+		tooltip += "  " + hotkey
+	}
+	return woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+		ID: id + "-" + p.SessionID, Label: label, Icon: icon, Width: size, Height: size, Radius: theme.Scaled(6),
+		Selected: selected, SelectedBackground: theme.SelectionBackground, Disabled: disabled,
+		HoverBackground: previewColorWithOpacity(p.Theme.PreviewText, 0.1), PressedBackground: previewColorWithOpacity(p.Theme.PreviewText, 0.16), FocusRingColor: theme.Focus, OnTap: action,
+		OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			if p.OnTagHover != nil && !disabled {
+				p.OnTagHover(inside, tooltip, bounds)
+			}
+		},
 	})
-	count := "0/0"
-	if props.MatchCount > 0 {
-		count = fmt.Sprintf("%d/%d", props.MatchIndex+1, props.MatchCount)
-	}
-	hoverBackground := previewColorWithOpacity(props.Theme.PreviewText, 0.1)
-	button := func(id, label string, selected bool, icon woxwidget.Widget, action func()) woxwidget.Widget {
-		background := woxui.Color{}
-		if selected {
-			background = props.Theme.SelectedBackground
+}
+
+// searchCount reserves the index's full digit count so navigation never moves the field or buttons.
+func (p ShellOutputToolbarProps) searchCount(style woxui.TextStyle) (string, float32) {
+	text := ""
+	if strings.TrimSpace(p.SearchText) != "" {
+		text = p.Labels.NoMatches
+		if p.MatchCount > 0 {
+			text = fmt.Sprintf("%d/%d", p.MatchIndex+1, p.MatchCount)
 		}
-		return woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-			ID: id + "-" + props.SessionID, Label: label, Icon: icon, Width: actionWidth, Height: 34, Radius: 17,
-			Background: background, HoverBackground: hoverBackground, FocusRingColor: props.Theme.Cursor, OnTap: action,
-		})
 	}
-	panel := woxwidget.Container{Width: props.Width, Height: 50, Radius: 8, Color: previewColorWithOpacity(props.Theme.PreviewText, 0.035), BorderColor: previewColorWithOpacity(props.Theme.PreviewSplit, 0.75), BorderWidth: 1, Padding: woxwidget.Insets{Left: 10, Top: 8, Right: 10, Bottom: 8}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
-		input,
-		woxwidget.Semantics{AutomationID: "launcher.preview.terminal.search.match-count", Role: woxui.AccessibilityRoleText, Label: "Terminal search matches", Value: count, LiveRegion: woxui.AccessibilityLiveRegionPolite,
-			Child: woxwidget.Container{Width: countWidth, Height: 34, Padding: woxwidget.Insets{Left: 5, Top: 10}, Child: woxwidget.Text{Value: count, Style: woxui.TextStyle{Size: 9, Weight: woxui.FontWeightSemibold}, Color: props.Theme.ResultSubtitle}}},
-		button("terminal-search-previous", "Previous match", false, woxcomponent.ChevronGlyph(16, props.Theme.PreviewText, true), func() {
-			if props.OnMoveSearch != nil {
-				props.OnMoveSearch(-1)
+	digits := strings.Repeat("8", len(strconv.Itoa(p.MatchCount)))
+	width := float32(0)
+	for _, sample := range []string{p.Labels.NoMatches, digits + "/" + digits, text} {
+		metrics, err := p.Window.MeasureText(sample, style)
+		if err != nil {
+			metrics.Size.Width = float32(utf8.RuneCountInString(sample)) * style.Size
+		}
+		width = max(width, metrics.Size.Width)
+	}
+	return text, float32(math.Ceil(float64(width))) + p.Theme.Controls.Scaled(16)
+}
+
+// searchBar keeps the same field and button identities across reflow to preserve IME and focus.
+func (p ShellOutputToolbarProps) searchBar(fullscreen woxwidget.Widget) (woxwidget.Widget, float32) {
+	theme := p.Theme.Controls
+	scale := theme.Scaled
+	size, gap := scale(shellToolbarControlSize), scale(4)
+	style := woxui.TextStyle{Size: scale(woxcomponent.TailFontSize), Weight: woxui.FontWeightMedium}
+	count, countWidth := p.searchCount(style)
+	disabled := p.MatchCount == 0 || strings.TrimSpace(p.SearchText) == ""
+	arrowColor, caseColor := p.Theme.PreviewText, p.Theme.PreviewText
+	if disabled {
+		arrowColor = previewColorWithOpacity(theme.Disabled, 0.45)
+	}
+	if p.CaseSensitive {
+		caseColor = theme.SelectionText
+	}
+	actions := []woxwidget.Widget{
+		p.button("terminal-search-previous", p.Labels.Previous, "Shift+Enter", woxcomponent.ChevronGlyph(scale(16), arrowColor, true), false, disabled, func() {
+			if p.OnMoveSearch != nil {
+				p.OnMoveSearch(-1)
 			}
 		}),
-		button("terminal-search-next", "Next match", false, woxcomponent.ChevronGlyph(16, props.Theme.PreviewText, false), func() {
-			if props.OnMoveSearch != nil {
-				props.OnMoveSearch(1)
+		p.button("terminal-search-next", p.Labels.Next, "Enter", woxcomponent.ChevronGlyph(scale(16), arrowColor, false), false, disabled, func() {
+			if p.OnMoveSearch != nil {
+				p.OnMoveSearch(1)
 			}
 		}),
-		button("terminal-search-case", "Match case", props.CaseSensitive, woxwidget.Text{Value: "Aa", Style: woxui.TextStyle{Size: 10, Weight: woxui.FontWeightSemibold}, Color: props.Theme.PreviewText}, props.OnToggleSearchCase),
-		button("terminal-search-close", "Close find", false, woxcomponent.CloseGlyph(16, props.Theme.PreviewText), props.OnCloseSearch),
-	}}}
-	return woxwidget.Container{Width: props.Width, Height: height, Padding: woxwidget.Insets{Bottom: 8}, Child: panel}
+		p.button("terminal-search-case", p.Labels.MatchCase, "", woxwidget.Text{Value: "Aa", Style: woxui.TextStyle{Size: scale(woxcomponent.ToolbarFontSize), Weight: woxui.FontWeightMedium}, Color: caseColor}, p.CaseSensitive, false, p.OnToggleSearchCase),
+		p.button("terminal-search-close", p.Labels.Close, "Esc", woxcomponent.CloseGlyph(scale(16), p.Theme.PreviewText), false, false, p.OnCloseSearch),
+	}
+	if fullscreen != nil {
+		actions = append(actions, fullscreen)
+	}
+	actionWidth := float32(len(actions))*(size+gap) - gap
+	buttons := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: actions}
+	if actionWidth > p.Width {
+		buttons.Gap = 0
+		for i, action := range actions {
+			buttons.Children[i] = woxwidget.Expanded{Child: action}
+		}
+	}
+	inputWidth := p.Width - countWidth - actionWidth - gap
+	height := size
+	countTop, countLeft := float32(0), inputWidth
+	if inputWidth < scale(112) {
+		height += size + gap
+		inputWidth = p.Width
+		countTop, countLeft = size+gap, 0
+		// At large densities even the second line may only fit the buttons.
+		if countWidth+actionWidth > p.Width {
+			countWidth = min(countWidth, p.Width/2)
+			inputWidth = p.Width - countWidth
+			countTop, countLeft = 0, inputWidth
+		} else {
+			countWidth = p.Width - actionWidth
+		}
+	}
+	input := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
+		ID: string(TerminalSearchInputKey(p.SessionID)), Label: p.Labels.FindInOutput, Hint: p.Labels.Find,
+		Width: inputWidth, Height: size, LineHeight: size - 2*gap, Radius: scale(6),
+		Padding:    woxwidget.Insets{Left: scale(8), Right: scale(8), Top: gap, Bottom: gap},
+		Background: previewColorWithOpacity(p.Theme.PreviewText, 0.05), BorderColor: previewColorWithOpacity(theme.Focus, 0.43), BorderWidth: 1,
+		FocusRingColor: theme.Focus, Value: p.SearchText, Focused: true, Autofocus: true, MaxLines: 1, Window: p.Window, Theme: theme,
+		OnChanged: p.OnSearchChanged, OnSetValue: p.OnSetSearch, OnKey: p.OnSearchKey,
+	})
+	counter := woxwidget.Semantics{AutomationID: "launcher.preview.terminal.search.match-count", Role: woxui.AccessibilityRoleText, Label: p.Labels.Matches, Value: count, LiveRegion: woxui.AccessibilityLiveRegionPolite,
+		Child: woxwidget.TextBlock{Value: count, Width: countWidth, Height: size, LineHeight: size, AlignmentY: 0.5, Centered: countTop == 0, MaxLines: 1, HardEllipsis: true, Style: style, Color: theme.TextSecondary}}
+	return woxwidget.Stack{Width: p.Width, Height: height, Children: []woxwidget.StackChild{
+		{Child: input},
+		{Top: countTop, Left: countLeft, Child: counter},
+		{AnchorRight: true, AnchorBottom: true, Child: buttons},
+	}}, height
 }

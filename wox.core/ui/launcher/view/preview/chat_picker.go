@@ -31,10 +31,7 @@ func chatCatalogLeft(props ChatPreviewProps, innerWidth float32, catalog ChatCat
 	if !catalog.Picker {
 		return (innerWidth - catalog.Width) / 2
 	}
-	left := float32(0)
-	if props.Dedicated {
-		left = (innerWidth - props.Input.Width) / 2
-	}
+	left := (innerWidth - props.Input.Width) / 2
 	free := max(0, props.Input.Width-catalog.Width)
 	switch props.Panel {
 	case "reasoning":
@@ -203,7 +200,8 @@ func chatPickerItem(item ChatCatalogItemProps, width, height float32, theme woxc
 		background.A = uint8(float32(background.A) * 0.5)
 	}
 	labelLine := s(20)
-	texts := []woxwidget.Widget{woxwidget.TextBlock{Value: item.Title, HardEllipsis: item.Kind == "models", Height: labelLine, LineHeight: labelLine, MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsControlFontSize)}, Color: foreground}}
+	label := woxwidget.TextBlock{Value: item.Title, HardEllipsis: item.Kind == "models", Height: labelLine, LineHeight: labelLine, MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsControlFontSize)}, Color: foreground}
+	texts := []woxwidget.Widget{chatProjectTitle(item.SelectID, label, item.ProjectWarning, item.DensityScale)}
 	if item.Kind == "skills" && item.Subtitle != "" {
 		texts = append(texts, woxwidget.TextBlock{Value: item.Subtitle, Height: s(16), LineHeight: s(16), MaxLines: 1, AlignmentY: 0.5, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsHelpFontSize)}, Color: theme.ResultSubtitle})
 	}
@@ -242,8 +240,8 @@ func chatPickerItem(item ChatCatalogItemProps, width, height float32, theme woxc
 		content = append(content, woxcomponent.CheckGlyph(s(16), foreground))
 	}
 	return woxwidget.Semantics{AutomationID: item.SelectID, Role: woxui.AccessibilityRoleListItem, Label: item.Title,
-		Description: item.Subtitle + " " + item.Features.Description, Selected: item.Selected, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
-		Child: woxwidget.Gesture{ID: item.SelectID, OnTap: item.OnSelect, OnHover: onHover, CoverHover: item.Kind == "models",
+		Description: item.Subtitle + " " + item.Features.Description + item.ProjectWarning.description(), Selected: item.Selected, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
+		Child: woxwidget.Gesture{ID: item.SelectID, OnTap: item.OnSelect, OnHover: onHover, CoverHover: item.Kind == "models" || item.ProjectWarning != nil,
 			Child: woxwidget.Container{Width: width, Height: height, Radius: s(7), Color: background,
 				Padding: woxwidget.Insets{Left: s(12), Right: s(12)},
 				Child:   woxwidget.Align{Height: height, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: s(10), Children: content}}}}}

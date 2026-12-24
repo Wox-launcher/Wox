@@ -253,3 +253,30 @@ func TestManagedRuntimeTriggerKeywordsSurviveIdleExitAndRestart(t *testing.T) {
 		t.Fatalf("unregistered keyword survived restart: %v", got)
 	}
 }
+
+// TestTriggerKeywordConflictReservations keeps runtime and unrelated enabled owners out of the editable lists.
+func TestTriggerKeywordConflictReservations(t *testing.T) {
+	db := openProcessPolicyTestDB(t, "triggers.db", &database.PluginSetting{}, &database.Oplog{})
+	instance := func(name string, keywords ...string) *Instance {
+		return &Instance{
+			Metadata: Metadata{Id: name, Name: common.I18nString(name), TriggerKeywords: keywords},
+			Setting:  setting.NewPluginSetting(setting.NewPluginSettingStore(db, name), nil),
+		}
+	}
+	first, second := instance("Cloud", "*", "sync"), instance("Settings", "sync")
+	first.setRuntimeTriggerKeywords([]string{"cloud"})
+	other, disabled := instance("Finder", "*", "files"), instance("Disabled", "unused")
+	other.setRuntimeTriggerKeywords([]string{"find"})
+	if err := disabled.Setting.Disabled.SetLocal(true); err != nil {
+		t.Fatal(err)
+	}
+	manager := &Manager{lifecycle: pluginLifecycle{instances: []*Instance{first, second, other, disabled}}}
+	conflict, ok := manager.findTriggerKeywordConflict("sync")
+	if !ok {
+		t.Fatal("missing conflict")
+	}
+	got := manager.reservedTriggerKeywords(t.Context(), conflict)
+	if len(got) != 3 || got["cloud"] != "Cloud" || got["files"] != "Finder" || got["find"] != "Finder" {
+		t.Fatalf("reserved = %v", got)
+	}
+}

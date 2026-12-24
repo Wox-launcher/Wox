@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -40,23 +41,14 @@ func (a *App) buildChatPreviewFromSnapshot(snapshot *chatPreviewSnapshot, palett
 	if showHeader {
 		headerHeight = 52
 	}
-	contentWidth := width
-	catalogWidth := float32(0)
-	historyOpen := chatHistoryVisible(snapshot.panel, snapshot.sidebarOpen)
-	if historyOpen {
-		catalogWidth = min(chatHistorySidebarWidth, width/2)
-		contentWidth = max(float32(0), width-catalogWidth)
-	}
-	innerWidth := max(float32(0), contentWidth-20)
-	innerHeight := max(float32(0), height-14)
-	questionHeight := chatQuestionPanelHeight(snapshot, innerHeight, a.chatDensityScale())
 	var question *previewview.ChatQuestionProps
-	if questionHeight > 0 {
-		props := a.chatQuestionProps(snapshot, palette, innerWidth, questionHeight, window, onKey)
+	if snapshot.question != nil {
+		props := a.chatQuestionProps(snapshot, palette, window, onKey)
 		question = &props
 	}
 	var history *previewview.ChatCatalogProps
-	if historyOpen {
+	if chatHistoryVisible(snapshot.panel, snapshot.sidebarOpen) {
+		catalogWidth := min(chatHistorySidebarWidth, width/2)
 		// The controller's scroll viewport must exclude the floating panel's outer margin.
 		historyHeight := max(float32(0), height-previewview.ChatScaledSize(a.chatDensityScale(), previewview.ChatHistoryFloatingInset)-previewview.ChatHistoryFloatingBottomInset)
 		props := a.chatHistoryCatalogProps(snapshot, palette, catalogWidth, historyHeight)
@@ -67,10 +59,11 @@ func (a *App) buildChatPreviewFromSnapshot(snapshot *chatPreviewSnapshot, palett
 	panel := snapshot.panel
 	var header *previewview.ChatHeaderProps
 	if showHeader {
-		props := a.chatHeaderProps(snapshot, palette, innerWidth, headerHeight, true, showOpenWindow)
+		props := a.chatHeaderProps(snapshot, palette, width, headerHeight, true, showOpenWindow)
 		header = &props
 	}
 	body := previewview.ChatConversation(previewview.ChatConversationProps{
+		Question: question,
 		PrepareMessages: func(width, height float32) previewview.ChatMessagesProps {
 			return a.chatMessagesProps(window, snapshot, palette, width, height, imageScale)
 		},
@@ -82,11 +75,10 @@ func (a *App) buildChatPreviewFromSnapshot(snapshot *chatPreviewSnapshot, palett
 			return &props
 		},
 		ChatPreviewProps: previewview.ChatPreviewProps{
-			Width: width, Height: height, Key: snapshot.key, Panel: panel, Dedicated: !showOpenWindow,
-			Header:   header,
-			Question: question,
-			Input:    a.chatInputProps(snapshot, palette, 0, 0, window, onKey),
-			History:  history, OnDismiss: func() { a.chat.toggleChatPanel(panel) },
+			Width: width, Height: height, Key: snapshot.key, Panel: panel,
+			Header:  header,
+			Input:   a.chatInputProps(snapshot, palette, 0, 0, window, onKey),
+			History: history, OnDismiss: func() { a.chat.toggleChatPanel(panel) },
 		}})
 	return a.chatProjectOverlay(snapshot, palette, width, height, window, body)
 }
@@ -283,6 +275,7 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 		groupLabel := sectionLabel
 		var groupIcon *woxui.Image
 		var itemIcon *woxui.Image
+		var projectWarning *previewview.ChatProjectWarning
 		var features previewview.ChatModelFeatures
 		if command.group == chatReasoningPanel {
 			sectionLabel = ""
@@ -312,6 +305,9 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 				}
 			}
 		} else if command.group == chatProjectPanel {
+			if command.sourceIndex >= 0 {
+				projectWarning = a.chatProjectWarning(snapshot, palette, snapshot.projects.Projects[command.sourceIndex].Id)
+			}
 			sectionLabel = a.language.translate("i18n:plugin_ai_chat_project_section")
 			groupLabel = sectionLabel
 			itemIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.ControlFolderOpen)), 64, palette.background)
@@ -319,7 +315,7 @@ func (a *App) chatCatalogProps(snapshot *chatPreviewSnapshot, palette uiPalette,
 		items = append(items, previewview.ChatCatalogItemProps{
 			SelectID: fmt.Sprintf("chat-%s-row-%s-%d", command.group, snapshot.key, index), GroupLabel: groupLabel, GroupIcon: groupIcon,
 			SectionLabel: sectionLabel, ModeChoice: command.modeChoice,
-			Features: features, OnTooltip: a.previews.setPreviewTooltip,
+			Features: features, ProjectWarning: projectWarning, OnTooltip: a.previews.setPreviewTooltip,
 			Picker: true, RowHeight: chatCommandItemHeight(command), Kind: command.group, Title: command.title, Subtitle: command.subtitle, Selected: index == snapshot.panelSelected, Current: command.current, Icon: itemIcon,
 			OnSelect: func() {
 				if chatOptionsPanel(command.group) {
@@ -549,6 +545,7 @@ type chatRenderItem struct {
 	roundID       string
 	roundStart    int64
 	roundEnd      int64
+	failedTools   int
 	roundExpanded bool
 }
 
@@ -609,7 +606,13 @@ func chatRenderItems(conversations []chatConversation, streaming bool, expandedR
 				}
 			}
 			expanded := expandedRounds[roundID]
-			items = append(items, chatRenderItem{kind: "round", roundID: roundID, roundStart: start, roundEnd: round[finalIndex].Timestamp, roundExpanded: expanded})
+			failed := 0
+			for _, message := range intermediate {
+				if message.Role == "tool" && message.ToolCallInfo.Status == "failed" {
+					failed++
+				}
+			}
+			items = append(items, chatRenderItem{kind: "round", roundID: roundID, roundStart: start, roundEnd: round[finalIndex].Timestamp, failedTools: failed, roundExpanded: expanded})
 			if expanded {
 				appendVisible(intermediate, false)
 			}
@@ -637,22 +640,37 @@ func chatRenderItems(conversations []chatConversation, streaming bool, expandedR
 	return items
 }
 
-// formatChatRoundDuration matches Flutter's compact seconds and minute labels.
-func formatChatRoundDuration(start, end int64) string {
-	duration := end - start
-	if start <= 0 || end <= 0 || duration < 0 {
-		duration = 0
+// formatChatRoundDuration uses whole seconds for completed rounds and longer calls.
+func formatChatRoundDuration(lang *languageCatalog, start, end int64) string {
+	if start <= 0 || end < start {
+		return ""
 	}
-	seconds := (duration + 500) / 1000
-	if seconds < 60 {
-		return fmt.Sprintf("%ds", seconds)
+	seconds := (end - start + 500) / 1000
+	var units []string
+	if seconds >= 60 {
+		units = append(units, fmt.Sprintf(lang.translate("i18n:ui_ai_chat_duration_minutes"), seconds/60))
 	}
-	minutes := seconds / 60
-	seconds %= 60
-	if seconds == 0 {
-		return fmt.Sprintf("%dm", minutes)
+	if seconds < 60 || seconds%60 != 0 {
+		units = append(units, fmt.Sprintf(lang.translate("i18n:ui_ai_chat_duration_seconds"), strconv.FormatInt(seconds%60, 10)))
 	}
-	return fmt.Sprintf("%dm %ds", minutes, seconds)
+	return strings.Join(units, " ")
+}
+
+// chatToolDuration preserves subsecond timings without showing a Unix timestamp as elapsed time.
+func chatToolDuration(lang *languageCatalog, start, end int64) string {
+	if start <= 0 || end < start {
+		return ""
+	}
+	ms := end - start
+	if ms < 1000 {
+		return fmt.Sprintf(lang.translate("i18n:ui_ai_chat_duration_milliseconds"), ms)
+	}
+	tenths := (ms + 50) / 100
+	if tenths >= 60*10 {
+		return formatChatRoundDuration(lang, start, end)
+	}
+	seconds := strconv.FormatFloat(float64(tenths)/10, 'f', -1, 64)
+	return fmt.Sprintf(lang.translate("i18n:ui_ai_chat_duration_seconds"), seconds)
 }
 
 // chatWaitingForResponse checks only the current turn, including empty assistant placeholders.
@@ -690,7 +708,7 @@ func (a *App) chatMessagesProps(window *woxui.Window, snapshot *chatPreviewSnaps
 		emptyMessage = "What do you want to ask Wox today?"
 	}
 	if snapshot.loading {
-		emptyMessage = "Loading conversation…"
+		emptyMessage = a.language.translate("i18n:ui_ai_chat_loading")
 	}
 	scale := a.chatDensityScale()
 	emptySize := previewview.ChatScaledSize(scale, 22)
@@ -702,6 +720,10 @@ func (a *App) chatMessagesProps(window *woxui.Window, snapshot *chatPreviewSnaps
 		ContentHeight: innerHeight, Scroll: snapshot.scroll, Theme: palette.componentTheme(), OnScroll: a.chat.scrollChatPreview,
 	}
 	if len(snapshot.chat.Conversations) == 0 {
+		if props.EmptyTextWidth > width && width > 0 {
+			layout := woxwidget.LayoutTextBlock(window, emptyMessage, props.EmptyTextStyle, width, 0, props.EmptyLineHeight)
+			props.EmptyTextWidth, props.EmptyTextHeight, props.EmptyTextLayout = width, layout.Size.Height, &layout
+		}
 		return props
 	}
 	waiting := chatWaitingForResponse(snapshot.chat.Conversations, snapshot.chat.IsStreaming || snapshot.sending)
@@ -738,38 +760,66 @@ func (a *App) chatMessagesProps(window *woxui.Window, snapshot *chatPreviewSnaps
 	return props
 }
 
-// chatToolActivityProps prepares Flutter's grouped tool summary and nested detail rows.
-func (a *App) chatToolActivityProps(window *woxui.Window, item chatRenderItem, expanded map[string]bool, palette uiPalette, width float32) previewview.ChatMessageProps {
-	status := chatToolActivityStatus(item.tools)
-	statusColor := chatToolStatusColor(status, palette.componentTheme())
-	actions := make([]string, 0, len(item.tools))
+// chatToolSummary names only the current work and reports the outcomes of earlier calls separately.
+func (a *App) chatToolSummary(tools []chatConversation, status string) (string, string) {
+	tr := a.language.translate
+	actions := make([]string, 0, len(tools))
 	seen := make(map[string]bool)
 	leading := "tool"
-	for _, conversation := range item.tools {
-		action := a.chatToolActionLabel(conversation.ToolCallInfo)
+	completed, failed := 0, 0
+	waiting := false
+	for _, conversation := range tools {
+		tool := conversation.ToolCallInfo
+		switch tool.Status {
+		case "failed":
+			failed++
+		case "succeeded":
+			completed++
+		}
+		if tool.Status != status && !(status == "pending" && tool.Status == "") {
+			continue
+		}
+		action := a.chatToolActionLabel(tool)
 		if !seen[action] {
 			seen[action] = true
 			actions = append(actions, action)
 		}
-		switch conversation.ToolCallInfo.Name {
-		case "web_search":
+		if tool.Source != "" && tool.Source != string(common.ToolSourceBuiltin) {
+			continue
+		}
+		switch tool.Name {
+		case "ask_user":
+			waiting = status == "running"
+			leading = "question"
+		case "web_search", "web_search_exa":
 			leading = "search"
-		case "web_fetch":
-			if leading != "search" {
-				leading = "document"
-			}
+		case "web_fetch", "web_fetch_exa", "read", "read_skill":
+			leading = "document"
 		case "load_tools":
-			if leading == "tool" {
-				leading = "extension"
-			}
+			leading = "extension"
 		}
 	}
-	count := a.language.translate("i18n:ui_ai_chat_tool_activity_count_one")
-	if len(item.tools) != 1 {
-		count = fmt.Sprintf(a.language.translate("i18n:ui_ai_chat_tool_activity_count_many"), strconv.Itoa(len(item.tools)))
+	summary := []string{a.chatToolActivityStatusLabel(status), strings.Join(actions, tr("i18n:ui_ai_chat_tool_activity_action_separator"))}
+	if waiting {
+		summary = []string{tr("i18n:ui_ai_chat_waiting_answer")}
+		leading = "question"
 	}
-	separator := a.language.translate("i18n:ui_ai_chat_tool_activity_action_separator")
-	summary := strings.Join([]string{a.chatToolActivityStatusLabel(status), strings.Join(actions, separator), count}, " · ")
+	if status == "succeeded" && len(tools) > 1 {
+		summary = append(summary, fmt.Sprintf(tr("i18n:ui_ai_chat_tool_activity_count_many"), strconv.Itoa(len(tools))))
+	} else if completed > 0 && status != "succeeded" {
+		summary = append(summary, fmt.Sprintf(tr("i18n:ui_ai_chat_tools_completed"), completed))
+	}
+	if failed > 0 && (status != "failed" || failed > 1) {
+		summary = append(summary, fmt.Sprintf(tr("i18n:ui_ai_chat_tools_failed"), failed))
+	}
+	return strings.Join(summary, " · "), leading
+}
+
+// chatToolActivityProps prepares the grouped tool summary and nested detail rows.
+func (a *App) chatToolActivityProps(window *woxui.Window, item chatRenderItem, expanded map[string]bool, palette uiPalette, width float32) previewview.ChatMessageProps {
+	status := chatToolActivityStatus(item.tools)
+	statusColor := chatToolStatusColor(status, palette.componentTheme())
+	summary, leading := a.chatToolSummary(item.tools, status)
 	scale := a.chatDensityScale()
 	summaryWidth := float32(0)
 	if metrics, err := window.MeasureText(summary, woxui.TextStyle{Size: previewview.ChatScaledSize(scale, 11), Weight: woxui.FontWeightSemibold}); err == nil {
@@ -810,16 +860,13 @@ func (a *App) chatToolCallProps(window *woxui.Window, activityID string, index i
 	} else if end <= 0 {
 		end = start
 	}
-	duration := fmt.Sprintf("%dms", max(int64(0), end-start))
+	duration := chatToolDuration(&a.language, start, end)
 	scale := a.chatDensityScale()
 	durationWidth := float32(0)
 	if metrics, err := window.MeasureText(duration, woxui.TextStyle{Size: previewview.ChatScaledSize(scale, 11)}); err == nil {
 		durationWidth = metrics.Size.Width
 	}
-	name := chatToolOriginLabel(tool)
-	if name == "" {
-		name = a.language.translate("i18n:ui_ai_chat_tools")
-	}
+	name := a.chatToolActionLabel(tool)
 	nameWidth := float32(0)
 	if metrics, err := window.MeasureText(name, woxui.TextStyle{Size: previewview.ChatScaledSize(scale, 11), Weight: woxui.FontWeightSemibold}); err == nil {
 		nameWidth = metrics.Size.Width
@@ -869,35 +916,35 @@ func (a *App) chatToolCallProps(window *woxui.Window, activityID string, index i
 	return props
 }
 
-// chatToolActivityStatus applies Flutter's failed-first activity precedence.
+// chatToolActivityStatus keeps in-flight work visible even if an earlier call failed.
 func chatToolActivityStatus(tools []chatConversation) string {
-	result := "succeeded"
+	status := "succeeded"
 	for _, conversation := range tools {
 		switch conversation.ToolCallInfo.Status {
-		case "failed":
-			return "failed"
 		case "running":
-			result = "running"
+			return "running"
 		case "streaming":
-			if result != "running" {
-				result = "streaming"
-			}
+			status = "streaming"
 		case "pending", "":
-			if result != "running" && result != "streaming" {
-				result = "pending"
+			if status != "streaming" {
+				status = "pending"
+			}
+		case "failed":
+			if status == "succeeded" {
+				status = "failed"
 			}
 		}
 	}
-	return result
+	return status
 }
 
-// chatToolStatusColor maps protocol states to Flutter's status colors.
+// chatToolStatusColor uses the active theme's status palette.
 func chatToolStatusColor(status string, theme woxcomponent.Theme) woxui.Color {
 	switch status {
 	case "streaming", "running":
-		return woxui.Color{R: 33, G: 150, B: 243, A: 255}
+		return theme.Controls.Accent
 	case "succeeded":
-		return woxui.Color{R: 76, G: 175, B: 80, A: 255}
+		return theme.Controls.Success
 	case "failed":
 		return theme.ErrorText
 	default:
@@ -907,29 +954,21 @@ func chatToolStatusColor(status string, theme woxcomponent.Theme) woxui.Color {
 
 // chatToolActionLabel localizes the known tool activity verbs.
 func (a *App) chatToolActionLabel(tool chatToolCallInfo) string {
-	if tool.Source != "" {
-		if label := chatToolOriginLabel(tool); label != "" {
-			return label
-		}
+	if tool.Source != "" && tool.Source != string(common.ToolSourceBuiltin) && tool.Name != "" {
+		return chatToolOriginLabel(tool)
 	}
-	key := ""
 	switch tool.Name {
-	case "web_search":
-		key = "ui_ai_chat_tool_action_web_search"
-	case "web_fetch":
-		key = "ui_ai_chat_tool_action_web_fetch"
-	case "read_skill":
-		key = "ui_ai_chat_tool_action_read_skill"
-	case "load_tools":
-		key = "ui_ai_chat_tool_action_load_tools"
-	}
-	if key == "" {
-		if tool.Name != "" {
-			return tool.Name
-		}
+	case "web_search_exa", "web_search":
+		return a.language.translate("i18n:ui_ai_chat_tool_action_web_search")
+	case "web_fetch_exa", "web_fetch":
+		return a.language.translate("i18n:ui_ai_chat_tool_action_web_fetch")
+	case "read_skill", "load_tools", "ask_user", "read", "write", "edit", "bash", "list_script_plugins":
+		return a.language.translate("i18n:ui_ai_chat_tool_action_" + tool.Name)
+	case "":
 		return a.language.translate("i18n:ui_ai_chat_tools")
+	default:
+		return tool.Name
 	}
-	return a.language.translate("i18n:" + key)
 }
 
 func (a *App) chatToolSourceLabel(source string) string {
@@ -1066,19 +1105,13 @@ func formatChatToolCall(conversation chatConversation) string {
 // chatInputProps prepares the controlled editor and toolbar actions.
 func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, width, height float32, window *woxui.Window, onKey func(woxui.KeyEvent) bool) previewview.ChatInputProps {
 	hintKey := "i18n:ui_ai_chat_input_hint"
-	hintFallback := "Type a message. Use / for models and skills, @ to mention a plugin or attach a file"
 	if len(snapshot.attachments) > 0 {
 		hintKey = "i18n:plugin_ai_chat_input_hint_with_attachments"
-		hintFallback = "Ask about the attached files or images"
 		if snapshot.attachments[0].Kind == common.AIChatAttachmentQuote {
 			hintKey = "i18n:ui_ai_chat_input_hint_with_quote"
-			hintFallback = "Ask a follow-up about the quoted text"
 		}
 	}
 	hint := a.language.translate(hintKey)
-	if strings.TrimSpace(hint) == "" || hint == hintKey {
-		hint = hintFallback
-	}
 	model := strings.TrimSpace(snapshot.chat.Model.Name)
 	if model == "" {
 		model = a.language.translate("i18n:ui_ai_chat_select_model")
@@ -1099,8 +1132,8 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 		if strings.TrimSpace(status) == "" || status == "i18n:ui_ai_chat_importing_attachments" {
 			status = "Adding attachments…"
 		}
-	} else if snapshot.loading {
-		status = "Loading…"
+	} else if snapshot.loading && len(snapshot.chat.Conversations) > 0 {
+		status = a.language.translate("i18n:ui_ai_chat_loading")
 	}
 	quoteLabel := a.language.translate("i18n:ui_ai_chat_quote_label")
 	if strings.TrimSpace(quoteLabel) == "" || quoteLabel == "i18n:ui_ai_chat_quote_label" {
@@ -1119,6 +1152,16 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 		return a.imageForSurface(mention.Icon, 256, palette.background)
 	})
 	var projectIcon *woxui.Image
+	projectID := snapshot.chat.ProjectID
+	warning := a.chatProjectWarning(snapshot, palette, projectID)
+	if warning != nil && snapshot.projects.DirectoryPromptID == projectID && status == "" && !streaming && !snapshot.loading {
+		warning.ConfigureLabel = a.language.translate("i18n:plugin_ai_chat_project_needs_directories")
+		warning.OnConfigure = func() { a.chat.editChatProject(projectID) }
+		if !snapshot.chat.IsSummary && len(snapshot.chat.Conversations) == 0 {
+			warning.WithoutLabel = a.language.translate("i18n:plugin_ai_chat_project_without")
+			warning.OnWithout = a.chat.continueChatWithoutProject
+		}
+	}
 	if len(snapshot.projects.Projects) > 0 {
 		projectIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.ControlFolderOpen)), 64, palette.background)
 	}
@@ -1134,8 +1177,8 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 		ContextLabel:   usageLabel, ContextPercent: progress, OnTooltip: a.previews.setPreviewTooltip,
 		OnContext: func() { a.chat.toggleChatPanel(chatContextPanel) }, Width: width, Height: height, DensityScale: a.chatDensityScale(), Key: snapshot.key, Editing: snapshot.editing,
 		Focused: snapshot.active && snapshot.projects.Editor == nil && snapshot.projects.DeleteID == "" && snapshot.question == nil && snapshot.panel != "models" && snapshot.panel != "skills" && snapshot.panel != chatProjectPanel && !chatOptionsPanel(snapshot.panel), Hint: hint, Window: window,
-		ProjectVisible: len(snapshot.projects.Projects) > 0, ProjectLabel: a.chatProjectLabel(snapshot), ProjectIcon: projectIcon, OnProjects: a.chat.openChatProjects, ProjectBusy: snapshot.projects.Busy,
-		Model: model, Status: status, StatusColor: statusColor, SendLabel: a.language.translate("i18n:ui_ai_chat_send"), StopLabel: a.language.translate("i18n:ui_ai_chat_stop"), OnStop: a.chat.stopChatMessage, Sending: streaming, Importing: snapshot.importing || snapshot.compacting, Theme: theme,
+		ProjectVisible: len(snapshot.projects.Projects) > 0, ProjectLabel: a.chatProjectLabel(snapshot), ProjectIcon: projectIcon, OnProjects: a.chat.openChatProjects, ProjectBusy: snapshot.projects.Busy, ProjectWarning: warning,
+		Model: model, Status: status, StatusColor: statusColor, SendLabel: a.language.translate("i18n:ui_ai_chat_send"), StopLabel: a.language.translate("i18n:ui_ai_chat_stop"), OnStop: a.chat.stopChatMessage, Sending: streaming, Disabled: snapshot.loading, Importing: snapshot.importing || snapshot.compacting, Theme: theme,
 		Attachments: a.chatAttachmentProps(snapshot.attachments, quoteLabel), QuoteDismissLabel: quoteDismiss,
 		RichRuns: richRuns, AtomicTokens: atomicTokens,
 		OnFocus: a.chat.focusChatInput, OnChanged: a.chat.setChatText, OnKey: onKey, OnPaste: a.chat.pasteChatComposer,
@@ -1144,54 +1187,25 @@ func (a *App) chatInputProps(snapshot *chatPreviewSnapshot, palette uiPalette, w
 	}
 }
 
-// chatQuestionPanelHeight bounds the tool question without starving the conversation viewport.
-func chatQuestionPanelHeight(snapshot *chatPreviewSnapshot, available, scale float32) float32 {
-	if snapshot == nil || snapshot.question == nil {
-		return 0
-	}
-	height := float32(152)
-	if len(snapshot.question.Options) > 0 {
-		height = 92 + float32(len(snapshot.question.Options))*46
-		if snapshot.questionSelected == len(snapshot.question.Options)-1 {
-			height += 56
-		}
-	}
-	// The question title grows with interface size; keep the same slack the normal panel reserved.
-	height += max(float32(0), previewview.ChatScaledSize(scale, 17)*2-34)
-	return min(max(float32(140), height), max(float32(140), available*0.48))
-}
-
-// chatQuestionProps prepares ask-user options and keeps selection and submission in the controller.
-func (a *App) chatQuestionProps(snapshot *chatPreviewSnapshot, palette uiPalette, width, height float32, window *woxui.Window, onKey func(woxui.KeyEvent) bool) previewview.ChatQuestionProps {
+// chatQuestionProps keeps localized labels separate from the values sent back to the tool.
+func (a *App) chatQuestionProps(snapshot *chatPreviewSnapshot, palette uiPalette, window *woxui.Window, onKey func(woxui.KeyEvent) bool) previewview.ChatQuestionProps {
 	question := snapshot.question
+	tr := a.language.translate
 	props := previewview.ChatQuestionProps{
-		Width: width, Height: height, DensityScale: a.chatDensityScale(), Question: question.Question, Theme: palette.componentTheme(),
-		OnCancel: func() { a.chat.submitAIQuestionAnswer("User cancelled") }, OnSubmit: a.chat.submitSelectedAIQuestionAnswer,
+		Key: question.QuestionID, Question: question.Question, Theme: palette.componentTheme(), Window: window, DensityScale: a.chatDensityScale(),
+		RecommendedLabel: tr("i18n:ui_ai_question_recommended"), AnswerHint: tr("i18n:ui_ai_question_answer_hint"),
+		CancelLabel: tr("i18n:ui_cancel"), SubmitLabel: tr("i18n:ui_ai_question_submit"),
+		OnCancel: func() { a.chat.submitAIQuestionAnswer("User cancelled") }, OnSubmit: a.chat.submitSelectedAIQuestionAnswer, OnKey: onKey,
 	}
-	props.Options = make([]previewview.ChatQuestionOptionProps, 0, len(question.Options))
 	for index, option := range question.Options {
-		label := option.Title
-		if option.SubTitle != "" {
-			label += " — " + option.SubTitle
-		}
-		if option.Recommended {
-			label += "  · Recommended"
-		}
 		props.Options = append(props.Options, previewview.ChatQuestionOptionProps{
-			ID: fmt.Sprintf("chat-question-%s-%d", question.QuestionID, index), Label: label,
-			Selected: index == snapshot.questionSelected, OnSelect: func() { a.chat.selectAIQuestionOption(index) },
+			ID: fmt.Sprintf("chat-question-%s-%d", question.QuestionID, index), Title: option.Title, Subtitle: option.SubTitle,
+			Recommended: option.Recommended, Selected: index == snapshot.questionSelected, OnSelect: func() { a.chat.selectAIQuestionOption(index) },
 		})
 	}
-	inputHeight := float32(0)
-	if len(question.Options) == 0 {
-		inputHeight = max(float32(42), height-92)
-	} else if snapshot.questionSelected == len(question.Options)-1 {
-		inputHeight = 48
-	}
-	if inputHeight > 0 {
+	if len(question.Options) == 0 || snapshot.questionSelected == len(question.Options)-1 {
 		props.Input = &previewview.ChatQuestionInputProps{
-			ID: "chat-question-input-" + question.QuestionID, Height: inputHeight, Editing: snapshot.questionEditing,
-			Focused: snapshot.active, Window: window, OnFocus: a.chat.focusAIQuestionInput, OnChanged: a.chat.setAIQuestionText, OnKey: onKey,
+			Editing: snapshot.questionEditing, Focused: snapshot.active, OnFocus: a.chat.focusAIQuestionInput, OnChanged: a.chat.setAIQuestionText,
 		}
 	}
 	return props
@@ -1208,9 +1222,15 @@ func (a *App) chatAttachmentProps(attachments []common.AIChatAttachment, quoteLa
 		item := previewview.ChatAttachmentProps{ID: attachment.ID, Kind: attachment.Kind, Label: label, Text: attachment.Text}
 		switch attachment.Kind {
 		case common.AIChatAttachmentFile:
+			item.TypeLabel = a.language.translate("i18n:ui_file_preview_type_file")
+			if ext := filepath.Ext(label); len(ext) > 1 && len(ext) <= 10 && ext != label {
+				item.TypeLabel = strings.ToUpper(ext[1:])
+				item.DisplayName = strings.TrimSuffix(label, ext)
+			}
 			item.Text = attachment.URL
 			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.PluginFile)))
 		case common.AIChatAttachmentFolder:
+			item.TypeLabel = a.language.translate("i18n:ui_file_preview_type_folder")
 			item.Text = attachment.URL
 			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.PluginFolder)))
 		case common.AIChatAttachmentImage:
@@ -1226,11 +1246,20 @@ func (a *App) chatAttachmentProps(attachments []common.AIChatAttachment, quoteLa
 
 // chatRoundProps keeps completed-turn labels and disclosure controls identical in all chat hosts.
 func (a *App) chatRoundProps(item chatRenderItem, theme woxcomponent.Theme, toggle func()) previewview.ChatMessageProps {
-	label := a.language.translate("i18n:ui_ai_chat_round_worked_duration")
-	if strings.TrimSpace(label) == "" || label == "i18n:ui_ai_chat_round_worked_duration" {
-		label = "Worked for %s"
+	tr := a.language.translate
+	label := tr("i18n:ui_ai_chat_round_show_process")
+	if item.roundExpanded {
+		label = tr("i18n:ui_ai_chat_round_hide_process")
 	}
-	return previewview.ChatMessageProps{Key: item.roundID, DensityScale: a.chatDensityScale(), Kind: "round", RoundLabel: fmt.Sprintf(label, formatChatRoundDuration(item.roundStart, item.roundEnd)), RoundExpanded: item.roundExpanded, Theme: theme, OnToggleRound: toggle}
+	if duration := formatChatRoundDuration(&a.language, item.roundStart, item.roundEnd); duration != "" {
+		label = fmt.Sprintf(tr("i18n:ui_ai_chat_round_worked_duration"), duration)
+	}
+	props := previewview.ChatMessageProps{Key: item.roundID, DensityScale: a.chatDensityScale(), Kind: "round", RoundLabel: label, RoundExpanded: item.roundExpanded, Theme: theme, OnToggleRound: toggle}
+	if item.failedTools > 0 {
+		props.RoundLabel += " · " + fmt.Sprintf(tr("i18n:ui_ai_chat_tools_failed"), item.failedTools)
+		props.ToolStatus = "failed"
+	}
+	return props
 }
 
 func chatMessageChipTheme(theme woxcomponent.Theme, role string) woxcomponent.ControlTheme {

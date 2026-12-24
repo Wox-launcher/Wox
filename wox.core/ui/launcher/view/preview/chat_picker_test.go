@@ -228,7 +228,7 @@ func TestChatOptionsStayAboveTheirComposer(t *testing.T) {
 	for _, width := range []float32{340, 600, 1200} {
 		for _, panel := range []string{"reasoning", "context"} {
 			p := prepareChatConversation(ChatConversationProps{ChatPreviewProps: ChatPreviewProps{
-				Dedicated: true, Width: width, Height: 620, Panel: panel,
+				Width: width, Height: 620, Panel: panel,
 				Input:   ChatInputProps{Key: "menu", ModelWidth: 148, ReasoningLabel: "Auto", ContextLabel: "Usage", OnAttach: func() {}},
 				Catalog: &ChatCatalogProps{Picker: true, ContentHeight: 160},
 				History: &ChatCatalogProps{Width: 120, Height: 620, ShowNew: true},

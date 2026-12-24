@@ -57,7 +57,7 @@ func (a *quickSelectController) onQuickSelectKey(event woxui.KeyEvent) bool {
 
 // quickSelectBlocked keeps overlays and empty result sets from entering hold-to-number mode.
 func (a *App) quickSelectBlocked() bool {
-	if a.actions.actionPanel || a.forms.form != nil || a.requirements.requirementForm != nil || a.formTables.launcherEditor != nil {
+	if a.actions.actionPanel || a.forms.form != nil || a.selectedQueryForm(a.resultList.results, a.resultList.selected) != "" || a.formTables.launcherEditor != nil {
 		return true
 	}
 	return !hasQuickSelectResult(a.resultList.results)

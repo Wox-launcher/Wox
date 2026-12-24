@@ -228,7 +228,7 @@ func (a *App) snapshot() viewSnapshot {
 		selectedPreviewType:   selectedPreview.PreviewType,
 		pluginPreview:         pluginPreview,
 		webViewNavigation:     a.webView.webViewNavigation,
-		quickSelectMode:       a.quickSelect.quickSelectMode && a.actions.actionPanel == false && a.forms.form == nil && a.requirements.requirementForm == nil,
+		quickSelectMode:       a.quickSelect.quickSelectMode && !a.quickSelectBlocked(),
 	}
 	if selectedPreview.PreviewType == plugin.WoxPreviewTypeHotkeyOverview && snapshot.visiblePreviewResult() != nil {
 		snapshot.hotkeyOverview = a.prepareHotkeyOverview(selectedPreview.PreviewData)
@@ -761,7 +761,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		focusQuery()
 		a.querySession.queryHintEditorState.allSelected = false
 		a.actions.hideActionPanel()
-		a.requirements.deactivateRequirementForm()
+		a.deactivateQueryForms()
 		a.clearShellSelection()
 		offset := a.queryOffsetAt(a.querySession.editor.State().Text, point, style, lineHeight)
 		if line {
@@ -793,7 +793,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 			focusQuery()
 			a.querySession.queryHintEditorState.allSelected = false
 			a.actions.hideActionPanel()
-			a.requirements.deactivateRequirementForm()
+			a.deactivateQueryForms()
 			a.clearShellSelection()
 			text := a.querySession.editor.State().Text
 			focus := a.queryOffsetAt(text, point, style, lineHeight)
@@ -981,7 +981,7 @@ func (a *App) queryViewClipboardCut() error {
 // Replacing the launcher query must drop the previous result's Action Panel. Typing does that
 // when the query box takes focus; SetValue does not move focus, so close it here as well.
 func (a *App) setQueryText(value string) error {
-	a.requirements.deactivateRequirementForm()
+	a.deactivateQueryForms()
 	a.actions.hideActionPanel()
 	previousText := a.querySession.editor.State().Text
 	value = normalizeQueryNewlines(value)
@@ -997,7 +997,7 @@ func (a *App) setQueryText(value string) error {
 func (a *App) placeQueryCaret(point woxui.Point, style woxui.TextStyle, lineHeight float32) {
 	a.querySession.queryHintEditorState.allSelected = false
 	a.actions.hideActionPanel()
-	a.requirements.deactivateRequirementForm()
+	a.deactivateQueryForms()
 	a.clearShellSelection()
 	text := a.querySession.editor.State().Text
 	offset := a.queryOffsetAt(text, point, style, lineHeight)
@@ -1542,7 +1542,7 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 			OnTap: func() { a.actions.hideActionPanel() },
 		})
 	} else {
-		entries = unifiedActionPanelEntriesWithHide(snapshot.results, snapshot.selected, snapshot.toolbarMsg, a.webView.canHideWebViewPage())
+		entries = a.launcherActionEntries(snapshot.results, snapshot.selected, snapshot.toolbarMsg)
 		if snapshot.focusedWidget != nil {
 			entries = append(entries, snapshot.focusedWidget.actionPanelEntries(snapshot.focusedWidgetItem)...)
 		}
@@ -1556,7 +1556,8 @@ func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float
 			}
 			actions = append(actions, launcherview.LauncherToolbarAction{
 				ID: "toolbar-action-" + entry.ID, Label: label, HotkeyLabels: formatHotkeyLabels(entry.Hotkey),
-				Pinned: toolbarPinnedAction(entry), OnTap: func() { a.activateActionPanelEntry(entry) },
+				Disabled: entry.Disabled,
+				Pinned:   toolbarPinnedAction(entry), OnTap: func() { a.activateActionPanelEntry(entry) },
 			})
 		}
 		if slices.ContainsFunc(entries, func(entry actionPanelEntry) bool { return entry.Source != actionPanelSourceToolbar }) {

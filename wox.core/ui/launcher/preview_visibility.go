@@ -38,7 +38,8 @@ func (a *previewController) selectedPreviewLayout() queryLayout {
 	}
 	visible := !preview.DefaultHidden && launcherPreviewRatio(layout, false) < 1
 	state := a.previewVisibility
-	if state.queryID == a.resultList.resultsQueryID && state.visible != nil {
+	// During a refresh the retained rows still belong to the previous generation.
+	if state.visible != nil && state.queryID == a.querySession.query.QueryID {
 		visible = *state.visible
 	}
 	if !visible {
