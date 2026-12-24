@@ -199,7 +199,13 @@ func TestQueryCrashCommandListsCrashOrEmptyState(t *testing.T) {
 
 	response := pluginInstance.Query(context.Background(), plugin.Query{Command: feedbackCommandCrash})
 	if len(response.Results) == 0 {
-		t.Fatal("crash command should return at least one result")
+		if response.EmptyState == nil || response.EmptyState.Title != "i18n:plugin_feedback_no_crashes_title" {
+			t.Fatalf("crash command empty state = %+v", response.EmptyState)
+		}
+		return
+	}
+	if response.EmptyState != nil || response.Results[0].Title == "i18n:plugin_feedback_no_crashes_title" {
+		t.Fatal("crash command should only list real incidents")
 	}
 	if response.Results[0].Title == "i18n:plugin_feedback_bug_title" {
 		t.Fatal("crash command should not show the default bug operation")

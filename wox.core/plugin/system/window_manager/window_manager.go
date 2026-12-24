@@ -210,8 +210,8 @@ func (p *WindowManagerPlugin) Query(ctx context.Context, query plugin.Query) plu
 		if len(groupResults) > 0 {
 			return plugin.NewQueryResponse(groupResults)
 		}
-		if p.shouldShowNoActiveWindowResult(ctx, query) {
-			return plugin.NewQueryResponse([]plugin.QueryResult{p.noActiveWindowResult()})
+		if !query.IsGlobalQuery() && p.shouldShowNoActiveWindowResult(ctx, query) {
+			return noActiveWindowResponse()
 		}
 		return plugin.QueryResponse{}
 	}
@@ -234,7 +234,7 @@ func (p *WindowManagerPlugin) Query(ctx context.Context, query plugin.Query) plu
 	return plugin.NewQueryResponse(results)
 }
 
-// shouldShowNoActiveWindowResult keeps the explanatory row scoped to window-manager queries.
+// Leave unmatched searches to the launcher even when there is no target window.
 func (p *WindowManagerPlugin) shouldShowNoActiveWindowResult(ctx context.Context, query plugin.Query) bool {
 	if query.Command != "" {
 		return true
@@ -242,7 +242,7 @@ func (p *WindowManagerPlugin) shouldShowNoActiveWindowResult(ctx context.Context
 
 	search := strings.TrimSpace(query.Search)
 	if search == "" {
-		return !query.IsGlobalQuery()
+		return true
 	}
 
 	for _, command := range windowManagerCommands {
@@ -253,13 +253,12 @@ func (p *WindowManagerPlugin) shouldShowNoActiveWindowResult(ctx context.Context
 	return false
 }
 
-// noActiveWindowResult explains why the plugin cannot act on the current query.
-func (p *WindowManagerPlugin) noActiveWindowResult() plugin.QueryResult {
-	return plugin.QueryResult{
+// A window operation needs a target even if there is no result to select.
+func noActiveWindowResponse() plugin.QueryResponse {
+	return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
 		Title:    "i18n:plugin_window_manager_no_active_window_title",
 		SubTitle: "i18n:plugin_window_manager_no_active_window_subtitle",
-		Icon:     windowManagerIcon,
-	}
+	}}
 }
 
 // commandResult captures the active-window query env so delayed actions still target the original window.

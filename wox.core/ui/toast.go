@@ -22,7 +22,7 @@ func prepareToast(ctx context.Context, msg common.ToastMsg) notifier.Toast {
 			icon = decoded
 		}
 	}
-	toast := notifier.Toast{Icon: icon, Message: msg.Text, DisplaySeconds: msg.DisplaySeconds}
+	toast := notifier.Toast{Status: msg.Status, Icon: icon, Message: msg.Text, DisplaySeconds: msg.DisplaySeconds}
 	if msg.Action != nil && msg.Action.Action != nil {
 		action := *msg.Action
 		toast.ActionLabel = i18n.GetI18nManager().TranslateWox(ctx, action.Name)

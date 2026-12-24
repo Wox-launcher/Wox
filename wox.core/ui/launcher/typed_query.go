@@ -12,6 +12,7 @@ import (
 	"wox/setting/definition"
 	"wox/setting/validator"
 	"wox/ui/contract"
+	launcherview "wox/ui/launcher/view"
 	"wox/util"
 	"wox/util/diagnostic"
 	utilselection "wox/util/selection"
@@ -187,6 +188,9 @@ func (a *App) ApplyQueryResponse(ctx context.Context, response contract.QueryRes
 	refinements := fromCoreQueryRefinements(response.Response.Refinements)
 	queryContext := queryContext{IsGlobalQuery: response.Response.Context.IsGlobalQuery, PluginID: response.Response.Context.PluginId,
 		refinementDefaults: response.RefinementDefaults}
+	if state := response.Response.EmptyState; state != nil {
+		queryContext.emptyState = launcherview.LauncherEmptyState{Title: state.Title, SubTitle: state.SubTitle}
+	}
 	var pluginPreview *queryPreview
 	if response.Response.PluginPreview != nil {
 		converted := fromCorePreview(*response.Response.PluginPreview)

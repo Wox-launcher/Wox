@@ -96,6 +96,18 @@ impl WoxPlugin for MyPlugin {
 export_wox_plugin!(MyPlugin);
 ```
 
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```rust
+use wox_plugin::{QueryEmptyState, QueryResponse};
+
+let response = QueryResponse::default().with_empty_state(
+    QueryEmptyState::new("i18n:no_bookmarks").with_subtitle("i18n:add_bookmark_hint"),
+);
+```
+
 ### Cooperative query cancellation
 
 Wox runs one query at a time on a WASM instance. When new input supersedes a running query, the guest currently has a 15 ms grace period to return. Returning in time keeps the in-memory index available for the next query. If the guest is still executing after the grace period, Wox interrupts the instance and the next query has to restore it and run `init` again.

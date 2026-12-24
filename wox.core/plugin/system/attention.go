@@ -60,30 +60,18 @@ func (a *AttentionPlugin) Init(ctx context.Context, initParams plugin.InitParams
 func (a *AttentionPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	items, err := a.getManager().List(ctx)
 	if err != nil {
-		return plugin.QueryResponse{Results: []plugin.QueryResult{
-			{
-				Title:    "i18n:plugin_attention_load_failed",
-				SubTitle: err.Error(),
-				Icon:     attentionIcon,
-				Score:    100,
-			},
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title: "i18n:plugin_attention_load_failed", SubTitle: err.Error(),
 		}}
 	}
 
 	search := strings.TrimSpace(query.Search)
+	if search == "" && len(items.Unread) == 0 && len(items.Read) == 0 {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_attention_no_items"}}
+	}
 	results := []plugin.QueryResult{}
 	results = append(results, a.buildItemResults(ctx, items.Unread, search, "i18n:plugin_attention_group_unread", 1000)...)
 	results = append(results, a.buildItemResults(ctx, items.Read, search, "i18n:plugin_attention_group_read", 500)...)
-
-	if len(results) == 0 {
-		results = append(results, plugin.QueryResult{
-			Title:      "i18n:plugin_attention_no_items",
-			Icon:       attentionIcon,
-			Score:      1,
-			Group:      "i18n:plugin_attention_plugin_name",
-			GroupScore: 1,
-		})
-	}
 
 	return plugin.QueryResponse{Results: results}
 }

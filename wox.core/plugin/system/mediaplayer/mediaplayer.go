@@ -251,29 +251,16 @@ func (m *MediaPlayerPlugin) Query(ctx context.Context, query plugin.Query) plugi
 		return plugin.NewQueryResponse(m.queryGlobalControls(ctx, query))
 	}
 
-	var results []plugin.QueryResult
-
-	// Get current media information
 	mediaInfo, err := m.retriever.GetCurrentMedia(ctx)
 	if err != nil {
 		m.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to get media info: %s", diagnostic.ErrorKind(err)))
-		return plugin.NewQueryResponse(results)
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_mediaplayer_read_failed"}}
 	}
-
-	// No media playing
 	if mediaInfo == nil {
-		result := plugin.QueryResult{
-			Title: "i18n:plugin_mediaplayer_no_media",
-			Icon:  mediaIcon,
-		}
-		results = append(results, result)
-		return plugin.NewQueryResponse(results)
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_mediaplayer_no_media"}}
 	}
 
-	result := m.buildMediaResult(mediaInfo, false, "")
-
-	results = append(results, result)
-	response := plugin.NewQueryResponse(results)
+	response := plugin.NewQueryResponse([]plugin.QueryResult{m.buildMediaResult(mediaInfo, false, "")})
 	fullPreviewWidthRatio := 0.0
 	response.Layout.ResultPreviewWidthRatio = &fullPreviewWidthRatio
 	return response

@@ -96,8 +96,8 @@ func (p *WindowManagerPlugin) queryHyprlandWindows(ctx context.Context, query pl
 		return p.queryHyprlandFocusWindows(ctx, query)
 	}
 	if !hasActiveWindow(query.Env) || query.Env.ActiveWindowId == "" {
-		if query.Command != "" {
-			return plugin.NewQueryResponse([]plugin.QueryResult{p.noActiveWindowResult()})
+		if !query.IsGlobalQuery() && (query.Command != "" || strings.TrimSpace(query.Search) == "") {
+			return noActiveWindowResponse()
 		}
 		return plugin.QueryResponse{}
 	}

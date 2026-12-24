@@ -1101,6 +1101,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 	var results []filesearch.SearchResult
 	var osCount int
 	var fallback bool
+	var readFailed bool
 	cacheHit := false
 
 	c.recentCacheMu.Lock()
@@ -1113,6 +1114,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 
 	if !cacheHit {
 		items, err := listRecentFilesFn(ctx, recentfiles.ListOption{Limit: fileSearchRecentCandidateLimit})
+		readFailed = err != nil
 		if err != nil {
 			c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent files lookup failed: %s", diagnostic.ErrorKind(err)))
 			items = nil
@@ -1134,6 +1136,7 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 				return statErr == nil
 			})
 			if err != nil {
+				readFailed = true
 				c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("recent modified fallback failed: %s", diagnostic.ErrorKind(err)))
 			}
 		} else if !fallback && err == nil && len(items) > 0 {
@@ -1157,6 +1160,17 @@ func (c *FileSearchPlugin) queryRecentFiles(ctx context.Context, query plugin.Qu
 
 	response := plugin.NewQueryResponse(queryResults)
 	response.Refinements = c.buildFileSearchRefinements(ctx)
+	if len(queryResults) == 0 && ctx.Err() == nil {
+		switch {
+		case readFailed:
+			response.EmptyState = &plugin.QueryEmptyState{Title: "i18n:plugin_file_recent_unavailable"}
+		case selectedType == fileSearchTypeRefinementAll:
+			response.EmptyState = &plugin.QueryEmptyState{
+				Title:    "i18n:plugin_file_recent_empty",
+				SubTitle: "i18n:plugin_file_recent_hint",
+			}
+		}
+	}
 	return response
 }
 

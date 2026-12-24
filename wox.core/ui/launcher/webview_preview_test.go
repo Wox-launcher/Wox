@@ -61,9 +61,10 @@ func TestBuildWebViewPreviewExposesAutomationStatus(t *testing.T) {
 		t.Fatalf("ready preview semantics = %#v", ready)
 	}
 
+	app.language.translations = map[string]string{"ui_preview_unavailable": "Preview unavailable"}
 	app.webView.webViewPreviewError = "webview missing"
 	failed, ok := app.webView.buildWebViewPreview(payload, uiPalette{}, 120, 80, false).(woxwidget.Semantics)
-	if !ok || failed.AutomationID != webViewPreviewAutomationID || !strings.HasPrefix(failed.Value, "error:") || !strings.Contains(failed.Value, "webview missing") {
+	if !ok || failed.AutomationID != webViewPreviewAutomationID || failed.Value != "error: Preview unavailable" {
 		t.Fatalf("error preview semantics = %#v", failed)
 	}
 

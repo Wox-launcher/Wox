@@ -216,6 +216,7 @@ func (r *queryRun) addResponse(response plugin.QueryResponseUI) {
 	if r.ownerPlugin != nil {
 		r.latestResponse.Refinements = response.Refinements
 		r.latestResponse.Layout = response.Layout
+		r.latestResponse.EmptyState = response.EmptyState
 		if response.PluginPreview != nil {
 			r.latestResponse.PluginPreview = response.PluginPreview
 		}
@@ -410,6 +411,7 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 		Results:             responseSnapshot,
 		Refinements:         r.latestResponse.Refinements,
 		Layout:              r.latestResponse.Layout,
+		EmptyState:          r.latestResponse.EmptyState,
 		Context:             r.latestResponse.Context,
 		PluginPreview:       r.latestResponse.PluginPreview,
 		ScopeIcons:          r.latestResponse.ScopeIcons,

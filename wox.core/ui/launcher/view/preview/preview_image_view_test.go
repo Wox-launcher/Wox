@@ -156,16 +156,6 @@ func TestPreviewImageShowsCenteredLoadingIndicator(t *testing.T) {
 	}
 }
 
-func TestPreviewImageShowsErrorTextInsteadOfLoadingIndicator(t *testing.T) {
-	view := PreviewImage(PreviewImageProps{
-		Width: 240, Height: 180, Message: "Unable to decode image preview:\nbad data", MessageColor: woxui.Color{R: 244, G: 67, B: 54, A: 255},
-	}).(woxwidget.Container)
-	block := view.Child.(woxwidget.TextBlock)
-	if block.Value != "Unable to decode image preview:\nbad data" {
-		t.Fatalf("image error = %q, want the decode failure copy", block.Value)
-	}
-}
-
 func TestPreviewImageFitGestureDoesNotPan(t *testing.T) {
 	props := PreviewImageProps{Width: 400, Height: 300, Image: &woxui.Image{Width: 40, Height: 800}}
 	gesture := builtPreviewImage(props)

@@ -542,7 +542,7 @@ func TestPreviewBodyTagsIncludeFullPathTagForFilesAndFolders(t *testing.T) {
 	assertLastPathTag("folder", app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: subDir}), subDir)
 
 	errDir := filepath.Join(dir, "unreadable")
-	app.filePreview.filePreviews[errDir] = filePreviewContent{Kind: "folder", Path: errDir, Folder: folderPreviewContent{Error: "permission denied"}}
+	app.filePreview.filePreviews[errDir] = filePreviewContent{Kind: filePreviewError, Path: errDir, Text: "i18n:ui_file_preview_folder_read_failed"}
 	errTags := app.previews.previewBodyTags(queryPreview{PreviewType: "file", PreviewData: errDir})
 	if len(errTags) != 1 {
 		t.Fatalf("unreadable folder tags = %#v, want only the path tag", errTags)
@@ -672,5 +672,49 @@ func TestMarkdownPreviewImageErrorIsLocalized(t *testing.T) {
 	_, unsupportedErr := props.ResolveImage("file://evil-host/share/pic.png")
 	if unsupportedErr != "图片加载失败" {
 		t.Fatalf("unsupportedErr = %q, want localized label", unsupportedErr)
+	}
+}
+
+// TestFilePreviewRetry restores a missing file without refreshing the query or starting a second read.
+func TestFilePreviewRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes.txt")
+	selected := false
+	applied := make(chan func(), 2)
+	controller := filePreviewController{
+		lifecycleCtx: t.Context(), isDestroyed: func() bool { return false },
+		isSelected: func(candidate string) bool { return selected && candidate == path },
+		runOnUI:    func(_ string, apply func()) error { applied <- apply; return nil },
+		invalidate: func() {}, onReady: func() {},
+		filePreviews: map[string]filePreviewContent{}, fileRequests: map[string]bool{path: true},
+	}
+	controller.loadFilePreview(path, ".txt", false)
+	(<-applied)()
+	if file := controller.filePreviewFor(path); file.Kind != filePreviewError || file.Path != path || file.Text != "i18n:ui_file_preview_missing" {
+		t.Fatalf("missing file = %+v", file)
+	}
+	if msg := filePreviewFailure(&os.PathError{Op: "open", Path: path, Err: os.ErrPermission}); msg != "i18n:ui_file_preview_denied" {
+		t.Fatalf("unexpected permission message: %s", msg)
+	}
+	if err := os.WriteFile(path, []byte("restored"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	controller.retryFilePreview(path)
+	if controller.filePreviewFor(path).Kind != filePreviewError {
+		t.Fatal("stale retry changed another selection")
+	}
+	selected = true
+	controller.retryFilePreview(path)
+	controller.retryFilePreview(path)
+	if controller.filePreviewFor(path).Kind != filePreviewLoading {
+		t.Fatal("retry did not enter loading state")
+	}
+	select {
+	case apply := <-applied:
+		apply()
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry did not complete")
+	}
+	if file := controller.filePreviewFor(path); file.Kind != filePreviewText || file.Text != "restored" || controller.filePreviewManualPaths[path] {
+		t.Fatalf("retry = %+v", file)
 	}
 }

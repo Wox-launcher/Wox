@@ -14,10 +14,10 @@ import (
 func TestPrepareToastPreservesContentAndAction(t *testing.T) {
 	called := 0
 	toast := prepareToast(t.Context(), common.ToastMsg{
-		Text: "System error", DisplaySeconds: 8,
+		Status: common.ToastStatusError, Text: "System error", DisplaySeconds: 8,
 		Action: &common.ToastAction{Name: "Open settings", Action: func(context.Context) { called++ }},
 	})
-	if toast.Message != "System error" || toast.DisplaySeconds != 8 || toast.ActionLabel != "Open settings" || toast.OnDone == nil {
+	if toast.Status != common.ToastStatusError || toast.Message != "System error" || toast.DisplaySeconds != 8 || toast.ActionLabel != "Open settings" || toast.OnDone == nil {
 		t.Fatalf("unexpected toast: %+v", toast)
 	}
 	toast.OnDone(false)

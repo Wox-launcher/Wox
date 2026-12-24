@@ -92,13 +92,14 @@ func (props LargeFilePreviewProps) content(measurer woxwidget.TextMeasurer) woxw
 		})
 	}
 	content := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
-	// MaxHeight lets short content center as a group and keeps wrapped errors
-	// and stacked metadata reachable when the available height is smaller.
+	// Center short details as a group while keeping wrapped metadata scrollable.
+	body := woxwidget.Container{Padding: woxwidget.Insets{Top: padding, Bottom: padding}, Child: content}
+	extent := woxwidget.MeasureStateless(measurer, body, width).Height
 	return woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
-		Child: woxwidget.ScrollView{
-			Key: woxwidget.Key("file-details-" + props.Path), Width: width, MaxHeight: props.Height,
-			Child: woxwidget.Container{Padding: woxwidget.Insets{Top: padding, Bottom: padding}, Child: content},
-		},
+		Child: woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: woxwidget.Key("file-details-" + props.Path), Width: width, Height: min(props.Height, extent),
+			ContentHeight: extent, Content: body, Theme: props.Theme.Controls, ThumbColor: props.Theme.PreviewText,
+		}),
 	}
 }
 

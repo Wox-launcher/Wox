@@ -59,7 +59,7 @@ func TestWebViewPreviewSharesResultGracePeriod(t *testing.T) {
 				app.remotePreview.remotePreviews = map[string]queryPreview{preview.PreviewData: {PreviewType: "webview", PreviewData: html}}
 			}
 			app.resultList.results = []queryResult{{Preview: preview}}
-			app.querySession.beginQueryTransitionLocked(true)
+			app.querySession.beginQueryTransitionLocked(queryTransition{preservePluginLayout: true})
 			if app.querySession.queryTransitionTimer == nil {
 				t.Fatal("result grace period was not scheduled")
 			}
@@ -97,7 +97,7 @@ func TestWebViewGracePeriodDoesNotKeepUnrenderedOrNewPreviews(t *testing.T) {
 				},
 				webView: webViewPreviewController{webViewPreviewData: html},
 			})
-			app.querySession.beginQueryTransitionLocked(true)
+			app.querySession.beginQueryTransitionLocked(queryTransition{preservePluginLayout: true})
 			app.querySession.queryTransitionTimer.Stop()
 			defer app.querySession.resetQueryTransitionLocked()
 			switch change {

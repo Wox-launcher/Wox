@@ -116,6 +116,23 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(method, "UpdatePluginPreviewData")
         self.assertEqual(json.loads(params["option"]), {"WoxViewID": "doc", "WoxViewNodeKey": "chart", "WoxViewData": {"values": [1, 2]}})
 
+    async def test_empty_state_survives_query_without_results(self):
+        from wox_plugin import QueryEmptyState, QueryResponse
+
+        state = {"Title": "i18n:none", "SubTitle": "Add one"}
+        self.plugin.query = AsyncMock(
+            side_effect=[
+                QueryResponse(empty_state=QueryEmptyState("i18n:none", "Add one")),
+                {"Results": [], "EmptyState": state},
+                QueryResponse(),
+            ]
+        )
+        for query in ("typed", "dict"):
+            response = await self.call("query", "a", query)
+            self.assertEqual(response["Results"], [])
+            self.assertEqual(response["EmptyState"], state)
+        self.assertNotIn("EmptyState", await self.call("query", "a", "plain"))
+
     async def test_plugin_preview_survives_query_and_is_released(self):
         from wox_plugin import Button, QueryResponse, create_wox_view
 

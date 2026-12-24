@@ -118,6 +118,27 @@ When a plugin needs to control the preview width or grid layout, set
 The older `resultPreviewWidthRatio` and `gridLayout` metadata features are
 deprecated because they can only describe static plugin or command defaults.
 
+### Empty results
+
+When the collection itself is empty, return a short title and an optional hint.
+For example, a bookmarks plugin can explain how to add the first bookmark.
+
+```typescript
+import type { QueryResponse } from "@wox-launcher/wox-plugin"
+
+const response: QueryResponse = {
+  Results: [],
+  EmptyState: { Title: "i18n:no_bookmarks", SubTitle: "i18n:add_bookmark_hint" }
+}
+```
+
+Both fields accept plain text or keys from the plugin's translation catalog.
+Omit the empty state for a search that simply has no matches. A missing or
+blank title also uses the default message. Wox shows the message only when
+a single-plugin list or grid finishes with zero results and no plugin preview.
+Filters stay available. The message has no selection or actions. Global and
+multi-plugin searches ignore it. Older hosts can ignore this optional field.
+
 ### Query Models
 
 - **Query**: User query with search text, type, selection, environment

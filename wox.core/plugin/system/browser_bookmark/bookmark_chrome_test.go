@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"wox/plugin"
 	"wox/plugin/system/browser_bookmark/indexstats"
 
 	"github.com/stretchr/testify/assert"
@@ -109,6 +110,13 @@ func TestChromiumBookmarkDiagnosticsAcrossProfiles(t *testing.T) {
 	}
 	assert.Equal(t, indexstats.Source{FilesIndexed: 1, Entries: 1, Errors: indexstats.Errors{InvalidJSON: true}}, scan.stats.AccountBookmarks)
 	assert.Equal(t, indexstats.Source{Errors: indexstats.Errors{NotFound: true}}, scan.stats.Bookmarks)
+
+	empty := &BrowserBookmarkPlugin{bookmarks: scan.loadChromiumBookmarkFiles(ctx, absent, string(os.PathSeparator))}
+	response := empty.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "b"})
+	require.Empty(t, response.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_browser_bookmark_empty", SubTitle: "i18n:plugin_browser_bookmark_empty_hint"}, response.EmptyState)
+	require.Nil(t, empty.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "b", Search: "missing"}).EmptyState)
+	require.Nil(t, empty.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput}).EmptyState)
 }
 
 type chromiumBookmarkEntry struct {

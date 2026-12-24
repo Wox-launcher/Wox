@@ -402,27 +402,32 @@ async def _normalize_query_response(ctx: Context, plugin_name: str, raw_response
     results: Any
     refinements: Any
     layout: Any
+    empty_state: Any
 
     if isinstance(raw_response, QueryResponse):
         results = raw_response.results
         refinements = raw_response.refinements
         layout = raw_response.layout
+        empty_state = getattr(raw_response, "empty_state", None)
         plugin_preview = raw_response.plugin_preview
     elif isinstance(raw_response, dict):
         results = raw_response.get("Results", raw_response.get("results", []))
         refinements = raw_response.get("Refinements", raw_response.get("refinements", []))
         layout = raw_response.get("Layout", raw_response.get("layout", {}))
+        empty_state = raw_response.get("EmptyState", raw_response.get("empty_state"))
         plugin_preview = raw_response.get("PluginPreview", raw_response.get("plugin_preview"))
     else:
         results = getattr(raw_response, "results", [])
         refinements = getattr(raw_response, "refinements", [])
         layout = getattr(raw_response, "layout", {})
+        empty_state = getattr(raw_response, "empty_state", None)
         plugin_preview = getattr(raw_response, "plugin_preview", None)
 
     return {
         "Results": [_serialize_result(result) for result in (results or [])],
         "Refinements": [_serialize_model(refinement) for refinement in (refinements or [])],
         "Layout": _serialize_model(layout),
+        **({"EmptyState": _serialize_model(empty_state)} if empty_state is not None else {}),
         "PluginPreview": _serialize_model(plugin_preview) if plugin_preview is not None else None,
     }
 

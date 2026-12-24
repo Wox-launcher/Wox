@@ -61,6 +61,9 @@ Scaffold a plugin:
 - Omit `IdentityKey` and `Restore` on genuinely non-restorable rows (prompts, empty/error states, one-time status).
 - Implement `restoreQueryResult` (Node.js) or `restore_query_result` (Python and Rust/WASM), returning the rebuilt result with the same `IdentityKey` and `Restore` (or `null`/`None` when permanently deleted). Do not declare `Features: "mru"` or `OnMRURestore`.
 
+### Empty results
+- For a finished single-plugin query with zero results, use optional `QueryResponse.EmptyState` with required `Title` and optional `SubTitle` (Python `empty_state=QueryEmptyState(title=..., sub_title=...)`, Rust `.with_empty_state(...)`). Both fields support `i18n:` keys. Keep refinements available and omit the state for ordinary no-match feedback. A passive message needs no placeholder result, action, or restore data.
+
 ### Rows, tails, previews, and live updates
 - Keep rows compact: `Title` to scan, short `SubTitle`, and at most three `Tails`. Use native `text` tails with `TextCategory` whenever possible; use SVG `image` tails only when an icon and label must share one tag ([tails.md](references/tails.md)).
 - Update visible rows in place with `UpdateResult` / `update_result`; use `RefreshQuery` / `refresh_query` only when adding or removing rows. Do not use `ChangeQuery` to redraw results.

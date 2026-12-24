@@ -185,7 +185,7 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 	a.querySession.canRecallHistory = false
 	a.querySession.reuseCompletionHintLocked(text)
 	nextScope := a.querySession.queryScopeIdentityLocked(text)
-	preservePluginLayout := a.shouldPreservePluginLayoutLocked(text)
+	transition := a.queryTransitionForEdit(text)
 	if a.resultList.refinementScope != "" && nextScope != a.resultList.refinementScope {
 		a.resultList.clearRefinements()
 		a.querySession.query.QueryRefinements = map[string]string{}
@@ -204,7 +204,7 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 	a.beginQueryGenerationLocked()
 	a.querySession.editedQueryID = a.querySession.query.QueryID
 	a.resultList.resultScrollDetached = false
-	a.querySession.beginQueryTransitionLocked(preservePluginLayout)
+	a.querySession.beginQueryTransitionLocked(transition)
 	// Preserve the visible global accessory until the backend classifies the new query.
 	a.glance.stopGlanceLocked(false)
 	a.actions.clearActionPanelStateLocked()
@@ -212,16 +212,25 @@ func (a *App) applyQueryTextChangeLocked(text string) {
 	a.webView.clearWebViewPreviewModeLocked()
 }
 
-// shouldPreservePluginLayoutLocked keeps confirmed plugin chrome stable while the same scope remains active.
-func (a *App) shouldPreservePluginLayoutLocked(nextText string) bool {
-	if a.querySession.query.QueryType != "input" || !a.querySession.queryContextKnown || a.querySession.queryContext.IsGlobalQuery {
-		return false
+type queryTransition struct {
+	preservePluginLayout bool
+	emptyState           launcherview.LauncherEmptyState
+}
+
+// Capture both lines before starting the next generation clears the plugin context.
+func (a *App) queryTransitionForEdit(nextText string) queryTransition {
+	q := &a.querySession
+	if q.query.QueryType != "input" || q.queryScopeIdentityLocked(q.query.QueryText) != q.queryScopeIdentityLocked(nextText) {
+		return queryTransition{}
 	}
-	if len(a.querySession.query.QueryScope.Plugins) > 0 {
-		return a.querySession.queryScopeIdentityLocked(a.querySession.query.QueryText) == a.querySession.queryScopeIdentityLocked(nextText)
+	if !q.queryContextKnown {
+		// Another edit can arrive before the previous one is classified.
+		return queryTransition{preservePluginLayout: q.transitionEmptyState.Title != "", emptyState: q.transitionEmptyState}
 	}
-	return a.querySession.queryContext.PluginID != "" &&
-		refinementQueryScope(a.querySession.query.QueryText) == refinementQueryScope(nextText)
+	if q.queryContext.IsGlobalQuery || (len(q.query.QueryScope.Plugins) == 0 && q.queryContext.PluginID == "") {
+		return queryTransition{}
+	}
+	return queryTransition{preservePluginLayout: true, emptyState: a.emptyResultsState()}
 }
 
 // queryScopeIdentityLocked returns the stable scope key for refinements and layout retention.
@@ -233,15 +242,17 @@ func (a *queryController) queryScopeIdentityLocked(text string) string {
 }
 
 // beginQueryTransitionLocked gives fast query responses time to replace the visible snapshot without an empty frame.
-func (a *queryController) beginQueryTransitionLocked(preservePluginLayout bool) {
+func (a *queryController) beginQueryTransitionLocked(transition queryTransition) {
 	a.releaseRefreshResultHoldLocked()
 	a.resetQueryTransitionLocked()
 	a.resetQueryLoadingLocked()
-	if a.visible() && len(a.resultList.results) > 0 && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || setting.NormalizeStartPage(a.startPage()) == setting.StartPageHomepage) {
+	hasContent := len(a.resultList.results) > 0 || transition.emptyState.Title != ""
+	if a.visible() && hasContent && (a.query.QueryText != "" || len(a.query.QueryScope.Plugins) > 0 || setting.NormalizeStartPage(a.startPage()) == setting.StartPageHomepage) {
+		a.transitionEmptyState = transition.emptyState
 		queryID := a.query.QueryID
 		a.queryTransitionTimer = time.AfterFunc(staleQueryResultsDuration, func() {
 			if err := a.runOnUI("show pending query results", func() {
-				a.showPendingQueryResults(queryID, preservePluginLayout)
+				a.showPendingQueryResults(queryID, transition.preservePluginLayout)
 			}); err != nil {
 				util.GetLogger().Warn(context.Background(), "dispatch pending query results failed: "+diagnostic.ErrorKind(err))
 			}
@@ -251,7 +262,7 @@ func (a *queryController) beginQueryTransitionLocked(preservePluginLayout bool) 
 		a.resultList.resultsSectionRevision++
 		a.resultList.resultsQueryID = ""
 		a.resultList.selected = -1
-		if !preservePluginLayout {
+		if !transition.preservePluginLayout {
 			a.resultList.layout = queryLayout{}
 		}
 	}
@@ -298,6 +309,7 @@ func (a *queryController) showQueryLoading(queryID string) {
 }
 
 func (a *queryController) resetQueryTransitionLocked() {
+	a.transitionEmptyState = launcherview.LauncherEmptyState{}
 	if a.queryTransitionTimer != nil {
 		a.queryTransitionTimer.Stop()
 		a.queryTransitionTimer = nil
@@ -309,7 +321,7 @@ func (a *queryController) showPendingQueryResults(queryID string, preservePlugin
 	if a.isDestroyed() || a.query.QueryID != queryID || a.resultList.resultsQueryID == queryID {
 		return
 	}
-	a.queryTransitionTimer = nil
+	a.resetQueryTransitionLocked()
 	a.resultList.results = nil
 	a.resultList.resultsSectionRevision++
 	a.resultList.resultsQueryID = ""
@@ -474,12 +486,12 @@ func (a *App) clearRefinementSelections() {
 
 // refreshRefinementResults starts one query after the entire selection change is applied.
 func (a *App) refreshRefinementResults() {
-	preservePluginLayout := a.shouldPreservePluginLayoutLocked(a.querySession.query.QueryText)
+	transition := a.queryTransitionForEdit(a.querySession.query.QueryText)
 	a.resultList.refinementsSectionRevision++
 	a.beginQueryGenerationLocked()
 	a.querySession.completionHint = nil
 	a.resultList.resultScrollDetached = false
-	a.querySession.beginQueryTransitionLocked(preservePluginLayout)
+	a.querySession.beginQueryTransitionLocked(transition)
 	a.glance.stopGlanceLocked(true)
 	a.actions.clearActionPanelStateLocked()
 	a.chat.chatFullscreen = false

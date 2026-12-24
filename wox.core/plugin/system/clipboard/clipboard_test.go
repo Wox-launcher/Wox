@@ -1422,3 +1422,33 @@ func TestFavoriteImageSyncDataPathAndEnsureRestore(t *testing.T) {
 		t.Fatalf("expected DeleteDataFile for favorites/fav-1.png, got %v", api.deleted)
 	}
 }
+
+// TestClipboardEmptyFeedback keeps the empty state out of actions and refinement options.
+func TestClipboardEmptyFeedback(t *testing.T) {
+	c := &ClipboardPlugin{}
+	for _, tc := range []struct {
+		query plugin.Query
+		err   error
+		want  string
+	}{
+		{plugin.Query{}, nil, "i18n:plugin_clipboard_no_history"},
+		{plugin.Query{Command: "fav"}, nil, "i18n:plugin_clipboard_widget_no_favorites"},
+		{plugin.Query{Command: "fav", Search: "missing"}, nil, ""},
+		{plugin.Query{Refinements: map[string]string{clipboardTypeRefinementKey: clipboardTypeRefinementText}}, nil, ""},
+		{plugin.Query{Search: "missing"}, os.ErrPermission, "i18n:plugin_clipboard_history_unavailable"},
+	} {
+		response := c.newClipboardQueryResponse(nil, tc.query, tc.err)
+		if tc.want == "" && response.EmptyState != nil {
+			t.Fatal("filtered query should use the launcher's default feedback")
+		}
+		if tc.want != "" && (response.EmptyState == nil || response.EmptyState.Title != tc.want || response.EmptyState.SubTitle != "") {
+			t.Fatalf("empty state = %+v, want %q", response.EmptyState, tc.want)
+		}
+		if len(response.Results) != 0 || len(response.Refinements) != 1 {
+			t.Fatalf("empty response = %+v, want %q", response, tc.want)
+		}
+	}
+	if got := c.newClipboardQueryResponse([]plugin.QueryResult{{Title: "item"}}, plugin.Query{}, nil); got.EmptyState != nil {
+		t.Fatal("nonempty query kept empty feedback")
+	}
+}

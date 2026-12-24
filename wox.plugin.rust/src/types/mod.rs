@@ -730,6 +730,30 @@ impl QueryResult {
     }
 }
 
+/// Passive feedback for a finished, empty single-plugin query. Both strings accept i18n keys.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct QueryEmptyState {
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_title: Option<String>,
+}
+
+impl QueryEmptyState {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    pub fn with_subtitle(mut self, sub_title: impl Into<String>) -> Self {
+        self.sub_title = Some(sub_title.into());
+        self
+    }
+}
+
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -742,6 +766,8 @@ pub struct QueryResponse {
     pub layout: QueryLayout,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plugin_preview: Option<WoxPreview>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub empty_state: Option<QueryEmptyState>,
 }
 
 impl QueryResponse {
@@ -750,6 +776,11 @@ impl QueryResponse {
             results,
             ..Default::default()
         }
+    }
+
+    pub fn with_empty_state(mut self, state: QueryEmptyState) -> Self {
+        self.empty_state = Some(state);
+        self
     }
 
     pub fn with_layout(mut self, layout: QueryLayout) -> Self {

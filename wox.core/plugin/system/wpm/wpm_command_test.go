@@ -260,9 +260,17 @@ func TestWPMUpgradeablePlugins(t *testing.T) {
 func TestWPMUpdateEmpty(t *testing.T) {
 	w := &WPMPlugin{}
 	response := w.Query(context.Background(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "update"})
-	require.Len(t, response.Results, 1)
-	require.Equal(t, "i18n:plugin_wpm_all_up_to_date", response.Results[0].Title)
-	require.Equal(t, plugin.WoxPreview{}, response.Results[0].Preview)
+	require.Empty(t, response.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_all_up_to_date"}, response.EmptyState)
+	require.Len(t, response.Refinements, 1)
+	uninstall := w.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "uninstall"})
+	require.Empty(t, uninstall.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_no_uninstallable_plugins"}, uninstall.EmptyState)
+	for _, command := range []string{"update", "uninstall"} {
+		miss := w.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: command, Search: "missing"})
+		require.Empty(t, miss.Results)
+		require.Nil(t, miss.EmptyState)
+	}
 	for _, language := range i18n.GetSupportedLanguages() {
 		locale := string(language.Code)
 		data, err := os.ReadFile(wpmLocalePath(locale))
@@ -761,5 +769,6 @@ func TestWPMOfflineModeGatesStoreCommandsAndGlobalSearch(t *testing.T) {
 	createResp := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "create"})
 	require.NotEmpty(t, createResp.Results)
 	uninstallResp := w.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "wpm", Command: "uninstall"})
-	require.NotNil(t, uninstallResp.Results)
+	require.Empty(t, uninstallResp.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_no_uninstallable_plugins"}, uninstallResp.EmptyState)
 }

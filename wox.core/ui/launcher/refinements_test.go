@@ -305,7 +305,7 @@ func TestBeginQueryTransitionKeepsVisibleResultsDuringGracePeriod(t *testing.T) 
 		},
 	})
 
-	app.querySession.beginQueryTransitionLocked(false)
+	app.querySession.beginQueryTransitionLocked(queryTransition{})
 	timer := app.querySession.queryTransitionTimer
 	if timer == nil {
 		t.Fatal("query transition timer is nil, want stale-result grace period")
@@ -333,7 +333,7 @@ func TestBeginQueryTransitionKeepsVisibleResultsForHomepage(t *testing.T) {
 		},
 	})
 
-	app.querySession.beginQueryTransitionLocked(false)
+	app.querySession.beginQueryTransitionLocked(queryTransition{})
 	timer := app.querySession.queryTransitionTimer
 	if timer == nil {
 		t.Fatal("MRU transition timer is nil, want stale-result grace period")
@@ -359,13 +359,68 @@ func TestBeginQueryTransitionClearsResultsWithoutVisibleGracePeriod(t *testing.T
 		},
 	})
 
-	app.querySession.beginQueryTransitionLocked(false)
+	app.querySession.beginQueryTransitionLocked(queryTransition{})
 
 	if app.querySession.queryTransitionTimer != nil {
 		t.Fatal("hidden query unexpectedly scheduled a stale-result grace period")
 	}
 	if len(app.resultList.results) != 0 || app.resultList.resultsQueryID != "" || app.resultList.selected != -1 {
 		t.Fatalf("hidden result state = results %#v query %q selected %d, want cleared", app.resultList.results, app.resultList.resultsQueryID, app.resultList.selected)
+	}
+}
+
+// A frame can be rendered between every keystroke and its response, including
+// when another keystroke arrives before the first response.
+func TestQueryTextChangeKeepsEmptyFeedbackAcrossEdits(t *testing.T) {
+	app := newSendQueryTestApp(&sendQueryRecorderServices{}, newInputQuery("e missing"), showAppParams{MaxResultCount: 8})
+	app.visible = true
+	q := &app.querySession
+	t.Cleanup(q.resetQueryTransitionLocked)
+	pluginContext := &queryContext{PluginID: "everything"}
+	app.applyResults(q.query.QueryID, nil, &queryLayout{}, nil, pluginContext, 0, true)
+	const message = "i18n:ui_no_matches"
+	check := func(want string, complete bool) {
+		t.Helper()
+		if got := app.emptyResultsState().Title; got != want || q.queryComplete != complete {
+			t.Fatalf("query %q: message=%q complete=%v, want %q complete=%v", q.query.QueryText, got, q.queryComplete, want, complete)
+		}
+	}
+	check(message, true)
+	app.applyQueryTextChangeLocked("e missing1")
+	check(message, false)
+	first := q.query.QueryID
+	app.applyQueryTextChangeLocked("e missing12")
+	app.applyResults(first, []queryResult{{ID: "stale"}}, nil, nil, pluginContext, 0, true)
+	q.showPendingQueryResults(first, true)
+	check(message, false)
+	app.applyResults(q.query.QueryID, nil, &queryLayout{}, nil, pluginContext, 0, true)
+	check(message, true)
+	app.applyQueryTextChangeLocked("e miss")
+	check(message, false)
+	app.applyResults(q.query.QueryID, []queryResult{{ID: "hit"}}, nil, nil, pluginContext, 0, false)
+	check("", false)
+}
+
+// A retained plugin message must not outlive its scope or the normal result grace period.
+func TestEmptyFeedbackTransitionEnds(t *testing.T) {
+	for _, next := range []string{"e next", "other query", ""} {
+		app := newSendQueryTestApp(&sendQueryRecorderServices{}, newInputQuery("e missing"), showAppParams{})
+		app.visible = true
+		q := &app.querySession
+		t.Cleanup(q.resetQueryTransitionLocked)
+		state := launcherview.LauncherEmptyState{Title: "custom", SubTitle: "hint"}
+		app.applyResults(q.query.QueryID, nil, &queryLayout{}, nil, &queryContext{PluginID: "everything", emptyState: state}, 0, true)
+		app.applyQueryTextChangeLocked(next)
+		if next == "e next" {
+			if app.emptyResultsState() != state || q.queryTransitionTimer == nil {
+				t.Fatal("missing custom feedback during the transition")
+			}
+			q.queryTransitionTimer.Stop()
+			q.showPendingQueryResults(q.query.QueryID, true)
+		}
+		if got := app.emptyResultsState(); got != (launcherview.LauncherEmptyState{}) {
+			t.Fatalf("stale feedback for %q: %+v", next, got)
+		}
 	}
 }
 

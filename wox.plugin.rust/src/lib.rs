@@ -601,6 +601,25 @@ mod tests {
     }
 
     #[test]
+    fn query_empty_state_wire_contract() {
+        let state = QueryEmptyState::new("i18n:none").with_subtitle("Add one");
+        let response = QueryResponse::default().with_empty_state(state);
+        let value = serde_json::to_value(response).unwrap();
+        assert_eq!(value["Results"], serde_json::json!([]));
+        assert_eq!(
+            value["EmptyState"],
+            serde_json::json!({"Title":"i18n:none","SubTitle":"Add one"})
+        );
+        let decoded: QueryResponse = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded.empty_state.unwrap().title, "i18n:none");
+        let old: QueryResponse = serde_json::from_str(r#"{"Results":[]}"#).unwrap();
+        assert!(serde_json::to_value(old)
+            .unwrap()
+            .get("EmptyState")
+            .is_none());
+    }
+
+    #[test]
     fn plugin_preview_and_refinement_metadata_roundtrip() {
         let preview = WoxPreview::wox_view("radio-doc", r#"{"version":1}"#);
         let resp = QueryResponse::from_results(vec![])

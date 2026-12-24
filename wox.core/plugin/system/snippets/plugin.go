@@ -93,11 +93,17 @@ func (p *Plugin) onSettingChanged(ctx context.Context, key, _ string) {
 func (p *Plugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	records, err := p.repository.List()
 	if err != nil {
-		p.reportError(ctx, err)
-		return plugin.NewQueryResponse(nil)
+		p.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to load snippets: %s", diagnostic.ErrorKind(err)))
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_snippets_load_failed"}}
 	}
 	results := make([]plugin.QueryResult, 0, len(records))
 	search := strings.TrimSpace(query.Search)
+	if len(records) == 0 && search == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_snippets_empty",
+			SubTitle: "i18n:plugin_snippets_empty_hint",
+		}}
+	}
 	keywordCounts := make(map[string]int, len(records))
 	for _, record := range records {
 		if record.Keyword != "" {

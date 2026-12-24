@@ -75,7 +75,7 @@ func (m *Manager) prepareCachedAction(ctx context.Context, sessionID, queryID, r
 		}
 		message := i18n.GetI18nManager().TranslateWox(ctx, "ui_plugin_process_result_expired")
 		if ui := m.GetUI(); ui != nil {
-			ui.ShowToast(ctx, common.ToastMsg{Text: message})
+			ui.ShowToast(ctx, common.ToastMsg{Status: common.ToastStatusWarning, Text: message})
 		}
 		return nil, nil, nil, errors.New(message)
 	}

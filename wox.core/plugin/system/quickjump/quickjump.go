@@ -240,7 +240,7 @@ func (c *QuickJumpPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 	}
 
 	if strings.EqualFold(query.Command, quickJumpCommandAdd) {
-		return plugin.NewQueryResponse(c.queryAddQuickJumpPath(ctx, query))
+		return c.queryAddQuickJumpPath(ctx, query)
 	}
 
 	return plugin.NewQueryResponse(c.queryExplorerResults(ctx, query))
@@ -373,19 +373,21 @@ func (c *QuickJumpPlugin) queryFileSearchResults(ctx context.Context, query plug
 	return results, true
 }
 
-func (c *QuickJumpPlugin) queryAddQuickJumpPath(ctx context.Context, query plugin.Query) []plugin.QueryResult {
+func (c *QuickJumpPlugin) queryAddQuickJumpPath(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	path := c.resolveAddPath(ctx, query)
 	if path == "" {
-		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("Explorer add skipped: no resolvable path (pid=%d, isOpenSaveDialog=%v, isOpenSaveDialogSelectFolder=%v)", query.Env.ActiveWindowPid, query.Env.ActiveWindowIsOpenSaveDialog, query.Env.ActiveWindowIsOpenSaveDialogSelectFolder))
-		return []plugin.QueryResult{}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_quickjump_no_current_folder",
+			SubTitle: "i18n:plugin_quickjump_add_path_hint",
+		}}
 	}
 
 	path = filepath.Clean(path)
 	if !c.isDirPath(path) {
-		return []plugin.QueryResult{}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_quickjump_invalid_folder"}}
 	}
 
-	return []plugin.QueryResult{
+	return plugin.NewQueryResponse([]plugin.QueryResult{
 		{
 			Title:    "i18n:plugin_quickjump_add_quick_jump_title",
 			SubTitle: path,
@@ -404,7 +406,7 @@ func (c *QuickJumpPlugin) queryAddQuickJumpPath(ctx context.Context, query plugi
 				},
 			},
 		},
-	}
+	})
 }
 
 func (c *QuickJumpPlugin) resolveAddPath(ctx context.Context, query plugin.Query) string {
@@ -1044,6 +1046,10 @@ func isCurrentPlatformQuickJumpPath(path string) bool {
 }
 
 func isWindowsQuickJumpPath(path string) bool {
+	// VolumeName only recognizes drive letters on Windows, but synced paths can come from any OS.
+	if len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+		return ('A' <= path[0] && path[0] <= 'Z') || ('a' <= path[0] && path[0] <= 'z')
+	}
 	if filepath.VolumeName(path) != "" {
 		return true
 	}

@@ -215,6 +215,13 @@ func (p *FolderPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 		return plugin.QueryResponse{}
 	}
 
+	if !query.IsGlobalQuery() && strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_folder_enter_path",
+			SubTitle: "i18n:plugin_folder_favorites_hint",
+		}}
+	}
+
 	folderPath, shouldListChildren, ok := pathquery.Parse(query.Search)
 	if !ok {
 		return plugin.NewQueryResponse(p.queryFavorites(ctx, query.Search))

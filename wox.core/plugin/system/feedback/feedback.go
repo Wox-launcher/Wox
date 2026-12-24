@@ -75,7 +75,7 @@ func (p *FeedbackPlugin) Init(ctx context.Context, initParams plugin.InitParams)
 
 func (p *FeedbackPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	if query.Command == feedbackCommandCrash {
-		return plugin.NewQueryResponse(p.buildCrashResults(ctx))
+		return p.buildCrashResults(ctx)
 	}
 	if query.Command != "" {
 		return plugin.QueryResponse{}
@@ -172,17 +172,17 @@ func (p *FeedbackPlugin) restart(ctx context.Context, debugMode, disablePlugins 
 }
 
 // buildCrashResults lists retained crash events under the explicit crash command.
-func (p *FeedbackPlugin) buildCrashResults(ctx context.Context) []plugin.QueryResult {
+func (p *FeedbackPlugin) buildCrashResults(ctx context.Context) plugin.QueryResponse {
 	incidents := supervisor.GetManager().ListCrashIncidents()
 	if len(incidents) == 0 {
-		return []plugin.QueryResult{p.buildNoCrashResult()}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_feedback_no_crashes_title"}}
 	}
 
 	results := make([]plugin.QueryResult, 0, len(incidents))
 	for _, incident := range incidents {
 		results = append(results, p.buildCrashIncidentResult(ctx, incident))
 	}
-	return results
+	return plugin.NewQueryResponse(results)
 }
 
 func (p *FeedbackPlugin) buildBugResult() plugin.QueryResult {
@@ -248,18 +248,6 @@ func (p *FeedbackPlugin) buildClearLogsResult() plugin.QueryResult {
 					p.clearLogs(ctx)
 				},
 			},
-		},
-	}
-}
-
-func (p *FeedbackPlugin) buildNoCrashResult() plugin.QueryResult {
-	return plugin.QueryResult{
-		Title:    "i18n:plugin_feedback_no_crashes_title",
-		SubTitle: "i18n:plugin_feedback_no_crashes_description",
-		Icon:     icons.Get(icons.PluginFeedback),
-		Preview: plugin.WoxPreview{
-			PreviewType: plugin.WoxPreviewTypeMarkdown,
-			PreviewData: "i18n:plugin_feedback_no_crashes_preview",
 		},
 	}
 }

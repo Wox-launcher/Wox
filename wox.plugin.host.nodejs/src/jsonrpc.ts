@@ -77,6 +77,7 @@ function normalizeQueryResponse(ctx: Context, pluginName: string, rawResponse: Q
     Results: rawResponse.Results ?? [],
     Refinements: rawResponse.Refinements ?? [],
     Layout: rawResponse.Layout ?? {},
+    EmptyState: rawResponse.EmptyState,
     PluginPreview: rawResponse.PluginPreview
   }
 }

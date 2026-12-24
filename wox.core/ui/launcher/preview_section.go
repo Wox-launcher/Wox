@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -139,12 +138,13 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 		tags = previewTagsWith(props.Tags, translate)
 	}
 	theme := key.Palette.componentTheme()
-	value, color := key.Data, key.Palette.previewText
+	value := key.Data
+	invalid := false
 	switch key.Kind {
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](key.Data)
 		if err != nil {
-			value, color = fmt.Sprintf("Invalid AI stream preview: %v", err), theme.ErrorText
+			invalid = true
 		} else {
 			if !key.HidePreviewTags {
 				tags = append(tags, previewTagsWith(previewTagsForValues(data.StatusLabel), translate)...)
@@ -154,7 +154,10 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 	case "url":
 		value = "URL preview\n\n" + key.Data + "\n\nThe embedded browser surface will be attached through the platform preview host."
 	}
-	if props.Hotkeys != nil {
+	if strings.TrimSpace(value) == "" {
+		value = translate("i18n:ui_preview_unavailable")
+	}
+	if props.Hotkeys != nil || invalid {
 		theme.Controls.DensityScale = key.Density.scale
 	}
 	layout := previewview.ResolvePreviewLayout(key.Width, key.Height, len(tags) > 0, theme, key.FullBleed)
@@ -164,13 +167,12 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 			HotkeyOverview: *props.Hotkeys, ID: scrollKey, Window: key.Window, Theme: theme,
 			Width: layout.BodyWidth, Height: layout.BodyHeight,
 		})
+	} else if invalid {
+		body = previewview.PreviewError(translate("i18n:ui_preview_unavailable"), layout.BodyWidth, layout.BodyHeight, theme)
 	} else if key.Kind == "text" {
 		body = buildTextPreviewWithDensity(key.Window, scrollKey, value, key.ScrollPosition, key.Palette, layout.BodyWidth, layout.BodyHeight, key.Density)
 	} else {
-		if strings.TrimSpace(value) == "" {
-			value = "No preview available"
-		}
-		body = buildScrollablePreviewTextWithDensity(key.Window, scrollKey, value, color, key.ScrollPosition, layout.BodyWidth, layout.BodyHeight, theme, key.Density)
+		body = buildScrollablePreviewTextWithDensity(key.Window, scrollKey, value, key.Palette.previewText, key.ScrollPosition, layout.BodyWidth, layout.BodyHeight, theme, key.Density)
 	}
 	return previewview.PreviewView(previewview.PreviewProps{
 		Width: key.Width, Height: key.Height, Tags: tags, Body: body, Theme: theme, Window: key.Window, OnTagHover: props.OnTagHover, FullBleed: key.FullBleed,

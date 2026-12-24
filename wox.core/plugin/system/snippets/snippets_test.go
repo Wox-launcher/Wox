@@ -75,6 +75,13 @@ func TestSettingsTableUsesOneSyncedValue(t *testing.T) {
 	r, db := testRepository(t)
 	p := &Plugin{repository: r, api: plugintest.StubAPI{}}
 	ctx := context.Background()
+	empty := p.Query(ctx, plugin.Query{TriggerKeyword: "snip"})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_snippets_empty_hint" {
+		t.Fatalf("empty snippets = %+v", empty)
+	}
+	if miss := p.Query(ctx, plugin.Query{TriggerKeyword: "snip", Search: "missing"}); len(miss.Results) != 0 || miss.EmptyState != nil {
+		t.Fatalf("snippet search = %+v", miss)
+	}
 	raw := `[{"name":"Address","keyword":";a ","text":"first"},{"name":"Phone","keyword":";p","text":"second"}]`
 	if handled, err := p.HandleSettingUpdate(ctx, snippetsSetting, raw); !handled || err != nil {
 		t.Fatalf("save: %t %v", handled, err)

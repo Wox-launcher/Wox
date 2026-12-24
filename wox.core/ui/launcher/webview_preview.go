@@ -58,16 +58,10 @@ func (a *webViewPreviewController) buildWebViewPreview(previewData string, palet
 		return webViewPreviewSemantics("offline", previewview.WebViewPreviewMessage(a.language.translate("i18n:ui_offline_unavailable"), theme.PreviewText, theme, width, height))
 	}
 	data, err := decodeWebViewPreview(previewData)
-	if err != nil {
-		return webViewPreviewSemantics("error: "+err.Error(), previewview.WebViewPreviewMessage(fmt.Sprintf("Invalid WebView preview: %v", err), theme.ErrorText, theme, width, height))
-	}
 	active := a.webViewPreviewData == previewData
-	webViewError := ""
-	if active {
-		webViewError = a.webViewPreviewError
-	}
-	if webViewError != "" {
-		return webViewPreviewSemantics("error: "+webViewError, previewview.WebViewPreviewMessage(webViewError, theme.ErrorText, theme, width, height))
+	if err != nil || (active && a.webViewPreviewError != "") {
+		message := a.language.translate("i18n:ui_preview_unavailable")
+		return webViewPreviewSemantics("error: "+message, previewview.PreviewError(message, width, height, theme))
 	}
 	if !active {
 		return webViewPreviewSemantics("loading", previewview.WebViewPreviewLoading(theme, width, height))

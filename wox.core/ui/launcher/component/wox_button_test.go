@@ -7,6 +7,41 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// A taller hit target must keep the original face and accept clicks in either transparent strip.
+func TestWoxButtonMinimumHitHeight(t *testing.T) {
+	for _, width := range []float32{0, 96} {
+		clicks := 0
+		props := ButtonProps{ID: "small-action", Label: "Open", Width: width, Height: 24, MinHitHeight: 28, OnTap: func() { clicks++ }}
+		button := WoxButton(props)
+		focus := button.(woxwidget.Semantics).Child.(woxwidget.Focusable)
+		for _, hovered := range []bool{false, true} {
+			gesture := buildHoverable(focus.Child, hovered).(woxwidget.Gesture)
+			frame := gesture.Child.(woxwidget.Container)
+			column := frame.Child.(woxwidget.Flex)
+			face := column.Children[0].(woxwidget.Container)
+			if frame.Height != 28 || column.MainAxisAlignment != woxwidget.MainAxisCenter || face.Height != 24 || face.Width != width {
+				t.Fatalf("unexpected button geometry at width %v, hovered %v", width, hovered)
+			}
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return button })
+		host.Attach(&woxui.Window{})
+		t.Cleanup(host.Dispose)
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 200, Height: 40}, Scale: 2})
+		bounds, ok := host.BoundsForKey("small-action")
+		if !ok || bounds.Height != 28 || bounds.Width <= 0 || bounds.Width >= 200 {
+			t.Fatalf("unexpected hit target %+v at width %v", bounds, width)
+		}
+		for _, y := range []float32{0.5, 27.5} {
+			for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+				host.Pointer(woxui.PointerEvent{Kind: kind, Position: woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + y}, Button: woxui.PointerButtonPrimary})
+			}
+		}
+		if clicks != 2 {
+			t.Fatalf("got %d edge clicks at width %v, want 2", clicks, width)
+		}
+	}
+}
+
 func TestWoxButtonCentersContentInsideSymmetricPadding(t *testing.T) {
 	focusColor := woxui.Color{R: 10, G: 20, B: 30, A: 255}
 	button := WoxButton(ButtonProps{ID: "test-button", Label: "Disable", Width: 96, Theme: ControlTheme{Focus: focusColor}})

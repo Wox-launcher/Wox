@@ -5,6 +5,7 @@ import (
 	"time"
 
 	woxcomponent "wox/ui/launcher/component"
+	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -53,6 +54,7 @@ type queryController struct {
 	queryMenuTheme          woxcomponent.Theme
 	queryComplete           bool
 	queryTransitionTimer    *time.Timer
+	transitionEmptyState    launcherview.LauncherEmptyState
 	queryRefreshHoldQueryID string
 	queryRefreshHoldTimer   *time.Timer
 	queryRefreshSnapshot    *refreshResultSnapshot
@@ -126,7 +128,7 @@ func (a *queryController) resetToGlobalInputLocked() {
 	a.queryContext = queryContext{IsGlobalQuery: true}
 	a.queryContextKnown = true
 	a.editor.SetText("", false)
-	a.beginQueryTransitionLocked(false)
+	a.beginQueryTransitionLocked(queryTransition{})
 }
 
 // armHistoryRecall installs the show-time history snapshot. Recall is available when the

@@ -10,6 +10,7 @@ import (
 
 	"wox/account"
 	"wox/cloudsync"
+	"wox/common"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	"wox/util"
@@ -184,7 +185,7 @@ func (a *App) bindCloudSettings() {
 	c.reloadSettings = a.reloadSettings
 	c.selectSettingTab = a.selectSettingTab
 	c.showToast = func(ctx context.Context, message string) {
-		notifier.ShowToastAsync(ctx, notifier.Toast{Message: message, DisplaySeconds: 4})
+		notifier.ShowToastAsync(ctx, notifier.Toast{Status: common.ToastStatusSuccess, Message: message, DisplaySeconds: 4})
 	}
 }
 

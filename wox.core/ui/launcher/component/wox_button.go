@@ -47,6 +47,9 @@ type ButtonProps struct {
 	Width      float32
 	// Height overrides the ordinary 32-unit action when a catalog row must fill its slot.
 	Height float32
+	// MinHitHeight centers the painted button in a taller interaction frame.
+	// Zero keeps the hit target and the painted height identical.
+	MinHitHeight float32
 	// AlignLeading is for full-width disclosure rows; ordinary actions stay centered.
 	AlignLeading bool
 	Radius       float32
@@ -267,15 +270,22 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 		if props.Paint != nil && props.Paint.Background != nil {
 			buttonBackground = *props.Paint.Background
 		}
+		face := props.Paint.paintContainer(props.ID, woxwidget.Container{
+			Width: buttonWidth, Height: height, Radius: radius, Color: buttonBackground, BorderColor: border, BorderWidth: borderWidth, Padding: padding,
+			Child: alignedChild,
+		})
+		if props.MinHitHeight > height {
+			// Center along the vertical axis only so intrinsic buttons still hug their label.
+			face = woxwidget.Container{Height: props.MinHitHeight, Child: woxwidget.Flex{
+				Axis: woxwidget.Vertical, MainAxisAlignment: woxwidget.MainAxisCenter, Children: []woxwidget.Widget{face},
+			}}
+		}
 		return woxwidget.Gesture{ID: props.ID, Cursor: props.Cursor, OnTap: onTap, OnPanStart: props.OnPanStart, OnPanUpdate: props.OnPanUpdate, OnPanEnd: props.OnPanEnd, OnSecondaryTapDown: props.OnSecondaryTapDown, OnHoverAt: func(inside bool, bounds woxui.Rect) {
 			onHoverAt(inside, bounds)
 			if props.OnHoverAt != nil {
 				props.OnHoverAt(inside, bounds)
 			}
-		}, Child: props.Paint.paintContainer(props.ID, woxwidget.Container{
-			Width: buttonWidth, Height: height, Radius: radius, Color: buttonBackground, BorderColor: border, BorderWidth: borderWidth, Padding: padding,
-			Child: alignedChild,
-		})}
+		}, Child: face}
 	})
 	role := props.Role
 	if role == "" {

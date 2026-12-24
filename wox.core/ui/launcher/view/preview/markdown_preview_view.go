@@ -122,9 +122,10 @@ func MarkdownPreviewView(props MarkdownPreviewProps) woxwidget.Widget {
 	}
 	return woxwidget.Container{
 		Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(20),
-		Child: woxwidget.ScrollView{
-			Key: woxwidget.Key("markdown-scroll-" + props.ID), ID: "markdown-scroll-" + props.ID, InitialOffset: props.InitialOffset,
-			Width: innerWidth, Height: innerHeight, Child: content,
-		},
+		Child: woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
+			Key: woxwidget.Key("markdown-scroll-" + props.ID), Offset: props.InitialOffset,
+			Width: innerWidth, Height: innerHeight, Content: content,
+			Theme: props.Theme.Controls, ThumbColor: props.Theme.PreviewText,
+		}),
 	}
 }

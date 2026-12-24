@@ -148,6 +148,10 @@ func findAICommandAction(t *testing.T, actions []plugin.QueryResultAction, name 
 }
 
 func TestAICommandQueryCommandIsLazyAndDefaultsToRun(t *testing.T) {
+	empty := (&Plugin{api: newAICommandTestAPI(t, nil)}).Query(t.Context(), plugin.Query{TriggerKeyword: "ai"})
+	require.Empty(t, empty.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_ai_command_no_commands", SubTitle: "i18n:plugin_ai_command_setup_hint"}, empty.EmptyState)
+
 	command := aiCommandTestCommand("")
 	command["model"] = `{"Name":"ds","Provider":"deepseek"}`
 	command["reasoningEffort"] = "future"
@@ -155,7 +159,11 @@ func TestAICommandQueryCommandIsLazyAndDefaultsToRun(t *testing.T) {
 	api := newAICommandTestAPI(t, []map[string]any{command})
 	p := &Plugin{api: api}
 
-	results := p.queryCommand(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"})
+	prompt := p.Query(t.Context(), plugin.Query{TriggerKeyword: "ai", Command: "grammar"})
+	require.Empty(t, prompt.Results)
+	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_ai_command_type_to_start"}, prompt.EmptyState)
+
+	results := p.Query(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"}).Results
 	require.Len(t, results, 1)
 
 	select {
@@ -185,7 +193,7 @@ func TestAICommandDefaultActionCanRunAndPaste(t *testing.T) {
 	api := newAICommandTestAPI(t, []map[string]any{aiCommandTestCommand("run_and_paste")})
 	p := &Plugin{api: api}
 
-	results := p.queryCommand(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"})
+	results := p.Query(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"}).Results
 	require.Len(t, results, 1)
 
 	runAction := findAICommandAction(t, results[0].Actions, "i18n:plugin_ai_command_run")
@@ -223,7 +231,7 @@ func TestAICommandRunAndPasteNotifiesStreamErrors(t *testing.T) {
 	}
 	p := &Plugin{api: api}
 
-	results := p.queryCommand(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"})
+	results := p.Query(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"}).Results
 	require.Len(t, results, 1)
 
 	runAndPasteAction := findAICommandAction(t, results[0].Actions, "i18n:plugin_ai_command_run_and_paste")
@@ -243,7 +251,7 @@ func TestAICommandRunAndPasteSendsAnswerThroughAPI(t *testing.T) {
 	api.pasteOptions = make(chan plugin.PasteOption, 1)
 	p := &Plugin{api: api}
 	ctx := t.Context()
-	results := p.queryCommand(ctx, plugin.Query{Command: "grammar", Search: "this are bad"})
+	results := p.Query(ctx, plugin.Query{Command: "grammar", Search: "this are bad"}).Results
 	require.Len(t, results, 1)
 
 	action := findAICommandAction(t, results[0].Actions, "i18n:plugin_ai_command_run_and_paste")
@@ -290,7 +298,7 @@ func TestAICommandRunAndPasteShowsLoadingOverlayBeforeStream(t *testing.T) {
 	}
 	p := &Plugin{api: api}
 
-	results := p.queryCommand(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"})
+	results := p.Query(context.Background(), plugin.Query{Command: "grammar", Search: "this are bad"}).Results
 	require.Len(t, results, 1)
 
 	runAndPasteAction := findAICommandAction(t, results[0].Actions, "i18n:plugin_ai_command_run_and_paste")

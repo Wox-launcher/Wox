@@ -171,6 +171,13 @@ type QueryEnv struct {
 	IsHomepage                               bool   `json:"-"` // query is restoring homepage results
 }
 
+// QueryEmptyState describes a passive message for a completed, empty single-plugin query.
+// Title is required. Both fields accept plain text or plugin-local i18n keys.
+type QueryEmptyState struct {
+	Title    string
+	SubTitle string `json:",omitempty"`
+}
+
 // QueryResponse is the complete plugin answer for one query execution.
 // The old API returned only []QueryResult, which forced query-scoped UI data
 // such as refinements and layout hints into side channels. Keeping them in one
@@ -181,6 +188,7 @@ type QueryResponse struct {
 	Results            []QueryResult
 	Refinements        []QueryRefinement
 	Layout             QueryLayout
+	EmptyState         *QueryEmptyState `json:",omitempty"`
 	Context            QueryContext
 	// PluginPreview is installed once for the active plugin context; later queries do not replace it.
 	PluginPreview *WoxPreview `json:",omitempty"`
@@ -592,6 +600,7 @@ func (q *QueryResponse) ToUI() QueryResponseUI {
 		Results:       results,
 		Refinements:   q.Refinements,
 		Layout:        q.Layout,
+		EmptyState:    q.EmptyState,
 		Context:       q.Context,
 		PluginPreview: q.PluginPreview,
 	}
@@ -620,6 +629,7 @@ type QueryResponseUI struct {
 	Results       []QueryResultUI
 	Refinements   []QueryRefinement
 	Layout        QueryLayout
+	EmptyState    *QueryEmptyState
 	Context       QueryContext
 	PluginPreview *WoxPreview
 	// ScopeIcons is core-owned and set from QueryScope before plugin responses.

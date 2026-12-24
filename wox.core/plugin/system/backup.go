@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"wox/common"
 	"wox/common/icons"
 	"wox/i18n"
@@ -55,10 +56,9 @@ func (c *BackupPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 
 func (c *BackupPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	if query.TriggerKeyword == "restore" {
-		return plugin.NewQueryResponse(c.restore(ctx, query))
-	} else {
-		return plugin.NewQueryResponse(c.backup(ctx, query))
+		return c.restore(ctx, query)
 	}
+	return plugin.NewQueryResponse(c.backup(ctx, query))
 }
 
 func (c *BackupPlugin) backup(ctx context.Context, query plugin.Query) []plugin.QueryResult {
@@ -87,19 +87,20 @@ func (c *BackupPlugin) backup(ctx context.Context, query plugin.Query) []plugin.
 	}
 }
 
-func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) []plugin.QueryResult {
+func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	backups, err := setting.GetSettingManager().FindAllBackups(ctx)
 	if err != nil {
-		return []plugin.QueryResult{
-			{
-				Title:    "i18n:plugin_backup_error",
-				SubTitle: err.Error(),
-				Icon:     backupIcon,
-			},
-		}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title: "i18n:plugin_backup_error", SubTitle: err.Error(),
+		}}
+	}
+	if len(backups) == 0 && strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_backup_no_backups",
+			SubTitle: "i18n:plugin_backup_create_hint",
+		}}
 	}
 
-	//sort backups by timestamp desc
 	slices.SortFunc(backups, func(i, j setting.Backup) int {
 		return int(j.Timestamp - i.Timestamp)
 	})
@@ -124,7 +125,7 @@ func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) []plugin
 					},
 				},
 				{
-					Name: "i18n:plugin_backup_open_folder",
+					Name: "i18n:plugin_backup_open_backup_folder",
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						openErr := shell.Open(backup.Path)
 						if openErr != nil {
@@ -136,5 +137,5 @@ func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) []plugin
 		})
 	}
 
-	return results
+	return plugin.NewQueryResponse(results)
 }

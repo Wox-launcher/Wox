@@ -77,7 +77,7 @@ func (props QueryFormPreviewProps) PreferredHeight() float32 {
 // QueryFormPreviewView only needs an inline action when the launcher toolbar is hidden.
 func QueryFormPreviewView(props QueryFormPreviewProps) woxwidget.Widget {
 	if props.FatalError != "" {
-		return previewError(props.FatalError, props.Width, props.Height, props.Theme)
+		return PreviewError(props.FatalError, props.Width, props.Height, props.Theme)
 	}
 	theme := props.Theme.Controls
 	padding := props.padding()

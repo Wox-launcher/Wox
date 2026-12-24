@@ -154,6 +154,7 @@ type queryContext struct {
 	IsGlobalQuery      bool   `json:"IsGlobalQuery"`
 	PluginID           string `json:"PluginId"`
 	refinementDefaults contract.RefinementDefaults
+	emptyState         launcherview.LauncherEmptyState
 }
 
 type queryLayout struct {
@@ -1590,6 +1591,26 @@ func (a *App) resultAreaHeightLocked(results []queryResult, layout queryLayout) 
 	return launcherResultAreaHeight(results, layout, contentWidth, maxResults, int(density.resultRowHeight(a.appearance.palette)), paddingTop, paddingBottom, density)
 }
 
+// Paint the previous empty state during same-scope edits without reporting
+// the new query as complete to accessibility or automation.
+func (a *App) emptyResultsState() launcherview.LauncherEmptyState {
+	q := &a.querySession
+	if len(a.resultList.results) != 0 || a.show.HideResults || a.show.HideQueryBox ||
+		a.previews.pluginPreview.preview != nil || a.resultList.layout.ChatMode {
+		return launcherview.LauncherEmptyState{}
+	}
+	if !q.queryComplete {
+		return q.transitionEmptyState
+	}
+	if a.resultList.resultsQueryID != q.query.QueryID || !q.queryContextKnown || q.queryContext.IsGlobalQuery || q.queryContext.PluginID == "" {
+		return launcherview.LauncherEmptyState{}
+	}
+	if state := q.queryContext.emptyState; state.Title != "" {
+		return state
+	}
+	return launcherview.LauncherEmptyState{Title: "i18n:ui_no_matches"}
+}
+
 func (a *App) applyWindowBounds() error {
 	return a.applyWindowBoundsWithPlacement(false)
 }
@@ -1709,6 +1730,8 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	}
 	if visibleResults > 0 {
 		height += a.resultAreaHeightLocked(results, layout)
+	} else {
+		height += int(densityMetrics.scaled(a.emptyResultsState().Height()))
 	}
 	if toolbarHeightIncluded {
 		height += int(densityMetrics.toolbarHeight)
@@ -2352,7 +2375,7 @@ func (a *App) clearQueryScopeLocked() {
 		a.resultList.clearRows()
 	}
 	a.beginQueryGenerationLocked()
-	a.querySession.beginQueryTransitionLocked(false)
+	a.querySession.beginQueryTransitionLocked(queryTransition{})
 	a.glance.stopGlanceLocked(false)
 }
 

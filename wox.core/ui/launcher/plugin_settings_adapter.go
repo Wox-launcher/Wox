@@ -1381,8 +1381,12 @@ func (c *pluginSettingsController) pluginManagementActions(snapshot settingsSnap
 	plugins := snapshot.plugins
 	busy := plugins.PluginOperation != ""
 	if !plugin.IsInstalled {
+		label := "i18n:ui_plugin_install"
+		if plugins.PluginOperation == "install:"+plugin.ID {
+			label = "i18n:ui_plugin_installing"
+		}
 		return []launcherview.PluginAction{{
-			ID: "plugin-install", Label: pluginOperationButtonLabel(plugins, "install", plugin.ID, c.language.translate("i18n:ui_plugin_install")), Width: 104,
+			ID: "plugin-install", Label: c.language.translate(label), Width: 104,
 			Enabled: !busy, Primary: true, OnTap: func() { c.runPluginOperation("install") },
 		}}
 	}

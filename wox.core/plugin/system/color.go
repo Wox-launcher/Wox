@@ -94,7 +94,8 @@ func (c *ColorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 	if ok {
 		observedAt := util.GetSystemTimestamp()
 		item := ColorHistoryItem{Hex: parsed.Hex, CreatedAt: observedAt, LastSeenAt: observedAt}
-		for _, existing := range c.loadHistory(ctx) {
+		history, _ := c.loadHistory(ctx)
+		for _, existing := range history {
 			if existing.Hex == parsed.Hex {
 				item = existing
 				if item.CreatedAt == 0 {
@@ -123,12 +124,19 @@ func (c *ColorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		return plugin.QueryResponse{}
 	}
 
-	return plugin.NewQueryResponse(c.buildHistoryResults(ctx, search))
-}
+	history, err := c.loadHistory(ctx)
+	if err != nil {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_color_history_unavailable"}}
+	}
+	if len(history) == 0 && search == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_color_history_empty",
+			SubTitle: "i18n:plugin_color_history_hint",
+		}}
+	}
 
-func (c *ColorPlugin) buildHistoryResults(ctx context.Context, search string) []plugin.QueryResult {
-	results := make([]plugin.QueryResult, 0)
-	for _, item := range c.filterHistory(ctx, search) {
+	var results []plugin.QueryResult
+	for _, item := range filterColorHistory(history, search) {
 		parsedHistory, parseOK := parseHexColor(item.Hex)
 		if !parseOK {
 			continue
@@ -136,7 +144,7 @@ func (c *ColorPlugin) buildHistoryResults(ctx context.Context, search string) []
 		results = append(results, c.buildColorResult(ctx, parsedHistory, item))
 	}
 
-	return results
+	return plugin.NewQueryResponse(results)
 }
 
 func parseHexColor(input string) (parsedColor, bool) {
@@ -212,7 +220,8 @@ func (c *ColorPlugin) RestoreQueryResult(ctx context.Context, request plugin.Res
 		return nil, fmt.Errorf("invalid color hex in restore data: %s", hex)
 	}
 	item := ColorHistoryItem{Hex: parsed.Hex}
-	for _, historyItem := range c.loadHistory(ctx) {
+	history, _ := c.loadHistory(ctx)
+	for _, historyItem := range history {
 		if historyItem.Hex == parsed.Hex {
 			item = historyItem
 			break
@@ -320,8 +329,8 @@ func (c *ColorPlugin) buildCopyAction(name string, text string, isDefault bool) 
 	}
 }
 
-func (c *ColorPlugin) filterHistory(ctx context.Context, search string) []ColorHistoryItem {
-	history := c.loadHistory(ctx)
+// Filter saved colors by name or hex value, keeping the history sort order.
+func filterColorHistory(history []ColorHistoryItem, search string) []ColorHistoryItem {
 	normalizedSearch := strings.ToLower(strings.TrimSpace(search))
 	normalizedSearch = strings.TrimPrefix(normalizedSearch, "#")
 
@@ -343,7 +352,10 @@ func (c *ColorPlugin) upsertColorHistory(ctx context.Context, hex string, observ
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 
-	history := c.loadHistory(ctx)
+	history, err := c.loadHistory(ctx)
+	if err != nil {
+		return
+	}
 
 	for i := range history {
 		if history[i].Hex != hex {
@@ -381,7 +393,10 @@ func (c *ColorPlugin) updateFavorite(ctx context.Context, hex string, favorite b
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 
-	history := c.loadHistory(ctx)
+	history, err := c.loadHistory(ctx)
+	if err != nil {
+		return
+	}
 	for i := range history {
 		if history[i].Hex == hex {
 			history[i].Favorite = favorite
@@ -397,7 +412,10 @@ func (c *ColorPlugin) updateName(ctx context.Context, hex string, name string) {
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 
-	history := c.loadHistory(ctx)
+	history, err := c.loadHistory(ctx)
+	if err != nil {
+		return
+	}
 	for i := range history {
 		if history[i].Hex == hex {
 			history[i].Name = name
@@ -413,7 +431,10 @@ func (c *ColorPlugin) deleteColor(ctx context.Context, hex string) {
 	c.historyMu.Lock()
 	defer c.historyMu.Unlock()
 
-	history := c.loadHistory(ctx)
+	history, err := c.loadHistory(ctx)
+	if err != nil {
+		return
+	}
 	filtered := history[:0]
 	for _, item := range history {
 		if item.Hex != hex {
@@ -423,19 +444,20 @@ func (c *ColorPlugin) deleteColor(ctx context.Context, hex string) {
 	c.saveHistory(ctx, filtered)
 }
 
-func (c *ColorPlugin) loadHistory(ctx context.Context) []ColorHistoryItem {
+// Keep unreadable history distinct from a new user’s empty history.
+func (c *ColorPlugin) loadHistory(ctx context.Context) ([]ColorHistoryItem, error) {
 	raw := strings.TrimSpace(c.api.GetSetting(ctx, colorHistorySettingKey))
 	if raw == "" {
-		return []ColorHistoryItem{}
+		return nil, nil
 	}
 
 	var history []ColorHistoryItem
 	if err := json.Unmarshal([]byte(raw), &history); err != nil {
 		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to unmarshal color history: %s", err.Error()))
-		return []ColorHistoryItem{}
+		return nil, err
 	}
 
-	return history
+	return history, nil
 }
 
 func (c *ColorPlugin) saveHistory(ctx context.Context, history []ColorHistoryItem) {

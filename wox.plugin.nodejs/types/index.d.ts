@@ -697,6 +697,12 @@ export interface QueryLayout {
   GridLayout?: QueryGridLayout
 }
 
+/** Passive feedback for a finished, empty single-plugin query. Both strings accept i18n keys. */
+export interface QueryEmptyState {
+  Title: string
+  SubTitle?: string
+}
+
 /**
  * Complete response from plugin.query().
  *
@@ -708,6 +714,8 @@ export interface QueryResponse {
   Results: Result[]
   Refinements?: QueryRefinement[]
   Layout?: QueryLayout
+  /** Omit for the default no-match message. This does not create a selectable result. */
+  EmptyState?: QueryEmptyState
   /** Initial plugin-scoped preview; subsequent query responses do not replace it. */
   PluginPreview?: WoxPreview
 }

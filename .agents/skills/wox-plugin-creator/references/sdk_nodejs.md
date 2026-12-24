@@ -21,6 +21,19 @@ Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.Layout.ResultPreviewWidthRatio` and
 `QueryResponse.Layout.GridLayout` for query-scoped layout.
 
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```typescript
+import type { QueryResponse } from "@wox-launcher/wox-plugin"
+
+const response: QueryResponse = {
+  Results: [],
+  EmptyState: { Title: "i18n:no_bookmarks", SubTitle: "i18n:add_bookmark_hint" }
+}
+```
+
 ### PluginInitParams
 
 ```typescript

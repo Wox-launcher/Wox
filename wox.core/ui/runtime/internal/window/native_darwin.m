@@ -309,7 +309,6 @@ static _Atomic uint64_t wox_darwin_last_accessory_transition_ns = 0;
 static _Atomic bool wox_darwin_pending_accessory_deactivation = false;
 static WoxDarwinWindow *wox_darwin_pending_focus_panel = NULL;
 static const uint64_t wox_darwin_accessory_deactivation_ttl_ns = 150ULL * 1000000ULL;
-static const uint64_t wox_darwin_accessory_settling_window_ns = 500ULL * 1000000ULL;
 static const CGFloat wox_window_corner_radius = 14.0;
 static CGFloat desktop_top(void);
 static void update_darwin_activation_policy(void);
@@ -331,6 +330,27 @@ static bool wox_darwin_accessory_deactivation_within_ttl(uint64_t transition_ns,
 static bool wox_darwin_can_reclaim_accessory_focus(bool pending, uint64_t transition_ns, uint64_t now_ns, bool has_other_key_window, NSUInteger pressed_mouse_buttons) {
   return pending && !has_other_key_window && pressed_mouse_buttons == 0 &&
          wox_darwin_accessory_deactivation_within_ttl(transition_ns, now_ns);
+}
+
+// AppKit can resign twice during a policy change. A different foreground app
+// indicates an actual switch, even when the activation request is still pending.
+static bool wox_darwin_panel_activation_bounced(bool app_active, pid_t previous_pid, pid_t front_pid) {
+  return !app_active && previous_pid > 0 && previous_pid == front_pid;
+}
+
+// Recheck the handoff both when the panel loses key focus and when the app resigns.
+static bool can_reclaim_pending_panel(WoxDarwinWindow *panel) {
+  if (panel == NULL || panel->closed || !panel->visible || panel->native_dialog_active || panel->result_drag_source != NULL) {
+    return false;
+  }
+  bool pending = atomic_load(&wox_darwin_pending_accessory_deactivation);
+  if (!pending) {
+    pending = wox_darwin_panel_activation_bounced(
+        NSApp.isActive, panel->previous_active_app.processIdentifier, NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
+  }
+  return wox_darwin_can_reclaim_accessory_focus(
+      pending, atomic_load(&wox_darwin_last_accessory_transition_ns), wox_darwin_monotonic_ns(),
+      NSApp.keyWindow != nil, [NSEvent pressedMouseButtons]);
 }
 
 static const uint64_t wox_darwin_screenshot_focus_reclaim_ttl_ns = 250ULL * 1000000ULL;
@@ -775,28 +795,25 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
   (void)notification;
   wox_darwin_note_main_phase("app_did_become_active");
+  if (!atomic_load(&wox_darwin_pending_accessory_deactivation)) {
+    wox_darwin_pending_focus_panel = NULL;
+  }
 }
 
 - (void)applicationDidResignActive:(NSNotification *)notification {
   (void)notification;
   wox_darwin_note_main_phase("app_did_resign_active");
-  bool can_reclaim = wox_darwin_can_reclaim_accessory_focus(
-      atomic_load(&wox_darwin_pending_accessory_deactivation),
-      atomic_load(&wox_darwin_last_accessory_transition_ns),
-      wox_darwin_monotonic_ns(),
-      NSApp.keyWindow != nil,
-      [NSEvent pressedMouseButtons]);
-  atomic_store(&wox_darwin_pending_accessory_deactivation, false);
   WoxDarwinWindow *panel = wox_darwin_pending_focus_panel;
+  bool can_reclaim = can_reclaim_pending_panel(panel);
+  atomic_store(&wox_darwin_pending_accessory_deactivation, false);
   wox_darwin_pending_focus_panel = NULL;
-  if (can_reclaim && panel != NULL && !panel->closed && panel->visible && panel->focus_without_activation) {
-    // Re-assert panel key focus only when the stale Regular -> Accessory deactivation
-    // from closing Settings finishes within its TTL and no user click or other Wox window took focus.
+  if (can_reclaim) {
+    // Restore just the panel's key focus, without activating the app again.
     [panel->window makeKeyAndOrderFront:nil];
     [panel->window makeFirstResponder:(NSResponder *)panel->view];
-    if (!panel->closed && panel->window.isKeyWindow) {
-      emit_focus(panel, true);
-    }
+    emit_focus(panel, panel->window.isKeyWindow);
+  } else if (panel != NULL && !panel->closed && !panel->window.isKeyWindow) {
+    emit_focus(panel, false);
   }
 }
 @end
@@ -2869,12 +2886,7 @@ static uint8_t portable_pointer_button(NSEvent *event) {
     return;
   }
   if (owner == wox_darwin_pending_focus_panel) {
-    if (wox_darwin_can_reclaim_accessory_focus(
-            wox_darwin_accessory_deactivation_pending_now(),
-            atomic_load(&wox_darwin_last_accessory_transition_ns),
-            wox_darwin_monotonic_ns(),
-            NSApp.keyWindow != nil,
-            [NSEvent pressedMouseButtons])) {
+    if (can_reclaim_pending_panel(owner)) {
       return;
     }
     wox_darwin_pending_focus_panel = NULL;
@@ -3191,23 +3203,22 @@ int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window) {
 }
 
 static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
-  // A foreground password field can block app activation, and downgrading
-  // Regular -> Accessory triggers an async macOS foreground handoff ~100ms later
-  // that steals activation back if we race activateIgnoringOtherApps during that
-  // window. A nonactivating panel can still take key focus directly via
-  // makeKeyAndOrderFront without racing app activation.
-  uint64_t now_ns = wox_darwin_monotonic_ns();
-  uint64_t transition_ns = atomic_load(&wox_darwin_last_accessory_transition_ns);
-  bool accessory_settling = transition_ns != 0 &&
-                            now_ns >= transition_ns &&
-                            (now_ns - transition_ns) < wox_darwin_accessory_settling_window_ns;
-  if (activate_app && !(window->focus_without_activation && (IsSecureEventInputEnabled() || accessory_settling))) {
-    [NSApp activateIgnoringOtherApps:YES];
-  }
-  if (window->focus_without_activation && wox_darwin_accessory_deactivation_pending_now()) {
+  // A nonactivating panel can take key focus during Secure Input or while AppKit
+  // is still deactivating the last regular window. Once the notification arrives,
+  // activate normally: otherwise the next foreground app can displace the panel.
+  bool pending = window->focus_without_activation && wox_darwin_accessory_deactivation_pending_now();
+  bool activate = activate_app && !pending && !(window->focus_without_activation && IsSecureEventInputEnabled());
+  // Track the request only until AppKit confirms activation or rejects it once.
+  bool confirming = window->focus_without_activation && activate && !NSApp.isActive &&
+                    wox_darwin_accessory_deactivation_within_ttl(
+                        atomic_load(&wox_darwin_last_accessory_transition_ns), wox_darwin_monotonic_ns());
+  if (pending || confirming) {
     wox_darwin_pending_focus_panel = window;
   } else if (wox_darwin_pending_focus_panel == window) {
     wox_darwin_pending_focus_panel = NULL;
+  }
+  if (activate) {
+    [NSApp activateIgnoringOtherApps:YES];
   }
   if (activate_app && !window->closed && window->context != 0 && !IsSecureEventInputEnabled()) {
     wox_darwin_note_main_phase("before_focus");
@@ -5921,6 +5932,12 @@ int32_t wox_darwin_test_accessory_deactivation_guard(void) {
   }
   if (wox_darwin_can_reclaim_accessory_focus(true, base_ns, base_ns + 10ULL * 1000000ULL, true, 0)) {
     return 5;
+  }
+  if (!wox_darwin_panel_activation_bounced(false, 123, 123) ||
+      wox_darwin_panel_activation_bounced(false, 123, 456) ||
+      wox_darwin_panel_activation_bounced(false, 0, 0) ||
+      wox_darwin_panel_activation_bounced(true, 123, 123)) {
+    return 7;
   }
 
   uint64_t saved_transition_ns = atomic_load(&wox_darwin_last_accessory_transition_ns);

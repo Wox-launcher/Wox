@@ -699,9 +699,24 @@ func (c *ClipboardPlugin) processClipboardData(ctx context.Context, data clipboa
 	return clipboardImagePostProcess{}
 }
 
-func (c *ClipboardPlugin) newClipboardQueryResponse(results []plugin.QueryResult) plugin.QueryResponse {
+// Keep refinements available even when the current filter has no matches.
+func (c *ClipboardPlugin) newClipboardQueryResponse(results []plugin.QueryResult, query plugin.Query, readErr error) plugin.QueryResponse {
 	response := plugin.NewQueryResponse(results)
 	response.Refinements = []plugin.QueryRefinement{c.buildClipboardTypeRefinement()}
+	if len(results) != 0 {
+		return response
+	}
+	switch {
+	case readErr != nil:
+		response.EmptyState = &plugin.QueryEmptyState{Title: "i18n:plugin_clipboard_history_unavailable"}
+	case strings.TrimSpace(query.Search) != "" || c.getSelectedClipboardType(query) != clipboardTypeRefinementAll:
+		// Let the launcher supply the standard no-match message for searches and filters.
+		return response
+	case query.Command == "fav":
+		response.EmptyState = &plugin.QueryEmptyState{Title: "i18n:plugin_clipboard_widget_no_favorites"}
+	default:
+		response.EmptyState = &plugin.QueryEmptyState{Title: "i18n:plugin_clipboard_no_history"}
+	}
 	return response
 }
 
@@ -879,7 +894,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 
 	if c.db == nil {
 		c.api.Log(ctx, plugin.LogLevelError, "database not initialized")
-		return c.newClipboardQueryResponse(results)
+		return c.newClipboardQueryResponse(results, query, errors.New("database not initialized"))
 	}
 
 	if query.Command == "fav" {
@@ -887,7 +902,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		favorites, err := c.getFavoriteItems(ctx)
 		if err != nil {
 			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to get favorites: %s", diagnostic.ErrorKind(err)))
-			return c.newClipboardQueryResponse(results)
+			return c.newClipboardQueryResponse(results, query, err)
 		}
 		favoriteScores = favoriteDisplayScores(favorites)
 		sortFavoritesByRank(favorites)
@@ -902,7 +917,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 				c.appendFavoriteMoveActions(result, record.ID, i, len(favorites))
 			}
 		}
-		return c.newClipboardQueryResponse(results)
+		return c.newClipboardQueryResponse(results, query, nil)
 	}
 
 	if query.Search == "" {
@@ -951,7 +966,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			}
 		}
 
-		return c.newClipboardQueryResponse(results)
+		return c.newClipboardQueryResponse(results, query, recentErr)
 	}
 
 	// Search historical content. All matches text records and image OCR text.
@@ -988,7 +1003,7 @@ func (c *ClipboardPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 		addResult(record)
 	}
 
-	return c.newClipboardQueryResponse(results)
+	return c.newClipboardQueryResponse(results, query, err)
 }
 
 func (c *ClipboardPlugin) searchClipboardRecords(ctx context.Context, search string, selectedType string, limit int) ([]ClipboardRecord, error) {

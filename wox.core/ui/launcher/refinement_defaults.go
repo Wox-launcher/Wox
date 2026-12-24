@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"wox/common"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	"wox/util"
@@ -142,7 +143,7 @@ func (a *App) toggleRefinementDefault() {
 			}
 			if err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("update refinement default: %v", err))
-				notifier.ShowToast(notifier.Toast{Message: a.language.translate("i18n:ui_query_refinement_default_failed")})
+				notifier.ShowToast(notifier.Toast{Status: common.ToastStatusError, Message: a.language.translate("i18n:ui_query_refinement_default_failed")})
 			}
 			if !a.isDestroyed() && a.window != nil {
 				_ = a.window.Invalidate()

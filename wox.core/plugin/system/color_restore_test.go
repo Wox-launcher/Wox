@@ -69,6 +69,13 @@ func TestColorQueryReturnsBeforeHistorySave(t *testing.T) {
 		}
 	})
 	colorPlugin := &ColorPlugin{api: api}
+	empty := colorPlugin.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "color"})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_color_history_hint" {
+		t.Fatalf("empty color history = %+v", empty)
+	}
+	if miss := colorPlugin.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "color", Search: "missing"}); miss.EmptyState != nil {
+		t.Fatalf("color history search = %+v", miss)
+	}
 	result := make(chan plugin.QueryResponse, 1)
 	go func() {
 		result <- colorPlugin.Query(context.Background(), plugin.Query{Type: plugin.QueryTypeInput, RawQuery: "feedba"})

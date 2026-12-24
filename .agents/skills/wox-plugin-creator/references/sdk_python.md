@@ -25,6 +25,18 @@ Return `QueryResponse` when `plugin.json` declares `MinWoxVersion` >= `2.0.4`.
 Use `QueryResponse.layout.result_preview_width_ratio` and
 `QueryResponse.layout.grid_layout` for query-scoped layout.
 
+### Empty results
+
+For an empty single-plugin query, return a passive empty state when a brief explanation helps. Omit it for the default no-match message. The title is required and the secondary hint is optional. Both support plugin-local translations.
+
+```python
+from wox_plugin import QueryEmptyState, QueryResponse
+
+response = QueryResponse(
+    empty_state=QueryEmptyState(title="i18n:no_bookmarks", sub_title="i18n:add_bookmark_hint")
+)
+```
+
 ### Data Models
 
 ```python

@@ -110,6 +110,13 @@ func TestCalculatorInvalidPromptDoesNotOptIntoAutomaticQueryHistory(t *testing.T
 		Search:         "invalid+",
 	})
 
+	empty := calculator.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "calculator"})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_calculator_expression_example" || empty.AutoRecordQueryHistory {
+		t.Fatalf("empty calculator response = %+v", empty)
+	}
+	if len(response.Results) != 0 || response.EmptyState != nil {
+		t.Fatalf("unmatched input = %+v", response)
+	}
 	if response.AutoRecordQueryHistory {
 		t.Fatal("invalid calculator prompt opted into automatic history")
 	}

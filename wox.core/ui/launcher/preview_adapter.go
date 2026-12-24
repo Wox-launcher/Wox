@@ -36,7 +36,7 @@ func (a *App) buildPreview(result queryResult, palette uiPalette, width, height,
 func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, width, height, imageScale float32, showChatHeader, fullBleed, hidePreviewTags bool) woxwidget.Widget {
 	preview := a.remotePreview.resolvePreview(result.Preview)
 	if preview.PreviewType == "remote" {
-		return woxwidget.Container{Width: width, Height: height}
+		return previewview.PreviewLoading(width, height, palette.componentTheme().PreviewText)
 	}
 	if preview.PreviewType == "query_requirement_settings" {
 		return a.buildRequirementPreview(result, preview, palette, width, height)
@@ -47,7 +47,7 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 	if preview.PreviewType == "media" {
 		data, err := decodeMediaPreview(preview.PreviewData)
 		if err != nil {
-			return previewview.PreviewError(fmt.Sprintf("Invalid media preview: %v", err), width, height, palette.componentTheme())
+			return a.unavailablePreview(palette, width, height)
 		}
 		return a.buildMediaPreview(result, data, palette, width, height)
 	}
@@ -58,7 +58,7 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 	if preview.PreviewType == "update" {
 		data, err := decodeStructuredPreview[updatePreviewData](preview.PreviewData)
 		if err != nil {
-			return previewview.PreviewError(fmt.Sprintf("Invalid update preview: %v", err), width, height, palette.componentTheme())
+			return a.unavailablePreview(palette, width, height)
 		}
 		return a.buildUpdatePreview(scrollKey, data, palette, width, height, imageScale)
 	}
@@ -74,6 +74,13 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 	})
 }
 
+// unavailablePreview uses launcher density even for previews with platform-owned contents.
+func (a *App) unavailablePreview(palette uiPalette, width, height float32) woxwidget.Widget {
+	theme := palette.componentTheme()
+	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
+	return previewview.PreviewError(a.language.translate("i18n:ui_preview_unavailable"), width, height, theme)
+}
+
 // previewTheme keeps the preview's tag strip and body on the same density.
 func (a *App) previewTheme(palette uiPalette, kind plugin.WoxPreviewType) woxcomponent.Theme {
 	theme := palette.componentTheme()
@@ -87,13 +94,15 @@ func (a *App) previewTheme(palette uiPalette, kind plugin.WoxPreviewType) woxcom
 func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview queryPreview, palette uiPalette, width, height, imageScale float32, fullBleed bool) woxwidget.Widget {
 	content := func(value string, color woxui.Color) woxwidget.Widget {
 		if strings.TrimSpace(value) == "" {
-			value = "No preview available"
+			value = a.language.translate("i18n:ui_preview_unavailable")
 		}
 		return a.previews.buildScrollablePreviewText(scrollKey, value, color, preview.ScrollPosition, width, height, palette.componentTheme())
 	}
 	theme := a.previewTheme(palette, preview.PreviewType)
-	errorText := theme.ErrorText
+	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	switch preview.PreviewType {
+	case previewUnavailable:
+		return previewview.PreviewError(a.language.translate("i18n:ui_preview_unavailable"), width, height, theme)
 	case plugin.WoxPreviewTypeShell:
 		return a.buildShellPreview(result, theme, width, height, imageScale, fullBleed)
 	case "woxview":
@@ -105,7 +114,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 	case "image":
 		source, ok := parsePreviewImage(preview.PreviewData)
 		if !ok {
-			return content("Invalid image preview data", errorText)
+			return previewview.PreviewError(a.language.translate("i18n:ui_preview_image_load_failed"), width, height, theme)
 		}
 		overlay := source
 		if candidate, valid := parsePreviewImage(preview.PreviewOverlayData); valid {
@@ -118,7 +127,12 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		case filePreviewImage:
 			return a.previews.buildPreviewImage(file.Image, file.Image, palette, width, height)
 		case filePreviewError:
-			return content(file.Text, errorText)
+			failure := previewview.PreviewFailureProps{Message: a.language.translate(file.Text), Width: width, Height: height, Theme: theme}
+			if file.Path != "" {
+				failure.RetryLabel = a.language.translate("i18n:ui_preview_retry")
+				failure.OnRetry = func() { a.filePreview.retryFilePreview(file.Path) }
+			}
+			return previewview.PreviewFailure(failure)
 		case filePreviewLoading:
 			return previewview.PreviewLoading(width, height, palette.componentTheme().PreviewText)
 		case filePreviewMarkdown:
@@ -151,19 +165,19 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 	case "list":
 		data, err := decodePreviewList(preview.PreviewData)
 		if err != nil {
-			return content(fmt.Sprintf("Invalid list preview data: %v", err), errorText)
+			return previewview.PreviewError(a.language.translate("i18n:ui_preview_unavailable"), width, height, theme)
 		}
 		return a.previews.buildListPreview(scrollKey, data, palette, width, height, imageScale)
 	case "plugin_detail":
 		data, err := decodeStructuredPreview[pluginDetailPreviewData](preview.PreviewData)
 		if err != nil {
-			return content(fmt.Sprintf("Invalid plugin detail preview: %v", err), errorText)
+			return previewview.PreviewError(a.language.translate("i18n:ui_preview_unavailable"), width, height, theme)
 		}
 		return a.buildPluginDetailPreview(data, palette, width, height, imageScale)
 	case "ai_stream":
 		data, err := decodeStructuredPreview[aiStreamPreviewData](preview.PreviewData)
 		if err != nil {
-			return content(fmt.Sprintf("Invalid AI stream preview: %v", err), errorText)
+			return previewview.PreviewError(a.language.translate("i18n:ui_preview_unavailable"), width, height, theme)
 		}
 		return content(formatAIStreamPreview(data), palette.previewText)
 	case "url":
@@ -188,7 +202,7 @@ func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryP
 			err = fmt.Errorf("interactive preview requires WoxViewID")
 		}
 		if err != nil {
-			return previewview.PreviewError(fmt.Sprintf("Invalid WoxView preview: %v", err), width, height, palette.componentTheme())
+			return a.unavailablePreview(palette, width, height)
 		}
 		if a.previews.woxView == nil || a.previews.woxViewKey != key || a.previews.woxViewID != preview.WoxViewID {
 			a.previews.clearWoxViewPreview()
@@ -476,7 +490,7 @@ func (a *previewController) displayFilePreview(preview queryPreview) filePreview
 		native := a.nativeFile
 		active := native.nativeFilePreviewPath == file.Path
 		if active && native.nativeFilePreviewError != "" {
-			file.Kind, file.Text = filePreviewOpenOnly, native.nativeFilePreviewError
+			file.Kind, file.Text = filePreviewOpenOnly, a.language.translate("i18n:ui_file_preview_unavailable")
 		} else if !active && !file.NativeFileAutoLoad && native.nativeFilePreviewPendingPath != file.Path && native.nativeFilePreviewManualPath != file.Path {
 			file.Kind = filePreviewLarge
 		}
@@ -545,9 +559,6 @@ func (a *previewController) buildFolderPreview(scrollKey string, file filePrevie
 	props, size := a.listPreviewProps(scrollKey+"\x00"+file.Path, palette, width, height, imageScale)
 	props.Empty = a.language.translate("i18n:ui_file_preview_folder_empty")
 	props.EmptyIcon = icons.ControlFolderOpen
-	if file.Folder.Error != "" {
-		props.Error = a.language.translate("i18n:ui_file_preview_folder_read_failed")
-	}
 	entries, root := file.Folder.Entries, file.Path
 	props.Count = len(entries)
 	props.ItemAt = func(index int) previewview.PreviewListItem {
@@ -565,9 +576,6 @@ func (a *previewController) buildFolderPreview(scrollKey string, file filePrevie
 
 // folderPreviewTags counts only children shown by the current visibility policy.
 func (a *previewController) folderPreviewTags(folder folderPreviewContent) []previewTag {
-	if folder.Error != "" {
-		return nil
-	}
 	return []previewTag{
 		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_folders_count"), "{count}", strconv.Itoa(folder.FolderCount))},
 		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_files_count"), "{count}", strconv.Itoa(folder.FileCount))},
@@ -633,14 +641,14 @@ func buildScrollablePreviewTextWithDensity(window *woxui.Window, scrollKey, valu
 }
 
 func (a *previewController) buildTextPreview(scrollKey, value, scrollPosition string, palette uiPalette, width, height float32) woxwidget.Widget {
+	if strings.TrimSpace(value) == "" {
+		value = a.language.translate("i18n:ui_preview_unavailable")
+	}
 	return buildTextPreviewWithDensity(a.window(), scrollKey, value, scrollPosition, palette, width, height, a.appearance.densityMetrics)
 }
 
 // buildTextPreviewWithDensity takes typography input explicitly for deferred builders.
 func buildTextPreviewWithDensity(window *woxui.Window, scrollKey, value, scrollPosition string, palette uiPalette, width, height float32, density launcherDensityMetrics) woxwidget.Widget {
-	if strings.TrimSpace(value) == "" {
-		value = "No preview available"
-	}
 	fontSize := density.scaled(woxcomponent.PreviewQuoteFontSize)
 	lineHeight := density.scaled(25)
 	style := woxui.TextStyle{Size: fontSize}
@@ -696,12 +704,21 @@ func (a *previewController) buildPreviewImage(source, overlay woxImage, palette 
 	a.pinnedPreview = viewportPreviewPin{source: source, size: size, key: key}
 	image := a.imageForViewport(source, size)
 	theme := palette.componentTheme()
-	message := ""
+	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	loadingLabel := ""
 	if image == nil {
-		if imageErr := a.imageErrorFor(source, size); imageErr != "" {
-			message = "Unable to load image preview:\n" + imageErr
-		} else if a.imageDownloadingFor != nil && a.imageDownloadingFor(source, size) {
+		if a.imageErrorFor(source, size) != "" {
+			return previewview.PreviewFailure(previewview.PreviewFailureProps{
+				Message: a.language.translate("i18n:ui_preview_image_load_failed"), Width: width, Height: height, Theme: theme,
+				RetryLabel: a.language.translate("i18n:ui_preview_retry"),
+				OnRetry: func() {
+					if a.pinnedPreview.key == key {
+						a.imageStore.retryPreviewImage(key)
+					}
+				},
+			})
+		}
+		if a.imageDownloadingFor != nil && a.imageDownloadingFor(source, size) {
 			loadingLabel = "Downloading from Cloud Sync..."
 			if a.language != nil {
 				if translated := a.language.translate("i18n:ui_preview_image_cloud_downloading"); translated != "" {
@@ -713,14 +730,13 @@ func (a *previewController) buildPreviewImage(source, overlay woxImage, palette 
 	var onTap func()
 	enlargeLabel := ""
 	if previewImageOverlayAllowed(a.show()) {
-		theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 		if a.language != nil {
 			enlargeLabel = a.language.translate("i18n:ui_preview_image_enlarge")
 		}
 		onTap = func() { a.openPreviewImageOverlay(overlay) }
 	}
 	return previewview.PreviewImage(previewview.PreviewImageProps{
-		ID: imageKey(source), Width: width, Height: height, Image: image, Message: message, MessageColor: theme.ErrorText, LoadingColor: theme.PreviewText, LoadingLabel: loadingLabel, OnTap: onTap,
+		ID: imageKey(source), Width: width, Height: height, Image: image, LoadingColor: theme.PreviewText, LoadingLabel: loadingLabel, OnTap: onTap,
 		Theme: theme.Controls, EnlargeLabel: enlargeLabel,
 	})
 }

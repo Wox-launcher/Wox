@@ -264,13 +264,10 @@ func (p *ScreenshotPlugin) Query(ctx context.Context, query plugin.Query) plugin
 		return plugin.QueryResponse{}
 	}
 
-	return plugin.NewQueryResponse([]plugin.QueryResult{
-		{
-			Title:    "i18n:plugin_screenshot_history_empty_title",
-			SubTitle: "i18n:plugin_screenshot_history_empty_subtitle",
-			Icon:     screenshotIcon,
-		},
-	})
+	return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+		Title:    "i18n:plugin_screenshot_history_empty_title",
+		SubTitle: "i18n:plugin_screenshot_history_empty_subtitle",
+	}}
 }
 
 type screenshotHistoryItem struct {

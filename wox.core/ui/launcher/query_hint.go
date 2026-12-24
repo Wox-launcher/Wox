@@ -299,7 +299,7 @@ func (a *App) queryHintChangedWithSelection(resultSelection *queryResultSelectio
 		a.resultList.pendingSelection = &pendingResultSelection{queryID: a.querySession.query.QueryID, querySnapshot: &copy}
 		a.resultList.resultScrollDetached = false
 	}
-	a.querySession.beginQueryTransitionLocked(false)
+	a.querySession.beginQueryTransitionLocked(queryTransition{})
 	a.querySession.completionHint = nil
 	a.querySession.canRecallHistory = false
 	if a.window != nil {

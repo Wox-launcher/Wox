@@ -188,11 +188,10 @@ func (p *WindowManagerPlugin) queryWindowGroups(ctx context.Context, query plugi
 	search := strings.TrimSpace(query.Search)
 	if len(groups) == 0 {
 		if search == "" {
-			return plugin.NewQueryResponse([]plugin.QueryResult{{
+			return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
 				Title:    "i18n:plugin_window_manager_group_empty_title",
 				SubTitle: "i18n:plugin_window_manager_group_empty_subtitle",
-				Icon:     windowManagerIcon,
-			}})
+			}}
 		}
 		return plugin.QueryResponse{}
 	}

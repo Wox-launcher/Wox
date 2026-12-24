@@ -144,6 +144,20 @@ class QueryLayout:
 
 
 @dataclass
+class QueryEmptyState:
+    """Passive feedback for a finished, empty single-plugin query. Both strings accept i18n keys."""
+
+    title: str
+    sub_title: Optional[str] = None
+
+    def to_json(self) -> str:
+        data = {"Title": self.title}
+        if self.sub_title is not None:
+            data["SubTitle"] = self.sub_title
+        return json.dumps(data)
+
+
+@dataclass
 class QueryResponse:
     """
     Complete response from plugin.query().
@@ -160,6 +174,7 @@ class QueryResponse:
     refinements: List[QueryRefinement] = field(default_factory=list)
     layout: QueryLayout = field(default_factory=QueryLayout)
     plugin_preview: Optional[WoxPreview] = None
+    empty_state: Optional[QueryEmptyState] = None
 
     def to_json(self) -> str:
         data = {
@@ -167,6 +182,8 @@ class QueryResponse:
             "Refinements": [json.loads(refinement.to_json()) for refinement in self.refinements],
             "Layout": json.loads(self.layout.to_json()),
         }
+        if self.empty_state is not None:
+            data["EmptyState"] = json.loads(self.empty_state.to_json())
         if self.plugin_preview is not None:
             data["PluginPreview"] = json.loads(self.plugin_preview.to_json())
         return json.dumps(data)

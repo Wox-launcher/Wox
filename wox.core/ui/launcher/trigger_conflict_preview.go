@@ -128,7 +128,7 @@ func (a *App) triggerConflictPreviewProps(result queryResult, preview queryPrevi
 	props := a.queryFormProps(triggerConflictFormID, palette, width, height)
 	state, err := a.conflicts.triggerConflictPreviewSnapshotFor(result, preview)
 	if err != nil {
-		props.FatalError = err.Error()
+		props.FatalError = a.language.translate("i18n:ui_preview_unavailable")
 		return props
 	}
 	props.Title, props.Message = state.title, state.message

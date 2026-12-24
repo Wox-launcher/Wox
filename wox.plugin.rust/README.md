@@ -32,6 +32,26 @@ impl WoxPlugin for HelloPlugin {
 export_wox_plugin!(HelloPlugin);
 ```
 
+## Empty results
+
+When the collection itself is empty, return a short title and an optional hint.
+For example, a bookmarks plugin can explain how to add the first bookmark.
+
+```rust
+use wox_plugin::{QueryEmptyState, QueryResponse};
+
+let response = QueryResponse::default().with_empty_state(
+    QueryEmptyState::new("i18n:no_bookmarks").with_subtitle("i18n:add_bookmark_hint"),
+);
+```
+
+Both fields accept plain text or keys from the plugin's translation catalog.
+Omit the empty state for a search that simply has no matches. A missing or
+blank title also uses the default message. Wox shows the message only when
+a single-plugin list or grid finishes with zero results and no plugin preview.
+Filters stay available. The message has no selection or actions. Global and
+multi-plugin searches ignore it. Older hosts can ignore this optional field.
+
 ## Syncing persistent notifications
 
 Use a stable key for each thread. When the service confirms a thread was read elsewhere, call `mark_attention_read` with the same key. A missing thread in a partial response does not establish that it was read.

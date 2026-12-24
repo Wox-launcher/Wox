@@ -56,6 +56,10 @@ func (i *QueryHistoryPlugin) Query(ctx context.Context, query plugin.Query) plug
 	var results []plugin.QueryResult
 	queryHistories := setting.GetSettingManager().GetWoxSetting(ctx).QueryHistories.Get()
 
+	if len(queryHistories) == 0 && strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_query_history_empty"}}
+	}
+
 	maxResultCount := 0
 	for k := len(queryHistories) - 1; k >= 0; k-- {
 		var history = queryHistories[k]

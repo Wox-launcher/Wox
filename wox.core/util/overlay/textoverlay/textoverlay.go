@@ -27,7 +27,6 @@ type Options struct {
 	CenterContent bool
 	FollowScroll  bool
 	IconSize      float64
-	IconTextGap   float32
 
 	Tooltip         string
 	TooltipIcon     image.Image
@@ -37,10 +36,16 @@ type Options struct {
 	CopyButtonTooltip        string
 	CopyButtonSuccessTooltip string
 	OnClick                  func() bool
-	// ToastTitle and ToastAction are used for compact notification windows.
-	ToastTitle       string
-	ToastActionLabel string
-	OnToastAction    func()
+	// Toast selects the notification layout, including untitled messages without actions.
+	Toast *ToastOptions
+}
+
+// ToastOptions keeps notification chrome separate from hints and dialog title bars.
+type ToastOptions struct {
+	Title       string
+	ActionLabel string
+	CloseLabel  string
+	OnAction    func()
 }
 
 // Show displays or updates a text overlay through the shared Go UI runtime.

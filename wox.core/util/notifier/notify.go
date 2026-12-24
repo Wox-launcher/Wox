@@ -3,7 +3,10 @@ package notifier
 import (
 	"context"
 	"image"
+	"wox/common"
 	"wox/common/icons"
+	"wox/i18n"
+	"wox/setting"
 	woxui "wox/ui/runtime"
 	"wox/util"
 	"wox/util/overlay"
@@ -13,11 +16,13 @@ import (
 const (
 	defaultNotificationName = "wox_notifier"
 	defaultToastMaxWidth    = 560
+	defaultToastMaxHeight   = 200
 )
 
 // Toast carries the content and completion callback for one transient notification.
 type Toast struct {
 	PluginID       string
+	Status         common.ToastStatus
 	Icon           image.Image
 	Title          string
 	Message        string
@@ -30,6 +35,26 @@ type Toast struct {
 
 // activeToast is only accessed on the UI thread.
 var activeToast *Toast
+
+// Plugin identity and explicit artwork take precedence over system status cues.
+func (toast Toast) displayIcon() image.Image {
+	if toast.Icon != nil {
+		return toast.Icon
+	}
+	name := icons.BrandWox
+	if toast.PluginID == "" {
+		switch toast.Status {
+		case common.ToastStatusSuccess:
+			name = icons.StatusSuccess
+		case common.ToastStatusWarning:
+			name = icons.StatusWarning
+		case common.ToastStatusError:
+			name = icons.StatusError
+		}
+	}
+	icon, _ := icons.Get(name).ToImageWithOptions(context.Background(), common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
+	return icon
+}
 
 // ShowToastAsync displays a toast without blocking the caller on the UI thread.
 func ShowToastAsync(ctx context.Context, toast Toast) {
@@ -45,9 +70,7 @@ func ShowToast(toast Toast) bool {
 	if toast.Message == "" {
 		return false
 	}
-	if toast.Icon == nil {
-		toast.Icon, _ = icons.Get(icons.BrandWox).ToImage()
-	}
+	toast.Icon = toast.displayIcon()
 	shown := false
 	if err := woxui.Call(func() {
 		if toast.IsValid != nil && !toast.IsValid() {
@@ -64,16 +87,24 @@ func ShowToast(toast Toast) bool {
 		if toast.Persistent {
 			autoCloseSeconds = 0
 		}
+		density := setting.PeekUiDensity()
 		shown = textoverlay.ShowWithResult(textoverlay.Options{
-			Window: overlay.WindowOptions{ID: defaultNotificationName, Anchor: overlay.AnchorBottomCenter, OffsetY: -80, Movable: true, MaxWidth: defaultToastMaxWidth,
-				OnClose: func() { finishToast(&toast, false) }},
-			Closable: true, AutoCloseSeconds: autoCloseSeconds, Message: toast.Message, Icon: toast.Icon, IconSize: 20, IconTextGap: 16,
-			ToastTitle: toast.Title, ToastActionLabel: toast.ActionLabel,
-			OnToastAction: func() {
-				if activeToast == &toast {
-					overlay.Close(defaultNotificationName)
-					finishToast(&toast, true)
-				}
+			Window: overlay.WindowOptions{
+				ID: defaultNotificationName, Anchor: overlay.AnchorBottomCenter, OffsetY: -80, Movable: true,
+				MaxWidth:  float64(setting.ScaleUiDensity(defaultToastMaxWidth, density)),
+				MaxHeight: float64(setting.ScaleUiDensity(defaultToastMaxHeight, density)),
+				OnClose:   func() { finishToast(&toast, false) },
+			},
+			AutoCloseSeconds: autoCloseSeconds, Message: toast.Message, Icon: toast.Icon,
+			Toast: &textoverlay.ToastOptions{
+				Title: toast.Title, ActionLabel: toast.ActionLabel,
+				CloseLabel: i18n.GetI18nManager().TranslateWox(context.Background(), "i18n:ui_close"),
+				OnAction: func() {
+					if activeToast == &toast {
+						overlay.Close(defaultNotificationName)
+						finishToast(&toast, true)
+					}
+				},
 			},
 		})
 		if !shown {

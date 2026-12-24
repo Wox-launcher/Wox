@@ -43,6 +43,7 @@ func TestMalformedSVGPreviewFinishesWithError(t *testing.T) {
 				},
 				uiCall: func(fn func()) error { applied <- fn; return nil },
 			})
+			app.language.translations = map[string]string{"ui_preview_image_load_failed": "Image unavailable", "ui_preview_retry": "Retry"}
 			source := app.filePreview.filePreviewFor(path).Image
 			app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300)
 			revision := app.imageStore.imagesRevision.Load()
@@ -57,13 +58,30 @@ func TestMalformedSVGPreviewFinishesWithError(t *testing.T) {
 				t.Fatal("decode failure did not invalidate the cached preview")
 			}
 			view := app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300)
-			container, ok := view.(woxwidget.Container)
-			if !ok {
-				t.Fatalf("preview = %T, want an error message", view)
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return view })
+			defer host.Dispose()
+			host.AttachServices(&chatEditorHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 300}, Scale: 1})
+			found := false
+			for _, node := range host.Snapshot().Tree.Nodes {
+				if node.AutomationID == "preview.error" {
+					found = node.Label == "Image unavailable"
+				}
 			}
-			message, ok := container.Child.(woxwidget.TextBlock)
-			if !ok || !strings.Contains(message.Value, "Unable to load image preview:") {
-				t.Fatalf("preview body = %#v, want a decode error instead of a spinner", container.Child)
+			if !found {
+				t.Fatal("missing localized image error")
+			}
+			key := app.previews.pinnedPreview.key
+			app.imageStore.imageErrors["other"] = "unrelated"
+			button, ok := host.BoundsForKey("preview.retry")
+			if !ok {
+				t.Fatal("missing retry button")
+			}
+			point := woxui.Point{X: button.X + button.Width/2, Y: button.Y + button.Height/2}
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+			if _, requested := app.imageStore.imageRequested[key]; requested || app.imageStore.imageErrors[key] != "" || app.imageStore.imageErrors["other"] == "" {
+				t.Fatal("retry should clear only the failed request")
 			}
 		})
 	}

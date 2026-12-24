@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 
 	"wox/common"
-	"wox/common/icons"
 	"wox/i18n"
 	"wox/setting"
 	"wox/supervisor"
@@ -113,7 +112,7 @@ func (s *CoreServices) ClearLogs(ctx context.Context, sessionID string) error {
 	ctx = uiServiceContext(ctx, sessionID)
 	if err := util.GetLogger().ClearHistory(filepath.Base(supervisor.GetManager().SupervisorLogPath())); err != nil {
 		GetUIManager().GetUI(ctx).ShowToast(ctx, common.ToastMsg{
-			Icon:           icons.Get(icons.BrandWox).String(),
+			Status:         common.ToastStatusError,
 			Text:           fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "ui_data_log_clear_notify_failed"), err.Error()),
 			DisplaySeconds: 6,
 		})
@@ -121,7 +120,7 @@ func (s *CoreServices) ClearLogs(ctx context.Context, sessionID string) error {
 	}
 	supervisor.GetManager().ClearBreadcrumbs()
 	GetUIManager().GetUI(ctx).ShowToast(ctx, common.ToastMsg{
-		Icon:           icons.Get(icons.BrandWox).String(),
+		Status:         common.ToastStatusSuccess,
 		Text:           i18n.GetI18nManager().TranslateWox(ctx, "ui_data_log_clear_notify_success"),
 		DisplaySeconds: 4,
 	})

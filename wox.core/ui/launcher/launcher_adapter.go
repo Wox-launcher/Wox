@@ -78,6 +78,7 @@ type viewSnapshot struct {
 	resultsQueryID        string
 	queryComplete         bool
 	queryLoading          bool
+	emptyState            launcherview.LauncherEmptyState
 	selected              int
 	focusedWidget         *widgetCard
 	focusedWidgetItem     string
@@ -187,6 +188,7 @@ func (a *App) snapshot() viewSnapshot {
 		resultsQueryID:        a.resultList.resultsQueryID,
 		queryComplete:         a.querySession.queryComplete,
 		queryLoading:          a.querySession.queryLoading,
+		emptyState:            a.emptyResultsState(),
 		selected:              selected,
 		focusedWidget:         card,
 		focusedWidgetItem:     focusedWidgetItem,
@@ -1100,7 +1102,14 @@ func (a *App) buildContent(snapshot viewSnapshot, width, height, imageScale, und
 		// status node made "results pending" and "finished empty" indistinguishable to
 		// automation, so waiting for completion could only ever succeed on a non-empty
 		// result set, and callers had to guess by treating a missing node as settled.
-		return launcherview.WrapLauncherResultsStatus(snapshot.queryComplete, woxwidget.Container{Width: width, Height: height})
+		state := snapshot.emptyState
+		if snapshot.queryLoading && !snapshot.show.HideResults && !snapshot.show.HideQueryBox {
+			state = launcherview.LauncherEmptyState{Title: "i18n:ui_query_searching"}
+		}
+		theme := snapshot.palette.componentTheme()
+		theme.Controls.DensityScale = snapshot.densityMetrics.normalized().scale
+		state.Title = a.language.translate(state.Title)
+		return launcherview.LauncherResultsMessage(state, snapshot.queryComplete, width, height, theme)
 	}
 	result := snapshot.visiblePreviewResult()
 	if result == nil {
@@ -1195,6 +1204,11 @@ func launcherListPadding(palette uiPalette, show showAppParams) woxwidget.Insets
 }
 
 func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, underlayHeight float32) woxwidget.Widget {
+	if snapshot.actionPanel {
+		// Reserve the hover color for the inactive selection. Keep the controller's
+		// pointer state intact so closing the panel restores hover without a move.
+		snapshot.hoveredResult = -1
+	}
 	a.resultList.pruneRetainedResultIcons(snapshot.results, snapshot.resultsRevision)
 	if snapshot.layout.GridLayout != nil {
 		return a.buildGridResults(snapshot, width, height, imageScale, underlayHeight)

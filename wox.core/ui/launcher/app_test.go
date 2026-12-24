@@ -1733,12 +1733,15 @@ func TestLivePreviewBypassesPreparedSectionBoundary(t *testing.T) {
 	}
 }
 
-func TestUnresolvedRemotePreviewRendersBlank(t *testing.T) {
+func TestUnresolvedRemotePreviewShowsLoadingIndicator(t *testing.T) {
 	app := bindTestApp(&App{remotePreview: remotePreviewController{remotePreviews: map[string]queryPreview{}}})
 	widget := app.buildPreview(queryResult{Preview: queryPreview{PreviewType: "remote", PreviewData: "/preview?id=result"}}, defaultPalette(), 700, 400, 1)
-	blank, ok := widget.(woxwidget.Container)
-	if !ok || blank.Child != nil || blank.Width != 700 || blank.Height != 400 {
-		t.Fatalf("unresolved remote preview = %#v, want blank 700x400 container", widget)
+	loading, ok := widget.(woxwidget.Align)
+	if !ok || loading.Width != 700 || loading.Height != 400 || loading.Horizontal != 0.5 || loading.Vertical != 0.5 {
+		t.Fatalf("unresolved remote preview = %#v, want centered loading", widget)
+	}
+	if _, ok := loading.Child.(woxwidget.LoopAnimation); !ok {
+		t.Fatalf("loading indicator = %T", loading.Child)
 	}
 }
 

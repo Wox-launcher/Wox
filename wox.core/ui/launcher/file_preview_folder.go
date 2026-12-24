@@ -14,7 +14,6 @@ type folderPreviewContent struct {
 	Entries     []folderPreviewEntry
 	FolderCount int
 	FileCount   int
-	Error       string
 	WithHidden  *folderPreviewContent
 }
 
@@ -31,8 +30,7 @@ func inspectFolderPreview(ctx context.Context, path string, info os.FileInfo) fi
 	content := filePreviewContent{Kind: filePreviewFolder, Path: path, Modified: info.ModTime(), TypeLabel: "Folder"}
 	entries, err := directoryread.ReadDir(ctx, path)
 	if err != nil {
-		content.Folder.Error = err.Error()
-		return content
+		return filePreviewContent{Kind: filePreviewError, Path: path, Text: "i18n:ui_file_preview_folder_read_failed"}
 	}
 	pathquery.SortChildren(entries)
 	all := folderPreviewContent{Entries: make([]folderPreviewEntry, 0, len(entries))}

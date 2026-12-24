@@ -10,7 +10,12 @@ import (
 )
 
 func TestPlayPauseQueryStaysAvailableWithoutMedia(t *testing.T) {
-	player := &MediaPlayerPlugin{}
+	player := &MediaPlayerPlugin{retriever: &widgetRetriever{}}
+	empty := player.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "media"})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.Title != "i18n:plugin_mediaplayer_no_media" {
+		t.Fatalf("no media response = %+v", empty)
+	}
+	player.retriever = nil
 	results := player.Query(context.Background(), plugin.Query{Type: plugin.QueryTypeInput, RawQuery: "playpause", Search: "playpause"}).Results
 	if len(results) != 1 || results[0].IdentityKey != common.MediaPlayerToggleIdentity {
 		t.Fatalf("results = %+v", results)

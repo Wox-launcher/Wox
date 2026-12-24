@@ -103,6 +103,12 @@ func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) p
 	var results []plugin.QueryResult
 	bookmarks := c.getBookmarksSnapshot()
 	loose := !query.IsGlobalQuery()
+	if loose && len(bookmarks) == 0 && strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_browser_bookmark_empty",
+			SubTitle: "i18n:plugin_browser_bookmark_empty_hint",
+		}}
+	}
 	for _, b := range bookmarks {
 		var bookmark = b
 		isMatch, matchScore := matchBookmark(ctx, bookmark, query.Search, loose)

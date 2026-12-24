@@ -468,3 +468,13 @@ test("restoreQueryResult invokes Plugin.restoreQueryResult and caches result act
   await call("action", "a", "home", { ResultId: "mru-row", ActionId: "open" })
   assert.deepEqual(calls, ["exec:AAPL"])
 })
+
+test("empty state reaches Core without a selectable row", async () => {
+  const state = { Title: "i18n:none", SubTitle: "Add one" }
+  fixture(async () => ({ Results: [], EmptyState: state }))
+  const response = await call("query", "empty", "custom")
+  assert.deepEqual(response.Results, [])
+  assert.deepEqual(response.EmptyState, state)
+  fixture(async () => [])
+  assert.equal((await call("query", "empty", "legacy")).EmptyState, undefined)
+})

@@ -6,6 +6,7 @@ import (
 
 	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
+	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -29,7 +30,8 @@ func TestActionPanelKeepsResultSelectionInactive(t *testing.T) {
 				TitleTags: []resultTitleTag{{Text: "open", Kind: "alias"}},
 				Tails:     []resultTail{{Type: "text", Text: "PDF"}},
 			}
-			app := bindTestApp(&App{resultList: resultController{results: []queryResult{result}}})
+			results := []queryResult{result, {ID: "other", Title: "Other"}}
+			app := bindTestApp(&App{resultList: resultController{results: results}})
 			snapshot := viewSnapshot{
 				results: app.resultList.results, selected: -1, hoveredResult: 0, palette: palette,
 				layout: queryLayout{GridLayout: layout.grid}, densityMetrics: launcherDensityMetricsFor("normal"),
@@ -39,26 +41,30 @@ func TestActionPanelKeepsResultSelectionInactive(t *testing.T) {
 			})
 			defer host.Dispose()
 			host.AttachServices(&chatEditorHostServices{})
-			var bounds woxui.Rect
+			bounds := make([]woxui.Rect, len(results))
 			render := func() *woxui.DisplayList {
 				t.Helper()
 				display := &woxui.DisplayList{}
 				host.Frame(display, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 200}, PixelSize: woxui.PixelSize{Width: 900, Height: 300}, Scale: 1.5})
+				nodes := make(map[string]woxui.AccessibilityNode)
 				for _, node := range host.Snapshot().Tree.Nodes {
-					if node.AutomationID != "launcher.result.doc" {
-						continue
-					}
-					if node.Selected != (snapshot.selected == 0) || node.Hovered != (snapshot.hoveredResult == 0) {
-						t.Fatalf("selection or hover changed with panel visibility: selected=%v hovered=%v", node.Selected, node.Hovered)
-					}
-					if bounds.Width != 0 && node.Bounds != bounds {
-						t.Fatalf("result moved from %v to %v", bounds, node.Bounds)
-					}
-					bounds = node.Bounds
-					return display
+					nodes[node.AutomationID] = node
 				}
-				t.Fatal("missing result")
-				return nil
+				for index, item := range results {
+					node, ok := nodes["launcher.result."+item.ID]
+					if !ok {
+						t.Fatalf("missing result %s", item.ID)
+					}
+					wantHover := !snapshot.actionPanel && snapshot.hoveredResult == index
+					if node.Selected != (snapshot.selected == index) || node.Hovered != wantHover {
+						t.Fatalf("panel open=%v result %s: selected=%v hovered=%v", snapshot.actionPanel, item.ID, node.Selected, node.Hovered)
+					}
+					if bounds[index].Width != 0 && node.Bounds != bounds[index] {
+						t.Fatalf("result %s moved from %v to %v", item.ID, bounds[index], node.Bounds)
+					}
+					bounds[index] = node.Bounds
+				}
+				return display
 			}
 			hover := render()
 			snapshot.selected, snapshot.hoveredResult = 0, -1
@@ -66,14 +72,19 @@ func TestActionPanelKeepsResultSelectionInactive(t *testing.T) {
 			if active.Compare(hover) == nil {
 				t.Fatal("active selection must stand out from hover")
 			}
-			for _, purpose := range []actionPanelPurpose{actionPanelPurposeAbout, actionPanelPurposeResult} {
+			snapshot.hoveredResult = 1
+			mixed := render()
+			if mixed.Compare(active) == nil {
+				t.Fatal("hovering a different result should be visible before the panel opens")
+			}
+			for _, purpose := range []actionPanelPurpose{actionPanelPurposeAbout, actionPanelPurposeResult, actionPanelPurposeToolbar, actionPanelPurposeWidget} {
 				snapshot.actionPanel, snapshot.actionPanelPurpose = true, purpose
 				if err := render().Compare(hover); err != nil {
-					t.Fatalf("panel %v: background selection differs from hover: %v", purpose, err)
+					t.Fatalf("panel %v: only the selected result should be highlighted: %v", purpose, err)
 				}
 				snapshot.actionPanel = false
-				if err := render().Compare(active); err != nil {
-					t.Fatalf("panel %v: closing did not restore selection: %v", purpose, err)
+				if err := render().Compare(mixed); err != nil {
+					t.Fatalf("panel %v: closing did not restore selection and hover: %v", purpose, err)
 				}
 			}
 		})
@@ -180,6 +191,110 @@ func TestResultTailDensity(t *testing.T) {
 			if len(items) != 1 || height != tc.height || items[0].Width != 2*tc.padding || metrics.Radius != tc.radius {
 				t.Fatalf("density %v display %v: metrics %+v, items %+v", tc.density, displayScale, metrics, items)
 			}
+		}
+	}
+}
+
+// TestEmptyResultsMessage keeps global search and stale generations at their existing height.
+func TestEmptyResultsMessage(t *testing.T) {
+	app := bindTestApp(&App{})
+	q := &app.querySession
+	q.query.QueryID = "new"
+	q.queryContextKnown = true
+	q.queryContext.PluginID = "plugin"
+	app.resultList.resultsQueryID = "new"
+	for _, tc := range []struct {
+		complete, global, hide bool
+		id, hint, want         string
+	}{
+		{false, false, false, "new", "", ""},
+		{true, true, false, "new", "", ""},
+		{true, false, true, "new", "", ""},
+		{true, false, false, "old", "hint", ""},
+		{true, false, false, "new", "", "i18n:ui_no_matches"},
+		{true, false, false, "new", "hint", "hint"},
+	} {
+		q.queryComplete = tc.complete
+		q.queryContext.IsGlobalQuery = tc.global
+		app.show.HideResults = tc.hide
+		app.resultList.resultsQueryID = tc.id
+		q.queryContext.emptyState.Title = tc.hint
+		if got := app.emptyResultsState().Title; got != tc.want {
+			t.Errorf("%+v: message=%q", tc, got)
+		}
+	}
+	app.resultList.results = []queryResult{{ID: "one"}}
+	if app.emptyResultsState().Title != "" {
+		t.Fatal("feedback should disappear on first result")
+	}
+}
+
+// TestQueryFeedback distinguishes delayed loading from a settled empty query without adding a result.
+func TestQueryFeedback(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.language.translations = map[string]string{"ui_no_matches": "No matches", "ui_query_searching": "Searching…"}
+	snapshot := viewSnapshot{selected: -1, palette: defaultPalette(), densityMetrics: launcherDensityMetricsFor("large")}
+	height := float32(120)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return app.buildContent(snapshot, 440, height, 1.5, 0) })
+	defer host.Dispose()
+	host.AttachServices(&chatEditorHostServices{})
+	assertMessage := func(want string) {
+		t.Helper()
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 440, Height: height}, Scale: 1.5})
+		got := ""
+		for _, n := range host.Snapshot().Tree.Nodes {
+			if n.AutomationID == "launcher.results.message" {
+				got = n.Label
+			}
+			if strings.HasPrefix(n.AutomationID, "launcher.result.") || n.Selected {
+				t.Fatalf("selectable feedback: %+v", n)
+			}
+		}
+		if got != want {
+			t.Fatalf("message=%q, want %q", got, want)
+		}
+	}
+	assertMessage("")
+	snapshot.queryLoading = true
+	assertMessage("Searching…")
+	height = 20
+	assertMessage("")
+	height = 52
+	snapshot.queryLoading = false
+	snapshot.queryComplete = true
+	snapshot.emptyState.Title = "i18n:ui_no_matches"
+	assertMessage("No matches")
+	snapshot.emptyState = launcherview.LauncherEmptyState{Title: "No captures", SubTitle: "Type screenshot new to begin"}
+	height = snapshot.densityMetrics.scaled(snapshot.emptyState.Height())
+	assertMessage("No captures")
+	if height != 86 {
+		t.Fatalf("large density height = %v", height)
+	}
+	for _, node := range host.Snapshot().Tree.Nodes {
+		if node.AutomationID == "launcher.results.message" && node.Description != snapshot.emptyState.SubTitle {
+			t.Fatalf("missing secondary description: %+v", node)
+		}
+	}
+	snapshot.emptyState.SubTitle = ""
+	if snapshot.emptyState.Height() != 44 {
+		t.Fatal("a title alone should return to compact feedback")
+	}
+}
+
+// TestPluginInstallFeedback only changes the pending plugin's label and prevents duplicate actions.
+func TestPluginInstallFeedback(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.language.translations = map[string]string{"ui_plugin_install": "Install", "ui_plugin_installing": "Installing…"}
+	for _, tc := range []struct {
+		operation, label string
+		enabled          bool
+	}{
+		{"", "Install", true}, {"install:a", "Installing…", false}, {"install:b", "Install", false},
+	} {
+		snapshot := settingsSnapshot{plugins: pluginSettingsSnapshot{PluginOperation: tc.operation}}
+		actions := app.pluginSettings.pluginManagementActions(snapshot, pluginSettingsPlugin{ID: "a"})
+		if len(actions) != 1 || actions[0].Label != tc.label || actions[0].Enabled != tc.enabled {
+			t.Fatalf("%s: %+v", tc.operation, actions)
 		}
 	}
 }

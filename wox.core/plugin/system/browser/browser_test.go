@@ -28,6 +28,13 @@ func TestBrowserPluginNativeLifecycle(t *testing.T) {
 	}
 
 	bp := &BrowserPlugin{api: browserTestAPI{}}
+	empty := bp.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "browser"})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.Title != "i18n:plugin_browser_no_tabs" {
+		t.Fatalf("empty tabs = %+v", empty)
+	}
+	if miss := bp.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "browser", Search: "missing"}); miss.EmptyState != nil {
+		t.Fatalf("tab search = %+v", miss)
+	}
 	listener, err := localipc.Listen(dataDir, bridge.Name)
 	if err != nil {
 		t.Fatal(err)

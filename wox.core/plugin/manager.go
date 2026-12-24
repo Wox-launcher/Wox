@@ -596,6 +596,9 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 	layoutStart := util.GetSystemTimestamp()
 	layoutTimingStart := time.Now()
 	response.Layout = m.mergeQueryLayouts(metadataLayout, response.Layout)
+	if response.EmptyState != nil {
+		response.EmptyState = m.resolveQueryEmptyState(ctx, pluginInstance, response)
+	}
 	layoutCost := util.GetSystemTimestamp() - layoutStart
 	layoutCostUs := time.Since(layoutTimingStart).Microseconds()
 	response.Context = queryContext
@@ -711,6 +714,26 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 	}
 
 	return response
+}
+
+// Resolve translations while the plugin catalog is available. Never mutate a
+// response object that the plugin may reuse across queries or languages.
+func (m *Manager) resolveQueryEmptyState(ctx context.Context, instance *Instance, response QueryResponse) *QueryEmptyState {
+	if len(response.Results) != 0 || response.PluginPreview != nil || response.EmptyState == nil {
+		return nil
+	}
+	resolve := func(value string) string {
+		text := strings.TrimSpace(m.translatePlugin(ctx, instance, strings.TrimSpace(value)))
+		if strings.HasPrefix(text, "i18n:") {
+			return ""
+		}
+		return text
+	}
+	title := resolve(response.EmptyState.Title)
+	if title == "" {
+		return nil
+	}
+	return &QueryEmptyState{Title: title, SubTitle: resolve(response.EmptyState.SubTitle)}
 }
 
 func (m *Manager) buildFailedPluginQueryResponse(ctx context.Context, pluginInstance *Instance, query Query, metadataLayout QueryLayout, queryContext QueryContext, err error) QueryResponse {
@@ -1996,7 +2019,6 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 			logger.Info(ctx, fmt.Sprintf("silent query done, total results: %d, cost %d ms", len(results), util.GetSystemTimestamp()-startTimestamp))
 
 			// execute default action if only one result
-			woxIcon, _ := icons.Get(icons.BrandWox).ToImage()
 			if len(results) == 1 {
 				result := results[0]
 				for _, action := range result.Actions {
@@ -2005,7 +2027,7 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 						executeErr := m.ExecuteAction(actionCtx, query.SessionId, query.Id, result.Id, action.Id)
 						if executeErr != nil {
 							logger.Error(ctx, fmt.Sprintf("silent query execute failed: %s", diagnostic.ErrorKind(executeErr)))
-							notifier.ShowToastAsync(ctx, notifier.Toast{Icon: woxIcon, Message: fmt.Sprintf("Silent query execute failed: %s", executeErr.Error())})
+							notifier.ShowToastAsync(ctx, notifier.Toast{Status: common.ToastStatusError, Message: fmt.Sprintf("Silent query execute failed: %s", executeErr.Error())})
 							return false
 						}
 
@@ -2013,7 +2035,7 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 					}
 				}
 			} else {
-				notifier.ShowToastAsync(ctx, notifier.Toast{Icon: woxIcon, Message: fmt.Sprintf("Silent query failed, there shouldbe only one result, but got %d", len(results))})
+				notifier.ShowToastAsync(ctx, notifier.Toast{Status: common.ToastStatusError, Message: fmt.Sprintf("Silent query failed, there shouldbe only one result, but got %d", len(results))})
 			}
 
 			return false

@@ -2,11 +2,14 @@ package system
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"testing"
 	"wox/common"
 	"wox/database"
 	"wox/plugin"
 	"wox/plugin/plugintest"
+	"wox/util"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -58,10 +61,42 @@ func TestAttentionSettingsActionIsDefault(t *testing.T) {
 }
 
 func TestAttentionActionMarksItemRead(t *testing.T) {
+	// Fuzzy matching reads process-wide pinyin settings. Isolate them from the other plugin tests.
+	if os.Getenv("WOX_ATTENTION_SEARCH_CHILD") == "" {
+		t.Setenv(util.TestWoxDataDirEnv, t.TempDir())
+		t.Setenv(util.TestUserDataDirEnv, t.TempDir())
+		t.Setenv("WOX_ATTENTION_SEARCH_CHILD", "1")
+		if out, err := exec.Command(os.Args[0], "-test.run=^TestAttentionActionMarksItemRead$").CombinedOutput(); err != nil {
+			t.Fatalf("attention search: %v\n%s", err, out)
+		}
+		return
+	}
 	ctx := context.Background()
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	db, err := database.GetDB().DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
 	manager := newSystemAttentionTestManager(t)
+	api := &attentionActionTestAPI{}
+	attentionPlugin := &AttentionPlugin{api: api, manager: manager}
+	query := plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "attention"}
+	empty := attentionPlugin.Query(ctx, query)
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.Title != "i18n:plugin_attention_no_items" {
+		t.Fatalf("empty attention list = %+v", empty)
+	}
+	query.Search = "zzzzzzz"
+	if miss := attentionPlugin.Query(ctx, query); len(miss.Results) != 0 || miss.EmptyState != nil {
+		t.Fatalf("search in an empty list should use the default no-match message: %+v", miss)
+	}
 
-	_, err := manager.Push(ctx, plugin.AttentionPluginSource{
+	_, err = manager.Push(ctx, plugin.AttentionPluginSource{
 		PluginID:    "github",
 		DefaultIcon: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>`),
 	}, plugin.PushAttentionRequest{
@@ -77,10 +112,12 @@ func TestAttentionActionMarksItemRead(t *testing.T) {
 		t.Fatalf("push item: %v", err)
 	}
 
-	api := &attentionActionTestAPI{}
-	attentionPlugin := &AttentionPlugin{api: api, manager: manager}
-	response := attentionPlugin.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput})
-	if len(response.Results) != 1 {
+	if miss := attentionPlugin.Query(ctx, query); len(miss.Results) != 0 || miss.EmptyState != nil {
+		t.Fatalf("search miss hid existing attention items: %+v", miss)
+	}
+	query.Search = "notifications"
+	response := attentionPlugin.Query(ctx, query)
+	if len(response.Results) != 1 || response.EmptyState != nil {
 		t.Fatalf("expected one attention result, got %d", len(response.Results))
 	}
 	if len(response.Results[0].Actions) == 0 {

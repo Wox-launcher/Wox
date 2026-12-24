@@ -225,13 +225,17 @@ func (w *WPMPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 		if network.IsOffline() {
 			return plugin.NewQueryResponse(w.offlineStoreResult(ctx))
 		}
-		response := plugin.NewQueryResponse(w.updateCommand(ctx, query))
+		response := w.updateCommand(ctx, query)
 		response.Refinements = []plugin.QueryRefinement{wpmStoreSortRefinement()}
 		return response
 	}
 
 	if query.Command == "uninstall" {
-		return plugin.NewQueryResponse(w.uninstallCommand(ctx, query))
+		results := w.uninstallCommand(ctx, query)
+		if len(results) == 0 && strings.TrimSpace(query.Search) == "" {
+			return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_no_uninstallable_plugins"}}
+		}
+		return plugin.NewQueryResponse(results)
 	}
 
 	return plugin.QueryResponse{}
@@ -1129,11 +1133,23 @@ func (w *WPMPlugin) runUpgradeAll(
 }
 
 // updateCommand lists upgradeable plugins and offers a sequential upgrade of all of them.
-func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
+func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	installed := w.buildInstalledPluginLookup()
-	upgrades := wpmUpgradeablePlugins(w.searchStorePlugins(ctx, ""), installed)
+	catalog := w.searchStorePlugins(ctx, "")
+	// A missing catalog cannot establish that installed third-party plugins are current.
+	if len(catalog) == 0 {
+		for _, instance := range installed {
+			if !instance.IsSystemPlugin {
+				return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_updates_unavailable"}}
+			}
+		}
+	}
+	upgrades := wpmUpgradeablePlugins(catalog, installed)
 	if len(upgrades) == 0 {
-		return []plugin.QueryResult{{Title: "i18n:plugin_wpm_all_up_to_date", Icon: wpmIcon}}
+		if strings.TrimSpace(query.Search) != "" {
+			return plugin.QueryResponse{}
+		}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_all_up_to_date"}}
 	}
 
 	upgradeByID := make(map[string]plugin.StorePluginManifest, len(upgrades))
@@ -1143,6 +1159,9 @@ func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plu
 
 	manifests := plugin.GetStoreManager().Search(ctx, query.Search)
 	results := w.buildStorePluginResults(ctx, query, manifests, installed, wpmInstallStatusRefinementUpgradable)
+	if len(results) == 0 && strings.TrimSpace(query.Search) != "" {
+		return plugin.QueryResponse{}
+	}
 	resultIDByPluginID := make(map[string]string, len(results))
 	orderedUpgrades := make([]plugin.StorePluginManifest, 0, len(upgrades))
 	seenUpgradeIDs := make(map[string]struct{}, len(upgrades))
@@ -1187,7 +1206,7 @@ func (w *WPMPlugin) updateCommand(ctx context.Context, query plugin.Query) []plu
 			},
 		}},
 	}
-	return append([]plugin.QueryResult{all}, results...)
+	return plugin.NewQueryResponse(append([]plugin.QueryResult{all}, results...))
 }
 
 // RestoreQueryResult opens a still-available store or installed plugin from its id.

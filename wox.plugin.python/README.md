@@ -100,6 +100,26 @@ When a plugin needs to control the preview width or grid layout, set
 `gridLayout` metadata features are deprecated because they can only describe
 static plugin or command defaults.
 
+## Empty results
+
+When the collection itself is empty, return a short title and an optional hint.
+For example, a bookmarks plugin can explain how to add the first bookmark.
+
+```python
+from wox_plugin import QueryEmptyState, QueryResponse
+
+response = QueryResponse(
+    empty_state=QueryEmptyState(title="i18n:no_bookmarks", sub_title="i18n:add_bookmark_hint")
+)
+```
+
+Both fields accept plain text or keys from the plugin's translation catalog.
+Omit the empty state for a search that simply has no matches. A missing or
+blank title also uses the default message. Wox shows the message only when
+a single-plugin list or grid finishes with zero results and no plugin preview.
+Filters stay available. The message has no selection or actions. Global and
+multi-plugin searches ignore it. Older hosts can ignore this optional field.
+
 ## Notifications
 
 For transient notifications on Wox 2.5.0 or newer, use `show_toast_msg()` with a required message and an optional title and action. The action receives its context data and runs at most once. The older `notify()` method remains available and preserves its original routing.

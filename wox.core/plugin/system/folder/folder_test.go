@@ -400,6 +400,13 @@ func TestFolderQueryFindsFileAndFolderFavorites(t *testing.T) {
 	}}
 	folderPlugin := &FolderPlugin{api: api}
 
+	if empty := folderPlugin.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "cd"}); len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_folder_favorites_hint" {
+		t.Fatalf("path guidance = %+v", empty)
+	}
+	if global := folderPlugin.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput}); global.EmptyState != nil {
+		t.Fatalf("unexpected global folder guidance = %+v", global.EmptyState)
+	}
+
 	fileResult := folderPlugin.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, Search: "qlfqlf"})
 	if len(fileResult.Results) != 1 || fileResult.Results[0].Title != "qlfqlf" || fileResult.Results[0].SubTitle != filePath {
 		t.Fatalf("file favorite = %#v logs=%v", fileResult.Results, api.logs)

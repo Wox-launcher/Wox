@@ -29,8 +29,8 @@ func TestFolderPreviewScroll(t *testing.T) {
 	}
 	file := inspectPreviewFile(t.Context(), root, "", false)
 	folder := file.Folder
-	if file.Kind != filePreviewFolder || file.Path != root || len(file.Tags) != 0 || folder.Error != "" || folder.FolderCount != 3 || folder.FileCount != 520 || len(folder.Entries) != 523 {
-		t.Fatalf("folder kind=%s, error=%q, counts=%d/%d, rows=%d", file.Kind, folder.Error, folder.FolderCount, folder.FileCount, len(folder.Entries))
+	if file.Kind != filePreviewFolder || file.Path != root || len(file.Tags) != 0 || folder.FolderCount != 3 || folder.FileCount != 520 || len(folder.Entries) != 523 {
+		t.Fatalf("folder kind=%s, counts=%d/%d, rows=%d", file.Kind, folder.FolderCount, folder.FileCount, len(folder.Entries))
 	}
 	for i, entry := range folder.Entries {
 		want := fmt.Sprintf("item-%03d.txt", i-3)
@@ -157,33 +157,30 @@ func TestFolderPreviewFeedback(t *testing.T) {
 		"ui_file_preview_folder_empty": "empty", "ui_file_preview_folder_read_failed": "failed",
 	}}})
 	file := inspectPreviewFile(t.Context(), root, "", false)
-	if file.Kind != filePreviewFolder || len(file.Tags) != 0 || file.Folder.Error != "" || len(file.Folder.Entries) != 0 {
+	if file.Kind != filePreviewFolder || len(file.Tags) != 0 || len(file.Folder.Entries) != 0 {
 		t.Fatalf("empty folder = %+v", file)
 	}
-	for _, failed := range []bool{false, true} {
-		want := "empty"
-		if failed {
-			file.Folder.Error = "permission denied"
-			want = "failed"
-			if len(app.previews.folderPreviewTags(file.Folder)) != 0 {
-				t.Fatal("unreadable folder displayed counts")
-			}
-		}
-		view := app.previews.buildFolderPreview("test", file, defaultPalette(), 280, 180, 2).(woxwidget.Align)
-		message := view.Child
-		if !failed {
-			column, ok := view.Child.(woxwidget.Flex)
-			if !ok || column.Axis != woxwidget.Vertical || column.CrossAxisAlignment != woxwidget.CrossAxisCenter || len(column.Children) != 2 {
-				t.Fatalf("expected a centered icon above the message, got %#v", view.Child)
-			}
-			if icon, ok := column.Children[0].(woxwidget.Image); !ok || icon.Source == nil || icon.Width != 40 || icon.Height != 40 {
-				t.Fatalf("empty folder icon = %#v", column.Children[0])
-			}
-			message = column.Children[1]
-		}
-		if label, ok := message.(woxwidget.TextBlock); !ok || view.Horizontal != 0.5 || view.Vertical != 0.5 || label.Value != want || !label.Centered {
-			t.Fatalf("feedback = %+v, want %q", view, want)
-		}
+	view := app.previews.buildFolderPreview("test", file, defaultPalette(), 280, 180, 2).(woxwidget.Align)
+	column, ok := view.Child.(woxwidget.Flex)
+	if !ok || column.Axis != woxwidget.Vertical || column.CrossAxisAlignment != woxwidget.CrossAxisCenter || len(column.Children) != 2 {
+		t.Fatalf("expected a centered icon above the message, got %#v", view.Child)
+	}
+	if icon, ok := column.Children[0].(woxwidget.Image); !ok || icon.Source == nil || icon.Width != 40 || icon.Height != 40 {
+		t.Fatalf("empty folder icon = %#v", column.Children[0])
+	}
+	if label, ok := column.Children[1].(woxwidget.TextBlock); !ok || view.Horizontal != 0.5 || view.Vertical != 0.5 || label.Value != "empty" || !label.Centered {
+		t.Fatalf("empty folder feedback = %+v", view)
+	}
+
+	// A directory can disappear between Stat and ReadDir.
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "gone")
+	failure := inspectFolderPreview(t.Context(), path, info)
+	if failure.Kind != filePreviewError || failure.Path != path || failure.Text != "i18n:ui_file_preview_folder_read_failed" {
+		t.Fatalf("unreadable folder = %+v", failure)
 	}
 }
 

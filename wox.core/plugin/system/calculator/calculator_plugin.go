@@ -287,12 +287,11 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 			}
 		}
 
-		if len(results) == 0 {
-			results = append(results, plugin.QueryResult{
-				Title:   "i18n:plugin_calculator_input_expression",
-				Icon:    calculatorIcon,
-				Actions: []plugin.QueryResultAction{},
-			})
+		if len(results) == 0 && strings.TrimSpace(query.Search) == "" {
+			return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+				Title:    "i18n:plugin_calculator_input_expression",
+				SubTitle: "i18n:plugin_calculator_expression_example",
+			}}
 		}
 	}
 

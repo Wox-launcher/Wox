@@ -329,11 +329,35 @@ func (c *Plugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResp
 		return plugin.NewQueryResponse(c.querySelection(ctx, query))
 	}
 
+	commands, err := c.getAllCommands(ctx)
+	if err != nil {
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to load AI commands: %s", diagnostic.ErrorKind(err)))
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_ai_command_load_failed"}}
+	}
+	if len(commands) == 0 {
+		if strings.TrimSpace(query.Search) != "" {
+			return plugin.QueryResponse{}
+		}
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_ai_command_no_commands",
+			SubTitle: "i18n:plugin_ai_command_setup_hint",
+		}}
+	}
 	if query.Command == "" {
-		return plugin.NewQueryResponse(c.listAllCommands(ctx, query))
+		return plugin.NewQueryResponse(c.listAllCommands(query, commands))
 	}
 
-	return plugin.NewQueryResponse(c.queryCommand(ctx, query))
+	command, found := lo.Find(commands, func(item commandSetting) bool { return item.Command == query.Command })
+	if !found {
+		return plugin.QueryResponse{}
+	}
+	if strings.TrimSpace(command.Prompt) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_ai_command_empty_prompt"}}
+	}
+	if strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{Title: "i18n:plugin_ai_command_type_to_start"}}
+	}
+	return plugin.NewQueryResponse([]plugin.QueryResult{c.buildAICommandResult(ctx, command, query.Search)})
 }
 
 func (c *Plugin) buildAICommandConversations(command commandSetting, input string) []common.Conversation {
@@ -865,27 +889,7 @@ func (c *Plugin) querySelection(ctx context.Context, query plugin.Query) []plugi
 	return results
 }
 
-func (c *Plugin) listAllCommands(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	commands, commandsErr := c.getAllCommands(ctx)
-	if commandsErr != nil {
-		return []plugin.QueryResult{
-			{
-				Title:    "Failed to get ai commands",
-				SubTitle: commandsErr.Error(),
-				Icon:     aiCommandIcon,
-			},
-		}
-	}
-
-	if len(commands) == 0 {
-		return []plugin.QueryResult{
-			{
-				Title: "i18n:plugin_ai_command_no_commands",
-				Icon:  aiCommandIcon,
-			},
-		}
-	}
-
+func (c *Plugin) listAllCommands(query plugin.Query, commands []commandSetting) []plugin.QueryResult {
 	var results []plugin.QueryResult
 	for _, command := range commands {
 		results = append(results, plugin.QueryResult{
@@ -922,78 +926,28 @@ func (c *Plugin) getAllCommands(ctx context.Context) (commands []commandSetting,
 	return
 }
 
-func (c *Plugin) queryCommand(ctx context.Context, query plugin.Query) []plugin.QueryResult {
-	if query.Search == "" {
-		return []plugin.QueryResult{
-			{
-				Title: "i18n:plugin_ai_command_type_to_start",
-				Icon:  aiCommandIcon,
-			},
-		}
-	}
-
-	commands, commandsErr := c.getAllCommands(ctx)
-	if commandsErr != nil {
-		return []plugin.QueryResult{
-			{
-				Title:    "Failed to get ai commands",
-				SubTitle: commandsErr.Error(),
-				Icon:     aiCommandIcon,
-			},
-		}
-	}
-	if len(commands) == 0 {
-		return []plugin.QueryResult{
-			{
-				Title: "i18n:plugin_ai_command_no_commands",
-				Icon:  aiCommandIcon,
-			},
-		}
-	}
-
-	aiCommandSetting, commandExist := lo.Find(commands, func(tool commandSetting) bool {
-		return tool.Command == query.Command
-	})
-	if !commandExist {
-		return []plugin.QueryResult{
-			{
-				Title: "i18n:plugin_ai_command_not_found",
-				Icon:  aiCommandIcon,
-			},
-		}
-	}
-
-	if aiCommandSetting.Prompt == "" {
-		return []plugin.QueryResult{
-			{
-				Title: "i18n:plugin_ai_command_empty_prompt",
-				Icon:  aiCommandIcon,
-			},
-		}
-	}
-
-	conversations := c.buildAICommandConversations(aiCommandSetting, query.Search)
+// Both live queries and restored results use a configured command with a nonempty input.
+func (c *Plugin) buildAICommandResult(ctx context.Context, aiCommandSetting commandSetting, input string) plugin.QueryResult {
+	conversations := c.buildAICommandConversations(aiCommandSetting, input)
 	model := aiCommandSetting.AIModel()
 	chatModelLabel := fmt.Sprintf("%s - %s", model.ProviderName(), model.Name)
-	result := plugin.QueryResult{
+	return plugin.QueryResult{
 		Id:          uuid.NewString(),
 		Title:       fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_ai_command_chat_with"), aiCommandSetting.Name),
 		SubTitle:    chatModelLabel,
-		IdentityKey: aiCommandSetting.Command + "\x1f" + query.Search,
+		IdentityKey: aiCommandSetting.Command + "\x1f" + input,
 		// Behavior change: input AI command queries are now lazy. The preview shows
 		// the exact text that will be sent when the user chooses Run or Run And Paste,
 		// avoiding the previous expensive request on every query refresh.
 		Preview: plugin.WoxPreview{
 			PreviewType: plugin.WoxPreviewTypeText,
-			PreviewData: query.Search,
+			PreviewData: input,
 			PreviewTags: []plugin.WoxPreviewTag{{Label: chatModelLabel, Tooltip: "i18n:plugin_ai_command_model"}},
 		},
 		Icon:    aiCommandIcon,
 		Actions: c.buildAICommandActions(aiCommandSetting, conversations, chatModelLabel),
-		Restore: aiCommandRestore(aiCommandSetting.Command, query.Search),
+		Restore: aiCommandRestore(aiCommandSetting.Command, input),
 	}
-
-	return []plugin.QueryResult{result}
 }
 
 func aiCommandRestore(command string, search string) *plugin.QueryResultRestore {
@@ -1042,10 +996,9 @@ func (c *Plugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQ
 		}
 		return &result, nil
 	}
-	query := plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "ai", Command: command.Command, Search: search, RawQuery: "ai " + command.Command + " " + search}
-	results := c.queryCommand(ctx, query)
-	if len(results) == 0 {
-		return nil, fmt.Errorf("no result for ai command: %s", commandName)
+	if strings.TrimSpace(command.Prompt) == "" {
+		return nil, fmt.Errorf("empty prompt for ai command: %s", commandName)
 	}
-	return &results[0], nil
+	result := c.buildAICommandResult(ctx, command, search)
+	return &result, nil
 }

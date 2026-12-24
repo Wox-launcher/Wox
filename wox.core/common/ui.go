@@ -382,8 +382,19 @@ type ToastAction struct {
 	Action func(context.Context)
 }
 
+// ToastStatus selects a fallback icon for Core notifications without explicit artwork.
+type ToastStatus uint8
+
+const (
+	ToastStatusInfo ToastStatus = iota
+	ToastStatusSuccess
+	ToastStatusWarning
+	ToastStatusError
+)
+
 // ToastMsg describes an independent, transient notification.
 type ToastMsg struct {
+	Status         ToastStatus
 	Icon           string
 	Text           string
 	DisplaySeconds int // 0 uses the default toast duration.

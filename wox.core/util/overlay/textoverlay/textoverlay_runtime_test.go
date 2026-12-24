@@ -466,13 +466,11 @@ func TestTextOverlayIconTextGap(t *testing.T) {
 		want    float32
 	}{
 		{"default", Options{Message: "message"}, runtimeTextLeadingGap},
-		{"toast", Options{Message: "message", IconTextGap: 16}, textOverlayScaled(16)},
+		{"toast", Options{Message: "message", Toast: &ToastOptions{}}, textOverlayScaled(12)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			instance := &runtimeTextOverlay{
-				icon: &woxui.Image{}, options: tc.options,
-				layout: runtimeTextLayout{windowSize: woxui.Size{Width: 200, Height: 80}, contentSize: woxui.Size{Width: 180, Height: 60}, viewportHeight: 60, textWidth: 140},
-			}
+			instance := &runtimeTextOverlay{window: &woxui.Window{}, icon: &woxui.Image{}, options: tc.options}
+			instance.layout = instance.measure(instance.window, woxui.Rect{Width: 800, Height: 600})
 			found := false
 			walkTextOverlayWidget(instance.build(woxui.FrameInfo{Size: instance.layout.windowSize}), func(widget woxwidget.Widget) {
 				flex, ok := widget.(woxwidget.Flex)
@@ -481,7 +479,7 @@ func TestTextOverlayIconTextGap(t *testing.T) {
 				}
 				if _, ok := flex.Children[0].(woxwidget.Image); ok {
 					found = true
-					if flex.Gap != tc.want || textOverlayIconTextGap(tc.options) != tc.want {
+					if flex.Gap != tc.want {
 						t.Fatalf("icon gap = %v, want %v", flex.Gap, tc.want)
 					}
 				}
@@ -493,58 +491,153 @@ func TestTextOverlayIconTextGap(t *testing.T) {
 	}
 }
 
+// An exact fit must keep both buttons aligned. A narrower work area moves
+// the action under the text without taking space from the message.
 func TestToastInlineTextWidth(t *testing.T) {
-	minTextWidth := textOverlayScaled(200)
-	// Subtracting this reserved width from an exact fit rounds the remaining width down.
-	reservedWidth := float32(180.48999)
-	shortTitleWidth := float32(85.49)
+	instance := &runtimeTextOverlay{
+		window: &woxui.Window{}, icon: &woxui.Image{},
+		options: Options{Message: "x", Toast: &ToastOptions{ActionLabel: "Go"}},
+	}
+	area := woxui.Rect{X: -1280, Y: -200, Width: 1280, Height: 800}
+	normal := instance.measure(instance.window, area)
+	area.Width = normal.windowSize.Width
+	exact := instance.measure(instance.window, area)
+	if exact.toast.actionBelow || exact.textWidth != normal.textWidth {
+		t.Fatalf("exact fit changed row: %+v", exact)
+	}
+	area.Width--
+	narrow := instance.measure(instance.window, area)
+	if !narrow.toast.actionBelow || narrow.textWidth < exact.textWidth || narrow.windowSize.Width > area.Width {
+		t.Fatalf("narrow work area: %+v", narrow)
+	}
+}
+
+// The shared action and close hit targets stay centered on both kinds of short toast.
+func TestToastControlAlignment(t *testing.T) {
+	for _, title := range []string{"", "文件同步"} {
+		instance := &runtimeTextOverlay{window: &woxui.Window{}, options: Options{Message: "OK", Toast: &ToastOptions{Title: title, ActionLabel: "Open", CloseLabel: "关闭"}}}
+		instance.layout = instance.measure(instance.window, woxui.Rect{Width: 1200, Height: 800})
+		toast := instance.layout.toast
+		if toast.actionHeight != 24 || toast.actionPadding != 10 {
+			t.Fatalf("action height %v, horizontal padding %v", toast.actionHeight, toast.actionPadding)
+		}
+		field, ok := findTextOverlayMessageField(instance.build(woxui.FrameInfo{Size: instance.layout.windowSize}))
+		if !ok || field.TextAlignmentY != 0.5 || field.Padding.Top != field.Padding.Bottom || field.Height != field.LineHeight+field.Padding.Top+field.Padding.Bottom {
+			t.Fatalf("title %q: message is not centered within its line", title)
+		}
+		host := woxwidget.NewHost(instance.build)
+		host.Attach(instance.window)
+		t.Cleanup(host.Dispose)
+		for _, scale := range []float32{1, 1.5, 2} {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: instance.layout.windowSize, Scale: scale})
+			a, hasAction := host.BoundsForKey("toast-action")
+			c, hasClose := host.BoundsForKey("text-overlay-close")
+			if !hasAction || !hasClose || c.Height != woxcomponent.SettingsCompactControlHeight || a.Height != c.Height || a.Y != c.Y || a.X+a.Width > c.X {
+				t.Fatalf("title %q at scale %v: action %+v, close %+v", title, scale, a, c)
+			}
+		}
+	}
+}
+
+// The footer aligns with the entire message column, including any scrollbar gutter.
+func TestToastFooterAlignment(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		windowWidth float32
-		naturalText float32
-		wantWidth   float32
-		wantFits    bool
+		name, body string
+		icon       *woxui.Image
 	}{
-		{"room for long message to wrap", reservedWidth + minTextWidth, 500, minTextWidth, true},
-		{"too narrow for long message", reservedWidth + minTextWidth - 1, 500, 0, false},
-		{"fractional title fits exactly", reservedWidth + shortTitleWidth, shortTitleWidth, shortTitleWidth, true},
-		{"too narrow for short title", reservedWidth + shortTitleWidth - 1, shortTitleWidth, 0, false},
+		{"two lines", "a\nb", nil},
+		{"plugin", "a\nb", &woxui.Image{}},
+		{"scrolling", strings.Repeat("a\n", 80), &woxui.Image{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			width, fits := toastInlineTextWidth(tc.windowWidth, reservedWidth, tc.naturalText)
-			if width != tc.wantWidth || fits != tc.wantFits {
-				t.Fatalf("inline text width = %v, fits = %v, want %v, %v", width, fits, tc.wantWidth, tc.wantFits)
+			instance := &runtimeTextOverlay{
+				window: &woxui.Window{}, icon: tc.icon, scroll: woxwidget.NewScrollController(0),
+				options: Options{Message: tc.body, Toast: &ToastOptions{Title: "File", ActionLabel: "Open", CloseLabel: "Close"}},
+			}
+			instance.layout = instance.measure(instance.window, woxui.Rect{X: -1280, Y: -200, Width: 560, Height: 200})
+			size := instance.layout.windowSize
+			columnKey := woxwidget.Key("text-overlay-message")
+			if instance.layout.scrollable {
+				columnKey = "text-overlay-scroll"
+			}
+			host := woxwidget.NewHost(instance.build)
+			host.Attach(instance.window)
+			t.Cleanup(host.Dispose)
+			for _, scale := range []float32{1, 1.5, 2} {
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: size, Scale: scale})
+				a, hasAction := host.BoundsForKey("toast-action")
+				c, hasClose := host.BoundsForKey("text-overlay-close")
+				column, hasColumn := host.BoundsForKey(columnKey)
+				if !hasColumn || !hasAction || a.X+a.Width != column.X+column.Width || a.X+a.Width != c.X-8 {
+					t.Fatalf("scale %v: action %+v must align with %s %+v before close %+v", scale, a, columnKey, column, c)
+				}
+				if a.Y+a.Height != size.Height-12 || a.Height < woxcomponent.SettingsCompactControlHeight {
+					t.Fatalf("scale %v: action %+v, want bottom inset and compact hit area in %+v", scale, a, size)
+				}
+				if !hasClose || c.X+c.Width != size.Width-8 || c.Y != 8 || c.Y+c.Height > a.Y {
+					t.Fatalf("scale %v: close %+v, action %+v in %+v", scale, c, a, size)
+				}
 			}
 		})
+	}
+}
+
+// Scrolling applies to the full text column, including exceptionally tall plugin titles.
+func TestToastOverflowKeepsActionAndTextAccessible(t *testing.T) {
+	for _, tc := range []struct{ title, body string }{
+		{"文件同步", strings.Repeat("File received\n", 80) + "last"},
+		{strings.Repeat("title\n", 45), "last"},
+	} {
+		instance := &runtimeTextOverlay{window: &woxui.Window{}, scroll: woxwidget.NewScrollController(0),
+			options: Options{Message: tc.body, Toast: &ToastOptions{Title: tc.title, ActionLabel: "Open"}, Window: overlay.WindowOptions{MaxWidth: 560, MaxHeight: 200}},
+		}
+		for _, height := range []float32{800, 144} {
+			instance.layout = instance.measure(instance.window, woxui.Rect{Width: 320, Height: height})
+			l := instance.layout
+			if l.windowSize.Height != min(height, 200) || !l.scrollable || !l.toast.actionBelow || l.viewportHeight < l.toast.lineHeight {
+				t.Fatalf("overflow geometry: %+v", l)
+			}
+			root := instance.build(woxui.FrameInfo{Size: l.windowSize})
+			var scroller woxcomponent.ScrollViewProps
+			var outsideAction bool
+			walkTextOverlayWidget(root, func(child woxwidget.Widget) {
+				if state, ok := child.(woxwidget.Stateful); ok && state.Key == "text-overlay-scroll" {
+					scroller = state.Widget.(woxcomponent.ScrollViewProps)
+				}
+				if sem, ok := child.(woxwidget.Semantics); ok && sem.AutomationID == "toast-action" {
+					outsideAction = true
+				}
+			})
+			field, ok := findTextOverlayMessageField(scroller.Content)
+			if !ok || !field.ReadOnly || field.Value != tc.body || field.Width != scroller.ContentViewportWidth() || !outsideAction || scroller.ContentHeight < l.toast.title.Size.Height+field.Height {
+				t.Fatalf("scroll column lost content or covered the action: field=%v action=%v viewport=%v", ok, outsideAction, scroller.Height)
+			}
+		}
 	}
 }
 
 func TestToastBuildContainsOptionalTitleAndAction(t *testing.T) {
 	clicked := false
 	instance := &runtimeTextOverlay{
-		layout: runtimeTextLayout{
-			windowSize: woxui.Size{Width: 400, Height: 100}, contentSize: woxui.Size{Width: 364, Height: 76},
-			viewportHeight: 76, textWidth: 160, textLayout: woxwidget.TextBlockLayout{Size: woxui.Size{Width: 160, Height: 20}, LineHeight: 20},
-			toastTitleLayout: woxwidget.TextBlockLayout{Size: woxui.Size{Width: 160, Height: 20}, LineHeight: 20}, toastActionWidth: 100,
-		},
-		options: Options{Message: "message", ToastTitle: "title", ToastActionLabel: "open", OnToastAction: func() { clicked = true }},
+		window: &woxui.Window{}, options: Options{Message: "message", Toast: &ToastOptions{Title: "title", ActionLabel: "open", OnAction: func() { clicked = true }}},
 	}
+	instance.layout = instance.measure(instance.window, woxui.Rect{Width: 800, Height: 600})
 	root := instance.build(woxui.FrameInfo{Size: instance.layout.windowSize})
 	field, ok := findTextOverlayMessageField(root)
 	foreground := overlay.CurrentThemeChrome().Foreground
 	secondary := foreground
-	secondary.A = uint8(uint16(secondary.A) * 2 / 3)
-	if !ok || field.TextColor != secondary {
+	secondary.A = uint8(uint16(secondary.A) * 3 / 4)
+	if !ok || field.TextColor != secondary || field.Style.Size != woxcomponent.SettingsSecondaryFontSize {
 		t.Fatalf("titled toast message color = %+v, want secondary %+v", field.TextColor, secondary)
 	}
 	hasTitle, hasAction, hasActionGap := false, false, false
 	walkTextOverlayWidget(root, func(child woxwidget.Widget) {
 		if text, ok := child.(woxwidget.TextBlock); ok && text.Value == "title" {
-			hasTitle = true
+			hasTitle = text.Style.Size == woxcomponent.SettingsLabelFontSize && text.Style.Weight == woxui.FontWeightSemibold
 		}
 		if row, ok := child.(woxwidget.Flex); ok && row.Axis == woxwidget.Horizontal && len(row.Children) == 2 {
 			if button, ok := row.Children[1].(woxwidget.Semantics); ok && button.AutomationID == "toast-action" {
-				hasActionGap = row.Gap == textOverlayScaled(runtimeToastActionGap)
+				hasActionGap = row.Gap == textOverlayScaled(12)
 			}
 		}
 		if button, ok := child.(woxwidget.Semantics); ok && button.AutomationID == "toast-action" {
@@ -557,29 +650,29 @@ func TestToastBuildContainsOptionalTitleAndAction(t *testing.T) {
 	if !hasTitle || !hasAction || !hasActionGap || !clicked {
 		t.Fatalf("title=%v action=%v action gap=%v clicked=%v", hasTitle, hasAction, hasActionGap, clicked)
 	}
-	instance.options.ToastTitle = ""
+	instance.options.Toast.Title = ""
+	instance.layout = instance.measure(instance.window, woxui.Rect{Width: 800, Height: 600})
 	root = instance.build(woxui.FrameInfo{Size: instance.layout.windowSize})
 	field, ok = findTextOverlayMessageField(root)
-	if !ok || field.TextColor != foreground {
+	if !ok || field.TextColor != foreground || field.Style.Size != woxcomponent.SettingsLabelFontSize {
 		t.Fatalf("untitled toast message color = %+v, want foreground %+v", field.TextColor, foreground)
 	}
 }
 
-func TestToastMessageUsesSecondaryColorInLightAndDarkThemes(t *testing.T) {
+// Light material needs full foreground contrast. Dark detail remains subdued.
+func TestToastDetailContrast(t *testing.T) {
 	defer overlay.SetThemeProvider(nil)
 	for _, theme := range []common.Theme{
 		{OverlayBackgroundColor: "#181818", OverlayFontColor: "#ffffff"},
-		{OverlayBackgroundColor: "#f5f5f5", OverlayFontColor: "#000000"},
+		{OverlayBackgroundColor: "#c8caca", OverlayFontColor: "#454545"},
 	} {
 		overlay.SetThemeProvider(func() common.Theme { return theme })
-		instance := &runtimeTextOverlay{
-			layout:  runtimeTextLayout{windowSize: woxui.Size{Width: 200, Height: 80}, contentSize: woxui.Size{Width: 180, Height: 60}, viewportHeight: 60, textWidth: 160, textLayout: woxwidget.TextBlockLayout{Size: woxui.Size{Width: 160, Height: 20}, LineHeight: 20}},
-			options: Options{Message: "message", ToastTitle: "title"},
-		}
+		instance := &runtimeTextOverlay{window: &woxui.Window{}, options: Options{Message: "detail", Toast: &ToastOptions{Title: "title"}}}
+		instance.layout = instance.measure(instance.window, woxui.Rect{Width: 800, Height: 600})
 		field, ok := findTextOverlayMessageField(instance.build(woxui.FrameInfo{Size: instance.layout.windowSize}))
-		foreground := overlay.CurrentThemeChrome().Foreground
-		if !ok || field.TextColor.R != foreground.R || field.TextColor.G != foreground.G || field.TextColor.B != foreground.B || field.TextColor.A >= foreground.A {
-			t.Fatalf("message color %+v is not a subdued theme foreground %+v", field.TextColor, foreground)
+		chrome := overlay.CurrentThemeChrome()
+		if !ok || (chrome.Light && field.TextColor != chrome.Foreground) || (!chrome.Light && field.TextColor.A >= chrome.Foreground.A) {
+			t.Fatalf("detail color %+v for %+v", field.TextColor, chrome)
 		}
 	}
 }

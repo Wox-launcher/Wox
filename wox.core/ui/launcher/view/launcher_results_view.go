@@ -424,6 +424,57 @@ func LauncherResultsView(props LauncherResultsProps) woxwidget.Widget {
 	})
 }
 
+// LauncherEmptyState carries the two text roles shared by list and grid queries.
+type LauncherEmptyState struct {
+	Title, SubTitle string
+}
+
+// Height returns the logical height at normal density. Loading never requests a resize.
+func (state LauncherEmptyState) Height() float32 {
+	if state.Title == "" {
+		return 0
+	}
+	if state.SubTitle == "" {
+		return 44
+	}
+	return 72
+}
+
+// LauncherResultsMessage keeps feedback out of the result selection and action models.
+func LauncherResultsMessage(state LauncherEmptyState, complete bool, width, height float32, theme woxcomponent.Theme) woxwidget.Widget {
+	s := theme.Controls.Scaled
+	var body woxwidget.Widget = woxwidget.Container{Width: width, Height: height}
+	if state.Title == "" || height < s(36) || width <= s(32) {
+		return WrapLauncherResultsStatus(complete, body)
+	}
+	text := woxwidget.TextBlock{
+		Value: state.Title, Width: width - s(32), Centered: true, MaxLines: 2,
+		Style: woxui.TextStyle{Size: s(woxcomponent.ResultSubtitleFontSize)}, LineHeight: s(18), Color: theme.ResultSubtitle,
+	}
+	var content woxwidget.Widget = text
+	if state.SubTitle != "" && height >= s(42) {
+		subtitle := text
+		subtitle.Value = state.SubTitle
+		if height < s(60) {
+			subtitle.MaxLines = 1
+		}
+		text.Style = woxui.TextStyle{Size: s(woxcomponent.ResultTitleFontSize), Weight: woxcomponent.ResultTitleFontWeight}
+		text.LineHeight, text.MaxLines, text.Color = s(20), 1, theme.ResultTitle
+		content = woxwidget.Flex{
+			Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Gap: s(4), Children: []woxwidget.Widget{text, subtitle},
+		}
+	}
+	body = woxwidget.Align{
+		Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5,
+		Child: woxwidget.Semantics{
+			AutomationID: "launcher.results.message", Role: woxui.AccessibilityRoleText, Label: state.Title, Description: state.SubTitle,
+			ReadOnly: true, LiveRegion: woxui.AccessibilityLiveRegionPolite, Child: content,
+		},
+	}
+	return WrapLauncherResultsStatus(complete, body)
+}
+
 // WrapLauncherResultsStatus exposes query completion on every result surface, including grid and preview-only chat.
 func WrapLauncherResultsStatus(complete bool, child woxwidget.Widget) woxwidget.Widget {
 	state := "loading"

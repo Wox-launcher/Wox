@@ -25,8 +25,6 @@ type PreviewImageProps struct {
 	Width        float32
 	Height       float32
 	Image        *woxui.Image
-	Message      string
-	MessageColor woxui.Color
 	LoadingColor woxui.Color
 	LoadingLabel string
 	EnlargeLabel string
@@ -53,12 +51,6 @@ type previewImageFrame struct {
 // PreviewImage builds a centered image preview with wheel and pinch zoom.
 func PreviewImage(props PreviewImageProps) woxwidget.Widget {
 	if props.Image == nil {
-		if message := strings.TrimSpace(props.Message); message != "" {
-			return woxwidget.Container{
-				Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(24),
-				Child: woxwidget.TextBlock{Value: message, Width: max(float32(0), props.Width-48), Height: max(float32(0), props.Height-48), Style: woxui.TextStyle{Size: 13}, Color: props.MessageColor},
-			}
-		}
 		if strings.TrimSpace(props.LoadingLabel) != "" {
 			return woxwidget.Align{
 				Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,

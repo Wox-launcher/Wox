@@ -314,6 +314,20 @@ func (a *App) releaseViewportImage(source woxImage, size int) {
 	a.imageStore.releaseViewportImageKey(key)
 }
 
+// retryPreviewImage evicts just the failed request. Rebuilding the pinned
+// preview starts one new fetch through the regular image pipeline.
+func (a *imageStore) retryPreviewImage(key string) {
+	a.imageMu.Lock()
+	if a.imageErrors[key] == "" || !a.imageViewportPinned(key) {
+		a.imageMu.Unlock()
+		return
+	}
+	a.removeImageLocked(key)
+	a.imagesRevision.Add(1)
+	a.imageMu.Unlock()
+	a.invalidateAllWindows()
+}
+
 // releaseViewportImageKey uses the original appearance key and immediately retires oversized inactive images.
 func (a *imageStore) releaseViewportImageKey(key string) {
 	a.imageMu.Lock()

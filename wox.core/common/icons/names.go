@@ -147,6 +147,8 @@ const (
 	StatusRunning          = "status.running"
 	StatusLoading          = "status.loading"
 	StatusInstalled        = "status.installed"
+	StatusSuccess          = "status.success"
+	StatusError            = "status.error"
 	StatusWarning          = "status.warning"
 	StatusImagePlaceholder = "status.image-placeholder"
 

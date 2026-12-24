@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"wox/common"
 	"wox/plugin"
 	"wox/ui/desktopwidget"
 	woxui "wox/ui/runtime"
@@ -65,6 +66,7 @@ func (a *App) bindDesktopWidgets() {
 		},
 		ShowToast: func(message string) {
 			notifier.ShowToastAsync(a.lifecycleCtx, notifier.Toast{
+				Status:         common.ToastStatusError,
 				Message:        message,
 				DisplaySeconds: 8,
 			})

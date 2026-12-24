@@ -3,6 +3,7 @@ package launcher
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,7 +73,7 @@ type filePreviewContent struct {
 func (a *filePreviewController) filePreviewFor(path string) filePreviewContent {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return filePreviewContent{Kind: filePreviewError, Text: "File preview path is empty"}
+		return filePreviewContent{Kind: filePreviewError, Text: "i18n:ui_file_preview_missing"}
 	}
 	if strings.HasPrefix(strings.ToLower(path), "http://") || strings.HasPrefix(strings.ToLower(path), "https://") {
 		return filePreviewContent{Kind: filePreviewInfo, Text: path}
@@ -194,6 +195,18 @@ func (a *filePreviewController) openSelectedFile(path string) {
 	})
 }
 
+// retryFilePreview rechecks the file without opting a replacement document into manual loading.
+func (a *filePreviewController) retryFilePreview(path string) {
+	if a.isDestroyed() || !a.isSelected(path) || a.filePreviews[path].Kind != filePreviewError {
+		return
+	}
+	// A completed request stays registered for the query lifetime, including failures.
+	delete(a.fileRequests, path)
+	delete(a.filePreviews, path)
+	a.startFilePreviewLoad(path, strings.ToLower(filepath.Ext(path)), false)
+	a.invalidate()
+}
+
 // requestManualFilePreview loads a deferred preview after the user asks for the full contents.
 func (a *filePreviewController) requestManualFilePreview(path string) {
 	if a.isDestroyed() {
@@ -256,11 +269,23 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 	}
 }
 
+// Cache a translation key instead of repeating the path from the preview tags in an OS error.
+func filePreviewFailure(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "i18n:ui_file_preview_missing"
+	case errors.Is(err, os.ErrPermission):
+		return "i18n:ui_file_preview_denied"
+	default:
+		return "i18n:ui_file_preview_read_failed"
+	}
+}
+
 // inspectPreviewFile reads metadata first and only opens content within the preview budget.
 func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad bool) filePreviewContent {
 	info, err := os.Stat(path)
 	if err != nil {
-		return filePreviewContent{Kind: filePreviewError, Text: fmt.Sprintf("Unable to inspect file:\n%s\n\n%v", path, err)}
+		return filePreviewContent{Kind: filePreviewError, Text: filePreviewFailure(err), Path: path}
 	}
 	if info.IsDir() {
 		return inspectFolderPreview(ctx, path, info)
@@ -287,14 +312,14 @@ func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad b
 	file, err := os.Open(path)
 	if err != nil {
 		base.Kind = filePreviewError
-		base.Text = fmt.Sprintf("Unable to open file:\n%s\n\n%v", path, err)
+		base.Text = filePreviewFailure(err)
 		return base
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxFilePreviewDisplayBytes+1))
 	if err != nil {
 		base.Kind = filePreviewError
-		base.Text = fmt.Sprintf("Unable to read file:\n%s\n\n%v", path, err)
+		base.Text = filePreviewFailure(err)
 		return base
 	}
 	truncated := len(data) > maxFilePreviewDisplayBytes

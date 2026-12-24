@@ -27,7 +27,6 @@ import (
 	"runtime"
 	"strings"
 	"wox/common"
-	"wox/common/icons"
 	"wox/i18n"
 	"wox/plugin"
 	"wox/resource"
@@ -385,6 +384,7 @@ func run() {
 	}
 	if incident, ok := supervisor.GetManager().TakePendingCrashIncident(); ok {
 		ui.GetUIManager().SetStartupToast(common.ToastMsg{
+			Status:         common.ToastStatusWarning,
 			Text:           i18n.GetI18nManager().TranslateWox(ctx, "ui_previous_crash_github_issue"),
 			DisplaySeconds: 60,
 			Action: &common.ToastAction{Name: "i18n:ui_toolbar_view_crash_report", Action: func(actionCtx context.Context) {
@@ -397,12 +397,13 @@ func run() {
 	if result, ok := supervisor.TakeTaskResult(); ok && result.Type == supervisor.TaskRestore {
 		if result.OK {
 			ui.GetUIManager().SetStartupToast(common.ToastMsg{
-				Icon:           icons.Get(icons.StatusInstalled).String(),
+				Status:         common.ToastStatusSuccess,
 				Text:           i18n.GetI18nManager().TranslateWox(ctx, "ui_data_backup_restore_restarted"),
 				DisplaySeconds: 5,
 			})
 		} else {
 			ui.GetUIManager().SetStartupToast(common.ToastMsg{
+				Status:         common.ToastStatusError,
 				Text:           fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "ui_data_backup_restore_failed"), result.Error),
 				DisplaySeconds: 8,
 				Action: &common.ToastAction{Name: "i18n:ui_toolbar_copy_error", Action: func(actionCtx context.Context) {

@@ -33,7 +33,6 @@ type PreviewListProps struct {
 	// instead of Items. Only rows in or near the viewport are requested.
 	Count     int
 	ItemAt    func(int) PreviewListItem
-	Error     string
 	Empty     string
 	EmptyIcon string // Optional monochrome catalog icon above the empty message.
 	Theme     woxcomponent.Theme
@@ -47,17 +46,14 @@ func PreviewList(props PreviewListProps) woxwidget.Widget {
 	if props.ItemAt != nil {
 		count = props.Count
 	}
-	if count == 0 || props.Error != "" {
-		text, color := props.Empty, props.Theme.ResultSubtitle
-		if props.Error != "" {
-			text, color = props.Error, props.Theme.ErrorText
-		}
-		label := woxwidget.TextBlock{Value: text, Style: woxui.TextStyle{Size: s(13)}, Color: color,
+	if count == 0 {
+		color := props.Theme.ResultSubtitle
+		label := woxwidget.TextBlock{Value: props.Empty, Style: woxui.TextStyle{Size: s(13)}, Color: color,
 			Width: max(0, props.Width-s(24)), MinLineHeight: s(18), Centered: true, AlignmentY: 0.5}
 		center := woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5, Child: label}
 		size, gap := s(40), s(8)
 		// Give a wrapped message priority over the decorative icon in short panes.
-		if props.Error == "" && props.EmptyIcon != "" && label.Width >= size && props.Height >= size+gap+2*label.MinLineHeight {
+		if props.EmptyIcon != "" && label.Width >= size && props.Height >= size+gap+2*label.MinLineHeight {
 			icon := woxcomponent.IconGlyph(props.EmptyIcon, size, previewColorWithOpacity(color, 0.65))
 			center.Child = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
 				Children: []woxwidget.Widget{icon, label}}

@@ -25,7 +25,7 @@ const chatHistorySidebarWidth = float32(240)
 func (a *App) buildChatPreview(result queryResult, preview queryPreview, palette uiPalette, width, height, imageScale float32, showHeader bool) woxwidget.Widget {
 	snapshot, err := a.chat.chatPreviewSnapshotFor(result, preview)
 	if err != nil {
-		return previewview.PreviewError(fmt.Sprintf("Invalid chat preview: %v", err), width, height, palette.componentTheme())
+		return a.unavailablePreview(palette, width, height)
 	}
 	return a.buildChatPreviewFromSnapshot(snapshot, palette, width, height, imageScale, showHeader, true)
 }

@@ -2,6 +2,8 @@ package icons
 
 import "wox/common"
 
+var successCheck = common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#21BF4B"/><path fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="m7 12.3 3.1 3.1L17.2 8.3"/></svg>`)
+
 var defaultMiscIcons = map[string]common.WoxImage{
 	ResultMultipleFiles: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
 <defs>
@@ -51,7 +53,9 @@ var defaultMiscIcons = map[string]common.WoxImage{
 	StatusPlaying:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22c55e"/><path fill="#fff" d="M10 7v8.55A3.5 3.5 0 1 0 12 18V9h4V7z"/></svg>`),
 	StatusRunning:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#22c55e"/></svg>`),
 	StatusLoading:          common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#5da3ef" d="M12 2a10 10 0 1 0 10 10h-3a7 7 0 1 1-7-7z"/><circle cx="12" cy="12" r="3" fill="#dbeafe"/></svg>`),
-	StatusInstalled:        common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#21BF4B"/><path fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="m7 12.3 3.1 3.1L17.2 8.3"/></svg>`),
+	StatusInstalled:        successCheck,
+	StatusSuccess:          successCheck,
+	StatusError:            common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#DC4545"/><path fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" d="M8.5 8.5l7 7m0-7-7 7"/></svg>`),
 	// Same circle-exclamation as ActionError. A fixed amber stroke keeps a failed
 	// doctor row readable as a warning on both light and dark launcher surfaces.
 	// The shared action glyph follows the row label and would match ordinary text.

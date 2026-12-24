@@ -36,6 +36,9 @@ func (p queryPreview) equalContent(other queryPreview) bool {
 		maps.Equal(p.PreviewProperties, other.PreviewProperties)
 }
 
+// previewUnavailable identifies a failed deferred request without interpreting plugin text as a translation key.
+const previewUnavailable plugin.WoxPreviewType = "unavailable"
+
 // resolvePreview keeps the local fallback visible until the selected remote preview is ready.
 func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPreview {
 	if preview.PreviewType != "remote" {
@@ -43,7 +46,7 @@ func (a *remotePreviewController) resolvePreview(preview queryPreview) queryPrev
 	}
 	key := strings.TrimSpace(preview.PreviewData)
 	if key == "" {
-		return queryPreview{PreviewType: "text", PreviewData: "Remote preview path is empty"}
+		return queryPreview{PreviewType: previewUnavailable, PreviewTags: preview.PreviewTags}
 	}
 	if resolved, ok := a.remotePreviews[key]; ok {
 		return normalizePreviewMetadata(resolved)
@@ -92,11 +95,10 @@ func (a *remotePreviewController) loadRemotePreview(path string, fallback queryP
 		}
 	}
 	if err != nil {
-		message := fallback.FallbackText
-		if message == "" {
-			message = fmt.Sprintf("Unable to load preview: %v", err)
+		resolved = queryPreview{PreviewType: previewUnavailable, PreviewTags: fallback.PreviewTags}
+		if fallback.FallbackText != "" {
+			resolved.PreviewType, resolved.PreviewData = "text", fallback.FallbackText
 		}
-		resolved = queryPreview{PreviewType: "text", PreviewData: message, PreviewTags: fallback.PreviewTags}
 	}
 	if err := a.runOnUI("apply remote preview", func() {
 		if a.isDestroyed() {

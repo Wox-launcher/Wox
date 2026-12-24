@@ -84,6 +84,13 @@ func TestFileSearchRecentQueryHonorsFolderRefinement(t *testing.T) {
 	if len(response.Results) != 1 || response.Results[0].SubTitle != folderPath {
 		t.Fatalf("folder-filtered recent results = %#v", response.Results)
 	}
+	restoreRecentFilesFn(t, []recentfiles.File{{Path: filePath}})
+	miss := (&FileSearchPlugin{api: fileSearchToolbarTestAPI{}}).Query(t.Context(), plugin.Query{
+		Type: plugin.QueryTypeInput, TriggerKeyword: "f", Refinements: map[string]string{fileSearchTypeRefinementKey: fileSearchTypeRefinementFolder},
+	})
+	if len(miss.Results) != 0 || miss.EmptyState != nil || len(miss.Refinements) != 1 {
+		t.Fatalf("filter miss should keep refinements and default feedback: %+v", miss)
+	}
 }
 
 func TestFileSearchResultTailsMarksRecentFiles(t *testing.T) {
@@ -150,7 +157,16 @@ func TestFileSearchRecentFallbackPolicy(t *testing.T) {
 			if usedFallback != (runtime.GOOS == "darwin" && tc.fallback) {
 				t.Fatalf("unexpected fallback policy: %v", api.messages)
 			}
-			if !tc.fallback && len(response.Results) != 1 {
+			if tc.fallback {
+				want := "i18n:plugin_file_recent_empty"
+				if tc.err != nil {
+					want = "i18n:plugin_file_recent_unavailable"
+				}
+				if len(response.Results) != 0 || len(response.Refinements) != 1 || response.EmptyState == nil || response.EmptyState.Title != want {
+					t.Fatalf("recent files feedback = %+v, want %s", response, want)
+				}
+			}
+			if !tc.fallback && (len(response.Results) != 1 || response.EmptyState != nil) {
 				t.Fatalf("system recents lost: %#v", response.Results)
 			}
 		})

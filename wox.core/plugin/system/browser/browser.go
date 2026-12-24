@@ -289,6 +289,12 @@ func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.Qu
 	c.tabsMu.RLock()
 	tabs := append([]browserTab(nil), c.openedTabs...)
 	c.tabsMu.RUnlock()
+	if !query.IsGlobalQuery() && len(tabs) == 0 && strings.TrimSpace(query.Search) == "" {
+		return plugin.QueryResponse{EmptyState: &plugin.QueryEmptyState{
+			Title:    "i18n:plugin_browser_no_tabs",
+			SubTitle: "i18n:plugin_browser_no_tabs_hint",
+		}}
+	}
 
 	for _, tab := range tabs {
 		isTitleMatched, titleScore := plugin.IsStringMatchScore(ctx, tab.Title, query.Search)

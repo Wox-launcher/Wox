@@ -763,7 +763,9 @@ func (m *Manager) showCapsLockPermissionToast(ctx context.Context) {
 // notifyResultHotkeyRegistrationFailure links the warning to the relevant settings table.
 func (m *Manager) notifyResultHotkeyRegistrationFailure(ctx context.Context) {
 	m.ui.ShowToast(ctx, common.ToastMsg{
-		Text: i18n.GetI18nManager().TranslateWox(ctx, "plugin_manager_result_hotkey_registration_failed"), DisplaySeconds: 5,
+		Status:         common.ToastStatusWarning,
+		Text:           i18n.GetI18nManager().TranslateWox(ctx, "plugin_manager_result_hotkey_registration_failed"),
+		DisplaySeconds: 5,
 		Action: &common.ToastAction{Name: "i18n:ui_toolbar_open_result_hotkeys", Action: func(ctx context.Context) {
 			m.ui.OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/hotkeys", Param: "ResultBindings"})
 		}},

@@ -72,7 +72,7 @@ func (a *App) requirementPreviewProps(result queryResult, preview queryPreview, 
 	props := a.queryFormProps(requirementFormID, palette, width, height)
 	form, err := a.requirements.requirementFormSnapshotFor(result, preview)
 	if err != nil {
-		props.FatalError = err.Error()
+		props.FatalError = a.language.translate("i18n:ui_preview_unavailable")
 		return props
 	}
 	props.Title, props.Message = form.title, form.message

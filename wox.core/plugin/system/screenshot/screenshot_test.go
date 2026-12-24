@@ -342,3 +342,20 @@ func (api *screenshotSceneTestAPI) ShowToastMsg(ctx context.Context, option plug
 	api.Notify(ctx, option.Message)
 	return plugin.ShowToastMsgResult{Success: true}
 }
+
+// History guidance is passive and must never compete with the capture command.
+func TestScreenshotEmptyHistory(t *testing.T) {
+	p, _, _, _ := newScreenshotStorageTestPlugin(t)
+	empty := p.Query(t.Context(), plugin.Query{})
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.Title != "i18n:plugin_screenshot_history_empty_title" || empty.EmptyState.SubTitle != "i18n:plugin_screenshot_history_empty_subtitle" {
+		t.Fatalf("unexpected history feedback: %+v", empty)
+	}
+	search := p.Query(t.Context(), plugin.Query{Search: "none"})
+	if len(search.Results) != 0 || search.EmptyState != nil {
+		t.Fatal("a search should use the default no-match message")
+	}
+	capture := p.Query(t.Context(), plugin.Query{Command: screenshotCommandNew})
+	if len(capture.Results) != 1 || capture.EmptyState != nil {
+		t.Fatal("missing capture action")
+	}
+}

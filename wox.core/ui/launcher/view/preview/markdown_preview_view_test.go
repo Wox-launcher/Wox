@@ -1,6 +1,8 @@
 package preview
 
 import (
+	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +80,39 @@ func TestMarkdownPreviewViewReusesBoundaryAcrossScrollFrames(t *testing.T) {
 	runFrame(6)
 	if services.work.BoundaryBuilds != 1 {
 		t.Fatalf("document change work = %+v, want 1 build", services.work)
+	}
+}
+
+// TestMarkdownPreviewScroll keeps bottom-anchored previews scrollable and resets a new document to the top.
+func TestMarkdownPreviewScroll(t *testing.T) {
+	props := MarkdownPreviewProps{ID: "first", Document: woxcomponent.ParseMarkdown(strings.Repeat("A paragraph.\n\n", 60)), Width: 320, Height: 200, InitialOffset: math.MaxFloat32}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return MarkdownPreviewView(props) })
+	defer host.Dispose()
+	host.AttachServices(&previewWorkHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, PixelSize: woxui.PixelSize{Width: 480, Height: 300}, Scale: 1.5}
+	offset := func() float32 {
+		t.Helper()
+		// The shared scroller publishes measured content geometry after its first frame.
+		for range 2 {
+			host.Frame(&woxui.DisplayList{}, frame)
+		}
+		rect, ok := host.BoundsForKey(woxwidget.Key("markdown-content-" + props.ID))
+		if !ok {
+			t.Fatal("missing markdown content")
+		}
+		return 20 - rect.Y
+	}
+	bottom := offset()
+	if bottom <= 0 {
+		t.Fatalf("initial offset=%v, want bottom", bottom)
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: 160, Y: 100}, Scroll: woxui.Point{Y: 20}})
+	if moved := offset(); moved >= bottom || moved <= 0 {
+		t.Fatalf("wheel moved from %v to %v", bottom, moved)
+	}
+	props.ID = "second"
+	props.InitialOffset = 0
+	if got := offset(); got != 0 {
+		t.Fatalf("new document inherited offset %v", got)
 	}
 }
