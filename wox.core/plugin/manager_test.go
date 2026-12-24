@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/gif"
@@ -742,6 +743,16 @@ func TestShouldHidePreviewForGlobalQueryStillHidesFilePreview(t *testing.T) {
 
 	assert.True(t, shouldHidePreviewForGlobalQuery(globalQuery, preview))
 	assert.False(t, shouldHidePreviewForGlobalQuery(Query{Type: QueryTypeInput, TriggerKeyword: "f"}, preview))
+}
+
+// TestListPreviewDefersFileIcons guards against synchronous native lookups during result normalization.
+func TestListPreviewDefersFileIcons(t *testing.T) {
+	icon := common.NewWoxImageFileIcon(filepath.Join(t.TempDir(), "cloud", "recording.mp4"))
+	data := WoxPreviewListData{Items: []WoxPreviewListItem{{Title: "recording.mp4", Icon: &icon}}}
+	raw, err := json.Marshal(data)
+	require.NoError(t, err)
+	preview := (&Manager{}).normalizeListPreviewData(context.Background(), &Instance{}, WoxPreview{PreviewType: WoxPreviewTypeList, PreviewData: string(raw)})
+	require.JSONEq(t, string(raw), preview.PreviewData)
 }
 
 func TestApplyDefaultSelectionPreviewFillsEmptySDKPreview(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 type formFieldCallbacks struct {
 	idPrefix          string
 	labelWidth        float32
+	stacked           bool
 	settingsLayout    bool
 	alignHotkeyRight  bool
 	hotkeyError       string
@@ -352,6 +353,7 @@ func (a *App) buildFormHotkey(fields formFieldsSnapshot, callbacks formFieldCall
 func (a *App) buildFormChoice(fields formFieldsSnapshot, callbacks formFieldCallbacks, palette woxcomponent.ControlTheme, index int, definition formDefinition, width, height float32, checked bool, selectedLabel string, selectedIcon *woxui.Image) woxwidget.Widget {
 	if definition.Type == "checkbox" {
 		return launcherview.FormSwitchField(launcherview.FormSwitchFieldProps{
+			Stacked: callbacks.stacked, Window: a.formFieldNativeWindow(callbacks.idPrefix),
 			ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
 			Error: callbacks.fieldErrors[definition.Value.Key], Width: width, Height: height, LabelWidth: callbacks.labelWidth, Checked: checked, Theme: palette,
 			OnOpenLink: callbacks.openLink,
@@ -362,6 +364,7 @@ func (a *App) buildFormChoice(fields formFieldsSnapshot, callbacks formFieldCall
 		})
 	}
 	props := launcherview.FormSelectFieldProps{
+		Stacked: callbacks.stacked, Window: a.formFieldNativeWindow(callbacks.idPrefix),
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), Description: a.language.translate(definition.Value.Tooltip),
 		Error: callbacks.fieldErrors[definition.Value.Key], Value: selectedLabel, Leading: selectedIcon,
 		Width: width, Height: height, LabelWidth: callbacks.labelWidth, Focused: fields.active && fields.focused == index, Theme: palette,
@@ -402,7 +405,8 @@ func (a *App) buildFormTextbox(fields formFieldsSnapshot, callbacks formFieldCal
 		labelIcon, hasLabelIcon = callbacks.labelIcon(index)
 	}
 	return launcherview.FormTextField(launcherview.FormTextFieldProps{
-		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
+		Stacked: callbacks.stacked,
+		ID:      fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
 		Error: callbacks.fieldErrors[definition.Value.Key], Width: width, Height: height, LabelWidth: callbacks.labelWidth,
 		State: state, Controller: controller, Focused: focused, Protected: definition.Type == "password", MaxLines: maxLines,
 		Window: a.formFieldNativeWindow(callbacks.idPrefix), Theme: palette, OnBrowse: onBrowse, BrowseLabel: a.language.translate("i18n:ui_runtime_browse"),

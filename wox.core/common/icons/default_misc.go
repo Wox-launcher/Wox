@@ -3,6 +3,17 @@ package icons
 import "wox/common"
 
 var defaultMiscIcons = map[string]common.WoxImage{
+	ResultMultipleFiles: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+<defs>
+<linearGradient id="sheet" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#E1E8F4"/></linearGradient>
+</defs>
+<rect x="6" y="9" width="27" height="33" rx="4" transform="rotate(-16 19 25)" fill="#3478E8"/>
+<rect x="10" y="6" width="27" height="35" rx="4" transform="rotate(-8 23 23)" fill="#76CEFF"/>
+<path d="M20 4h14l10 10v25a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4Z" fill="url(#sheet)" stroke="#61718D" stroke-opacity=".35"/>
+<path d="M34 4v7a3 3 0 0 0 3 3h7Z" fill="#B7C6DF"/>
+<path d="M23 23h14M23 30h10" stroke="#6993CC" stroke-width="3" stroke-linecap="round"/>
+</svg>`),
+
 	// Official LM Studio icon uses its sRGB fallback because the renderer does not support Display P3.
 	// Source: https://lmstudio.ai/brand
 	BrandLMStudio: common.NewWoxImageSvg(`<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">

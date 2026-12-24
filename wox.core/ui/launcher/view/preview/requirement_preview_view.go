@@ -1,7 +1,6 @@
 package preview
 
 import (
-	"fmt"
 	"strings"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -17,9 +16,10 @@ type RequirementPreviewProps struct {
 	FatalError     string
 	Title          string
 	Message        string
-	PluginName     string
+	EmptyMessage   string
 	Error          string
 	SaveLabel      string
+	SaveHotkey     string
 	Saving         bool
 	Rows           []woxwidget.Widget
 	KeepVisibleKey woxwidget.Key
@@ -28,43 +28,61 @@ type RequirementPreviewProps struct {
 	Window         *woxui.Window
 }
 
-// RequirementPreviewView builds the compact plugin configuration surface.
+func (props RequirementPreviewProps) padding() woxwidget.Insets {
+	scale := props.Theme.Controls.Scaled
+	return woxwidget.Insets{Left: scale(20), Right: scale(20), Top: scale(16), Bottom: scale(8)}
+}
+
+// ContentWidth keeps the Markdown wrap width and input frames aligned with the viewport.
+func (props RequirementPreviewProps) ContentWidth() float32 {
+	padding := props.padding()
+	return max(0, props.Width-padding.Left-padding.Right)
+}
+
+// body keeps even a long plugin-provided introduction reachable in short windows.
+func (props RequirementPreviewProps) body() woxwidget.Widget {
+	theme := props.Theme.Controls
+	width := props.ContentWidth()
+	header := []woxwidget.Widget{woxwidget.TextBlock{
+		Value: props.Title, Width: width, MinLineHeight: theme.Scaled(24), AlignmentY: 0.5,
+		Style: woxui.TextStyle{Size: theme.Scaled(16), Weight: woxui.FontWeightSemibold}, Color: theme.BodyText,
+	}}
+	if strings.TrimSpace(props.Message) != "" {
+		header = append(header, woxwidget.Constrained{MinHeight: theme.Scaled(20),
+			Child: woxcomponent.WoxFormHelp("requirement-form-message", props.Message, width, theme, props.Window, props.OnOpenLink)})
+	}
+	rows := []woxwidget.Widget{woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: header}}
+	if len(props.Rows) == 0 {
+		rows = append(rows, woxwidget.TextBlock{Value: props.EmptyMessage, Width: width, MinLineHeight: theme.Scaled(18),
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary})
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: append(rows, props.Rows...)}
+}
+
+// PreferredHeight measures at the final logical width. Reserve one feedback line so
+// a validation failure can appear without moving the window or its save action.
+func (props RequirementPreviewProps) PreferredHeight() float32 {
+	padding := props.padding()
+	body := woxwidget.MeasureStateless(props.Window, props.body(), props.ContentWidth())
+	return padding.Top + body.Height + props.Theme.Controls.Scaled(32) + props.Theme.Controls.Scaled(editorPreviewFooterHeight) + padding.Bottom
+}
+
+// RequirementPreviewView pins the primary action outside the scrollable instructions and fields.
 func RequirementPreviewView(props RequirementPreviewProps) woxwidget.Widget {
 	if props.FatalError != "" {
 		return previewError(props.FatalError, props.Width, props.Height, props.Theme)
 	}
-	innerWidth := max(float32(0), props.Width-36)
-	titleHeight := float32(28)
-	messageHeight := float32(42)
-	saveLabel := props.SaveLabel
-	variant := woxcomponent.ButtonPrimary
-	if props.Saving {
-		saveLabel += "…"
-		variant = woxcomponent.ButtonSelected
-	}
-	messageTheme := props.Theme
-	messageTheme.PreviewText = props.Theme.ResultSubtitle
-	beforeBody := []woxwidget.Widget{
-		woxwidget.Container{Width: innerWidth, Height: titleHeight, Child: woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: 18, Weight: woxui.FontWeightSemibold}, Color: props.Theme.PreviewText}},
-		woxwidget.Container{Width: innerWidth, Height: messageHeight, Child: requirementPreviewMessage(props.Message, innerWidth, messageTheme, props.Window, props.OnOpenLink)},
-	}
+	theme := props.Theme.Controls
 	return editorPreviewShell(editorPreviewShellProps{
-		Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: 18, Top: 14, Right: 18, Bottom: 14}, Theme: props.Theme,
-		BeforeBody: beforeBody, BeforeBodyHeight: titleHeight + messageHeight, MinimumBodyHeight: 48,
-		Rows: props.Rows, EmptyMessage: fmt.Sprintf("No editable settings were provided for %s.", props.PluginName),
+		Width: props.Width, Height: props.Height, Padding: props.padding(), Theme: props.Theme,
+		Body: props.body(), MinimumBodyHeight: 1,
 		ScrollID: "requirement-form-scroll", KeepVisibleKey: props.KeepVisibleKey,
 		Error: props.Error, ShowError: strings.TrimSpace(props.Error) != "",
-		SaveButton: woxcomponent.ButtonProps{ID: "requirement-form-save", Label: saveLabel, Variant: variant, OnTap: props.OnSubmit, Theme: props.Theme.Controls},
-	})
-}
-
-// requirementPreviewMessage renders setup guidance as Markdown so plugin tips can use links and emphasis.
-func requirementPreviewMessage(message string, width float32, theme woxcomponent.Theme, window *woxui.Window, onOpenLink func(string)) woxwidget.Widget {
-	if strings.TrimSpace(message) == "" {
-		return woxwidget.Painter{}
-	}
-	return woxcomponent.WoxMarkdown(woxcomponent.MarkdownProps{
-		ID: "requirement-form-message", Document: woxcomponent.ParseMarkdown(message), Width: width,
-		FontSize: 12, BlockGap: 4, ExcludeLinkFocus: true, Theme: theme.Controls, Window: window, OnOpenLink: onOpenLink,
+		SaveButton: woxcomponent.ButtonProps{
+			ID: "requirement-form-save", Label: props.SaveLabel, Hotkey: props.SaveHotkey,
+			Variant: woxcomponent.ButtonPrimary, Disabled: props.Saving || len(props.Rows) == 0,
+			FontSize: woxcomponent.ButtonFontSize, Height: theme.Scaled(woxcomponent.SettingsControlHeight),
+			OnTap: props.OnSubmit, Theme: theme,
+		},
 	})
 }

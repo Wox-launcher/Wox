@@ -8,6 +8,8 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+const editorPreviewFooterHeight = float32(48)
+
 // editorPreviewShellProps contains the shared scrolling, error, and save-footer state for preview editors.
 type editorPreviewShellProps struct {
 	Width             float32
@@ -17,8 +19,7 @@ type editorPreviewShellProps struct {
 	BeforeBody        []woxwidget.Widget
 	BeforeBodyHeight  float32
 	MinimumBodyHeight float32
-	Rows              []woxwidget.Widget
-	EmptyMessage      string
+	Body              woxwidget.Widget
 	ScrollID          string
 	KeepVisibleKey    woxwidget.Key
 	Error             string
@@ -28,25 +29,17 @@ type editorPreviewShellProps struct {
 
 // editorPreviewShell builds the common viewport, error line, and trailing save action.
 func editorPreviewShell(props editorPreviewShellProps) woxwidget.Widget {
-	const footerHeight = float32(48)
+	footerHeight := props.Theme.Controls.Scaled(editorPreviewFooterHeight)
 	innerWidth := max(float32(0), props.Width-props.Padding.Left-props.Padding.Right)
 	innerHeight := max(float32(0), props.Height-props.Padding.Top-props.Padding.Bottom)
 	errorHeight := float32(0)
 	if props.ShowError {
-		errorHeight = 30
+		errorHeight = props.Theme.Controls.Scaled(30)
 	}
 	bodyHeight := max(props.MinimumBodyHeight, innerHeight-props.BeforeBodyHeight-footerHeight-errorHeight)
-	var body woxwidget.Widget
-	if len(props.Rows) == 0 && props.EmptyMessage != "" {
-		body = woxwidget.Container{Width: innerWidth, Height: bodyHeight, Padding: woxwidget.Insets{Top: 12}, Child: woxwidget.Text{
-			Value: props.EmptyMessage, Style: woxui.TextStyle{Size: 12}, Color: props.Theme.ResultSubtitle,
-		}}
-	} else {
-		body = woxwidget.ScrollView{
-			Key: woxwidget.Key(props.ScrollID), ID: props.ScrollID, Width: innerWidth, Height: bodyHeight,
-			KeepVisibleKey: props.KeepVisibleKey,
-			Child:          woxwidget.Flex{Axis: woxwidget.Vertical, Children: props.Rows},
-		}
+	body := woxwidget.ScrollView{
+		Key: woxwidget.Key(props.ScrollID), ID: props.ScrollID, Width: innerWidth, Height: bodyHeight,
+		KeepVisibleKey: props.KeepVisibleKey, Child: props.Body,
 	}
 	button := woxcomponent.WoxButton(props.SaveButton)
 	footer := woxwidget.Align{Width: innerWidth, Height: footerHeight, Horizontal: 1, Vertical: 0.5, Child: button}
@@ -57,7 +50,7 @@ func editorPreviewShell(props editorPreviewShellProps) woxwidget.Widget {
 		children = append(children, woxwidget.Container{Width: innerWidth, Height: errorHeight, Padding: woxwidget.Insets{Top: 7}, Child: woxwidget.Semantics{
 			AutomationID: editorPreviewErrorID(props.ScrollID), Role: woxui.AccessibilityRoleText, Label: props.Error, Value: props.Error,
 			LiveRegion: woxui.AccessibilityLiveRegionPolite,
-			Child:      woxwidget.Text{Value: props.Error, Style: woxui.TextStyle{Size: 11}, Color: props.Theme.ErrorText},
+			Child:      woxwidget.Text{Value: props.Error, Style: woxui.TextStyle{Size: props.Theme.Controls.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.ErrorText},
 		}})
 	}
 	children = append(children, footer)

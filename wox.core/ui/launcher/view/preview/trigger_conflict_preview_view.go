@@ -57,7 +57,7 @@ func TriggerConflictPreviewView(props TriggerConflictPreviewProps) woxwidget.Wid
 	return editorPreviewShell(editorPreviewShellProps{
 		Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: 18, Top: 14, Right: 18, Bottom: 14}, Theme: props.Theme,
 		BeforeBody: beforeBody, BeforeBodyHeight: titleHeight + messageHeight, MinimumBodyHeight: 56,
-		Rows: props.Rows, ScrollID: "trigger-conflict-scroll", KeepVisibleKey: props.KeepVisibleKey,
+		Body: woxwidget.Flex{Axis: woxwidget.Vertical, Children: props.Rows}, ScrollID: "trigger-conflict-scroll", KeepVisibleKey: props.KeepVisibleKey,
 		Error: props.Error, ShowError: props.Error != "",
 		SaveButton: woxcomponent.ButtonProps{ID: "trigger-conflict-save", Label: saveLabel, Variant: variant, OnTap: props.OnSubmit, Theme: props.Theme.Controls},
 	})

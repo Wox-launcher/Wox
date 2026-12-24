@@ -21,6 +21,7 @@ const (
 	PluginBookmark      = "plugin.bookmark"
 	PluginClipboard     = "plugin.clipboard"
 	PluginIndicator     = "plugin.indicator"
+	PluginHotkeys       = "plugin.hotkeys"
 	PluginQueryHistory  = "plugin.query-history"
 	PluginTheme         = "plugin.theme"
 	PluginUrl           = "plugin.url"
@@ -83,6 +84,7 @@ const (
 	ActionUnpin                = "action.unpin"
 	ActionRevertRanking        = "action.revert-ranking"
 	ActionQueryAlias           = "action.query-alias"
+	ActionResultAlias          = "action.result-alias"
 	ActionHotkey               = "action.hotkey"
 	ActionOpenContainingFolder = "action.open-containing-folder"
 	ActionContextMenu          = "action.context-menu"
@@ -124,6 +126,9 @@ const (
 	ActionSkipPrevious         = "action.skip-previous"
 	ActionPaste                = "action.paste"
 	ActionAdd                  = "action.add"
+
+	// Result identities retain their artwork independently of action glyphs.
+	ResultMultipleFiles = "result.multiple-files"
 
 	// Chat catalog marks retain color alongside plugin identities.
 	ChatSelectFile   = "chat.select-file"

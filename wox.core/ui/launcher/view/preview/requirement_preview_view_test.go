@@ -15,16 +15,11 @@ func TestRequirementPreviewMessageRendersMarkdownLinks(t *testing.T) {
 		Message: "Create an app at [Spotify Dashboard](https://developer.spotify.com/dashboard).",
 		Theme:   woxcomponent.Theme{}, OnOpenLink: func(target string) { opened = target },
 	})
-	root := view.(woxwidget.Container)
-	column := root.Child.(woxwidget.Flex)
-	message := column.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
-	paragraph := message.Children[0].(woxwidget.Wrap)
-	for _, child := range paragraph.Children {
-		if link, ok := child.(woxwidget.Semantics); ok && link.Role == woxui.AccessibilityRoleLink {
-			_ = link.OnAction(woxui.AccessibilityActionActivate, "")
-			break
-		}
+	link, ok := findSemanticsByAutomationID(view, "requirement-form-message-link-1")
+	if !ok || link.Role != woxui.AccessibilityRoleLink {
+		t.Fatal("missing setup link")
 	}
+	_ = link.OnAction(woxui.AccessibilityActionActivate, "")
 	if opened != "https://developer.spotify.com/dashboard" {
 		t.Fatalf("opened link = %q, want the requirement message target", opened)
 	}
@@ -50,6 +45,7 @@ func TestRequirementPreviewExposesSaveError(t *testing.T) {
 
 // findSemanticsByAutomationID walks a preview widget tree for one stable automation node.
 func findSemanticsByAutomationID(widget woxwidget.Widget, automationID string) (woxwidget.Semantics, bool) {
+	var children []woxwidget.Widget
 	switch node := widget.(type) {
 	case woxwidget.Semantics:
 		if node.AutomationID == automationID {
@@ -60,6 +56,8 @@ func findSemanticsByAutomationID(widget woxwidget.Widget, automationID string) (
 		return findSemanticsByAutomationID(node.Child, automationID)
 	case woxwidget.Container:
 		return findSemanticsByAutomationID(node.Child, automationID)
+	case woxwidget.Constrained:
+		return findSemanticsByAutomationID(node.Child, automationID)
 	case woxwidget.Expanded:
 		return findSemanticsByAutomationID(node.Child, automationID)
 	case woxwidget.Align:
@@ -67,10 +65,13 @@ func findSemanticsByAutomationID(widget woxwidget.Widget, automationID string) (
 	case woxwidget.ScrollView:
 		return findSemanticsByAutomationID(node.Child, automationID)
 	case woxwidget.Flex:
-		for _, child := range node.Children {
-			if found, ok := findSemanticsByAutomationID(child, automationID); ok {
-				return found, true
-			}
+		children = node.Children
+	case woxwidget.Wrap:
+		children = node.Children
+	}
+	for _, child := range children {
+		if found, ok := findSemanticsByAutomationID(child, automationID); ok {
+			return found, true
 		}
 	}
 	return woxwidget.Semantics{}, false

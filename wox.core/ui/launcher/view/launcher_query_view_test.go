@@ -911,3 +911,35 @@ func TestOfflineIndicatorViewTriggersOpenAndHover(t *testing.T) {
 		t.Fatal("hover callback was not triggered")
 	}
 }
+
+// A summary should fit next to the icon at the active density or cede all of its width.
+func TestLauncherQuerySummary(t *testing.T) {
+	theme := woxcomponent.Theme{QueryText: woxui.Color{A: 200}}
+	services := &queryPointerHostServices{}
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		label := "128 个快捷键"
+		summary, width := LauncherQuerySummary(services, label, theme, density, 400)
+		semantics := summary.(woxwidget.Semantics)
+		text := semantics.Child.(woxwidget.Text)
+		if text.Style.Size != scaledLauncherSize(12, density) || text.Value != label || text.Color.A == 0 || text.Color.A >= theme.QueryText.A || semantics.Label != label {
+			t.Fatalf("summary at %v = %+v", density, semantics)
+		}
+		if hidden, used := LauncherQuerySummary(services, label, theme, density, width-1); hidden != nil || used != 0 {
+			t.Fatalf("narrow summary = %+v, width %v", hidden, used)
+		}
+		header := LauncherHeaderView(LauncherHeaderProps{Width: 600, Height: 60, QueryBoxHeight: 60, QueryWidth: 300, QueryHint: woxwidget.Container{}, Summary: summary, Icon: &woxui.Image{}, DensityScale: density})
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return header })
+		t.Cleanup(host.Dispose)
+		host.AttachServices(services)
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 60}, PixelSize: woxui.PixelSize{Width: 1200, Height: 120}, Scale: 2})
+		var bounds woxui.Rect
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "launcher.query.summary" {
+				bounds = node.Bounds
+			}
+		}
+		if bounds.Width != width || bounds.Y+bounds.Height/2 != 30 || bounds.X+width > 600-scaledLauncherSize(49, density) {
+			t.Fatalf("unexpected query summary bounds at %v: %+v", density, bounds)
+		}
+	}
+}

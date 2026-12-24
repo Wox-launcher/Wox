@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"wox/plugin"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -25,7 +26,7 @@ type previewSectionKey struct {
 	Window                                         *woxui.Window
 	LanguageRevision, ImageRevision                uint64
 
-	// Eager previews can change independently of the plugin payload.
+	// Settings and live previews can change independently of the plugin payload.
 	SettingsRevision                      uint64
 	ControllerSignature                   string
 	FileKind                              filePreviewKind
@@ -36,11 +37,12 @@ type previewSectionKey struct {
 	WebViewFullscreen, TerminalFullscreen bool
 }
 
-// previewSectionProps contains either a prepared native/interactive child or the
-// complete input to the deferred text builder. The language revision owns the table.
+// Deferred previews use immutable snapshots. The search payload, settings and
+// language revisions in Key cover the filtered bindings and their translations.
 type previewSectionProps struct {
 	Key          previewSectionKey
 	Tags         []previewTag
+	Hotkeys      *previewview.HotkeyOverview    `boundary:"stable"`
 	Translations map[string]string              `boundary:"stable"`
 	OnTagHover   func(bool, string, woxui.Rect) `boundary:"stable"`
 	Child        woxwidget.Widget               `boundary:"stable"`
@@ -73,9 +75,16 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 		Tags: resolved.PreviewTags,
 	}
 	switch resolved.PreviewType {
-	case "text", "ai_stream", "url":
+	case "text", "ai_stream", "url", plugin.WoxPreviewTypeHotkeyOverview:
 		props.Translations = translations
 		props.OnTagHover = a.previews.setPreviewTooltip
+		if resolved.PreviewType == plugin.WoxPreviewTypeHotkeyOverview {
+			props.Key.SettingsRevision = a.generalSettings.appliedRevision
+			props.Hotkeys = snapshot.hotkeyOverview
+			if props.Hotkeys == nil {
+				props.Hotkeys = a.prepareHotkeyOverview(resolved.PreviewData)
+			}
+		}
 	default:
 		props.Key.ImageRevision = a.imageStore.imagesRevision.Load()
 		props.Key.WebViewFullscreen = snapshot.webViewFullscreen
@@ -90,8 +99,6 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 func (a *App) preparePreviewState(props *previewSectionProps) {
 	key := &props.Key
 	switch key.Kind {
-	case "hotkey_overview":
-		key.SettingsRevision = a.generalSettings.appliedRevision
 	case "query_requirement_settings":
 		if form := a.requirements.requirementForm; form != nil {
 			key.ControllerSignature = launcherSectionSignature(snapshotRequirementFormLocked(form, a.aiSettings.ModelsError()))
@@ -147,9 +154,17 @@ func buildPreviewSectionChild(props previewSectionProps) woxwidget.Widget {
 	case "url":
 		value = "URL preview\n\n" + key.Data + "\n\nThe embedded browser surface will be attached through the platform preview host."
 	}
+	if props.Hotkeys != nil {
+		theme.Controls.DensityScale = key.Density.scale
+	}
 	layout := previewview.ResolvePreviewLayout(key.Width, key.Height, len(tags) > 0, theme, key.FullBleed)
 	var body woxwidget.Widget
-	if key.Kind == "text" {
+	if props.Hotkeys != nil {
+		body = previewview.HotkeyOverviewPreviewView(previewview.HotkeyOverviewPreviewProps{
+			HotkeyOverview: *props.Hotkeys, ID: scrollKey, Window: key.Window, Theme: theme,
+			Width: layout.BodyWidth, Height: layout.BodyHeight,
+		})
+	} else if key.Kind == "text" {
 		body = buildTextPreviewWithDensity(key.Window, scrollKey, value, key.ScrollPosition, key.Palette, layout.BodyWidth, layout.BodyHeight, key.Density)
 	} else {
 		if strings.TrimSpace(value) == "" {

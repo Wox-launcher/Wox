@@ -268,7 +268,7 @@ func (m *Manager) newResultBindingActions(ctx context.Context, pluginInstance *I
 		setAliasAction: QueryResultAction{
 			Id:                     systemActionSetResultAliasID,
 			Name:                   "i18n:plugin_manager_set_result_alias",
-			Icon:                   icons.Get(icons.ActionQueryAlias),
+			Icon:                   icons.Get(icons.ActionResultAlias),
 			Type:                   QueryResultActionTypeForm,
 			IsSystemAction:         true,
 			PreventHideAfterAction: true,

@@ -141,7 +141,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		if err != nil {
 			return content(fmt.Sprintf("Invalid list preview data: %v", err), errorText)
 		}
-		return a.previews.buildListPreview(data, palette, width, height)
+		return a.previews.buildListPreview(scrollKey, data, palette, width, height, imageScale)
 	case "plugin_detail":
 		data, err := decodeStructuredPreview[pluginDetailPreviewData](preview.PreviewData)
 		if err != nil {
@@ -154,12 +154,6 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 			return content(fmt.Sprintf("Invalid AI stream preview: %v", err), errorText)
 		}
 		return content(formatAIStreamPreview(data), palette.previewText)
-	case "hotkey_overview":
-		data, err := decodeStructuredPreview[hotkeyOverviewPreviewData](preview.PreviewData)
-		if err != nil {
-			data = hotkeyOverviewPreviewData{}
-		}
-		return a.buildHotkeyOverviewPreview(data, palette, width, height)
 	case "url":
 		return content("URL preview\n\n"+preview.PreviewData+"\n\nThe embedded browser surface will be attached through the platform preview host.", palette.previewText)
 	case "webview":
@@ -515,15 +509,19 @@ func (a *previewController) buildLargeFilePreview(file filePreviewContent, palet
 		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "modified", Label: tr("i18n:ui_file_preview_property_modified"), Value: date})
 	}
 	if location := filepath.Dir(file.Path); location != "." {
-		display := location
-		if runtime.GOOS != "windows" {
-			if home, err := os.UserHomeDir(); err == nil && (location == home || strings.HasPrefix(location, home+"/")) {
-				display = "~" + strings.TrimPrefix(location, home)
-			}
-		}
-		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "location", Label: tr("i18n:ui_file_preview_property_location"), Value: display, Tooltip: location})
+		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "location", Label: tr("i18n:ui_file_preview_property_location"), Value: previewLocation(location), Tooltip: location})
 	}
 	return previewview.LargeFilePreviewView(props)
+}
+
+// previewLocation shortens a whole home directory prefix while retaining the original path for hover.
+func previewLocation(location string) string {
+	if runtime.GOOS != "windows" {
+		if home, err := os.UserHomeDir(); err == nil && (location == home || strings.HasPrefix(location, home+"/")) {
+			return "~" + strings.TrimPrefix(location, home)
+		}
+	}
+	return location
 }
 
 // buildFolderPreview maps inspected directory metadata into the dedicated folder preview.
@@ -741,23 +739,62 @@ func (a *previewController) openPreviewImageOverlay(image woxImage) {
 	})
 }
 
-func (a *previewController) buildListPreview(data previewListData, palette uiPalette, width, height float32) woxwidget.Widget {
-	items := make([]previewview.PreviewListItem, 0, len(data.Items))
-	for index, item := range data.Items {
-		tail := ""
-		if len(item.Tails) > 0 {
-			tail = item.Tails[0].Text
-		}
-		var icon = (*woxui.Image)(nil)
-		loading := item.Icon != nil && isLoadingIcon(*item.Icon)
-		if item.Icon != nil && !loading {
-			icon = a.imageFor(*item.Icon)
-		}
-		items = append(items, previewview.PreviewListItem{
-			Title: item.Title, Subtitle: item.Subtitle, Tail: tail, Icon: icon, Loading: loading, FallbackColor: resultColors[index%len(resultColors)],
-		})
+// buildListPreview defers native icon requests until the scroller lays out a row.
+func (a *previewController) buildListPreview(scrollKey string, data previewListData, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	theme := palette.componentTheme()
+	size := physicalImageSize(int(theme.Controls.Scaled(previewview.PreviewListIconSize)), imageScale)
+	props := previewview.PreviewListProps{
+		ID: scrollKey, Width: width, Height: height, Theme: theme, OnTooltip: a.setPreviewTooltip,
+		Items: a.listPreviewItems(data, size),
 	}
-	return previewview.PreviewList(previewview.PreviewListProps{Width: width, Height: height, Items: items, Theme: palette.componentTheme()})
+	if len(props.Items) == 0 {
+		props.Empty = a.language.translate("i18n:ui_no_data")
+	}
+	return previewview.PreviewList(props)
+}
+
+// listPreviewItems groups only file identities. Repeated plugin status messages
+// and custom labels using a file icon must remain attached to their own rows.
+func (a *previewController) listPreviewItems(data previewListData, size int) []previewview.PreviewListItem {
+	items := make([]previewview.PreviewListItem, 0, len(data.Items)+1)
+	sharedDirectory := len(data.Items) > 1
+	for _, item := range data.Items {
+		row := previewview.PreviewListItem{Title: item.Title, Subtitle: item.Subtitle}
+		if len(item.Tails) > 0 {
+			row.Tail = item.Tails[0].Text
+		}
+		if item.Icon != nil && item.Icon.ImageType != "" {
+			source := *item.Icon
+			row.Loading = isLoadingIcon(source)
+			if source.ImageType == common.WoxImageTypeFileIcon && filepath.Base(source.ImageData) == item.Title && filepath.Dir(source.ImageData) == item.Subtitle {
+				row.FilePath = source.ImageData
+				row.Subtitle = previewLocation(item.Subtitle)
+			}
+			if !row.Loading {
+				row.Icon = func() *woxui.Image {
+					icon := a.imageForSize(source, size)
+					if icon == nil && source.ImageType == common.WoxImageTypeFileIcon {
+						return a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
+					}
+					return icon
+				}
+			}
+		}
+		sharedDirectory = sharedDirectory && row.FilePath != "" && item.Subtitle == data.Items[0].Subtitle
+		items = append(items, row)
+	}
+	if sharedDirectory {
+		directory := data.Items[0].Subtitle
+		header := previewview.PreviewListItem{
+			Heading: true, Title: items[0].Subtitle, FilePath: directory,
+			Icon: func() *woxui.Image { return a.imageForSize(fromCoreImage(icons.Get(icons.ControlFolderOpen)), size) },
+		}
+		for i := range items {
+			items[i].Subtitle = ""
+		}
+		items = append([]previewview.PreviewListItem{header}, items...)
+	}
+	return items
 }
 
 func (a *previewController) previewTags(tags []previewTag) []previewview.PreviewTag {

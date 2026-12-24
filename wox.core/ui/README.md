@@ -266,10 +266,12 @@ the row. Grid cells ignore those fields. Unchanged patches leave revisions intac
 Preview boundaries compare resolved content, tags and layout inputs directly.
 Immutable text is reused across frames, including remote responses that arrive
 without a row update. A file cache publication gives new content its own revision.
-The shortcut overview also tracks the applied settings revision.
+The shortcut overview shares one filtered snapshot with the query count. Its
+preview tracks the applied settings revision as well as the query and language.
 Only the initial scroll anchor belongs to the preview inputs. The retained
-scroll view owns subsequent user scrolling. Text, URL and AI stream previews
-build on cache misses. Native and interactive children still prepare each frame.
+scroll view owns subsequent user scrolling. Text, URL, AI stream and shortcut
+overview previews build on cache misses. Native and interactive children still
+prepare each frame.
 
 Settings and other secondary pages are low-frequency surfaces and do not require per-field incremental rendering. Full-page or full-window refreshes are acceptable there; do not add fine-grained boundaries solely for those pages unless profiling demonstrates a user-visible performance problem. Shared widgets must remain correct in every window, but Launcher is the optimization target.
 

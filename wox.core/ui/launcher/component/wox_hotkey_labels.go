@@ -44,6 +44,15 @@ func platformKeycapLabel(label string) string {
 	}
 }
 
+// KeycapText returns the displayed chord in binding order for matching searches by symbol.
+func KeycapText(labels []string) string {
+	var chord strings.Builder
+	for _, label := range labels {
+		chord.WriteString(platformKeycapLabel(label))
+	}
+	return chord.String()
+}
+
 // InlineHotkeyLabel keeps the spoken shortcut intact while presenting a compact Mac chord.
 func InlineHotkeyLabel(shortcut string) string {
 	if runtime.GOOS != "darwin" || shortcut == "" {

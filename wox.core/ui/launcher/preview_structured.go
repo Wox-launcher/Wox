@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"wox/common/icons"
@@ -302,15 +303,17 @@ func formatAIStreamPreview(data aiStreamPreviewData) string {
 	return strings.Join(parts, "\n\n\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\n\n")
 }
 
-// buildHotkeyOverviewPreview prepares the live settings and built-in shortcuts for the pure preview view.
-func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette uiPalette, width, height float32) woxwidget.Widget {
+// prepareHotkeyOverview shares one filtered set of live bindings between the query and preview.
+func (a *App) prepareHotkeyOverview(raw string) *previewview.HotkeyOverview {
+	data, _ := decodeStructuredPreview[hotkeyOverviewPreviewData](raw)
 	settings := a.generalSettings.Data()
-	entry := func(shortcut, action, scope, source, detail string, keyboard bool) previewview.HotkeyOverviewPreviewEntry {
-		labels := []string{strings.TrimSpace(shortcut)}
-		if keyboard {
-			labels = formatHotkeyLabels(shortcut)
+	entry := func(shortcut, action, source, detail string) previewview.HotkeyOverviewPreviewEntry {
+		shortcut = strings.TrimSpace(shortcut)
+		labels := formatHotkeyLabels(shortcut)
+		if len(labels) == 0 && shortcut != "" {
+			labels = []string{shortcut}
 		}
-		return previewview.HotkeyOverviewPreviewEntry{RawShortcut: strings.TrimSpace(shortcut), Labels: labels, Action: action, Detail: detail, Scope: scope, Source: source}
+		return previewview.HotkeyOverviewPreviewEntry{RawShortcut: shortcut, Labels: labels, Action: action, Detail: detail, Source: source}
 	}
 	globalScope := a.language.translate("i18n:ui_hotkey_overview_global")
 	windowScope := a.language.translate("i18n:ui_hotkey_overview_window")
@@ -321,39 +324,39 @@ func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette
 	userSource := a.language.translate("i18n:ui_hotkey_overview_source_user")
 	launcherEntries := make([]previewview.HotkeyOverviewPreviewEntry, 0, 8)
 	if hotkey := a.previewToggleHotkey(); hotkey != "" {
-		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_preview_toggle"), launcherScope, settingSource, "", true))
+		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_preview_toggle"), settingSource, ""))
 	}
 	launcherEntries = append(launcherEntries,
-		entry(a.actionPanelHotkey(), a.language.translate("i18n:ui_hotkey_overview_more_actions"), launcherScope, settingSource, "", true),
-		entry(a.refinementHotkey(), a.language.translate("i18n:ui_hotkey_overview_filters"), launcherScope, settingSource, "", true),
-		entry(primaryHotkey("u"), a.language.translate("i18n:ui_hotkey_overview_attention"), launcherScope, builtinSource, "", true),
+		entry(a.actionPanelHotkey(), a.language.translate("i18n:ui_hotkey_overview_more_actions"), settingSource, ""),
+		entry(a.refinementHotkey(), a.language.translate("i18n:ui_hotkey_overview_filters"), settingSource, ""),
+		entry(primaryHotkey("u"), a.language.translate("i18n:ui_hotkey_overview_attention"), builtinSource, ""),
 	)
 	if hotkey := a.clearQueryHotkey(); hotkey != "" {
-		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_clear_query"), launcherScope, settingSource, "", true))
+		launcherEntries = append(launcherEntries, entry(hotkey, a.language.translate("i18n:ui_hotkey_overview_clear_query"), settingSource, ""))
 	}
 	for _, nav := range activeNavigationBindings(navigationBindingConfigFromSettings(settings), runtime.GOOS) {
-		launcherEntries = append(launcherEntries, entry(nav.hotkey, a.language.translate(nav.labelKey), launcherScope, settingSource, "", true))
+		launcherEntries = append(launcherEntries, entry(nav.hotkey, a.language.translate(nav.labelKey), settingSource, ""))
 	}
 	sections := []previewview.HotkeyOverviewPreviewSection{
 		{Title: globalScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
-			entry(settings.MainHotkey, a.language.translate("i18n:ui_hotkey_overview_open_wox"), globalScope, settingSource, "", true),
-			entry(settings.SelectionHotkey, a.language.translate("i18n:ui_hotkey_overview_search_selection"), globalScope, settingSource, "", true),
+			entry(settings.MainHotkey, a.language.translate("i18n:ui_hotkey_overview_open_wox"), settingSource, ""),
+			entry(settings.SelectionHotkey, a.language.translate("i18n:ui_hotkey_overview_search_selection"), settingSource, ""),
 		}},
 		{Title: windowScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
-			entry(primaryHotkey(","), a.language.translate("i18n:ui_hotkey_overview_open_settings"), windowScope, builtinSource, "", true),
-			entry(primaryHotkey("w"), a.language.translate("i18n:ui_hotkey_overview_close_window"), windowScope, builtinSource, a.language.translate("i18n:ui_hotkey_overview_close_window_detail"), true),
+			entry(primaryHotkey(","), a.language.translate("i18n:ui_hotkey_overview_open_settings"), builtinSource, ""),
+			entry(primaryHotkey("w"), a.language.translate("i18n:ui_hotkey_overview_close_window"), builtinSource, a.language.translate("i18n:ui_hotkey_overview_close_window_detail")),
 		}},
 		{Title: launcherScope, Entries: launcherEntries},
 		{Title: previewScope, Entries: []previewview.HotkeyOverviewPreviewEntry{
-			entry(primaryHotkey("b"), a.language.translate("i18n:ui_hotkey_overview_preview_fullscreen"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("shift+f"), a.language.translate("i18n:ui_hotkey_overview_preview_search"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("l"), a.language.translate("i18n:ui_hotkey_overview_file_preview_load"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("r"), a.language.translate("i18n:ui_hotkey_overview_webview_refresh"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("["), a.language.translate("i18n:ui_hotkey_overview_webview_back"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("]"), a.language.translate("i18n:ui_hotkey_overview_webview_forward"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("o"), a.language.translate("i18n:ui_hotkey_overview_webview_open_in_browser"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("h"), a.language.translate("i18n:ui_hotkey_overview_webview_hide_page"), previewScope, builtinSource, "", true),
-			entry(primaryHotkey("w"), a.language.translate("i18n:ui_hotkey_overview_webview_close_page"), previewScope, builtinSource, "", true),
+			entry(primaryHotkey("b"), a.language.translate("i18n:ui_hotkey_overview_preview_fullscreen"), builtinSource, ""),
+			entry(primaryHotkey("shift+f"), a.language.translate("i18n:ui_hotkey_overview_preview_search"), builtinSource, ""),
+			entry(primaryHotkey("l"), a.language.translate("i18n:ui_hotkey_overview_file_preview_load"), builtinSource, ""),
+			entry(primaryHotkey("r"), a.language.translate("i18n:ui_hotkey_overview_webview_refresh"), builtinSource, ""),
+			entry(primaryHotkey("["), a.language.translate("i18n:ui_hotkey_overview_webview_back"), builtinSource, ""),
+			entry(primaryHotkey("]"), a.language.translate("i18n:ui_hotkey_overview_webview_forward"), builtinSource, ""),
+			entry(primaryHotkey("o"), a.language.translate("i18n:ui_hotkey_overview_webview_open_in_browser"), builtinSource, ""),
+			entry(primaryHotkey("h"), a.language.translate("i18n:ui_hotkey_overview_webview_hide_page"), builtinSource, ""),
+			entry(primaryHotkey("w"), a.language.translate("i18n:ui_hotkey_overview_webview_close_page"), builtinSource, ""),
 		}},
 	}
 	queryHotkeys := previewview.HotkeyOverviewPreviewSection{Title: a.language.translate("i18n:ui_hotkey_overview_query_hotkeys")}
@@ -369,19 +372,66 @@ func (a *App) buildHotkeyOverviewPreview(data hotkeyOverviewPreviewData, palette
 		if strings.TrimSpace(item.Query) != strings.TrimSpace(action) {
 			detail = item.Query
 		}
-		queryHotkeys.Entries = append(queryHotkeys.Entries, entry(item.Hotkey, action, queryHotkeys.Title, userSource, detail, true))
+		queryHotkeys.Entries = append(queryHotkeys.Entries, entry(item.Hotkey, action, userSource, detail))
 	}
 	sections = append(sections, queryHotkeys)
 	queryAliases := previewview.HotkeyOverviewPreviewSection{Title: a.language.translate("i18n:ui_hotkey_overview_query_shortcuts")}
 	for _, item := range settings.QueryAliases {
 		if !item.Disabled && strings.TrimSpace(item.Alias) != "" && strings.TrimSpace(item.Query) != "" {
-			queryAliases.Entries = append(queryAliases.Entries, entry(item.Alias, item.Query, queryAliases.Title, userSource, "", false))
+			alias := strings.TrimSpace(item.Alias)
+			queryAliases.Entries = append(queryAliases.Entries, previewview.HotkeyOverviewPreviewEntry{
+				RawShortcut: alias, Labels: []string{alias}, Alias: true, Action: item.Query, Source: userSource,
+			})
 		}
 	}
 	sections = append(sections, queryAliases)
-	return previewview.HotkeyOverviewPreviewView(previewview.HotkeyOverviewPreviewProps{
-		Width: width, Height: height, Scale: a.appearance.densityMetrics.normalized().scale, Search: data.Search,
+	filtered, count := filterHotkeyOverview(sections, data.Search)
+	label := a.language.translate("i18n:ui_hotkey_overview_count")
+	if count == 1 {
+		label = a.language.translate("i18n:ui_hotkey_overview_count_one")
+	}
+	return &previewview.HotkeyOverview{
+		Sections: filtered, Count: strings.ReplaceAll(label, "{count}", strconv.Itoa(count)),
 		Title: a.language.translate("i18n:ui_hotkey_overview_title"), Subtitle: a.language.translate("i18n:ui_hotkey_overview_subtitle"),
-		Count: a.language.translate("i18n:ui_hotkey_overview_count"), Empty: a.language.translate("i18n:ui_hotkey_overview_empty"), Sections: sections, Theme: palette.componentTheme(),
-	})
+		Empty: a.language.translate("i18n:ui_hotkey_overview_empty"),
+	}
+}
+
+var hotkeySearchSeparators = strings.NewReplacer(" ", "", "_", "", "+", "", "-", "")
+
+// filterHotkeyOverview groups sources before searching so narrowing a mixed group keeps its labels in place.
+func filterHotkeyOverview(sections []previewview.HotkeyOverviewPreviewSection, search string) ([]previewview.HotkeyOverviewPreviewSection, int) {
+	search = strings.ToLower(strings.TrimSpace(search))
+	normalized := hotkeySearchSeparators.Replace(search)
+	matches := func(value string) bool {
+		value = strings.ToLower(value)
+		return strings.Contains(value, search) || normalized != "" && strings.Contains(hotkeySearchSeparators.Replace(value), normalized)
+	}
+	var filtered []previewview.HotkeyOverviewPreviewSection
+	count := 0
+	for _, section := range sections {
+		group := previewview.HotkeyOverviewPreviewSection{Title: section.Title}
+		matchGroup := search == "" || matches(section.Title)
+		first := true
+		for _, entry := range section.Entries {
+			if entry.RawShortcut == "" {
+				continue
+			}
+			if first {
+				group.Source = entry.Source
+				first = false
+			} else if group.Source != entry.Source {
+				group.Source = ""
+			}
+			if matchGroup || matches(entry.RawShortcut) || matches(entry.Action) || matches(entry.Source) || matches(entry.Detail) ||
+				matches(strings.Join(entry.Labels, " ")) || !entry.Alias && matches(woxcomponent.KeycapText(entry.Labels)) {
+				group.Entries = append(group.Entries, entry)
+			}
+		}
+		if len(group.Entries) > 0 {
+			filtered = append(filtered, group)
+			count += len(group.Entries)
+		}
+	}
+	return filtered, count
 }

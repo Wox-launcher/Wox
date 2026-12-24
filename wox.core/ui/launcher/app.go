@@ -1638,14 +1638,18 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	toolbarMessageVisible := a.toolbar.effectiveToolbarMessage() != nil
 	chatFullscreen := a.chat.chatFullscreen
 	previewFullscreen := a.isPreviewFullscreen()
-	guidanceFormPreview, previewVisible := false, false
+	var requirementResult *queryResult
+	triggerConflictPreview, previewVisible := false, false
 	if result, ok := a.previews.pluginPreview.result(); ok {
 		previewVisible = launcherPreviewVisible(layout, result.Preview)
 	} else if a.resultList.selected >= 0 && a.resultList.selected < len(a.resultList.results) {
-		previewType := a.resultList.results[a.resultList.selected].Preview.PreviewType
-		guidanceFormPreview = previewType == "query_requirement_settings" || previewType == "trigger_keyword_conflict"
+		result := &a.resultList.results[a.resultList.selected]
+		triggerConflictPreview = result.Preview.PreviewType == plugin.WoxPreviewTypeTriggerKeywordConflict
 		// Grid results can carry preview data without displaying a preview pane.
-		previewVisible = launcherPreviewVisible(layout, a.resultList.results[a.resultList.selected].Preview)
+		previewVisible = launcherPreviewVisible(layout, result.Preview)
+		if previewVisible && result.Preview.PreviewType == plugin.WoxPreviewTypeQueryRequirementSettings && launcherPreviewRatio(layout, false) == 0 {
+			requirementResult = result
+		}
 	}
 	width := params.WindowWidth
 	if width <= 0 {
@@ -1706,7 +1710,8 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		height += int(densityMetrics.toolbarHeight)
 	}
 	height = max(height, minimumPickerWindowHeight)
-	maximumResultWindowHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
+	maximumResultHeight := resultPaddingTop + resultPaddingBottom + maxResults*resultRowHeight + max(0, maxResults-1)*resultRowGap
+	maximumResultWindowHeight := maximumResultHeight
 	if !params.HideQueryBox {
 		maximumResultWindowHeight += queryAreaHeight
 	} else {
@@ -1719,9 +1724,14 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 		maximumResultWindowHeight += int(densityMetrics.toolbarHeight)
 	}
 	if launcherReservesFullPreviewHeight(params, previewVisible) {
-		height = max(height, widgetHeight+int(a.featureTipHeight())+maximumResultWindowHeight)
+		previewHeight := maximumResultHeight
+		if requirementResult != nil {
+			previewHeight = a.requirementPreviewHeight(*requirementResult, palette, width, maximumResultHeight)
+		}
+		chromeHeight := maximumResultWindowHeight - maximumResultHeight
+		height = max(height, widgetHeight+int(a.featureTipHeight())+chromeHeight+previewHeight)
 	}
-	if guidanceFormPreview {
+	if triggerConflictPreview {
 		minimumHeight := 360
 		if !params.HideQueryBox {
 			minimumHeight += queryAreaHeight

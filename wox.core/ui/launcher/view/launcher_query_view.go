@@ -189,6 +189,7 @@ type LauncherHeaderProps struct {
 	StatusTags        []LauncherStatusTag
 	Glance            woxwidget.Widget
 	GlanceWidth       float32
+	Summary           woxwidget.Widget
 	Icon              *woxui.Image
 	// Icons stacks Scope plugin icons (usually 1-3). When set, Icon is unused.
 	Icons        []*woxui.Image
@@ -223,6 +224,22 @@ func LauncherScopeIconsWidth(iconCount int, densityScale float32) float32 {
 
 func (p launcherQueryLoadingProps) Equal(other launcherQueryLoadingProps) bool {
 	return p == other
+}
+
+// LauncherQuerySummary reserves only the measured label width, or nothing when it cannot fit.
+func LauncherQuerySummary(measurer woxwidget.TextMeasurer, label string, theme woxcomponent.Theme, density, available float32) (woxwidget.Widget, float32) {
+	style := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultSubtitleFontSize, density)}
+	metrics, err := measurer.MeasureText(label, style)
+	if err != nil || metrics.Size.Width <= 0 || metrics.Size.Width > available {
+		return nil, 0
+	}
+	color := theme.QueryText
+	color.A = uint8(float32(color.A) * 0.68)
+	return woxwidget.Semantics{
+		AutomationID: "launcher.query.summary", Role: woxui.AccessibilityRoleText,
+		Label: label, ReadOnly: true, LiveRegion: woxui.AccessibilityLiveRegionPolite,
+		Child: woxwidget.Text{Value: label, Style: style, Color: color},
+	}, metrics.Size.Width
 }
 
 // LauncherHeaderView builds the query box and prepared accessory views.
@@ -276,6 +293,9 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 			CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: accessories})
 	} else {
 		children = append(children, accessories...)
+	}
+	if props.Summary != nil {
+		children = append(children, woxwidget.AlignSelf{Alignment: woxwidget.CrossAxisCenter, Child: props.Summary})
 	}
 	if len(props.Icons) > 0 {
 		iconSize := scaledLauncherSize(30, props.DensityScale)

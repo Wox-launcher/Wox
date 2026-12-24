@@ -990,7 +990,7 @@ func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstan
 			Id:                     systemActionSetResultAliasID,
 			Name:                   "i18n:plugin_manager_set_result_alias",
 			Type:                   QueryResultActionTypeForm,
-			Icon:                   icons.Get(icons.ActionQueryAlias),
+			Icon:                   icons.Get(icons.ActionResultAlias),
 			IsSystemAction:         true,
 			PreventHideAfterAction: true,
 			Form:                   batch.emptyAliasForm,
@@ -1290,7 +1290,9 @@ func (m *Manager) normalizeListPreviewData(ctx context.Context, pluginInstance *
 		item.Title = m.translatePlugin(ctx, pluginInstance, item.Title)
 		item.Subtitle = m.translatePlugin(ctx, pluginInstance, item.Subtitle)
 
-		if item.Icon != nil && !item.Icon.IsEmpty() {
+		// The launcher resolves native file icons asynchronously for visible rows.
+		// Converting them here would probe cloud paths for every unselected result.
+		if item.Icon != nil && !item.Icon.IsEmpty() && item.Icon.ImageType != common.WoxImageTypeFileIcon {
 			convertedIcon := pluginInstance.ConvertIcon(ctx, *item.Icon)
 			item.Icon = &convertedIcon
 		}

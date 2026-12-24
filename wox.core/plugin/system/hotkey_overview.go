@@ -10,7 +10,6 @@ import (
 )
 
 var hotkeyOverviewGlobalAliases = []string{"hotkeys", "shortcuts", "keyboard shortcuts", "keyboard shortcut", "快捷键"}
-var hotkeyOverviewIcon = common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="6" y="12" width="52" height="40" rx="8" fill="#3B82F6"/><rect x="12" y="18" width="40" height="28" rx="4" fill="#EFF6FF"/><rect x="16" y="22" width="6" height="5" rx="1.4" fill="#2563EB"/><rect x="25" y="22" width="6" height="5" rx="1.4" fill="#2563EB"/><rect x="34" y="22" width="6" height="5" rx="1.4" fill="#2563EB"/><rect x="43" y="22" width="5" height="5" rx="1.4" fill="#2563EB"/><rect x="16" y="31" width="7" height="5" rx="1.4" fill="#2563EB"/><rect x="26" y="31" width="7" height="5" rx="1.4" fill="#2563EB"/><rect x="36" y="31" width="12" height="5" rx="1.4" fill="#2563EB"/><rect x="20" y="40" width="24" height="4" rx="2" fill="#2563EB"/></svg>`)
 
 type hotkeyOverviewPreviewData struct {
 	Search string `json:"search"`
@@ -33,7 +32,7 @@ func (p *HotkeyOverviewPlugin) GetMetadata() plugin.Metadata {
 		MinWoxVersion: "2.0.0",
 		Runtime:       "Go",
 		Description:   "i18n:plugin_hotkey_overview_plugin_description",
-		Icon:          hotkeyOverviewIcon.String(),
+		Icon:          icons.Get(icons.PluginHotkeys).String(),
 		Entry:         "",
 		TriggerKeywords: []string{
 			"hotkeys",
@@ -65,7 +64,7 @@ func (p *HotkeyOverviewPlugin) Query(ctx context.Context, query plugin.Query) pl
 				SubTitle:    "i18n:plugin_hotkey_overview_subtitle",
 				IdentityKey: "hotkey-overview",
 				Score:       1000,
-				Icon:        hotkeyOverviewIcon,
+				Icon:        icons.Get(icons.PluginHotkeys),
 				Preview: plugin.WoxPreview{
 					PreviewType: plugin.WoxPreviewTypeHotkeyOverview,
 					PreviewData: p.buildPreviewData(query.Search),
@@ -112,7 +111,7 @@ func (p *HotkeyOverviewPlugin) buildGlobalEntryResult() plugin.QueryResult {
 		SubTitle:    "i18n:plugin_hotkey_overview_subtitle",
 		IdentityKey: "hotkey-overview",
 		Score:       1000,
-		Icon:        hotkeyOverviewIcon,
+		Icon:        icons.Get(icons.PluginHotkeys),
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   "i18n:plugin_hotkey_overview_open_overview",

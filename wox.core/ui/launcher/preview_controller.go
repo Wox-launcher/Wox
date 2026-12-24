@@ -29,7 +29,6 @@ type previewController struct {
 	tooltips                         *tooltipController
 	chatWindow                       *chatWindowController
 	show                             func() showAppParams
-	imageFor                         func(source woxImage) *woxui.Image
 	imageForSize                     func(source woxImage, size int) *woxui.Image
 	imageForViewport                 func(source woxImage, size int) *woxui.Image
 	releaseViewportImage             func(source woxImage, size int)
@@ -84,7 +83,6 @@ func (a *App) bindPreviews() {
 	c.tooltips = &a.tooltips
 	c.chatWindow = &a.chatWindow
 	c.show = func() showAppParams { return a.show }
-	c.imageFor = a.imageFor
 	c.imageForSize = a.imageForSize
 	c.imageForViewport = a.imageForViewport
 	c.releaseViewportImage = a.releaseViewportImage

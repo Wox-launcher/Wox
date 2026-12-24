@@ -104,6 +104,9 @@ func TestBulkFilePreviewIsBounded(t *testing.T) {
 			}
 			c := &ClipboardPlugin{api: &clipboardPreviewTestAPI{}}
 			result := c.convertFileRecord(context.Background(), ClipboardRecord{ID: "bulk", Type: string(clipboard.ClipboardTypeFile), FilePaths: paths}, plugin.Query{})
+			if result.Icon != icons.MustGet(icons.ResultMultipleFiles) {
+				t.Fatal("a file batch must use the stacked file result icon")
+			}
 			if result.DragData == nil || !slices.Equal(result.DragData.Files, paths) {
 				t.Fatal("drag must retain every copied path")
 			}
@@ -118,6 +121,9 @@ func TestBulkFilePreviewIsBounded(t *testing.T) {
 			for i := 0; i < shown; i++ {
 				if data.Items[i].Title != filepath.Base(paths[i]) || data.Items[i].Subtitle != root {
 					t.Fatalf("incorrect preview row %d: %+v", i, data.Items[i])
+				}
+				if icon := data.Items[i].Icon; icon == nil || *icon != common.NewWoxImageFileIcon(paths[i]) {
+					t.Fatalf("preview row %d must defer its native icon lookup, got %+v", i, icon)
 				}
 			}
 			if count > shown && (len(result.Preview.PreviewTags) != 3 || result.Preview.PreviewTags[2].Label != fmt.Sprintf("%d more files not shown", count-shown)) {

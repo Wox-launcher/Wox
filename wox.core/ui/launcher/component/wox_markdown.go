@@ -231,6 +231,20 @@ func ParseMarkdownWithOptions(value string, opts MarkdownParseOptions) MarkdownD
 	}
 }
 
+// WoxFormHelp renders complete Markdown instructions without inserting links into form tab order.
+func WoxFormHelp(id, text string, width float32, theme ControlTheme, window *woxui.Window, onOpenLink func(string)) woxwidget.Widget {
+	theme.BodyText = theme.TextSecondary
+	return WoxMarkdown(MarkdownProps{
+		ID: id, Document: ParseMarkdown(text), Width: width, Window: window, Theme: theme,
+		FontSize: theme.Scaled(SettingsHelpFontSize), BlockGap: theme.Scaled(8),
+		ExcludeLinkFocus: true, OnOpenLink: onOpenLink,
+		LinkStyles: []MarkdownLinkStyle{
+			{Scheme: "https", Color: theme.Focus, HasColor: theme.Focus.A != 0},
+			{Scheme: "http", Color: theme.Focus, HasColor: theme.Focus.A != 0},
+		},
+	})
+}
+
 // WoxMarkdown builds a native Markdown widget tree without a browser surface.
 func WoxMarkdown(props MarkdownProps) woxwidget.Widget {
 	width := max(float32(0), props.Width)

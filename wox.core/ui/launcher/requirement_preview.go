@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 	"wox/util/diagnostic"
 
+	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -36,7 +38,6 @@ type requirementFormState struct {
 	formFieldsState
 	key         string
 	pluginID    string
-	pluginName  string
 	title       string
 	message     string
 	saving      bool
@@ -49,7 +50,6 @@ type requirementFormSnapshot struct {
 	formFieldsSnapshot
 	key         string
 	pluginID    string
-	pluginName  string
 	title       string
 	message     string
 	saving      bool
@@ -64,33 +64,70 @@ type aiModel struct {
 	ProviderAlias string `json:"ProviderAlias"`
 }
 
-// buildRequirementPreview adapts requirement state and form rows to the pure preview view.
+// requirementPreviewHeight keeps the previous guidance viewport available for long
+// instructions even when the user sets a very small result count.
+func (a *App) requirementPreviewHeight(result queryResult, palette uiPalette, width, resultLimit int) int {
+	limit := max(resultLimit, int(a.appearance.densityMetrics.scaled(360)))
+	bounds := woxcomponent.LauncherContentBounds(float32(width), float32(limit), palette.AppContentInset, palette.Surfaces)
+	props := a.requirementPreviewProps(result, result.Preview, palette, bounds.Width)
+	if props.FatalError != "" {
+		return limit
+	}
+	return min(limit, int(math.Ceil(float64(props.PreferredHeight()))))
+}
+
+// buildRequirementPreview uses the actual viewport after the launcher has applied its height limit.
 func (a *App) buildRequirementPreview(result queryResult, preview queryPreview, palette uiPalette, width, height float32) woxwidget.Widget {
+	props := a.requirementPreviewProps(result, preview, palette, width)
+	props.Height = height
+	return previewview.RequirementPreviewView(props)
+}
+
+// requirementPreviewProps builds the same rows for window measurement and rendering.
+func (a *App) requirementPreviewProps(result queryResult, preview queryPreview, palette uiPalette, width float32) previewview.RequirementPreviewProps {
+	props := previewview.RequirementPreviewProps{Width: width, Theme: palette.componentTheme(), Window: a.window}
+	props.Theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	form, err := a.requirements.requirementFormSnapshotFor(result, preview)
 	if err != nil {
-		return previewview.RequirementPreviewView(previewview.RequirementPreviewProps{Width: width, Height: height, Theme: palette.componentTheme(), FatalError: err.Error()})
+		props.FatalError = err.Error()
+		return props
 	}
-	errorMessage := form.error
-	if errorMessage == "" && form.modelsError != "" && hasFormDefinitionType(form.definitions, "selectAIModel") {
-		errorMessage = "Unable to load AI models: " + form.modelsError
+	props.Title, props.Message = form.title, form.message
+	props.Error = form.error
+	if props.Error == "" && form.modelsError != "" && hasFormDefinitionType(form.definitions, "selectAIModel") {
+		props.Error = fmt.Sprintf(a.language.translate("i18n:plugin_query_requirement_models_error"), form.modelsError)
 	}
+	props.EmptyMessage = a.language.translate("i18n:ui_plugin_no_settings")
+	props.Saving = form.saving
+	if form.saving {
+		props.SaveLabel = a.language.translate("i18n:ui_saving")
+	} else {
+		props.SaveLabel = a.language.translate("i18n:plugin_query_requirement_settings_save")
+		props.SaveHotkey = primaryHotkey("enter")
+	}
+	props.OnSubmit = a.requirements.submitRequirementForm
+	props.OnOpenLink = a.requirements.openRequirementFormLink
 	callbacks := formFieldCallbacks{
-		idPrefix: "requirement-form", focus: a.requirements.focusRequirementFormField, change: a.requirements.changeRequirementFormChoice,
+		idPrefix: "requirement-form", stacked: true, focus: a.requirements.focusRequirementFormField, change: a.requirements.changeRequirementFormChoice,
 		setText: a.requirements.setRequirementFormText, onKey: a.requirements.onRequirementFormKey, openTable: a.openRequirementFormTable,
-		openLink: a.requirements.openRequirementFormLink, pickPath: a.requirements.pickRequirementFormPath, fieldErrors: form.fieldErrors,
+		openLink: props.OnOpenLink, pickPath: a.requirements.pickRequirementFormPath, fieldErrors: form.fieldErrors,
 	}
-	rows := make([]woxwidget.Widget, 0, len(form.definitions))
+	props.Rows = make([]woxwidget.Widget, 0, len(form.definitions))
+	contentWidth := props.ContentWidth()
 	for index, definition := range form.definitions {
-		rows = append(rows, woxwidget.Keyed{Key: formFieldRowKey("requirement-form", index), Child: a.buildFormField(form.formFieldsSnapshot, callbacks, palette.componentTheme().Controls, index, definition, width-36, 0)})
+		row := a.buildFormField(form.formFieldsSnapshot, callbacks, props.Theme.Controls, index, definition, contentWidth, 0)
+		// Scroll to the control and its validation message. Specialized editors such as
+		// tables own their entire row and do not have a separate help section.
+		key := woxwidget.Key(fmt.Sprintf("%s-field-%d-control", callbacks.idPrefix, index))
+		if !formDefinitionTextEditable(definition) && definition.Type != "checkbox" && definition.Type != "select" && definition.Type != "selectAIModel" {
+			row = woxwidget.Keyed{Key: key, Child: row}
+		}
+		if form.active && form.focused == index {
+			props.KeepVisibleKey = key
+		}
+		props.Rows = append(props.Rows, row)
 	}
-	return previewview.RequirementPreviewView(previewview.RequirementPreviewProps{
-		Width: width, Height: height, Theme: palette.componentTheme(), Title: form.title, Message: form.message, PluginName: form.pluginName,
-		Error: errorMessage, SaveLabel: requirementSaveLabel(a.language.translate), Saving: form.saving, Rows: rows,
-		KeepVisibleKey: formFieldsKeepVisibleKey("requirement-form", form.formFieldsSnapshot),
-		OnSubmit:       a.requirements.submitRequirementForm,
-		OnOpenLink:     a.requirements.openRequirementFormLink,
-		Window:         a.window,
-	})
+	return props
 }
 
 // openRequirementFormLink opens Markdown links from query-requirement help text.
@@ -137,7 +174,6 @@ func (a *requirementController) activateRequirementPreview(result queryResult, p
 			formFieldsState: fields,
 			key:             key,
 			pluginID:        data.PluginID,
-			pluginName:      data.PluginName,
 			title:           data.Title,
 			message:         data.Message,
 		}
@@ -176,7 +212,6 @@ func snapshotRequirementFormLocked(state *requirementFormState, modelsError stri
 		formFieldsSnapshot: snapshotFormFieldsLocked(&state.formFieldsState),
 		key:                state.key,
 		pluginID:           state.pluginID,
-		pluginName:         state.pluginName,
 		title:              state.title,
 		message:            state.message,
 		saving:             state.saving,
@@ -281,11 +316,6 @@ func aiModelLabel(model aiModel) string {
 		return model.Name
 	}
 	return provider + " / " + model.Name
-}
-
-// requirementSaveLabel matches action-form save: Save (Ctrl+Enter) or Save (Cmd+Enter).
-func requirementSaveLabel(translate func(string) string) string {
-	return fmt.Sprintf("%s (%s)", translate("i18n:ui_save"), strings.Join(formatHotkeyLabels(primaryHotkey("enter")), "+"))
 }
 
 // onRequirementFormKey keeps navigation and editing inside the inline form while it owns focus.

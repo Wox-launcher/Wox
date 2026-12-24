@@ -12,6 +12,7 @@ import (
 	"wox/common"
 	"wox/common/icons"
 	"wox/network"
+	"wox/plugin"
 
 	"wox/supervisor"
 	woxcomponent "wox/ui/launcher/component"
@@ -117,6 +118,7 @@ type viewSnapshot struct {
 	densityMetrics        launcherDensityMetrics
 	appFontFamily         string
 	selectedPreviewType   string
+	hotkeyOverview        *previewview.HotkeyOverview
 	pluginPreview         *queryResult
 	webViewNavigation     woxui.WebViewNavigationState
 	quickSelectMode       bool
@@ -156,14 +158,13 @@ func (a *App) snapshot() viewSnapshot {
 		actionEntries = a.actions.currentActionPanelEntries()
 		actionIndices = filteredActionIndices(actionEntries, actionFilter, a.language.translationSnapshot(), a.usePinYin())
 	}
-	selectedPreviewType := ""
+	var selectedPreview queryPreview
 	var pluginPreview *queryResult
 	if result, ok := a.previews.pluginPreview.result(); ok {
 		pluginPreview = &result
-		selectedPreviewType = result.Preview.PreviewType
+		selectedPreview = result.Preview
 	} else if a.resultList.selected >= 0 && a.resultList.selected < len(a.resultList.results) {
-		preview := a.remotePreview.resolvePreview(a.resultList.results[a.resultList.selected].Preview)
-		selectedPreviewType = preview.PreviewType
+		selectedPreview = a.remotePreview.resolvePreview(a.resultList.results[a.resultList.selected].Preview)
 	}
 	appFontFamily := ""
 	if a.generalSettings != nil {
@@ -176,7 +177,7 @@ func (a *App) snapshot() viewSnapshot {
 		selected = -1
 		focusedWidgetItem = a.widgets.focusedItem
 	}
-	return viewSnapshot{
+	snapshot := viewSnapshot{
 		queryTabFeedback:      a.querySession.queryTabFeedback,
 		hint:                  a.querySession.query.QueryHint.Clone(),
 		queryHintActive:       a.querySession.queryHintEditorState.active,
@@ -224,11 +225,15 @@ func (a *App) snapshot() viewSnapshot {
 		palette:               a.appearance.palette,
 		densityMetrics:        a.appearance.densityMetrics.normalized(),
 		appFontFamily:         appFontFamily,
-		selectedPreviewType:   selectedPreviewType,
+		selectedPreviewType:   selectedPreview.PreviewType,
 		pluginPreview:         pluginPreview,
 		webViewNavigation:     a.webView.webViewNavigation,
 		quickSelectMode:       a.quickSelect.quickSelectMode && a.actions.actionPanel == false && a.forms.form == nil && a.requirements.requirementForm == nil,
 	}
+	if selectedPreview.PreviewType == plugin.WoxPreviewTypeHotkeyOverview && snapshot.visiblePreviewResult() != nil {
+		snapshot.hotkeyOverview = a.prepareHotkeyOverview(selectedPreview.PreviewData)
+	}
+	return snapshot
 }
 
 func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
@@ -645,20 +650,31 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		statusTags[i].Width = metrics.Size.Width + snapshot.densityMetrics.scaled(16)
 		statusWidth += statusTags[i].Width
 	}
+	minQueryWidth := snapshot.densityMetrics.scaled(140)
 	if len(statusTags) > 0 {
 		gaps := float32(len(statusTags)) * accessoryGap
 		// Session indicators take priority over optional glance content on narrow windows.
-		if glance != nil && queryWidth-statusWidth-gaps < snapshot.densityMetrics.scaled(140) {
+		if glance != nil && queryWidth-statusWidth-gaps < minQueryWidth {
 			glance = nil
 			queryWidth += glanceWidth + glanceGap
 		}
-		available := max(0, queryWidth-snapshot.densityMetrics.scaled(140)-gaps)
+		available := max(0, queryWidth-minQueryWidth-gaps)
 		for i := range statusTags {
 			statusTags[i].Width *= min(float32(1), available/statusWidth)
 			queryWidth -= statusTags[i].Width + accessoryGap
 		}
 	}
-	queryWidth = max(snapshot.densityMetrics.scaled(140), queryWidth)
+	var summary woxwidget.Widget
+	if snapshot.hotkeyOverview != nil && !loading && glance == nil {
+		// Optional preview metadata gives way before the editor or session indicators.
+		var summaryWidth float32
+		summary, summaryWidth = launcherview.LauncherQuerySummary(a.window, snapshot.hotkeyOverview.Count,
+			snapshot.palette.componentTheme(), snapshot.densityMetrics.scale, queryWidth-minQueryWidth-accessoryGap)
+		if summary != nil {
+			queryWidth -= summaryWidth + accessoryGap
+		}
+	}
+	queryWidth = max(minQueryWidth, queryWidth)
 	_, headerPadding := launcherQueryChromeMetrics(queryBoxHeight, snapshot.palette.appPadding, snapshot.show.QueryBoxAtBottom)
 	if snapshot.hint == nil && a.querySession.queryHintEditorState.candidate != nil {
 		snapshot.hint = a.querySession.queryHintEditorState.candidate.Clone()
@@ -676,6 +692,7 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		Attention: attention, AttentionWidth: attentionWidth, Glance: glance, GlanceWidth: glanceWidth, Icon: queryIcon, Icons: queryIcons,
 		OfflineIndicator: offlineIndicator,
 		MediaIndicator:   media,
+		Summary:          summary,
 		StatusTags:       statusTags,
 		Loading:          loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
 		ShowQuerySeparator: len(snapshot.results) > 0,
@@ -1140,7 +1157,7 @@ func launcherPreviewVisible(layout queryLayout, preview queryPreview) bool {
 		return true
 	}
 	switch preview.PreviewType {
-	case "query_requirement_settings", "trigger_keyword_conflict", "hotkey_overview":
+	case "query_requirement_settings", "trigger_keyword_conflict", plugin.WoxPreviewTypeHotkeyOverview:
 		return true
 	default:
 		return false

@@ -1514,7 +1514,7 @@ func (c *ClipboardPlugin) resolveClipboardFileRecordIcon(filePaths []string) com
 	}
 
 	if len(filePaths) > 1 {
-		return icons.Get(icons.ActionMultipleFiles)
+		return icons.Get(icons.ResultMultipleFiles)
 	}
 
 	singlePath := strings.TrimSpace(filePaths[0])
@@ -1564,7 +1564,9 @@ func (c *ClipboardPlugin) buildClipboardFilePreview(ctx context.Context, filePat
 	shown := filePaths[:min(len(filePaths), maxPreviewFiles)]
 	items := make([]plugin.WoxPreviewListItem, 0, len(shown))
 	for _, filePath := range shown {
+		icon := common.NewWoxImageFileIcon(filePath)
 		items = append(items, plugin.WoxPreviewListItem{
+			Icon:     &icon,
 			Title:    filepath.Base(filePath),
 			Subtitle: filepath.Dir(filePath),
 		})

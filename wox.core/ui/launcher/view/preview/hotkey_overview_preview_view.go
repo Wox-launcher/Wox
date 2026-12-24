@@ -1,7 +1,7 @@
 package preview
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -9,216 +9,151 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-var hotkeyOverviewAccent = woxui.Color{R: 59, G: 130, B: 246, A: 255}
-
-// HotkeyOverviewPreviewEntry is one searchable shortcut row in the preview.
+// HotkeyOverviewPreviewEntry keeps searchable key names independent of the displayed symbols.
 type HotkeyOverviewPreviewEntry struct {
 	RawShortcut string
 	Labels      []string
 	Action      string
 	Detail      string
-	Scope       string
 	Source      string
+	Alias       bool
 }
 
-// HotkeyOverviewPreviewSection groups shortcuts under the Flutter section headings.
+// HotkeyOverviewPreviewSection shows a shared source only for uniform groups.
 type HotkeyOverviewPreviewSection struct {
 	Title   string
+	Source  string
 	Entries []HotkeyOverviewPreviewEntry
 }
 
-// HotkeyOverviewPreviewProps contains the immutable shortcut overview state.
-type HotkeyOverviewPreviewProps struct {
-	Width    float32
-	Height   float32
-	Scale    float32
-	Search   string
+// HotkeyOverview is the immutable result shared by the query summary and the preview.
+type HotkeyOverview struct {
 	Title    string
 	Subtitle string
 	Count    string
 	Empty    string
 	Sections []HotkeyOverviewPreviewSection
-	Theme    woxcomponent.Theme
 }
 
-// HotkeyOverviewPreviewView builds the grouped shortcut cards from prepared props.
+type HotkeyOverviewPreviewProps struct {
+	HotkeyOverview
+	ID     string
+	Width  float32
+	Height float32
+	Window *woxui.Window
+	Theme  woxcomponent.Theme
+}
+
+// HotkeyOverviewPreviewView keeps the preview shell as the only enclosing surface.
 func HotkeyOverviewPreviewView(props HotkeyOverviewPreviewProps) woxwidget.Widget {
-	scale := props.Scale
-	if scale <= 0 {
-		scale = 1
-	}
-	scaled := func(value float32) float32 { return value * scale }
-	textColor := props.Theme.PreviewText
-	mutedColor := hotkeyOverviewWithOpacity(props.Theme.PreviewPropertyContent, 0.72)
-	borderColor := hotkeyOverviewWithOpacity(props.Theme.PreviewSplit, 0.42)
-	filtered := hotkeyOverviewFilteredSections(props.Sections, props.Search)
-	count := 0
-	for _, section := range filtered {
-		count += len(section.Entries)
+	s := props.Theme.Controls.Scaled
+	if len(props.Sections) == 0 {
+		return woxwidget.Semantics{
+			AutomationID: "preview.hotkeys.empty", Role: woxui.AccessibilityRoleText, Label: props.Empty, ReadOnly: true,
+			Child: woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
+				Child: woxwidget.TextBlock{Value: props.Empty, Centered: true, MinLineHeight: s(20),
+					Style: woxui.TextStyle{Size: s(woxcomponent.ListEmptyFontSize)}, Color: props.Theme.PreviewPropertyTitle}},
+		}
 	}
 
-	innerWidth := max(float32(0), props.Width-scaled(34))
-	headerHeight := scaled(46)
-	bodyHeight := max(float32(0), props.Height-scaled(16+14+14)-headerHeight)
-	var content woxwidget.Widget
-	if count == 0 {
-		content = woxwidget.Align{Width: innerWidth, Height: bodyHeight, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: props.Empty, Style: woxui.TextStyle{Size: scaled(12)}, Color: mutedColor}}
-	} else {
-		sections := make([]woxwidget.Widget, 0, len(filtered))
-		for _, section := range filtered {
-			sections = append(sections, hotkeyOverviewSection(section, innerWidth, scale, textColor, mutedColor, borderColor))
+	// The scrollbar gutter doubles as the right inset, keeping keys clear of the thumb.
+	pad := s(16)
+	scroll := woxcomponent.ScrollViewProps{
+		Key: woxwidget.Key("hotkey-overview-scroll-" + props.ID), Width: max(0, props.Width-pad), Height: max(0, props.Height-2*pad),
+		Theme: props.Theme.Controls, ThumbColor: props.Theme.PreviewPropertyTitle, ReserveScrollbarSpace: true,
+	}
+	width := scroll.ContentViewportWidth()
+	groups := make([]woxwidget.Widget, 0, len(props.Sections))
+	for index, section := range props.Sections {
+		id := "preview.hotkeys." + strconv.Itoa(index)
+		title := hotkeyOverviewLabel(section.Title, section.Source, woxui.TextStyle{
+			Size: s(woxcomponent.ResultGroupFontSize), Weight: woxui.FontWeightSemibold,
+		}, props.Theme.PreviewPropertyTitle, props.Theme)
+		header := woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: s(12),
+			Children: []woxwidget.Widget{
+				woxwidget.Constrained{MaxWidth: max(0, width-s(12)), Child: title},
+				woxwidget.Expanded{Child: woxwidget.Container{Height: 1, Color: props.Theme.PreviewSplit}},
+			}}
+		rows := make([]woxwidget.Widget, 0, len(section.Entries)+1)
+		rows = append(rows, woxwidget.Container{Padding: woxwidget.Insets{Bottom: s(4)}, Child: header})
+		for i, entry := range section.Entries {
+			rows = append(rows, woxwidget.Semantics{
+				AutomationID: id + "." + strconv.Itoa(i), Role: woxui.AccessibilityRoleListItem, ReadOnly: true,
+				Label: entry.Action, Value: strings.Join(entry.Labels, " "), Description: strings.TrimSpace(entry.Source + " " + entry.Detail),
+				Child: hotkeyOverviewEntryRow(props, entry, section.Source == "", width),
+			})
 		}
-		content = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: "hotkey-overview-scroll", Width: innerWidth, Height: bodyHeight,
-			ThumbColor: mutedColor, Content: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: scaled(14), Children: sections},
+		groups = append(groups, woxwidget.Semantics{
+			AutomationID: id, Role: woxui.AccessibilityRoleGroup, Label: section.Title, ReadOnly: true,
+			Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows},
 		})
 	}
-
-	header := hotkeyOverviewHeader(props, headerHeight, scale, textColor, mutedColor, hotkeyOverviewAccent, count)
-	return woxwidget.Container{
-		Width: props.Width, Height: props.Height,
-		Padding: woxwidget.Insets{Left: scaled(18), Top: scaled(16), Right: scaled(16), Bottom: scaled(14)},
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: scaled(14), Children: []woxwidget.Widget{header, content}},
+	scroll.Content = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(16), Children: groups}
+	return woxwidget.Semantics{
+		AutomationID: "preview.hotkeys", Role: woxui.AccessibilityRoleGroup, ReadOnly: true,
+		Label: props.Title, Description: props.Subtitle, Value: props.Count,
+		Child: woxwidget.Container{Width: props.Width, Height: props.Height,
+			Padding: woxwidget.Insets{Left: pad, Top: pad, Bottom: pad}, Child: woxcomponent.WoxScrollView(scroll)},
 	}
 }
 
-func hotkeyOverviewHeader(props HotkeyOverviewPreviewProps, height, scale float32, textColor, mutedColor, accent woxui.Color, count int) woxwidget.Widget {
-	pillText := strings.ReplaceAll(props.Count, "{count}", formatHotkeyOverviewCount(count))
-	icon := woxwidget.Container{Width: 34 * scale, Height: 34 * scale, Radius: 8 * scale, Color: accent, Child: woxwidget.Align{Width: 34 * scale, Height: 34 * scale, Horizontal: 0.5, Vertical: 0.5, Child: woxcomponent.KeyboardGlyph(20*scale, woxui.Color{R: 255, G: 255, B: 255, A: 255})}}
-	text := woxwidget.Expanded{Child: woxwidget.Container{
-		Height: height,
-		Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical, Gap: 4 * scale,
-			Children: []woxwidget.Widget{
-				woxwidget.Flex{
-					Axis: woxwidget.Horizontal, Gap: 10 * scale, CrossAxisAlignment: woxwidget.CrossAxisCenter,
-					Children: []woxwidget.Widget{
-						woxwidget.Expanded{Child: woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: 14 * scale, Weight: woxui.FontWeightSemibold}, Color: textColor}},
-						hotkeyOverviewCountTag(pillText, scale, accent),
-					},
-				},
-				woxwidget.Container{Height: 18 * scale, Child: woxwidget.TextBlock{Value: props.Subtitle, Height: 18 * scale, MaxLines: 2, LineHeight: 15 * scale, Style: woxui.TextStyle{Size: 11 * scale}, Color: mutedColor}},
-			},
-		},
-	}}
-	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12 * scale, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{icon, text}}
-}
-
-// hotkeyOverviewCountTag sizes to the label so CJK count text is not clipped by a guessed width.
-func hotkeyOverviewCountTag(text string, scale float32, accent woxui.Color) woxwidget.Widget {
-	return woxwidget.Container{
-		Height: 24 * scale, Radius: 5 * scale, Color: accent,
-		Padding: woxwidget.Insets{Left: 10 * scale, Right: 10 * scale},
-		Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical, MainAxisAlignment: woxwidget.MainAxisCenter,
-			Children: []woxwidget.Widget{
-				woxwidget.Text{Value: text, Style: woxui.TextStyle{Size: 10 * scale, Weight: woxui.FontWeightSemibold}, Color: woxui.Color{R: 255, G: 255, B: 255, A: 255}},
-			},
-		},
+// hotkeyOverviewLabel lets the secondary source yield space to a long translated action.
+func hotkeyOverviewLabel(value, source string, style woxui.TextStyle, color woxui.Color, theme woxcomponent.Theme) woxwidget.Widget {
+	s := theme.Controls.Scaled
+	label := woxwidget.TextBlock{Value: value, Style: style, Color: color, MinLineHeight: s(20), AlignmentY: 0.5, ShrinkWrap: true}
+	if source == "" {
+		return label
 	}
-}
-
-func hotkeyOverviewSection(section HotkeyOverviewPreviewSection, width, scale float32, textColor, mutedColor, borderColor woxui.Color) woxwidget.Widget {
-	rows := make([]woxwidget.Widget, 0, len(section.Entries)*2)
-	cardHeight := float32(0)
-	for index, entry := range section.Entries {
-		rowHeight := 38 * scale
-		if strings.TrimSpace(entry.Detail) != "" {
-			rowHeight = 50 * scale
-		}
-		rows = append(rows, hotkeyOverviewEntryRow(entry, width, rowHeight, scale, textColor, mutedColor))
-		cardHeight += rowHeight
-		if index < len(section.Entries)-1 {
-			rows = append(rows, woxwidget.Container{Width: width, Height: 1, Color: borderColor})
-			cardHeight += 1
-		}
-	}
-	card := woxwidget.Container{Width: width, Height: cardHeight, Radius: 8 * scale, BorderColor: borderColor, BorderWidth: 1, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7 * scale, Children: []woxwidget.Widget{woxwidget.Container{Width: width, Height: 17 * scale, Child: woxwidget.Text{Value: section.Title, Style: woxui.TextStyle{Size: 12 * scale, Weight: woxui.FontWeightSemibold}, Color: textColor}}, card}}
-}
-
-func hotkeyOverviewEntryRow(entry HotkeyOverviewPreviewEntry, width, height, scale float32, textColor, mutedColor woxui.Color) woxwidget.Widget {
-	shortcutWidth := 220 * scale
-	sourceWidth := 64 * scale
-	innerWidth := max(float32(0), width-20*scale)
-	innerHeight := max(float32(0), height-14*scale)
-	chips := hotkeyOverviewChips(entry.Labels, entry.RawShortcut, shortcutWidth, scale, textColor)
-	actionChildren := []woxwidget.Widget{woxwidget.Container{Height: 18 * scale, Child: woxwidget.Text{Value: entry.Action, Style: woxui.TextStyle{Size: 12 * scale, Weight: woxui.FontWeightSemibold}, Color: textColor}}}
-	if strings.TrimSpace(entry.Detail) != "" {
-		actionChildren = append(actionChildren, woxwidget.Container{Height: 16 * scale, Padding: woxwidget.Insets{Top: 2 * scale}, Child: woxwidget.Text{Value: entry.Detail, Style: woxui.TextStyle{Size: 10 * scale}, Color: mutedColor}})
-	}
-	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: 10 * scale, Top: 7 * scale, Right: 10 * scale, Bottom: 7 * scale}, Child: woxwidget.Align{
-		Width: innerWidth, Height: innerHeight, Vertical: 0.5,
-		Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: 10 * scale, CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children: []woxwidget.Widget{
-				woxwidget.Container{Width: shortcutWidth, Child: chips},
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: actionChildren}},
-				woxwidget.Container{Width: sourceWidth, Child: woxwidget.Text{Value: entry.Source, Style: woxui.TextStyle{Size: 10 * scale, Weight: woxui.FontWeightSemibold}, Color: mutedColor}},
-			},
-		},
+	return woxwidget.Wrap{Gap: s(8), Children: []woxwidget.Widget{
+		label,
+		woxwidget.TextBlock{Value: "·  " + source, Style: woxui.TextStyle{Size: s(woxcomponent.TailFontSize)},
+			Color: theme.PreviewPropertyTitle, MinLineHeight: s(20), AlignmentY: 0.5, ShrinkWrap: true},
 	}}
 }
 
-func hotkeyOverviewChips(labels []string, raw string, width, scale float32, textColor woxui.Color) woxwidget.Widget {
-	if len(labels) == 0 {
-		labels = []string{raw}
+// hotkeyOverviewEntryRow grows for wrapped content and keeps each shortcut intact when space permits.
+func hotkeyOverviewEntryRow(props HotkeyOverviewPreviewProps, entry HotkeyOverviewPreviewEntry, showSource bool, width float32) woxwidget.Widget {
+	theme := props.Theme
+	s := theme.Controls.Scaled
+	source := ""
+	if showSource {
+		source = entry.Source
 	}
-	children := make([]woxwidget.Widget, 0, len(labels))
-	contentWidth := float32(0)
-	for index, label := range labels {
-		if index > 0 {
-			contentWidth += 4 * scale
-		}
-		chipWidth := max(28*scale, float32(len([]rune(label))*7+14)*scale)
-		children = append(children, woxwidget.Container{Width: chipWidth, Height: 22 * scale, Radius: 5 * scale, Padding: woxwidget.Insets{Left: 7 * scale, Top: 4 * scale, Right: 7 * scale, Bottom: 4 * scale}, Color: hotkeyOverviewWithOpacity(textColor, 0.06), BorderColor: hotkeyOverviewWithOpacity(textColor, 0.18), BorderWidth: 1, Child: woxwidget.Align{Width: chipWidth - 14*scale, Height: 14 * scale, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: 10 * scale, Weight: woxui.FontWeightSemibold}, Color: hotkeyOverviewWithOpacity(textColor, 0.9)}}})
-		contentWidth += chipWidth
+	title := hotkeyOverviewLabel(entry.Action, source, woxui.TextStyle{
+		Size: s(woxcomponent.ResultTitleFontSize), Weight: woxcomponent.ResultTitleFontWeight,
+	}, theme.PreviewText, theme)
+	var action woxwidget.Widget = title
+	if entry.Detail != "" {
+		action = woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+			title, woxwidget.TextBlock{Value: entry.Detail, MinLineHeight: s(16), AlignmentY: 0.5,
+				Style: woxui.TextStyle{Size: s(woxcomponent.ResultSubtitleFontSize)}, Color: theme.PreviewPropertyTitle},
+		}}
 	}
-	return woxwidget.ScrollView{Width: width, Height: 22 * scale, ContentWidth: max(width, contentWidth), Horizontal: true, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4 * scale, Children: children}}
-}
 
-func hotkeyOverviewFilteredSections(sections []HotkeyOverviewPreviewSection, search string) []HotkeyOverviewPreviewSection {
-	search = strings.ToLower(strings.TrimSpace(search))
-	filtered := make([]HotkeyOverviewPreviewSection, 0, len(sections))
-	for _, section := range sections {
-		entries := make([]HotkeyOverviewPreviewEntry, 0, len(section.Entries))
-		for _, entry := range section.Entries {
-			if strings.TrimSpace(entry.RawShortcut) == "" {
-				continue
-			}
-			values := []string{entry.RawShortcut, strings.Join(entry.Labels, " "), entry.Action, entry.Scope, entry.Source, entry.Detail}
-			if search != "" {
-				matched := false
-				for _, value := range values {
-					if strings.Contains(strings.ToLower(value), search) || strings.Contains(hotkeyOverviewNormalize(value), hotkeyOverviewNormalize(search)) {
-						matched = true
-						break
-					}
-				}
-				if !matched {
-					continue
-				}
-			}
-			entries = append(entries, entry)
-		}
-		if len(entries) > 0 {
-			filtered = append(filtered, HotkeyOverviewPreviewSection{Title: section.Title, Entries: entries})
-		}
+	var shortcut woxwidget.Widget
+	var chordWidth float32
+	if entry.Alias {
+		// Query aliases are typed as text, even if they happen to be named "Cmd" or "Enter".
+		shortcut = woxwidget.Constrained{MaxWidth: width / 3, Child: woxwidget.TextBlock{
+			Value: entry.RawShortcut, Style: woxui.TextStyle{Size: s(woxcomponent.PreviewCodeFontSize), Family: woxui.FontFamilyMonospace},
+			Color: theme.PreviewText, MinLineHeight: s(20), AlignmentY: 0.5, ShrinkWrap: true,
+		}}
+	} else {
+		shortcut, chordWidth = woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
+			Labels: entry.Labels, Window: props.Window, Theme: &theme, Compact: true, PlatformSymbols: true,
+			DensityScale: theme.Controls.DensityScale, Foreground: theme.PreviewText,
+			Background: previewColorWithOpacity(theme.PreviewText, 0.06), Border: previewColorWithOpacity(theme.PreviewText, 0.18),
+		})
 	}
-	return filtered
-}
-
-func hotkeyOverviewNormalize(value string) string {
-	value = strings.ToLower(value)
-	value = strings.NewReplacer(" ", "", "_", "", "+", "", "-", "").Replace(value)
-	return value
-}
-
-func formatHotkeyOverviewCount(count int) string {
-	return fmt.Sprintf("%d", count)
-}
-
-func hotkeyOverviewWithOpacity(color woxui.Color, opacity float32) woxui.Color {
-	color.A = uint8(min(float32(1), max(float32(0), opacity))*255 + 0.5)
-	return color
+	row := woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: s(12),
+		Children: []woxwidget.Widget{woxwidget.Expanded{Child: action}, shortcut}}
+	if chordWidth > 0 && width-chordWidth-s(12) < s(120) {
+		// Keep a readable action column on small panes without introducing nested horizontal scrolling.
+		if chordWidth > width {
+			shortcut = woxwidget.TextBlock{Value: strings.Join(entry.Labels, " + "), MinLineHeight: s(16),
+				Style: woxui.TextStyle{Size: s(woxcomponent.TailFontSize)}, Color: theme.PreviewText}
+		}
+		row = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: []woxwidget.Widget{action, shortcut}}
+	}
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: s(6), Bottom: s(6)}, Child: row}
 }

@@ -479,6 +479,8 @@ func hotkeyStatusColor(theme woxcomponent.ControlTheme, isError bool) woxui.Colo
 
 // FormSwitchFieldProps contains one Flutter-style plugin boolean row.
 type FormSwitchFieldProps struct {
+	Stacked     bool
+	Window      *woxui.Window
 	ID          string
 	Label       string
 	Description string
@@ -534,11 +536,17 @@ func FormSwitchField(props FormSwitchFieldProps) woxwidget.Widget {
 			},
 		}
 	}
-	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), 24, props.Theme, props.OnOpenLink, nil)
+	control = formFieldControlWithError(props.ID, props.Error, control, props.Theme)
+	if props.Stacked {
+		return stackedFormField(props.ID, props.Label, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
+	}
+	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, control, 24, props.Theme, props.OnOpenLink, nil)
 }
 
 // FormSelectFieldProps contains one outlined form dropdown.
 type FormSelectFieldProps struct {
+	Stacked     bool
+	Window      *woxui.Window
 	ID          string
 	Label       string
 	Description string
@@ -558,11 +566,20 @@ type FormSelectFieldProps struct {
 // FormSelectField builds an expanded dropdown with the same value and indicator split as Flutter.
 func FormSelectField(props FormSelectFieldProps) woxwidget.Widget {
 	controlWidth := formFieldControlWidth(props.Width, props.LabelWidth)
+	controlHeight := woxcomponent.SettingsControlHeight
+	if props.Stacked {
+		controlWidth = props.Width
+		controlHeight = props.Theme.Scaled(controlHeight)
+	}
 	control := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
+		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: controlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
 		Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: props.OnTap, OnTapBounds: props.OnChoiceTap,
 	})
-	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, control, props.Theme), woxcomponent.SettingsControlHeight, props.Theme, props.OnOpenLink, nil)
+	control = formFieldControlWithError(props.ID, props.Error, control, props.Theme)
+	if props.Stacked {
+		return stackedFormField(props.ID, props.Label, props.Description, props.Width, control, props.Theme, props.OnOpenLink, props.Window)
+	}
+	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, control, controlHeight, props.Theme, props.OnOpenLink, nil)
 }
 
 // FormAIModelFieldProps contains Flutter's two-part provider/model selector state.
@@ -706,6 +723,7 @@ const (
 
 // FormTextFieldProps contains one editable form row.
 type FormTextFieldProps struct {
+	Stacked      bool
 	ID           string
 	Label        string
 	LabelIcon    *woxui.Image
@@ -735,6 +753,9 @@ type FormTextFieldProps struct {
 // FormTextField builds a shared text input row with an optional directory picker.
 func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 	fieldWidth := formFieldControlWidth(props.Width, props.LabelWidth)
+	if props.Stacked {
+		fieldWidth = props.Width
+	}
 	inputWidth := fieldWidth
 	browseLabel := props.BrowseLabel
 	browseWidth := float32(0)
@@ -750,13 +771,21 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 		suffixWidth = formSuffixWidth(props.Window, props.Suffix, props.Theme)
 		inputWidth = max(float32(60), inputWidth-suffixWidth-8)
 	}
-	fieldHeight := woxcomponent.SettingsControlHeight
+	controlHeight := woxcomponent.SettingsControlHeight
+	lineHeight := float32(20)
+	padding := woxwidget.Insets{Left: 10, Top: 6, Right: 9, Bottom: 6}
+	if props.Stacked {
+		controlHeight = props.Theme.Scaled(controlHeight)
+		lineHeight = props.Theme.Scaled(lineHeight)
+		padding.Top, padding.Bottom = props.Theme.Scaled(6), props.Theme.Scaled(6)
+	}
+	fieldHeight := controlHeight
 	if props.MaxLines > 1 {
-		fieldHeight = 14 + float32(min(props.MaxLines, 8))*20
+		fieldHeight = padding.Top + padding.Bottom + 2 + float32(min(props.MaxLines, 8))*lineHeight
 	}
 	input := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
 		ID: props.ID, Label: props.Label, Width: inputWidth, Height: fieldHeight, Radius: 4,
-		Padding: woxwidget.Insets{Left: 10, Top: 6, Right: 9, Bottom: 6}, Transparent: true,
+		Padding: padding, LineHeight: lineHeight, Transparent: true,
 		BorderColor: formFieldOutline(props.Focused, props.Theme), BorderWidth: 1,
 		Style: woxui.TextStyle{Size: 13}, Value: props.State.Text, Controller: props.Controller, Focused: props.Focused, Protected: props.Protected,
 		MaxLines: props.MaxLines, Window: props.Window, Theme: props.Theme, OnChanged: props.OnChanged, OnKey: props.OnKey,
@@ -782,12 +811,37 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 		valueField = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
 			valueField,
 			woxcomponent.WoxButton(woxcomponent.ButtonProps{
-				ID: props.ID + "-browse", Label: browseLabel, Width: browseWidth,
+				ID: props.ID + "-browse", Label: browseLabel, Width: browseWidth, Height: controlHeight,
 				Variant: woxcomponent.ButtonSecondary, OnTap: props.OnBrowse, Theme: props.Theme,
 			}),
 		}}
 	}
-	return formFieldLayoutWithIcon(props.ID, props.Label, props.LabelIcon, props.HasLabelIcon, props.Description, props.Width, props.Height, props.LabelWidth, formFieldControlWithError(props.ID, props.Error, valueField, props.Theme), fieldHeight, props.Theme, props.OnOpenLink, props.Window)
+	valueField = formFieldControlWithError(props.ID, props.Error, valueField, props.Theme)
+	if props.Stacked {
+		return stackedFormField(props.ID, props.Label, props.Description, props.Width, valueField, props.Theme, props.OnOpenLink, props.Window)
+	}
+	return formFieldLayoutWithIcon(props.ID, props.Label, props.LabelIcon, props.HasLabelIcon, props.Description, props.Width, props.Height, props.LabelWidth, valueField, fieldHeight, props.Theme, props.OnOpenLink, props.Window)
+}
+
+// stackedFormField keeps the label, control and validation together even when the help spans a whole viewport.
+func stackedFormField(id, label, description string, width float32, control woxwidget.Widget, theme woxcomponent.ControlTheme, onOpenLink func(string), window *woxui.Window) woxwidget.Widget {
+	var children []woxwidget.Widget
+	if label != "" {
+		children = append(children, woxwidget.TextBlock{
+			Value: label, Width: width, MinLineHeight: theme.Scaled(24), AlignmentY: 0.5,
+			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightMedium}, Color: theme.Text,
+		})
+	}
+	// Give the scroll target its own node so an omitted label cannot replace the input's focus key.
+	group := woxwidget.Keyed{Key: woxwidget.Key(id + "-control"), Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: append(children, control),
+	}}
+	if strings.TrimSpace(description) == "" {
+		return group
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(8), Children: []woxwidget.Widget{
+		group, woxcomponent.WoxFormHelp(id+"-description", description, width, theme, window, onOpenLink),
+	}}
 }
 
 // formBrowseButtonWidth sizes the directory picker so the path field and button share one full control row.

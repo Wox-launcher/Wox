@@ -194,9 +194,11 @@ func TestThemeEditorReusesTuneIcon(t *testing.T) {
 	}
 }
 
-func TestHotkeyAndAliasActionsShareKeyboardIcon(t *testing.T) {
-	if Get(ActionHotkey) != Get(ActionQueryAlias) {
-		t.Fatal("hotkey and query-alias actions must share the keyboard glyph")
+// These three actions can appear together in the same panel.
+func TestHotkeyAndAliasActionsHaveDistinctIcons(t *testing.T) {
+	hotkey, query, result := Get(ActionHotkey), Get(ActionQueryAlias), Get(ActionResultAlias)
+	if hotkey == query || hotkey == result || query == result {
+		t.Fatal("hotkey, query alias and result alias must have distinct icons")
 	}
 }
 
