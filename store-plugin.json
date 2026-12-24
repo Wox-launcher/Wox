@@ -1493,7 +1493,7 @@
     "Id": "b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16",
     "Name": "i18n:plugin_name",
     "Author": "qianlifeng",
-    "Version": "1.1.2",
+    "Version": "1.1.3",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
@@ -1509,7 +1509,7 @@
       "Linux"
     ],
     "DateCreated": "2026-09-01 23:00:00",
-    "DateUpdated": "2026-12-09 10:10:24",
+    "DateUpdated": "2026-12-24 23:53:15",
     "I18n": {
       "en_US": {
         "plugin_name": "Video Downloader",
