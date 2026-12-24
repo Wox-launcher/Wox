@@ -84,7 +84,11 @@ func LauncherToolbarBoundary(props LauncherToolbarProps) woxwidget.Widget {
 	return LauncherToolbarView(props)
 }
 
-const launcherToolbarMoreActionID = "result-toolbar-more"
+const (
+	LauncherToolbarShieldID     = "launcher-toolbar-shield"
+	launcherToolbarMoreActionID = "result-toolbar-more"
+	LauncherToolbarPanelCloseID = "action-panel-close"
+)
 
 type measuredLauncherToolbarAction struct {
 	id     string
@@ -184,7 +188,7 @@ func LauncherToolbarView(props LauncherToolbarProps) woxwidget.Widget {
 	}
 	return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: []woxwidget.StackChild{
 		// Block result hit targets throughout the glass, including blank gutters.
-		{Child: woxwidget.Semantics{AutomationID: "launcher.toolbar", Role: woxui.AccessibilityRoleGroup, Label: "Toolbar", Child: woxwidget.Gesture{ID: "launcher-toolbar-shield", OnTap: func() {}, OnSecondaryTapDown: func(woxui.Point) {}, OnHover: func(bool) {}, OnPointer: func(woxui.PointerEvent) bool { return true }, OnScroll: func(woxui.Point) {}, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}}},
+		{Child: woxwidget.Semantics{AutomationID: "launcher.toolbar", Role: woxui.AccessibilityRoleGroup, Label: "Toolbar", Child: woxwidget.Gesture{ID: LauncherToolbarShieldID, OnTap: func() {}, OnSecondaryTapDown: func(woxui.Point) {}, OnHover: func(bool) {}, OnPointer: func(woxui.PointerEvent) bool { return true }, OnScroll: func(woxui.Point) {}, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}}},
 		{Child: surface},
 		{Child: woxwidget.Painter{Width: props.Width, Height: min(props.Height, max(float32(0), props.Theme.ToolbarBorderWidth)), Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
 			if props.Theme.ToolbarBorderWidth > 0 {
@@ -240,8 +244,13 @@ func launcherToolbarLayoutFor(props LauncherToolbarProps) launcherToolbarLayout 
 	var statusHotkey woxwidget.Widget
 	statusHotkeyWidth := float32(0)
 	if props.StatusInteractive && !props.MenuVisible {
-		statusHotkey, statusHotkeyWidth = woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{Theme: &props.Theme, Toolbar: true, Labels: props.StatusHotkeyLabels, Foreground: props.Theme.ToolbarText, Background: props.Theme.ToolbarBackground, FontSize: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale), Compact: props.DensityScale < 1, Window: props.Window})
-		statusHotkeyWidth += scaledLauncherSize(24, props.DensityScale)
+		statusHotkey, statusHotkeyWidth = woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
+			Theme: &props.Theme, Toolbar: true, Labels: props.StatusHotkeyLabels, PlatformSymbols: true,
+			Foreground: props.Theme.ToolbarText, Background: props.Theme.ToolbarBackground,
+			DensityScale: props.DensityScale, Window: props.Window,
+		})
+		// Match the two insets and the gap after density rounding.
+		statusHotkeyWidth += 3 * scaledLauncherSize(8, props.DensityScale)
 		naturalLeft += statusHotkeyWidth
 	}
 	leftWidth, rightAvailable := launcherToolbarSplit(contentWidth, naturalLeft, toolbarReservedActionsWidth(measured, actionGap), statusActionGap)
@@ -351,9 +360,9 @@ func launcherToolbarActionSurface(action LauncherToolbarAction, theme woxcompone
 		chipBackground = background
 	}
 	chip, chipWidth := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-		Theme: &theme, Toolbar: true, Primary: action.Pinned,
+		Theme: &theme, Toolbar: true, Primary: action.Pinned, PlatformSymbols: true,
 		Labels: action.HotkeyLabels, Foreground: theme.ToolbarText, Background: chipBackground,
-		FontSize: scaledLauncherSize(woxcomponent.TailFontSize, densityScale), Compact: densityScale < 1, Window: window,
+		DensityScale: densityScale, Window: window,
 	})
 	gap := scaledLauncherSize(8, densityScale)
 	horizontalPadding := scaledLauncherSize(8, densityScale)
@@ -403,7 +412,7 @@ func toolbarReservedActionsWidth(measured []measuredLauncherToolbarAction, gap f
 	return toolbarActionsWidth(toolbarReservedActions(measured), gap)
 }
 
-// toolbarReservedActions returns default Enter and More, which always keep a footer slot.
+// toolbarReservedActions keeps the primary and trailing shortcuts visible alongside a long status.
 func toolbarReservedActions(measured []measuredLauncherToolbarAction) []measuredLauncherToolbarAction {
 	reserved := make([]measuredLauncherToolbarAction, 0, 2)
 	for _, action := range measured {
@@ -426,16 +435,20 @@ func toolbarActionsWidth(measured []measuredLauncherToolbarAction, gap float32) 
 }
 
 func launcherToolbarActionReserved(action measuredLauncherToolbarAction) bool {
-	return action.pinned || action.id == launcherToolbarMoreActionID
+	return action.pinned || action.trailing()
 }
 
-// fitLauncherToolbarActions keeps Enter and More, then adds the remaining
+func (action measuredLauncherToolbarAction) trailing() bool {
+	return action.id == launcherToolbarMoreActionID || action.id == LauncherToolbarPanelCloseID
+}
+
+// fitLauncherToolbarActions keeps Enter and the trailing shortcut, then adds the remaining
 // hotkey actions in source order until the leftover width is gone.
 func fitLauncherToolbarActions(measured []measuredLauncherToolbarAction, gap, available float32) ([]measuredLauncherToolbarAction, float32) {
 	if len(measured) == 0 || available <= 0 {
 		return nil, 0
 	}
-	var more *measuredLauncherToolbarAction
+	var trailing *measuredLauncherToolbarAction
 	shown := make([]measuredLauncherToolbarAction, 0, len(measured))
 	used := float32(0)
 	appendIfFits := func(action measuredLauncherToolbarAction) bool {
@@ -452,9 +465,9 @@ func fitLauncherToolbarActions(measured []measuredLauncherToolbarAction, gap, av
 	}
 	for index := range measured {
 		action := measured[index]
-		if action.id == launcherToolbarMoreActionID {
+		if action.trailing() {
 			copy := action
-			more = &copy
+			trailing = &copy
 			continue
 		}
 		if !action.pinned {
@@ -464,11 +477,11 @@ func fitLauncherToolbarActions(measured []measuredLauncherToolbarAction, gap, av
 			return shown, used
 		}
 	}
-	moreWidth := float32(0)
-	if more != nil {
-		moreWidth = more.width
+	trailingWidth := float32(0)
+	if trailing != nil {
+		trailingWidth = trailing.width
 		if len(shown) > 0 {
-			moreWidth += gap
+			trailingWidth += gap
 		}
 	}
 	for _, action := range measured {
@@ -479,14 +492,14 @@ func fitLauncherToolbarActions(measured []measuredLauncherToolbarAction, gap, av
 		if len(shown) > 0 {
 			nextWidth += gap
 		}
-		if used+nextWidth+moreWidth > available {
+		if used+nextWidth+trailingWidth > available {
 			break
 		}
 		shown = append(shown, action)
 		used += nextWidth
 	}
-	if more != nil {
-		appendIfFits(*more)
+	if trailing != nil {
+		appendIfFits(*trailing)
 	}
 	return shown, used
 }

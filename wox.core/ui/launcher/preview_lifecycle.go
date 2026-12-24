@@ -61,13 +61,13 @@ func (a *previewController) reconcileSelectedPreviewOnUI() {
 	if preview.PreviewType == "file" {
 		a.filePreview.prepareFilePreview(preview.PreviewData)
 		filePreview := a.filePreview.filePreviewFor(preview.PreviewData)
-		if filePreview.Kind == "image" {
+		if filePreview.Kind == filePreviewImage {
 			imageSource = filePreview.Image
 		}
-		if filePreview.Kind == "media" {
+		if filePreview.Kind == filePreviewMedia {
 			media = filePreview
 		}
-		if filePreview.Kind == "native_file" {
+		if filePreview.Kind == filePreviewNative {
 			nativeFilePath = filePreview.NativeFilePath
 			nativeFileAutoLoad = filePreview.NativeFileAutoLoad
 		}

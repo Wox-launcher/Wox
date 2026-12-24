@@ -12,7 +12,10 @@ import (
 	"unicode/utf8"
 
 	"wox/ui/launcher/component"
+	"wox/ui/launcher/internal/pdfpreview"
+	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
+	"wox/ui/widget"
 )
 
 func TestFilePreviewForUsesLoadingKindBeforeContentArrives(t *testing.T) {
@@ -91,6 +94,12 @@ func TestInspectPreviewFileUsesNativeMedia(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := inspectPreviewFile(path, extension, false)
+		if want == filePDF && !pdfpreview.Available() {
+			if got.Kind != filePreviewOpenOnly {
+				t.Fatalf("missing PDF renderer: %+v", got)
+			}
+			continue
+		}
 		if got.Kind != "media" || got.MediaKind != want || got.Path != path {
 			t.Fatalf("%s: unexpected preview %+v", extension, got)
 		}
@@ -104,46 +113,102 @@ func TestInspectPreviewFileKeepsMissingMP4AsError(t *testing.T) {
 	}
 }
 
-func TestInspectPreviewFileUsesNativeHandlerForOffice(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "document.docx")
-	if err := os.WriteFile(filePath, []byte("office"), 0o600); err != nil {
-		t.Fatalf("failed to write test Office file: %v", err)
-	}
-
-	content := inspectPreviewFile(filePath, ".docx", false)
-	if content.Kind != "native_file" {
-		t.Fatalf("Office preview kind = %q, want native_file", content.Kind)
-	}
-	if content.NativeFilePath != filePath {
-		t.Fatalf("native Office preview path = %q, want %q", content.NativeFilePath, filePath)
-	}
-	if !content.NativeFileAutoLoad {
-		t.Fatal("small Office preview should start automatically after the deferred delay")
+// The same source file must never offer a dead shortcut on a platform without Office support.
+func TestOfficeDocumentPreviewAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		size  int64
+		force bool
+		want  filePreviewKind
+	}{
+		{1024, false, filePreviewNative},
+		{officePreviewManualLoadBytes, false, filePreviewNative},
+		{officePreviewManualLoadBytes + 1, false, filePreviewLarge},
+		{officePreviewManualLoadBytes + 1, true, filePreviewNative},
+		{tooLargePreviewBytes + 1, true, filePreviewTooLarge},
+	} {
+		path := writeSizedPreviewFile(t, "document.docx", 0, 0)
+		if err := os.Truncate(path, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		base := filePreviewContent{Path: path, Size: tc.size}
+		unsupported := documentPreview(base, ".docx", tc.force, false)
+		if unsupported.Kind != filePreviewOpenOnly || unsupported.NativeFilePath != "" || unsupported.NativeFileAutoLoad {
+			t.Fatalf("unsupported Office preview scheduled a handler: %+v", unsupported)
+		}
+		supported := documentPreview(base, ".docx", tc.force, true)
+		if supported.Kind != tc.want || (tc.want == filePreviewNative && (supported.NativeFilePath != path || !supported.NativeFileAutoLoad)) {
+			t.Fatalf("size=%d force=%t: got %+v, want %s", tc.size, tc.force, supported, tc.want)
+		}
+		want := tc.want
+		if runtime.GOOS == "linux" {
+			want = filePreviewOpenOnly
+		}
+		actual := inspectPreviewFile(path, ".docx", tc.force)
+		if actual.Kind != want || actual.Path != path || actual.Size != tc.size || actual.Text != "" {
+			t.Fatalf("unexpected inspected file: %+v, want %s", actual, want)
+		}
 	}
 }
 
-func TestInspectPreviewFileDefersLargeOfficeHandlerUntilRequested(t *testing.T) {
-	dir := t.TempDir()
-	filePath := filepath.Join(dir, "large-document.docx")
-	if err := os.WriteFile(filePath, nil, 0o600); err != nil {
-		t.Fatalf("failed to create large Office file: %v", err)
+// A missing PDF renderer must bypass manual loading even on a large file.
+func TestFilePreviewWithoutPDFRenderer(t *testing.T) {
+	base := filePreviewContent{Size: officePreviewManualLoadBytes + 1}
+	if file := documentPreview(base, ".pdf", false, false); file.Kind != filePreviewOpenOnly || file.MediaKind != "" {
+		t.Fatalf("unexpected load action: %+v", file)
 	}
-	if err := os.Truncate(filePath, int64(officePreviewManualLoadBytes+1)); err != nil {
-		t.Fatalf("failed to size large Office file: %v", err)
+	if runtime.GOOS == "linux" {
+		t.Setenv("PATH", t.TempDir())
+		if pdfpreview.Available() {
+			t.Fatal("Poppler found on empty PATH")
+		}
 	}
+}
 
-	content := inspectPreviewFile(filePath, ".docx", false)
-	if content.Kind != "large" {
-		t.Fatalf("large Office preview kind = %q, want large", content.Kind)
+// Exercise the actual action, artwork resolution and metadata routing on any test host.
+func TestFileDetailsActionsAndTags(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "report.docx")
+	preview := queryPreview{PreviewType: "file", PreviewData: path}
+	app := bindTestApp(&App{filePreview: filePreviewController{filePreviews: map[string]filePreviewContent{}}})
+	app.language.translations = map[string]string{"ui_file_preview_open_file": "Open File", "ui_file_preview_load_full_preview": "Load Preview"}
+	app.appearance.densityMetrics.scale = 1.2
+	var pixels int
+	app.previews.imageForSize = func(src woxImage, size int) *woxui.Image {
+		if src.ImageType != "fileicon" || src.ImageData != path {
+			t.Fatalf("unexpected preview icon: %+v", src)
+		}
+		pixels = size
+		return &woxui.Image{Width: 1, Height: 1}
 	}
-	if content.Text != "" {
-		t.Fatal("deferred Office preview should not read document bytes")
-	}
-
-	loaded := inspectPreviewFile(filePath, ".docx", true)
-	if loaded.Kind != "native_file" || !loaded.NativeFileAutoLoad {
-		t.Fatalf("requested Office preview = kind %q autoLoad %v, want native_file auto-load", loaded.Kind, loaded.NativeFileAutoLoad)
+	for _, tc := range []struct {
+		kind   filePreviewKind
+		label  string
+		hotkey bool
+	}{
+		{filePreviewOpenOnly, "Open File", false},
+		{filePreviewLarge, "Load Preview", true},
+		{filePreviewTooLarge, "Open File", false},
+	} {
+		app.filePreview.filePreviews[path] = filePreviewContent{Path: path, Kind: tc.kind, Size: 6000000, TypeLabel: "DOCX", Tags: []previewTag{{Label: "DOCX"}}}
+		if tags := app.previews.previewBodyTags(preview); len(tags) > 0 {
+			t.Fatalf("duplicate footer: %+v", tags)
+		}
+		view := app.buildPreviewBody(queryResult{}, "doc", preview, uiPalette{}, 452, 440, 1.5, false)
+		if want := physicalImageSize(int(app.appearance.densityMetrics.scaled(previewview.LargeFileIconSize)), 1.5); pixels != want {
+			t.Fatalf("icon requested at %dpx, want %d", pixels, want)
+		}
+		host := widget.NewHost(func(woxui.FrameInfo) widget.Widget { return view })
+		host.AttachServices(formTableHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 452, Height: 440}, PixelSize: woxui.PixelSize{Width: 678, Height: 660}, Scale: 1.5})
+		found := false
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "file-preview-load" && node.Label == tc.label && (node.Description != "") == tc.hotkey {
+				found = true
+			}
+		}
+		host.Dispose()
+		if !found {
+			t.Fatalf("missing %s action for %s", tc.label, tc.kind)
+		}
 	}
 }
 
@@ -152,7 +217,7 @@ func TestInspectPreviewFileAutomaticallyBoundsLargeText(t *testing.T) {
 		t.Run(extension, func(t *testing.T) {
 			filePath := writeSizedPreviewFile(t, "large"+extension, 6*1024*1024, 'a')
 			content := inspectPreviewFile(filePath, extension, false)
-			want := map[string]string{".js": "code", ".txt": "text", ".md": "markdown"}[extension]
+			want := map[string]filePreviewKind{".js": "code", ".txt": "text", ".md": "markdown"}[extension]
 			if content.Kind != want || !strings.Contains(content.Text, "aaa") {
 				t.Fatalf("automatic preview = kind %q, want %q with contents", content.Kind, want)
 			}
@@ -172,7 +237,7 @@ func TestInspectPreviewCodeKeepsSourceAndFallsBackForPlainText(t *testing.T) {
 				t.Fatal(err)
 			}
 			content := inspectPreviewFile(path, filepath.Ext(path), false)
-			want := "code"
+			want := filePreviewCode
 			if name == "notes.txt" || name == "file.unknown" {
 				want = "text"
 			}
@@ -241,6 +306,12 @@ func TestInspectPreviewFileStillAutoloadsSmallText(t *testing.T) {
 func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
 	filePath := writeSizedPreviewFile(t, "manual.pdf", officePreviewManualLoadBytes+1, '%')
 	content := inspectPreviewFile(filePath, ".pdf", false)
+	if !pdfpreview.Available() {
+		if content.Kind != filePreviewOpenOnly {
+			t.Fatalf("PDF without a renderer must open directly: %+v", content)
+		}
+		return
+	}
 	if content.Kind != "large" {
 		t.Fatalf("large PDF preview kind = %q, want large", content.Kind)
 	}
@@ -248,17 +319,6 @@ func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
 	loaded := inspectPreviewFile(filePath, ".pdf", true)
 	if loaded.Kind != "media" || loaded.MediaKind != filePDF {
 		t.Fatalf("requested PDF preview kind = %q, want native PDF", loaded.Kind)
-	}
-}
-
-func TestInspectPreviewFileRejectsHugeOfficePreview(t *testing.T) {
-	filePath := writeSizedPreviewFile(t, "huge.docx", 0, 0)
-	if err := os.Truncate(filePath, int64(tooLargePreviewBytes+1)); err != nil {
-		t.Fatalf("failed to size huge Office file: %v", err)
-	}
-	content := inspectPreviewFile(filePath, ".docx", true)
-	if content.Kind != "too_large" {
-		t.Fatalf("huge Office preview kind = %q, want too_large", content.Kind)
 	}
 }
 
@@ -368,7 +428,10 @@ func TestPrepareFilePreviewDelaysLargeTextInspection(t *testing.T) {
 }
 
 func TestDeferredFilePreviewUsesBoundedCacheAndRemoteLoadHotkey(t *testing.T) {
-	filePath := writeSizedPreviewFile(t, "large.docx", officePreviewManualLoadBytes+1, 'x')
+	if !pdfpreview.Available() {
+		t.Skip("no manual PDF load shortcut without a renderer")
+	}
+	filePath := writeSizedPreviewFile(t, "large.pdf", officePreviewManualLoadBytes+1, 'x')
 	app := bindTestApp(&App{
 		filePreview: filePreviewController{
 			filePreviews: map[string]filePreviewContent{},
@@ -380,7 +443,7 @@ func TestDeferredFilePreviewUsesBoundedCacheAndRemoteLoadHotkey(t *testing.T) {
 		app.filePreview.filePreviews[path] = filePreviewContent{Kind: "large"}
 		app.filePreview.fileRequests[path] = true
 	}
-	app.filePreview.loadFilePreview(filePath, ".docx", false)
+	app.filePreview.loadFilePreview(filePath, ".pdf", false)
 	if len(app.filePreview.filePreviews) != 1 || len(app.filePreview.fileRequests) != 1 || app.filePreview.filePreviewFor(filePath).Kind != "large" {
 		t.Fatal("deferred previews must use the bounded cache")
 	}
@@ -403,18 +466,19 @@ func TestDeferredFilePreviewUsesBoundedCacheAndRemoteLoadHotkey(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("manual preview did not finish")
 	}
-	if content := app.filePreview.filePreviewFor(filePath); content.Kind != "native_file" || !content.NativeFileAutoLoad {
-		t.Fatal("manual preview did not enable the Office preview")
+	if content := app.filePreview.filePreviewFor(filePath); content.Kind != filePreviewMedia || content.MediaKind != filePDF {
+		t.Fatal("manual preview did not enable the PDF preview")
 	}
 }
 
 func TestInspectPreviewFilePreservesUTF8AndMarkdown(t *testing.T) {
 	for _, test := range []struct {
-		name, source, kind string
-		limited            bool
+		name, source string
+		kind         filePreviewKind
+		limited      bool
 	}{
 		{"unicode.txt", strings.Repeat("中", 6000), "text", true},
-		{"invalid.txt", "\xff" + strings.Repeat("中", 6000), "info", false},
+		{"invalid.txt", "\xff" + strings.Repeat("中", 6000), filePreviewOpenOnly, false},
 		{"link.md", "[link](https://example.com/" + strings.Repeat("a", 300) + ")", "markdown", false},
 		{"table.md", "| Title | Value |\n| --- | --- |\n| " + strings.Repeat("a", 300) + " | value |", "markdown", false},
 	} {

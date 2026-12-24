@@ -258,9 +258,17 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 			content, readings := widgetMetrics(p, metrics[first:end], width, bodyHeight)
 			var age widget.Widget
 			if s.UpdatedAtMs > 0 {
+				ageColor := t.TextSecondary
+				if !cardSelected {
+					// Preserve the theme's selected contrast and any already-muted subtitle color.
+					ageColor.A = min(ageColor.A, 235)
+				}
 				age = widget.Constrained{MaxWidth: width / 2, Child: widgetClock(c.Id+"-updated", widgetClockProps{
 					format: widgetClockAge, clock: widgetmodel.Clock{Running: true, ObservedAtMs: s.UpdatedAtMs},
-					size: t.Scaled(component.TailFontSize), color: t.TextSecondary, occluded: p.Occluded,
+					size: t.Scaled(component.WidgetUpdateAgeFontSize), color: ageColor, theme: t, occluded: p.Occluded,
+					ageHint: func(message string, child widget.Widget) widget.Widget {
+						return widgetHint(p, "updated", component.TooltipProps{Message: message, Child: child})
+					},
 				})}
 			}
 			children = append(children, p.heading(title, width, s.TitleIcon, age), content)

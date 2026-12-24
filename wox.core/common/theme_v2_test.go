@@ -136,7 +136,12 @@ func TestBuiltinHotkeyHierarchy(t *testing.T) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		colors := theme.ResolvedColors()
-		if !strings.HasSuffix(colors["ToolbarHotkeyBorderColor"], "4D") || !strings.HasSuffix(colors["ActionItemHotkeyBorderColor"], "4D") || !strings.HasSuffix(colors["ActionItemActiveHotkeyBorderColor"], "66") || colors["ActionItemActiveHotkeyBackgroundColor"] != "#00000000" {
+		toolbarBorderAlpha := "4D"
+		if name == "glass" {
+			// Glass pairs a softer toolbar outline with a translucent keycap fill.
+			toolbarBorderAlpha = "26"
+		}
+		if !strings.HasSuffix(colors["ToolbarHotkeyBorderColor"], toolbarBorderAlpha) || !strings.HasSuffix(colors["ActionItemHotkeyBorderColor"], "4D") || !strings.HasSuffix(colors["ActionItemActiveHotkeyBorderColor"], "66") || colors["ActionItemActiveHotkeyBackgroundColor"] != "#00000000" {
 			t.Fatalf("%s: keycap chrome should remain secondary", name)
 		}
 		if colors["ActionItemActiveHotkeyFontColor"] != theme.ActionItemActiveFontColor {

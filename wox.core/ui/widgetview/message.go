@@ -21,7 +21,7 @@ const widgetHoverTooltipDelay = 800 * time.Millisecond
 func widgetMessage(p WidgetCardProps, title, subtitle, emptyIcon string, emptyIconTint widgetmodel.Color, w, h float32, empty bool) widget.Widget {
 	t := p.Theme
 	heading, detail := t.Text, t.TextSecondary
-	titleSize, subSize := t.Scaled(component.ResultTitleFontSize), t.Scaled(component.ResultSubtitleFontSize)
+	titleSize, subSize := t.Scaled(component.WidgetMessageTitleFontSize), t.Scaled(component.ResultSubtitleFontSize)
 	if empty && subtitle != "" {
 		heading, detail = detail, heading
 		titleSize, subSize = subSize, titleSize

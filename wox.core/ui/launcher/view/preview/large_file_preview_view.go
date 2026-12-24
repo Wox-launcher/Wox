@@ -6,69 +6,170 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-// LargeFilePreviewProperty is one metadata row shown before a deferred file preview loads.
+// LargeFileIconSize is the normal-density logical size of the system artwork.
+const LargeFileIconSize = 88
+
 type LargeFilePreviewProperty struct {
-	Label string
-	Value string
+	ID      string
+	Label   string
+	Value   string
+	Tooltip string
 }
 
-// LargeFilePreviewProps contains the Flutter-style large-file gate shown in the preview pane.
+// LargeFilePreviewProps describes a deferred or unavailable local document.
 type LargeFilePreviewProps struct {
-	Width      float32
-	Height     float32
-	Theme      woxcomponent.Theme
-	Title      string
-	Message    string
-	Properties []LargeFilePreviewProperty
-	Action     string
-	OnLoad     func()
+	Width, Height float32
+	Theme         woxcomponent.Theme
+	Icon          *woxui.Image
+	Path          string
+	Title         string
+	Summary       string
+	Message       string
+	Properties    []LargeFilePreviewProperty
+	Action        string
+	Hotkey        string
+	OnLoad        func()
+	OnHover       func(bool, string, woxui.Rect)
 }
 
-const largeFilePreviewPropertyLabelWidth = float32(88)
-
-// LargeFilePreviewView shows file details first so large documents are not opened automatically.
+// LargeFilePreviewView keeps the file identity and action together, shrinking
+// the artwork first and allowing the details to scroll in a short window.
 func LargeFilePreviewView(props LargeFilePreviewProps) woxwidget.Widget {
-	innerWidth := max(float32(0), props.Width-36)
-	children := make([]woxwidget.Widget, 0, 3)
-	if props.Title != "" || props.Action != "" {
-		children = append(children, largeFilePreviewHeader(props, innerWidth))
-	}
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		return props.content(measurer)
+	}}
+}
+
+// content reserves the actual height of the status and action before sizing the artwork.
+func (props LargeFilePreviewProps) content(measurer woxwidget.TextMeasurer) woxwidget.Widget {
+	scale := props.Theme.Controls.Scaled
+	width := max(float32(1), props.Width-scale(32))
+	titleStyle := woxui.TextStyle{Size: scale(woxcomponent.FilePreviewTitleFontSize), Weight: woxui.FontWeightSemibold}
+	smallStyle := woxui.TextStyle{Size: scale(woxcomponent.ResultSubtitleFontSize)}
+	titleHeight, line, textGap := scale(22), scale(18), scale(4)
+	identity := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: textGap, Children: []woxwidget.Widget{
+		props.detailText("file-preview-name", props.Title, props.Path, titleStyle, props.Theme.PreviewText, width, titleHeight, true),
+		woxwidget.TextBlock{Value: props.Summary, Width: width, Centered: true, MaxLines: 1, LineHeight: line, Style: smallStyle, Color: props.Theme.PreviewPropertyTitle},
+	}}
+	padding := scale(8)
+	required := 2*padding + titleHeight + textGap + line
+	gaps := float32(0)
+	var message, action woxwidget.Widget
 	if props.Message != "" {
-		children = append(children, woxwidget.TextBlock{Value: props.Message, Width: innerWidth, Style: woxui.TextStyle{Size: 13}, LineHeight: 18, Color: props.Theme.ResultSubtitle})
+		status := woxwidget.TextBlock{Value: props.Message, Width: width, Centered: true, Style: smallStyle, LineHeight: line, Color: props.Theme.PreviewPropertyTitle}
+		required += woxwidget.MeasureStateless(measurer, status, width).Height
+		message = woxwidget.Keyed{Key: "file-preview-message", Child: status}
+		gaps++
+	}
+	if props.Action != "" {
+		button := props.actionButton(measurer, width)
+		required += button.Height
+		action = woxcomponent.WoxButton(button)
+		gaps++
+	}
+	iconSize, gap := min(scale(LargeFileIconSize), width), scale(16)
+	if props.Height < scale(300) || required+iconSize+(gaps+1)*gap > props.Height {
+		gap = scale(8)
+		iconSize = min(width, scale(52), props.Height-required-(gaps+1)*gap)
+	}
+	var icon woxwidget.Widget
+	if iconSize >= scale(32) {
+		icon = woxwidget.Keyed{Key: "file-preview-icon", Child: woxwidget.Image{Source: props.Icon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}}
+	} else if required+gaps*gap > props.Height {
+		gap = scale(4)
+	}
+	children := []woxwidget.Widget{icon, identity}
+	// Native errors can span many lines. Keep the recovery action above them
+	// when even the text-only layout would push it below the viewport.
+	if required+gaps*gap > props.Height {
+		children = append(children, action, message)
+	} else {
+		children = append(children, message, action)
 	}
 	if len(props.Properties) > 0 {
-		rows := make([]woxwidget.Widget, 0, len(props.Properties))
-		valueWidth := max(float32(0), innerWidth-largeFilePreviewPropertyLabelWidth-10)
-		for _, property := range props.Properties {
-			rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: []woxwidget.Widget{
-				woxwidget.Container{Width: largeFilePreviewPropertyLabelWidth, Child: woxwidget.Text{Value: property.Label, Style: woxui.TextStyle{Size: 12}, Color: props.Theme.PreviewPropertyTitle}},
-				woxwidget.Expanded{Child: woxwidget.TextBlock{Value: property.Value, Width: valueWidth, Style: woxui.TextStyle{Size: 12}, LineHeight: 16, Color: props.Theme.PreviewPropertyContent}},
-			}})
-		}
-		children = append(children, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: rows})
+		children = append(children, woxwidget.Container{
+			Padding: woxwidget.Insets{Top: scale(8)}, Child: props.details(min(width, scale(324)), smallStyle),
+		})
 	}
-	return woxwidget.Container{
-		Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: 18, Top: 16, Right: 18, Bottom: 16},
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, Children: children},
+	content := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+	// MaxHeight lets short content center as a group and keeps wrapped errors
+	// and stacked metadata reachable when the available height is smaller.
+	return woxwidget.Align{Width: props.Width, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
+		Child: woxwidget.ScrollView{
+			Key: woxwidget.Key("file-details-" + props.Path), Width: width, MaxHeight: props.Height,
+			Child: woxwidget.Container{Padding: woxwidget.Insets{Top: padding, Bottom: padding}, Child: content},
+		},
 	}
 }
 
-// largeFilePreviewHeader keeps the title on the left and the load action trailing on the same row.
-func largeFilePreviewHeader(props LargeFilePreviewProps, width float32) woxwidget.Widget {
-	title := woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: 15, Weight: woxui.FontWeightSemibold}, Color: props.Theme.PreviewText}
-	if props.Action == "" {
-		return title
+// actionButton gives long translations the hint's space, then reduces the
+// horizontal insets before allowing the label to wrap.
+func (p LargeFilePreviewProps) actionButton(measurer woxwidget.TextMeasurer, width float32) woxcomponent.ButtonProps {
+	scale := p.Theme.Controls.Scaled
+	button := woxcomponent.ButtonProps{
+		ID: "file-preview-load", Label: p.Action, Hotkey: p.Hotkey, Theme: p.Theme.Controls, OnTap: p.OnLoad,
+		Variant: woxcomponent.ButtonMuted, Height: scale(36), Radius: scale(8), FontSize: woxcomponent.ButtonFontSize,
 	}
-	button := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "file-preview-load", Label: props.Action, IntrinsicWidth: true, Variant: woxcomponent.ButtonOutline, Theme: props.Theme.Controls, OnTap: props.OnLoad,
-	})
-	if props.Title == "" {
-		return woxwidget.Align{Width: width, Horizontal: 1, Child: button}
+	padding := scale(20)
+	style := woxui.TextStyle{Size: scale(button.FontSize), Weight: woxui.FontWeightRegular}
+	if metrics, err := measurer.MeasureText(p.Action, style); err == nil && metrics.Size.Width+2*padding > width {
+		padding = scale(8)
+		if metrics.Size.Width+2*padding > width {
+			button.LabelLines = 2
+			button.Height += scale(18)
+		}
 	}
-	// Pin the header to the button height. A width-only Container inherits the
-	// preview's available height and hides the file details below the title.
-	return woxwidget.Container{Width: width, Height: 32, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxwidget.Expanded{Child: woxwidget.Align{Vertical: 0.5, Child: title}},
-		button,
-	}}}
+	button.Padding = woxwidget.Insets{Left: padding, Right: padding}
+	return button
+}
+
+// details switches to stacked rows when a translated label would leave little room for the value.
+func (p LargeFilePreviewProps) details(width float32, style woxui.TextStyle) woxwidget.Widget {
+	scale := p.Theme.Controls.Scaled
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		labelWidth, gap, line := scale(88), scale(16), scale(18)
+		if measurer != nil {
+			for _, prop := range p.Properties {
+				if metrics, err := measurer.MeasureText(prop.Label, style); err == nil {
+					labelWidth = max(labelWidth, metrics.Size.Width)
+				}
+			}
+		}
+		stacked := width-labelWidth-gap < scale(132)
+		rows := []woxwidget.Widget{
+			woxwidget.Container{Width: width, Height: 1, Color: p.Theme.PreviewSplit},
+			woxwidget.Container{Height: scale(4)},
+		}
+		for _, prop := range p.Properties {
+			label := woxwidget.TextBlock{Value: prop.Label, Style: style, LineHeight: line, Color: p.Theme.PreviewPropertyTitle, MaxLines: 1, ShrinkWrap: true}
+			id := "file-preview-" + prop.ID
+			if stacked {
+				rows = append(rows, woxwidget.Flex{Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+					label, p.detailText(id, prop.Value, prop.Tooltip, style, p.Theme.PreviewPropertyContent, width, line, true),
+				}})
+				continue
+			}
+			rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
+				woxwidget.Align{Width: labelWidth, Height: line, Horizontal: 1, Child: label},
+				p.detailText(id, prop.Value, prop.Tooltip, style, p.Theme.PreviewPropertyContent, width-labelWidth-gap, line, false),
+			}})
+		}
+		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: scale(8), Children: rows}
+	}}
+}
+
+// detailText preserves the file extension and trailing path segments. The
+// original path stays available to pointer users and accessibility clients.
+func (p LargeFilePreviewProps) detailText(id, value, tooltip string, style woxui.TextStyle, color woxui.Color, width, line float32, centered bool) woxwidget.Widget {
+	if tooltip == "" {
+		tooltip = value
+	}
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		display, truncated := woxwidget.EllipsizeMiddle(measurer, value, style, width)
+		var child woxwidget.Widget = woxwidget.TextBlock{Value: display, Width: width, LineHeight: line, Style: style, Color: color, Centered: centered, MaxLines: 1}
+		if p.OnHover != nil && (truncated || tooltip != value) {
+			child = woxwidget.Gesture{ID: id, OnHoverAt: func(inside bool, bounds woxui.Rect) { p.OnHover(inside, tooltip, bounds) }, Child: child}
+		}
+		return woxwidget.Semantics{Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleText, Label: value, Description: tooltip, Child: child}
+	}}
 }

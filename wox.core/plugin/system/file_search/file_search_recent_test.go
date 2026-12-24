@@ -14,6 +14,30 @@ import (
 	"wox/util/recentfiles"
 )
 
+// Only redundant leaf names may be removed from the list label. All file operations keep the original path.
+func TestFileSearchListSubtitle(t *testing.T) {
+	search := &FileSearchPlugin{api: fileSearchToolbarTestAPI{}}
+	parent := t.TempDir() + string(filepath.Separator)
+	root := filepath.VolumeName(parent) + string(filepath.Separator)
+	for _, tc := range []struct {
+		path, title, want string
+		isDir             bool
+	}{
+		{parent + "报告 1.pdf", "报告 1.pdf", parent, false},
+		{parent + "Documents", "Documents", parent, true},
+		{root + "readme", "readme", root, false},
+		{parent + "notes.txt", "Other name", "", false},
+		{root, root, "", true},
+	} {
+		item := filesearch.SearchResult{Path: tc.path, Name: tc.title, IsDir: tc.isDir}
+		results := search.materializeFileSearchResults(t.Context(), plugin.Query{}, []filesearch.SearchResult{item}, false, &fileSearchQueryDiagnostics{})
+		row := results[0].ToUI()
+		if row.Title != tc.title || row.ListSubTitle != tc.want || row.SubTitle != tc.path || row.Preview.PreviewData != tc.path || row.DragData.Files[0] != tc.path {
+			t.Errorf("%q: title %q, list subtitle %q, subtitle %q, preview %q, drag %v", tc.path, row.Title, row.ListSubTitle, row.SubTitle, row.Preview.PreviewData, row.DragData.Files)
+		}
+	}
+}
+
 func TestFileSearchEmptyTriggeredQueryShowsRecentFiles(t *testing.T) {
 	filePath, folderPath := writeRecentFileFixtures(t)
 	restoreRecentFilesFn(t, []recentfiles.File{{Path: filePath}, {Path: folderPath}})
@@ -25,7 +49,7 @@ func TestFileSearchEmptyTriggeredQueryShowsRecentFiles(t *testing.T) {
 	if len(response.Results) != 2 {
 		t.Fatalf("recent results = %d, want 2", len(response.Results))
 	}
-	if response.Results[0].Title != filepath.Base(filePath) || response.Results[0].SubTitle != filePath {
+	if response.Results[0].Title != filepath.Base(filePath) || response.Results[0].SubTitle != filePath || response.Results[0].ListSubTitle != filepath.Dir(filePath)+string(filepath.Separator) {
 		t.Fatalf("first recent result = %#v", response.Results[0])
 	}
 	if len(response.Results[0].Tails) != 1 || response.Results[0].Tails[0].Text != "i18n:plugin_file_result_tail_recent" {

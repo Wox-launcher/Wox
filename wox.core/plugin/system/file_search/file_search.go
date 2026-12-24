@@ -1238,6 +1238,10 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 				Files: []string{item.Path},
 			},
 		}
+		// Split preserves the trailing separator, including for files at a volume root.
+		if parent, name := filepath.Split(item.Path); name != "" && name == item.Name {
+			queryResult.ListSubTitle = parent
+		}
 		queryResult.Preview = plugin.WoxPreview{
 			PreviewType:   plugin.WoxPreviewTypeFile,
 			PreviewData:   item.Path,

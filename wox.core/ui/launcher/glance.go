@@ -58,7 +58,7 @@ func (a *App) buildGlance(item glanceItem, hideIcon bool, palette uiPalette, wid
 	var icon *woxui.Image
 	if !hideIcon && item.Icon.ImageData != "" {
 		iconTint := palette.componentTheme().GlanceIconTint()
-		icon = a.imageForTint(item.Icon, &iconTint, physicalImageSize(int(densityMetrics.scaled(16)), imageScale))
+		icon = a.imageForTint(item.Icon, &iconTint, physicalImageSize(int(densityMetrics.scaled(launcherview.GlanceIconSize)), imageScale))
 	}
 	return launcherview.GlanceBoundary(launcherview.GlanceProps{
 		Text: item.Text, Tooltip: item.Tooltip, Width: width, Icon: icon, Theme: palette.componentTheme(), DensityScale: densityMetrics.scale,

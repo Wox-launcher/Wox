@@ -32,19 +32,20 @@ func (c StateContext) Invalidate() {
 	if !c.Mounted() || c.element.tree == nil || c.element.tree.host == nil {
 		return
 	}
-	var damage woxui.Rect
+	// Every cached ancestor must let layout reach the changed child. Only the
+	// nearest boundary supplies the initial repaint bounds.
+	var nearest *boundaryCache
 	for element := c.element; element != nil; element = element.parent {
 		element.dirty.Store(true)
-		if element.boundary != nil && element.boundary.node != nil {
-			damage = boundaryWindowBounds(element.boundary)
-			break
+		if nearest == nil && element.boundary != nil && element.boundary.node != nil {
+			nearest = element.boundary
 		}
 	}
 	if incrementalDisabled() {
 		c.element.tree.host.invalidate()
 		return
 	}
-	if damage.Width > 0 && damage.Height > 0 {
+	if damage := boundaryWindowBounds(nearest); damage.Width > 0 && damage.Height > 0 {
 		c.element.tree.host.invalidateRect(damage)
 		return
 	}

@@ -133,6 +133,7 @@ const (
 	// PointerCursorHidden lets a surface paint its own size-dependent pointer.
 	PointerCursorHidden
 	PointerCursorGrab
+	PointerCursorZoomIn
 )
 
 // ScrollPhase distinguishes finger movement from momentum when the device reports it.

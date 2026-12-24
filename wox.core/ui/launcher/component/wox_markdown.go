@@ -189,12 +189,15 @@ type MarkdownProps struct {
 	// ImageDownloading reports whether source is currently downloading from cloud sync.
 	ImageDownloading      func(source string) bool
 	DownloadingImageLabel string
+	EnlargeImageLabel     string
 	// ReleaseImage drops the viewport pin after the picture scrolls away.
 	ReleaseImage func(source string)
 	OnOpenImage  func(source string)
 	OnOpenLink   func(target string)
 	// LinkStyles customizes appearance and clickability for links matching a URI scheme.
 	LinkStyles []MarkdownLinkStyle
+	// StyleLinkedTitle uses body text color and a hover underline for a leading bold link.
+	StyleLinkedTitle bool
 	// RenderCustomBlock supplies a native widget for a wox-block:<key> slot.
 	// Returning nil falls back to displaying fallbackText or the slot key.
 	RenderCustomBlock func(key, fallbackText string, width float32) woxwidget.Widget
@@ -683,7 +686,15 @@ func renderMarkdownBlocks(blocks []markdownBlock, props MarkdownProps, width flo
 	if blockGap <= 0 {
 		blockGap = 12
 	}
+	// A cover image may precede the title. Leave headings and inline links alone.
+	titleIndex := 0
+	if len(blocks) > 0 && blocks[0].kind == markdownImage {
+		titleIndex++
+	}
+	styleTitle := props.StyleLinkedTitle
 	for index, block := range blocks {
+		props.StyleLinkedTitle = styleTitle && index == titleIndex && block.kind == markdownParagraph &&
+			len(block.runs) == 1 && block.runs[0].style.bold && block.runs[0].style.link != ""
 		child := renderMarkdownBlock(block, props, width, linkIndex, textIndex)
 		if index > 0 && block.kind == markdownHeading && blocks[index-1].kind != markdownHeading {
 			// Give non-leading headings extra top spacing so sections read as visually distinct.
@@ -991,6 +1002,19 @@ func markdownSelectableTextWithHeight(ordinal int, id, value string, rich []Text
 		field := props.Selection.field(id, value)
 		fieldProps.Controller = field.controller
 		fieldProps.markdownSelection = field
+	}
+	if props.StyleLinkedTitle && len(links) == 1 && len(props.LinkStyles) == 0 {
+		return hoverable(woxwidget.Key(id+"-title"), false, func(hovered bool, onHover func(bool, woxui.Rect)) woxwidget.Widget {
+			title := rich[0]
+			title.Color = props.Theme.BodyText
+			title.Underline = hovered
+			field := fieldProps
+			field.RichRuns = []TextFieldRichRun{title}
+			field.OnHoverOffset = func(offset int, inside bool) {
+				onHover(inside && markdownLinkAt(links, offset) != "", woxui.Rect{})
+			}
+			return WoxTextField(field)
+		}), height
 	}
 	return WoxTextField(fieldProps), height
 }
@@ -1314,15 +1338,20 @@ func markdownImageFrame(block markdownBlock, props MarkdownProps, width float32,
 		return content, nextAspect
 	}
 	id := fmt.Sprintf("%s-image-%d", props.ID, ordinal)
+	gesture := woxwidget.Gesture{ID: id, OnTap: func() { props.OnOpenImage(block.image) }, Child: content}
+	label := block.imageLabel
+	if label == "" {
+		label = props.EnlargeImageLabel
+	}
 	return woxwidget.Semantics{
-		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleImage, Label: block.imageLabel, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
+		Key: woxwidget.Key(id), AutomationID: id, Role: woxui.AccessibilityRoleImage, Label: label, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
 		OnAction: func(action woxui.AccessibilityAction, _ string) error {
 			if action == woxui.AccessibilityActionActivate {
 				props.OnOpenImage(block.image)
 			}
 			return nil
 		},
-		Child: woxwidget.Gesture{ID: id, OnTap: func() { props.OnOpenImage(block.image) }, Child: content},
+		Child: WoxImageZoomHint(id, gesture, woxui.Rect{Width: width, Height: drawHeight}, props.Theme, props.EnlargeImageLabel),
 	}, nextAspect
 }
 

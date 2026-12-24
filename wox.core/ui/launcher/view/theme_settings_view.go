@@ -517,13 +517,14 @@ func themeCatalogPreview(props ThemeSettingsProps, theme woxcomponent.Theme, wid
 
 // themeCatalogDemoWindow resolves accessories separately for light and dark variants.
 func themeCatalogDemoWindow(props ThemeSettingsProps, theme woxcomponent.Theme, width, height float32) woxwidget.Clip {
+	theme.Controls.DensityScale = props.Theme.DensityScale
 	var accessory woxwidget.Widget
 	if props.PreviewAccessory != nil {
 		accessory = props.PreviewAccessory(theme.ResultSubtitle)
 	}
 	return woxcomponent.LauncherDemoWindow(woxcomponent.LauncherDemoProps{
 		QueryAccessory: accessory,
-		Width:          width, Height: height, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
+		Width:          width, Height: height, Window: props.Window, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
 		Query: props.PreviewTitle, Results: themeCatalogDemoResults(props, theme), ShowQuery: true, ShowToolbar: true,
 		PrimaryAction: props.PreviewOpenLabel, ActionCopy: props.PreviewOpenLabel, ActionMore: props.PreviewMoreLabel,
 		QueryFontSize: props.Theme.Scaled(themeCatalogDemoQueryFontSize), ResultTitleFontSize: props.Theme.Scaled(themeCatalogDemoTitleFontSize), ResultSubtitleFontSize: props.Theme.Scaled(themeCatalogDemoSubtitleFontSize),
@@ -604,15 +605,15 @@ func themeCatalogToolbar(props ThemeSettingsProps, theme woxcomponent.Theme, wid
 	const horizontalPadding = float32(10)
 	labelStyle := woxui.TextStyle{Size: props.Theme.Scaled(14)}
 	keycap, _ := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-		Theme: &theme, Toolbar: true, Primary: true, Labels: []string{"Enter"}, Foreground: theme.ToolbarText, Background: theme.ToolbarBackground,
-		Border: theme.ToolbarText, FontSize: woxcomponent.TailFontSize, Window: props.Window,
+		Theme: &theme, Toolbar: true, Primary: true, Labels: []string{"Enter"}, PlatformSymbols: true, Foreground: theme.ToolbarText, Background: theme.ToolbarBackground,
+		Compact: true, DensityScale: props.Theme.DensityScale, Window: props.Window,
 	})
 	labelColor := theme.ToolbarText
 	if theme.ToolbarPrimaryFontColor != nil {
 		labelColor = *theme.ToolbarPrimaryFontColor
 	}
 
-	action := woxwidget.Container{Height: 28, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+	action := woxwidget.Container{Height: 28, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		woxwidget.Text{Value: props.PreviewOpenLabel, Style: labelStyle, Color: labelColor},
 		keycap,
 	}}}

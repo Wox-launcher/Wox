@@ -7,11 +7,6 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-const (
-	gridGroupHeaderHeight = 32
-	gridTitleHeight       = 22
-)
-
 func normalizedGridLayout(layout *gridLayout) gridLayout {
 	if layout == nil {
 		return gridLayout{}
@@ -29,51 +24,66 @@ func normalizedGridLayout(layout *gridLayout) gridLayout {
 	return result
 }
 
-func gridCellMetrics(width float32, layout gridLayout) (float32, float32, float32, float32) {
-	contentWidth := max(float32(1), width-28)
-	cellWidth := contentWidth / float32(layout.Columns)
-	inset := float32(layout.ItemPadding + layout.ItemMargin)
-	visualWidth := max(float32(1), cellWidth-inset*2)
-	visualHeight := visualWidth / float32(layout.AspectRatio)
-	cellHeight := visualHeight + inset*2
-	if layout.ShowTitle {
-		cellHeight += gridTitleHeight
+// gridLayoutProps keeps sizing, scrolling and painting on the same logical grid.
+func gridLayoutProps(width float32, raw *gridLayout, density launcherDensityMetrics) launcherview.LauncherGridProps {
+	layout := normalizedGridLayout(raw)
+	if layout.Columns == 0 {
+		return launcherview.LauncherGridProps{}
 	}
-	return cellWidth, cellHeight, visualWidth, visualHeight
+	density = density.normalized()
+	props := launcherview.LauncherGridProps{
+		Width: width, Columns: layout.Columns, ShowTitle: layout.ShowTitle, FullBleed: layout.ItemPadding == 0,
+		DensityScale: density.scale, SidePadding: density.scaled(14), GroupHeaderHeight: density.groupHeaderHeight(),
+		FrameWidth: density.scaled(2),
+	}
+	props.CellWidth = max(1, width-2*props.SidePadding) / float32(layout.Columns)
+
+	// Borrow room from the plugin's margin first. Even edge-to-edge photos
+	// need a permanent gutter for the outline and a gap, in every state.
+	clearance := props.FrameWidth + density.scaled(1)
+	maxInset := max(0, (props.CellWidth-1)/2)
+	inset := min(maxInset, max(clearance, float32(layout.ItemPadding)+float32(layout.ItemMargin)))
+	props.ItemPadding = min(inset, max(clearance, float32(layout.ItemPadding)))
+	props.ItemMargin = inset - props.ItemPadding
+	props.VisualWidth = max(1, props.CellWidth-2*inset)
+	props.VisualHeight = props.VisualWidth / float32(layout.AspectRatio)
+	if layout.ShowTitle {
+		props.TitleHeight = density.scaled(22)
+	}
+	props.CellHeight = props.VisualHeight + 2*inset + props.TitleHeight
+	return props
 }
 
-func gridResultsHeight(results []queryResult, width float32, raw *gridLayout) int {
-	layout := normalizedGridLayout(raw)
-	if layout.Columns == 0 || len(results) == 0 {
+// gridResultsHeight counts a partial row once at each group boundary.
+func gridResultsHeight(results []queryResult, props launcherview.LauncherGridProps) int {
+	if props.Columns == 0 || len(results) == 0 {
 		return 0
 	}
-	_, cellHeight, _, _ := gridCellMetrics(width, layout)
 	height := float32(0)
 	for index := 0; index < len(results); {
 		if results[index].IsGroup {
-			height += gridGroupHeaderHeight
+			height += props.GroupHeaderHeight
 			index++
 			continue
 		}
 		count := 0
-		for index < len(results) && !results[index].IsGroup && count < layout.Columns {
+		for index < len(results) && !results[index].IsGroup && count < props.Columns {
 			index++
 			count++
 		}
-		height += cellHeight
+		height += props.CellHeight
 	}
 	return int(math.Ceil(float64(height)))
 }
 
 func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale, underlayHeight float32) woxwidget.Widget {
-	layout := normalizedGridLayout(snapshot.layout.GridLayout)
-	cellWidth, cellHeight, visualWidth, visualHeight := gridCellMetrics(width, layout)
-	contentHeight := float32(gridResultsHeight(snapshot.results, width, snapshot.layout.GridLayout))
+	props := gridLayoutProps(width, snapshot.layout.GridLayout, snapshot.densityMetrics)
+	contentHeight := float32(gridResultsHeight(snapshot.results, props))
 	scroll := resolveResultScroll(snapshot.results, snapshot.layout.GridLayout, snapshot.selected, width, height, contentHeight, snapshot.resultScroll, snapshot.resultScrollDetached, snapshot.palette, snapshot.densityMetrics)
 	a.quickSelect.rememberQuickSelectViewport(quickSelectViewport{
-		grid: true, offset: scroll.offset, height: height, columns: layout.Columns, cellHeight: cellHeight,
+		grid: true, offset: scroll.offset, height: height, columns: props.Columns, cellHeight: props.CellHeight, groupHeight: props.GroupHeaderHeight,
 	})
-	visible := visibleGridResults(snapshot.results, layout.Columns, cellHeight, scroll.offset, height+underlayHeight)
+	visible := visibleGridResults(snapshot.results, props.Columns, props.CellHeight, props.GroupHeaderHeight, scroll.offset, height+underlayHeight)
 	quickSelectVisible := []bool(nil)
 	if snapshot.quickSelectMode {
 		quickSelectVisible = a.quickSelect.quickSelectVisibleLocked()
@@ -85,14 +95,14 @@ func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale,
 			groupSignature = groupSignature*16777619 ^ uint64(index+1)
 		}
 		item := launcherview.LauncherGridResult{
-			ID: result.ID, Title: result.Title, Group: result.IsGroup, Selected: index == snapshot.selected, Hovered: index == snapshot.hoveredResult,
+			ID: result.ID, Title: result.Title, Group: result.IsGroup, Selected: index == snapshot.selected, SelectionInactive: snapshot.actionPanel, Hovered: index == snapshot.hoveredResult,
 			QuickSelectNumber: quickSelectNumberFor(snapshot.results, quickSelectVisible, index),
 		}
 		if !result.IsGroup {
 			if isLoadingIcon(result.Icon) {
 				item.Loading = true
 			} else if visible[index] {
-				item.Icon = a.imageForResultRow(result.ID, result.Icon, physicalImageSize(int(math.Ceil(float64(max(visualWidth, visualHeight)))), imageScale), snapshot.palette, index == snapshot.selected)
+				item.Icon = a.imageForResultRow(result.ID, result.Icon, physicalImageSize(int(math.Ceil(float64(max(props.VisualWidth, props.VisualHeight)))), imageScale), snapshot.palette, item.ActiveSelection())
 			}
 			item.OnHover = func(inside bool) { a.hoverResult(index, inside) }
 			item.OnSelect = func() { a.selectManualResult(index) }
@@ -103,20 +113,18 @@ func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale,
 		results = append(results, item)
 	}
 	a.resultList.rememberResolvedResultScroll(snapshot, scroll)
-	return launcherview.LauncherGridView(launcherview.LauncherGridProps{
-		Width: width, Height: height, UnderlayHeight: underlayHeight, ContentHeight: contentHeight, Offset: scroll.offset, Columns: layout.Columns,
-		ItemPadding: float32(layout.ItemPadding), ItemMargin: float32(layout.ItemMargin), ShowTitle: layout.ShowTitle,
-		CellWidth: cellWidth, CellHeight: cellHeight, VisualWidth: visualWidth, VisualHeight: visualHeight,
-		GroupHeaderHeight: gridGroupHeaderHeight, TitleHeight: gridTitleHeight, DensityScale: snapshot.densityMetrics.scale,
-		Theme: snapshot.palette.componentTheme(), TailColor: snapshot.palette.resultTail, SelectedTailColor: snapshot.palette.selectedTail,
-		ScrollDetached: snapshot.resultScrollDetached, Complete: snapshot.queryComplete,
-		ExtentRevision: launcherGridExtentRevision(cellHeight, gridGroupHeaderHeight, width, layout.Columns, len(snapshot.results), groupSignature), Results: results,
-		OnScroll: func(delta float32) { a.resultList.scrollResultsFrom(snapshot.resultScrollDetached, scroll, delta) },
-	})
+	props.Height, props.UnderlayHeight, props.ContentHeight, props.Offset = height, underlayHeight, contentHeight, scroll.offset
+	props.Theme = snapshot.palette.componentTheme()
+	props.TailColor, props.SelectedTailColor = snapshot.palette.resultTail, snapshot.palette.selectedTail
+	props.ScrollDetached, props.Complete = snapshot.resultScrollDetached, snapshot.queryComplete
+	props.ExtentRevision = launcherGridExtentRevision(props.CellHeight, props.GroupHeaderHeight, width, props.Columns, len(snapshot.results), groupSignature)
+	props.Results = results
+	props.OnScroll = func(delta float32) { a.resultList.scrollResultsFrom(snapshot.resultScrollDetached, scroll, delta) }
+	return launcherview.LauncherGridView(props)
 }
 
 // visibleGridResults limits image resolution to the viewport plus one row of overscan.
-func visibleGridResults(results []queryResult, columns int, rowHeight, offset, viewport float32) []bool {
+func visibleGridResults(results []queryResult, columns int, rowHeight, groupHeight, offset, viewport float32) []bool {
 	visible := make([]bool, len(results))
 	if columns <= 0 || rowHeight <= 0 || viewport <= 0 {
 		return visible
@@ -126,7 +134,7 @@ func visibleGridResults(results []queryResult, columns int, rowHeight, offset, v
 	y := float32(0)
 	for index := 0; index < len(results); {
 		if results[index].IsGroup {
-			y += gridGroupHeaderHeight
+			y += groupHeight
 			index++
 			continue
 		}
@@ -178,30 +186,31 @@ func gridSelectionIndex(results []queryResult, current, columns, direction int) 
 }
 
 // gridResultVerticalBounds maps a source index through group headers and wrapped grid rows.
-func gridResultVerticalBounds(results []queryResult, target int, width float32, raw *gridLayout) (float32, float32) {
-	layout := normalizedGridLayout(raw)
-	_, cellHeight, _, _ := gridCellMetrics(width, layout)
+func gridResultVerticalBounds(results []queryResult, target int, props launcherview.LauncherGridProps) (float32, float32) {
+	if props.Columns <= 0 {
+		return 0, 0
+	}
 	y := float32(0)
 	for index := 0; index < len(results); {
 		if results[index].IsGroup {
 			if index == target {
-				return y, y + gridGroupHeaderHeight
+				return y, y + props.GroupHeaderHeight
 			}
-			y += gridGroupHeaderHeight
+			y += props.GroupHeaderHeight
 			index++
 			continue
 		}
 		rowStart := index
-		for index < len(results) && !results[index].IsGroup && index-rowStart < layout.Columns {
+		for index < len(results) && !results[index].IsGroup && index-rowStart < props.Columns {
 			index++
 		}
 		if target >= rowStart && target < index {
 			if rowStart > 0 && results[rowStart-1].IsGroup {
-				return y - gridGroupHeaderHeight, y + cellHeight
+				return y - props.GroupHeaderHeight, y + props.CellHeight
 			}
-			return y, y + cellHeight
+			return y, y + props.CellHeight
 		}
-		y += cellHeight
+		y += props.CellHeight
 	}
 	return y, y
 }

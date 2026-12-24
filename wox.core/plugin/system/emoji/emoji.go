@@ -325,7 +325,7 @@ func (e *EmojiPlugin) newEmojiQueryResponse(results []plugin.QueryResult) plugin
 	response := plugin.NewQueryResponse(results)
 	gridLayout := plugin.MetadataFeatureParamsGridLayout{
 		Columns:     10,
-		ItemPadding: 12,
+		ItemPadding: 8,
 		ItemMargin:  6,
 		ShowTitle:   false,
 	}

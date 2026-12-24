@@ -143,10 +143,11 @@ func TestOnboardingQueryPreviewUsesConfiguredGlance(t *testing.T) {
 	}
 	preview := onboardingQueryPreview(props, 480, "setting", true, true).(woxwidget.Stack)
 	query := preview.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
-	trailing := query.Children[len(query.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Container)
-	text := trailing.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
-	if text.Value != "62%" {
-		t.Fatalf("query glance value = %q, want configured value", text.Value)
+	trailing := query.Children[len(query.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child
+	measurer := &glanceTestMeasurer{}
+	woxwidget.MeasureStateless(measurer, trailing, 480)
+	if measurer.line != "62%" {
+		t.Fatalf("query glance value = %q, want configured value", measurer.line)
 	}
 
 	preGlance := onboardingQueryPreview(props, 480, "Type to search", false, false).(woxwidget.Stack)
@@ -350,13 +351,11 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 	finish := onboardingFinishVisual(props, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	finishQuery := finish.Children[0].(woxwidget.Stack).Children[2].Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	finishFlex := finishQuery.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
-	glanceContainer, ok := finishFlex.Children[len(finishFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Container)
-	if !ok {
-		t.Fatalf("finish preview should keep Glance accessory, got %T", finishFlex.Children[len(finishFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child)
-	}
-	glanceText := glanceContainer.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
-	if glanceText.Value != "175.8 MB" {
-		t.Fatalf("finish preview Glance value = %q, want 175.8 MB", glanceText.Value)
+	accessory := finishFlex.Children[len(finishFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child
+	measurer := &glanceTestMeasurer{}
+	woxwidget.MeasureStateless(measurer, accessory, finishQuery.Width)
+	if measurer.line != props.GlanceValue {
+		t.Fatalf("finish preview Glance value = %q, want %q", measurer.line, props.GlanceValue)
 	}
 }
 
@@ -1329,8 +1328,10 @@ func TestOnboardingGlanceRendersQueryAccessoryWhenEnabled(t *testing.T) {
 	if len(query.Children) != 2 {
 		t.Fatalf("glance query children = %d, want query text plus accessory", len(query.Children))
 	}
-	accessoryBox := query.Children[1].(woxwidget.Container)
-	wantWidth := onboardingGlanceAccessoryWidth("62%", true)
+	measurer := actionSearchHostServices{}
+	accessoryBox := query.Children[1].(woxwidget.TextLayoutBuilder).Build(woxui.Size{Width: 480}, measurer).(woxwidget.Container)
+	metrics, _ := measurer.MeasureText("62%", woxui.TextStyle{Size: woxcomponent.GlanceFontSize})
+	wantWidth := GlanceWidth(metrics.Size.Width, true, 1)
 	if accessoryBox.Width != wantWidth {
 		t.Fatalf("glance accessory width = %v, want content-sized slot %v", accessoryBox.Width, wantWidth)
 	}
@@ -1341,11 +1342,11 @@ func TestOnboardingGlanceRendersQueryAccessoryWhenEnabled(t *testing.T) {
 		t.Fatalf("glance accessory padding = %+v, want 8px horizontal insets", accessoryBox.Padding)
 	}
 	accessoryAlign := accessoryBox.Child.(woxwidget.Align)
-	if accessoryAlign.Horizontal != 1 || accessoryAlign.Vertical != .5 {
-		t.Fatalf("glance accessory alignment = (%v, %v), want right-aligned", accessoryAlign.Horizontal, accessoryAlign.Vertical)
-	}
 	accessoryFlex := accessoryAlign.Child.(woxwidget.Flex)
-	accessoryText := accessoryFlex.Children[1].(woxwidget.Text)
+	if accessoryFlex.MainAxisAlignment != woxwidget.MainAxisEnd || accessoryAlign.Vertical != .5 {
+		t.Fatal("glance accessory should be right-aligned and vertically centered")
+	}
+	accessoryText := accessoryFlex.Children[1].(woxwidget.Flexible).Child.(woxwidget.TextBlock)
 	if accessoryText.Value != "62%" {
 		t.Fatalf("glance accessory text = %q, want live glance value", accessoryText.Value)
 	}
@@ -1355,8 +1356,11 @@ func TestOnboardingGlanceRendersQueryAccessoryWhenEnabled(t *testing.T) {
 }
 
 func TestOnboardingGlanceAccessoryWidthStaysContentSized(t *testing.T) {
-	width := onboardingGlanceAccessoryWidth("21:24", true)
-	if width >= 100 || width > onboardingGlanceAccessoryWidth("62%", true)+30 {
+	measure := func(text string) float32 {
+		return woxwidget.MeasureStateless(actionSearchHostServices{}, onboardingGlanceQueryAccessory(text, nil, woxui.Color{}), 480).Width
+	}
+	width := measure("21:24")
+	if width >= 100 || width > measure("62%")+30 {
 		t.Fatalf("time glance width = %v, want a short content-sized slot", width)
 	}
 }

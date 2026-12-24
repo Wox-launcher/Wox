@@ -1,6 +1,8 @@
 package component
 
 import (
+	"strings"
+
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -23,6 +25,8 @@ const (
 type ButtonProps struct {
 	ID    string
 	Label string
+	// Hotkey is a display hint. The owner handles the actual shortcut.
+	Hotkey string
 	// Role defaults to Button; link actions reuse the same keyboard and focus behavior.
 	Role woxui.AccessibilityRole
 	Icon *woxui.Image
@@ -38,7 +42,9 @@ type ButtonProps struct {
 	IntrinsicWidth bool
 	// HardEllipsis truncates the label at a grapheme boundary and sizes it to the visible text.
 	HardEllipsis bool
-	Width        float32
+	// LabelLines reserves centered lines for a wrapped action. Ordinary labels use one line.
+	LabelLines int
+	Width      float32
 	// Height overrides the ordinary 32-unit action when a catalog row must fill its slot.
 	Height float32
 	// AlignLeading is for full-width disclosure rows; ordinary actions stay centered.
@@ -95,7 +101,11 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 	// Keep a whole-unit label slot. fontSize*1.35 produced fractional padding and
 	// left CJK ink off the button centerline.
 	labelLineHeight := props.Theme.Scaled(18)
-	contentHeight := labelLineHeight
+	labelLines := max(1, props.LabelLines)
+	contentHeight := labelLineHeight * float32(labelLines)
+	if labelLines > 1 {
+		height = max(height, contentHeight)
+	}
 
 	background := props.Theme.InputBackground
 	foreground := props.Theme.ControlText
@@ -157,10 +167,11 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 	}
 	key := woxwidget.Key(props.ID)
 	label := woxwidget.TextBlock{
-		Value: props.Label, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5, ShrinkWrap: true, HardEllipsis: props.HardEllipsis,
+		Value: props.Label, Height: contentHeight, LineHeight: labelLineHeight, MaxLines: labelLines, Centered: labelLines > 1, AlignmentY: 0.5, ShrinkWrap: true, HardEllipsis: props.HardEllipsis,
 		Style: woxui.TextStyle{Size: fontSize, Weight: fontWeight}, Color: foreground,
 	}
 	var child woxwidget.Widget = label
+	var accessoryWidth float32
 	if props.Icon != nil {
 		iconSize := props.IconSize
 		if iconSize <= 0 {
@@ -171,6 +182,7 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 		if iconGap <= 0 {
 			iconGap = 8
 		}
+		accessoryWidth += iconSize + iconGap
 		var icon woxwidget.Widget = woxwidget.Image{Source: props.Icon, Width: iconSize, Height: iconSize}
 		if props.IconOpacity != nil {
 			icon = woxwidget.Opacity{Value: *props.IconOpacity, Child: icon}
@@ -186,6 +198,7 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 			iconSize = 15
 		}
 		contentHeight = max(contentHeight, iconSize)
+		accessoryWidth += iconSize + 6
 		icon := woxwidget.Gesture{ID: props.ID + "-trailing", OnHoverAt: props.OnTrailingHoverAt, Child: woxwidget.Image{Source: props.TrailingIcon, Width: iconSize, Height: iconSize}}
 		trailingLabel := props.TrailingLabel
 		if trailingLabel == "" {
@@ -194,6 +207,32 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 		child = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			child,
 			woxwidget.Semantics{AutomationID: props.ID + "-trailing", Role: woxui.AccessibilityRoleButton, Label: trailingLabel, Child: icon},
+		}}
+	}
+	var shortcut string
+	if props.Hotkey != "" {
+		keys := FormatHotkeyLabels(props.Hotkey)
+		shortcut = strings.Join(keys, "+")
+		for i, key := range keys {
+			keys[i] = platformKeycapLabel(key)
+		}
+		hint := label
+		hint.Value = strings.Join(keys, " ")
+		hint.Style.Weight = woxui.FontWeightRegular
+		hint.Color = withAlpha(foreground, uint8(float32(foreground.A)*0.72))
+		gap := props.Theme.Scaled(10)
+		// Prefer the full action label if a narrow pane cannot fit the hint.
+		content := child
+		child = woxwidget.TextLayoutBuilder{Build: func(size woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+			if measurer == nil || labelLines > 1 {
+				return content
+			}
+			textSize, err := measurer.MeasureText(label.Value, label.Style)
+			keySize, keyErr := measurer.MeasureText(hint.Value, hint.Style)
+			if err != nil || keyErr != nil || accessoryWidth+textSize.Size.Width+gap+keySize.Size.Width > size.Width {
+				return content
+			}
+			return woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: gap, Children: []woxwidget.Widget{content, hint}}
 		}}
 	}
 	// Match Flutter WoxButton: omitted width follows label/icon content. A zero-width Align child
@@ -243,7 +282,7 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 		role = woxui.AccessibilityRoleButton
 	}
 	return woxwidget.Semantics{
-		Key: key, AutomationID: props.ID, Role: role, Label: props.Label,
+		Key: key, AutomationID: props.ID, Role: role, Label: props.Label, Description: shortcut,
 		Actions: actions, Disabled: props.Disabled, Selected: props.Selected,
 		Child: woxwidget.Focusable{Key: key, Disabled: props.Disabled, FocusRingColor: props.Theme.Focus, FocusRingRadius: radius, OnKey: func(event woxui.KeyEvent) bool {
 			if props.OnKey != nil && props.OnKey(event) {

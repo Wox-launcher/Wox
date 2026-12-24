@@ -12,6 +12,7 @@ type FontWeight = window.FontWeight
 
 const (
 	FontWeightRegular  = window.FontWeightRegular
+	FontWeightMedium   = window.FontWeightMedium
 	FontWeightSemibold = window.FontWeightSemibold
 )
 

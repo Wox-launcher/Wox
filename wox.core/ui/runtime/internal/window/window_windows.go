@@ -915,16 +915,14 @@ func (w *platformWindow) setPointerCursor(cursor PointerCursor) error {
 	w.pointerCursor = cursor
 	hwnd := w.hwnd
 	w.mu.Unlock()
-	if cursor == PointerCursorGrab {
-		win.SetCursor(windowsGrabCursor(hwnd))
-		return nil
-	}
-	win.SetCursor(windowsPointerCursor(cursor))
+	win.SetCursor(windowsPointerCursor(hwnd, cursor))
 	return nil
 }
 
-func windowsPointerCursor(cursor PointerCursor) win.HCURSOR {
+func windowsPointerCursor(hwnd win.HWND, cursor PointerCursor) win.HCURSOR {
 	switch cursor {
+	case PointerCursorGrab, PointerCursorZoomIn:
+		return windowsCustomCursor(hwnd, cursor)
 	case PointerCursorText:
 		return win.LoadCursor(0, win.MAKEINTRESOURCE(win.IDC_IBEAM))
 	case PointerCursorMove:
@@ -1641,16 +1639,16 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 	case win.WM_SETCURSOR:
 		switch win.LOWORD(uint32(lParam)) {
 		case win.HTTOPLEFT, win.HTBOTTOMRIGHT:
-			win.SetCursor(windowsPointerCursor(PointerCursorResizeNWSE))
+			win.SetCursor(windowsPointerCursor(hwnd, PointerCursorResizeNWSE))
 			return 1
 		case win.HTTOPRIGHT, win.HTBOTTOMLEFT:
-			win.SetCursor(windowsPointerCursor(PointerCursorResizeNESW))
+			win.SetCursor(windowsPointerCursor(hwnd, PointerCursorResizeNESW))
 			return 1
 		case win.HTLEFT, win.HTRIGHT:
-			win.SetCursor(windowsPointerCursor(PointerCursorResizeHorizontal))
+			win.SetCursor(windowsPointerCursor(hwnd, PointerCursorResizeHorizontal))
 			return 1
 		case win.HTTOP, win.HTBOTTOM:
-			win.SetCursor(windowsPointerCursor(PointerCursorResizeVertical))
+			win.SetCursor(windowsPointerCursor(hwnd, PointerCursorResizeVertical))
 			return 1
 		}
 		win.SetCursor(window.resolvedPointerCursor())
@@ -1857,10 +1855,7 @@ func (w *platformWindow) resolvedPointerCursor() win.HCURSOR {
 	if w.webViewPointerOver && w.webViewCursorKnown {
 		return w.webViewCursor
 	}
-	if w.pointerCursor == PointerCursorGrab {
-		return windowsGrabCursor(w.hwnd)
-	}
-	return windowsPointerCursor(w.pointerCursor)
+	return windowsPointerCursor(w.hwnd, w.pointerCursor)
 }
 
 // handleFileDrop converts the Windows HDROP payload before handing it to the portable window contract.

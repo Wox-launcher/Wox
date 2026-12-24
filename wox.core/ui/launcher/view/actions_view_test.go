@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strconv"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -87,7 +88,7 @@ func TestActionSearchBoundaryVerifyPasses(t *testing.T) {
 	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 		return actionSearchBoundary(actionSearchProps{
 			Width: 300, Height: 40, Window: &woxui.Window{},
-			Style: woxui.TextStyle{Size: 14}, Theme: woxcomponent.Theme{},
+			Style: woxui.TextStyle{Size: 14}, Padding: woxwidget.Insets{Left: 37}, IconSize: 16, Hint: "Search actions...",
 		})
 	})
 	host.AttachServices(actionSearchHostServices{})
@@ -102,7 +103,7 @@ func TestActionSearchBoundaryVerifyPasses(t *testing.T) {
 	}
 }
 
-func TestActionsEmptyStateCentersSearchIconAndMessage(t *testing.T) {
+func TestActionsEmptyStateCentersMessageWithoutRepeatingSearchIcon(t *testing.T) {
 	view := buildActionsView(woxwidget.StateContext{}, ActionsProps{
 		WindowWidth: 600, WindowHeight: 600, DensityScale: 1, ActionPadding: woxwidget.UniformInsets(10),
 		Theme: woxcomponent.Theme{}, ActionHeader: woxui.Color{A: 255}, NoMatchesLabel: "No matches",
@@ -114,15 +115,8 @@ func TestActionsEmptyStateCentersSearchIconAndMessage(t *testing.T) {
 	if empty.Horizontal != 0.5 || empty.Vertical != 0.5 || empty.Width != ActionPanelContentWidth || empty.Height != ActionRowHeight {
 		t.Fatalf("empty state geometry = %+v, want centered %vx%v slot", empty, ActionPanelContentWidth, ActionRowHeight)
 	}
-	row := empty.Child.(woxwidget.Flex)
-	if row.Axis != woxwidget.Horizontal || row.Gap != 8 || row.CrossAxisAlignment != woxwidget.CrossAxisCenter || len(row.Children) != 2 {
-		t.Fatalf("empty state content = %#v, want centered icon and message row", row)
-	}
-	if _, ok := row.Children[0].(woxwidget.Image); !ok {
-		t.Fatalf("empty state icon = %T, want shared search image", row.Children[0])
-	}
-	if message, ok := row.Children[1].(woxwidget.Text); !ok || message.Value != "No matches" {
-		t.Fatalf("empty state message = %#v, want No matches", row.Children[1])
+	if message, ok := empty.Child.(woxwidget.Text); !ok || message.Value != "No matches" {
+		t.Fatalf("empty state message = %#v, want No matches", empty.Child)
 	}
 }
 
@@ -183,12 +177,24 @@ func TestActionHeaderCentersLabel(t *testing.T) {
 func TestActionFilterUsesReadableTypeWithoutChangingGeometry(t *testing.T) {
 	view := buildActionsView(woxwidget.StateContext{}, ActionsProps{
 		WindowWidth: 600, WindowHeight: 600, DensityScale: 1, ActionPadding: woxwidget.UniformInsets(10),
-		Theme: woxcomponent.Theme{},
+		FilterHint: "Search menu...", ActionHeader: woxui.Color{A: 255},
 	}, woxwidget.NewScrollController(0)).(woxwidget.Gesture)
 	panel := view.Child.(woxwidget.Container)
 	searchSlot := panel.Child.(woxwidget.Flex).Children[3].(woxwidget.Container)
 	searchBoundary := searchSlot.Child.(woxwidget.Boundary[actionSearchProps])
 	search := searchBoundary.Props
+	content := searchBoundary.Build(search).(woxwidget.Stack)
+	field := content.Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
+	glyph := content.Children[1].Child.(woxwidget.Align)
+	if _, ok := glyph.Child.(woxwidget.Image); !ok {
+		t.Fatalf("search field glyph = %T, want the shared search image", glyph.Child)
+	}
+	if field.Label != "Search menu..." || field.Hint != field.Label || !field.Autofocus || field.Width != searchSlot.Width {
+		t.Fatal("the full search slot must stay focused and expose its localized hint")
+	}
+	if field.Padding.Left != ActionIconSize+actionIconSlotPadding || glyph.Width != ActionIconSize || glyph.Horizontal != .5 || glyph.Vertical != .5 || field.Theme.TextSecondary.A >= 255 {
+		t.Fatal("search guidance must align with the row icon and text columns and stay secondary")
+	}
 	if searchSlot.Height != ActionSearchHeight || search.Height != 40 {
 		t.Fatalf("action filter geometry = slot %v input %v, want %v and 40", searchSlot.Height, search.Height, ActionSearchHeight)
 	}
@@ -252,8 +258,8 @@ func TestActionGroupHeaderIsNotInteractive(t *testing.T) {
 		t.Fatalf("group header = %#v, want a non-interactive align slot", rows[1])
 	}
 	label := rows[1].(woxwidget.Align).Child.(woxwidget.TextBlock)
-	if label.Style.Size != 12 || label.Color != (woxui.Color{A: 255}) {
-		t.Fatalf("group header = %#v, want 12-unit secondary type", label)
+	if label.Style.Size != 11 || label.Style.Weight != woxui.FontWeightMedium || label.Color != (woxui.Color{A: 255}) || rows[1].(woxwidget.Align).Vertical <= .5 {
+		t.Fatalf("group header = %#v, want a compact label closer to the following actions", label)
 	}
 }
 
@@ -339,6 +345,47 @@ func TestActionKeepVisibleAccountsForGroupDivider(t *testing.T) {
 	start := float32(ActionRowHeight + ActionGroupDividerHeight)
 	if actionList.KeepVisible.Start != start || actionList.KeepVisible.End != start+ActionRowHeight {
 		t.Fatalf("KeepVisible = %+v, want [%v, %v] after the group divider", actionList.KeepVisible, start, start+ActionRowHeight)
+	}
+}
+
+// A selection crossing the fold must paint in the first frame, even across a divider.
+func TestActionPanelPaintsSelectionOnFirstScrollFrame(t *testing.T) {
+	highlight := woxui.Color{B: 255, A: 255}
+	props := ActionsProps{
+		WindowWidth: 400, WindowHeight: 500, DensityScale: 1,
+		Theme: woxcomponent.Theme{ActionSelected: highlight}, FilterHint: "Search actions",
+	}
+	for i := 0; i < MaxVisibleActions+2; i++ {
+		if i == MaxVisibleActions {
+			props.Items = append(props.Items, ActionItem{Kind: ActionItemKindSeparator})
+		}
+		props.Items = append(props.Items, ActionItem{Index: i, ID: strconv.Itoa(i), Label: "Action " + strconv.Itoa(i)})
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		panel, _, _ := ActionsView(props)
+		return panel
+	})
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 400, Height: 500}, PixelSize: woxui.PixelSize{Width: 800, Height: 1000}, Scale: 2}
+	renderer, err := woxui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Sample the last visible row away from text and the scrollbar.
+	const y = ActionHeaderHeight + ActionHeaderGap + MaxVisibleActions*ActionRowHeight - ActionRowHeight/2
+	for selected := MaxVisibleActions - 1; selected <= MaxVisibleActions+1; selected++ {
+		props.Selected = selected
+		list := &woxui.DisplayList{}
+		host.Frame(list, frame)
+		list.TransformScene(frame.Scale, woxui.Point{})
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		pixel := renderer.RGBA().RGBAAt(int(240*frame.Scale), int(y*frame.Scale))
+		if woxui.Color(pixel) != highlight {
+			t.Fatalf("selection %d: last visible row has pixel %v, want %v", selected, pixel, highlight)
+		}
 	}
 }
 
@@ -430,6 +477,29 @@ func TestActionRowShowsScoreTextAsTail(t *testing.T) {
 	idleText := rows[1].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Text)
 	if idleText.Value != "+8" || idleText.Color != tailColor {
 		t.Fatalf("unselected score tail = %#v, want +8 in ResultTail", idleText)
+	}
+}
+
+// Selection only changes the palette, keeping the title and shortcut in place.
+func TestActionRowShortcutDensity(t *testing.T) {
+	for _, scale := range []float32{.9, 1, 1.1, 1.2} {
+		panel := buildActionsView(woxwidget.StateContext{}, ActionsProps{
+			WindowWidth: 600, WindowHeight: 600, DensityScale: scale, ActionPadding: woxwidget.UniformInsets(10),
+			Selected: 0, Items: []ActionItem{
+				{Index: 0, ID: "first", Label: "First", HotkeyLabels: []string{"J", "K"}},
+				{Index: 1, ID: "second", Label: "Second", HotkeyLabels: []string{"J", "K"}},
+			},
+		}, woxwidget.NewScrollController(0)).(woxwidget.Gesture)
+		rows := actionScrollProps(panel.Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2]).Content.(woxwidget.Flex).Children
+		for i, row := range rows {
+			slot := row.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Align)
+			inset := slot.Child.(woxwidget.Container)
+			chip := inset.Child.(woxwidget.Container)
+			want := 2*scaledLauncherSize(20, scale) + scaledLauncherSize(4, scale)
+			if chip.Width != want || slot.Width != want+inset.Padding.Left+inset.Padding.Right || slot.Vertical != .5 || chip.Height > slot.Height {
+				t.Fatalf("scale %v row %d: shortcut %vx%v in slot %vx%v", scale, i, chip.Width, chip.Height, slot.Width, slot.Height)
+			}
+		}
 	}
 }
 

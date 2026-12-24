@@ -100,6 +100,11 @@ func (c *resultController) applyUpdate(index int, update plugin.UpdatableResult,
 		row.SubTitle = *update.SubTitle
 		changes.subtitle = true
 	}
+	// A shorter label may depend on both the original title and subtitle.
+	if row.listSubTitle != "" && (changes.title || changes.subtitle) {
+		row.listSubTitle = ""
+		changes.subtitle = true
+	}
 	if update.Icon != nil {
 		icon := fromCoreImage(*update.Icon)
 		changes.icon = row.Icon != icon

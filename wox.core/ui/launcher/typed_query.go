@@ -366,6 +366,7 @@ func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDe
 		ID:                result.Id,
 		Title:             result.Title,
 		SubTitle:          result.SubTitle,
+		listSubTitle:      result.ListSubTitle,
 		Icon:              fromCoreImage(result.Icon),
 		IconShowContainer: result.IconShowContainer,
 		Preview:           fromCorePreview(result.Preview),

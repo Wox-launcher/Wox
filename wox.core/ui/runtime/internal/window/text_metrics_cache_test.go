@@ -92,6 +92,40 @@ func TestTextMetricsCacheEvictsByByteBudget(t *testing.T) {
 	}
 }
 
+// Measurement and drawing must agree on the weight, including fallback for unknown IDs.
+func TestTextWeightMeasurementAndDrawing(t *testing.T) {
+	previous := globalTextMetricsCache
+	globalTextMetricsCache = newTextMetricsCache(8, textMetricsCacheMaxBytes)
+	t.Cleanup(func() { globalTextMetricsCache = previous })
+
+	calls := 0
+	window := &Window{measureTextFn: func(_ string, style TextStyle) (TextMetrics, error) {
+		calls++
+		return TextMetrics{Size: Size{Width: 10 + float32(style.Weight), Height: style.Size}}, nil
+	}}
+	for _, tc := range []struct{ input, want FontWeight }{
+		{FontWeightRegular, FontWeightRegular},
+		{FontWeightMedium, FontWeightMedium},
+		{FontWeightSemibold, FontWeightSemibold},
+		{FontWeightMedium, FontWeightMedium},
+		{255, FontWeightRegular},
+	} {
+		style := TextStyle{Size: 15, Weight: tc.input}
+		metrics, err := window.MeasureText("Wox", style)
+		if err != nil || metrics.Size.Width != 10+float32(tc.want) {
+			t.Fatalf("weight %d: unexpected metrics %+v, error %v", tc.input, metrics, err)
+		}
+		var list DisplayList
+		list.DrawText("Wox", Rect{Width: 80, Height: 24}, style, Color{A: 255})
+		if got := list.commands[0].style.Weight; got != tc.want {
+			t.Fatalf("weight %d: recorded %d, want %d", tc.input, got, tc.want)
+		}
+	}
+	if calls != 3 {
+		t.Fatalf("native measurements = %d, want one per supported weight", calls)
+	}
+}
+
 func TestMeasureTextUsesCacheAndRespectsClosedWindow(t *testing.T) {
 	previous := globalTextMetricsCache
 	globalTextMetricsCache = newTextMetricsCache(32, textMetricsCacheMaxBytes)

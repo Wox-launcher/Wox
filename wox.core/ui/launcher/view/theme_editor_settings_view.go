@@ -289,6 +289,7 @@ type ThemeEditorSettingsProps struct {
 	ResultsLabel       string
 	ToolbarCopyLabel   string
 	ToolbarMoreLabel   string
+	PanelLabels        woxcomponent.LauncherDemoPanelLabels
 	Dialog             woxwidget.Widget
 	OnSelectGroup      func(int)
 	OnEditToken        func(string)
@@ -711,11 +712,12 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 		},
 		QueryAccessory: themeEditorQueryAccessories(props),
 		Results:        results, ResultWidth: resultWidth, Preview: preview, ShowQuery: true, ShowToolbar: true,
-		PrimaryAction: props.ToolbarCopyLabel, ActionCopy: props.ToolbarCopyLabel, ActionMore: props.ToolbarMoreLabel,
+		PrimaryAction: props.ToolbarCopyLabel, ActionCopy: props.ToolbarCopyLabel, ActionMore: props.ToolbarMoreLabel, PanelLabels: props.PanelLabels,
 		ActionProgress: themeBoolFloat(props.ActiveGroup == 4), HighlightColor: themeEditorFlashColor(),
 		HighlightTarget:  themeEditorDemoHighlightTarget(props.FlashToken),
 		HighlightCorners: strings.HasSuffix(props.FlashToken, "Radius"),
 	}
+	demo.Theme.Controls.DensityScale = props.Theme.DensityScale
 	if themeEditorGroupFocused(props, "Widget") {
 		theme := props.DraftTheme
 		demo.Query, demo.QueryParts = "", nil
@@ -784,13 +786,13 @@ func themeEditorDemoHighlightTarget(token string) woxcomponent.LauncherDemoHighl
 		return woxcomponent.LauncherDemoHighlightResultTitle
 	case "ResultItemSubTitleColor":
 		return woxcomponent.LauncherDemoHighlightResultSubtitle
-	case "ResultItemTailTextColor":
+	case "ResultItemTailTextColor", "ResultItemTailBackgroundColor", "ResultItemTailBorderRadius", "ResultItemTailPaddingHorizontal", "ResultItemTailPaddingVertical":
 		return woxcomponent.LauncherDemoHighlightResultTail
 	case "ResultItemActiveBackgroundColor", "ResultItemActiveIndicatorColor":
 		return woxcomponent.LauncherDemoHighlightSelectedBackground
 	case "ResultItemActiveTitleColor":
 		return woxcomponent.LauncherDemoHighlightSelectedTitle
-	case "ResultItemActiveTailTextColor":
+	case "ResultItemActiveTailTextColor", "ResultItemActiveTailBackgroundColor":
 		return woxcomponent.LauncherDemoHighlightSelectedTail
 	case "ActionContainerBackgroundColor", "ActionContainerBorderColor":
 		return woxcomponent.LauncherDemoHighlightActionBackground
@@ -933,10 +935,12 @@ func themeEditorGlanceAccessory(props ThemeEditorSettingsProps) woxwidget.Widget
 	if props.DraftTheme.GlanceIconColor != nil {
 		glanceIcon = props.DraftTheme.GlanceIconTint()
 	}
-	return themeEditorFlashOverlay(woxwidget.Container{Width: 78, Height: 30, Radius: 5, Color: glanceBackground, Padding: woxwidget.Insets{Left: 8, Right: 8}, Child: woxwidget.Align{Width: 62, Height: 30, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 5, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		themeEditorFlashOverlay(woxcomponent.ClockGlyph(16, glanceIcon), 16, 16, 3, props.FlashToken == "GlanceIconColor"),
-		themeEditorFlashOverlay(woxwidget.Text{Value: time.Now().Format("15:04"), Style: woxui.TextStyle{Size: woxcomponent.GlanceFontSize}, Color: glanceText}, 41, 20, 3, props.FlashToken == "GlanceFontColor"),
-	}}}}, 78, 30, 5, props.FlashToken == "GlanceBackgroundColor" || props.FlashToken == "GlanceHoverBackgroundColor")
+	const timeWidth = float32(36)
+	width := GlanceWidth(timeWidth, true, 1)
+	return themeEditorFlashOverlay(woxwidget.Container{Width: width, Height: 30, Radius: 5, Color: glanceBackground, Padding: woxwidget.Insets{Left: glancePadding, Right: glancePadding}, Child: woxwidget.Align{Width: width - 2*glancePadding, Height: 30, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: glanceIconGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		themeEditorFlashOverlay(woxcomponent.ClockGlyph(GlanceIconSize, glanceIcon), GlanceIconSize, GlanceIconSize, 3, props.FlashToken == "GlanceIconColor"),
+		themeEditorFlashOverlay(woxwidget.Text{Value: time.Now().Format("15:04"), Style: woxui.TextStyle{Size: woxcomponent.GlanceFontSize}, Color: glanceText}, timeWidth, 20, 3, props.FlashToken == "GlanceFontColor"),
+	}}}}, width, 30, 5, props.FlashToken == "GlanceBackgroundColor" || props.FlashToken == "GlanceHoverBackgroundColor")
 }
 
 func themeAlpha(color woxui.Color, alpha uint8) woxui.Color {

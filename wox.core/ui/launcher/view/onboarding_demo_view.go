@@ -63,6 +63,7 @@ func onboardingDemoDuration(stepID string) time.Duration {
 }
 
 func onboardingDemoScene(props OnboardingProps, step OnboardingStep, width, height, progress float32) woxwidget.Widget {
+	props.PreviewTheme.Controls.DensityScale = props.Theme.DensityScale
 	switch step.ID {
 	case "welcome":
 		return onboardingWelcomeDemo(props, step, width, height, progress)
@@ -243,11 +244,6 @@ func onboardingDemoDesktopBaseColor(background woxui.Color) woxui.Color {
 // onboardingDemoSearchIcon reuses the shared SVG search icon.
 func onboardingDemoSearchIcon(color woxui.Color) woxwidget.Widget {
 	return woxcomponent.SearchGlyph(16, color)
-}
-
-// onboardingDemoClockIcon reuses the shared SVG clock icon.
-func onboardingDemoClockIcon(color woxui.Color) woxwidget.Widget {
-	return woxcomponent.ClockGlyph(16, color)
 }
 
 // onboardingDemoWindowsTaskbar mirrors the centered app strip and right system tray of Windows 11.
@@ -432,7 +428,11 @@ func onboardingWelcomeDemo(props OnboardingProps, step OnboardingStep, width, he
 		}
 		windowProps := onboardingDemoWindowProps{
 			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, QueryParts: parts, Results: results, Accent: step.Accent, Theme: props.PreviewTheme,
-			Opacity: windowProgress, ShowQuery: true, ShowToolbar: true, ToolbarPressed: progress >= .54 && progress < .68, ActionProgress: actionProgress,
+			Opacity: windowProgress, ShowQuery: true, ShowToolbar: true, Window: props.Window, ToolbarPressed: progress >= .54 && progress < .68, ActionProgress: actionProgress,
+			PanelLabels: woxcomponent.LauncherDemoPanelLabels{
+				Header: props.Labels["demo.action.header"], Search: props.Labels["demo.action.search"],
+				Select: props.Labels["demo.action.select"], Close: props.Labels["demo.action.close"],
+			},
 			ActionCopy: props.Labels["demo.action.copy"], ActionMore: props.Labels["demo.action.more"], FadeResults: true, ResultsOpacity: resultsOpacity,
 		}
 		children = append(children, onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), windowProps))
@@ -506,7 +506,7 @@ func onboardingMainHotkeyDemo(props OnboardingProps, step OnboardingStep, width,
 		// Opening via the main hotkey presents an already-complete query. There
 		// is no typing cadence, so the results arrive with the window.
 		children = append(children, onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
-			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "app", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress, ShowQuery: true, ShowToolbar: true,
+			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "app", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 			Results: []onboardingDemoResult{
 				{Title: step.Title, Subtitle: props.Labels[string(step.ID)+".body"], Tail: strings.Join(labels, "+"), Glyph: "⌨", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
 				{Title: "Applications", Subtitle: "Open installed applications", Tail: "Apps", Glyph: "▦", GlyphColor: step.Accent},
@@ -588,7 +588,7 @@ func onboardingSelectionWindow(props OnboardingProps, step OnboardingStep, width
 	return onboardingDemoWindow(onboardingDemoWindowProps{
 		Width: width, Height: height, Backdrop: props.WallpaperBlurred, Accent: step.Accent, Theme: props.PreviewTheme, Opacity: opacity,
 		QueryParts: []onboardingDemoQueryPart{{Color: caret, Caret: true}},
-		ShowQuery:  true, ShowToolbar: true, ResultWidth: listWidth, PrimaryAction: previewLabel, ActionMore: props.Labels["demo.action.more"],
+		ShowQuery:  true, ShowToolbar: true, Window: props.Window, ResultWidth: listWidth, PrimaryAction: previewLabel, ActionMore: props.Labels["demo.action.more"],
 		Preview: onboardingSelectionPreview(props, previewWidth, previewHeight, opacity, fileName, filePath),
 		Results: []onboardingDemoResult{
 			{Title: previewLabel, Subtitle: fileName, Glyph: "◉", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
@@ -657,7 +657,7 @@ func onboardingPermissionsDemo(props OnboardingProps, step OnboardingStep, width
 	windowHeight := min(float32(220), height-88)
 	return onboardingDemoDesktop(props, step, width, height, false, []woxwidget.StackChild{
 		onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
-			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "permissions", Results: results, Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true,
+			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "permissions", Results: results, Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 		}),
 	})
 }
@@ -677,18 +677,14 @@ func onboardingGlanceDemo(props OnboardingProps, step OnboardingStep, width, hei
 			accessoryText = props.GlanceLabel
 		}
 		accessoryColor := settingsColorAlpha(props.PreviewTheme.QueryText, 204)
-		iconWidget := woxwidget.Widget(onboardingDemoClockIcon(accessoryColor))
-		if props.GlanceIcon != nil {
-			iconWidget = woxwidget.Image{Source: props.GlanceIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain}
-		}
-		accessory = onboardingGlanceQueryAccessory(accessoryText, iconWidget, accessoryColor)
+		accessory = onboardingGlanceQueryAccessory(accessoryText, props.GlanceIcon, accessoryColor)
 	}
 	windowWidth := width - 100
 	windowHeight := height - 88
 	return onboardingDemoDesktop(props, step, width, height, false, []woxwidget.StackChild{
 		onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
 			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "wox", QueryAccessory: accessory,
-			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true,
+			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 			Results: []onboardingDemoResult{
 				{Title: title, Subtitle: props.Labels["glance.body"], Tail: tail, Glyph: "◉", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
 				{Title: props.Labels["demo.glance.provider"], Subtitle: props.Labels["glance.enable.body"], Tail: "Glance", Glyph: "ϟ", GlyphColor: step.Accent},
@@ -698,47 +694,21 @@ func onboardingGlanceDemo(props OnboardingProps, step OnboardingStep, width, hei
 	})
 }
 
-// onboardingGlanceQueryAccessory sizes the demo glance like the live query
-// accessory. Align/Constrained without an explicit width expand to the parent
-// max (192px), which left short values such as 21:24 floating left of the
-// query-box edge.
-func onboardingGlanceQueryAccessory(text string, icon woxwidget.Widget, color woxui.Color) woxwidget.Widget {
-	text = compactViewText(strings.TrimSpace(text), 22)
-	const (
-		height            = float32(30)
-		horizontalPadding = float32(8)
-		gap               = float32(5)
-	)
-	width := onboardingGlanceAccessoryWidth(text, icon != nil)
-	children := make([]woxwidget.Widget, 0, 2)
-	if icon != nil {
-		children = append(children, icon)
+// onboardingGlanceQueryAccessory measures at the demo's normal density and
+// keeps short values right-aligned against the query-box edge.
+func onboardingGlanceQueryAccessory(text string, image *woxui.Image, color woxui.Color) woxwidget.Widget {
+	var icon woxwidget.Widget
+	if image != nil {
+		icon = woxwidget.Image{Source: image, Width: GlanceIconSize, Height: GlanceIconSize, Fit: woxwidget.ImageFitContain}
+	} else {
+		icon = woxcomponent.ClockGlyph(GlanceIconSize, color)
 	}
-	children = append(children, woxwidget.Text{Value: text, Style: woxui.TextStyle{Size: woxcomponent.GlanceFontSize}, Color: color})
-	return woxwidget.Container{
-		Width: width, Height: height, Padding: woxwidget.Insets{Left: horizontalPadding, Right: horizontalPadding},
-		Child: woxwidget.Align{
-			Width: width - horizontalPadding*2, Height: height, Horizontal: 1, Vertical: .5,
-			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children},
-		},
-	}
-}
-
-// onboardingGlanceAccessoryWidth matches the live query-box glance slot:
-// measured text + 20px chrome, plus 21px when an icon is shown.
-func onboardingGlanceAccessoryWidth(text string, hasIcon bool) float32 {
-	width := float32(20)
-	if hasIcon {
-		width += 21
-	}
-	for _, r := range text {
-		if r > 0xFF {
-			width += woxcomponent.GlanceFontSize
-			continue
-		}
-		width += 9
-	}
-	return min(float32(192), max(float32(44), width))
+	label := glanceLabel(text, 1)
+	label.Color = color
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		width := MeasureGlanceWidth(measurer, text, true, 1)
+		return glanceContent(label, icon, width, 1, woxwidget.MainAxisEnd)
+	}}
 }
 
 // onboardingQueryHotkeysDemo crossfades the normal launcher example into the narrow borderless webview example.
@@ -772,7 +742,7 @@ func onboardingQueryHotkeysDemo(props OnboardingProps, step OnboardingStep, widt
 		if windowProgress > .01 {
 			windowHeight := max(float32(180), contentHeight-76)
 			children = append(children, onboardingPlaceLauncher(width, onboardingDemoHintContentTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
-				Width: contentWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "github repo", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress * example1Opacity, ShowQuery: true, ShowToolbar: true,
+				Width: contentWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: "github repo", Accent: step.Accent, Theme: props.PreviewTheme, Opacity: windowProgress * example1Opacity, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 				Results: []onboardingDemoResult{
 					{Title: "Wox repository", Subtitle: "Open Wox-launcher/Wox on GitHub", Tail: strings.Join(hotkey1, "+"), Glyph: "</>", GlyphColor: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Selected: true},
 					{Title: step.Title, Subtitle: props.Labels[string(step.ID)+".body"], Tail: "Query Hotkeys", Glyph: "ϟ", GlyphColor: step.Accent},
@@ -890,7 +860,7 @@ func onboardingQueryAliasesDemo(props OnboardingProps, step OnboardingStep, widt
 		{Left: contentLeft, Top: contentTop, Child: onboardingDemoHintCard(props, step, step.Title, "gh repo", "github repo", contentWidth, 255)},
 		onboardingPlaceLauncher(width, onboardingDemoHintContentTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
 			Width: contentWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: query,
-			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true,
+			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 			FadeResults: true, ResultsOpacity: resultsOpacity, Results: results,
 		}),
 	}
@@ -1035,7 +1005,7 @@ func onboardingPluginStoreWindow(props OnboardingProps, step OnboardingStep, wid
 	}
 	return onboardingDemoWindow(onboardingDemoWindowProps{
 		Width: width, Height: height, Backdrop: props.WallpaperBlurred, Query: query, Results: items, Accent: step.Accent, Theme: props.PreviewTheme, Opacity: opacity,
-		ShowQuery: true, ShowToolbar: true, ResultWidth: listWidth, Preview: detail, PrimaryAction: installLabel,
+		ShowQuery: true, ShowToolbar: true, Window: props.Window, ResultWidth: listWidth, Preview: detail, PrimaryAction: installLabel,
 		FadeResults: true, ResultsOpacity: resultsOpacity,
 	})
 }
@@ -1074,7 +1044,7 @@ func onboardingThemeInstallDemo(props OnboardingProps, step OnboardingStep, widt
 		{Left: contentLeft, Top: contentTop, Child: onboardingDemoHintCard(props, step, step.Title, "theme", "theme ocean dark", contentWidth, 255)},
 		onboardingPlaceLauncher(width, onboardingDemoHintContentTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
 			Width: contentWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: query, Accent: boolColor(applied, woxui.Color{R: 56, G: 189, B: 248, A: 255}, step.Accent), Theme: theme, Background: background,
-			Opacity: 1, ShowQuery: true, ShowToolbar: true, FadeResults: true, ResultsOpacity: resultsOpacity, Results: results,
+			Opacity: 1, ShowQuery: true, ShowToolbar: true, Window: props.Window, FadeResults: true, ResultsOpacity: resultsOpacity, Results: results,
 		}),
 	}
 	return onboardingDemoDesktop(props, step, width, height, false, children)
@@ -1094,7 +1064,7 @@ func onboardingFinishDemo(props OnboardingProps, step OnboardingStep, width, hei
 	return onboardingDemoDesktop(props, step, width, height, false, []woxwidget.StackChild{
 		onboardingPlaceLauncher(width, onboardingDemoDesktopChromeTop(), onboardingDemoDesktopContentBottom(height), onboardingDemoWindowProps{
 			Width: windowWidth, Height: windowHeight, Backdrop: props.WallpaperBlurred, Query: query,
-			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true,
+			Accent: step.Accent, Theme: props.PreviewTheme, Opacity: 1, ShowQuery: true, ShowToolbar: true, Window: props.Window,
 			FadeResults: true, ResultsOpacity: resultsOpacity, Results: results,
 		}),
 	})

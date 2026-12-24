@@ -15,6 +15,7 @@ type LauncherGridResult struct {
 	Title              string
 	Group              bool
 	Selected           bool
+	SelectionInactive  bool
 	Hovered            bool
 	Icon               *woxui.Image
 	Loading            bool
@@ -26,6 +27,10 @@ type LauncherGridResult struct {
 	OnDragStart        func()     `boundary:"stable"`
 }
 
+func (result LauncherGridResult) ActiveSelection() bool {
+	return result.Selected && !result.SelectionInactive
+}
+
 // LauncherGridProps contains the normalized grid geometry and resolved result visuals.
 type LauncherGridProps struct {
 	Width             float32
@@ -34,8 +39,11 @@ type LauncherGridProps struct {
 	ContentHeight     float32
 	Offset            float32
 	Columns           int
+	SidePadding       float32
 	ItemPadding       float32
 	ItemMargin        float32
+	FrameWidth        float32
+	FullBleed         bool
 	ShowTitle         bool
 	CellWidth         float32
 	CellHeight        float32
@@ -58,7 +66,10 @@ type launcherGridFrameProps struct {
 	Width       float32
 	Height      float32
 	Radius      float32
+	Fill        woxui.Color
+	Surface     *woxwidget.ImageSurface
 	BorderColor woxui.Color
+	BorderWidth float32
 }
 
 func (p launcherGridFrameProps) Equal(other launcherGridFrameProps) bool {
@@ -70,6 +81,7 @@ type launcherGridIconProps struct {
 	Width   float32
 	Height  float32
 	Fit     woxwidget.ImageFit
+	Radius  float32
 	Loading bool
 	Color   woxui.Color
 }
@@ -109,9 +121,9 @@ func launcherGridVisualRows(results []LauncherGridResult, columns int) []launche
 // LauncherGridView builds wrapped grid rows and group headers.
 func LauncherGridView(props LauncherGridProps) woxwidget.Widget {
 	rows := launcherGridVisualRows(props.Results, props.Columns)
-	innerWidth := max(float32(0), props.Width-28)
+	innerWidth := max(float32(0), props.Width-2*props.SidePadding)
 	content := woxwidget.Container{
-		Width: props.Width, Height: props.ContentHeight, Padding: woxwidget.Insets{Left: 14, Right: 14},
+		Width: props.Width, Height: props.ContentHeight, Padding: woxwidget.Insets{Left: props.SidePadding, Right: props.SidePadding},
 		Child: woxwidget.LazyList{
 			Key: "launcher-grid-rows", Width: innerWidth, Viewport: props.Height + props.UnderlayHeight, ItemCount: len(rows),
 			ExtentRevision: props.ExtentRevision,
@@ -140,9 +152,13 @@ func LauncherGridView(props LauncherGridProps) woxwidget.Widget {
 func launcherGridVisualRowView(row launcherGridVisualRow, props LauncherGridProps) woxwidget.Widget {
 	if row.isHeader {
 		result := row.header
-		titleProps := launcherResultTextProps{Value: result.Title, Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.GridHeaderFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold}, Color: props.Theme.ResultSubtitle}
+		titleProps := launcherResultTextProps{Value: result.Title, Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultGroupFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold}, Color: props.Theme.ResultSubtitle}
+		left := props.ItemMargin
+		if props.FullBleed {
+			left += props.ItemPadding
+		}
 		return woxwidget.Container{
-			Width: props.Width - 28, Height: props.GroupHeaderHeight, Padding: woxwidget.Insets{Left: 8},
+			Width: props.Width - 2*props.SidePadding, Height: props.GroupHeaderHeight, Padding: woxwidget.Insets{Left: left},
 			Child: woxwidget.Align{Height: props.GroupHeaderHeight, Vertical: 0.5, Child: launcherResultTextBoundary(LauncherResultTitleBoundaryKey(result.ID), "grid-title:"+result.ID, titleProps)},
 		}
 	}
@@ -156,23 +172,56 @@ func launcherGridVisualRowView(row launcherGridVisualRow, props LauncherGridProp
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Children: cells}
 }
 
+// launcherGridFrame keeps photo gutters transparent and the selected outline
+// legible even when the theme uses a faint translucent list highlight.
+func launcherGridFrame(result LauncherGridResult, props LauncherGridProps) launcherGridFrameProps {
+	frame := launcherGridFrameProps{
+		Width: props.VisualWidth + 2*props.ItemPadding, Height: props.VisualHeight + 2*props.ItemPadding,
+		Radius: scaledLauncherSize(8, props.DensityScale), BorderWidth: props.FrameWidth,
+	}
+	if props.FullBleed {
+		frame.Radius += props.ItemPadding
+	}
+	if result.ActiveSelection() {
+		frame.BorderColor = props.Theme.SelectedBackground
+		if indicator := props.Theme.ResultIndicator(); indicator.Width > 0 && indicator.Color.A != 0 {
+			frame.BorderColor = indicator.Color
+		}
+		frame.BorderColor.A = 255
+		if !props.FullBleed {
+			frame.Surface = props.Theme.Surfaces.Get("ResultItemActive")
+			frame.Fill = props.Theme.SelectedBackground
+			frame.Fill.A = min(frame.Fill.A, 56)
+		}
+	} else if result.Selected || result.Hovered {
+		hover := props.Theme.ResultHoverColor()
+		// Respect intentionally invisible hover. Glass themes need more
+		// contrast on a narrow outline than on a filled tile.
+		if hover.A == 0 {
+			return frame
+		}
+		if props.FullBleed {
+			frame.BorderColor = hover
+			frame.BorderColor.A = max(hover.A, 72)
+		} else {
+			frame.Fill = hover
+			frame.Fill.A = max(hover.A, 16)
+		}
+	}
+	return frame
+}
+
 // launcherGridResultView builds one interactive grid cell.
 func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) woxwidget.Widget {
-	frameColor := woxui.Color{}
-	var surface *woxwidget.ImageSurface
-	if result.Selected {
-		surface = props.Theme.Surfaces.Get("ResultItemActive")
-		frameColor = props.Theme.SelectedBackground
-		// A translucent list background loses contrast when used as an outline over photos.
-		frameColor.A = 255
-	} else if result.Hovered {
-		frameColor = props.Theme.ResultHoverColor()
-	}
+	frameProps := launcherGridFrame(result, props)
 	fit := woxwidget.ImageFitCover
 	if math.Abs(float64(props.VisualWidth/props.VisualHeight-1)) < 0.01 {
 		fit = woxwidget.ImageFitContain
 	}
 	iconProps := launcherGridIconProps{Image: result.Icon, Width: props.VisualWidth, Height: props.VisualHeight, Fit: fit, Loading: result.Loading, Color: props.Theme.Cursor}
+	if props.FullBleed {
+		iconProps.Radius = scaledLauncherSize(8, props.DensityScale)
+	}
 	icon := woxwidget.Boundary[launcherGridIconProps]{
 		Key: LauncherResultIconBoundaryKey(result.ID), Label: "grid-icon:" + result.ID, Props: iconProps,
 		Build: func(props launcherGridIconProps) woxwidget.Widget {
@@ -183,27 +232,23 @@ func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) 
 			if props.Image == nil {
 				return woxwidget.Painter{Width: props.Width, Height: props.Height}
 			}
-			return woxwidget.Image{Source: props.Image, Width: props.Width, Height: props.Height, Fit: props.Fit}
+			return woxwidget.Image{Source: props.Image, Width: props.Width, Height: props.Height, Fit: props.Fit, Radius: props.Radius}
 		},
 	}
-	visualWidth := props.VisualWidth + props.ItemPadding*2
-	visualHeight := props.VisualHeight + props.ItemPadding*2
-	// Keep the image unchanged; rounding must fit in the padding around its square corners.
-	frameProps := launcherGridFrameProps{Width: visualWidth, Height: visualHeight, Radius: min(float32(8), max(float32(0), props.ItemPadding)), BorderColor: frameColor}
-	// Draw the hover/selected outline after the image so a full-bleed photo
-	// cannot cover the 4px frame.
+	visualWidth, visualHeight := frameProps.Width, frameProps.Height
+	// Keep all state decoration, including theme surface shadows, behind the bitmap.
 	visualChildren := []woxwidget.StackChild{
-		{Child: woxwidget.Container{Width: visualWidth, Height: visualHeight, Surface: surface, Radius: 8, Padding: woxwidget.UniformInsets(props.ItemPadding), Child: icon}},
 		{Child: woxwidget.Boundary[launcherGridFrameProps]{
 			Key: LauncherResultBackgroundBoundaryKey(result.ID), Label: "grid-frame:" + result.ID, Props: frameProps,
 			Build: func(props launcherGridFrameProps) woxwidget.Widget {
-				return woxwidget.Container{Width: props.Width, Height: props.Height, Radius: props.Radius, BorderColor: props.BorderColor, BorderWidth: 4}
+				return woxwidget.Container{Width: props.Width, Height: props.Height, Radius: props.Radius, Color: props.Fill, Surface: props.Surface, BorderColor: props.BorderColor, BorderWidth: props.BorderWidth}
 			},
 		}},
+		{Left: props.ItemPadding, Top: props.ItemPadding, Child: icon},
 	}
 	if result.QuickSelectNumber != "" {
 		fill := props.TailColor
-		if result.Selected {
+		if result.ActiveSelection() {
 			fill = props.SelectedTailColor
 		}
 		badge := launcherQuickSelectBadge(result.QuickSelectNumber, props.DensityScale, fill, props.Theme.Background)
@@ -219,7 +264,7 @@ func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) 
 		titleProps := launcherResultTextProps{Value: result.Title, Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.GridItemTitleFontSize, props.DensityScale)}, Color: props.Theme.ResultTitle}
 		children = append(children, woxwidget.Align{
 			Width: visualWidth, Height: props.TitleHeight, Horizontal: 0.5,
-			Child: woxwidget.Container{Padding: woxwidget.Insets{Top: 4}, Child: launcherResultTextBoundary(LauncherResultTitleBoundaryKey(result.ID), "grid-title:"+result.ID, titleProps)},
+			Child: woxwidget.Container{Padding: woxwidget.Insets{Top: scaledLauncherSize(4, props.DensityScale)}, Child: launcherResultTextBoundary(LauncherResultTitleBoundaryKey(result.ID), "grid-title:"+result.ID, titleProps)},
 		})
 	}
 	onPointer, onHover := hoverEnterOnPointerMove(result.OnHover)

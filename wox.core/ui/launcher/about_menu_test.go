@@ -1,11 +1,9 @@
 package launcher
 
 import (
-	"fmt"
 	"runtime"
 	"testing"
 	"wox/common"
-	"wox/common/icons"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -305,12 +303,6 @@ func TestAboutMenuTails(t *testing.T) {
 			t.Fatalf("%s must not show an Enter hotkey", entry.ID)
 		}
 	}
-	if byID[aboutMenuFeedbackID].TailIcon != fromCoreImage(icons.Get(icons.PluginFeedback)) {
-		t.Fatal("feedback tail must be the Feedback plugin icon")
-	}
-	if byID[aboutMenuPluginStoreID].TailIcon != fromCoreImage(icons.Get(icons.PluginWPM)) {
-		t.Fatal("plugin store tail must be the WPM plugin icon")
-	}
 	if byID[aboutMenuChangelogID].Tail != "v2.4.4" {
 		t.Fatalf("changelog tail = %q", byID[aboutMenuChangelogID].Tail)
 	}
@@ -329,13 +321,7 @@ func TestAboutMenuTails(t *testing.T) {
 	if byID[aboutMenuRedditID].Tail != aboutMenuRedditTail {
 		t.Fatalf("reddit tail = %q", byID[aboutMenuRedditID].Tail)
 	}
-	if byID[aboutMenuDiscordID].Tail != "i18n:ui_about_menu_discord_tail" {
-		t.Fatalf("discord tail = %q", byID[aboutMenuDiscordID].Tail)
-	}
-	if got := aboutMenuDiscordTail("%d+ users"); got != fmt.Sprintf("%d+ users", aboutMenuDiscordUserCount) {
-		t.Fatalf("discord member tail = %q", got)
-	}
-	for _, id := range []string{aboutMenuCommunityID} {
+	for _, id := range []string{aboutMenuFeedbackID, aboutMenuPluginStoreID, aboutMenuCommunityID, aboutMenuDiscordID} {
 		if byID[id].Tail != "" || byID[id].TailIcon.ImageData != "" {
 			t.Fatalf("%s should have no tail", id)
 		}

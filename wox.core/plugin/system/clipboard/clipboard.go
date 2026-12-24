@@ -1832,21 +1832,6 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	return result
 }
 
-func formatClipboardLinkMarkdown(rawContent string, normalizedLink string) string {
-	displayText := strings.TrimSpace(rawContent)
-	return fmt.Sprintf("[%s](%s)", escapeClipboardMarkdownLinkText(displayText), escapeClipboardMarkdownLinkDestination(normalizedLink))
-}
-
-func escapeClipboardMarkdownLinkText(text string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
-	return replacer.Replace(text)
-}
-
-func escapeClipboardMarkdownLinkDestination(link string) string {
-	replacer := strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29")
-	return replacer.Replace(link)
-}
-
 // convertImageRecord converts an image record to a query result
 func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record ClipboardRecord, query plugin.Query) plugin.QueryResult {
 	needsLazyDownload := record.SyncDataPath != "" && (record.FilePath == "" || !util.IsFileExists(record.FilePath))

@@ -76,23 +76,29 @@ func (c *ScrollController) EnsureVisible(start, end float32) bool {
 	if c == nil {
 		return false
 	}
-	if end < start {
-		start, end = end, start
-	}
 	c.mu.RLock()
 	offset := c.offset
 	viewport := c.viewport
 	c.mu.RUnlock()
+	next := scrollOffsetForRange(offset, viewport, start, end)
+	return next != offset && c.setOffset(next)
+}
+
+// Compute the target before layout can measure the content and clamp the offset.
+func scrollOffsetForRange(offset, viewport, start, end float32) float32 {
+	if end < start {
+		start, end = end, start
+	}
 	if viewport > 0 && end-start > viewport && start < offset+viewport && end > offset {
-		return false
+		return offset
 	}
 	if start < offset {
-		return c.setOffset(start)
+		return start
 	}
 	if end > offset+viewport {
-		return c.setOffset(end - viewport)
+		return end - viewport
 	}
-	return false
+	return offset
 }
 
 func (c *ScrollController) attach(context StateContext, onChanged func(float32)) *ScrollAttachment {
@@ -219,7 +225,10 @@ func (s *scrollViewState) Build(context StateContext, widget any) Widget {
 	primitive.Key = ""
 	primitive.ID = ""
 	primitive.Controller = nil
-	primitive.KeepVisible = nil
+	// Reapplying an unchanged target on every frame would undo manual scrolling.
+	if !s.keepVisiblePending || props.KeepVisibleKey != "" {
+		primitive.KeepVisible = nil
+	}
 	primitive.InitialOffset = 0
 	primitive.OnOffsetChanged = nil
 	primitive.OnGeometryChanged = nil

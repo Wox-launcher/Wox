@@ -13,6 +13,11 @@ type Theme struct {
 	PreviewBackgroundColor                     *woxui.Color
 	PreviewBorderColor                         *woxui.Color
 	PreviewBorderRadius                        *int
+	ResultItemTailBorderRadius                 *int
+	ResultItemTailPaddingHorizontal            *int
+	ResultItemTailPaddingVertical              *int
+	ResultItemTailBackgroundColor              *woxui.Color
+	ResultItemActiveTailBackgroundColor        *woxui.Color
 	ResultItemActiveIndicatorWidth             *int
 	ResultItemActiveIndicatorInsetLeft         *int
 	ResultItemActiveIndicatorInsetTop          *int
@@ -122,6 +127,7 @@ type Theme struct {
 	ActionBackground       woxui.Color
 	ActionBorder           woxui.Color
 	ActionHeader           woxui.Color
+	ActionQueryBackground  woxui.Color
 	ActionText             woxui.Color
 	ActionSelected         woxui.Color
 	ActionSelectedText     woxui.Color
@@ -140,6 +146,12 @@ const DisabledContentAlpha = 88
 func withAlpha(color woxui.Color, alpha uint8) woxui.Color {
 	color.A = alpha
 	return color
+}
+
+// ActionSearchHintColor keeps search guidance quieter than panel headings.
+func ActionSearchHintColor(header woxui.Color) woxui.Color {
+	header.A = uint8(float32(header.A) * 0.82)
+	return header
 }
 
 // ActionDividerColor keeps v1 panel separators coupled to the preview divider.

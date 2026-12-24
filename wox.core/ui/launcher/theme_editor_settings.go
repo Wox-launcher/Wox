@@ -142,6 +142,10 @@ func (c *themeSettingsController) buildThemeEditorSettingsSurface(state *themeEd
 		Window:        c.themeEditorNativeWindow(),
 		QueryBoxLabel: c.language.translate("i18n:ui_theme_editor_preview_result_query"), ResultsLabel: c.language.translate("i18n:ui_theme_editor_group_results"),
 		ToolbarCopyLabel: c.language.translate("i18n:ui_theme_editor_toolbar_copy"), ToolbarMoreLabel: c.language.translate("i18n:ui_theme_editor_toolbar_more"),
+		PanelLabels: woxcomponent.LauncherDemoPanelLabels{
+			Header: c.language.translate("i18n:ui_actions"), Search: c.language.translate("i18n:ui_action_panel_search"),
+			Select: c.language.translate("i18n:ui_select"), Close: c.language.translate("i18n:ui_close"),
+		},
 		Dialog:        c.buildThemeEditorSettingsDialog(state, palette, width, height),
 		OnSelectGroup: c.selectThemeEditorGroup, OnEditToken: c.openThemeEditorTokenDialog, OnLocateToken: c.locateThemeEditorToken,
 		OnDiscard: c.discardThemeEditorDraft, OnOverwrite: c.overwriteThemeEditorDraft, OnSaveAs: c.openThemeEditorSaveAsDialog,

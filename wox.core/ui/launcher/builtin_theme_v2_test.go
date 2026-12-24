@@ -61,7 +61,20 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 			expected.ResultContainerPaddingBottom = 8
 			radius := 4
 			expected.PreviewTagBorderRadius = &radius
+			tailRadius, horizontal, vertical := 5, 6, 2
+			expected.ResultItemTailBorderRadius = &tailRadius
+			expected.ResultItemTailPaddingHorizontal = &horizontal
+			expected.ResultItemTailPaddingVertical = &vertical
 			if name == "glass" {
+				if target[0] == "macos" {
+					expected.AppBackgroundColor = "#16161A94"
+				}
+				expected.ResultItemBorderRadius = 10
+				expected.ResultItemActiveBackgroundColor = "#FFFFFF16"
+				expected.ToolbarHotkeyBackgroundColor = "#FFFFFF09"
+				expected.ToolbarHotkeyBorderColor = "#A3A3A326"
+				expected.ToolbarPrimaryHotkeyBackgroundColor = expected.ToolbarHotkeyBackgroundColor
+				expected.ToolbarPrimaryHotkeyBorderColor = expected.ToolbarHotkeyBorderColor
 				width := 0
 				expected.ToolbarBorderWidth = &width
 			}
@@ -120,9 +133,6 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 							expected = "#131518B2"
 						}
 					}
-					if name == "glass" && field == "ResultItemActiveBackgroundColor" {
-						expected = "#FFFFFF19"
-					}
 					if name == "glass" && field == "ToolbarFontColor" {
 						expected = "#A3A3A3FF"
 					}
@@ -134,6 +144,31 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 				} else if !reflect.DeepEqual(left.Field(i).Interface(), right.Field(i).Interface()) {
 					t.Errorf("%s/%v: %s = %v, want %v", name, target, field, right.Field(i).Interface(), left.Field(i).Interface())
 				}
+			}
+		}
+	}
+}
+
+// TestBuiltinResultTailStyle keeps compact geometry opt-in across all bundled palettes.
+func TestBuiltinResultTailStyle(t *testing.T) {
+	for _, name := range []string{"light", "dark", "glass", "jade"} {
+		data, err := os.ReadFile("../../resource/themes/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var theme common.Theme
+		if err := json.Unmarshal(data, &theme); err != nil {
+			t.Fatal(err)
+		}
+		for _, platform := range []string{"macos", "linux", "windows"} {
+			resolved, err := theme.ResolveForTarget(platform, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := paletteForTheme(fromCoreTheme(resolved)).componentTheme()
+			m := got.ResultTailMetrics(1)
+			if m.Height != 18 || m.Radius != 5 || m.HorizontalPadding != 6 || got.ResultItemTailBackgroundColor == nil || got.ResultItemActiveTailBackgroundColor == nil {
+				t.Errorf("%s/%s: missing compact tail styling", name, platform)
 			}
 		}
 	}

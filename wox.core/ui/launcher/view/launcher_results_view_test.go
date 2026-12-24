@@ -1,6 +1,7 @@
 package view
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -52,16 +53,17 @@ func TestPreviewButtonUsesLogicalBounds(t *testing.T) {
 	}
 }
 
-func TestLauncherResultGroupUsesFlutterTitleTypography(t *testing.T) {
-	titleColor := woxui.Color{R: 240, G: 242, B: 244, A: 255}
+// Group headings use secondary theme text without changing the supplied row geometry.
+func TestLauncherResultGroupUsesSecondaryTypography(t *testing.T) {
+	secondary := woxui.Color{R: 120, G: 125, B: 130, A: 255}
 	result := LauncherResultsView(LauncherResultsProps{
 		Width:         320,
 		Height:        50,
 		ContentHeight: 50,
 		RowHeight:     50,
 		Theme: woxcomponent.Theme{
-			ResultTitle:    titleColor,
-			ResultSubtitle: woxui.Color{R: 120, G: 125, B: 130, A: 255},
+			ResultTitle:    woxui.Color{R: 240, G: 242, B: 244, A: 255},
+			ResultSubtitle: secondary,
 		},
 		Items: []LauncherResultItem{{Title: "Today", Group: true}},
 	}).(woxwidget.Semantics)
@@ -76,26 +78,27 @@ func TestLauncherResultGroupUsesFlutterTitleTypography(t *testing.T) {
 	titleBoundary := row.Child.(woxwidget.Align).Child.(woxwidget.Boundary[launcherResultTextProps])
 	label := titleBoundary.Build(titleBoundary.Props).(woxwidget.Text)
 
-	if label.Color != titleColor {
-		t.Fatalf("group title color = %#v, want Flutter result title color %#v", label.Color, titleColor)
+	if label.Color != secondary {
+		t.Fatalf("group title color = %#v, want theme secondary color %#v", label.Color, secondary)
 	}
-	if label.Style.Size != 15 || label.Style.Weight != woxui.FontWeightRegular {
-		t.Fatalf("group title style = %#v, want Flutter 15px normal result title typography", label.Style)
+	if label.Style.Size != 12 || label.Style.Weight != woxui.FontWeightSemibold {
+		t.Fatalf("group title style = %#v, want size 12 semibold", label.Style)
 	}
 }
 
-func TestLauncherResultGroupUsesCompactHeaderHeight(t *testing.T) {
-	result := LauncherResultsView(LauncherResultsProps{
-		Width: 320, Height: 28, ContentHeight: 28, RowHeight: 56, GroupRowHeight: 28,
-		Items: []LauncherResultItem{{Title: "Files", Group: true}},
-	}).(woxwidget.Semantics)
-	scrollGesture := result.Child.(woxwidget.Container).Child.(woxwidget.Semantics).Child.(woxwidget.Gesture)
-	stack := scrollGesture.Child.(woxwidget.Stack)
-	scroll := stack.Children[0].Child.(woxwidget.ScrollView)
-	content := scroll.Child.(woxwidget.Container)
-	row := content.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
-	if row.Height != 28 {
-		t.Fatalf("group row height = %.0f, want compact header height 28", row.Height)
+// Changing the font must not change the list's supplied group height or the label inset.
+func TestLauncherResultGroupFollowsDensity(t *testing.T) {
+	for _, tc := range []struct{ scale, height, size, inset float32 }{
+		{0.9, 25, 11, 7}, {1, 28, 12, 8}, {1.1, 31, 13, 9}, {1.2, 34, 14, 10},
+	} {
+		row := launcherResultRow(launcherResultRowProps{
+			Item:     LauncherResultItem{Title: "文件", Group: true},
+			RowWidth: 320, RowHeight: 56, GroupRowHeight: tc.height, DensityScale: tc.scale,
+		}).(woxwidget.Container)
+		label := row.Child.(woxwidget.Align).Child.(woxwidget.Boundary[launcherResultTextProps]).Props
+		if row.Height != tc.height || row.Padding.Left != tc.inset || label.Style.Size != tc.size {
+			t.Errorf("density %v: group height %v, inset %v, font size %v", tc.scale, row.Height, row.Padding.Left, label.Style.Size)
+		}
 	}
 }
 
@@ -232,8 +235,12 @@ func TestLauncherResultMultilineSubtitleUsesSingleLineCenteredGroup(t *testing.T
 	labelContainer := launcherResultRowContent(row).Children[1].(woxwidget.Clip).Child.(woxwidget.Container)
 	label := labelContainer.Child.(woxwidget.Align)
 	labels := label.Child.(woxwidget.Flex)
+	title := labels.Children[0].(woxwidget.Boundary[launcherResultTextProps])
 	subtitle := labels.Children[1].(woxwidget.Boundary[launcherResultTextProps])
 
+	if title.Props.Style.Size != 14 || title.Props.Style.Weight != woxui.FontWeightMedium || subtitle.Props.Style.Weight != woxui.FontWeightRegular {
+		t.Fatalf("result title/subtitle styles = %+v / %+v, want 14 medium / regular", title.Props.Style, subtitle.Props.Style)
+	}
 	if label.Vertical != 0.5 || subtitle.Props.Value != "Version: 1.0 Description: details" {
 		t.Fatalf("multiline subtitle layout = vertical %.1f value %q, want 0.5/single-line flattened text", label.Vertical, subtitle.Props.Value)
 	}
@@ -396,6 +403,97 @@ func TestLauncherResultUsesIndependentUpdateBoundaries(t *testing.T) {
 	}
 }
 
+// TestNarrowResultRow checks the actual title, keycap group and tail hit targets in split view.
+func TestNarrowResultRow(t *testing.T) {
+	const metadata = "Design Team / Project Management / Weekly Report"
+	for _, tc := range []struct {
+		width      float32
+		tooltip    string
+		wantHotkey bool
+	}{
+		{320, "", true}, {320, "Open project details", true}, {240, "", false},
+	} {
+		var hovered string
+		item := LauncherResultItem{
+			ID: "doc", Title: "Wox plugin development guide", Subtitle: "/Projects/Wox/docs/guide.md",
+			TitleTags: []LauncherResultTitleTag{{Text: "cmd+shift+k", Kind: LauncherResultTitleTagKindHotkey, Labels: []string{"⌘", "⇧", "K"}, Tooltip: "Shortcut"}},
+			Tails:     []LauncherResultTail{{Text: metadata, Width: 164, Height: 22, Tooltip: tc.tooltip}}, TailWidth: 174, TailHeight: 22,
+			OnTooltip: func(inside bool, value string, _ woxui.Rect) {
+				if inside {
+					hovered = value
+				}
+			},
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return LauncherResultsView(LauncherResultsProps{
+				Width: tc.width, Height: 50, ContentHeight: 50, RowHeight: 50, Items: []LauncherResultItem{item},
+				ContainerPadding: woxwidget.Insets{Left: 10, Right: 10}, ItemPadding: woxwidget.Insets{Left: 13, Right: 13},
+			})
+		})
+		t.Cleanup(host.Dispose)
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: tc.width, Height: 50}, PixelSize: woxui.PixelSize{Width: int(tc.width * 1.5), Height: 75}, Scale: 1.5})
+		nodes := map[string]woxui.AccessibilityNode{}
+		for _, node := range host.Snapshot().Tree.Nodes {
+			nodes[node.AutomationID] = node
+		}
+		title := nodes["result-title-doc"]
+		if !strings.HasPrefix(title.Label, "Wox plugin") || title.Description != item.Title {
+			t.Fatalf("width %g: lost identifying title: %q (%q)", tc.width, title.Label, title.Description)
+		}
+		hotkey, visible := nodes["result-title-tag-doc-cmd+shift+k"]
+		if visible != tc.wantHotkey || !strings.Contains(nodes["launcher.result.doc"].Description, "cmd+shift+k") {
+			t.Fatalf("width %g: hotkey visible=%v, row=%q", tc.width, visible, nodes["launcher.result.doc"].Description)
+		}
+		tail := nodes["result-tail-doc-0"]
+		if visible && (hotkey.Bounds.Width < 56 || hotkey.Bounds.X < title.Bounds.X+title.Bounds.Width || hotkey.Bounds.X+hotkey.Bounds.Width > tail.Bounds.X) {
+			t.Fatalf("clipped or overlapping shortcut: title=%+v hotkey=%+v tail=%+v", title.Bounds, hotkey.Bounds, tail.Bounds)
+		}
+		if tail.Label != metadata || tail.Bounds.X+tail.Bounds.Width > tc.width-23 || tail.Bounds.Width >= item.Tails[0].Width {
+			t.Fatalf("width %g: expected a shortened tail with the full label: %+v", tc.width, tail)
+		}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: tail.Bounds.X + tail.Bounds.Width/2, Y: tail.Bounds.Y + tail.Bounds.Height/2}})
+		want := tc.tooltip
+		if want == "" {
+			want = metadata
+		}
+		if hovered != want || item.Tails[0].Text != metadata || item.Tails[0].Width != 164 {
+			t.Fatalf("width %g: hover=%q, original=%+v", tc.width, hovered, item.Tails)
+		}
+	}
+}
+
+// TestFileResultTitleSuffix keeps revisions distinct when the list shows only their parent directory.
+func TestFileResultTitleSuffix(t *testing.T) {
+	const parent = "/Documents/2026/"
+	const prefix = "2026 年度产品设计评审报告与后续改进计划-"
+	var items []LauncherResultItem
+	for _, suffix := range []string{"初稿.pdf", "终稿.pdf"} {
+		items = append(items, LauncherResultItem{
+			ID: suffix, Title: prefix + suffix, Subtitle: parent + prefix + suffix, ListSubtitle: parent,
+			OnTooltip: func(bool, string, woxui.Rect) {},
+		})
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return LauncherResultsView(LauncherResultsProps{Width: 240, Height: 100, ContentHeight: 100, RowHeight: 50, Items: items,
+			ItemPadding: woxwidget.Insets{Left: 23, Right: 23}})
+	})
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 100}, PixelSize: woxui.PixelSize{Width: 480, Height: 200}, Scale: 2})
+	for _, item := range items {
+		var title woxui.AccessibilityNode
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "result-title-"+item.ID {
+				title = node
+			}
+		}
+		if !strings.HasPrefix(title.Label, "2026") || !strings.Contains(title.Label, "…") || !strings.HasSuffix(title.Label, item.ID) || title.Description != item.Title {
+			t.Fatalf("file %q: displayed %q, tooltip %q", item.ID, title.Label, title.Description)
+		}
+	}
+}
+
 func TestLauncherResultTitleTagsStayVisibleWhenTitleIsLong(t *testing.T) {
 	result := LauncherResultsView(LauncherResultsProps{
 		Width: 260, Height: 50, ContentHeight: 50, RowHeight: 50,
@@ -442,8 +540,12 @@ func TestLauncherResultTitleTagsStayVisibleWhenTitleIsLong(t *testing.T) {
 	if len(hotkeyCaps) != 3 {
 		t.Fatalf("hotkey keycaps = %d, want Ctrl, Alt, and S", len(hotkeyCaps))
 	}
-	if got := launcherResultHotkeyKeycapLabel(hotkeyCaps[0]); got != "Ctrl" {
-		t.Fatalf("first hotkey keycap = %q, want Ctrl", got)
+	wantControl := "Ctrl"
+	if runtime.GOOS == "darwin" {
+		wantControl = "⌃"
+	}
+	if got := launcherResultHotkeyKeycapLabel(hotkeyCaps[0]); got != wantControl {
+		t.Fatalf("first hotkey keycap = %q, want %q", got, wantControl)
 	}
 	if got := launcherResultHotkeyKeycapLabel(hotkeyCaps[2]); got != "S" {
 		t.Fatalf("last hotkey keycap = %q, want S", got)
@@ -762,6 +864,46 @@ func TestLauncherResultLooksLikeFilePath(t *testing.T) {
 	}
 }
 
+// TestResultHomeAbbreviation keeps unrelated paths and embedded text untouched.
+func TestResultHomeAbbreviation(t *testing.T) {
+	const home = "/Users/alex"
+	for _, tc := range []struct{ path, want string }{
+		{home, "~"},
+		{home + "/Documents/报告 1.pdf", "~/Documents/报告 1.pdf"},
+		{"/Users/alexander/notes.txt", "/Users/alexander/notes.txt"},
+		{"/Users/sam/notes.txt", "/Users/sam/notes.txt"},
+		{"Open /Users/alex/notes.txt", "Open /Users/alex/notes.txt"},
+		{"~/notes.txt", "~/notes.txt"},
+	} {
+		if got := abbreviateResultHome(tc.path, home); got != tc.want {
+			t.Errorf("abbreviated %q = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+	if got := abbreviateResultHome("/tmp/file", ""); got != "/tmp/file" {
+		t.Fatalf("missing home changed path to %q", got)
+	}
+}
+
+// A fitting path should render as plain text even if its original absolute path would overflow.
+func TestResultHomeBeforeEllipsis(t *testing.T) {
+	const path = "/Users/alex/Documents/report.pdf"
+	for _, tc := range []struct{ listSubtitle, want string }{
+		{"", "~/Documents/report.pdf"},
+		{"/Users/alex/Documents/", "~/Documents/"},
+	} {
+		props := launcherResultTextProps{
+			Value: path, DisplayValue: tc.listSubtitle, HomeDir: "/Users/alex", Style: woxui.TextStyle{Size: 12},
+			Ellipsis: launcherResultEllipsisMiddle, TooltipID: "result-subtitle-file", OnTooltip: func(bool, string, woxui.Rect) {},
+		}
+		boundary := launcherResultTextBoundary("file", "subtitle", props).(woxwidget.Boundary[launcherResultTextProps])
+		layout := boundary.Build(boundary.Props).(woxwidget.TextLayoutBuilder)
+		child := layout.Build(woxui.Size{Width: 140}, actionSearchHostServices{})
+		if label, ok := child.(woxwidget.Text); !ok || label.Value != tc.want {
+			t.Fatalf("got %T with label %q, want plain text %q without tooltip", child, label.Value, tc.want)
+		}
+	}
+}
+
 func TestLauncherResultFilePathSubtitleMiddleEllipsisAndTooltipAndRowActions(t *testing.T) {
 	longUnix := "/Users/qianlifeng/Projects/VeryLongOrganizationWorkspace/Wox/ci/main.go"
 	longWin := `C:\Users\Alex\OneDrive - Very Long Organization Name\Projects\Client A\Contracts\proposal.docx`
@@ -775,12 +917,13 @@ func TestLauncherResultFilePathSubtitleMiddleEllipsisAndTooltipAndRowActions(t *
 
 	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 		return LauncherResultsView(LauncherResultsProps{
-			Width: 320, Height: 170, ContentHeight: 162, RowHeight: 50, RowGap: 4,
+			HomeDir: "/Users/qianlifeng",
+			Width:   320, Height: 170, ContentHeight: 162, RowHeight: 50, RowGap: 4,
 			ItemPadding: woxwidget.Insets{Left: 8, Right: 8},
 			Theme:       woxcomponent.Theme{ResultTitle: woxui.Color{A: 255}, ResultSubtitle: woxui.Color{R: 120, G: 120, B: 120, A: 255}},
 			Items: []LauncherResultItem{
 				{
-					ID: "unix", Title: "main.go", Subtitle: longUnix,
+					ID: "unix", Title: "main.go", Subtitle: longUnix, ListSubtitle: strings.TrimSuffix(longUnix, "main.go"),
 					OnHover:            func(inside bool) { hovered = inside },
 					OnSelect:           func() { selected++ },
 					OnActivate:         func() { activated++ },
@@ -814,7 +957,7 @@ func TestLauncherResultFilePathSubtitleMiddleEllipsisAndTooltipAndRowActions(t *
 	if !ok {
 		t.Fatal("missing result-subtitle-unix semantics node for truncated Unix path")
 	}
-	if unixSub.Description != longUnix || !strings.Contains(unixSub.Label, "…") || !strings.HasSuffix(unixSub.Label, "/Wox/ci/main.go") {
+	if unixSub.Description != longUnix || !strings.HasPrefix(unixSub.Label, "~") || !strings.Contains(unixSub.Label, "…") || !strings.HasSuffix(unixSub.Label, "/Wox/ci/") {
 		t.Fatalf("unix subtitle node = label %q description %q, want middle-ellipsized suffix and full path description", unixSub.Label, unixSub.Description)
 	}
 
@@ -975,5 +1118,55 @@ func TestLauncherResultEndEllipsisAndTooltipForNonPathLabelsAndTitleTags(t *test
 	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: subPoint, Button: woxui.PointerButtonSecondary})
 	if selected < 1 || activated != 1 || secondary != 1 {
 		t.Fatalf("truncated subtitle actions = selected:%d activated:%d secondary:%d, want >=1, 1, 1", selected, activated, secondary)
+	}
+}
+
+// TestResultTailPaint checks cached fills and bounds across selection, theme and display changes.
+func TestResultTailPaint(t *testing.T) {
+	red, blue := woxui.Color{R: 255, A: 255}, woxui.Color{B: 255, A: 255}
+	radius, horizontal, vertical := 5, 6, 2
+	theme := woxcomponent.Theme{
+		ResultItemTailBackgroundColor: &red, ResultItemActiveTailBackgroundColor: &blue,
+		ResultItemTailBorderRadius: &radius, ResultItemTailPaddingHorizontal: &horizontal, ResultItemTailPaddingVertical: &vertical,
+	}
+	item := LauncherResultItem{ID: "metrics", Title: "QQ Music", TailWidth: 70, TailHeight: 18}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return LauncherResultsView(LauncherResultsProps{Width: 320, Height: 50, RowHeight: 50, ContentHeight: 50, Theme: theme, Items: []LauncherResultItem{item}})
+	})
+	host.AttachServices(actionSearchHostServices{})
+	defer host.Dispose()
+	for _, scale := range []float32{1, 1.5, 2} {
+		frame := woxui.FrameInfo{Size: woxui.Size{Width: 320, Height: 50}, PixelSize: woxui.PixelSize{Width: int(320 * scale), Height: int(50 * scale)}, Scale: scale}
+		renderer, err := woxui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, state := range []struct {
+			selected bool
+			fill     woxui.Color
+			category string
+			want     woxui.Color
+		}{
+			{false, red, "", red}, {true, red, "", blue}, {false, woxui.Color{}, "", woxui.Color{}},
+			{false, blue, "", blue}, {false, blue, "danger", woxui.Color{R: 180, G: 35, B: 24, A: 255}},
+			{true, red, "warning", woxui.Color{R: 181, G: 71, B: 8, A: 255}},
+			{false, red, "success", woxui.Color{R: 2, G: 122, B: 72, A: 255}},
+		} {
+			item.Selected = state.selected
+			item.Tails = []LauncherResultTail{{Text: "CPU", Width: 60, Height: 18, TextCategory: state.category}}
+			theme.ResultItemTailBackgroundColor = &state.fill
+			list := &woxui.DisplayList{}
+			host.Frame(list, frame)
+			list.TransformScene(scale, woxui.Point{})
+			if err := renderer.Render(list); err != nil {
+				t.Fatal(err)
+			}
+			pixels := renderer.RGBA()
+			// Probe the left inset, away from glyphs, and the area above the compact tag.
+			got := pixels.RGBAAt(int(263*scale), int(25*scale))
+			if got.R != state.want.R || got.G != state.want.G || got.B != state.want.B || got.A != state.want.A || pixels.RGBAAt(int(270*scale), int(15*scale)).A != 0 {
+				t.Fatalf("scale %v, state %+v: unexpected tail paint %v", scale, state, got)
+			}
+		}
 	}
 }

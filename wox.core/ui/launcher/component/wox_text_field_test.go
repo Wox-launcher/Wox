@@ -11,6 +11,30 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// A focused hint must leave the caret clear throughout the blink cycle and
+// disappear as soon as IME composition starts, before any characters commit.
+func TestFocusedTextFieldHintClearsCaret(t *testing.T) {
+	style := woxui.TextStyle{Size: 13}
+	props := TextFieldProps{Hint: "搜索菜单…", Theme: ControlTheme{TextSecondary: woxui.Color{A: 180}}}
+	bounds := woxui.Rect{Width: 120, Height: 20}
+	for _, composition := range []string{"", "w"} {
+		state := woxui.TextEditingState{Composition: composition}
+		box := textFieldInnerContent(props, state, style, woxui.Color{}, woxwidget.Insets{}, 0, woxui.Color{}, 120, 20, 20, 1, false)
+		painter := box.(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.CaretPainter)
+		want := &woxui.DisplayList{}
+		if composition == "" {
+			want.DrawText(props.Hint, woxui.Rect{X: 3, Width: 117, Height: 20}, style, props.Theme.TextSecondary)
+		}
+		for _, visible := range []bool{true, false} {
+			got := &woxui.DisplayList{}
+			painter.Paint(got, bounds, true, visible)
+			if err := got.Compare(want); err != nil {
+				t.Fatalf("composition %q, visible %v: %v", composition, visible, err)
+			}
+		}
+	}
+}
+
 // A tall editor lives inside an outer viewport. Only its visible lines should submit paint.
 func TestTextFieldScrollPaintsPartiallyVisibleEdgeLines(t *testing.T) {
 	var painted []int

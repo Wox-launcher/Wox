@@ -10,7 +10,9 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
+	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
+	woxwidget "wox/ui/widget"
 )
 
 func TestRefinementToggleTooltipUsesPlatformHotkey(t *testing.T) {
@@ -98,27 +100,71 @@ func TestRefinementDropdownHotkeysAndLocalSearch(t *testing.T) {
 }
 
 func TestRefinementSortDropdownCommitsOneChoice(t *testing.T) {
-	services := &sendQueryRecorderServices{}
+	services := &sendQueryRecorderServices{Services: &queryFocusLifecycleTestServices{calls: make(chan struct{}, 4)}}
 	app := newSendQueryTestApp(services, newInputQuery("stock "), showAppParams{})
 	defer app.querySession.resetQueryLoadingLocked()
 	app.applyRefinementsLocked([]queryRefinement{{
-		ID: "order", Type: plugin.QueryRefinementTypeSort, Title: "Sort",
+		ID: "order", Type: plugin.QueryRefinementTypeSort, Title: "Sort", Hotkey: primaryHotkey("s"),
 		Options: []queryRefinementOption{{Value: "default", Title: "Default"}, {Value: "gainers", Title: "Gainers"}},
 	}})
-	app.toggleRefinementBar()
+	host := woxwidget.NewHost(app.buildLauncher)
+	app.host = host
+	host.AttachServices(&chatEditorHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 400}, PixelSize: woxui.PixelSize{Width: 800, Height: 400}, Scale: 1}
+	checkFocus := func(want woxwidget.Key) {
+		t.Helper()
+		host.Frame(&woxui.DisplayList{}, frame)
+		if got := host.FocusedKey(); got != want {
+			t.Fatalf("focus = %q, want %q", got, want)
+		}
+	}
+	click := func(key woxwidget.Key) {
+		t.Helper()
+		bounds, ok := host.BoundsForKey(key)
+		if !ok {
+			t.Fatalf("missing control %q", key)
+		}
+		point := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+	}
+
+	checkFocus(launcherview.LauncherQueryInputKey)
+	click("query-refinements-toggle")
+	checkFocus(launcherview.LauncherQueryInputKey)
+	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "tsla"}) || app.querySession.query.QueryText != "stock tsla" {
+		t.Fatalf("typing after expanding filters did not edit the query: %q", app.querySession.query.QueryText)
+	}
+	checkFocus(launcherview.LauncherQueryInputKey)
 	group := app.refinementViewProps(app.snapshot(), 0, 0, 1).Groups[0]
 	if group.OnTap == nil || group.Current != "Default" {
 		t.Fatalf("expected sort dropdown showing Default, got %#v", group)
 	}
-	group.OnTap()
-	app.onRefinementPickerKey(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true})
-	app.onRefinementPickerKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+	click(launcherview.RefinementGroupKey("order"))
+	checkFocus("refinement-picker-order/search")
+	host.Key(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true})
+	host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+	checkFocus(launcherview.LauncherQueryInputKey)
 	if got := services.startedQuery.QueryRefinements["order"]; got != "gainers" {
 		t.Fatalf("sort sent with query = %q, want gainers", got)
 	}
 	if app.resultList.refinementPicker.id != "" {
 		t.Fatal("sort dropdown stayed open after selection")
 	}
+
+	toggle := woxui.KeyEvent{Key: "f", Modifiers: queryPrimaryModifier(), Down: true}
+	host.Key(toggle)
+	checkFocus(launcherview.LauncherQueryInputKey)
+	if app.resultList.refinementOpen {
+		t.Fatal("filter shortcut did not collapse the bar")
+	}
+	host.Key(toggle)
+	checkFocus(launcherview.LauncherQueryInputKey)
+	host.Key(woxui.KeyEvent{Key: "s", Modifiers: queryPrimaryModifier(), Down: true})
+	checkFocus("refinement-picker-order/search")
+	host.Key(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true})
+	checkFocus(launcherview.LauncherQueryInputKey)
 }
 
 func TestRefinementMultiSelectCanRemainEmptyWithDefaults(t *testing.T) {

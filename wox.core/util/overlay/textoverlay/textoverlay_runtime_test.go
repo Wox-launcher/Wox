@@ -22,6 +22,21 @@ func TestRuntimeTextWindowGrowsUntilMaximumHeight(t *testing.T) {
 	}
 }
 
+// Short tooltip text can be smaller than its shortcut in both dimensions.
+func TestRuntimeTextOverlayReservesWholeShortcut(t *testing.T) {
+	window := &woxui.Window{}
+	labels := []string{"J", "K"}
+	instance := runtimeTextOverlay{options: Options{
+		Message: "Go", FontSize: 9, HotkeyLabels: labels, Window: overlay.WindowOptions{Width: 300},
+	}}
+	layout := instance.measure(window, woxui.Rect{Width: 1200, Height: 800})
+	chip, width := textOverlayHotkeyChip(window, labels, overlay.ThemeChrome{})
+	box := chip.(woxwidget.Container)
+	if layout.viewportHeight < box.Height || box.Width != width || layout.textWidth+runtimeTextLeadingGap+width != layout.contentSize.Width {
+		t.Fatalf("shortcut %vx%v, text width %v, available %vx%v", box.Width, box.Height, layout.textWidth, layout.contentSize.Width, layout.viewportHeight)
+	}
+}
+
 func TestRuntimeTextOverlayScrollableLayout(t *testing.T) {
 	window := &woxui.Window{}
 	workArea := woxui.Rect{Width: 1200, Height: 800}
@@ -325,7 +340,7 @@ func TestRuntimeTextCopyTooltipIsAnchoredAboveTitleButton(t *testing.T) {
 
 func TestRuntimeTextWindowChromeDefersToSystemCorners(t *testing.T) {
 	for _, goos := range []string{"windows", "darwin"} {
-		radius, borderWidth, borderColor := runtimeTextWindowChrome(goos)
+		radius, borderWidth, borderColor := textOverlayWindowChrome(goos, runtimeTextSystemCornerRadius)
 		if radius != 0 || borderWidth != 0 || borderColor.A != 0 {
 			t.Fatalf("%s chrome = radius %v border %v/%#v, want system window corners only", goos, radius, borderWidth, borderColor)
 		}
@@ -333,21 +348,20 @@ func TestRuntimeTextWindowChromeDefersToSystemCorners(t *testing.T) {
 }
 
 func TestRuntimeTextWindowChromeStrokesLinuxAlphaCorners(t *testing.T) {
-	radius, borderWidth, borderColor := runtimeTextWindowChrome("linux")
-	if woxui.HasNativeWindowMaterial() {
-		if radius != 0 || borderWidth != 0 || borderColor.A != 0 {
-			t.Fatalf("linux compositor blur chrome = radius %v border %v/%#v, want square corners", radius, borderWidth, borderColor)
-		}
-		return
+	// Supply both Linux radius outcomes independently of the test host's compositor.
+	radius, borderWidth, borderColor := textOverlayWindowChrome("linux", 0)
+	if radius != 0 || borderWidth != 0 || borderColor.A != 0 {
+		t.Errorf("linux compositor blur chrome = radius %v border %v/%#v, want square corners", radius, borderWidth, borderColor)
 	}
+	radius, borderWidth, borderColor = textOverlayWindowChrome("linux", runtimeTextSystemCornerRadius)
 	if radius != runtimeTextSystemCornerRadius || borderWidth != 1 || borderColor.A != 30 {
-		t.Fatalf("linux chrome = radius %v border %v/%#v, want 14px stroke for square GTK windows", radius, borderWidth, borderColor)
+		t.Errorf("linux fallback chrome = radius %v border %v/%#v, want rounded corners and a 1px stroke", radius, borderWidth, borderColor)
 	}
 }
 
 func TestRuntimeTextCopyTooltipUsesWindowChrome(t *testing.T) {
 	tooltip := runtimeTextCopyTooltip(80, "Copy date", woxui.TextStyle{Size: 11}, woxui.Color{R: 246, G: 246, B: 246, A: 255})
-	radius, borderWidth, borderColor := runtimeTextWindowChrome(runtime.GOOS)
+	radius, borderWidth, borderColor := runtimeTextWindowChrome()
 	if tooltip.Radius != radius || tooltip.BorderWidth != borderWidth || tooltip.BorderColor != borderColor {
 		t.Fatalf("copy tooltip chrome = radius %v border %v/%#v, want %+v/%v/%#v", tooltip.Radius, tooltip.BorderWidth, tooltip.BorderColor, radius, borderWidth, borderColor)
 	}
@@ -374,7 +388,7 @@ func TestRuntimeTextOverlayBuildUsesWindowChrome(t *testing.T) {
 	if !ok {
 		t.Fatalf("root panel type = %T, want Container", root.Children[0].Child)
 	}
-	radius, borderWidth, borderColor := runtimeTextWindowChrome(runtime.GOOS)
+	radius, borderWidth, borderColor := runtimeTextWindowChrome()
 	if panel.Radius != radius || panel.BorderWidth != borderWidth || panel.BorderColor != borderColor {
 		t.Fatalf("overlay panel chrome = radius %v border %v/%#v, want %v/%v/%#v", panel.Radius, panel.BorderWidth, panel.BorderColor, radius, borderWidth, borderColor)
 	}

@@ -26,7 +26,7 @@ func themeEditorTokenSection(key string) string {
 		section = "border"
 	case strings.HasPrefix(key, "ResultItemActiveIndicator"):
 		section = "indicator"
-	case strings.HasPrefix(key, "PreviewTag"):
+	case strings.HasPrefix(key, "PreviewTag"), strings.HasPrefix(key, "ResultItemTail"), strings.HasPrefix(key, "ResultItemActiveTail"):
 		section = "tags"
 	case strings.HasPrefix(key, "PreviewProperty"):
 		section = "properties"
@@ -70,6 +70,9 @@ var themeEditorGeometryGroups = [][]themeColorToken{
 		{key: "ResultContainerPaddingTop", label: "i18n:ui_theme_geometry_ResultContainerPaddingTop"},
 		{key: "ResultContainerPaddingRight", label: "i18n:ui_theme_geometry_ResultContainerPaddingRight"},
 		{key: "ResultContainerPaddingBottom", label: "i18n:ui_theme_geometry_ResultContainerPaddingBottom"},
+		{key: "ResultItemTailBorderRadius", label: "i18n:ui_theme_geometry_ResultItemTailBorderRadius"},
+		{key: "ResultItemTailPaddingHorizontal", label: "i18n:ui_theme_geometry_ResultItemTailPaddingHorizontal"},
+		{key: "ResultItemTailPaddingVertical", label: "i18n:ui_theme_geometry_ResultItemTailPaddingVertical"},
 		{key: "ResultItemBorderRadius", label: "i18n:ui_theme_geometry_ResultItemBorderRadius"},
 		{key: "ResultItemPaddingLeft", label: "i18n:ui_theme_geometry_ResultItemPaddingLeft"},
 		{key: "ResultItemPaddingTop", label: "i18n:ui_theme_geometry_ResultItemPaddingTop"},

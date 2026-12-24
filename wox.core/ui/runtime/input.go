@@ -101,6 +101,7 @@ const (
 	PointerCursorHand             = input.PointerCursorHand
 	PointerCursorHidden           = input.PointerCursorHidden
 	PointerCursorGrab             = input.PointerCursorGrab
+	PointerCursorZoomIn           = input.PointerCursorZoomIn
 )
 
 // PointerEvent uses logical client coordinates; positive scroll Y means upward motion.

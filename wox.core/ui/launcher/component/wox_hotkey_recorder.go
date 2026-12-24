@@ -41,11 +41,8 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 		border = props.Theme.Error
 	}
 
-	// Key legends stay on the 11px tail base. Settings body text is 13px, and using
-	// that size made normal-density capsules larger than the authored recorder.
-	keycapFont := props.Theme.Scaled(TailFontSize)
 	labelSize := props.Theme.Scaled(SettingsControlFontSize)
-	keycapHeight := props.Theme.Scaled(22)
+	keycapHeight := props.Theme.Scaled(DefaultKeycapHeight)
 	padX := props.Theme.Scaled(8)
 	padY := props.Theme.Scaled(4)
 	contentWidth := props.Theme.Scaled(80)
@@ -68,7 +65,7 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 			// Flutter's recorder uses the app's default Material canvas rather than the launcher theme,
 			// so key legends stay light and keyboard-like on both light and dark Wox surfaces.
 			Labels: props.Labels, Foreground: props.Paint.foreground(woxui.Color{R: 33, G: 33, B: 33, A: 255}), Background: woxui.Color{R: 250, G: 250, B: 250, A: 255},
-			Border: woxui.Color{R: 0, G: 0, B: 0, A: 31}, Compact: true, FontSize: keycapFont, DensityScale: props.Theme.DensityScale, Window: props.Window,
+			Border: woxui.Color{R: 0, G: 0, B: 0, A: 31}, Compact: true, DensityScale: props.Theme.DensityScale, Window: props.Window,
 		}
 		if props.Subtle {
 			keycaps.Foreground = props.Theme.Text

@@ -124,7 +124,7 @@ func TestListViewportKeepsGuttersOutsideRows(t *testing.T) {
 					}
 					padding := launcherListPadding(palette, show)
 					rowHeight := density.resultRowHeight(palette)
-					height := float32(launcherResultAreaHeight(results, queryLayout{}, 760, 8, int(rowHeight), int(padding.Top), int(padding.Bottom), density.groupHeaderHeight()))
+					height := float32(launcherResultAreaHeight(results, queryLayout{}, 760, 8, int(rowHeight), int(padding.Top), int(padding.Bottom), density))
 					for _, selected := range []int{0, count - 1} {
 						app := bindTestApp(&App{resultList: resultController{selected: selected}})
 						snapshot := viewSnapshot{results: results, selected: selected, palette: palette, densityMetrics: density, show: show}

@@ -72,6 +72,9 @@ type platformWindow struct {
 	surfaceBusyRetryFn    func()
 	webView               *webviewruntime.Controller
 	webViewActionHotkey   string
+
+	nativeFilePreviewGeneration uint64
+	nativeFilePreviewOcclusion  Rect
 }
 
 type darwinRenderFrame struct {
@@ -951,21 +954,7 @@ func (w *platformWindow) renderLoop() {
 		case <-w.renderStop:
 			return
 		case <-w.renderWake:
-			for {
-				w.mu.Lock()
-				frame := w.pendingFrame
-				w.pendingFrame = nil
-				stopped := w.renderStopped
-				w.mu.Unlock()
-				if stopped {
-					return
-				}
-				if frame == nil {
-					break
-				}
-				w.logCoalescedFrames(frame)
-				w.encodeFrame(frame, false)
-			}
+			w.encodePendingFrame()
 			// Tracked result refreshes can produce a frame every second, so trim before that cadence.
 			trimRetryDelay = 100 * time.Millisecond
 			trimRetryCount = 0
@@ -1316,6 +1305,7 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, n
 				C.float(command.style.Size),
 				C.uint8_t(command.style.Weight),
 				C.uint8_t(boolByte(command.style.Italic)),
+				C.uint8_t(boolByte(command.style.CenterInk)),
 				C.uint8_t(command.color.R),
 				C.uint8_t(command.color.G),
 				C.uint8_t(command.color.B),
@@ -1373,11 +1363,21 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, n
 	return darwinCommandEncoding{textCost, imageCost, textCount, imageCount, commandIndex, encodeFailed, failedCommandKind, result}
 }
 
-// encodeFrame records and submits one display list while holding exclusive renderer ownership.
-func (w *platformWindow) encodeFrame(renderFrame *darwinRenderFrame, transactional bool) {
+// Keep the edit queued until we own the renderer. A synchronous resize that
+// wins the lock must be able to absorb its damage and replace the old-size frame.
+func (w *platformWindow) encodePendingFrame() {
 	w.renderMu.Lock()
 	defer w.renderMu.Unlock()
-	w.encodeFrameLocked(renderFrame, transactional)
+
+	w.mu.Lock()
+	frame := w.pendingFrame
+	w.pendingFrame = nil
+	w.mu.Unlock()
+	if frame == nil {
+		return
+	}
+	w.logCoalescedFrames(frame)
+	w.encodeFrameLocked(frame, false)
 }
 
 // encodeFrameLocked records a frame for callers that already own the renderer transaction.

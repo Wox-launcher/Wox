@@ -29,6 +29,11 @@ type themeData struct {
 	WidgetBackgroundColor                      string
 	WidgetBorderColor                          string
 	PreviewBorderRadius                        *int
+	ResultItemTailBorderRadius                 *int
+	ResultItemTailPaddingHorizontal            *int
+	ResultItemTailPaddingVertical              *int
+	ResultItemTailBackgroundColor              string
+	ResultItemActiveTailBackgroundColor        string
 	ResultItemActiveIndicatorWidth             *int
 	ResultItemActiveIndicatorInsetLeft         *int
 	ResultItemActiveIndicatorInsetTop          *int
@@ -178,6 +183,11 @@ type uiPalette struct {
 	WidgetBackgroundColor                      *woxui.Color
 	WidgetBorderColor                          *woxui.Color
 	PreviewBorderRadius                        *int
+	ResultItemTailBorderRadius                 *int
+	ResultItemTailPaddingHorizontal            *int
+	ResultItemTailPaddingVertical              *int
+	ResultItemTailBackgroundColor              *woxui.Color
+	ResultItemActiveTailBackgroundColor        *woxui.Color
 	ResultItemActiveIndicatorWidth             *int
 	ResultItemActiveIndicatorInsetLeft         *int
 	ResultItemActiveIndicatorInsetTop          *int
@@ -334,6 +344,11 @@ func (palette uiPalette) componentTheme() woxcomponent.Theme {
 		PreviewBackgroundColor:                     palette.PreviewBackgroundColor,
 		PreviewBorderColor:                         palette.PreviewBorderColor,
 		PreviewBorderRadius:                        palette.PreviewBorderRadius,
+		ResultItemTailBorderRadius:                 palette.ResultItemTailBorderRadius,
+		ResultItemTailPaddingHorizontal:            palette.ResultItemTailPaddingHorizontal,
+		ResultItemTailPaddingVertical:              palette.ResultItemTailPaddingVertical,
+		ResultItemTailBackgroundColor:              palette.ResultItemTailBackgroundColor,
+		ResultItemActiveTailBackgroundColor:        palette.ResultItemActiveTailBackgroundColor,
 		ResultItemActiveIndicatorWidth:             palette.ResultItemActiveIndicatorWidth,
 		ResultItemActiveIndicatorInsetLeft:         palette.ResultItemActiveIndicatorInsetLeft,
 		ResultItemActiveIndicatorInsetTop:          palette.ResultItemActiveIndicatorInsetTop,
@@ -441,6 +456,7 @@ func (palette uiPalette) componentTheme() woxcomponent.Theme {
 		ActionBackground:       palette.actionBackground,
 		ActionBorder:           palette.actionBorder,
 		ActionHeader:           palette.actionHeader,
+		ActionQueryBackground:  palette.actionQueryBackground,
 		ActionText:             palette.actionText,
 		ActionSelected:         palette.actionSelected,
 		ActionSelectedText:     palette.actionSelectedText,
@@ -640,6 +656,11 @@ func paletteForTheme(theme themeData) uiPalette {
 		WidgetBackgroundColor:                      optionalThemeColor(theme.WidgetBackgroundColor),
 		WidgetBorderColor:                          optionalThemeColor(theme.WidgetBorderColor),
 		PreviewBorderRadius:                        theme.PreviewBorderRadius,
+		ResultItemTailBorderRadius:                 theme.ResultItemTailBorderRadius,
+		ResultItemTailPaddingHorizontal:            theme.ResultItemTailPaddingHorizontal,
+		ResultItemTailPaddingVertical:              theme.ResultItemTailPaddingVertical,
+		ResultItemTailBackgroundColor:              optionalThemeColor(theme.ResultItemTailBackgroundColor),
+		ResultItemActiveTailBackgroundColor:        optionalThemeColor(theme.ResultItemActiveTailBackgroundColor),
 		ResultItemActiveIndicatorWidth:             theme.ResultItemActiveIndicatorWidth,
 		ResultItemActiveIndicatorInsetLeft:         theme.ResultItemActiveIndicatorInsetLeft,
 		ResultItemActiveIndicatorInsetTop:          theme.ResultItemActiveIndicatorInsetTop,

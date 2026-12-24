@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"wox/common"
+	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	"wox/util"
 	"wox/util/osvariant"
@@ -53,7 +54,11 @@ func themeEditorGroups(raw map[string]any) []themeColorGroup {
 	groups[2].tokens = append(append([]themeColorToken(nil), groups[2].tokens...), themeColorToken{key: "ResultItemActiveIndicatorColor", label: "i18n:ui_theme_editor_indicator"})
 	groups[4].tokens = append(append([]themeColorToken(nil), groups[4].tokens...), themeColorToken{key: "ActionContainerBorderColor", label: "i18n:ui_theme_editor_token_action_border"})
 	groups[5].tokens = append(append([]themeColorToken(nil), groups[5].tokens...), themeColorToken{key: "ToolbarBorderColor", label: "i18n:ui_theme_editor_bottom_border"})
-	groups[2].tokens = append(append([]themeColorToken(nil), groups[2].tokens...), []themeColorToken{{key: "ResultItemHoverBackgroundColor", label: "i18n:ui_theme_editor_token_result_hover_background"}}...)
+	groups[2].tokens = append(groups[2].tokens,
+		themeColorToken{key: "ResultItemHoverBackgroundColor", label: "i18n:ui_theme_editor_token_result_hover_background"},
+		themeColorToken{key: "ResultItemTailBackgroundColor", label: "i18n:ui_theme_editor_token_result_tail_background"},
+		themeColorToken{key: "ResultItemActiveTailBackgroundColor", label: "i18n:ui_theme_editor_token_result_active_tail_background"},
+	)
 	groups[4].tokens = append(append([]themeColorToken(nil), groups[4].tokens...), []themeColorToken{{key: "ActionContainerDividerColor", label: "i18n:ui_theme_editor_token_action_divider"}}...)
 	groups[5].tokens = append(append([]themeColorToken(nil), groups[5].tokens...), []themeColorToken{{key: "ToolbarHotkeyFontColor", label: "i18n:ui_theme_editor_token_hotkey_text"}, {key: "ToolbarHotkeyBackgroundColor", label: "i18n:ui_theme_editor_token_hotkey_background"}, {key: "ToolbarHotkeyBorderColor", label: "i18n:ui_theme_editor_token_hotkey_border"}}...)
 	groups[5].tokens = append(groups[5].tokens,
@@ -187,7 +192,16 @@ func themeEditorResolvedColors(raw map[string]any, values map[string]string) map
 	encoded, _ = json.Marshal(effective(resolved))
 	var result map[string]any
 	_ = json.Unmarshal(encoded, &result)
-	for key, fallback := range map[string]float64{"ToolbarBlurSigma": 12, "ToolbarBlurBrightness": 1, "ToolbarBlurSaturation": 1} {
+	// Resolve legacy tag fills from the effective text colors without authoring overrides.
+	t := paletteForTheme(fromCoreTheme(resolved)).componentTheme()
+	result["ResultItemTailBackgroundColor"] = encodeThemeColor(t.ResultTailBackground(t.ResultTail, false))
+	result["ResultItemActiveTailBackgroundColor"] = encodeThemeColor(t.ResultTailBackground(t.SelectedTail, true))
+	for key, fallback := range map[string]float64{
+		"ToolbarBlurSigma": 12, "ToolbarBlurBrightness": 1, "ToolbarBlurSaturation": 1,
+		"ResultItemTailPaddingHorizontal": woxcomponent.DefaultTailPaddingHorizontal,
+		"ResultItemTailPaddingVertical":   woxcomponent.DefaultTailPaddingVertical,
+		"ResultItemTailBorderRadius":      woxcomponent.DefaultTailRadius,
+	} {
 		if _, exists := result[key]; !exists {
 			result[key] = fallback
 		}

@@ -1949,7 +1949,14 @@ func textFieldInnerContent(props TextFieldProps, state woxui.TextEditingState, s
 			field.bounds = bounds
 		}
 		if state.Text == "" && state.Composition == "" && props.Hint != "" {
-			displayList.DrawText(props.Hint, textFieldAlignedTextBounds(bounds, props.Hint, style, props.TextAlignmentY, props.textMeasurer()), style, props.Theme.TextSecondary)
+			hintBounds := bounds
+			if focused {
+				// Reserve the caret even during its blink-off phase so the hint stays still.
+				const inset = textFieldCursorWidth + 1
+				hintBounds.X += inset
+				hintBounds.Width = max(0, hintBounds.Width-inset)
+			}
+			displayList.DrawText(props.Hint, textFieldAlignedTextBounds(hintBounds, props.Hint, style, props.TextAlignmentY, props.textMeasurer()), style, props.Theme.TextSecondary)
 		}
 		if props.textMeasurer() != nil {
 			drawTextFieldTrailingHandleHighlight(displayList, bounds, state, style, props, softWrap)

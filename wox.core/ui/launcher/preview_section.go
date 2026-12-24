@@ -28,7 +28,7 @@ type previewSectionKey struct {
 	// Eager previews can change independently of the plugin payload.
 	SettingsRevision                      uint64
 	ControllerSignature                   string
-	FileKind                              string
+	FileKind                              filePreviewKind
 	FileRevision, MediaRevision           uint64
 	FileSize                              int64
 	FileModified                          time.Time
@@ -106,10 +106,10 @@ func (a *App) preparePreviewState(props *previewSectionProps) {
 		// Images are inspected synchronously without a cache publication.
 		key.FileSize, key.FileModified = file.Size, file.Modified
 		switch file.Kind {
-		case "media":
+		case filePreviewMedia:
 			// Playback frames and PDF pages change without republishing the file.
 			key.MediaRevision = a.filePreview.mediaRevision
-		case "native_file":
+		case filePreviewNative:
 			native := &a.nativeFile
 			key.ControllerSignature = launcherSectionSignature(native.nativeFilePreviewPath, native.nativeFilePreviewPendingPath, native.nativeFilePreviewManualPath, native.nativeFilePreviewError, native.nativeFilePreviewGeneration)
 		}

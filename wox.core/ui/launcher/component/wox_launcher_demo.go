@@ -63,6 +63,11 @@ const (
 	LauncherDemoHighlightActionActiveHotkey
 )
 
+// LauncherDemoPanelLabels localizes the panel and its keyboard actions together.
+type LauncherDemoPanelLabels struct {
+	Header, Search, Select, Close string
+}
+
 // LauncherDemoProps contains the complete simulated launcher state shared by previews.
 type LauncherDemoProps struct {
 	// Geometry supplies resolved editor spacing; nil retains compact catalog/onboarding layout.
@@ -81,6 +86,7 @@ type LauncherDemoProps struct {
 	ToolbarPressed         bool
 	ActionProgress         float32
 	ActionCopy, ActionMore string
+	PanelLabels            LauncherDemoPanelLabels
 	FadeResults            bool
 	ResultsOpacity         float32
 	Background             woxui.Color
@@ -213,7 +219,12 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		width := max(float32(0), props.Width-appInsets.Left-appInsets.Right)
 		children = append(children, woxwidget.StackChild{Left: appInsets.Left, Top: homepageTop, Child: props.HomepageRow(width)})
 	}
+	showActionPanel := props.ActionProgress > .01
 	for index, result := range props.Results {
+		// The panel owns the active highlight. Only soften the demo's local copy.
+		if showActionPanel && result.Selected {
+			result.Selected, result.Hovered = false, true
+		}
 		resultAlpha := alpha
 		if props.FadeResults {
 			resultAlpha = demoScaledAlpha(opacity*props.ResultsOpacity, 255)
@@ -243,7 +254,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		}
 		children = append(children, woxwidget.StackChild{Top: renderHeight - footerHeight, Child: demoToolbar(props, footerHeight, footerRadius, alpha)})
 	}
-	if props.ActionProgress > .01 {
+	if showActionPanel {
 		panelWidth := min(float32(320), max(float32(0), props.Width-32))
 		panelHeight := demoActionPanelHeight()
 		if props.Geometry != nil {
@@ -300,7 +311,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 }
 
 func demoQuery(props LauncherDemoProps, height float32, alpha uint8) woxwidget.Widget {
-	lineHeight := min(float32(34), max(float32(18), height-16))
+	lineHeight := min(QueryLineHeight, max(float32(18), height-16))
 	style := woxui.TextStyle{Size: demoQueryFontSize(props)}
 	var query woxwidget.Widget
 	if len(props.QueryParts) > 0 {
@@ -337,7 +348,7 @@ func demoQuery(props LauncherDemoProps, height float32, alpha uint8) woxwidget.W
 }
 
 func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, height float32, alpha uint8) woxwidget.Widget {
-	const tailHeight, tailPadding = float32(22), float32(7)
+	metrics := props.Theme.ResultTailMetrics(1)
 	padding := woxwidget.Insets{Left: 13, Right: 13, Top: 3, Bottom: 3}
 	if props.Geometry != nil {
 		padding = props.Geometry.ItemPadding
@@ -356,7 +367,9 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 	}
 	tailWidth := float32(0)
 	if result.Tail != "" {
-		tailWidth = min(float32(140), demoResultTailTextWidth(result.Tail)+tailPadding*2)
+		const maxTailWidth = float32(140)
+		textWidth := demoResultTailTextWidth(props.Window, result.Tail)
+		tailWidth = min(maxTailWidth, textWidth+metrics.PaddingWithin(maxTailWidth)*2)
 	}
 	textWidth := max(float32(0), width-padding.Left-padding.Right-iconSize-iconGap)
 	if tailWidth > 0 {
@@ -367,7 +380,7 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 	if height < 50 {
 		titleLine, subtitleLine = 18, 14
 	}
-	title := woxwidget.Text{Value: result.Title, Style: woxui.TextStyle{Size: demoResultTitleFontSize(props)}, Color: withAlpha(demoResultColor(result.Selected, props.Theme.SelectedTitle, props.Theme.ResultTitle), alpha)}
+	title := woxwidget.Text{Value: result.Title, Style: woxui.TextStyle{Size: demoResultTitleFontSize(props), Weight: ResultTitleFontWeight}, Color: withAlpha(demoResultColor(result.Selected, props.Theme.SelectedTitle, props.Theme.ResultTitle), alpha)}
 	labels := []woxwidget.Widget{demoInlineHighlight(title, titleLine, 3, highlightTitle, props.HighlightColor)}
 	if result.Subtitle != "" {
 		subtitle := woxwidget.Text{Value: result.Subtitle, Style: woxui.TextStyle{Size: demoResultSubtitleFontSize(props)}, Color: withAlpha(demoResultColor(result.Selected, props.Theme.SelectedSubtitle, props.Theme.ResultSubtitle), alpha)}
@@ -382,19 +395,12 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 	if tailWidth > 0 {
 		// Result tails have their own theme tokens. Reusing ResultSubtitle made the
 		// theme editor look like subtitle edits also restyled the tail chips.
-		textSlot := max(float32(0), tailWidth-tailPadding*2)
 		tailColor := demoResultColor(result.Selected, props.Theme.SelectedTail, props.Theme.ResultTail)
-		backgroundAlpha := uint8(13)
-		if result.Selected {
-			backgroundAlpha = 24
-		}
-		tail := woxwidget.Container{
-			Width: tailWidth, Height: tailHeight, Radius: 4, Color: withAlpha(tailColor, demoScaledAlpha(float32(alpha)/255, backgroundAlpha)),
-			Padding: woxwidget.Insets{Left: tailPadding, Right: tailPadding},
-			Child:   woxwidget.Align{Width: textSlot, Height: tailHeight, Horizontal: .5, Vertical: .5, Child: woxwidget.Text{Value: result.Tail, Style: woxui.TextStyle{Size: TailFontSize}, Color: withAlpha(tailColor, alpha)}},
-		}
+		fill := props.Theme.ResultTailBackground(tailColor, result.Selected)
+		opacity := float32(alpha) / 255
+		tail := metrics.TextTag(result.Tail, tailWidth, min(metrics.Height, baseHeight), TailFontSize, demoColorOpacity(tailColor, opacity), demoColorOpacity(fill, opacity))
 		highlightTail := props.HighlightTarget == LauncherDemoHighlightResultTail && !result.Selected || props.HighlightTarget == LauncherDemoHighlightSelectedTail && result.Selected
-		children = append(children, woxwidget.Align{Width: tailWidth, Height: baseHeight, Vertical: .5, Child: demoHighlight(tail, tailWidth, tailHeight, 4, highlightTail, props.HighlightColor, props.HighlightCorners)})
+		children = append(children, woxwidget.Align{Width: tailWidth, Height: baseHeight, Vertical: .5, Child: demoHighlight(tail, tailWidth, tail.Height, tail.Radius, highlightTail, props.HighlightColor, props.HighlightCorners)})
 	}
 	row := woxwidget.Container{Width: width, Height: height, Radius: demoResultRadius(props.Theme), Color: background, Padding: padding, Child: woxwidget.Flex{
 		Axis: woxwidget.Horizontal, Gap: iconGap, Children: children,
@@ -417,8 +423,11 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 	return demoHighlight(row, width, height, demoResultRadius(props.Theme), props.HighlightTarget == LauncherDemoHighlightSelectedBackground && result.Selected || props.HighlightTarget == LauncherDemoHighlightResultHover && result.Hovered && !result.Selected, props.HighlightColor, props.HighlightCorners)
 }
 
-// demoResultTailTextWidth estimates tail text so CJK glyphs keep the same 7px inset as production tags.
-func demoResultTailTextWidth(text string) float32 {
+// demoResultTailTextWidth estimates text width when no native window is available.
+func demoResultTailTextWidth(window *woxui.Window, text string) float32 {
+	if measured, err := window.MeasureText(text, woxui.TextStyle{Size: TailFontSize}); err == nil && measured.Size.Width > 0 {
+		return measured.Size.Width
+	}
 	width := float32(0)
 	for _, r := range text {
 		if r > 0xFF {
@@ -428,6 +437,23 @@ func demoResultTailTextWidth(text string) float32 {
 		width += 7
 	}
 	return width
+}
+
+// demoHotkey keeps preview effects outside the shared sizing and theme resolution.
+func demoHotkey(props LauncherDemoProps, keys HotkeyProps, alpha uint8, highlight bool) (woxwidget.Widget, float32) {
+	keys.Theme, keys.Window = &props.Theme, props.Window
+	keys.DensityScale = props.Theme.Controls.DensityScale
+	keys.Compact, keys.PlatformSymbols = true, true
+	if highlight {
+		keys.decorateKey = func(key woxwidget.Stack, radius float32) woxwidget.Widget {
+			return demoHighlight(key, key.Width, key.Height, radius, true, props.HighlightColor, props.HighlightCorners)
+		}
+	}
+	chip, width := WoxHotkey(keys)
+	if alpha < 255 {
+		chip = woxwidget.Opacity{Value: float32(alpha) / 255, Child: chip}
+	}
+	return chip, width
 }
 
 func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha uint8) woxwidget.Widget {
@@ -447,48 +473,42 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 	if runtime.GOOS == "darwin" {
 		modifier = "Cmd"
 	}
-	keycap := func(label string, width float32, active, primary bool) woxwidget.Widget {
-		border := withAlpha(props.Theme.ToolbarText, demoScaledAlpha(float32(alpha)/255, 150))
-		fill := withAlpha(props.Theme.ToolbarText, demoScaledAlpha(float32(alpha)/255, 9))
-		if active {
-			border = withAlpha(props.Accent, demoScaledAlpha(float32(alpha)/255, 200))
-			fill = withAlpha(props.Accent, demoScaledAlpha(float32(alpha)/255, 28))
-		}
-		foreground := withAlpha(props.Theme.ToolbarText, alpha)
-		if c := props.Theme.ToolbarHotkeyFontColor; c != nil {
-			foreground = demoColorOpacity(*c, float32(alpha)/255)
-		}
-		if c := props.Theme.ToolbarHotkeyBackgroundColor; c != nil {
-			fill = demoColorOpacity(*c, float32(alpha)/255)
-		}
-		if c := props.Theme.ToolbarHotkeyBorderColor; c != nil {
-			border = demoColorOpacity(*c, float32(alpha)/255)
-		}
-		if primary {
-			if c := props.Theme.ToolbarPrimaryHotkeyFontColor; c != nil {
-				foreground = demoColorOpacity(*c, float32(alpha)/255)
-			}
-			if c := props.Theme.ToolbarPrimaryHotkeyBackgroundColor; c != nil {
-				fill = demoColorOpacity(*c, float32(alpha)/255)
-			}
-			if c := props.Theme.ToolbarPrimaryHotkeyBorderColor; c != nil {
-				border = demoColorOpacity(*c, float32(alpha)/255)
-			}
-		}
-		cap := woxwidget.Container{Width: width, Height: 20, Radius: 4, Color: fill, BorderColor: border, BorderWidth: 1, Child: woxwidget.Align{
-			Width: width, Height: 20, Horizontal: .5, Vertical: .5, Child: woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: 10, Weight: woxui.FontWeightRegular}, Color: foreground},
-		}}
-		return demoHighlight(cap, width, 20, 4, props.HighlightTarget == LauncherDemoHighlightHotkey || primary && props.HighlightTarget == LauncherDemoHighlightToolbarPrimaryHotkey, props.HighlightColor, props.HighlightCorners)
+	highlight := props.HighlightTarget == LauncherDemoHighlightHotkey
+	enter, _ := demoHotkey(props, HotkeyProps{
+		Toolbar: true, Primary: true, Labels: []string{"Enter"}, Foreground: props.Theme.ToolbarText, Background: props.Theme.ToolbarBackground,
+	}, alpha, highlight || props.HighlightTarget == LauncherDemoHighlightToolbarPrimaryHotkey)
+	moreKeys := HotkeyProps{
+		Toolbar: true, Labels: []string{modifier, "J"}, Foreground: props.Theme.ToolbarText, Background: props.Theme.ToolbarBackground,
 	}
+	if props.ActionProgress > .01 {
+		primary, more = props.PanelLabels.Select, props.PanelLabels.Close
+		moreKeys.Labels = FormatHotkeyLabels("esc")
+	} else if props.ToolbarPressed {
+		moreKeys.Border = withAlpha(props.Accent, 200)
+		moreKeys.Background = withAlpha(props.Accent, 28)
+	}
+	shortcut, _ := demoHotkey(props, moreKeys, alpha, highlight)
 	primaryColor := props.Theme.ToolbarText
 	if props.Theme.ToolbarPrimaryFontColor != nil {
 		primaryColor = *props.Theme.ToolbarPrimaryFontColor
 	}
-	content := woxwidget.Widget(woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		demoInlineHighlight(woxwidget.Text{Value: primary, Style: woxui.TextStyle{Size: 11}, Color: demoColorOpacity(primaryColor, float32(alpha)/255)}, 20, 3, props.HighlightTarget == LauncherDemoHighlightToolbarText || props.HighlightTarget == LauncherDemoHighlightToolbarPrimaryText, props.HighlightColor), keycap("Enter", 36, false, true),
-		woxwidget.Container{Width: 8}, demoInlineHighlight(woxwidget.Text{Value: more, Style: woxui.TextStyle{Size: 11}, Color: demoColorOpacity(props.Theme.ToolbarText, float32(alpha)/255)}, 20, 3, props.HighlightTarget == LauncherDemoHighlightToolbarText, props.HighlightColor),
-		keycap(modifier, 30, props.ToolbarPressed, false), keycap("J", 20, props.ToolbarPressed, false),
-	}})
+	scale := props.Theme.Controls.Scaled
+	gap := scale(8)
+	// Reserve complete shortcuts before truncating localized action names.
+	label := func(value string, color woxui.Color, flash bool) woxwidget.Widget {
+		text := woxwidget.TextBlock{
+			Value: value, Style: woxui.TextStyle{Size: scale(ToolbarFontSize)}, Color: demoColorOpacity(color, float32(alpha)/255),
+			ShrinkWrap: true, MaxLines: 1, HardEllipsis: true, LineHeight: scale(20), AlignmentY: .5,
+		}
+		return woxwidget.Flexible{Child: demoInlineHighlight(text, scale(20), scale(3), flash, props.HighlightColor)}
+	}
+	highlightText := props.HighlightTarget == LauncherDemoHighlightToolbarText
+	content := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, MainAxisAlignment: woxwidget.MainAxisEnd, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		label(primary, primaryColor, highlightText || props.HighlightTarget == LauncherDemoHighlightToolbarPrimaryText),
+		woxwidget.Container{Padding: woxwidget.Insets{Right: gap}, Child: enter},
+		label(more, props.Theme.ToolbarText, highlightText),
+		shortcut,
+	}}
 	// Live toolbar uses Floating material. A solid fill keeps Glass's near-clear
 	// tint as a hard band. Extend the rounded rect above the clip so only the
 	// window's bottom corners stay rounded — the same trick as LauncherToolbarView.
@@ -530,7 +550,7 @@ func demoActionPanel(props LauncherDemoProps, width, height float32, alpha uint8
 		moreLabel = "More"
 	}
 	children := []woxwidget.Widget{
-		demoInlineHighlight(woxwidget.Text{Value: "Actions", Style: woxui.TextStyle{Size: 11, Weight: woxui.FontWeightSemibold}, Color: withAlpha(props.Theme.ActionHeader, alpha)}, demoActionHeaderHeight, 3, props.HighlightTarget == LauncherDemoHighlightActionHeader, props.HighlightColor),
+		demoInlineHighlight(woxwidget.Text{Value: props.PanelLabels.Header, Style: ActionHeaderStyle(props.PanelLabels.Header), Color: demoColorOpacity(props.Theme.ActionHeader, float32(alpha)/255)}, demoActionHeaderHeight, 3, props.HighlightTarget == LauncherDemoHighlightActionHeader, props.HighlightColor),
 		woxwidget.Container{Width: innerWidth, Height: demoActionHeaderGap},
 	}
 	if props.HighlightTarget == LauncherDemoHighlightActionDivider {
@@ -560,26 +580,26 @@ func demoActionPanel(props LauncherDemoProps, width, height float32, alpha uint8
 				woxwidget.Align{Height: demoActionRowHeight, Vertical: .5, Child: demoInlineHighlight(woxwidget.Text{Value: action.label, Style: woxui.TextStyle{Size: 10}, Color: withAlpha(foreground, alpha)}, 16, 3, textHighlight, props.HighlightColor)},
 			},
 		}}
-		keyTheme := props.Theme
-		for _, slot := range []**woxui.Color{&keyTheme.ActionItemHotkeyFontColor, &keyTheme.ActionItemHotkeyBackgroundColor, &keyTheme.ActionItemHotkeyBorderColor, &keyTheme.ActionItemActiveHotkeyFontColor, &keyTheme.ActionItemActiveHotkeyBackgroundColor, &keyTheme.ActionItemActiveHotkeyBorderColor} {
-			if *slot != nil {
-				color := demoColorOpacity(**slot, float32(alpha)/255)
-				*slot = &color
-			}
-		}
 		label := "Enter"
 		if index > 0 {
 			label = "Ctrl"
 		}
-		keycap, keyWidth := WoxHotkey(HotkeyProps{Theme: &keyTheme, Selected: index == 0, Labels: []string{label}, Foreground: withAlpha(foreground, alpha), Background: withAlpha(background, alpha), Window: props.Window, Compact: true})
 		flash := index == 0 && props.HighlightTarget == LauncherDemoHighlightActionActiveHotkey || index > 0 && props.HighlightTarget == LauncherDemoHighlightActionHotkey
+		keycap, keyWidth := demoHotkey(props, HotkeyProps{
+			Selected: index == 0, Labels: []string{label}, Foreground: foreground, Background: background,
+		}, alpha, flash)
 		// Reserve a trailing slot so the preview label cannot overlap its keycap.
 		content := row.Child
-		row.Child = woxwidget.Stack{Width: innerWidth, Height: demoActionRowHeight, Children: []woxwidget.StackChild{{Child: woxwidget.Clip{Width: max(float32(0), innerWidth-10-keyWidth), Height: demoActionRowHeight, Child: content}}, {Left: innerWidth - 5 - keyWidth, Child: woxwidget.Align{Width: keyWidth, Height: demoActionRowHeight, Vertical: .5, Child: demoHighlight(keycap, keyWidth, 22, 4, flash, props.HighlightColor, props.HighlightCorners)}}}}
+		row.Child = woxwidget.Stack{Width: innerWidth, Height: demoActionRowHeight, Children: []woxwidget.StackChild{{Child: woxwidget.Clip{Width: max(float32(0), innerWidth-10-keyWidth), Height: demoActionRowHeight, Child: content}}, {Left: innerWidth - 5 - keyWidth, Child: woxwidget.Align{Width: keyWidth, Height: demoActionRowHeight, Vertical: .5, Child: keycap}}}}
 		children = append(children, demoHighlight(row, innerWidth, demoActionRowHeight, props.Theme.ActionItemRadius, props.HighlightTarget == LauncherDemoHighlightActionSelectedBackground && index == 0, props.HighlightColor, props.HighlightCorners))
 	}
+	hintColor := demoColorOpacity(ActionSearchHintColor(props.Theme.ActionHeader), float32(alpha)/255)
 	query := woxwidget.Container{
-		Width: innerWidth, Height: 28, Radius: queryRadius, Color: demoColorOpacity(props.Theme.QueryBackground, float32(alpha)/255), Padding: woxwidget.Insets{Left: 9}, Child: woxwidget.Align{Height: 28, Vertical: .5, Child: woxwidget.Text{Value: props.Query, Style: woxui.TextStyle{Size: 9}, Color: withAlpha(props.Theme.ActionText, demoScaledAlpha(float32(alpha)/255, 170))}},
+		Width: innerWidth, Height: 28, Radius: queryRadius, Color: demoColorOpacity(props.Theme.ActionQueryBackground, float32(alpha)/255),
+		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.Container{Width: iconSlotWidth, Padding: woxwidget.Insets{Left: 5, Right: 10}, Child: woxwidget.Align{Width: iconSize, Horizontal: .5, Child: SearchGlyph(16, hintColor)}},
+			woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.PanelLabels.Search, Style: woxui.TextStyle{Size: 10}, Color: hintColor, MaxLines: 1, HardEllipsis: true, AlignmentY: .5}},
+		}},
 	}
 
 	children = append(children, woxwidget.Container{Width: innerWidth, Height: demoActionSearchHeight, Padding: woxwidget.Insets{Top: 8}, Child: demoHighlight(query, innerWidth, 28, queryRadius, props.HighlightTarget == LauncherDemoHighlightActionQueryBackground, props.HighlightColor, props.HighlightCorners)})

@@ -20,6 +20,7 @@ type MarkdownPreviewProps struct {
 	ResolveImage          func(source string) (*woxui.Image, string)
 	ImageDownloading      func(source string) bool
 	DownloadingImageLabel string
+	EnlargeImageLabel     string
 	ReleaseImage          func(source string)
 	OnOpenImage           func(source string)
 	OnOpenLink            func(target string)
@@ -35,6 +36,7 @@ type markdownPreviewBoundaryProps struct {
 	imageScale            float32
 	imageRevision         uint64
 	downloadingImageLabel string
+	enlargeImageLabel     string
 	hasResolveImage       bool
 	hasImageDownloading   bool
 	hasReleaseImage       bool
@@ -57,6 +59,7 @@ func (p markdownPreviewBoundaryProps) Equal(other markdownPreviewBoundaryProps) 
 		p.imageScale == other.imageScale &&
 		p.imageRevision == other.imageRevision &&
 		p.downloadingImageLabel == other.downloadingImageLabel &&
+		p.enlargeImageLabel == other.enlargeImageLabel &&
 		p.hasResolveImage == other.hasResolveImage &&
 		p.hasImageDownloading == other.hasImageDownloading &&
 		p.hasReleaseImage == other.hasReleaseImage &&
@@ -85,6 +88,7 @@ func MarkdownPreviewView(props MarkdownPreviewProps) woxwidget.Widget {
 			imageScale:            props.ImageScale,
 			imageRevision:         props.ImageRevision,
 			downloadingImageLabel: props.DownloadingImageLabel,
+			enlargeImageLabel:     props.EnlargeImageLabel,
 			hasResolveImage:       props.ResolveImage != nil,
 			hasImageDownloading:   props.ImageDownloading != nil,
 			hasReleaseImage:       props.ReleaseImage != nil,
@@ -103,16 +107,16 @@ func MarkdownPreviewView(props MarkdownPreviewProps) woxwidget.Widget {
 			Props: boundaryProps,
 			Build: func(p markdownPreviewBoundaryProps) woxwidget.Widget {
 				return woxcomponent.WoxMarkdown(woxcomponent.MarkdownProps{
-					ID: p.id, Document: p.document, Width: p.width, Theme: p.theme, Window: p.window,
-					ResolveImage: p.resolveImage, ImageDownloading: p.imageDownloading, DownloadingImageLabel: p.downloadingImageLabel,
+					ID: p.id, Document: p.document, Width: p.width, Theme: p.theme, Window: p.window, StyleLinkedTitle: true,
+					ResolveImage: p.resolveImage, ImageDownloading: p.imageDownloading, DownloadingImageLabel: p.downloadingImageLabel, EnlargeImageLabel: p.enlargeImageLabel,
 					ReleaseImage: p.releaseImage, OnOpenImage: p.onOpenImage, OnOpenLink: p.onOpenLink,
 				})
 			},
 		}
 	} else {
 		content = woxcomponent.WoxMarkdown(woxcomponent.MarkdownProps{
-			ID: props.ID, Document: props.Document, Width: innerWidth, Theme: props.Theme.Controls, Window: props.Window,
-			ResolveImage: props.ResolveImage, ImageDownloading: props.ImageDownloading, DownloadingImageLabel: props.DownloadingImageLabel,
+			ID: props.ID, Document: props.Document, Width: innerWidth, Theme: props.Theme.Controls, Window: props.Window, StyleLinkedTitle: true,
+			ResolveImage: props.ResolveImage, ImageDownloading: props.ImageDownloading, DownloadingImageLabel: props.DownloadingImageLabel, EnlargeImageLabel: props.EnlargeImageLabel,
 			ReleaseImage: props.ReleaseImage, OnOpenImage: props.OnOpenImage, OnOpenLink: props.OnOpenLink,
 		})
 	}

@@ -1,6 +1,7 @@
 //go:build linux
 
 #include "native_linux.h"
+#include "native_font_weight.h"
 #include "native_linux_desktop.h"
 
 #include <gtk/gtk.h>
@@ -595,6 +596,9 @@ static int32_t apply_linux_cursor_name(WoxLinuxWindow *window, const char *curso
   } else {
     native_cursor = gdk_cursor_new_from_name(display, cursor_name != NULL ? cursor_name : "default");
   }
+  if (native_cursor == NULL && g_strcmp0(cursor_name, "zoom-in") == 0) {
+    native_cursor = gdk_cursor_new_for_display(display, GDK_HAND2);
+  }
   if (native_cursor == NULL) {
     native_cursor = gdk_cursor_new_for_display(display, g_strcmp0(cursor_name, "text") == 0 ? GDK_XTERM : GDK_LEFT_PTR);
   }
@@ -633,6 +637,7 @@ static int32_t apply_linux_pointer_cursor(WoxLinuxWindow *window) {
       "pointer",
       "none",
       "grab",
+      "zoom-in",
   };
   uint8_t host_cursor = window->pointer_cursor;
   const char *host_cursor_name = host_cursor < sizeof(host_cursor_names) / sizeof(host_cursor_names[0]) ? host_cursor_names[host_cursor] : "default";
@@ -6046,7 +6051,13 @@ static void configure_text_layout(PangoLayout *layout, const char *font_family, 
   PangoFontDescription *font = pango_font_description_new();
   pango_font_description_set_family(font, font_family[0] == '\0' ? "Sans" : font_family);
   pango_font_description_set_absolute_size(font, font_size * PANGO_SCALE);
-  pango_font_description_set_weight(font, font_weight == 1 ? PANGO_WEIGHT_SEMIBOLD : PANGO_WEIGHT_NORMAL);
+  PangoWeight weight = PANGO_WEIGHT_NORMAL;
+  if (font_weight == WOX_FONT_WEIGHT_MEDIUM) {
+    weight = PANGO_WEIGHT_MEDIUM;
+  } else if (font_weight == WOX_FONT_WEIGHT_SEMIBOLD) {
+    weight = PANGO_WEIGHT_SEMIBOLD;
+  }
+  pango_font_description_set_weight(font, weight);
   pango_font_description_set_style(font, italic ? PANGO_STYLE_ITALIC : PANGO_STYLE_NORMAL);
   pango_layout_set_font_description(layout, font);
   pango_font_description_free(font);
@@ -6234,7 +6245,7 @@ static void destroy_text_raster(WoxLinuxTextRaster *raster) {
 }
 
 int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
-  if (window == NULL || text == NULL || font_family == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight > 1 || italic > 1 || !g_utf8_validate(text, -1, NULL) || !g_utf8_validate(font_family, -1, NULL)) {
+  if (window == NULL || text == NULL || font_family == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight >= WOX_FONT_WEIGHT_COUNT || italic > 1 || !g_utf8_validate(text, -1, NULL) || !g_utf8_validate(font_family, -1, NULL)) {
     return -1;
   }
   WoxTextMeasureCall call = {

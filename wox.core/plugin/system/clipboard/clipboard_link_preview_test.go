@@ -175,14 +175,30 @@ func TestClipboardLinkPreviewCacheAndResult(t *testing.T) {
 		t.Fatalf("shown = %+v", shown)
 	}
 	imageMarkdown := "![](<" + filepath.ToSlash(loaded.ImagePath) + ">)"
-	if !strings.Contains(shown.Data, imageMarkdown) {
-		t.Fatalf("markdown image = %s, want %s", shown.Data, imageMarkdown)
+	if want := imageMarkdown + "\n\n**[Wox](" + normalized + ")**\n\nSearch \\*everything\\*"; shown.Data != want {
+		t.Fatalf("markdown = %q, want %q", shown.Data, want)
 	}
 
 	direct := clipboardLinkPreview{DirectImage: true, ImagePath: loaded.ImagePath}
 	imageResult := buildClipboardLinkResultPreview("https://example.com/shot.png", "https://example.com/shot.png", direct, true)
 	if imageResult.Type != plugin.WoxPreviewTypeImage || !strings.HasPrefix(imageResult.Data, "absolute:") || imageResult.OverlayData != imageResult.Data {
 		t.Fatalf("direct result = %+v", imageResult)
+	}
+}
+
+// The title is the only navigation link, even when page metadata is incomplete.
+func TestClipboardLinkPreviewTitle(t *testing.T) {
+	const link = "https://example.com/a(b)?periods=180&view=data"
+	const destination = "https://example.com/a%28b%29?periods=180&view=data"
+	for _, tc := range []struct{ title, label string }{
+		{"Open [Data] *2026*", "Open \\[Data\\] \\*2026\\*"},
+		{"", "example.com"},
+	} {
+		shown := buildClipboardLinkResultPreview(link, link, clipboardLinkPreview{Title: tc.title, Description: "Details"}, true)
+		want := "**[" + tc.label + "](" + destination + ")**\n\nDetails"
+		if shown.Data != want || shown.Title != tc.title {
+			t.Fatalf("preview = %+v, want %q with original title %q", shown, want, tc.title)
+		}
 	}
 }
 
@@ -237,7 +253,7 @@ func TestClipboardLinkFetchesOnlyWhenPreviewIsShown(t *testing.T) {
 		t.Fatal("update lost its query scope")
 	}
 	cached := c.Query(ctx, query).Results[0]
-	if cached.Preview.Load != nil || cached.SubTitle != "Visible" || !strings.Contains(cached.Preview.PreviewData, "Description") {
+	if cached.Preview.Load != nil || cached.SubTitle != "Visible" || cached.Preview.PreviewData != resolved.PreviewData || resolved.PreviewData != "**[Visible]("+link+")**\n\nDescription" {
 		t.Fatalf("cached row = %+v", cached)
 	}
 

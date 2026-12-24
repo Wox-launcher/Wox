@@ -385,6 +385,42 @@ func TestMarkdownLinkOpensFromPointerAction(t *testing.T) {
 	}
 }
 
+// A linked title stays selectable and opens the original URL, including query parameters.
+func TestMarkdownPreviewLinkedTitle(t *testing.T) {
+	const target = "https://example.com/open-data?periods=180&view=data"
+	body := woxui.Color{R: 210, G: 210, B: 210, A: 255}
+	for _, cover := range []string{"", "![](</cover.png>)\n\n"} {
+		var opened string
+		view := WoxMarkdown(MarkdownProps{
+			ID: "preview", Width: 300, Window: &woxui.Window{}, StyleLinkedTitle: true,
+			Document: ParseMarkdown(cover + "**[Open \\[Data\\]](" + target + ")**\n\n[Details](https://example.com)"),
+			Theme:    ControlTheme{BodyText: body}, OnOpenLink: func(url string) { opened = url },
+		}).(woxwidget.Flex)
+		title := view.Children[len(view.Children)-2].(woxwidget.Stateful).Widget.(hoverableProps)
+		hovered := false
+		build := func() TextFieldProps {
+			return title.build(hovered, func(inside bool, _ woxui.Rect) { hovered = inside }).(woxwidget.Stateful).Widget.(TextFieldProps)
+		}
+		field := build()
+		run := field.RichRuns[0]
+		if field.Value != "Open [Data]" || run.Style.Weight != woxui.FontWeightSemibold || run.Color != body || run.Underline {
+			t.Fatalf("title = %q, style = %+v", field.Value, run)
+		}
+		field.OnHoverOffset(1, true)
+		if !build().RichRuns[0].Underline || field.CursorAtOffset(1) != woxui.PointerCursorHand || !field.OnTapOffset(1) || opened != target {
+			t.Fatalf("title hover=%v opened=%q", hovered, opened)
+		}
+		field.OnHoverOffset(0, false)
+		if build().RichRuns[0].Underline {
+			t.Fatal("title remained underlined after pointer exit")
+		}
+		details := view.Children[len(view.Children)-1].(woxwidget.Stateful).Widget.(TextFieldProps)
+		if !details.RichRuns[0].Underline || details.RichRuns[0].Color != DocumentListMarkerColor {
+			t.Fatal("ordinary links should retain their default style")
+		}
+	}
+}
+
 func TestMarkdownLinkCanExcludeKeyboardFocus(t *testing.T) {
 	document := ParseMarkdown(`[Install](https://wox.one)`)
 	widget := renderMarkdownBlock(document.blocks[0], MarkdownProps{

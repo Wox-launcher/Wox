@@ -1,12 +1,9 @@
 package widgetview
 
 import (
-	"context"
-	"fmt"
 	"time"
 
 	widgetmodel "wox/common/widget"
-	"wox/i18n"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 )
@@ -77,23 +74,4 @@ func hoverEnterOnPointerMove(onHover func(bool)) (func(ui.PointerEvent) bool, fu
 				onHover(false)
 			}
 		}
-}
-
-// snapshotAgeText uses the largest applicable unit to keep relative timestamps compact.
-func snapshotAgeText(age time.Duration) string {
-	const day = 24 * time.Hour
-	translations := i18n.GetI18nManager()
-	ctx := context.Background()
-	switch {
-	case age < time.Second:
-		return translations.TranslateWox(ctx, "i18n:snapshot_age_now")
-	case age < time.Minute:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_seconds"), age/time.Second)
-	case age < time.Hour:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_minutes"), age/time.Minute)
-	case age < day:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_hours"), age/time.Hour)
-	default:
-		return fmt.Sprintf(translations.TranslateWox(ctx, "i18n:snapshot_age_days"), age/day)
-	}
 }

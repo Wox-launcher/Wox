@@ -90,3 +90,79 @@ func TestV2DetailColorsReachEditorAndRenderer(t *testing.T) {
 		}
 	}
 }
+
+// TestResultTailTheme checks the inherited colors and dimensions seen by both the picker and the list.
+func TestResultTailTheme(t *testing.T) {
+	const document = `{"SchemaVersion":2,"ThemeId":"tail","ThemeName":"Tail","BaseBackgroundColor":"#182020","BaseTextColor":"#E0F0E8","BaseAccentColor":"#70D6A6","ResultItemTailTextColor":"#12345680","ResultItemActiveTailTextColor":"#654321"}`
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(document), &raw); err != nil {
+		t.Fatal(err)
+	}
+	_, values := themeEditorForm(raw)
+	fields := map[string]string{
+		"ResultItemTailBackgroundColor": "#1234560D", "ResultItemActiveTailBackgroundColor": "#65432118",
+		"ResultItemTailPaddingHorizontal": "7", "ResultItemTailPaddingVertical": "4", "ResultItemTailBorderRadius": "4",
+	}
+	resolved := themeEditorResolvedColors(raw, values)
+	for key, want := range fields {
+		if value, ok := values[key]; !ok || value != "" || themeMapString(resolved, key) != want {
+			t.Errorf("%s = %q (present %v), effective %v, want missing override and %s", key, value, ok, resolved[key], want)
+		}
+	}
+	values["ResultItemTailBackgroundColor"] = "transparent"
+	values["ResultItemTailPaddingHorizontal"] = "0"
+	values["ResultItemTailPaddingVertical"] = "0"
+	values["ResultItemTailBorderRadius"] = "0"
+	preview := themeEditorDraftPalette(raw, values).componentTheme()
+	if preview.ResultTailBackground(preview.ResultTail, false).A != 0 || preview.ResultTailBackground(preview.SelectedTail, true).A != 24 {
+		t.Fatal("a transparent normal background changed the inherited selection fill")
+	}
+	if m := preview.ResultTailMetrics(1); m.Height != 14 || m.HorizontalPadding != 0 || m.Radius != 0 {
+		t.Fatalf("zero geometry reverted to defaults: %+v", m)
+	}
+	saved := mergeThemeEditorDraft(raw, values)
+	if _, ok := saved["ResultItemActiveTailBackgroundColor"]; ok {
+		t.Fatal("editor materialized the missing selection fill")
+	}
+	for key := range fields {
+		values[key] = ""
+	}
+	cleared := mergeThemeEditorDraft(saved, values)
+	for key := range fields {
+		if _, ok := cleared[key]; ok {
+			t.Fatalf("clearing %s did not restore inheritance", key)
+		}
+	}
+}
+
+// TestResultTailPlatformOverrides verifies that saving a resolved theme keeps the original variant rules.
+func TestResultTailPlatformOverrides(t *testing.T) {
+	const input = `{"SchemaVersion":2,"ThemeId":"tail","ThemeName":"Tail","BaseBackgroundColor":"#182020","BaseTextColor":"#E0F0E8","BaseAccentColor":"#70D6A6","ResultItemTailBackgroundColor":"#11223344","ResultItemTailPaddingHorizontal":6,"macos":{"ResultItemTailBackgroundColor":null,"ResultItemActiveTailBackgroundColor":"#ABCDEF10","ResultItemTailPaddingVertical":2,"ResultItemTailBorderRadius":5}}`
+	var theme common.Theme
+	if err := json.Unmarshal([]byte(input), &theme); err != nil {
+		t.Fatal(err)
+	}
+	mac, err := theme.ResolveForTarget("macos", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := paletteForTheme(fromCoreTheme(mac)).componentTheme()
+	if got.ResultTailBackground(got.ResultTail, false).A != 13 || got.ResultTailBackground(got.SelectedTail, true) != (ui.Color{R: 171, G: 205, B: 239, A: 16}) {
+		t.Fatal("platform fill overrides lost")
+	}
+	if m := got.ResultTailMetrics(1); m.Height != 18 || m.HorizontalPadding != 6 || m.Radius != 5 {
+		t.Fatalf("unexpected platform geometry: %+v", m)
+	}
+	saved, err := json.Marshal(mac)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored common.Theme
+	if err := json.Unmarshal(saved, &restored); err != nil {
+		t.Fatal(err)
+	}
+	root := paletteForTheme(fromCoreTheme(restored)).componentTheme()
+	if m := root.ResultTailMetrics(1); m.Height != 22 || m.Radius != 4 || m.HorizontalPadding != 6 || root.ResultTailBackground(root.ResultTail, false).A != 68 {
+		t.Fatalf("saving flattened the override: %s", saved)
+	}
+}
