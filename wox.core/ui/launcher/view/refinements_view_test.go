@@ -55,8 +55,8 @@ func TestRefinementControlsUseFlutterTranslucentFill(t *testing.T) {
 		t.Fatalf("selected option fill = %#v, want Flutter action active color at 0.22 alpha", option.Color)
 	}
 	hotkey := group.Children[len(group.Children)-2].(woxwidget.Text)
-	if hotkey.Value != "Cmd+T" || hotkey.Style.Size != 11 {
-		t.Fatalf("refinement hotkey = %#v, want Flutter inline chord", hotkey)
+	if hotkey.Value != woxcomponent.InlineHotkeyLabel("Cmd+T") || hotkey.Style.Size != 11 || hotkey.Style.Weight == woxui.FontWeightSemibold {
+		t.Fatalf("refinement hotkey = %#v, want regular platform chord", hotkey)
 	}
 	if color := refinementColorWithOpacity(queryText, 0.075); color.A != 19 {
 		t.Fatalf("refinement alpha = %d, want Flutter absolute 0.075 alpha", color.A)
@@ -172,6 +172,19 @@ func TestRefinementToggleForwardsHotkeyTooltip(t *testing.T) {
 }
 
 func TestRefinementToggleEllipsizesSummaryAndShowsFullTextOnHover(t *testing.T) {
+	// A fractional advance must still fit after the layout subtracts the insets, icon and gap.
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		padding, gap, icon := refinementToggleHorizontalMetrics(density)
+		for _, label := range []string{"Folders", "Folder", "Files", "文件夹"} {
+			p := RefinementsProps{SummaryLabels: []string{label}, DensityScale: density}
+			available := RefinementToggleWidth(p) - padding.Left - padding.Right - icon - gap
+			measured := refinementTextWidth(nil, label, refinementSummaryStyle(density))
+			if available < measured || available >= measured+1 {
+				t.Errorf("%q at density %g: available %g, want a snug fit for %g", label, density, available, measured)
+			}
+		}
+	}
+
 	const shortcut = "Filter search results (Ctrl+F)"
 	var tooltip string
 	props := RefinementsProps{
@@ -340,5 +353,95 @@ func refinementScroll(t *testing.T, view woxwidget.Widget) (woxcomponent.ScrollV
 	default:
 		t.Fatalf("refinement scroll = %T, want WoxScrollView", view)
 		return woxcomponent.ScrollViewProps{}, nil
+	}
+}
+
+// Opening the bar moves selected values into their controls without losing the clear action.
+func TestRefinementExpandedToggleKeepsSelection(t *testing.T) {
+	p := RefinementsProps{SummaryLabels: []string{"Unrealized P/L ↓"}, DefaultLabel: "Filters", ClearLabel: "Clear", Open: true}
+	label := refinementSummaryView(p, woxui.Color{}, 26).(woxwidget.TextBlock)
+	if label.Value != "Filters" || RefinementToggleWidth(p) != RefinementToggleWidth(RefinementsProps{DefaultLabel: "Filters"}) {
+		t.Fatal("expanded toggle repeated the selected value")
+	}
+	cleared := false
+	p.OnClear = func() { cleared = true }
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return RefinementToggleBoundary(p) })
+	defer host.Dispose()
+	host.AttachServices(&queryPointerHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 44}, Scale: 1, PixelSize: woxui.PixelSize{Width: 240, Height: 44}})
+	if !host.FocusAutomationID("query-refinements-clear") || !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || !cleared {
+		t.Fatal("expanded toggle lost keyboard clearing")
+	}
+	p.Open = false
+	if label := refinementSummaryView(p, woxui.Color{}, 26).(woxwidget.TextBlock); label.Value != p.SummaryLabels[0] {
+		t.Fatal("collapsed summary did not restore selected value")
+	}
+}
+
+// A lone dropdown uses spare space and drops only its visual shortcut under pressure.
+func TestRefinementDropdownFitsSelectionBeforeShortcut(t *testing.T) {
+	var hint string
+	g := RefinementGroup{ID: "sort", Title: "Sort", Current: "Unrealized P/L (highest first)", Hotkey: "Ctrl+S"}
+	p := RefinementsProps{Width: 760, Height: 44, Groups: []RefinementGroup{g}, OnTooltip: func(_ bool, text string, _ woxui.Rect) { hint = text },
+		Theme: woxcomponent.Theme{ResultTitle: woxui.Color{R: 255, A: 255}, ResultSubtitle: woxui.Color{G: 255, A: 255}}}
+	build := func() (woxwidget.Gesture, []woxwidget.Widget) {
+		t.Helper()
+		bar := RefinementsView(p).(woxwidget.Container)
+		scroll, content := refinementScroll(t, bar.Child)
+		if scroll.ContentWidth > scroll.Width+0.01 {
+			t.Fatalf("unexpected overflow: %+v", scroll)
+		}
+		control := content.(woxwidget.Flex).Children[0].(woxwidget.Semantics)
+		if control.Label != "Sort · "+g.Current || control.Description != g.Hotkey {
+			t.Fatalf("incomplete accessible label: %+v", control)
+		}
+		state := control.Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
+		gesture := state.CreateState().Build(woxwidget.StateContext{}, state.Widget).(woxwidget.Gesture)
+		return gesture, gesture.Child.(woxwidget.Container).Child.(woxwidget.Flex).Children
+	}
+	_, wide := build()
+	prefix, value := wide[1].(woxwidget.TextBlock), wide[2].(woxwidget.TextBlock)
+	if prefix.Color != p.Theme.ResultSubtitle || value.Color != p.Theme.ResultTitle || value.Style.Weight != woxui.FontWeightMedium || value.Width < refinementTextWidth(nil, g.Current, value.Style) {
+		t.Fatalf("title and value styles or widths: %+v %+v", prefix, value)
+	}
+	p.Width = measureRefinementDropdown(g, p).labelWidth + 38 + 16 + 2
+	gesture, compact := build()
+	if len(compact) != len(wide)-2 || compact[2].(woxwidget.TextBlock).Width < refinementTextWidth(nil, g.Current, value.Style) {
+		t.Fatalf("shortcut must give way before the value: wide %v, compact %v, width %v", len(wide), len(compact), compact[2].(woxwidget.TextBlock).Width)
+	}
+	gesture.OnHoverAt(true, woxui.Rect{})
+	if !strings.Contains(hint, g.Current) || !strings.Contains(hint, g.Hotkey) {
+		t.Fatalf("missing label or shortcut: %q", hint)
+	}
+	p.Width = 190
+	_, narrow := build()
+	if text := narrow[2].(woxwidget.TextBlock); !text.HardEllipsis || text.Width >= value.Width {
+		t.Fatal("long value should ellipsize in a narrow window")
+	}
+}
+
+// Exercise layout constraints across densities with mixed-script selections.
+func TestRefinementBarResponsiveLayout(t *testing.T) {
+	for _, scale := range []float32{.9, 1, 1.1, 1.2} {
+		p := RefinementsProps{DensityScale: scale, Height: scaledLauncherSize(44, scale), DefaultButton: &RefinementDefaultButtonProps{Label: "Save", Hotkey: "Cmd+Shift+D"},
+			Groups: []RefinementGroup{{ID: "sort", Title: "排序", Current: "持仓收益率 ↓", Hotkey: "Cmd+S"}, {ID: "market", Title: "Market", Current: "All exchanges in the United States", Hotkey: "Cmd+M"}}}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return RefinementsBoundary(p) })
+		host.AttachServices(&queryPointerHostServices{})
+		for _, width := range []float32{800, 490, 220, 800} {
+			p.Width = width
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: p.Height}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: int(p.Height * 1.5)}})
+			if diagnostics := host.Snapshot().Diagnostics; len(diagnostics) > 0 {
+				t.Fatalf("width %.0f density %.1f: %+v", width, scale, diagnostics)
+			}
+			bookmark, _ := host.BoundsForKey("refinement-default")
+			viewport, scrolls := host.BoundsForKey("launcher-refinements-scroll-viewport")
+			if !scrolls {
+				viewport, _ = host.BoundsForKey(RefinementGroupKey("market"))
+			}
+			if viewport.Width <= 0 || viewport.X+viewport.Width >= bookmark.X {
+				t.Fatalf("viewport %+v overlaps bookmark %+v", viewport, bookmark)
+			}
+		}
+		host.Dispose()
 	}
 }

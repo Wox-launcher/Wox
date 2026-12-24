@@ -77,6 +77,15 @@ func TestLauncherToolbarSplitEllipsizesStatusToKeepReservedShortcuts(t *testing.
 	}
 }
 
+func TestPanelFooterReservesCloseAlongsideLongStatus(t *testing.T) {
+	actions := []measuredLauncherToolbarAction{{id: "action-panel-select", width: 80, pinned: true}, {id: LauncherToolbarPanelCloseID, width: 70}}
+	_, right := launcherToolbarSplit(400, 500, toolbarReservedActionsWidth(actions, 8), 16)
+	shown, _ := fitLauncherToolbarActions(actions, 8, right)
+	if !toolbarActionIDsEqual(shown, "action-panel-select", LauncherToolbarPanelCloseID) {
+		t.Fatalf("panel shortcuts displaced by status: %v", toolbarActionIDs(shown))
+	}
+}
+
 func TestFitLauncherToolbarActionsKeepsEnterAndMoreThenFills(t *testing.T) {
 	actions := []measuredLauncherToolbarAction{
 		{id: "toolbar-action-result-hide-launcher-0", width: 80, pinned: true},
@@ -422,6 +431,26 @@ func TestToolbarTextureUsesRoundedMaterial(t *testing.T) {
 	body := layers.Children[1].Child.(woxwidget.Container)
 	if backdrop.Surface != texture || backdrop.Radius != 16 || body.Surface != nil {
 		t.Fatal("toolbar texture must follow rounded backdrop instead of rectangular body")
+	}
+}
+
+// The status and action slots must reserve the same complete shortcut at each density.
+func TestLauncherToolbarShortcutSizing(t *testing.T) {
+	labels := []string{"J", "K"}
+	for _, scale := range []float32{.9, 1, 1.1, 1.2} {
+		props := LauncherToolbarProps{Width: 600, Window: &woxui.Window{}, DensityScale: scale, Label: "Status", StatusInteractive: true, StatusHotkeyLabels: labels}
+		layout := launcherToolbarLayoutFor(props)
+		action, width := launcherToolbarActionSurface(LauncherToolbarAction{HotkeyLabels: labels}, props.Theme, props.Window, scale, false)
+		surface := action.(woxwidget.Container)
+		chip := surface.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
+		status := layout.statusHotkey.(woxwidget.Container)
+		want := 2*scaledLauncherSize(20, scale) + scaledLauncherSize(4, scale)
+		if chip.Width != want || status.Width != want || width != want+surface.Padding.Left+surface.Padding.Right {
+			t.Fatalf("scale %v: action %v, status %v, want shortcut width %v", scale, chip.Width, status.Width, want)
+		}
+		if layout.leftWidth-layout.labelWidth != want+3*scaledLauncherSize(8, scale) || chip.Height+surface.Padding.Top+surface.Padding.Bottom != surface.Height {
+			t.Fatalf("scale %v: shortcut insets do not match reserved space", scale)
+		}
 	}
 }
 

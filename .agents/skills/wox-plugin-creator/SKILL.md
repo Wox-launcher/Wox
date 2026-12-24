@@ -84,7 +84,7 @@ Scaffold a plugin:
 
 ## Workflow
 
-When designing a new plugin, consider whether a homepage widget adds value (current state, favorites, or ongoing controls). Follow the user's explicit scope. [homepage_widgets.md](references/homepage_widgets.md)
+When designing a new plugin, consider whether a homepage widget adds value (current state, favorites, or ongoing controls). Follow the user's explicit scope. When creating or revising a widget, read [Homepage widgets](references/homepage_widgets.md) for title sources, width-aware content, update times and verification.
 
 ### 1) Scaffold and initialize
 - Pass `--name` and `--trigger-keywords` to `scripts/scaffold_wox_plugin.py`. `--output-dir` is required for `wasm`, `nodejs`, and `python`.

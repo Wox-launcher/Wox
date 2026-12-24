@@ -39,6 +39,30 @@ and lets a null override restore the default. Saving preserves authored values
 and never materializes fallback colors into the theme document. Overlay adapters
 consume this shared palette instead of maintaining feature-local status colors.
 
+## Result tail tags
+
+Schema v2 supports five optional properties for labels at the right of a
+launcher result. Wox Glass uses the following values.
+
+```json
+{
+  "ResultItemTailBackgroundColor": "#FFFFFF0D",
+  "ResultItemActiveTailBackgroundColor": "#FFFFFF0B",
+  "ResultItemTailBorderRadius": 5,
+  "ResultItemTailPaddingHorizontal": 6,
+  "ResultItemTailPaddingVertical": 2
+}
+```
+
+The normal and selected backgrounds default independently to the corresponding
+tail text RGB with alpha 13/255 and 24/255. Use `transparent` to remove a fill.
+Success, warning and danger tags retain their status colors.
+
+Geometry uses non-negative integers in logical units before interface scaling.
+The legacy defaults are radius 4, horizontal padding 7 per side, and vertical
+padding 4 above and below a 14-unit line. Zero is a valid override. Selection
+keeps the same geometry. Wox limits large values to fit the available space.
+
 ## Theme variants
 
 Theme overrides resolve before schema defaults: root → operating system → matching

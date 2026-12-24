@@ -217,6 +217,35 @@ func TestLauncherQueryCaretSharesStableFontBoxWithIME(t *testing.T) {
 	}
 }
 
+// The IME anchor follows the visible caret while the composition underline clears a tall fallback font.
+func TestLauncherQueryCompositionWithTallFont(t *testing.T) {
+	var ime woxui.TextInputState
+	props := LauncherQueryProps{
+		Width: 240, Height: 76, LineHeight: 36, CaretHeight: 30, CaretLine: 1, CaretWidth: 24,
+		Enabled: true, Focused: true, Style: woxui.TextStyle{Size: 24},
+		FontMetrics:     woxui.TextMetrics{Size: woxui.Size{Height: 36}, Baseline: 30},
+		State:           woxui.TextEditingState{Text: "Wox\n", Composition: "中"},
+		Lines:           []LauncherQueryLine{{Text: "Wox"}, {Text: "中"}},
+		CompositionLine: 1, CompositionWidth: 24,
+		Theme:            woxcomponent.Theme{Cursor: woxui.Color{A: 255}, QueryText: woxui.Color{A: 255}},
+		OnTextInputState: func(state woxui.TextInputState) { ime = state },
+	}
+	bounds := woxui.Rect{X: -120, Y: -20, Width: props.Width, Height: props.Height}
+	var actual, expected woxui.DisplayList
+	expected.DrawText("Wox", woxui.Rect{X: -120, Y: -18, Width: 240, Height: 36}, props.Style, props.Theme.QueryText)
+	expected.DrawText("中", woxui.Rect{X: -120, Y: 18, Width: 240, Height: 36}, props.Style, props.Theme.QueryText)
+	caret := woxui.Rect{X: -96, Y: 24, Width: 2, Height: 30}
+	expected.DrawCaret(caret, props.Theme.Cursor, true)
+	expected.FillRect(woxui.Rect{X: -120, Y: 53, Width: 24, Height: 1}, props.Theme.Cursor)
+	launcherQueryCaretPainter(props).Paint(&actual, bounds, true, true)
+	if err := actual.Compare(&expected); err != nil {
+		t.Fatal(err)
+	}
+	if !ime.Enabled || ime.CursorRect != caret {
+		t.Fatalf("IME state = %+v, want caret %+v", ime, caret)
+	}
+}
+
 func TestLauncherQueryOverflowRemapsPointerToContent(t *testing.T) {
 	var tapped woxui.Point
 	props := LauncherQueryProps{

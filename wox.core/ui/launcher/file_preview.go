@@ -6,13 +6,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"wox/ui/launcher/internal/pdfpreview"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	"wox/util"
+	"wox/util/shell"
 )
 
 // Text previews read only a bounded prefix; only Office/PDF handlers need a size gate.
@@ -26,10 +29,28 @@ const (
 	filePreviewAutoLoadDelay     = 180 * time.Millisecond
 )
 
+type filePreviewKind string
+
+const (
+	filePreviewImage    filePreviewKind = "image"
+	filePreviewError    filePreviewKind = "error"
+	filePreviewLoading  filePreviewKind = "loading"
+	filePreviewInfo     filePreviewKind = "info"
+	filePreviewMarkdown filePreviewKind = "markdown"
+	filePreviewCode     filePreviewKind = "code"
+	filePreviewText     filePreviewKind = "text"
+	filePreviewMedia    filePreviewKind = "media"
+	filePreviewNative   filePreviewKind = "native_file"
+	filePreviewLarge    filePreviewKind = "large"
+	filePreviewTooLarge filePreviewKind = "too_large"
+	filePreviewFolder   filePreviewKind = "folder"
+	filePreviewOpenOnly filePreviewKind = "open_only"
+)
+
 type filePreviewContent struct {
 	// Assigned on publication, including a manual reload of the same path.
 	revision           uint64
-	Kind               string
+	Kind               filePreviewKind
 	Text               string
 	CodeTokens         []previewview.CodeToken
 	Image              woxImage
@@ -70,10 +91,10 @@ type folderPreviewEntry struct {
 func (a *filePreviewController) filePreviewFor(path string) filePreviewContent {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return filePreviewContent{Kind: "error", Text: "File preview path is empty"}
+		return filePreviewContent{Kind: filePreviewError, Text: "File preview path is empty"}
 	}
 	if strings.HasPrefix(strings.ToLower(path), "http://") || strings.HasPrefix(strings.ToLower(path), "https://") {
-		return filePreviewContent{Kind: "info", Text: path}
+		return filePreviewContent{Kind: filePreviewInfo, Text: path}
 	}
 	extension := strings.ToLower(filepath.Ext(path))
 	if isImagePreviewExtension(extension) {
@@ -82,7 +103,7 @@ func (a *filePreviewController) filePreviewFor(path string) filePreviewContent {
 	if content, ok := a.filePreviews[path]; ok {
 		return content
 	}
-	return filePreviewContent{Kind: "loading"}
+	return filePreviewContent{Kind: filePreviewLoading}
 }
 
 // prepareFilePreview inspects the selected file without starting obsolete I/O during rapid selection.
@@ -178,6 +199,20 @@ func (a *filePreviewController) cancelScheduledFilePreview() {
 	a.filePreviewPendingPath = ""
 }
 
+// openSelectedFile only hands a local file to the system after an explicit
+// action. A delayed click from an obsolete preview must never open another file.
+func (a *filePreviewController) openSelectedFile(path string) {
+	if !filepath.IsAbs(path) || !a.isSelected(path) {
+		return
+	}
+	ctx := a.lifecycleCtx
+	util.Go(ctx, "open selected file", func() {
+		if err := shell.Open(path); err != nil {
+			util.GetLogger().Warn(ctx, "default file opener failed")
+		}
+	})
+}
+
 // requestManualFilePreview loads a deferred preview after the user asks for the full contents.
 func (a *filePreviewController) requestManualFilePreview(path string) {
 	if a.isDestroyed() {
@@ -230,59 +265,40 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 func inspectPreviewFile(path, extension string, forceLoad bool) filePreviewContent {
 	info, err := os.Stat(path)
 	if err != nil {
-		return filePreviewContent{Kind: "error", Text: fmt.Sprintf("Unable to inspect file:\n%s\n\n%v", path, err)}
+		return filePreviewContent{Kind: filePreviewError, Text: fmt.Sprintf("Unable to inspect file:\n%s\n\n%v", path, err)}
 	}
 	if info.IsDir() {
 		return inspectFolderPreview(path, info)
 	}
 	typeLabel, tags := previewFileTypeAndTags(extension, info.Size())
 	base := filePreviewMetadata(path, typeLabel, info, tags)
-	if !forceLoad {
-		if deferred, ok := deferredFilePreview(base, extension, info.Size()); ok {
-			return deferred
-		}
+	if !info.Mode().IsRegular() {
+		base.Kind = filePreviewInfo
+		base.Text = path
+		return base
 	}
 	switch {
 	case isPDFPreviewExtension(extension):
-		if isTooLargeFilePreview(extension, info.Size()) {
-			base.Kind = "too_large"
-			return base
-		}
-		base.MediaKind = filePDF
+		return documentPreview(base, extension, forceLoad, pdfpreview.Available())
+	case isOfficePreviewExtension(extension):
+		return documentPreview(base, extension, forceLoad, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
 	case isVideoPreviewExtension(extension):
-		base.MediaKind = fileVideo
-	case isAudioPreviewExtension(extension):
-		base.MediaKind = fileAudio
-	}
-	if base.MediaKind != "" {
-		if !info.Mode().IsRegular() {
-			base.Kind = "info"
-			base.Text = path
-			return base
-		}
-		base.Kind = "media"
+		base.Kind, base.MediaKind = filePreviewMedia, fileVideo
 		return base
-	}
-	if isOfficePreviewExtension(extension) {
-		if isTooLargeFilePreview(extension, info.Size()) {
-			base.Kind = "too_large"
-			return base
-		}
-		base.Kind = "native_file"
-		base.NativeFilePath = path
-		base.NativeFileAutoLoad = true
+	case isAudioPreviewExtension(extension):
+		base.Kind, base.MediaKind = filePreviewMedia, fileAudio
 		return base
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		base.Kind = "error"
+		base.Kind = filePreviewError
 		base.Text = fmt.Sprintf("Unable to open file:\n%s\n\n%v", path, err)
 		return base
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxFilePreviewDisplayBytes+1))
 	if err != nil {
-		base.Kind = "error"
+		base.Kind = filePreviewError
 		base.Text = fmt.Sprintf("Unable to read file:\n%s\n\n%v", path, err)
 		return base
 	}
@@ -299,14 +315,13 @@ func inspectPreviewFile(path, extension string, forceLoad bool) filePreviewConte
 		}
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		base.Kind = "info"
-		base.Text = fmt.Sprintf("%s preview is not available yet.\n\n%s", typeLabel, path)
+		base.Kind = filePreviewOpenOnly
 		return base
 	}
 	if extension == ".md" || extension == ".markdown" {
 		// Preserve Markdown syntax; visual wrapping belongs to its renderer.
 		lines := strings.SplitAfterN(string(data), "\n", maxFilePreviewDisplayLines+1)
-		base.Kind = "markdown"
+		base.Kind = filePreviewMarkdown
 		base.Text = strings.Join(lines[:min(len(lines), maxFilePreviewDisplayLines)], "")
 		base.DisplayLines = min(len(lines), maxFilePreviewDisplayLines)
 		base.Limited = truncated || len(lines) > maxFilePreviewDisplayLines
@@ -314,14 +329,14 @@ func inspectPreviewFile(path, extension string, forceLoad bool) filePreviewConte
 	}
 	if previewview.IsCodePreviewFile(filepath.Base(path)) {
 		// Keep source line numbers intact and tokenize once, off the UI thread.
-		base.Kind = "code"
+		base.Kind = filePreviewCode
 		base.Text, base.DisplayLines, base.Limited = boundFilePreviewCode(string(data))
 		base.Limited = base.Limited || truncated
 		base.CodeTokens = previewview.TokenizeCode(filepath.Base(path), base.Text)
 		return base
 	}
 	text, lines, limited := boundFilePreviewText(string(data))
-	base.Kind = "text"
+	base.Kind = filePreviewText
 	base.Text = text
 	base.DisplayLines = lines
 	base.Limited = truncated || limited
@@ -397,28 +412,25 @@ func boundFilePreviewText(text string) (string, int, bool) {
 	return builder.String(), lines, limited
 }
 
-// deferredFilePreview keeps expensive text layout and native handlers off the automatic selection path.
-func deferredFilePreview(base filePreviewContent, extension string, size int64) (filePreviewContent, bool) {
-	if isTooLargeFilePreview(extension, size) {
-		base.Kind = "too_large"
-		return base, true
+// Check renderer support before the size gate so an unsupported document
+// never advertises a load action or schedules a native handler.
+func documentPreview(file filePreviewContent, extension string, forceLoad, supported bool) filePreviewContent {
+	switch {
+	case !supported:
+		file.Kind = filePreviewOpenOnly
+	case file.Size > tooLargePreviewBytes:
+		file.Kind = filePreviewTooLarge
+	case !forceLoad && file.Size > officePreviewManualLoadBytes:
+		file.Kind = filePreviewLarge
+	case isPDFPreviewExtension(extension):
+		file.Kind = filePreviewMedia
+		file.MediaKind = filePDF
+	default:
+		file.Kind = filePreviewNative
+		file.NativeFilePath = file.Path
+		file.NativeFileAutoLoad = true
 	}
-	if shouldDeferFilePreview(extension, size) {
-		base.Kind = "large"
-		return base, true
-	}
-	return filePreviewContent{}, false
-}
-
-func shouldDeferFilePreview(extension string, size int64) bool {
-	return (isOfficePreviewExtension(extension) || isPDFPreviewExtension(extension)) && size > officePreviewManualLoadBytes
-}
-
-func isTooLargeFilePreview(extension string, size int64) bool {
-	if !isOfficePreviewExtension(extension) && !isPDFPreviewExtension(extension) {
-		return false
-	}
-	return size > tooLargePreviewBytes
+	return file
 }
 
 // inspectImagePreview keeps decode on the image pipeline and only stats the file for type/size tags.
@@ -427,11 +439,11 @@ func inspectImagePreview(path, extension string) filePreviewContent {
 	info, err := os.Stat(path)
 	if err != nil {
 		typeLabel := strings.TrimPrefix(strings.ToUpper(extension), ".")
-		return filePreviewContent{Kind: "image", Image: image, TypeLabel: typeLabel, Tags: []previewTag{{Label: typeLabel}}}
+		return filePreviewContent{Kind: filePreviewImage, Image: image, TypeLabel: typeLabel, Tags: []previewTag{{Label: typeLabel}}}
 	}
 	typeLabel, tags := previewFileTypeAndTags(extension, info.Size())
 	content := filePreviewMetadata(path, typeLabel, info, tags)
-	content.Kind = "image"
+	content.Kind = filePreviewImage
 	content.Image = image
 	return content
 }
@@ -483,7 +495,7 @@ func isAudioPreviewExtension(extension string) bool {
 	}
 }
 
-// isOfficePreviewExtension identifies the Office formats delegated to a Windows shell preview handler.
+// isOfficePreviewExtension identifies the Office formats rendered by platform file preview handlers.
 func isOfficePreviewExtension(extension string) bool {
 	switch strings.ToLower(extension) {
 	case ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx":
@@ -506,14 +518,16 @@ func formatFileSize(size int64) string {
 	return fmt.Sprintf("%.1f GB", float64(size)/(1024*1024*1024))
 }
 
-func formatFileSizeMegabytes(size int64) string {
-	return fmt.Sprintf("%.1f", float64(size)/(1024*1024))
-}
-
 // onFilePreviewKey handles local media controls and the large-file load shortcut.
 func (a *App) onFilePreviewKey(event woxui.KeyEvent) bool {
 	if !a.actions.actionPanel && a.filePreview.media != nil && a.filePreview.onMediaKey(event) {
 		return true
+	}
+	if runtime.GOOS == "darwin" && !a.actions.actionPanel && a.nativeFile.nativeFilePreviewPath != "" && a.nativeFile.nativeFilePreviewError == "" {
+		forward := hotkeyMatches(primaryHotkey("alt+right"), event)
+		if forward || hotkeyMatches(primaryHotkey("alt+left"), event) {
+			return a.nativeFile.scrollPage(a.nativeFile.nativeFilePreviewGeneration, forward)
+		}
 	}
 	if !hotkeyMatches(primaryHotkey("l"), event) {
 		return false
@@ -525,12 +539,12 @@ func (a *App) onFilePreviewKey(event woxui.KeyEvent) bool {
 	}
 	content := a.filePreview.filePreviewFor(preview.PreviewData)
 	switch content.Kind {
-	case "large":
+	case filePreviewLarge:
 		a.filePreview.requestManualFilePreview(preview.PreviewData)
 		return true
-	case "too_large":
+	case filePreviewTooLarge:
 		return true
-	case "native_file":
+	case filePreviewNative:
 		if content.NativeFileAutoLoad || a.nativeFile.nativeFilePreviewManualPath == content.NativeFilePath {
 			return false
 		}

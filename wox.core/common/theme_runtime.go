@@ -8,6 +8,9 @@ type Theme struct {
 	// AssetFiles is package data, never a field in the authored theme JSON.
 	AssetFiles                            map[string][]byte `json:"-"`
 	PreviewBorderRadius                   *int              `json:",omitempty"`
+	ResultItemTailBorderRadius            *int              `json:",omitempty"`
+	ResultItemTailPaddingHorizontal       *int              `json:",omitempty"`
+	ResultItemTailPaddingVertical         *int              `json:",omitempty"`
 	ResultItemActiveIndicatorWidth        *int              `json:",omitempty"`
 	ResultItemActiveIndicatorInsetLeft    *int              `json:",omitempty"`
 	ResultItemActiveIndicatorInsetTop     *int              `json:",omitempty"`

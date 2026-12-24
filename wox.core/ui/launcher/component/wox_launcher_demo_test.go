@@ -7,6 +7,27 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// The panel preview only mutes the selection for the frames in which it is visible.
+func TestDemoActionPanelInactiveSelection(t *testing.T) {
+	active, hover := woxui.Color{R: 80, A: 255}, woxui.Color{G: 50, A: 60}
+	props := LauncherDemoProps{
+		Width: 600, Height: 300, Opacity: 1, Results: []LauncherDemoResult{{Title: "Document", Selected: true}},
+		Theme: Theme{SelectedBackground: active, ResultItemHoverBackgroundColor: &hover},
+	}
+	for _, progress := range []float32{0, .5, 1, 0} {
+		props.ActionProgress = progress
+		demo := WoxLauncherDemo(props).(woxwidget.Clip).Child.(woxwidget.Stack)
+		row := demo.Children[2].Child.(woxwidget.Container)
+		want := active
+		if progress > 0 {
+			want = hover
+		}
+		if row.Color != want || !props.Results[0].Selected || props.Results[0].Hovered {
+			t.Fatalf("progress %v: row color %v, source %+v", progress, row.Color, props.Results[0])
+		}
+	}
+}
+
 // TestDemoEditorGeometry keeps explicit zero corners and asymmetric spacing visible in the editor.
 func TestDemoEditorGeometry(t *testing.T) {
 	zero := 0
@@ -47,7 +68,6 @@ func TestDemoCustomChromePreservesAlpha(t *testing.T) {
 	}
 }
 
-// TestDemoToolbarHotkeyHighlight confines locator overlays to individual keycaps.
 // TestDemoCustomChromeCorners keeps omitted and explicit radii consistent with the native window.
 func TestDemoCustomChromeCorners(t *testing.T) {
 	zero, rounded := 0, 28
@@ -69,25 +89,46 @@ func TestDemoCustomChromeCorners(t *testing.T) {
 	}
 }
 
+// Locator outlines follow each scaled key, including the two keys in the secondary action.
 func TestDemoToolbarHotkeyHighlight(t *testing.T) {
 	flash := woxui.Color{R: 255, A: 255}
-	for _, target := range []LauncherDemoHighlightTarget{LauncherDemoHighlightNone, LauncherDemoHighlightHotkey} {
-		toolbar := demoToolbar(LauncherDemoProps{Width: 600, HighlightTarget: target, HighlightColor: flash}, 40, 12, 255).(woxwidget.Container)
+	theme := Theme{Controls: ControlTheme{DensityScale: 1.2}}
+	for _, target := range []LauncherDemoHighlightTarget{LauncherDemoHighlightNone, LauncherDemoHighlightHotkey, LauncherDemoHighlightToolbarPrimaryHotkey} {
+		toolbar := demoToolbar(LauncherDemoProps{Width: 600, Theme: theme, HighlightTarget: target, HighlightColor: flash}, 40, 12, 255).(woxwidget.Container)
 		content := toolbar.Child.(woxwidget.Clip).Child.(woxwidget.Stack).Children[2].Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
-		for index, child := range content.Children {
-			keycap := index == 1 || index == 4 || index == 5
-			overlay, highlighted := child.(woxwidget.Stack)
-			if highlighted != (keycap && target == LauncherDemoHighlightHotkey) {
-				t.Fatalf("target %v: unexpected highlight on child %d", target, index)
+		primary := content.Children[1].(woxwidget.Container).Child
+		for index, chip := range []woxwidget.Widget{primary, content.Children[3]} {
+			keys := chip.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+			if len(keys.Children) != index+1 || keys.Gap != 5 {
+				t.Fatalf("shortcut %d: got %d keys with gap %v", index, len(keys.Children), keys.Gap)
 			}
-			if highlighted {
-				cap := overlay.Children[0].Child.(woxwidget.Container)
-				border := overlay.Children[1].Child.(woxwidget.Container)
-				if overlay.Width != cap.Width || overlay.Height != cap.Height || border.BorderColor != flash {
-					t.Fatal("hotkey highlight must follow the keycap bounds")
+			for _, child := range keys.Children {
+				key := child.(woxwidget.Stack)
+				wantHighlight := target == LauncherDemoHighlightHotkey || index == 0 && target == LauncherDemoHighlightToolbarPrimaryHotkey
+				if wantHighlight {
+					border := key.Children[1].Child.(woxwidget.Container)
+					key = key.Children[0].Child.(woxwidget.Stack)
+					if border.Width != key.Width || border.Height != key.Height || border.Radius != 5 || border.BorderColor != flash {
+						t.Fatal("hotkey highlight must follow the keycap bounds")
+					}
+				}
+				if key.Height != 24 || key.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text).Style.Size != 13 {
+					t.Fatal("preview must use the same large keycaps as the live toolbar")
 				}
 			}
 		}
+	}
+}
+
+// A fade applies once to the finished group, preserving transparent theme overrides.
+func TestDemoHotkeyOpacityAndSelection(t *testing.T) {
+	active, transparent := woxui.Color{G: 100, A: 140}, woxui.Color{}
+	props := LauncherDemoProps{Theme: Theme{ActionItemActiveHotkeyFontColor: &active, ActionItemActiveHotkeyBackgroundColor: &transparent}}
+	chip, _ := demoHotkey(props, HotkeyProps{Selected: true, Labels: []string{"J"}, Background: active}, 128, false)
+	fade := chip.(woxwidget.Opacity)
+	key := fade.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Stack)
+	if fade.Value != float32(128)/255 || key.Children[0].Child.(woxwidget.Container).Color != transparent || key.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text).Color != active {
+		t.Fatal("preview fade changed selected or transparent keycap colors")
 	}
 }
 
@@ -229,6 +270,13 @@ func TestWoxLauncherDemoCentersResultContent(t *testing.T) {
 	icon := content.Children[0].(woxwidget.Align)
 	tail := content.Children[2].(woxwidget.Align)
 
+	labels := text.Child.(woxwidget.Flex).Children
+	titleStyle := labels[0].(woxwidget.Text).Style
+	subtitleStyle := labels[1].(woxwidget.Text).Style
+	tailStyle := tail.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Text).Style
+	if titleStyle.Size != 14 || titleStyle.Weight != woxui.FontWeightMedium || subtitleStyle.Weight != woxui.FontWeightRegular || tailStyle.Weight != woxui.FontWeightRegular {
+		t.Fatalf("demo title/subtitle/tail styles = %+v / %+v / %+v, want 14 medium / regular / regular", titleStyle, subtitleStyle, tailStyle)
+	}
 	if row.Width != 400 || row.Height != 56 || row.Padding.Top != 3 || icon.Height != 50 || text.Height != 50 || tail.Height != 50 || text.Vertical != .5 {
 		t.Fatalf("result alignment = %#v, want vertically centered shared row", content)
 	}
@@ -240,6 +288,27 @@ func TestWoxLauncherDemoResultTailPadsHorizontalText(t *testing.T) {
 	inner := tail.Child.(woxwidget.Align)
 	if tail.Padding.Left != 7 || tail.Padding.Right != 7 || tail.Width != 47 || inner.Width != 33 {
 		t.Fatalf("result tail = width %v padding %#v inner %v, want 7px inset around CJK text", tail.Width, tail.Padding, inner.Width)
+	}
+}
+
+// TestDemoTailSelection keeps tag geometry stable when only the selection fill changes.
+func TestDemoTailSelection(t *testing.T) {
+	radius, horizontal, vertical := 5, 6, 2
+	normal, selected := woxui.Color{}, woxui.Color{R: 238, A: 12}
+	theme := Theme{
+		ResultItemTailPaddingHorizontal: &horizontal, ResultItemTailPaddingVertical: &vertical, ResultItemTailBorderRadius: &radius,
+		ResultItemTailBackgroundColor: &normal, ResultItemActiveTailBackgroundColor: &selected,
+	}
+	for _, active := range []bool{false, true} {
+		row := demoResultRow(LauncherDemoProps{Theme: theme}, LauncherDemoResult{Title: "Weather", Tail: "Plugin Store", Selected: active}, 400, 56, 255).(woxwidget.Container)
+		tail := row.Child.(woxwidget.Flex).Children[2].(woxwidget.Align).Child.(woxwidget.Container)
+		want := normal
+		if active {
+			want = selected
+		}
+		if tail.Height != 18 || tail.Radius != 5 || tail.Padding.Left != 6 || tail.Padding.Right != 6 || tail.Color != want {
+			t.Fatalf("selected %t: unexpected preview tag %+v", active, tail)
+		}
 	}
 }
 
@@ -385,6 +454,26 @@ func TestWoxLauncherDemoPreservesTransparentThemeColors(t *testing.T) {
 	mica := demoMicaColor(woxui.Color{R: 22, G: 22, B: 26, A: 133})
 	if mica.A < 163 || mica.A > 219 {
 		t.Fatalf("demo mica alpha = %d, want 0.64-0.86", mica.A)
+	}
+}
+
+func TestDemoActionPanelLabelsAndFooter(t *testing.T) {
+	props := LauncherDemoProps{
+		Width: 600, Opacity: 1, ActionProgress: 1, Query: "wox search",
+		PanelLabels: LauncherDemoPanelLabels{Header: "操作", Search: "搜索操作…", Select: "选择", Close: "关闭"},
+		Theme:       Theme{ActionQueryBackground: woxui.Color{A: 48}},
+	}
+	panel := demoActionPanel(props, 300, 220, 255).(woxwidget.Container)
+	rows := panel.Child.(woxwidget.Flex).Children
+	search := rows[len(rows)-1].(woxwidget.Container).Child.(woxwidget.Container)
+	hint := search.Child.(woxwidget.Flex).Children[1].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
+	if rows[0].(woxwidget.Text).Value != "操作" || search.Color != props.Theme.ActionQueryBackground || hint.Value != "搜索操作…" {
+		t.Fatal("the demo should show panel guidance independent of the launcher query")
+	}
+	toolbar := demoToolbar(props, 40, 12, 255).(woxwidget.Container)
+	content := toolbar.Child.(woxwidget.Clip).Child.(woxwidget.Stack).Children[2].Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if content.Children[0].(woxwidget.Flexible).Child.(woxwidget.TextBlock).Value != "选择" || content.Children[2].(woxwidget.Flexible).Child.(woxwidget.TextBlock).Value != "关闭" {
+		t.Fatal("the demo footer should follow the open panel")
 	}
 }
 

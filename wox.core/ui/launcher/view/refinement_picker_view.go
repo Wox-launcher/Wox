@@ -13,8 +13,35 @@ func RefinementGroupKey(id string) woxwidget.Key {
 	return woxwidget.Key("refinement-group-" + id)
 }
 
+const refinementDropdownMinWidth = 146
+
+// Widths include the glyph and padding so the strip and popup use the same anchor.
+type refinementDropdownMetrics struct {
+	prefix, value, hotkey                               string
+	prefixWidth, labelWidth, hotkeyWidth, chrome, width float32
+}
+
+// measureRefinementDropdown measures the title and current value with their own font weights.
+func measureRefinementDropdown(group RefinementGroup, props RefinementsProps) refinementDropdownMetrics {
+	s := func(n float32) float32 { return scaledLauncherSize(n, props.DensityScale) }
+	m := refinementDropdownMetrics{value: group.Current, hotkey: woxcomponent.InlineHotkeyLabel(group.Hotkey)}
+	if m.value == "" {
+		m.value = group.Title
+	} else if group.Title != "" {
+		m.prefix = group.Title + " · "
+		m.prefixWidth = refinementTextWidth(props.Window, m.prefix, refinementSecondaryStyle(props.DensityScale))
+	}
+	m.labelWidth = m.prefixWidth + refinementTextWidth(props.Window, m.value, refinementSummaryStyle(props.DensityScale)) + s(2)
+	if m.hotkey != "" {
+		m.hotkeyWidth = refinementTextWidth(props.Window, m.hotkey, refinementSecondaryStyle(props.DensityScale)) + s(16) + 1
+	}
+	m.chrome = 3*s(8) + s(14)
+	m.width = max(s(refinementDropdownMinWidth), m.labelWidth+m.chrome+m.hotkeyWidth)
+	return m
+}
+
 // refinementDropdown combines the selection and shortcut in a single focusable control.
-func refinementDropdown(group RefinementGroup, props RefinementsProps, height float32) (woxwidget.Widget, float32) {
+func refinementDropdown(group RefinementGroup, props RefinementsProps, height float32, m refinementDropdownMetrics) woxwidget.Widget {
 	s := func(n float32) float32 { return scaledLauncherSize(n, props.DensityScale) }
 	theme := props.Theme
 	titleColor := refinementThemeColor(theme.RefinementTitleColor, theme.ResultSubtitle)
@@ -23,41 +50,44 @@ func refinementDropdown(group RefinementGroup, props RefinementsProps, height fl
 	if group.Expanded {
 		border = theme.Controls.Focus
 	}
-	title := group.Title
-	if group.Current != "" {
-		title += " · " + group.Current
-	}
-	style := woxui.TextStyle{Size: s(woxcomponent.TailFontSize), Weight: woxui.FontWeightSemibold}
-	hotkeyWidth := float32(0)
+	title := m.prefix + m.value
+	labelWidth := m.width - m.chrome - m.hotkeyWidth
+	// A long translated group name must leave room for its current selection.
+	prefixWidth := min(m.prefixWidth, max(0, labelWidth-min(m.labelWidth-m.prefixWidth, labelWidth*0.6)))
+	hint := title
 	if group.Hotkey != "" {
-		hotkeyWidth = refinementTextWidth(props.Window, group.Hotkey, style) + s(16) + 1
+		hint += " (" + group.Hotkey + ")"
 	}
-	labelWidth := min(s(158), refinementTextWidth(props.Window, title, style)+s(2))
-	width := max(s(146), labelWidth+s(38)+hotkeyWidth)
-	width = min(width, max(s(80), props.Width-s(16)))
-	labelWidth = max(0, width-s(38)-hotkeyWidth)
 	key := RefinementGroupKey(group.ID)
 	control := woxcomponent.Hoverable(key+"/hover", false, func(hovered bool, onHoverAt func(bool, woxui.Rect)) woxwidget.Widget {
 		background := refinementThemeColor(theme.RefinementBackgroundColor, refinementColorWithOpacity(theme.ResultTitle, 0.035))
 		if hovered {
 			background = woxcomponent.ControlHoverColor(background, theme.ResultTitle)
 		}
-		children := []woxwidget.Widget{
-			woxwidget.Container{Width: s(8)},
-			woxwidget.TextBlock{Value: title, Width: labelWidth, Height: height, LineHeight: height, MaxLines: 1, AlignmentY: 0.5, Style: style, Color: theme.ResultTitle},
+		children := []woxwidget.Widget{woxwidget.Container{Width: s(8)}}
+		if prefixWidth > 0 {
+			children = append(children, woxwidget.TextBlock{Value: m.prefix, Width: prefixWidth, Height: height, LineHeight: height, MaxLines: 1, HardEllipsis: true, AlignmentY: .5, Style: refinementSecondaryStyle(props.DensityScale), Color: titleColor})
+		}
+		children = append(children,
+			woxwidget.TextBlock{Value: m.value, Width: labelWidth - prefixWidth, Height: height, LineHeight: height, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5, Style: refinementSummaryStyle(props.DensityScale), Color: theme.ResultTitle},
 			woxwidget.Container{Width: s(8)},
 			woxcomponent.ChevronGlyph(s(14), titleColor, group.Expanded),
 			woxwidget.Container{Width: s(8)},
-		}
-		if group.Hotkey != "" {
+		)
+		if m.hotkeyWidth > 0 {
 			children = append(children,
 				woxwidget.Container{Width: 1, Height: s(14), Color: refinementThemeColor(theme.RefinementDividerColor, refinementColorWithOpacity(theme.ResultSubtitle, 0.25))},
-				woxwidget.Align{Width: hotkeyWidth - 1, Height: height, Horizontal: 0.5, Vertical: 0.5,
-					Child: woxwidget.Text{Value: group.Hotkey, Style: style, Color: hotkeyColor}},
+				woxwidget.Align{Width: m.hotkeyWidth - 1, Height: height, Horizontal: 0.5, Vertical: 0.5,
+					Child: woxwidget.Text{Value: m.hotkey, Style: refinementSecondaryStyle(props.DensityScale), Color: hotkeyColor}},
 			)
 		}
-		return woxwidget.Gesture{ID: string(key), OnTap: group.OnTap, OnHoverAt: onHoverAt, Child: woxwidget.Container{
-			Width: width, Height: height, Radius: s(7), Color: background, BorderWidth: 1, BorderColor: border,
+		return woxwidget.Gesture{ID: string(key), OnTap: group.OnTap, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+			onHoverAt(inside, bounds)
+			if props.OnTooltip != nil && (labelWidth < m.labelWidth || (m.hotkeyWidth == 0 && m.hotkey != "")) {
+				props.OnTooltip(inside, hint, bounds)
+			}
+		}, Child: woxwidget.Container{
+			Width: m.width, Height: height, Radius: s(7), Color: background, BorderWidth: 1, BorderColor: border,
 			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children},
 		}}
 	})
@@ -71,7 +101,7 @@ func refinementDropdown(group RefinementGroup, props RefinementsProps, height fl
 			return nil
 		},
 		Child: woxwidget.Focusable{Key: key, FocusRingColor: theme.Controls.Focus, FocusRingRadius: s(7), OnKey: group.OnKey, Child: control},
-	}, width
+	}
 }
 
 // RefinementPickerProps describes a searchable list anchored to a refinement trigger.

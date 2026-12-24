@@ -3,6 +3,9 @@ package view
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -73,8 +76,10 @@ type LauncherResultItem struct {
 	ID                 string
 	Title              string
 	Subtitle           string
+	ListSubtitle       string
 	Group              bool
 	Selected           bool
+	SelectionInactive  bool // The result stays selected while a panel owns keyboard focus.
 	Hovered            bool
 	Icon               *woxui.Image
 	IconShowContainer  bool
@@ -95,10 +100,15 @@ type LauncherResultItem struct {
 	OnTooltip          func(bool, string, woxui.Rect) `boundary:"stable"`
 }
 
+func (item LauncherResultItem) ActiveSelection() bool {
+	return item.Selected && !item.SelectionInactive
+}
+
 // LauncherResultsProps contains the prepared viewport slice and result-list geometry.
 // Height and ContentHeight exclude the fixed vertical ContainerPadding; the view
 // adds that padding outside the scroll surface. All dimensions are logical units.
 type LauncherResultsProps struct {
+	HomeDir           string
 	Inline            bool // The homepage owns scrolling when widgets precede the result list.
 	Width             float32
 	Height            float32
@@ -125,6 +135,7 @@ type LauncherResultsProps struct {
 }
 
 type launcherResultRowProps struct {
+	HomeDir           string
 	Item              LauncherResultItem
 	RowWidth          float32
 	RowHeight         float32
@@ -179,7 +190,9 @@ const (
 )
 
 type launcherResultTextProps struct {
+	HomeDir            string
 	Value              string
+	DisplayValue       string
 	Style              woxui.TextStyle
 	Color              woxui.Color
 	Width              float32
@@ -194,7 +207,7 @@ type launcherResultTextProps struct {
 }
 
 func (p launcherResultTextProps) Equal(other launcherResultTextProps) bool {
-	return p.Value == other.Value && p.Style == other.Style && p.Color == other.Color &&
+	return p.Value == other.Value && p.DisplayValue == other.DisplayValue && p.HomeDir == other.HomeDir && p.Style == other.Style && p.Color == other.Color &&
 		p.Width == other.Width && p.Ellipsis == other.Ellipsis && p.TooltipID == other.TooltipID
 }
 
@@ -214,7 +227,8 @@ type launcherResultTailsProps struct {
 	Width              float32
 	Height             float32
 	Foreground         woxui.Color
-	Selected           bool
+	Background         woxui.Color
+	Metrics            woxcomponent.ResultTailMetrics
 	DensityScale       float32
 	OnHover            func(bool)                     `boundary:"stable"`
 	OnSelect           func()                         `boundary:"stable"`
@@ -225,7 +239,7 @@ type launcherResultTailsProps struct {
 }
 
 func (p launcherResultTailsProps) Equal(other launcherResultTailsProps) bool {
-	if p.ID != other.ID || p.Width != other.Width || p.Height != other.Height || p.Foreground != other.Foreground || p.Selected != other.Selected || p.DensityScale != other.DensityScale || len(p.Items) != len(other.Items) {
+	if p.ID != other.ID || p.Width != other.Width || p.Height != other.Height || p.Foreground != other.Foreground || p.Background != other.Background || p.Metrics != other.Metrics || p.DensityScale != other.DensityScale || len(p.Items) != len(other.Items) {
 		return false
 	}
 	for index := range p.Items {
@@ -249,13 +263,19 @@ func launcherResultTextBoundary(key woxwidget.Key, label string, props launcherR
 				if maxWidth <= 0 || (size.Width >= 0 && size.Width < maxWidth) {
 					maxWidth = size.Width
 				}
+				value := props.Value
+				if props.DisplayValue != "" {
+					value = props.DisplayValue
+				}
 				var display string
 				var truncated bool
 				switch props.Ellipsis {
 				case launcherResultEllipsisMiddle:
-					display, truncated = woxwidget.EllipsizeMiddle(measurer, props.Value, props.Style, maxWidth)
+					// A parent directory or home abbreviation alone does not need a tooltip.
+					path := abbreviateResultHome(value, props.HomeDir)
+					display, truncated = woxwidget.EllipsizeMiddle(measurer, path, props.Style, maxWidth)
 				case launcherResultEllipsisEnd:
-					display, truncated = woxwidget.EllipsizeEnd(measurer, props.Value, props.Style, maxWidth)
+					display, truncated = woxwidget.EllipsizeEnd(measurer, value, props.Style, maxWidth)
 				}
 				text := woxwidget.Text{Value: display, Style: props.Style, Color: props.Color}
 				if truncated && props.OnTooltip != nil && props.TooltipID != "" {
@@ -273,6 +293,21 @@ func launcherResultEllipsizedTextProps(value string, style woxui.TextStyle, colo
 		OnHover: item.OnHover, OnSelect: item.OnSelect, OnSecondaryTapDown: item.OnSecondaryTapDown,
 		OnActivate: item.OnActivate, OnDragStart: item.OnDragStart, OnTooltip: item.OnTooltip,
 	}
+}
+
+// abbreviateResultHome matches a whole directory so /Users/alex never matches /Users/alexander.
+func abbreviateResultHome(path, home string) string {
+	if home == "" || len(path) < len(home) {
+		return path
+	}
+	prefix, rest := path[:len(home)], path[len(home):]
+	if rest != "" && !os.IsPathSeparator(rest[0]) {
+		return path
+	}
+	if prefix == home || (runtime.GOOS == "windows" && strings.EqualFold(filepath.ToSlash(prefix), filepath.ToSlash(home))) {
+		return "~" + rest
+	}
+	return path
 }
 
 // launcherResultLooksLikeFilePath reports whether a single-line subtitle looks like a filesystem path.
@@ -335,10 +370,11 @@ func LauncherSplitContentView(resultsWidth float32, results woxwidget.Widget, pr
 
 // LauncherResultsView builds the virtualized result list.
 func LauncherResultsView(props LauncherResultsProps) woxwidget.Widget {
+	homeDir := strings.TrimRight(filepath.ToSlash(props.HomeDir), "/")
 	baseHeight := scaledLauncherSize(50, props.DensityScale)
 	iconSize := scaledLauncherSize(28, props.DensityScale)
 	iconGap := scaledLauncherSize(10, props.DensityScale)
-	titleStyle := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultTitleFontSize, props.DensityScale)}
+	titleStyle := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultTitleFontSize, props.DensityScale), Weight: woxcomponent.ResultTitleFontWeight}
 	subtitleStyle := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultSubtitleFontSize, props.DensityScale)}
 	rowWidth := max(float32(0), props.Width-props.ContainerPadding.Left-props.ContainerPadding.Right)
 	innerRowWidth := max(float32(0), rowWidth-props.ItemPadding.Left-props.ItemPadding.Right)
@@ -350,7 +386,7 @@ func LauncherResultsView(props LauncherResultsProps) woxwidget.Widget {
 		}
 		item.ID = key
 		rowProps := launcherResultRowProps{
-			Item: item, RowWidth: rowWidth, RowHeight: props.RowHeight, GroupRowHeight: props.GroupRowHeight, InnerRowWidth: innerRowWidth,
+			Item: item, HomeDir: homeDir, RowWidth: rowWidth, RowHeight: props.RowHeight, GroupRowHeight: props.GroupRowHeight, InnerRowWidth: innerRowWidth,
 			BaseHeight: baseHeight, IconSize: iconSize, IconGap: iconGap, ItemPadding: props.ItemPadding, ItemRadius: props.ItemRadius,
 			TailColor: props.TailColor, SelectedTailColor: props.SelectedTailColor, Theme: props.Theme, DensityScale: props.DensityScale,
 			Window: props.Window, TitleStyle: titleStyle, SubtitleStyle: subtitleStyle,
@@ -428,17 +464,21 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	title := props.Theme.ResultTitle
 	subtitle := props.Theme.ResultSubtitle
 	tailColor := props.TailColor
-	if item.Selected {
+	active := item.ActiveSelection()
+	if active {
 		background = props.Theme.SelectedBackground
 		title = props.Theme.SelectedTitle
 		subtitle = props.Theme.SelectedSubtitle
 		tailColor = props.SelectedTailColor
-	} else if item.Hovered {
+	} else if item.Selected || item.Hovered {
 		background = props.Theme.ResultHoverColor()
 	}
 	titleValue := launcherResultSingleLineText(item.Title)
 	if item.Group {
-		titleProps := launcherResultTextProps{Value: titleValue, Style: props.TitleStyle, Color: title}
+		titleProps := launcherResultTextProps{
+			Value: titleValue, Color: props.Theme.ResultSubtitle,
+			Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.ResultGroupFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold},
+		}
 		groupHeight := props.GroupRowHeight
 		if groupHeight <= 0 {
 			groupHeight = props.RowHeight
@@ -450,10 +490,7 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	}
 	var thumbnailForeground woxui.Color
 	if item.IconShowContainer {
-		thumbnailForeground = props.Theme.ResultTitle
-		if item.Selected {
-			thumbnailForeground = props.Theme.SelectedTitle
-		}
+		thumbnailForeground = title
 	}
 	iconProps := launcherResultIconProps{ShowContainer: item.IconShowContainer, Foreground: thumbnailForeground, Image: item.Icon, Size: props.IconSize, Loading: item.Loading, Color: props.Theme.Cursor}
 	icon := woxwidget.Boundary[launcherResultIconProps]{
@@ -471,10 +508,33 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 			return woxwidget.Image{Source: props.Image, Width: props.Size, Height: props.Size, Fit: woxwidget.ImageFitContain}
 		},
 	}
+	quickSelectWidth := launcherQuickSelectSlotWidth(item.QuickSelectNumber, props.DensityScale)
+	previewSize := float32(0)
+	// Reserve the slot even before selection and while the icon is loading.
+	if item.OnOpenPreview != nil {
+		previewSize = scaledLauncherSize(28, props.DensityScale)
+	}
+	tagGap := scaledLauncherSize(6, props.DensityScale)
+	labelWidth := props.InnerRowWidth - props.IconSize - props.IconGap - quickSelectWidth - previewSize
+	tailGap := props.IconGap
+	if quickSelectWidth+previewSize > 0 {
+		// All trailing controls share a single outer gap with the label.
+		labelWidth -= props.IconGap
+		tailGap = 0
+		if previewSize > 0 {
+			tailGap = tagGap
+		}
+	}
+	titleTags, tailWidth := launcherResultAccessories(props, tailColor, labelWidth, tagGap, tailGap)
+	if tailWidth > 0 {
+		labelWidth -= tailWidth + tailGap
+	}
+	labelWidth = max(float32(0), labelWidth)
 	var tail woxwidget.Widget
-	if len(item.Tails) > 0 {
+	if len(item.Tails) > 0 && tailWidth > 0 {
 		tailProps := launcherResultTailsProps{
-			ID: item.ID, Items: item.Tails, Width: item.TailWidth, Height: item.TailHeight, Foreground: tailColor, Selected: item.Selected, DensityScale: props.DensityScale,
+			ID: item.ID, Items: item.Tails, Width: tailWidth, Height: item.TailHeight, Foreground: tailColor, DensityScale: props.DensityScale,
+			Background: props.Theme.ResultTailBackground(tailColor, active), Metrics: props.Theme.ResultTailMetrics(props.DensityScale),
 			OnHover: item.OnHover, OnSelect: item.OnSelect, OnSecondaryTapDown: item.OnSecondaryTapDown, OnActivate: item.OnActivate, OnDragStart: item.OnDragStart, OnTooltip: item.OnTooltip,
 		}
 		tail = woxwidget.Boundary[launcherResultTailsProps]{
@@ -484,43 +544,42 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 			},
 		}
 	}
-	quickSelectWidth := launcherQuickSelectSlotWidth(item.QuickSelectNumber, props.DensityScale)
-	tailWidth := item.TailWidth
-	if item.PreviewIcon != nil && item.OnOpenPreview != nil {
-		size := scaledLauncherSize(28, props.DensityScale)
-		glyphSize := scaledLauncherSize(20, props.DensityScale)
-		button := woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-			ID: "result-preview-" + item.ID, Label: item.PreviewTooltip,
-			Width: size, Height: size, Radius: scaledLauncherSize(4, props.DensityScale),
-			HoverBackground: props.Theme.ResultHoverColor(), FocusRingColor: props.Theme.Cursor,
-			Icon:  woxwidget.Image{Source: item.PreviewIcon, Width: glyphSize, Height: glyphSize, Fit: woxwidget.ImageFitContain},
-			OnTap: item.OnOpenPreview, OnHoverAt: func(inside bool, bounds woxui.Rect) {
-				if item.OnTooltip != nil {
-					item.OnTooltip(inside, item.PreviewTooltip, bounds)
-				}
-			},
-		})
+	if previewSize > 0 {
+		var button woxwidget.Widget = woxwidget.Container{Width: previewSize, Height: previewSize}
+		if item.Selected && item.PreviewIcon != nil {
+			glyphSize := scaledLauncherSize(20, props.DensityScale)
+			button = woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+				ID: "result-preview-" + item.ID, Label: item.PreviewTooltip,
+				Width: previewSize, Height: previewSize, Radius: scaledLauncherSize(4, props.DensityScale),
+				HoverBackground: props.Theme.ResultHoverColor(), FocusRingColor: props.Theme.Cursor,
+				Icon:  woxwidget.Image{Source: item.PreviewIcon, Width: glyphSize, Height: glyphSize, Fit: woxwidget.ImageFitContain},
+				OnTap: item.OnOpenPreview, OnHoverAt: func(inside bool, bounds woxui.Rect) {
+					if item.OnTooltip != nil {
+						item.OnTooltip(inside, item.PreviewTooltip, bounds)
+					}
+				},
+			})
+		}
 		children := []woxwidget.Widget{button}
 		if tail != nil {
 			children = append(children, tail)
-			tailWidth += scaledLauncherSize(6, props.DensityScale)
+			tailWidth += tagGap
 		}
-		tailWidth += size
-		tail = woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: scaledLauncherSize(6, props.DensityScale), Children: children}
-	}
-	trailingWidth := tailWidth + quickSelectWidth
-	gapCount := 1
-	if trailingWidth > 0 {
-		gapCount++
+		tailWidth += previewSize
+		tail = woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: tagGap, Children: children}
 	}
 	labelContentWidth := max(props.BaseHeight, props.InnerRowWidth-props.IconSize-scaledLauncherSize(20, props.DensityScale))
-	labelWidth := max(props.BaseHeight, props.InnerRowWidth-props.IconSize-trailingWidth-props.IconGap*float32(gapCount))
+	titleEllipsis := launcherResultEllipsisEnd
+	// When the list shows just the parent directory, the title is the only
+	// visible place to distinguish file revisions and extensions.
+	if name, ok := strings.CutPrefix(item.Subtitle, item.ListSubtitle); item.ListSubtitle != "" && ok && name == item.Title {
+		titleEllipsis = launcherResultEllipsisMiddle
+	}
 	titleProps := launcherResultEllipsizedTextProps(
-		titleValue, props.TitleStyle, title, labelWidth, launcherResultEllipsisEnd, fmt.Sprintf("result-title-%s", item.ID), item,
+		titleValue, props.TitleStyle, title, labelWidth, titleEllipsis, fmt.Sprintf("result-title-%s", item.ID), item,
 	)
 	titleText := launcherResultTextBoundary(LauncherResultTitleBoundaryKey(item.ID), "result-title:"+item.ID, titleProps)
 	titleWidget := titleText
-	titleTags := launcherResultVisibleTitleTags(item.TitleTags)
 	if len(titleTags) > 0 {
 		// Cap the title to leftover width so chips stay visible, but shrink-wrap
 		// the text so tags sit immediately after it instead of the row's tail edge.
@@ -530,28 +589,32 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 		titleChildren := []woxwidget.Widget{woxwidget.Flexible{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
 			return woxwidget.Constrained{MaxWidth: max(float32(0), size.Width), Child: titleText}
 		}}}}
-		for _, tag := range titleTags {
-			titleChildren = append(titleChildren, launcherResultTitleTag(item, tag, tailColor, props.Theme, props.Window, props.DensityScale))
-		}
-		titleWidget = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(6, props.DensityScale), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: titleChildren}
+		titleWidget = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: tagGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: append(titleChildren, titleTags...)}
 	}
 	labelChildren := []woxwidget.Widget{titleWidget}
-	subtitleValue := launcherResultSingleLineText(item.Subtitle)
+	subtitleValue := item.Subtitle
+	if item.ListSubtitle == "" {
+		subtitleValue = launcherResultSingleLineText(subtitleValue)
+	}
 	labelGap := float32(0)
 	if subtitleValue != "" {
 		ellipsis := launcherResultEllipsisEnd
-		if launcherResultLooksLikeFilePath(subtitleValue) {
+		if launcherResultLooksLikeFilePath(subtitleValue) || subtitleValue == props.HomeDir {
 			ellipsis = launcherResultEllipsisMiddle
 		}
 		subtitleProps := launcherResultEllipsizedTextProps(
 			subtitleValue, props.SubtitleStyle, subtitle, labelWidth, ellipsis, fmt.Sprintf("result-subtitle-%s", item.ID), item,
 		)
+		subtitleProps.HomeDir = props.HomeDir
+		if item.ListSubtitle != "" {
+			subtitleProps.DisplayValue = launcherResultSingleLineText(item.ListSubtitle)
+		}
 		labelChildren = append(labelChildren, launcherResultTextBoundary(LauncherResultSubtitleBoundaryKey(item.ID), "result-subtitle:"+item.ID, subtitleProps))
 		labelGap = scaledLauncherSize(2, props.DensityScale)
 	}
 	labelContent := woxwidget.Container{Width: labelContentWidth, Height: props.BaseHeight, Child: woxwidget.Align{Width: labelContentWidth, Height: props.BaseHeight, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: labelGap, Children: labelChildren}}}
 	backgroundProps := launcherResultBackgroundProps{Width: props.RowWidth, Height: props.RowHeight, Radius: props.ItemRadius, Color: background}
-	if item.Selected {
+	if active {
 		// Paint on the background layer so selection never changes content geometry.
 		backgroundProps.Indicator = props.Theme.ResultIndicator()
 		backgroundProps.Surface = props.Theme.Surfaces.Get("ResultItemActive")
@@ -618,15 +681,34 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	}
 }
 
-func launcherResultVisibleTitleTags(tags []LauncherResultTitleTag) []LauncherResultTitleTag {
-	visible := make([]LauncherResultTitleTag, 0, len(tags))
-	for _, tag := range tags {
-		if strings.TrimSpace(tag.Text) == "" {
+// launcherResultAccessories protects the title before fitting whole shortcut
+// groups and aliases. Short titles can share their line with more tags while
+// the subtitle still gets at least seven em before a tail is admitted.
+func launcherResultAccessories(props launcherResultRowProps, color woxui.Color, labelWidth, tagGap, tailGap float32) ([]woxwidget.Widget, float32) {
+	minLabel := 7 * props.TitleStyle.Size
+	remaining := labelWidth - minLabel
+	if len(props.Item.TitleTags) > 0 && props.Window != nil {
+		if metrics, err := props.Window.MeasureText(props.Item.Title, props.TitleStyle); err == nil {
+			remaining = labelWidth - min(minLabel, metrics.Size.Width)
+		}
+	}
+	var visible []woxwidget.Widget
+	for _, tag := range props.Item.TitleTags {
+		if remaining <= tagGap || strings.TrimSpace(tag.Text) == "" {
 			continue
 		}
-		visible = append(visible, tag)
+		chip, width := launcherResultTitleTag(props.Item, tag, color, props.Theme, props.Window, props.DensityScale)
+		if width+tagGap <= remaining {
+			visible = append(visible, chip)
+			remaining -= width + tagGap
+		}
 	}
-	return visible
+	remaining = min(remaining, labelWidth-minLabel) - tailGap
+	// Omit a fragment that cannot show more than padding and an ellipsis.
+	if remaining < props.Item.TailWidth && remaining < 4*scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale) {
+		return visible, 0
+	}
+	return visible, min(props.Item.TailWidth, remaining)
 }
 
 func launcherResultSemanticsDescription(subtitle string, tags []LauncherResultTitleTag) string {
@@ -643,7 +725,7 @@ func launcherResultSemanticsDescription(subtitle string, tags []LauncherResultTi
 }
 
 // launcherResultTitleTag draws result metadata chips with the shared keycap chrome.
-func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag, foreground woxui.Color, theme woxcomponent.Theme, window *woxui.Window, densityScale float32) woxwidget.Widget {
+func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag, foreground woxui.Color, theme woxcomponent.Theme, window *woxui.Window, densityScale float32) (woxwidget.Widget, float32) {
 	labels := tag.Labels
 	if len(labels) == 0 {
 		labels = []string{tag.Text}
@@ -657,14 +739,14 @@ func launcherResultTitleTag(item LauncherResultItem, tag LauncherResultTitleTag,
 			labels[index] = strings.ToUpper(label)
 		}
 	}
-	content, _ := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-		Theme: &theme, Selected: item.Selected, Labels: labels, Foreground: foreground,
-		FontSize: scaledLauncherSize(woxcomponent.ResultTitleTagFontSize, densityScale), Compact: true, Dense: true, DensityScale: densityScale, Window: window,
+	content, width := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
+		Theme: &theme, Selected: item.ActiveSelection(), Labels: labels, Foreground: foreground, PlatformSymbols: tag.Kind == LauncherResultTitleTagKindHotkey,
+		FontSize: woxcomponent.ResultTitleTagFontSize, Compact: true, Dense: true, DensityScale: densityScale, Window: window,
 	})
 	if tooltip := strings.TrimSpace(tag.Tooltip); tooltip != "" && item.OnTooltip != nil {
-		return launcherResultTitleTagHover(item, tag, tooltip, content)
+		content = launcherResultTitleTagHover(item, tag, tooltip, content)
 	}
-	return content
+	return content, width
 }
 
 // launcherResultTitleTagHover keeps row activation on the title chip because a
@@ -720,14 +802,20 @@ func snapshotAgeText(age time.Duration) string {
 
 // launcherResultTails renders compact metadata tags and image tails.
 func launcherResultTails(tails []LauncherResultTail, width, height float32, foreground woxui.Color, selected bool) woxwidget.Widget {
+	theme := woxcomponent.Theme{}
 	return launcherResultTailsWithDensity(launcherResultTailsProps{
-		Items: tails, Width: width, Height: height, Foreground: foreground, Selected: selected, DensityScale: 1,
+		Items: tails, Width: width, Height: height, Foreground: foreground, Background: theme.ResultTailBackground(foreground, selected), Metrics: theme.ResultTailMetrics(1), DensityScale: 1,
 	}, "")
 }
 
 // launcherResultTailsWithDensity scales launcher-only tail geometry without changing fixed theme previews.
 func launcherResultTailsWithDensity(props launcherResultTailsProps, scrollKey woxwidget.Key) woxwidget.Widget {
 	itemLeftPadding := scaledLauncherSize(10, props.DensityScale)
+	if len(props.Items) == 1 {
+		// The row already separates the label from a single tail. Give up
+		// the extra inset before shortening otherwise readable metadata.
+		itemLeftPadding = min(itemLeftPadding, max(float32(0), props.Width-props.Items[0].Width))
+	}
 	children := make([]woxwidget.Widget, 0, len(props.Items))
 	contentWidth := float32(0)
 	for index, item := range props.Items {
@@ -743,15 +831,20 @@ func launcherResultTailsWithDensity(props launcherResultTailsProps, scrollKey wo
 				}}
 			}
 		} else {
-			textColor, background := launcherResultTextTailStyle(item.TextCategory, props.Foreground, props.Selected)
-			horizontalPadding := scaledLauncherSize(7, props.DensityScale)
-			textWidth := max(float32(0), item.Width-horizontalPadding*2)
-			content = woxwidget.Container{
-				Width: item.Width, Height: item.Height, Radius: scaledLauncherSize(4, props.DensityScale), Color: background,
-				Padding: woxwidget.Insets{Left: horizontalPadding, Right: horizontalPadding},
-				Child: woxwidget.Align{Width: textWidth, Height: item.Height, Vertical: 0.5, Child: woxwidget.Text{
-					Value: item.Text, Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale)}, Color: textColor,
-				}},
+			textColor, background := launcherResultTextTailStyle(item.TextCategory, props.Foreground, props.Background)
+			fontSize := scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale)
+			if item.Width > props.Width-itemLeftPadding || strings.ContainsAny(item.Text, "\r\n") {
+				item.Width = min(item.Width, props.Width-itemLeftPadding)
+				if strings.TrimSpace(item.Tooltip) == "" {
+					item.Tooltip = item.Text
+				}
+				content = woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+					width := item.Width - 2*props.Metrics.PaddingWithin(item.Width)
+					display, _ := woxwidget.EllipsizeEnd(measurer, item.Text, woxui.TextStyle{Size: fontSize}, width)
+					return props.Metrics.TextTag(display, item.Width, item.Height, fontSize, textColor, background)
+				}}
+			} else {
+				content = props.Metrics.TextTag(item.Text, item.Width, item.Height, fontSize, textColor, background)
 			}
 		}
 		if tooltip := strings.TrimSpace(item.Tooltip); tooltip != "" && props.OnTooltip != nil {
@@ -809,7 +902,7 @@ func launcherResultTailHover(props launcherResultTailsProps, index int, tooltip 
 }
 
 // launcherResultTextTailStyle preserves status colors while keeping ordinary metadata quiet.
-func launcherResultTextTailStyle(category string, foreground woxui.Color, selected bool) (woxui.Color, woxui.Color) {
+func launcherResultTextTailStyle(category string, foreground, background woxui.Color) (woxui.Color, woxui.Color) {
 	semantic := woxui.Color{}
 	switch category {
 	case "danger":
@@ -821,11 +914,6 @@ func launcherResultTextTailStyle(category string, foreground woxui.Color, select
 	}
 	if semantic.A != 0 {
 		return woxui.Color{R: 255, G: 255, B: 255, A: 255}, semantic
-	}
-	background := foreground
-	background.A = 13
-	if selected {
-		background.A = 24
 	}
 	return foreground, background
 }

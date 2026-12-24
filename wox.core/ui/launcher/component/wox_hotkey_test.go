@@ -1,10 +1,60 @@
 package component
 
 import (
+	"runtime"
+	"slices"
 	"testing"
+
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// Launcher symbols must not rewrite the shared binding names used by recorders and accessibility.
+func TestLauncherHotkeySymbolsAreDisplayOnly(t *testing.T) {
+	for _, tc := range []struct {
+		binding string
+		mac     []string
+	}{
+		{"cmd+j", []string{"⌘", "J"}},
+		{"cmd+k", []string{"⌘", "K"}},
+		{"ctrl+alt+shift+enter", []string{"⌃", "⌥", "⇧", "↵"}},
+		{"left_shift+tab", []string{"Left Shift", "⇥"}},
+		{"esc", []string{"⎋"}},
+	} {
+		labels := FormatHotkeyLabels(tc.binding)
+		original := slices.Clone(labels)
+		for _, symbols := range []bool{false, true} {
+			chip, _ := WoxHotkey(HotkeyProps{Labels: labels, PlatformSymbols: symbols, Toolbar: true})
+			keys := chip.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+			var got []string
+			for _, key := range keys {
+				align := key.(woxwidget.Stack).Children[2].Child.(woxwidget.Align)
+				label := align.Child.(woxwidget.Text)
+				if align.Horizontal != .5 || align.Vertical != .5 || label.Style.CenterInk != (label.Value == "↵") {
+					t.Fatalf("unexpected keycap alignment for %q: %+v", label.Value, align)
+				}
+				got = append(got, label.Value)
+			}
+			want := original
+			if symbols && runtime.GOOS == "darwin" {
+				want = tc.mac
+			}
+			if !slices.Equal(got, want) || !slices.Equal(labels, original) {
+				t.Fatalf("binding %q, symbols %v: rendered %q, labels %q; want %q, %q", tc.binding, symbols, got, labels, want, original)
+			}
+		}
+	}
+}
+
+// An unavailable native measurer should leave a readable key name with space to draw it.
+func TestLauncherHotkeyFallsBackToKeyName(t *testing.T) {
+	chip, width := WoxHotkey(HotkeyProps{Toolbar: true, PlatformSymbols: true, Labels: []string{"Enter"}, Window: &woxui.Window{}})
+	keys := chip.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	label := keys[0].(woxwidget.Stack).Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if label.Value != "Enter" || width < 35 {
+		t.Fatalf("fallback keycap = %q at width %v", label.Value, width)
+	}
+}
 
 func TestWoxHotkeyFallbackFitsLongLabels(t *testing.T) {
 	_, enter := WoxHotkey(HotkeyProps{Theme: &Theme{}, Labels: []string{"Enter"}})
@@ -170,21 +220,55 @@ func TestHotkeySurfaceStates(t *testing.T) {
 	}
 }
 
-func TestThemedHotkeyIgnoresRecorderDensity(t *testing.T) {
-	built, _ := WoxHotkey(HotkeyProps{Theme: &Theme{}, DensityScale: 1.1, Labels: []string{"J"}, Window: &woxui.Window{}})
-	key := built.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Stack)
-	label := key.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text)
-	if key.Height != 20 || built.(woxwidget.Container).Height != 28 || label.Style.Size != TailFontSize {
-		t.Fatalf("themed keycap followed recorder density: height %.0f/%.0f size %.0f", key.Height, built.(woxwidget.Container).Height, label.Style.Size)
+// Both square symbols and longer key names must fit the width reserved by the caller.
+func TestLauncherHotkeyScalesLabelAndGeometryTogether(t *testing.T) {
+	for _, tc := range []struct {
+		scale, font, height, inset, gap, frame float32
+	}{
+		{.9, 10, 18, 9, 4, 25},
+		{1, 11, 20, 10, 4, 28},
+		{1.1, 12, 22, 11, 4, 31},
+		{1.2, 13, 24, 12, 5, 34},
+	} {
+		for _, toolbar := range []bool{false, true} {
+			built, width := WoxHotkey(HotkeyProps{Theme: &Theme{}, Toolbar: toolbar, DensityScale: tc.scale, Labels: []string{"J", "Space"}})
+			frame := built.(woxwidget.Container)
+			row := frame.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+			key, space := row.Children[0].(woxwidget.Stack), row.Children[1].(woxwidget.Stack)
+			label := key.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text)
+			if label.Style.Size != tc.font || frame.Height != tc.frame || key.Height != tc.height || key.Width != tc.height || row.Gap != tc.gap {
+				t.Fatalf("scale %v toolbar %v: font %v frame %v key %vx%v gap %v", tc.scale, toolbar, label.Style.Size, frame.Height, key.Width, key.Height, row.Gap)
+			}
+			if space.Width != 3*tc.font+tc.inset || width != key.Width+tc.gap+space.Width || width != frame.Width {
+				t.Fatalf("scale %v toolbar %v: Space width %v, reported %v, frame %v", tc.scale, toolbar, space.Width, width, frame.Width)
+			}
+		}
 	}
 }
 
 func TestDenseHotkeyScalesWithLauncherDensity(t *testing.T) {
-	built, _ := WoxHotkey(HotkeyProps{Theme: &Theme{}, Dense: true, Compact: true, DensityScale: 1.5, FontSize: ResultTitleTagFontSize * 1.5, Labels: []string{"Ctrl", "K"}})
+	built, _ := WoxHotkey(HotkeyProps{Theme: &Theme{}, Dense: true, Compact: true, DensityScale: 1.5, FontSize: ResultTitleTagFontSize, Labels: []string{"Ctrl", "K"}})
 	outer := built.(woxwidget.Container)
 	row := outer.Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	cap := row.Children[0].(woxwidget.Stack)
-	if outer.Height != 24 || cap.Height != 24 || row.Gap != 6 {
-		t.Fatalf("dense keycap geometry did not scale: outer=%v key=%v gap=%v", outer.Height, cap.Height, row.Gap)
+	label := cap.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if outer.Height != 24 || cap.Height != 24 || row.Gap != 6 || label.Style.Size != 17 {
+		t.Fatalf("dense keycap did not scale once: outer=%v key=%v gap=%v font=%v", outer.Height, cap.Height, row.Gap, label.Style.Size)
+	}
+}
+
+// Inline shortcuts use the same Mac symbols as the launcher keycaps.
+func TestInlineHotkeyLabel(t *testing.T) {
+	for _, tc := range []struct{ shortcut, mac string }{
+		{"Cmd+S", "⌘S"}, {"Cmd+Shift+D", "⇧⌘D"}, {"Ctrl+Option+Shift+Enter", "⌃⌥⇧↵"},
+		{"Left Shift+T", "Left Shift+T"}, {"Cmd+Numpad 1", "Cmd+Numpad 1"}, {"", ""},
+	} {
+		want := tc.shortcut
+		if runtime.GOOS == "darwin" {
+			want = tc.mac
+		}
+		if got := InlineHotkeyLabel(tc.shortcut); got != want {
+			t.Errorf("%q: got %q, want %q", tc.shortcut, got, want)
+		}
 	}
 }

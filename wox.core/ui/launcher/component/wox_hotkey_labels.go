@@ -2,8 +2,70 @@ package component
 
 import (
 	"runtime"
+	"slices"
 	"strings"
 )
+
+// platformKeycapLabel takes a formatted key name. Keep side-specific modifiers and
+// numpad keys spelled out so they remain distinguishable from ordinary keys.
+func platformKeycapLabel(label string) string {
+	if runtime.GOOS != "darwin" {
+		return label
+	}
+	switch label {
+	case "Cmd":
+		return "⌘"
+	case "Ctrl":
+		return "⌃"
+	case "Option":
+		return "⌥"
+	case "Shift":
+		return "⇧"
+	case "Enter":
+		return "↵"
+	case "Esc":
+		return "⎋"
+	case "Tab":
+		return "⇥"
+	case "Backspace":
+		return "⌫"
+	case "Delete":
+		return "⌦"
+	case "Up":
+		return "↑"
+	case "Down":
+		return "↓"
+	case "Left":
+		return "←"
+	case "Right":
+		return "→"
+	default:
+		return label
+	}
+}
+
+// InlineHotkeyLabel keeps the spoken shortcut intact while presenting a compact Mac chord.
+func InlineHotkeyLabel(shortcut string) string {
+	if runtime.GOOS != "darwin" || shortcut == "" {
+		return shortcut
+	}
+	keys := FormatHotkeyLabels(shortcut)
+	if len(keys) == 0 {
+		return shortcut
+	}
+	var chord []string
+	for _, modifier := range []string{"Ctrl", "Option", "Shift", "Cmd"} {
+		if slices.Contains(keys[:len(keys)-1], modifier) {
+			chord = append(chord, platformKeycapLabel(modifier))
+		}
+	}
+	// Keep side-specific modifiers and multi-word keys readable.
+	last := platformKeycapLabel(keys[len(keys)-1])
+	if strings.Contains(last, " ") || len(chord) != len(keys)-1 {
+		return shortcut
+	}
+	return strings.Join(chord, "") + last
+}
 
 // FormatHotkeyLabels applies platform labels while keeping each physical key separate.
 func FormatHotkeyLabels(hotkey string) []string {

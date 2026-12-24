@@ -11,6 +11,40 @@ import (
 	"wox/util"
 )
 
+// A fitting list label keeps the full accessible path without creating a hover target.
+func TestListSubtitlePreservesFullPath(t *testing.T) {
+	const path = "/tmp/report.pdf"
+	app := bindTestApp(&App{})
+	result := plugin.QueryResult{Id: "file", Title: "report.pdf", SubTitle: path, ListSubTitle: "/tmp/"}
+	app.resultList.publishRows("query", []queryResult{fromCoreQueryResult(result.ToUI())})
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return app.buildResults(viewSnapshot{results: app.resultList.results, selected: -1}, 700, 80, 1, 0)
+	})
+	defer host.Dispose()
+	host.AttachServices(formTableHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 700, Height: 80}, Scale: 1})
+	found := false
+	for _, node := range host.Snapshot().Tree.Nodes {
+		switch node.AutomationID {
+		case "result-subtitle-file":
+			t.Fatal("a fitting parent directory should not have a tooltip")
+		case "launcher.result.file":
+			found = true
+			if node.Description != path {
+				t.Fatalf("accessible path = %q, want %q", node.Description, path)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing file result")
+	}
+	title := "Renamed"
+	changes := app.resultList.applyUpdate(0, plugin.UpdatableResult{Title: &title}, nil)
+	if !changes.subtitle || app.resultList.results[0].listSubTitle != "" || app.resultList.results[0].SubTitle != path {
+		t.Fatal("title update did not restore the full subtitle")
+	}
+}
+
 func TestUpdateResultRejectsObsoleteQueryScope(t *testing.T) {
 	cases := []struct {
 		name       string

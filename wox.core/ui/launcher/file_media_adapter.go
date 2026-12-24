@@ -1,14 +1,10 @@
 package launcher
 
 import (
-	"path/filepath"
-
 	"wox/common/icons"
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
-	"wox/util"
-	"wox/util/shell"
 )
 
 // Resolve images at the display scale, while the view lays out logical units.
@@ -21,9 +17,6 @@ func (a *App) buildFileMedia(file filePreviewContent, palette uiPalette, width, 
 		return previewview.PreviewLoading(width, height, theme.PreviewText)
 	}
 	tr := a.language.translate
-	if s.failed {
-		return a.unavailableFilePreview(s.path, tr("i18n:ui_file_preview_unavailable"), palette, width, height)
-	}
 	icon := func(name string) *woxui.Image {
 		return a.imageForTint(fromCoreImage(icons.Get(name)), &theme.PreviewText, physicalImageSize(20, imageScale*theme.Controls.Scaled(1)))
 	}
@@ -62,25 +55,4 @@ func (a *App) buildFileMedia(file filePreviewContent, palette uiPalette, width, 
 		props.OnToggle = func() { c.togglePlayback(s) }
 	}
 	return previewview.FileMedia(props)
-}
-
-// Offer an explicit handoff only for the selected local file. Missing system
-// decoders and Office handlers never trigger a network or browser fallback.
-func (a *App) unavailableFilePreview(path, message string, palette uiPalette, width, height float32) woxwidget.Widget {
-	theme := palette.componentTheme()
-	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
-	return previewview.LargeFilePreviewView(previewview.LargeFilePreviewProps{
-		Width: width, Height: height, Theme: theme, Message: message, Action: a.language.translate("i18n:plugin_file_open"),
-		OnLoad: func() {
-			if !a.filePreview.isSelected(path) || !filepath.IsAbs(path) {
-				return
-			}
-			ctx := a.lifecycleCtx
-			util.Go(ctx, "open selected file", func() {
-				if err := shell.Open(path); err != nil {
-					util.GetLogger().Warn(ctx, "default file opener failed")
-				}
-			})
-		},
-	})
 }

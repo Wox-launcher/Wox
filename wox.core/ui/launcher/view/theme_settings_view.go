@@ -505,8 +505,9 @@ func themeCatalogPreview(props ThemeSettingsProps, theme woxcomponent.Theme, wid
 	if width <= 0 || height <= 0 {
 		return woxwidget.Container{Width: max(float32(0), width), Height: max(float32(0), height)}
 	}
+	theme.Controls.DensityScale = props.Theme.DensityScale
 	return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0, Child: woxcomponent.WoxLauncherDemo(woxcomponent.LauncherDemoProps{
-		Width: width, Height: height, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
+		Width: width, Height: height, Window: props.Window, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
 		Query: props.PreviewTitle, Results: themeCatalogDemoResults(props, theme), ShowQuery: true, ShowToolbar: true,
 		PrimaryAction: props.PreviewOpenLabel, ActionCopy: props.PreviewOpenLabel, ActionMore: props.PreviewMoreLabel,
 		QueryFontSize: props.Theme.Scaled(themeCatalogDemoQueryFontSize), ResultTitleFontSize: props.Theme.Scaled(themeCatalogDemoTitleFontSize), ResultSubtitleFontSize: props.Theme.Scaled(themeCatalogDemoSubtitleFontSize),
@@ -620,15 +621,15 @@ func themeCatalogToolbar(props ThemeSettingsProps, theme woxcomponent.Theme, wid
 	const horizontalPadding = float32(10)
 	labelStyle := woxui.TextStyle{Size: props.Theme.Scaled(14)}
 	keycap, _ := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-		Theme: &theme, Toolbar: true, Primary: true, Labels: []string{"Enter"}, Foreground: theme.ToolbarText, Background: theme.ToolbarBackground,
-		Border: theme.ToolbarText, FontSize: woxcomponent.TailFontSize, Window: props.Window,
+		Theme: &theme, Toolbar: true, Primary: true, Labels: []string{"Enter"}, PlatformSymbols: true, Foreground: theme.ToolbarText, Background: theme.ToolbarBackground,
+		Compact: true, DensityScale: props.Theme.DensityScale, Window: props.Window,
 	})
 	labelColor := theme.ToolbarText
 	if theme.ToolbarPrimaryFontColor != nil {
 		labelColor = *theme.ToolbarPrimaryFontColor
 	}
 
-	action := woxwidget.Container{Height: 28, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+	action := woxwidget.Container{Height: 28, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		woxwidget.Text{Value: props.PreviewOpenLabel, Style: labelStyle, Color: labelColor},
 		keycap,
 	}}}

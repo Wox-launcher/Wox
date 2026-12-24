@@ -11,6 +11,50 @@ import (
 // GlanceBoundaryKey identifies the retained launcher Glance accessory.
 const GlanceBoundaryKey woxwidget.Key = "query-glance-boundary"
 
+const (
+	GlanceIconSize = float32(14)
+	glanceIconGap  = float32(5)
+	glancePadding  = float32(8)
+)
+
+// GlanceWidth rounds the same logical slots as the view and leaves room for text overhang.
+func GlanceWidth(textWidth float32, hasIcon bool, densityScale float32) float32 {
+	width := textWidth + 2*scaledLauncherSize(glancePadding, densityScale) + scaledLauncherSize(4, densityScale)
+	if hasIcon {
+		width += scaledLauncherSize(GlanceIconSize, densityScale) + scaledLauncherSize(glanceIconGap, densityScale)
+	}
+	return min(scaledLauncherSize(192, densityScale), max(scaledLauncherSize(44, densityScale), width))
+}
+
+// MeasureGlanceWidth reserves space for the same single line that the accessory paints.
+func MeasureGlanceWidth(measurer woxwidget.TextMeasurer, text string, hasIcon bool, densityScale float32) float32 {
+	label := glanceLabel(text, densityScale)
+	metrics, _ := measurer.MeasureText(label.Value, label.Style)
+	return GlanceWidth(metrics.Size.Width, hasIcon, densityScale)
+}
+
+// glanceLabel keeps short values intrinsic and ellipsizes long ones at a grapheme boundary.
+func glanceLabel(text string, densityScale float32) woxwidget.TextBlock {
+	return woxwidget.TextBlock{
+		Value: strings.Join(strings.Fields(text), " "), Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.GlanceFontSize, densityScale)},
+		MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, LineHeight: scaledLauncherSize(18, densityScale), AlignmentY: .5,
+	}
+}
+
+// glanceContent lets the label use exactly the width left by the icon and insets,
+// including when the host allocates less space than the requested width.
+func glanceContent(label woxwidget.TextBlock, icon woxwidget.Widget, width, densityScale float32, alignment woxwidget.MainAxisAlignment) woxwidget.Container {
+	padding := scaledLauncherSize(glancePadding, densityScale)
+	return woxwidget.Container{
+		Width: width, Height: scaledLauncherSize(30, densityScale), Radius: scaledLauncherSize(5, densityScale),
+		Padding: woxwidget.Insets{Left: padding, Right: padding},
+		Child: woxwidget.Align{Vertical: .5, Child: woxwidget.Flex{
+			Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(glanceIconGap, densityScale), MainAxisAlignment: alignment,
+			CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{icon, woxwidget.Flexible{Child: label}},
+		}},
+	}
+}
+
 // GlanceProps contains the display state and actions for the query-box glance accessory.
 type GlanceProps struct {
 	Text         string
@@ -59,25 +103,19 @@ func (s *glanceViewState) DidUpdateWidget(_ woxwidget.StateContext, _, _ any) {}
 // Build composes immutable glance content with locally owned hover state.
 func (s *glanceViewState) Build(context woxwidget.StateContext, widget any) woxwidget.Widget {
 	props := widget.(GlanceProps)
-	iconSize := scaledLauncherSize(16, props.DensityScale)
-	height := scaledLauncherSize(30, props.DensityScale)
-	horizontalPadding := scaledLauncherSize(8, props.DensityScale)
-	gap := scaledLauncherSize(5, props.DensityScale)
-	children := make([]woxwidget.Widget, 0, 2)
-	contentWidth := max(float32(0), props.Width-horizontalPadding*2)
-	textWidth := contentWidth
-	foreground, background := props.Theme.GlanceColors(s.hovered)
+	var icon woxwidget.Widget
 	if props.Icon != nil {
-		children = append(children, woxwidget.Image{Source: props.Icon, Width: iconSize, Height: iconSize})
-		textWidth -= iconSize + gap
+		size := scaledLauncherSize(GlanceIconSize, props.DensityScale)
+		icon = woxwidget.Image{Source: props.Icon, Width: size, Height: size, Fit: woxwidget.ImageFitContain}
 	}
-	text := strings.TrimSpace(props.Text)
-	children = append(children, woxwidget.Container{Width: max(scaledLauncherSize(20, props.DensityScale), textWidth), Child: woxwidget.Text{
-		Value: compactViewText(text, 22), Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.GlanceFontSize, props.DensityScale)}, Color: foreground,
-	}})
+	label := glanceLabel(props.Text, props.DensityScale)
+	foreground, background := props.Theme.GlanceColors(s.hovered)
+	label.Color = foreground
+	content := glanceContent(label, icon, props.Width, props.DensityScale, woxwidget.MainAxisStart)
+	content.Color = background
 	tooltip := strings.TrimSpace(props.Tooltip)
 	if tooltip == "" {
-		tooltip = text
+		tooltip = strings.TrimSpace(props.Text)
 	}
 	return woxwidget.Gesture{ID: "query-glance", OnTap: props.OnTap, OnHoverAt: func(inside bool, bounds woxui.Rect) {
 		if inside != s.hovered {
@@ -86,22 +124,8 @@ func (s *glanceViewState) Build(context woxwidget.StateContext, widget any) woxw
 		if props.OnHover != nil {
 			props.OnHover(inside, tooltip, bounds)
 		}
-	}, Child: woxwidget.Container{
-		Width: props.Width, Height: height, Radius: scaledLauncherSize(5, props.DensityScale), Color: background, Padding: woxwidget.Insets{Left: horizontalPadding, Right: horizontalPadding},
-		Child: woxwidget.Align{Width: contentWidth, Height: height, Vertical: 0.5, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
-		}},
-	}}
+	}, Child: content}
 }
 
 // Dispose releases no resources because tooltip ownership remains with the launcher.
 func (s *glanceViewState) Dispose() {}
-
-func compactViewText(value string, maxRunes int) string {
-	value = strings.Join(strings.Fields(value), " ")
-	runes := []rune(value)
-	if len(runes) <= maxRunes {
-		return value
-	}
-	return string(runes[:max(0, maxRunes-1)]) + "…"
-}

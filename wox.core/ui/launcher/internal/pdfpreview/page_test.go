@@ -5,9 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -46,12 +44,8 @@ func testDocument(t *testing.T) string {
 }
 
 func TestPDFPageRendering(t *testing.T) {
-	if runtime.GOOS == "linux" {
-		for _, tool := range []string{"pdfinfo", "pdftoppm"} {
-			if _, err := exec.LookPath(tool); err != nil {
-				t.Skip("Poppler utilities unavailable")
-			}
-		}
+	if !Available() {
+		t.Skip("Poppler utilities unavailable")
 	}
 	file := testDocument(t)
 	for _, index := range []int{1, 2, 1} {

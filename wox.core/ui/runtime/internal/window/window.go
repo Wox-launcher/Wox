@@ -663,12 +663,7 @@ func (w *Window) MeasureText(text string, style TextStyle) (TextMetrics, error) 
 	if style.Size <= 0 {
 		return TextMetrics{}, errors.New("text size must be positive")
 	}
-	if style.Weight != FontWeightRegular && style.Weight != FontWeightSemibold {
-		style.Weight = FontWeightRegular
-	}
-	if style.Family != FontFamilyUI && style.Family != FontFamilyMonospace {
-		style.Family = FontFamilyUI
-	}
+	style.normalizeFont()
 	key := textMetricsCacheKey{text: text, size: style.Size, weight: style.Weight, family: w.currentFontFamily(), kind: style.Family, italic: style.Italic}
 	if metrics, ok := globalTextMetricsCache.get(key); ok {
 		return metrics, nil

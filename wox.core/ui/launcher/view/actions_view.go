@@ -29,10 +29,11 @@ const (
 	// The adapter rasterizes at the same scaled size so the panel never resamples.
 	ActionIconSize = 22
 	// ActionBrandIconSize is slightly smaller so filled community marks match stroke verbs.
-	ActionBrandIconSize = 18
-	ActionTailIconSize  = 18
-	// actionIconSlotPadding is the leading gutter around the glyph (5 left + 10 right).
-	actionIconSlotPadding = 15
+	ActionBrandIconSize   = 18
+	ActionTailIconSize    = 18
+	actionIconLeft        = 5
+	actionIconRight       = 10
+	actionIconSlotPadding = actionIconLeft + actionIconRight
 )
 
 // ActionItemKind distinguishes selectable actions from non-interactive group chrome.
@@ -118,26 +119,26 @@ func ActionPanelListHeight(items []ActionItem) float32 {
 
 // ActionsProps contains the action panel state and callbacks.
 type ActionsProps struct {
-	Revision              uint64
-	ResultsRevision       uint64
-	ToolbarRevision       uint64
-	Window                *woxui.Window
-	WindowWidth           float32
-	WindowHeight          float32
-	QueryHeight           float32
-	ToolbarHeight         float32
-	DensityScale          float32
-	Theme                 woxcomponent.Theme
-	ActionHeader          woxui.Color
-	ActionQueryBackground woxui.Color
-	ActionQueryText       woxui.Color
-	ResultTail            woxui.Color
-	SelectedTail          woxui.Color
-	ActionQueryRadius     float32
-	ActionPadding         woxwidget.Insets
-	BottomOffset          float32
-	HeaderLabel           string
-	NoMatchesLabel        string
+	Revision          uint64
+	ResultsRevision   uint64
+	ToolbarRevision   uint64
+	Window            *woxui.Window
+	WindowWidth       float32
+	WindowHeight      float32
+	QueryHeight       float32
+	ToolbarHeight     float32
+	DensityScale      float32
+	Theme             woxcomponent.Theme
+	ActionHeader      woxui.Color
+	ActionQueryText   woxui.Color
+	ResultTail        woxui.Color
+	SelectedTail      woxui.Color
+	ActionQueryRadius float32
+	ActionPadding     woxwidget.Insets
+	BottomOffset      float32
+	HeaderLabel       string
+	NoMatchesLabel    string
+	FilterHint        string
 	// ListHeightLimit is the unfiltered list budget; zero leaves sizing unconstrained.
 	ListHeightLimit float32
 	Items           []ActionItem
@@ -151,7 +152,7 @@ type ActionsProps struct {
 
 // Equal compares every render dependency for the floating action panel.
 func (p ActionsProps) Equal(other ActionsProps) bool {
-	if p.ListHeightLimit != other.ListHeightLimit || p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryBackground != other.ActionQueryBackground || p.ActionQueryText != other.ActionQueryText || p.ResultTail != other.ResultTail || p.SelectedTail != other.SelectedTail || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
+	if p.ListHeightLimit != other.ListHeightLimit || p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryText != other.ActionQueryText || p.ResultTail != other.ResultTail || p.SelectedTail != other.SelectedTail || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.FilterHint != other.FilterHint || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
 		return false
 	}
 	for index := range p.Items {
@@ -257,10 +258,19 @@ func actionPanelGeometry(props ActionsProps) (panelWidth, innerWidth, panelHeigh
 func buildActionsView(context woxwidget.StateContext, props ActionsProps, scrollController *woxwidget.ScrollController) woxwidget.Widget {
 	panelWidth, innerWidth, panelHeight, listHeight := actionPanelGeometry(props)
 	actionTitleFontSize := scaledLauncherSize(woxcomponent.ActionTitleFontSize, props.DensityScale)
-	actionHeaderFontSize := scaledLauncherSize(woxcomponent.ActionHeaderFontSize, props.DensityScale)
+	iconSize := scaledLauncherSize(ActionIconSize, props.DensityScale)
+	iconSlotWidth := iconSize + actionIconSlotPadding
 	actionFilterFontSize := scaledLauncherSize(woxcomponent.ActionFilterFontSize, props.DensityScale)
 	emptyFontSize := scaledLauncherSize(woxcomponent.ListEmptyFontSize, props.DensityScale)
 	headerLineHeight := scaledLauncherSize(ActionHeaderHeight, props.DensityScale)
+	header := func(label string) woxwidget.TextBlock {
+		style := woxcomponent.ActionHeaderStyle(label)
+		style.Size = scaledLauncherSize(style.Size, props.DensityScale)
+		return woxwidget.TextBlock{
+			Value: label, Width: innerWidth, Height: headerLineHeight, LineHeight: headerLineHeight, MaxLines: 1, AlignmentY: 0.5,
+			Style: style, Color: props.ActionHeader,
+		}
+	}
 	rows := make([]woxwidget.Widget, 0, max(1, len(props.Items)))
 	for _, item := range props.Items {
 		if item.Kind == ActionItemKindSeparator {
@@ -268,13 +278,9 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			continue
 		}
 		if item.Kind == ActionItemKindGroupHeader {
-			headerHeight := ActionItemHeight(item)
+			// Keep the label closer to its own rows without changing the scroll extent.
 			rows = append(rows, woxwidget.Align{
-				Width: innerWidth, Height: headerHeight, Vertical: 0.5,
-				Child: woxwidget.TextBlock{
-					Value: item.Label, Width: innerWidth, Height: headerLineHeight, LineHeight: headerLineHeight, MaxLines: 1, AlignmentY: 0.5,
-					Style: woxui.TextStyle{Size: actionHeaderFontSize}, Color: props.ActionHeader,
-				},
+				Width: innerWidth, Height: ActionItemHeight(item), Vertical: 0.8, Child: header(item.Label),
 			})
 			continue
 		}
@@ -289,12 +295,10 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		if selected && item.SelectedIcon != nil {
 			iconSource = item.SelectedIcon
 		}
-		iconSize := scaledLauncherSize(ActionIconSize, props.DensityScale)
 		glyphSize := iconSize
 		if item.IconSize > 0 {
 			glyphSize = scaledLauncherSize(item.IconSize, props.DensityScale)
 		}
-		iconSlotWidth := iconSize + actionIconSlotPadding
 		var icon woxwidget.Widget = woxwidget.Painter{Width: iconSize, Height: iconSize}
 		if iconSource != nil {
 			image := woxwidget.Image{Source: iconSource, Width: glyphSize, Height: glyphSize}
@@ -337,9 +341,9 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 				chipBackground = props.Theme.ActionSelected
 			}
 			chip, chipWidth := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-				Theme: &props.Theme, Selected: selected,
+				Theme: &props.Theme, Selected: selected, PlatformSymbols: true,
 				Labels: item.HotkeyLabels, Foreground: tailColor, Background: chipBackground,
-				FontSize: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale), Window: props.Window,
+				DensityScale: props.DensityScale, Window: props.Window,
 			})
 			hotkeyWidth := chipWidth + 15
 			trailingWidth += hotkeyWidth
@@ -381,7 +385,7 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			Child: woxwidget.Container{Width: innerWidth, Height: ActionRowHeight, Radius: props.Theme.ActionItemRadius, Color: background, Child: woxwidget.Flex{
 				Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 					woxwidget.Align{Width: iconSlotWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.Container{
-						Width: iconSlotWidth, Padding: woxwidget.Insets{Left: 5, Right: 10}, Child: icon,
+						Width: iconSlotWidth, Padding: woxwidget.Insets{Left: actionIconLeft, Right: actionIconRight}, Child: icon,
 					}},
 					woxwidget.Align{Width: labelWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.TextBlock{
 						Value: item.Label, Width: labelWidth, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5,
@@ -408,12 +412,10 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		})
 	}
 	if len(rows) == 0 {
-		rows = append(rows, woxwidget.Align{Width: innerWidth, Height: ActionRowHeight, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				woxcomponent.SearchGlyph(scaledLauncherSize(18, props.DensityScale), props.ActionHeader),
-				woxwidget.Text{Value: props.NoMatchesLabel, Style: woxui.TextStyle{Size: emptyFontSize}, Color: props.ActionHeader},
-			},
-		}})
+		rows = append(rows, woxwidget.Align{
+			Width: innerWidth, Height: ActionRowHeight, Horizontal: 0.5, Vertical: 0.5,
+			Child: woxwidget.Text{Value: props.NoMatchesLabel, Style: woxui.TextStyle{Size: emptyFontSize}, Color: props.ActionHeader},
+		})
 	}
 	var keepVisible *woxwidget.ScrollRange
 	offset := float32(0)
@@ -435,17 +437,17 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		ContentHeight: max(float32(ActionRowHeight), offset),
 		Content:       woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}, Theme: props.Theme.Controls, ThumbColor: props.ActionHeader,
 	})
+	searchTheme := props.Theme.Controls
+	searchTheme.TextSecondary = woxcomponent.ActionSearchHintColor(props.ActionHeader)
 	search := actionSearchBoundary(actionSearchProps{
 		Width: innerWidth, Height: 40, Radius: props.ActionQueryRadius,
-		Padding: woxwidget.Insets{Left: 8, Top: 10, Right: 8, Bottom: 8}, Background: props.ActionQueryBackground,
+		Padding: woxwidget.Insets{Left: iconSlotWidth, Top: 9, Right: 8, Bottom: 9}, Background: props.Theme.ActionQueryBackground,
+		IconSize: scaledLauncherSize(16, props.DensityScale), Hint: props.FilterHint,
 		Style: woxui.TextStyle{Size: actionFilterFontSize}, TextColor: props.ActionQueryText, Filter: props.Filter,
-		Window: props.Window, Theme: props.Theme, OnChanged: props.OnFilterChanged, OnKey: props.OnFilterKey,
+		Window: props.Window, Theme: searchTheme, OnChanged: props.OnFilterChanged, OnKey: props.OnFilterKey,
 	})
 	content := woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Align{Width: innerWidth, Height: ActionHeaderHeight, Vertical: 0.5, Child: woxwidget.TextBlock{
-			Value: props.HeaderLabel, Width: innerWidth, Height: headerLineHeight, LineHeight: headerLineHeight, MaxLines: 1, AlignmentY: 0.5,
-			Style: woxui.TextStyle{Size: actionHeaderFontSize}, Color: props.ActionHeader,
-		}},
+		woxwidget.Align{Width: innerWidth, Height: ActionHeaderHeight, Vertical: 0.5, Child: header(props.HeaderLabel)},
 		woxwidget.Container{Width: innerWidth, Height: ActionHeaderGap},
 		actionList,
 		woxwidget.Container{Width: innerWidth, Height: ActionSearchHeight, Padding: woxwidget.Insets{Top: 6}, Child: search},
@@ -477,15 +479,17 @@ type actionSearchProps struct {
 	Style      woxui.TextStyle
 	TextColor  woxui.Color
 	Filter     string
+	Hint       string
+	IconSize   float32
 	Window     *woxui.Window
-	Theme      woxcomponent.Theme
+	Theme      woxcomponent.ControlTheme
 	OnChanged  func(string)              `boundary:"stable"`
 	OnKey      func(woxui.KeyEvent) bool `boundary:"stable"`
 }
 
 // Equal compares every render dependency for the retained action filter.
 func (p actionSearchProps) Equal(other actionSearchProps) bool {
-	return p.Width == other.Width && p.Height == other.Height && p.Radius == other.Radius && p.Padding == other.Padding && p.Background == other.Background && p.Style == other.Style && p.TextColor == other.TextColor && p.Filter == other.Filter && p.Window == other.Window && p.Theme == other.Theme
+	return p.Width == other.Width && p.Height == other.Height && p.Radius == other.Radius && p.Padding == other.Padding && p.Background == other.Background && p.Style == other.Style && p.TextColor == other.TextColor && p.Filter == other.Filter && p.Hint == other.Hint && p.IconSize == other.IconSize && p.Window == other.Window && p.Theme == other.Theme
 }
 
 // actionSearchBoundary retains the action filter so caret blinks and text-field
@@ -494,12 +498,20 @@ func actionSearchBoundary(props actionSearchProps) woxwidget.Widget {
 	return woxwidget.Boundary[actionSearchProps]{
 		Key: "launcher-actions-search-boundary", Label: "actions:search", Props: props,
 		Build: func(props actionSearchProps) woxwidget.Widget {
-			return woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
-				ID: "action-search", Label: "Filter actions", Width: props.Width, Height: props.Height, Radius: props.Radius,
+			field := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
+				ID: "action-search", Label: props.Hint, Hint: props.Hint, Width: props.Width, Height: props.Height, Radius: props.Radius,
 				Padding: props.Padding, Background: props.Background, Style: props.Style, TextColor: props.TextColor,
 				Value: props.Filter, Focused: true, Autofocus: true, DisableHover: true, MaxLines: 1,
-				Window: props.Window, Theme: props.Theme.Controls, OnChanged: props.OnChanged, OnKey: props.OnKey,
+				Window: props.Window, Theme: props.Theme, OnChanged: props.OnChanged, OnKey: props.OnKey,
 			})
+			// A non-interactive overlay keeps the entire search slot clickable.
+			return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: []woxwidget.StackChild{
+				{Child: field},
+				{Left: actionIconLeft, Child: woxwidget.Align{
+					Width: props.Padding.Left - actionIconSlotPadding, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
+					Child: woxcomponent.SearchGlyph(props.IconSize, props.Theme.TextSecondary),
+				}},
+			}}
 		},
 	}
 }

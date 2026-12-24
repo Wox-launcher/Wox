@@ -20,7 +20,7 @@ func inspectFolderPreview(path string, info os.FileInfo) filePreviewContent {
 	folder.Path = path
 	folder.Modified = info.ModTime()
 	return filePreviewContent{
-		Kind:      "folder",
+		Kind:      filePreviewFolder,
 		Path:      path,
 		Modified:  info.ModTime(),
 		TypeLabel: "Folder",

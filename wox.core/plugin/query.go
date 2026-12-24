@@ -327,7 +327,9 @@ type QueryResult struct {
 	Title string
 	// SubTitle support i18n
 	SubTitle string
-	Icon     common.WoxImage
+	// ListSubTitle lets built-in results shorten the list label while preserving SubTitle for lookup and hover.
+	ListSubTitle string `json:"-"`
+	Icon         common.WoxImage
 	// IconShowContainer opts into a theme-aware rounded icon background and border.
 	IconShowContainer bool
 	Preview           WoxPreview
@@ -566,6 +568,7 @@ func (q *QueryResult) ToUI() QueryResultUI {
 		Id:                   q.Id,
 		Title:                q.Title,
 		SubTitle:             q.SubTitle,
+		ListSubTitle:         q.ListSubTitle,
 		Icon:                 q.Icon,
 		IconShowContainer:    q.IconShowContainer,
 		Preview:              q.Preview,
@@ -602,6 +605,7 @@ type QueryResultUI struct {
 	Id                   string
 	Title                string
 	SubTitle             string
+	ListSubTitle         string `json:"-"`
 	Icon                 common.WoxImage
 	IconShowContainer    bool
 	Preview              WoxPreview

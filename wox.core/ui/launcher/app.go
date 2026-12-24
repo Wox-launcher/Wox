@@ -208,6 +208,7 @@ type queryResult struct {
 	SkipDefaultSelection bool                 `json:"SkipDefaultSelection"`
 	Revision             uint64               `json:"-"`
 	score, groupScore    int64
+	listSubTitle         string
 	localShellRow        bool
 }
 

@@ -1,14 +1,17 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	widgetmodel "wox/common/widget"
+	"wox/i18n"
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 	"wox/ui/woxview"
+	"wox/util"
 )
 
 type widgetClockFormat uint8
@@ -25,6 +28,7 @@ type widgetClockProps struct {
 	color       ui.Color
 	format      widgetClockFormat
 	theme       component.ControlTheme
+	ageHint     func(string, widget.Widget) widget.Widget
 }
 type widgetClockState struct{ timer *time.Timer }
 
@@ -61,11 +65,12 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 	elapsed, ms := c.Reading(now)
 	if p.format == widgetClockAge {
 		age := time.Duration(elapsed) * time.Millisecond
-		label := snapshotAgeText(age.Truncate(time.Minute))
+		label, hint := widgetUpdateAge(age, c.ObservedAtMs)
 		s.wakeAfter(ctx, nextWidgetAgeChange(age))
-		return widget.Semantics{Role: ui.AccessibilityRoleText, Label: label, Child: widget.TextBlock{
+		return p.ageHint(hint, widget.Semantics{Role: ui.AccessibilityRoleText, Label: label, Description: hint, Child: widget.TextBlock{
+			LineHeight: p.theme.Scaled(widgetCardHeaderHeight), AlignmentY: .5,
 			Value: label, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true, Color: p.color, Style: ui.TextStyle{Size: p.size},
-		}}
+		}})
 	}
 	seconds := ms / 1000
 	if c.Countdown && ms%1000 != 0 {
@@ -112,6 +117,30 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 		return widget.Flex{Axis: widget.Vertical, Gap: p.theme.Scaled(2), Children: []widget.Widget{cardText(label, p.width, p.size, p.color), track}}
 	}
 	return cardText(label, p.width, p.size, color)
+}
+
+// Keep the compact heading and its full tooltip on the same clock tick.
+func widgetUpdateAge(age time.Duration, updatedAtMs int64) (label, hint string) {
+	ctx := context.Background()
+	lang := i18n.GetI18nManager()
+	exact := util.FormatTimestamp(updatedAtMs)
+	format := func(count time.Duration, compact, one, many string) (string, string) {
+		label := fmt.Sprintf(lang.TranslateWox(ctx, compact), count)
+		if count == 1 {
+			return label, fmt.Sprintf(lang.TranslateWox(ctx, one), exact)
+		}
+		return label, fmt.Sprintf(lang.TranslateWox(ctx, many), count, exact)
+	}
+	switch {
+	case age < time.Minute:
+		return lang.TranslateWox(ctx, "i18n:ui_widget_age_now"), fmt.Sprintf(lang.TranslateWox(ctx, "i18n:ui_widget_updated_now"), exact)
+	case age < time.Hour:
+		return format(age/time.Minute, "i18n:ui_widget_age_minutes", "i18n:ui_widget_updated_minute", "i18n:ui_widget_updated_minutes")
+	case age < 24*time.Hour:
+		return format(age/time.Hour, "i18n:ui_widget_age_hours", "i18n:ui_widget_updated_hour", "i18n:ui_widget_updated_hours")
+	default:
+		return format(age/(24*time.Hour), "i18n:ui_widget_age_days", "i18n:ui_widget_updated_day", "i18n:ui_widget_updated_days")
+	}
 }
 
 // Relative labels change at whole minutes, then at whole hours or days as the data ages.

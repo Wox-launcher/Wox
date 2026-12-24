@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -112,12 +113,15 @@ func RefinementToggleWidth(props RefinementsProps) float32 {
 	padding, gap, iconSize := refinementToggleHorizontalMetrics(props.DensityScale)
 	style := refinementSummaryStyle(props.DensityScale)
 	textWidth := refinementTextWidth(props.Window, props.DefaultLabel, style)
-	if len(props.SummaryLabels) > 0 {
+	if !props.Open && len(props.SummaryLabels) > 0 {
 		textWidth = float32(len(props.SummaryLabels)-1) * refinementSummarySeparatorWidth(props, style)
 		for _, label := range props.SummaryLabels {
 			textWidth += refinementTextWidth(props.Window, label, style)
 		}
 	}
+	// Round up before adding the icon and padding. Subtracting them during layout
+	// can otherwise lose a float32 fraction and trigger ellipsis on an exact fit.
+	textWidth = float32(math.Ceil(float64(textWidth)))
 	return min(scaledLauncherSize(192, props.DensityScale), textWidth+padding.Left+padding.Right+gap+iconSize)
 }
 
@@ -225,7 +229,7 @@ func (s *refinementToggleState) Build(ctx woxwidget.StateContext, widget any) wo
 }
 
 func refinementSummaryStyle(scale float32) woxui.TextStyle {
-	return woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, scale), Weight: woxui.FontWeightSemibold}
+	return woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, scale), Weight: woxui.FontWeightMedium}
 }
 
 func refinementSummarySeparatorWidth(props RefinementsProps, style woxui.TextStyle) float32 {
@@ -236,11 +240,11 @@ func refinementSummarySeparatorWidth(props RefinementsProps, style woxui.TextSty
 func refinementSummaryView(props RefinementsProps, color woxui.Color, height float32) woxwidget.Widget {
 	style := refinementSummaryStyle(props.DensityScale)
 	text := woxwidget.TextBlock{Height: height, LineHeight: height, MaxLines: 1, HardEllipsis: true, AlignmentY: 0.5, Style: style, Color: color}
-	switch len(props.SummaryLabels) {
-	case 0:
+	switch {
+	case props.Open || len(props.SummaryLabels) == 0:
 		text.Value = props.DefaultLabel
 		return text
-	case 1:
+	case len(props.SummaryLabels) == 1:
 		text.Value = props.SummaryLabels[0]
 		return text
 	}
@@ -265,7 +269,7 @@ func refinementSummaryView(props RefinementsProps, color woxui.Color, height flo
 			}
 		}
 		labelBudget := max(0, size.Width-float32(len(labels)-1)*separatorWidth)
-		limit := refinementSummaryLabelLimit(widths, labelBudget)
+		limit := refinementLabelLimit(widths, labelBudget)
 		children := make([]woxwidget.Widget, 0, 2*len(labels)-1)
 		for i, label := range labels {
 			if i > 0 {
@@ -284,8 +288,8 @@ func refinementSummaryView(props RefinementsProps, color woxui.Color, height flo
 	}}
 }
 
-// refinementSummaryLabelLimit shares width among long values after reserving space for short ones.
-func refinementSummaryLabelLimit(widths []float32, budget float32) float32 {
+// refinementLabelLimit shares width among long values after reserving space for short ones.
+func refinementLabelLimit(widths []float32, budget float32) float32 {
 	sorted := slices.Clone(widths)
 	slices.Sort(sorted)
 	for i, width := range sorted {
@@ -300,70 +304,65 @@ func refinementSummaryLabelLimit(widths []float32, budget float32) float32 {
 
 // RefinementsView builds the expanded horizontal controls.
 func RefinementsView(props RefinementsProps) woxwidget.Widget {
-	groupHeight := scaledLauncherSize(22, props.DensityScale)
-	controlHeight := scaledLauncherSize(26, props.DensityScale)
-	gap := scaledLauncherSize(10, props.DensityScale)
-	controls := make([]woxwidget.Widget, 0, len(props.Groups))
-	contentWidth := float32(0)
-	for _, refinement := range props.Groups {
-		if len(controls) > 0 {
-			contentWidth += gap
-		}
-		if refinement.ID != "" {
-			control, width := refinementDropdown(refinement, props, controlHeight)
-			controls = append(controls, control)
-			contentWidth += width
+	s := func(value float32) float32 { return scaledLauncherSize(value, props.DensityScale) }
+	controlHeight, gap := s(26), s(10)
+	viewportWidth := max(float32(0), props.Width-2*s(8))
+	var bookmark woxwidget.Widget
+	if props.DefaultButton != nil {
+		var width float32
+		bookmark, width = refinementDefaultButton(*props.DefaultButton, props, controlHeight, viewportWidth-gap)
+		viewportWidth = max(0, viewportWidth-width-gap)
+	}
+
+	// Reserve the pinned bookmark and fixed choices before sharing space among dropdowns.
+	controls := make([]woxwidget.Widget, len(props.Groups))
+	dropdowns := make([]refinementDropdownMetrics, len(props.Groups))
+	gaps := float32(max(0, len(props.Groups)-1)) * gap
+	available := viewportWidth - gaps
+	preferred := float32(0)
+	for i, group := range props.Groups {
+		if group.ID == "" {
+			var width float32
+			controls[i], width = refinementOptionGroup(group, props, controlHeight, true)
+			available -= width
 			continue
 		}
-		group := make([]woxwidget.Widget, 0, len(refinement.Options)+8)
-		groupWidth := float32(0)
-		if refinement.Title != "" {
-			titleStyle := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold}
-			titleWidth := refinementTextWidth(props.Window, refinement.Title, titleStyle) + scaledLauncherSize(14, props.DensityScale)
-			group = append(group, woxwidget.Container{Width: titleWidth, Height: groupHeight, Padding: woxwidget.Insets{Left: scaledLauncherSize(7, props.DensityScale), Right: scaledLauncherSize(7, props.DensityScale)}, Child: woxwidget.Align{Vertical: 0.5, Child: woxwidget.Text{
-				Value: refinement.Title, Style: woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold}, Color: refinementThemeColor(props.Theme.RefinementTitleColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.68)),
-			}}})
-			group = append(group,
-				woxwidget.Container{Width: 1, Height: scaledLauncherSize(14, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementDividerColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.13))},
-				woxwidget.Painter{Width: scaledLauncherSize(3, props.DensityScale), Height: groupHeight},
-			)
-			groupWidth += titleWidth + 1 + scaledLauncherSize(3, props.DensityScale)
-		}
-		for index, option := range refinement.Options {
-			if index > 0 {
-				gap := scaledLauncherSize(1, props.DensityScale)
-				group = append(group, woxwidget.Painter{Width: gap, Height: groupHeight})
-				groupWidth += gap
-			}
-			optionView, optionWidth := refinementOption(option, props.Theme, props.Window, props.DensityScale)
-			group = append(group, optionView)
-			groupWidth += optionWidth
-		}
-		if refinement.Hotkey != "" {
-			hotkeyStyle := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale), Weight: woxui.FontWeightSemibold}
-			hotkeyWidth := refinementTextWidth(props.Window, refinement.Hotkey, hotkeyStyle)
-			leadingGap := scaledLauncherSize(7, props.DensityScale)
-			trailingGap := scaledLauncherSize(4, props.DensityScale)
-			group = append(group,
-				woxwidget.Painter{Width: leadingGap, Height: groupHeight},
-				woxwidget.Container{Width: 1, Height: scaledLauncherSize(14, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementDividerColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.11))},
-				woxwidget.Painter{Width: leadingGap, Height: groupHeight},
-				woxwidget.Text{Value: refinement.Hotkey, Style: hotkeyStyle, Color: refinementThemeColor(props.Theme.RefinementHotkeyColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.58))},
-				woxwidget.Painter{Width: trailingGap, Height: groupHeight},
-			)
-			groupWidth += leadingGap + 1 + leadingGap + hotkeyWidth + trailingGap
-		}
-		shellPadding := scaledLauncherSize(3, props.DensityScale)
-		shellWidth := groupWidth + shellPadding*2
-		controls = append(controls, woxwidget.Container{
-			Width: shellWidth, Height: controlHeight, Radius: scaledLauncherSize(7, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementBackgroundColor, refinementColorWithOpacity(props.Theme.ResultTitle, 0.035)),
-			BorderColor: refinementThemeColor(props.Theme.RefinementBorderColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.12)), BorderWidth: 1,
-			Padding: woxwidget.Insets{Left: shellPadding, Top: scaledLauncherSize(2, props.DensityScale), Right: shellPadding, Bottom: scaledLauncherSize(2, props.DensityScale)},
-			Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: group},
-		})
-		contentWidth += shellWidth
+		dropdowns[i] = measureRefinementDropdown(group, props)
+		preferred += dropdowns[i].width
 	}
-	viewportWidth := max(float32(0), props.Width-scaledLauncherSize(16, props.DensityScale))
+	// Drop shortcut hints before shortening values. Bindings and spoken labels stay intact.
+	if preferred > available {
+		available = viewportWidth - gaps
+		for i, group := range props.Groups {
+			if group.ID == "" {
+				var width float32
+				controls[i], width = refinementOptionGroup(group, props, controlHeight, false)
+				available -= width
+			} else {
+				dropdowns[i].width = max(s(refinementDropdownMinWidth), dropdowns[i].labelWidth+dropdowns[i].chrome)
+				dropdowns[i].hotkeyWidth = 0
+			}
+		}
+	}
+	var widths []float32
+	for _, m := range dropdowns {
+		if m.width > 0 {
+			widths = append(widths, m.width)
+		}
+	}
+	contentWidth := viewportWidth - available
+	if len(widths) > 0 {
+		// When groups cannot fit comfortably, scroll whole controls instead of collapsing them.
+		minWidth := min(s(refinementDropdownMinWidth), max(s(80), viewportWidth))
+		limit := max(minWidth, refinementLabelLimit(widths, available))
+		for i, m := range dropdowns {
+			if m.width > 0 {
+				m.width = min(m.width, limit)
+				controls[i] = refinementDropdown(props.Groups[i], props, controlHeight, m)
+				contentWidth += m.width
+			}
+		}
+	}
 	var keepVisible woxwidget.Key
 	if props.PickerID != "" {
 		keepVisible = RefinementGroupKey(props.PickerID)
@@ -374,12 +373,68 @@ func RefinementsView(props RefinementsProps) woxwidget.Widget {
 		Content: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: controls},
 	}
 	content := woxcomponent.WoxScrollView(scroll)
-	if props.DefaultButton != nil {
+	if bookmark != nil {
 		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Expanded{Child: content}, refinementDefaultButton(*props.DefaultButton, props, controlHeight),
+			woxwidget.Expanded{Child: content}, bookmark,
 		}}
 	}
 	return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: scaledLauncherSize(8, props.DensityScale), Top: gap, Right: scaledLauncherSize(8, props.DensityScale), Bottom: scaledLauncherSize(8, props.DensityScale)}, Child: content}
+}
+
+func refinementSecondaryStyle(scale float32) woxui.TextStyle {
+	return woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, scale)}
+}
+
+// refinementOptionGroup keeps segmented controls together in the scrolling strip.
+func refinementOptionGroup(refinement RefinementGroup, props RefinementsProps, controlHeight float32, showHotkey bool) (woxwidget.Widget, float32) {
+	groupHeight := scaledLauncherSize(22, props.DensityScale)
+	group := make([]woxwidget.Widget, 0, len(refinement.Options)+8)
+	groupWidth := float32(0)
+	if refinement.Title != "" {
+		titleStyle := refinementSecondaryStyle(props.DensityScale)
+		titleWidth := refinementTextWidth(props.Window, refinement.Title, titleStyle) + scaledLauncherSize(14, props.DensityScale)
+		group = append(group, woxwidget.Container{Width: titleWidth, Height: groupHeight, Padding: woxwidget.Insets{Left: scaledLauncherSize(7, props.DensityScale), Right: scaledLauncherSize(7, props.DensityScale)}, Child: woxwidget.Align{Vertical: 0.5, Child: woxwidget.Text{
+			Value: refinement.Title, Style: titleStyle, Color: refinementThemeColor(props.Theme.RefinementTitleColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.68)),
+		}}})
+		group = append(group,
+			woxwidget.Container{Width: 1, Height: scaledLauncherSize(14, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementDividerColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.13))},
+			woxwidget.Painter{Width: scaledLauncherSize(3, props.DensityScale), Height: groupHeight},
+		)
+		groupWidth += titleWidth + 1 + scaledLauncherSize(3, props.DensityScale)
+	}
+	for index, option := range refinement.Options {
+		if index > 0 {
+			gap := scaledLauncherSize(1, props.DensityScale)
+			group = append(group, woxwidget.Painter{Width: gap, Height: groupHeight})
+			groupWidth += gap
+		}
+		optionView, optionWidth := refinementOption(option, props.Theme, props.Window, props.DensityScale)
+		group = append(group, optionView)
+		groupWidth += optionWidth
+	}
+	if showHotkey && refinement.Hotkey != "" {
+		hotkey := woxcomponent.InlineHotkeyLabel(refinement.Hotkey)
+		hotkeyStyle := refinementSecondaryStyle(props.DensityScale)
+		hotkeyWidth := refinementTextWidth(props.Window, hotkey, hotkeyStyle)
+		leadingGap := scaledLauncherSize(7, props.DensityScale)
+		trailingGap := scaledLauncherSize(4, props.DensityScale)
+		group = append(group,
+			woxwidget.Painter{Width: leadingGap, Height: groupHeight},
+			woxwidget.Container{Width: 1, Height: scaledLauncherSize(14, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementDividerColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.11))},
+			woxwidget.Painter{Width: leadingGap, Height: groupHeight},
+			woxwidget.Text{Value: hotkey, Style: hotkeyStyle, Color: refinementThemeColor(props.Theme.RefinementHotkeyColor, props.Theme.ResultSubtitle)},
+			woxwidget.Painter{Width: trailingGap, Height: groupHeight},
+		)
+		groupWidth += leadingGap + 1 + leadingGap + hotkeyWidth + trailingGap
+	}
+	shellPadding := scaledLauncherSize(3, props.DensityScale)
+	shellWidth := groupWidth + shellPadding*2
+	return woxwidget.Container{
+		Width: shellWidth, Height: controlHeight, Radius: scaledLauncherSize(7, props.DensityScale), Color: refinementThemeColor(props.Theme.RefinementBackgroundColor, refinementColorWithOpacity(props.Theme.ResultTitle, 0.035)),
+		BorderColor: refinementThemeColor(props.Theme.RefinementBorderColor, refinementColorWithOpacity(props.Theme.ResultSubtitle, 0.12)), BorderWidth: 1,
+		Padding: woxwidget.Insets{Left: shellPadding, Top: scaledLauncherSize(2, props.DensityScale), Right: shellPadding, Bottom: scaledLauncherSize(2, props.DensityScale)},
+		Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: group},
+	}, shellWidth
 }
 
 func refinementOption(option RefinementOption, theme woxcomponent.Theme, window *woxui.Window, densityScale float32) (woxwidget.Widget, float32) {
@@ -403,7 +458,7 @@ func refinementOption(option RefinementOption, theme woxcomponent.Theme, window 
 	if option.Count != nil {
 		label = fmt.Sprintf("%s (%d)", label, *option.Count)
 	}
-	style := woxui.TextStyle{Size: scaledLauncherSize(woxcomponent.TailFontSize, densityScale), Weight: woxui.FontWeightSemibold}
+	style := refinementSummaryStyle(densityScale)
 	contentWidth := refinementTextWidth(window, label, style)
 	children := make([]woxwidget.Widget, 0, 2)
 	if option.Icon != nil {

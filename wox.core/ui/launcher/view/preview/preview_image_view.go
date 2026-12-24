@@ -29,6 +29,8 @@ type PreviewImageProps struct {
 	MessageColor woxui.Color
 	LoadingColor woxui.Color
 	LoadingLabel string
+	EnlargeLabel string
+	Theme        woxcomponent.ControlTheme
 	OnTap        func()
 }
 
@@ -161,8 +163,11 @@ func (s *previewImageState) previewImageGesture(context woxwidget.StateContext, 
 				s.panY = position.Y
 			})
 		}
+		return gesture
 	}
-	return gesture
+	return woxcomponent.WoxImageZoomHint(props.ID, gesture, woxui.Rect{
+		X: frame.Left, Y: frame.Top, Width: frame.DrawWidth, Height: frame.DrawHeight,
+	}, props.Theme, props.EnlargeLabel)
 }
 
 func (s *previewImageState) frame(props PreviewImageProps) previewImageFrame {

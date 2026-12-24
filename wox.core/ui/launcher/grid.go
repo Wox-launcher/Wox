@@ -85,14 +85,14 @@ func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale,
 			groupSignature = groupSignature*16777619 ^ uint64(index+1)
 		}
 		item := launcherview.LauncherGridResult{
-			ID: result.ID, Title: result.Title, Group: result.IsGroup, Selected: index == snapshot.selected, Hovered: index == snapshot.hoveredResult,
+			ID: result.ID, Title: result.Title, Group: result.IsGroup, Selected: index == snapshot.selected, SelectionInactive: snapshot.actionPanel, Hovered: index == snapshot.hoveredResult,
 			QuickSelectNumber: quickSelectNumberFor(snapshot.results, quickSelectVisible, index),
 		}
 		if !result.IsGroup {
 			if isLoadingIcon(result.Icon) {
 				item.Loading = true
 			} else if visible[index] {
-				item.Icon = a.imageForResultRow(result.ID, result.Icon, physicalImageSize(int(math.Ceil(float64(max(visualWidth, visualHeight)))), imageScale), snapshot.palette, index == snapshot.selected)
+				item.Icon = a.imageForResultRow(result.ID, result.Icon, physicalImageSize(int(math.Ceil(float64(max(visualWidth, visualHeight)))), imageScale), snapshot.palette, item.ActiveSelection())
 			}
 			item.OnHover = func(inside bool) { a.hoverResult(index, inside) }
 			item.OnSelect = func() { a.selectManualResult(index) }

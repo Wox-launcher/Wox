@@ -25,6 +25,93 @@ type actionDamageServices struct {
 func (s *actionDamageServices) Invalidate() error                    { s.full = true; return nil }
 func (s *actionDamageServices) InvalidateRect(rect woxui.Rect) error { s.damage = rect; return nil }
 
+// Footer clicks must use the current panel selection, even when the last frame
+// was built for a different row or the filter temporarily removed every match.
+func TestActionPanelFooterFollowsSelection(t *testing.T) {
+	app := bindTestApp(&App{
+		querySession: queryController{editor: woxui.NewTextEditor("query")},
+		resultList: resultController{results: []queryResult{{ID: "doc", Actions: []resultAction{
+			{ID: "open", Name: "Open", Hotkey: "enter", IsDefault: true},
+			{ID: "copy", Name: "Copy"},
+		}}}},
+	})
+	app.language.translations = map[string]string{"ui_select": "选择", "ui_close": "关闭", "ui_about_menu_guide": "指南"}
+	app.imageStore.isDestroyed = func() bool { return true }
+	var activated string
+	app.actions.activateActionPanelEntry = func(entry actionPanelEntry) { activated = entry.ID }
+	services := &actionDamageServices{}
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+		return app.buildFooter(app.snapshot(), frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	app.host = host
+	defer host.Dispose()
+	host.AttachServices(services)
+	render := func() map[string]woxui.AccessibilityNode {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 40}, Scale: 1.5})
+		buttons := map[string]woxui.AccessibilityNode{}
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.Role == woxui.AccessibilityRoleButton {
+				buttons[node.AutomationID] = node
+			}
+		}
+		return buttons
+	}
+	click := func(node woxui.AccessibilityNode) {
+		point := woxui.Point{X: node.Bounds.X + node.Bounds.Width/2, Y: node.Bounds.Y + node.Bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+	}
+	for _, purpose := range []actionPanelPurpose{actionPanelPurposeAbout, actionPanelPurposeResult} {
+		app.actions.openActionPanel(purpose)
+		buttons := render()
+		if buttons["action-panel-select"].Label != "选择" || buttons["action-panel-close"].Label != "关闭" || buttons["result-toolbar-more"].Label != "" || buttons["toolbar-action-result-open-0"].Label != "" {
+			t.Fatalf("unexpected panel footer: %+v", buttons)
+		}
+		app.actions.moveActionSelection(1)
+		click(buttons["action-panel-select"])
+		want := "result-copy-1"
+		if purpose == actionPanelPurposeAbout {
+			want = aboutMenuGuideID
+		}
+		if activated != want {
+			t.Fatalf("panel %v activated %q, want %q", purpose, activated, want)
+		}
+		for _, query := range []string{"zzzz", ""} {
+			services.damage = woxui.Rect{}
+			app.actions.setActionFilterValue(query)
+			if services.damage.Width < 600 {
+				t.Fatalf("filter %q did not invalidate footer: %v", query, services.damage)
+			}
+			buttons = render()
+			if _, ok := buttons["action-panel-select"]; ok != (query == "") || buttons["action-panel-close"].Label != "关闭" {
+				t.Fatalf("filter %q: unexpected buttons %+v", query, buttons)
+			}
+		}
+		click(buttons["action-panel-close"])
+		buttons = render()
+		if app.actions.actionPanel || buttons["toolbar-action-result-open-0"].Label != "Open" || buttons["result-toolbar-more"].Label == "" || app.querySession.editor.State().Text != "query" {
+			t.Fatal("closing the panel should restore the original footer and query")
+		}
+	}
+}
+
+func TestActionPanelSearchHintFollowsPurpose(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.language.translations = map[string]string{"ui_about_menu_search": "搜索菜单…", "ui_action_panel_search": "搜索操作…"}
+	for _, purpose := range []actionPanelPurpose{actionPanelPurposeAbout, actionPanelPurposeResult, actionPanelPurposeToolbar, actionPanelPurposeWidget} {
+		panel, _, _ := app.buildActionPanel(viewSnapshot{
+			actionPanelPurpose: purpose, actionEntries: []actionPanelEntry{{ID: "open"}}, actionIndices: []int{0},
+		}, 600, 480, 60, 40, 1)
+		want := "搜索操作…"
+		if purpose == actionPanelPurposeAbout {
+			want = "搜索菜单…"
+		}
+		if got := panel.(woxwidget.Stateful).Widget.(launcherview.ActionsProps).FilterHint; got != want {
+			t.Fatalf("panel %v: filter hint %q, want %q", purpose, got, want)
+		}
+	}
+}
+
 // TestActionUpdatesRepaintOldAndNewPanelBounds covers typing, clearing, and selection without a native window.
 func TestActionUpdatesRepaintOldAndNewPanelBounds(t *testing.T) {
 	app := bindTestApp(&App{

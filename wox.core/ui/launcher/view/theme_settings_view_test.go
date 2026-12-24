@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 
 	"wox/common"
@@ -411,8 +412,12 @@ func TestThemeCatalogToolbarMatchesFlutterGeometry(t *testing.T) {
 	if body.Height != 40 || body.Padding.Top != 6 || toolbar.Children[1].Child.(woxwidget.Container).Height != 1 {
 		t.Fatalf("theme toolbar = height %v padding %+v, want Flutter 40px footer with top divider", body.Height, body.Padding)
 	}
-	if keyText.Value != "Enter" || len(keycaps.Children) != 1 {
-		t.Fatalf("theme toolbar keycap = %q, want Flutter Enter key label", keyText.Value)
+	want := "Enter"
+	if runtime.GOOS == "darwin" {
+		want = "↵"
+	}
+	if keyText.Value != want || len(keycaps.Children) != 1 {
+		t.Fatalf("theme toolbar keycap = %q, want %q", keyText.Value, want)
 	}
 	if row.MainAxisAlignment != woxwidget.MainAxisEnd {
 		t.Fatal("theme toolbar action does not use trailing main-axis alignment")

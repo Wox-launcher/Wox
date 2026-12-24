@@ -570,6 +570,8 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 	offset := launcherQueryHorizontalOffset(props)
 	return woxwidget.CaretPainter{Width: props.Width, Height: contentHeight, Active: props.Focused, Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect, focused, caretVisible bool) {
 		textTop := bounds.Y + max(float32(0), bounds.Height-float32(len(lines))*lineHeight)/2
+		// A tall fallback font can extend below the preferred caret. Keep all underlines below its descenders.
+		underlineY := min(lineHeight, max(props.CaretHeight, props.FontMetrics.Size.Height)) - 1
 		for _, mark := range props.Marks {
 			color := props.Theme.QueryText
 			color.A = 24
@@ -577,7 +579,7 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 				color.A = 56
 			}
 			left, right := max(float32(0), mark.X-offset), min(bounds.Width, mark.X-offset+mark.Width)
-			displayList.FillRect(woxui.Rect{X: bounds.X + left, Y: textTop + float32(mark.Line)*lineHeight + props.CaretHeight - 1, Width: max(float32(0), right-left), Height: 1}, color)
+			displayList.FillRect(woxui.Rect{X: bounds.X + left, Y: textTop + float32(mark.Line)*lineHeight + underlineY, Width: max(float32(0), right-left), Height: 1}, color)
 		}
 		lastLine := lines[len(lines)-1]
 		if focused && props.State.Composition == "" && props.CompletionSuffix != "" {
@@ -596,7 +598,7 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 					// Multiple placeholders need visible boundaries when their labels contain spaces.
 					if len(props.CompletionChips) > 1 {
 						left, right := max(float32(0), hintX+chip.X), min(bounds.Width, hintX+chip.X+chip.Width)
-						displayList.FillRect(woxui.Rect{X: bounds.X + left, Y: hintY + props.CaretHeight - 1, Width: max(float32(0), right-left), Height: 1}, chipColor)
+						displayList.FillRect(woxui.Rect{X: bounds.X + left, Y: hintY + underlineY, Width: max(float32(0), right-left), Height: 1}, chipColor)
 					}
 					displayList.DrawText(chip.Text, woxui.Rect{X: bounds.X + hintX + chip.X, Y: hintY, Width: max(float32(0), bounds.Width-hintX-chip.X), Height: lineHeight}, props.Style, hintColor)
 				}
@@ -659,7 +661,7 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 		}
 		if props.State.Composition != "" {
 			compositionY := textTop + float32(props.CompositionLine)*lineHeight
-			displayList.FillRect(woxui.Rect{X: bounds.X + props.CompositionX - offset, Y: compositionY + props.CaretHeight - 1, Width: props.CompositionWidth, Height: 1}, props.Theme.Cursor)
+			displayList.FillRect(woxui.Rect{X: bounds.X + props.CompositionX - offset, Y: compositionY + underlineY, Width: props.CompositionWidth, Height: 1}, props.Theme.Cursor)
 		}
 	}}
 }

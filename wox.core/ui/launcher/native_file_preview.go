@@ -15,37 +15,15 @@ import (
 const nativeFilePreviewAutoLoadDelay = 180 * time.Millisecond
 
 // buildNativeFilePreview reserves the preview rectangle for a platform file handler.
-func (a *App) buildNativeFilePreview(path string, autoLoad bool, palette uiPalette, width, height float32) woxwidget.Widget {
+func (a *App) buildNativeFilePreview(path string, palette uiPalette, width, height float32) woxwidget.Widget {
 	theme := palette.componentTheme()
-	if runtime.GOOS != "windows" {
-		return a.unavailableFilePreview(path, a.language.translate("i18n:ui_file_preview_office_preview_windows_only"), palette, width, height)
-	}
-	active := a.nativeFile.nativeFilePreviewPath == path
-	if a.nativeFile.nativeFilePreviewError != "" && active {
-		return a.unavailableFilePreview(path, a.nativeFile.nativeFilePreviewError, palette, width, height)
-	}
-	if !autoLoad && !active && a.nativeFile.nativeFilePreviewPendingPath != path && a.nativeFile.nativeFilePreviewManualPath != path {
-		return a.buildManualNativeFilePreview(path, palette, width, height)
-	}
-	if !active {
+	if a.nativeFile.nativeFilePreviewPath != path {
 		return previewview.PreviewLoading(width, height, theme.PreviewText)
 	}
 	generation := a.nativeFile.nativeFilePreviewGeneration
 	return previewcontent.EmbeddedSurface(width, height, previewview.NativeSurfaceRadius, theme.QueryBackground, func(bounds woxui.Rect) {
 		a.nativeFile.requestNativeFilePreviewBounds(path, generation, bounds)
 	})
-}
-
-// buildManualNativeFilePreview keeps large Office documents from starting a shell handler until requested.
-func (a *App) buildManualNativeFilePreview(path string, palette uiPalette, width, height float32) woxwidget.Widget {
-	file := a.filePreview.filePreviewFor(path)
-	if file.Path == "" {
-		file.Path = path
-	}
-	if file.Kind == "" {
-		file.Kind = "large"
-	}
-	return a.previews.buildLargeFilePreview(file, palette, width, height)
 }
 
 // requestManualNativeFilePreview records an explicit large-file request before scheduling the handler.
@@ -255,11 +233,14 @@ func (a *nativeFilePreviewController) setNativeFilePreviewError(generation uint6
 	if a.isDestroyed() || err == nil || a.nativeFilePreviewGeneration != generation {
 		return
 	}
-	detail := a.translate("i18n:ui_file_preview_office_preview_handler_unavailable")
-	if detail == "" || detail == "i18n:ui_file_preview_office_preview_handler_unavailable" {
-		detail = "Install Microsoft Office, WPS, or another app that registers a Windows preview handler for this file type."
+	message := a.translate("i18n:ui_file_preview_unavailable")
+	if runtime.GOOS == "windows" {
+		detail := a.translate("i18n:ui_file_preview_office_preview_handler_unavailable")
+		if detail == "" || detail == "i18n:ui_file_preview_office_preview_handler_unavailable" {
+			detail = "Install Microsoft Office, WPS, or another app that registers a Windows preview handler for this file type."
+		}
+		message = fmt.Sprintf("Office preview unavailable:\n%s\n\n%v", detail, err)
 	}
-	message := fmt.Sprintf("Office preview unavailable:\n%s\n\n%v", detail, err)
 	if a.nativeFilePreviewError == message {
 		return
 	}

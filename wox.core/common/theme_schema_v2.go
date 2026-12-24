@@ -133,6 +133,11 @@ type ThemeSchemaV2 struct {
 	ResultItemPaddingBottom               *int    `json:",omitempty"`
 	ResultItemTitleColor                  *string `json:",omitempty"`
 	ResultItemSubTitleColor               *string `json:",omitempty"`
+	ResultItemTailBorderRadius            *int    `json:",omitempty"`
+	ResultItemTailPaddingHorizontal       *int    `json:",omitempty"`
+	ResultItemTailPaddingVertical         *int    `json:",omitempty"`
+	ResultItemTailBackgroundColor         *string `json:",omitempty"`
+	ResultItemActiveTailBackgroundColor   *string `json:",omitempty"`
 	ResultItemTailTextColor               *string `json:",omitempty"`
 	ResultItemBorderLeftWidth             *int    `json:",omitempty"`
 	ResultItemHoverBackgroundColor        *string `json:",omitempty"`

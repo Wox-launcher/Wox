@@ -455,33 +455,30 @@ func (a *App) buildActionPanel(snapshot viewSnapshot, windowWidth, windowHeight,
 		icon, selectedIcon := a.actionPanelIcons(action, snapshot.palette, physicalImageSize(int(snapshot.densityMetrics.scaled(iconSize)), imageScale))
 		item := launcherview.ActionItem{
 			Kind: launcherview.ActionItemKindAction, Index: index, ID: action.ID, Label: a.language.translate(action.Name), Icon: icon, SelectedIcon: selectedIcon, IconSize: paintedIconSize,
-			Tail: aboutMenuItemTail(action, a.language.translate), TailIcon: a.imageForSize(action.TailIcon, physicalImageSize(int(snapshot.densityMetrics.scaled(launcherview.ActionTailIconSize)), imageScale)),
+			Tail: a.language.translate(action.Tail), TailIcon: a.imageForSize(action.TailIcon, physicalImageSize(int(snapshot.densityMetrics.scaled(launcherview.ActionTailIconSize)), imageScale)),
 			HotkeyLabels: formatHotkeyLabels(action.panelHotkey()),
 		}
 		return item
 	})
+	filterHint := "i18n:ui_action_panel_search"
+	if snapshot.actionPanelPurpose == actionPanelPurposeAbout {
+		filterHint = "i18n:ui_about_menu_search"
+	}
 	return launcherview.ActionsBoundary(launcherview.ActionsProps{
 		ResultsRevision: snapshot.resultsRevision, ToolbarRevision: snapshot.toolbarRevision,
 		Window: a.window, WindowWidth: windowWidth, WindowHeight: windowHeight, QueryHeight: queryHeight, ToolbarHeight: toolbarHeight, DensityScale: snapshot.densityMetrics.scale,
 		Theme: snapshot.palette.componentTheme(), ActionHeader: snapshot.palette.actionHeader,
-		ActionQueryBackground: snapshot.palette.actionQueryBackground, ActionQueryText: snapshot.palette.actionQueryText,
-		ResultTail: snapshot.palette.resultTail, SelectedTail: snapshot.palette.selectedTail,
+		ActionQueryText: snapshot.palette.actionQueryText,
+		ResultTail:      snapshot.palette.resultTail, SelectedTail: snapshot.palette.selectedTail,
 		ActionQueryRadius: snapshot.palette.actionQueryRadius,
 		ActionPadding:     snapshot.palette.actionPadding,
 		BottomOffset:      launcherview.ActionPanelBottomOffset(snapshot.palette.appPadding.Bottom),
 		HeaderLabel:       actionPanelHeaderLabel(snapshot, a.language.translate("i18n:ui_actions"), a.language.translate("i18n:ui_about")), NoMatchesLabel: a.language.translate("i18n:ui_no_matches"),
 		ListHeightLimit: actionPanelVisibleListHeight(snapshot.actionEntries, actionPanelUnfilteredIndices(snapshot.actionEntries)),
-		Items:           items, Selected: snapshot.actionSelected, Filter: snapshot.actionFilter,
+		Items:           items, Selected: snapshot.actionSelected, Filter: snapshot.actionFilter, FilterHint: a.language.translate(filterHint),
 		OnSelect: a.actions.selectAction, OnActivate: a.actions.activateSelectedAction,
 		OnFilterChanged: a.actions.setActionFilterValue, OnFilterKey: a.actions.onActionKey,
 	})
-}
-
-func aboutMenuItemTail(action actionPanelEntry, translate func(string) string) string {
-	if action.ID == aboutMenuDiscordID {
-		return aboutMenuDiscordTail(translate(action.Tail))
-	}
-	return translate(action.Tail)
 }
 
 func actionPanelHeaderLabel(snapshot viewSnapshot, actionsLabel, aboutLabel string) string {
@@ -730,7 +727,12 @@ func (a *actionPanelController) setActionFilterValue(value string) {
 		actionFilterChanged := a.actionFilter.State().Text != value
 		a.actionFilter.SetText(value, false)
 		if actionFilterChanged {
+			hadSelection := a.actionSelected >= 0
 			a.selectFirstFilteredActionLocked()
+			// The footer gains or loses Select only when the filter crosses zero matches.
+			if hadSelection != (a.actionSelected >= 0) {
+				a.host().InvalidateKey(launcherview.LauncherToolbarShieldID)
+			}
 		}
 	}
 	// Window height is based on unfiltered actions; only the floating panel changes size.

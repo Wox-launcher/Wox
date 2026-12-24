@@ -33,6 +33,37 @@ func TestViewportSlotLoadsOnlyTheVisibleImage(t *testing.T) {
 	}
 }
 
+// A Markdown preview caches both the preview section and its scroll content.
+// Visibility arrives after layout, when both boundaries already hold the placeholder.
+func TestViewportSlotBecomesVisibleInsideNestedBoundaries(t *testing.T) {
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		return Boundary[boundaryTestProps]{Key: "preview", Build: func(boundaryTestProps) Widget {
+			return ScrollView{
+				Width: 100, Height: 100,
+				Child: Boundary[boundaryTestProps]{Key: "content", Build: func(boundaryTestProps) Widget {
+					return ViewportSlot{Key: "cover", Build: func(visible bool, _ float32) (Widget, float32) {
+						label := "placeholder"
+						if visible {
+							label = "visible"
+						}
+						return Semantics{
+							AutomationID: "cover", Role: woxui.AccessibilityRoleImage, Label: label,
+							Child: Container{Width: 100, Height: 60},
+						}, 0
+					}}
+				}},
+			}
+		}}
+	})
+	defer host.Dispose()
+	host.AttachServices(&fakeHostServices{})
+	renderTestFrame(host)
+	renderTestFrame(host)
+	if got := findAutomationNode(t, host.Snapshot().Tree, "cover").Label; got != "visible" {
+		t.Fatalf("cover after viewport notification = %q, want visible", got)
+	}
+}
+
 func TestViewportSlotWithoutScrollLoadsImmediately(t *testing.T) {
 	loads := 0
 	host := NewHost(func(woxui.FrameInfo) Widget {

@@ -14,10 +14,24 @@ var nativeSupportsCellWidth = runtime.GOOS == "windows"
 // FontWeight names portable text weights without exposing platform numeric values.
 type FontWeight uint8
 
+// These bridge IDs match native_font_weight.h and do not imply weight order.
 const (
-	FontWeightRegular FontWeight = iota
-	FontWeightSemibold
+	FontWeightRegular  FontWeight = 0
+	FontWeightSemibold FontWeight = 1
+	FontWeightMedium   FontWeight = 2
 )
+
+// normalizeFont applies the same fallback before measurement, caching and drawing.
+func (style *TextStyle) normalizeFont() {
+	switch style.Weight {
+	case FontWeightRegular, FontWeightMedium, FontWeightSemibold:
+	default:
+		style.Weight = FontWeightRegular
+	}
+	if style.Family != FontFamilyUI && style.Family != FontFamilyMonospace {
+		style.Family = FontFamilyUI
+	}
+}
 
 // FontFamily selects the portable text family category used by a draw command.
 type FontFamily uint8
@@ -40,6 +54,9 @@ type TextStyle struct {
 	Weight FontWeight
 	Family FontFamily
 	Italic bool
+	// CenterInk centers glyph outlines in the draw rect without changing line
+	// metrics. Currently supported by Core Text for standalone symbols.
+	CenterInk bool
 	// CellWidth, when positive, lays out every character of one DrawText command on a fixed
 	// logical advance (terminal grids). Zero keeps the font's natural advances. Renderers
 	// without native support receive one command per character instead (see DrawText).
@@ -308,7 +325,7 @@ func displayCommandsEqual(left, right displayCommand) bool {
 		!displayListFloatsEqual(left.radius, right.radius) || !displayListFloatsEqual(left.stroke, right.stroke) ||
 		!displayListFloatsEqual(left.opacity, right.opacity) ||
 		left.material != right.material || left.color != right.color || left.edge != right.edge || left.text != right.text || left.style.Weight != right.style.Weight ||
-		left.style.Family != right.style.Family || left.style.Italic != right.style.Italic ||
+		left.style.Family != right.style.Family || left.style.Italic != right.style.Italic || left.style.CenterInk != right.style.CenterInk ||
 		!displayListFloatsEqual(left.style.Size, right.style.Size) || !displayListFloatsEqual(left.style.CellWidth, right.style.CellWidth) || !displayListFloatsEqual(left.rotation, right.rotation) {
 		return false
 	}
@@ -659,12 +676,7 @@ func (d *DisplayList) DrawText(text string, rect Rect, style TextStyle, color Co
 	if text == "" || rect.Width <= 0 || rect.Height <= 0 || style.Size <= 0 || !d.shouldRecord(rect) {
 		return
 	}
-	if style.Weight != FontWeightRegular && style.Weight != FontWeightSemibold {
-		style.Weight = FontWeightRegular
-	}
-	if style.Family != FontFamilyUI && style.Family != FontFamilyMonospace {
-		style.Family = FontFamilyUI
-	}
+	style.normalizeFont()
 	if style.CellWidth < 0 {
 		style.CellWidth = 0
 	}

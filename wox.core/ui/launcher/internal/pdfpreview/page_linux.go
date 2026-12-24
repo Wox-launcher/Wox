@@ -12,6 +12,16 @@ import (
 	"strings"
 )
 
+// Available checks both dependencies before offering a manual PDF preview.
+func Available() bool {
+	for _, tool := range []string{"pdfinfo", "pdftoppm"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // Poppler utilities are optional system packages. Keep their input and output
 // off disk and kill obsolete jobs on a selection change.
 func render(ctx context.Context, path string, page int) (*image.RGBA, int, error) {

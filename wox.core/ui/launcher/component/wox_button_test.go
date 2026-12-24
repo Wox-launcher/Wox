@@ -149,3 +149,38 @@ func TestWoxButtonUsesVariantAwareHoverOverlay(t *testing.T) {
 		t.Fatalf("button hover background = %#v, want %#v", got, want)
 	}
 }
+
+// TestWoxButtonWrappedLabel checks that only opted-in labels reserve a second line.
+func TestWoxButtonWrappedLabel(t *testing.T) {
+	button := WoxButton(ButtonProps{
+		ID: "preview", Label: "Загрузить предпросмотр", Hotkey: "control+l", LabelLines: 2,
+		Height: 65, FontSize: ButtonFontSize, Theme: ControlTheme{DensityScale: 1.2},
+	}).(woxwidget.Semantics)
+	container := buildHoverable(button.Child.(woxwidget.Focusable).Child, false).(woxwidget.Gesture).Child.(woxwidget.Container)
+	label := container.Child.(woxwidget.TextLayoutBuilder).Build(woxui.Size{Width: 154}, fixedWidthMeasurer{charWidth: 8}).(woxwidget.TextBlock)
+	if label.Value != button.Label || !label.Centered || label.MaxLines != 2 || label.Height != 2*label.LineHeight || button.Description != "Ctrl+L" {
+		t.Fatalf("unexpected wrapped action: label=%+v shortcut=%q", label, button.Description)
+	}
+	if label.Height+container.Padding.Top+container.Padding.Bottom != container.Height {
+		t.Fatalf("wrapped label does not fit: %+v", container)
+	}
+}
+
+// The hint is visual only. It may disappear before the translated action label truncates.
+func TestWoxButtonHotkeyHint(t *testing.T) {
+	button := WoxButton(ButtonProps{ID: "preview", Label: "Load Preview", Hotkey: "control+l", Theme: ControlTheme{ControlText: woxui.Color{A: 255}}}).(woxwidget.Semantics)
+	if button.Label != "Load Preview" || button.Description != "Ctrl+L" {
+		t.Fatalf("incomplete accessible shortcut: %+v", button)
+	}
+	container := buildHoverable(button.Child.(woxwidget.Focusable).Child, false).(woxwidget.Gesture).Child.(woxwidget.Container)
+	build := container.Child.(woxwidget.TextLayoutBuilder).Build
+	measurer := fixedWidthMeasurer{charWidth: 7}
+	wide := build(woxui.Size{Width: 200}, measurer).(woxwidget.Flex)
+	hint := wide.Children[1].(woxwidget.TextBlock)
+	if hint.Value != platformKeycapLabel("Ctrl")+" L" || hint.Color.A == 0 || hint.Color.A >= 255 {
+		t.Fatalf("unexpected shortcut: %+v", hint)
+	}
+	if narrow := build(woxui.Size{Width: 90}, measurer).(woxwidget.TextBlock); narrow.Value != button.Label {
+		t.Fatalf("lost button label: %q", narrow.Value)
+	}
+}

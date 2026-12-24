@@ -329,10 +329,9 @@ func (a *App) toggleRefinementBar() bool {
 	a.resultList.refinementOpen = !a.resultList.refinementOpen
 	if !a.resultList.refinementOpen {
 		a.resultList.refinementPicker = refinementPicker{}
-		a.resultList.refinementFocusPending = launcherview.LauncherQueryInputKey
-	} else if index := slices.IndexFunc(a.resultList.refinements, refinementUsesDropdown); index >= 0 {
-		a.resultList.refinementFocusPending = launcherview.RefinementGroupKey(a.resultList.refinements[index].ID)
 	}
+	// Keep typing in the query until the user opens a specific picker.
+	a.resultList.refinementFocusPending = launcherview.LauncherQueryInputKey
 	if a.window == nil {
 		return true
 	}

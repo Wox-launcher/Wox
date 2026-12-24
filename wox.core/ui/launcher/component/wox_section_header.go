@@ -2,7 +2,6 @@ package component
 
 import (
 	"strings"
-	"unicode"
 
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -25,19 +24,10 @@ type SectionHeaderProps struct {
 // Cased scripts keep the established 11/uppercase treatment. Scripts without
 // case, such as CJK, stay at 13 semibold so the label remains visible.
 func SettingsChromeLabel(label string) (string, float32) {
-	if settingsChromeLabelHasCase(label) {
+	if labelHasCase(label) {
 		return strings.ToUpper(label), SettingsSectionTitleFontSize
 	}
 	return label, SettingsLabelFontSize
-}
-
-func settingsChromeLabelHasCase(label string) bool {
-	for _, r := range label {
-		if unicode.ToUpper(r) != unicode.ToLower(r) {
-			return true
-		}
-	}
-	return false
 }
 
 // WoxSectionHeader builds the shared settings section divider.

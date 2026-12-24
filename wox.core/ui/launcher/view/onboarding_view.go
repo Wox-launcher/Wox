@@ -450,11 +450,7 @@ func onboardingConfiguredGlanceAccessory(props OnboardingProps, color woxui.Colo
 	if !props.GlanceEnabled || strings.TrimSpace(props.GlanceValue) == "" {
 		return nil
 	}
-	var icon woxwidget.Widget = woxcomponent.ClockGlyph(16, color)
-	if props.GlanceIcon != nil {
-		icon = woxwidget.Image{Source: props.GlanceIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain}
-	}
-	return onboardingGlanceQueryAccessory(props.GlanceValue, icon, color)
+	return onboardingGlanceQueryAccessory(props.GlanceValue, props.GlanceIcon, color)
 }
 
 func onboardingFeatureCard(props OnboardingProps, width, height float32, child woxwidget.Widget) woxwidget.Widget {

@@ -56,12 +56,94 @@ func TestWidgetMetricUpdateAge(t *testing.T) {
 			host.Frame(&ui.DisplayList{}, frame)
 			require.Empty(t, host.Snapshot().Diagnostics)
 			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, matches))
+			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+				return matches(n) && n.Description == tc.label+"更新（"+now.Add(-tc.age).Format(time.DateTime)+"）"
+			}))
 			require.Equal(t, tc.next, nextWidgetAgeChange(tc.age))
 			s.UpdatedAtMs = 0
 			host.Frame(&ui.DisplayList{}, frame)
 			require.False(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, matches))
+			_, found := host.BoundsForKey("widget-rates-updated/trigger")
+			require.False(t, found)
 		})
 	}
+}
+
+// Widget headings use compact units while result snapshots retain their relative wording.
+func TestWidgetUpdateAgeEnglish(t *testing.T) {
+	langs := i18n.GetI18nManager()
+	previous := langs.GetCurrentLangCode()
+	require.NoError(t, langs.UpdateLang(t.Context(), i18n.LangCodeEnUs))
+	t.Cleanup(func() { require.NoError(t, langs.UpdateLang(context.Background(), previous)) })
+	updated := time.Date(2026, 6, 12, 9, 5, 30, 0, time.Local)
+	for _, tc := range []struct {
+		age             time.Duration
+		label, relative string
+	}{
+		{59 * time.Second, "now", "just now"},
+		{time.Minute, "1 min", "1 minute ago"},
+		{7 * time.Minute, "7 min", "7 minutes ago"},
+		{time.Hour, "1 hr", "1 hour ago"},
+		{2 * time.Hour, "2 hr", "2 hours ago"},
+		{24 * time.Hour, "1 d", "1 day ago"},
+		{72 * time.Hour, "3 d", "3 days ago"},
+	} {
+		label, hint := widgetUpdateAge(tc.age, updated.UnixMilli())
+		require.Equal(t, tc.label, label)
+		require.Equal(t, "Last updated "+tc.relative+" (2026-06-12 09:05:30)", hint)
+	}
+	require.Equal(t, "just now", snapshotAgeText(0))
+	require.Equal(t, "7 min ago", snapshotAgeText(7*time.Minute))
+}
+
+// The age hint follows refreshed data and leaves card selection and previews intact.
+func TestWidgetGaugeAgeTooltip(t *testing.T) {
+	langs := i18n.GetI18nManager()
+	previous := langs.GetCurrentLangCode()
+	require.NoError(t, langs.UpdateLang(t.Context(), i18n.LangCodeEnUs))
+	t.Cleanup(func() { require.NoError(t, langs.UpdateLang(context.Background(), previous)) })
+	synctest.Test(t, func(t *testing.T) {
+		updated := time.Now().Add(-7 * time.Minute)
+		s := &widgetmodel.Snapshot{InstanceId: "usage", UpdatedAtMs: updated.UnixMilli(), Gauges: []widgetmodel.Metric{{Label: "Week", Value: "87%"}}}
+		selected := false
+		p := WidgetCardProps{Instance: widgetmodel.Instance{Id: s.InstanceId, Snapshot: s}, Declaration: widgetmodel.Declaration{Name: "Usage", Template: widgetmodel.Gauges},
+			Width: 160, Height: 68, Pages: widgetview.Paginate(widgetmodel.Gauges, s, 3, 0), OnSelect: func() { selected = true }}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetCard(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		render := func() {
+			host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 400, Height: 200}, PixelSize: ui.PixelSize{Width: 600, Height: 300}, Scale: 1.5})
+		}
+		render()
+		const trigger = "widget-usage-updated/trigger"
+		bounds, ok := host.BoundsForKey(trigger)
+		require.True(t, ok)
+		require.Equal(t, float32(widgetCardHeaderHeight), bounds.Height)
+		pos := ui.Point{X: bounds.X + bounds.Width - 1, Y: bounds.Y + 1}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: pos})
+		require.False(t, host.HasOverlay())
+		time.Sleep(widgetHoverTooltipDelay)
+		checkHint := func(relative string) {
+			t.Helper()
+			render()
+			render()
+			require.False(t, host.HasInteractiveOverlay())
+			require.True(t, slices.ContainsFunc(host.Snapshot().Tree.Nodes, func(n ui.AccessibilityNode) bool {
+				return n.AutomationID == "widget-usage-updated/hint" && n.Label == "Last updated "+relative+" ("+updated.Format(time.DateTime)+")"
+			}))
+		}
+		checkHint("7 minutes ago")
+		updated = time.Now()
+		s.UpdatedAtMs = updated.UnixMilli()
+		checkHint("just now")
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		require.True(t, selected)
+		p.Preview = true
+		render()
+		_, ok = host.BoundsForKey(trigger)
+		require.False(t, ok)
+	})
 }
 
 func TestWidgetStatsMetricAccessories(t *testing.T) {

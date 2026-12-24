@@ -15,6 +15,7 @@ type LauncherGridResult struct {
 	Title              string
 	Group              bool
 	Selected           bool
+	SelectionInactive  bool
 	Hovered            bool
 	Icon               *woxui.Image
 	Loading            bool
@@ -24,6 +25,10 @@ type LauncherGridResult struct {
 	OnSecondaryTapDown func()     `boundary:"stable"`
 	OnActivate         func()     `boundary:"stable"`
 	OnDragStart        func()     `boundary:"stable"`
+}
+
+func (result LauncherGridResult) ActiveSelection() bool {
+	return result.Selected && !result.SelectionInactive
 }
 
 // LauncherGridProps contains the normalized grid geometry and resolved result visuals.
@@ -160,12 +165,12 @@ func launcherGridVisualRowView(row launcherGridVisualRow, props LauncherGridProp
 func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) woxwidget.Widget {
 	frameColor := woxui.Color{}
 	var surface *woxwidget.ImageSurface
-	if result.Selected {
+	if result.ActiveSelection() {
 		surface = props.Theme.Surfaces.Get("ResultItemActive")
 		frameColor = props.Theme.SelectedBackground
 		// A translucent list background loses contrast when used as an outline over photos.
 		frameColor.A = 255
-	} else if result.Hovered {
+	} else if result.Selected || result.Hovered {
 		frameColor = props.Theme.ResultHoverColor()
 	}
 	fit := woxwidget.ImageFitCover
@@ -203,7 +208,7 @@ func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) 
 	}
 	if result.QuickSelectNumber != "" {
 		fill := props.TailColor
-		if result.Selected {
+		if result.ActiveSelection() {
 			fill = props.SelectedTailColor
 		}
 		badge := launcherQuickSelectBadge(result.QuickSelectNumber, props.DensityScale, fill, props.Theme.Background)

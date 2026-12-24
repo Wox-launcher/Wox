@@ -219,8 +219,9 @@ func (instance *runtimeTextOverlay) measure(window *woxui.Window, workArea woxui
 	if tipWidth > 0 {
 		tipReserve += runtimeTextLeadingGap
 	}
-	hotkeyReserve := textOverlayHotkeyWidth(window, instance.options.HotkeyLabels)
-	if hotkeyReserve > 0 {
+	hotkeyReserve := float32(0)
+	if len(instance.options.HotkeyLabels) > 0 {
+		_, hotkeyReserve = textOverlayHotkeyChip(window, instance.options.HotkeyLabels, overlay.CurrentThemeChrome())
 		hotkeyReserve += runtimeTextLeadingGap
 	}
 
@@ -296,8 +297,8 @@ func (instance *runtimeTextOverlay) measure(window *woxui.Window, workArea woxui
 	if actionWidth > 0 && !actionBelow {
 		rowHeight = max(rowHeight, textOverlayScaled(28))
 	}
-	if len(instance.options.HotkeyLabels) > 0 {
-		rowHeight = max(rowHeight, 20)
+	if hotkeyReserve > 0 {
+		rowHeight = max(rowHeight, textOverlayScaled(woxcomponent.DefaultKeycapHeight))
 	}
 	if instance.options.Closable {
 		rowHeight = max(rowHeight, runtimeTextCloseSize)
@@ -427,7 +428,8 @@ func (instance *runtimeTextOverlay) build(frame woxui.FrameInfo) woxwidget.Widge
 		textContent = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: textOverlayScaled(runtimeToastActionGap), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{textContent, instance.toastButton(chrome)}}
 	}
 	row = append(row, textContent)
-	if chip := textOverlayHotkeyChip(instance.window, instance.options.HotkeyLabels, chrome); chip != nil {
+	if len(instance.options.HotkeyLabels) > 0 {
+		chip, _ := textOverlayHotkeyChip(instance.window, instance.options.HotkeyLabels, chrome)
 		row = append(row, chip)
 	}
 	if instance.tipIcon != nil {
@@ -490,7 +492,7 @@ func (instance *runtimeTextOverlay) build(frame woxui.FrameInfo) woxwidget.Widge
 		children = append(children, woxwidget.StackChild{Bottom: 0, AnchorBottom: true, Child: instance.toastButton(chrome)})
 	}
 	content := woxwidget.Stack{Width: layout.contentSize.Width, Height: layout.contentSize.Height, Children: children}
-	radius, borderWidth, borderColor := runtimeTextWindowChrome(runtime.GOOS)
+	radius, borderWidth, borderColor := runtimeTextWindowChrome()
 	rootChildren := []woxwidget.StackChild{{Child: woxwidget.Container{
 		Width: frame.Size.Width, Height: frame.Size.Height,
 		Color:  chrome.Background,
@@ -565,34 +567,21 @@ func textOverlayFieldTheme(chrome overlay.ThemeChrome) woxcomponent.ControlTheme
 	}
 }
 
-// applyTextOverlayTheme matches native vibrancy and painted chrome to the Wox theme.
-func textOverlayHotkeyWidth(window *woxui.Window, labels []string) float32 {
-	if len(labels) == 0 {
-		return 0
-	}
-	_, width := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
-		Labels: labels, Foreground: overlay.CurrentThemeChrome().Foreground, FontSize: textOverlayScaled(11), Compact: true, Window: window,
-	})
-	return width
-}
-
-func textOverlayHotkeyChip(window *woxui.Window, labels []string, chrome overlay.ThemeChrome) woxwidget.Widget {
-	if len(labels) == 0 {
-		return nil
-	}
+// Measure and draw the same keycaps so wrapped tooltip text leaves room for the whole shortcut.
+func textOverlayHotkeyChip(window *woxui.Window, labels []string, chrome overlay.ThemeChrome) (woxwidget.Widget, float32) {
 	background := woxui.Color{R: 255, G: 255, B: 255, A: 28}
 	border := woxui.Color{R: 255, G: 255, B: 255, A: 70}
 	if chrome.Light {
 		background = woxui.Color{R: 0, G: 0, B: 0, A: 20}
 		border = woxui.Color{R: 0, G: 0, B: 0, A: 50}
 	}
-	chip, _ := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
+	return woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{
 		Labels: labels, Foreground: chrome.Foreground, Background: background, Border: border,
-		FontSize: textOverlayScaled(11), Compact: true, Window: window,
+		DensityScale: setting.CurrentUiDensityScale(), Compact: true, Window: window,
 	})
-	return chip
 }
 
+// applyTextOverlayTheme matches native vibrancy and painted chrome to the Wox theme.
 func applyTextOverlayTheme(opts *Options) {
 	overlay.ApplyThemeAppearance(&opts.Window)
 }
@@ -655,25 +644,22 @@ func textOverlayPadding(options Options) woxwidget.Insets {
 	return woxwidget.Insets{Left: runtimeTextPaddingX, Top: runtimeTextPaddingY, Right: runtimeTextPaddingX, Bottom: runtimeTextPaddingY}
 }
 
-// runtimeTextWindowChrome returns the widget-drawn window outline. Windows DWM
-// and macOS NSVisualEffectView already clip the overlay, so a second 14px stroke
-// reads as double corners. Linux without compositor blur paints a rounded
-// outline on a square GTK window. Linux compositor blur is a rectangle, so
-// the overlay stays square instead of leaking the desktop at the corners.
-func runtimeTextWindowChrome(goos string) (radius, borderWidth float32, borderColor woxui.Color) {
-	if goos == "linux" {
-		radius = woxui.NativeWindowCornerRadius(runtimeTextSystemCornerRadius)
-		if radius <= 0 {
-			return 0, 0, woxui.Color{}
-		}
-		return radius, 1, woxui.Color{R: 255, G: 255, B: 255, A: 30}
+func runtimeTextWindowChrome() (radius, borderWidth float32, borderColor woxui.Color) {
+	return textOverlayWindowChrome(runtime.GOOS, woxui.NativeWindowCornerRadius(runtimeTextSystemCornerRadius))
+}
+
+// Windows and macOS clip the overlay themselves. Only Linux without rectangular
+// compositor blur needs a painted outline around the rounded GTK content.
+func textOverlayWindowChrome(goos string, nativeRadius float32) (radius, borderWidth float32, borderColor woxui.Color) {
+	if goos != "linux" || nativeRadius <= 0 {
+		return 0, 0, woxui.Color{}
 	}
-	return 0, 0, woxui.Color{}
+	return nativeRadius, 1, woxui.Color{R: 255, G: 255, B: 255, A: 30}
 }
 
 // runtimeTextCopyTooltip builds the compact copy-feedback overlay.
 func runtimeTextCopyTooltip(width float32, label string, style woxui.TextStyle, foreground woxui.Color) woxwidget.Container {
-	radius, borderWidth, borderColor := runtimeTextWindowChrome(runtime.GOOS)
+	radius, borderWidth, borderColor := runtimeTextWindowChrome()
 	return woxwidget.Container{
 		Width: width, Height: runtimeTextTooltipHeight,
 		Color:  textOverlaySurfaceFill(),

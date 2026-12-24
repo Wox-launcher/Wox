@@ -236,3 +236,34 @@ func TestDarwinScreenshotFocusReclaimGuard(t *testing.T) {
 		t.Fatalf("screenshot focus reclaim guard failed check %d", result)
 	}
 }
+
+// A worker waiting on the renderer must leave the old edit available to
+// the synchronous resize, or it can submit the short frame after the tall one.
+func TestDarwinResizeSupersedesEditWaitingForRenderer(t *testing.T) {
+	metrics := newFrameMetricsRecorder()
+	w := &platformWindow{options: WindowOptions{frameMetrics: metrics}}
+	w.renderMu.Lock()
+	w.startRenderWorker()
+	defer func() {
+		w.mu.Lock()
+		w.stopRenderWorkerLocked()
+		w.mu.Unlock()
+		w.renderMu.Unlock()
+		<-w.renderDone
+	}()
+
+	w.drawFrame(FrameInfo{Size: Size{Width: 800, Height: 75}, Scale: 2})
+	deadline := time.Now().Add(time.Second)
+	for len(w.renderWake) != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("render worker did not receive the edit")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Coalescing runs before native encoding, so no AppKit window is needed.
+	w.drawFrameSync(FrameInfo{Size: Size{Width: 800, Height: 561}, Scale: 2}, true)
+	if got := metrics.current(); len(got.Recent) != 2 || !got.Recent[0].Coalesced {
+		t.Fatalf("resize did not supersede the pending edit: coalesced=%d", got.CoalescedFrameCount)
+	}
+}

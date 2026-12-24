@@ -36,8 +36,6 @@ const (
 	aboutMenuGuideTail           = "woxlauncher.com"
 	aboutMenuGithubTail          = "Wox-Launcher/Wox"
 	aboutMenuRedditTail          = "r/WoxLauncher"
-	// aboutMenuDiscordUserCount is the advertised Discord size. Raise it by hand as the community grows.
-	aboutMenuDiscordUserCount = 10
 
 	aboutMenuTooltipName = "go-ui-about-menu"
 )
@@ -59,26 +57,18 @@ func aboutMenuVersionTail(version string) string {
 	return "v" + version
 }
 
-// aboutMenuDiscordTail formats the member-count tail from aboutMenuDiscordUserCount.
-func aboutMenuDiscordTail(template string) string {
-	if !strings.Contains(template, "%d") {
-		template = "%d+ users"
-	}
-	return fmt.Sprintf(template, aboutMenuDiscordUserCount)
-}
-
 func aboutMenuEntries(version string) []actionPanelEntry {
 	local := actionPanelSourceLocal
 	return []actionPanelEntry{
-		{Key: "about:feedback", ID: aboutMenuFeedbackID, Name: "i18n:ui_about_menu_feedback", Icon: fromCoreImage(icons.Get(icons.ActionFeedback)), TailIcon: fromCoreImage(icons.Get(icons.PluginFeedback)), Source: local},
+		{Key: "about:feedback", ID: aboutMenuFeedbackID, Name: "i18n:ui_about_menu_feedback", Icon: fromCoreImage(icons.Get(icons.ActionFeedback)), Source: local},
 		{Key: "about:guide", ID: aboutMenuGuideID, Name: "i18n:ui_about_menu_guide", Icon: settingControlIconSource("documentation"), Tail: aboutMenuGuideTail, Source: local},
 		{Key: "about:changelog", ID: aboutMenuChangelogID, Name: "i18n:ui_about_menu_changelog", Icon: settingControlIconSource("article"), Tail: aboutMenuVersionTail(version), Source: local},
 		{Key: "about:settings", ID: aboutMenuSettingsID, Name: "i18n:ui_about_menu_settings", Icon: fromCoreImage(icons.Get(icons.ActionSettings)), Hotkey: primaryHotkey(","), Source: local},
-		{Key: "about:plugin-store", ID: aboutMenuPluginStoreID, Name: "i18n:ui_about_menu_plugin_store", Icon: settingNavIconSource("plugins.installed"), TailIcon: fromCoreImage(icons.Get(icons.PluginWPM)), Source: local},
+		{Key: "about:plugin-store", ID: aboutMenuPluginStoreID, Name: "i18n:ui_about_menu_plugin_store", Icon: settingNavIconSource("plugins.installed"), Source: local},
 		{Key: "about:community", ID: aboutMenuCommunityID, Name: "i18n:ui_about_menu_community", IsGroupHeader: true, Source: local},
 		{Key: "about:github", ID: aboutMenuGithubID, Name: "i18n:ui_about_menu_github", Icon: fromCoreImage(icons.Get(icons.BrandGithubMonochrome)), Tail: aboutMenuGithubTail, Source: local},
 		{Key: "about:reddit", ID: aboutMenuRedditID, Name: "i18n:ui_about_menu_reddit", Icon: fromCoreImage(icons.Get(icons.BrandRedditMonochrome)), Tail: aboutMenuRedditTail, Source: local},
-		{Key: "about:discord", ID: aboutMenuDiscordID, Name: "i18n:ui_about_menu_discord", Icon: fromCoreImage(icons.Get(icons.BrandDiscordMonochrome)), Tail: "i18n:ui_about_menu_discord_tail", Source: local},
+		{Key: "about:discord", ID: aboutMenuDiscordID, Name: "i18n:ui_about_menu_discord", Icon: fromCoreImage(icons.Get(icons.BrandDiscordMonochrome)), Source: local},
 	}
 }
 

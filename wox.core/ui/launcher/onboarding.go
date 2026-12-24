@@ -219,7 +219,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 					source = item.Preview.Icon
 				}
 			}
-			glanceIcon = c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(18, frame.Scale))
+			glanceIcon = c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(int(launcherview.GlanceIconSize), frame.Scale))
 			break
 		}
 	}
@@ -494,6 +494,10 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"demo.installed":                c.language.translate("i18n:plugin_wpm_start_using"),
 		"demo.apply":                    c.language.translate("i18n:ui_setting_theme_apply"),
 		"demo.actions":                  c.language.translate("i18n:onboarding_action_panel_title"),
+		"demo.action.header":            c.language.translate("i18n:ui_actions"),
+		"demo.action.search":            c.language.translate("i18n:ui_action_panel_search"),
+		"demo.action.select":            c.language.translate("i18n:ui_select"),
+		"demo.action.close":             c.language.translate("i18n:ui_close"),
 		"demo.action.copy":              c.language.translate("i18n:onboarding_action_panel_copy"),
 		"demo.action.more":              c.language.translate("i18n:onboarding_action_panel_more"),
 		"demo.selection.preview":        c.language.translate("i18n:selection_preview"),

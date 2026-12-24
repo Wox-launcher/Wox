@@ -262,7 +262,7 @@ func buildClipboardLinkResultPreview(rawContent string, normalized string, previ
 		result.OverlayData = imageValue
 		return result
 	}
-	result.Data = formatClipboardLinkPreviewMarkdown(rawContent, normalized, preview)
+	result.Data = formatClipboardLinkPreviewMarkdown(normalized, preview)
 	return result
 }
 
@@ -283,19 +283,23 @@ func (c *ClipboardPlugin) copyLinkTextAction(id string, name string, text string
 	}
 }
 
-// formatClipboardLinkPreviewMarkdown combines cached page content with the original clickable URL.
-func formatClipboardLinkPreviewMarkdown(rawContent string, normalized string, preview clipboardLinkPreview) string {
-	parts := make([]string, 0, 4)
+// Use the host as a display-only fallback so copying a title still requires real metadata.
+func formatClipboardLinkPreviewMarkdown(normalized string, preview clipboardLinkPreview) string {
+	parts := make([]string, 0, 3)
 	if preview.ImagePath != "" {
 		parts = append(parts, clipboardLinkImageMarkdown(preview.ImagePath))
 	}
-	if title := strings.TrimSpace(preview.Title); title != "" {
-		parts = append(parts, "**"+escapeClipboardMarkdownText(title)+"**")
+	title := strings.TrimSpace(preview.Title)
+	if title == "" {
+		if parsed, err := url.Parse(normalized); err == nil {
+			title = parsed.Host
+		}
 	}
+	destination := strings.NewReplacer(" ", "%20", "(", "%28", ")", "%29").Replace(normalized)
+	parts = append(parts, "**["+escapeClipboardMarkdownText(title)+"]("+destination+")**")
 	if description := strings.TrimSpace(preview.Description); description != "" {
 		parts = append(parts, escapeClipboardMarkdownText(description))
 	}
-	parts = append(parts, formatClipboardLinkMarkdown(rawContent, normalized))
 	return strings.Join(parts, "\n\n")
 }
 

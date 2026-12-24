@@ -1,6 +1,7 @@
 //go:build darwin
 
 #import "native_darwin.h"
+#import "native_font_weight.h"
 #import "floating_material_darwin.h"
 #import "native_darwin_platform.h"
 
@@ -1949,6 +1950,7 @@ static NSCursor *darwin_host_pointer_cursor(uint8_t cursor) {
     case 8: return [NSCursor pointingHandCursor];
     case 9: return darwin_web_view_cursor(@"none");
     case 10: return [NSCursor openHandCursor];
+    case 11: return [NSCursor zoomInCursor];
     default: return [NSCursor arrowCursor];
   }
 }
@@ -3149,6 +3151,11 @@ int32_t wox_darwin_window_set_title_bar_controls(WoxDarwinWindow *window, float 
     update_title_bar_controls(window);
   });
   return result;
+}
+
+// Borrow the flipped client view only for the duration of a main-thread surface update.
+void *wox_darwin_window_render_view(WoxDarwinWindow *window) {
+  return window && !window->closed ? window->view : nil;
 }
 
 // Nonactivating panels can own keyboard focus while another app remains frontmost.
@@ -4559,7 +4566,12 @@ int32_t wox_darwin_accessibility_end(WoxDarwinWindow *window) {
 }
 
 static NSFont *wox_font(const char *font_family, CGFloat size, uint8_t font_weight, uint8_t italic) {
-  NSFontWeight weight = font_weight == 1 ? NSFontWeightSemibold : NSFontWeightRegular;
+  NSFontWeight weight = NSFontWeightRegular;
+  if (font_weight == WOX_FONT_WEIGHT_MEDIUM) {
+    weight = NSFontWeightMedium;
+  } else if (font_weight == WOX_FONT_WEIGHT_SEMIBOLD) {
+    weight = NSFontWeightSemibold;
+  }
   NSFont *font = nil;
   if (font_family != NULL && font_family[0] != '\0') {
     NSString *family = [NSString stringWithUTF8String:font_family];
@@ -4668,7 +4680,7 @@ static void darwin_expand_line_metrics(NSFont *font, const char *font_family, fl
 
 // wox_darwin_window_measure_text returns logical CoreText metrics for the configured UI font.
 int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
-  if (window == NULL || text == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight > 1 || italic > 1) {
+  if (window == NULL || text == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight >= WOX_FONT_WEIGHT_COUNT || italic > 1) {
     return -1;
   }
   __block int32_t result = 0;
@@ -5082,7 +5094,7 @@ int32_t wox_darwin_window_floating_material(WoxDarwinWindow *window, float x, fl
   return 0;
 }
 
-int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, const char *font_family, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t italic, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, const char *font_family, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t italic, uint8_t center_ink, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open || text == NULL) {
     return -1;
   }
@@ -5112,7 +5124,16 @@ int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, c
   CGContextSaveGState(renderer->context);
   CGContextClipToRect(renderer->context, CGRectMake(x, y, width, height));
   CGContextSetTextMatrix(renderer->context, CGAffineTransformMakeScale(1.0, -1.0));
-  CGContextSetTextPosition(renderer->context, x, y + ascent);
+  CGPoint origin = CGPointMake(x, y + ascent);
+  if (center_ink) {
+    CGRect ink = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+    if (!CGRectIsEmpty(ink)) {
+      // Core Text reports glyph paths above the baseline in a y-up coordinate space.
+      origin.x = x + width / 2 - CGRectGetMidX(ink);
+      origin.y = y + height / 2 + CGRectGetMidY(ink);
+    }
+  }
+  CGContextSetTextPosition(renderer->context, origin.x, origin.y);
   CTLineDraw(line, renderer->context);
   CGContextRestoreGState(renderer->context);
 

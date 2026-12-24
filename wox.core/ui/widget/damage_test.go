@@ -150,7 +150,9 @@ func TestStateInvalidateUsesNearestBoundaryBounds(t *testing.T) {
 	host := NewHost(nil)
 	host.AttachServices(services)
 	tree := newElementTree(host)
-	boundaryElement := &stateElement{tree: tree, parent: tree.root, boundary: &boundaryCache{node: &node{bounds: woxui.Rect{X: 10, Y: 20, Width: 30, Height: 40}}}}
+	outer := &stateElement{tree: tree, parent: tree.root, boundary: &boundaryCache{node: &node{bounds: woxui.Rect{Width: 100, Height: 100}}}}
+	outer.mounted.Store(true)
+	boundaryElement := &stateElement{tree: tree, parent: outer, boundary: &boundaryCache{node: &node{bounds: woxui.Rect{X: 10, Y: 20, Width: 30, Height: 40}}}}
 	boundaryElement.mounted.Store(true)
 	child := &stateElement{tree: tree, parent: boundaryElement}
 	child.mounted.Store(true)
@@ -160,7 +162,7 @@ func TestStateInvalidateUsesNearestBoundaryBounds(t *testing.T) {
 	if services.invalidatedRect != boundaryElement.boundary.node.bounds {
 		t.Fatalf("invalidated rect = %+v, want nearest boundary %+v", services.invalidatedRect, boundaryElement.boundary.node.bounds)
 	}
-	if !child.dirty.Load() || !boundaryElement.dirty.Load() {
+	if !child.dirty.Load() || !boundaryElement.dirty.Load() || !outer.dirty.Load() {
 		t.Fatal("state invalidation did not mark the retained ancestor chain dirty")
 	}
 }

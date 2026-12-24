@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"os"
 	pathpkg "path"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 
 	"wox/common"
 	"wox/common/icons"
+	"wox/i18n"
 	"wox/plugin"
 	woxcomponent "wox/ui/launcher/component"
 	previewview "wox/ui/launcher/view/preview"
@@ -99,17 +101,17 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		}
 		return a.previews.buildPreviewImage(source, overlay, palette, width, height)
 	case "file":
-		file := a.filePreview.filePreviewFor(preview.PreviewData)
+		file := a.previews.displayFilePreview(preview.PreviewData)
 		switch file.Kind {
-		case "image":
+		case filePreviewImage:
 			return a.previews.buildPreviewImage(file.Image, file.Image, palette, width, height)
-		case "error":
+		case filePreviewError:
 			return content(file.Text, errorText)
-		case "loading":
+		case filePreviewLoading:
 			return previewview.PreviewLoading(width, height, palette.componentTheme().PreviewText)
-		case "markdown":
+		case filePreviewMarkdown:
 			return a.previews.buildMarkdownPreview(scrollKey, a.previews.filePreviewDisplayText(file), filepath.Dir(preview.PreviewData), preview.ScrollPosition, palette, width, height, imageScale)
-		case "code":
+		case filePreviewCode:
 			note := ""
 			if file.Limited {
 				note = a.language.translate("i18n:ui_file_preview_code_preview_limited")
@@ -122,13 +124,13 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 				ID: scrollKey, Value: file.Text, Tokens: file.CodeTokens, Note: note,
 				Width: width, Height: height, InitialOffset: offset, Window: a.window, Theme: palette.componentTheme(),
 			})
-		case "media":
+		case filePreviewMedia:
 			return a.buildFileMedia(file, palette, width, height, imageScale)
-		case "native_file":
-			return a.buildNativeFilePreview(file.NativeFilePath, file.NativeFileAutoLoad, palette, width, height)
-		case "large", "too_large":
-			return a.previews.buildLargeFilePreview(file, palette, width, height)
-		case "folder":
+		case filePreviewNative:
+			return a.buildNativeFilePreview(file.NativeFilePath, palette, width, height)
+		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
+			return a.previews.buildLargeFilePreview(file, palette, width, height, imageScale)
+		case filePreviewFolder:
 			return a.previews.buildFolderPreview(file, palette, width, height, imageScale)
 		default:
 			// File contents are structured reader data, so keep them top-left aligned instead of using the centered quote treatment for standalone text previews.
@@ -275,10 +277,12 @@ func (a *previewController) buildMarkdownPreview(scrollKey, value, baseDirectory
 		initialOffset = float32(math.MaxFloat32)
 	}
 	markdown := a.markdownProps(scrollKey, value, baseDirectory, palette, max(float32(0), width-40), imageScale)
+	theme := palette.componentTheme()
+	theme.Controls = markdown.Theme
 	return previewview.MarkdownPreviewView(previewview.MarkdownPreviewProps{
-		ID: scrollKey, Document: markdown.Document, Width: width, Height: height, InitialOffset: initialOffset, Theme: palette.componentTheme(), Window: a.window(),
+		ID: scrollKey, Document: markdown.Document, Width: width, Height: height, InitialOffset: initialOffset, Theme: theme, Window: a.window(),
 		ImageScale: imageScale, ImageRevision: a.imageStore.imagesRevision.Load() + 1,
-		ResolveImage: markdown.ResolveImage, ImageDownloading: markdown.ImageDownloading, DownloadingImageLabel: markdown.DownloadingImageLabel,
+		ResolveImage: markdown.ResolveImage, ImageDownloading: markdown.ImageDownloading, DownloadingImageLabel: markdown.DownloadingImageLabel, EnlargeImageLabel: markdown.EnlargeImageLabel,
 		ReleaseImage: markdown.ReleaseImage, OnOpenImage: markdown.OnOpenImage, OnOpenLink: markdown.OnOpenLink,
 	})
 }
@@ -326,14 +330,20 @@ func (a *previewController) markdownPropsWithDocument(id string, document woxcom
 		return "Failed to load image"
 	}
 	imageCloudDownloadingLabel := "Downloading from Cloud Sync..."
+	enlargeLabel := ""
 	if a.language != nil {
+		enlargeLabel = a.language.translate("i18n:ui_preview_image_enlarge")
 		if translated := a.language.translate("i18n:ui_preview_image_cloud_downloading"); translated != "" {
 			imageCloudDownloadingLabel = translated
 		}
 	}
+	theme := palette.componentTheme().Controls
+	if a.appearance != nil {
+		theme.DensityScale = a.appearance.densityMetrics.normalized().scale
+	}
 	return woxcomponent.MarkdownProps{
-		ID: id, Document: document, Width: width, Theme: palette.componentTheme().Controls, Window: a.window(),
-		DownloadingImageLabel: imageCloudDownloadingLabel,
+		ID: id, Document: document, Width: width, Theme: theme, Window: a.window(),
+		DownloadingImageLabel: imageCloudDownloadingLabel, EnlargeImageLabel: enlargeLabel,
 		ResolveImage: func(source string) (*woxui.Image, string) {
 			imageSource, ok := resolveSource(source)
 			if !ok {
@@ -443,36 +453,77 @@ func (a *previewController) filePreviewDisplayText(file filePreviewContent) stri
 	return text + "\n\n" + note
 }
 
-// buildLargeFilePreview restores Flutter's details-first gate for expensive file previews.
-func (a *previewController) buildLargeFilePreview(file filePreviewContent, palette uiPalette, width, height float32) woxwidget.Widget {
-	sizeLabel := formatFileSize(file.Size)
-	title := a.language.translate("i18n:ui_file_preview_large_file_title")
-	message := strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_large_file_message"), "{size}", sizeLabel)
-	action := a.language.translate("i18n:ui_file_preview_load_full_preview")
-	if hotkey := strings.Join(formatHotkeyLabels(primaryHotkey("l")), "+"); hotkey != "" {
-		action = fmt.Sprintf("%s (%s)", action, hotkey)
+// displayFilePreview projects renderer failures onto the details view without
+// changing the cached kind that owns the native or media session.
+func (a *previewController) displayFilePreview(path string) filePreviewContent {
+	file := a.filePreview.filePreviewFor(path)
+	switch file.Kind {
+	case filePreviewMedia:
+		if session := a.filePreview.media; session != nil && session.path == file.Path && session.failed {
+			file.Kind = filePreviewOpenOnly
+			file.Text = a.language.translate("i18n:ui_file_preview_unavailable")
+		}
+	case filePreviewNative:
+		native := a.nativeFile
+		active := native.nativeFilePreviewPath == file.Path
+		if active && native.nativeFilePreviewError != "" {
+			file.Kind, file.Text = filePreviewOpenOnly, native.nativeFilePreviewError
+		} else if !active && !file.NativeFileAutoLoad && native.nativeFilePreviewPendingPath != file.Path && native.nativeFilePreviewManualPath != file.Path {
+			file.Kind = filePreviewLarge
+		}
 	}
-	onLoad := func() { a.filePreview.requestManualFilePreview(file.Path) }
-	if file.Kind == "too_large" {
-		title = strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_too_large"), "{size}", formatFileSizeMegabytes(file.Size))
-		message = ""
-		action = ""
-		onLoad = nil
+	return file
+}
+
+// buildLargeFilePreview resolves the system artwork at backing resolution while
+// leaving the layout in logical units, even after moving between displays.
+func (a *previewController) buildLargeFilePreview(file filePreviewContent, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	theme := palette.componentTheme()
+	theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
+	tr := a.language.translate
+	size := physicalImageSize(int(theme.Controls.Scaled(previewview.LargeFileIconSize)), imageScale)
+	icon := a.imageForSize(fromCoreImage(common.NewWoxImageFileIcon(file.Path)), size)
+	if icon == nil {
+		icon = a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
 	}
-	properties := []previewview.LargeFilePreviewProperty{
-		{Label: a.language.translate("i18n:ui_file_preview_property_type"), Value: file.TypeLabel},
-		{Label: a.language.translate("i18n:ui_file_preview_property_size"), Value: sizeLabel},
+	props := previewview.LargeFilePreviewProps{
+		Width: width, Height: height, Theme: theme, Icon: icon, Path: file.Path, Title: filepath.Base(file.Path),
+		Summary: file.TypeLabel + " · " + formatFileSize(file.Size), OnHover: a.setPreviewTooltip,
+	}
+	switch file.Kind {
+	case filePreviewLarge:
+		props.Action = tr("i18n:ui_file_preview_load_full_preview")
+		props.Hotkey = primaryHotkey("l")
+		props.OnLoad = func() {
+			if a.filePreview.isSelected(file.Path) {
+				a.filePreview.requestManualFilePreview(file.Path)
+			}
+		}
+	case filePreviewTooLarge, filePreviewOpenOnly:
+		props.Message = file.Text
+		if file.Kind == filePreviewTooLarge {
+			props.Message = tr("i18n:ui_file_preview_size_limit")
+		}
+		props.Action = tr("i18n:ui_file_preview_open_file")
+		props.OnLoad = func() { a.filePreview.openSelectedFile(file.Path) }
 	}
 	if !file.Modified.IsZero() {
-		properties = append(properties, previewview.LargeFilePreviewProperty{Label: a.language.translate("i18n:ui_file_preview_property_modified"), Value: file.Modified.Format(time.DateTime)})
+		date := file.Modified.Format("2006-01-02 15:04")
+		if a.language.activeCode() == string(i18n.LangCodeEnUs) {
+			date = file.Modified.Format("Jan 2, 2006, 15:04")
+		}
+		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "modified", Label: tr("i18n:ui_file_preview_property_modified"), Value: date})
 	}
-	if location := filepath.Dir(file.Path); location != "" && location != "." {
-		properties = append(properties, previewview.LargeFilePreviewProperty{Label: a.language.translate("i18n:ui_file_preview_property_location"), Value: location})
+	if location := filepath.Dir(file.Path); location != "." {
+		display := location
+		if runtime.GOOS != "windows" {
+			if home, err := os.UserHomeDir(); err == nil && (location == home || strings.HasPrefix(location, home+"/")) {
+				display = "~" + strings.TrimPrefix(location, home)
+			}
+		}
+		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "location", Label: tr("i18n:ui_file_preview_property_location"), Value: display, Tooltip: location})
 	}
-	return previewview.LargeFilePreviewView(previewview.LargeFilePreviewProps{
-		Width: width, Height: height, Theme: palette.componentTheme(), Title: title, Message: message, Properties: properties,
-		Action: action, OnLoad: onLoad,
-	})
+	return previewview.LargeFilePreviewView(props)
 }
 
 // buildFolderPreview maps inspected directory metadata into the dedicated folder preview.
@@ -538,11 +589,15 @@ func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag
 func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 	switch preview.PreviewType {
 	case "file":
-		file := a.filePreview.filePreviewFor(preview.PreviewData)
+		file := a.displayFilePreview(preview.PreviewData)
 		var tags []previewTag
-		if file.Kind == "folder" {
+		switch file.Kind {
+		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
+			// The details view already shows the type, size and full path on hover.
+			return nil
+		case filePreviewFolder:
 			tags = a.folderPreviewTags(file.Folder)
-		} else {
+		default:
 			tags = append([]previewTag(nil), file.Tags...)
 		}
 		if pathTag, ok := filePreviewPathTag(preview.PreviewData, file); ok {
@@ -655,11 +710,17 @@ func (a *previewController) buildPreviewImage(source, overlay woxImage, palette 
 		}
 	}
 	var onTap func()
+	enlargeLabel := ""
 	if previewImageOverlayAllowed(a.show()) {
+		theme.Controls.DensityScale = a.appearance.densityMetrics.normalized().scale
+		if a.language != nil {
+			enlargeLabel = a.language.translate("i18n:ui_preview_image_enlarge")
+		}
 		onTap = func() { a.openPreviewImageOverlay(overlay) }
 	}
 	return previewview.PreviewImage(previewview.PreviewImageProps{
 		ID: imageKey(source), Width: width, Height: height, Image: image, Message: message, MessageColor: theme.ErrorText, LoadingColor: theme.PreviewText, LoadingLabel: loadingLabel, OnTap: onTap,
+		Theme: theme.Controls, EnlargeLabel: enlargeLabel,
 	})
 }
 

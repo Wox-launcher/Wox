@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "renderer_windows.h"
+#include "native_font_weight.h"
 #include "floating_material_windows_tone.h"
 
 struct CachedImageBitmap {
@@ -591,10 +592,13 @@ static bool native_ui_font_weight(uint8_t font_weight, DWRITE_FONT_WEIGHT *nativ
     return false;
   }
   switch (font_weight) {
-  case 0:
+  case WOX_FONT_WEIGHT_REGULAR:
     *native_font_weight = DWRITE_FONT_WEIGHT_NORMAL;
     return true;
-  case 1:
+  case WOX_FONT_WEIGHT_MEDIUM:
+    *native_font_weight = DWRITE_FONT_WEIGHT_MEDIUM;
+    return true;
+  case WOX_FONT_WEIGHT_SEMIBOLD:
     *native_font_weight = DWRITE_FONT_WEIGHT_SEMI_BOLD;
     return true;
   default:

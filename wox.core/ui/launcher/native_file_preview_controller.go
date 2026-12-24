@@ -14,6 +14,7 @@ type nativeFilePreviewController struct {
 	isDestroyed  func() bool
 	window       func() *woxui.Window
 	translate    func(string) string
+	scrollPage   func(generation uint64, forward bool) bool
 	// Native Office preview state separates selected, delayed, and reported handler generations.
 	nativeFilePreviewPath                     string
 	nativeFilePreviewPendingPath              string
@@ -41,4 +42,10 @@ func (a *App) bindNativeFilePreview() {
 	a.nativeFile.isDestroyed = a.isDestroyed
 	a.nativeFile.window = func() *woxui.Window { return a.window }
 	a.nativeFile.translate = a.language.translate
+	a.nativeFile.scrollPage = func(generation uint64, forward bool) bool {
+		if a.isDestroyed() || a.nativeFile.nativeFilePreviewGeneration != generation || a.nativeFile.nativeFilePreviewPath == "" {
+			return false
+		}
+		return a.window.ScrollNativeFilePreview(generation, forward)
+	}
 }
