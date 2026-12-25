@@ -7274,6 +7274,16 @@ int32_t wox_linux_window_begin_embedded_surface_overlay(WoxLinuxWindow *window) 
   if (window == NULL || window->active_renderer != &window->renderer || !window->renderer.frame_open) {
     return -1;
   }
+  // X11 child GL windows cannot alpha-blend a transparent overlay above the
+  // main surface and native WebView; clearing it to transparent replaces the
+  // main framebuffer pixels and exposes the desktop. Keep drawing the upper
+  // layer on the main surface and let the native WebView sit above it.
+#ifdef GDK_WINDOWING_X11
+  GdkDisplay *display = gtk_widget_get_display(window->window);
+  if (display != NULL && GDK_IS_X11_DISPLAY(display)) {
+    return 0;
+  }
+#endif
   WoxLinuxRenderer *background = &window->renderer;
   bool restore_clip = background->clip_active;
   float clip_x = background->clip_x;
