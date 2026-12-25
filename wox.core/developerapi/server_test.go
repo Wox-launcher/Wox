@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,10 @@ import (
 // Exercise real loopback binding, credential persistence and failed port replacement.
 func TestDeveloperAPILifecycle(t *testing.T) {
 	root := t.TempDir()
+	t.Cleanup(func() {
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
+		_ = util.GetLogger().CloseFile()
+	})
 	t.Setenv(util.TestWoxDataDirEnv, root)
 	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
 	require.NoError(t, util.GetLocation().Init())

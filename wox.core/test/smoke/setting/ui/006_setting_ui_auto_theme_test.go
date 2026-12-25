@@ -178,9 +178,10 @@ func cleanupCreatedAutoTheme(t *testing.T, client *automationdriver.Client, name
 		t.Errorf("arm uninstall for Auto theme %q: %v", name, err)
 		return
 	}
+	confirmLabel := smoke.LocalizedText(t, ctx, client, "ui_setting_theme_confirm_uninstall")
 	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 		uninstall, found := automationdriver.Find(snapshot, "theme-uninstall")
-		return found && strings.Contains(uninstall.Label, "Confirm")
+		return found && uninstall.Label == confirmLabel
 	}); err != nil {
 		t.Errorf("wait for uninstall confirmation on Auto theme %q: %v", name, err)
 		return

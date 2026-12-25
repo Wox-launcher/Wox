@@ -21,7 +21,7 @@ import (
 // Field 0 is the shared trigger-keywords table prepended to every plugin form.
 const (
 	clipboardPluginID                   = common.ClipboardPluginID
-	clipboardIgnoredApplicationsFieldID = "plugin-settings-field-13"
+	clipboardIgnoredApplicationsFieldID = "plugin-settings-field-14"
 )
 
 // Test003LauncherPluginClipboardIgnoredApp verifies ignored applications bypass Clipboard history.
@@ -101,6 +101,7 @@ func openClipboardIgnoredApplications(t *testing.T, ctx context.Context, client 
 	}); err != nil {
 		t.Fatalf("wait for Clipboard ignored applications table: %v", err)
 	}
+	smoke.RevealSettingsTableEnd(t, ctx, client, clipboardIgnoredApplicationsFieldID)
 	return clipboardIgnoredApplicationsFieldID
 }
 

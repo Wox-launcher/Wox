@@ -2476,6 +2476,7 @@ func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string
 	if c.PluginsStore() {
 		plugins = c.installedCatalog.plugins
 	}
+	updated := false
 	for index := range plugins {
 		if plugins[index].ID != pluginID {
 			continue
@@ -2492,7 +2493,13 @@ func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string
 			}
 			plugins[index].Setting.Settings[key] = value
 		}
+		updated = true
 		break
+	}
+	// A save that finishes after ReleaseWindowMemory has cleared the catalog must not
+	// mark an empty installed catalog as loaded.
+	if !updated {
+		return
 	}
 	if !c.PluginsStore() {
 		c.SetPlugins(plugins)

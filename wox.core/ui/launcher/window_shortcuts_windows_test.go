@@ -159,6 +159,14 @@ func (s *shortcutPluginSettingsServices) Plugins(context.Context, string, contra
 	}, nil
 }
 
+func (s *shortcutPluginSettingsServices) ThemeCatalogRevision(contract.ThemeCatalog) contract.ThemeCatalogRevision {
+	return contract.ThemeCatalogRevision{}
+}
+
+func (s *shortcutPluginSettingsServices) Themes(context.Context, string, contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
+	return nil, nil
+}
+
 // TestPluginWindowSettingsShortcutRoutesAndKeepsDraft covers a new open and a repeated open of the same plugin.
 func TestPluginWindowSettingsShortcutRoutesAndKeepsDraft(t *testing.T) {
 	services := &shortcutPluginSettingsServices{shortcutWindowServices: &shortcutWindowServices{}}
