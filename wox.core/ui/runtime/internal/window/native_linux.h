@@ -50,6 +50,7 @@ int32_t wox_linux_window_set_keyboard_exclusive(WoxLinuxWindow *window, int32_t 
 int32_t wox_linux_window_set_pointer_passthrough(WoxLinuxWindow *window, int32_t enabled);
 int32_t wox_linux_window_show_webview(WoxLinuxWindow *window, const char *url, const char *html, const char *inject_css, const char *user_agent, int32_t cache_disabled, const char *cache_key, float x, float y, float width, float height, float corner_radius);
 int32_t wox_linux_window_hide_webview(WoxLinuxWindow *window);
+int32_t wox_linux_window_set_overlay_occlusion(WoxLinuxWindow *window, float x, float y, float width, float height);
 int32_t wox_linux_window_reset_webview(WoxLinuxWindow *window);
 int32_t wox_linux_window_evict_webview(WoxLinuxWindow *window, const char *cache_key);
 int32_t wox_linux_window_forward_embedded_surface_pointer(WoxLinuxWindow *window, uint8_t kind, float x, float y);
@@ -106,6 +107,7 @@ int32_t wox_linux_test_layer_shell_stack_layer(int32_t topmost, int32_t screensh
 int32_t wox_linux_test_layer_shell_exclusive_zone(int32_t screenshot);
 int32_t wox_linux_test_should_commit_layer_before_swap(int32_t presented, int32_t other_visible_layer);
 int32_t wox_linux_test_should_schedule_overlay_present(int32_t accessory_child, int32_t embedded_overlay_active, int32_t overlay_has_content);
+int32_t wox_linux_test_schedule_overlay_present(int32_t accessory_child, int32_t embedded_overlay_active, int32_t overlay_has_content, int32_t *pending_out);
 int32_t wox_linux_test_accessibility_status_enabled(int32_t bus_owned, int32_t is_enabled, int32_t screen_reader_enabled, int32_t env_force_enabled, int32_t env_force_disabled);
 int32_t wox_linux_test_top_accessory_uses_separate_surface(int32_t owner_layer_shell, int32_t child_layer_shell);
 int32_t wox_linux_test_should_continue_animation_tick(int32_t closed, int32_t visible, int32_t animation_frame_pending);
