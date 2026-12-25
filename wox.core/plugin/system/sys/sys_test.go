@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
 	"wox/common"
 	"wox/i18n"
 	"wox/plugin"
+	"wox/util"
 	"wox/util/fuzzymatch"
 )
 
@@ -158,6 +160,39 @@ func TestStructuredVolumeOnlyExecutesValidAction(t *testing.T) {
 				t.Fatal("valid action missing")
 			}
 		}
+	}
+}
+
+// TestHibernateCommandMirrorsSleepConfirmation keeps hibernate discoverable
+// next to sleep, gated by OS availability and confirmed with its own text
+// instead of falling back to the shutdown confirmation.
+func TestHibernateCommandMirrorsSleepConfirmation(t *testing.T) {
+	plugin := &SysPlugin{}
+	var command *SysCommand
+	for _, candidate := range plugin.buildCommands() {
+		if candidate.ID == "hibernate" {
+			c := candidate
+			command = &c
+			break
+		}
+	}
+	if command == nil {
+		t.Fatal("hibernate command is missing")
+	}
+	if !command.PreventHideAfterAction || command.IsAvailable == nil || command.Action == nil || command.Icon.IsEmpty() {
+		t.Fatalf("hibernate command must stay visible for confirmation, have an availability check, icon, and action: %+v", command)
+	}
+	if !slices.Contains(command.Aliases, "hibernate") {
+		t.Fatal("hibernate search alias is missing")
+	}
+	if command.Title != "i18n:plugin_sys_hibernate" {
+		t.Fatalf("hibernate title key = %q, want i18n:plugin_sys_hibernate", command.Title)
+	}
+	if !slices.Contains(command.SupportedOS, util.PlatformWindows) || !slices.Contains(command.SupportedOS, util.PlatformLinux) || slices.Contains(command.SupportedOS, util.PlatformMacOS) {
+		t.Fatalf("hibernate SupportedOS = %v, want Windows and Linux only", command.SupportedOS)
+	}
+	if title, subtitle := plugin.getSystemPowerConfirmationText("hibernate"); title != "i18n:plugin_sys_hibernate_confirm_title" || subtitle != "i18n:plugin_sys_hibernate_confirm_subtitle" {
+		t.Fatalf("hibernate confirmation text = %q, %q, want hibernate keys", title, subtitle)
 	}
 }
 

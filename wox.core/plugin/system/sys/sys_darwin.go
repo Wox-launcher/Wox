@@ -81,6 +81,18 @@ func runSleepCommand() (*exec.Cmd, error) {
 	return shell.Run("pmset", "sleepnow")
 }
 
+// isHibernateCommandAvailable always reports false: macOS has no user-facing
+// hibernate distinct from sleep, because the hibernate image is written
+// automatically when a sleeping Mac enters standby. There is no safe
+// hibernate command to expose.
+func isHibernateCommandAvailable() bool {
+	return false
+}
+
+func runHibernateCommand() (*exec.Cmd, error) {
+	return nil, fmt.Errorf("hibernate is not supported on macOS")
+}
+
 func isSleepDisplaysCommandAvailable() bool {
 	return true
 }

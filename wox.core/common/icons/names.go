@@ -191,6 +191,7 @@ const (
 	SysVolumeDown   = "sys.volume-down"
 	SysMute         = "sys.mute"
 	SysSleep        = "sys.sleep"
+	SysHibernate    = "sys.hibernate"
 	SysDisplaySleep = "sys.display-sleep"
 	SysLogout       = "sys.logout"
 	SysShutdown     = "sys.shutdown"
