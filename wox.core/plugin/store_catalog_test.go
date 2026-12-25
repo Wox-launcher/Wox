@@ -73,6 +73,16 @@ func TestPluginStoreUpdatedDateChangesSignature(t *testing.T) {
 	}
 }
 
+func TestPluginStoreIconChangesSignature(t *testing.T) {
+	store := &Store{}
+	entry := []StorePluginManifest{{Id: "a", Version: "1", IconUrl: "https://example.com/old.svg"}}
+	before := store.buildManifestSignature(entry)
+	entry[0].IconUrl = "https://example.com/new.svg"
+	if store.buildManifestSignature(entry) == before {
+		t.Fatal("changing only the icon must refresh the store catalog")
+	}
+}
+
 func TestPluginStoreWidgetsChangeSignature(t *testing.T) {
 	store := &Store{}
 	without := []StorePluginManifest{{Id: "a", Version: "1"}}

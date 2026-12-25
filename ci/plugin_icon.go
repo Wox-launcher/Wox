@@ -2,23 +2,23 @@ package main
 
 import (
 	"archive/zip"
-	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
-	"path/filepath"
+	"mime"
+	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 )
 
-// Keep the store independent of a plugin's branch layout and of mutable Gist attachments.
-const catalogIconRoot = "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/"
 const maxCatalogSVG = 128 << 10
 
-var catalogIconID = regexp.MustCompile("(?i)^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$")
+var githubPackage = regexp.MustCompile(`^https://github\.com/([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)/releases/`)
+var gistScript = regexp.MustCompile(`^(https://gist\.githubusercontent\.com/[a-zA-Z0-9-]+/([a-f0-9]+)/raw/)(?:[a-f0-9]{40}/)?[^/?#]+$`)
+var gistIconPath = regexp.MustCompile(`^[a-f0-9]{40}/app\.svg$`)
 var localPaint = regexp.MustCompile("^url[(]#[A-Za-z_][A-Za-z0-9_.-]*[)]$")
 
 // artifactSVG resolves only self-contained artwork inside the downloaded artifact.
@@ -112,26 +112,96 @@ func staticCatalogSVG(raw string) bool {
 	}
 }
 
-// A store-owned URL opts an entry into mirroring. Preserve manually curated
-// external URLs. The digest invalidates UI caches even for equal-version fixes.
-func (p storePluginManifest) catalogIcon(svg string) string {
-	if svg == "" || !catalogIconID.MatchString(p.Id) {
+// Only plugin-owned, tag-pinned links opt in. Leave curated URLs and emoji alone.
+func (p storePluginManifest) taggedIconBase() string {
+	match := githubPackage.FindStringSubmatch(p.DownloadUrl)
+	if match == nil || p.IconEmoji != "" {
 		return ""
 	}
-	base := catalogIconRoot + strings.ToLower(p.Id) + ".svg"
-	if current, _, _ := strings.Cut(p.IconUrl, "?"); current != "" && current != base {
+	base := "https://raw.githubusercontent.com/" + match[1] + "/refs/tags/"
+	if p.IconUrl != "" && !strings.HasPrefix(p.IconUrl, base) {
 		return ""
 	}
-	if !staticCatalogSVG(svg) {
-		return ""
-	}
-	return fmt.Sprintf("%s?v=%.8x", base, sha256.Sum256([]byte(svg)))
+	return base
 }
 
-// Only write after version, ID and pinned release validation have all passed.
-func saveCatalogIcon(dir, id, svg string) error {
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+// catalogIcon verifies that the public file matches the artwork users install.
+// A missing file or a stale CDN response leaves the previous link in place.
+func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePluginManifest, base string, release *pluginRelease) (string, error) {
+	if p.IconEmoji != "" || metadata.iconSVG == "" || !staticCatalogSVG(metadata.iconSVG) {
+		return "", nil
 	}
-	return os.WriteFile(filepath.Join(dir, strings.ToLower(id)+".svg"), []byte(svg+"\n"), 0644)
+	var candidate string
+	if base != "" && release != nil {
+		var icon string
+		if json.Unmarshal(metadata.Icon, &icon) != nil {
+			return "", nil
+		}
+		name, ok := strings.CutPrefix(icon, "relative:")
+		if !ok || !fs.ValidPath(name) || !fs.ValidPath(release.TagName) || strings.ContainsAny(name+release.TagName, "\\") {
+			return "", nil
+		}
+		candidate = base + (&url.URL{Path: release.TagName + "/" + name}).EscapedPath()
+	} else if match := gistScript.FindStringSubmatch(p.DownloadUrl); match != nil {
+		current, sameGist := strings.CutPrefix(p.IconUrl, match[1])
+		if p.IconUrl != "" && (!sameGist || !gistIconPath.MatchString(current)) {
+			return "", nil
+		}
+		raw, err := gistIconURL(client, match[2])
+		if err != nil {
+			return "", err
+		}
+		path, ok := strings.CutPrefix(raw, match[1])
+		if !ok || !gistIconPath.MatchString(path) {
+			return "", fmt.Errorf("missing or unrelated Gist app.svg")
+		}
+		candidate = raw
+	} else {
+		return "", nil
+	}
+	if candidate == p.IconUrl {
+		return "", nil
+	}
+	response, err := client.Get(candidate)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("icon: HTTP %d", response.StatusCode)
+	}
+	// Browsers reject SVGs served as plain text even if the bytes match.
+	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if err != nil || mediaType != "image/svg+xml" {
+		return "", fmt.Errorf("unexpected icon content type %q", response.Header.Get("Content-Type"))
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, maxCatalogSVG+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > maxCatalogSVG || strings.TrimSpace(string(data)) != metadata.iconSVG {
+		return "", fmt.Errorf("public icon does not match the plugin")
+	}
+	return candidate, nil
+}
+
+// GitHub supplies a separate immutable raw URL for each Gist file.
+func gistIconURL(client *http.Client, id string) (string, error) {
+	response, err := client.Get("https://api.github.com/gists/" + id)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Gist: HTTP %d", response.StatusCode)
+	}
+	var gist struct {
+		Files map[string]struct {
+			RawURL string `json:"raw_url"`
+		}
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&gist); err != nil {
+		return "", err
+	}
+	return gist.Files["app.svg"].RawURL, nil
 }

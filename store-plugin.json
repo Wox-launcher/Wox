@@ -7,7 +7,7 @@
     "MinWoxVersion": "2.5.3",
     "Runtime": "WASM",
     "Description": "Search, edit, and manage notes in your Obsidian vaults",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/47b92e1d-fe3a-455f-a70f-c231a3e4c43e.svg?v=996b3a95e6402868",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Obsidian/refs/tags/v1.3.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Obsidian/releases/latest/download/wox.plugin.obsidian.wox",
     "ScreenshotUrls": [
@@ -81,7 +81,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Sum Selection Numbers",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/bf145a9f-4976-4486-a671-d44eb64c7cd0.svg?v=2a6e47ccc248d228",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Selection.Sum/refs/tags/v1.0.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Selection.Sum",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Selection.Sum/releases/latest/download/Wox.Plugin.Selection.Sum.wox",
     "ScreenshotUrls": [
@@ -113,7 +113,7 @@
     "MinWoxVersion": "2.5.4",
     "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/09ea2847-929c-440a-aa2c-9b74bcaae69f.svg?v=1c7001b45c965cb4",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/refs/tags/v1.1.3/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.DeepL",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.DeepL/releases/latest/download/Wox.Plugin.DeepL.wox",
     "ScreenshotUrls": [
@@ -177,7 +177,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Ambient sounds for focus and calm. Inspired by https://github.com/remvze/moodist",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/b5f1cd20-c38f-4c5f-8450-fdd066928e98.svg?v=2062a04bb6d2a4fa",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Moodist/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Moodist",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Moodist/releases/latest/download/Wox.Plugin.Moodist.wox",
     "ScreenshotUrls": [
@@ -223,7 +223,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Spotify integration",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/aeb94d3d-9c39-4917-9cd0-a4cde95433a2.svg?v=524462a974ede977",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Spotify/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Spotify",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Spotify/releases/latest/download/Wox.Plugin.Spotify.wox",
     "ScreenshotUrls": [
@@ -287,7 +287,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Read RSS feeds",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/9575a1fc-d81b-4947-bcce-bd075f118f3e.svg?v=69115e012d0a6d1f",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.RSSReader/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.RSSReader",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.RSSReader/releases/latest/download/wox.plugin.rssreader.wox",
     "ScreenshotUrls": [
@@ -362,7 +362,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "基于 https://60s.viki.moe/v2/60s 的每日新闻展示",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/6f920562-1570-4e63-991b-0b39e7d4a2e9.svg?v=2fddf7c9dfe3ef5c",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.60s/refs/tags/v2.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.60s",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.60s/releases/latest/download/wox.plugin.60s.wox",
     "ScreenshotUrls": [
@@ -417,7 +417,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Generate various types of UUIDs",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/25cb95b8-af4c-4ccb-82d6-38843a9999c1.svg?v=1d5b6cd1cf19f00a",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.UUID/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.UUID",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.UUID/releases/latest/download/wox.plugin.uuid.wox",
     "ScreenshotUrls": [
@@ -449,7 +449,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "Dig deep like a mole to optimize you Mac",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/36fa2371-144c-4f53-98bb-874f77b21849.svg?v=1841b7f2cd0d37e8",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Mole/refs/tags/v1.0.3/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Mole",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Mole/releases/latest/download/Wox.Plugin.Mole.wox",
     "ScreenshotUrls": [
@@ -474,7 +474,7 @@
     "MinWoxVersion": "2.0.0",
     "Runtime": "script",
     "Description": "List recently used files",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/d4cf7d41-5cc2-4c21-8ee6-fbd6ca950c6a.svg?v=f66f1bf2abdb9c20",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/43e8f545017fddea69e1198468d76776/raw/b34453a58bdd2518e55bfe588355cbf2863fef07/app.svg",
     "Website": "https://gist.github.com/qianlifeng/43e8f545017fddea69e1198468d76776",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/43e8f545017fddea69e1198468d76776/raw/Wox.Plugin.Script.RecentFile.py",
     "ScreenshotUrls": [
@@ -498,7 +498,7 @@
     "MinWoxVersion": "2.0.0",
     "Runtime": "script",
     "Description": "Show local/public IPs and query geolocation via ip-api.com",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10.svg?v=178824638bee5fdf",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/8caa20ae71e0c2ec2c3c787485890668/raw/857eea30d200e3abbf27f5bb88c51a888a04c011/app.svg",
     "Website": "https://gist.github.com/qianlifeng/8caa20ae71e0c2ec2c3c787485890668",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/8caa20ae71e0c2ec2c3c787485890668/raw/Wox.Plugin.Script.IPGeolocation.py",
     "ScreenshotUrls": [
@@ -525,7 +525,7 @@
     "MinWoxVersion": "2.0.0",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/9014abc5-7a57-46c4-8961-abf3d8f1b008.svg?v=c1552b3380386581",
+    "IconUrl": "https://raw.githubusercontent.com/wox-launcher/Wox.Plugin.ColorPicker/refs/tags/v0.0.5/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.ColorPicker",
     "DownloadUrl": "https://github.com/wox-launcher/Wox.Plugin.ColorPicker/releases/latest/download/wox.plugin.colorpicker.wox",
     "ScreenshotUrls": [
@@ -561,7 +561,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c6f8712d-18a5-46f2-92e1-603964f4dd00.svg?v=bd72f1c79839eac3",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Strava/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Strava",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Strava/releases/latest/download/wox.plugin.strava.wox",
     "ScreenshotUrls": [
@@ -628,7 +628,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/cb491ba6-e73f-4434-922e-738a55f87558.svg?v=ff540b78dbd518c6",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-Launcher/Wox.Plugin.KillProcess/refs/tags/v0.0.7/images/app.svg",
     "Website": "https://github.com/Wox-Launcher/Wox.Plugin.KillProcess",
     "DownloadUrl": "https://github.com/Wox-Launcher/Wox.Plugin.KillProcess/releases/latest/download/wox.plugin.killprocess.wox",
     "ScreenshotUrls": [
@@ -665,7 +665,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/407fdbba-bdab-4bc1-aa09-b46e811155a6.svg?v=774fc2cbf46a13ea",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.LocalSend/refs/tags/v0.1.8/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.LocalSend",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.LocalSend/releases/latest/download/wox-plugin-localsend.wox",
     "ScreenshotUrls": [
@@ -701,7 +701,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/66c21ce1-f296-49dd-b75b-f05e76743c93.svg?v=408ba279b9a1f83b",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Memos/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Memos",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Memos/releases/latest/download/wox.plugin.memos.wox",
     "ScreenshotUrls": [
@@ -788,7 +788,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/8f8d2954-4ef6-4b0f-ba53-a816fe095acc.svg?v=a1aabd427a172607",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Iconify/refs/tags/v1.0.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Iconify",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Iconify/releases/latest/download/Wox.Plugin.Iconify.wox",
     "ScreenshotUrls": [
@@ -832,7 +832,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_desc",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/2f326a0c-cd9f-4ddf-9b45-f8abf082283f.svg?v=bcd5ddd4c2c68e40",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.AIQuota/refs/tags/v0.9.3/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.AIQuota",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.AIQuota/releases/latest/download/Wox.Plugin.AIQuota.wox",
     "ScreenshotUrls": [
@@ -881,7 +881,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d.svg?v=c31de43c1fe99644",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Projects/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Projects",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Projects/releases/latest/download/Wox.Plugin.Projects.wox",
     "ScreenshotUrls": [
@@ -942,7 +942,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/6dd42f91-009d-4d14-909c-97f25454eea7.svg?v=7a9bc0e2f48be6da",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Awake/refs/tags/v0.2.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Awake",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Awake/releases/latest/download/wox.plugin.awake.wox",
     "ScreenshotUrls": [
@@ -1040,7 +1040,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "Search files with Everything on Windows",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/6987b7b1-89da-41ef-bab3-d1ba2e3daba0.svg?v=93d60370a57ff208",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Everything/refs/tags/v0.1.7/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Everything",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Everything/releases/latest/download/wox.plugin.everything.wox",
     "ScreenshotUrls": [
@@ -1065,7 +1065,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/0057ebd4-1a85-4653-8bfa-d51557c0c7a1.svg?v=57008da04ec065c7",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Unsplash/refs/tags/v0.0.5/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Unsplash",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Unsplash/releases/latest/download/wox.plugin.unsplash.wox",
     "ScreenshotUrls": [
@@ -1182,7 +1182,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/ea521bb8-4414-44be-bf42-4b2851ae32ad.svg?v=b2dd4eb3435e4325",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Rimage/refs/tags/v0.1.3/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Rimage",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Rimage/releases/latest/download/wox.plugin.rimage.wox",
     "ScreenshotUrls": [
@@ -1220,7 +1220,7 @@
     "MinWoxVersion": "2.1.0",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/94fbbf13-3bd3-4a26-b710-96e8ecda59ac.svg?v=ee29f2fa531c3f83",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.HotkeyTrigger/refs/tags/v0.0.8/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.HotkeyTrigger",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.HotkeyTrigger/releases/latest/download/wox.plugin.hotkeytrigger.wox",
     "ScreenshotUrls": [
@@ -1256,7 +1256,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/2662238b-f605-4f99-a90e-e08e1dec2772.svg?v=6ac3afe5c1d2e167",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.WorldCup/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.WorldCup",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.WorldCup/releases/latest/download/wox.plugin.worldcup.wox",
     "ScreenshotUrls": [
@@ -1430,7 +1430,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Convert between Unix timestamps and datetime strings",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c3e8a1d4-7b2f-4f19-9e6a-2d5c8b1a4f70.svg?v=5d9eec58881706f5",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Timestamp/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Timestamp",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Timestamp/releases/latest/download/wox.plugin.timestamp.wox",
     "ScreenshotUrls": [
@@ -1463,7 +1463,7 @@
     "MinWoxVersion": "2.4.9",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c3e8a7d2-4b1f-4e6a-9d2c-8f5a1b0e7c34.svg?v=50efdc75469b8d7c",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/75ee2660ab0bd347623a752b0f2d4cd9/raw/7acd82107129dd59fc11ca0679d7c2e0cd5244b0/app.svg",
     "Website": "https://gist.github.com/qianlifeng/75ee2660ab0bd347623a752b0f2d4cd9",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/75ee2660ab0bd347623a752b0f2d4cd9/raw/Wox.Plugin.Script.Scoop.py",
     "ScreenshotUrls": [
@@ -1535,7 +1535,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/a7c3e9f2-4b81-4d6e-9f1a-2c8d5e0b7a13.svg?v=11f699b555a73700",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.HackerNews/refs/tags/v2.1.3/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.HackerNews",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.HackerNews/releases/latest/download/wox.plugin.hackernews.wox",
     "ScreenshotUrls": [
@@ -1594,7 +1594,7 @@
     "MinWoxVersion": "2.4.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/e6c4a8b1-2f7d-4c19-9a5e-8d3b1f0e6a24.svg?v=bfb7940c8d931f78",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/dd2735f0aedb12b99c0aa0e226771a8f/raw/cdf48669b80d12d5d3b1231b9b0a82a03ddbe8bf/app.svg",
     "Website": "https://gist.github.com/qianlifeng/dd2735f0aedb12b99c0aa0e226771a8f",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/dd2735f0aedb12b99c0aa0e226771a8f/raw/Wox.Plugin.Speedtest.py",
     "ScreenshotUrls": [
@@ -1630,7 +1630,7 @@
     "MinWoxVersion": "2.0.0",
     "Runtime": "script",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/a7f3b2c1-9d4e-4f6a-8b2c-1e5d9a3f7b24.svg?v=c847c17dc8ba4f93",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/bb270f4d9d36053d6750244445e5bfc9/raw/6a991e3ada609c5ae74577ac1c5718b843ebbda6/app.svg",
     "Website": "https://gist.github.com/qianlifeng/bb270f4d9d36053d6750244445e5bfc9",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/bb270f4d9d36053d6750244445e5bfc9/raw/Wox.Plugin.Script.SoundSwitch.py",
     "ScreenshotUrls": [
@@ -1666,7 +1666,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63.svg?v=8c409997bb542107",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.GifSearch/refs/tags/v3.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.GifSearch",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.GifSearch/releases/latest/download/wox.plugin.gifsearch.wox",
     "ScreenshotUrls": [
@@ -1760,7 +1760,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/35e4296b-89e2-492e-977b-0120eccb5c95.svg?v=8eb607bbd5008e28",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Github/refs/tags/v1.2.3/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Github",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Github/releases/latest/download/wox.plugin.github.wox",
     "ScreenshotUrls": [
@@ -1847,7 +1847,7 @@
     "MinWoxVersion": "2.4.2",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47.svg?v=9578319b8e216218",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/a46c95ef4bd0e5f782e873260ed72491/raw/2c2436336748368e567a41af0fe0a7396b4b8ecb/app.svg",
     "Website": "https://gist.github.com/qianlifeng/a46c95ef4bd0e5f782e873260ed72491",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/a46c95ef4bd0e5f782e873260ed72491/raw/Wox.Plugin.LockKeybord.py",
     "ScreenshotUrls": [
@@ -1883,7 +1883,7 @@
     "MinWoxVersion": "2.4.4",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/7c3e9a14-6b2d-4f81-9e5a-1d8c4b0f2a67.svg?v=88793504944c17f8",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/b27ea5c3cc3f78d2f526c9b481ad9c24/raw/3ba61d30e69b9bcdd577f9ff5434e647853c33be/app.svg",
     "Website": "https://gist.github.com/qianlifeng/b27ea5c3cc3f78d2f526c9b481ad9c24",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/b27ea5c3cc3f78d2f526c9b481ad9c24/raw/Wox.Plugin.Droppy.py",
     "ScreenshotUrls": [
@@ -1947,7 +1947,7 @@
     "MinWoxVersion": "2.4.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/955c78fd-35f4-470c-975c-474e1dc96d5a.svg?v=b7b0311350903d39",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/0a8440a902dad5308dd3465e634a4428/raw/557c3b52c38a4e8757ee93db20b5df1235c28bf9/app.svg",
     "Website": "https://gist.github.com/qianlifeng/0a8440a902dad5308dd3465e634a4428",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/0a8440a902dad5308dd3465e634a4428/raw/Wox.Plugin.JsonFormatter.js",
     "ScreenshotUrls": [
@@ -1984,7 +1984,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/cd22fbe8-af21-47c9-8ead-9484ad5abc2b.svg?v=6d1e71ad41394e93",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.RandomDataGenerator/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.RandomDataGenerator/releases/latest/download/wox.plugin.randomdatagenerator.wox",
     "ScreenshotUrls": [
@@ -2028,7 +2028,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/a0d52aa9-0401-492a-aeda-7a64e16ac2e9.svg?v=dd0ab467ca85da19",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.YouTube/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.YouTube",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.YouTube/releases/latest/download/wox.plugin.youtube.wox",
     "ScreenshotUrls": [
@@ -2076,7 +2076,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/074ff6c9-50d1-4c26-9583-c6e48b3c48f2.svg?v=f653be69ac3f4c88",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Stock/refs/tags/v1.5.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Stock",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Stock/releases/latest/download/wox.plugin.stock.wox",
     "ScreenshotUrls": [
@@ -2180,7 +2180,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/7c1a0e4e-6b2d-4f5a-9c31-2a8e5d0b7f14.svg?v=ed14d70d46e6235b",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Weather/refs/tags/v2.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Weather",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Weather/releases/latest/download/wox.plugin.weather.wox",
     "ScreenshotUrls": [
@@ -2240,7 +2240,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/32457cd4-8e0d-4826-a9f6-1656d7197202.svg?v=8c1210d70169cb66",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.WordCount/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.WordCount",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.WordCount/releases/latest/download/wox.plugin.wordcount.wox",
     "ScreenshotUrls": [
@@ -2284,7 +2284,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18.svg?v=c128932d2e2095ea",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Games/refs/tags/v1.2.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Games",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Games/releases/latest/download/wox.plugin.games.wox",
     "ScreenshotUrls": [
@@ -2335,7 +2335,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "WASM",
     "Description": "Search TMDB movies and TV, with posters and ratings",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/9d778a44-0185-4cd5-81eb-b7b019fd7c3f.svg?v=c9c3e13e56ca951b",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.IMDB/refs/tags/v2.0.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.IMDB",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.IMDB/releases/latest/download/wox.plugin.imdb.wox",
     "ScreenshotUrls": [
@@ -2373,7 +2373,7 @@
     "MinWoxVersion": "2.4.5",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c4a8e2b7-1d63-4f90-8a55-6e0b9d3c7f21.svg?v=ac3cf96af66b6298",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/db55c71d2bef5359af515f309be4d23d/raw/74ce0e96ebdef00ffc829f93907557766023000e/app.svg",
     "Website": "https://gist.github.com/qianlifeng/db55c71d2bef5359af515f309be4d23d",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/db55c71d2bef5359af515f309be4d23d/raw/Wox.Plugin.ClashVerge.js",
     "ScreenshotUrls": [
@@ -2733,7 +2733,7 @@
     "MinWoxVersion": "2.4.7",
     "Runtime": "nodejs",
     "Description": "Keep Windows applications above other windows",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/c5dfb872-03a5-413a-96e3-438339e4d238.svg?v=7bcb75967faffc0c",
+    "IconUrl": "https://gist.githubusercontent.com/qianlifeng/03c57db33077eda40b352dc6aa67c039/raw/aeee2977519a7b407158b3393ced8c10ac570106/app.svg",
     "Website": "https://gist.github.com/qianlifeng/03c57db33077eda40b352dc6aa67c039",
     "DownloadUrl": "https://gist.githubusercontent.com/qianlifeng/03c57db33077eda40b352dc6aa67c039/raw/Wox.Plugin.WindowPin.js",
     "ScreenshotUrls": [
@@ -2789,7 +2789,7 @@
         "widget_name": "下一个计时器"
       }
     },
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/b18d674a-0ae0-4d20-bd11-c5268b069306.svg?v=092cacd3a14c0eb3",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Timer/refs/tags/v1.5.2/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Timer",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Timer/releases/latest/download/wox.plugin.timer.wox",
     "ScreenshotUrls": [
@@ -2856,7 +2856,7 @@
         "plugin_dictation_plugin_description": "离线语音识别、AI 润色与自定义动作。"
       }
     },
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/eaadbcea-c907-4efe-b09b-dfc56e1dc758.svg?v=3bd255ff35e038ca",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.Dictation/refs/tags/v1.1.7/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.Dictation",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.Dictation/releases/latest/download/wox.plugin.dictation.wox",
     "ScreenshotUrls": [
@@ -2973,7 +2973,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:radio_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/2bc0acfb-88c9-49d1-9acf-7d93ab315a53.svg?v=a5f84ed056405eff",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Radio/refs/tags/v2.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Radio",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Radio/releases/latest/download/wox.plugin.radio.wox",
     "ScreenshotUrls": [
@@ -3530,7 +3530,7 @@
     "MinWoxVersion": "2.5.2",
     "Runtime": "wasm",
     "Description": "i18n:plugin_notes_plugin_description",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox/master/store/plugin-icons/4d8b0a4e-1fd5-4d96-9c51-6d64793683fa.svg?v=2c371bc79612169f",
+    "IconUrl": "https://raw.githubusercontent.com/qianlifeng/Wox.Plugin.Note/refs/tags/v1.1.2/images/app.svg",
     "Website": "https://github.com/qianlifeng/Wox.Plugin.Note",
     "DownloadUrl": "https://github.com/qianlifeng/Wox.Plugin.Note/releases/latest/download/wox.plugin.note.wox",
     "ScreenshotUrls": [

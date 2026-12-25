@@ -82,7 +82,7 @@ func checkPluginNewVersion() error {
 		return err
 	}
 
-	updated, err := updatePluginStore("../store/plugin-icons", fileStr, getLatestPluginMetadata, getPluginRelease)
+	updated, err := updatePluginStore(&http.Client{Timeout: 30 * time.Second}, fileStr, getLatestPluginMetadata, getPluginRelease)
 	if err != nil {
 		return err
 	}
@@ -108,7 +108,7 @@ func formatStoreJSON(raw []byte) ([]byte, error) {
 }
 
 // updatePluginStore synchronizes artifact metadata and artwork without rewriting unrelated catalog fields.
-func updatePluginStore(iconDir string, fileStr []byte, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
+func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
 	var plugins []storePluginManifest
 	unmarshalErr := json.Unmarshal(fileStr, &plugins)
 	if unmarshalErr != nil {
@@ -159,19 +159,31 @@ func updatePluginStore(iconDir string, fileStr []byte, loadMetadata func(string)
 		triggersChange := (len(normalizedTriggers) > 0 || len(plugin.TriggerKeywords) > 0) &&
 			!slices.Equal(normalizeTriggerKeywords(plugin.TriggerKeywords), normalizedTriggers)
 		mergedI18n, widgetI18nChange := mergeWidgetI18n(plugin.I18n, metadata.I18n, normalizedWidgets)
-		iconURL := plugin.catalogIcon(metadata.iconSVG)
-		iconChange := iconURL != "" && (iconURL != plugin.IconUrl || plugin.IconEmoji != "")
-		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		metadataChange := minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange ||
-			triggersChange || widgetI18nChange || iconChange
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && metadataChange) {
-			updatedAt := plugin.DateUpdated
-			if currentVersion.GreaterThan(existVersion) {
-				release, releaseErr := loadRelease(plugin.DownloadUrl)
-				if releaseErr != nil {
-					fmt.Printf("[%s] Get plugin release err: %s\n", plugin.Name, releaseErr)
+		if currentVersion.LessThan(existVersion) {
+			continue
+		}
+		// A tag can differ from the manifest version. Resolve it even for same-version
+		// repairs, but do not let an icon lookup failure block other metadata repairs.
+		upgrading := currentVersion.GreaterThan(existVersion)
+		iconBase := plugin.taggedIconBase()
+		var release *pluginRelease
+		if upgrading || (iconBase != "" && metadata.iconSVG != "") {
+			var releaseErr error
+			release, releaseErr = loadRelease(plugin.DownloadUrl)
+			if releaseErr != nil {
+				fmt.Printf("[%s] Get plugin release err: %s\n", plugin.Name, releaseErr)
+				if upgrading {
 					continue
 				}
+				release = nil
+			}
+		}
+		// Equal versions must still repair compatibility metadata missed by older CI runs.
+		metadataChange := minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange ||
+			triggersChange || widgetI18nChange
+		if upgrading || metadataChange {
+			updatedAt := plugin.DateUpdated
+			if upgrading {
 				if release == nil {
 					// Downloads without a GitHub release retain their existing update-time behavior.
 					updatedAt = time.Now().UTC().Format("2006-01-02 15:04:05")
@@ -181,7 +193,7 @@ func updatePluginStore(iconDir string, fileStr []byte, loadMetadata func(string)
 					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version ||
 						pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) ||
 						!reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) ||
-						!slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) || (iconChange && pinned.iconSVG != metadata.iconSVG) {
+						!slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) || (iconBase != "" && pinned.iconSVG != metadata.iconSVG) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -248,24 +260,24 @@ func updatePluginStore(iconDir string, fileStr []byte, loadMetadata func(string)
 					return nil, fmt.Errorf("set I18n err: %w", setErr)
 				}
 			}
-			if iconChange {
-				if err := saveCatalogIcon(iconDir, plugin.Id, metadata.iconSVG); err != nil {
-					return nil, fmt.Errorf("write icon for %s: %w", plugin.Id, err)
-				}
-				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.IconUrl", index), iconURL)
-				if setErr != nil {
-					return nil, setErr
-				}
-				updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, fmt.Sprintf("%d.IconEmoji", index))
-				if setErr != nil {
-					return nil, setErr
-				}
-			}
 			fileStr = updatedBytes
 
 			fmt.Printf("[%s] Exist version: %s, New version: %s, MinWoxVersion: %s -> %s, update found\n", plugin.Name, existVersion, currentVersion, plugin.MinWoxVersion, minimum)
 		} else {
 			fmt.Printf("[%s] Exist version: %s, New version: %s\n", plugin.Name, existVersion, currentVersion)
+		}
+
+		// Icon-only changes must leave the published date and version untouched.
+		iconURL, err := plugin.catalogIcon(iconClient, metadata, iconBase, release)
+		if err != nil {
+			fmt.Printf("[%s] Keeping current icon: %v\n", plugin.Name, err)
+			continue
+		}
+		if iconURL != "" {
+			fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.IconUrl", index), iconURL)
+			if err != nil {
+				return nil, fmt.Errorf("set IconUrl: %w", err)
+			}
 		}
 	}
 
@@ -322,6 +334,7 @@ func pruneStoreI18n(raw []byte) ([]byte, error) {
 }
 
 type pluginRelease struct {
+	TagName     string
 	DownloadURL string
 	PublishedAt time.Time
 }
@@ -389,6 +402,7 @@ func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*plug
 	for _, asset := range release.Assets {
 		if strings.EqualFold(asset.Name, assetName) {
 			return &pluginRelease{
+				TagName:     release.TagName,
 				DownloadURL: "https://github.com/" + parts[0] + "/" + parts[1] + "/releases/download/" + url.PathEscape(release.TagName) + "/" + url.PathEscape(asset.Name),
 				PublishedAt: published,
 			}, nil
