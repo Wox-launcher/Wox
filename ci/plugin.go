@@ -344,6 +344,21 @@ func getPluginRelease(downloadURL string) (*pluginRelease, error) {
 	return fetchPluginRelease(downloadURL, "https://api.github.com", &http.Client{Timeout: time.Minute})
 }
 
+// Use the workflow token only for GitHub API lookups. Public asset URLs
+// must remain accessible without credentials.
+func getPluginGitHubAPI(client *http.Client, endpoint string) (*http.Response, error) {
+	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("User-Agent", "Wox-plugin-store")
+	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	return client.Do(request)
+}
+
 // fetchPluginRelease returns nil for non-release URLs, which have no release date.
 func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*pluginRelease, error) {
 	u, err := url.Parse(downloadURL)
@@ -367,16 +382,7 @@ func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*plug
 	if err != nil {
 		return nil, err
 	}
-	request, err := http.NewRequest(http.MethodGet, apiBase+"/repos/"+parts[0]+"/"+parts[1]+"/releases/"+endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "Wox-plugin-store")
-	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	response, err := client.Do(request)
+	response, err := getPluginGitHubAPI(client, apiBase+"/repos/"+parts[0]+"/"+parts[1]+"/releases/"+endpoint)
 	if err != nil {
 		return nil, err
 	}

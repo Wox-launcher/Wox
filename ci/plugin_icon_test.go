@@ -59,9 +59,14 @@ func (f iconTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Keep tests offline and verify that only expected GitHub endpoints are used.
 func iconTestClient(t *testing.T, files map[string]string) *http.Client {
+	t.Setenv("GITHUB_TOKEN", "test-token")
 	return &http.Client{Transport: iconTransport(func(r *http.Request) (*http.Response, error) {
 		body, ok := files[r.URL.String()]
-		if !ok || r.Header.Get("Authorization") != "" {
+		wantAuth := ""
+		if r.URL.Host == "api.github.com" {
+			wantAuth = "Bearer test-token"
+		}
+		if !ok || r.Header.Get("Authorization") != wantAuth {
 			t.Fatalf("unexpected icon request: %s", r.URL)
 		}
 		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"image/svg+xml"}}, Body: io.NopCloser(strings.NewReader(body))}, nil

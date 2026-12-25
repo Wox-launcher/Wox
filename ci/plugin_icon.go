@@ -187,7 +187,7 @@ func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePlug
 
 // GitHub supplies a separate immutable raw URL for each Gist file.
 func gistIconURL(client *http.Client, id string) (string, error) {
-	response, err := client.Get("https://api.github.com/gists/" + id)
+	response, err := getPluginGitHubAPI(client, "https://api.github.com/gists/"+id)
 	if err != nil {
 		return "", err
 	}
