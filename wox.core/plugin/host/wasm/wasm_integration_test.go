@@ -328,3 +328,25 @@ func TestWasmIntegrationForwardBackwardCompat(t *testing.T) {
 	assert.Equal(t, "compat:compat-1", resp.Results[0].Title)
 	assert.Equal(t, "type:Unknown", resp.Results[0].SubTitle)
 }
+
+// Measure repeated background wakeups with a warm disk cache and a fresh guest.
+func BenchmarkWasmWidgetWakeup(b *testing.B) {
+	host, _, instance := loadFixturePlugin(b, defaultMaxMemoryPages, nil)
+	ctx := b.Context()
+	host.Stop(ctx)
+	option := widget.GetWidgetSnapshotsOption{Reason: widget.Background, Instances: []widget.Request{
+		{InstanceId: "local-id", WidgetId: "region", Settings: map[string]string{"region": "west"}},
+	}}
+	b.ReportAllocs()
+	for b.Loop() {
+		require.NoError(b, host.Start(ctx))
+		loaded, err := host.LoadPlugin(ctx, instance.Metadata, instance.PluginDirectory)
+		require.NoError(b, err)
+		wp := loaded.(*WasmPlugin)
+		require.NoError(b, wp.InitWithError(ctx, plugin.InitParams{API: instance.API, PluginDirectory: instance.PluginDirectory}))
+		result, err := wp.GetWidgetSnapshots(ctx, option)
+		require.NoError(b, err)
+		require.Len(b, result.Snapshots, 1)
+		host.Stop(ctx)
+	}
+}

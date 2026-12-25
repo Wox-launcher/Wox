@@ -125,6 +125,14 @@ reports an unsupported detached launch while ordinary plugin helpers remain usab
 
 ## Embedded WASM host
 
+On macOS each guest reserves its bounded linear address space with an
+anonymous mapping. Growth exposes additional zeroed pages without copying
+the previous heap. The configured memory limit and the reported logical
+size still come from wazero. Cancellation may close a module while a host
+callback is unwinding, so the call gate owns the mapping through the last
+guest frame. Failure, replacement and unload release the old mapping before
+a new guest can use the slot.
+
 In ABI v1, a Rust SDK action may send an optional `HostCallbackId` alongside its
 public `Id`. Core caches the binding on the result row and echoes it when executing
 the action or submitting its form. Plugins continue to receive their public action

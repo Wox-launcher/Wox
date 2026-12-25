@@ -44,6 +44,7 @@ type WasmPlugin struct {
 	nextPreviewBinding uint64 // Assigned under callGate, including repeated queries with identical IDs.
 
 	modMu    sync.RWMutex
+	memory   guestMemory
 	mod      api.Module
 	fnAlloc  api.Function
 	fnFree   api.Function

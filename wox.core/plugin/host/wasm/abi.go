@@ -470,10 +470,7 @@ func (p *WasmPlugin) ensureLiveModule(callerCtx context.Context, method string, 
 		p.modMu.Unlock()
 		return context.Canceled
 	}
-	if p.mod != nil {
-		_ = p.mod.Close(context.Background())
-		p.mod = nil
-	}
+	p.closeGuestLocked()
 	err := p.instantiateGuestLocked(ctx)
 	p.modMu.Unlock()
 	if err != nil {
@@ -548,10 +545,7 @@ func (p *WasmPlugin) handleGuestFailure(callerCtx context.Context, err error) er
 	p.releaseGuestResources()
 	p.selectionPaths.Clear()
 	p.modMu.Lock()
-	if p.mod != nil {
-		_ = p.mod.Close(context.Background())
-		p.mod = nil
-	}
+	p.closeGuestLocked()
 	p.modMu.Unlock()
 
 	stderrMsg := p.stderr.takeString()

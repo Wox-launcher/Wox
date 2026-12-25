@@ -310,7 +310,13 @@ func (p *WasmPlugin) instantiateGuestLocked(ctx context.Context) error {
 	p.selectionPaths.Clear()
 	p.moduleGeneration.Add(1)
 	modCfg := wazero.NewModuleConfig().WithName("")
-	mod, err := p.runtime.InstantiateModule(ctx, p.compiled, modCfg)
+	// Failed instantiation can leave allocated pages without a module to close.
+	defer func() {
+		if p.mod == nil {
+			p.memory.release()
+		}
+	}()
+	mod, err := p.runtime.InstantiateModule(p.memory.withAllocator(ctx), p.compiled, modCfg)
 	if err != nil {
 		msg := p.stderr.takeString()
 		if msg != "" {
@@ -374,13 +380,7 @@ func (p *WasmPlugin) close(ctx context.Context) {
 	p.selectionPaths.Clear()
 	closeCtx := context.Background()
 	p.modMu.Lock()
-	if p.mod != nil {
-		_ = p.mod.Close(closeCtx)
-		p.mod = nil
-		p.fnAlloc = nil
-		p.fnFree = nil
-		p.fnHandle = nil
-	}
+	p.closeGuestLocked()
 	p.modMu.Unlock()
 	if p.compiled != nil {
 		_ = p.compiled.Close(closeCtx)
@@ -394,4 +394,16 @@ func (p *WasmPlugin) close(ctx context.Context) {
 		_ = p.ownedCompileCache.Close(closeCtx)
 		p.ownedCompileCache = nil
 	}
+}
+
+// Called with callGate and modMu held, after all guest frames have unwound.
+func (p *WasmPlugin) closeGuestLocked() {
+	if p.mod != nil {
+		_ = p.mod.Close(context.Background())
+		p.mod = nil
+		p.fnAlloc = nil
+		p.fnFree = nil
+		p.fnHandle = nil
+	}
+	p.memory.release()
 }
