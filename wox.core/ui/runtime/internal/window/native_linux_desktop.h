@@ -18,5 +18,9 @@ bool wox_linux_desktop_get_position(GtkWidget *widget, int *x, int *y);
 bool wox_linux_desktop_accessory_needs_resize(GtkWidget *widget, int inset, int height, int *x, int *content_y);
 unsigned long wox_linux_desktop_window_id(GtkWidget *widget);
 int wox_linux_desktop_compositor_present(GtkWidget *widget);
+// X11 child GL windows cannot alpha-composite over the native WebView. The
+// shared renderer draws embedded overlays on the main surface and clips the
+// WebView under Wox floating panels when this policy is active.
+bool wox_linux_desktop_uses_single_overlay_surface(GtkWidget *widget);
 
 #endif

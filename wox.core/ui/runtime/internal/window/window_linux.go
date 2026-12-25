@@ -519,6 +519,18 @@ func (w *platformWindow) saveFile(options SaveFileOptions) (string, error) {
 	return C.GoString(path), nil
 }
 
+// setOverlayOcclusion clips the native WebView under Wox floating panels on X11.
+func (w *platformWindow) setOverlayOcclusion(bounds Rect) error {
+	native, err := w.openNative()
+	if err != nil {
+		return err
+	}
+	if C.wox_linux_window_set_overlay_occlusion(native, C.float(bounds.X), C.float(bounds.Y), C.float(bounds.Width), C.float(bounds.Height)) != 0 {
+		return errors.New("woxui: failed to update Linux overlay occlusion")
+	}
+	return nil
+}
+
 func (w *platformWindow) setPointerPassthrough(enabled bool) error {
 	native, err := w.openNative()
 	if err != nil {
@@ -1183,6 +1195,18 @@ func testLinuxShouldScheduleOverlayPresent(accessoryChild, embeddedOverlayActive
 		return 0
 	}
 	return C.wox_linux_test_should_schedule_overlay_present(boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent)) != 0
+}
+
+func testLinuxScheduleOverlayPresent(accessoryChild, embeddedOverlayActive, overlayHasContent bool) (scheduled, pending bool) {
+	boolInt := func(v bool) C.int32_t {
+		if v {
+			return 1
+		}
+		return 0
+	}
+	var pendingOut C.int32_t
+	scheduled = C.wox_linux_test_schedule_overlay_present(boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent), &pendingOut) != 0
+	return scheduled, pendingOut != 0
 }
 
 func testLinuxAccessibilityStatusEnabled(busOwned, isEnabled, screenReaderEnabled, envForceEnabled, envForceDisabled bool) bool {
