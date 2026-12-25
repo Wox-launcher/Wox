@@ -8,11 +8,13 @@ import (
 	"wox/ui/widget"
 )
 
-// Catalog thumbnails illustrate the layout from metadata alone. Their controls
-// are decorative so clicking the preview selects its catalog card.
+const widgetThumbnailWidth = float32(104)
+
+// Catalog thumbnails illustrate widget layouts using only metadata. The parent
+// decides whether a row is interactive or read-only.
 func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widget.Widget {
 	d := card.Declaration
-	width, height := t.Scaled(104), t.Scaled(40)
+	width, height := t.Scaled(widgetThumbnailWidth), t.Scaled(40)
 	inset := t.Scaled(6)
 	innerWidth, innerHeight := width-2*inset, height-2*inset
 	ink, muted := t.TextSecondary, settingsColorAlpha(t.TextSecondary, 130)

@@ -41,14 +41,14 @@ type ThemeEditorColorPickerProps struct {
 	OnOpacityChange    func(value float64)
 }
 
-// ThemeEditorColorPicker mirrors Flutter's wheel, swatch, CSS input, and sliders.
+// ThemeEditorColorPicker combines the color wheel, editable value and material sliders.
 func ThemeEditorColorPicker(props ThemeEditorColorPickerProps) woxwidget.Widget {
 	const contentWidth = float32(360)
 	wheel := themeEditorColorWheel(props)
-	colorRow := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: 48, Height: 36, Radius: 6, Color: props.Color, BorderColor: themeAlpha(props.Theme.Border, 200), BorderWidth: 1},
+	colorRow := woxwidget.Container{Height: 36, Radius: 5, Color: props.Theme.InputBackground, BorderColor: props.Theme.Border, BorderWidth: 1, Padding: woxwidget.Insets{Left: 5}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: 4, Children: []woxwidget.Widget{
+		woxcomponent.WoxColorSwatch(props.Color, 26, props.Theme),
 		props.ColorField,
-	}}
+	}}}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, Children: []woxwidget.Widget{
 		woxwidget.Align{Width: contentWidth, Height: themeEditorColorWheelSize, Horizontal: 0.5, Child: wheel},
 		woxwidget.Align{Width: contentWidth, Height: 36, Horizontal: 0.5, Child: colorRow},
@@ -238,81 +238,80 @@ type ThemeEditorColorGroup struct {
 
 // ThemeEditorSettingsProps carries an immutable draft and stable editing callbacks.
 type ThemeEditorSettingsProps struct {
-	ModeLabel          string
-	AILabel            string
-	AIIcon             *woxui.Image
-	OnSelectAI         func(bool)
-	AIAssistant        woxwidget.Widget
-	AIExpanded         bool
-	Key                string
-	Title              string
-	DefaultLabel       string
-	ResetLabel         string
-	LinkPaddingLabel   string
-	PaddingLabel       string
-	NoPropertiesLabel  string
-	ChromeHelp         string
-	ShowChromeHelp     bool
-	OpacityLabel       string
-	OnChangeToken      func(string, string)
-	OnChangeTokens     func(map[string]string)
-	Width              float32
-	Height             float32
-	Theme              woxcomponent.ControlTheme
-	DraftTheme         woxcomponent.Theme
-	Geometry           *woxcomponent.LauncherDemoGeometry
-	Groups             []ThemeEditorColorGroup
-	ActiveGroup        int
-	Dirty              bool
-	AIBusy             bool
-	Saving             bool
-	CanOverwrite       bool
-	Error              string
-	Wallpaper          *woxui.Image
-	WallpaperBlurred   *woxui.Image
-	FlashToken         string
-	DialogToken        string
-	LocateIcon         *woxui.Image
-	DiscardIcon        *woxui.Image
-	OverwriteIcon      *woxui.Image
-	SaveAsIcon         *woxui.Image
-	LocateLabel        string
-	DiscardLabel       string
-	OverwriteLabel     string
-	SaveAsLabel        string
-	SavingLabel        string
-	PreviewResultTitle string
-	PropertyLabel      string
-	PreviewResultState string
-	Window             *woxui.Window
-	QueryBoxLabel      string
-	ResultsLabel       string
-	ToolbarCopyLabel   string
-	ToolbarMoreLabel   string
-	PanelLabels        woxcomponent.LauncherDemoPanelLabels
-	Dialog             woxwidget.Widget
-	OnSelectGroup      func(int)
-	OnEditToken        func(string)
-	OnLocateToken      func(string)
-	OnDiscard          func()
-	OnOverwrite        func()
-	OnSaveAs           func()
+	ModeLabel         string
+	AILabel           string
+	AIIcon            *woxui.Image
+	OnSelectAI        func(bool)
+	AIAssistant       woxwidget.Widget
+	AIExpanded        bool
+	Key               string
+	Title             string
+	DefaultLabel      string
+	ResetLabel        string
+	LinkPaddingLabel  string
+	PaddingLabel      string
+	NoPropertiesLabel string
+	ChromeHelp        string
+	ShowChromeHelp    bool
+	OpacityLabel      string
+	OnChangeToken     func(string, string)
+	OnChangeTokens    func(map[string]string)
+	Width             float32
+	Height            float32
+	Theme             woxcomponent.ControlTheme
+	DraftTheme        woxcomponent.Theme
+	Geometry          *woxcomponent.LauncherDemoGeometry
+	Groups            []ThemeEditorColorGroup
+	ActiveGroup       int
+	Dirty             bool
+	AIBusy            bool
+	Saving            bool
+	CanOverwrite      bool
+	Error             string
+	Wallpaper         *woxui.Image
+	WallpaperBlurred  *woxui.Image
+	FlashToken        string
+	DialogToken       string
+	LocateIcon        *woxui.Image
+	DiscardIcon       *woxui.Image
+	OverwriteIcon     *woxui.Image
+	SaveAsIcon        *woxui.Image
+	LocateLabel       string
+	DiscardLabel      string
+	OverwriteLabel    string
+	SaveAsLabel       string
+	SavingLabel       string
+	PreviewQuery      string
+	PreviewResults    [3]woxcomponent.LauncherDemoResult
+	PropertyLabel     string
+	Window            *woxui.Window
+	ToolbarOpenLabel  string
+	ToolbarCopyLabel  string
+	ToolbarMoreLabel  string
+	PanelLabels       woxcomponent.LauncherDemoPanelLabels
+	Dialog            woxwidget.Widget
+	OnSelectGroup     func(int)
+	OnEditToken       func(string)
+	OnLocateToken     func(string)
+	OnDiscard         func()
+	OnOverwrite       func()
+	OnSaveAs          func()
 }
 
 // ThemeEditorSettingsView keeps inspector interaction state below the application controller.
 func ThemeEditorSettingsView(props ThemeEditorSettingsProps) woxwidget.Widget {
 	return woxwidget.Stateful{Key: woxwidget.Key("theme-editor-" + props.Key), Type: (*themeEditorSettingsState)(nil), Widget: props,
 		CreateState: func() woxwidget.State {
-			return &themeEditorSettingsState{expanded: map[int]bool{0: true}, linked: map[string]bool{}}
+			return &themeEditorSettingsState{expandedGroup: -1, linked: map[string]bool{}, scroll: woxwidget.NewScrollController(0)}
 		}}
 }
 
-// Expansion and filtering stay local; opening a section selects its preview scene.
+// Keep the inspector's place while the AI tab replaces its scroll view.
 type themeEditorSettingsState struct {
-	expanded       map[int]bool
-	linked         map[string]bool
-	scrollOffset   float32
-	scrollRevision int
+	expandedGroup int // -1 leaves every group collapsed.
+	linked        map[string]bool
+	scroll        *woxwidget.ScrollController
+	groupTops     []float32
 }
 
 func (s *themeEditorSettingsState) InitState(_ woxwidget.StateContext, _ any)          {}
@@ -351,8 +350,10 @@ func (s *themeEditorSettingsState) buildEditor(ctx woxwidget.StateContext, props
 			left = append(left, errorText)
 		}
 		left = append(left, themeEditorLivePreview(props, previewWidth, bodyHeight))
-		body = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, Children: []woxwidget.Widget{
-			woxwidget.Flex{Axis: woxwidget.Vertical, Children: left}, s.editorPane(ctx, props, inspectorWidth, props.Height),
+		body = woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
+			woxwidget.Flex{Axis: woxwidget.Vertical, Children: left},
+			woxwidget.Align{Width: 16, Height: props.Height, Horizontal: .5, Child: woxwidget.Container{Width: 1, Height: props.Height, Color: themeAlpha(props.Theme.ChromeText, 26)}},
+			s.editorPane(ctx, props, inspectorWidth, props.Height),
 		}}
 	} else {
 		previewHeight := min(float32(300), float32(math.Floor(float64(bodyHeight*.35))))
@@ -375,11 +376,32 @@ func (s *themeEditorSettingsState) buildEditor(ctx woxwidget.StateContext, props
 	return base
 }
 
+// Release the pinned title before it would cover the next group's button.
+func (s *themeEditorSettingsState) pinnedGroup(headerHeight float32) int {
+	offset := s.scroll.Offset()
+	for index := len(s.groupTops) - 1; index >= 0; index-- {
+		top := s.groupTops[index]
+		if top < 0 || top >= offset+headerHeight {
+			continue
+		}
+		if top < offset && s.expandedGroup == index {
+			return index
+		}
+		break
+	}
+	return -1
+}
+
 // inspector uses one vertical scroll region so adding properties does not squeeze the preview.
 func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props ThemeEditorSettingsProps, width, height float32) woxwidget.Widget {
 	contentWidth := max(float32(0), width-16)
+	t := props.Theme
+	rowGap := t.Scaled(woxcomponent.SettingsContentGap)
+	headerHeight := t.Scaled(woxcomponent.SettingsControlHeight)
 	rows := []woxwidget.Widget{}
+	pinnedIndex := s.pinnedGroup(headerHeight)
 	var pinned woxwidget.Widget
+	visibleGroups := 0
 	for index, group := range props.Groups {
 		tokens := []ThemeEditorColorToken{}
 		for _, token := range group.Tokens {
@@ -391,20 +413,25 @@ func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props T
 		if len(tokens) == 0 {
 			continue
 		}
-		expanded := s.expanded[index]
-		chevron := woxcomponent.ChevronGlyph(16, props.Theme.TextSecondary, expanded).(woxwidget.Image)
-		headerProps := woxcomponent.ButtonProps{ID: "theme-editor-group-" + strconv.Itoa(index), Label: group.Label, Icon: chevron.Source, Width: contentWidth, Padding: woxwidget.Insets{Top: 7, Bottom: 7}, AlignLeading: true, Variant: woxcomponent.ButtonText, Theme: props.Theme, OnTap: func() {
+		// Earlier groups will all be collapsed when this header is selected.
+		headerTop := float32(visibleGroups) * (headerHeight + rowGap)
+		visibleGroups++
+		expanded := s.expandedGroup == index
+		chevron := woxcomponent.DisclosureChevronGlyph(16, props.Theme.TextSecondary, expanded).(woxwidget.Image)
+		headerProps := woxcomponent.ButtonProps{ID: "theme-editor-group-" + strconv.Itoa(index), Label: group.Label, Icon: chevron.Source, Width: contentWidth, Height: headerHeight, FontWeight: woxui.FontWeightSemibold, FontSize: woxcomponent.SettingsLabelFontSize, Padding: woxwidget.Insets{Top: 7, Bottom: 7}, AlignLeading: true, Variant: woxcomponent.ButtonText, Theme: props.Theme, OnTap: func() {
 			ctx.SetState(func() {
-				s.expanded = map[int]bool{index: !expanded}
-				s.scrollOffset = 0
-				s.scrollRevision++
+				if expanded {
+					s.expandedGroup = -1
+				} else {
+					s.expandedGroup = index
+				}
+				s.scroll.JumpTo(min(s.scroll.Offset(), headerTop))
 			})
 			if !expanded && props.OnSelectGroup != nil {
 				props.OnSelectGroup(index)
 			}
 		}}
-		// With one expanded section, every preceding row is a 32-unit header plus its gap.
-		if expanded && s.scrollOffset > float32(len(rows))*48 {
+		if index == pinnedIndex {
 			headerProps.ID = "theme-editor-pinned-group-" + strconv.Itoa(index)
 			pinned = woxcomponent.WoxButton(headerProps)
 			headerProps.ID = "theme-editor-group-" + strconv.Itoa(index)
@@ -431,11 +458,20 @@ func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props T
 			token := tokens[i]
 			token.Label = themeEditorPropertyLabel(token.Label, group.Label, token.Subgroup)
 			if token.Subgroup != "" && token.Subgroup != previousSection {
-				rows = append(rows, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: 12, Bottom: 4}, Child: woxwidget.Text{Value: token.Subgroup, Style: woxui.TextStyle{Size: props.Theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: props.Theme.TextSecondary}})
 				previousSection = token.Subgroup
-				if strings.HasPrefix(token.Key, "AppBorder") && props.ShowChromeHelp {
-					rows = append(rows, woxwidget.TextBlock{Value: props.ChromeHelp, Width: contentWidth, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary})
+				label, size := woxcomponent.SettingsChromeLabel(token.Subgroup)
+				section := []woxwidget.Widget{
+					woxwidget.Container{Width: contentWidth, Height: 1, Color: themeAlpha(t.ChromeText, 26)},
+					woxwidget.TextBlock{Value: label, Width: contentWidth, MinLineHeight: t.Scaled(16), Style: woxui.TextStyle{Size: t.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: t.TextSecondary},
 				}
+				if strings.HasPrefix(token.Key, "AppBorder") && props.ShowChromeHelp {
+					section = append(section, woxwidget.TextBlock{Value: props.ChromeHelp, Width: contentWidth, MinLineHeight: t.Scaled(16), Style: woxui.TextStyle{Size: t.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: t.TextSecondary})
+				}
+				top := float32(0)
+				if i > 0 {
+					top = t.Scaled(woxcomponent.SettingsBlockGap) - rowGap
+				}
+				rows = append(rows, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: top}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: rowGap, Children: section}})
 			}
 			rowProps := props
 			if strings.HasSuffix(token.Key, "PaddingLeft") && i+3 < len(tokens) {
@@ -479,12 +515,35 @@ func (s *themeEditorSettingsState) inspector(ctx woxwidget.StateContext, props T
 		rows = append(rows, woxwidget.TextBlock{Value: props.NoPropertiesLabel, Width: contentWidth, MinLineHeight: props.Theme.Scaled(20), Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary})
 	}
 	viewportHeight := max(float32(0), height)
-	var scroll woxwidget.Widget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: woxwidget.Key("theme-editor-properties-" + strconv.Itoa(s.scrollRevision)), Width: width, Height: viewportHeight, ContentWidth: width, Theme: props.Theme,
-		OnOffsetChanged: func(offset float32) { ctx.SetState(func() { s.scrollOffset = offset }) },
-		Content:         woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 16, Children: rows}})
+	refreshPinned := func() {
+		if s.pinnedGroup(headerHeight) != pinnedIndex {
+			ctx.Invalidate()
+		}
+	}
+	// The open group can contain wrapped help, errors and linked fields. Measure
+	// real header positions relative to the first row, independent of scrolling.
+	ctx.PostFrame(func() {
+		s.groupTops = s.groupTops[:0]
+		var firstY float32
+		found := false
+		for index := range props.Groups {
+			top := float32(-1)
+			if bounds, ok := ctx.HostBoundsForKey(woxwidget.Key("theme-editor-group-" + strconv.Itoa(index))); ok {
+				if !found {
+					firstY, found = bounds.Y, true
+				}
+				top = bounds.Y - firstY
+			}
+			s.groupTops = append(s.groupTops, top)
+		}
+		refreshPinned()
+	})
+	var scroll woxwidget.Widget = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: "theme-editor-properties", Controller: s.scroll, Width: width, Height: viewportHeight, ContentWidth: width, Theme: props.Theme,
+		OnOffsetChanged: func(float32) { refreshPinned() },
+		Content:         woxwidget.Flex{Axis: woxwidget.Vertical, Gap: rowGap, Children: rows}})
 	layers := []woxwidget.StackChild{{Child: scroll}}
 	if pinned != nil {
-		layers = append(layers, woxwidget.StackChild{Child: woxwidget.Container{Width: contentWidth, Height: 32, Color: woxui.Color{R: 36, G: 38, B: 42, A: 255}, Child: pinned}})
+		layers = append(layers, woxwidget.StackChild{Child: woxwidget.Container{Width: contentWidth, Height: headerHeight, Color: themeAlpha(t.Background, 255), Child: pinned}})
 	}
 	scroll = woxwidget.Stack{Width: width, Height: viewportHeight, Children: layers}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{scroll}}
@@ -507,41 +566,42 @@ func themeEditorPropertyLabel(label, group, subgroup string) string {
 	return string(runes)
 }
 
-// themeEditorPropertyRow keeps numeric edits inline and colors in the existing live picker.
+// themeEditorPropertyRow keeps shared value controls aligned with the preview and reset actions.
 func themeEditorPropertyRow(props ThemeEditorSettingsProps, token ThemeEditorColorToken, width float32) woxwidget.Widget {
-	label := token.Label
-	if token.Optional && token.Value == "" {
-		label += " · " + props.DefaultLabel
+	t := props.Theme
+	gap := t.Scaled(woxcomponent.SettingsDescriptionGap)
+	h := t.Scaled(woxcomponent.SettingsControlHeight)
+	fieldWidth := max(0, width-2*(h+gap))
+	disabled := props.Saving || props.AIBusy
+	inherited := token.Optional && token.Value == ""
+	label := woxwidget.TextBlock{Value: token.Label, ShrinkWrap: inherited, MinLineHeight: t.Scaled(22), AlignmentY: .5, Style: woxui.TextStyle{Size: t.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: t.Text}
+	var heading woxwidget.Widget = label
+	if inherited {
+		heading = woxwidget.Wrap{Gap: t.Scaled(woxcomponent.SettingsContentGap), RunGap: gap, Children: []woxwidget.Widget{label, woxcomponent.WoxTag(props.DefaultLabel, t.TextSecondary, t)}}
 	}
-	reset := woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: "theme-editor-reset-" + token.Key, Label: props.ResetLabel + ": " + token.Label,
-		Icon: woxwidget.Image{Source: props.DiscardIcon, Width: 16, Height: 16}, Width: 32, Height: 32, Disabled: props.Saving || props.AIBusy || !token.Optional || token.Value == "", FocusRingColor: props.Theme.Focus, HoverBackground: themeAlpha(props.Theme.Text, 25),
-		OnTap: func() {
-			if props.OnChangeToken != nil {
-				props.OnChangeToken(token.Key, "")
-			}
-		}})
-	controls := []woxwidget.Widget{}
+	var field woxwidget.Widget
 	if token.Numeric {
-		locateWidth := float32(0)
-		if strings.HasSuffix(token.Key, "Radius") {
-			locateWidth = 36
-		}
 		hint := token.Effective
 		if hint == "" {
-			hint = props.DefaultLabel
+			hint = "—"
 		}
-		border := props.Theme.Border
-		if value := strings.TrimSpace(token.Value); value != "" {
-			if _, valid := themeEditorNumberStep(token, value, 0); !valid {
-				border = props.Theme.Error
-			}
+		border := t.Border
+		if token.Error != "" {
+			border = t.Error
 		}
-		field := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{ID: "theme-editor-value-" + token.Key, Label: token.Label, Width: max(float32(0), width-108-locateWidth), Height: 32, Radius: 4, Padding: woxwidget.Insets{Left: 8, Right: 8, Top: 6, Bottom: 6}, Value: token.Value, Hint: hint, BorderColor: border, Window: props.Window, Theme: props.Theme, Disabled: props.Saving || props.AIBusy,
+		value := token.Value
+		if value == "" {
+			value = token.Effective
+		}
+		field = woxcomponent.WoxNumberField(woxcomponent.TextFieldProps{
+			ID: "theme-editor-value-" + token.Key, Label: token.Label, Width: fieldWidth, Height: h,
+			Padding: woxwidget.Insets{Top: t.Scaled(6), Bottom: t.Scaled(6)}, LineHeight: h - 2*t.Scaled(6),
+			Hint: hint, Value: token.Value, BorderColor: border, Window: props.Window, Theme: t, Disabled: disabled,
 			OnFocusChange: func(focused bool) {
 				if focused && props.OnSelectGroup != nil {
 					for i, g := range props.Groups {
-						for _, t := range g.Tokens {
-							if t.Key == token.Key {
+						for _, other := range g.Tokens {
+							if other.Key == token.Key {
 								props.OnSelectGroup(i)
 								return
 							}
@@ -549,65 +609,54 @@ func themeEditorPropertyRow(props ThemeEditorSettingsProps, token ThemeEditorCol
 					}
 				}
 			},
-			OnChanged: func(value string) {
+			OnChanged: func(next string) {
 				if props.OnChangeToken != nil {
-					props.OnChangeToken(token.Key, value)
+					props.OnChangeToken(token.Key, next)
 				}
-			}})
-		controls = append(controls, field)
-		for _, delta := range []int{-1, 1} {
-			value := token.Value
-			if value == "" {
-				value = token.Effective
-			}
-			next, enabled := themeEditorNumberStep(token, value, delta)
-			caption := "−"
-			if delta > 0 {
-				caption = "+"
-			}
-			controls = append(controls, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-step-" + token.Key + caption, Label: caption, Width: 32, Disabled: props.Saving || props.AIBusy || !enabled, Theme: props.Theme,
-				OnTap: func() {
-					if props.OnChangeToken != nil {
-						props.OnChangeToken(token.Key, next)
-					}
-				}}))
-		}
+			},
+		}, woxcomponent.NumberStepper{ID: "theme-editor-step-" + token.Key, Next: func(delta int) (string, bool) { return themeEditorNumberStep(token, value, delta) }})
 	} else {
-		controls = append(controls, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: "theme-editor-swatch-" + token.Key, Label: token.Label, Width: 32, Height: 32, Disabled: props.Saving || props.AIBusy, FocusRingColor: props.Theme.Focus, Icon: woxwidget.Container{Width: 32, Height: 32, Radius: 4, Color: token.Color, BorderWidth: 1, BorderColor: props.Theme.Border}, OnTap: func() {
+		field = woxcomponent.WoxColorField("theme-editor-token-"+token.Key, token.Label, token.Effective, token.Color, fieldWidth, t, disabled, func() {
 			if props.OnEditToken != nil {
 				props.OnEditToken(token.Key)
 			}
-		}}),
-			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-token-" + token.Key, Label: token.Effective, Width: max(float32(0), width-108), Disabled: props.Saving || props.AIBusy, Theme: props.Theme, OnTap: func() {
-				if props.OnEditToken != nil {
-					props.OnEditToken(token.Key)
-				}
-			}}),
-			woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: "theme-editor-locate-" + token.Key, Label: props.LocateLabel + ": " + token.Label, Icon: woxwidget.Image{Source: props.LocateIcon, Width: 16, Height: 16}, Width: 32, Height: 32, Disabled: props.Saving || props.AIBusy, FocusRingColor: props.Theme.Focus, HoverBackground: themeAlpha(props.Theme.Text, 25), OnTap: func() {
-				if props.OnLocateToken != nil {
-					props.OnLocateToken(token.Key)
-				}
-			}}))
+		})
 	}
-	if token.Numeric && strings.HasSuffix(token.Key, "Radius") {
-		controls = append(controls, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: "theme-editor-locate-" + token.Key, Label: props.LocateLabel + ": " + token.Label, Icon: woxwidget.Image{Source: props.LocateIcon, Width: 16, Height: 16}, Width: 32, Height: 32, Disabled: props.Saving || props.AIBusy, OnTap: func() {
+	action := func(id, label string, image *woxui.Image, inactive bool, tap func()) woxwidget.Widget {
+		size := t.Scaled(16)
+		var icon woxwidget.Widget = woxwidget.Image{Source: image, Width: size, Height: size}
+		if inactive {
+			icon = woxwidget.Opacity{Value: float32(woxcomponent.DisabledContentAlpha) / 255, Child: icon}
+		}
+		return woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: id + token.Key, Label: label + ": " + token.Label, Icon: icon, Width: h, Height: h, Radius: 4,
+			Disabled: inactive, FocusRingColor: t.Focus, HoverBackground: themeAlpha(t.Text, 25), OnTap: tap})
+	}
+	// Reserve both action slots so values line up even without a preview target.
+	var locate woxwidget.Widget = woxwidget.Container{Width: h, Height: h}
+	if !token.Numeric || strings.HasSuffix(token.Key, "Radius") {
+		locate = action("theme-editor-locate-", props.LocateLabel, props.LocateIcon, disabled, func() {
 			if props.OnLocateToken != nil {
 				props.OnLocateToken(token.Key)
 			}
-		}}))
+		})
 	}
-	controls = append(controls, reset)
-	children := []woxwidget.Widget{woxwidget.TextBlock{Value: label, Width: width, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Text}, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: controls}}
+	reset := action("theme-editor-reset-", props.ResetLabel, props.DiscardIcon, disabled || !token.Optional || inherited, func() {
+		if props.OnChangeToken != nil {
+			props.OnChangeToken(token.Key, "")
+		}
+	})
+	children := []woxwidget.Widget{heading, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{field, locate, reset}}}
 	if token.Error != "" {
-		children = append(children, woxwidget.TextBlock{Value: token.Error, Width: width, MinLineHeight: props.Theme.Scaled(18), Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error})
+		children = append(children, woxwidget.TextBlock{Value: token.Error, Width: width, MinLineHeight: t.Scaled(18), Style: woxui.TextStyle{Size: t.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: t.Error})
 	}
-	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: children}}
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: children}}
 }
 
+// themeEditorLivePreview fills the available stage independently of the launcher's geometry.
 func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float32) woxwidget.Widget {
 	stageWidth := min(float32(900), max(float32(0), width))
-	stageHeight := min(float32(420), max(float32(0), height-20))
-	windowWidth := min(float32(780), max(float32(0), stageWidth-24))
+	stageHeight := max(float32(0), height)
+	windowWidth := min(float32(780), max(float32(0), stageWidth-32))
 	overlaySpace := float32(0)
 	if themeEditorGroupFocused(props, "Overlay") {
 		overlaySpace = 78
@@ -623,7 +672,7 @@ func themeEditorLivePreview(props ThemeEditorSettingsProps, width, height float3
 		{Child: woxwidget.Container{Width: stageWidth, Height: stageHeight, Radius: 18, Color: stageColor}},
 	}}
 	if props.Wallpaper != nil {
-		stage.Children = append(stage.Children, woxwidget.StackChild{Child: woxwidget.Image{Source: props.Wallpaper, Width: stageWidth, Height: stageHeight, Radius: 18}})
+		stage.Children = append(stage.Children, woxwidget.StackChild{Child: woxwidget.Image{Source: props.Wallpaper, Width: stageWidth, Height: stageHeight, Radius: 18, Fit: woxwidget.ImageFitCover}})
 	} else {
 		stage.Children = append(stage.Children, woxwidget.StackChild{Child: woxwidget.Container{Width: stageWidth, Height: stageHeight, Radius: 18, Color: woxui.Color{A: 255}}})
 	}
@@ -672,16 +721,15 @@ func themeEditorOverlaySample(props ThemeEditorSettingsProps, width float32) (wo
 }
 
 func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height float32) woxwidget.Widget {
-	selection := woxui.Color{}
-	selectionText := props.DraftTheme.QueryText
+	// Show both normal and selected text while inspecting query colors so
+	// either locator can highlight its own part of the example.
+	parts := []woxcomponent.LauncherDemoQueryPart{{Text: props.PreviewQuery, Color: props.DraftTheme.QueryText}}
 	if props.ActiveGroup == 1 {
-		selection, selectionText = props.DraftTheme.SelectionBackground, props.DraftTheme.SelectionText
+		parts = append(parts, woxcomponent.LauncherDemoQueryPart{Text: " .pdf", Color: props.DraftTheme.SelectionText, Background: props.DraftTheme.SelectionBackground, Selected: true})
 	}
-	results := []woxcomponent.LauncherDemoResult{
-		{Title: props.PreviewResultTitle, Subtitle: props.PreviewResultState, Tail: "Live", Glyph: "⚙", GlyphColor: woxui.Color{R: 139, G: 92, B: 246, A: 255}, Selected: true},
-		{Hovered: props.FlashToken == "ResultItemHoverBackgroundColor", Title: props.QueryBoxLabel, Subtitle: "QueryBoxBackgroundColor", Glyph: "⌕", GlyphColor: woxui.Color{R: 14, G: 165, B: 233, A: 255}},
-		{Title: props.ResultsLabel, Subtitle: "ResultItemActiveBackgroundColor", Tail: "3 items", Glyph: "≡", GlyphColor: woxui.Color{R: 34, G: 197, B: 94, A: 255}},
-	}
+	parts = append(parts, woxcomponent.LauncherDemoQueryPart{Color: props.DraftTheme.Cursor, Caret: true})
+	results := props.PreviewResults
+	results[1].Hovered = props.FlashToken == "ResultItemHoverBackgroundColor"
 	var preview woxwidget.Widget
 	resultWidth := float32(0)
 	if props.ActiveGroup == 3 {
@@ -707,12 +755,10 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 	demo := woxcomponent.LauncherDemoProps{
 		Width: width, Height: height, Backdrop: backdrop, Background: props.DraftTheme.Background, Theme: props.DraftTheme, Opacity: 1,
 		Geometry: props.Geometry, Window: props.Window,
-		Query: "wox search", QueryParts: []woxcomponent.LauncherDemoQueryPart{
-			{Text: "wox ", Color: props.DraftTheme.QueryText}, {Text: "search", Color: selectionText, Background: selection, Selected: props.ActiveGroup == 1}, {Color: props.DraftTheme.Cursor, Caret: true},
-		},
+		Query: props.PreviewQuery, QueryParts: parts,
 		QueryAccessory: themeEditorQueryAccessories(props),
-		Results:        results, ResultWidth: resultWidth, Preview: preview, ShowQuery: true, ShowToolbar: true,
-		PrimaryAction: props.ToolbarCopyLabel, ActionCopy: props.ToolbarCopyLabel, ActionMore: props.ToolbarMoreLabel, PanelLabels: props.PanelLabels,
+		Results:        results[:], ResultWidth: resultWidth, Preview: preview, ShowQuery: true, ShowToolbar: true,
+		PrimaryAction: props.ToolbarOpenLabel, ActionCopy: props.ToolbarCopyLabel, ActionMore: props.ToolbarMoreLabel, PanelLabels: props.PanelLabels,
 		ActionProgress: themeBoolFloat(props.ActiveGroup == 4), HighlightColor: themeEditorFlashColor(),
 		HighlightTarget:  themeEditorDemoHighlightTarget(props.FlashToken),
 		HighlightCorners: strings.HasSuffix(props.FlashToken, "Radius"),
@@ -892,11 +938,11 @@ func themeEditorActions(props ThemeEditorSettingsProps, width, height float32) w
 	if props.Saving {
 		saveLabel = props.SavingLabel
 	}
-	buttons := []woxwidget.Widget{woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-discard", Label: props.DiscardLabel, Width: buttonWidth, Disabled: props.Saving || props.AIBusy || !props.Dirty, Theme: props.Theme, OnTap: props.OnDiscard})}
+	buttons := []woxwidget.Widget{woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-discard", Label: props.DiscardLabel, Width: buttonWidth, Height: height, Disabled: props.Saving || props.AIBusy || !props.Dirty, Theme: props.Theme, OnTap: props.OnDiscard})}
 	if props.CanOverwrite {
-		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-overwrite", Label: props.OverwriteLabel, Width: buttonWidth, Disabled: props.Saving || props.AIBusy || !props.Dirty, Theme: props.Theme, OnTap: props.OnOverwrite}))
+		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-overwrite", Label: props.OverwriteLabel, Width: buttonWidth, Height: height, Disabled: props.Saving || props.AIBusy || !props.Dirty, Theme: props.Theme, OnTap: props.OnOverwrite}))
 	}
-	buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-save-as", Label: saveLabel, Width: buttonWidth, Disabled: props.Saving || props.AIBusy, Variant: woxcomponent.ButtonPrimary, Theme: props.Theme, OnTap: props.OnSaveAs}))
+	buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-editor-save-as", Label: saveLabel, Width: buttonWidth, Height: height, Disabled: props.Saving || props.AIBusy, Variant: woxcomponent.ButtonPrimary, Theme: props.Theme, OnTap: props.OnSaveAs}))
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: buttons}
 }
 
@@ -990,7 +1036,7 @@ func (s *themeEditorSettingsState) editorPane(ctx woxwidget.StateContext, props 
 		}
 		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID: fmt.Sprintf("theme-editor-mode-%d", index), Label: label, Icon: icon,
-			Width: max(float32(0), (contentWidth-8)/2), Theme: props.Theme, Variant: variant, FontWeight: weight,
+			Width: max(float32(0), (contentWidth-8)/2), Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Theme: props.Theme, Variant: variant, FontWeight: weight,
 			OnTap: func() {
 				if props.OnSelectAI != nil && props.AIExpanded != ai {
 					props.OnSelectAI(ai)
@@ -998,28 +1044,35 @@ func (s *themeEditorSettingsState) editorPane(ctx woxwidget.StateContext, props 
 			},
 		}))
 	}
-	modes := woxwidget.Container{Width: contentWidth, Height: 36, Radius: 6, Color: props.Theme.InputBackground, Padding: woxwidget.Insets{Left: 2, Right: 2, Top: 2, Bottom: 2}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, Children: buttons}}
-	contentHeight := max(float32(0), height-92)
+	controlHeight := props.Theme.Scaled(woxcomponent.SettingsControlHeight)
+	modes := woxwidget.Container{Width: contentWidth, Height: controlHeight + 4, Radius: 6, Color: props.Theme.InputBackground, Padding: woxwidget.Insets{Left: 2, Right: 2, Top: 2, Bottom: 2}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, Children: buttons}}
+	contentHeight := max(float32(0), height-themeEditorPaneChrome(props.Theme))
 	var content woxwidget.Widget
 	if props.AIExpanded && props.AIAssistant != nil {
 		content = props.AIAssistant
 	} else {
 		content = s.inspector(ctx, props, width, contentHeight)
 	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, Children: []woxwidget.Widget{modes, woxwidget.Container{Width: width, Height: contentHeight, Child: content}, themeEditorActions(props, contentWidth, 32)}}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{modes, woxwidget.Container{Width: width, Height: contentHeight, Child: content}, woxwidget.Container{Width: contentWidth, Height: 1, Color: themeAlpha(props.Theme.ChromeText, 26)}, themeEditorActions(props, contentWidth, controlHeight)}}
+}
+
+// Both tabs reserve the same mode switch, divider, footer and three gaps.
+func themeEditorPaneChrome(t woxcomponent.ControlTheme) float32 {
+	return 2*t.Scaled(woxcomponent.SettingsControlHeight) + 4 + 1 + 3*t.Scaled(woxcomponent.SettingsContentGap)
 }
 
 // ThemeEditorInspectorSize shares the available chat bounds with the adapter.
-func ThemeEditorInspectorSize(width, height float32, hasError bool) (float32, float32) {
+func ThemeEditorInspectorSize(width, height float32, hasError bool, t woxcomponent.ControlTheme) (float32, float32) {
+	chrome := themeEditorPaneChrome(t)
 	if width >= 760 {
-		return 324, max(float32(0), height-92)
+		return 324, max(float32(0), height-chrome)
 	}
 	height = max(float32(0), height-44)
 	if hasError {
 		height = max(float32(0), height-40)
 	}
 	previewHeight := min(float32(300), float32(math.Floor(float64(height*.35))))
-	return max(float32(0), width-16), max(float32(0), height-previewHeight-104)
+	return max(float32(0), width-16), max(float32(0), height-previewHeight-12-chrome)
 }
 
 // themeEditorNumberStep validates and steps continuous material values without

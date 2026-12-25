@@ -34,19 +34,20 @@ const (
 
 // runtimeSettingsSnapshot is the immutable Runtime tab state consumed by the view layer.
 type runtimeSettingsSnapshot struct {
-	Statuses      []runtimeStatus
-	Loading       bool
-	Loaded        bool
-	Error         string
-	Restarting    string
-	Refreshing    string
-	Revision      uint64
-	Processes     contract.RuntimeProcessSummary
-	ProcessFilter runtimeProcessFilter
-	ProcessSort   runtimeProcessSort
-	ProcessAction string
-	ProcessError  string
-	SettingError  processSettingError
+	Statuses            []runtimeStatus
+	Loading             bool
+	Loaded              bool
+	Error               string
+	Restarting          string
+	Refreshing          string
+	Revision            uint64
+	Processes           contract.RuntimeProcessSummary
+	ProcessFilter       runtimeProcessFilter
+	ProcessSort         runtimeProcessSort
+	ProcessSortReversed bool
+	ProcessAction       string
+	ProcessError        string
+	SettingError        processSettingError
 }
 
 type processSettingError struct {
@@ -93,14 +94,15 @@ type runtimeSettingsController struct {
 	refreshing string
 	revision   uint64
 
-	processes        contract.RuntimeProcessSummary
-	processFilter    runtimeProcessFilter
-	processSort      runtimeProcessSort
-	processAction    string
-	processErr       string
-	settingErr       processSettingError
-	pollingProcesses bool
-	processRevision  uint64
+	processes           contract.RuntimeProcessSummary
+	processFilter       runtimeProcessFilter
+	processSort         runtimeProcessSort
+	processSortReversed bool
+	processAction       string
+	processErr          string
+	settingErr          processSettingError
+	pollingProcesses    bool
+	processRevision     uint64
 }
 
 func newRuntimeSettingsController(deps CommonDeps) *runtimeSettingsController {
@@ -293,7 +295,7 @@ func runtimeStatusFromContract(status contract.RuntimeStatus) runtimeStatus {
 		Runtime:           status.Runtime,
 		IsStarted:         status.IsStarted,
 		HostVersion:       status.HostVersion,
-		StatusCode:        status.StatusCode,
+		StatusCode:        woxplugin.RuntimeHostStatusCode(status.StatusCode),
 		StatusMessage:     status.StatusMessage,
 		ExecutablePath:    status.ExecutablePath,
 		LastStartError:    status.LastStartError,
@@ -341,19 +343,20 @@ func (c *runtimeSettingsController) Snapshot() runtimeSettingsSnapshot {
 		sortBy = runtimeProcessSortMemory
 	}
 	return runtimeSettingsSnapshot{
-		Statuses:      cloneRuntimeStatuses(c.statuses),
-		Loading:       c.loading,
-		Loaded:        c.loaded,
-		Error:         c.errMsg,
-		Restarting:    c.restarting,
-		Refreshing:    c.refreshing,
-		Revision:      c.revision,
-		Processes:     cloneRuntimeProcessSummary(c.processes),
-		ProcessFilter: filter,
-		ProcessSort:   sortBy,
-		ProcessAction: c.processAction,
-		ProcessError:  c.processErr,
-		SettingError:  c.settingErr,
+		Statuses:            cloneRuntimeStatuses(c.statuses),
+		Loading:             c.loading,
+		Loaded:              c.loaded,
+		Error:               c.errMsg,
+		Restarting:          c.restarting,
+		Refreshing:          c.refreshing,
+		Revision:            c.revision,
+		Processes:           cloneRuntimeProcessSummary(c.processes),
+		ProcessFilter:       filter,
+		ProcessSort:         sortBy,
+		ProcessSortReversed: c.processSortReversed,
+		ProcessAction:       c.processAction,
+		ProcessError:        c.processErr,
+		SettingError:        c.settingErr,
 	}
 }
 
@@ -454,11 +457,10 @@ func (c *runtimeSettingsController) SetProcessFilter(filter runtimeProcessFilter
 	})
 }
 
+// Selecting a new column restores its natural order. Repeated clicks reverse it.
 func (c *runtimeSettingsController) SetProcessSort(sortBy runtimeProcessSort) {
 	c.deps.OnUI("set runtime process sort", func() {
-		if c.processSort == sortBy {
-			return
-		}
+		c.processSortReversed = c.processSort == sortBy && !c.processSortReversed
 		c.processSort = sortBy
 		c.deps.Invalidate()
 	})

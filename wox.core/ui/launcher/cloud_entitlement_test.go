@@ -204,3 +204,32 @@ func TestCloudDevicesTipUsesEntitlementCopyWhenIneligible(t *testing.T) {
 		t.Fatalf("unlimited devices tip = %q, want empty", unlimited.Tips)
 	}
 }
+
+// Only enabled, eligible accounts should advertise automatic sync in the status row.
+func TestCloudPassAndAutomaticSyncDetails(t *testing.T) {
+	app := bindTestApp(&App{language: languageCatalog{translations: map[string]string{
+		"ui_cloud_sync_pass_until": "Valid until {date}", "ui_cloud_sync_auto_on": "Automatic sync is on",
+		"ui_cloud_sync_last_sync_time": "Last sync", "ui_cloud_sync_never": "Never",
+	}}})
+	c := app.cloudSettings
+	c.language = &app.language
+	entitlement := &cloudEntitlement{Status: account.EntitlementStatusActivePass, ExpiresAt: time.Date(2027, 12, 18, 12, 0, 0, 0, time.Local).UnixMilli(), StatusDetail: "Server detail"}
+	snapshot := settingsSnapshot{cloud: cloudSettingsSnapshot{
+		Account: cloudAccountStatus{SyncEligible: true, SyncEnabled: true, AutoSyncAllowed: true, Entitlement: entitlement},
+		Sync:    cloudSyncStatus{Enabled: true, KeyStatus: cloudSyncKeyStatus{Available: true}, State: &cloudSyncState{Bootstrapped: true}},
+	}}
+	if _, _, detail := c.cloudPlanSummary(snapshot); detail != "Valid until 2027-12-18" {
+		t.Fatalf("pass detail = %q", detail)
+	}
+	entitlement.Status = account.EntitlementStatusActiveSubscription
+	if _, _, detail := c.cloudPlanSummary(snapshot); detail != entitlement.StatusDetail {
+		t.Fatalf("subscription detail = %q", detail)
+	}
+	if _, detail, _, _ := c.cloudSyncPresentation(snapshot); detail != "Last sync · Never · Automatic sync is on" {
+		t.Fatalf("auto detail = %q", detail)
+	}
+	snapshot.cloud.Account.AutoSyncAllowed = false
+	if _, detail, _, _ := c.cloudSyncPresentation(snapshot); detail != "Last sync · Never" {
+		t.Fatalf("manual detail = %q", detail)
+	}
+}

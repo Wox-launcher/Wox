@@ -7,6 +7,9 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// CloudActionMinWidth keeps the action column stable across the signed-in sections.
+const CloudActionMinWidth = float32(120)
+
 // CloudSettingsPageProps contains cloud settings data and controller callbacks.
 type CloudSettingsPageProps struct {
 	Width              float32
@@ -84,10 +87,8 @@ type CloudOfferCardProps struct {
 
 // CloudAccountProps contains account presentation and actions.
 type CloudAccountProps struct {
-	ActionWidth            float32
 	SectionLabel           string
 	LoggedIn               bool
-	LabelWidth             float32
 	LoginLabel             string
 	RegisterLabel          string
 	EmailLabel             string
@@ -97,7 +98,6 @@ type CloudAccountProps struct {
 	PlanStatus             string
 	PlanStatusColor        woxui.Color
 	BillingLabel           string
-	BillingTips            string
 	SupportLabel           string
 	SupportIcon            *woxui.Image
 	ActionsEnabled         bool
@@ -260,10 +260,13 @@ type CloudSyncOptionsProps struct {
 
 // CloudSyncOptionGroupProps visually groups related sync toggles under Sync Options.
 type CloudSyncOptionGroupProps struct {
-	ID          string
-	Title       string
-	Description string
-	Items       []CloudSyncOptionToggleProps
+	MappingLabel string
+	MappingHelp  string
+	MappingIcon  *woxui.Image
+	ID           string
+	Title        string
+	Description  string
+	Items        []CloudSyncOptionToggleProps
 }
 
 // CloudSyncOptionToggleProps represents one independent boolean toggle inside a sync option group.
@@ -277,7 +280,6 @@ type CloudSyncOptionToggleProps struct {
 
 // CloudDevicesProps contains device rows.
 type CloudDevicesProps struct {
-	ActionWidth     float32
 	LastActiveLabel string
 	SectionLabel    string
 	Tips            string
@@ -301,6 +303,7 @@ type CloudDeviceProps struct {
 
 // CloudPluginExclusionsProps contains plugin exclusion rows and scrolling state.
 type CloudPluginExclusionsProps struct {
+	ActionWidth    float32
 	SectionLabel   string
 	Tips           string
 	ColumnLabel    string
@@ -323,6 +326,9 @@ type CloudPluginExclusionProps struct {
 
 // CloudConfigNotesProps contains translated configuration caveats.
 type CloudConfigNotesProps struct {
+	ActionWidth  float32
+	ViewIcon     *woxui.Image
+	Summary      string
 	SectionLabel string
 	CountLabel   string
 	Tips         string
@@ -354,9 +360,9 @@ type CloudConfigNoteProps struct {
 
 // CloudActionMenuProps contains a positioned account or subscription action menu.
 type CloudActionMenuProps struct {
-	Top   float32
-	Modal bool
-	Items []CloudActionMenuItemProps
+	Anchor woxui.Rect
+	Modal  bool
+	Items  []CloudActionMenuItemProps
 }
 
 // CloudActionMenuItemProps contains one cloud menu action.
@@ -392,9 +398,6 @@ type CloudPluginExclusionDialogProps struct {
 
 // CloudPluginExclusionDialogHeight fits the field and shared actions inside the dialog padding.
 const CloudPluginExclusionDialogHeight = float32(164)
-
-// cloudHelpRowBottom keeps wrapped help copy from sitting on the next title or list row.
-const cloudHelpRowBottom = float32(16)
 
 // CloudSettingsPage builds the complete scrollable cloud settings route.
 func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
@@ -433,20 +436,17 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 		appendChild(woxcomponent.WoxPageHeader(woxcomponent.PageHeaderProps{
 			Title: props.Title, Description: props.Description, Width: contentWidth, Theme: props.Theme,
 		}))
-		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Account.SectionLabel, Width: contentWidth, Theme: props.Theme}))
-		appendChild(cloudAccountCard(props.Account, contentWidth, 0, props.Theme))
-		if props.Message != "" {
-			appendChild(messageBanner())
-		}
-		if props.Offers.Visible && len(props.Offers.Offers) > 0 {
-			appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Offers.SectionLabel, Width: contentWidth, Theme: props.Theme}))
-			appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: props.Theme.Scaled(8), Bottom: props.Theme.Scaled(16)}, Child: cloudOfferCards(props.Offers.Offers, contentWidth, props.Theme)})
-		}
-	}
-
-	if props.LoadingPlaceholder == "" && props.Account.LoggedIn {
 		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Sync.SectionLabel, Width: contentWidth, Theme: props.Theme}))
 		appendChild(cloudSyncCard(props.Sync, contentWidth, props.Theme))
+		if props.Message != "" && props.Message != props.Sync.Detail {
+			appendChild(messageBanner())
+		}
+		appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Account.SectionLabel, Width: contentWidth, Theme: props.Theme}))
+		appendChild(cloudAccountCard(props.Account, contentWidth, props.Theme))
+		if props.Offers.Visible && len(props.Offers.Offers) > 0 {
+			appendChild(woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Offers.SectionLabel, Width: contentWidth, Theme: props.Theme}))
+			appendChild(woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Top: props.Theme.Scaled(woxcomponent.SettingsContentGap), Bottom: props.Theme.Scaled(woxcomponent.SettingsBlockGap)}, Child: cloudOfferCards(props.Offers.Offers, contentWidth, props.Theme)})
+		}
 		if props.Storage.Visible || props.Backups.Visible {
 			sectionLabel := props.Storage.SectionLabel
 			if sectionLabel == "" {
@@ -462,30 +462,33 @@ func CloudSettingsPage(props CloudSettingsPageProps) woxwidget.Widget {
 				appendChild(cloudPluginBackupsRow(props.Backups, contentWidth, props.Theme))
 			}
 		}
+		appendChild(cloudSyncOptions(props.Options, props.ConfigNotes, contentWidth, props.Theme))
 		appendChild(cloudDeviceHeader(props.Devices, contentWidth, props.Theme))
 		appendChild(cloudDeviceCard(props.Devices, contentWidth, props.Theme))
-		appendChild(cloudSyncOptions(props.Options, props.ConfigNotes, contentWidth, props.Theme))
 	}
 
 	page := SettingsPage(SettingsPageProps{Theme: props.Theme,
 		ID: "cloud-page-scroll", Width: props.Width, Height: props.Height, Children: children,
-		Gap: 4,
 	})
 	if props.ActionMenu == nil {
 		return page
 	}
-	menuLeft := max(float32(20), props.Width-236)
-	menuTop := props.ActionMenu.Top
 	menuWidth := float32(196)
 	if props.ActionMenu.Modal {
 		menuWidth = 320
-		menuLeft = max(float32(20), (props.Width-menuWidth)/2)
-		menuTop = max(float32(20), (props.Height-min(float32(420), float32(len(props.ActionMenu.Items))*40+12))/2)
+	}
+	menu := cloudActionMenu(*props.ActionMenu, menuWidth, props.Theme)
+	anchor := props.ActionMenu.Anchor
+	anchor.X += anchor.Width - menuWidth
+	bounds := woxwidget.AnchoredOverlayBounds(anchor, woxui.Size{Width: menuWidth, Height: menu.Height}, woxui.Size{Width: props.Width, Height: props.Height}, props.Theme.Scaled(4), 8)
+	if props.ActionMenu.Modal {
+		bounds.X = max(20, (props.Width-menuWidth)/2)
+		bounds.Y = max(20, (props.Height-menu.Height)/2)
 	}
 	return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: []woxwidget.StackChild{
 		{Child: page},
 		{Child: woxwidget.Gesture{ID: "cloud-action-menu-shade", OnTap: props.OnCloseMenu, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}},
-		{Left: menuLeft, Top: menuTop, Child: cloudActionMenu(*props.ActionMenu, menuWidth, props.Theme)},
+		{Left: bounds.X, Top: bounds.Y, Child: menu},
 	}}
 }
 
@@ -529,7 +532,7 @@ func cloudIntroGuide(guide CloudSyncGuideProps, width float32, theme woxcomponen
 				Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
 			})
 		}
-		leftText := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: textChildren}
+		leftText := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: textChildren}
 		var topSection woxwidget.Widget = leftText
 		if guide.DriveActionLabel != "" {
 			action := woxcomponent.WoxButton(woxcomponent.ButtonProps{
@@ -577,7 +580,7 @@ func cloudIntroGuide(guide CloudSyncGuideProps, width float32, theme woxcomponen
 		})
 	}
 	if len(bullets) > 0 {
-		whenChildren = append(whenChildren, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: bullets})
+		whenChildren = append(whenChildren, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: bullets})
 	}
 	if len(whenChildren) > 0 {
 		if hasDriveSection {
@@ -730,36 +733,52 @@ func cloudAlpha(color woxui.Color, alpha uint8) woxui.Color {
 	return color
 }
 
-// cloudAccountCard presents signed-in account and subscription controls with wrapping help text.
-func cloudAccountCard(props CloudAccountProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	const labelGap = float32(32)
-	availableWidth := max(float32(0), width)
-	labelWidth := min(props.LabelWidth, max(float32(220), availableWidth-labelGap-220))
-	if labelWidth <= 0 {
-		labelWidth = max(float32(220), width-390)
+// cloudAccountCard keeps single-line values and their labels on one centerline.
+func cloudAccountCard(props CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	row := func(label string, value woxwidget.Widget) woxwidget.Widget {
+		padding := woxcomponent.SettingsFieldPadding(theme)
+		return woxwidget.Container{Width: width, Padding: padding, Child: woxwidget.Constrained{
+			MinHeight: theme.Scaled(woxcomponent.SettingsRowHeight) - padding.Bottom,
+			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: woxcomponent.SettingsLabelControlGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+				woxwidget.Expanded{Child: woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text}},
+				value,
+			}},
+		}}
 	}
-	valueWidth := max(float32(220), availableWidth-labelWidth-labelGap)
+	linkTheme := theme
+	linkTheme.Text = theme.TextSecondary
+	emailWidth := max(float32(0), woxcomponent.SettingsFieldColumnsWidth(width)-theme.Scaled(92))
+	email := woxwidget.Constrained{MaxWidth: emailWidth, Child: woxwidget.Flex{MainAxisAlignment: woxwidget.MainAxisEnd,
+		Axis: woxwidget.Horizontal, Gap: theme.Scaled(4), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.Flexible{Child: woxwidget.TextBlock{Value: props.Email, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text}},
+			cloudMenuButton("cloud-account-action", props.Email, props.OnOpenAccountMenu, theme),
+		},
+	}}
 	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: availableWidth, Height: 34, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: labelGap, Children: []woxwidget.Widget{
-			woxwidget.Container{Width: labelWidth, Height: 34, Padding: woxwidget.Insets{Top: 2}, Child: woxwidget.Text{Value: props.EmailLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text}},
-			cloudValueAction("cloud-account-action", props.Email, valueWidth, props.OnOpenAccountMenu, theme),
-		}}},
-		cloudPlanRow(props, availableWidth, theme),
-		cloudHelpField(woxcomponent.SettingFieldProps{
-			Label: props.BillingLabel, Description: props.BillingTips, Width: availableWidth, LabelWidth: labelWidth, Gap: labelGap,
-			Child: woxwidget.Align{Width: valueWidth, Height: 34, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-				ID: "cloud-support", Label: props.SupportLabel, Icon: props.SupportIcon, IconSize: 16, Width: props.ActionWidth,
-				Disabled: !props.ActionsEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnSupport, Theme: theme,
-			})}, Theme: theme,
-		}),
+		row(props.EmailLabel, email),
+		cloudPlanRow(props, width, theme),
+		row(props.BillingLabel, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "cloud-support", Label: props.SupportLabel, Icon: props.SupportIcon, IconSize: theme.Scaled(16), FontSize: woxcomponent.SettingsSecondaryFontSize,
+			Height: theme.Scaled(woxcomponent.SettingsControlHeight), Padding: woxwidget.Insets{Left: theme.Scaled(8)},
+			Disabled: !props.ActionsEnabled, Variant: woxcomponent.ButtonText, OnTap: props.OnSupport, Theme: linkTheme,
+		})),
 	}}}
+}
+
+// cloudMenuButton uses the same interaction frame for both account menus.
+func cloudMenuButton(id, label string, onTap func(), theme woxcomponent.ControlTheme) woxwidget.Widget {
+	size := theme.Scaled(woxcomponent.SettingsControlHeight)
+	return woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+		ID: id, Label: label, Icon: woxcomponent.WoxDropdownIndicator(size, size, cloudAlpha(theme.Text, 194)), Width: size, Height: size, Radius: theme.Scaled(6),
+		HoverBackground: cloudAlpha(theme.TextSecondary, 25), FocusRingColor: theme.Focus, OnTap: onTap,
+	})
 }
 
 // cloudPlanRow shows the entitlement summary on the left and its actions on the right, stacking them when narrow.
 // The actions vary with the entitlement (trial, renew, redeem), so the row cannot use the fixed label/value grid.
 func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	titleChildren := []woxwidget.Widget{
-		woxwidget.Text{Value: props.PlanLabel, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		woxwidget.Text{Value: props.PlanLabel, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
 	}
 	if props.PlanStatus != "" {
 		titleChildren = append(titleChildren, woxcomponent.WoxTag(props.PlanStatus, props.PlanStatusColor, theme))
@@ -770,14 +789,14 @@ func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.Con
 	if props.PlanTips != "" {
 		summaryChildren = append(summaryChildren, woxwidget.TextBlock{Value: props.PlanTips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
 	}
-	summary := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}
+	summary := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: summaryChildren}
 	linkTheme := theme
 	linkTheme.Text = theme.TextSecondary
 	textAction := func(id, label string, onTap func()) woxwidget.Widget {
 		return woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID:       id,
 			Label:    label,
-			Height:   theme.Scaled(28),
+			Height:   theme.Scaled(woxcomponent.SettingsControlHeight),
 			Radius:   4,
 			Padding:  woxwidget.Insets{Left: theme.Scaled(8), Right: theme.Scaled(8)},
 			FontSize: woxcomponent.SettingsSecondaryFontSize,
@@ -787,12 +806,11 @@ func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.Con
 			Theme:    linkTheme,
 		})
 	}
-	hoverBackground := theme.TextSecondary
-	hoverBackground.A = uint8(float32(hoverBackground.A) * 0.1)
 	actions := make([]woxwidget.Widget, 0, 5)
 	if props.TrialLabel != "" {
 		actions = append(actions, woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID:       "cloud-start-trial",
+			Height:   theme.Scaled(woxcomponent.SettingsControlHeight),
 			Label:    props.TrialLabel,
 			Disabled: !props.ActionsEnabled,
 			Variant:  woxcomponent.ButtonPrimary,
@@ -809,53 +827,36 @@ func cloudPlanRow(props CloudAccountProps, width float32, theme woxcomponent.Con
 	if props.RedeemLabel != "" {
 		actions = append(actions, textAction("cloud-redeem", props.RedeemLabel, props.OnRedeem))
 	}
-	actions = append(actions, woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-		ID: "cloud-plan-action", Label: props.PlanStatus, Icon: woxcomponent.WoxDropdownIndicator(28, 28, cloudAlpha(theme.Text, 194)), Width: 28, Height: 28, Radius: 6,
-		HoverBackground: hoverBackground, FocusRingColor: theme.Focus, OnTap: props.OnOpenSubscriptionMenu,
-	}))
+	actions = append(actions, cloudMenuButton("cloud-plan-action", props.PlanStatus, props.OnOpenSubscriptionMenu, theme))
 	actionRow := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(4), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: actions}
 	if width < theme.Scaled(620) {
-		return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: cloudHelpRowBottom}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: []woxwidget.Widget{summary, actionRow}}}
+		return woxwidget.Container{Width: width, Padding: woxcomponent.SettingsFieldPadding(theme), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{summary, actionRow}}}
 	}
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: cloudHelpRowBottom}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(16), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+	return woxwidget.Container{Width: width, Padding: woxcomponent.SettingsFieldPadding(theme), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: woxcomponent.SettingsLabelControlGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		woxwidget.Expanded{Child: summary}, actionRow,
 	}}}
 }
 
-// cloudValueAction right-aligns an account value and the shared dropdown indicator on one center line.
-func cloudValueAction(id, value string, width float32, onTap func(), theme woxcomponent.ControlTheme) woxwidget.Widget {
-	hoverBackground := theme.TextSecondary
-	hoverBackground.A = uint8(float32(hoverBackground.A) * 0.1)
-	return woxwidget.Align{Width: width, Height: 34, Horizontal: 1, Vertical: 0.5, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: value, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-			woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
-				ID: id, Label: value, Icon: woxcomponent.WoxDropdownIndicator(28, 28, cloudAlpha(theme.Text, 194)), Width: 28, Height: 28, Radius: 6,
-				HoverBackground: hoverBackground, FocusRingColor: theme.Focus, OnTap: onTap,
-			}),
-		},
-	}}
-}
-
 // cloudSyncCard separates state from detail and lets errors wrap without clipping.
 func cloudSyncCard(props CloudSyncProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(20)}, Child: woxwidget.Flex{
+	return woxwidget.Container{Width: width, Padding: woxcomponent.SettingsFieldPadding(theme), Child: woxwidget.Flex{
 		Axis: woxwidget.Horizontal, Gap: theme.Scaled(12), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxwidget.Image{Source: props.StatusIcon, Width: theme.Scaled(24), Height: theme.Scaled(24)},
-			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: []woxwidget.Widget{
+			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
 				woxwidget.TextBlock{Value: props.Label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
 				woxwidget.TextBlock{Value: props.Detail, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, LineHeight: theme.Scaled(18), Color: props.Color},
 			}}},
-			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-sync", Label: props.ButtonLabel, Icon: props.ButtonIcon, IconSize: 16, Width: props.ActionWidth, Disabled: !props.ButtonEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnSync, Theme: theme}),
+			woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "cloud-sync", Label: props.ButtonLabel, Icon: props.ButtonIcon, IconSize: theme.Scaled(16), Height: theme.Scaled(woxcomponent.SettingsControlHeight), Width: props.ActionWidth, Disabled: !props.ButtonEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnSync, Theme: theme}),
 		},
 	}}
 }
 
+// cloudStorageCard keeps usage, its legend and file count in the text column.
 func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	if !props.Eligible {
 		return woxwidget.Container{
 			Width:   width,
-			Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(20)},
+			Padding: woxcomponent.SettingsFieldPadding(theme),
 			Child: woxwidget.TextBlock{
 				Value:      props.IneligiblePrompt,
 				LineHeight: theme.Scaled(18),
@@ -865,6 +866,10 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 		}
 	}
 
+	if props.ActionWidth <= 0 {
+		props.ActionWidth = theme.Scaled(CloudActionMinWidth)
+	}
+	innerWidth := max(float32(0), woxcomponent.SettingsFieldColumnsWidth(width)-props.ActionWidth)
 	titleText := props.SectionLabel
 	if props.Loaded && props.SummaryText != "" {
 		titleText = props.SummaryText
@@ -887,17 +892,17 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 		})
 	}
 	manage := woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "cloud-storage-manage", Label: props.ManageLabel, Icon: props.ManageIcon, IconSize: 16, Width: props.ActionWidth,
+		ID: "cloud-storage-manage", Label: props.ManageLabel, Icon: props.ManageIcon, IconSize: theme.Scaled(16), Height: theme.Scaled(woxcomponent.SettingsControlHeight), Width: props.ActionWidth,
 		Disabled: !props.ManageEnabled, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnManage, Theme: theme,
 	})
 
 	children := make([]woxwidget.Widget, 0, 8)
 	children = append(children, woxwidget.Flex{
 		Axis:               woxwidget.Horizontal,
-		Gap:                theme.Scaled(16),
+		Gap:                woxcomponent.SettingsLabelControlGap,
 		CrossAxisAlignment: woxwidget.CrossAxisCenter,
 		Children: []woxwidget.Widget{
-			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: titleChildren}},
+			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: titleChildren}},
 			manage,
 		},
 	})
@@ -924,7 +929,7 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 			Children: []woxwidget.Widget{
 				woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.Error, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Error}},
 				woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID: "cloud-storage-retry", Label: props.RetryLabel, Width: props.ActionWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
+					ID: "cloud-storage-retry", Label: props.RetryLabel, Height: theme.Scaled(woxcomponent.SettingsControlHeight), Width: props.ActionWidth, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnRefresh, Theme: theme,
 				}),
 			},
 		})
@@ -948,7 +953,7 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 			}
 			usedFrac += f
 			segWidgets = append(segWidgets, woxwidget.Container{
-				Width:  width * f,
+				Width:  innerWidth * f,
 				Height: barHeight,
 				Color:  seg.Color,
 			})
@@ -958,40 +963,15 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 				Child: woxwidget.Container{Height: barHeight, Color: cloudAlpha(theme.ChromeText, 24)},
 			})
 		}
-		children = append(children, woxwidget.Container{
-			Width:  width,
+		children = append(children, woxwidget.Keyed{Key: "cloud-storage-bar", Child: woxwidget.Container{
+			Width:  innerWidth,
 			Height: barHeight,
 			Radius: theme.Scaled(4),
 			Child:  woxwidget.Flex{Axis: woxwidget.Horizontal, Children: segWidgets},
-		})
+		}})
 
-		// Footer row: Segment legend on the left, object count on the right.
 		if len(props.Segments) > 0 || props.ObjectsText != "" {
-			var legendWidget woxwidget.Widget = woxwidget.Container{}
-			if len(props.Segments) > 0 {
-				legendItems := make([]woxwidget.Widget, 0, len(props.Segments))
-				for _, seg := range props.Segments {
-					legendItems = append(legendItems, woxwidget.Flex{
-						Axis:               woxwidget.Horizontal,
-						Gap:                theme.Scaled(6),
-						CrossAxisAlignment: woxwidget.CrossAxisCenter,
-						Children: []woxwidget.Widget{
-							woxwidget.Container{Width: theme.Scaled(8), Height: theme.Scaled(8), Radius: theme.Scaled(4), Color: seg.Color},
-							woxwidget.Text{Value: seg.Label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
-						},
-					})
-				}
-				legendWidget = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(14), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: legendItems}
-			}
-			children = append(children, woxwidget.Flex{
-				Axis:               woxwidget.Horizontal,
-				Gap:                theme.Scaled(12),
-				CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Children: []woxwidget.Widget{
-					woxwidget.Expanded{Child: legendWidget},
-					woxwidget.Text{Value: props.ObjectsText, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
-				},
-			})
+			children = append(children, cloudStorageFooter(props, innerWidth, theme))
 		}
 
 		if props.StatusMessage != "" {
@@ -1012,32 +992,43 @@ func cloudStorageCard(props CloudStorageProps, width float32, theme woxcomponent
 
 	return woxwidget.Container{
 		Width:   width,
-		Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(20)},
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(10), Children: children},
+		Padding: woxcomponent.SettingsFieldPadding(theme),
+		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: children},
 	}
+}
+
+// cloudStorageFooter wraps whole plugin labels before moving the count to a separate line on narrow panes.
+func cloudStorageFooter(props CloudStorageProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	s := theme.Scaled
+	style := woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}
+	legend := woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
+		dot, gap := s(8), s(6)
+		items := make([]woxwidget.Widget, 0, len(props.Segments))
+		for _, seg := range props.Segments {
+			items = append(items, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+				woxwidget.Container{Width: dot, Height: dot, Radius: s(4), Color: seg.Color},
+				woxwidget.Constrained{MaxWidth: max(1, size.Width-dot-gap), Child: woxwidget.TextBlock{Value: seg.Label, ShrinkWrap: true, Style: style, Color: theme.TextSecondary}},
+			}})
+		}
+		return woxwidget.Wrap{Gap: s(16), RunGap: s(4), Children: items}
+	}}
+	if props.ObjectsText == "" {
+		return woxwidget.Container{Width: width, Child: legend}
+	}
+	count := woxwidget.Keyed{Key: "cloud-storage-count", Child: woxwidget.TextBlock{Value: props.ObjectsText, ShrinkWrap: true, Style: style, Color: theme.TextSecondary}}
+	footer := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{woxwidget.Expanded{Child: legend}, count}}
+	if width < s(360) && len(props.Segments) > 0 {
+		trailing := woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisEnd, Children: []woxwidget.Widget{count}}
+		footer = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: []woxwidget.Widget{legend, trailing}}
+	}
+	return woxwidget.Container{Width: width, Child: footer}
 }
 
 // cloudDeviceHeader renders the device section title and help block below the divider.
 func cloudDeviceHeader(props CloudDevicesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	label, size := woxcomponent.SettingsChromeLabel(fmt.Sprintf("%s · %d", props.SectionLabel, len(props.Items)))
-	headerChildren := []woxwidget.Widget{
-		woxwidget.TextBlock{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(size), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
-	}
-	if props.Tips != "" {
-		headerChildren = append(headerChildren, woxwidget.TextBlock{Value: props.Tips, LineHeight: theme.Scaled(18), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
-	}
-	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: width, Height: 1, Color: cloudAlpha(theme.ChromeText, 26)},
-		woxwidget.Container{Width: width, Padding: woxwidget.Insets{Top: theme.Scaled(16), Bottom: theme.Scaled(12)}, Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: headerChildren,
-		}},
-	}}}
-}
-
-// cloudHelpField is a settings row whose help text wraps and keeps a gap before the next title.
-func cloudHelpField(props woxcomponent.SettingFieldProps) woxwidget.Widget {
-	props.Padding = woxwidget.Insets{Bottom: cloudHelpRowBottom}
-	return woxcomponent.WoxSettingField(props)
+	return woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{
+		Label: fmt.Sprintf("%s · %d", props.SectionLabel, len(props.Items)), Description: props.Tips, Width: width, Theme: theme,
+	})
 }
 
 // cloudDeviceCard stacks activity beneath device details when the settings pane is narrow.
@@ -1066,7 +1057,7 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 		}
 		children := []woxwidget.Widget{
 			woxwidget.Image{Source: item.Icon, Width: theme.Scaled(24), Height: theme.Scaled(24)},
-			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: labels}},
+			woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: labels}},
 		}
 		if !stacked {
 			children = append(children, woxwidget.Align{Width: dateWidth, Height: theme.Scaled(40), Horizontal: 1, Vertical: 0.5, Child: woxwidget.Text{Value: item.LastSeen, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary}})
@@ -1084,7 +1075,7 @@ func cloudDeviceCard(props CloudDevicesProps, width float32, theme woxcomponent.
 	if len(props.Items) == 0 {
 		rows = append(rows, woxwidget.Container{Width: width, Padding: woxwidget.UniformInsets(theme.Scaled(12)), Child: woxwidget.Text{Value: props.EmptyLabel, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary}})
 	}
-	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}}
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(woxcomponent.SettingsContentGap)}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}}
 }
 
 // cloudSyncOptions groups the shortcut policy, plugin exclusion settings, and config sync notes trigger.
@@ -1094,12 +1085,13 @@ func cloudSyncOptions(props CloudSyncOptionsProps, configNotes CloudConfigNotesP
 	for _, group := range props.Groups {
 		children = append(children, cloudSyncOptionGroup(group, width, theme))
 	}
-	children = append(children, cloudPluginExclusionsCard(props.Plugins, width, 0, theme))
+	inset := woxcomponent.SettingsFieldInset
+	children = append(children, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset}, Child: cloudPluginExclusionsCard(props.Plugins, width-2*inset, 0, theme)})
 	if configNotes.SectionLabel != "" {
 		children = append(children, cloudConfigNotesSummaryRow(configNotes, width, theme))
 	}
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(24)}, Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: children,
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Children: children,
 	}}
 }
 
@@ -1116,31 +1108,18 @@ func cloudSyncOptionGroup(group CloudSyncOptionGroupProps, width float32, theme 
 		rows = append(rows, cloudSyncOptionRow(item, innerWidth, theme))
 	}
 
-	headerChildren := []woxwidget.Widget{
-		woxwidget.Text{
-			Value: group.Title,
-			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
-			Color: theme.Text,
-		},
+	header := woxwidget.Stateful{
+		Key: woxwidget.Key(group.ID + "-header"), Type: (*cloudShortcutHelpState)(nil),
+		Widget: cloudShortcutHeader{group, theme}, CreateState: func() woxwidget.State { return &cloudShortcutHelpState{} },
 	}
-	if group.Description != "" {
-		headerChildren = append(headerChildren, woxwidget.TextBlock{
-			Value:      group.Description,
-			Width:      width,
-			LineHeight: theme.Scaled(18),
-			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
-			Color:      theme.TextSecondary,
-		})
-	}
-
 	return woxwidget.Container{
 		Width:   width,
-		Padding: woxwidget.Insets{Top: theme.Scaled(8), Bottom: theme.Scaled(16)},
+		Padding: woxwidget.Insets{Bottom: theme.Scaled(woxcomponent.SettingsBlockGap)},
 		Child: woxwidget.Flex{
 			Axis: woxwidget.Vertical,
-			Gap:  theme.Scaled(12),
+			Gap:  theme.Scaled(woxcomponent.SettingsContentGap),
 			Children: []woxwidget.Widget{
-				woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: headerChildren},
+				header,
 				woxwidget.Container{
 					Width:       width,
 					Radius:      woxcomponent.SettingsTableRadius,
@@ -1154,6 +1133,48 @@ func cloudSyncOptionGroup(group CloudSyncOptionGroupProps, width float32, theme 
 	}
 }
 
+type cloudShortcutHeader struct {
+	group CloudSyncOptionGroupProps
+	theme woxcomponent.ControlTheme
+}
+
+// Keep the disclosure local so opening help never writes a sync preference.
+type cloudShortcutHelpState struct{ expanded bool }
+
+func (*cloudShortcutHelpState) InitState(woxwidget.StateContext, any)            {}
+func (*cloudShortcutHelpState) DidUpdateWidget(woxwidget.StateContext, any, any) {}
+func (*cloudShortcutHelpState) Dispose()                                         {}
+
+// Build keeps the mapping details accessible by keyboard and lets longer translations wrap.
+func (s *cloudShortcutHelpState) Build(ctx woxwidget.StateContext, value any) woxwidget.Widget {
+	p := value.(cloudShortcutHeader)
+	group, theme := p.group, p.theme
+	labels := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
+		woxwidget.TextBlock{Value: group.Title, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+		woxwidget.TextBlock{Value: group.Description, MinLineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary},
+	}}
+	if group.MappingHelp == "" {
+		return labels
+	}
+	linkTheme := theme
+	linkTheme.Text = theme.TextSecondary
+	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: woxcomponent.SettingsLabelControlGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		woxwidget.Expanded{Child: labels},
+		woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: group.ID + "-mapping", Label: group.MappingLabel, Icon: group.MappingIcon, IconSize: theme.Scaled(16),
+			Padding: woxwidget.Insets{Left: theme.Scaled(8)}, Height: theme.Scaled(woxcomponent.SettingsControlHeight), FontSize: woxcomponent.SettingsSecondaryFontSize,
+			Variant: woxcomponent.ButtonText, Theme: linkTheme, OnTap: func() { ctx.SetState(func() { s.expanded = !s.expanded }) },
+		}),
+	}}
+	if !s.expanded {
+		return header
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{
+		header, woxwidget.Keyed{Key: woxwidget.Key(group.ID + "-mapping-help"), Child: woxwidget.TextBlock{Value: group.MappingHelp, MinLineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary}},
+	}}
+}
+
+// cloudSyncOptionRow preserves the saved value while sync is unavailable.
 func cloudSyncOptionRow(item CloudSyncOptionToggleProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	disabled := item.OnToggle == nil
 	titleColor := theme.Text
@@ -1161,7 +1182,7 @@ func cloudSyncOptionRow(item CloudSyncOptionToggleProps, width float32, theme wo
 		titleColor = theme.TextSecondary
 	}
 	labelChildren := []woxwidget.Widget{
-		woxwidget.Text{
+		woxwidget.TextBlock{
 			Value: item.Title,
 			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
 			Color: titleColor,
@@ -1197,10 +1218,10 @@ func cloudSyncOptionRow(item CloudSyncOptionToggleProps, width float32, theme wo
 		},
 		Child: woxwidget.Flex{
 			Axis:               woxwidget.Horizontal,
-			Gap:                theme.Scaled(24),
+			Gap:                woxcomponent.SettingsLabelControlGap,
 			CrossAxisAlignment: woxwidget.CrossAxisCenter,
 			Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: labelChildren}},
+				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: labelChildren}},
 				switchControl,
 			},
 		},
@@ -1216,7 +1237,7 @@ func cloudPluginExclusionsCard(props CloudPluginExclusionsProps, width, height f
 	return FormTableField(FormTableFieldProps{
 		ID: "cloud-plugin-exclusions", Title: props.SectionLabel, Description: props.Tips, Width: width, Height: height, MaxHeight: 260, ExpandRows: true, InlineTitle: true,
 		Columns: []FormTableColumn{{Label: props.ColumnLabel}}, Rows: rows, HideEditAction: true, HideCloneAction: true,
-		AddLabel: props.AddLabel, OperationLabel: props.OperationLabel,
+		AddLabel: props.AddLabel, AddButtonWidth: props.ActionWidth, OperationLabel: props.OperationLabel,
 		AddIcon: props.AddIcon, DeleteIcon: props.DeleteIcon,
 		HeaderWeight: woxui.FontWeightSemibold, Theme: theme, OnAdd: props.OnAdd,
 		OnDeleteRow: func(index int) {
@@ -1227,98 +1248,14 @@ func cloudPluginExclusionsCard(props CloudPluginExclusionsProps, width, height f
 	})
 }
 
-// cloudConfigNotesSummaryRow keeps the main Cloud Sync page compact by opening the full caveats table in a modal.
+// cloudConfigNotesSummaryRow leaves the detailed rules in the existing dialog.
 func cloudConfigNotesSummaryRow(props CloudConfigNotesProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	label := props.ViewLabel
-	if label == "" {
-		label = "View"
-	}
-	style := newTableSurfaceStyle(theme)
-
-	titleChildren := []woxwidget.Widget{
-		woxwidget.Flexible{Child: woxwidget.TextBlock{
-			Value:      props.SectionLabel,
-			MaxLines:   1,
-			ShrinkWrap: true,
-			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
-			Color:      theme.Text,
-		}},
-	}
-	if props.CountLabel != "" {
-		titleChildren = append(titleChildren, woxwidget.Text{
-			Value: "· " + props.CountLabel,
-			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
-			Color: theme.TextSecondary,
-		})
-	}
-
-	summaryChildren := []woxwidget.Widget{
-		woxwidget.Flex{
-			Axis:               woxwidget.Horizontal,
-			Gap:                theme.Scaled(6),
-			CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children:           titleChildren,
-		},
-	}
-	if props.Tips != "" {
-		summaryChildren = append(summaryChildren, woxwidget.TextBlock{
-			Value: props.Tips, LineHeight: theme.Scaled(18),
-			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
-		})
-	}
-
-	rowChildren := make([]woxwidget.Widget, 0, 3)
-	if props.InfoIcon != nil {
-		badgeSize := theme.Scaled(28)
-		iconSize := theme.Scaled(14)
-		rowChildren = append(rowChildren, woxwidget.Container{
-			Width:  badgeSize,
-			Height: badgeSize,
-			Radius: 6,
-			Color:  theme.InputBackground,
-			Child: woxwidget.Align{
-				Width:      badgeSize,
-				Height:     badgeSize,
-				Horizontal: 0.5,
-				Vertical:   0.5,
-				Child:      woxwidget.Image{Source: props.InfoIcon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain},
-			},
-		})
-	}
-	rowChildren = append(rowChildren,
-		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: summaryChildren}},
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "cloud-config-notes-open", Label: label, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnOpen, Theme: theme,
-		}),
-	)
-
-	card := woxwidget.Container{
-		Width:       width,
-		Radius:      woxcomponent.SettingsTableRadius,
-		Color:       style.bodyBackground,
-		BorderColor: style.border,
-		BorderWidth: tableSurfaceBorderWidth,
-		Padding: woxwidget.Insets{
-			Left:   theme.Scaled(16),
-			Right:  theme.Scaled(16),
-			Top:    theme.Scaled(14),
-			Bottom: theme.Scaled(14),
-		},
-		Child: woxwidget.Flex{
-			Axis:               woxwidget.Horizontal,
-			Gap:                theme.Scaled(12),
-			CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children:           rowChildren,
-		},
-	}
-	return woxwidget.Container{
-		Width:   width,
-		Padding: woxwidget.Insets{Top: theme.Scaled(12)},
-		Child:   card,
-	}
+	return cloudDetailRow(props.SectionLabel, props.CountLabel, props.Summary, width, theme, woxcomponent.ButtonProps{
+		ID: "cloud-config-notes-open", Label: props.ViewLabel, Icon: props.ViewIcon, Width: props.ActionWidth, OnTap: props.OnOpen,
+	})
 }
 
-// CloudConfigNotesDialog renders the configuration sync caveats table inside a modal overlay.
+// CloudConfigNotesDialog shows the sync rules for individual settings.
 func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget {
 	s := props.Theme.Scaled
 	pad := s(24)
@@ -1616,48 +1553,37 @@ func CloudStorageDetailsDialog(props CloudStorageDetailsDialogProps) woxwidget.W
 	}
 }
 
+// cloudPluginBackupsRow keeps the regular action column even when backups are unavailable.
 func cloudPluginBackupsRow(props CloudPluginBackupsProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	itemChildren := []woxwidget.Widget{
-		woxwidget.TextBlock{
-			Value: props.SectionLabel,
-			Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
-			Color: theme.Text,
-		},
-	}
-	if props.Tips != "" {
-		itemChildren = append(itemChildren, woxwidget.TextBlock{
-			Value:      props.Tips,
-			LineHeight: theme.Scaled(18),
-			Style:      woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
-			Color:      theme.TextSecondary,
-		})
-	}
-	return woxwidget.Container{
-		Width:   width,
-		Padding: woxwidget.Insets{Top: theme.Scaled(4), Bottom: theme.Scaled(20)},
-		Child: woxwidget.Flex{
-			Axis:               woxwidget.Horizontal,
-			Gap:                theme.Scaled(16),
-			CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children: []woxwidget.Widget{
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: itemChildren}},
-				woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID:       "cloud-backups-open",
-					Label:    props.ViewLabel,
-					Icon:     props.ViewIcon,
-					IconSize: 16,
-					Width:    props.ActionWidth,
-					Disabled: !props.ViewEnabled,
-					Variant:  woxcomponent.ButtonSecondary,
-					OnTap:    props.OnOpen,
-					Theme:    theme,
-				}),
-			},
-		},
-	}
+	return cloudDetailRow(props.SectionLabel, "", props.Tips, width, theme, woxcomponent.ButtonProps{
+		ID: "cloud-backups-open", Label: props.ViewLabel, Icon: props.ViewIcon, Width: props.ActionWidth, Disabled: !props.ViewEnabled, OnTap: props.OnOpen,
+	})
 }
 
-// CloudPluginBackupsDialog renders the per-plugin daily cloud backup list with restore and delete actions.
+// cloudDetailRow aligns the backup and sync notes actions with the storage controls.
+func cloudDetailRow(title, count, description string, width float32, theme woxcomponent.ControlTheme, action woxcomponent.ButtonProps) woxwidget.Widget {
+	titleText := woxwidget.TextBlock{Value: title, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text}
+	var heading woxwidget.Widget = titleText
+	if count != "" {
+		heading = woxwidget.Wrap{Gap: theme.Scaled(8), RunGap: theme.Scaled(4), Children: []woxwidget.Widget{
+			titleText, woxwidget.TextBlock{Value: "· " + count, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
+		}}
+	}
+	labels := []woxwidget.Widget{heading}
+	if description != "" {
+		labels = append(labels, woxwidget.TextBlock{Value: description, MinLineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary})
+	}
+	action.IconSize = theme.Scaled(16)
+	action.Height = theme.Scaled(woxcomponent.SettingsControlHeight)
+	action.Variant = woxcomponent.ButtonSecondary
+	action.Theme = theme
+	return woxwidget.Container{Width: width, Padding: woxcomponent.SettingsFieldPadding(theme), Child: woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: woxcomponent.SettingsLabelControlGap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+		Children: []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: labels}}, woxcomponent.WoxButton(action)},
+	}}
+}
+
+// CloudPluginBackupsDialog lists available backups and confirms restores.
 func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Widget {
 	theme := props.Theme
 	backups := props.Backups
@@ -1985,7 +1911,7 @@ func CloudPluginBackupsDialog(props CloudPluginBackupsDialogProps) woxwidget.Wid
 }
 
 // cloudActionMenu renders the active account or subscription menu.
-func cloudActionMenu(props CloudActionMenuProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+func cloudActionMenu(props CloudActionMenuProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Container {
 	contentHeight := float32(len(props.Items)) * 40
 	height := min(float32(420), contentHeight+12)
 	return woxwidget.Container{Width: width, Height: height, Radius: 8, Floating: true, Color: theme.Surface, BorderColor: theme.Border, BorderWidth: 1, Padding: woxwidget.UniformInsets(6), Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {

@@ -11,84 +11,43 @@ import (
 
 func TestCloudAccountHelpTextWrapsInsteadOfClipping(t *testing.T) {
 	const planTips = "Free supports up to 2 devices and manual sync only. Pro allows unlimited devices and automatic sync."
-	const billingTips = "For any billing issue, email billing@woxlauncher.com and we will help resolve it."
-	card := cloudAccountCard(CloudAccountProps{
-		LoggedIn:     true,
-		LabelWidth:   520,
-		PlanLabel:    "Plan",
-		PlanTips:     planTips,
-		BillingLabel: "Billing Help",
-		BillingTips:  billingTips,
-		SupportLabel: "Contact Support",
-	}, 830, 0, woxcomponent.ControlTheme{}).(woxwidget.Container)
-	if card.Height != 0 {
-		t.Fatalf("account card height = %v, want intrinsic height so wrapped tips are not clipped", card.Height)
-	}
-
+	card := cloudAccountCard(CloudAccountProps{LoggedIn: true, PlanLabel: "Plan", PlanTips: planTips}, 830, woxcomponent.ControlTheme{}).(woxwidget.Container)
 	column := card.Child.(woxwidget.Flex)
-	assertWrappingHelp := func(name string, field woxwidget.Widget, want string, labelWidth float32) {
-		t.Helper()
-		row := field.(woxwidget.Container)
-		if row.Height != 0 {
-			t.Fatalf("%s row height = %v, want intrinsic wrap", name, row.Height)
-		}
-		if row.Padding.Bottom != cloudHelpRowBottom {
-			t.Fatalf("%s bottom gap = %v, want %v so wrapped copy does not sit on the next title", name, row.Padding.Bottom, cloudHelpRowBottom)
-		}
-		label := row.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Constrained).Child.(woxwidget.Flex)
-		tips := label.Children[1].(woxwidget.TextBlock)
-		if tips.Value != want || tips.Width != labelWidth || tips.Height != 0 {
-			t.Fatalf("%s tips = %q width %v height %v, want wrapping TextBlock", name, tips.Value, tips.Width, tips.Height)
-		}
-	}
 	// The plan row keeps its summary on the left and actions on the right, so its tips wrap in the Expanded summary.
 	planRow := column.Children[1].(woxwidget.Container)
-	if planRow.Padding.Bottom != cloudHelpRowBottom {
-		t.Fatalf("plan bottom gap = %v, want %v", planRow.Padding.Bottom, cloudHelpRowBottom)
+	if planRow.Padding.Bottom != woxcomponent.SettingsBlockGap {
+		t.Fatalf("plan bottom gap = %v, want %v", planRow.Padding.Bottom, woxcomponent.SettingsBlockGap)
 	}
 	summary := planRow.Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex)
 	if tips := summary.Children[1].(woxwidget.TextBlock); tips.Value != planTips || tips.Height != 0 {
 		t.Fatalf("plan tips = %q height %v, want wrapping TextBlock", tips.Value, tips.Height)
 	}
-	assertWrappingHelp("billing", column.Children[2], billingTips, 520)
-
 }
 
-func TestCloudWideFormActionsEndAtContentEdge(t *testing.T) {
-	const width = float32(830)
-	const labelWidth = float32(520)
-	const gap = float32(32)
-
-	accountCard := cloudAccountCard(CloudAccountProps{LoggedIn: true, LabelWidth: labelWidth, SupportLabel: "Contact Support", SupportIcon: &woxui.Image{}}, width, 0, woxcomponent.ControlTheme{}).(woxwidget.Container)
-	accountColumn := accountCard.Child.(woxwidget.Flex)
-	billingRow := accountColumn.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)
-	supportValue := billingRow.Children[1].(woxwidget.Align)
-	if got := labelWidth + gap + supportValue.Width; got != width {
-		t.Fatalf("billing row width = %v, want %v", got, width)
+// Verify actual hit frames because the account menu also anchors to these keys after scrolling.
+func TestCloudAccountActionsEndAtContentEdge(t *testing.T) {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: scale}
+		for _, width := range []float32{380, 876} {
+			account := cloudAccountCard(CloudAccountProps{LoggedIn: true, EmailLabel: "Email", Email: "alex.with.a.long.address@example.com", PlanLabel: "Plan", PlanStatus: "Pass active", BillingLabel: "Billing Help", SupportLabel: "billing@woxlauncher.com", SupportIcon: &woxui.Image{}, ActionsEnabled: true}, width, theme)
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return account })
+			host.AttachServices(translatedLabelHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, Scale: 1, PixelSize: woxui.PixelSize{Width: int(width), Height: 400}})
+			for _, key := range []woxwidget.Key{"cloud-account-action", "cloud-support"} {
+				bounds, ok := host.BoundsForKey(key)
+				if !ok || bounds.X+bounds.Width != width-woxcomponent.SettingsFieldInset || bounds.Height != theme.Scaled(woxcomponent.SettingsControlHeight) {
+					t.Errorf("width %v density %v: %s bounds %+v", width, scale, key, bounds)
+				}
+			}
+			host.Dispose()
+		}
 	}
-	if supportValue.Horizontal != 1 {
-		t.Fatal("support button should stay right-aligned")
-	}
-	supportButton := focusedControlGesture(supportValue.Child).Child.(woxwidget.Container)
-	if supportButton.Width != 0 {
-		t.Fatalf("support button width = %v, want content-sized", supportButton.Width)
-	}
-
 }
 
 func TestCloudSettingsActionsUseSharedButtonHeight(t *testing.T) {
 	theme := woxcomponent.ControlTheme{}
 	buttonHeight := func(widget woxwidget.Widget) float32 {
 		return focusedControlGesture(widget).Child.(woxwidget.Container).Height
-	}
-
-	account := cloudAccountCard(CloudAccountProps{
-		LoggedIn: true, LabelWidth: 520, SupportLabel: "Contact", SupportIcon: &woxui.Image{}, ActionWidth: 120,
-	}, 830, 0, theme).(woxwidget.Container)
-	accountRows := account.Child.(woxwidget.Flex)
-	billingRow := accountRows.Children[2].(woxwidget.Container).Child.(woxwidget.Flex)
-	if got := buttonHeight(billingRow.Children[1].(woxwidget.Align).Child); got != 32 {
-		t.Fatalf("support button height = %v, want shared 32", got)
 	}
 
 	syncCard := cloudSyncCard(CloudSyncProps{ButtonLabel: "Sync", ActionWidth: 120}, 830, theme).(woxwidget.Container)
@@ -124,12 +83,11 @@ func TestCloudSettingsActionsUseSharedButtonHeight(t *testing.T) {
 		t.Fatalf("backups button leading icon = %+v, want 16x16 ViewIcon", backupsLeadIcon)
 	}
 
-	deviceHeader := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices", ActionWidth: 120}, 830, theme).(woxwidget.Container)
-	section := deviceHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	if section.Padding.Top != theme.Scaled(16) {
-		t.Fatal("device header must preserve top spacing below the divider")
+	deviceHeader := cloudDeviceHeader(CloudDevicesProps{SectionLabel: "Devices"}, 830, theme).(woxwidget.Container)
+	if deviceHeader.Height != 1+theme.Scaled(woxcomponent.SectionLabelHeight) {
+		t.Fatal("device header must use the shared section geometry")
 	}
-	for _, button := range []woxwidget.Widget{billingRow.Children[1].(woxwidget.Align).Child, syncRow.Children[2], storageFlex.Children[1], backupsFlex.Children[1]} {
+	for _, button := range []woxwidget.Widget{syncRow.Children[2], storageFlex.Children[1], backupsFlex.Children[1]} {
 		if got := focusedControlGesture(button).Child.(woxwidget.Container).Width; got != 120 {
 			t.Fatalf("cloud action width = %v, want shared width 120", got)
 		}
@@ -151,7 +109,7 @@ func TestCloudRefreshButtonWidthIncludesLeadingIcon(t *testing.T) {
 	}
 }
 
-func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *testing.T) {
+func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsBeforeDevices(t *testing.T) {
 	const description = "Ctrl ↔ Cmd and Alt ↔ Option"
 	var launchChanged, queryChanged, launcherChanged bool
 	options := CloudSyncOptionsProps{
@@ -173,14 +131,14 @@ func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *
 	}).(woxwidget.Container)
 	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	sections := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
-	group := sections[7].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	group := sections[5].(woxwidget.Container).Child.(woxwidget.Flex).Children
 	if len(group) != 3 || group[2] == nil {
 		t.Fatal("sync options must contain a section title, a hotkey option group, and the plugin exclusion table")
 	}
 
 	hotkeyGroup := group[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
-	header := hotkeyGroup[0].(woxwidget.Flex).Children
-	if header[0].(woxwidget.Text).Value != options.Groups[0].Title || header[1].(woxwidget.TextBlock).Value != description {
+	header := hotkeyGroup[0].(woxwidget.Stateful).Widget.(cloudShortcutHeader)
+	if header.group.Title != options.Groups[0].Title || header.group.Description != description {
 		t.Fatal("shortcut group header and help must appear above the toggle card")
 	}
 	cardRows := hotkeyGroup[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
@@ -234,7 +192,7 @@ func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *
 	}
 
 	// Verify narrow & wide layouts across density scales stay within bounds without clipping.
-	for _, scale := range []float32{0.9, 1, 1.1} {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{360, 830} {
 			theme := woxcomponent.ControlTheme{DensityScale: scale}
 			rendered := woxwidget.Semantics{Key: "group", Child: cloudSyncOptionGroup(options.Groups[0], width, theme)}
@@ -251,7 +209,7 @@ func TestCloudSyncOptionsGroupsSettingsSwitchAndPluginExclusionsAfterDevices(t *
 }
 
 func TestCloudActionMenuUsesPaddedContentSize(t *testing.T) {
-	menu := cloudActionMenu(CloudActionMenuProps{Items: []CloudActionMenuItemProps{{ID: "account", Label: "Account", OnTap: func() {}}, {ID: "logout", Label: "Log out", OnTap: func() {}}}}, 200, woxcomponent.ControlTheme{}).(woxwidget.Container)
+	menu := cloudActionMenu(CloudActionMenuProps{Items: []CloudActionMenuItemProps{{ID: "account", Label: "Account", OnTap: func() {}}, {ID: "logout", Label: "Log out", OnTap: func() {}}}}, 200, woxcomponent.ControlTheme{})
 	builder := menu.Child.(woxwidget.LayoutBuilder)
 	scroll := builder.Build(woxui.Size{Width: 188, Height: 80}).(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	rowWidget := scroll.Content.(woxwidget.Flex).Children[0]
@@ -267,21 +225,13 @@ func TestCloudActionMenuUsesPaddedContentSize(t *testing.T) {
 
 func TestCloudAccountActionsUseCenteredSharedDropdownIndicator(t *testing.T) {
 	theme := woxcomponent.ControlTheme{TextSecondary: woxui.Color{A: 255}}
-	action := cloudValueAction("cloud-account-action", "account@example.com", 260, func() {}, theme).(woxwidget.Align)
-	if action.Horizontal != 1 || action.Vertical != 0.5 {
-		t.Fatalf("account action alignment = (%v, %v), want (1, 0.5)", action.Horizontal, action.Vertical)
-	}
-	content := action.Child.(woxwidget.Flex)
-	if content.Gap != 6 || content.CrossAxisAlignment != woxwidget.CrossAxisCenter {
-		t.Fatalf("account action content = gap %v alignment %v, want gap 6 and centered", content.Gap, content.CrossAxisAlignment)
-	}
-	button := content.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
-	if button.Width != 28 || button.Height != 28 || button.HoverBackground.A == 0 || button.OnHoverAt != nil {
-		t.Fatalf("account dropdown button = %+v, want hoverable 28x28 icon button without tooltip", button)
+	button := cloudMenuButton("cloud-account-action", "account@example.com", func() {}, theme).(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	if button.Width != 32 || button.Height != 32 || button.HoverBackground.A == 0 || button.OnHoverAt != nil {
+		t.Fatalf("account dropdown button = %+v, want hoverable 32x32 icon button without tooltip", button)
 	}
 	indicator := button.Icon.(woxwidget.Painter)
-	if indicator.Width != 28 || indicator.Height != 28 {
-		t.Fatalf("account dropdown indicator = %vx%v, want 28x28", indicator.Width, indicator.Height)
+	if indicator.Width != 32 || indicator.Height != 32 {
+		t.Fatalf("account dropdown indicator = %vx%v, want 32x32", indicator.Width, indicator.Height)
 	}
 }
 
@@ -362,7 +312,7 @@ func TestCloudDeviceRowsKeepIdentityAndActivity(t *testing.T) {
 		{ID: "current", Name: "A long current device name", CurrentLabel: "这台设备", Icon: icon, Detail: "Windows", LastSeen: "Today 00:17"},
 		{ID: "revoke", Name: "arch", Detail: "Linux", Icon: icon, LastSeen: "Today 00:16", RevokeLabel: "Revoke", ShowRevoke: true, RevokeEnabled: true, OnRevoke: func() { revoked = true }},
 	}}
-	for _, scale := range []float32{0.9, 1, 1.1} {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{360, 830} {
 			theme := woxcomponent.ControlTheme{DensityScale: scale}
 			card := cloudDeviceCard(props, width, theme).(woxwidget.Container)
@@ -424,7 +374,7 @@ func TestCloudSignedOutIntroKeepsAuthenticationBeforePlans(t *testing.T) {
 	}
 	var login, register bool
 	account := CloudAccountProps{LoginLabel: "登录", RegisterLabel: "创建账号", ActionsEnabled: true, OnLogin: func() { login = true }, OnRegister: func() { register = true }}
-	for _, density := range []float32{0.9, 1, 1.1} {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{360, 900} {
 			theme := woxcomponent.ControlTheme{DensityScale: density, Text: woxui.Color{R: 255, G: 255, B: 255, A: 255}, Border: woxui.Color{R: 180, G: 180, B: 180, A: 255}}
 			root := cloudIntro(intro, account, width, theme).(woxwidget.Container)
@@ -538,8 +488,8 @@ func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
 		{"redeem", allActions[3]},
 	} {
 		box := focusedControlGesture(item.widget).Child.(woxwidget.Container)
-		if box.Height != 28 || box.Color.A != 0 {
-			t.Fatalf("%s text action = height %v bg %+v, want borderless transparent 28px", item.name, box.Height, box.Color)
+		if box.Height != 32 || box.Color.A != 0 {
+			t.Fatalf("%s text action = height %v bg %+v, want borderless transparent 32px", item.name, box.Height, box.Color)
 		}
 	}
 	divider := allActions[2].(woxwidget.Container)
@@ -547,8 +497,8 @@ func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
 		t.Fatalf("plan action divider = %vx%v, want 1x12", divider.Width, divider.Height)
 	}
 	menuButton := allActions[4].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
-	if menuButton.Width != 28 || menuButton.Height != 28 {
-		t.Fatalf("plan dropdown button = %vx%v, want 28x28 aligned with account dropdown", menuButton.Width, menuButton.Height)
+	if menuButton.Width != 32 || menuButton.Height != 32 {
+		t.Fatalf("plan dropdown button = %vx%v, want 32x32 aligned with account dropdown", menuButton.Width, menuButton.Height)
 	}
 
 	summaryTitle := cloudPlanRow(CloudAccountProps{PlanLabel: "Plan", PlanStatus: "Trial"}, 830, theme).(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
@@ -562,7 +512,7 @@ func TestCloudPlanRowShowsOnlyAvailableActions(t *testing.T) {
 	}
 
 	// Verify narrow and wide layouts across density scales render within bounds without clipping.
-	for _, scale := range []float32{0.9, 1, 1.1} {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{360, 830} {
 			scaledTheme := theme
 			scaledTheme.DensityScale = scale
@@ -803,13 +753,13 @@ func TestCloudSettingsPageShowsMessageBannerNearTopNotBottom(t *testing.T) {
 	}).(woxwidget.Container)
 	content := root.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container)
 	children := content.Child.(woxwidget.Flex).Children
-	// Expected order: PageHeader (0), Account SectionHeader (1), AccountCard (2), MessageBanner (3), Sync SectionHeader (4)...
+	// Expected order: PageHeader (0), Sync SectionHeader (1), SyncCard (2), MessageBanner (3), Account SectionHeader (4)...
 	if len(children) < 5 {
 		t.Fatalf("signed-in page children = %d", len(children))
 	}
 	bannerWrap, ok := children[3].(woxwidget.Container)
 	if !ok {
-		t.Fatalf("children[3] = %T, want message banner Container right below AccountCard", children[3])
+		t.Fatalf("children[3] = %T, want message banner Container right below SyncCard", children[3])
 	}
 	if _, ok := bannerWrap.Child.(woxwidget.Container); !ok {
 		t.Fatalf("message banner child = %T, want WoxHintBox Container", bannerWrap.Child)
@@ -872,35 +822,27 @@ func TestCloudConfigNotesSummaryRowAndDialog(t *testing.T) {
 	}
 }
 
-func TestCloudConfigNotesSummaryCardSurfaceAndNarrowBounds(t *testing.T) {
+func TestCloudConfigNotesFlatRowAndNarrowBounds(t *testing.T) {
 	theme := woxcomponent.ControlTheme{
 		Text:            woxui.Color{R: 245, G: 245, B: 247, A: 255},
 		TextSecondary:   woxui.Color{R: 168, G: 168, B: 179, A: 255},
 		InputBackground: woxui.Color{R: 255, G: 255, B: 255, A: 10},
 		Border:          woxui.Color{R: 255, G: 255, B: 255, A: 40},
 	}
-	style := newTableSurfaceStyle(theme)
-	infoIcon := &woxui.Image{Width: 14, Height: 14}
-
 	var opened int
 	notes := CloudConfigNotesProps{
 		SectionLabel: "Config Sync Notes",
 		CountLabel:   "19 special items",
 		Tips:         "Wox syncs all app and plugin configuration by default. This table lists special configuration items",
 		ViewLabel:    "View",
-		InfoIcon:     infoIcon,
-		OnOpen:       func() { opened++ },
+		ViewIcon:     &woxui.Image{}, ActionWidth: 120, Summary: "See which settings have special sync rules.",
+		OnOpen: func() { opened++ },
 	}
 
 	outer := cloudConfigNotesSummaryRow(notes, 700, theme).(woxwidget.Container)
-	card, ok := outer.Child.(woxwidget.Container)
-	if !ok {
-		t.Fatalf("outer.Child = %T, want card Container", outer.Child)
+	if outer.BorderWidth != 0 || outer.Color.A != 0 || outer.Padding != woxcomponent.SettingsFieldPadding(theme) {
+		t.Fatalf("notes should be a plain row with only the standard field insets: %+v", outer)
 	}
-	if card.Radius != woxcomponent.SettingsTableRadius || card.BorderWidth != tableSurfaceBorderWidth || card.BorderColor != style.border || card.Color != style.bodyBackground {
-		t.Fatalf("card surface = %+v, want radius=%v borderWidth=%v border=%+v color=%+v", card, woxcomponent.SettingsTableRadius, tableSurfaceBorderWidth, style.border, style.bodyBackground)
-	}
-
 	for _, width := range []float32{700, 380} {
 		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 			return cloudConfigNotesSummaryRow(notes, width, theme)
@@ -912,7 +854,7 @@ func TestCloudConfigNotesSummaryCardSurfaceAndNarrowBounds(t *testing.T) {
 			host.Dispose()
 			t.Fatalf("missing cloud-config-notes-open button at width %.0f", width)
 		}
-		if openBounds.X < 0 || openBounds.X+openBounds.Width > width {
+		if openBounds.Width != 120 || openBounds.X+openBounds.Width != width-woxcomponent.SettingsFieldInset {
 			host.Dispose()
 			t.Fatalf("button bounds %+v overflow width %.0f", openBounds, width)
 		}
@@ -1300,5 +1242,91 @@ func TestCloudDialogsOmitInnerListBorderAndUseMeasuredScroll(t *testing.T) {
 			t.Fatalf("%s expected ContentHeight=0 so scroll range uses measured height, got %v", tc.name, scrollProps.ContentHeight)
 		}
 		assertNoBorderedContainer(t, tc.name+".Content", scrollProps.Content)
+	}
+}
+
+// Exercise the same logical bounds with different text densities and physical pixel scales.
+func TestCloudStorageUsageStaysInTextColumn(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		for _, scale := range []float32{1, 1.5, 2} {
+			for _, width := range []float32{380, 876} {
+				card := cloudStorageCard(CloudStorageProps{Eligible: true, Loaded: true, SummaryText: "Used 4.5 MB / 1 GB", ManageLabel: "Manage", ActionWidth: theme.Scaled(120), ObjectsText: "2 / 3000 files", Segments: []CloudStorageSegmentProps{{Label: "Notes (4.4 MB)", Fraction: 0.004}, {Label: "Clipboard History (170 KB)", Fraction: 0.00017}}}, width, theme)
+				host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return card })
+				host.AttachServices(translatedLabelHostServices{})
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 500}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(width * scale), Height: int(500 * scale)}})
+				bar, b := host.BoundsForKey("cloud-storage-bar")
+				count, c := host.BoundsForKey("cloud-storage-count")
+				manage, m := host.BoundsForKey("cloud-storage-manage")
+				host.Dispose()
+				right := manage.X - woxcomponent.SettingsLabelControlGap
+				if !b || !c || !m || bar.X != woxcomponent.SettingsFieldInset || bar.X+bar.Width != right || count.X+count.Width != right || count.Y < bar.Y+bar.Height || manage.Height != theme.Scaled(woxcomponent.SettingsControlHeight) {
+					t.Fatalf("width %v density %v scale %v: bar %+v count %+v manage %+v", width, density, scale, bar, count, manage)
+				}
+			}
+		}
+	}
+}
+
+func TestCloudShortcutMappingDisclosure(t *testing.T) {
+	group := CloudSyncOptionGroupProps{ID: "shortcuts", Title: "Sync shortcuts", Description: "Across platforms", MappingLabel: "Key mapping", MappingHelp: "Ctrl ↔ Cmd and Alt ↔ Option"}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return cloudSyncOptionGroup(group, 460, woxcomponent.ControlTheme{})
+	})
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 460, Height: 400}, Scale: 1, PixelSize: woxui.PixelSize{Width: 460, Height: 400}}
+	for _, expanded := range []bool{false, true, false} {
+		host.Frame(&woxui.DisplayList{}, frame)
+		if _, ok := host.BoundsForKey("shortcuts-mapping-help"); ok != expanded {
+			t.Fatalf("expected mapping help visible=%v", expanded)
+		}
+		button, ok := host.BoundsForKey("shortcuts-mapping")
+		if !ok {
+			t.Fatal("missing key mapping action")
+		}
+		pos := woxui.Point{X: button.X + button.Width/2, Y: button.Y + button.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+	}
+}
+
+// Verify page order and the action column using the rendered layout rather than child indices.
+func TestCloudSettingsDashboardLayout(t *testing.T) {
+	const width = 120
+	props := CloudSettingsPageProps{
+		Width: 956, Height: 1600, Title: "Cloud Sync", Description: "Sync Wox settings and plugin data across your devices",
+		Account:     CloudAccountProps{LoggedIn: true, Email: "alex@example.com", EmailLabel: "Email", PlanStatus: "Pass active", PlanLabel: "Plan", PlanTips: "Valid until 2027-12-18", BillingLabel: "Billing Help", SupportLabel: "billing@woxlauncher.com"},
+		Sync:        CloudSyncProps{Label: "Synced", Detail: "Automatic sync is on", ButtonLabel: "Sync", ActionWidth: width},
+		Storage:     CloudStorageProps{Visible: true, Eligible: true, Loaded: true, SummaryText: "Used 4.5 MB / 1 GB", ManageLabel: "Manage", ActionWidth: width},
+		Backups:     CloudPluginBackupsProps{Visible: true, SectionLabel: "Plugin Config Backups", ViewLabel: "View Backups", ActionWidth: width},
+		Options:     CloudSyncOptionsProps{Plugins: CloudPluginExclusionsProps{SectionLabel: "Plugin Sync Exclusions", Tips: "Exclude selected plugins", AddLabel: "Add", ActionWidth: width}},
+		ConfigNotes: CloudConfigNotesProps{SectionLabel: "Config Sync Notes", ViewLabel: "View", ActionWidth: width},
+		Devices:     CloudDevicesProps{Items: []CloudDeviceProps{{ID: "revoke", Name: "arch", ShowRevoke: true, RevokeLabel: "Revoke"}}},
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return CloudSettingsPage(props) })
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 1, PixelSize: woxui.PixelSize{Width: 956, Height: 1600}}
+	host.Frame(&woxui.DisplayList{}, frame)
+	var previous float32
+	for _, key := range []woxwidget.Key{"cloud-sync", "cloud-account-action", "cloud-plan-action", "cloud-support", "cloud-storage-manage", "cloud-backups-open", "cloud-plugin-exclusions-add", "cloud-config-notes-open", "revoke"} {
+		bounds, ok := host.BoundsForKey(key)
+		if !ok || bounds.Y <= previous {
+			t.Fatalf("%s bounds %+v, want below %v", key, bounds, previous)
+		}
+		previous = bounds.Y + bounds.Height
+		switch key {
+		case "cloud-sync", "cloud-storage-manage", "cloud-backups-open", "cloud-plugin-exclusions-add", "cloud-config-notes-open":
+			if bounds.Width != width || bounds.X+bounds.Width != props.Width-woxcomponent.SettingsPageHorizontalInset-woxcomponent.SettingsFieldInset {
+				t.Errorf("%s misaligned: %+v", key, bounds)
+			}
+		}
+	}
+	anchor, _ := host.BoundsForKey("cloud-plan-action")
+	props.ActionMenu = &CloudActionMenuProps{Anchor: anchor, Items: []CloudActionMenuItemProps{{ID: "refresh", Label: "Refresh"}}}
+	menu := CloudSettingsPage(props).(woxwidget.Stack).Children[2]
+	if menu.Top != anchor.Y+anchor.Height+4 || menu.Left+menu.Child.(woxwidget.Container).Width != anchor.X+anchor.Width {
+		t.Errorf("plan menu offset (%v,%v) for anchor %+v", menu.Left, menu.Top, anchor)
 	}
 }

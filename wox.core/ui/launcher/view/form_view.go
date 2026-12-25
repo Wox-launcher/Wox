@@ -226,10 +226,10 @@ func FormStaticField(props FormStaticFieldProps) woxwidget.Widget {
 		return woxwidget.Painter{Width: props.Width, Height: height}
 	}
 	if props.Kind == "head" {
-		// Plugin fields have no trailing row space before a divider.
+		// Compact form fields already supply one content gap before the divider.
 		return woxwidget.Container{
 			Width:   props.Width,
-			Padding: woxwidget.Insets{Top: props.Theme.Scaled(woxcomponent.SectionHeaderLead)},
+			Padding: woxwidget.Insets{Top: props.Theme.Scaled(woxcomponent.SettingsSectionGap) - props.Theme.Scaled(woxcomponent.SettingsContentGap)},
 			Child: woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{
 				Label: props.Value, Width: props.Width, Theme: props.Theme,
 			}),
@@ -391,12 +391,11 @@ func FormHotkeyField(props FormHotkeyFieldProps) woxwidget.Widget {
 	placement := resolveHotkeyStatusPlacement(props)
 	if props.SettingsLayout {
 		const (
-			gap                   = float32(32)
-			edgeInset             = float32(2)
+			edgeInset             = woxcomponent.SettingsFieldInset
 			minimumLabelWidth     = float32(180)
 			preferredControlWidth = woxcomponent.SettingsChoiceControlWidth
 		)
-		availableWidth := max(float32(0), props.Width-gap-edgeInset*2)
+		availableWidth := woxcomponent.SettingsFieldColumnsWidth(props.Width)
 		if availableWidth < minimumLabelWidth {
 			settingsLabelWidth = availableWidth
 		} else {
@@ -404,14 +403,14 @@ func FormHotkeyField(props FormHotkeyFieldProps) woxwidget.Widget {
 		}
 		// The settings field reserves a 2px inset on both sides, so keep the
 		// responsive label, gap, and recorder column inside the field's content width.
-		controlWidth = max(float32(0), props.Width-settingsLabelWidth-gap-edgeInset*2)
+		controlWidth = max(float32(0), availableWidth-settingsLabelWidth)
 		controlChildren[0] = woxwidget.StackChild{Right: edgeInset, AnchorRight: true, Child: recorderSlot}
 	}
 	if showStatus && placement != HotkeyStatusBelow && controlWidth > recorderWidth+statusGap {
 		status := hotkeyStatusText(props.Theme, props.Status, props.Error)
 		if props.SettingsLayout && placement == HotkeyStatusLeft {
-			const labelGap = float32(32)
-			recorderLeft := controlWidth - 2 - recorderWidth
+			const labelGap = woxcomponent.SettingsLabelControlGap
+			recorderLeft := controlWidth - woxcomponent.SettingsFieldInset - recorderWidth
 			hintLeft := -settingsLabelWidth - labelGap
 			hintWidth := max(float32(0), recorderLeft-statusGap-hintLeft)
 			// Flutter positions the hint from its actual render box. Clip Go's wider overflow area before the recorder so fallback glyphs cannot outpaint measured text bounds.
@@ -430,11 +429,9 @@ func FormHotkeyField(props FormHotkeyFieldProps) woxwidget.Widget {
 	}
 	var control woxwidget.Widget = woxwidget.Stack{Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Children: controlChildren}
 	if props.SettingsLayout {
-		const gap = float32(32)
 		return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-			Label: props.Label, Description: props.Description, Width: props.Width, LabelWidth: settingsLabelWidth, Gap: gap,
-			Padding: woxwidget.Insets{Left: 2, Top: 5, Right: 2, Bottom: 5},
-			Child:   control, Theme: props.Theme,
+			Label: props.Label, Description: props.Description, Width: props.Width, LabelWidth: settingsLabelWidth,
+			Child: control, Theme: props.Theme,
 		})
 	}
 	if showStatus && placement == HotkeyStatusBelow {
@@ -720,6 +717,7 @@ const (
 
 // FormTextFieldProps contains one editable form row.
 type FormTextFieldProps struct {
+	Stepper      woxcomponent.NumberStepper
 	Stacked      bool
 	ID           string
 	Label        string
@@ -782,7 +780,7 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 	if props.MaxLines > 1 {
 		fieldHeight = padding.Top + padding.Bottom + 2 + float32(min(props.MaxLines, 8))*lineHeight
 	}
-	input := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
+	field := woxcomponent.TextFieldProps{
 		ID: props.ID, Label: props.Label, Width: inputWidth, Height: fieldHeight, Radius: 4,
 		Padding: padding, LineHeight: lineHeight, Transparent: true,
 		BorderColor: formFieldOutline(props.Focused, props.Theme), BorderWidth: 1,
@@ -797,7 +795,13 @@ func FormTextField(props FormTextFieldProps) woxwidget.Widget {
 				props.OnBlur()
 			}
 		},
-	})
+	}
+	var input woxwidget.Widget
+	if props.Stepper.Next != nil {
+		input = woxcomponent.WoxNumberField(field, props.Stepper)
+	} else {
+		input = woxcomponent.WoxTextField(field)
+	}
 	var valueField woxwidget.Widget = input
 	if props.Suffix != "" {
 		valueField = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
@@ -831,7 +835,7 @@ func stackedFormField(id, label string, labelIcon *woxui.Image, hasLabelIcon boo
 	}
 	// Give the scroll target its own node so an omitted label cannot replace the input's focus key.
 	group := woxwidget.Keyed{Key: woxwidget.Key(id + "-control"), Child: woxwidget.Flex{
-		Axis: woxwidget.Vertical, Gap: theme.Scaled(4), Children: append(children, control),
+		Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: append(children, control),
 	}}
 	if strings.TrimSpace(description) == "" {
 		return group
@@ -911,14 +915,14 @@ func formFieldLayoutWithIcon(id, label string, labelIcon *woxui.Image, hasLabelI
 	}
 	padding := woxwidget.Insets{}
 	if height <= 0 {
-		padding.Bottom = 10
+		padding.Bottom = theme.Scaled(woxcomponent.SettingsContentGap)
 	}
 	// Center the first label line on the control and let wrapped lines grow the row.
 	labelHeight := theme.Scaled(min(controlHeight, woxcomponent.SettingsControlHeight))
 	labelWidget := formRowLabel(label, labelIcon, hasLabelIcon, labelWidth, labelHeight, woxui.FontWeightRegular, theme)
 	return woxwidget.Container{Width: width, Height: height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: []woxwidget.Widget{
 		labelWidget,
-		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: rightChildren}},
+		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: rightChildren}},
 	}}}
 }
 

@@ -193,7 +193,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	p := value.(WidgetManagerProps)
 	t := p.Theme
 	w := SettingsPageContentWidth(p.Width)
-	gap := t.Scaled(8)
+	gap := t.Scaled(component.SettingsContentGap)
 	headerChildren := []widget.Widget{
 		widgetManagerIconButton(t, "widget-settings-back", p.Back, icons.ControlArrowLeft, false, p.OnBack),
 		widget.Expanded{Child: widget.TextBlock{Value: p.Title, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsPageTitleFontSize), Weight: ui.FontWeightSemibold}}},
@@ -254,11 +254,11 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 				}
 			},
 		})
-		layout = append(layout, component.WoxSettingField(component.SettingFieldProps{
-			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w, Gap: 28,
-			Padding: widget.Insets{Left: 2, Right: 2, Bottom: 4}, Child: toggle, Theme: t,
-		}))
-		layout = append(layout, section(p.DesktopLayoutTitle, p.LayoutSummary, nil))
+		enableField := component.WoxSettingField(component.SettingFieldProps{
+			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w,
+			Child: toggle, Theme: t,
+		})
+		layout = append(layout, widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{enableField, section(p.DesktopLayoutTitle, p.LayoutSummary, nil)}})
 		if len(p.DesktopItems) == 0 {
 			layout = append(layout, widget.Container{
 				Width: w, Height: t.Scaled(72), Radius: t.Scaled(8),
@@ -400,17 +400,20 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		library = append(library, widget.TextBlock{Value: p.NoMatches, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}})
 	}
 	children := []widget.Widget{header, widget.Flex{Axis: widget.Vertical, Gap: gap, Children: layout}}
+	librarySection := widget.Flex{Axis: widget.Vertical, Gap: gap, Children: library}
 	if len(p.Fields) > 0 {
 		fields := append([]widget.Widget{section(p.SettingsLabel, "", nil)}, p.Fields...)
-		children = append(children, widget.Semantics{AutomationID: "widget-instance-settings", Role: ui.AccessibilityRoleGroup, Label: p.SettingsLabel,
-			Child: widget.Flex{Axis: widget.Vertical, Children: fields}})
+		settings := widget.Semantics{AutomationID: "widget-instance-settings", Role: ui.AccessibilityRoleGroup, Label: p.SettingsLabel, Child: widget.Flex{Axis: widget.Vertical, Children: fields}}
+		// The last setting already supplies the space before the library divider.
+		children = append(children, widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{settings, librarySection}})
+	} else {
+		children = append(children, librarySection)
 	}
-	children = append(children, widget.Flex{Axis: widget.Vertical, Gap: gap, Children: library})
 	if p.Message != "" {
 		children = append(children, widget.Semantics{Role: ui.AccessibilityRoleText, Label: p.Message, LiveRegion: ui.AccessibilityLiveRegionPolite,
 			Child: widget.TextBlock{Value: p.Message, Color: t.Error, Style: ui.TextStyle{Size: t.Scaled(component.SettingsHelpFontSize)}}})
 	}
-	page := SettingsPage(SettingsPageProps{ID: "widget-manager", ScrollController: s.scroll, Width: p.Width, Height: p.Height, Theme: t, Gap: t.Scaled(24), Children: children})
+	page := SettingsPage(SettingsPageProps{ID: "widget-manager", ScrollController: s.scroll, Width: p.Width, Height: p.Height, Theme: t, SeparateSections: true, Children: children})
 	return s.dragSurface(ctx, p, page)
 }
 

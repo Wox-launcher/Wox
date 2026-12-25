@@ -22,8 +22,7 @@ import (
 
 // buildPluginSettingsPage maps plugin state into the shared catalog and detail views.
 func (c *pluginSettingsController) buildPluginSettingsPage(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
-	innerWidth := max(float32(0), width-40)
-	innerHeight := max(float32(0), height-40)
+	innerWidth, innerHeight := woxcomponent.SettingsCatalogContentSize(width, height)
 	listWidth := woxcomponent.SettingsCatalogListWidth(innerWidth)
 	detailWidth := max(float32(0), innerWidth-listWidth-woxcomponent.SettingsCatalogDividerGutter)
 	return launcherview.PluginSettingsPage(launcherview.PluginSettingsPageProps{
@@ -48,9 +47,9 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		Search:                plugins.PluginSearch,
 		Focused:               plugins.PluginSearchFocused,
 		Window:                c.settings.settingsNativeWindow(),
-		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &iconTint, physicalImageSize(16, imageScale)),
+		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &snapshot.palette.TextSecondary, physicalImageSize(16, imageScale)),
 		SandboxedIcon:         c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSandboxed)), physicalImageSize(16, imageScale), settingsPalette().Background),
-		SystemIcon:            c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSystem)), physicalImageSize(16, imageScale), settingsPalette().Background),
+		SystemIcon:            c.systemPluginIcon(imageScale),
 		WidgetsIcon:           c.imageForSurface(fromCoreImage(icons.Get(icons.SysWidgets)), physicalImageSize(16, imageScale), settingsPalette().Background),
 		InstalledIcon:         c.imageForTint(settingControlIconSource("check-circle"), &installedTint, physicalImageSize(20, imageScale)),
 		InstalledSelectedIcon: c.imageForTint(settingControlIconSource("check-circle"), &selectedIconTint, physicalImageSize(20, imageScale)),
@@ -60,9 +59,7 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		OnSandboxedHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_sandboxed_tooltip"), anchor)
 		},
-		OnSystemHover: func(inside bool, anchor woxui.Rect) {
-			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_system_badge_tooltip"), anchor)
-		},
+		OnSystemHover: c.onSystemPluginHover,
 		OnWidgetsHover: func(inside bool, anchor woxui.Rect) {
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_widgets_badge_tooltip"), anchor)
 		},
@@ -87,6 +84,14 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 	props.Entries = c.pluginListEntries(snapshot, filtered, imageScale)
 	props.ResolveIcon = c.pluginListIconResolver(filtered, imageScale)
 	return props
+}
+
+func (c *pluginSettingsController) systemPluginIcon(imageScale float32) *woxui.Image {
+	return c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSystem)), physicalImageSize(16, imageScale), settingsPalette().Background)
+}
+
+func (c *pluginSettingsController) onSystemPluginHover(inside bool, anchor woxui.Rect) {
+	c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_system_badge_tooltip"), anchor)
 }
 
 // pluginListIconResolver decodes a catalog icon at the row's physical size.
@@ -128,10 +133,11 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 		status := strings.TrimSpace(plugin.Version + "  " + plugin.Author)
 		sortMetric := ""
 		if plugins.PluginsStore {
+			status = strings.TrimSpace(plugin.Author)
 			sortMetric = plugins.PluginFilters.storeSort.MetricLabel(plugin.storeSortKey())
 		}
 		if plugin.IsUpgradable {
-			status = c.language.translate("i18n:ui_update") + "  " + status
+			status = strings.TrimSpace(c.language.translate("i18n:ui_update") + "  " + status)
 		}
 		badge := ""
 		if pluginSuspendedOffline(plugin) {
@@ -242,19 +248,23 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			settingDefinitions = append(settingDefinitions, definition)
 		}
 	}
-	innerWidth := max(float32(0), width-32)
+	innerWidth := max(float32(0), width-2*woxcomponent.SettingsCatalogDetailInset)
 	labelWidth := c.pluginFormLabelWidth(settingDefinitions, innerWidth)
 	if plugin.HasNativeSettings {
 		labelWidth = max(labelWidth, c.pluginFormLabelWidth([]formDefinition{{Value: formDefinitionValue{Label: "i18n:ui_plugin_native_settings_title"}}}, innerWidth))
 	}
 	callbacks := formFieldCallbacks{
-		idPrefix:          "plugin-settings",
-		labelWidth:        labelWidth,
-		imageScale:        imageScale,
-		focus:             c.focusPluginFormField,
-		blur:              c.blurPluginFormField,
-		change:            c.changePluginFormChoice,
-		setText:           c.setPluginFormText,
+		idPrefix:   "plugin-settings",
+		labelWidth: labelWidth,
+		imageScale: imageScale,
+		focus:      c.focusPluginFormField,
+		blur:       c.blurPluginFormField,
+		change:     c.changePluginFormChoice,
+		setText:    c.setPluginFormText,
+		stepText: func(index int, value string) {
+			c.setPluginFormText(index, value)
+			c.submitPluginSettings()
+		},
 		pickPath:          c.pickPluginFormPath,
 		onKey:             c.onPluginSettingsKey,
 		openTable:         c.openFormTable,
@@ -352,8 +362,8 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 	editor.Keywords = c.pluginDetailIntroFormProps(snapshot, imageScale, "", keywordRows, accent)
 	editor.Keywords.SectionLabel = c.language.translate("i18n:ui_plugin_tab_trigger_keywords")
 	editor.Commands = c.pluginCommandsFormProps(snapshot, plugin, innerWidth, imageScale, true, true, pluginFormTriggerKeywords(plugin, form.values))
-	editor.Tools = c.pluginContributionTable(c.pluginToolsForSettings(plugin), "plugin-tools", "ui_plugin_tab_tools", "ui_plugin_tools_tip", innerWidth, snapshot.palette)
-	editor.Widgets = c.pluginContributionTable(plugin.Widgets, "plugin-widgets", "ui_widget_title", "ui_plugin_widgets_tip", innerWidth, snapshot.palette)
+	editor.Tools = c.pluginToolsTable(c.pluginToolsForSettings(plugin), innerWidth, snapshot.palette)
+	editor.Widgets = editor.DescriptionDetail.Widgets
 
 	keepVisibleKey := pluginSettingKeepVisibleKey(form.formFieldsSnapshot, 0)
 	// buildRows keeps the shared form index so focus, saving, and search highlighting work in either section.
@@ -403,11 +413,11 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			if group != lastGroup {
 				topPad := float32(0)
 				if lastGroup != "" {
-					topPad = 10
+					topPad = snapshot.palette.Scaled(woxcomponent.SettingsContentGap)
 				}
 				processRows = append(processRows, woxwidget.Container{
 					Width:   innerWidth,
-					Padding: woxwidget.Insets{Top: topPad, Bottom: 4},
+					Padding: woxwidget.Insets{Top: topPad, Bottom: snapshot.palette.Scaled(woxcomponent.SettingsDescriptionGap)},
 					Child: woxwidget.TextBlock{
 						Value:         c.language.translate(headerKey),
 						Width:         innerWidth,
@@ -672,8 +682,9 @@ func (c *pluginSettingsController) pluginCommandsFormProps(snapshot settingsSnap
 	return form
 }
 
-// pluginContributionTable lists the selected plugin's tools or widgets.
-func (c *pluginSettingsController) pluginContributionTable(items []contract.PluginContribution, id, titleKey, helpKey string, width float32, theme woxcomponent.ControlTheme) *launcherview.PluginFormProps {
+// pluginToolsTable lists the selected plugin's tools.
+func (c *pluginSettingsController) pluginToolsTable(items []contract.PluginContribution, width float32, theme woxcomponent.ControlTheme) *launcherview.PluginFormProps {
+	const id = "plugin-tools"
 	if len(items) == 0 {
 		return nil
 	}
@@ -695,10 +706,10 @@ func (c *pluginSettingsController) pluginContributionTable(items []contract.Plug
 	}
 	table := launcherview.FormTableFieldProps{
 		ID: id, Width: width, MaxHeight: 300, ExpandRows: true, InlineTitle: true, ReadOnly: true,
-		Description: c.language.translate("i18n:" + helpKey), Columns: columns, Rows: rows, Theme: theme,
+		Description: c.language.translate("i18n:ui_plugin_tools_tip"), Columns: columns, Rows: rows, Theme: theme,
 	}
 	return &launcherview.PluginFormProps{
-		SectionLabel: c.language.translate("i18n:" + titleKey),
+		SectionLabel: c.language.translate("i18n:ui_plugin_tab_tools"),
 		Rows:         []woxwidget.Widget{woxwidget.Keyed{Key: woxwidget.Key(id + "-table"), Child: launcherview.FormTableField(table)}},
 	}
 }
@@ -1152,7 +1163,11 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 	runtimeLabel := pluginRuntimeLabel(plugin.Runtime)
 	var runtimeIcon *woxui.Image
 	var onRuntimeHover func(bool, woxui.Rect)
-	if runtimeLabel != "" {
+	if plugin.IsSystem {
+		runtimeLabel = c.language.translate("i18n:ui_plugin_privacy_builtin")
+		runtimeIcon = c.systemPluginIcon(imageScale)
+		onRuntimeHover = c.onSystemPluginHover
+	} else if runtimeLabel != "" {
 		if source := pluginMetadataIconSource(strings.ToLower(plugin.Runtime)); source.ImageData != "" {
 			runtimeIcon = c.imageForSurface(source, 256, settingsPalette().Background)
 		}
@@ -1160,21 +1175,7 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_plugin_filter_runtime")+": "+runtimeLabel, anchor)
 		}
 	}
-	var screenshot *woxui.Image
-	screenshotLoading := false
-	var onScreenshot func()
-	if len(plugin.ScreenshotURLs) > 0 && !network.IsOffline() {
-		source := woxImage{ImageType: "url", ImageData: plugin.ScreenshotURLs[0]}
-		// Request a high-res decode from the detail width. Display height is derived later from
-		// the description content width so store padding cannot stretch the aspect ratio.
-		screenshotWidth := max(float32(1), width)
-		requestSize := int(min(float32(2048), max(float32(512), screenshotWidth*2)))
-		background := settingsPalette().Background
-		screenshot = c.imageForSurface(source, requestSize, background)
-		screenshotLoading = screenshot == nil && (c.imageErrorForSurface == nil || c.imageErrorForSurface(source, requestSize, background) == "")
-		onScreenshot = func() { c.openPreviewImage(source) }
-	}
-	contentWidth := max(float32(0), width-32)
+	contentWidth := max(float32(0), width-2*woxcomponent.SettingsCatalogDetailInset)
 	metadata := c.pluginPrivacyMetadataProps(snapshot, plugin, imageScale)
 	props := &launcherview.PluginStoreDetailProps{
 		Name: plugin.Name, Version: plugin.Version, Author: plugin.Author, Description: plugin.Description, Runtime: runtimeLabel, Statistics: c.pluginHeaderStatistics(snapshot, plugin, imageScale),
@@ -1217,15 +1218,66 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 			return nil
 		}(),
 		ScrollID: "plugin-detail-" + plugin.ID, Metadata: &metadata,
-		Keywords:   c.pluginKeywordsFormProps(snapshot, plugin, contentWidth, imageScale, true),
-		Commands:   c.pluginCommandsFormProps(snapshot, plugin, contentWidth, imageScale, true, false, nil),
-		Widgets:    c.pluginContributionTable(plugin.Widgets, "plugin-widgets", "ui_widget_title", "ui_plugin_widgets_tip", contentWidth, snapshot.palette),
-		Screenshot: screenshot, ScreenshotLoading: screenshotLoading, Error: plugins.PluginOperationError, OnWebsite: onWebsite, OnScreenshot: onScreenshot,
+		Keywords: c.pluginKeywordsFormProps(snapshot, plugin, contentWidth, imageScale, true),
+		Commands: c.pluginCommandsFormProps(snapshot, plugin, contentWidth, imageScale, true, false, nil),
+		Error:    plugins.PluginOperationError, OnWebsite: onWebsite,
+	}
+	c.applyPluginScreenshot(props, plugin.ScreenshotURLs, width, plugins.PluginsStore)
+	if len(plugin.Widgets) > 0 {
+		tipKey := "i18n:ui_plugin_widgets_tip"
+		if plugins.PluginsStore && !plugin.IsInstalled {
+			tipKey = "i18n:ui_plugin_widgets_install_tip"
+		}
+		props.Widgets = &launcherview.PluginFormProps{
+			SectionLabel: c.language.translate("i18n:ui_widget_title"),
+			Rows:         []woxwidget.Widget{launcherview.PluginWidgetList(plugin.Widgets, c.language.translate(tipKey), contentWidth, snapshot.palette)},
+		}
+	}
+	if metadata.Notice != nil {
+		props.UnsandboxedLabel = c.language.translate("i18n:ui_plugin_privacy_unsandboxed")
 	}
 	if plugin.IsInstalled && plugin.IsDisable {
 		props.DisabledLabel = c.language.translate("i18n:ui_plugin_filter_disabled")
 	}
 	return props
+}
+
+// applyPluginScreenshot keeps unavailable previews out of the installed settings form.
+// A missing declaration is distinct from a published screenshot that cannot be loaded.
+func (c *pluginSettingsController) applyPluginScreenshot(props *launcherview.PluginStoreDetailProps, urls []string, width float32, store bool) {
+	var url string
+	for _, candidate := range urls {
+		if url = strings.TrimSpace(candidate); url != "" {
+			break
+		}
+	}
+	if url == "" {
+		if store {
+			props.ScreenshotPlaceholder = c.language.translate("i18n:ui_plugin_no_screenshots")
+		}
+		return
+	}
+	if network.IsOffline() {
+		if store {
+			props.ScreenshotPlaceholder = c.language.translate("i18n:ui_plugin_offline_paused")
+		}
+		return
+	}
+
+	source := woxImage{ImageType: "url", ImageData: url}
+	// Keep the high-resolution decode independent of the aspect ratio used for layout.
+	requestSize := int(min(float32(2048), max(float32(512), width*2)))
+	background := settingsPalette().Background
+	props.Screenshot = c.imageForSurface(source, requestSize, background)
+	if props.Screenshot != nil {
+		props.OnScreenshot = func() { c.openPreviewImage(source) }
+		return
+	}
+	if c.imageErrorForSurface == nil || c.imageErrorForSurface(source, requestSize, background) == "" {
+		props.ScreenshotLoading = true
+	} else if store {
+		props.ScreenshotPlaceholder = c.language.translate("i18n:ui_preview_image_load_failed")
+	}
 }
 
 func (c *pluginSettingsController) pluginFilterPanelProps(snapshot settingsSnapshot) *launcherview.PluginFilterPanelProps {

@@ -13,6 +13,7 @@ import (
 	"time"
 	"wox/util/diagnostic"
 
+	widgetmodel "wox/common/widget"
 	"wox/plugin"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -67,7 +68,7 @@ type pluginSettingsPlugin struct {
 	HasNativeSettings           bool                                `json:"HasNativeSettings"`
 
 	Tools   []contract.PluginContribution `json:"Tools"`
-	Widgets []contract.PluginContribution `json:"Widgets"`
+	Widgets []widgetmodel.Declaration     `json:"Widgets"`
 }
 
 type pluginCommand struct {
@@ -257,7 +258,7 @@ func pluginSearchTexts(plugin pluginSettingsPlugin) []string {
 	texts := []string{plugin.Name, plugin.NameEn, plugin.ID, plugin.Author, plugin.Description, plugin.DescriptionEn, plugin.Runtime}
 	texts = append(texts, plugin.TriggerKeywords...)
 	for _, w := range plugin.Widgets {
-		texts = append(texts, w.Name, w.Description)
+		texts = append(texts, string(w.Name), string(w.Description))
 	}
 	return texts
 }

@@ -178,6 +178,7 @@ type settingItem struct {
 	text               bool
 	controlWidth       float32
 	browseFile         bool
+	nested             bool
 	disabled           bool
 }
 
@@ -1919,8 +1920,8 @@ func settingItems(tab string, data settingsData) []settingItem {
 		return items
 	case "runtime":
 		return []settingItem{
-			{key: "CustomPythonPath", title: "Python executable", description: "Optional Python 3.10 or newer executable", value: data.CustomPythonPath, text: true, browseFile: true},
 			{key: "CustomNodejsPath", title: "Node.js executable", description: "Optional Node.js 20 or newer executable", value: data.CustomNodejsPath, text: true, browseFile: true},
+			{key: "CustomPythonPath", title: "Python executable", description: "Optional Python 3.10 or newer executable", value: data.CustomPythonPath, text: true, browseFile: true},
 		}
 	case "processes":
 		idleSeconds := data.PluginIdleExitSeconds
@@ -1932,19 +1933,24 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "EnablePluginStandby", value: boolValue(data.EnablePluginStandby), choices: boolChoices},
 		}
 	case "debug":
-		performanceDisabled := !data.ShowPerformanceTail
-		return []settingItem{
+		items := []settingItem{
 			{key: "CloudSyncServerUrl", title: "Cloud Sync server", description: "Switching endpoints logs out the current cloud account", value: normalizedCloudSyncServerURL(data.CloudSyncServerURL), choices: []settingChoice{{"https://sync.woxlauncher.com", "Production"}, {"http://127.0.0.1:8787", "Local"}}},
 			{key: "ShowScoreTail", title: "Score tails", description: "Show ranking scores on query results", value: boolValue(data.ShowScoreTail), choices: boolChoices},
 			{key: "ShowPerformanceTail", title: "Performance tails", description: "Show query timing diagnostics on results", value: boolValue(data.ShowPerformanceTail), choices: boolChoices},
-			{key: "ShowPerformanceTailBatch", title: "Batch timing", description: "Show the result batch and queue timing", value: boolValue(data.ShowPerformanceTailBatch), choices: boolChoices, disabled: performanceDisabled},
-			{key: "ShowPerformanceTailPluginQuery", title: "Plugin query timing", description: "Show time spent querying each plugin", value: boolValue(data.ShowPerformanceTailPluginQuery), choices: boolChoices, disabled: performanceDisabled},
-			{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, disabled: performanceDisabled},
-			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, disabled: performanceDisabled},
+		}
+		if data.ShowPerformanceTail {
+			items = append(items,
+				settingItem{key: "ShowPerformanceTailBatch", title: "Batch timing", description: "Show the result batch and queue timing", value: boolValue(data.ShowPerformanceTailBatch), choices: boolChoices, nested: true},
+				settingItem{key: "ShowPerformanceTailPluginQuery", title: "Plugin query timing", description: "Show time spent querying each plugin", value: boolValue(data.ShowPerformanceTailPluginQuery), choices: boolChoices, nested: true},
+				settingItem{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, nested: true},
+				settingItem{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, nested: true},
+			)
+		}
+		return append(items,
 			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
 			debugFeatureTipSettingItem(data.DebugHomepageHighlight),
-			{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
-		}
+			settingItem{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
+		)
 	case "updates":
 		if data.ManagedUpdateCommand != "" {
 			return nil
@@ -1967,9 +1973,9 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},
 		}
 		if setting.NormalizeStartPage(setting.StartPage(data.StartPage)) == setting.StartPageHomepage {
-			items = append(items, settingItem{key: "ShowHomepageResults", title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices})
+			items = append(items, settingItem{key: "ShowHomepageResults", nested: true, title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices})
 			if data.ShowHomepageResults {
-				items = append(items, settingItem{key: "HomepageMaxResultCount", value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
+				items = append(items, settingItem{key: "HomepageMaxResultCount", nested: true, value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
 			}
 		}
 		items = append(items,

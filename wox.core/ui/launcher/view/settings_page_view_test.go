@@ -22,13 +22,10 @@ func TestSettingsPageUsesSymmetricHorizontalInsets(t *testing.T) {
 }
 
 func TestSettingsPageKeepsWideDashboardsOnTheFullInsetWidth(t *testing.T) {
-	if SettingsPageWideContentWidth(1000) != 920 {
-		t.Fatalf("wide settings content = %.0f, want 920", SettingsPageWideContentWidth(1000))
-	}
-	page := SettingsPage(SettingsPageProps{Width: 1000, Height: 700, Wide: true}).(woxwidget.Container)
+	page := SettingsPage(SettingsPageProps{Width: 1000, Height: 700, SeparateSections: true}).(woxwidget.Container)
 	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
-	if scroll.Width != 952 {
-		t.Fatalf("wide settings scroll width = %.0f, want 952", scroll.Width)
+	if scroll.Width != 952 || scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Gap != 24 {
+		t.Fatalf("expected a 952-unit dashboard viewport and 24-unit section spacing, width = %.0f", scroll.Width)
 	}
 }
 
@@ -194,5 +191,79 @@ func TestSettingsPageRowAndSectionDensity(t *testing.T) {
 			}
 		}
 		host.Dispose()
+	}
+}
+
+// TestSettingsRoutesSharePageFrame guards against per-route padding and scrollbar calculations.
+func TestSettingsRoutesSharePageFrame(t *testing.T) {
+	const width, height = 956, 760
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		pages := map[string]woxwidget.Widget{
+			"ai":        AISettingsView(AISettingsProps{Width: width, Height: height, Theme: theme}),
+			"data":      DataSettingsView(DataSettingsProps{Width: width, Height: height, Theme: theme}),
+			"cloud":     CloudSettingsPage(CloudSettingsPageProps{Width: width, Height: height, Theme: theme, Account: CloudAccountProps{LoggedIn: true}}),
+			"privacy":   PrivacySettingsView(PrivacySettingsProps{Width: width, Height: height, Theme: theme}),
+			"runtime":   RuntimeSettingsView(RuntimeSettingsProps{Width: width, Height: height, Theme: theme}),
+			"processes": PluginProcessesView(PluginProcessesProps{Width: width, Height: height, Theme: theme}),
+			"usage":     UsageSettingsView(UsageSettingsProps{Width: width, Height: height, Theme: theme}),
+			"about":     AboutSettingsView(AboutSettingsProps{Width: width, Height: height, Theme: theme}),
+		}
+		for name, root := range pages {
+			page := root.(woxwidget.Container)
+			scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+			content := scroll.Content.(woxwidget.Container)
+			if page.Padding != (woxwidget.Insets{Left: 40, Top: 34, Right: 8, Bottom: 24}) || scroll.Height != height-58 || scroll.Width != width-48 || content.Width != width-80 {
+				t.Errorf("%s density %v: padding %+v, viewport %vx%v, content width %v", name, density, page.Padding, scroll.Width, scroll.Height, content.Width)
+			}
+		}
+	}
+}
+
+// TestSettingsTableSpacing measures actual table positions, including wrapped help and the search target wrapper.
+func TestSettingsTableSpacing(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		for _, scale := range []float32{1, 1.5, 2} {
+			table := func(id string, index int) AISettingsTable {
+				return AISettingsTable{Index: index, Field: FormTableFieldProps{
+					ID: id, Width: 620, Theme: theme, Title: "Tools", Description: "First line\nSecond line\nThird line", InlineTitle: true, ReadOnly: true,
+					Columns: []FormTableColumn{{Label: "Name"}}, Rows: []FormTableRow{{Cells: []FormTableCell{{}}}},
+				}}
+			}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+				return AISettingsView(AISettingsProps{Width: 700, Height: 800, Theme: theme, Title: "AI", Description: "First line\nSecond line", Selected: 1, Tables: []AISettingsTable{table("first", 0), table("second", 1)}})
+			})
+			host.AttachServices(actionSearchHostServices{})
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 700, Height: 800}, PixelSize: woxui.PixelSize{Width: int(700 * scale), Height: int(800 * scale)}, Scale: scale})
+			first, ok := host.BoundsForKey("ai-settings-table-0")
+			body, bodyOK := host.BoundsForKey("first-columns-body")
+			second, secondOK := host.BoundsForKey("ai-settings-table-1")
+			host.Dispose()
+			minHeader := theme.Scaled(26) + theme.Scaled(4) + 2*theme.Scaled(18) + theme.Scaled(24)
+			minTableHeader := theme.Scaled(20) + theme.Scaled(4) + 3*theme.Scaled(16) + theme.Scaled(8)
+			if !ok || !bodyOK || !secondOK || first.Y < 34+minHeader || body.Y-first.Y < minTableHeader+newTableSurfaceStyle(theme).headerHeight || second.Y-body.Y-body.Height != theme.Scaled(20) {
+				t.Errorf("density %v scale %v: first %+v body %+v second %+v", density, scale, first, body, second)
+			}
+		}
+	}
+}
+
+// TestCatalogSearchSpacing ensures both lists leave exactly the room occupied by the search field and gap.
+func TestCatalogSearchSpacing(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		const height = 720
+		lists := []woxwidget.Flex{
+			PluginList(PluginListProps{Width: 300, Height: height, Theme: theme, Entries: []PluginListEntry{{}}}).(woxwidget.Container).Child.(woxwidget.Flex),
+			themeList(ThemeSettingsProps{Mode: "store", Theme: theme, Items: []ThemeCatalogItem{{ID: "theme"}}}, 300, height).(woxwidget.Flex),
+			themeList(ThemeSettingsProps{Mode: "installed", Theme: theme, Items: []ThemeCatalogItem{{ID: "theme"}}, OnCreateAuto: func() {}}, 300, height).(woxwidget.Flex),
+		}
+		for _, list := range lists {
+			scroll := list.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+			if list.Gap != theme.Scaled(20) || scroll.Height+list.Gap+woxcomponent.SettingsSearchHeight != height {
+				t.Errorf("%s density %v: gap %v viewport %v", scroll.Key, density, list.Gap, scroll.Height)
+			}
+		}
 	}
 }

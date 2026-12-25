@@ -266,7 +266,7 @@ func TestHotkeySettingsQueryTablePrecedesSuggestions(t *testing.T) {
 			t.Fatalf("missing %s", key)
 		}
 		field := rows[at].(woxwidget.Keyed).Child.(woxwidget.Container).Child.(woxwidget.Container)
-		if field.Padding.Bottom != 10 {
+		if field.Padding.Top != 0 || field.Padding.Bottom != woxcomponent.SettingsBlockGap {
 			t.Fatalf("unexpected extra spacing around %s: %+v", key, field.Padding)
 		}
 		if definition.Value.Key == "QueryHotkeys" {
@@ -584,6 +584,7 @@ func TestSettingsDescriptionsHaveNoTrailingPeriod(t *testing.T) {
 		"ui_data_description",
 		"ui_data_config_location_tips",
 		"ui_data_backup_auto_tips",
+		"ui_data_backup_retention",
 		"ui_data_log_level_tips",
 		"ui_data_log_clear_tips",
 		"ui_cloud_sync_description",
@@ -641,6 +642,74 @@ func TestSettingsDescriptionsHaveNoTrailingPeriod(t *testing.T) {
 			if value := app.language.translate("i18n:" + key); hasTrailingPeriod(value) {
 				t.Errorf("%s key %s ends with period: %q", name, key, value)
 			}
+		}
+	}
+}
+
+// Settings search must not point at a diagnostic row hidden by the master switch.
+func TestDebugPerformanceTailSearch(t *testing.T) {
+	app := bindTestApp(&App{})
+	snapshot := settingsSnapshot{isDev: true}
+	snapshot.search.Query.Text = "ShowPerformanceTailBatch"
+	for _, enabled := range []bool{false, true, false} {
+		snapshot.general.Data.ShowPerformanceTail = enabled
+		results := app.settingsSearch.settingsSearchResults(snapshot)
+		found := slices.ContainsFunc(results, func(result settingsSearchResult) bool {
+			return result.tab == "debug" && result.settingKey == "ShowPerformanceTailBatch"
+		})
+		if found != enabled {
+			t.Fatalf("batch search visibility = %v with performance tails enabled = %v", found, enabled)
+		}
+	}
+}
+
+// Performance diagnostics follow their parent without resetting individual choices.
+func TestDebugPerformanceTailSettings(t *testing.T) {
+	app := bindTestApp(&App{})
+	snapshot := settingsSnapshot{tab: "debug", isDev: true, palette: settingsPalette()}
+	data := &snapshot.general.Data
+	data.ShowPerformanceTailBatch = true
+	data.ShowPerformanceTailBackendPrepared = true
+	choices := map[string]string{
+		"ShowPerformanceTailBatch": "true", "ShowPerformanceTailPluginQuery": "false",
+		"ShowPerformanceTailBackendPrepared": "true", "ShowPerformanceTailUiReceived": "false",
+	}
+	for _, density := range []float32{.9, 1, 1.1, 1.2} {
+		snapshot.palette.DensityScale = density
+		for _, scale := range []float32{1, 1.5, 2} {
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+				return app.buildSettingsPage(snapshot, settingItemsForSnapshot(snapshot), 900, 900, scale)
+			})
+			host.AttachServices(formTableHostServices{})
+			for _, enabled := range []bool{false, true, false, true} {
+				data.ShowPerformanceTail = enabled
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 900}, PixelSize: woxui.PixelSize{Width: int(900 * scale), Height: int(900 * scale)}, Scale: scale})
+				parent, parentOK := host.BoundsForKey("setting-row-ShowPerformanceTail")
+				toggle, toggleOK := host.BoundsForKey("setting-switch-ShowPerformanceTail")
+				next, nextOK := host.BoundsForKey("setting-row-DebugHolidayDecoration")
+				if !parentOK || !toggleOK || !nextOK || next.X != parent.X {
+					t.Fatal("missing performance switch or misaligned preview after it")
+				}
+				items := settingItemsForSnapshot(snapshot)
+				for key, want := range choices {
+					row, visible := host.BoundsForKey(woxwidget.Key("setting-row-" + key))
+					control, present := host.BoundsForKey(woxwidget.Key("setting-switch-" + key))
+					index := slices.IndexFunc(items, func(item settingItem) bool { return item.key == key })
+					if visible != enabled || present != enabled || (index >= 0) != enabled {
+						t.Fatalf("%s visibility disagrees with parent %v", key, enabled)
+					}
+					if !enabled {
+						continue
+					}
+					if items[index].disabled || items[index].value != want {
+						t.Fatalf("%s lost its stored choice", key)
+					}
+					if row.X != parent.X+snapshot.palette.Scaled(woxcomponent.SettingsNestedIndent) || control.X != toggle.X || row.Y <= parent.Y || row.Y >= next.Y {
+						t.Fatalf("%s misplaced at density %g scale %g: parent=%v row=%v toggle=%v control=%v", key, density, scale, parent, row, toggle, control)
+					}
+				}
+			}
+			host.Dispose()
 		}
 	}
 }

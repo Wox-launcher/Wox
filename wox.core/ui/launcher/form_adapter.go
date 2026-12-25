@@ -3,29 +3,35 @@ package launcher
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
-	woxcomponent "wox/ui/launcher/component"
 
+	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+
+	"github.com/shopspring/decimal"
 )
 
 type formFieldCallbacks struct {
-	idPrefix          string
-	labelWidth        float32
-	stacked           bool
-	settingsLayout    bool
-	alignHotkeyRight  bool
-	hotkeyError       string
-	imageScale        float32
-	labelIcon         func(index int) (*woxui.Image, bool)
-	richRuns          func(value string) []woxcomponent.TextFieldRichRun
-	disabled          bool
-	focus             func(index int)
-	blur              func(index int)
-	change            func(index, delta int)
-	setText           func(index int, value string)
+	idPrefix         string
+	labelWidth       float32
+	stacked          bool
+	settingsLayout   bool
+	alignHotkeyRight bool
+	hotkeyError      string
+	imageScale       float32
+	labelIcon        func(index int) (*woxui.Image, bool)
+	richRuns         func(value string) []woxcomponent.TextFieldRichRun
+	disabled         bool
+	focus            func(index int)
+	blur             func(index int)
+	change           func(index, delta int)
+	setText          func(index int, value string)
+	// Settings owners opt into numeric controls and decide when a step persists.
+	stepText          func(index int, value string)
 	onKey             func(woxui.KeyEvent) bool
 	openTable         func(index int)
 	openChoice        func(index int, anchor woxui.Rect)
@@ -410,7 +416,18 @@ func (a *App) buildFormTextbox(fields formFieldsSnapshot, callbacks formFieldCal
 	if callbacks.richRuns != nil {
 		richRuns = callbacks.richRuns(state.Text)
 	}
+	var stepper woxcomponent.NumberStepper
+	if definition.Type == "textbox" && maxLines == 1 && callbacks.stepText != nil {
+		for _, rule := range definition.Value.Validators {
+			if rule.Type == "is_number" && (rule.Value.IsInteger || rule.Value.IsFloat) {
+				stepper.Next = func(delta int) (string, bool) { return formNumberStep(state.Text, rule.Value, delta) }
+				stepper.OnStep = func(value string) { callbacks.stepText(index, value) }
+				break
+			}
+		}
+	}
 	return launcherview.FormTextField(launcherview.FormTextFieldProps{
+		Stepper: stepper,
 		Stacked: callbacks.stacked, RichRuns: richRuns, Disabled: callbacks.disabled || definition.readOnly,
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Label: a.language.translate(definition.Value.Label), LabelIcon: labelIcon, HasLabelIcon: hasLabelIcon, Description: a.language.translate(definition.Value.Tooltip), Suffix: a.language.translate(definition.Value.Suffix),
 		Error: callbacks.fieldErrors[definition.Value.Key], Width: width, Height: height, LabelWidth: callbacks.labelWidth,
@@ -430,4 +447,34 @@ func (a *App) buildFormTextbox(fields formFieldsSnapshot, callbacks formFieldCal
 		},
 		OnKey: callbacks.onKey,
 	})
+}
+
+// formNumberStep never rewrites an empty optional value until the user steps it.
+// Start bounded fields at their minimum, preserving signed plugin settings.
+func formNumberStep(value string, rule formValidatorValue, delta int) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		if rule.HasRange {
+			return strconv.Itoa(rule.Min), delta > 0
+		}
+		value = "0"
+	}
+	if rule.IsInteger {
+		n, err := strconv.Atoi(value)
+		if err != nil || (delta < 0 && n == math.MinInt) || (delta > 0 && n == math.MaxInt) {
+			return "", false
+		}
+		n += delta
+		if rule.HasRange && (n < rule.Min || n > rule.Max) {
+			return "", false
+		}
+		return strconv.Itoa(n), true
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	next := n + float64(delta)
+	if err != nil || math.IsNaN(next) || math.IsInf(next, 0) || next == n {
+		return "", false
+	}
+	// Keep the editable value decimal when stepping across zero (e.g. 1.1 - 1).
+	return decimal.NewFromFloat(n).Add(decimal.NewFromInt(int64(delta))).String(), true
 }

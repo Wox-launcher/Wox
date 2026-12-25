@@ -228,5 +228,5 @@ type SettingsThemePageProps struct {
 
 // SettingsThemePage lets the navigation rail own the route and matches Flutter's twenty-pixel page inset.
 func SettingsThemePage(props SettingsThemePageProps) woxwidget.Widget {
-	return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(20), Child: props.Body}
+	return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(woxcomponent.SettingsCatalogInset), Child: props.Body}
 }

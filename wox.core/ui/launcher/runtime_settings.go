@@ -14,6 +14,7 @@ import (
 	woxplugin "wox/plugin"
 	woxsetting "wox/setting"
 	"wox/ui/contract"
+	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -23,7 +24,7 @@ type runtimeStatus struct {
 	Runtime           string
 	IsStarted         bool
 	HostVersion       string
-	StatusCode        string
+	StatusCode        woxplugin.RuntimeHostStatusCode
 	StatusMessage     string
 	ExecutablePath    string
 	LastStartError    string
@@ -33,10 +34,11 @@ type runtimeStatus struct {
 	LoadedPluginNames []string
 }
 
-const runtimeSettingRowHeight = float32(72)
-
 // buildRuntimeSettingsPage prepares runtime status and setting rows for the pure page view.
 func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSnapshot, items []settingItem, width, height, imageScale float32) woxwidget.Widget {
+	labels := c.runtimeSettingsLabels()
+	iconPixels := physicalImageSize(int(snapshot.palette.Scaled(24)), imageScale)
+	actionPixels := physicalImageSize(int(snapshot.palette.Scaled(16)), imageScale)
 	statuses := make([]launcherview.RuntimeStatus, 0, len(snapshot.runtime.Statuses))
 	for _, status := range snapshot.runtime.Statuses {
 		version := strings.TrimSpace(status.HostVersion)
@@ -45,41 +47,50 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 		}
 		displayName := c.localizedRuntimeDisplayName(status.Runtime)
 		offlineSuspended := network.IsOffline() && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(status.Runtime))
-		statusLabel := c.localizedRuntimeStatusLabel(status)
-		actionable := runtimeStatusActionable(status)
-		if offlineSuspended {
-			statusLabel = c.language.translate("i18n:ui_plugin_offline_paused")
-			actionable = false
+		statusLabel, color := c.runtimeStatusPresentation(status.StatusCode, snapshot.palette)
+		countKey := "i18n:ui_runtime_status_plugin_count"
+		if status.LoadedPluginCount == 1 {
+			countKey = "i18n:ui_runtime_status_plugin_count_one"
 		}
-		pluginLabel := strings.ReplaceAll(c.language.translate("i18n:ui_runtime_status_plugin_count"), "{count}", fmt.Sprintf("%d", status.LoadedPluginCount))
 		converted := launcherview.RuntimeStatus{
-			Runtime: status.Runtime, DisplayName: displayName, Mark: runtimeFallbackMark(status.Runtime), Icon: c.imageForSurface(runtimeIconSource(status.Runtime), physicalImageSize(22, imageScale), settingsPalette().Background), Version: version,
-			StatusCode: status.StatusCode, StatusLabel: statusLabel, Detail: runtimeStatusDetail(status), PluginLabel: pluginLabel,
-			Actionable: actionable,
+			Runtime: status.Runtime, DisplayName: displayName, Mark: runtimeFallbackMark(status.Runtime),
+			Icon:    c.imageForSurface(runtimeIconSource(status.Runtime), iconPixels, snapshot.palette.Background),
+			Version: version, StatusColor: color, StatusLabel: statusLabel,
+			Detail: runtimeStatusDetail(status), Actionable: runtimeStatusActionable(status),
+			PluginLabel: strings.ReplaceAll(c.language.translate(countKey), "{count}", strconv.Itoa(status.LoadedPluginCount)),
 		}
-		if status.InstallURL != "" && (status.StatusCode == "executable_missing" || status.StatusCode == "unsupported_version") {
+		if offlineSuspended {
+			// Offline suspension takes precedence over the last observed host state.
+			converted.StatusLabel = c.language.translate("i18n:ui_plugin_offline_paused")
+			converted.StatusColor = snapshot.palette.TextSecondary
+			converted.Detail = status.ExecutablePath
+			converted.Actionable = false
+			statuses = append(statuses, converted)
+			continue
+		}
+		if status.InstallURL != "" && (status.StatusCode == woxplugin.RuntimeHostStatusExecutableMissing || status.StatusCode == woxplugin.RuntimeHostStatusUnsupportedVersion) {
 			labelKey := "ui_runtime_install_runtime"
-			if status.StatusCode == "unsupported_version" {
+			if status.StatusCode == woxplugin.RuntimeHostStatusUnsupportedVersion {
 				labelKey = "ui_runtime_upgrade_runtime"
 			}
 			converted.InstallLabel = strings.ReplaceAll(c.language.translate("i18n:"+labelKey), "{runtime}", displayName)
-			converted.InstallIcon = c.imageForTint(settingControlIconSource("external"), &snapshot.palette.Text, physicalImageSize(14, imageScale))
+			converted.InstallIcon = c.imageForTint(settingControlIconSource("external"), &snapshot.palette.Text, actionPixels)
 			converted.OnInstall = func() { c.openRuntimeInstallURL(status) }
 		}
-		if !offlineSuspended && runtimeStatusRefreshable(status) {
+		if runtimeStatusRefreshable(status) {
 			converted.RefreshLabel = c.language.translate("i18n:ui_runtime_status_refresh")
 			if strings.EqualFold(snapshot.runtime.Refreshing, status.Runtime) {
 				converted.RefreshLabel = c.language.translate("i18n:ui_runtime_refreshing_host")
 			}
-			converted.RefreshIcon = c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, physicalImageSize(14, imageScale))
+			converted.RefreshIcon = c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, actionPixels)
 			converted.OnRefresh = func() { c.refreshRuntimeHost(status.Runtime) }
 		}
-		if !offlineSuspended && status.CanRestart {
-			converted.RestartLabel = c.language.translate("i18n:ui_runtime_restart_host")
+		if status.CanRestart {
+			converted.RestartLabel = labels.Restart
 			if strings.EqualFold(snapshot.runtime.Restarting, status.Runtime) {
-				converted.RestartLabel = c.language.translate("i18n:ui_runtime_restarting_host")
+				converted.RestartLabel = labels.Restarting
 			}
-			converted.RestartIcon = c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, physicalImageSize(14, imageScale))
+			converted.RestartIcon = c.imageForTint(settingControlIconSource("refresh"), &snapshot.palette.Text, actionPixels)
 			converted.OnRestart = func() { c.restartRuntimeHost(status.Runtime) }
 		}
 		statuses = append(statuses, converted)
@@ -114,9 +125,10 @@ func (c *runtimeSettingsController) buildRuntimeSettingsPage(snapshot settingsSn
 		})
 	}
 	return launcherview.RuntimeSettingsView(launcherview.RuntimeSettingsProps{
-		Width: width, Height: height, SettingRowHeight: runtimeSettingRowHeight, Theme: snapshot.palette, Labels: c.runtimeSettingsLabels(), Loading: snapshot.runtime.Loading,
+		BrowseIcon: c.imageForTint(fromCoreImage(icons.Get(icons.ControlFolderOpen)), &snapshot.palette.Text, actionPixels),
+		Width:      width, Height: height, Theme: snapshot.palette, Labels: labels, Loading: snapshot.runtime.Loading,
 		Restarting: snapshot.runtime.Restarting != "", Refreshing: snapshot.runtime.Refreshing != "", Error: snapshot.runtime.Error,
-		Editing: snapshot.general.EditKey != "", Saving: snapshot.saving, OnTooltip: c.setSettingChoiceTooltip,
+		Editing: snapshot.general.EditKey != "", Saving: snapshot.saving,
 		Selected: snapshot.row, Statuses: statuses, Settings: rows,
 	})
 }
@@ -128,17 +140,23 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 		{ID: string(runtimeProcessFilterRunning), Label: c.language.translate("i18n:ui_runtime_processes_filter_running"), Selected: snapshot.runtime.ProcessFilter == runtimeProcessFilterRunning, OnSelect: func() { c.SetProcessFilter(runtimeProcessFilterRunning) }},
 		{ID: string(runtimeProcessFilterAll), Label: c.language.translate("i18n:ui_runtime_processes_filter_all"), Selected: snapshot.runtime.ProcessFilter == runtimeProcessFilterAll, OnSelect: func() { c.SetProcessFilter(runtimeProcessFilterAll) }},
 	}
-	sorts := []launcherview.PluginProcessSortOption{
-		{ID: string(runtimeProcessSortMemory), Label: c.language.translate("i18n:ui_runtime_processes_sort_memory"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortMemory, OnSelect: func() { c.SetProcessSort(runtimeProcessSortMemory) }},
-		{ID: string(runtimeProcessSortCPU), Label: c.language.translate("i18n:ui_runtime_processes_sort_cpu"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortCPU, OnSelect: func() { c.SetProcessSort(runtimeProcessSortCPU) }},
-		{ID: string(runtimeProcessSortName), Label: c.language.translate("i18n:ui_runtime_processes_sort_name"), Selected: snapshot.runtime.ProcessSort == runtimeProcessSortName, OnSelect: func() { c.SetProcessSort(runtimeProcessSortName) }},
+	sortColumn := func(column runtimeProcessSort) launcherview.PluginProcessSortOption {
+		descending := column != runtimeProcessSortName
+		if snapshot.runtime.ProcessSortReversed {
+			descending = !descending
+		}
+		return launcherview.PluginProcessSortOption{
+			ID: string(column), Selected: snapshot.runtime.ProcessSort == column,
+			Descending: descending,
+			OnSelect:   func() { c.SetProcessSort(column) },
+		}
 	}
 	processEmpty := c.language.translate("i18n:ui_runtime_processes_empty_running")
 	if snapshot.runtime.ProcessFilter == runtimeProcessFilterAll {
 		processEmpty = c.language.translate("i18n:ui_runtime_processes_empty_all")
 	}
 	summary := snapshot.runtime.Processes
-	processSummary := fmt.Sprintf(c.language.translate("i18n:ui_runtime_processes_summary"), summary.RunningCount, summary.StandbyCount, float64(summary.TotalBytes)/(1<<20))
+	processSummary := fmt.Sprintf(c.language.translate("i18n:ui_runtime_processes_overview"), summary.RunningCount, summary.StandbyCount, float64(summary.TotalBytes)/(1<<20))
 	settings := make([]launcherview.PluginProcessSetting, 0, len(items))
 	for index, item := range items {
 		item := c.localizedSettingItem(item)
@@ -169,6 +187,7 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 		}
 		row.Unit = c.language.translate("i18n:ui_runtime_processes_idle_exit_unit")
 		row.Placeholder = strconv.Itoa(woxsetting.DefaultPluginIdleExitSeconds)
+		row.Stepper = c.generalSettings().settingNumberStepper(item, state.Text, woxsetting.MinPluginIdleExitSeconds, math.MaxInt)
 		row.State = state
 		row.Focused = focused
 		row.Window = c.settings.settingsNativeWindow()
@@ -187,7 +206,8 @@ func (c *runtimeSettingsController) buildPluginProcessesPage(snapshot settingsSn
 		Settings: settings,
 		Width:    width, Height: height, Theme: snapshot.palette, Labels: c.pluginProcessesLabels(),
 		Summary: processSummary, Error: snapshot.runtime.ProcessError, Empty: processEmpty,
-		Filters: filters, Sorts: sorts, Processes: processes, OnTooltip: c.setSettingChoiceTooltip,
+		Filters: filters, Processes: processes, OnTooltip: c.setSettingChoiceTooltip,
+		NameSort: sortColumn(runtimeProcessSortName), MemorySort: sortColumn(runtimeProcessSortMemory), CPUSort: sortColumn(runtimeProcessSortCPU),
 	})
 }
 
@@ -200,26 +220,19 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
-		switch snapshot.runtime.ProcessSort {
-		case runtimeProcessSortCPU:
-			if a.Snapshot.IsRunning() != b.Snapshot.IsRunning() {
-				return a.Snapshot.IsRunning()
-			}
-			if a.Snapshot.CPUPercent != b.Snapshot.CPUPercent {
-				return a.Snapshot.CPUPercent > b.Snapshot.CPUPercent
-			}
-			if a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
-				return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
-			}
-		case runtimeProcessSortName:
-			// Fall through to case-insensitive name comparison.
-		default:
-			if a.Snapshot.IsRunning() != b.Snapshot.IsRunning() {
-				return a.Snapshot.IsRunning()
-			}
-			if a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
-				return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
-			}
+		// Keep rows without measurements below live processes in either resource order.
+		column := snapshot.runtime.ProcessSort
+		if column != runtimeProcessSortName && a.Snapshot.IsRunning() != b.Snapshot.IsRunning() {
+			return a.Snapshot.IsRunning()
+		}
+		if snapshot.runtime.ProcessSortReversed {
+			a, b = b, a
+		}
+		if column == runtimeProcessSortCPU && a.Snapshot.CPUPercent != b.Snapshot.CPUPercent {
+			return a.Snapshot.CPUPercent > b.Snapshot.CPUPercent
+		}
+		if column != runtimeProcessSortName && a.Snapshot.MemoryBytes != b.Snapshot.MemoryBytes {
+			return a.Snapshot.MemoryBytes > b.Snapshot.MemoryBytes
 		}
 		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 	})
@@ -232,7 +245,7 @@ func (c *runtimeSettingsController) runtimeProcessRows(snapshot settingsSnapshot
 		s := item.Snapshot
 		running := s.IsRunning()
 		offlineSuspended := offline && woxplugin.IsRuntimeSuspendedOffline(woxplugin.ConvertToRuntime(item.Runtime))
-		// Idle countdown and pin explanations sit beside the plugin name; the status pill keeps only secondary details.
+		// Idle countdown and pin explanations sit beside the plugin name; the status tooltip keeps secondary details.
 		var tags []launcherview.PluginProcessTag
 		pinParts := []string{}
 		if running {
@@ -405,7 +418,9 @@ func formatProcessCountdown(seconds int) string {
 func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginProcessesLabels {
 	return launcherview.PluginProcessesLabels{
 		Title:           c.language.translate("i18n:ui_runtime_processes_section"),
-		SettingsSection: c.language.translate("i18n:ui_plugin_tab_settings"),
+		SettingsSection: c.language.translate("i18n:ui_runtime_processes_behavior"),
+		More:            c.language.translate("i18n:ui_runtime_processes_more"),
+		OpenSettings:    c.language.translate("i18n:ui_plugin_native_settings_open"),
 		Description:     c.language.translate("i18n:ui_runtime_processes_description"),
 		ColPlugin:       c.language.translate("i18n:ui_runtime_processes_col_plugin"),
 		ColStatus:       c.language.translate("i18n:ui_runtime_processes_col_status"),
@@ -418,7 +433,7 @@ func (c *runtimeSettingsController) pluginProcessesLabels() launcherview.PluginP
 	}
 }
 
-// runtimeSettingsLabels resolves Flutter-compatible page copy before entering the pure view layer.
+// runtimeSettingsLabels resolves the page and action labels before building the view.
 func (c *runtimeSettingsController) runtimeSettingsLabels() launcherview.RuntimeSettingsLabels {
 	return launcherview.RuntimeSettingsLabels{
 		Title:             c.language.translate("i18n:ui_runtime_settings"),
@@ -429,10 +444,12 @@ func (c *runtimeSettingsController) runtimeSettingsLabels() launcherview.Runtime
 		Browse:            c.language.translate("i18n:ui_runtime_browse"),
 		Clear:             c.language.translate("i18n:ui_runtime_clear"),
 		Empty:             c.language.translate("i18n:ui_runtime_status_empty"),
+		Restart:           c.language.translate("i18n:ui_runtime_restart_host"),
+		Restarting:        c.language.translate("i18n:ui_runtime_restarting_host"),
 	}
 }
 
-// localizedRuntimeDisplayName keeps card names consistent with the former Flutter page.
+// localizedRuntimeDisplayName falls back to the host identifier for unknown runtimes.
 func (c *runtimeSettingsController) localizedRuntimeDisplayName(runtime string) string {
 	key := ""
 	switch strings.ToUpper(runtime) {
@@ -457,20 +474,20 @@ func (c *runtimeSettingsController) localizedRuntimeDisplayName(runtime string) 
 	return c.language.translate("i18n:" + key)
 }
 
-// localizedRuntimeStatusLabel maps backend diagnosis codes to translated card pills.
-func (c *runtimeSettingsController) localizedRuntimeStatusLabel(status runtimeStatus) string {
-	key := "ui_runtime_status_stopped"
-	switch status.StatusCode {
-	case "running":
-		key = "ui_runtime_status_running"
-	case "executable_missing":
-		key = "ui_runtime_status_executable_missing"
-	case "unsupported_version":
-		key = "ui_runtime_status_unsupported_version"
-	case "start_failed":
-		key = "ui_runtime_status_start_failed"
+// runtimeStatusPresentation keeps inactive hosts neutral and reserves warning colors for recoverable problems.
+func (c *runtimeSettingsController) runtimeStatusPresentation(code woxplugin.RuntimeHostStatusCode, theme woxcomponent.ControlTheme) (string, woxui.Color) {
+	switch code {
+	case woxplugin.RuntimeHostStatusRunning:
+		return c.language.translate("i18n:ui_runtime_status_running"), theme.Success
+	case woxplugin.RuntimeHostStatusExecutableMissing:
+		return c.language.translate("i18n:ui_runtime_status_executable_missing"), theme.Warning
+	case woxplugin.RuntimeHostStatusUnsupportedVersion:
+		return c.language.translate("i18n:ui_runtime_status_unsupported_version"), theme.Warning
+	case woxplugin.RuntimeHostStatusStartFailed:
+		return c.language.translate("i18n:ui_runtime_status_start_failed"), theme.Error
+	default:
+		return c.language.translate("i18n:ui_runtime_status_stopped"), theme.TextSecondary
 	}
-	return c.language.translate("i18n:" + key)
 }
 
 func (c *runtimeSettingsController) runtimeExecutablePlaceholder(key string) string {
@@ -581,19 +598,19 @@ func runtimeDisplayName(runtime string) string {
 	}
 }
 
-// runtimeStatusDetail mirrors Flutter's reserved path area while preserving actionable failure details.
+// runtimeStatusDetail prioritizes diagnostic details over the resolved executable path.
 func runtimeStatusDetail(status runtimeStatus) string {
-	if status.StatusCode == "start_failed" && strings.TrimSpace(status.LastStartError) != "" {
+	if status.StatusCode == woxplugin.RuntimeHostStatusStartFailed && strings.TrimSpace(status.LastStartError) != "" {
 		return status.LastStartError
 	}
-	if status.StatusCode == "executable_missing" || status.StatusCode == "unsupported_version" || status.StatusCode == "start_failed" {
+	if runtimeStatusActionable(status) {
 		return status.StatusMessage
 	}
 	return status.ExecutablePath
 }
 
 func runtimeStatusActionable(status runtimeStatus) bool {
-	return status.StatusCode == "executable_missing" || status.StatusCode == "unsupported_version" || status.StatusCode == "start_failed"
+	return status.StatusCode == woxplugin.RuntimeHostStatusExecutableMissing || status.StatusCode == woxplugin.RuntimeHostStatusUnsupportedVersion || status.StatusCode == woxplugin.RuntimeHostStatusStartFailed
 }
 
 // runtimeStatusRefreshable shows Refresh next to Install so users can re-detect

@@ -12,8 +12,6 @@ import (
 	"wox/util"
 )
 
-const privacyUnsandboxedCollapsedLimit = 5
-
 type privacyRevokeKind int
 
 const (
@@ -51,11 +49,15 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 	installed := privacyInstalledPlugins(snapshot)
 	revokeLabel := a.language.translate("i18n:ui_plugin_privacy_revoke")
 	revokeAllLabel := a.language.translate("i18n:ui_privacy_plugin_permissions_revoke_all")
+	showAllFormat := a.language.translate("i18n:ui_privacy_plugin_permissions_show_all")
+	showLessLabel := a.language.translate("i18n:ui_privacy_plugin_permissions_show_less")
 	readTag := a.language.translate("i18n:ui_privacy_plugin_access_read")
 	writeTag := a.language.translate("i18n:ui_privacy_plugin_access_write")
 	backgroundTag := a.language.translate("i18n:ui_plugin_process_background")
 	openPluginLabel := a.language.translate("i18n:ui_privacy_open_plugin")
-	iconSize := physicalImageSize(20, imageScale)
+	uninstallTitle := a.language.translate("i18n:ui_plugin_uninstall")
+	confirmUninstall := a.language.translate("i18n:ui_cloud_sync_confirm") + " " + uninstallTitle
+	iconSize := physicalImageSize(int(snapshot.palette.Scaled(launcherview.PrivacyPluginIconSize)), imageScale)
 
 	var networkGrants []launcherview.PrivacyPermissionPluginGroup
 	var fsGrants []launcherview.PrivacyPermissionPluginGroup
@@ -67,6 +69,21 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 		fallback := resultColors[index%len(resultColors)]
 		icon := a.imageForSurface(p.Icon, iconSize, settingsPalette().Background)
 		openFn := func() { a.openInstalledPluginSettings(pid) }
+		// Keep the full target list for bulk revocation even when the view only shows a preview.
+		grantGroup := func(id string, entries []launcherview.PrivacyPermissionEntry, targets []privacyRevokeTarget) launcherview.PrivacyPermissionPluginGroup {
+			group := launcherview.PrivacyPermissionPluginGroup{
+				ID: id, PluginName: pName, PluginIcon: icon, FallbackColor: fallback, OnOpenPlugin: openFn, Entries: entries,
+			}
+			if len(entries) > 1 {
+				group.RevokeAllLabel = revokeAllLabel
+				group.OnRevokeAll = func() { a.revokeAllPrivacyPluginPermissions(targets) }
+			}
+			if len(entries) > launcherview.PrivacyGrantPreviewLimit {
+				group.ShowAllLabel = fmt.Sprintf(showAllFormat, len(entries))
+				group.ShowLessLabel = showLessLabel
+			}
+			return group
+		}
 
 		if len(p.GrantedNetworkHosts) > 0 {
 			hosts := append([]string(nil), p.GrantedNetworkHosts...)
@@ -87,22 +104,7 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 					},
 				})
 			}
-			group := launcherview.PrivacyPermissionPluginGroup{
-				ID:            "privacy-net-group-" + pid,
-				PluginName:    pName,
-				PluginIcon:    icon,
-				FallbackColor: fallback,
-				OnOpenPlugin:  openFn,
-				Entries:       entries,
-			}
-			if len(entries) > 1 {
-				targets := pluginTargets
-				group.RevokeAllLabel = revokeAllLabel
-				group.OnRevokeAll = func() {
-					a.revokeAllPrivacyPluginPermissions(targets)
-				}
-			}
-			networkGrants = append(networkGrants, group)
+			networkGrants = append(networkGrants, grantGroup("privacy-net-group-"+pid, entries, pluginTargets))
 		}
 		if len(p.GrantedFilesystemWritePaths) > 0 || len(p.GrantedFilesystemPaths) > 0 {
 			entries := make([]launcherview.PrivacyPermissionEntry, 0, len(p.GrantedFilesystemWritePaths)+len(p.GrantedFilesystemPaths))
@@ -145,29 +147,14 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 				}
 				return entries[i].AccessWarning && !entries[j].AccessWarning
 			})
-			group := launcherview.PrivacyPermissionPluginGroup{
-				ID:            "privacy-fs-group-" + pid,
-				PluginName:    pName,
-				PluginIcon:    icon,
-				FallbackColor: fallback,
-				OnOpenPlugin:  openFn,
-				Entries:       entries,
-			}
-			if len(entries) > 1 {
-				targets := pluginTargets
-				group.RevokeAllLabel = revokeAllLabel
-				group.OnRevokeAll = func() {
-					a.revokeAllPrivacyPluginPermissions(targets)
-				}
-			}
-			fsGrants = append(fsGrants, group)
+			fsGrants = append(fsGrants, grantGroup("privacy-fs-group-"+pid, entries, pluginTargets))
 		}
 		if !p.IsSystem && !strings.EqualFold(p.Runtime, string(woxplugin.PLUGIN_RUNTIME_WASM)) {
 			busy := snapshot.plugins.PluginOperation != ""
 			armed := snapshot.plugins.PluginUninstallArmed == pid
-			uninstallLabel := a.language.translate("i18n:ui_plugin_uninstall")
+			uninstallLabel := uninstallTitle
 			if armed {
-				uninstallLabel = a.language.translate("i18n:ui_cloud_sync_confirm") + " " + uninstallLabel
+				uninstallLabel = confirmUninstall
 			}
 			uninstallLabel = pluginOperationButtonLabel(snapshot.plugins, "uninstall", pid, uninstallLabel)
 			rowBackgroundTag := ""
@@ -266,6 +253,7 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 		UnsandboxedSectionDescription: a.language.translate("i18n:ui_privacy_unsandboxed_section_desc"),
 		UnsandboxedEmptyText:          a.language.translate("i18n:ui_privacy_unsandboxed_empty"),
 		UnsandboxedPlugins:            unsandboxed,
+		ConfirmUninstallLabel:         confirmUninstall,
 		UnsandboxedToggleLabel:        toggleLabel,
 		OnToggleUnsandboxedExpanded:   onToggleExpanded,
 	})

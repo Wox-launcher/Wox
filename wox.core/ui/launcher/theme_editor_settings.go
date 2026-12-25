@@ -59,6 +59,9 @@ func (c *themeSettingsController) buildThemeEditorSettingsSurface(state *themeEd
 			if token.key == "AppBorderColor" && value == "" {
 				value = themeEditorColorValue(state.raw, state.values, token.key)
 			}
+			if token.key == "AppBorderWidth" && value == "" {
+				value = strconv.Itoa(woxcomponent.LauncherDemoBorderWidth)
+			}
 			numeric := isV2Theme(state.raw) && themeEditorNumericToken(token.key)
 			color, ok := decodeThemeColor(value)
 			if !ok {
@@ -109,10 +112,17 @@ func (c *themeSettingsController) buildThemeEditorSettingsSurface(state *themeEd
 		geometry = &woxcomponent.LauncherDemoGeometry{AppPadding: draftPalette.appPadding, ResultPadding: draftPalette.resultContainerPadding, ItemPadding: draftPalette.resultItemPadding, ActionPadding: draftPalette.actionPadding, ToolbarPadding: draftPalette.toolbarPadding, ActionQueryRadius: draftPalette.actionQueryRadius}
 	}
 
-	assistantWidth, assistantHeight := launcherview.ThemeEditorInspectorSize(width, height, formError != "")
+	assistantWidth, assistantHeight := launcherview.ThemeEditorInspectorSize(width, height, formError != "", palette)
 	dirty := themeEditorSnapshotDirty(state)
+	// Use static examples so the preview never depends on installed apps or recent files.
+	tr := c.language.translate
+	draftTheme := draftPalette.componentTheme()
+	previewIcon := func(name string) *woxui.Image {
+		return c.imageForSurface(fromCoreImage(icons.Get(name)), physicalImageSize(28, imageScale), draftTheme.Background)
+	}
+	design := tr("i18n:ui_theme_editor_sample_design")
 	return launcherview.ThemeEditorSettingsView(launcherview.ThemeEditorSettingsProps{
-		Width: width, Height: height, Theme: palette, DraftTheme: draftPalette.componentTheme(),
+		Width: width, Height: height, Theme: palette, DraftTheme: draftTheme,
 		Geometry:  geometry,
 		ModeLabel: c.language.translate("i18n:ui_theme_editor_properties"), AILabel: c.language.translate("i18n:ui_theme_editor_ai"),
 		AIIcon: c.imageForTint(fromCoreImage(icons.Get(icons.ControlSparkles)), &palette.Text, physicalImageSize(16, imageScale)),
@@ -137,10 +147,15 @@ func (c *themeSettingsController) buildThemeEditorSettingsSurface(state *themeEd
 		LocateIcon: locateIcon, DiscardIcon: discardIcon, OverwriteIcon: overwriteIcon, SaveAsIcon: saveAsIcon,
 		LocateLabel:  c.language.translate("i18n:ui_theme_editor_locate_token"),
 		DiscardLabel: c.language.translate("i18n:ui_theme_editor_discard"), OverwriteLabel: c.language.translate("i18n:ui_save"), SaveAsLabel: c.language.translate("i18n:ui_theme_editor_save_as"), SavingLabel: c.language.translate("i18n:ui_theme_editor_saving"),
-		PreviewResultTitle: c.language.translate("i18n:ui_theme_editor_preview_result_theme"), PreviewResultState: c.language.translate("i18n:ui_theme_editor_preview_result_current"),
-		PropertyLabel: c.language.translate("i18n:ui_file_preview_property_size"),
-		Window:        c.themeEditorNativeWindow(),
-		QueryBoxLabel: c.language.translate("i18n:ui_theme_editor_preview_result_query"), ResultsLabel: c.language.translate("i18n:ui_theme_editor_group_results"),
+		PreviewQuery: strings.ToLower(design),
+		PreviewResults: [3]woxcomponent.LauncherDemoResult{
+			{Title: design, Subtitle: "~/Documents/" + design, Tail: tr("i18n:ui_file_preview_type_folder"), Selected: true, Icon: previewIcon(icons.ResultFolder)},
+			{Title: tr("i18n:ui_theme_editor_sample_document"), Subtitle: tr("i18n:ui_theme_preview_downloads_path"), Icon: previewIcon(icons.ResultPDF)},
+			{Title: "Figma", Subtitle: tr("i18n:onboarding_media_app_result"), Tail: tr("i18n:ui_hotkey_ignore_apps_app"), Icon: previewIcon(icons.BrandFigma)},
+		},
+		PropertyLabel:    c.language.translate("i18n:ui_file_preview_property_size"),
+		Window:           c.themeEditorNativeWindow(),
+		ToolbarOpenLabel: tr("i18n:ui_theme_preview_open"),
 		ToolbarCopyLabel: c.language.translate("i18n:ui_theme_editor_toolbar_copy"), ToolbarMoreLabel: c.language.translate("i18n:ui_theme_editor_toolbar_more"),
 		PanelLabels: woxcomponent.LauncherDemoPanelLabels{
 			Header: c.language.translate("i18n:ui_actions"), Search: c.language.translate("i18n:ui_action_panel_search"),
@@ -602,7 +617,7 @@ func (c *themeSettingsController) buildThemeEditorSettingsDialog(state *themeEdi
 		field = woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
 			ID: "theme-editor-dialog-field-" + strconv.Itoa(index), Label: title, Width: 132, Height: 36, Radius: 4,
 			Padding: woxwidget.Insets{Left: 8, Top: 8, Right: 8, Bottom: 7}, Transparent: true,
-			BorderColor: palette.Text, BorderWidth: 1, Style: woxui.TextStyle{Size: 13},
+			FocusRingColor: palette.Focus, Style: woxui.TextStyle{Size: 13},
 			Value: state.values[state.dialogToken], Focused: state.active && state.focused == index,
 			Window: c.themeEditorNativeWindow(), Theme: palette,
 			OnFocusChange: func(focused bool) {

@@ -58,6 +58,19 @@ func TestAboutMenuEntriesUseStableIDsAndLocalDispatch(t *testing.T) {
 	}
 }
 
+func TestAboutBlogURL(t *testing.T) {
+	for lang, want := range map[string]string{
+		"zh_CN":   "https://www.woxlauncher.com/zh/blog/",
+		"zh-Hant": "https://www.woxlauncher.com/zh/blog/",
+		"en_US":   "https://www.woxlauncher.com/blog/",
+		"ja_JP":   "https://www.woxlauncher.com/blog/",
+	} {
+		if got := aboutBlogURL(lang); got != want {
+			t.Errorf("aboutBlogURL(%q) = %q, want %q", lang, got, want)
+		}
+	}
+}
+
 func TestAboutMenuGuideURLFollowsChineseLanguage(t *testing.T) {
 	got, ok := aboutMenuExternalURL(aboutMenuGuideID, "zh_CN")
 	if !ok || got != aboutMenuGuideURLZh {

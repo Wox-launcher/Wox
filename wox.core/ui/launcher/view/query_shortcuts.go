@@ -56,7 +56,7 @@ func QueryShortcutHint(p QueryShortcutHintProps) woxwidget.Widget {
 	for _, row := range p.Rows {
 		children = append(children, queryShortcutRow(row, width-2*inset, t))
 	}
-	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: t.Scaled(16)}, Child: woxwidget.Container{
+	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: t.Scaled(woxcomponent.SettingsBlockGap)}, Child: woxwidget.Container{
 		Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset, Top: t.Scaled(8), Bottom: t.Scaled(8)}, Radius: t.Scaled(8), Color: t.InputBackground,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: t.Scaled(2), Children: children},
 	}}

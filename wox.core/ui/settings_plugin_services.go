@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"wox/common"
+	"wox/common/widget"
 	"wox/network"
 	"wox/plugin"
 	"wox/plugin/thirdparty/settings"
@@ -48,9 +49,13 @@ func (s *CoreServices) Plugins(ctx context.Context, sessionID string, catalog co
 func pluginCatalogItems(plugins []dto.PluginDto) []contract.PluginCatalogItem {
 	result := make([]contract.PluginCatalogItem, len(plugins))
 	for index, item := range plugins {
-		var widgets []contract.PluginContribution
+		// Keep only the localized catalog and preview data. Widget settings stay with the manager.
+		var widgets []widget.Declaration
 		for _, d := range item.Widgets {
-			widgets = append(widgets, contract.PluginContribution{Name: string(d.Name), Description: string(d.Description)})
+			widgets = append(widgets, widget.Declaration{
+				Id: d.Id, Name: d.Name, Description: d.Description, Template: d.Template,
+				Title: d.Title, TitleIcon: d.TitleIcon, PreviewMetrics: slices.Clone(d.PreviewMetrics),
+			})
 		}
 		result[index] = contract.PluginCatalogItem{
 			Process: item.Process, HasDynamicSettings: item.HasDynamicSettings,

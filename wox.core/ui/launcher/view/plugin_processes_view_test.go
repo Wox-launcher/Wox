@@ -79,12 +79,12 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 		Labels: PluginProcessesLabels{
 			Title: "Plugin Processes", Description: "Monitor processes",
 			ColPlugin: "Plugin", ColStatus: "Status", ColMemory: "Memory", ColCPU: "CPU", ColActions: "Actions",
-			Stop: "Stop", Restart: "Restart", OnDemand: "Switch to on-demand",
+			Stop: "Stop", Restart: "Restart", OnDemand: "Switch to on-demand", More: "More actions", OpenSettings: "Open settings",
 		},
-		Summary: "Running 1 · Standby 1 · Total 29.0 MB",
-		Empty:   "No plugin processes",
-		Filters: []PluginProcessFilterOption{{ID: "running", Label: "Running", Selected: true, OnSelect: func() { filterClicks++ }}},
-		Sorts:   []PluginProcessSortOption{{ID: "memory", Label: "Memory", Selected: true, OnSelect: func() { sortClicks++ }}},
+		Summary:    "Running 1 · Standby 1 · Total 29.0 MB",
+		Empty:      "No plugin processes",
+		Filters:    []PluginProcessFilterOption{{ID: "running", Label: "Running", Selected: true, OnSelect: func() { filterClicks++ }}},
+		MemorySort: PluginProcessSortOption{ID: "memory", Descending: true, Selected: true, OnSelect: func() { sortClicks++ }},
 		Processes: []PluginProcessRow{
 			{
 				ID: "p1", Name: "Alpha", Mark: "JS", StatusCode: "background", StatusLabel: "Background",
@@ -97,7 +97,7 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 			{
 				ID: "p2", Name: "Beta", Mark: "PY", StatusCode: "sleeping", StatusLabel: "Sleeping",
 				Memory: "—", CPU: "—",
-				CanStop: false, CanRestart: true, ShowOnDemand: false,
+				CanStop: false, CanRestart: true, ShowOnDemand: false, OnOpenSettings: func() { opens++ },
 			},
 		},
 	}
@@ -108,8 +108,8 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 		t.Fatalf("scroll key = %v, want processes-page-scroll", scroll.Key)
 	}
 	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
-	if len(content.Children) != 4 {
-		t.Fatalf("processes page children = %d, want 4 (header, toolbar, table, spacer)", len(content.Children))
+	if len(content.Children) != 3 {
+		t.Fatalf("processes page children = %d, want 3 (header, toolbar, table)", len(content.Children))
 	}
 
 	const tableWidth = 900
@@ -165,13 +165,96 @@ func TestPluginProcessesViewAndTableActions(t *testing.T) {
 	}
 	stopBtn.OnTap()
 	buttons[1].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).OnTap()
-	buttons[2].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).OnTap()
-	if stops != 1 || restarts != 1 || onDemands != 1 {
-		t.Fatalf("action counts = %d/%d/%d, want 1/1/1", stops, restarts, onDemands)
+	if stops != 1 || restarts != 1 || onDemands != 0 {
+		t.Fatalf("action counts = %d/%d/%d, want 1/1/0", stops, restarts, onDemands)
 	}
 	secondButtons := rows.Children[1].(woxwidget.Flex).Children[4].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
-	if len(secondButtons) != 2 || !secondButtons[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).Disabled {
-		t.Fatalf("sleeping row actions = %#v, want 2 with stop disabled", secondButtons)
+	if len(secondButtons) != 3 || !secondButtons[0].(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps).Disabled {
+		t.Fatal("sleeping row must keep the menu and disable stop")
+	}
+
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return PluginProcessesView(props) })
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	frame := func() {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(props.Width * 1.5), Height: int(props.Height * 1.5)}})
+	}
+	click := func(key woxwidget.Key) {
+		t.Helper()
+		bounds, ok := host.BoundsForKey(key)
+		if !ok {
+			t.Fatalf("missing %s", key)
+		}
+		pos := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+		frame()
+	}
+	frame()
+	click("runtime-process-filter-running")
+	click("runtime-process-sort-memory")
+	if filterClicks != 1 || sortClicks != 1 {
+		t.Fatalf("filter %d, sort %d", filterClicks, sortClicks)
+	}
+	click("runtime-process-more-p1")
+	if !host.HasOverlay() || onDemands != 0 {
+		t.Fatal("opening the menu should not change the process policy")
+	}
+	click("runtime-process-on-demand-p1")
+	if host.HasOverlay() || onDemands != 1 {
+		t.Fatal("switching should run once and dismiss the menu")
+	}
+	click("runtime-process-more-p2")
+	if _, ok := host.BoundsForKey("runtime-process-on-demand-p2"); ok {
+		t.Fatal("unexpected on-demand action")
+	}
+	click("runtime-process-settings-p2")
+	if host.HasOverlay() || opens != 2 {
+		t.Fatal("menu should open settings and dismiss")
+	}
+	click("runtime-process-more-p1")
+	host.Key(woxui.KeyEvent{Down: true, Key: woxui.KeyEscape})
+	frame()
+	if host.HasOverlay() || onDemands != 1 {
+		t.Fatal("Escape should cancel the menu")
+	}
+	click("runtime-process-more-p1")
+	props.Processes[0].CanOnDemand = false
+	frame()
+	if host.HasOverlay() {
+		t.Fatal("changed permissions must dismiss the stale menu")
+	}
+	props.Processes[0].CanOnDemand = true
+	frame()
+	click("runtime-process-more-p1")
+	props.Processes[0], props.Processes[1] = props.Processes[1], props.Processes[0]
+	frame()
+	if host.HasOverlay() {
+		t.Fatal("a reordered process must not leave a menu on a different row")
+	}
+	// The anchor check dismisses after layout. Let the host restore focus on the next frame.
+	frame()
+	if !host.RequestFocus("runtime-process-more-p1") {
+		t.Fatal("missing keyboard menu trigger")
+	}
+	for _, step := range []struct {
+		key   woxui.Key
+		focus woxwidget.Key
+	}{
+		{woxui.KeyEnter, "runtime-process-settings-p1"},
+		{woxui.KeyArrowDown, "runtime-process-on-demand-p1"},
+		{woxui.KeyEnter, "runtime-process-more-p1"},
+	} {
+		if !host.Key(woxui.KeyEvent{Key: step.key, Down: true}) {
+			t.Fatalf("unhandled %s at %q", step.key, host.FocusedKey())
+		}
+		frame()
+		if host.FocusedKey() != step.focus {
+			t.Fatalf("focus after %s = %q, want %q", step.key, host.FocusedKey(), step.focus)
+		}
+	}
+	if host.HasOverlay() || onDemands != 2 {
+		t.Fatalf("keyboard selection: overlay %t, actions %d, focus %q", host.HasOverlay(), onDemands, host.FocusedKey())
 	}
 	narrow := pluginProcessTable(props, 420)
 	if _, ok := narrow.(woxwidget.Stateful); !ok {
@@ -197,9 +280,9 @@ func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
 	page := PluginProcessesView(props).(woxwidget.Container)
 	scroll := page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	content := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex)
-	// header, toolbar, table, gap, section header, two setting rows, bottom gap
-	if len(content.Children) != 8 {
-		t.Fatalf("page children = %d, want 8 with process settings", len(content.Children))
+	// header, toolbar, table, gap, section header, two setting rows
+	if len(content.Children) != 7 {
+		t.Fatalf("page children = %d, want 7 with process settings", len(content.Children))
 	}
 	for index, setting := range props.Settings {
 		row := content.Children[5+index].(woxwidget.Keyed).Child.(woxwidget.Gesture)
@@ -222,8 +305,8 @@ func TestPluginProcessesViewRendersSettingsBelowTable(t *testing.T) {
 	props.Settings = nil
 	page = PluginProcessesView(props).(woxwidget.Container)
 	content = page.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
-	if len(content.Children) != 4 {
-		t.Fatalf("page children = %d, want 4 without process settings", len(content.Children))
+	if len(content.Children) != 3 {
+		t.Fatalf("page children = %d, want 3 without process settings", len(content.Children))
 	}
 }
 
@@ -324,5 +407,60 @@ func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
 	memGesture.OnHoverAt(true, woxui.Rect{})
 	if hovered != "Peak 57.0 MB · Host alloc 1.5 GB" {
 		t.Fatalf("hovered memory tooltip = %q", hovered)
+	}
+}
+
+// Check the rendered hit targets in logical coordinates. Only the display backing size varies with DPI.
+func TestPluginProcessLayoutAtDifferentDensities(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density, Success: woxui.Color{G: 200}, Warning: woxui.Color{R: 245, G: 180}, TextSecondary: woxui.Color{R: 120}, Error: woxui.Color{R: 230}}
+		props := PluginProcessesProps{
+			Width: 1200 - woxcomponent.SettingsRailMaxWidth, Height: 760, Theme: theme,
+			Labels:     PluginProcessesLabels{Title: "Plugin Processes", ColPlugin: "Plugin", ColStatus: "Status", ColMemory: "Memory", ColCPU: "CPU", ColActions: "Actions", More: "More actions"},
+			Filters:    []PluginProcessFilterOption{{ID: "running", Label: "En ejecución", Selected: true}, {ID: "all", Label: "Todos"}},
+			Summary:    "En ejecución 3 · En espera 0 · Total 124.6 MB",
+			NameSort:   PluginProcessSortOption{ID: "name", OnSelect: func() {}},
+			MemorySort: PluginProcessSortOption{ID: "memory", Selected: true, Descending: true, OnSelect: func() {}},
+			CPUSort:    PluginProcessSortOption{ID: "cpu", OnSelect: func() {}},
+			Processes: []PluginProcessRow{
+				{ID: "a", Name: "LocalSend", StatusCode: "background", StatusLabel: "Background", Memory: "61.3 MB", CPU: "0.0%", OnOpenSettings: func() {}},
+				{ID: "b", Name: "Clipboard History", StatusCode: "warning", StatusLabel: "High CPU", Memory: "41.1 MB", CPU: "82.4%", OnOpenSettings: func() {}},
+			},
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return PluginProcessesView(props) })
+		host.AttachServices(translatedLabelHostServices{})
+		for _, scale := range []float32{1, 1.5, 2} {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(props.Width * scale), Height: int(props.Height * scale)}})
+			bounds := func(key woxwidget.Key) woxui.Rect {
+				t.Helper()
+				b, ok := host.BoundsForKey(key)
+				if !ok || b.Width <= 0 || b.X < woxcomponent.SettingsPageHorizontalInset || b.X+b.Width > props.Width-woxcomponent.SettingsPageHorizontalInset {
+					t.Fatalf("density %.1f scale %.1f: %s out of bounds %+v", density, scale, key, b)
+				}
+				return b
+			}
+			filter := bounds("runtime-process-filter-all")
+			name, memory, cpu := bounds("runtime-process-sort-name"), bounds("runtime-process-sort-memory"), bounds("runtime-process-sort-cpu")
+			first, second := bounds("runtime-process-more-a"), bounds("runtime-process-more-b")
+			if filter.Y+filter.Height > memory.Y || name.Y != memory.Y || memory.Y != cpu.Y || name.X+name.Width > memory.X || memory.X+memory.Width > cpu.X || first.X != second.X || second.Y-first.Y != theme.Scaled(tableSurfaceRowHeight) {
+				t.Fatalf("density %.1f scale %.1f: filter %+v, sort buttons %+v %+v %+v, actions %+v %+v", density, scale, filter, name, memory, cpu, first, second)
+			}
+		}
+		host.Dispose()
+		table := pluginProcessTable(props, 876).(woxwidget.Stack).Children[1].Child.(woxwidget.Flex)
+		header, body := table.Children[0].(woxwidget.Flex), table.Children[1].(woxwidget.Flex)
+		for i, want := range []woxui.Color{theme.Success, theme.Warning} {
+			row := body.Children[i].(woxwidget.Flex)
+			status := row.Children[1].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
+			if dot := status.Children[0].(woxwidget.Container); dot.Color != want || dot.Width != theme.Scaled(8) {
+				t.Fatalf("unexpected status dot %+v", dot)
+			}
+			for _, col := range []int{2, 3} {
+				value := row.Children[col].(woxwidget.Container).Child.(woxwidget.Align)
+				if header.Children[col].(woxwidget.Container).Child.(woxwidget.Align).Horizontal != 1 || value.Horizontal != 1 || !value.Child.(woxwidget.TextBlock).ShrinkWrap {
+					t.Fatalf("column %d must align values and heading on the right", col)
+				}
+			}
+		}
 	}
 }

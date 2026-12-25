@@ -24,12 +24,12 @@ func TestCatalogRowTextFitsMeasuredLines(t *testing.T) {
 			for _, width := range []float32{80, 160} {
 				theme := woxcomponent.ControlTheme{DensityScale: density}
 				plugin := focusedControlGesture(pluginListRow(PluginListItem{Name: "LuxTranslate 文字g", Status: "0.1.8 stmluyuer ↓ 1817"}, PluginListProps{Width: 260, Theme: theme}, pluginListRowHeight)).Child.(woxwidget.Container)
-				themeRow := themeListRow(ThemeSettingsProps{Theme: theme}, ThemeCatalogItem{Name: "Large テーマg", Version: "0.1.8", Author: "stmluyuer"}, 260).(woxwidget.Container)
-				for _, row := range []woxwidget.Container{plugin, focusedControlGesture(themeRow.Child).Child.(woxwidget.Container)} {
+				themeRow := themeListRow(ThemeSettingsProps{Theme: theme}, ThemeCatalogItem{Name: "Large テーマg", Version: "0.1.8", Author: "stmluyuer"}, 260)
+				for _, row := range []woxwidget.Container{plugin, focusedControlGesture(themeRow).Child.(woxwidget.Container)} {
 					content := row.Child.(woxwidget.Align).Child.(woxwidget.Flex)
 					clip := content.Children[1].(woxwidget.Expanded).Child.(woxwidget.Clip)
 					texts := clip.Child.(woxwidget.Flex)
-					title, status := texts.Children[0].(woxwidget.Text), texts.Children[1].(woxwidget.Text)
+					title, status := texts.Children[0].(woxwidget.TextBlock), texts.Children[1].(woxwidget.TextBlock)
 					texts.Children = []woxwidget.Widget{
 						woxwidget.Keyed{Key: "title", Child: title}, woxwidget.Keyed{Key: "status", Child: status},
 					}
@@ -43,7 +43,7 @@ func TestCatalogRowTextFitsMeasuredLines(t *testing.T) {
 					textBounds, _ := host.BoundsForKey("text-clip")
 					for _, line := range []struct {
 						key  string
-						text woxwidget.Text
+						text woxwidget.TextBlock
 					}{{"title", title}, {"status", status}} {
 						bounds, found := host.BoundsForKey(woxwidget.Key(line.key))
 						metrics, _ := services.MeasureText(line.text.Value, line.text.Style)

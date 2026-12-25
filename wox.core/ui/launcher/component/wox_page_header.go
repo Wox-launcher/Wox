@@ -5,9 +5,6 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-// PageHeaderHeight is the fixed height shared by settings page headers.
-const PageHeaderHeight = float32(72)
-
 // PageHeaderProps describes the standard title and description block for a Wox page.
 type PageHeaderProps struct {
 	Title       string
@@ -18,8 +15,19 @@ type PageHeaderProps struct {
 
 // WoxPageHeader builds the shared title and description block used by settings pages.
 func WoxPageHeader(props PageHeaderProps) woxwidget.Widget {
-	return woxwidget.Container{Width: props.Width, Height: PageHeaderHeight, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
-		woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: props.Theme.Scaled(SettingsPageTitleFontSize), Weight: woxui.FontWeightSemibold}, Color: props.Theme.InputText},
-		woxwidget.Text{Value: props.Description, Style: woxui.TextStyle{Size: props.Theme.Scaled(SettingsPageDescriptionFontSize)}, Color: props.Theme.TextSecondary},
-	}}}
+	t := props.Theme
+	children := []woxwidget.Widget{woxwidget.TextBlock{
+		Value: props.Title, Width: props.Width, MinLineHeight: t.Scaled(26),
+		Style: woxui.TextStyle{Size: t.Scaled(SettingsPageTitleFontSize), Weight: woxui.FontWeightSemibold}, Color: t.InputText,
+	}}
+	if props.Description != "" {
+		children = append(children, woxwidget.TextBlock{
+			Value: props.Description, Width: props.Width, MinLineHeight: t.Scaled(18),
+			Style: woxui.TextStyle{Size: t.Scaled(SettingsPageDescriptionFontSize)}, Color: t.TextSecondary,
+		})
+	}
+	// Wrapped translations grow the heading without consuming the gap before the first group.
+	return woxwidget.Container{Width: props.Width, Padding: woxwidget.Insets{Bottom: t.Scaled(SettingsSectionGap)}, Child: woxwidget.Flex{
+		Axis: woxwidget.Vertical, Gap: t.Scaled(SettingsDescriptionGap), Children: children,
+	}}
 }

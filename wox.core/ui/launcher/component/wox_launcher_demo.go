@@ -17,6 +17,9 @@ type LauncherDemoQueryPart struct {
 	Caret      bool
 }
 
+// LauncherDemoBorderWidth is the fallback outline shown before a draft overrides it.
+const LauncherDemoBorderWidth = 1
+
 // LauncherDemoResult describes one simulated launcher result.
 type LauncherDemoResult struct {
 	Title      string
@@ -293,7 +296,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		children = append([]woxwidget.StackChild{{Child: woxwidget.Container{Width: windowWidth, Height: windowHeight, Radius: windowRadius, Surface: surface}}}, children...)
 	}
 	children = append([]woxwidget.StackChild{{Child: underlay}, {Child: mica}}, children...)
-	borderColor, borderWidth := demoWindowBorderColor(props.Theme.PreviewSplit, opacity), float32(1)
+	borderColor, borderWidth := demoWindowBorderColor(props.Theme.PreviewSplit, opacity), float32(LauncherDemoBorderWidth)
 	if props.Theme.AppBorderColor != nil {
 		borderColor = *props.Theme.AppBorderColor
 		borderColor.A = uint8(float32(borderColor.A) * opacity)

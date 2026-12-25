@@ -74,6 +74,7 @@ type themeSettingsController struct {
 	prepareChatMessage func(props previewview.ChatMessageProps, window *woxui.Window, width, imageScale float32) previewview.ChatMessageProps
 
 	themes                []themeSettingsTheme
+	pickerCatalog         *themePickerCatalog
 	themesMode            string
 	themesLoading         bool
 	themesLoaded          bool
@@ -457,7 +458,8 @@ func (c *themeSettingsController) Snapshot() themeSettingsSnapshot {
 		themeSearch = c.themeSearchEditor.State()
 	}
 	return themeSettingsSnapshot{
-		Themes:                append([]themeSettingsTheme(nil), c.themes...),
+		// SetThemes and ReloadThemes replace the whole slice. Snapshots can share its immutable backing array.
+		Themes:                c.themes,
 		ThemesMode:            c.themesMode,
 		ThemesLoading:         c.themesLoading,
 		ThemesLoaded:          c.themesLoaded,

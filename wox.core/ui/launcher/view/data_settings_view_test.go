@@ -80,24 +80,6 @@ func TestDataRestoreErrorStaysWithBackupList(t *testing.T) {
 	}
 }
 
-func TestDataBackupRestoreConfirmsOnTheButton(t *testing.T) {
-	state := &dataBackupConfirmState{}
-	if state.advance() {
-		t.Fatal("first restore activation must only enter confirmation")
-	}
-	if !state.confirm {
-		t.Fatal("first restore activation did not retain confirmation")
-	}
-	state.confirm = false
-	if state.confirm {
-		t.Fatal("leaving the button must clear confirmation")
-	}
-	state.confirm = true
-	if !state.advance() || state.confirm {
-		t.Fatal("second activation must restore and clear confirmation")
-	}
-}
-
 func TestDataBackupRestoreLeavesConfirmationOnPointerExit(t *testing.T) {
 	restored := ""
 	button := dataBackupRestoreButton(DataSettingsProps{
@@ -143,6 +125,29 @@ func TestDataBackupRestoreLeavesConfirmationOnPointerExit(t *testing.T) {
 	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
 	if restored != "backup-1" {
 		t.Fatalf("second click restored %q, want backup-1", restored)
+	}
+}
+
+// A new backup can replace row zero while the user is confirming a restore.
+func TestDataBackupConfirmationStaysWithOriginalBackup(t *testing.T) {
+	props := DataSettingsProps{Labels: DataSettingsLabels{BackupRestore: "Restore", BackupRestoreConfirm: "Confirm"}}
+	backup := DataBackup{ID: "before"}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dataBackupRestoreButton(props, backup, 0) })
+	host.AttachServices(settingsWindowHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 240, Height: 40}, PixelSize: woxui.PixelSize{Width: 240, Height: 40}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+	point := woxui.Point{X: 12, Y: 12}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+	host.Frame(&woxui.DisplayList{}, frame)
+	if label := dataAutomationLabel(host, "data-backup-restore-0"); label != "Confirm" {
+		t.Fatalf("restore did not arm: %q", label)
+	}
+	backup.ID = "after"
+	host.Frame(&woxui.DisplayList{}, frame)
+	if label := dataAutomationLabel(host, "data-backup-restore-0"); label != "Restore" {
+		t.Fatalf("replacement backup inherited confirmation: %q", label)
 	}
 }
 
@@ -335,6 +340,8 @@ func dataWalkWidget(widget woxwidget.Widget, visit func(woxwidget.Widget) bool) 
 		return
 	}
 	switch node := widget.(type) {
+	case woxwidget.Constrained:
+		dataWalkWidget(node.Child, visit)
 	case woxwidget.Container:
 		dataWalkWidget(node.Child, visit)
 	case woxwidget.Flex:
@@ -396,20 +403,31 @@ func dataBackupButtonSemantics(t *testing.T, widget woxwidget.Widget) woxwidget.
 	return semantics
 }
 
-func TestDataBackupTableKeepsOperationColumnInsideNarrowViewport(t *testing.T) {
-	table := dataBackupTable(DataSettingsProps{Labels: DataSettingsLabels{BackupListTitle: "Backups"}, Backups: []DataBackup{{ID: "backup-fixture"}}}, 880)
+func TestDataBackupTablePinsActionsInNarrowViewport(t *testing.T) {
+	props := DataSettingsProps{Labels: DataSettingsLabels{BackupListTitle: "Backups", BackupOperation: "Actions"}, Backups: []DataBackup{{ID: "backup-fixture"}}}
+	table := dataBackupTable(props, 540)
 	content := table.(woxwidget.Container).Child.(woxwidget.Flex)
 	grid := content.Children[1].(woxwidget.Stateful).Widget.(formTableGridProps)
-	widths := formTableColumnWidthsWithOperation(grid.field.Columns, grid.width, false)
-	totalWidth := float32(0)
-	for _, width := range widths {
-		totalWidth += width
+	if len(grid.field.Columns) != 2 || !grid.field.Columns[1].Secondary || grid.field.OperationLabel != "Actions" {
+		t.Fatal("expected date, secondary type and a pinned actions column")
 	}
-	if totalWidth > grid.width {
-		t.Fatalf("backup table declared width = %.0f, want no wider than viewport %.0f", totalWidth, grid.width)
+	if formTableMaxOperationActionCount(grid.field) != 3 || formTableOperationColumnWidth(grid.field) >= grid.width {
+		t.Fatal("restore, open and delete must fit in the pinned action column")
 	}
-	if got := grid.field.Columns[2].Width; got != dataBackupOperationColumnWidth {
-		t.Fatalf("backup operation column width = %.0f, want %.0f", got, dataBackupOperationColumnWidth)
+}
+
+func TestDataStorageShowsPathAndSyncHelp(t *testing.T) {
+	props := DataSettingsProps{
+		Location: "/local/Wox", Labels: DataSettingsLabels{LocationDescription: "Sync with iCloud, Dropbox or OneDrive", LocationChangePrompt: "Copy to {0}?"},
+	}
+	field := dataStorageField(props, 720)
+	if !dataWidgetHasText(field, props.Location) || !dataWidgetHasText(field, props.Labels.LocationDescription) {
+		t.Fatal("storage should show both the current path and the sync hint")
+	}
+	props.PendingLocation = "/new/Wox"
+	field = dataStorageField(props, 720)
+	if !dataWidgetHasText(field, props.Location) || !dataWidgetHasText(field, "Copy to /new/Wox?") || dataWidgetHasText(field, props.Labels.LocationDescription) {
+		t.Fatal("the change prompt must distinguish the current path from the destination")
 	}
 }
 

@@ -70,7 +70,7 @@ func DeveloperTokenRow(p DeveloperTokenRowProps) widget.Widget {
 		value = "••••••••••••••••"
 	}
 	return component.WoxSettingField(component.SettingFieldProps{
-		Label: p.Title, Description: value, Width: p.Width, Gap: 16, Theme: theme,
-		Padding: widget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: 5}, Child: controls,
+		Label: p.Title, Description: value, Width: p.Width, Theme: theme,
+		Child: controls,
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"wox/setting"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -20,8 +21,10 @@ type backupInfo struct {
 
 // buildDataSettingsPage adapts controller state to the package-independent data settings view.
 func (c *dataSettingsController) buildDataSettingsPage(snapshot settingsSnapshot, width, height float32) woxwidget.Widget {
-	backups := make([]launcherview.DataBackup, len(snapshot.dataState.Backups))
-	for index, backup := range snapshot.dataState.Backups {
+	// The asynchronous cleanup may still have older entries in the snapshot.
+	recent := snapshot.dataState.Backups[:min(len(snapshot.dataState.Backups), setting.BackupRetentionCount)]
+	backups := make([]launcherview.DataBackup, len(recent))
+	for index, backup := range recent {
 		backups[index] = launcherview.DataBackup{ID: backup.ID, Timestamp: backup.Timestamp, Type: backup.Type, Path: backup.Path}
 	}
 	return launcherview.DataSettingsView(launcherview.DataSettingsProps{
@@ -40,7 +43,7 @@ func (c *dataSettingsController) buildDataSettingsPage(snapshot settingsSnapshot
 // dataSettingsLabels resolves all user-facing copy before entering the view layer.
 func (c *dataSettingsController) dataSettingsLabels() launcherview.DataSettingsLabels {
 	return launcherview.DataSettingsLabels{
-		Title:                 c.language.translate("i18n:ui_data"),
+		Title:                 c.language.translate("i18n:ui_data_backup_restore_nav"),
 		Description:           c.language.translate("i18n:ui_data_description"),
 		StorageSection:        c.language.translate("i18n:ui_data_section_storage"),
 		BackupSection:         c.language.translate("i18n:ui_data_section_backup"),
@@ -51,15 +54,17 @@ func (c *dataSettingsController) dataSettingsLabels() launcherview.DataSettingsL
 		LocationChangeConfirm: c.language.translate("i18n:ui_data_config_location_change_confirm_button"),
 		LocationTitle:         c.language.translate("i18n:ui_data_config_location"),
 		LocationDescription:   c.language.translate("i18n:ui_data_config_location_tips"),
+		LocationChangePrompt:  c.language.translate("i18n:ui_data_config_location_change_confirm"),
 		AutoBackupTitle:       c.language.translate("i18n:ui_data_backup_auto_title"),
 		AutoBackupDescription: c.language.translate("i18n:ui_data_backup_auto_tips"),
 		BackupListTitle:       c.language.translate("i18n:ui_data_backup_list_title"),
+		BackupListDescription: strings.ReplaceAll(c.language.translate("i18n:ui_data_backup_retention"), "{count}", fmt.Sprint(setting.BackupRetentionCount)),
 		BackupNow:             c.language.translate("i18n:ui_data_backup_now"),
 		BackupInProgress:      c.language.translate("i18n:ui_data_backup_in_progress"),
 		BackupEmpty:           c.language.translate("i18n:ui_data_backup_empty"),
 		BackupDate:            c.language.translate("i18n:ui_data_backup_date"),
 		BackupType:            c.language.translate("i18n:ui_data_backup_type"),
-		BackupOperation:       c.language.translate("i18n:ui_operation"),
+		BackupOperation:       c.language.translate("i18n:ui_actions"),
 		BackupTypeManual:      c.language.translate("i18n:ui_data_backup_type_manual"),
 		BackupTypeAuto:        c.language.translate("i18n:ui_data_backup_type_auto"),
 		BackupRestore:         c.language.translate("i18n:ui_data_backup_restore"),

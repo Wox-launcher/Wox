@@ -1,5 +1,29 @@
 package component
 
+// Settings pages own the outer frame. Within it a heading owns the space
+// before its content, and each natural-height field owns its trailing gap.
+// Use a parent gap only for groups whose children have no trailing space.
+const (
+	SettingsDescriptionGap  = float32(4)
+	SettingsContentGap      = float32(8)
+	SettingsBlockGap        = float32(20)
+	SettingsSectionGap      = float32(24)
+	SettingsNestedIndent    = float32(16)
+	SettingsLabelControlGap = float32(32)
+	SettingsFieldInset      = float32(2)
+
+	// Frame insets are logical window coordinates, independent of font density.
+	SettingsPageTopInset          = float32(34)
+	SettingsPageBottomInset       = float32(24)
+	SettingsScrollbarInset        = float32(8)
+	SettingsCatalogInset          = float32(20)
+	SettingsCatalogDetailInset    = float32(16)
+	SettingsCatalogHeaderHeight   = float32(64)
+	SettingsCatalogRowHeight      = float32(62)
+	SettingsCatalogDetailIconSize = float32(46)
+	SettingsCatalogDividerInset   = float32(10)
+)
+
 // Settings control metrics define the ordinary control and row size tiers.
 const (
 	// SettingsCompactControlHeight is reserved for dense table and toolbar actions.
@@ -22,7 +46,7 @@ const (
 	// Settings catalog lists share one column so plugin and theme pages stay aligned.
 	SettingsCatalogListMinWidth   = float32(220)
 	SettingsCatalogListMaxWidth   = float32(320)
-	SettingsCatalogDividerGutter  = float32(21)
+	SettingsCatalogDividerGutter  = 2*SettingsCatalogDividerInset + 1
 	settingsCatalogListWidthRatio = float32(0.35)
 	SettingsNavItemHeight         = float32(40)
 	SettingsNavGroupHeight        = float32(28)
@@ -32,6 +56,11 @@ const (
 	SettingsSwitchOffTrackAlpha = uint8(120)
 )
 
+// SettingsFieldColumnsWidth is the space shared by a label and its controls.
+func SettingsFieldColumnsWidth(width float32) float32 {
+	return max(float32(0), width-2*SettingsFieldInset-SettingsLabelControlGap)
+}
+
 // SettingsPageFrameWidth is the page width that exactly fits the form column.
 func SettingsPageFrameWidth() float32 {
 	return SettingsPageFormMaxWidth + SettingsPageHorizontalInset*2
@@ -40,6 +69,11 @@ func SettingsPageFrameWidth() float32 {
 // SettingsRailWidth keeps the navigation column stable around the default window.
 func SettingsRailWidth(windowWidth float32) float32 {
 	return min(SettingsRailMaxWidth, max(SettingsRailMinWidth, windowWidth-SettingsPageFrameWidth()))
+}
+
+// SettingsCatalogContentSize excludes the frame shared by both catalog routes.
+func SettingsCatalogContentSize(width, height float32) (float32, float32) {
+	return max(float32(0), width-2*SettingsCatalogInset), max(float32(0), height-2*SettingsCatalogInset)
 }
 
 // SettingsCatalogListWidth sizes the shared plugin and theme catalog column.

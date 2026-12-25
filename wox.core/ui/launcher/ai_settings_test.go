@@ -10,9 +10,11 @@ import (
 	"wox/setting"
 	"wox/setting/definition"
 	woxcomponent "wox/ui/launcher/component"
+	launcherview "wox/ui/launcher/view"
+	woxui "wox/ui/runtime"
 )
 
-func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
+func TestAISettingsTableDefinitions(t *testing.T) {
 	form := newAISettingsForm(settingsData{})
 	if len(form.definitions) != 4 {
 		t.Fatalf("AI table count = %d, want 4", len(form.definitions))
@@ -22,7 +24,7 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 	if !providers.InlineTable || providers.SortColumnKey != "Name" {
 		t.Fatalf("provider table options = inline %v, sort %q; want inline and Name", providers.InlineTable, providers.SortColumnKey)
 	}
-	assertFormTableColumnWidths(t, providers.Columns[:5], []int{160, 120, 160, 0, 0})
+	assertFormTableColumnWidths(t, providers.Columns[:5], []int{230, 120, 160, 0, 0})
 	if format := providers.Columns[3]; format.Key != "APIFormat" || !format.HideInTable || len(format.SelectOptions) != 3 {
 		t.Fatalf("unexpected API format field %+v", format)
 	}
@@ -40,13 +42,13 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 	if !builtin.InlineTable || builtin.Key != "AIBuiltinTools" || builtin.SortColumnKey != "Name" {
 		t.Fatalf("builtin tools table = key %q inline %v sort %q", builtin.Key, builtin.InlineTable, builtin.SortColumnKey)
 	}
-	assertFormTableColumnWidths(t, builtin.Columns, []int{140, 0, 80})
+	assertFormTableColumnWidths(t, builtin.Columns, []int{230, 0, 90})
 
 	mcp := form.definitions[2].Value
 	if !mcp.InlineTable || mcp.SortColumnKey != "Name" {
 		t.Fatalf("MCP table options = inline %v, sort %q; want inline and Name", mcp.InlineTable, mcp.SortColumnKey)
 	}
-	assertFormTableColumnWidths(t, mcp.Columns, []int{100, 0, 80, 80, 100, 160, 160, 120})
+	assertFormTableColumnWidths(t, mcp.Columns, []int{230, 0, 80, 80, 100, 160, 160, 120})
 	if mcp.Columns[5].Key != "Args" || mcp.Columns[5].Type != "textList" {
 		t.Fatalf("MCP args column = %+v", mcp.Columns[5])
 	}
@@ -67,7 +69,56 @@ func TestNewAISettingsFormMatchesFlutterTableDefinitions(t *testing.T) {
 	if !skills.InlineTable || skills.SortColumnKey != "Name" || skills.MaxHeight != 360 {
 		t.Fatalf("skills table options = inline %v, sort %q, max height %d; want inline, Name, 360", skills.InlineTable, skills.SortColumnKey, skills.MaxHeight)
 	}
-	assertFormTableColumnWidths(t, skills.Columns[:3], []int{200, 100, 400})
+	assertFormTableColumnWidths(t, skills.Columns[:3], []int{230, 100, 0})
+}
+
+// TestAISettingsTablePresentation exercises the actual sorted rows and their original editor indices.
+func TestAISettingsTablePresentation(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+	form := newAISettingsForm(settingsData{})
+	applyAIProviderCatalogLocked(&form, []aiProviderInfo{{Name: "openai"}, {Name: "deepseek"}})
+	table := func(index int, raw string) launcherview.FormTableFieldProps {
+		definition := form.definitions[index]
+		form.values[definition.Value.Key] = raw
+		field := app.formTables.formTableFieldProps(snapshotFormFieldsLocked(&form), formFieldCallbacks{idPrefix: "ai-settings", imageScale: 1}, woxcomponent.ControlTheme{}, index, definition, 876, 0)
+		prepareAISettingsTable(&field)
+		return field
+	}
+
+	providers := table(0, `[{"Name":"openai","Host":"https://example.org"},{"Name":"deepseek","Alias":""}]`)
+	if len(providers.Columns) != 2 || providers.Columns[1].Key != "Host" || !providers.Columns[1].Secondary {
+		t.Fatalf("unexpected provider columns without aliases: %+v", providers.Columns)
+	}
+	if row := providers.Rows[1]; row.Index != 0 || row.Cells[0].Text != "OpenAI" || row.Cells[1].Text != "https://example.org" {
+		t.Fatalf("provider lost its source index or host: %+v", row)
+	}
+	providers = table(0, `[{"Name":"openai","Alias":"Work"},{"Name":"deepseek"}]`)
+	if len(providers.Columns) != 3 || providers.Columns[1].Key != "Alias" || providers.Rows[1].Cells[1].Text != "Work" {
+		t.Fatal("a configured alias must keep the column for all providers")
+	}
+
+	tools := table(1, `[{"Name":"read","Description":"Read a file","Enabled":true}]`)
+	if len(tools.Columns) != 3 || !tools.Columns[2].Centered || !tools.Columns[1].Secondary || tools.Rows[0].Cells[1].Text != "Read a file" {
+		t.Fatal("tools must retain their description and centered switch column")
+	}
+	mcp := table(2, `[{"Name":"docs","Tools":[],"Disabled":true}]`)
+	if mcp.Rows[0].Cells[1].Text != "0" || mcp.Rows[0].Status == "" {
+		t.Fatal("MCP tool count should be numeric under its translated heading and preserve disabled status")
+	}
+
+	description := strings.Repeat("long description ", 10) + "end"
+	skills := table(3, `[{"Name":"local","Source":"local"},{"Name":"builtin","Source":"builtin","Builtin":true,"Description":"`+description+`"}]`)
+	if len(skills.Columns) != 2 || skills.Columns[1].Key != "Description" || skills.Rows[0].Cells[1].Text != description {
+		t.Fatal("skill description must retain the full text for hover")
+	}
+	builtin, local := skills.Rows[0], skills.Rows[1]
+	if builtin.Cells[0].Tag != app.language.translate("i18n:ui_ai_skill_type_builtin") || builtin.Status != "" || !builtin.HideDeleteAction {
+		t.Fatalf("unexpected built-in skill presentation: %+v", builtin)
+	}
+	if local.Cells[0].Tag != app.language.translate("i18n:ui_ai_skill_type_local") || local.HideDeleteAction || local.Index != 0 {
+		t.Fatalf("local skill must retain its delete action and source index: %+v", local)
+	}
 }
 
 // TestInstalledAIProviderFields checks transport switching, credential validation, and persistence.
@@ -259,6 +310,9 @@ func TestApplyAIProviderCatalogLockedCarriesIcons(t *testing.T) {
 		byValue[option.Value] = option
 	}
 	openai := byValue["openai"]
+	if openai.Label != "OpenAI" {
+		t.Fatalf("provider label = %q, want OpenAI for the openai identifier", openai.Label)
+	}
 	if openai.Icon.ImageType != "url" || openai.Icon.ImageData != "https://example.com/openai.svg" {
 		t.Fatalf("openai option icon not carried: %+v", openai)
 	}

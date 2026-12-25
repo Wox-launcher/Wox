@@ -34,6 +34,10 @@ type FormTableColumn struct {
 	Label   string
 	Tooltip string
 	Width   float32
+	// Centered aligns the heading with short values or controls in this column.
+	Centered bool
+	// Secondary de-emphasizes supporting text while preserving disabled row styling.
+	Secondary bool
 }
 
 // FormTableCellIcon describes one image and its hover text in an icon collection.
@@ -50,8 +54,10 @@ type FormTableCell struct {
 	HotkeyLabels []string
 	HoldPrefix   string
 	Text         string
-	Tooltip      string
-	Icon         *woxui.Image
+	// Tag labels this value without marking the row as disabled.
+	Tag     string
+	Tooltip string
+	Icon    *woxui.Image
 	// ResolveIcon defers icon lookup until LazyList materializes a visible row.
 	ResolveIcon    func() *woxui.Image
 	IconSize       float32
@@ -61,6 +67,8 @@ type FormTableCell struct {
 
 // FormTableRowAction describes a table-specific icon action around the standard edit/clone/delete cluster.
 type FormTableRowAction struct {
+	// Button supplies a complete compact control for actions with their own confirmation or progress state.
+	Button  woxwidget.Widget
 	ID      string
 	Label   string
 	Icon    *woxui.Image
@@ -70,9 +78,10 @@ type FormTableRowAction struct {
 
 // FormTableRow keeps display ordering tied to the source row used by the editor.
 type FormTableRow struct {
-	Index    int
-	ReadOnly bool
-	Cells    []FormTableCell
+	Index            int
+	ReadOnly         bool
+	HideDeleteAction bool
+	Cells            []FormTableCell
 	// LeadingActions appear first in the operation column, before edit/clone/delete.
 	LeadingActions []FormTableRowAction
 	// TrailingActions appear after the standard mutating actions.
@@ -107,6 +116,7 @@ type FormTableFieldProps struct {
 	HideCloneAction bool
 	HideAddAction   bool
 	AddLabel        string
+	AddButtonWidth  float32 // Optional alignment with adjacent actions. Zero keeps the intrinsic width.
 	EditLabel       string
 	CloneLabel      string
 	DeleteLabel     string
@@ -160,11 +170,11 @@ type FormTableFieldProps struct {
 func FormTableFieldHeight(inlineTitle bool, description string, rowCount, maximumHeight int) float32 {
 	gridHeight := formTableGridHeight(rowCount, maximumHeight, woxcomponent.ControlTheme{})
 	if inlineTitle {
-		headerHeight := float32(30)
+		headerHeight := woxcomponent.SettingsControlHeight
 		if description != "" {
-			headerHeight = 54
+			headerHeight = 20 + woxcomponent.SettingsDescriptionGap + 2*16
 		}
-		return 6 + headerHeight + 8 + gridHeight + 10
+		return headerHeight + woxcomponent.SettingsContentGap + gridHeight + woxcomponent.SettingsBlockGap
 	}
 	descriptionHeight := float32(0)
 	if description != "" {
@@ -218,12 +228,13 @@ func formTableField(props FormTableFieldProps) woxwidget.Widget {
 			children = append(children, formTableSearchField(props, props.Width))
 		}
 		children = appendFormTableSurface(children, props, props.Width, gridHeight)
+		// Fixed-height grids in dialogs include the top inset in their measured height.
 		padding := woxwidget.Insets{Top: 6}
 		if props.Height <= 0 {
-			padding.Bottom = 10
+			padding = woxwidget.Insets{Bottom: props.Theme.Scaled(woxcomponent.SettingsBlockGap)}
 		}
 		return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: padding, Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical, Gap: 8, Children: children,
+			Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(woxcomponent.SettingsContentGap), Children: children,
 		}}
 	}
 
@@ -249,7 +260,7 @@ func formTableField(props FormTableFieldProps) woxwidget.Widget {
 		labelHeight = max(float32(0), props.Height-16)
 	}
 	label := formFieldLabel(props.Title, labelWidth, labelHeight, 6, props.Theme, props.HeaderWeight)
-	table := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: tableChildren}
+	table := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: tableChildren}
 	fieldChildren := []woxwidget.Widget{table}
 	if !props.ReadOnly || formTableSearchVisible(props) {
 		actions := woxwidget.Container{Width: fieldWidth, Height: 36, Child: woxwidget.Align{
@@ -260,7 +271,7 @@ func formTableField(props FormTableFieldProps) woxwidget.Widget {
 	field := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: fieldChildren}
 	padding := woxwidget.Insets{Top: 6}
 	if props.Height <= 0 {
-		padding.Bottom = 10
+		padding.Bottom = props.Theme.Scaled(woxcomponent.SettingsContentGap)
 	}
 	return woxwidget.Container{Width: props.Width, Height: props.Height, Padding: padding, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: labelGap, Children: []woxwidget.Widget{label, field}}}
 }
@@ -291,12 +302,16 @@ func formTableInlineHeader(props FormTableFieldProps, width float32) woxwidget.W
 		leftChildren = append(leftChildren, woxwidget.Constrained{MinHeight: props.Theme.Scaled(20), Child: title})
 	}
 	if props.Description != "" {
+		maxLines := 0
+		if props.Height > 0 {
+			maxLines = 2
+		}
 		leftChildren = append(leftChildren, woxwidget.TextBlock{
-			Value: props.Description, MaxLines: 2, MinLineHeight: props.Theme.Scaled(16),
+			Value: props.Description, MaxLines: maxLines, MinLineHeight: props.Theme.Scaled(16),
 			Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary,
 		})
 	}
-	children := []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.Container{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: leftChildren}}}}
+	children := []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.Container{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: leftChildren}}}}
 	gap := float32(0)
 	if hasActions {
 		gap = 16
@@ -306,7 +321,11 @@ func formTableInlineHeader(props FormTableFieldProps, width float32) woxwidget.W
 		// owns the standard control height.
 		children = append(children, formTableHeaderActions(props))
 	}
-	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: children}
+	alignment := woxwidget.CrossAxisStart
+	if props.Description == "" {
+		alignment = woxwidget.CrossAxisCenter
+	}
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: alignment, Children: children}
 }
 
 // formTableHeaderActions keeps specialized secondary actions aligned with the
@@ -370,7 +389,7 @@ func formTableSearchField(props FormTableFieldProps, width float32) woxwidget.Wi
 
 func formTableAddButton(props FormTableFieldProps) woxwidget.Widget {
 	return woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: props.ID + "-add", Label: props.AddLabel, Icon: props.AddIcon, IconSize: 15, IconGap: 5,
+		ID: props.ID + "-add", Width: props.AddButtonWidth, Label: props.AddLabel, Icon: props.AddIcon, IconSize: 15, IconGap: 5,
 		FontSize: woxcomponent.ButtonFontSize, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight),
 		Variant:  woxcomponent.ButtonSecondary,
 		Disabled: props.Invalid || props.Disabled, OnTap: props.OnAdd, Theme: props.Theme,
@@ -615,7 +634,7 @@ func formTableHeaderCell(props FormTableFieldProps, column FormTableColumn, widt
 	style := newTableSurfaceStyle(props.Theme)
 	contentWidth := max(float32(0), width-24)
 	label := woxwidget.TextBlock{
-		Value: column.Label, Width: contentWidth, Centered: index == len(props.Columns), MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, AlignmentY: 0.5,
+		Value: column.Label, Width: contentWidth, Centered: column.Centered || index == len(props.Columns), MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, AlignmentY: 0.5,
 		Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.TableHeaderFontSize), Weight: woxui.FontWeightRegular}, Color: style.headerText,
 	}
 
@@ -691,7 +710,10 @@ func formTableOperationActionCount(props FormTableFieldProps, row FormTableRow) 
 	if !props.HideCloneAction {
 		count++
 	}
-	return count + 1
+	if !row.HideDeleteAction {
+		count++
+	}
+	return count
 }
 
 // formTableMaxOperationActionCount sizes the column from the busiest row, including empty editable tables.
@@ -752,13 +774,15 @@ func formTableOperationCell(props FormTableFieldProps, row FormTableRow, width f
 				}
 			}))
 		}
-		actions = append(actions,
-			formTableDeleteButton(props, fmt.Sprintf("%s-row-%d-delete", props.ID, row.Index), props.DeleteLabel, props.ConfirmDeleteLabel, formTableActionIcon(props.DeleteIcon, props.DisabledDeleteIcon, disabled), disabled, func() {
-				if props.OnDeleteRow != nil {
-					props.OnDeleteRow(row.Index)
-				}
-			}),
-		)
+		if !row.HideDeleteAction {
+			actions = append(actions,
+				formTableDeleteButton(props, fmt.Sprintf("%s-row-%d-delete", props.ID, row.Index), props.DeleteLabel, props.ConfirmDeleteLabel, formTableActionIcon(props.DeleteIcon, props.DisabledDeleteIcon, disabled), disabled, func() {
+					if props.OnDeleteRow != nil {
+						props.OnDeleteRow(row.Index)
+					}
+				}),
+			)
+		}
 	}
 	for index, action := range row.TrailingActions {
 		actions = append(actions, formTableRowActionButton(props, row, action, index, "trailing"))
@@ -789,6 +813,9 @@ func formTableDeleteButton(props FormTableFieldProps, id, label, confirmLabel st
 
 // formTableRowActionButton renders one specialized leading or trailing table action.
 func formTableRowActionButton(props FormTableFieldProps, row FormTableRow, action FormTableRowAction, index int, kind string) woxwidget.Widget {
+	if action.Button != nil {
+		return action.Button
+	}
 	actionID := action.ID
 	if actionID == "" {
 		actionID = fmt.Sprintf("%s-%d", kind, index)
@@ -873,9 +900,20 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 		contentWidth = max(float32(0), contentWidth-20)
 	}
 	textColor := formTableRowTextColor(props, row)
-	showStatus := row.Status != "" && columnIndex == formTableRowStatusIndex(row)
+	column := FormTableColumn{}
+	if columnIndex < len(props.Columns) {
+		column = props.Columns[columnIndex]
+	}
+	if column.Secondary && row.Status == "" {
+		textColor = props.Theme.TextSecondary
+	}
+	tag := cell.Tag
+	if row.Status != "" && columnIndex == formTableRowStatusIndex(row) {
+		tag = row.Status
+	}
+	showTag := tag != ""
 	text := woxwidget.TextBlock{
-		Value: cell.Text, Width: contentWidth, MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, ShrinkWrap: cell.Tooltip != "" || showStatus, AlignmentY: 0.5,
+		Centered: column.Centered, Value: cell.Text, Width: contentWidth, MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, ShrinkWrap: cell.Tooltip != "" || showTag, AlignmentY: 0.5,
 		Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.TableBodyFontSize)}, Color: textColor,
 	}
 	var content woxwidget.Widget = text
@@ -890,7 +928,7 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 		theme := props.Theme
 		theme.Text = textColor
 		keys, keyWidth := woxcomponent.WoxSettingsHotkey(cell.HotkeyLabels, theme, props.Window)
-		if cell.HoldPrefix == "" && !showStatus && keyWidth <= contentWidth {
+		if cell.HoldPrefix == "" && !showTag && keyWidth <= contentWidth {
 			content = keys
 		} else {
 			text.Value = strings.TrimSpace(cell.HoldPrefix + " " + woxcomponent.HotkeyDisplayText(cell.HotkeyLabels))
@@ -907,16 +945,21 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 		}
 		children := []woxwidget.Widget{woxwidget.Image{Source: cellIcon, Width: iconSize, Height: iconSize}}
 		if cell.Text != "" {
-			children = append(children, woxwidget.TextBlock{Value: cell.Text, Width: max(float32(0), contentWidth-iconSize-8), MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, ShrinkWrap: cell.Tooltip != "" || showStatus, AlignmentY: 0.5, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.TableBodyFontSize)}, Color: textColor})
+			children = append(children, woxwidget.TextBlock{Value: cell.Text, Width: max(float32(0), contentWidth-iconSize-8), MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, ShrinkWrap: cell.Tooltip != "" || showTag, AlignmentY: 0.5, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.TableBodyFontSize)}, Color: textColor})
 		}
 		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
 	}
-	if showStatus {
+	if (column.Secondary || cell.Tag != "") && cell.Text != "" && cell.Tooltip == "" && cell.Child == nil {
+		content = woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+			Key: woxwidget.Key(fmt.Sprintf("%s-row-%d-cell-%d-full", props.ID, rowIndex, columnIndex)), Message: cell.Text, OnlyWhenTruncated: true, Theme: props.Theme, Child: content,
+		})
+	}
+	if showTag {
 		// Flexible keeps the tag immediately after the name. Expanded would
 		// consume leftover cell width and pin the tag to the trailing edge.
 		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxwidget.Flexible{Child: content},
-			formTableStatusLabel(row.Status, props.Theme),
+			formTableStatusLabel(tag, props.Theme),
 		}}
 	}
 	if cell.Tooltip != "" && props.InfoIcon != nil {
@@ -936,6 +979,9 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 	if strings.TrimSpace(value) == "" {
 		value = cell.Text
 	}
+	if cell.Tag != "" {
+		value += " " + cell.Tag
+	}
 	content = woxwidget.Semantics{
 		AutomationID: fmt.Sprintf("%s-row-%d-cell-%d", props.ID, rowIndex, columnIndex),
 		Role:         woxui.AccessibilityRoleText,
@@ -943,10 +989,14 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 		Value:        value,
 		Child:        content,
 	}
+	horizontal := float32(0)
+	if column.Centered {
+		horizontal = 0.5
+	}
 	// Clip the cell, then center inside it. A full-height Clip as Align's
 	// child has the same size as the slot, so Vertical: 0.5 cannot move text.
 	return tableSurfaceCell(width, style.rowHeight, style, !lastRow, woxwidget.Insets{Left: 12, Right: 12}, woxwidget.Clip{
-		Width: contentWidth, Height: style.rowHeight, Child: woxwidget.Align{Width: contentWidth, Height: style.rowHeight, Vertical: 0.5, Child: content},
+		Width: contentWidth, Height: style.rowHeight, Child: woxwidget.Align{Width: contentWidth, Height: style.rowHeight, Horizontal: horizontal, Vertical: 0.5, Child: content},
 	})
 }
 

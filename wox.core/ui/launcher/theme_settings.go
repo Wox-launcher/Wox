@@ -7,6 +7,7 @@ import (
 	"time"
 	"wox/util/diagnostic"
 
+	"wox/common/icons"
 	"wox/network"
 	"wox/setting"
 	"wox/ui/contract"
@@ -41,29 +42,70 @@ func (c *themeSettingsController) buildThemeCatalog(snapshot settingsSnapshot, w
 	return launcherview.ThemeSettingsView(c.themeCatalogProps(snapshot, width, height, imageScale))
 }
 
+// The catalog and its overlay share the same immutable installed themes while the editor is open.
+type themePickerCatalog struct {
+	source          *themeSettingsTheme
+	count, selected int
+	active, query   string
+	items, choices  []launcherview.ThemeCatalogItem
+	detail          *launcherview.ThemeCatalogItem
+}
+
+// themeCatalogRows resolves palettes once, keeping picker choices independent of the catalog search.
+func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, width float32) ([]launcherview.ThemeCatalogItem, []launcherview.ThemeCatalogItem, *launcherview.ThemeCatalogItem) {
+	tab := snapshot.theme
+	query := strings.ToLower(strings.TrimSpace(tab.ThemeSearch.Text))
+	editing := tab.ThemesMode == "installed" && tab.AutoEditor != nil && len(tab.Themes) > 0
+	if cached := c.pickerCatalog; editing && cached != nil && cached.source == &tab.Themes[0] &&
+		cached.count == len(tab.Themes) && cached.selected == tab.ThemeSelected && cached.active == snapshot.general.Data.ThemeID && cached.query == query {
+		return cached.items, cached.choices, cached.detail
+	}
+	c.pickerCatalog = nil
+	items := make([]launcherview.ThemeCatalogItem, 0, len(tab.Themes))
+	var choices []launcherview.ThemeCatalogItem
+	if editing {
+		choices = make([]launcherview.ThemeCatalogItem, 0, len(tab.Themes))
+	}
+	var detail *launcherview.ThemeCatalogItem
+	for i := range tab.Themes {
+		theme := &tab.Themes[i]
+		match := query == "" || strings.Contains(strings.ToLower(theme.Name), query)
+		eligible := editing && !theme.IsAuto
+		if !match && !eligible && i != tab.ThemeSelected {
+			continue
+		}
+		item := themeCatalogItem(*theme, i, snapshot)
+		if match {
+			items = append(items, item)
+		}
+		if eligible {
+			choices = append(choices, item)
+		}
+		if i == tab.ThemeSelected {
+			selected := item
+			detail = &selected
+			if tab.ThemesMode == "store" {
+				c.loadThemeScreenshot(detail, *theme, width)
+			}
+		}
+	}
+	if editing {
+		c.pickerCatalog = &themePickerCatalog{
+			source: &tab.Themes[0], count: len(tab.Themes), selected: tab.ThemeSelected, active: snapshot.general.Data.ThemeID, query: query,
+			items: items, choices: choices, detail: detail,
+		}
+	}
+	return items, choices, detail
+}
+
 // themeCatalogProps maps the current theme snapshot into the catalog view model.
 func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, width, height, imageScale float32) launcherview.ThemeSettingsProps {
 	themeSnap := snapshot.theme
-	filtered := filterThemes(themeSnap.Themes, themeSnap.ThemeSearch.Text)
-	items := make([]launcherview.ThemeCatalogItem, 0, len(filtered))
-	for _, entry := range filtered {
-		items = append(items, themeCatalogItem(entry.theme, entry.index, snapshot))
-	}
-	var detail *launcherview.ThemeCatalogItem
-	if themeSnap.ThemeSelected >= 0 && themeSnap.ThemeSelected < len(themeSnap.Themes) {
-		item := c.presentThemeCatalogItem(themeSnap.Themes[themeSnap.ThemeSelected], themeSnap.ThemeSelected, snapshot, width)
-		detail = &item
-	}
+	items, choices, detail := c.themeCatalogRows(snapshot, width)
 	iconTint := snapshot.palette.Text
 	searchActionTint := snapshot.palette.Text
 	selectedIconTint := snapshot.palette.SelectionText
 	installedTint := woxui.Color{R: 56, G: 176, B: 92, A: 255}
-	previewTexts := make([]string, 5)
-	previewSubtitles := make([]string, 5)
-	for index := range previewTexts {
-		previewTexts[index] = c.language.translate(fmt.Sprintf("i18n:ui_theme_preview_text_%d", index+1))
-		previewSubtitles[index] = strings.ReplaceAll(c.language.translate("i18n:ui_theme_preview_subtitle"), "{index}", fmt.Sprintf("%d", index+1))
-	}
 	props := launcherview.ThemeSettingsProps{
 		Width: width, Height: height, Theme: snapshot.palette, Mode: themeSnap.ThemesMode,
 		Error: themeSnap.ThemesError, Operation: themeSnap.ThemeOperation, UninstallArmed: themeSnap.ThemeUninstallArmed, Items: items, Detail: detail,
@@ -71,11 +113,13 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		LocateLabel: c.language.translate("i18n:ui_setting_theme_locate_current"),
 		EmptyLabel:  c.language.translate("i18n:ui_setting_theme_empty_data"), WebsiteLabel: c.language.translate("i18n:ui_setting_theme_website"), InstallLabel: c.language.translate("i18n:ui_setting_theme_install"),
 		ApplyLabel: c.language.translate("i18n:ui_setting_theme_apply"), AppliedLabel: c.language.translate("i18n:ui_setting_theme_applied"), UninstallLabel: c.language.translate("i18n:ui_setting_theme_uninstall"), UpdateLabel: c.language.translate("i18n:ui_update"),
-		PreviewLabel: c.language.translate("i18n:ui_setting_theme_preview"), DescriptionLabel: c.language.translate("i18n:ui_setting_theme_description"), SystemLabel: c.language.translate("i18n:ui_setting_theme_system_tag"),
-		ImageLabel: c.language.translate("i18n:ui_setting_theme_image_tag"), ImageMemoryLabel: c.language.translate("i18n:ui_setting_theme_image_memory"),
-		PreviewTitle: c.language.translate("i18n:ui_theme_preview_title"), PreviewTexts: previewTexts,
-		PreviewSubtitles: previewSubtitles, PreviewOpenLabel: c.language.translate("i18n:ui_theme_preview_open"),
-		PreviewMoreLabel: c.language.translate("i18n:toolbar_more_actions"), ActiveDetailTab: themeSnap.ThemeDetailTab, Window: c.settings.settingsNativeWindow(),
+		PreviewLabel: c.language.translate("i18n:ui_setting_theme_preview"), DescriptionLabel: c.language.translate("i18n:ui_setting_theme_description"), SystemLabel: c.language.translate("i18n:ui_setting_theme_system_tooltip"),
+		ImageThemeIcon:        c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeImage)), physicalImageSize(16, imageScale), snapshot.palette.Background),
+		ConfirmUninstallLabel: c.language.translate("i18n:ui_setting_theme_confirm_uninstall"),
+		ImageMemoryLabel:      c.language.translate("i18n:ui_setting_theme_image_memory"),
+		PreviewTitle:          c.language.translate("i18n:ui_theme_preview_title"),
+		PreviewOpenLabel:      c.language.translate("i18n:ui_theme_preview_open"),
+		PreviewMoreLabel:      c.language.translate("i18n:toolbar_more_actions"), ActiveDetailTab: themeSnap.ThemeDetailTab, Window: c.settings.settingsNativeWindow(),
 		LocateIcon: c.imageForTint(settingControlIconSource("locate"), &searchActionTint, physicalImageSize(18, imageScale)),
 		Wallpaper:  themeSnap.ThemeWallpaperImage, WallpaperBlurred: themeSnap.ThemeWallpaperBlurred,
 		ExternalIcon: c.imageForTint(settingControlIconSource("external"), &iconTint, physicalImageSize(13, imageScale)), InstalledIcon: c.imageForTint(settingControlIconSource("check-circle"), &installedTint, physicalImageSize(20, imageScale)),
@@ -91,13 +135,27 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		ModifyAutoLabel: c.language.translate("i18n:ui_setting_theme_auto_modify"), AutoNamePlaceholder: c.language.translate("i18n:ui_setting_theme_auto_name"),
 		SaveAutoLabel: c.language.translate("i18n:ui_save"), CancelAutoLabel: c.language.translate("i18n:ui_cancel"),
 		PickLightTitle: c.language.translate("i18n:ui_setting_theme_auto_pick_light"), PickDarkTitle: c.language.translate("i18n:ui_setting_theme_auto_pick_dark"),
-		AutoPickerThemes: themeAutoPickerItems(snapshot.theme.Themes, snapshot),
+		AutoPickerThemes: choices,
 		OnCreateAuto:     c.openNewAutoThemeEditor, OnEditAuto: c.openSelectedAutoThemeEditor,
 		OnCancelAuto: c.closeAutoThemeEditor, OnSaveAuto: c.saveAutoThemeEditor,
 		OnAutoNameChanged: func(value string) { _ = c.setAutoThemeName(value) }, OnSetAutoName: c.setAutoThemeName, OnAutoNameFocusChange: c.setAutoThemeNameFocused,
 		OnAutoEditSlot: c.openAutoThemePicker, OnAutoPickTheme: c.pickAutoThemeEndpoint, OnCancelAutoPicker: c.closeAutoThemePicker,
 	}
+	if themeSnap.ThemesMode == "installed" {
+		props.SystemIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSystem)), physicalImageSize(16, imageScale), snapshot.palette.Background)
+		if detail != nil || themeSnap.AutoEditor != nil {
+			props.PreviewResults = c.themePreviewResults(imageScale, snapshot.palette.Background)
+		}
+	}
 	if editor := themeSnap.AutoEditor; editor != nil {
+		props.PickerSearchHint = fmt.Sprintf(c.language.translate("i18n:ui_setting_theme_search_placeholder"), len(choices))
+		props.PickerEmptyLabel = c.language.translate("i18n:ui_no_matches")
+		switch editor.PickerSlot {
+		case "light":
+			props.PickerCurrentLabel = c.language.translate("i18n:ui_setting_theme_auto_current_light")
+		case "dark":
+			props.PickerCurrentLabel = c.language.translate("i18n:ui_setting_theme_auto_current_dark")
+		}
 		props.AutoEditor = &launcherview.AutoThemeEditorState{
 			Active: editor.Active, Overwrite: editor.Overwrite, Name: editor.Name, NameFocused: editor.NameFocused,
 			LightThemeID: editor.LightThemeID, DarkThemeID: editor.DarkThemeID, HoverSlot: editor.HoverSlot, PickerSlot: editor.PickerSlot,
@@ -110,9 +168,23 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		props.Message = themeSnap.ThemesError
 		props.MessageError = true
 	} else {
-		c.applyThemeCatalogEmptyState(&props, themeSnap, filtered, searchActionTint, imageScale)
+		c.applyThemeCatalogEmptyState(&props, themeSnap, searchActionTint, imageScale)
 	}
 	return props
+}
+
+// themePreviewResults uses static catalog artwork and examples without querying the user's apps or files.
+func (c *themeSettingsController) themePreviewResults(scale float32, background woxui.Color) []component.LauncherDemoResult {
+	icon := func(name string) *woxui.Image {
+		return c.imageForSurface(fromCoreImage(icons.Get(name)), physicalImageSize(28, scale), background)
+	}
+	tr := c.language.translate
+	return []component.LauncherDemoResult{
+		{Title: tr("i18n:ui_theme_preview_editor"), Subtitle: tr("i18n:ui_theme_preview_application"), Icon: icon(icons.BrandVSCode)},
+		{Title: tr("i18n:ui_theme_preview_downloads"), Subtitle: tr("i18n:ui_theme_preview_downloads_path"), Icon: icon(icons.ResultDownloads), Selected: true},
+		{Title: tr("i18n:ui_theme_preview_search"), Subtitle: tr("i18n:ui_theme_preview_web_search"), Icon: icon(icons.BrandGoogle)},
+		{Title: tr("i18n:ui_theme_preview_expression"), Subtitle: tr("i18n:ui_theme_preview_answer"), Icon: icon(icons.PluginCalculator)},
+	}
 }
 
 // buildAutoThemeEditorOverlay hosts the Auto editor on the settings window overlay.
@@ -123,8 +195,8 @@ func (c *themeSettingsController) buildAutoThemeEditorOverlay(snapshot settingsS
 	return launcherview.ThemeAutoEditorOverlay(props)
 }
 
-func (c *themeSettingsController) applyThemeCatalogEmptyState(props *launcherview.ThemeSettingsProps, themeSnap themeSettingsSnapshot, filtered []filteredTheme, iconTint woxui.Color, imageScale float32) {
-	if len(filtered) > 0 {
+func (c *themeSettingsController) applyThemeCatalogEmptyState(props *launcherview.ThemeSettingsProps, themeSnap themeSettingsSnapshot, iconTint woxui.Color, imageScale float32) {
+	if len(props.Items) > 0 {
 		return
 	}
 	emptyIconTint := iconTint
@@ -173,18 +245,16 @@ func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settin
 	}
 }
 
-// presentThemeCatalogItem adds store icon and screenshot images. Installed themes keep the live swatch.
-func (c *themeSettingsController) presentThemeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settingsSnapshot, width float32) launcherview.ThemeCatalogItem {
-	item := themeCatalogItem(theme, sourceIndex, snapshot)
-	if snapshot.theme.ThemesMode != "store" || len(theme.ScreenshotURLs) == 0 || network.IsOffline() {
-		return item
+// loadThemeScreenshot attaches store-only artwork without modifying the list row.
+func (c *themeSettingsController) loadThemeScreenshot(item *launcherview.ThemeCatalogItem, theme themeSettingsTheme, width float32) {
+	if len(theme.ScreenshotURLs) == 0 || network.IsOffline() {
+		return
 	}
 	source := woxImage{ImageType: "url", ImageData: theme.ScreenshotURLs[0]}
 	requestSize := int(min(float32(2048), max(float32(512), width*2)))
 	item.Screenshot = c.imageForSurface(source, requestSize, settingsPalette().Background)
 	item.ScreenshotLoading = item.Screenshot == nil
 	item.OnScreenshot = func() { c.openPreviewImage(source) }
-	return item
 }
 
 // themeVariantPreview resolves an AUTO endpoint and keeps Flutter's readable fallback when it is unavailable.
@@ -544,17 +614,6 @@ func (c *themeSettingsController) onThemeSettingsKey(event woxui.KeyEvent) bool 
 	return true
 }
 
-func themeAutoPickerItems(themes []themeSettingsTheme, snapshot settingsSnapshot) []launcherview.ThemeCatalogItem {
-	items := make([]launcherview.ThemeCatalogItem, 0, len(themes))
-	for index, theme := range themes {
-		if theme.IsAuto {
-			continue
-		}
-		items = append(items, themeCatalogItem(theme, index, snapshot))
-	}
-	return items
-}
-
 func (c *themeSettingsController) openNewAutoThemeEditor() {
 	c.openAutoThemeEditor(autoThemeEditorState{
 		active: true, nameEditor: woxui.NewTextEditor(c.language.translate("i18n:ui_setting_theme_auto_default_name")),
@@ -661,6 +720,10 @@ func (c *themeSettingsController) closeAutoThemePicker() {
 	if editor == nil || !editor.active {
 		return
 	}
+	// Dismissing the picker under the pointer can skip the icon's hover exit.
+	if c.setSettingChoiceTooltip != nil {
+		c.setSettingChoiceTooltip(false, "", woxui.Rect{})
+	}
 	editor.pickerSlot = ""
 	c.settings.invalidateSettingsWindow()
 }
@@ -675,9 +738,8 @@ func (c *themeSettingsController) pickAutoThemeEndpoint(themeID string) {
 	} else {
 		editor.lightThemeID = themeID
 	}
-	editor.pickerSlot = ""
 	editor.error = ""
-	c.settings.invalidateSettingsWindow()
+	c.closeAutoThemePicker()
 }
 
 func (c *themeSettingsController) saveAutoThemeEditor() {

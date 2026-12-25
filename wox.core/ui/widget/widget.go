@@ -288,10 +288,12 @@ type Container struct {
 	Child            Widget
 }
 
-// Align positions one child inside a fixed box using normalized axis factors.
+// Align positions one child using normalized axis factors.
 type Align struct {
-	Width      float32
-	Height     float32
+	Width  float32
+	Height float32
+	// MinHeight without Height lets scroll content grow beyond a short viewport.
+	MinHeight  float32
 	Horizontal float32
 	Vertical   float32
 	Child      Widget
@@ -325,11 +327,19 @@ func (w Align) layout(ctx context, available constraints) *node {
 	}
 	width = available.constrainWidth(width)
 	height = available.constrainHeight(height)
+	var child *node
+	var childHeight float32
+	if w.Child != nil {
+		child = w.Child.layout(ctx, constraints{width: width, height: height})
+		childHeight = child.bounds.Height
+	}
+	if w.Height == 0 && w.MinHeight > 0 {
+		height = available.constrainHeight(max(w.MinHeight, childHeight))
+	}
 	result := &node{bounds: woxui.Rect{Width: width, Height: height}}
-	if w.Child == nil {
+	if child == nil {
 		return result
 	}
-	child := w.Child.layout(ctx, constraints{width: width, height: height})
 	horizontal := min(max(float32(0), w.Horizontal), float32(1))
 	vertical := min(max(float32(0), w.Vertical), float32(1))
 	child.place(max(float32(0), width-child.bounds.Width)*horizontal, max(float32(0), height-child.bounds.Height)*vertical)
@@ -1255,9 +1265,11 @@ func flexChildOffset(child *node, axis Axis, crossExtent float32, alignment Cros
 
 // Wrap lays children horizontally and starts a new run when width is exhausted.
 type Wrap struct {
-	Gap      float32
-	RunGap   float32
-	Children []Widget
+	Gap    float32
+	RunGap float32
+	// CenterRuns centers each row within the widest row of the wrap.
+	CenterRuns bool
+	Children   []Widget
 }
 
 // Grid lays children into equal-width columns and rows measured from their tallest cells.
@@ -1370,6 +1382,20 @@ func (w Wrap) layout(ctx context, available constraints) *node {
 		result.children = append(result.children, child)
 	}
 	result.bounds.Height = y + runHeight
+	if w.CenterRuns && y > 0 {
+		for start := 0; start < len(result.children); {
+			end := start + 1
+			for end < len(result.children) && result.children[end].bounds.Y == result.children[start].bounds.Y {
+				end++
+			}
+			last := result.children[end-1].bounds
+			offset := (result.bounds.Width - last.X - last.Width) / 2
+			for _, child := range result.children[start:end] {
+				child.place(offset, 0)
+			}
+			start = end
+		}
+	}
 	recordLayoutOverflow(ctx, "wrap", Vertical, result.bounds.Height, available.height)
 	return available.constrainNode(result)
 }

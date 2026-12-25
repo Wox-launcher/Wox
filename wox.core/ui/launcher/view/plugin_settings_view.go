@@ -1,6 +1,7 @@
 package view
 
 import (
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -18,14 +19,10 @@ type PluginSettingsPageProps struct {
 
 // PluginSettingsPage builds the split plugin management route.
 func PluginSettingsPage(props PluginSettingsPageProps) woxwidget.Widget {
-	innerHeight := max(float32(0), props.Height-40)
-	content := woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(20), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: props.List.Width, Height: innerHeight, Child: PluginList(props.List)},
-		woxwidget.Container{Width: 10, Height: innerHeight},
-		woxwidget.Container{Width: 1, Height: innerHeight, Color: props.Theme.Border},
-		woxwidget.Container{Width: 10, Height: innerHeight},
-		woxwidget.Container{Width: props.Detail.Width, Height: innerHeight, Child: PluginDetail(props.Detail)},
-	}}}
+	_, innerHeight := woxcomponent.SettingsCatalogContentSize(props.Width, props.Height)
+	list := woxwidget.Container{Width: props.List.Width, Height: innerHeight, Child: PluginList(props.List)}
+	detail := woxwidget.Container{Width: props.Detail.Width, Height: innerHeight, Child: PluginDetail(props.Detail)}
+	content := woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(woxcomponent.SettingsCatalogInset), Child: settingsCatalogSplit(list, detail, innerHeight, props.Theme)}
 	if props.FilterPanel == nil {
 		return content
 	}
@@ -37,7 +34,7 @@ func PluginSettingsPage(props PluginSettingsPageProps) woxwidget.Widget {
 	panelProps.Width = panelWidth
 	children = append(children,
 		woxwidget.StackChild{Child: woxwidget.Gesture{ID: "plugin-filter-dismiss", OnTap: props.FilterPanel.OnDismiss, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}},
-		woxwidget.StackChild{Left: panelLeft, Top: 64, Child: PluginFilterPanel(panelProps)},
+		woxwidget.StackChild{Left: panelLeft, Top: woxcomponent.SettingsCatalogInset + woxcomponent.SettingsSearchHeight + 4, Child: PluginFilterPanel(panelProps)},
 	)
 	return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: children}
 }
@@ -46,7 +43,7 @@ func PluginSettingsPage(props PluginSettingsPageProps) woxwidget.Widget {
 // anchorFromRight is the action's left edge measured from the list's right edge. The panel shifts left when
 // the fitted width falls below minimumWidth.
 func pluginCatalogPopoverFrame(pageWidth, listWidth, anchorFromRight, requestedWidth, minimumWidth float32) (left, width float32) {
-	left = 20 + max(float32(0), listWidth-anchorFromRight)
+	left = woxcomponent.SettingsCatalogInset + max(float32(0), listWidth-anchorFromRight)
 	width = min(requestedWidth, max(float32(0), pageWidth-left-12))
 	if width < minimumWidth {
 		width = min(requestedWidth, max(float32(0), pageWidth-24))
@@ -136,8 +133,8 @@ func PluginList(props PluginListProps) woxwidget.Widget {
 		}}
 	}
 
-	const headerHeight = float32(62)
-	viewportHeight := max(float32(0), props.Height-headerHeight)
+	searchGap := props.Theme.Scaled(woxcomponent.SettingsBlockGap)
+	viewportHeight := max(float32(0), props.Height-woxcomponent.SettingsSearchHeight-searchGap)
 	entries := props.Entries
 
 	var list woxwidget.Widget
@@ -168,23 +165,21 @@ func PluginList(props PluginListProps) woxwidget.Widget {
 		})
 	}
 	searchFieldWidth := max(float32(80), props.Width)
-	searchTheme := props.Theme
-	// Catalog search chrome sits with plugin titles. Keep the placeholder and field
-	// outline on Text so TextSecondary cannot restyle this box.
-	searchTheme.TextSecondary = props.Theme.Text
+
 	actions := []woxcomponent.SearchFieldAction{{
 		ID: "plugin-filter", Label: props.FilterLabel, Icon: props.FilterIcon, Active: props.FilterActive, OnTap: props.OnFilter,
 	}}
 	searchField := woxcomponent.WoxSearchField(woxcomponent.SearchFieldProps{
-		ID: "plugin-search", Label: props.Placeholder, Width: searchFieldWidth, Value: props.Search.Text, Focused: props.Focused, Autofocus: props.Focused,
+		SearchIcon: woxcomponent.IconImage(icons.ControlSearch, 18, props.Theme.TextSecondary),
+		ID:         "plugin-search", Label: props.Placeholder, Width: searchFieldWidth, Value: props.Search.Text, Focused: props.Focused, Autofocus: props.Focused,
 		Actions: actions,
-		Window:  props.Window, Theme: searchTheme, OnClear: props.OnClear, OnKey: props.OnSearchKey,
+		Window:  props.Window, Theme: props.Theme, OnClear: props.OnClear, OnKey: props.OnSearchKey,
 		OnFocusChange: props.OnSearchFocusChange, OnChanged: props.OnSearchChanged, OnSetValue: props.OnSetSearchValue,
 	})
-	return woxwidget.Container{Width: props.Width, Height: props.Height, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 20, Children: []woxwidget.Widget{searchField, list}}}
+	return woxwidget.Container{Width: props.Width, Height: props.Height, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: searchGap, Children: []woxwidget.Widget{searchField, list}}}
 }
 
-const pluginListRowHeight = float32(62)
+const pluginListRowHeight = woxcomponent.SettingsCatalogRowHeight
 
 // pluginListSectionTrail is the space under a catalog group title before its first plugin.
 const pluginListSectionTrail = float32(12)
@@ -286,7 +281,7 @@ func pluginListRowTextColors(item PluginListItem, theme woxcomponent.ControlThem
 		return theme.TextSecondary, theme.TextSecondary
 	}
 	if item.Selected {
-		return theme.SelectionText, theme.SelectionText
+		return theme.SelectionText, theme.TextSecondary
 	}
 	return theme.Text, theme.TextSecondary
 }
@@ -294,7 +289,7 @@ func pluginListRowTextColors(item PluginListItem, theme woxcomponent.ControlThem
 // pluginListMetadata reserves the store statistic before fitting the version and author text.
 func pluginListMetadata(item PluginListItem, style woxui.TextStyle, color woxui.Color) woxwidget.Widget {
 	if item.SortMetric == "" {
-		return woxwidget.Text{Value: item.Status, Style: style, Color: color}
+		return woxwidget.TextBlock{Value: item.Status, Style: style, Color: color, MaxLines: 1, HardEllipsis: true}
 	}
 	metric := woxwidget.Text{Value: item.SortMetric, Style: style, Color: color}
 	if item.Status == "" {
@@ -326,66 +321,34 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 	if iconImage == nil && props.ResolveIcon != nil {
 		iconImage = props.ResolveIcon(item.ID)
 	}
-	var icon woxwidget.Widget = woxwidget.Container{Width: PluginListIconSize, Height: PluginListIconSize, Radius: 7, Color: item.FallbackColor}
-	if iconImage != nil {
-		icon = woxwidget.Image{Source: iconImage, Width: PluginListIconSize, Height: PluginListIconSize, Fit: woxwidget.ImageFitContain}
-	}
-	rowChildren := []woxwidget.Widget{icon,
-		// Preserve horizontal clipping while letting both measured lines fit at larger interface sizes.
-		woxwidget.Expanded{Child: woxwidget.Clip{SizeToChild: true, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 3, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(15)}, Color: titleColor},
-			pluginListMetadata(item, woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, subtitleColor),
-		}}}},
-	}
+	icon := pluginCatalogIcon(iconImage, PluginListIconSize, item.FallbackColor, props.Theme)
+	metadata := pluginListMetadata(item, woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, subtitleColor)
+	var badge woxwidget.Widget
 	if item.Badge != "" {
-		// Keep the System badge on secondary text so a selected row cannot invert it.
-		badge := woxcomponent.WoxTag(item.Badge, props.Theme.TextSecondary, props.Theme)
-		rowChildren = append(rowChildren, badge)
+		badge = woxcomponent.WoxTag(item.Badge, props.Theme.TextSecondary, props.Theme)
 	}
+	var indicators []woxwidget.Widget
 	if item.ShowWidgetsIcon && props.WidgetsIcon != nil {
-		rowChildren = append(rowChildren, woxwidget.Gesture{
-			ID:        "plugin-list-widgets-" + item.ID,
-			OnHoverAt: props.OnWidgetsHover,
-			Child: woxwidget.Align{
-				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
-				Child: woxwidget.Image{Source: props.WidgetsIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
-			},
-		})
+		indicators = append(indicators, catalogStatusHint("plugin-list-widgets-"+item.ID, props.WidgetsIcon, props.OnWidgetsHover))
 	}
 	if item.ShowSandboxedIcon && props.SandboxedIcon != nil {
-		rowChildren = append(rowChildren, woxwidget.Gesture{
-			ID:        "plugin-list-sandboxed-" + item.ID,
-			OnHoverAt: props.OnSandboxedHover,
-			Child: woxwidget.Align{
-				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
-				Child: woxwidget.Image{Source: props.SandboxedIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
-			},
-		})
+		indicators = append(indicators, catalogStatusHint("plugin-list-sandboxed-"+item.ID, props.SandboxedIcon, props.OnSandboxedHover))
 	}
 	// System plugins use the same trailing icon slot as sandboxed plugins instead of a text tag.
 	if item.ShowSystemIcon && props.SystemIcon != nil {
-		rowChildren = append(rowChildren, woxwidget.Gesture{
-			ID:        "plugin-list-system-" + item.ID,
-			OnHoverAt: props.OnSystemHover,
-			Child: woxwidget.Align{
-				Width: 20, Height: 44, Horizontal: 0.5, Vertical: 0.5,
-				Child: woxwidget.Image{Source: props.SystemIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
-			},
-		})
+		indicators = append(indicators, catalogStatusHint("plugin-list-system-"+item.ID, props.SystemIcon, props.OnSystemHover))
 	}
 	if item.ShowInstalledIcon {
 		installedIcon := props.InstalledIcon
 		if item.Selected {
 			installedIcon = props.InstalledSelectedIcon
 		}
-		rowChildren = append(rowChildren, woxwidget.Align{Width: 26, Height: 44, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Image{Source: installedIcon, Width: 20, Height: 20}})
+		indicators = append(indicators, catalogStatusIcon(installedIcon, 17))
 	}
-	radius := float32(4)
-	return woxcomponent.WoxListItem(woxcomponent.ListItemProps{
-		ID: "plugin-list-" + item.ID, Label: item.Name, Width: props.Width, Height: rowHeight, Radius: &radius,
+	return catalogListRow(woxcomponent.ListItemProps{
+		ID: "plugin-list-" + item.ID, Label: item.Name, Width: props.Width, Height: rowHeight,
 		Background: &background, BorderColor: border, BorderWidth: 1, Selected: item.Selected, OnTap: item.OnSelect, Theme: props.Theme,
-		Padding: woxwidget.Insets{Left: 6, Right: 6}, Child: woxwidget.Align{Height: rowHeight, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren}},
-	})
+	}, icon, titleColor, metadata, badge, indicators)
 }
 
 // PluginFilterField describes one exclusive catalog filter dropdown.
@@ -548,37 +511,39 @@ type PluginEditorProps struct {
 
 // PluginStoreDetailProps contains the store-only plugin detail page.
 type PluginStoreDetailProps struct {
-	Name              string
-	Version           string
-	Author            string
-	DisabledLabel     string
-	Description       string
-	Runtime           string
-	SandboxedLabel    string
-	SandboxedIcon     *woxui.Image
-	OnSandboxedHover  func(bool, woxui.Rect)
-	WidgetsIcon       *woxui.Image
-	OnWidgetsHover    func(bool, woxui.Rect)
-	Statistics        []PluginHeaderStatistic
-	WebsiteLabel      string
-	WebsiteChipLabel  string
-	Icon              *woxui.Image
-	ExternalIcon      *woxui.Image
-	OnRuntimeHover    func(bool, woxui.Rect)
-	RuntimeIcon       *woxui.Image
-	WebsiteIcon       *woxui.Image
-	FallbackColor     woxui.Color
-	Management        []PluginAction
-	ScrollID          string
-	Keywords          *PluginFormProps
-	Commands          *PluginFormProps
-	Widgets           *PluginFormProps
-	Metadata          *PluginMetadataProps
-	Screenshot        *woxui.Image
-	ScreenshotLoading bool
-	Error             string
-	OnWebsite         func()
-	OnScreenshot      func()
+	Name                  string
+	Version               string
+	Author                string
+	DisabledLabel         string
+	Description           string
+	Runtime               string
+	SandboxedLabel        string
+	UnsandboxedLabel      string
+	SandboxedIcon         *woxui.Image
+	OnSandboxedHover      func(bool, woxui.Rect)
+	WidgetsIcon           *woxui.Image
+	OnWidgetsHover        func(bool, woxui.Rect)
+	Statistics            []PluginHeaderStatistic
+	WebsiteLabel          string
+	WebsiteChipLabel      string
+	Icon                  *woxui.Image
+	ExternalIcon          *woxui.Image
+	OnRuntimeHover        func(bool, woxui.Rect)
+	RuntimeIcon           *woxui.Image
+	WebsiteIcon           *woxui.Image
+	FallbackColor         woxui.Color
+	Management            []PluginAction
+	ScrollID              string
+	Keywords              *PluginFormProps
+	Commands              *PluginFormProps
+	Widgets               *PluginFormProps
+	Metadata              *PluginMetadataProps
+	Screenshot            *woxui.Image
+	ScreenshotLoading     bool
+	ScreenshotPlaceholder string
+	Error                 string
+	OnWebsite             func()
+	OnScreenshot          func()
 }
 
 // PluginDetailProps selects the empty, store, or editable detail view.
@@ -615,18 +580,20 @@ func PluginDetail(props PluginDetailProps) woxwidget.Widget {
 
 // pluginEditor shares the description-first layout between installed plugins and the store.
 func pluginEditor(props PluginEditorProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	innerWidth := max(float32(0), width-32)
+	const inset = woxcomponent.SettingsCatalogDetailInset
+	innerWidth := max(float32(0), width-2*inset)
 	content := []woxwidget.Widget{}
 	var trailingScreenshot woxwidget.Widget
 	if props.DescriptionDetail != nil {
 		description := *props.DescriptionDetail
 		// Installed forms prioritize configuration; store previews stay beside the description.
 		if props.Form != nil {
+			description.ScreenshotPlaceholder = ""
 			trailingScreenshot = pluginStoreScreenshot(description, innerWidth, theme)
 			description.Screenshot = nil
 			description.ScreenshotLoading = false
 		}
-		content = append(content, pluginStoreDescriptionContent(description, innerWidth, theme))
+		content = append(content, woxwidget.Container{Padding: woxwidget.Insets{Bottom: theme.Scaled(woxcomponent.SettingsSectionGap)}, Child: pluginStoreDescriptionContent(description, innerWidth, theme)})
 	}
 	for _, form := range []*PluginFormProps{props.Form, props.Process, props.Keywords, props.Commands, props.Tools, props.Widgets} {
 		if form == nil || len(form.Rows) == 0 {
@@ -646,7 +613,7 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 		for _, item := range metadata.Items {
 			rows = append(rows, pluginMetadataRow(item, innerWidth, theme))
 		}
-		content = append(content, woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: metadata.Header, Width: innerWidth, Theme: theme}), woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: rows})
+		content = append(content, woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: metadata.Header, Width: innerWidth, Theme: theme}), woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: rows})
 	}
 	if props.Error != "" {
 		content = append(content, woxwidget.TextBlock{Value: props.Error, Width: innerWidth, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.Error})
@@ -654,15 +621,16 @@ func pluginEditor(props PluginEditorProps, width, height float32, theme woxcompo
 	if trailingScreenshot != nil {
 		content = append(content, trailingScreenshot)
 	}
+	headerHeight := catalogHeaderHeight(theme)
 	var keepVisible woxwidget.Key
 	if props.Form != nil {
 		keepVisible = props.Form.KeepVisibleKey
 	}
 	// Keep the scrollbar and its pointer target in the right inset, clear of tables and actions.
-	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: 16}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		pluginDetailHeader(props.Header, innerWidth, 80, theme),
-		woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: woxwidget.Key(props.ScrollID), Width: max(float32(0), width-16), Height: max(float32(1), height-80), KeepVisibleKey: keepVisible,
-			Content: woxwidget.Container{Width: innerWidth, Padding: woxwidget.Insets{Top: 8, Bottom: 16}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 16, Children: content}}, Theme: theme, ThumbColor: theme.Text}),
+	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: inset}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+		pluginDetailHeader(props.Header, innerWidth, headerHeight, theme),
+		woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{Key: woxwidget.Key(props.ScrollID), Width: max(float32(0), width-inset), Height: max(float32(1), height-headerHeight), KeepVisibleKey: keepVisible,
+			Content: woxwidget.Container{Width: innerWidth, Padding: woxwidget.Insets{Top: theme.Scaled(woxcomponent.SettingsContentGap), Bottom: woxcomponent.SettingsPageBottomInset}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: content}}, Theme: theme, ThumbColor: theme.Text}),
 	}}}
 }
 
@@ -694,7 +662,7 @@ func pluginFormContent(form *PluginFormProps, width float32, theme woxcomponent.
 		return nil
 	}
 	if len(form.Rows) == 0 {
-		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: []woxwidget.Widget{pluginDetailCopy(form.EmptyTitle, width, theme), pluginDetailCopy(form.EmptyDescription, width, theme)}}
+		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{pluginDetailCopy(form.EmptyTitle, width, theme), pluginDetailCopy(form.EmptyDescription, width, theme)}}
 	}
 	rows := form.Rows
 	if form.Intro != "" {
@@ -704,30 +672,15 @@ func pluginFormContent(form *PluginFormProps, width float32, theme woxcomponent.
 }
 
 func pluginDetailHeader(props PluginHeaderProps, width, height float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	var icon woxwidget.Widget = woxwidget.Container{Width: 32, Height: 32, Radius: 7, Color: props.FallbackColor}
-	if props.Icon != nil {
-		icon = woxwidget.Image{Source: props.Icon, Width: 32, Height: 32, Fit: woxwidget.ImageFitContain}
-	}
-	// Keep the icon and title as siblings. A 40-high title-only box top-aligns
-	// the text while CrossAxisCenter lifts the 32 icon against that taller box.
-	identity := woxwidget.Container{Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		icon,
-		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: props.Name, Style: woxui.TextStyle{Size: theme.Scaled(20), Weight: woxui.FontWeightSemibold}, Color: theme.InputText},
-			woxwidget.Text{Value: props.Version, Style: woxui.TextStyle{Size: theme.Scaled(13)}, Color: theme.TextSecondary},
-		}}},
-	}}}
-	authorItems := []woxwidget.Widget{woxwidget.Text{Value: props.Author, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary}}
-	if len(props.Statistics) > 0 {
-		// Let long author names yield space to the counts in narrow detail panes.
-		authorItems[0] = woxwidget.Flexible{Child: woxwidget.TextBlock{Value: props.Author, MaxLines: 1, ShrinkWrap: true, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary}}
-	}
+	icon := pluginCatalogIcon(props.Icon, woxcomponent.SettingsCatalogDetailIconSize, props.FallbackColor, theme)
+	secondary := woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}
+	var authorItems []woxwidget.Widget
 	for _, statistic := range props.Statistics {
 		children := []woxwidget.Widget{}
 		if statistic.Icon != nil {
 			children = append(children, woxwidget.Image{Source: statistic.Icon, Width: theme.Scaled(14), Height: theme.Scaled(14), Fit: woxwidget.ImageFitContain})
 		}
-		children = append(children, woxwidget.Text{Value: statistic.Value, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary})
+		children = append(children, woxwidget.Text{Value: statistic.Value, Style: secondary, Color: theme.TextSecondary})
 		authorItems = append(authorItems, woxwidget.Gesture{ID: "plugin-statistic-" + statistic.ID, OnHoverAt: statistic.OnHover, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}})
 	}
 	if props.DisabledLabel != "" {
@@ -735,13 +688,7 @@ func pluginDetailHeader(props PluginHeaderProps, width, height float32, theme wo
 		tagTheme.Text = theme.Warning
 		authorItems = append(authorItems, woxcomponent.WoxTag(props.DisabledLabel, theme.Warning, tagTheme))
 	}
-	author := woxwidget.Container{Height: 32, Padding: woxwidget.Insets{Left: 8}, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: authorItems,
-	}}
-	return woxwidget.Container{Width: width, Height: height, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{identity, author}}},
-		pluginOutlineActions(props.Management, theme),
-	}}}
+	return catalogDetailHeader(width, height, theme, icon, props.Name, props.Version, props.Author, authorItems, pluginOutlineActions(props.Management, theme))
 }
 
 // pluginMetadataRow keeps access names, explanations, and optional per-line entries readable at narrow detail widths.
@@ -859,23 +806,35 @@ func pluginStoreDescriptionContent(props PluginStoreDetailProps, width float32, 
 		tagTheme := theme
 		tagTheme.Text = theme.Success
 		chips = append(chips, woxwidget.Gesture{ID: "plugin-sandboxed", OnHoverAt: props.OnSandboxedHover, Child: woxcomponent.WoxTag(props.SandboxedLabel, theme.Success, tagTheme)})
+	} else if props.UnsandboxedLabel != "" {
+		chips = append(chips, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.Align{Width: 14, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: woxcomponent.IconGlyph(icons.ControlWarning, 14, theme.Warning)},
+			woxwidget.Text{Value: props.UnsandboxedLabel, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.Text},
+		}})
 	}
-	if chip := pluginStoreChip(props.WebsiteChipLabel, props.WebsiteIcon, props.OnWebsite, theme); chip != nil {
-		chips = append(chips, chip)
+	intro := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap)}
+	if props.Description != "" {
+		intro.Children = append(intro.Children, woxwidget.TextBlock{Value: props.Description, Width: width, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsPageDescriptionFontSize)}, MinLineHeight: theme.Scaled(18), Color: theme.Text})
 	}
-	metadata := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: chips}
-	children := []woxwidget.Widget{woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 16, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.Description, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsPageDescriptionFontSize)}, MinLineHeight: theme.Scaled(18), Color: theme.Text}},
-		metadata,
-	}}}
+	website := pluginStoreChip(props.WebsiteChipLabel, props.WebsiteIcon, props.OnWebsite, theme)
+	if len(chips) > 0 || website != nil {
+		metadata := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.Expanded{Child: woxwidget.Wrap{Gap: 16, RunGap: 4, Children: chips}},
+		}}
+		if website != nil {
+			metadata.Children = append(metadata.Children, website)
+		}
+		intro.Children = append(intro.Children, metadata)
+	}
+	children := []woxwidget.Widget{intro}
 	if shot := pluginStoreScreenshot(props, width, theme); shot != nil {
 		children = append(children, shot)
 	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 16, Children: children}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: children}
 }
 
 // pluginStoreScreenshot sizes the manifest preview to the description width so URL images keep their aspect ratio.
-// While the URL is still resolving, Flutter only shows a compact spinner instead of a blank panel that later pops in.
+// A pending request keeps its compact spinner. Only a resolved empty state gets a caption.
 func pluginStoreScreenshot(props PluginStoreDetailProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
 	if props.Screenshot != nil && props.Screenshot.Width > 0 && props.Screenshot.Height > 0 {
 		screenshotHeight := width * float32(props.Screenshot.Height) / float32(props.Screenshot.Width)
@@ -884,16 +843,37 @@ func pluginStoreScreenshot(props PluginStoreDetailProps, width float32, theme wo
 			Child: woxwidget.Image{Source: props.Screenshot, Width: width, Height: screenshotHeight, Radius: 8, Fit: woxwidget.ImageFitContain},
 		}}
 	}
-	if !props.ScreenshotLoading {
+	if props.ScreenshotLoading {
+		return woxwidget.Align{
+			Width: width, Height: 48, Horizontal: 0.5, Vertical: 0.5,
+			Child: woxcomponent.WoxLoadingIndicator(24, theme.Focus),
+		}
+	}
+	if props.ScreenshotPlaceholder == "" {
 		return nil
 	}
-	return woxwidget.Align{
-		Width: width, Height: 48, Horizontal: 0.5, Vertical: 0.5,
-		Child: woxcomponent.WoxLoadingIndicator(24, theme.Focus),
+	height := theme.Scaled(120)
+	caption := woxwidget.TextBlock{
+		Value: props.ScreenshotPlaceholder, Centered: true, Color: theme.TextSecondary,
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)},
+	}
+	body := woxwidget.Flex{
+		Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: theme.Scaled(woxcomponent.SettingsContentGap),
+		Children: []woxwidget.Widget{
+			woxcomponent.IconGlyph(icons.ControlImage, theme.Scaled(28), settingsColorAlpha(theme.TextSecondary, 176)),
+			caption,
+		},
+	}
+	return woxwidget.Semantics{
+		AutomationID: "plugin-store-screenshot-placeholder", Role: woxui.AccessibilityRoleText, Label: props.ScreenshotPlaceholder,
+		Child: woxwidget.Container{
+			Width: width, Height: height, Radius: 8, Color: settingsColorAlpha(theme.Text, 8),
+			Child: woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: body},
+		},
 	}
 }
 
-// pluginStoreChip keeps version, runtime, and source metadata visually consistent.
+// pluginStoreChip keeps runtime labels and source links on the same baseline.
 func pluginStoreChip(label string, icon *woxui.Image, onTap func(), theme woxcomponent.ControlTheme) woxwidget.Widget {
 	if label == "" {
 		return nil
@@ -901,17 +881,12 @@ func pluginStoreChip(label string, icon *woxui.Image, onTap func(), theme woxcom
 	if onTap != nil {
 		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "plugin-store-chip-" + label, Label: label, Icon: icon, IconSize: 14, Variant: woxcomponent.ButtonText, OnTap: onTap, Theme: theme})
 	}
-	width := max(float32(58), float32(len([]rune(label)))*7+24)
 	children := make([]woxwidget.Widget, 0, 2)
 	if icon != nil {
-		children = append(children, woxwidget.Image{Source: icon, Width: 14, Height: 14, Fit: woxwidget.ImageFitContain})
-		width += 18
+		children = append(children, woxwidget.Align{Width: 14, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: woxwidget.Image{Source: icon, Width: 14, Height: 14, Fit: woxwidget.ImageFitContain}})
 	}
-	children = append(children, woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary})
-	return woxwidget.Gesture{ID: "plugin-store-chip-" + label, OnTap: onTap, Child: woxwidget.Container{
-		Width: width, Height: 32, Radius: 4,
-		Padding: woxwidget.Insets{Left: 10, Right: 8}, Child: woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 5, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}},
-	}}
+	children = append(children, woxwidget.Text{Value: label, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
 }
 
 // pluginOutlineActions renders quiet management actions with intrinsic button widths.

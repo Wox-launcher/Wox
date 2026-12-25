@@ -2,26 +2,19 @@ package view
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"time"
-	"unicode/utf8"
 
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
-const (
-	usageSectionGap               = float32(18)
-	usageCardGap                  = float32(12)
-	usageKPIHeight                = float32(92)
-	usageHeatmapPanelHeight       = float32(204)
-	usageHeaderTitleWidth         = float32(240)
-	usageHeaderControlGap         = float32(12)
-	usageHeaderHeight             = float32(54)
-	usageHeaderStackedHeight      = float32(110)
-	usageHeaderStackedSelectorTop = float32(70)
-)
+// UsageRankingIconSize is the logical size shared by image decoding and both lists.
+const UsageRankingIconSize = 18
 
 // UsagePeriod describes one report period selector.
 type UsagePeriod struct {
@@ -33,10 +26,9 @@ type UsagePeriod struct {
 
 // UsageKPI contains one usage summary value and its semantic visual treatment.
 type UsageKPI struct {
-	Label  string
-	Value  int64
-	Icon   *woxui.Image
-	Accent woxui.Color
+	Label   string
+	Value   int64
+	Primary bool
 }
 
 // UsageDay contains one daily activity bucket.
@@ -57,9 +49,10 @@ type UsageSettingsProps struct {
 	Width           float32
 	Height          float32
 	Theme           woxcomponent.ControlTheme
+	AnimateEntrance bool
 	Title           string
-	Overview        string
-	ShareLabel      string
+	HeatmapLess     string
+	HeatmapMore     string
 	ActivityTitle   string
 	TopAppsTitle    string
 	TopPluginsTitle string
@@ -71,180 +64,158 @@ type UsageSettingsProps struct {
 	MonthLabels     []string
 	TopApps         []UsageRankingItem
 	TopPlugins      []UsageRankingItem
-	ShareIcon       *woxui.Image
-	CalendarIcon    *woxui.Image
-	AppsIcon        *woxui.Image
-	PluginsIcon     *woxui.Image
-	AppFallbackIcon *woxui.Image
-	RankIcons       []*woxui.Image
 	HeatmapAccent   woxui.Color
-	AppAccent       woxui.Color
-	PluginAccent    woxui.Color
-	OnShare         func()
 }
 
 // UsageSettingsView builds the responsive dashboard used by the Usage settings route.
 func UsageSettingsView(props UsageSettingsProps) woxwidget.Widget {
-	contentWidth := SettingsPageWideContentWidth(props.Width)
-	header, _ := usageSummaryHeader(props, contentWidth)
-	kpiGrid, _ := usageKPIGrid(props, contentWidth)
-	rankings, _ := usageRankings(props, contentWidth)
-	children := []woxwidget.Widget{header}
-	if props.Error != "" {
-		children = append(children, woxwidget.Container{Width: contentWidth, Height: 30, Padding: woxwidget.Insets{Top: 7}, Child: woxwidget.TextBlock{
-			Value: props.Error, Width: contentWidth, MinLineHeight: props.Theme.Scaled(20), MaxLines: 1, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.Error,
-		}})
+	contentWidth := SettingsPageContentWidth(props.Width)
+	children := []woxwidget.Widget{
+		woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+			return usageSummaryHeader(props, contentWidth, measure)
+		}},
 	}
-	children = append(children, kpiGrid, usageActivityPanel(props, contentWidth), rankings)
-	return SettingsPage(SettingsPageProps{Theme: props.Theme,
-		ID: "usage-page-scroll", Width: props.Width, Height: props.Height, Gap: usageSectionGap, Children: children, Wide: true,
+	if props.Error != "" {
+		children = append(children, woxwidget.TextBlock{
+			Value: props.Error, Width: contentWidth, MinLineHeight: props.Theme.Scaled(20),
+			Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: props.Theme.Error,
+		})
+	}
+	children = append(children, usageKPIGrid(props, contentWidth), usageActivityPanel(props, contentWidth), usageRankings(props, contentWidth))
+	return SettingsPage(SettingsPageProps{
+		Theme: props.Theme, ID: "usage-page-scroll", Width: props.Width, Height: props.Height, SeparateSections: true, Children: children,
 	})
 }
 
-// usageSummaryHeader keeps the title, period filter, and share action on one row
-// when they fit. The filter stays centered and only shifts to clear the title
-// and share control, so longer translated labels do not wrap at the default width.
-func usageSummaryHeader(props UsageSettingsProps, width float32) (woxwidget.Widget, float32) {
-	selector, selectorWidth := usagePeriodSelector(props)
-	share, shareWidth := usageShareButton(props)
-	wide := width >= usageHeaderTitleWidth+selectorWidth+shareWidth+usageHeaderControlGap*2
-	headerHeight := usageHeaderHeight
-	if !wide {
-		headerHeight = usageHeaderStackedHeight
-	}
-	titleWidth := usageHeaderTitleWidth
-	if !wide {
-		titleWidth = min(float32(320), max(float32(150), width-shareWidth-18))
-	}
-	titleBlock := woxwidget.Container{Width: titleWidth, Height: usageHeaderHeight, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
-		woxwidget.Text{Value: props.Title, Style: woxui.TextStyle{Size: props.Theme.Scaled(21), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
-		woxwidget.Clip{Width: titleWidth, Height: 20, Child: woxwidget.Text{Value: props.Overview, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary}},
-	}}}
-	children := []woxwidget.StackChild{{Child: titleBlock}, {AnchorRight: true, Child: share}}
-	selectorTop := float32(0)
-	selectorLeft := max(float32(0), (width-selectorWidth)/2)
-	if wide {
-		minLeft := usageHeaderTitleWidth + usageHeaderControlGap
-		maxLeft := width - shareWidth - usageHeaderControlGap - selectorWidth
-		if maxLeft >= minLeft {
-			selectorLeft = min(max(selectorLeft, minLeft), maxLeft)
+// usageTextWidth measures translated labels with the same font as their controls.
+func usageTextWidth(measure woxwidget.TextMeasurer, text string, style woxui.TextStyle) float32 {
+	if measure != nil {
+		if metrics, err := measure.MeasureText(text, style); err == nil {
+			return float32(math.Ceil(float64(metrics.Size.Width)))
 		}
-	} else {
-		selectorTop = usageHeaderStackedSelectorTop
 	}
-	children = append(children, woxwidget.StackChild{Left: selectorLeft, Top: selectorTop, Child: selector})
-	return woxwidget.Stack{Width: width, Height: headerHeight, Children: children}, headerHeight
+	return settingsChoiceEstimateTextWidth(text, style.Size)
 }
 
-// usagePeriodSelector renders the reporting ranges as the same compact segmented filter used by Flutter.
-func usagePeriodSelector(props UsageSettingsProps) (woxwidget.Widget, float32) {
-	buttons := make([]woxwidget.Widget, 0, len(props.Periods))
-	selectorWidth := float32(6)
+// Equal side columns keep the period selector centered until it needs its own row.
+func usageSummaryHeader(props UsageSettingsProps, width float32, measure woxwidget.TextMeasurer) woxwidget.Widget {
+	s := props.Theme.Scaled
+	gap := s(12)
+	titleStyle := woxui.TextStyle{Size: s(woxcomponent.SettingsPageTitleFontSize), Weight: woxui.FontWeightSemibold}
+	title := woxwidget.TextBlock{Value: props.Title, Style: titleStyle, Color: props.Theme.Text, MinLineHeight: s(28)}
+	selector := usagePeriodSelector(props, width, measure)
+	titleWidth := usageTextWidth(measure, props.Title, titleStyle)
+	if width >= 2*(titleWidth+gap)+selector.Width {
+		return woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: gap, Children: []woxwidget.Widget{
+			woxwidget.Expanded{Child: title}, selector, woxwidget.Expanded{Child: woxwidget.Container{}},
+		}}
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: []woxwidget.Widget{title, selector}}
+}
+
+// Let segments wrap at very narrow widths instead of clipping the last period.
+func usagePeriodSelector(props UsageSettingsProps, width float32, measure woxwidget.TextMeasurer) woxwidget.Container {
+	s := props.Theme.Scaled
+	padding := s(3)
+	selectorWidth := 2 * padding
+	buttons := woxwidget.Wrap{RunGap: s(4)}
 	for _, period := range props.Periods {
-		buttonWidth := usagePeriodButtonWidth(period.Label)
+		labelWidth := usageTextWidth(measure, period.Label, woxui.TextStyle{Size: s(woxcomponent.CompactButtonFontSize)})
+		buttonWidth := max(s(64), labelWidth+2*s(16))
 		selectorWidth += buttonWidth
 		onSelect := period.OnSelect
 		if period.Selected {
 			onSelect = nil
 		}
-		buttons = append(buttons, woxcomponent.WoxSegmentedButton(woxcomponent.SegmentedButtonProps{
+		buttons.Children = append(buttons.Children, woxcomponent.WoxSegmentedButton(woxcomponent.SegmentedButtonProps{
 			ID: "usage-period-" + period.ID, Label: period.Label, Width: buttonWidth,
 			Selected: period.Selected, Theme: props.Theme, OnTap: onSelect,
 		}))
 	}
 	return woxwidget.Container{
-		Width: selectorWidth, Height: 38, Radius: 8, Color: props.Theme.InputBackground, BorderColor: usageOutlineColor(props.Theme), BorderWidth: 1,
-		Padding: woxwidget.UniformInsets(3), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: buttons},
-	}, selectorWidth
+		Width: min(width, selectorWidth), Radius: s(8), Color: props.Theme.InputBackground, BorderColor: usageOutlineColor(props.Theme), BorderWidth: 1,
+		Padding: woxwidget.UniformInsets(padding), Child: buttons,
+	}
 }
 
-func usagePeriodButtonWidth(label string) float32 {
-	width := float32(24)
-	for _, character := range label {
-		switch {
-		case character == ' ':
-			width += 4
-		case character > 127:
-			width += 12
-		default:
-			width += 7
+// Usage totals are nonnegative. Keep the exact count visible even for all-time reports.
+func usageCount(value int64) string {
+	text := strconv.FormatInt(value, 10)
+	for i := len(text) - 3; i > 0; i -= 3 {
+		text = text[:i] + "," + text[i:]
+	}
+	return text
+}
+
+// Measure the largest total before choosing columns so a long all-time count can reflow.
+func usageKPIGrid(props UsageSettingsProps, width float32) woxwidget.Widget {
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+		theme := props.Theme
+		s := theme.Scaled
+		grid := woxwidget.Grid{Width: width, Columns: 4, ColumnGap: s(16), RowGap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter}
+		minWidth := s(144)
+		for _, item := range props.KPIs {
+			style := woxui.TextStyle{Size: s(22), Weight: woxui.FontWeightSemibold}
+			color := theme.TextSecondary
+			if item.Primary {
+				style.Size = s(36)
+				color = theme.Text
+			}
+			count := usageCount(item.Value)
+			// Choose columns using the final number, even while the displayed count is shorter.
+			minWidth = max(minWidth, usageTextWidth(measure, count, style))
+			text := woxwidget.Text{Value: count, Style: style, Color: color}
+			var value woxwidget.Widget = text
+			if item.Primary && props.AnimateEntrance {
+				value = usageCountEntrance(text, item.Value)
+			}
+			grid.Children = append(grid.Children, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
+				woxwidget.TextBlock{Value: item.Label, MinLineHeight: s(18), Style: woxui.TextStyle{Size: s(woxcomponent.SettingsLabelFontSize)}, Color: theme.TextSecondary},
+				value,
+			}})
 		}
-	}
-	return min(float32(120), max(float32(58), width))
-}
-
-// usageShareButton builds the outlined share action without giving it more visual weight than the page filter.
-func usageShareButton(props UsageSettingsProps) (woxwidget.Widget, float32) {
-	width := min(float32(168), max(float32(104), float32(utf8.RuneCountInString(props.ShareLabel))*8+48))
-	theme := props.Theme
-	theme.TextSecondary = usageOutlineColor(props.Theme)
-	return woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "usage-share-x", Label: props.ShareLabel, Icon: props.ShareIcon, IconSize: 16, IconGap: 8, Width: width, Radius: 8,
-		FontSize: 13, Variant: woxcomponent.ButtonSecondary,
-		OnTap: props.OnShare, Theme: theme,
-	}), width
-}
-
-// usageKPIGrid follows Flutter's four-column desktop grid and collapses cleanly on narrower settings windows.
-func usageKPIGrid(props UsageSettingsProps, width float32) (woxwidget.Widget, float32) {
-	columns := 4
-	if width < 760 {
-		columns = 2
-	}
-	if width < 420 {
-		columns = 1
-	}
-	columns = min(columns, max(1, len(props.KPIs)))
-	rows := max(1, (len(props.KPIs)+columns-1)/columns)
-	cards := make([]woxwidget.Widget, 0, len(props.KPIs))
-	for _, item := range props.KPIs {
-		cards = append(cards, woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
-			return usageKPICard(item, size.Width, props.Theme)
-		}})
-	}
-	height := float32(rows)*usageKPIHeight + float32(rows-1)*usageCardGap
-	return woxwidget.Grid{
-		Width: width, Columns: columns, CellHeight: usageKPIHeight,
-		ColumnGap: usageCardGap, RowGap: usageCardGap, Children: cards,
-	}, height
-}
-
-func usageKPICard(item UsageKPI, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	iconBackground := usageWithAlpha(item.Accent, 40)
-	var icon woxwidget.Widget = woxwidget.Container{Width: 22, Height: 22}
-	if item.Icon != nil {
-		icon = woxwidget.Image{Source: item.Icon, Width: 22, Height: 22}
-	}
-	return woxcomponent.WoxPanel(woxcomponent.PanelProps{
-		Width: width, Height: usageKPIHeight, Padding: woxwidget.UniformInsets(14), BorderColor: usageOutlineColor(theme), Theme: theme,
-		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, Children: []woxwidget.Widget{
-			woxwidget.Container{Width: 46, Height: 46, Radius: 8, Color: iconBackground, Child: woxwidget.Align{Width: 46, Height: 46, Horizontal: 0.5, Vertical: 0.5, Child: icon}},
-			woxwidget.Expanded{Child: woxwidget.Container{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 6, Children: []woxwidget.Widget{
-				woxwidget.TextBlock{Value: item.Label, MinLineHeight: theme.Scaled(18), MaxLines: 1, Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary},
-				woxwidget.Text{Value: fmt.Sprintf("%d", item.Value), Style: woxui.TextStyle{Size: theme.Scaled(22), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
-			}}}},
-		}},
-	})
-}
-
-// usageActivityPanel gives the yearly heatmap the same full-width card and centered reading area as Flutter.
-func usageActivityPanel(props UsageSettingsProps, width float32) woxwidget.Widget {
-	var icon woxwidget.Widget = woxwidget.Container{Width: 16, Height: 16}
-	if props.CalendarIcon != nil {
-		icon = woxwidget.Image{Source: props.CalendarIcon, Width: 16, Height: 16}
-	}
-	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
-		icon, woxwidget.Text{Value: props.ActivityTitle, Style: woxui.TextStyle{Size: props.Theme.Scaled(14), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
+		for grid.Columns > 1 && width < float32(grid.Columns)*minWidth+float32(grid.Columns-1)*grid.ColumnGap {
+			grid.Columns /= 2
+		}
+		return grid
 	}}
+}
+
+// The chart is the only enclosed surface; the summary and rankings sit on the page.
+func usageActivityPanel(props UsageSettingsProps, width float32) woxwidget.Widget {
+	theme := props.Theme
+	s := theme.Scaled
+	legend := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: s(4), CrossAxisAlignment: woxwidget.CrossAxisCenter}
+	label := func(value string) woxwidget.Text {
+		return woxwidget.Text{Value: value, Style: woxui.TextStyle{Size: s(11)}, Color: theme.TextSecondary}
+	}
+	legend.Children = append(legend.Children, label(props.HeatmapLess))
+	for level := 0; level <= 4; level++ {
+		legend.Children = append(legend.Children, woxwidget.Container{
+			Width: s(12), Height: s(12), Radius: s(2), Color: usageHeatmapColor(level, props.HeatmapAccent, theme),
+		})
+	}
+	legend.Children = append(legend.Children, label(props.HeatmapMore))
+	title := usageSectionTitle(props.ActivityTitle, theme)
+	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: s(woxcomponent.SettingsContentGap), CrossAxisAlignment: woxwidget.CrossAxisCenter,
+		Children: []woxwidget.Widget{woxwidget.Expanded{Child: title}, legend}}
+	if width < s(380) {
+		header.Axis = woxwidget.Vertical
+		header.CrossAxisAlignment = woxwidget.CrossAxisStart
+		header.Children = []woxwidget.Widget{title, legend}
+	}
+	padding := s(20)
 	return woxcomponent.WoxPanel(woxcomponent.PanelProps{
-		Width: width, Height: usageHeatmapPanelHeight, Padding: woxwidget.UniformInsets(16), BorderColor: usageOutlineColor(props.Theme), Theme: props.Theme,
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 14, Children: []woxwidget.Widget{
-			header,
-			woxwidget.Painter{Width: max(float32(0), width-32), Height: 140, Paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
-				drawUsageHeatmap(displayList, bounds, props.Days, props.MonthLabels, props.EmptyLabel, props.HeatmapAccent, props.Theme)
-			}},
+		Width: width, Padding: woxwidget.UniformInsets(padding), BorderColor: usageOutlineColor(theme), Theme: theme,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: s(16), Children: []woxwidget.Widget{
+			header, usageHeatmap(props, max(0, width-2*padding)),
 		}},
 	})
+}
+
+func usageSectionTitle(title string, theme woxcomponent.ControlTheme) woxwidget.TextBlock {
+	return woxwidget.TextBlock{Value: title, MinLineHeight: theme.Scaled(20), Color: theme.Text,
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}}
 }
 
 type usageHeatmapDay struct {
@@ -258,72 +229,110 @@ type usageHeatmapThresholds struct {
 	high   int64
 }
 
-// drawUsageHeatmap maps one year of local dates into Sunday-first weeks with localized month labels.
-func drawUsageHeatmap(displayList *woxui.DisplayList, bounds woxui.Rect, source []UsageDay, monthLabels []string, emptyLabel string, accent woxui.Color, theme woxcomponent.ControlTheme) {
-	days := make([]usageHeatmapDay, 0, len(source))
-	for _, day := range source {
-		date, err := time.ParseInLocation("2006-01-02", day.Date, time.Local)
-		if err == nil {
-			days = append(days, usageHeatmapDay{date: date, count: day.Count})
+// The report supplies a continuous year of local days, including zero counts.
+// Prepare buckets outside Paint so scrolling does not reparse or sort dates.
+func usageHeatmap(props UsageSettingsProps, width float32) woxwidget.Widget {
+	theme := props.Theme
+	s := theme.Scaled
+	days := make([]usageHeatmapDay, 0, len(props.Days))
+	positive := make([]int64, 0, len(props.Days))
+	for _, day := range props.Days {
+		date, err := time.Parse(time.DateOnly, day.Date)
+		if err != nil {
+			continue
+		}
+		days = append(days, usageHeatmapDay{date: date, count: day.Count})
+		if day.Count > 0 {
+			positive = append(positive, day.Count)
 		}
 	}
 	if len(days) == 0 {
-		displayList.DrawText(emptyLabel, woxui.Rect{X: bounds.X, Y: bounds.Y + bounds.Height/2 - 8, Width: bounds.Width, Height: 18}, woxui.TextStyle{Size: theme.Scaled(12)}, theme.TextSecondary)
-		return
+		return woxwidget.Align{Width: width, Height: s(120), Vertical: 0.5, Horizontal: 0.5, Child: woxwidget.Text{
+			Value: props.EmptyLabel, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary,
+		}}
 	}
 	sort.Slice(days, func(i, j int) bool { return days[i].date.Before(days[j].date) })
-	firstOffset := int(days[0].date.Weekday())
-	weekCount := max(1, (firstOffset+len(days)+6)/7)
-	const cellGap = float32(2)
-	const monthHeight = float32(18)
-	availableGridWidth := max(float32(0), bounds.Width-8)
-	cellSize := min(float32(13), max(float32(5), (availableGridWidth-cellGap*float32(weekCount-1))/float32(weekCount)))
-	gridWidth := cellSize*float32(weekCount) + cellGap*float32(weekCount-1)
-	gridHeight := cellSize*7 + cellGap*6
-	gridLeft := bounds.X + max(float32(0), (bounds.Width-gridWidth)/2)
-	totalHeight := monthHeight + gridHeight
-	monthTop := bounds.Y + max(float32(0), (bounds.Height-totalHeight)/2)
-	gridTop := monthTop + monthHeight
-
-	maxCount := int64(0)
-	positive := make([]int64, 0, len(days))
-	for _, day := range days {
-		maxCount = max(maxCount, day.count)
-		if day.count > 0 {
-			positive = append(positive, day.count)
-		}
-	}
 	thresholds := usageHeatmapThresholdValues(positive)
-	emptyColor := usageHeatmapEmptyColor(theme)
-	outline := usageOutlineColor(theme)
-	seenMonths := map[int]bool{}
-	for index, day := range days {
-		position := firstOffset + index
-		column := position / 7
-		row := position % 7
-		x := gridLeft + float32(column)*(cellSize+cellGap)
-		y := gridTop + float32(row)*(cellSize+cellGap)
-		color := emptyColor
-		if day.count > 0 && maxCount > 0 {
-			color = usageHeatmapColor(day.count, thresholds, accent)
-		}
-		cellBounds := woxui.Rect{X: x, Y: y, Width: cellSize, Height: cellSize}
-		displayList.FillRoundedRect(cellBounds, 3, color)
-		displayList.StrokeRoundedRect(cellBounds, 3, 1, outline)
-
-		monthKey := day.date.Year()*100 + int(day.date.Month())
-		if !seenMonths[monthKey] {
-			seenMonths[monthKey] = true
-			label := fmt.Sprintf("%d", day.date.Month())
-			if monthIndex := int(day.date.Month()) - 1; monthIndex >= 0 && monthIndex < len(monthLabels) {
-				label = monthLabels[monthIndex]
+	offset := int(days[0].date.Weekday())
+	weeks := float32((offset + len(days) + 6) / 7)
+	gap := min(s(2), width/weeks/3)
+	cell := min(s(13), (width-(weeks-1)*gap)/weeks)
+	step := cell + gap
+	gridWidth := weeks*step - gap
+	gridHeight := 7*step - gap
+	empty := usageHeatmapColor(0, props.HeatmapAccent, theme)
+	radius := min(s(2), cell/3)
+	drawGrid := func(elapsed time.Duration) woxwidget.Widget {
+		return woxwidget.Painter{Width: gridWidth, Height: gridHeight, Paint: func(list *woxui.DisplayList, bounds woxui.Rect) {
+			activeIndex := 0
+			for i, day := range days {
+				pos := offset + i
+				rect := woxui.Rect{X: bounds.X + float32(pos/7)*step, Y: bounds.Y + float32(pos%7)*step, Width: cell, Height: cell}
+				color := empty
+				if day.count > 0 {
+					target := usageHeatmapColor(thresholds.level(day.count), props.HeatmapAccent, theme)
+					color = usageDayReveal(empty, target, elapsed, activeIndex, len(positive))
+					activeIndex++
+				}
+				list.FillRoundedRect(rect, radius, color)
 			}
-			labelX := min(gridLeft+float32(column)*(cellSize+cellGap), gridLeft+max(float32(0), gridWidth-32))
-			displayList.DrawText(label, woxui.Rect{X: labelX, Y: monthTop, Width: 32, Height: 14}, woxui.TextStyle{Size: theme.Scaled(10), Weight: woxui.FontWeightSemibold}, theme.TextSecondary)
-		}
+		}}
 	}
+	var grid woxwidget.Widget
+	if props.AnimateEntrance && len(positive) > 0 {
+		grid = woxwidget.TimelineAnimation{Key: "usage-heatmap-entrance", Duration: usageHeatmapDuration, Builder: drawGrid}
+	} else {
+		grid = drawGrid(usageHeatmapDuration)
+	}
+	months := usageMonthLabels(days, props.MonthLabels, offset, step, gridWidth, theme)
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(4), Children: []woxwidget.Widget{months, grid}}
 }
 
+// Label month starts in the trailing year only. Use a uniform interval when translated
+// labels would collide, including the last label that moves left to fit the chart.
+func usageMonthLabels(days []usageHeatmapDay, names []string, offset int, step, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+		s := theme.Scaled
+		style := woxui.TextStyle{Size: s(woxcomponent.SettingsSectionMetadataFontSize), Weight: woxui.FontWeightMedium}
+		type monthLabel struct {
+			text        string
+			left, right float32
+		}
+		months := make([]monthLabel, 0, 12)
+		end := days[len(days)-1].date
+		start := time.Date(end.Year(), end.Month()-11, 1, 0, 0, 0, 0, time.UTC)
+		for i, day := range days {
+			if day.date.Day() != 1 || day.date.Before(start) {
+				continue
+			}
+			month := int(day.date.Month())
+			label := strconv.Itoa(month)
+			if month <= len(names) {
+				label = names[month-1]
+			}
+			labelWidth := usageTextWidth(measure, label, style)
+			left := min(float32((offset+i)/7)*step, width-labelWidth)
+			months = append(months, monthLabel{label, left, left + labelWidth})
+		}
+		labels := woxwidget.Stack{Width: width, Height: s(16)}
+		for _, interval := range []int{1, 2, 3, 4, 6, 12} {
+			for i := 0; i < len(months); i += interval {
+				month := months[i]
+				if month.left < 0 || (i > 0 && month.left < months[i-interval].right+s(8)) {
+					labels.Children = nil
+					break
+				}
+				labels.Children = append(labels.Children, woxwidget.StackChild{Left: month.left, Child: woxwidget.Text{Value: month.text, Style: style, Color: theme.TextSecondary}})
+			}
+			if len(labels.Children) > 0 {
+				break
+			}
+		}
+		return labels
+	}}
+}
+
+// Compare active days only, so sparse histories still show differences in usage.
 func usageHeatmapThresholdValues(positive []int64) usageHeatmapThresholds {
 	if len(positive) == 0 {
 		return usageHeatmapThresholds{}
@@ -336,114 +345,84 @@ func usageHeatmapThresholdValues(positive []int64) usageHeatmapThresholds {
 	return usageHeatmapThresholds{low: percentile(0.25), medium: percentile(0.50), high: percentile(0.75)}
 }
 
-func usageHeatmapColor(count int64, thresholds usageHeatmapThresholds, accent woxui.Color) woxui.Color {
-	level := 1
-	if count > thresholds.high {
-		level = 4
-	} else if count > thresholds.medium {
-		level = 3
-	} else if count > thresholds.low {
-		level = 2
+// Zero stays distinct from every active day, including ties at the lowest quartile.
+func (thresholds usageHeatmapThresholds) level(count int64) int {
+	switch {
+	case count <= 0:
+		return 0
+	case count > thresholds.high:
+		return 4
+	case count > thresholds.medium:
+		return 3
+	case count > thresholds.low:
+		return 2
+	default:
+		return 1
 	}
-	baseAlpha := 56
-	step := 41
-	return usageWithAlpha(accent, uint8(min(255, baseAlpha+level*step)))
 }
 
-// usageRankings preserves the paired desktop panels while stacking them for compact widths.
-func usageRankings(props UsageSettingsProps, width float32) (woxwidget.Widget, float32) {
-	if width >= 760 {
-		panelWidth := max(float32(180), (width-usageCardGap)/2)
-		apps, appsHeight := usageRankingPanel(props.TopAppsTitle, props.AppsIcon, props.TopApps, panelWidth, props.EmptyLabel, props.AppAccent, true, props.AppFallbackIcon, props.RankIcons, props.Theme)
-		plugins, pluginsHeight := usageRankingPanel(props.TopPluginsTitle, props.PluginsIcon, props.TopPlugins, panelWidth, props.EmptyLabel, props.PluginAccent, false, nil, props.RankIcons, props.Theme)
-		height := max(appsHeight, pluginsHeight)
-		return woxwidget.Container{Width: width, Height: height, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: usageCardGap, Children: []woxwidget.Widget{apps, plugins}}}, height
+// The legend and the daily cells share the same five fills.
+func usageHeatmapColor(level int, accent woxui.Color, theme woxcomponent.ControlTheme) woxui.Color {
+	if level == 0 {
+		return usageWithAlpha(theme.Text, 18)
 	}
-	apps, appsHeight := usageRankingPanel(props.TopAppsTitle, props.AppsIcon, props.TopApps, width, props.EmptyLabel, props.AppAccent, true, props.AppFallbackIcon, props.RankIcons, props.Theme)
-	plugins, pluginsHeight := usageRankingPanel(props.TopPluginsTitle, props.PluginsIcon, props.TopPlugins, width, props.EmptyLabel, props.PluginAccent, false, nil, props.RankIcons, props.Theme)
-	height := appsHeight + usageCardGap + pluginsHeight
-	return woxwidget.Container{Width: width, Height: height, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: usageCardGap, Children: []woxwidget.Widget{apps, plugins}}}, height
+	return usageWithAlpha(accent, uint8(56+level*41))
 }
 
-// usageRankingPanel combines rank, optional application imagery, a thin progress meter, and the exact count.
-func usageRankingPanel(title string, titleIcon *woxui.Image, items []UsageRankingItem, width float32, emptyLabel string, accent woxui.Color, showItemIcons bool, fallbackIcon *woxui.Image, rankIcons []*woxui.Image, theme woxcomponent.ControlTheme) (woxwidget.Widget, float32) {
-	panelHeight := float32(136)
-	if len(items) > 0 {
-		panelHeight = 64 + float32(len(items))*34
+// Size the divider from the taller list, including wrapped headings and empty states.
+func usageRankings(props UsageSettingsProps, width float32) woxwidget.Widget {
+	theme := props.Theme
+	s := theme.Scaled
+	apps := usageRankingPanel(props.TopAppsTitle, props.TopApps, icons.UsageApps, props.EmptyLabel, theme)
+	plugins := usageRankingPanel(props.TopPluginsTitle, props.TopPlugins, icons.UsageExtension, props.EmptyLabel, theme)
+	if width < s(640) {
+		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(woxcomponent.SettingsSectionGap), Children: []woxwidget.Widget{apps, plugins}}
 	}
-	var icon woxwidget.Widget = woxwidget.Container{Width: 16, Height: 16}
-	if titleIcon != nil {
-		icon = woxwidget.Image{Source: titleIcon, Width: 16, Height: 16}
-	}
-	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
-		icon, woxwidget.Text{Value: title, Style: woxui.TextStyle{Size: theme.Scaled(14), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+	lists := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: s(64), Children: []woxwidget.Widget{
+		woxwidget.Expanded{Child: apps}, woxwidget.Expanded{Child: plugins},
 	}}
-	var body woxwidget.Widget
+	return woxwidget.Stack{SizeToFirstChild: true, Children: []woxwidget.StackChild{
+		{Child: lists},
+		{StretchHeight: true, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisCenter, CrossAxisAlignment: woxwidget.CrossAxisStretch,
+			Children: []woxwidget.Widget{woxwidget.Container{Width: 1, Color: usageOutlineColor(theme)}},
+		}},
+	}}
+}
+
+// Both rankings use the same numeric gutter and icon slot, even for missing images.
+func usageRankingPanel(title string, items []UsageRankingItem, fallback, emptyLabel string, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	body := woxwidget.Flex{Axis: woxwidget.Vertical}
 	if len(items) == 0 {
-		body = woxwidget.Align{Width: max(float32(0), width-32), Height: 72, Vertical: 0.5, Child: woxwidget.Text{Value: emptyLabel, Style: woxui.TextStyle{Size: theme.Scaled(12)}, Color: theme.TextSecondary}}
+		body.Children = append(body.Children, woxwidget.TextBlock{Value: emptyLabel, MinLineHeight: theme.Scaled(24), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary})
+	}
+	for index, item := range items {
+		body.Children = append(body.Children, usageRankingRow(index, item, fallback, theme))
+	}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{usageSectionTitle(title, theme), body}}
+}
+
+// Reserve the exact count before ellipsizing a long name. Hover reveals the full name.
+func usageRankingRow(index int, item UsageRankingItem, fallback string, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	s := theme.Scaled
+	size := s(UsageRankingIconSize)
+	var icon woxwidget.Widget
+	if item.Icon != nil {
+		icon = woxwidget.Image{Source: item.Icon, Width: size, Height: size, Fit: woxwidget.ImageFitContain}
 	} else {
-		maxCount := int64(1)
-		for _, item := range items {
-			maxCount = max(maxCount, item.Count)
-		}
-		rows := make([]woxwidget.Widget, 0, len(items))
-		for index, item := range items {
-			rows = append(rows, usageRankingRow(index, item, maxCount, max(float32(0), width-32), accent, showItemIcons, fallbackIcon, rankIcons, theme))
-		}
-		body = woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}
+		icon = woxcomponent.IconGlyph(fallback, size, theme.TextSecondary)
 	}
-	return woxcomponent.WoxPanel(woxcomponent.PanelProps{
-		Width: width, Height: panelHeight, Padding: woxwidget.UniformInsets(16), BorderColor: usageOutlineColor(theme), Theme: theme,
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 14, Children: []woxwidget.Widget{header, body}},
-	}), panelHeight
-}
-
-func usageRankingRow(index int, item UsageRankingItem, maxCount int64, width float32, accent woxui.Color, showItemIcon bool, fallbackIcon *woxui.Image, rankIcons []*woxui.Image, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	iconSlotWidth := float32(0)
-	if showItemIcon {
-		iconSlotWidth = 26
-	}
-	progressWidth := max(float32(54), width*0.34)
-	nameWidth := max(float32(56), width-24-iconSlotWidth-12-progressWidth-10-32)
-	children := []woxwidget.Widget{usageRankVisual(index, rankIcons, theme)}
-	if showItemIcon {
-		itemIcon := item.Icon
-		if itemIcon == nil {
-			itemIcon = fallbackIcon
-		}
-		var icon woxwidget.Widget = woxwidget.Container{Width: 18, Height: 18, Radius: 4, Color: usageWithAlpha(accent, 28)}
-		if itemIcon != nil {
-			icon = woxwidget.Image{Source: itemIcon, Width: 18, Height: 18}
-		}
-		children = append(children, woxwidget.Align{Width: 26, Height: 24, Vertical: 0.5, Child: icon})
-	}
-	children = append(children,
-		woxwidget.Clip{Width: nameWidth, Height: 24, Child: woxwidget.Align{Width: nameWidth, Height: 24, Vertical: 0.5, Child: woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: theme.Scaled(13)}, Color: theme.Text}}},
-		woxwidget.Container{Width: 12, Height: 24},
-		usageRankingProgress(progressWidth, item.Count, maxCount, accent, theme),
-		woxwidget.Container{Width: 10, Height: 24},
-		woxwidget.Align{Width: 32, Height: 24, Horizontal: 1, Vertical: 0.5, Child: woxwidget.Text{Value: fmt.Sprintf("%d", item.Count), Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary}},
-	)
-	return woxwidget.Container{Width: width, Height: 34, Padding: woxwidget.Insets{Top: 5, Bottom: 5}, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}}
-}
-
-func usageRankVisual(index int, rankIcons []*woxui.Image, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	if index < 3 && index < len(rankIcons) && rankIcons[index] != nil {
-		return woxwidget.Align{Width: 24, Height: 24, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Image{Source: rankIcons[index], Width: 16, Height: 16}}
-	}
-	return woxwidget.Align{Width: 24, Height: 24, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: fmt.Sprintf("%d", index+1), Style: woxui.TextStyle{Size: theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary}}
-}
-
-func usageRankingProgress(width float32, count, maxCount int64, accent woxui.Color, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	progress := float32(0)
-	if maxCount > 0 {
-		progress = min(float32(1), max(float32(0), float32(count)/float32(maxCount)))
-	}
-	track := usageWithAlpha(theme.Text, 18)
-	return woxwidget.Align{Width: width, Height: 24, Vertical: 0.5, Child: woxwidget.Stack{Width: width, Height: 3, Children: []woxwidget.StackChild{
-		{Child: woxwidget.Container{Width: width, Height: 3, Radius: 2, Color: track}},
-		{Child: woxwidget.Container{Width: width * progress, Height: 3, Radius: 2, Color: usageWithAlpha(accent, 184)}},
-	}}}
+	name := woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+		Key: woxwidget.Key(fmt.Sprintf("%s-rank-%d", fallback, index)), Message: item.Name, OnlyWhenTruncated: true, Theme: theme,
+		Child: woxwidget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, Style: woxui.TextStyle{Size: s(woxcomponent.SettingsLabelFontSize)}, Color: theme.Text},
+	})
+	meta := woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize), Weight: woxui.FontWeightMedium}
+	return woxwidget.Align{Height: s(34), Vertical: 0.5, Child: woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: s(12), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.TextBlock{Value: strconv.Itoa(index + 1), Width: s(16), Centered: true, MaxLines: 1, Style: meta, Color: theme.TextSecondary},
+			icon, woxwidget.Expanded{Child: name},
+			woxwidget.Text{Value: usageCount(item.Count), Style: meta, Color: theme.TextSecondary},
+		},
+	}}
 }
 
 func usageOutlineColor(theme woxcomponent.ControlTheme) woxui.Color {
@@ -452,10 +431,6 @@ func usageOutlineColor(theme woxcomponent.ControlTheme) woxui.Color {
 		color = theme.TextSecondary
 	}
 	return usageWithAlpha(color, 34)
-}
-
-func usageHeatmapEmptyColor(theme woxcomponent.ControlTheme) woxui.Color {
-	return usageWithAlpha(theme.Text, 18)
 }
 
 func usageWithAlpha(color woxui.Color, alpha uint8) woxui.Color {

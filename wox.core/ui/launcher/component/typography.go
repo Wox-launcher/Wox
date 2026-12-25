@@ -43,6 +43,7 @@ const (
 	SettingsLabelFontSize           = float32(13)
 	SettingsHelpFontSize            = float32(12)
 	SettingsControlFontSize         = float32(13)
+	SettingsCatalogTitleFontSize    = float32(14)
 	SettingsSecondaryFontSize       = float32(12)
 	SettingsSearchTitleFontSize     = float32(13)
 	SettingsSearchSubtitleFontSize  = float32(11)

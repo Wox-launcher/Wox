@@ -513,7 +513,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 		t.Fatal("onboarding theme preview stage did not forward sharp wallpaper")
 	}
 	demo := stage.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Clip)
-	if demo.Height != themeCatalogDemoWindow(ThemeSettingsProps{PreviewTexts: props.ThemePreviewTexts}, props.Themes[0].PreviewTheme, demo.Width, 500).Height {
+	if demo.Height != themeCatalogDemoWindow(ThemeSettingsProps{PreviewResults: make([]woxcomponent.LauncherDemoResult, len(props.ThemePreviewTexts))}, props.Themes[0].PreviewTheme, demo.Width, 500).Height {
 		t.Fatal("the compact theme stage clipped the launcher demo")
 	}
 	if demoBackdrop := demo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); demoBackdrop.Source != blurred {

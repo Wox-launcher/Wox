@@ -24,21 +24,29 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 	theme := snapshot.palette
 	message := snapshot.cloud.Error
 	messageColor := theme.Error
-	account := c.cloudAccountViewProps(snapshot, contentWidth, imageScale)
+	account := c.cloudAccountViewProps(snapshot, imageScale)
 	sync := c.cloudSyncViewProps(snapshot, imageScale)
 	storage := c.cloudStorageViewProps(snapshot, imageScale)
 	backups := c.cloudPluginBackupsViewProps(snapshot, imageScale)
 	devices := c.cloudDevicesViewProps(snapshot, imageScale)
+	options := c.cloudSyncOptionsViewProps(snapshot, imageScale)
+	notes := c.cloudConfigNotesViewProps(snapshot, imageScale)
 	// Share the widest translated action, including busy labels, across the sections.
-	actionWidth := theme.Scaled(100)
+	actionWidth := theme.Scaled(launcherview.CloudActionMinWidth)
 	if window := c.settings.settingsNativeWindow(); window != nil {
-		for _, label := range []string{account.SupportLabel, sync.ButtonLabel, storage.ManageLabel, backups.ViewLabel} {
-			if metrics, err := window.MeasureText(label, woxui.TextStyle{Size: theme.Scaled(woxcomponent.CompactButtonFontSize)}); err == nil {
-				actionWidth = max(actionWidth, metrics.Size.Width+48)
+		for _, label := range []string{sync.ButtonLabel, storage.ManageLabel, storage.RetryLabel, backups.ViewLabel, options.Plugins.AddLabel, notes.ViewLabel} {
+			size := woxcomponent.CompactButtonFontSize
+			if label == options.Plugins.AddLabel {
+				size = woxcomponent.ButtonFontSize
+			}
+			if metrics, err := window.MeasureText(label, woxui.TextStyle{Size: theme.Scaled(size)}); err == nil {
+				actionWidth = max(actionWidth, metrics.Size.Width+theme.Scaled(48))
 			}
 		}
 	}
-	account.ActionWidth, sync.ActionWidth, storage.ActionWidth, backups.ActionWidth, devices.ActionWidth = actionWidth, actionWidth, actionWidth, actionWidth, actionWidth
+	actionWidth = min(actionWidth, woxcomponent.SettingsFieldColumnsWidth(contentWidth)/2)
+	sync.ActionWidth, storage.ActionWidth, backups.ActionWidth = actionWidth, actionWidth, actionWidth
+	options.Plugins.ActionWidth, notes.ActionWidth = actionWidth, actionWidth
 	loadingPlaceholder := ""
 	if (!snapshot.cloud.Loaded && snapshot.cloud.Loading) || (!snapshot.cloud.Account.LoggedIn && !snapshot.cloud.BillingLoaded && snapshot.cloud.BillingLoading) {
 		loadingPlaceholder = c.language.translate("i18n:ui_cloud_sync_loading")
@@ -59,8 +67,8 @@ func (c *cloudSettingsController) buildCloudSettingsPage(snapshot settingsSnapsh
 		Storage:            storage,
 		Backups:            backups,
 		Devices:            devices,
-		Options:            c.cloudSyncOptionsViewProps(snapshot, imageScale),
-		ConfigNotes:        c.cloudConfigNotesViewProps(snapshot, imageScale),
+		Options:            options,
+		ConfigNotes:        notes,
 		Message:            message,
 		MessageColor:       messageColor,
 		MessageIcon:        messageIcon,
@@ -255,6 +263,11 @@ func (c *cloudSettingsController) cloudPlanSummary(snapshot settingsSnapshot) (s
 	default:
 		label = cloudFirstNonEmpty(label, c.language.translate("i18n:ui_cloud_sync_status_none"))
 	}
+	// A pass has a fixed end date. Keep server details for renewals, trials and other plan states.
+	if entitlement.Status == account.EntitlementStatusActivePass && entitlement.ExpiresAt > 0 {
+		expiry := time.UnixMilli(entitlement.ExpiresAt).Format("2006-01-02")
+		return label, color, strings.ReplaceAll(c.language.translate("i18n:ui_cloud_sync_pass_until"), "{date}", expiry)
+	}
 	return label, color, entitlement.StatusDetail
 }
 
@@ -275,7 +288,7 @@ func (c *cloudSettingsController) cloudTrialActionLabel(snapshot settingsSnapsho
 }
 
 // cloudAccountViewProps prepares translated account state and controller actions.
-func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapshot, contentWidth, imageScale float32) launcherview.CloudAccountProps {
+func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapshot, imageScale float32) launcherview.CloudAccountProps {
 	status, statusColor, tips := c.cloudPlanSummary(snapshot)
 	acct := snapshot.cloud.Account
 	renewLabel := ""
@@ -285,11 +298,10 @@ func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapsho
 			renewLabel = c.language.translate("i18n:ui_cloud_sync_offers_hide")
 		}
 	}
-	labelWidth := cloudSettingsLabelWidth(contentWidth, 220)
+
 	return launcherview.CloudAccountProps{
 		SectionLabel:           c.language.translate("i18n:ui_cloud_sync_account"),
 		LoggedIn:               acct.LoggedIn,
-		LabelWidth:             labelWidth,
 		LoginLabel:             c.language.translate("i18n:ui_cloud_sync_account_login"),
 		RegisterLabel:          c.language.translate("i18n:ui_cloud_sync_account_register"),
 		EmailLabel:             c.language.translate("i18n:ui_cloud_sync_account_email"),
@@ -299,9 +311,8 @@ func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapsho
 		PlanStatus:             status,
 		PlanStatusColor:        statusColor,
 		BillingLabel:           c.language.translate("i18n:ui_cloud_sync_billing_help"),
-		BillingTips:            c.language.translate("i18n:ui_cloud_sync_billing_help_tips"),
-		SupportLabel:           c.language.translate("i18n:ui_cloud_sync_contact_support"),
-		SupportIcon:            c.imageForTint(settingControlIconSource("email"), &snapshot.palette.Text, physicalImageSize(16, imageScale)),
+		SupportLabel:           cloudBillingEmail,
+		SupportIcon:            c.imageForTint(settingControlIconSource("email"), &snapshot.palette.TextSecondary, physicalImageSize(16, imageScale)),
 		ActionsEnabled:         snapshot.cloud.Busy == "",
 		RedeemLabel:            c.language.translate("i18n:ui_cloud_sync_redeem_code"),
 		TrialLabel:             c.cloudTrialActionLabel(snapshot),
@@ -315,11 +326,6 @@ func (c *cloudSettingsController) cloudAccountViewProps(snapshot settingsSnapsho
 		OnRenew:                c.toggleCloudOffers,
 		OnSupport:              c.openCloudSupportEmail,
 	}
-}
-
-// cloudSettingsLabelWidth keeps login-state fields on Flutter's wide-form grid while preserving room for their controls in narrow settings windows.
-func cloudSettingsLabelWidth(contentWidth, reservedWidth float32) float32 {
-	return min(float32(520), max(float32(220), contentWidth-reservedWidth))
 }
 
 // cloudSyncViewProps prepares status text and the sync or join action.
@@ -374,9 +380,12 @@ func (c *cloudSettingsController) cloudSyncOptionsViewProps(snapshot settingsSna
 	return launcherview.CloudSyncOptionsProps{
 		SectionLabel: c.language.translate("i18n:ui_cloud_sync_options"),
 		Groups: []launcherview.CloudSyncOptionGroupProps{{
-			ID:          "cloud-sync-cross-platform-hotkeys",
-			Title:       c.language.translate("i18n:ui_cloud_sync_hotkeys"),
-			Description: c.language.translate("i18n:ui_cloud_sync_hotkeys_help"),
+			ID:           "cloud-sync-cross-platform-hotkeys",
+			Title:        c.language.translate("i18n:ui_cloud_sync_hotkeys"),
+			Description:  c.language.translate("i18n:ui_cloud_sync_hotkeys_help"),
+			MappingLabel: c.language.translate("i18n:ui_cloud_sync_hotkeys_mapping"),
+			MappingHelp:  c.language.translate("i18n:ui_cloud_sync_hotkeys_mapping_help"),
+			MappingIcon:  c.imageForTint(fromCoreImage(icons.Get(icons.SettingsAbout)), &snapshot.palette.TextSecondary, physicalImageSize(16, imageScale)),
 			Items: []launcherview.CloudSyncOptionToggleProps{
 				{
 					ID:          "cloud-sync-cross-platform-launch-hotkeys",
@@ -440,7 +449,11 @@ func (c *cloudSettingsController) cloudSyncPresentation(snapshot settingsSnapsho
 		return c.language.translate("i18n:ui_cloud_sync_disabled"), "", muted, icons.SettingsDataCloudsync
 	}
 	lastSync := max(cloudStateTimestamp(snapshot.cloud.Sync.State, true), cloudStateTimestamp(snapshot.cloud.Sync.State, false))
-	return c.language.translate("i18n:ui_cloud_sync_synced"), c.language.translate("i18n:ui_cloud_sync_last_sync_time") + " · " + c.formatCloudActivityTime(lastSync, util.GetSystemTime()), snapshot.palette.Success, icons.ControlCheckCircle
+	detail := c.language.translate("i18n:ui_cloud_sync_last_sync_time") + " · " + c.formatCloudActivityTime(lastSync, util.GetSystemTime())
+	if snapshot.cloud.Account.AutoSyncAllowed {
+		detail += " · " + c.language.translate("i18n:ui_cloud_sync_auto_on")
+	}
+	return c.language.translate("i18n:ui_cloud_sync_synced"), detail, snapshot.palette.Success, icons.ControlCheckCircle
 }
 
 func cloudSyncReady(snapshot settingsSnapshot) bool {
@@ -994,7 +1007,7 @@ func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSna
 			(note[0] == "launcher_hotkeys" && snapshot.general.Data.CloudSyncCrossPlatformLauncherHotkeys)
 		if synced {
 			mode = "synced"
-			tooltip = "ui_cloud_sync_hotkeys_help"
+			tooltip = "ui_cloud_sync_hotkeys_mapping_help"
 		}
 		items = append(items, launcherview.CloudConfigNoteProps{
 			Item:    c.language.translate("i18n:ui_cloud_sync_config_note_" + note[0]),
@@ -1011,6 +1024,8 @@ func (c *cloudSettingsController) cloudConfigNotesViewProps(snapshot settingsSna
 		CountLabel:   countLabel,
 		Tips:         c.language.translate("i18n:ui_cloud_sync_config_notes_tips"),
 		ViewLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_view"),
+		ViewIcon:     c.imageForTint(fromCoreImage(icons.Get(icons.ControlList)), &snapshot.palette.Text, physicalImageSize(16, imageScale)),
+		Summary:      c.language.translate("i18n:ui_cloud_sync_config_notes_summary"),
 		CloseLabel:   c.language.translate("i18n:ui_close"),
 		ItemLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_item"),
 		ModeLabel:    c.language.translate("i18n:ui_cloud_sync_config_notes_mode"),
@@ -1256,7 +1271,7 @@ func (c *cloudSettingsController) cloudActionMenuViewProps(snapshot settingsSnap
 		{id: "change-password", label: c.language.translate("i18n:ui_cloud_sync_account_change_password"), action: "change-password"},
 		{id: "logout", label: c.language.translate("i18n:ui_cloud_sync_account_logout"), action: "logout"},
 	}
-	top := float32(145)
+	anchorKey := woxwidget.Key("cloud-account-action")
 	if snapshot.cloud.ActionMenu == "subscription" {
 		actions = []menuAction{{id: "refresh", label: c.language.translate("i18n:ui_cloud_sync_refresh_status"), action: "refresh"}}
 		// The portal only exists once the account has paid through Stripe. Servers without entitlements
@@ -1266,7 +1281,7 @@ func (c *cloudSettingsController) cloudActionMenuViewProps(snapshot settingsSnap
 		} else if snapshot.cloud.Account.Entitlement == nil {
 			actions = append(actions, menuAction{id: "billing", label: c.language.translate("i18n:ui_cloud_sync_subscribe"), action: "billing"})
 		}
-		top = 205
+		anchorKey = "cloud-plan-action"
 	}
 	if snapshot.cloud.ActionMenu == "plugins" {
 		excluded := make(map[string]bool, len(snapshot.general.Data.CloudSyncDisabledPlugins))
@@ -1285,7 +1300,6 @@ func (c *cloudSettingsController) cloudActionMenuViewProps(snapshot settingsSnap
 			actions = append(actions, menuAction{id: plugin.ID, label: label, action: "plugin:" + plugin.ID})
 		}
 		sort.Slice(actions, func(i, j int) bool { return strings.ToLower(actions[i].label) < strings.ToLower(actions[j].label) })
-		top = 320
 	}
 	items := make([]launcherview.CloudActionMenuItemProps, 0, len(actions))
 	for _, entry := range actions {
@@ -1299,7 +1313,17 @@ func (c *cloudSettingsController) cloudActionMenuViewProps(snapshot settingsSnap
 		}
 		items = append(items, launcherview.CloudActionMenuItemProps{ID: "cloud-menu-" + entry.id, Label: entry.label, OnTap: onTap})
 	}
-	return &launcherview.CloudActionMenuProps{Top: top, Modal: snapshot.cloud.ActionMenu == "plugins", Items: items}
+	menu := &launcherview.CloudActionMenuProps{Modal: snapshot.cloud.ActionMenu == "plugins", Items: items}
+	// Use the trigger in the last rendered frame, including scrolling and wrapped help above it.
+	if host := c.settings.host; host != nil && !menu.Modal {
+		if anchor, ok := host.BoundsForKey(anchorKey); ok {
+			page, _ := host.BoundsForKey("settings-page-key")
+			anchor.X -= page.X
+			anchor.Y -= page.Y
+			menu.Anchor = anchor
+		}
+	}
+	return menu
 }
 
 func (c *cloudSettingsController) formatCloudTime(timestamp int64) string {

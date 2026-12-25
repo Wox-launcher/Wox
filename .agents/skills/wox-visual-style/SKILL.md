@@ -5,7 +5,22 @@ description: Design, implement, refactor, or review Wox's portable Go UI under w
 
 # Wox Visual Style
 
-Read the [visual style guide](references/visual-style-guide.md) in full before designing, reviewing, or editing UI. Treat it as the visual policy. Use production code and tests to identify and report or fix deviations. Keep feature-specific decisions in the owning code, tests, or documentation.
+Read the [shared visual rules](references/visual-style-guide.md) and the modules relevant to the task. Use production code and tests to identify deviations. Keep shared principles in the guide and maintain each specific rule in its owning module. Keep feature-specific decisions in the owning code, tests, or documentation.
+
+## Choose the relevant modules
+
+| When working on | Read |
+| --- | --- |
+| Settings pages, page headers, groups, fields, spacing, dashboards | [Settings](references/settings.md) |
+| Plugin and theme lists, search, dividers, detail panes | [Catalogs](references/catalogs.md) |
+| Ordinary controls, form fields, dialogs, onboarding management | [Controls and dialogs](references/controls-and-dialogs.md) |
+| Settings grids, headings, descriptions, actions, empty states | [Tables](references/tables.md) |
+| Keycaps, shortcuts, recording feedback, platform symbols | [Hotkeys](references/hotkeys.md) |
+| Launcher query, results, grid, toolbar, previews | [Launcher](references/launcher.md) |
+| Action Panel rows, selection, icons, search | [Action Panel](references/action-panel.md) |
+| Homepage widget cards, metadata, charts, update age | [Homepage widgets](references/homepage-widgets.md) |
+
+Follow cross-links only for affected surfaces. Combine modules for changes spanning surfaces. For AI table spacing, read Settings and Tables. For a shortcut recorder in a table, include Hotkeys. For widget management use Settings, and add Homepage widgets when changing the cards themselves.
 
 Before refactors, also read `AGENTS.md`, `README.md`, `Wox.code-workspace`, and `wox.core/ui/README.md`.
 
@@ -14,8 +29,6 @@ Before refactors, also read `AGENTS.md`, `README.md`, `Wox.code-workspace`, and 
 1. Identify the user's task, the first thing they need to see, and the action they need to reach.
 2. Classify the surface as ordinary controls, Launcher, Action Panel, or platform-owned UI. Check the applicable size, density, and theme rules.
 3. Inspect the shared control, its tests, and the relevant theme and typography definitions. Trace other uses, including previews and demos. When auditing, distinguish current behavior from intended behavior.
-
-For homepage widgets, trace each crowded field to its source before proposing a fix. Check the [widget guidance](references/visual-style-guide.md#homepage-widgets) against the rendered card and the plugin snapshot.
 
 ## Review the design
 
@@ -41,7 +54,7 @@ For review-only requests, report concrete issues, their impact, the owning layer
 1. Check affected states and transitions with long or translated text, constrained space, relevant densities, and supported appearances. Compare affected previews with the live design.
 2. Add focused tests for changed layout, states, semantics, and isolation between surfaces. Format changed Go files with `gofmt` and run the affected component and view tests from `wox.core`.
 3. For shared controls, widget changes, or broad Launcher changes, run `GOCACHE=/tmp/wox-go-cache make test-go-ui-unit` from the repository root.
-4. Review the diff for duplicated styling and unintended changes to other surfaces.
+4. Run the applicable module checks. Review the diff for duplicated styling and unintended changes to other surfaces.
 
 Start with source inspection. Use serial screenshots when font metrics, DPI, animation, clipping, compositing, native focus, or platform rendering remain uncertain. Ask before launching Wox unless already authorized.
 

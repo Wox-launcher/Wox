@@ -1001,10 +1001,17 @@ func onboardingThemePicker(props OnboardingProps, width, height float32, accent 
 		Width: listWidth, Height: previewHeight, Vertical: 0.5,
 		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: rowGap, Children: items},
 	}
+	results := make([]woxcomponent.LauncherDemoResult, len(props.ThemePreviewTexts))
+	for i, title := range props.ThemePreviewTexts {
+		results[i] = woxcomponent.LauncherDemoResult{Title: title, Glyph: "📁", Selected: i == 1}
+		if i < len(props.ThemePreviewSubs) {
+			results[i].Subtitle = props.ThemePreviewSubs[i]
+		}
+	}
 	previewProps := ThemeSettingsProps{
 		Theme: props.Theme, Wallpaper: props.Wallpaper, WallpaperBlurred: props.WallpaperBlurred,
-		PreviewTitle: props.ThemePreviewTitle, PreviewTexts: props.ThemePreviewTexts,
-		PreviewSubtitles: props.ThemePreviewSubs, PreviewOpenLabel: props.ThemePreviewOpen,
+		PreviewTitle: props.ThemePreviewTitle, PreviewResults: results,
+		PreviewOpenLabel: props.ThemePreviewOpen,
 		PreviewMoreLabel: props.ThemePreviewMore, Window: props.Window,
 		PreviewAccessory: func(color woxui.Color) woxwidget.Widget { return onboardingConfiguredGlanceAccessory(props, color) },
 	}

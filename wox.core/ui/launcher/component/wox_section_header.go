@@ -7,9 +7,6 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-// SectionHeaderLead is the empty space settings pages leave above a section divider.
-const SectionHeaderLead = float32(16)
-
 // SectionLabelHeight excludes the one-unit divider and any inline actions.
 const SectionLabelHeight = float32(36)
 
@@ -53,7 +50,7 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 		lineHeight := t.Scaled(18)
 		title = woxwidget.Semantics{Role: woxui.AccessibilityRoleHeading, Label: props.Label, Description: props.Description, Child: woxwidget.Container{
 			Padding: woxwidget.Insets{Top: t.Scaled(12), Bottom: t.Scaled(12)},
-			Child: woxwidget.Wrap{Gap: t.Scaled(12), RunGap: t.Scaled(4), Children: []woxwidget.Widget{
+			Child: woxwidget.Wrap{Gap: t.Scaled(12), RunGap: t.Scaled(SettingsDescriptionGap), Children: []woxwidget.Widget{
 				woxwidget.TextBlock{Value: label, Style: titleStyle, Color: t.Text, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
 				woxwidget.TextBlock{Value: props.Description, Style: woxui.TextStyle{Size: t.Scaled(SettingsSectionMetadataFontSize), Weight: woxui.FontWeightRegular}, Color: t.TextSecondary, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
 			}},

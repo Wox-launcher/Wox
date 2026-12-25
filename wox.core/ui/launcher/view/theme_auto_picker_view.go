@@ -3,13 +3,16 @@ package view
 import (
 	"strings"
 
-	"wox/common"
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
-const themeAutoPickerRowHeight = float32(64)
+const (
+	themeAutoPickerRowHeight = float32(48)
+	themeAutoPickerSearchID  = "theme-auto-picker-search"
+)
 
 // ThemeAutoPickerProps contains the overlay used to replace one Auto theme endpoint.
 type ThemeAutoPickerProps struct {
@@ -19,8 +22,16 @@ type ThemeAutoPickerProps struct {
 	Theme             woxcomponent.ControlTheme
 	Title             string
 	SearchPlaceholder string
+	EmptyLabel        string
 	CancelLabel       string
 	Themes            []ThemeCatalogItem
+	CurrentID         string
+	SystemIcon        *woxui.Image
+	ImageThemeIcon    *woxui.Image
+	CurrentIcon       *woxui.Image
+	OnSystemHover     func(bool, woxui.Rect)
+	OnImageHover      func(bool, woxui.Rect)
+	OnCurrentHover    func(bool, woxui.Rect)
 	OnChoose          func(string)
 	OnCancel          func()
 }
@@ -35,110 +46,163 @@ func ThemeAutoPickerView(props ThemeAutoPickerProps) woxwidget.Widget {
 
 type themeAutoPickerState struct {
 	queryController  *woxwidget.TextEditingController
-	queryFocusNode   *woxwidget.FocusNode
 	scrollController *woxwidget.ScrollController
-	hovered          int
+	// The keyboard cursor can move without changing the checked endpoint.
+	cursorID string
 }
 
-// InitState creates picker-local search and scroll state.
-func (s *themeAutoPickerState) InitState(_ woxwidget.StateContext, _ any) {
+// InitState keeps the draft query and scroll offset local to this dialog.
+func (s *themeAutoPickerState) InitState(_ woxwidget.StateContext, widget any) {
 	s.queryController = woxwidget.NewTextEditingController("")
-	s.queryFocusNode = woxwidget.NewFocusNode()
 	s.scrollController = woxwidget.NewScrollController(0)
-	s.hovered = -1
+	s.cursorID = widget.(ThemeAutoPickerProps).CurrentID
 }
 
-// DidUpdateWidget keeps the filter when the catalog refreshes.
 func (s *themeAutoPickerState) DidUpdateWidget(_ woxwidget.StateContext, _, _ any) {}
+func (s *themeAutoPickerState) Dispose()                                           {}
 
-// Build filters installed palette themes for the current query.
+// matches filters indices instead of copying the light and dark palettes.
+func (s *themeAutoPickerState) matches(themes []ThemeCatalogItem) ([]int, int) {
+	query := strings.ToLower(strings.TrimSpace(s.queryController.Text()))
+	visible := make([]int, 0, len(themes))
+	cursor := 0
+	for i := range themes {
+		item := &themes[i]
+		if query != "" && !strings.Contains(strings.ToLower(item.Name), query) {
+			continue
+		}
+		if item.ID == s.cursorID {
+			cursor = len(visible)
+		}
+		visible = append(visible, i)
+	}
+	return visible, cursor
+}
+
+// onKey handles list navigation without taking focus from the search field.
+func (s *themeAutoPickerState) onKey(context woxwidget.StateContext, props ThemeAutoPickerProps, event woxui.KeyEvent) bool {
+	if !event.Down || event.Composing || event.Modifiers != 0 {
+		return false
+	}
+	if event.Key != woxui.KeyArrowUp && event.Key != woxui.KeyArrowDown && event.Key != woxui.KeyEnter {
+		return false
+	}
+	// A commit and Enter may arrive before the next layout updates the visible rows.
+	matches, current := s.matches(props.Themes)
+	if len(matches) == 0 {
+		return true
+	}
+	if event.Key == woxui.KeyEnter {
+		if props.OnChoose != nil {
+			props.OnChoose(props.Themes[matches[current]].ID)
+		}
+		return true
+	}
+	step := 1
+	if event.Key == woxui.KeyArrowUp {
+		step = -1
+	}
+	next := (current + step + len(matches)) % len(matches)
+	context.SetState(func() { s.cursorID = props.Themes[matches[next]].ID })
+	return true
+}
+
+// Build keeps the title, search and actions outside the lazy viewport.
 func (s *themeAutoPickerState) Build(context woxwidget.StateContext, widget any) woxwidget.Widget {
 	props := widget.(ThemeAutoPickerProps)
-	visible := filteredAutoPickerThemes(props.Themes, s.queryController.Text())
-	if s.hovered >= len(visible) {
-		s.hovered = -1
-	}
-	return buildThemeAutoPickerDialog(context, props, s, visible)
-}
-
-// Dispose leaves child retained controls to detach their own host resources.
-func (s *themeAutoPickerState) Dispose() {}
-
-func filteredAutoPickerThemes(themes []ThemeCatalogItem, query string) []ThemeCatalogItem {
-	query = strings.ToLower(strings.TrimSpace(query))
-	visible := make([]ThemeCatalogItem, 0, len(themes))
-	for _, theme := range themes {
-		if query == "" || strings.Contains(strings.ToLower(theme.Name), query) {
-			visible = append(visible, theme)
-		}
-	}
-	return visible
-}
-
-func buildThemeAutoPickerDialog(context woxwidget.StateContext, props ThemeAutoPickerProps, state *themeAutoPickerState, visible []ThemeCatalogItem) woxwidget.Widget {
+	const padding = float32(24)
 	panelWidth := min(float32(520), max(float32(0), props.OverlayWidth-64))
 	panelHeight := min(float32(560), max(float32(0), props.OverlayHeight-56))
-	innerWidth := max(float32(0), panelWidth-48)
-	innerHeight := max(float32(0), panelHeight-48)
-	const titleHeight = float32(36)
-	const searchHeight = woxcomponent.SettingsSearchHeight
-	listHeight := max(float32(48), innerHeight-titleHeight-searchHeight-SettingsDialogActionsHeight-12)
-	title := woxwidget.Container{Width: innerWidth, Height: titleHeight, Child: woxwidget.Text{
-		Value: props.Title, Style: woxui.TextStyle{Size: 16, Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text,
-	}}
-	search := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
-		ID: "theme-auto-picker-search", Label: props.SearchPlaceholder, Hint: props.SearchPlaceholder, Width: innerWidth, Height: searchHeight, Radius: 4,
-		Padding: woxwidget.Insets{Left: 12, Top: 10, Right: 10, Bottom: 10}, Transparent: true,
-		BorderColor: props.Theme.Border, BorderWidth: 1, Style: woxui.TextStyle{Size: 13},
-		Controller: state.queryController, FocusNode: state.queryFocusNode, Autofocus: true, MaxLines: 1,
-		Window: props.Window, Theme: props.Theme,
-		OnChanged: func(string) {
-			context.SetState(func() {
-				state.hovered = -1
-				state.scrollController.JumpTo(0)
-			})
-		},
-	})
-	rows := make([]woxwidget.Widget, 0, len(visible))
-	for index, theme := range visible {
-		item := theme
-		background := woxui.Color{}
-		if state.hovered == index {
-			background = props.Theme.SelectionBackground
-		}
-		rows = append(rows, woxwidget.Gesture{ID: "theme-auto-pick-" + item.ID, OnTap: func() {
-			if props.OnChoose != nil {
-				props.OnChoose(item.ID)
-			}
-		}, OnHover: func(inside bool) {
-			context.SetState(func() {
-				if inside {
-					state.hovered = index
-				} else if state.hovered == index {
-					state.hovered = -1
-				}
-			})
-		}, Child: woxwidget.Container{Width: innerWidth, Height: themeAutoPickerRowHeight, Color: background, Padding: woxwidget.Insets{Left: 8, Right: 8}, Child: woxwidget.Align{Height: themeAutoPickerRowHeight, Vertical: 0.5, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				themeSwatch(item.PreviewTheme, common.ThemeSwatchSize),
-				woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: 14}, Color: props.Theme.Text},
-			},
-		}}}})
-	}
-	var list woxwidget.Widget = woxwidget.Align{Width: innerWidth, Height: listHeight, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: props.SearchPlaceholder, Style: woxui.TextStyle{Size: 13}, Color: props.Theme.TextSecondary}}
-	if len(rows) > 0 {
-		list = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: "theme-auto-picker-scroll", Width: innerWidth, Height: listHeight, Controller: state.scrollController,
-			Content: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}, Theme: props.Theme, ThumbColor: props.Theme.Text,
+	width := max(float32(0), panelWidth-2*padding)
+	scale := props.Theme.Scaled
+	title := woxwidget.TextBlock{Value: props.Title, Height: scale(24), AlignmentY: 0.5, MaxLines: 1, HardEllipsis: true, Style: woxui.TextStyle{Size: scale(16), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text}
+	queryChanged := func(string) {
+		context.SetState(func() {
+			s.cursorID = ""
+			s.scrollController.JumpTo(0)
 		})
 	}
-	cancel := woxwidget.Align{Width: innerWidth, Height: SettingsDialogActionsHeight, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "theme-auto-picker-cancel", Label: props.CancelLabel, IntrinsicWidth: true, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCancel, Theme: props.Theme,
+	search := woxcomponent.WoxSearchField(woxcomponent.SearchFieldProps{
+		ID: themeAutoPickerSearchID, Label: props.SearchPlaceholder, Width: width, Controller: s.queryController,
+		SearchIcon: woxcomponent.IconImage(icons.ControlSearch, 18, props.Theme.TextSecondary),
+		Value:      s.queryController.Text(), Autofocus: true, Window: props.Window, Theme: props.Theme,
+		OnChanged: queryChanged,
+		OnClear: func() {
+			s.queryController.SetText("", false)
+			queryChanged("")
+			context.RequestFocus(themeAutoPickerSearchID)
+		},
+		OnKey: func(event woxui.KeyEvent) bool {
+			return s.onKey(context, props, event)
+		},
+	})
+	visible, cursor := s.matches(props.Themes)
+	var list woxwidget.Widget = woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: props.EmptyLabel, Style: woxui.TextStyle{Size: scale(13)}, Color: props.Theme.TextSecondary}}
+	if len(visible) > 0 {
+		height := scale(themeAutoPickerRowHeight)
+		scroll := woxcomponent.ScrollViewProps{
+			Key: "theme-auto-picker-scroll", Width: width, FillHeight: true, Controller: s.scrollController,
+			ReserveScrollbarSpace: true, ContentHeight: height * float32(len(visible)), ThumbColor: props.Theme.TextSecondary, Theme: props.Theme,
+			KeepVisible: &woxwidget.ScrollRange{Start: float32(cursor) * height, End: float32(cursor+1) * height},
+		}
+		rowWidth := scroll.ContentViewportWidth()
+		scroll.Content = woxwidget.LazyList{
+			Width: rowWidth, ItemCount: len(visible), ItemExtent: height, Overscan: 1,
+			ItemKey: func(i int) woxwidget.Key { return woxwidget.Key("theme-auto-pick-" + props.Themes[visible[i]].ID) },
+			ItemBuilder: func(i int) woxwidget.Widget {
+				return themeAutoPickerRow(props, props.Themes[visible[i]], rowWidth, height, i == cursor)
+			},
+		}
+		list = woxcomponent.WoxScrollView(scroll)
+	}
+	cancel := woxwidget.Align{Width: width, Height: scale(woxcomponent.SettingsControlHeight), Horizontal: 1, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: "theme-auto-picker-cancel", Label: props.CancelLabel, IntrinsicWidth: true, Height: scale(woxcomponent.SettingsControlHeight), Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCancel, Theme: props.Theme,
 	})}
+	gap := scale(settingsDialogActionGap)
 	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
 		ID: "theme-auto-picker-dialog", Label: props.Title, Width: panelWidth, Height: panelHeight,
 		OverlayWidth: props.OverlayWidth, OverlayHeight: props.OverlayHeight, BackdropID: "theme-auto-picker-backdrop", BackdropAlpha: 210,
-		Solid: true, Radius: 16, Padding: woxwidget.UniformInsets(24), Theme: props.Theme, InitialFocus: "theme-auto-picker-search", OnEscape: props.OnCancel,
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 12, Children: []woxwidget.Widget{title, search, list, cancel}},
+		Solid: true, Radius: 16, Padding: woxwidget.UniformInsets(padding), Theme: props.Theme, InitialFocus: themeAutoPickerSearchID, OnEscape: props.OnCancel,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+			title, woxwidget.Container{Height: gap}, search, woxwidget.Container{Height: scale(woxcomponent.SettingsContentGap)},
+			woxwidget.Expanded{Child: list}, woxwidget.Container{Height: gap}, cancel,
+		}},
+	})
+}
+
+// themeAutoPickerRow shares catalog artwork while keeping the search field in charge of keyboard navigation.
+func themeAutoPickerRow(props ThemeAutoPickerProps, item ThemeCatalogItem, width, height float32, selected bool) woxwidget.Widget {
+	background, foreground := woxui.Color{}, props.Theme.Text
+	if selected {
+		background, foreground = props.Theme.SelectionBackground, props.Theme.SelectionText
+	}
+	children := []woxwidget.Widget{
+		themeListSwatch(ThemeSettingsProps{Theme: props.Theme, Mode: "installed"}, item),
+		woxwidget.Expanded{Child: woxwidget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsCatalogTitleFontSize)}, Color: foreground}},
+	}
+	var indicators []woxwidget.Widget
+	if item.ImageTheme && props.ImageThemeIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-auto-pick-image-"+item.ID, props.ImageThemeIcon, props.OnImageHover))
+	}
+	if item.IsSystem && props.SystemIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-auto-pick-system-"+item.ID, props.SystemIcon, props.OnSystemHover))
+	}
+	if item.ID == props.CurrentID && props.CurrentIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-auto-pick-current-"+item.ID, props.CurrentIcon, props.OnCurrentHover))
+	}
+	if len(indicators) > 0 {
+		children = append(children, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 3, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: indicators})
+	}
+	radius := float32(6)
+	id := item.ID
+	return woxcomponent.WoxListItem(woxcomponent.ListItemProps{
+		ID: "theme-auto-pick-" + id, Label: item.Name, Width: width, Height: height, Radius: &radius, Theme: props.Theme,
+		Background: &background, Selected: selected, SkipFocus: true, Padding: woxwidget.Insets{Left: 8, Right: 6},
+		Child: woxwidget.Align{Height: height, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}},
+		OnTap: func() {
+			if props.OnChoose != nil {
+				props.OnChoose(id)
+			}
+		},
 	})
 }

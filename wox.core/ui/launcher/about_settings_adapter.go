@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"strings"
 
 	"wox/resource/licenses"
 	launcherview "wox/ui/launcher/view"
@@ -24,29 +25,36 @@ func (a *App) buildAboutSettingsPage(snapshot settingsSnapshot, width, height, i
 			OnSelect: func(entry licenses.Entry) { a.aboutSettings.setLicensePage(true, &entry) },
 		})
 	}
-	version := snapshot.about.Version
-	if version == "" && snapshot.about.Loading {
-		version = a.language.translate("i18n:ui_about_version") + "…"
-	}
-	if version == "" {
-		version = a.language.translate("i18n:ui_about_version")
-	}
-	status := ""
-	if snapshot.about.Error != "" {
-		status = snapshot.about.Error
+	version := strings.TrimSpace(snapshot.about.Version)
+	versionLabel := a.language.translate("i18n:ui_about_version")
+	if version != "" {
+		versionLabel += " " + version
+	} else if snapshot.about.Loading {
+		versionLabel += "…"
 	}
 	theme := snapshot.palette
-	iconTint := theme.Text
+	iconTint := theme.ControlText
+	iconSize := physicalImageSize(int(theme.Scaled(16)), imageScale)
 	return launcherview.AboutSettingsView(launcherview.AboutSettingsProps{
-		Width: width, Height: height, AppIcon: a.imageForSurface(appIconImageSource, 256, settingsPalette().Background), Version: version,
-		Description: a.language.translate("i18n:ui_about_description"), Status: status, Theme: theme,
+		Width: width, Height: height, AppIcon: a.imageForSurface(appIconImageSource, 256, settingsPalette().Background), Version: version, VersionLabel: versionLabel,
+		Description: a.language.translate("i18n:ui_about_description"), Status: snapshot.about.Error, Theme: theme,
 		Links: []launcherview.AboutLink{
-			{ID: "about-open-onboarding-button", Label: a.language.translate("i18n:ui_about_onboarding"), Icon: a.imageForTint(settingControlIconSource("onboarding"), &iconTint, physicalImageSize(18, imageScale)), OnTap: a.openAboutOnboarding},
-			{ID: "about-link-documentation", Label: a.language.translate("i18n:ui_about_docs"), Icon: a.imageForTint(settingControlIconSource("documentation"), &iconTint, physicalImageSize(18, imageScale)), OnTap: func() { a.openAboutLink("https://www.woxlauncher.com/") }},
-			{ID: "about-link-github", Label: a.language.translate("i18n:ui_about_github"), Icon: a.imageForTint(pluginMetadataIconSource("github"), &iconTint, physicalImageSize(18, imageScale)), OnTap: func() { a.openAboutLink("https://github.com/Wox-launcher/Wox") }},
-			{ID: "about-open-licenses", Label: licensesLabel, Icon: a.imageForTint(settingControlIconSource("document"), &iconTint, physicalImageSize(18, imageScale)), OnTap: a.aboutSettings.ShowLicenses},
+			{ID: "about-open-onboarding-button", Label: a.language.translate("i18n:ui_about_onboarding"), Icon: a.imageForTint(settingControlIconSource("onboarding"), &iconTint, iconSize), OnTap: a.openAboutOnboarding},
+			{ID: "about-link-documentation", Label: a.language.translate("i18n:ui_about_docs"), Icon: a.imageForTint(settingControlIconSource("documentation"), &iconTint, iconSize), OnTap: func() { a.openAboutLink("https://www.woxlauncher.com/") }},
+			{ID: "about-link-blog", Label: a.language.translate("i18n:ui_about_blog"), Icon: a.imageForTint(settingControlIconSource("article"), &iconTint, iconSize), OnTap: func() { a.openAboutLink(aboutBlogURL(a.language.activeCode())) }},
+			{ID: "about-link-github", Label: a.language.translate("i18n:ui_about_github"), Icon: a.imageForTint(pluginMetadataIconSource("github"), &iconTint, iconSize), OnTap: func() { a.openAboutLink(aboutMenuGithubURL) }},
+			{ID: "about-link-release-notes", Label: a.language.translate("i18n:ui_about_release_notes"), Icon: a.imageForTint(settingControlIconSource("history"), &iconTint, iconSize), OnTap: func() { a.openAboutLink(aboutMenuChangelogURL) }},
 		},
+		Licenses: launcherview.AboutLink{ID: "about-open-licenses", Label: licensesLabel, Icon: a.imageForTint(settingControlIconSource("license"), &theme.TextSecondary, iconSize), OnTap: a.aboutSettings.ShowLicenses},
 	})
+}
+
+// aboutBlogURL uses the English blog for languages without a dedicated edition.
+func aboutBlogURL(lang string) string {
+	if isChineseLangCode(lang) {
+		return "https://www.woxlauncher.com/zh/blog/"
+	}
+	return "https://www.woxlauncher.com/blog/"
 }
 
 // openAboutOnboarding uses the same dedicated-window entry point as startup.

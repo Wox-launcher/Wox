@@ -59,8 +59,8 @@ func (a *App) homepageWidgetSettingRow(snapshot settingsSnapshot, width float32)
 	})
 	controls := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}
 	return component.WoxSettingField(component.SettingFieldProps{
-		Label: tr("ui_widget_enable"), Description: tr("ui_widget_enable_tips"), Width: width, Gap: 28,
-		Padding: widget.Insets{Left: 2, Right: 2, Bottom: 5}, Child: controls, Theme: t,
+		Label: tr("ui_widget_enable"), Description: tr("ui_widget_enable_tips"), Width: width,
+		Child: controls, Theme: t,
 	})
 }
 

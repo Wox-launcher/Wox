@@ -1,7 +1,9 @@
 package launcher
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -65,5 +67,34 @@ func TestBuiltInTextBlurDuringClickKeepsTheSwitchTap(t *testing.T) {
 	}
 	if app.settingsWindow.pendingBuiltInText == nil {
 		t.Fatal("releasing the switch should leave the typed URL pending until that click saves")
+	}
+}
+
+// The button must apply its delta to the edited value even if the view was
+// rebuilt between pointer down (blur) and pointer up (activation).
+func TestSettingsStepperCommitsPendingEditOnce(t *testing.T) {
+	app := bindTestApp(&App{generalSettings: newGeneralControllerForTest(), lifecycleCtx: context.Background()})
+	c := app.generalSettings
+	item := developerPortItem(34989)
+	saved := make(chan string, 2)
+	c.saveSetting = func(item settingItem, choice settingChoice) { saved <- item.key + "=" + choice.value }
+	app.settingsWindow.pendingBuiltInText = &pendingBuiltInText{key: item.key, value: "41000"}
+	step := c.settingNumberStepper(item, item.value, 1, 65535)
+	value, ok := step.Next(1)
+	if !ok || value != "41001" {
+		t.Fatalf("step returned %q,%v", value, ok)
+	}
+	step.OnStep(value)
+	c.finishSettingsPointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary})
+	if app.settingsWindow.pendingBuiltInText != nil || !app.settingsWindow.saving {
+		t.Fatal("step left a duplicate save pending")
+	}
+	select {
+	case got := <-saved:
+		if got != "DeveloperAPIPort=41001" {
+			t.Fatalf("saved %s", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("step was not saved")
 	}
 }

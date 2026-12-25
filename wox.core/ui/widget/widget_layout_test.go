@@ -399,3 +399,29 @@ func TestClipOverflowXPreservesChildWidth(t *testing.T) {
 		t.Fatalf("clip=%v child=%v, want clip width 100 and child width 200", node.bounds, node.children[0].bounds)
 	}
 }
+
+// Scroll content may grow beyond the alignment area without losing the last action.
+func TestAlignMinimumHeight(t *testing.T) {
+	for _, tc := range []struct{ child, height, wantY float32 }{{40, 100, 24}, {120, 120, 0}} {
+		root := (Align{MinHeight: 100, Vertical: .4, Child: Container{Width: 30, Height: tc.child}}).layout(context{}, constraints{width: 100, height: 240})
+		if root.bounds.Height != tc.height || root.children[0].bounds.Y != tc.wantY || root.children[0].bounds.Height != tc.child {
+			t.Fatalf("alignment for %v: box=%v child=%v", tc.child, root.bounds, root.children[0].bounds)
+		}
+	}
+}
+
+// Shorter runs can center independently without changing the natural width or default alignment.
+func TestWrapCenterRuns(t *testing.T) {
+	for _, center := range []bool{false, true} {
+		root := (Wrap{Gap: 4, RunGap: 8, CenterRuns: center, Children: []Widget{
+			Container{Width: 60, Height: 20}, Container{Width: 54, Height: 20}, Container{Width: 32, Height: 20},
+		}}).layout(context{}, constraints{width: 100, height: 130})
+		var wantX float32
+		if center {
+			wantX = 15
+		}
+		if root.bounds.Width != 90 || root.children[0].bounds.X != wantX || root.children[1].bounds.X != 0 || root.children[2].bounds.X != 58 {
+			t.Fatalf("center=%v width=%g positions=%v/%v/%v", center, root.bounds.Width, root.children[0].bounds, root.children[1].bounds, root.children[2].bounds)
+		}
+	}
+}

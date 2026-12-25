@@ -73,7 +73,7 @@ func (*startPageSettingState) Dispose()                                         
 func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwidget.Widget {
 	props := value.(StartPageSettingRowProps)
 	theme := props.Theme
-	innerWidth := max(float32(0), props.Width-2*settingRowHorizontalInset)
+	innerWidth := max(float32(0), props.Width-2*woxcomponent.SettingsFieldInset)
 	labelStyle := woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}
 	helpStyle := woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}
 	helpLineHeight := theme.Scaled(16)
@@ -90,7 +90,7 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 			Value: props.Description, Width: innerWidth, Style: helpStyle, MinLineHeight: helpLineHeight, Color: theme.TextSecondary,
 		})
 	}
-	heading := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: headingChildren}
+	heading := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: headingChildren}
 
 	cardGap := theme.Scaled(12)
 	cardPadding := theme.Scaled(12)
@@ -236,10 +236,10 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 
 	return woxwidget.Container{
 		Width:   props.Width,
-		Padding: woxwidget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: theme.Scaled(20)},
+		Padding: woxcomponent.SettingsFieldPadding(theme),
 		Child: woxwidget.Flex{
 			Axis: woxwidget.Vertical,
-			Gap:  theme.Scaled(12),
+			Gap:  theme.Scaled(woxcomponent.SettingsContentGap),
 			Children: []woxwidget.Widget{
 				heading,
 				cardsRow,

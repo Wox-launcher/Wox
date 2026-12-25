@@ -552,7 +552,7 @@ func TestTextFormatGlyphLetterGap(t *testing.T) {
 }
 
 func TestControlIconsUseThemeColor(t *testing.T) {
-	for _, name := range []string{ControlFullscreen, ControlClock, ControlLightbulb} {
+	for _, name := range []string{ControlFullscreen, ControlClock, ControlHistory, ControlLightbulb, ControlLicense} {
 		t.Run(name, func(t *testing.T) {
 			checkThemeIconStroke(t, Get(name).ImageData)
 		})
@@ -634,5 +634,34 @@ func TestPluginSystemIconRendersAtListSize(t *testing.T) {
 	}
 	if math.Abs(dx/ink) > 0.5 || math.Abs(dy/ink) > 0.5 {
 		t.Fatalf("system plugin icon ink center offset (%.2f, %.2f), want within half a pixel", dx/ink, dy/ink)
+	}
+}
+
+// The catalog glyph has fixed colors, even in a selected row or a light theme.
+func TestThemeImageIconRetainsCatalogBlues(t *testing.T) {
+	icon := Get(ThemeImage)
+	for _, size := range []int{16, 24, 32} {
+		img, err := woxsvg.Render(icon.ImageData, size, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sky, mountains int
+		for y := range size {
+			for x := range size {
+				pixel := img.RGBAAt(x, y)
+				if pixel.A != 255 {
+					continue
+				}
+				if pixel.R == 0x4F && pixel.G == 0x7C && pixel.B == 0xFF {
+					sky++
+				}
+				if pixel.R == 0x7B && pixel.G == 0xA0 && pixel.B == 0xFF {
+					mountains++
+				}
+			}
+		}
+		if sky == 0 || mountains == 0 {
+			t.Errorf("%d px image icon: %d dark and %d light pixels", size, sky, mountains)
+		}
 	}
 }

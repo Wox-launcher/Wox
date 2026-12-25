@@ -5,13 +5,11 @@ import (
 	"strings"
 	"time"
 
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
-
-// Wide enough for Restore, Open, and Delete before leftover table space is added.
-const dataBackupOperationColumnWidth = float32(220)
 
 // Data-page error sections. Empty is a page-level message under the header.
 const (
@@ -41,9 +39,11 @@ type DataSettingsLabels struct {
 	LocationChangeConfirm string
 	LocationTitle         string
 	LocationDescription   string
+	LocationChangePrompt  string
 	AutoBackupTitle       string
 	AutoBackupDescription string
 	BackupListTitle       string
+	BackupListDescription string
 	BackupNow             string
 	BackupInProgress      string
 	BackupEmpty           string
@@ -184,17 +184,19 @@ func dataStorageField(props DataSettingsProps, width float32) woxwidget.Widget {
 		}),
 		dataButton(props, "data-location-change", props.Labels.LocationChange, woxcomponent.ButtonSecondary, props.OnChooseLocation),
 	}
+	description := props.Labels.LocationDescription
 	if props.PendingLocation != "" {
+		description = strings.ReplaceAll(props.Labels.LocationChangePrompt, "{0}", props.PendingLocation)
 		buttons = []woxwidget.Widget{
 			dataButton(props, "data-location-cancel", props.Labels.Cancel, woxcomponent.ButtonSecondary, props.OnCancelLocation),
 			dataButton(props, "data-location-confirm", props.Labels.LocationChangeConfirm, woxcomponent.ButtonMuted, props.OnConfirmLocation),
 		}
 	}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: props.Labels.LocationTitle, Description: props.Labels.LocationDescription,
-		Width: width, Height: 78, Gap: 10, Padding: woxwidget.Insets{Top: 5}, DescriptionMaxLines: 2, Theme: props.Theme,
-		Child: woxwidget.Container{Height: 60, Padding: woxwidget.Insets{Top: 3}, Child: woxwidget.Flex{
-			Axis: woxwidget.Horizontal, Gap: 10, Children: buttons,
+		Label: props.Labels.LocationTitle, Value: props.Location, Description: description,
+		Width: width, Theme: props.Theme,
+		Child: woxwidget.Container{Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Child: woxwidget.Flex{
+			Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(woxcomponent.SettingsContentGap), Children: buttons,
 		}},
 	})
 }
@@ -203,7 +205,7 @@ func dataAutoBackupField(props DataSettingsProps, width float32) woxwidget.Widge
 	label := props.Labels.AutoBackupTitle
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: label, Description: props.Labels.AutoBackupDescription, Width: width,
-		Gap: 12, Padding: woxwidget.Insets{Top: 5}, Theme: props.Theme,
+		Theme: props.Theme,
 		Child: woxwidget.Align{Width: woxcomponent.SettingsSwitchWidth, Height: woxcomponent.SettingsControlHeight, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
 			ID: "data-auto-backup-switch", Label: label, Value: props.AutoBackup, OnChange: func(bool) {
 				if props.OnToggleAutoBackup != nil {
@@ -215,10 +217,8 @@ func dataAutoBackupField(props DataSettingsProps, width float32) woxwidget.Widge
 }
 
 func dataBackupTable(props DataSettingsProps, width float32) woxwidget.Widget {
-	visibleRows := min(5, len(props.Backups))
-	rows := make([]FormTableRow, 0, visibleRows)
-	for index := 0; index < visibleRows; index++ {
-		backup := props.Backups[index]
+	rows := make([]FormTableRow, 0, len(props.Backups))
+	for index, backup := range props.Backups {
 		backupType := props.Labels.BackupTypeManual
 		if strings.EqualFold(backup.Type, "auto") {
 			backupType = props.Labels.BackupTypeAuto
@@ -226,156 +226,65 @@ func dataBackupTable(props DataSettingsProps, width float32) woxwidget.Widget {
 		rows = append(rows, FormTableRow{Index: index, Cells: []FormTableCell{
 			{Text: time.UnixMilli(backup.Timestamp).Format("2006-01-02 15:04:05")},
 			{Text: backupType},
-			{Child: dataBackupOperationCell(props, backup, index)},
+		}, TrailingActions: []FormTableRowAction{
+			{Button: dataBackupRestoreButton(props, backup, index)},
+			{Button: dataBackupOpenButton(props, backup, index)},
+			{Button: dataBackupDeleteButton(props, backup, index)},
 		}})
 	}
-	maxHeight := int(tableSurfaceHeaderHeight + tableSurfaceRowHeight*5)
 	backupLabel := props.Labels.BackupNow
 	if props.BackupRunning && props.Labels.BackupInProgress != "" {
 		backupLabel = props.Labels.BackupInProgress
 	}
 	return FormTableField(FormTableFieldProps{
-		ID: "data-backups", Title: props.Labels.BackupListTitle, Width: width,
-		Height: 0, MaxHeight: maxHeight, ExpandRows: true, InlineTitle: true, ReadOnly: true, Disabled: props.BackupRunning,
-		Columns: []FormTableColumn{{Label: props.Labels.BackupDate, Width: 350}, {Label: props.Labels.BackupType, Width: 220}, {Label: props.Labels.BackupOperation, Width: dataBackupOperationColumnWidth}},
-		Rows:    rows, SecondaryLabel: backupLabel, EmptyLabel: props.Labels.BackupEmpty,
+		ID: "data-backups", Title: props.Labels.BackupListTitle, Description: props.Labels.BackupListDescription, Width: width,
+		ExpandRows: true, InlineTitle: true, ReadOnly: true, Disabled: props.BackupRunning,
+		Columns:        []FormTableColumn{{Label: props.Labels.BackupDate, Width: 350}, {Label: props.Labels.BackupType, Secondary: true}},
+		OperationLabel: props.Labels.BackupOperation,
+		Rows:           rows, SecondaryLabel: backupLabel, EmptyLabel: props.Labels.BackupEmpty,
 		HeaderWeight: woxui.FontWeightSemibold, Theme: props.Theme, OnSecondary: props.OnCreateBackup,
 	})
 }
 
-type dataBackupConfirmState struct {
-	confirm bool
-}
-
-type dataBackupConfirmWidget struct {
-	id            string
-	backupID      string
-	label         string
-	confirmLabel  string
-	progressLabel string
-	busy          bool
-	theme         woxcomponent.ControlTheme
-	onConfirm     func(string)
-}
-
-// dataBackupRestoreButton confirms on the button itself. Pointer leave, blur, or
-// Escape returns it to Restore, matching chat delete and plugin uninstall.
 func dataBackupRestoreButton(props DataSettingsProps, backup DataBackup, rowIndex int) woxwidget.Widget {
-	return dataBackupConfirmButton(
-		fmt.Sprintf("data-backup-restore-%d", rowIndex), backup.ID,
-		props.Labels.BackupRestore, props.Labels.BackupRestoreConfirm, "", false, props.Theme, props.OnRestoreBackup,
-	)
+	return dataBackupConfirmButton(props, backup, fmt.Sprintf("data-backup-restore-%d", rowIndex),
+		props.Labels.BackupRestore, props.Labels.BackupRestoreConfirm, icons.ControlUndo, props.OnRestoreBackup)
 }
 
-// dataBackupDeleteButton confirms on the button itself before removing that backup.
-// While that backup is being removed, the label stays on the in-progress text.
 func dataBackupDeleteButton(props DataSettingsProps, backup DataBackup, rowIndex int) woxwidget.Widget {
-	return dataBackupConfirmButton(
-		fmt.Sprintf("data-backup-delete-%d", rowIndex), backup.ID,
-		props.Labels.BackupDelete, props.Labels.BackupDeleteConfirm, props.Labels.BackupDeleting,
-		props.DeletingBackupID != "" && props.DeletingBackupID == backup.ID, props.Theme, props.OnDeleteBackup,
-	)
+	id := fmt.Sprintf("data-backup-delete-%d", rowIndex)
+	if props.DeletingBackupID != "" && props.DeletingBackupID == backup.ID {
+		return formTableIconButton(FormTableFieldProps{Theme: props.Theme}, id, props.Labels.BackupDeleting, nil,
+			woxcomponent.WoxLoadingIndicator(16, props.Theme.TextSecondary), true, nil)
+	}
+	return dataBackupConfirmButton(props, backup, id, props.Labels.BackupDelete, props.Labels.BackupDeleteConfirm, icons.ControlDelete, props.OnDeleteBackup)
 }
 
-// dataBackupConfirmButton arms on the first click and runs the action on the second.
-func dataBackupConfirmButton(id, backupID, label, confirmLabel, progressLabel string, busy bool, theme woxcomponent.ControlTheme, onConfirm func(string)) woxwidget.Widget {
-	return woxwidget.Stateful{
-		Key: woxwidget.Key(id + "-" + backupID), Type: (*dataBackupConfirmState)(nil),
-		Widget: dataBackupConfirmWidget{
-			id: id, backupID: backupID, label: label, confirmLabel: confirmLabel,
-			progressLabel: progressLabel, busy: busy, theme: theme, onConfirm: onConfirm,
-		},
-		CreateState: func() woxwidget.State { return &dataBackupConfirmState{} },
+// Keep confirmation tied to the backup even when a new entry takes its row index.
+func dataBackupConfirmButton(props DataSettingsProps, backup DataBackup, id, label, confirmLabel, icon string, onConfirm func(string)) woxwidget.Widget {
+	glyph := woxcomponent.IconGlyph(icon, 16, props.Theme.TextSecondary)
+	if props.BackupRunning || props.DeletingBackupID != "" {
+		return formTableIconButton(FormTableFieldProps{Theme: props.Theme}, id, label, nil, glyph, true, nil)
 	}
-}
-
-func (s *dataBackupConfirmState) InitState(_ woxwidget.StateContext, _ any) {}
-
-func (s *dataBackupConfirmState) DidUpdateWidget(_ woxwidget.StateContext, _, _ any) {}
-
-func (s *dataBackupConfirmState) Dispose() {}
-
-func (s *dataBackupConfirmState) Build(context woxwidget.StateContext, widget any) woxwidget.Widget {
-	props := widget.(dataBackupConfirmWidget)
-	label := props.label
-	theme := props.theme
-	var weight woxui.FontWeight
-	if props.busy {
-		if props.progressLabel != "" {
-			label = props.progressLabel
-		}
-	} else if s.confirm {
-		label = props.confirmLabel
-		weight = woxui.FontWeightSemibold
-		if theme.Warning.A != 0 {
-			theme.Text = theme.Warning
-		}
-	}
-	clear := func() {
-		if s.confirm {
-			context.SetState(func() { s.confirm = false })
-		}
-	}
-	return woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: props.id, Label: label, FontWeight: weight, Disabled: props.busy,
-		Padding: woxwidget.Insets{Left: 4, Right: 4}, FontSize: woxcomponent.TableBodyFontSize, Variant: woxcomponent.ButtonText,
-		OnTap: func() {
-			if props.busy {
-				return
-			}
-			confirmed := false
-			context.SetState(func() { confirmed = s.advance() })
-			if confirmed && props.onConfirm != nil {
-				props.onConfirm(props.backupID)
+	return woxcomponent.WoxConfirmIconButton(woxcomponent.ConfirmIconButtonProps{
+		ID: id, TargetID: backup.ID, Label: label, ConfirmLabel: confirmLabel, IdleIcon: glyph, Theme: props.Theme, Tooltip: true,
+		OnDelete: func() {
+			if onConfirm != nil {
+				onConfirm(backup.ID)
 			}
 		},
-		OnHoverAt: func(inside bool, _ woxui.Rect) {
-			if !inside {
-				clear()
-			}
-		},
-		OnFocusChange: func(focused bool) {
-			if !focused {
-				clear()
-			}
-		},
-		OnKey: func(event woxui.KeyEvent) bool {
-			if event.Key != woxui.KeyEscape || !s.confirm {
-				return false
-			}
-			if event.Down {
-				clear()
-			}
-			return true
-		},
-		Theme: theme,
 	})
 }
 
-// advance moves from the action label to Confirm, then clears confirmation and reports the second click.
-func (s *dataBackupConfirmState) advance() bool {
-	if !s.confirm {
-		s.confirm = true
-		return false
-	}
-	s.confirm = false
-	return true
-}
-
-// dataBackupOperationCell keeps backup-specific actions inside the shared table cell.
-func dataBackupOperationCell(props DataSettingsProps, backup DataBackup, rowIndex int) woxwidget.Widget {
-	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 4, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		dataBackupRestoreButton(props, backup, rowIndex),
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: fmt.Sprintf("data-backup-open-%d", rowIndex), Label: props.Labels.Open,
-			Padding: woxwidget.Insets{Left: 4, Right: 4}, FontSize: woxcomponent.TableBodyFontSize, Variant: woxcomponent.ButtonText, OnTap: func() {
-				if props.OnOpenPath != nil {
-					props.OnOpenPath(backup.Path, dataErrorSectionBackup)
-				}
-			}, Theme: props.Theme,
-		}),
-		dataBackupDeleteButton(props, backup, rowIndex),
-	}}
+// dataBackupOpenButton opens only the directory for this recovery point.
+func dataBackupOpenButton(props DataSettingsProps, backup DataBackup, rowIndex int) woxwidget.Widget {
+	id := fmt.Sprintf("data-backup-open-%d", rowIndex)
+	button := formTableIconButton(FormTableFieldProps{Theme: props.Theme}, id, props.Labels.Open, nil, woxcomponent.FolderGlyph(16, props.Theme.TextSecondary), false, func() {
+		if props.OnOpenPath != nil {
+			props.OnOpenPath(backup.Path, dataErrorSectionBackup)
+		}
+	})
+	return woxcomponent.WoxTooltip(woxcomponent.TooltipProps{Key: woxwidget.Key(id + "/hint"), Message: props.Labels.Open, Theme: props.Theme, Child: button})
 }
 
 func dataLogLevelField(props DataSettingsProps, width float32) woxwidget.Widget {
@@ -383,14 +292,14 @@ func dataLogLevelField(props DataSettingsProps, width float32) woxwidget.Widget 
 	if level != "DEBUG" {
 		level = "INFO"
 	}
-	controlWidth := min(float32(280), width*0.34)
+	controlWidth := min(props.Theme.Scaled(160), width*0.34)
 	choice := woxwidget.Keyed{Key: SettingChoiceAnchorKey("LogLevel"), Child: woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
 		ID: "data-log-level", Label: props.Labels.LogLevelTitle, Value: level, Width: controlWidth, Height: woxcomponent.SettingsControlHeight,
 		Foreground: props.Theme.Text, Theme: props.Theme, OnTapBounds: props.OnOpenLogLevel,
 	})}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: props.Labels.LogLevelTitle, Description: props.Labels.LogLevelDescription,
-		Width: width, Gap: 32, Padding: woxwidget.Insets{Top: 5}, Child: choice, Theme: props.Theme,
+		Width: width, Child: choice, Theme: props.Theme,
 	})
 }
 
@@ -401,8 +310,8 @@ func dataLogActionsField(props DataSettingsProps, width float32) woxwidget.Widge
 	}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: props.Labels.LogClearTitle, Description: props.Labels.LogClearDescription,
-		Width: width, Gap: 10, Padding: woxwidget.Insets{Top: 5}, Theme: props.Theme,
-		Child: woxwidget.Container{Height: 44, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, Children: []woxwidget.Widget{
+		Width: width, Theme: props.Theme,
+		Child: woxwidget.Container{Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{
 			dataButton(props, "data-log-clear", clearLabel, woxcomponent.ButtonSecondary, props.OnClearLogs),
 			dataButton(props, "data-log-open", props.Labels.LogOpenButton, woxcomponent.ButtonSecondary, props.OnOpenLog),
 		}}},

@@ -1,10 +1,20 @@
 package view
 
 import (
+	"math"
+
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// PrivacyPluginIconSize keeps the requested raster resolution in sync with the list artwork.
+const PrivacyPluginIconSize = float32(24)
+
+// PrivacyGrantPreviewLimit applies independently to each plugin and permission category.
+const PrivacyGrantPreviewLimit = 3
+
+const privacyActionInset = float32(8)
 
 // PrivacyPermissionEntry describes one granted host or filesystem path under a plugin group.
 type PrivacyPermissionEntry struct {
@@ -23,6 +33,8 @@ type PrivacyPermissionPluginGroup struct {
 	PluginIcon     *woxui.Image
 	FallbackColor  woxui.Color
 	RevokeAllLabel string
+	ShowAllLabel   string
+	ShowLessLabel  string
 	OnRevokeAll    func()
 	OnOpenPlugin   func()
 	Entries        []PrivacyPermissionEntry
@@ -79,6 +91,7 @@ type PrivacySettingsProps struct {
 	UnsandboxedSectionDescription string
 	UnsandboxedEmptyText          string
 	UnsandboxedPlugins            []PrivacyUnsandboxedPluginRow
+	ConfirmUninstallLabel         string
 	UnsandboxedToggleLabel        string
 	OnToggleUnsandboxedExpanded   func()
 }
@@ -86,20 +99,24 @@ type PrivacySettingsProps struct {
 // PrivacySettingsView builds the privacy page without depending on launcher controller state.
 func PrivacySettingsView(props PrivacySettingsProps) woxwidget.Widget {
 	contentWidth := SettingsPageContentWidth(props.Width)
-	telemetryControls := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "privacy-view-sample", Label: props.ViewSampleLabel, FontSize: 12,
-			Variant: woxcomponent.ButtonText, OnTap: props.OnViewSample, Theme: props.Theme,
-		}),
-		woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
-			ID: "privacy-telemetry-switch", Label: props.TelemetryTitle, Value: props.TelemetryEnabled && !props.OfflineEnabled, Disabled: props.OfflineEnabled,
-			OnChange: func(bool) {
-				if props.OnToggleTelemetry != nil {
-					props.OnToggleTelemetry()
-				}
-			}, Theme: props.Theme,
-		}),
-	}}
+	telemetryControls := woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(woxcomponent.SettingsContentGap),
+		MainAxisAlignment: woxwidget.MainAxisEnd, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+		Children: []woxwidget.Widget{
+			woxwidget.Flexible{Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
+				ID: "privacy-view-sample", Label: props.ViewSampleLabel, FontSize: woxcomponent.SettingsHelpFontSize, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight),
+				Variant: woxcomponent.ButtonText, OnTap: props.OnViewSample, Theme: props.Theme,
+			})},
+			woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+				ID: "privacy-telemetry-switch", Label: props.TelemetryTitle, Value: props.TelemetryEnabled && !props.OfflineEnabled, Disabled: props.OfflineEnabled,
+				OnChange: func(bool) {
+					if props.OnToggleTelemetry != nil {
+						props.OnToggleTelemetry()
+					}
+				}, Theme: props.Theme,
+			}),
+		},
+	}
 	telemetryDescription := props.TelemetryDescription
 	if props.OfflineEnabled {
 		telemetryDescription += "\n" + props.OfflineReason
@@ -108,7 +125,7 @@ func PrivacySettingsView(props PrivacySettingsProps) woxwidget.Widget {
 		woxcomponent.WoxPageHeader(woxcomponent.PageHeaderProps{
 			Title: props.Title, Description: props.Description, Width: contentWidth, Theme: props.Theme,
 		}),
-		privacySettingField(props, props.PrivateModeTitle, props.PrivateModeDescription, woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+		privacySettingField(props, props.PrivateModeTitle, props.PrivateModeDescription, woxcomponent.SettingsSwitchWidth, woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
 			ID: "privacy-mode-switch", Label: props.PrivateModeTitle, Value: props.PrivateModeEnabled, Theme: props.Theme,
 			OnChange: func(bool) {
 				if props.OnTogglePrivateMode != nil {
@@ -116,7 +133,7 @@ func PrivacySettingsView(props PrivacySettingsProps) woxwidget.Widget {
 				}
 			},
 		})),
-		privacySettingField(props, props.OfflineTitle, props.OfflineDescription, woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
+		privacySettingField(props, props.OfflineTitle, props.OfflineDescription, woxcomponent.SettingsSwitchWidth, woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
 			ID: "privacy-offline-switch", Label: props.OfflineTitle, Value: props.OfflineEnabled, Theme: props.Theme,
 			OnChange: func(bool) {
 				if props.OnToggleOffline != nil {
@@ -124,7 +141,7 @@ func PrivacySettingsView(props PrivacySettingsProps) woxwidget.Widget {
 				}
 			},
 		})),
-		privacySettingField(props, props.TelemetryTitle, telemetryDescription, telemetryControls),
+		privacySettingField(props, props.TelemetryTitle, telemetryDescription, props.Theme.Scaled(220), telemetryControls),
 	}
 	if props.PermissionsSectionTitle != "" {
 		children = append(children, privacyPluginPermissionsSection(props, contentWidth))
@@ -138,332 +155,330 @@ func PrivacySettingsView(props PrivacySettingsProps) woxwidget.Widget {
 			Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, MinLineHeight: props.Theme.Scaled(16), Color: props.Theme.Error,
 		})
 	}
-	return woxwidget.Container{
-		Width: props.Width, Height: props.Height, Padding: woxwidget.Insets{Left: 40, Top: 34, Right: 40, Bottom: 28},
-		Child: woxwidget.ScrollView{Key: "privacy-settings-scroll", ID: "privacy-settings-scroll", Width: contentWidth, Height: max(float32(0), props.Height-62), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: children}},
-	}
+	return SettingsPage(SettingsPageProps{
+		ID: "privacy-settings-scroll", Width: props.Width, Height: props.Height, Theme: props.Theme, Children: children,
+	})
 }
 
+// privacyPluginPermissionsSection keeps the short explanation inline and separates independent grant lists.
 func privacyPluginPermissionsSection(props PrivacySettingsProps, width float32) woxwidget.Widget {
 	theme := props.Theme
-	hasGrants := len(props.NetworkGrants) > 0 || len(props.FilesystemGrants) > 0
 	children := []woxwidget.Widget{
 		woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{
-			Label: props.PermissionsSectionTitle,
-			Width: width,
-			Theme: theme,
+			Label: props.PermissionsSectionTitle, Description: props.PermissionsSectionDescription, Width: width, Theme: theme,
 		}),
 	}
-	if props.PermissionsSectionDescription != "" {
-		children = append(children, woxwidget.TextBlock{
-			Value:         props.PermissionsSectionDescription,
-			Width:         width,
-			MinLineHeight: theme.Scaled(18),
-			Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-			Color:         theme.TextSecondary,
-		})
+	lists := []woxwidget.Widget{}
+	if len(props.NetworkGrants) > 0 {
+		lists = append(lists, privacyGrantGroup(props.NetworkGrantsTitle, props.NetworkGrants, width, theme))
 	}
-	if !hasGrants {
-		if props.PermissionsEmptyText != "" {
-			children = append(children, woxwidget.TextBlock{
-				Value:         props.PermissionsEmptyText,
-				Width:         width,
-				MinLineHeight: theme.Scaled(18),
-				Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-				Color:         theme.TextSecondary,
-			})
-		}
-	} else {
-		if len(props.NetworkGrants) > 0 {
-			children = append(children, privacyGrantGroup(props.NetworkGrantsTitle, props.NetworkGrants, width, theme))
-		}
-		if len(props.FilesystemGrants) > 0 {
-			children = append(children, privacyGrantGroup(props.FilesystemGrantsTitle, props.FilesystemGrants, width, theme))
-		}
+	if len(props.FilesystemGrants) > 0 {
+		lists = append(lists, privacyGrantGroup(props.FilesystemGrantsTitle, props.FilesystemGrants, width, theme))
+	}
+	if len(lists) > 0 {
+		children = append(children, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsBlockGap), Children: lists})
+	} else if props.PermissionsEmptyText != "" {
+		children = append(children, privacyHelp(props.PermissionsEmptyText, theme))
 	}
 	return woxwidget.Container{
-		Width:   width,
-		Padding: woxwidget.Insets{Bottom: theme.Scaled(24)},
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 10, Children: children},
+		Width: width, Padding: woxwidget.Insets{Bottom: theme.Scaled(woxcomponent.SettingsSectionGap)},
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: children},
 	}
 }
 
-func privacyGrantGroup(title string, groups []PrivacyPermissionPluginGroup, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+func privacyHelp(text string, theme woxcomponent.ControlTheme) woxwidget.TextBlock {
+	return woxwidget.TextBlock{Value: text, MinLineHeight: theme.Scaled(18),
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.TextSecondary}
+}
+
+// privacyPluginList draws one frame and a single divider between adjacent plugin rows.
+func privacyPluginList(rows []woxwidget.Widget, width float32, theme woxcomponent.ControlTheme) woxwidget.Container {
 	border := privacyBorderColor(theme)
-	cardChildren := make([]woxwidget.Widget, 0, len(groups)*2)
-	innerWidth := max(float32(0), width-24)
-	for i, group := range groups {
+	children := make([]woxwidget.Widget, 0, 2*len(rows))
+	for i, row := range rows {
 		if i > 0 {
-			cardChildren = append(cardChildren, woxwidget.Container{Width: width, Height: 1, Color: border})
+			children = append(children, woxwidget.Container{Width: width, Height: 1, Color: border})
 		}
-		cardChildren = append(cardChildren, privacyPluginGrantBlock(group, innerWidth, theme))
+		children = append(children, row)
 	}
-	card := woxwidget.Container{
-		Width:       width,
-		Radius:      8,
-		Color:       theme.InputBackground,
-		BorderColor: border,
-		BorderWidth: 1,
-		Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Children: cardChildren},
+	return woxwidget.Container{
+		Width: width, Radius: theme.Scaled(8), Color: theme.InputBackground, BorderColor: border, BorderWidth: 1,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: children},
 	}
+}
+
+// privacyGrantGroup keeps the category title closer to its list than to the previous category.
+func privacyGrantGroup(title string, groups []PrivacyPermissionPluginGroup, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	rows := make([]woxwidget.Widget, 0, len(groups))
+	for _, group := range groups {
+		rows = append(rows, privacyPluginGrantBlock(group, width, theme))
+	}
+	card := privacyPluginList(rows, width, theme)
 	if title == "" {
 		return card
 	}
-	return woxwidget.Flex{
-		Axis: woxwidget.Vertical,
-		Gap:  6,
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap), Children: []woxwidget.Widget{
+		privacyLabel(title, theme), card,
+	}}
+}
+
+func privacyLabel(text string, theme woxcomponent.ControlTheme) woxwidget.TextBlock {
+	return woxwidget.TextBlock{Value: text, MinLineHeight: theme.Scaled(18),
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: theme.Text}
+}
+
+// privacyListAction keeps the compact hit area independent of the row's surrounding whitespace.
+func privacyListAction(props woxcomponent.ButtonProps) woxwidget.Widget {
+	props.Height = props.Theme.Scaled(woxcomponent.SettingsCompactControlHeight)
+	props.Variant = woxcomponent.ButtonText
+	props.FontSize = woxcomponent.CompactButtonFontSize
+	props.Padding = woxwidget.Insets{Left: props.Theme.Scaled(privacyActionInset), Right: props.Theme.Scaled(privacyActionInset)}
+	return woxcomponent.WoxButton(props)
+}
+
+// privacyGrantIdentity limits the link to the artwork and wrapping name, leaving empty header space inert.
+func privacyGrantIdentity(group PrivacyPermissionPluginGroup, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	s := theme.Scaled
+	gap := s(woxcomponent.SettingsContentGap)
+	iconSize := s(PrivacyPluginIconSize)
+	name := privacyLabel(group.PluginName, theme)
+	name.ShrinkWrap = true
+	var identity woxwidget.Widget = woxwidget.Flex{
+		Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
 		Children: []woxwidget.Widget{
-			woxwidget.TextBlock{
-				Value:         title,
-				Width:         width,
-				MinLineHeight: theme.Scaled(18),
-				Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize), Weight: woxui.FontWeightSemibold},
-				Color:         theme.Text,
+			pluginCatalogIcon(group.PluginIcon, iconSize, group.FallbackColor, theme),
+			woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
+				return woxwidget.Constrained{MaxWidth: max(1, size.Width-iconSize-gap), Child: name}
+			}},
+		},
+	}
+	if group.OnOpenPlugin == nil {
+		return identity
+	}
+	id := group.ID + "-open"
+	key := woxwidget.Key(id)
+	return woxwidget.Semantics{
+		Key: key, AutomationID: id, Label: group.PluginName, Role: woxui.AccessibilityRoleLink,
+		Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
+		Child: woxwidget.Focusable{
+			Key: key, FocusRingColor: theme.Focus, FocusRingRadius: s(4),
+			OnKey: func(event woxui.KeyEvent) bool {
+				if event.Key != woxui.KeyEnter && event.Key != woxui.KeySpace {
+					return false
+				}
+				if event.Down {
+					group.OnOpenPlugin()
+				}
+				return true
 			},
-			card,
+			Child: woxwidget.Gesture{ID: id, Cursor: woxui.PointerCursorHand, OnTap: group.OnOpenPlugin, Child: identity},
 		},
 	}
 }
 
-func privacyPluginGrantBlock(group PrivacyPermissionPluginGroup, innerWidth float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
-	iconSize := theme.Scaled(20)
-	pluginIdentity := woxwidget.Flex{
-		Axis:               woxwidget.Horizontal,
-		Gap:                8,
-		CrossAxisAlignment: woxwidget.CrossAxisCenter,
-		Children: []woxwidget.Widget{
-			privacyPluginIcon(group.PluginIcon, group.FallbackColor, iconSize),
-			woxwidget.Text{
-				Value: group.PluginName,
-				Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
-				Color: theme.Text,
-			},
-		},
-	}
-	var headerLead woxwidget.Widget = pluginIdentity
-	if group.OnOpenPlugin != nil {
-		headerLead = woxwidget.Gesture{
-			ID:    group.ID + "-open",
-			OnTap: group.OnOpenPlugin,
-			Child: pluginIdentity,
-		}
-	}
-	headerChildren := []woxwidget.Widget{
-		woxwidget.Expanded{Child: woxwidget.Flex{
-			Axis:               woxwidget.Horizontal,
-			CrossAxisAlignment: woxwidget.CrossAxisCenter,
-			Children:           []woxwidget.Widget{headerLead},
-		}},
-	}
+// privacyPluginGrantBlock aligns each target with the plugin name and keeps the entire path readable.
+func privacyPluginGrantBlock(group PrivacyPermissionPluginGroup, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	s := theme.Scaled
+	gap := s(woxcomponent.SettingsContentGap)
+	iconSize := s(PrivacyPluginIconSize)
+	identity := privacyGrantIdentity(group, theme)
+	header := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+		woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{identity}}},
+	}}
 	if len(group.Entries) > 1 && group.RevokeAllLabel != "" && group.OnRevokeAll != nil {
-		headerChildren = append(headerChildren, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID:             group.ID + "-revoke-all",
-			Label:          group.RevokeAllLabel,
-			Variant:        woxcomponent.ButtonText,
-			IntrinsicWidth: true,
-			Height:         theme.Scaled(24),
-			FontSize:       woxcomponent.CompactButtonFontSize,
-			Theme:          theme,
-			OnTap:          group.OnRevokeAll,
+		header.Children = append(header.Children, privacyListAction(woxcomponent.ButtonProps{
+			ID: group.ID + "-revoke-all", Label: group.RevokeAllLabel, Theme: theme, OnTap: group.OnRevokeAll,
 		}))
 	}
-	entryRows := make([]woxwidget.Widget, 0, len(group.Entries))
-	for _, entry := range group.Entries {
-		rowChildren := []woxwidget.Widget{
-			woxwidget.Expanded{Child: woxwidget.TextBlock{
-				Value:         entry.Target,
-				MinLineHeight: theme.Scaled(18),
-				Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-				Color:         theme.TextSecondary,
-			}},
+	inset := s(12)
+	indent := iconSize + gap
+	entryWidth := max(0, width-2*inset-indent)
+	var entries woxwidget.Widget
+	if len(group.Entries) > PrivacyGrantPreviewLimit && group.ShowAllLabel != "" && group.ShowLessLabel != "" {
+		entries = woxwidget.Stateful{
+			Key: woxwidget.Key(group.ID + "-entries"), Type: (*privacyGrantListState)(nil),
+			Widget:      privacyGrantListProps{group: group, width: entryWidth, theme: theme},
+			CreateState: func() woxwidget.State { return &privacyGrantListState{} },
 		}
-		if entry.AccessTag != "" {
-			tagColor := theme.TextSecondary
-			if entry.AccessWarning {
-				tagColor = theme.Warning
-			}
-			tagTheme := theme
-			tagTheme.Text = tagColor
-			rowChildren = append(rowChildren, woxcomponent.WoxTag(entry.AccessTag, tagColor, tagTheme))
-		}
-		if entry.RevokeLabel != "" && entry.OnRevoke != nil {
-			rowChildren = append(rowChildren, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-				ID:             entry.ID + "-revoke",
-				Label:          entry.RevokeLabel,
-				Variant:        woxcomponent.ButtonText,
-				IntrinsicWidth: true,
-				Height:         theme.Scaled(24),
-				FontSize:       woxcomponent.CompactButtonFontSize,
-				Theme:          theme,
-				OnTap:          entry.OnRevoke,
-			}))
-		}
-		entryRows = append(entryRows, woxwidget.Container{
-			Padding: woxwidget.Insets{Top: 2, Bottom: 2},
-			Child: woxwidget.Flex{
-				Axis:               woxwidget.Horizontal,
-				Gap:                8,
-				CrossAxisAlignment: woxwidget.CrossAxisCenter,
-				Children:           rowChildren,
-			},
-		})
+	} else {
+		entries = privacyGrantRows(group.Entries, entryWidth, theme)
 	}
 	return woxwidget.Container{
-		Padding: woxwidget.Insets{Left: 12, Right: 12, Top: 10, Bottom: 10},
-		Child: woxwidget.Flex{
-			Axis: woxwidget.Vertical,
-			Gap:  6,
-			Children: []woxwidget.Widget{
-				woxwidget.Flex{
-					Axis:               woxwidget.Horizontal,
-					Gap:                8,
-					CrossAxisAlignment: woxwidget.CrossAxisCenter,
-					Children:           headerChildren,
-				},
-				woxwidget.Container{
-					Padding: woxwidget.Insets{Left: iconSize + 8},
-					Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 2, Children: entryRows},
-				},
-			},
-		},
+		Padding: woxwidget.Insets{Left: inset, Right: inset, Top: gap, Bottom: gap},
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
+			header, woxwidget.Container{Padding: woxwidget.Insets{Left: indent}, Child: entries},
+		}},
 	}
 }
 
+type privacyGrantListProps struct {
+	group PrivacyPermissionPluginGroup
+	width float32
+	theme woxcomponent.ControlTheme
+}
+
+// Expansion belongs to the mounted plugin group and resets when its list no longer needs a toggle.
+type privacyGrantListState struct{ expanded bool }
+
+func (*privacyGrantListState) InitState(woxwidget.StateContext, any)            {}
+func (*privacyGrantListState) DidUpdateWidget(woxwidget.StateContext, any, any) {}
+func (*privacyGrantListState) Dispose()                                         {}
+
+// Build only creates actionable rows for visible grants so keyboard traversal skips hidden entries.
+func (s *privacyGrantListState) Build(ctx woxwidget.StateContext, value any) woxwidget.Widget {
+	p := value.(privacyGrantListProps)
+	items, label := p.group.Entries, p.group.ShowLessLabel
+	if !s.expanded {
+		items, label = items[:PrivacyGrantPreviewLimit], p.group.ShowAllLabel
+	}
+	rows := privacyGrantRows(items, p.width, p.theme)
+	toggle := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: p.group.ID + "-toggle", Label: label, Theme: p.theme, Variant: woxcomponent.ButtonText,
+		Height: p.theme.Scaled(woxcomponent.SettingsCompactControlHeight), FontSize: woxcomponent.SettingsSecondaryFontSize,
+		Padding: woxwidget.Insets{Right: p.theme.Scaled(privacyActionInset)},
+		OnTap:   func() { ctx.SetState(func() { s.expanded = !s.expanded }) },
+	})
+	rows.Children = append(rows.Children, toggle)
+	return rows
+}
+
+// privacyGrantRows keeps domains and paths secondary to the plugin identity.
+func privacyGrantRows(items []PrivacyPermissionEntry, width float32, theme woxcomponent.ControlTheme) woxwidget.Flex {
+	s := theme.Scaled
+	entries := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: s(woxcomponent.SettingsDescriptionGap)}
+	for _, entry := range items {
+		var actions []woxwidget.Widget
+		if entry.AccessTag != "" {
+			tagTheme := theme
+			tagTheme.Text = theme.TextSecondary
+			if entry.AccessWarning {
+				tagTheme.Text = theme.Warning
+			}
+			actions = append(actions, woxcomponent.WoxTag(entry.AccessTag, tagTheme.Text, tagTheme))
+		}
+		if entry.RevokeLabel != "" && entry.OnRevoke != nil {
+			quiet := theme
+			quiet.Text = theme.TextSecondary
+			actions = append(actions, privacyListAction(woxcomponent.ButtonProps{
+				ID: entry.ID + "-revoke", Label: entry.RevokeLabel, Theme: quiet, OnTap: entry.OnRevoke,
+			}))
+		}
+		stack := entry.AccessTag != "" && width < s(360)
+		entries.Children = append(entries.Children, privacyActionRow(privacyHelp(entry.Target, theme), actions, stack, theme))
+	}
+	return entries
+}
+
+// privacyActionRow lets long translations wrap below the content instead of displacing it offscreen.
+func privacyActionRow(lead woxwidget.Widget, actions []woxwidget.Widget, stack bool, theme woxcomponent.ControlTheme) woxwidget.Flex {
+	gap := theme.Scaled(woxcomponent.SettingsContentGap)
+	if stack && len(actions) > 0 {
+		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
+			lead,
+			woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisEnd, Children: []woxwidget.Widget{
+				woxwidget.Wrap{Gap: gap, RunGap: gap, Children: actions},
+			}},
+		}}
+	}
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+		Children: append([]woxwidget.Widget{woxwidget.Expanded{Child: lead}}, actions...)}
+}
+
+// privacyUnsandboxedSection keeps the full sandbox warning above the plugin list.
 func privacyUnsandboxedSection(props PrivacySettingsProps, width float32) woxwidget.Widget {
 	theme := props.Theme
 	children := []woxwidget.Widget{
 		woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{
-			Label: props.UnsandboxedSectionTitle,
-			Width: width,
-			Theme: theme,
+			Label: props.UnsandboxedSectionTitle, Width: width, Theme: theme,
 		}),
 	}
+	content := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(woxcomponent.SettingsContentGap)}
 	if props.UnsandboxedSectionDescription != "" {
-		children = append(children, woxwidget.TextBlock{
-			Value:         props.UnsandboxedSectionDescription,
-			Width:         width,
-			MinLineHeight: theme.Scaled(18),
-			Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-			Color:         theme.TextSecondary,
-		})
+		content.Children = append(content.Children, privacyHelp(props.UnsandboxedSectionDescription, theme))
 	}
 	if len(props.UnsandboxedPlugins) == 0 {
 		if props.UnsandboxedEmptyText != "" {
-			children = append(children, woxwidget.TextBlock{
-				Value:         props.UnsandboxedEmptyText,
-				Width:         width,
-				MinLineHeight: theme.Scaled(18),
-				Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-				Color:         theme.TextSecondary,
-			})
+			content.Children = append(content.Children, privacyHelp(props.UnsandboxedEmptyText, theme))
 		}
 	} else {
-		border := privacyBorderColor(theme)
-		cardChildren := make([]woxwidget.Widget, 0, len(props.UnsandboxedPlugins)*2)
-		for i, row := range props.UnsandboxedPlugins {
-			if i > 0 {
-				cardChildren = append(cardChildren, woxwidget.Container{Width: width, Height: 1, Color: border})
-			}
-			rowChildren := []woxwidget.Widget{
-				privacyPluginIcon(row.PluginIcon, row.FallbackColor, theme.Scaled(20)),
-				woxwidget.Expanded{Child: woxwidget.TextBlock{
-					Value:         row.PluginName,
-					MinLineHeight: theme.Scaled(20),
-					Style:         woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold},
-					Color:         theme.Text,
-				}},
-			}
-			if row.BackgroundTag != "" {
-				tagTheme := theme
-				tagTheme.Text = theme.Warning
-				rowChildren = append(rowChildren, woxcomponent.WoxTag(row.BackgroundTag, theme.Warning, tagTheme))
-			}
-			if row.RuntimeLabel != "" {
-				rowChildren = append(rowChildren, woxwidget.Text{
-					Value: row.RuntimeLabel,
-					Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)},
-					Color: theme.TextSecondary,
-				})
-			}
-			if row.ActionLabel != "" && row.OnOpenPlugin != nil {
-				rowChildren = append(rowChildren, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID:             row.ID + "-open",
-					Label:          row.ActionLabel,
-					Variant:        woxcomponent.ButtonText,
-					IntrinsicWidth: true,
-					Height:         theme.Scaled(24),
-					FontSize:       woxcomponent.CompactButtonFontSize,
-					Theme:          theme,
-					OnTap:          row.OnOpenPlugin,
-				}))
-			}
-			if row.UninstallLabel != "" && row.OnUninstall != nil {
-				btnTheme := theme
-				if row.UninstallArmed {
-					btnTheme.Text = theme.Error
-					btnTheme.ControlText = theme.Error
-				}
-				rowChildren = append(rowChildren, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID:             row.ID + "-uninstall",
-					Label:          row.UninstallLabel,
-					Variant:        woxcomponent.ButtonText,
-					Disabled:       !row.UninstallEnabled,
-					IntrinsicWidth: true,
-					Height:         theme.Scaled(24),
-					FontSize:       woxcomponent.CompactButtonFontSize,
-					Theme:          btnTheme,
-					OnTap:          row.OnUninstall,
-				}))
-			}
-			cardChildren = append(cardChildren, woxwidget.Container{
-				Padding: woxwidget.Insets{Left: 12, Right: 12, Top: 10, Bottom: 10},
-				Child: woxwidget.Flex{
-					Axis:               woxwidget.Horizontal,
-					Gap:                10,
-					CrossAxisAlignment: woxwidget.CrossAxisCenter,
-					Children:           rowChildren,
-				},
-			})
-		}
-		children = append(children, woxwidget.Container{
-			Width:       width,
-			Radius:      8,
-			Color:       theme.InputBackground,
-			BorderColor: border,
-			BorderWidth: 1,
-			Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Children: cardChildren},
-		})
+		content.Children = append(content.Children, woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+			return privacyUnsandboxedList(props, width, measure)
+		}})
 		if props.UnsandboxedToggleLabel != "" && props.OnToggleUnsandboxedExpanded != nil {
-			children = append(children, woxwidget.Align{
-				Width:      width,
-				Height:     theme.Scaled(28),
-				Horizontal: 0,
-				Vertical:   0.5,
-				Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-					ID:             "privacy-unsandboxed-toggle",
-					Label:          props.UnsandboxedToggleLabel,
-					Variant:        woxcomponent.ButtonText,
-					IntrinsicWidth: true,
-					Height:         theme.Scaled(28),
-					FontSize:       woxcomponent.CompactButtonFontSize,
-					Theme:          theme,
-					OnTap:          props.OnToggleUnsandboxedExpanded,
-				}),
-			})
+			content.Children = append(content.Children, privacyListAction(woxcomponent.ButtonProps{
+				ID: "privacy-unsandboxed-toggle", Label: props.UnsandboxedToggleLabel, Theme: theme, OnTap: props.OnToggleUnsandboxedExpanded,
+			}))
 		}
 	}
-	return woxwidget.Container{
-		Width:   width,
-		Padding: woxwidget.Insets{Bottom: theme.Scaled(24)},
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 10, Children: children},
-	}
+	return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: append(children, content)}}
 }
 
-func privacyPluginIcon(icon *woxui.Image, fallback woxui.Color, size float32) woxwidget.Widget {
-	if icon != nil {
-		return woxwidget.Image{Source: icon, Width: size, Height: size, Fit: woxwidget.ImageFitContain}
+// privacyUnsandboxedList reserves the widest localized uninstall state before laying out any row.
+func privacyUnsandboxedList(props PrivacySettingsProps, width float32, measure woxwidget.TextMeasurer) woxwidget.Widget {
+	theme := props.Theme
+	s := theme.Scaled
+	gap := s(woxcomponent.SettingsContentGap)
+	inset := s(12)
+	innerWidth := max(0, width-2*inset)
+	actionWidth := func(label string) float32 {
+		size := s(woxcomponent.CompactButtonFontSize)
+		if measure != nil {
+			if metrics, err := measure.MeasureText(label, woxui.TextStyle{Size: size}); err == nil {
+				return float32(math.Ceil(float64(metrics.Size.Width))) + 2*s(privacyActionInset)
+			}
+		}
+		return settingsChoiceEstimateTextWidth(label, size) + 2*s(privacyActionInset)
 	}
-	return woxwidget.Container{Width: size, Height: size, Radius: 5, Color: fallback}
+	uninstallWidth := actionWidth(props.ConfirmUninstallLabel)
+	for _, row := range props.UnsandboxedPlugins {
+		uninstallWidth = max(uninstallWidth, actionWidth(row.UninstallLabel))
+	}
+	rows := make([]woxwidget.Widget, 0, len(props.UnsandboxedPlugins))
+	for _, row := range props.UnsandboxedPlugins {
+		labels := woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{privacyLabel(row.PluginName, theme)}}
+		if row.RuntimeLabel != "" {
+			labels.Children = append(labels.Children, privacyHelp(row.RuntimeLabel, theme))
+		}
+		identity := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			pluginCatalogIcon(row.PluginIcon, s(PrivacyPluginIconSize), row.FallbackColor, theme),
+			woxwidget.Expanded{Child: labels},
+		}}
+		var actions []woxwidget.Widget
+		var actionsWidth float32
+		if row.BackgroundTag != "" {
+			tagTheme := theme
+			tagTheme.Text = theme.Warning
+			tag := woxcomponent.WoxTag(row.BackgroundTag, theme.Warning, tagTheme)
+			actions = append(actions, tag)
+			if measure != nil {
+				actionsWidth += woxwidget.MeasureStateless(measure, tag, innerWidth).Width + gap
+			} else {
+				actionsWidth += actionWidth(row.BackgroundTag) + gap
+			}
+		}
+		if row.ActionLabel != "" && row.OnOpenPlugin != nil {
+			actions = append(actions, privacyListAction(woxcomponent.ButtonProps{
+				ID: row.ID + "-open", Label: row.ActionLabel, Theme: theme, OnTap: row.OnOpenPlugin,
+			}))
+			actionsWidth += actionWidth(row.ActionLabel) + gap
+		}
+		if row.UninstallLabel != "" && row.OnUninstall != nil {
+			btnTheme := theme
+			if row.UninstallArmed {
+				btnTheme.Text = theme.Error
+			}
+			actions = append(actions, privacyListAction(woxcomponent.ButtonProps{
+				ID: row.ID + "-uninstall", Label: row.UninstallLabel, Width: uninstallWidth, Disabled: !row.UninstallEnabled,
+				Theme: btnTheme, OnTap: row.OnUninstall,
+			}))
+			actionsWidth += uninstallWidth + gap
+		}
+		rows = append(rows, woxwidget.Container{
+			Padding: woxwidget.Insets{Left: inset, Right: inset, Top: gap, Bottom: gap},
+			Child:   privacyActionRow(identity, actions, innerWidth-actionsWidth < s(160), theme),
+		})
+	}
+	return privacyPluginList(rows, width, theme)
 }
 
 func privacyBorderColor(theme woxcomponent.ControlTheme) woxui.Color {
@@ -473,23 +488,22 @@ func privacyBorderColor(theme woxcomponent.ControlTheme) woxui.Color {
 }
 
 // privacySettingField stacks controls on narrow pages and lets translated help determine row height.
-func privacySettingField(props PrivacySettingsProps, title, description string, control woxwidget.Widget) woxwidget.Widget {
+func privacySettingField(props PrivacySettingsProps, title, description string, controlWidth float32, control woxwidget.Widget) woxwidget.Widget {
 	width := SettingsPageContentWidth(props.Width)
 	if width < props.Theme.Scaled(600) {
-		return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: props.Theme.Scaled(24)}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: []woxwidget.Widget{
-			woxwidget.TextBlock{Value: title, Width: width, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, MinLineHeight: props.Theme.Scaled(18), Color: props.Theme.Text},
-			woxwidget.TextBlock{Value: description, Width: width, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, MinLineHeight: props.Theme.Scaled(16), Color: props.Theme.TextSecondary},
-			woxwidget.Align{Width: width, Height: props.Theme.Scaled(32), Horizontal: 1, Vertical: 0.5, Child: control},
-		}}}
+		return woxwidget.Container{
+			Width: width, Padding: woxcomponent.SettingsFieldPadding(props.Theme),
+			Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(woxcomponent.SettingsDescriptionGap), Children: []woxwidget.Widget{
+				privacyLabel(title, props.Theme), privacyHelp(description, props.Theme),
+				woxwidget.Align{Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Horizontal: 1, Vertical: 0.5, Child: control},
+			}},
+		}
 	}
-	controlWidth := props.Theme.Scaled(220)
-	labelWidth := min(props.Theme.Scaled(550), width-controlWidth-32)
-	// Keep separation outside the content minimum so wrapped help cannot consume it.
-	spacing := props.Theme.Scaled(24)
-	height := props.Theme.Scaled(woxcomponent.SettingsControlHeight) + spacing
+	availableWidth := woxcomponent.SettingsFieldColumnsWidth(width)
+	labelWidth := min(props.Theme.Scaled(woxcomponent.SettingsPageFormMaxWidth), availableWidth-controlWidth)
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: title, Description: description, Width: width, Height: height, LabelWidth: labelWidth, Gap: 32, Padding: woxwidget.Insets{Bottom: spacing}, Theme: props.Theme,
-		Child: woxwidget.Align{Width: width - labelWidth - 32, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Horizontal: 1, Vertical: 0.5, Child: control},
+		Label: title, Description: description, Width: width, LabelWidth: labelWidth, Theme: props.Theme,
+		Child: woxwidget.Align{Width: availableWidth - labelWidth, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Horizontal: 1, Vertical: .5, Child: control},
 	})
 }
 

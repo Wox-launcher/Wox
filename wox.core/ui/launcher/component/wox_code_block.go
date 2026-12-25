@@ -36,7 +36,7 @@ func WoxCodeBlock(p CodeBlockProps) widget.Widget {
 		copySize := min(inner, p.Theme.Scaled(28))
 		header := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
 			widget.Expanded{Child: widget.TextBlock{Value: p.Language, MaxLines: 1, Style: ui.TextStyle{Size: p.Theme.Scaled(SettingsSecondaryFontSize)}, Color: p.Paint.foreground(p.Theme.TextSecondary)}},
-			codeCopyButton(codeCopyProps{id: p.ID + "/copy", code: p.Code, size: copySize, theme: p.Theme}),
+			WoxCopyButton(CopyButtonProps{ID: p.ID + "/copy", Text: p.Code, Size: copySize, Theme: p.Theme}),
 		}}
 		// WoxTextField scales the base font itself; line height and content size are already logical measurements.
 		code := WoxTextField(TextFieldProps{

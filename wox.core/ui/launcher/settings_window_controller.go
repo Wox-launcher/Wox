@@ -35,6 +35,7 @@ type settingsWindowController struct {
 	view            *woxui.ManagedWindow
 	host            *woxwidget.Host
 	open            bool
+	reducedMotion   bool
 	tab             string
 	row             int
 	saving          bool
@@ -147,6 +148,8 @@ func (c *settingsWindowController) setSettingsHoverTooltip(inside bool, text str
 // like a tab switch, so hover overlays anchored to the previous page are dropped.
 func (c *settingsWindowController) beginSessionLocked(tab string) {
 	c.open = true
+	// Read once per window session. On Linux this can require a GTK settings file read.
+	c.reducedMotion = woxui.PrefersReducedMotion()
 	c.tab = tab
 	c.row = 0
 	c.saving = false

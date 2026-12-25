@@ -439,10 +439,12 @@ func (c *cloudSettingsController) openCloudRedeemForm() {
 	c.settings.invalidateSettingsWindow()
 }
 
+const cloudBillingEmail = "billing@woxlauncher.com"
+
 // openCloudSupportEmail opens the localized billing-support draft in the default mail application.
 func (c *cloudSettingsController) openCloudSupportEmail() {
 	subject := url.QueryEscape(c.language.translate("i18n:ui_cloud_sync_billing_help_email_subject"))
-	if err := c.settings.settingsNativeWindow().OpenExternalURL("mailto:billing@woxlauncher.com?subject=" + subject); err != nil {
+	if err := c.settings.settingsNativeWindow().OpenExternalURL("mailto:" + cloudBillingEmail + "?subject=" + subject); err != nil {
 		util.GetLogger().Error(context.Background(), "failed to open cloud support email: "+diagnostic.ErrorKind(err))
 	}
 }

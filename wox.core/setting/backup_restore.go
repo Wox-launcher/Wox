@@ -27,6 +27,9 @@ const (
 	BackupTypeUpdate BackupType = "update" // backup before update Wox
 )
 
+// BackupRetentionCount is the number of healthy recovery points retained after a backup.
+const BackupRetentionCount = 5
+
 type Backup struct {
 	Id        string
 	Name      string // backup folder name
@@ -571,7 +574,6 @@ func (m *Manager) FindAllBackups(ctx context.Context) ([]Backup, error) {
 
 func (m *Manager) cleanBackups(ctx context.Context) error {
 	logger.Info(ctx, "cleaning backups")
-	maxBackups := 5
 
 	backups, getErr := m.FindAllBackups(ctx)
 	if getErr != nil {
@@ -579,8 +581,7 @@ func (m *Manager) cleanBackups(ctx context.Context) error {
 		return getErr
 	}
 
-	// keep 5 backups
-	if len(backups) <= maxBackups {
+	if len(backups) <= BackupRetentionCount {
 		return nil
 	}
 
@@ -594,7 +595,7 @@ func (m *Manager) cleanBackups(ctx context.Context) error {
 		if err := database.CheckDatabaseFile(ctx, filepath.Join(backup.Path, database.FileName)); err != nil {
 			continue
 		}
-		if kept < maxBackups {
+		if kept < BackupRetentionCount {
 			kept++
 			continue
 		}

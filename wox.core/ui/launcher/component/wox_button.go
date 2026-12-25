@@ -142,7 +142,9 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 	onTap := props.OnTap
 	if props.Disabled {
 		foreground = withAlpha(foreground, DisabledContentAlpha)
-		border = withAlpha(border, DisabledContentAlpha)
+		if border.A != 0 {
+			border = withAlpha(border, DisabledContentAlpha)
+		}
 		onTap = nil
 		props.OnPanStart, props.OnPanUpdate, props.OnPanEnd, props.OnSecondaryTapDown = nil, nil, nil, nil
 	}

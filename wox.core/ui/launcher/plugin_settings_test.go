@@ -11,6 +11,7 @@ import (
 	"time"
 	"wox/setting/definition"
 
+	widgetmodel "wox/common/widget"
 	"wox/plugin"
 	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
@@ -142,7 +143,7 @@ func TestPluginMatchesFiltersExclusiveDropdowns(t *testing.T) {
 	system := pluginSettingsPlugin{ID: "d", Runtime: "go", IsSystem: true}
 	script := pluginSettingsPlugin{ID: "e", Runtime: "script", Entry: "main.js"}
 	storeInstalled := pluginSettingsPlugin{ID: "f", Runtime: "python", IsInstalled: true}
-	withWidgets := pluginSettingsPlugin{ID: "g", Runtime: "wasm", Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Time zones"}}}
+	withWidgets := pluginSettingsPlugin{ID: "g", Runtime: "wasm", Widgets: []widgetmodel.Declaration{{Name: "World Clock", Description: "Time zones"}}}
 
 	if got := pluginMatchesFilters(disabled, pluginFilterState{enabledStatus: pluginFilterEnabled}, false); got {
 		t.Fatal("disabled plugin must not match enabled status")
@@ -657,7 +658,7 @@ func TestPluginOmitsEmptyToolAndWidgetSections(t *testing.T) {
 // TestPluginWidgetSectionUsesInstalledDeclarations renders a disabled provider with no active cards.
 func TestPluginWidgetSectionUsesInstalledDeclarations(t *testing.T) {
 	items, err := pluginSettingsPluginsFromContract([]contract.PluginCatalogItem{{
-		ID: "media", IsDisable: true, IsInstalled: true, Widgets: []contract.PluginContribution{{Name: "Now playing"}},
+		ID: "media", IsDisable: true, IsInstalled: true, Widgets: []widgetmodel.Declaration{{Name: "Now playing", Template: widgetmodel.Media}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -678,6 +679,9 @@ func TestPluginWidgetSectionUsesInstalledDeclarations(t *testing.T) {
 	defer host.Dispose()
 	host.AttachServices(formTableHostServices{})
 	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 600, Height: 300}, PixelSize: woxui.PixelSize{Width: 600, Height: 300}, Scale: 1})
+	if _, ok := host.BoundsForKey("plugin-widgets-row-0-thumbnail"); !ok {
+		t.Fatal("disabled provider should still show its static preview")
+	}
 	var cells []string
 	for _, node := range host.Snapshot().Tree.Nodes {
 		if strings.HasPrefix(node.AutomationID, "plugin-widgets-row-0-cell-") {
@@ -1652,6 +1656,25 @@ func TestStorePluginStatisticsSorting(t *testing.T) {
 	}
 }
 
+func TestStorePluginSandboxSummaryMatchesPrivacyNotice(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	for _, tc := range []struct {
+		item    pluginSettingsPlugin
+		warning bool
+	}{
+		{pluginSettingsPlugin{Runtime: "nodejs"}, true},
+		{pluginSettingsPlugin{Runtime: "python"}, true},
+		{pluginSettingsPlugin{Runtime: "wasm"}, false},
+		{pluginSettingsPlugin{IsSystem: true}, false},
+	} {
+		detail := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, tc.item, 600, 1)
+		if (detail.UnsandboxedLabel != "") != tc.warning || (detail.Metadata.Notice != nil) != tc.warning || (detail.SandboxedLabel != "" && tc.warning) {
+			t.Fatalf("runtime %q (system=%t): unexpected sandbox disclosure %q", tc.item.Runtime, tc.item.IsSystem, detail.UnsandboxedLabel)
+		}
+	}
+}
+
 func TestStorePluginStatisticsFollowSortAndAppearInDetails(t *testing.T) {
 	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer app.cancel()
@@ -1673,8 +1696,8 @@ func TestStorePluginStatisticsFollowSortAndAppearInDetails(t *testing.T) {
 	} {
 		snapshot := settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true, PluginFilters: pluginFilterState{storeSort: test.order}}}
 		entries := app.pluginSettings.pluginListEntries(snapshot, []filteredPlugin{{plugin: item}}, 1)
-		if row := entries[0].Item; row.SortMetric != test.want || row.Status != "1.0  Author" {
-			t.Errorf("sort %q status = %q and metric = %q, want %q and %q", test.order, row.Status, row.SortMetric, "1.0  Author", test.want)
+		if row := entries[0].Item; row.SortMetric != test.want || row.Status != "Author" {
+			t.Errorf("sort %q status = %q and metric = %q, want %q and %q", test.order, row.Status, row.SortMetric, "Author", test.want)
 		}
 	}
 

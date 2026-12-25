@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"wox/network"
 
@@ -64,9 +65,9 @@ func (c *formTableController) formTableDisplayValue(column formTableColumn, row 
 	if column.Type == "aiMCPServerTools" {
 		switch tools := row[column.Key].(type) {
 		case []any:
-			return fmt.Sprintf("%d tools", len(tools))
+			return strconv.Itoa(len(tools))
 		case []string:
-			return fmt.Sprintf("%d tools", len(tools))
+			return strconv.Itoa(len(tools))
 		}
 	}
 	if column.Type == "aiSkillSource" {
@@ -796,6 +797,9 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 	rowForm := snapshot.rowForm
 	callbacks := formFieldCallbacks{idPrefix: "form-table-row", imageScale: imageScale, focus: c.focusFormTableRowField, change: c.changeFormTableRowChoice, setText: c.setFormTableRowText, onKey: c.onFormTableKey, openChoice: c.openFormTableRowChoice, pickPath: c.pickFormTableRowPath, pickApp: c.openFormTableAppPicker, recordKey: c.recordFormTableRowHotkey,
 		openAIModelChoice: c.openFormTableAIModelChoice, setAIModelName: c.setFormTableAIModelName, finishAIModelEdit: c.finishFormTableAIModelEdit, openAISettings: func() { c.selectSettingTab("ai") }, openLink: c.openAboutLink, fieldErrors: snapshot.fieldErrors}
+	if c.formTableUsesSettingsWindow() {
+		callbacks.stepText = c.setFormTableRowText
+	}
 	definitions := rowForm.definitions
 	if snapshot.definition.Value.Key == "QueryHotkeys" {
 		visible := make([]formDefinition, 0, len(definitions))

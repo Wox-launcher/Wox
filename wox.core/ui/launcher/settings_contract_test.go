@@ -148,7 +148,7 @@ func TestLocalizedDebugSettings(t *testing.T) {
 			},
 		},
 	})
-	items := settingItems("debug", settingsData{})
+	items := settingItems("debug", settingsData{ShowPerformanceTail: true})
 	wantTitles := []string{"同步服务地址", "显示分数尾标", "显示性能尾标", "批次", "插件执行时间", "后端准备发送时间", "UI 收到结果时间", "节日装饰预览", "功能提示预览", "模拟快捷键推荐"}
 	wantDescriptions := []string{"切换后退出当前同步账户", "显示排序分数", "显示查询耗时", "显示批次", "显示插件耗时", "显示后端耗时", "显示 UI 接收耗时", "直接切换预览所有可用的节日装饰效果，无需修改系统时间", "无需满足展示条件，直接预览已注册的功能提示", "显示示例推荐"}
 	for index := range items {

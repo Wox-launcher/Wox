@@ -446,6 +446,49 @@ func TestWidgetCatalogColumns(t *testing.T) {
 	}
 }
 
+// Widget descriptions wrap above the thumbnail when a side-by-side layout is too narrow.
+func TestPluginWidgetListLayout(t *testing.T) {
+	items := []widgetmodel.Declaration{
+		{Name: "Summary", Template: widgetmodel.Stats, PreviewMetrics: []widgetmodel.Metric{{Value: "12"}}},
+		{Name: "List", Template: widgetmodel.List, Description: "Tasks that are running or queued, followed by the tasks that will run soonest. 任务列表支持多行说明。"},
+		{Name: "Unknown", Template: "future"},
+	}
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := component.ControlTheme{DensityScale: density}
+		for _, width := range []float32{248, 540} {
+			host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return PluginWidgetList(items, "Manage widgets", width, theme) })
+			host.AttachServices(translatedLabelHostServices{})
+			for _, scale := range []float32{1, 1.5, 2} {
+				host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: width, Height: 720}, PixelSize: ui.PixelSize{Width: int(width * scale), Height: int(720 * scale)}, Scale: scale})
+				require.Empty(t, host.Snapshot().Diagnostics)
+				list, ok := host.BoundsForKey("plugin-widgets-row-0-thumbnail")
+				require.True(t, ok)
+				require.Equal(t, theme.Scaled(104), list.Width)
+				summary, ok := host.BoundsForKey("plugin-widgets-row-1-thumbnail")
+				require.True(t, ok)
+				require.Greater(t, summary.Y, list.Y+list.Height)
+				_, ok = host.BoundsForKey("plugin-widgets-row-2-thumbnail")
+				require.False(t, ok)
+				var desc ui.Rect
+				for _, node := range host.Snapshot().Tree.Nodes {
+					if node.AutomationID == "plugin-widgets-row-0-cell-1" {
+						require.Equal(t, string(items[1].Description), node.Value)
+						desc = node.Bounds
+					}
+				}
+				require.GreaterOrEqual(t, desc.Height, 2*theme.Scaled(18))
+				if width == 248 {
+					require.GreaterOrEqual(t, list.Y, desc.Y+desc.Height)
+				} else {
+					require.GreaterOrEqual(t, list.X, desc.X+desc.Width)
+				}
+			}
+			host.Dispose()
+		}
+	}
+	require.Equal(t, "Summary", string(items[0].Name))
+}
+
 // Every declared template must paint a distinct schematic, including plugins
 // that supply no example data. Sample readings should change only the metrics.
 func TestWidgetCatalogThumbnailTemplates(t *testing.T) {

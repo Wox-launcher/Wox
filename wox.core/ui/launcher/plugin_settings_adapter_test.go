@@ -5,8 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"wox/common/icons"
+	widgetmodel "wox/common/widget"
 	woxplugin "wox/plugin"
-	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -80,7 +81,7 @@ func TestPluginListEntriesGroupInstalledAndStoreCatalogs(t *testing.T) {
 	if store[3].Header != "Flow Store" || store[3].ID != "flow" || !store[3].HasHeaderIcon {
 		t.Fatalf("flow header = %#v", store[3])
 	}
-	if store[4].Item.ID != "flow-a" || store[4].Item.Status != "1.0.0  C" || strings.Contains(store[4].Item.Status, "Disabled") {
+	if store[4].Item.ID != "flow-a" || store[4].Item.Status != "C" || strings.Contains(store[4].Item.Status, "Disabled") {
 		t.Fatalf("flow status = %#v", store[4].Item)
 	}
 	if store[5].Item.ID != "flow-b" {
@@ -198,6 +199,64 @@ func TestInstalledPluginDetailsOmitProcessTelemetryAndKeepProcessControlsSeparat
 	assert.Equal(t, "wox.lifecycle.background", bgDefs[1].Value.Key)
 	assert.Equal(t, "i18n:ui_plugin_process_allow_background", bgDefs[1].Value.Label)
 	assert.Equal(t, "Listen for clipboard", bgDefs[1].Value.Tooltip)
+}
+
+// The built-in label follows plugin origin even when the native runtime is omitted.
+func TestPluginDetailSystemBadgeAndTooltip(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	app.language.translations = map[string]string{
+		"ui_plugin_privacy_builtin":      "Built-in plugin",
+		"ui_plugin_system_badge_tooltip": "Updated with Wox",
+		"ui_plugin_filter_runtime":       "Runtime",
+		"ui_about_docs":                  "Docs",
+	}
+	c := app.pluginSettings
+	icon := &woxui.Image{Width: 32, Height: 32}
+	c.imageForSurface = func(source woxImage, size int, _ woxui.Color) *woxui.Image {
+		if source == fromCoreImage(icons.Get(icons.PluginSystem)) {
+			assert.Equal(t, 32, size)
+			return icon
+		}
+		return nil
+	}
+	anchor := woxui.Rect{X: 20, Y: 30, Width: 100, Height: 32}
+	var visible bool
+	var tooltip string
+	c.setSettingChoiceTooltip = func(inside bool, text string, bounds woxui.Rect) {
+		visible, tooltip = inside, text
+		assert.Equal(t, anchor, bounds)
+	}
+	for _, runtime := range []string{"go", ""} {
+		item := pluginSettingsPlugin{IsSystem: true, IsInstalled: true, Runtime: runtime, Website: "https://www.woxlauncher.com/guide/plugins/system/chat.html"}
+		detail := c.pluginStoreDetailProps(settingsSnapshot{}, item, 575, 2)
+		assert.Equal(t, "Built-in plugin", detail.Runtime)
+		assert.Same(t, icon, detail.RuntimeIcon)
+		assert.Equal(t, "Docs", detail.WebsiteChipLabel)
+		assert.Empty(t, detail.UnsandboxedLabel)
+		if detail.OnRuntimeHover == nil {
+			t.Fatal("missing system plugin tooltip")
+		}
+		detail.OnRuntimeHover(true, anchor)
+		assert.True(t, visible)
+		assert.Equal(t, "Updated with Wox", tooltip)
+		detail.OnRuntimeHover(false, anchor)
+		assert.False(t, visible)
+	}
+	for runtime, want := range map[string]string{"go": "", "nodejs": "Wox Node.js", "python": "Wox Python", "wasm": "Wox WASM"} {
+		detail := c.pluginStoreDetailProps(settingsSnapshot{}, pluginSettingsPlugin{Runtime: runtime}, 575, 2)
+		assert.Equal(t, want, detail.Runtime)
+		assert.NotSame(t, icon, detail.RuntimeIcon)
+		if want == "" {
+			assert.Nil(t, detail.OnRuntimeHover)
+			continue
+		}
+		if detail.OnRuntimeHover == nil {
+			t.Fatalf("missing %s runtime tooltip", runtime)
+		}
+		detail.OnRuntimeHover(true, anchor)
+		assert.Equal(t, "Runtime: "+want, tooltip)
+	}
 }
 
 func TestPluginRuntimeLabelOmitsNativeGoHost(t *testing.T) {
@@ -383,14 +442,15 @@ func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
 	app := bindTestApp(&App{
 		language: languageCatalog{
 			translations: map[string]string{
-				"ui_all":                       "All",
-				"ui_plugin_filter_widgets":     "Widgets",
-				"ui_plugin_filter_has_widgets": "Supported",
-				"ui_plugin_filter_no_widgets":  "Not Supported",
-				"ui_widget_title":              "Widgets",
-				"ui_plugin_widgets_tip":        "Add widgets from UI settings",
-				"ui_plugin_tool_name_column":   "Name",
-				"ui_plugin_tool_desc_column":   "Description",
+				"ui_all":                        "All",
+				"ui_plugin_filter_widgets":      "Widgets",
+				"ui_plugin_filter_has_widgets":  "Supported",
+				"ui_plugin_filter_no_widgets":   "Not Supported",
+				"ui_widget_title":               "Widgets",
+				"ui_plugin_widgets_tip":         "Add widgets from UI settings",
+				"ui_plugin_widgets_install_tip": "Install first",
+				"ui_plugin_tool_name_column":    "Name",
+				"ui_plugin_tool_desc_column":    "Description",
 			},
 		},
 	})
@@ -413,7 +473,7 @@ func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
 		ID:      "clock",
 		Name:    "Clock",
 		Runtime: "WASM",
-		Widgets: []contract.PluginContribution{{Name: "World Clock", Description: "Show time zones"}},
+		Widgets: []widgetmodel.Declaration{{Name: "World Clock", Description: "Show time zones", Template: widgetmodel.Stats}},
 	}
 	withoutWidget := pluginSettingsPlugin{ID: "plain", Name: "Plain", Runtime: "nodejs"}
 	entries := app.pluginSettings.pluginListEntries(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true}}, []filteredPlugin{
@@ -429,6 +489,22 @@ func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
 	}, withWidget, 640, 1)
 	if detail.Widgets == nil || detail.Widgets.SectionLabel != "Widgets" || len(detail.Widgets.Rows) != 1 {
 		t.Fatalf("store detail widgets = %+v, want rendered Widgets section", detail.Widgets)
+	}
+	for _, installed := range []bool{false, true} {
+		withWidget.IsInstalled = installed
+		props := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true}}, withWidget, 640, 1)
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return props.Widgets.Rows[0] })
+		host.AttachServices(formTableHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 640, Height: 400}, Scale: 1})
+		_, ok := host.BoundsForKey("plugin-widgets-row-0-thumbnail")
+		host.Dispose()
+		assert.True(t, ok)
+		content := props.Widgets.Rows[0].(woxwidget.Keyed).Child.(woxwidget.Container).Child.(woxwidget.Flex)
+		want := "Install first"
+		if installed {
+			want = "Add widgets from UI settings"
+		}
+		assert.Equal(t, want, content.Children[0].(woxwidget.TextBlock).Value)
 	}
 	if detail.WidgetsIcon == nil || detail.OnWidgetsHover == nil {
 		t.Fatal("store detail must attach widget icon and tooltip hover handler when widgets exist")

@@ -181,8 +181,7 @@ func (a *App) buildSettingsTitleBar(snapshot settingsSnapshot, width, railWidth 
 
 // buildSettingsThemePage mounts theme catalogs and the shared live editor under one portable route.
 func (a *App) buildSettingsThemePage(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
-	innerWidth := max(float32(0), width-40)
-	bodyHeight := max(float32(0), height-40)
+	innerWidth, bodyHeight := woxcomponent.SettingsCatalogContentSize(width, height)
 	var body woxwidget.Widget
 	if snapshot.theme.ThemesMode != "editor" {
 		body = a.themeSettings.buildThemeCatalog(snapshot, innerWidth, bodyHeight, imageScale)
@@ -346,7 +345,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	var fullscreenHotkeyRow woxwidget.Widget
 	generalTablesAt := -1
 	currentSection := ""
-	const nestedSettingIndent = float32(16)
+	nestedSettingIndent := snapshot.palette.Scaled(woxcomponent.SettingsNestedIndent)
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
 		if item.key == "HolidayDecorations" {
@@ -355,17 +354,16 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		if index == snapshot.row {
 			keepVisibleKey = woxwidget.Key("setting-row-" + item.key)
 		}
-		nestedHomepage := snapshot.tab == "general" && (item.key == "ShowHomepageResults" || item.key == "HomepageMaxResultCount")
 		rowWidth := contentWidth
-		if nestedHomepage {
+		if item.nested {
 			rowWidth = max(float32(0), contentWidth-nestedSettingIndent)
 		}
 		row := a.generalSettings.buildSettingRow(snapshot, item, index, rowWidth, woxui.Color{}, imageScale)
 		target := woxwidget.Widget(woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 			Width: rowWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
 		})})
-		if nestedHomepage {
-			// Indent Homepage controls under Start Page while keeping right-aligned controls on the shared edge.
+		if item.nested {
+			// Indent dependent labels while keeping controls on the shared right edge.
 			target = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: target}
 		}
 		// Keep the built-in rows' save/search callbacks inside the hotkey group.
@@ -423,12 +421,12 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			fieldWidth := contentWidth
 			nestedNavigation := isCustomNavigationHotkeyKey(definition.Value.Key)
 			if nestedNavigation {
-				fieldWidth = max(float32(0), contentWidth-16)
+				fieldWidth = max(float32(0), contentWidth-nestedSettingIndent)
 			}
 			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, fieldWidth, 0)
 			if nestedNavigation {
 				// Indent custom direction rows under Navigation bindings while keeping right-aligned recorders on the same edge.
-				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: 16}, Child: field}
+				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: field}
 			}
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
@@ -730,8 +728,14 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 			valueLeading = c.imageForTint(source, &snapshot.palette.Text, physicalImageSize(18, imageScale))
 		}
 	}
+	var stepper woxcomponent.NumberStepper
+	if item.key == "DeveloperAPIPort" {
+		stepper = c.settingNumberStepper(item, state.Text, 1, 65535)
+		item.disabled = item.disabled || snapshot.saving
+	}
 	return launcherview.SettingRow(launcherview.SettingRowProps{
-		ID: item.key, Title: item.title, Description: item.description, Value: value, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
+		Stepper: stepper,
+		ID:      item.key, Title: item.title, Description: item.description, Value: value, ValueTrailing: item.trailers[item.value], ValueLeading: valueLeading,
 		Width: width, Background: background, Disabled: item.disabled, PreserveLabelColor: offlinePaused,
 		Kind: kind, ControlWidth: item.controlWidth, BrowseFile: item.browseFile, Editing: state, Focused: focused, Window: c.settings.settingsNativeWindow(), Theme: snapshot.palette,
 		OnTap:       func() { c.selectSettingRow(index); c.openOrActivateSetting() },
@@ -741,4 +745,26 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 		OnChanged:   func(value string) { c.setBuiltInSettingEditValue(item, value) }, OnKey: c.onBuiltInSettingsEditorKey,
 		OnBrowse: func() { c.selectSettingRow(index); c.browseBuiltInSettingFile(item) },
 	})
+}
+
+// A pointer-down may already have blurred the editor. Step the pending draft
+// and commit once through the same transaction as other built-in settings.
+func (c *generalSettingsController) settingNumberStepper(item settingItem, value string, minimum, maximum int) woxcomponent.NumberStepper {
+	if pending := c.settings.pendingBuiltInText; pending != nil && pending.key == item.key {
+		value = pending.value
+	}
+	return woxcomponent.NumberStepper{
+		Next: func(delta int) (string, bool) {
+			return formNumberStep(value, formValidatorValue{IsInteger: true, HasRange: true, Min: minimum, Max: maximum}, delta)
+		},
+		OnStep: func(next string) {
+			if c.settings.saving {
+				return
+			}
+			if c.EditKey() == item.key {
+				c.cancelBuiltInSettingEdit()
+			}
+			c.startGeneralSettingSave("step numeric setting", item, settingChoice{value: next, label: next})
+		},
+	}
 }

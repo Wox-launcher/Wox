@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,10 +28,11 @@ type aiProviderInfo struct {
 func (c *aiSettingsController) buildAISettingsPage(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
 	aiForm := snapshot.ai.Form
 	props := launcherview.AISettingsProps{
-		Width: width, Height: height, Theme: snapshot.palette, Available: aiForm != nil,
+		Width: width, Height: height, Theme: snapshot.palette,
 		Title: c.language.translate("i18n:ui_ai"), Description: c.language.translate("i18n:ui_ai_description"),
 	}
 	if aiForm == nil {
+		props.Error = c.language.translate("i18n:ui_ai_unavailable")
 		return launcherview.AISettingsView(props)
 	}
 	props.Selected = -1
@@ -42,29 +44,29 @@ func (c *aiSettingsController) buildAISettingsPage(snapshot settingsSnapshot, wi
 	props.Tables = make([]launcherview.AISettingsTable, 0, len(aiForm.definitions))
 	for index, definition := range aiForm.definitions {
 		field := c.formTables.formTableFieldProps(*aiForm, callbacks, snapshot.palette, index, definition, contentWidth, 0)
+		field.OperationLabel = c.language.translate("i18n:ui_actions")
+		prepareAISettingsTable(&field)
 		switch definition.Value.Key {
 		case "AIProviders":
+			field.Columns[0].Label = c.language.translate("i18n:ui_ai_model_selector_name")
 			field.OnAdd = func() { c.addAISettingsTableRow(index) }
 			c.addAIProviderTestActions(&field, aiForm.values[definition.Value.Key], snapshot.ai.ProviderTests, imageScale)
 		case "AIBuiltinTools":
 			field.ReadOnly = true
 			field.OnAdd = nil
-			c.addAIBuiltinToolSwitches(&field, definition, aiForm.values[definition.Value.Key], snapshot.palette)
+			c.addAIBuiltinToolSwitches(&field, aiForm.values[definition.Value.Key])
 		case "AIMCPServers":
-			field.EmptyLabel = c.language.translate("i18n:ui_ai_mcp_empty")
+			if len(field.Rows) == 0 && !field.Invalid {
+				field.Description = c.language.translate("i18n:ui_ai_mcp_empty")
+			}
 			field.OnAdd = func() { c.addAISettingsTableRow(index) }
 			field.SecondaryLabel = c.language.translate("i18n:ui_ai_mcp_import_json")
 			mcpIconColor := snapshot.palette.Text
 			field.SecondaryIcon = c.imageForTint(settingControlIconSource("code"), &mcpIconColor, physicalImageSize(15, imageScale))
 			field.OnSecondary = c.formTables.openAIMCPJSONImport
 		case "AISkills":
-			for columnIndex := range field.Columns {
-				if field.Columns[columnIndex].Key == "Description" {
-					field.Columns[columnIndex].Width = 0
-					for rowIndex := range field.Rows {
-						field.Rows[rowIndex].Cells[columnIndex].Tooltip = field.Rows[rowIndex].Cells[columnIndex].Text
-					}
-				}
+			if len(field.Rows) > 0 {
+				field.Description = ""
 			}
 			field.OnAdd = func() { c.addAISettingsTableRow(index) }
 			field.HideEditAction = true
@@ -83,28 +85,62 @@ func (c *aiSettingsController) buildAISettingsPage(snapshot settingsSnapshot, wi
 	return launcherview.AISettingsView(props)
 }
 
+// prepareAISettingsTable adjusts only display columns. Editor definitions and source row indices stay intact.
+func prepareAISettingsTable(field *launcherview.FormTableFieldProps) {
+	// Walk backwards so removing a display column keeps the remaining cell indices valid.
+	for i := len(field.Columns) - 1; i >= 0; i-- {
+		column := &field.Columns[i]
+		switch column.Key {
+		case "Host", "Description":
+			column.Secondary = true
+			for j := range field.Rows {
+				cell := &field.Rows[j].Cells[i]
+				// Keep the full description for the tooltip when the single-line label clips.
+				if cell.SearchText != "" {
+					cell.Text = strings.Join(strings.Fields(cell.SearchText), " ")
+				}
+			}
+			continue
+		case "Enabled":
+			column.Centered = true
+			column.Width = field.Theme.Scaled(column.Width)
+			continue
+		case "Alias":
+			// Keep the alias column only when it distinguishes configured providers.
+			if slices.ContainsFunc(field.Rows, func(row launcherview.FormTableRow) bool { return row.Cells[i].Text != "" }) {
+				continue
+			}
+		case "Source":
+			for j := range field.Rows {
+				row := &field.Rows[j]
+				name := &row.Cells[0]
+				name.Tag = row.Cells[i].Text
+				if name.SearchText != "" {
+					name.Text = name.SearchText
+				}
+				row.HideDeleteAction = row.ReadOnly
+			}
+		default:
+			continue
+		}
+		field.Columns = slices.Delete(field.Columns, i, i+1)
+		for j := range field.Rows {
+			row := &field.Rows[j]
+			row.Cells = slices.Delete(row.Cells, i, i+1)
+		}
+	}
+}
+
 // addAIBuiltinToolSwitches replaces the Enabled column with an inline switch.
-func (c *aiSettingsController) addAIBuiltinToolSwitches(field *launcherview.FormTableFieldProps, definition formDefinition, value string, palette woxcomponent.ControlTheme) {
+func (c *aiSettingsController) addAIBuiltinToolSwitches(field *launcherview.FormTableFieldProps, value string) {
 	rows, err := decodeFormTableRows(value)
 	if err != nil {
 		return
 	}
-	enabledColumn := -1
-	visible := 0
-	for _, column := range definition.Value.Columns {
-		if column.HideInTable {
-			continue
-		}
-		if column.Key == "Enabled" {
-			enabledColumn = visible
-			break
-		}
-		visible++
-	}
+	enabledColumn := slices.IndexFunc(field.Columns, func(column launcherview.FormTableColumn) bool { return column.Key == "Enabled" })
 	if enabledColumn < 0 {
 		return
 	}
-	theme := palette
 	for viewIndex := range field.Rows {
 		sourceIndex := field.Rows[viewIndex].Index
 		if sourceIndex < 0 || sourceIndex >= len(rows) || enabledColumn >= len(field.Rows[viewIndex].Cells) {
@@ -117,7 +153,7 @@ func (c *aiSettingsController) addAIBuiltinToolSwitches(field *launcherview.Form
 		enabled, _ := rows[sourceIndex]["Enabled"].(bool)
 		toolName := name
 		field.Rows[viewIndex].Cells[enabledColumn] = launcherview.FormTableCell{Child: woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
-			ID: fmt.Sprintf("ai-builtin-tool-%s", toolName), Label: toolName, Value: enabled, Theme: theme,
+			ID: fmt.Sprintf("ai-builtin-tool-%s", toolName), Label: toolName, Value: enabled, Theme: field.Theme,
 			OnChange: func(next bool) { c.setAIBuiltinToolEnabled(toolName, next) },
 		})}
 	}
@@ -226,13 +262,14 @@ func newAISettingsForm(data settingsData) formFieldsState {
 	for _, value := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"} {
 		efforts = append(efforts, formOption{Label: value, Value: value})
 	}
+	const nameWidth = 230
 	definitions := []formDefinition{
 		{
 			Type: "table",
 			Value: formDefinitionValue{
 				Key: "AIProviders", Title: "i18n:ui_ai_model", SortColumnKey: "Name", InlineTable: true,
 				Columns: []formTableColumn{
-					{Key: "Name", Label: "i18n:ui_ai_providers_name", Tooltip: "i18n:ui_ai_providers_name_tooltip", Width: 160, Type: "select", Filterable: true, Validators: []formValidator{{Type: "not_empty"}}},
+					{Key: "Name", Label: "i18n:ui_ai_providers_name", Tooltip: "i18n:ui_ai_providers_name_tooltip", Width: nameWidth, Type: "select", Filterable: true, Validators: []formValidator{{Type: "not_empty"}}},
 					{Key: "Alias", Label: "i18n:ui_ai_providers_alias", Tooltip: "i18n:ui_ai_providers_alias_tooltip", Width: 120, Type: "text"},
 					{Key: "Host", Label: "i18n:ui_ai_providers_host", Tooltip: "i18n:ui_ai_providers_host_tooltip", Width: 160, Type: "text", VisibleWhen: api},
 					{Key: "APIFormat", Label: "i18n:ui_ai_format", Tooltip: "i18n:ui_ai_format_hint", Type: "select", HideInTable: true, VisibleWhen: openAI, SelectOptions: formats},
@@ -248,9 +285,9 @@ func newAISettingsForm(data settingsData) formFieldsState {
 			Value: formDefinitionValue{
 				Key: "AIBuiltinTools", Title: "i18n:ui_ai_builtin_tools", Tooltip: "i18n:ui_ai_builtin_tools_tooltip", SortColumnKey: "Name", InlineTable: true,
 				Columns: []formTableColumn{
-					{Key: "Name", Label: "i18n:ui_ai_builtin_tool_name", Width: 140, Type: "text", HideInUpdate: true},
+					{Key: "Name", Label: "i18n:ui_ai_builtin_tool_name", Width: nameWidth, Type: "text", HideInUpdate: true},
 					{Key: "Description", Label: "i18n:ui_ai_builtin_tool_description", Type: "text", HideInUpdate: true},
-					{Key: "Enabled", Label: "i18n:ui_ai_builtin_tool_enabled", Width: 80, Type: "aiBuiltinToolEnabled", HideInUpdate: true},
+					{Key: "Enabled", Label: "i18n:ui_ai_builtin_tool_enabled", Width: 90, Type: "aiBuiltinToolEnabled", HideInUpdate: true},
 				},
 			},
 		},
@@ -259,7 +296,7 @@ func newAISettingsForm(data settingsData) formFieldsState {
 			Value: formDefinitionValue{
 				Key: "AIMCPServers", Title: "i18n:ui_ai_mcp_servers", Tooltip: "i18n:ui_ai_mcp_servers_tooltip", SortColumnKey: "Name", InlineTable: true,
 				Columns: []formTableColumn{
-					{Key: "Name", Label: "i18n:plugin_ai_chat_mcp_server_name", Tooltip: "i18n:plugin_ai_chat_mcp_server_name_tooltip", Width: 100, Type: "text", Validators: []formValidator{{Type: "not_empty"}}},
+					{Key: "Name", Label: "i18n:plugin_ai_chat_mcp_server_name", Tooltip: "i18n:plugin_ai_chat_mcp_server_name_tooltip", Width: nameWidth, Type: "text", Validators: []formValidator{{Type: "not_empty"}}},
 					{Key: "Tools", Label: "i18n:plugin_ai_chat_mcp_server_tools", Tooltip: "i18n:plugin_ai_chat_mcp_server_tools_tooltip", Type: "aiMCPServerTools", HideInUpdate: true},
 					{Key: "Disabled", Label: "i18n:plugin_ai_chat_mcp_server_disabled", Width: 80, Type: "checkbox"},
 					{Key: "Type", Label: "i18n:plugin_ai_chat_mcp_server_type", HideInTable: true, Tooltip: "i18n:plugin_ai_chat_mcp_server_type_tooltip", Width: 80, Type: "select", SelectOptions: []formOption{{Label: "STDIO", Value: "stdio"}, {Label: "Streamable HTTP", Value: "streamable-http"}}, Validators: []formValidator{{Type: "not_empty"}}},
@@ -275,9 +312,9 @@ func newAISettingsForm(data settingsData) formFieldsState {
 			Value: formDefinitionValue{
 				Key: "AISkills", Title: "i18n:ui_ai_skills", Tooltip: "i18n:ui_ai_skills_tooltip", SortColumnKey: "Name", MaxHeight: 360, InlineTable: true,
 				Columns: []formTableColumn{
-					{Key: "Name", Label: "i18n:plugin_ai_chat_skill_name", Width: 200, Type: "text", HideInUpdate: true},
+					{Key: "Name", Label: "i18n:plugin_ai_chat_skill_name", Width: nameWidth, Type: "text", HideInUpdate: true},
 					{Key: "Source", Label: "i18n:plugin_ai_chat_skill_type", Width: 100, Type: "aiSkillSource", HideInUpdate: true},
-					{Key: "Description", Label: "i18n:plugin_ai_chat_skill_description", Width: 400, Type: "text", HideInUpdate: true},
+					{Key: "Description", Label: "i18n:plugin_ai_chat_skill_description", Type: "text", HideInUpdate: true},
 					{Key: "SourceUrl", Label: "i18n:plugin_ai_chat_skill_source_url", Width: 200, Type: "text", HideInUpdate: true, HideInTable: true},
 					{Key: "SourceName", Type: "text", HideInUpdate: true, HideInTable: true},
 					{Key: "ManifestPath", Type: "text", HideInUpdate: true, HideInTable: true},
@@ -365,6 +402,9 @@ func applyAIProviderCatalogLocked(fields *formFieldsState, providers []aiProvide
 		}
 	}
 	for index := range options {
+		if label := aiProviderDisplayNames[common.ProviderName(options[index].Value)]; label != "" {
+			options[index].Label = label
+		}
 		if common.ProviderName(options[index].Value).IsInstalledCLI() {
 			options[index].GroupTooltip = "i18n:ui_ai_providers_group_cli_tooltip"
 		}
@@ -382,6 +422,26 @@ func applyAIProviderCatalogLocked(fields *formFieldsState, providers []aiProvide
 			}
 		}
 	}
+}
+
+// Provider identifiers remain stable in saved settings and provider lookups.
+var aiProviderDisplayNames = map[common.ProviderName]string{
+	"antigravity-cli":           "Antigravity CLI",
+	"claude-cli":                "Claude Code",
+	"codex-cli":                 "Codex CLI",
+	"deepseek":                  "DeepSeek",
+	"google":                    "Google",
+	"grok-cli":                  "Grok CLI",
+	"groq":                      "Groq",
+	common.ProviderNameLMStudio: "LM Studio",
+	"magpie":                    "Magpie",
+	"minimax":                   "MiniMax",
+	"ollama":                    "Ollama",
+	"ollama cloud":              "Ollama Cloud",
+	"openai":                    "OpenAI",
+	"opencode-cli":              "OpenCode",
+	"openrouter":                "OpenRouter",
+	"siliconflow":               "SiliconFlow",
 }
 
 // aiProviderOptionGroup classifies a provider as an API host or a locally installed CLI.

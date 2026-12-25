@@ -7,6 +7,7 @@ import (
 	"wox/account"
 	"wox/cloudsync"
 	"wox/common"
+	"wox/common/widget"
 	"wox/i18n"
 	"wox/plugin"
 	"wox/setting"
@@ -467,7 +468,7 @@ type PluginSetting struct {
 	Settings        map[string]string
 }
 
-// PluginContribution describes a tool or widget listed in plugin settings.
+// PluginContribution describes a tool listed in plugin settings.
 type PluginContribution struct {
 	Name        string
 	Description string
@@ -502,7 +503,7 @@ type PluginCatalogItem struct {
 	GrantedFilesystemWritePaths []string
 	AuthorizedDirectories       []string
 	Glances                     []plugin.MetadataGlance
-	Widgets                     []PluginContribution
+	Widgets                     []widget.Declaration
 	IsSystem                    bool
 	IsInstalled                 bool
 	IsDisable                   bool

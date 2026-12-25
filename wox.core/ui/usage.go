@@ -8,6 +8,7 @@ import (
 	"wox/analytics"
 	"wox/common"
 	"wox/database"
+	"wox/plugin"
 	appplugin "wox/plugin/system/app"
 
 	"gorm.io/gorm"
@@ -345,8 +346,13 @@ func fillTopItems(ctx context.Context, resp *usageStatsResponse) {
 		}
 	}
 	for i := range resp.TopPlugins {
-		if resp.TopPlugins[i].Name == "" {
-			resp.TopPlugins[i].Name = resp.TopPlugins[i].Id
+		item := &resp.TopPlugins[i]
+		if item.Name == "" {
+			item.Name = item.Id
+		}
+		// Historical actions can outlive the plugin that recorded them.
+		if instance := plugin.GetPluginManager().GetPluginInstanceById(item.Id); instance != nil {
+			item.Icon = resolvePluginInstanceIcon(ctx, instance)
 		}
 	}
 }

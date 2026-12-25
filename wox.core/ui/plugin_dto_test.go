@@ -6,7 +6,6 @@ import (
 
 	"wox/common/widget"
 	"wox/plugin"
-	"wox/ui/contract"
 	"wox/ui/dto"
 )
 
@@ -19,13 +18,13 @@ func TestPluginWidgetCatalogMetadata(t *testing.T) {
 	instance := &plugin.Instance{Metadata: plugin.Metadata{
 		I18n: map[string]map[string]string{"en_US": {"playing": "Now playing", "summary": "Current track"}},
 		Widgets: []widget.Declaration{
-			{Id: "playing", Name: "i18n:playing", Description: "i18n:summary"},
+			{Id: "playing", Name: "i18n:playing", Description: "i18n:summary", Template: widget.Stats, PreviewMetrics: []widget.Metric{{Value: "12"}}},
 			{Id: "other", Name: "Other platform", SupportedOS: []string{otherOS}},
 		},
 	}}
 	item := dto.PluginDto{IsDisable: true, Widgets: instance.WidgetDeclarations(t.Context())}
 	got := pluginCatalogItems([]dto.PluginDto{item})[0]
-	want := []contract.PluginContribution{{Name: "Now playing", Description: "Current track"}}
+	want := []widget.Declaration{{Id: "playing", Name: "Now playing", Description: "Current track", Template: widget.Stats, PreviewMetrics: []widget.Metric{{Value: "12"}}}}
 	if !got.IsDisable || !reflect.DeepEqual(got.Widgets, want) || instance.Metadata.Widgets[0].Name != "i18n:playing" {
 		t.Fatalf("disabled provider widget declarations = %+v, want %+v and unchanged manifest", got.Widgets, want)
 	}
@@ -118,7 +117,7 @@ func TestStoreManifestWidgetCatalogMetadata(t *testing.T) {
 		Id:   "store-demo",
 		Name: "Store Demo",
 		Widgets: []plugin.StorePluginWidget{
-			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc"},
+			{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: widget.List},
 			{Id: "other", Name: "Other OS", SupportedOS: []string{otherOS}},
 		},
 		I18n: map[string]map[string]string{
@@ -131,7 +130,7 @@ func TestStoreManifestWidgetCatalogMetadata(t *testing.T) {
 	item := storeManifestDTOs([]plugin.StorePluginManifest{manifest})[0]
 	item.Widgets = manifest.WidgetDeclarations(t.Context())
 	got := pluginCatalogItems([]dto.PluginDto{item})[0]
-	want := []contract.PluginContribution{{Name: "World Clock", Description: "Multiple time zones"}}
+	want := []widget.Declaration{{Id: "clock", Name: "World Clock", Description: "Multiple time zones", Template: widget.List}}
 	if !reflect.DeepEqual(got.Widgets, want) {
 		t.Fatalf("store widget catalog items = %+v, want %+v", got.Widgets, want)
 	}

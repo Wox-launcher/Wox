@@ -188,8 +188,8 @@ func TestFormFieldNaturalHeightMeasuresWrappedDescription(t *testing.T) {
 		Value: "Paste", Width: 240, LabelWidth: 100, Theme: woxcomponent.ControlTheme{},
 	})
 	container := field.(woxwidget.Container)
-	if container.Height != 0 || container.Padding.Bottom != 10 {
-		t.Fatalf("natural row geometry = height %.0f bottom %.0f, want intrinsic height with 10px spacing", container.Height, container.Padding.Bottom)
+	if container.Height != 0 || container.Padding.Bottom != woxcomponent.SettingsContentGap {
+		t.Fatalf("natural row geometry = height %.0f bottom %.0f, want intrinsic height with the shared content gap", container.Height, container.Padding.Bottom)
 	}
 	row := container.Child.(woxwidget.Flex)
 	controlColumn := row.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
@@ -536,7 +536,7 @@ func TestFormStaticFieldHeadUsesSectionHeader(t *testing.T) {
 	field := FormStaticField(FormStaticFieldProps{
 		Width: 400, Value: "Content Search", Kind: "head", Theme: theme,
 	}).(woxwidget.Container)
-	if field.Width != 400 || field.Padding.Top != woxcomponent.SectionHeaderLead {
+	if field.Width != 400 || field.Padding.Top+woxcomponent.SettingsContentGap != woxcomponent.SettingsSectionGap {
 		t.Fatalf("head lead-in = %#v, want the shared gap above the shared section divider", field)
 	}
 	header := field.Child.(woxwidget.Container)

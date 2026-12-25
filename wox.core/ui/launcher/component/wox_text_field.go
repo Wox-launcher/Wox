@@ -136,13 +136,15 @@ type TextFieldProps struct {
 	TextColor    woxui.Color
 	// TextAlignmentY optically positions measured glyph bounds within each line without moving the caret.
 	TextAlignmentY float32
-	Value          string
-	Focused        bool
-	Autofocus      bool
-	Controller     *woxwidget.TextEditingController
-	FocusNode      *woxwidget.FocusNode
-	Disabled       bool
-	DisableHover   bool
+	// Centered aligns short single-line values, including their editable caret.
+	Centered     bool
+	Value        string
+	Focused      bool
+	Autofocus    bool
+	Controller   *woxwidget.TextEditingController
+	FocusNode    *woxwidget.FocusNode
+	Disabled     bool
+	DisableHover bool
 	// OnHoverAt reports pointer enter/leave even when DisableHover skips the hover fill.
 	OnHoverAt func(bool, woxui.Rect)
 	ReadOnly  bool
@@ -420,6 +422,20 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 	padding := props.Padding
 	if padding == (woxwidget.Insets{}) {
 		padding = woxwidget.Insets{Left: 12, Top: 9, Right: 12, Bottom: 7}
+	}
+	// Move the text origin before layout so selection, pointer hits and IME share it.
+	if props.Centered && s.maxLines == 1 {
+		text := displayState.Text
+		if text == "" {
+			text = props.Hint
+		}
+		runes := []rune(text)
+		measured := textFieldMeasureRange(props.textMeasurer(), runes, 0, len(runes), style, props.RichRuns)
+		if measured == 0 && text != "" {
+			measured = float32(len(runes)) * style.Size * .55
+		}
+		padding.Left = max(padding.Left, (props.Width-measured)/2)
+		props.Padding = padding
 	}
 	height := props.Height
 	if height <= 0 {

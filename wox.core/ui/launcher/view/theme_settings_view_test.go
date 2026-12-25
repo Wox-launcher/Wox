@@ -11,36 +11,61 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-func TestThemeListPinsCreateAutoAtBottom(t *testing.T) {
-	var created bool
-	list := themeList(ThemeSettingsProps{
-		Mode: "installed", CreateAutoLabel: "New Auto theme", OnCreateAuto: func() { created = true },
-		Items: []ThemeCatalogItem{{ID: "one", Name: "One"}},
-		Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}},
-	}, 260, 400).(woxwidget.Flex)
-	if len(list.Children) != 3 {
-		t.Fatalf("installed list children = %d, want search, catalog, and pinned create row", len(list.Children))
+// Exercise the narrowest catalog with all three toolbar actions visible and no matching rows.
+func TestThemeListCreateAutoBesideSearch(t *testing.T) {
+	const width = woxcomponent.SettingsCatalogListMinWidth
+	var hint, tapped string
+	props := ThemeSettingsProps{
+		Mode: "installed", SearchPlaceholder: "Search themes", Search: woxui.TextEditingState{Text: "no matches"},
+		CreateAutoLabel: "New Auto theme", CreateAutoIcon: &woxui.Image{}, LocateLabel: "Locate current theme", LocateIcon: &woxui.Image{},
+		OnClear:         func() { tapped = "theme-search-clear" },
+		OnLocateCurrent: func() { tapped = "theme-locate-current" },
+		OnCreateAuto:    func() { tapped = "theme-create-auto" },
+		OnTooltip: func(inside bool, label string, _ woxui.Rect) {
+			if inside {
+				hint = label
+			} else {
+				hint = ""
+			}
+		},
 	}
-	create := list.Children[2].(woxwidget.Container)
-	button := focusedControlGesture(create.Child)
-	if create.Height != themeCreateAutoRowHeight+themeCreateAutoBottomGap || create.Padding.Bottom != themeCreateAutoBottomGap || button.ID != "theme-create-auto" {
-		t.Fatalf("create row = height %.0f inset %.0f id %q", create.Height, create.Padding.Bottom, button.ID)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeList(props, width, 400) })
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, Scale: 2, PixelSize: woxui.PixelSize{Width: int(width * 2), Height: 800}}
+	host.Frame(&woxui.DisplayList{}, frame)
+	search, found := host.BoundsForKey("theme-search")
+	create, ok := host.BoundsForKey("theme-create-auto")
+	if !found || !ok || create.Width != 40 || create.Height != search.Height || create.Y != search.Y || create.X != search.X+search.Width+8 || create.X+create.Width != width {
+		t.Fatalf("search = %+v, create = %+v", search, create)
 	}
-	if button.Child.(woxwidget.Container).Height != themeCreateAutoRowHeight || button.Child.(woxwidget.Container).Width != 260 {
-		t.Fatalf("create button = %#v, want a full-width %.0f-high action", button.Child, themeCreateAutoRowHeight)
+	for _, id := range []woxwidget.Key{"theme-search-clear", "theme-locate-current", "theme-create-auto"} {
+		bounds, ok := host.BoundsForKey(id)
+		if !ok {
+			t.Fatalf("missing %s", id)
+		}
+		pos := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: pos})
+		if id == "theme-create-auto" && hint != props.CreateAutoLabel {
+			t.Fatalf("create tooltip = %q", hint)
+		}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+		if tapped != string(id) || hint != "" {
+			t.Fatalf("click %s activated %q with hint %q", id, tapped, hint)
+		}
 	}
-	catalog := list.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
-	used := woxcomponent.SettingsSearchHeight + list.Gap + catalog.Height + list.Gap + create.Height
-	if used != 400 {
-		t.Fatalf("installed list used height = %.0f, want 400 so the pinned create row stays inside the catalog", used)
+	tapped = ""
+	if !host.RequestFocus("theme-create-auto") || !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || tapped != "theme-create-auto" {
+		t.Fatal("create action should be keyboard accessible")
 	}
-	button.OnTap()
-	if !created {
-		t.Fatal("create row should start a new Auto theme")
+	props.Mode = "store"
+	host.Frame(&woxui.DisplayList{}, frame)
+	if _, ok := host.BoundsForKey("theme-create-auto"); ok {
+		t.Fatal("store should not expose Auto theme creation")
 	}
-	store := themeList(ThemeSettingsProps{Mode: "store", CreateAutoLabel: "New Auto theme", OnCreateAuto: func() {}}, 260, 400).(woxwidget.Flex)
-	if len(store.Children) != 2 {
-		t.Fatalf("store list children = %d, want no create row", len(store.Children))
+	if search, ok := host.BoundsForKey("theme-search"); !ok || search.Width != width {
+		t.Fatalf("store search should keep full width, got %+v", search)
 	}
 }
 
@@ -114,7 +139,7 @@ func TestThemeAutoPreviewShowsEditButtons(t *testing.T) {
 		ModifyAutoLabel: "Modify",
 		OnAutoEditSlot:  func(value string) { slot = value },
 		Theme:           woxcomponent.ControlTheme{Text: woxui.Color{A: 255}},
-	}, woxwidget.Container{Width: 200, Height: 120}, 200, 120,
+	}, woxwidget.Stack{Width: 200, Height: 120},
 		woxcomponent.Theme{Background: woxui.Color{R: 245, G: 245, B: 245, A: 120}, ResultTitle: woxui.Color{A: 180}},
 		woxcomponent.Theme{Background: woxui.Color{R: 43, G: 43, B: 43, A: 90}, ResultTitle: woxui.Color{R: 255, G: 255, B: 255, A: 160}},
 	).(woxwidget.Stack)
@@ -137,6 +162,45 @@ func TestThemeAutoPreviewShowsEditButtons(t *testing.T) {
 	light.OnTap()
 	if slot != "light" {
 		t.Fatalf("light edit slot = %q, want light", slot)
+	}
+}
+
+// Exercise the tall editor canvas where the launcher ends above the wallpaper's lower edge.
+func TestThemeAutoEditorActionsStayInsideTheirTriangles(t *testing.T) {
+	var edited string
+	props := ThemeSettingsProps{
+		AutoEditor: &AutoThemeEditorState{Active: true}, ModifyAutoLabel: "Modify",
+		OnAutoEditSlot: func(slot string) { edited = slot },
+		PreviewResults: make([]woxcomponent.LauncherDemoResult, 4),
+	}
+	stage := themePreviewStage(props, ThemeCatalogItem{IsAuto: true}, 632, 436)
+	overlay := stage.Children[1].Child.(woxwidget.Stack)
+	window := overlay.Children[0].Child.(woxwidget.Stack)
+	if window.Height >= stage.Height-40 || overlay.Height != window.Height {
+		t.Fatalf("window %.0f, overlay %.0f, stage %.0f", window.Height, overlay.Height, stage.Height)
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return stage })
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 632, Height: 436}, Scale: 2, PixelSize: woxui.PixelSize{Width: 1264, Height: 872}})
+	for _, slot := range []string{"light", "dark"} {
+		bounds, ok := host.BoundsForKey(woxwidget.Key("theme-auto-edit-" + slot))
+		if !ok {
+			t.Fatalf("missing %s edit action", slot)
+		}
+		for _, corner := range []woxui.Point{{X: bounds.X, Y: bounds.Y}, {X: bounds.X + bounds.Width, Y: bounds.Y + bounds.Height}} {
+			corner.X -= stage.Children[1].Left
+			corner.Y -= stage.Children[1].Top
+			if corner.X < 0 || corner.Y < 0 || corner.X > window.Width || corner.Y > window.Height || themeAutoSlotAt(corner, woxui.Size{Width: window.Width, Height: window.Height}) != slot {
+				t.Fatalf("%s button corner %+v outside its triangle", slot, corner)
+			}
+		}
+		center := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Position: center, Button: woxui.PointerButtonPrimary})
+		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Position: center, Button: woxui.PointerButtonPrimary})
+		if edited != slot {
+			t.Fatalf("clicked %s, got %q", slot, edited)
+		}
 	}
 }
 
@@ -186,13 +250,13 @@ func TestThemeListUsesSharedSearchFieldGeometry(t *testing.T) {
 	stack := search.Child.(woxwidget.Stack)
 	children := stack.Children[1].Child.(woxwidget.Flex).Children
 	input := stack.Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
-	clear := children[1].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
-	action := children[2].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	clear := children[2].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	action := children[3].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
 
 	if search.Height != woxcomponent.SettingsSearchHeight || input.Height != woxcomponent.SettingsSearchHeight || clear.ID != "theme-search-clear" || action.Width != 30 || action.Height != 30 || action.Radius != 15 {
 		t.Fatalf("theme search geometry = field %v input %v action %vx%v radius %v, want shared 40px field and circular 30px action", search.Height, input.Height, action.Width, action.Height, action.Radius)
 	}
-	if inset := children[3].(woxwidget.Container).Width; inset != 4 {
+	if inset := children[4].(woxwidget.Container).Width; inset != 4 {
 		t.Fatalf("theme search trailing inset = %v, want 4", inset)
 	}
 }
@@ -211,7 +275,7 @@ func TestThemeListLocateActionShowsTooltipOverlay(t *testing.T) {
 		},
 	}, 260, 400).(woxwidget.Flex)
 	search := list.Children[0].(woxwidget.Container)
-	action := search.Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Flex).Children[1].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
+	action := search.Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Flex).Children[2].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.IconButtonProps)
 	if action.ID != "theme-locate-current" || action.Label != "Locate current theme" || action.OnHoverAt == nil {
 		t.Fatalf("locate action = %#v, want a labeled hover tooltip", action)
 	}
@@ -221,21 +285,22 @@ func TestThemeListLocateActionShowsTooltipOverlay(t *testing.T) {
 	}
 }
 
-func TestThemeListSearchUsesValueText(t *testing.T) {
+func TestThemeListSearchUsesSecondaryChrome(t *testing.T) {
 	title := woxui.Color{R: 240, G: 244, B: 248, A: 255}
 	list := themeList(ThemeSettingsProps{
 		Mode: "installed", SearchPlaceholder: "Search 14 themes",
 		Theme: woxcomponent.ControlTheme{Text: title, TextSecondary: woxui.Color{R: 255, A: 255}},
 	}, 260, 400).(woxwidget.Flex)
 	search := list.Children[0].(woxwidget.Container)
-	wantBorder := title
+	secondary := woxui.Color{R: 255, A: 255}
+	wantBorder := secondary
 	wantBorder.A = 100
 	if search.BorderColor != wantBorder {
-		t.Fatalf("theme search border = %#v, want ResultTitle %#v", search.BorderColor, wantBorder)
+		t.Fatalf("theme search border = %#v, want secondary %#v", search.BorderColor, wantBorder)
 	}
 	input := search.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
-	if input.Theme.TextSecondary != title {
-		t.Fatalf("theme search hint token = %#v, want ResultTitle so ResultSubtitle cannot restyle it", input.Theme.TextSecondary)
+	if input.Theme.TextSecondary != secondary || input.TextColor != title {
+		t.Fatal("catalog search should use secondary hint and primary query text")
 	}
 }
 
@@ -258,16 +323,10 @@ func TestThemeActionsShareControlHeight(t *testing.T) {
 		ApplyLabel: "Apply", EditAutoLabel: "Edit", UninstallLabel: "Uninstall", OnEditAuto: func() {},
 		Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}},
 	}, 600, 700).(woxwidget.Flex)
-	titleRow := detail.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	if len(titleRow.Children) != 2 {
-		t.Fatal("theme title row should keep the name beside the actions")
-	}
-	name := titleRow.Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 200, Height: 40}).(woxwidget.Clip).Child.(woxwidget.Flex)
-	if title := name.Children[0].(woxwidget.Flexible).Child.(woxwidget.TextBlock).Value; title != "Auto Theme" {
-		t.Fatalf("theme title = %q, want Auto Theme", title)
-	}
-	if _, ok := titleRow.Children[1].(woxwidget.Flex); !ok {
-		t.Fatal("theme actions should shrink-wrap beside the title")
+	header := detail.Children[0].(woxwidget.Container).Child.(woxwidget.TextLayoutBuilder).Build(woxui.Size{}, translatedLabelHostServices{}).(woxwidget.Container)
+	row := header.Child.(woxwidget.Flex)
+	if len(row.Children) != 3 || len(row.Children[2].(woxwidget.Wrap).Children) != 3 {
+		t.Fatal("theme identity must sit between the swatch and all three actions")
 	}
 }
 
@@ -282,13 +341,14 @@ func TestThemeCatalogRowsShowOnlyCenteredTitle(t *testing.T) {
 func TestThemeDetailKeepsVersionBesideTitle(t *testing.T) {
 	detail := ThemeCatalogItem{Name: "Aquarium", Version: "1.1.0"}
 	view := themeDetail(ThemeSettingsProps{Detail: &detail}, 600, 700).(woxwidget.Flex)
-	header := view.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	if len(header.Children) != 2 || view.Children[0].(woxwidget.Container).Height != 80 {
-		t.Fatal("theme header must use two compact rows")
+	header := view.Children[0].(woxwidget.Container).Child.(woxwidget.TextLayoutBuilder).Build(woxui.Size{}, translatedLabelHostServices{}).(woxwidget.Container)
+	children := header.Child.(woxwidget.Flex).Children
+	if header.Height != 64 || children[0].(woxwidget.Align).Width != 46 {
+		t.Fatal("expected a shared catalog header and detail swatch")
 	}
-	titleRow := header.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 200, Height: 40}).(woxwidget.Clip).Child.(woxwidget.Flex)
-	author := header.Children[1].(woxwidget.Flex).Children[0]
-
+	info := children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
+	titleRow := info.Children[0].(woxwidget.Flex)
+	author := info.Children[1].(woxwidget.Flex).Children[0]
 	title := titleRow.Children[0].(woxwidget.Flexible).Child.(woxwidget.TextBlock)
 	if title.Value != detail.Name || title.MaxLines != 1 || !title.HardEllipsis || !title.ShrinkWrap {
 		t.Fatal("the title must truncate within the space left by the version and keep short names at their natural width")
@@ -296,8 +356,8 @@ func TestThemeDetailKeepsVersionBesideTitle(t *testing.T) {
 	if titleRow.Gap != 10 || titleRow.CrossAxisAlignment != woxwidget.CrossAxisCenter || titleRow.Children[1].(woxwidget.Text).Value != detail.Version {
 		t.Fatal("theme version should follow the title with the same alignment as plugin details")
 	}
-	if _, ok := author.(woxwidget.Expanded); !ok {
-		t.Fatalf("theme author slot = %T, want Expanded", author)
+	if _, ok := author.(woxwidget.Flexible); !ok {
+		t.Fatalf("theme author slot = %T, want Flexible", author)
 	}
 }
 
@@ -313,10 +373,8 @@ func TestThemeDetailWebsiteUsesSharedButtonHover(t *testing.T) {
 	view := themeDetail(ThemeSettingsProps{
 		Detail: &detail, WebsiteLabel: "Website", ExternalIcon: &woxui.Image{}, OnOpenWebsite: func() {},
 	}, 600, 700).(woxwidget.Flex)
-	header := view.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	website := header.Children[1].(woxwidget.Flex).Children[1].(woxwidget.Align)
-	button := focusedControlGesture(website.Child)
-
+	meta := view.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Flex)
+	button := focusedControlGesture(meta.Children[1])
 	if button.ID != "theme-website" || button.OnTap == nil || button.OnHoverAt == nil {
 		t.Fatalf("theme website control = id %q tap %v hover %v, want shared hoverable button", button.ID, button.OnTap != nil, button.OnHoverAt != nil)
 	}
@@ -325,10 +383,9 @@ func TestThemeDetailWebsiteUsesSharedButtonHover(t *testing.T) {
 func TestThemeDetailAnchorsErrorToBodyBottom(t *testing.T) {
 	detail := ThemeCatalogItem{Name: "Aquarium"}
 	view := themeDetail(ThemeSettingsProps{Detail: &detail, Error: "Unable to load preview"}, 600, 700).(woxwidget.Flex)
-	body := view.Children[1].(woxwidget.Stack)
-	errorLayer := body.Children[1]
-	if !errorLayer.AnchorBottom || !errorLayer.StretchWidth || errorLayer.Left != 16 || errorLayer.Right != 16 || errorLayer.Bottom != 4 {
-		t.Fatalf("theme error layout = %+v, want bottom-anchored 16px insets", errorLayer)
+	errorLayer := view.Children[2].(woxwidget.Container)
+	if _, ok := view.Children[1].(woxwidget.Expanded); !ok || errorLayer.Padding.Left != 16 || errorLayer.Padding.Right != 16 || errorLayer.Padding.Bottom != 4 || errorLayer.Child.(woxwidget.TextBlock).Value != "Unable to load preview" {
+		t.Fatal("the error must have space below the preview and respect detail insets")
 	}
 }
 
@@ -369,7 +426,7 @@ func TestThemeCatalogPreviewUsesV2WindowChrome(t *testing.T) {
 		Background: woxui.Color{R: 28, G: 35, B: 37, A: 255}, QueryText: woxui.Color{A: 255}, ResultTitle: woxui.Color{A: 255},
 	}
 	demo := themeCatalogPreviewWindow(themeCatalogPreview(ThemeSettingsProps{
-		PreviewTitle: "Wox Theme Preview", PreviewTexts: []string{"One", "Two", "Three"},
+		PreviewTitle: "Wox Theme Preview", PreviewResults: []woxcomponent.LauncherDemoResult{{Title: "One"}, {Title: "Two", Selected: true}, {Title: "Three"}},
 		PreviewOpenLabel: "Open", PreviewMoreLabel: "Actions",
 	}, theme, 600, 360))
 	children := demo.Child.(woxwidget.Stack).Children
@@ -430,7 +487,7 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 	preview := themePreviewTab(ThemeSettingsProps{
 		Theme:     woxcomponent.ControlTheme{Background: woxui.Color{R: 20, G: 20, B: 20, A: 255}, Text: woxui.Color{A: 255}},
 		Wallpaper: wallpaper, WallpaperBlurred: blurred,
-		PreviewTexts: []string{"One", "Two", "Three", "Four", "Five"}, PreviewSubtitles: []string{"1", "2", "3", "4", "5"},
+		PreviewResults: []woxcomponent.LauncherDemoResult{{Title: "One", Subtitle: "1"}, {Title: "Two", Subtitle: "2", Selected: true}, {Title: "Three", Subtitle: "3"}, {Title: "Four", Subtitle: "4"}, {Title: "Five", Subtitle: "5"}},
 	}, ThemeCatalogItem{IsAuto: true, LightPreviewTheme: woxcomponent.Theme{Background: woxui.Color{R: 255, G: 255, B: 255, A: 255}}, DarkPreviewTheme: woxcomponent.Theme{Background: woxui.Color{A: 255}}}, 460, 540).(woxwidget.Container)
 	children := preview.Child.(woxwidget.Flex).Children
 	if len(children) != 1 {
@@ -445,7 +502,7 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 	if stageWallpaper := stage.Children[1].Child.(woxwidget.Image); stageWallpaper.Source != wallpaper || stageWallpaper.Radius != 29*stage.Width/1440 {
 		t.Fatal("theme preview wallpaper should clip to the stage rounded corners")
 	}
-	leftDemo := autoPreview.Children[0].Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	leftDemo := autoPreview.Children[0].Child.(woxwidget.Transform).Child.(woxwidget.Clip).Child.(woxwidget.Transform).Child.(woxwidget.Clip)
 	if autoWallpaper := leftDemo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); autoWallpaper.Source != blurred || autoWallpaper.Radius != 12 {
 		t.Fatal("theme preview did not reuse the loaded wallpaper layers")
 	}
@@ -476,25 +533,49 @@ func TestThemeAutoPreviewUsesV2WindowChrome(t *testing.T) {
 	color := woxui.Color{R: 79, G: 174, B: 133, A: 255}
 	light := woxcomponent.Theme{Background: woxui.Color{R: 236, G: 240, B: 240, A: 255}, ResultTitle: woxui.Color{A: 255}}
 	dark := woxcomponent.Theme{AppBorderRadius: &radius, AppBorderWidth: &width, AppBorderColor: &color, Background: woxui.Color{R: 35, G: 41, B: 51, A: 255}, ResultTitle: woxui.Color{R: 255, G: 255, B: 255, A: 255}}
-	preview := themeAutoCatalogPreview(ThemeSettingsProps{PreviewTitle: "wox", PreviewTexts: []string{"One", "Two"}}, light, dark, 400, 240).(woxwidget.Stack)
-	if len(preview.Children) != 4 {
-		t.Fatalf("AUTO preview children = %d, want left half, right half, seam, and border", len(preview.Children))
-	}
-	leftClip, ok := preview.Children[0].Child.(woxwidget.Clip)
-	if !ok || leftClip.Width != 200 {
-		t.Fatalf("AUTO left half = %#v, want 200-wide Clip", preview.Children[0].Child)
-	}
-	rightClip, ok := preview.Children[1].Child.(woxwidget.Clip)
-	if !ok || rightClip.Width != 200 || preview.Children[1].Left != 200 {
-		t.Fatalf("AUTO right half = %#v at left %v, want 200-wide Clip at 200", preview.Children[1].Child, preview.Children[1].Left)
-	}
+	preview := themeAutoCatalogPreview(ThemeSettingsProps{PreviewTitle: "wox", PreviewResults: []woxcomponent.LauncherDemoResult{{Title: "One"}, {Title: "Two", Selected: true}}}, light, dark, 400, 240)
 	border := preview.Children[len(preview.Children)-1].Child.(woxwidget.Container)
-	window := leftClip.Child.(woxwidget.Align).Child.(woxwidget.Clip)
-	if border.Height != window.Height || preview.Children[2].Child.(woxwidget.Container).Height != window.Height || window.Height >= 240 {
-		t.Fatalf("AUTO chrome height = %v, want compact demo height %v", border.Height, window.Height)
+	if border.Height != preview.Height || preview.Children[2].Child.(woxwidget.Painter).Height != preview.Height || preview.Height >= 240 {
+		t.Fatalf("AUTO chrome height = %v, want compact demo height %v", border.Height, preview.Height)
 	}
 	if border.Radius != 28 || border.BorderWidth != 3 || border.BorderColor != color {
 		t.Fatalf("AUTO preview chrome = radius %.0f width %.0f color %#v, want authored outline", border.Radius, border.BorderWidth, border.BorderColor)
+	}
+}
+
+// Sample both sides at several heights so a vertical split cannot pass as a diagonal one.
+func TestThemeAutoPreviewDiagonalPixels(t *testing.T) {
+	light := woxcomponent.Theme{Background: woxui.Color{R: 245, A: 255}}
+	dark := woxcomponent.Theme{Background: woxui.Color{B: 245, A: 255}}
+	props := ThemeSettingsProps{PreviewResults: make([]woxcomponent.LauncherDemoResult, 4)}
+	preview := themeAutoCatalogPreview(props, light, dark, 481, 392)
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return woxwidget.Stack{Width: 560, Height: 440, Children: []woxwidget.StackChild{{Left: 31, Top: 23, Child: preview}}}
+	})
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	for _, scale := range []float32{1, 1.5, 2} {
+		frame := woxui.FrameInfo{Size: woxui.Size{Width: 560, Height: 440}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(560 * scale), Height: int(440 * scale)}}
+		list := &woxui.DisplayList{}
+		host.Frame(list, frame)
+		list.TransformScene(scale, woxui.Point{})
+		renderer, err := woxui.NewSoftwareRenderer(frame.PixelSize.Width, frame.PixelSize.Height)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		pixels := renderer.RGBA()
+		for _, y := range []float32{0.25, 0.5, 0.75} {
+			for _, dx := range []float32{-0.06, 0.06} {
+				x := 1 - y + dx
+				pixel := pixels.RGBAAt(int((31+x*preview.Width)*scale), int((23+y*preview.Height)*scale))
+				if pixel.A == 0 || (dx < 0 && pixel.R <= pixel.B) || (dx > 0 && pixel.B <= pixel.R) {
+					t.Fatalf("scale %v at (%.2f, %.2f): unexpected diagonal color %v", scale, x, y, pixel)
+				}
+			}
+		}
 	}
 }
 
@@ -552,30 +633,90 @@ func TestThemeSwatchShowsEnabledSeparatorAndIndicator(t *testing.T) {
 	}
 }
 
-func TestThemeSystemTagCentersLabel(t *testing.T) {
-	tagColor := woxui.Color{R: 80, G: 90, B: 100, A: 255}
+// Preview selection must not move or recolor the applied marker.
+func TestInstalledThemeIndicators(t *testing.T) {
+	system, image, check := &woxui.Image{}, &woxui.Image{}, &woxui.Image{}
+	var hint string
 	props := ThemeSettingsProps{
-		Mode: "installed", SystemLabel: "系统",
-		Theme: woxcomponent.ControlTheme{TextSecondary: tagColor, SelectionText: woxui.Color{R: 240, G: 244, B: 248, A: 255}},
-		Items: []ThemeCatalogItem{{ID: "light", Name: "Wox Light", IsSystem: true, Selected: true}},
+		Mode: "installed", SystemLabel: "系统主题", AppliedLabel: "已应用", ImageMemoryLabel: "图片主题",
+		SystemIcon: system, ImageThemeIcon: image, InstalledIcon: check, InstalledSelectedIcon: &woxui.Image{},
+		OnTooltip: func(_ bool, text string, _ woxui.Rect) { hint = text },
 	}
-	tag := themeListTrailing(props, props.Items[0]).(woxwidget.Container)
-	if tag.BorderWidth != 0 || tag.Radius != 4 || tag.Height != 22 || tag.Color.A != 13 || tag.Child.(woxwidget.TextBlock).Color != tagColor {
-		t.Fatalf("System tag should use shared metadata style: %+v", tag)
+	for _, selected := range []bool{false, true} {
+		for _, item := range []ThemeCatalogItem{
+			{ID: "system", IsSystem: true, Active: true, Selected: selected},
+			{ID: "image", ImageTheme: true, Active: true, Selected: selected},
+			{ID: "plain", Selected: selected},
+		} {
+			row := focusedControlGesture(themeListRow(props, item, 260)).Child.(woxwidget.Container)
+			alignment := row.Child.(woxwidget.Align)
+			content := alignment.Child.(woxwidget.Flex)
+			if _, ok := content.Children[1].(woxwidget.Expanded); !ok || alignment.Vertical != 0.5 || content.CrossAxisAlignment != woxwidget.CrossAxisCenter {
+				t.Fatal("theme metadata must expand beside the centered indicators")
+			}
+			if !item.Active {
+				if len(content.Children) != 2 {
+					t.Fatal("previewing an inactive theme added an indicator")
+				}
+				continue
+			}
+			group := content.Children[2].(woxwidget.Flex)
+			if len(group.Children) != 2 {
+				t.Fatalf("indicator count = %d", len(group.Children))
+			}
+			wantIcon, wantLabel := system, props.SystemLabel
+			if item.ImageTheme {
+				wantIcon, wantLabel = image, props.ImageMemoryLabel
+			}
+			for i, expected := range []*woxui.Image{wantIcon, check} {
+				marker := group.Children[i].(woxwidget.Gesture)
+				glyph := marker.Child.(woxwidget.Align).Child.(woxwidget.Image)
+				marker.OnHoverAt(true, woxui.Rect{})
+				if glyph.Source != expected || hint != wantLabel || !marker.DeferPressToParent {
+					t.Fatalf("theme %s selected=%v indicator %d: icon %p hint %q", item.ID, selected, i, glyph.Source, hint)
+				}
+				wantLabel = props.AppliedLabel
+			}
+		}
 	}
-	list := themeList(props, 260, 400).(woxwidget.Flex)
-	scrollProps := list.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
-	rowSlot := scrollProps.Content.(woxwidget.LazyList).ItemBuilder(0).(woxwidget.Container)
-	row := focusedControlGesture(rowSlot.Child).Child.(woxwidget.Container)
-	alignment := row.Child.(woxwidget.Align)
-	content := alignment.Child.(woxwidget.Flex)
-	_, textExpanded := content.Children[1].(woxwidget.Expanded)
-	rowTag := content.Children[2].(woxwidget.Container)
-	if row.Padding.Top != 0 || alignment.Vertical != 0.5 || content.CrossAxisAlignment != woxwidget.CrossAxisCenter {
-		t.Fatalf("theme row alignment = padding %#v slot %#v flex %v, want a full-height centered icon row", row.Padding, alignment, content.CrossAxisAlignment)
-	}
-	if !textExpanded || rowTag.Width != 0 || rowTag.Child.(woxwidget.TextBlock).Color != tagColor {
-		t.Fatalf("theme title must expand beside a natural-width secondary tag: %+v", rowTag)
+}
+
+// Transparent and matching swatches need a stable silhouette on either appearance.
+func TestThemeCatalogSwatchContrast(t *testing.T) {
+	black, white := woxui.Color{A: 255}, woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	for _, dark := range []bool{false, true} {
+		bg, fg := white, black
+		if dark {
+			bg, fg = black, white
+		}
+		props := ThemeSettingsProps{Mode: "installed", Theme: woxcomponent.ControlTheme{Dark: dark, Background: bg, Text: fg, TextSecondary: fg}}
+		props.Theme.Background.A = 191
+		for _, fill := range []woxui.Color{{}, bg, fg} {
+			item := ThemeCatalogItem{PreviewTheme: woxcomponent.Theme{Background: fill}}
+			swatch := themeListSwatch(props, item)
+			frame, framed := swatch.(woxwidget.PaintOverlay)
+			if framed != (fill != fg) {
+				t.Fatalf("background=%v fill=%v framed=%v", bg, fill, framed)
+			}
+			if framed {
+				base := frame.Child.(woxwidget.Container)
+				if base.Color == bg || base.Color.A != 255 || base.Child.(woxwidget.Container).Color != fill {
+					t.Fatalf("swatch changed the theme fill or lacks a stable backdrop: %+v", base)
+				}
+				item.Selected = true
+				if got := themeListSwatch(props, item).(woxwidget.PaintOverlay).Child.(woxwidget.Container).Color; got != base.Color {
+					t.Fatal("selection changed the swatch backdrop")
+				}
+			}
+		}
+		authored := woxcomponent.Theme{AppWindowChrome: true, AppBorderColor: &fg}
+		if got := themeListSwatch(props, ThemeCatalogItem{PreviewTheme: authored}).(woxwidget.Container).Child.(woxwidget.Container); got.BorderColor != fg || got.BorderWidth == 0 {
+			t.Fatal("lost authored border")
+		}
+		auto := ThemeCatalogItem{IsAuto: true, LightPreviewTheme: woxcomponent.Theme{Background: white}, DarkPreviewTheme: woxcomponent.Theme{Background: black}}
+		if _, ok := themeListSwatch(props, auto).(woxwidget.PaintOverlay); !ok {
+			t.Fatal("low-contrast half of auto swatch lost its frame")
+		}
 	}
 }
 
@@ -602,107 +743,150 @@ func TestActiveThemeExplainsDisabledApply(t *testing.T) {
 	}
 }
 
-func TestThemeImageTagMatchesPluginTrailingBadge(t *testing.T) {
+// The image theme icon retains its colors on selection. Only the installation check changes color.
+func TestThemeImageIndicatorsAndMetadata(t *testing.T) {
+	image, check, selectedCheck := &woxui.Image{Width: 16}, &woxui.Image{Width: 17}, &woxui.Image{Width: 18}
 	for _, mode := range []string{"store", "installed"} {
-		props := ThemeSettingsProps{Mode: mode, ImageLabel: "Image"}
 		for _, selected := range []bool{false, true} {
-			item := ThemeCatalogItem{ID: "knit", Name: "Knit", ImageTheme: true, IsInstalled: true, Selected: selected}
-			slot := themeListRow(props, item, 250).(woxwidget.Container)
-			row := focusedControlGesture(slot.Child).Child.(woxwidget.Container)
-			children := row.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
-			tag := children[2].(woxwidget.Container)
-			label := tag.Child.(woxwidget.TextBlock)
-			// The store row also keeps the installed check after the image badge.
-			wantChildren := 3
-			if mode == "store" {
-				wantChildren = 4
+			tooltip := ""
+			props := ThemeSettingsProps{Mode: mode, ImageThemeIcon: image, InstalledIcon: check, InstalledSelectedIcon: selectedCheck, ImageMemoryLabel: "Image theme · Uses more memory",
+				OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+					if inside {
+						tooltip = text
+					}
+				},
 			}
-			if len(children) != wantChildren || tag.Width != 0 || tag.Height != 22 || tag.BorderWidth != 0 || label.Value != "Image" || label.Style.Size != woxcomponent.TagFontSize {
-				t.Fatalf("Image badge in %s = %d children, label %#v", mode, len(children), label)
+			item := ThemeCatalogItem{ID: "knit", Name: "Knit", Author: "dragonish", Version: "1.0.1", ImageTheme: true, IsInstalled: true, Selected: selected}
+			slot := themeListRow(props, item, 250)
+			row := focusedControlGesture(slot).Child.(woxwidget.Container)
+			title, subtitle := catalogRowTexts(slot)
+			if row.Height != pluginListRowHeight || !title.HardEllipsis || !subtitle.HardEllipsis {
+				t.Fatal("theme and plugin list geometry should agree")
+			}
+			icons := row.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[2].(woxwidget.Flex)
+			marker := icons.Children[0].(woxwidget.Gesture)
+			glyph := marker.Child.(woxwidget.Align).Child.(woxwidget.Image)
+			marker.OnHoverAt(true, woxui.Rect{})
+			if glyph.Source != image || glyph.Width != 16 || glyph.Height != 16 || tooltip != props.ImageMemoryLabel {
+				t.Fatalf("unexpected image indicator %+v, hint %q", glyph, tooltip)
+			}
+			if mode == "store" {
+				want := check
+				if selected {
+					want = selectedCheck
+				}
+				installed := icons.Children[1].(woxwidget.Align).Child.(woxwidget.Image)
+				if installed.Source != want || installed.Width != 17 || subtitle.Value != item.Author {
+					t.Fatalf("unexpected store row %q, check %+v", subtitle.Value, installed)
+				}
+			} else if len(icons.Children) != 1 || subtitle.Value != "1.0.1  dragonish" {
+				t.Fatalf("installed metadata = %q", subtitle.Value)
 			}
 		}
 	}
 }
 
 func TestThemeImageDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
-	item := ThemeCatalogItem{Author: "qianlifeng", ImageTheme: true}
-	for _, mode := range []string{"store", "installed"} {
-		props := ThemeSettingsProps{Mode: mode, ImageLabel: "Image", ImageMemoryLabel: "Image · uses more memory"}
-		props.Theme.Warning = woxui.Color{R: 253, G: 186, B: 116, A: 255}
-		assertThemeImageDetail(t, props, item)
-	}
-}
-
-// assertThemeImageDetail checks the image badge and memory warning in one catalog mode.
-func assertThemeImageDetail(t *testing.T, props ThemeSettingsProps, item ThemeCatalogItem) {
-	t.Helper()
-	for _, width := range []float32{280, 600} {
-		meta := themeDetailMeta(props, item, woxwidget.Container{Width: 104, Height: 32})
-		group := meta[0].(woxwidget.Expanded).Child.(woxwidget.Flex)
-		group.Children[1] = woxwidget.Semantics{Key: "image-tag", Child: group.Children[1]}
-		meta[0] = woxwidget.Expanded{Child: group}
-		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
-			return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: meta}
-		})
-		host.AttachServices(settingsWindowHostServices{})
-		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 32}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 48}})
-		bounds, ok := host.BoundsForKey("image-tag")
-		host.Dispose()
-		if !ok || bounds.X+bounds.Width > width-104-8 || bounds.Width <= 0 {
-			t.Fatalf("image tag overlaps website at width %v: %+v", width, bounds)
-		}
-		for _, description := range []string{"", "A cozy theme."} {
-			item.Description = description
-			props.Detail = &item
-			detail := themeDetail(props, width, 700).(woxwidget.Flex)
-			body := detail.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
-			index := 0
-			if description != "" {
-				index = 1
-				text := body.Children[0].(woxwidget.Container).Child.(woxwidget.TextBlock)
-				if text.Color != props.Theme.TextSecondary {
-					t.Fatal("description should retain its secondary text color")
+	item := ThemeCatalogItem{ID: "image", Name: "Brightest Star in the Night Sky", Author: "dragonish", Version: "1.0.1", ImageTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
+		Screenshot: &woxui.Image{Width: 400, Height: 240}, OnScreenshot: func() {}}
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		for _, width := range []float32{280, 600} {
+			props := ThemeSettingsProps{Width: width, Height: 700, Mode: "store", Theme: woxcomponent.ControlTheme{DensityScale: density, Warning: woxui.Color{R: 245, A: 255}},
+				Detail: &item, ImageThemeIcon: &woxui.Image{}, ImageMemoryLabel: "Image theme · Uses more memory",
+				OnOpenWebsite: func() {}, WebsiteLabel: "Website", UninstallArmed: item.ID, ConfirmUninstallLabel: "Confirm Uninstall", UpdateLabel: "Update", ApplyLabel: "Apply"}
+			meta := themeDetailMeta(props, item, width-32).(woxwidget.Flex)
+			hint := meta.Children[0]
+			if meta.Axis == woxwidget.Horizontal {
+				hint = hint.(woxwidget.Expanded).Child
+			}
+			parts := hint.(woxwidget.Flex).Children
+			text := parts[1].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
+			if parts[0].(woxwidget.Image).Source != props.ImageThemeIcon || text.Value != props.ImageMemoryLabel || text.Color != props.Theme.Warning || text.MaxLines != 0 {
+				t.Fatal("detail must reuse the image icon beside a wrapping warning")
+			}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeDetail(props, width, 700) })
+			host.AttachServices(translatedLabelHostServices{})
+			for _, scale := range []float32{1, 1.5, 2} {
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 700}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(width * scale), Height: int(700 * scale)}})
+				var bottom float32
+				for _, key := range []woxwidget.Key{"theme-upgrade", "theme-apply", "theme-uninstall", "theme-website", "theme-store-screenshot"} {
+					b, ok := host.BoundsForKey(key)
+					if !ok || b.X < 15.99 || b.X+b.Width > width-15.99 || b.Width <= 0 || b.Height <= 0 || ((key == "theme-store-screenshot" || key == "theme-website") && b.Y < bottom) {
+						t.Fatalf("width %g density %g scale %g: %s bounds %+v after %v", width, density, scale, key, b, bottom)
+					}
+					bottom = max(bottom, b.Y+b.Height)
 				}
 			}
-			text := body.Children[index].(woxwidget.Container).Child.(woxwidget.TextBlock)
-			if text.Value != props.ImageMemoryLabel || text.Color != props.Theme.Warning || text.MaxLines != 0 || text.Width != width-40 {
-				t.Fatalf("memory hint must wrap within the detail pane: %#v", text)
-			}
+			host.Dispose()
 		}
 	}
 }
 
 func TestThemeStoreDetailShowsScreenshot(t *testing.T) {
 	shot := &woxui.Image{Width: 400, Height: 200}
-	view := themeDetail(ThemeSettingsProps{
-		Mode: "store", Detail: &ThemeCatalogItem{Name: "Omarchy", Description: "Charcoal", Screenshot: shot},
-	}, 600, 700).(woxwidget.Flex)
-	body := view.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
-	built := body.Children[1].(woxwidget.Expanded).Child.(woxwidget.LayoutBuilder).Build(woxui.Size{Width: 600, Height: 400}).(woxwidget.Align)
-	image := built.Child.(woxwidget.Image)
-	if image.Source != shot || image.Fit != woxwidget.ImageFitContain {
-		t.Fatalf("store screenshot = %#v", image)
+	for _, height := range []float32{100, 400} {
+		built := themeStoreScreenshot(ThemeSettingsProps{}, ThemeCatalogItem{Screenshot: shot}, 600, height).(woxwidget.Align)
+		image := built.Child.(woxwidget.Image)
+		if built.Vertical != 0 || image.Source != shot || image.Fit != woxwidget.ImageFitContain || image.Width != min(float32(568), height*2) || image.Height*2 != image.Width {
+			t.Fatalf("expected complete top-aligned preview: %+v", image)
+		}
 	}
 }
 
 func TestThemeDetailShowsDescriptionAndPreviewTogether(t *testing.T) {
 	for _, mode := range []string{"store", "installed"} {
-		detail := ThemeCatalogItem{Name: "Jade", Description: "A jade theme."}
-		view := themeDetail(ThemeSettingsProps{Mode: mode, Detail: &detail, ActiveDetailTab: "description"}, 600, 700).(woxwidget.Flex)
-		if len(view.Children) != 2 {
-			t.Fatal("theme detail must not include tabs")
+		item := ThemeCatalogItem{Name: "Jade", Description: "A jade theme."}
+		props := ThemeSettingsProps{Mode: mode, Detail: &item, ActiveDetailTab: "description", Theme: woxcomponent.ControlTheme{TextSecondary: woxui.Color{G: 100}}}
+		view := themeDetail(props, 600, 700).(woxwidget.Flex)
+		if len(view.Children) != 3 {
+			t.Fatalf("want header, description and preview in %s", mode)
 		}
-		body := view.Children[1].(woxwidget.Container)
-		if _, isScroll := body.Child.(woxwidget.Stateful); isScroll {
-			t.Fatal("theme detail must not put the description in a scroll view")
+		description := view.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.TextBlock)
+		if description.Value != item.Description || description.MaxLines != 0 || description.Color != props.Theme.TextSecondary {
+			t.Fatal("description must wrap above preview")
 		}
-		rows := body.Child.(woxwidget.Flex).Children
-		description := rows[0].(woxwidget.Container).Child.(woxwidget.TextBlock)
-		if description.Value != detail.Description || description.MaxLines != 0 || len(rows) != 2 {
-			t.Fatal("description must stay above the preview")
+		if _, ok := view.Children[2].(woxwidget.Expanded); !ok {
+			t.Fatal("preview must fill remaining height")
 		}
-		if _, ok := rows[1].(woxwidget.Expanded); !ok {
-			t.Fatal("preview must fill the leftover pane under the description")
-		}
+	}
+}
+
+// The nested hover target should still let a click select the theme.
+func TestThemeImageHoverAndSelection(t *testing.T) {
+	selected := -1
+	var hint string
+	props := ThemeSettingsProps{Mode: "store", ImageThemeIcon: &woxui.Image{}, ImageMemoryLabel: "Image theme · Uses more memory",
+		SearchPlaceholder: "Search themes",
+		Items:             []ThemeCatalogItem{{SourceIndex: 3, ID: "landscape", Name: "A very long theme name that should truncate", Author: "Artist", ImageTheme: true}},
+		OnTooltip: func(inside bool, text string, _ woxui.Rect) {
+			if inside {
+				hint = text
+			} else {
+				hint = ""
+			}
+		},
+		OnSelect: func(i int) { selected = i },
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeList(props, 320, 400) })
+	defer host.Dispose()
+	host.AttachServices(translatedLabelHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 320, Height: 400}, Scale: 2, PixelSize: woxui.PixelSize{Width: 640, Height: 800}})
+	bounds, ok := host.BoundsForKey("theme-list-image-landscape")
+	if !ok {
+		t.Fatal("missing image indicator")
+	}
+	pos := woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: pos})
+	if hint != props.ImageMemoryLabel {
+		t.Fatalf("image hover = %q", hint)
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: pos})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: pos})
+	if selected != 3 {
+		t.Fatalf("clicking the indicator selected source index %d", selected)
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: 30, Y: pos.Y}})
+	if hint != "" {
+		t.Fatal("hover hint did not clear")
 	}
 }

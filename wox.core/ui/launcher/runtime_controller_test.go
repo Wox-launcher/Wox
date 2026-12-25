@@ -424,7 +424,7 @@ func TestRuntimeControllerProcessesFilterSortAndControl(t *testing.T) {
 	c.lifecycleCtx = context.Background()
 	c.invalidatePluginCache = func() { invalidatedCache++ }
 	c.language = &languageCatalog{translations: map[string]string{
-		"ui_runtime_processes_summary":        "Running %d · Standby %d · Total %.1f MB",
+		"ui_runtime_processes_overview":       "%d running · %d standby · %.1f MB total",
 		"ui_runtime_processes_filter_running": "Running",
 		"ui_runtime_processes_filter_all":     "All",
 		"ui_runtime_processes_sort_memory":    "Memory",
@@ -449,6 +449,13 @@ func TestRuntimeControllerProcessesFilterSortAndControl(t *testing.T) {
 		t.Fatalf("opened plugin = %q, want high", opened)
 	}
 
+	c.SetProcessSort(runtimeProcessSortMemory)
+	snap = runtimeSnapshotOnUI(ui, c)
+	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if !snap.ProcessSortReversed || len(rows) != 2 || rows[0].ID != "low" {
+		t.Fatalf("second memory click should show the smallest process first: %+v", rows)
+	}
+
 	c.SetProcessSort(runtimeProcessSortCPU)
 	snap = runtimeSnapshotOnUI(ui, c)
 	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
@@ -462,6 +469,20 @@ func TestRuntimeControllerProcessesFilterSortAndControl(t *testing.T) {
 	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
 	if len(rows) != 3 || rows[0].ID != "high" || rows[1].ID != "low" || rows[2].ID != "sleeping" {
 		t.Fatalf("all name-sorted rows = %+v, want [high, low, sleeping]", rows)
+	}
+
+	c.SetProcessSort(runtimeProcessSortName)
+	snap = runtimeSnapshotOnUI(ui, c)
+	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if !snap.ProcessSortReversed || len(rows) != 3 || rows[0].ID != "sleeping" {
+		t.Fatalf("descending names: %+v", rows)
+	}
+	c.SetProcessSort(runtimeProcessSortCPU)
+	c.SetProcessSort(runtimeProcessSortCPU)
+	snap = runtimeSnapshotOnUI(ui, c)
+	rows = c.runtimeProcessRows(settingsSnapshot{runtime: snap}, 1)
+	if !snap.ProcessSortReversed || len(rows) != 3 || rows[0].ID != "high" || rows[2].ID != "sleeping" {
+		t.Fatalf("ascending CPU must keep unmeasured processes last: %+v", rows)
 	}
 
 	c.SwitchProcessOnDemand("high")

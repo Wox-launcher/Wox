@@ -114,23 +114,6 @@ func TestUsageControllerCurrentPeriodDefaults(t *testing.T) {
 	}
 }
 
-func TestUsageControllerSetShareError(t *testing.T) {
-	invalidateCalled := 0
-	deps := CommonDeps{
-		Invalidate: func() { invalidateCalled++ },
-		Translate:  func(s string) string { return s },
-	}
-	c := newUsageSettingsController(deps)
-	c.SetShareError("oops")
-	snap := c.Snapshot()
-	if snap.Error != "oops" {
-		t.Fatalf("Error = %q, want oops", snap.Error)
-	}
-	if invalidateCalled < 1 {
-		t.Fatalf("Invalidate should be called, got %d", invalidateCalled)
-	}
-}
-
 // signalBlockingUsageService closes entered before blocking on release.
 type signalBlockingUsageService struct {
 	entered  chan<- struct{}

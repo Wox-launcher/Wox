@@ -687,6 +687,29 @@ func formTableDataCellInner(content woxwidget.Widget) woxwidget.Widget {
 	return content
 }
 
+func TestFormTableCenteredControlColumn(t *testing.T) {
+	column := FormTableColumn{Key: "Enabled", Label: "Enabled", Centered: true}
+	props := FormTableFieldProps{Columns: []FormTableColumn{column}}
+	header := formTableHeaderCell(props, column, 100, 0).(woxwidget.Container)
+	label := header.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.TextBlock)
+	_, slot, _ := formTableDataCellSlot(t, formTableDataCell(props, FormTableCell{Child: woxwidget.Container{Width: 32}}, 100))
+	if !label.Centered || slot.Horizontal != 0.5 {
+		t.Fatal("the heading and the control must share the column center")
+	}
+}
+
+func TestFormTableHiddenDeleteKeepsTrailingAction(t *testing.T) {
+	props := FormTableFieldProps{ID: "skills", HideEditAction: true, HideCloneAction: true}
+	row := FormTableRow{ReadOnly: true, HideDeleteAction: true, TrailingActions: []FormTableRowAction{{
+		ID: "open-folder", Label: "Open folder", Icon: &woxui.Image{}, OnTap: func() {},
+	}}}
+	cell := formTableOperationCell(props, row, 130, false).(woxwidget.Container)
+	actions := cell.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	if len(actions.Children) != 1 || formTableOperationActionCount(props, row) != 1 || formTableOperationIconButton(actions.Children[0]).OnTap == nil {
+		t.Fatal("only the enabled folder action should be shown and counted")
+	}
+}
+
 func TestFormTableHotkeyKeepsAccessibleValueInNarrowCells(t *testing.T) {
 	const binding = "ctrl+alt+enter"
 	cell := FormTableCell{Text: "Ctrl + Alt + Enter", SearchText: binding, HotkeyLabels: woxcomponent.FormatHotkeyLabels(binding)}

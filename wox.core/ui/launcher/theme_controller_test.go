@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"wox/common"
+	"wox/resource"
 	"wox/setting"
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -217,13 +218,108 @@ func TestThemeControllerReloadInstalledImageTheme(t *testing.T) {
 	}
 }
 
-func TestThemeAutoPickerItemsSkipAutoThemes(t *testing.T) {
-	items := themeAutoPickerItems([]themeSettingsTheme{
+// The installed catalog must show the applied theme even while previewing another one.
+func TestInstalledThemeCatalogPreview(t *testing.T) {
+	app := bindTestApp(&App{})
+	raw, err := resource.LangFS.ReadFile("lang/en_US.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &app.language.translations); err != nil {
+		t.Fatal(err)
+	}
+	c := app.themeSettings
+	c.imageForTint = func(source woxImage, tint *woxui.Color, size int) *woxui.Image {
+		img, err := decodeWoxImageWithTint(source, tint, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	c.imageForSurface = func(source woxImage, size int, _ woxui.Color) *woxui.Image {
+		return c.imageForTint(source, nil, size)
+	}
+	snapshot := settingsSnapshot{palette: settingsPalette()}
+	snapshot.general.Data.ThemeID = "glass"
+	snapshot.theme.ThemesMode = "installed"
+	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true}}
+	snapshot.theme.ThemeSelected = 1
+	props := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+	if !props.Items[0].Active || props.Items[0].Selected || props.Detail.Active || !props.Detail.Selected || props.SystemIcon == nil || props.InstalledIcon == nil {
+		t.Fatal("applied theme and preview selection must remain independent")
+	}
+	want := [][2]string{{"Visual Studio Code", "Application"}, {"Downloads", "~/Downloads"}, {"Search on Google", "Web Search"}, {"128 × 64", "8192"}}
+	if len(props.PreviewResults) != len(want) {
+		t.Fatalf("preview row count = %d", len(props.PreviewResults))
+	}
+	for i, result := range props.PreviewResults {
+		if result.Title != want[i][0] || result.Subtitle != want[i][1] || result.Selected != (i == 1) || result.Icon == nil || result.Icon.Width == 0 {
+			t.Fatalf("preview row %d = %+v", i, result)
+		}
+	}
+	snapshot.theme.Themes = append(snapshot.theme.Themes, themeSettingsTheme{ID: "auto", Name: "Auto", IsAuto: true})
+	snapshot.theme.ThemeSearch.Text = "auto"
+	snapshot.theme.AutoEditor = &autoThemeEditorSnapshot{Active: true, PickerSlot: "dark"}
+	picker := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+	if picker.PickerSearchHint != "Search 2 themes" || picker.PickerEmptyLabel == "" {
+		t.Fatalf("unexpected picker labels %q, %q", picker.PickerSearchHint, picker.PickerEmptyLabel)
+	}
+	if picker.PickerCurrentLabel != "Current dark theme" {
+		t.Fatalf("dark endpoint tooltip = %q", picker.PickerCurrentLabel)
+	}
+	snapshot.theme.AutoEditor.PickerSlot = "light"
+	if label := c.themeCatalogProps(snapshot, 920, 720, 1.5).PickerCurrentLabel; label != "Current light theme" {
+		t.Fatalf("light endpoint tooltip = %q", label)
+	}
+	snapshot.theme.AutoEditor = nil
+	snapshot.theme.ThemeSearch.Text = ""
+	snapshot.theme.ThemesMode = "store"
+	store := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+	if len(store.PreviewResults) != 0 || store.SystemIcon != nil {
+		t.Fatal("store screenshots should not load installed catalog artwork")
+	}
+}
+
+// The editor can scroll through the same rows until a catalog input changes.
+func TestThemeAutoPickerCatalog(t *testing.T) {
+	c := bindTestApp(&App{}).themeSettings
+	c.SetThemes([]themeSettingsTheme{
 		{ID: "auto", Name: "Wox Auto", IsAuto: true, LightThemeID: "light", DarkThemeID: "dark"},
 		{ID: "light", Name: "Wox Light"},
-	}, settingsSnapshot{})
-	if len(items) != 1 || items[0].ID != "light" || items[0].IsAuto {
-		t.Fatalf("picker items = %#v, want only non-auto themes", items)
+		{ID: "dark", Name: "Wox Dark"},
+	})
+	snap := settingsSnapshot{theme: c.Snapshot()}
+	snap.theme.ThemesMode = "installed"
+	snap.theme.AutoEditor = &autoThemeEditorSnapshot{Active: true, PickerSlot: "dark"}
+	snap.theme.ThemeSearch.Text = "auto"
+	items, choices, _ := c.themeCatalogRows(snap, 920)
+	if len(items) != 1 || !items[0].IsAuto || len(choices) != 2 || choices[0].ID != "light" || choices[1].ID != "dark" {
+		t.Fatal("choices should include all non-auto themes regardless of the underlying search")
+	}
+	snap.theme.Themes = c.Snapshot().Themes
+	_, again, _ := c.themeCatalogRows(snap, 1200)
+	if &again[0] != &choices[0] {
+		t.Fatal("overlay should reuse the page palettes")
+	}
+	snap.theme.ThemeSearch.Text = "dark"
+	snap.theme.ThemeSelected = 2
+	snap.general.Data.ThemeID = "light"
+	items, choices, detail := c.themeCatalogRows(snap, 920)
+	if len(items) != 1 || !items[0].Selected || !choices[0].Active || detail == nil || detail.ID != "dark" {
+		t.Fatal("catalog selection or search became stale")
+	}
+	reloaded := c.Themes()
+	reloaded[2].Name = "New Dark"
+	c.SetThemes(reloaded)
+	snap.theme.Themes = c.Snapshot().Themes
+	_, choices, _ = c.themeCatalogRows(snap, 920)
+	if choices[1].Name != "New Dark" {
+		t.Fatal("reload must invalidate cached choices")
+	}
+	snap.theme.AutoEditor = nil
+	_, choices, _ = c.themeCatalogRows(snap, 920)
+	if c.pickerCatalog != nil || choices != nil {
+		t.Fatal("closed editor should release picker rows")
 	}
 }
 
@@ -322,5 +418,27 @@ func TestThemeControllerThemesMode(t *testing.T) {
 	c.SetThemesMode("store")
 	if got := c.ThemesMode(); got != "store" {
 		t.Fatalf("ThemesMode = %q, want store", got)
+	}
+}
+
+// A hovered icon can disappear without a pointer move when the dialog closes.
+func TestThemeAutoPickerDismissesTooltip(t *testing.T) {
+	c := bindTestApp(&App{}).themeSettings
+	var hidden int
+	c.setSettingChoiceTooltip = func(inside bool, _ string, _ woxui.Rect) {
+		if !inside {
+			hidden++
+		}
+	}
+	editor := &autoThemeEditorState{active: true, pickerSlot: "light", lightThemeID: "light", darkThemeID: "dark"}
+	c.SetAutoEditor(editor)
+	c.closeAutoThemePicker()
+	if hidden != 1 || editor.pickerSlot != "" || editor.lightThemeID != "light" {
+		t.Fatal("cancel should hide the tooltip without changing the theme")
+	}
+	editor.pickerSlot = "dark"
+	c.pickAutoThemeEndpoint("glass")
+	if hidden != 2 || editor.pickerSlot != "" || editor.darkThemeID != "glass" {
+		t.Fatal("selection should hide the tooltip and update the dark theme")
 	}
 }

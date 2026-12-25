@@ -9,7 +9,7 @@ import (
 func TestSettingFieldUsesSharedTypography(t *testing.T) {
 	field := WoxSettingField(SettingFieldProps{Label: "Font", Description: "Used throughout Wox", Width: 400, LabelWidth: 180}).(woxwidget.Container)
 	label := field.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Constrained).Child.(woxwidget.Flex)
-	labelText := label.Children[0].(woxwidget.Text)
+	labelText := label.Children[0].(woxwidget.Constrained).Child.(woxwidget.Text)
 	description := label.Children[1].(woxwidget.TextBlock)
 
 	if labelText.Style.Size != SettingsLabelFontSize || description.Style.Size != SettingsHelpFontSize {
@@ -26,7 +26,7 @@ func TestSettingFieldKeepsLabelAccessoryBesideTitle(t *testing.T) {
 		Label: "Plan", Description: "Help", Width: 400, LabelWidth: 180, LabelAccessory: accessory,
 	}).(woxwidget.Container)
 	label := field.Child.(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Constrained).Child.(woxwidget.Flex)
-	heading := label.Children[0].(woxwidget.Flex)
+	heading := label.Children[0].(woxwidget.Constrained).Child.(woxwidget.Flex)
 	if heading.Gap != 5 || heading.CrossAxisAlignment != woxwidget.CrossAxisCenter {
 		t.Fatalf("label accessory layout = gap %v alignment %v, want gap 5 and centered", heading.Gap, heading.CrossAxisAlignment)
 	}

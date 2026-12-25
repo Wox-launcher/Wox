@@ -119,6 +119,33 @@ func TestPluginOfflineStatusAfterStartup(t *testing.T) {
 	}
 }
 
+// The store can show installed plugins too. Only the catalog being viewed controls the placeholder.
+func TestPluginScreenshotPlaceholderFollowsCatalog(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.language.translations = map[string]string{"ui_plugin_no_screenshots": "No screenshots provided"}
+	app.pluginSettings.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return nil }
+	app.pluginSettings.imageForSurface = func(source woxImage, _ int, _ woxui.Color) *woxui.Image {
+		if source.ImageType == "url" {
+			t.Fatalf("requested absent screenshot %q", source.ImageData)
+		}
+		return nil
+	}
+	for _, store := range []bool{true, false} {
+		for _, urls := range [][]string{nil, {"", "  "}} {
+			plugin := pluginSettingsPlugin{ID: "example", IsInstalled: true, ScreenshotURLs: urls}
+			snapshot := settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: store}}
+			detail := app.pluginSettings.pluginStoreDetailProps(snapshot, plugin, 600, 1)
+			want := ""
+			if store {
+				want = "No screenshots provided"
+			}
+			if detail.ScreenshotPlaceholder != want || detail.ScreenshotLoading || detail.OnScreenshot != nil {
+				t.Fatalf("store=%t, urls=%q: placeholder=%q, loading=%t, clickable=%t", store, urls, detail.ScreenshotPlaceholder, detail.ScreenshotLoading, detail.OnScreenshot != nil)
+			}
+		}
+	}
+}
+
 func TestOfflineSkipsPluginDetailScreenshotsAndStopsSpinnerOnError(t *testing.T) {
 	previous := network.IsOffline()
 	defer network.Default.SetOffline(previous)
@@ -138,7 +165,12 @@ func TestOfflineSkipsPluginDetailScreenshotsAndStopsSpinnerOnError(t *testing.T)
 		ScreenshotURLs: []string{"https://example.com/shot.png"},
 	}
 
+	app.language.translations = map[string]string{"ui_plugin_offline_paused": "Paused", "ui_preview_image_load_failed": "Failed"}
+	store := settingsSnapshot{plugins: pluginSettingsSnapshot{PluginsStore: true}}
 	network.Default.SetOffline(true)
+	if detail := app.pluginSettings.pluginStoreDetailProps(store, plugin, 600, 1); detail.ScreenshotPlaceholder != "Paused" || detail.ScreenshotLoading || detail.OnScreenshot != nil {
+		t.Fatal("offline store must distinguish a paused screenshot from a missing one")
+	}
 	offlineDetail := app.pluginSettings.pluginStoreDetailProps(settingsSnapshot{}, plugin, 600, 1)
 	if offlineDetail.Screenshot != nil || offlineDetail.ScreenshotLoading || offlineDetail.OnScreenshot != nil {
 		t.Fatalf("expected offline detail to skip screenshot, got %+v", offlineDetail)
@@ -160,8 +192,33 @@ func TestOfflineSkipsPluginDetailScreenshotsAndStopsSpinnerOnError(t *testing.T)
 	if !requested {
 		t.Fatal("expected online detail to request screenshot")
 	}
-	if failedDetail.ScreenshotLoading {
-		t.Fatal("expected ScreenshotLoading to be false after fetch error")
+	if failedDetail.ScreenshotLoading || failedDetail.ScreenshotPlaceholder != "" {
+		t.Fatal("installed settings must omit failed screenshots")
+	}
+	if detail := app.pluginSettings.pluginStoreDetailProps(store, plugin, 600, 1); detail.ScreenshotPlaceholder != "Failed" || detail.ScreenshotLoading || detail.OnScreenshot != nil {
+		t.Fatal("failed store screenshot must have a non-interactive error caption")
+	}
+	app.pluginSettings.imageErrorForSurface = nil
+	plugin.ScreenshotURLs = []string{" ", " https://example.com/shot.png "}
+	if detail := app.pluginSettings.pluginStoreDetailProps(store, plugin, 600, 1); !detail.ScreenshotLoading || detail.ScreenshotPlaceholder != "" {
+		t.Fatal("waiting for an image should show only the loading indicator")
+	}
+	image := &woxui.Image{Width: 800, Height: 500}
+	app.pluginSettings.imageForSurface = func(source woxImage, _ int, _ woxui.Color) *woxui.Image {
+		if source.ImageType == "url" && source.ImageData == "https://example.com/shot.png" {
+			return image
+		}
+		return nil
+	}
+	var opened woxImage
+	app.pluginSettings.openPreviewImage = func(source woxImage) { opened = source }
+	detail := app.pluginSettings.pluginStoreDetailProps(store, plugin, 600, 1)
+	if detail.Screenshot != image || detail.ScreenshotLoading || detail.ScreenshotPlaceholder != "" || detail.OnScreenshot == nil {
+		t.Fatal("loaded image should replace the spinner and open its preview")
+	}
+	detail.OnScreenshot()
+	if opened.ImageData != "https://example.com/shot.png" {
+		t.Fatalf("opened %q", opened.ImageData)
 	}
 }
 
@@ -328,6 +385,14 @@ func TestOfflineSkipsDynamicSettingsAndHidesRuntimeControls(t *testing.T) {
 			return
 		}
 		switch n := node.(type) {
+		case woxwidget.TextLayoutBuilder:
+			walk(n.Build(woxui.Size{Width: 720}, nil))
+		case woxwidget.Wrap:
+			for _, child := range n.Children {
+				walk(child)
+			}
+		case woxwidget.Focusable:
+			walk(n.Child)
 		case woxwidget.Text:
 			if n.Value == "Paused by offline mode" {
 				sawPaused = true

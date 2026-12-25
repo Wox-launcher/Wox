@@ -7,7 +7,11 @@ import (
 
 // WoxConfirmIconButton requires two activations and cancels on pointer leave, blur, or Escape.
 func WoxConfirmIconButton(props ConfirmIconButtonProps) woxwidget.Widget {
-	return woxwidget.Stateful{Key: woxwidget.Key(props.ID), Type: (*confirmIconButtonState)(nil), Widget: props, CreateState: func() woxwidget.State { return &confirmIconButtonState{} }}
+	key := woxwidget.Key(props.ID)
+	if props.TargetID != "" {
+		key += woxwidget.Key("/" + props.TargetID)
+	}
+	return woxwidget.Stateful{Key: key, Type: (*confirmIconButtonState)(nil), Widget: props, CreateState: func() woxwidget.State { return &confirmIconButtonState{} }}
 }
 
 type confirmIconButtonState struct {
@@ -17,6 +21,8 @@ type confirmIconButtonState struct {
 
 // ConfirmIconButtonProps describes a compact destructive action with two-step confirmation.
 type ConfirmIconButtonProps struct {
+	// TargetID resets confirmation when a reusable button targets another item at the same automation ID.
+	TargetID              string
 	ID                    string
 	Label                 string
 	ConfirmLabel          string

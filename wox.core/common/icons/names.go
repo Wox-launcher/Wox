@@ -41,6 +41,7 @@ const (
 	PluginFolder        = "plugin.folder"
 	PluginGlance        = "plugin.glance"
 	PluginUpdate        = "plugin.update"
+	ThemeImage          = "theme.image"
 	PluginSandboxed     = "plugin.sandboxed"
 	PluginSystem        = "plugin.system"
 
@@ -155,7 +156,9 @@ const (
 
 	// Content icons stay independent of plugin identities and action glyphs.
 	ResultFile          = "result.file"
+	ResultPDF           = "result.pdf"
 	ResultFolder        = "result.folder"
+	ResultDownloads     = "result.downloads"
 	ResultMultipleFiles = "result.multiple-files"
 
 	// Chat catalog marks retain color alongside plugin identities.
@@ -164,6 +167,8 @@ const (
 
 	// Status and brand marks.
 	BrandChrome            = "brand.chrome"
+	BrandFigma             = "brand.figma"
+	BrandVSCode            = "brand.vscode"
 	BrandWox               = "brand.wox"
 	BrandGoogle            = "brand.google"
 	BrandRedditMonochrome  = "brand.reddit-monochrome"
@@ -320,6 +325,7 @@ const (
 	ControlDocumentAdd         = "control.document-add"
 	ControlMarkdown            = "control.markdown"
 	ControlDocumentation       = "control.documentation"
+	ControlLicense             = "control.license"
 	ControlCode                = "control.code"
 	ControlCheckboxChecked     = "control.checkbox.checked"
 	ControlCheckboxUnchecked   = "control.checkbox.unchecked"
@@ -336,6 +342,7 @@ const (
 	ControlExpandAll           = "control.expand-all"
 	ControlCollapseAll         = "control.collapse-all"
 	ControlClock               = "control.clock"
+	ControlHistory             = "control.history"
 	ControlFilterList          = "control.filter-list"
 	ControlCheck               = "control.check"
 	ControlArrowLeft           = "control.arrow-left"
@@ -380,7 +387,6 @@ const (
 	ScreenshotCursor           = "screenshot.cursor"
 	ScreenshotPin              = "screenshot.pin"
 	ScreenshotAIChat           = "screenshot.ai-chat"
-	UsageShare                 = "usage.share"
 	UsageVisibility            = "usage.visibility"
 	UsageRocket                = "usage.rocket"
 	UsageApps                  = "usage.apps"

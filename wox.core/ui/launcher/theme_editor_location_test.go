@@ -65,13 +65,13 @@ func TestThemeEditorEveryLocatorPaints(t *testing.T) {
 				t.Run(token.key+"/"+themeMapString(raw, "SchemaVersion"), func(t *testing.T) {
 					tree := launcherview.ThemeEditorSettingsView(launcherview.ThemeEditorSettingsProps{
 						Width: 1000, Height: 650, DraftTheme: theme, ActiveGroup: index, FlashToken: token.key,
-						PreviewResultTitle: "Theme", PreviewResultState: "Current", QueryBoxLabel: "Query", ResultsLabel: "Results", PropertyLabel: "Size",
+						PreviewQuery: "design", PreviewResults: [3]woxcomponent.LauncherDemoResult{{Title: "Design", Subtitle: "~/Documents/Design", Selected: true, Tail: "Folder"}, {Title: "Design guidelines.pdf", Subtitle: "~/Downloads"}, {Title: "Figma", Subtitle: "Applications", Tail: "App"}}, PropertyLabel: "Size",
 					})
 					retained := tree.(woxwidget.Stateful)
 					tree = retained.CreateState().Build(woxwidget.StateContext{}, retained.Widget)
 					want := 1
 					switch token.key {
-					case "BaseTextColor", "PreviewFontColor", "ResultItemTitleColor", "ResultItemSubTitleColor", "ToolbarFontColor":
+					case "PreviewFontColor", "ResultItemTitleColor", "ResultItemSubTitleColor", "ToolbarFontColor":
 						want = 2
 					case "ToolbarHotkeyFontColor", "ToolbarHotkeyBackgroundColor", "ToolbarHotkeyBorderColor":
 						want = 3

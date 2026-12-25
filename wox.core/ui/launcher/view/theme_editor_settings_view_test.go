@@ -14,7 +14,7 @@ import (
 func TestThemeEditorSharedChatSendStaysVisible(t *testing.T) {
 	for _, width := range []float32{500, 800} {
 		for _, prompt := range []string{"Round the corners", "one\ntwo\nthree\nfour\nfive"} {
-			paneWidth, paneHeight := ThemeEditorInspectorSize(width, 640, false)
+			paneWidth, paneHeight := ThemeEditorInspectorSize(width, 640, false, woxcomponent.ControlTheme{})
 			inputHeight := previewview.ChatComposerHeightForLines(0, previewview.ChatComposerVisibleLines(prompt, paneWidth-20, nil, nil))
 			chatProps := previewview.ChatPreviewProps{Key: "theme-editor-ai", Width: paneWidth, Height: paneHeight - 40,
 				Messages: previewview.ChatMessagesProps{Width: paneWidth - 20, Height: paneHeight - 40 - inputHeight - 14},
@@ -57,20 +57,89 @@ func TestThemeEditorFieldErrorPlacement(t *testing.T) {
 	}
 }
 
-// TestThemeEditorStickyHeader checks the transition without replacing the retained scroll subtree.
+// Tap the actual header or tab so tests exercise the retained editor state.
+func tapThemeEditor(t *testing.T, host *woxwidget.Host, frame woxui.FrameInfo, id woxwidget.Key) {
+	t.Helper()
+	bounds, ok := host.BoundsForKey(id)
+	if !ok {
+		t.Fatalf("missing %s", id)
+	}
+	for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+		host.Pointer(woxui.PointerEvent{Kind: kind, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}})
+	}
+	host.Frame(&woxui.DisplayList{}, frame)
+}
+
+// Only one group can be open, and switching tabs preserves its scroll position.
+func TestThemeEditorGroupDisclosure(t *testing.T) {
+	props := ThemeEditorSettingsProps{Width: 900, Height: 500, AIAssistant: woxwidget.Container{}, Groups: []ThemeEditorColorGroup{
+		{Label: "Window", Tokens: []ThemeEditorColorToken{{Key: "AppBackgroundColor", Subgroup: "Appearance"}}},
+		{Label: "Query", Tokens: []ThemeEditorColorToken{{Key: "QueryBoxBackgroundColor"}}},
+	}}
+	for i := 0; i < 10; i++ {
+		props.Groups[1].Tokens = append(props.Groups[1].Tokens, ThemeEditorColorToken{Key: fmt.Sprintf("Query%d", i)})
+	}
+	selected := -1
+	props.OnSelectGroup = func(index int) { selected = index }
+	props.OnSelectAI = func(ai bool) { props.AIExpanded = ai }
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return ThemeEditorSettingsView(props) })
+	host.AttachServices(settingsWindowHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 500}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: 1350, Height: 750}}
+	host.Frame(&woxui.DisplayList{}, frame)
+	check := func(window, query bool) {
+		t.Helper()
+		_, w := host.BoundsForKey("theme-editor-token-AppBackgroundColor")
+		_, q := host.BoundsForKey("theme-editor-token-QueryBoxBackgroundColor")
+		if w != window || q != query {
+			t.Fatalf("expanded groups = %v, %v; want %v, %v", w, q, window, query)
+		}
+	}
+	check(false, false)
+	tapThemeEditor(t, host, frame, "theme-editor-group-0")
+	check(true, false)
+	tapThemeEditor(t, host, frame, "theme-editor-group-1")
+	check(false, true)
+	if selected != 1 {
+		t.Fatal("newly opened group did not select its preview")
+	}
+	first, _ := host.BoundsForKey("theme-editor-group-0")
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: first.X + 20, Y: first.Y + 100}, Scroll: woxui.Point{Y: -90}})
+	host.Frame(&woxui.DisplayList{}, frame)
+	if bounds, ok := host.BoundsForKey("theme-editor-pinned-group-1"); !ok || bounds.Y != first.Y {
+		t.Fatalf("expected query header at %g, got %+v", first.Y, bounds)
+	}
+	before, _ := host.BoundsForKey("theme-editor-group-1")
+	tapThemeEditor(t, host, frame, "theme-editor-mode-1")
+	check(false, false)
+	tapThemeEditor(t, host, frame, "theme-editor-mode-0")
+	check(false, true)
+	if after, _ := host.BoundsForKey("theme-editor-group-1"); before != after {
+		t.Fatalf("AI tab reset scroll position: %v -> %v", before, after)
+	}
+	tapThemeEditor(t, host, frame, "theme-editor-pinned-group-1")
+	check(false, false)
+	tapThemeEditor(t, host, frame, "theme-editor-group-1")
+	check(false, true)
+	tapThemeEditor(t, host, frame, "theme-editor-group-0")
+	check(true, false)
+	tapThemeEditor(t, host, frame, "theme-editor-group-0")
+	check(false, false)
+}
+
 func TestThemeEditorStickyHeader(t *testing.T) {
 	props := ThemeEditorSettingsProps{Groups: []ThemeEditorColorGroup{
 		{Label: "Window", Tokens: []ThemeEditorColorToken{{Key: "AppBackgroundColor"}}},
 		{Label: "Query", Tokens: []ThemeEditorColorToken{{Key: "QueryBoxBackgroundColor"}}},
 	}}
-	state := themeEditorSettingsState{expanded: map[int]bool{1: true}}
-	for _, offset := range []float32{0, 48, 49, 200} {
-		state.scrollOffset = offset
+	state := themeEditorSettingsState{expandedGroup: 1, groupTops: []float32{0, 40}}
+	for _, offset := range []float32{0, 40, 41, 200} {
+		state.scroll = woxwidget.NewScrollController(offset)
 		pane := state.inspector(woxwidget.StateContext{}, props, 340, 500).(woxwidget.Flex).Children[0].(woxwidget.Stack)
 		if _, ok := pane.Children[0].Child.(woxwidget.Stateful); !ok {
 			t.Fatal("scroll subtree changed identity")
 		}
-		if (len(pane.Children) == 2) != (offset > 48) {
+		if (len(pane.Children) == 2) != (offset > 40) {
 			t.Fatalf("incorrect sticky header at offset %v", offset)
 		}
 		if len(pane.Children) == 2 && pane.Children[1].Child.(woxwidget.Container).Color.A != 255 {
@@ -113,6 +182,7 @@ func TestThemeEditorInlineControls(t *testing.T) {
 				if !saveOK || !searchOK || save.X+save.Width != search.X+search.Width {
 					t.Fatalf("save and group right edges differ: %+v, %+v", save, search)
 				}
+				tapThemeEditor(t, host, frame, "theme-editor-group-0")
 				bounds, ok := host.BoundsForKey("theme-editor-value-AppBorderWidth")
 				if !ok || bounds.Width <= 0 || bounds.X < 0 || bounds.X+bounds.Width > width || bounds.Y+bounds.Height > 640 {
 					t.Fatalf("field is outside inspector: %+v", bounds)
@@ -234,7 +304,7 @@ func TestThemeEditorPreviewLocatorBounds(t *testing.T) {
 func TestThemeEditorInspectorLayout(t *testing.T) {
 	for _, width := range []float32{500, 759, 760, 1000} {
 		props := ThemeEditorSettingsProps{Width: width, Height: 640, Groups: []ThemeEditorColorGroup{{Label: "Window", Tokens: []ThemeEditorColorToken{{Key: "AppBorderWidth", Numeric: true, Value: "0"}}}}}
-		state := themeEditorSettingsState{expanded: map[int]bool{0: true}}
+		state := themeEditorSettingsState{expandedGroup: 0}
 		tree := state.Build(woxwidget.StateContext{}, props).(woxwidget.Flex)
 		body := tree.Children[len(tree.Children)-1].(woxwidget.Flex)
 		want := woxwidget.Vertical
@@ -244,7 +314,7 @@ func TestThemeEditorInspectorLayout(t *testing.T) {
 		if body.Axis != want {
 			t.Fatalf("width %v: axis %v, want %v", width, body.Axis, want)
 		}
-		inspector := body.Children[1].(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
+		inspector := body.Children[len(body.Children)-1].(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
 		scroll := inspector.Children[0].(woxwidget.Stack).Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 		if scroll.Horizontal || scroll.Height <= 140 {
 			t.Fatalf("inspector has no usable vertical viewport: %#v", scroll)
@@ -269,7 +339,7 @@ func TestThemeEditorLinkedPadding(t *testing.T) {
 		}
 		var edit map[string]string
 		props := ThemeEditorSettingsProps{Groups: []ThemeEditorColorGroup{{Tokens: tokens}}, OnChangeTokens: func(values map[string]string) { edit = values }}
-		state := themeEditorSettingsState{expanded: map[int]bool{0: true}}
+		state := themeEditorSettingsState{expandedGroup: 0}
 		inspector := state.inspector(woxwidget.StateContext{}, props, 340, 500).(woxwidget.Flex)
 		rows := inspector.Children[0].(woxwidget.Stack).Children[0].Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Flex).Children
 		want := 4
@@ -280,7 +350,7 @@ func TestThemeEditorLinkedPadding(t *testing.T) {
 			t.Fatal("building padding controls changed values or hid asymmetric sides")
 		}
 		if !asymmetric {
-			field := rows[2].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
+			field := rows[2].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
 			field.OnChanged("0")
 			if len(edit) != 4 {
 				t.Fatal("linked edit did not update all four sides atomically")
@@ -296,8 +366,8 @@ func TestThemeEditorLinkedPadding(t *testing.T) {
 
 func TestThemeEditorUsesCompleteLauncherDemo(t *testing.T) {
 	preview := themeEditorPreviewWindow(ThemeEditorSettingsProps{
-		DraftTheme:         woxcomponent.Theme{QueryText: woxui.Color{A: 255}},
-		PreviewResultTitle: "Theme editor", QueryBoxLabel: "Query box", ResultsLabel: "Results",
+		DraftTheme:   woxcomponent.Theme{QueryText: woxui.Color{A: 255}},
+		PreviewQuery: "design", PreviewResults: [3]woxcomponent.LauncherDemoResult{{Title: "Design", Subtitle: "~/Documents/Design", Selected: true, Tail: "Folder"}, {Title: "Design guidelines.pdf", Subtitle: "~/Downloads"}, {Title: "Figma", Subtitle: "Applications", Tail: "App"}},
 		ToolbarCopyLabel: "Copy", ToolbarMoreLabel: "Actions",
 	}, 600, 320).(woxwidget.Clip)
 	children := preview.Child.(woxwidget.Stack).Children
@@ -404,6 +474,8 @@ func TestThemeEditorMaterialButtons(t *testing.T) {
 	host.AttachServices(settingsWindowHostServices{})
 	defer host.Dispose()
 	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 640}, PixelSize: woxui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
+	host.Frame(&woxui.DisplayList{}, frame)
+	tapThemeEditor(t, host, frame, "theme-editor-group-0")
 	for _, tc := range []struct{ value, suffix, want string }{{"0.3", "+", "0.4"}, {"0.3", "−", "0.2"}, {"2", "+", "2"}, {"0", "−", "0"}} {
 		props.Groups[0].Tokens[0].Value = tc.value
 		host.Frame(&woxui.DisplayList{}, frame)
@@ -417,5 +489,57 @@ func TestThemeEditorMaterialButtons(t *testing.T) {
 		if got := props.Groups[0].Tokens[0].Value; got != tc.want {
 			t.Fatalf("%s%s = %s; want %s", tc.value, tc.suffix, got, tc.want)
 		}
+	}
+}
+
+// A draft becomes explicit on the first edit. Its controls must stay under the pointer.
+func TestThemeEditorValueColumnsAtEachDensity(t *testing.T) {
+	for _, density := range []float32{.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		tokens := []ThemeEditorColorToken{
+			{Key: "AppBackgroundColor", Label: "Background", Effective: "#00000000", Optional: true},
+			{Key: "AppContentInset", Label: "Inset", Numeric: true, Optional: true, Effective: "0"},
+			{Key: "AppBorderRadius", Label: "Radius", Numeric: true, Optional: true, Effective: "10"},
+		}
+		props := ThemeEditorSettingsProps{Theme: theme, Width: 900, Height: 670, DefaultLabel: "Inherited", Groups: []ThemeEditorColorGroup{{Label: "Window", Tokens: tokens}}}
+		selected := ""
+		props.OnEditToken = func(key string) { selected = key }
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return ThemeEditorSettingsView(props) })
+		host.AttachServices(translatedLabelHostServices{})
+		frame := woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 670}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: 1350, Height: 1005}}
+		host.Frame(&woxui.DisplayList{}, frame)
+		bounds := func(id string) woxui.Rect {
+			t.Helper()
+			r, ok := host.BoundsForKey(woxwidget.Key("theme-editor-" + id))
+			if !ok || r.Height != theme.Scaled(32) {
+				t.Fatalf("density %v %s = %+v", density, id, r)
+			}
+			return r
+		}
+		tapThemeEditor(t, host, frame, "theme-editor-group-0")
+		color := bounds("token-AppBackgroundColor")
+		for _, x := range []float32{color.X + 10, color.X + color.Width/2} {
+			selected = ""
+			for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+				host.Pointer(woxui.PointerEvent{Kind: kind, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: x, Y: color.Y + color.Height/2}})
+			}
+			if selected != "AppBackgroundColor" {
+				t.Fatalf("color picker did not open at %g", x)
+			}
+		}
+		reset := bounds("reset-AppBackgroundColor")
+		for _, key := range []string{"AppContentInset", "AppBorderRadius"} {
+			minus, plus := bounds("step-"+key+"−"), bounds("step-"+key+"+")
+			if minus.X != color.X || plus.X+plus.Width != color.X+color.Width || bounds("reset-"+key).X != reset.X {
+				t.Fatalf("misaligned %s at %g", key, density)
+			}
+		}
+		plus := bounds("step-AppContentInset+")
+		tokens[1].Value = "1"
+		host.Frame(&woxui.DisplayList{}, frame)
+		if after := bounds("step-AppContentInset+"); after != plus {
+			t.Fatalf("step moved from %v to %v", plus, after)
+		}
+		host.Dispose()
 	}
 }

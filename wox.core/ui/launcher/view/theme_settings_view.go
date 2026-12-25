@@ -1,15 +1,17 @@
 package view
 
 import (
+	"slices"
 	"strings"
 
 	"wox/common"
+	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
 
-const ThemeListRowHeight = float32(72)
+const ThemeListRowHeight = woxcomponent.SettingsCatalogRowHeight
 
 const (
 	themeCatalogDemoQueryFontSize    = float32(14)
@@ -90,12 +92,13 @@ type ThemeSettingsProps struct {
 	PreviewLabel          string
 	DescriptionLabel      string
 	SystemLabel           string
-	ImageLabel            string
+	SystemIcon            *woxui.Image
+	ImageThemeIcon        *woxui.Image
+	ConfirmUninstallLabel string
 	ImageMemoryLabel      string
 	PreviewTitle          string
 	PreviewAccessory      func(woxui.Color) woxwidget.Widget
-	PreviewTexts          []string
-	PreviewSubtitles      []string
+	PreviewResults        []woxcomponent.LauncherDemoResult
 	PreviewOpenLabel      string
 	PreviewMoreLabel      string
 	ActiveDetailTab       string
@@ -128,6 +131,9 @@ type ThemeSettingsProps struct {
 	PickDarkTitle         string
 	AutoEditor            *AutoThemeEditorState
 	AutoPickerThemes      []ThemeCatalogItem
+	PickerSearchHint      string
+	PickerEmptyLabel      string
+	PickerCurrentLabel    string
 	OnCreateAuto          func()
 	OnEditAuto            func()
 	OnCancelAuto          func()
@@ -147,13 +153,8 @@ type ThemeSettingsProps struct {
 // ThemeSettingsView uses the shared catalog column, divider, and expanded detail pane.
 func ThemeSettingsView(props ThemeSettingsProps) woxwidget.Widget {
 	listWidth := woxcomponent.SettingsCatalogListWidth(props.Width)
-	dividerGutter := woxcomponent.SettingsCatalogDividerGutter
-	detailWidth := max(float32(0), props.Width-listWidth-dividerGutter)
-	return woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
-		themeList(props, listWidth, props.Height),
-		woxwidget.Container{Width: dividerGutter, Height: props.Height, Padding: woxwidget.Insets{Left: 10, Right: 10}, Child: woxwidget.Container{Width: 1, Height: props.Height, Color: props.Theme.Border}},
-		themeDetail(props, detailWidth, props.Height),
-	}}
+	detailWidth := max(float32(0), props.Width-listWidth-woxcomponent.SettingsCatalogDividerGutter)
+	return settingsCatalogSplit(themeList(props, listWidth, props.Height), themeDetail(props, detailWidth, props.Height), props.Height, props.Theme)
 }
 
 func themeAutoOverlaySize(props ThemeSettingsProps) (float32, float32) {
@@ -178,16 +179,8 @@ func ThemeAutoEditorOverlay(props ThemeSettingsProps) woxwidget.Widget {
 }
 
 func themeList(props ThemeSettingsProps, width, height float32) woxwidget.Widget {
-	const searchHeight = woxcomponent.SettingsSearchHeight
-	const searchGap = float32(20)
-	createHeight := float32(0)
-	gaps := searchGap
-	if themeListShowsCreateAuto(props) {
-		createHeight = themeCreateAutoRowHeight + themeCreateAutoBottomGap
-		// The pinned create row is a third flex child, so it adds a second gap.
-		gaps += searchGap
-	}
-	viewportHeight := max(float32(0), height-searchHeight-gaps-createHeight)
+	searchGap := props.Theme.Scaled(woxcomponent.SettingsBlockGap)
+	viewportHeight := max(float32(0), height-woxcomponent.SettingsSearchHeight-searchGap)
 	items := props.Items
 
 	var list woxwidget.Widget
@@ -210,63 +203,70 @@ func themeList(props ThemeSettingsProps, width, height float32) woxwidget.Widget
 				break
 			}
 		}
-		list = woxcomponent.WoxScrollView(woxcomponent.ScrollViewProps{
-			Key: "theme-list-scroll", Content: woxwidget.LazyList{
-				Width: width, Viewport: viewportHeight, ItemCount: len(items), ItemExtent: ThemeListRowHeight,
-				ItemKey:     func(index int) woxwidget.Key { return woxwidget.Key("theme-list-" + items[index].ID) },
-				ItemBuilder: func(index int) woxwidget.Widget { return themeListRow(props, items[index], width) },
-			}, Width: width, Height: viewportHeight,
+		scroll := woxcomponent.ScrollViewProps{
+			Key: "theme-list-scroll", Width: width, Height: viewportHeight, ReserveScrollbarSpace: true,
 			KeepVisible: keepVisible, Theme: props.Theme, ThumbColor: props.Theme.Text,
-		})
+		}
+		rowWidth := scroll.ContentViewportWidth()
+		scroll.Content = woxwidget.LazyList{
+			Width: rowWidth, Viewport: viewportHeight, ItemCount: len(items), ItemExtent: ThemeListRowHeight,
+			ItemKey:     func(index int) woxwidget.Key { return woxwidget.Key("theme-list-" + items[index].ID) },
+			ItemBuilder: func(index int) woxwidget.Widget { return themeListRow(props, items[index], rowWidth) },
+		}
+		list = woxcomponent.WoxScrollView(scroll)
 	}
 
-	actions := make([]woxcomponent.SearchFieldAction, 0, 1)
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: searchGap, Children: []woxwidget.Widget{themeListToolbar(props, width), list}}
+}
+
+// themeListToolbar keeps creation separate from the search field's clear and locate actions.
+func themeListToolbar(props ThemeSettingsProps, width float32) woxwidget.Widget {
+	const size = woxcomponent.SettingsSearchHeight
+	gap := props.Theme.Scaled(woxcomponent.SettingsContentGap)
+	showCreate := props.Mode == "installed" && props.OnCreateAuto != nil
+	if showCreate {
+		width = max(float32(0), width-size-gap)
+	}
+	var actions []woxcomponent.SearchFieldAction
 	if props.Mode != "store" {
 		actions = append(actions, woxcomponent.SearchFieldAction{
 			ID: "theme-locate-current", Label: props.LocateLabel, Icon: props.LocateIcon, Width: 32, IconSize: 18,
-			OnTap: props.OnLocateCurrent, OnHoverAt: themeLocateTooltip(props),
+			OnTap: props.OnLocateCurrent, OnHoverAt: themeCatalogTooltip(props, props.LocateLabel),
 		})
 	}
-	searchTheme := props.Theme
-	// Catalog search chrome sits with theme titles. Keep the placeholder and field
-	// outline on Text so TextSecondary cannot restyle this box.
-	searchTheme.TextSecondary = props.Theme.Text
+
 	searchField := woxcomponent.WoxSearchField(woxcomponent.SearchFieldProps{
-		ID: "theme-search", Label: props.SearchPlaceholder, Width: width, Value: props.Search.Text, Focused: props.SearchFocused, Autofocus: true,
-		Actions: actions, Window: props.Window, Theme: searchTheme, OnClear: props.OnClear,
+		SearchIcon: woxcomponent.IconImage(icons.ControlSearch, 18, props.Theme.TextSecondary),
+		ID:         "theme-search", Label: props.SearchPlaceholder, Width: width, Value: props.Search.Text, Focused: props.SearchFocused, Autofocus: true,
+		Actions: actions, Window: props.Window, Theme: props.Theme, OnClear: props.OnClear,
 		OnKey: props.OnSearchKey, OnFocusChange: props.OnSearchFocusChange, OnChanged: props.OnSearchChanged, OnSetValue: props.OnSetSearchValue,
 	})
-	children := []woxwidget.Widget{searchField, list}
-	if themeListShowsCreateAuto(props) {
-		children = append(children, themeCreateAutoRow(props, width))
+	if !showCreate {
+		return searchField
 	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: searchGap, Children: children}
+	createTooltip := themeCatalogTooltip(props, props.CreateAutoLabel)
+	create := woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+		ID: "theme-create-auto", Label: props.CreateAutoLabel, Width: size, Height: size, Radius: 4,
+		Icon:       woxwidget.Image{Source: props.CreateAutoIcon, Width: 16, Height: 16},
+		Background: props.Theme.InputBackground, HoverBackground: woxcomponent.ControlHoverColor(props.Theme.InputBackground, props.Theme.ControlText),
+		FocusRingColor: props.Theme.Focus, OnHoverAt: createTooltip,
+		OnTap: func() {
+			if createTooltip != nil {
+				createTooltip(false, woxui.Rect{})
+			}
+			props.OnCreateAuto()
+		},
+	})
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{searchField, create}}
 }
 
-func themeListShowsCreateAuto(props ThemeSettingsProps) bool {
-	return props.Mode == "installed" && props.OnCreateAuto != nil
-}
-
-const (
-	themeCreateAutoRowHeight = woxcomponent.SettingsSearchHeight
-	themeCreateAutoBottomGap = float32(8)
-)
-
-func themeCreateAutoRow(props ThemeSettingsProps, width float32) woxwidget.Widget {
-	// Lift the full-width create action above the native window resize grip.
-	return woxwidget.Container{Width: width, Height: themeCreateAutoRowHeight + themeCreateAutoBottomGap, Padding: woxwidget.Insets{Bottom: themeCreateAutoBottomGap}, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-		ID: "theme-create-auto", Label: props.CreateAutoLabel, Width: width, Height: themeCreateAutoRowHeight, Icon: props.CreateAutoIcon, IconSize: 16, IconGap: 8,
-		AlignLeading: true, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCreateAuto, Theme: props.Theme,
-	})}
-}
-
-// themeLocateTooltip shows the shared settings overlay so the icon-only locate action has a label.
-func themeLocateTooltip(props ThemeSettingsProps) func(bool, woxui.Rect) {
-	if props.OnTooltip == nil || strings.TrimSpace(props.LocateLabel) == "" {
+// themeCatalogTooltip anchors each catalog icon's localized label to its own hit area.
+func themeCatalogTooltip(props ThemeSettingsProps, label string) func(bool, woxui.Rect) {
+	if props.OnTooltip == nil || strings.TrimSpace(label) == "" {
 		return nil
 	}
 	return func(inside bool, bounds woxui.Rect) {
-		props.OnTooltip(inside, props.LocateLabel, bounds)
+		props.OnTooltip(inside, label, bounds)
 	}
 }
 
@@ -290,70 +290,105 @@ func themeListRow(props ThemeSettingsProps, item ThemeCatalogItem, width float32
 	if item.Selected {
 		background = props.Theme.SelectionBackground
 		titleColor = props.Theme.SelectionText
-		subtitleColor = props.Theme.SelectionText
 	}
-	trailing := themeListTrailing(props, item)
-	status := strings.TrimSpace(item.Version + "  " + item.Author)
-	swatch := themeListSwatch(props, item)
-	rowChildren := []woxwidget.Widget{
-		swatch,
-		// The clip follows the measured lines so enlarged metadata is not cut off at 44 units.
-		woxwidget.Expanded{Child: woxwidget.Clip{SizeToChild: true, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 3, Children: []woxwidget.Widget{
-			woxwidget.Text{Value: item.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(15)}, Color: titleColor},
-			woxwidget.Text{Value: status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: subtitleColor},
-		}}}},
+	status := item.Author
+	if props.Mode != "store" {
+		status = strings.TrimSpace(item.Version + "  " + item.Author)
 	}
-	if item.ImageTheme && props.ImageLabel != "" {
-		rowChildren = append(rowChildren, woxcomponent.WoxTag(props.ImageLabel, props.Theme.TextSecondary, props.Theme))
+	metadata := woxwidget.TextBlock{Value: status, MaxLines: 1, HardEllipsis: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: subtitleColor}
+	var indicators []woxwidget.Widget
+	if item.ImageTheme && props.ImageThemeIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-list-image-"+item.ID, props.ImageThemeIcon, themeCatalogTooltip(props, props.ImageMemoryLabel)))
 	}
-	if trailing != nil {
-		rowChildren = append(rowChildren, trailing)
+	if props.Mode == "installed" {
+		if item.IsSystem && props.SystemIcon != nil {
+			indicators = append(indicators, catalogStatusHint("theme-list-system-"+item.ID, props.SystemIcon, themeCatalogTooltip(props, props.SystemLabel)))
+		}
+		// Selection follows the preview, while the green check stays with the applied theme.
+		if item.Active && props.InstalledIcon != nil {
+			indicators = append(indicators, catalogStatusHint("theme-list-active-"+item.ID, props.InstalledIcon, themeCatalogTooltip(props, props.AppliedLabel)))
+		}
 	}
-	radius := float32(4)
-	rowHeight := ThemeListRowHeight - 8
-	return woxwidget.Container{Width: width, Height: ThemeListRowHeight, Padding: woxwidget.Insets{Bottom: 8}, Child: woxcomponent.WoxListItem(woxcomponent.ListItemProps{
-		ID: "theme-list-" + item.ID, Label: item.Name, Width: width, Height: rowHeight, Radius: &radius,
-		Background: &background, Selected: item.Selected, Padding: woxwidget.Insets{Left: 6, Right: 6}, Theme: props.Theme,
+	if props.Mode == "store" && item.IsInstalled {
+		icon := props.InstalledIcon
+		if item.Selected {
+			icon = props.InstalledSelectedIcon
+		}
+		indicators = append(indicators, catalogStatusIcon(icon, 17))
+	}
+	return catalogListRow(woxcomponent.ListItemProps{
+		ID: "theme-list-" + item.ID, Label: item.Name, Width: width, Height: ThemeListRowHeight,
+		Background: &background, Selected: item.Selected, Theme: props.Theme,
 		OnTap: func() {
 			if props.OnSelect != nil {
 				props.OnSelect(item.SourceIndex)
 			}
-		}, Child: woxwidget.Align{Height: rowHeight, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: rowChildren}},
-	})}
+		},
+	}, themeListSwatch(props, item), titleColor, metadata, nil, indicators)
 }
 
-// themeListSwatch uses the store icon when the catalog entry is not an installed document.
+// themeListSwatch uses the same stable backdrop in the header and list, independent of selection.
 func themeListSwatch(props ThemeSettingsProps, item ThemeCatalogItem) woxwidget.Widget {
+	const size = common.ThemeSwatchSize
+	if props.Mode == "store" && !item.HasSwatch && !item.IsAuto {
+		return woxwidget.Container{Width: size, Height: size, Radius: common.ThemeSwatchRadius, Color: props.Theme.InputBackground}
+	}
+	var swatch woxwidget.Widget
+	var needsFrame, hasOutline bool
 	if item.IsAuto {
-		return themeAutoSwatch(item.LightPreviewTheme, item.DarkPreviewTheme, common.ThemeSwatchSize)
+		light, dark := item.LightPreviewTheme, item.DarkPreviewTheme
+		swatch = themeAutoSwatch(light, dark, size)
+		needsFrame = themeSwatchNeedsFrame(light.Background, props.Theme.Background) || themeSwatchNeedsFrame(dark.Background, props.Theme.Background)
+		_, lightWidth := themeSwatchOutline(light)
+		_, darkWidth := themeSwatchOutline(dark)
+		hasOutline = lightWidth > 0 || darkWidth > 0
+	} else {
+		swatch = themeSwatch(item.PreviewTheme, size)
+		needsFrame = themeSwatchNeedsFrame(item.PreviewTheme.Background, props.Theme.Background)
+		_, width := themeSwatchOutline(item.PreviewTheme)
+		hasOutline = width > 0
 	}
-	if item.HasSwatch {
-		return themeSwatch(item.PreviewTheme, common.ThemeSwatchSize)
+	if !needsFrame {
+		return swatch
 	}
-	if props.Mode == "store" {
-		return woxwidget.Container{Width: common.ThemeSwatchSize, Height: common.ThemeSwatchSize, Radius: common.ThemeSwatchRadius, Color: props.Theme.InputBackground}
+	// Settings itself can be translucent. Keep the row selection from bleeding through glass swatches.
+	backdrop := props.Theme.Background
+	backdrop.A = 255
+	backdrop = woxcomponent.ControlHoverColor(backdrop, props.Theme.Text)
+	base := woxwidget.Container{Width: size, Height: size, Radius: common.ThemeSwatchRadius, Color: backdrop, Child: swatch}
+	if hasOutline {
+		return base
 	}
-	return themeSwatch(item.PreviewTheme, common.ThemeSwatchSize)
+	outline := props.Theme.TextSecondary
+	outline.A = 72
+	return woxwidget.PaintOverlay{Child: base, Paint: func(dl *woxui.DisplayList, bounds woxui.Rect) {
+		dl.StrokeRoundedRect(bounds, common.ThemeSwatchRadius, 1, outline)
+	}}
 }
 
-// themeStoreScreenshot shows the catalog preview image instead of a live color mock.
+// A small luminance difference loses the tile edge, especially on glass and near-black themes.
+func themeSwatchNeedsFrame(fill, background woxui.Color) bool {
+	if fill.A < 255 {
+		return true
+	}
+	a := catalogIconLuminance(fill.R, fill.G, fill.B)
+	b := catalogIconLuminance(background.R, background.G, background.B)
+	return (max(a, b)+0.05)/(min(a, b)+0.05) < 1.4
+}
+
+// themeStoreScreenshot keeps the entire screenshot visible, aligned to the description at the top.
 func themeStoreScreenshot(props ThemeSettingsProps, theme ThemeCatalogItem, width, height float32) woxwidget.Widget {
-	const pad = float32(20)
-	contentWidth := max(float32(0), width-pad*2)
-	contentHeight := max(float32(0), height-pad*2)
-	if theme.Screenshot != nil && theme.Screenshot.Width > 0 && theme.Screenshot.Height > 0 {
-		shotWidth := contentWidth
-		shotHeight := shotWidth * float32(theme.Screenshot.Height) / float32(theme.Screenshot.Width)
-		if contentHeight > 0 && shotHeight > contentHeight {
-			shotHeight = contentHeight
-			shotWidth = shotHeight * float32(theme.Screenshot.Width) / float32(theme.Screenshot.Height)
-		}
-		image := woxwidget.Image{Source: theme.Screenshot, Width: shotWidth, Height: shotHeight, Radius: 8, Fit: woxwidget.ImageFitContain}
-		var child woxwidget.Widget = image
+	contentWidth := max(float32(0), width-2*woxcomponent.SettingsCatalogDetailInset)
+	if contentWidth <= 0 || height <= 0 {
+		return woxwidget.Container{}
+	}
+	if shot := theme.Screenshot; shot != nil && shot.Width > 0 && shot.Height > 0 {
+		scale := min(contentWidth/float32(shot.Width), height/float32(shot.Height))
+		var child woxwidget.Widget = woxwidget.Image{Source: shot, Width: float32(shot.Width) * scale, Height: float32(shot.Height) * scale, Radius: 8, Fit: woxwidget.ImageFitContain}
 		if theme.OnScreenshot != nil {
-			child = woxwidget.Gesture{ID: "theme-store-screenshot", OnTap: theme.OnScreenshot, Child: image}
+			child = woxwidget.Gesture{ID: "theme-store-screenshot", Cursor: woxui.PointerCursorHand, OnTap: theme.OnScreenshot, Child: child}
 		}
-		return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: child}
+		return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Child: child}
 	}
 	if theme.ScreenshotLoading {
 		return woxwidget.Align{Width: width, Height: height, Horizontal: 0.5, Vertical: 0.5, Child: woxcomponent.WoxLoadingIndicator(24, props.Theme.Focus)}
@@ -361,103 +396,115 @@ func themeStoreScreenshot(props ThemeSettingsProps, theme ThemeCatalogItem, widt
 	return woxwidget.Container{Width: width, Height: height}
 }
 
-// themeDetailMeta keeps metadata within its share of the row instead of letting Align consume the website slot.
-func themeDetailMeta(props ThemeSettingsProps, theme ThemeCatalogItem, website woxwidget.Widget) []woxwidget.Widget {
-	meta := []woxwidget.Widget{
-		woxwidget.Flexible{Child: woxwidget.Text{Value: theme.Author, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: props.Theme.TextSecondary}},
-	}
-	if theme.ImageTheme && props.ImageLabel != "" {
-		meta = append(meta, woxcomponent.WoxTag(props.ImageLabel, props.Theme.TextSecondary, props.Theme))
-	}
-	return []woxwidget.Widget{woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: meta}}, website}
+// themeDetailHeader scales the complete swatch, including authored borders and split auto themes.
+func themeDetailHeader(props ThemeSettingsProps, item ThemeCatalogItem, width float32) woxwidget.Widget {
+	const size = woxcomponent.SettingsCatalogDetailIconSize
+	const scale = size / common.ThemeSwatchSize
+	icon := woxwidget.Align{Width: size, Height: size, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Transform{
+		OriginX: 0.5, OriginY: 0.5, Matrix: woxui.ScaleTransform(scale, scale), Child: themeListSwatch(props, item),
+	}}
+	height := catalogHeaderHeight(props.Theme)
+	gap := props.Theme.Scaled(woxcomponent.SettingsContentGap)
+	buttons := themeActions(props, item)
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measure woxwidget.TextMeasurer) woxwidget.Widget {
+		// Translated actions and uninstall confirmation can leave no space for the name.
+		actions := woxwidget.Wrap{Gap: gap, RunGap: gap, Children: buttons}
+		if measure != nil && woxwidget.MeasureStateless(measure, actions, width).Width+size+props.Theme.Scaled(148) > width {
+			header := catalogDetailHeader(width, height, props.Theme, icon, item.Name, item.Version, item.Author, nil, woxwidget.Container{})
+			return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{header, actions}}
+		}
+		return catalogDetailHeader(width, height, props.Theme, icon, item.Name, item.Version, item.Author, nil, actions)
+	}}
 }
 
-// themeListTrailing builds natural-width metadata beside the theme title.
-func themeListTrailing(props ThemeSettingsProps, item ThemeCatalogItem) woxwidget.Widget {
-	if props.Mode == "store" && item.IsInstalled {
-		icon := props.InstalledIcon
-		if item.Selected {
-			icon = props.InstalledSelectedIcon
+// themeDetailMeta places the website at the trailing edge and lets the memory hint wrap beside it.
+func themeDetailMeta(props ThemeSettingsProps, item ThemeCatalogItem, width float32) woxwidget.Widget {
+	s := props.Theme.Scaled
+	gap := s(woxcomponent.SettingsContentGap)
+	var hint woxwidget.Widget = woxwidget.Container{}
+	if item.ImageTheme && props.ImageMemoryLabel != "" {
+		parts := []woxwidget.Widget{}
+		if props.ImageThemeIcon != nil {
+			parts = append(parts, woxwidget.Image{Source: props.ImageThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain})
 		}
-		return woxwidget.Align{Width: 26, Height: 44, Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Image{Source: icon, Width: 20, Height: 20}}
+		parts = append(parts, woxwidget.Expanded{Child: woxwidget.TextBlock{
+			Value: props.ImageMemoryLabel, MinLineHeight: s(18), Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: props.Theme.Warning,
+		}})
+		hint = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: parts}
 	}
-	if props.Mode != "store" && item.IsSystem {
-		// Keep the System badge on secondary text so a selected row cannot invert it.
-		return woxcomponent.WoxTag(props.SystemLabel, props.Theme.TextSecondary, props.Theme)
+	if strings.TrimSpace(item.URL) == "" || props.OnOpenWebsite == nil {
+		if !item.ImageTheme || props.ImageMemoryLabel == "" {
+			return nil
+		}
+		return hint
 	}
-	return nil
+	website := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID: "theme-website", Label: props.WebsiteLabel, Icon: props.ExternalIcon, IconSize: 13, IconGap: 6,
+		FontSize: woxcomponent.SettingsSecondaryFontSize, Padding: woxwidget.Insets{Left: 6, Right: 4}, Height: s(woxcomponent.SettingsControlHeight),
+		Variant: woxcomponent.ButtonText, OnTap: props.OnOpenWebsite, Theme: props.Theme,
+	})
+	if item.ImageTheme && width < s(250) {
+		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: []woxwidget.Widget{hint, website}}
+	}
+	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{woxwidget.Expanded{Child: hint}, website}}
 }
 
 func themeDetail(props ThemeSettingsProps, width, height float32) woxwidget.Widget {
 	if props.Detail == nil {
 		return themeEmptyState(props, width, height)
 	}
-	theme := *props.Detail
-	const headerHeight = float32(80)
-	innerWidth := max(float32(0), width-40)
-	var website woxwidget.Widget = woxwidget.Container{Width: 104, Height: 32}
-	if strings.TrimSpace(theme.URL) != "" && props.OnOpenWebsite != nil {
-		website = woxwidget.Align{Width: 104, Height: 32, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "theme-website", Label: props.WebsiteLabel, Icon: props.ExternalIcon, IconSize: 13, IconGap: 7,
-			FontSize: 11, Padding: woxwidget.Insets{Left: 6, Right: 4},
-			Variant: woxcomponent.ButtonText, OnTap: props.OnOpenWebsite, Theme: props.Theme,
-		})}
-	}
-	header := woxwidget.Container{Width: width, Height: headerHeight, Padding: woxwidget.Insets{Left: 20, Right: 20}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: innerWidth, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
-				return woxwidget.Clip{Width: size.Width, Height: 40, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-					woxwidget.Flexible{Child: woxwidget.TextBlock{Value: theme.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(20)}, Color: props.Theme.InputText, MaxLines: 1, HardEllipsis: true, ShrinkWrap: true}},
-					woxwidget.Text{Value: theme.Version, Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary},
-				}}}
-			}}},
-			woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: themeActions(props, theme)},
-		}}},
-		woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: themeDetailMeta(props, theme, website)},
-	}}}
-	bodyHeight := max(float32(0), height-headerHeight)
-	preview := func(previewHeight float32) woxwidget.Widget {
-		if props.Mode == "store" {
-			return themeStoreScreenshot(props, theme, width, previewHeight)
-		}
-		return themePreviewTab(props, theme, width, previewHeight)
-	}
-	var body woxwidget.Widget
-	description := strings.TrimSpace(theme.Description)
+	item := *props.Detail
+	const inset = woxcomponent.SettingsCatalogDetailInset
+	innerWidth := max(float32(0), width-2*inset)
+	s := props.Theme.Scaled
+	gap := s(woxcomponent.SettingsContentGap)
+	header := woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset}, Child: themeDetailHeader(props, item, innerWidth)}
 	var details []woxwidget.Widget
-	if description != "" {
-		details = append(details, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: 20, Right: 20, Bottom: 8}, Child: woxwidget.TextBlock{
-			Value: description, Width: innerWidth, MinLineHeight: props.Theme.Scaled(20),
-			Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.TextSecondary,
-		}})
+	if description := strings.TrimSpace(item.Description); description != "" {
+		details = append(details, woxwidget.TextBlock{Value: description, Width: innerWidth, MinLineHeight: s(20), Style: woxui.TextStyle{Size: s(13)}, Color: props.Theme.TextSecondary})
 	}
-	if theme.ImageTheme && props.ImageMemoryLabel != "" {
-		details = append(details, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: 20, Right: 20, Bottom: 8}, Child: woxwidget.TextBlock{
-			Value: props.ImageMemoryLabel, Width: innerWidth, MinLineHeight: props.Theme.Scaled(20),
-			Style: woxui.TextStyle{Size: props.Theme.Scaled(13)}, Color: props.Theme.Warning,
-		}})
+	if meta := themeDetailMeta(props, item, innerWidth); meta != nil {
+		details = append(details, meta)
 	}
+	children := []woxwidget.Widget{header}
 	if len(details) > 0 {
-		// Size the preview to the leftover pane. Giving it the full body height
-		// inside a scroll view made the description overflow and wheel away.
-		body = woxwidget.Flex{Axis: woxwidget.Vertical, Children: append(details,
-			woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
-				return preview(size.Height)
-			}}},
-		)}
-	} else {
-		body = preview(bodyHeight)
+		children = append(children, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset, Top: gap, Bottom: gap}, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: details}})
 	}
-	body = woxwidget.Container{Width: width, Height: bodyHeight, Child: body}
+	// The preview only receives the height remaining after translated metadata and any error.
+	children = append(children, woxwidget.Expanded{Child: woxwidget.LayoutBuilder{Build: func(size woxui.Size) woxwidget.Widget {
+		if props.Mode == "store" {
+			return themeStoreScreenshot(props, item, width, size.Height)
+		}
+		return themePreviewTab(props, item, width, size.Height)
+	}}})
 	if props.Error != "" {
-		body = woxwidget.Stack{Width: width, Height: bodyHeight, Children: []woxwidget.StackChild{
-			{Child: body},
-			{Left: 16, Right: 16, Bottom: 4, AnchorBottom: true, StretchWidth: true, Child: woxwidget.TextBlock{Value: props.Error, Height: 44, MaxLines: 2, Style: woxui.TextStyle{Size: props.Theme.Scaled(11)}, Color: props.Theme.Error}},
-		}}
+		children = append(children, woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset, Bottom: s(4)}, Child: woxwidget.TextBlock{
+			Value: props.Error, Width: innerWidth, MinLineHeight: s(16), Style: woxui.TextStyle{Size: s(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.Error,
+		}})
 	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{header, body}}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Children: children}
 }
 
+// Only the preview inputs participate in reuse while the picker scrolls above it.
+type themePickerPreview struct {
+	width, height float32
+	props         ThemeSettingsProps
+	item          ThemeCatalogItem
+}
+
+// Equal includes asynchronously loaded artwork and both halves of the editor preview.
+func (p themePickerPreview) Equal(other themePickerPreview) bool {
+	a, b := p.props, other.props
+	return p.width == other.width && p.height == other.height &&
+		p.item.ID == other.item.ID && p.item.IsAuto == other.item.IsAuto && p.item.IsSystem == other.item.IsSystem &&
+		p.item.PreviewTheme == other.item.PreviewTheme && p.item.LightPreviewTheme == other.item.LightPreviewTheme && p.item.DarkPreviewTheme == other.item.DarkPreviewTheme &&
+		a.Theme == b.Theme && a.Window == b.Window && a.Wallpaper == b.Wallpaper && a.WallpaperBlurred == b.WallpaperBlurred &&
+		a.PreviewTitle == b.PreviewTitle && a.PreviewOpenLabel == b.PreviewOpenLabel && a.PreviewMoreLabel == b.PreviewMoreLabel &&
+		a.ModifyAutoLabel == b.ModifyAutoLabel && a.AutoEditor.Saving == b.AutoEditor.Saving &&
+		(a.OnAutoEditSlot == nil) == (b.OnAutoEditSlot == nil) && slices.Equal(a.PreviewResults, b.PreviewResults)
+}
+
+// themePreviewTab retains each obscured preview only for the lifetime of the nested picker.
 func themePreviewTab(props ThemeSettingsProps, theme ThemeCatalogItem, width, height float32) woxwidget.Widget {
 	const horizontalPadding = float32(20)
 	const topPadding = float32(12)
@@ -471,7 +518,21 @@ func themePreviewTab(props ThemeSettingsProps, theme ThemeCatalogItem, width, he
 		stageHeight = stageSlotHeight
 		stageWidth = stageHeight * 900 / 620
 	}
-	stage := themePreviewStage(props, theme, stageWidth, stageHeight)
+	var stage woxwidget.Widget
+	if editor := props.AutoEditor; editor != nil && editor.Active && editor.PickerSlot != "" && props.PreviewAccessory == nil {
+		key := woxwidget.Key("theme-picker-catalog-preview")
+		if theme.ID == "" {
+			key = "theme-picker-editor-preview"
+		}
+		stage = woxwidget.Boundary[themePickerPreview]{
+			Key: key, Props: themePickerPreview{width: stageWidth, height: stageHeight, props: props, item: theme},
+			Build: func(p themePickerPreview) woxwidget.Widget {
+				return themePreviewStage(p.props, p.item, p.width, p.height)
+			},
+		}
+	} else {
+		stage = themePreviewStage(props, theme, stageWidth, stageHeight)
+	}
 	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Left: horizontalPadding, Top: topPadding, Right: horizontalPadding, Bottom: bottomPadding}, Child: woxwidget.Flex{
 		Axis: woxwidget.Vertical, Gap: 12, Children: []woxwidget.Widget{
 			woxwidget.Align{Width: stageSlotWidth, Height: stageSlotHeight, Horizontal: 0.5, Child: stage},
@@ -485,14 +546,17 @@ func themePreviewStage(props ThemeSettingsProps, theme ThemeCatalogItem, stageWi
 	stageRadius := 29 * stageWidth / 1440
 	previewWidth := min(float32(780), max(float32(0), stageWidth-previewInset*2))
 	previewHeight := max(float32(0), stageHeight-previewInset*2)
-	preview := themeCatalogPreview(props, theme.PreviewTheme, previewWidth, previewHeight)
+	var preview woxwidget.Widget
 	if theme.IsAuto {
-		preview = themeAutoCatalogPreview(props, theme.LightPreviewTheme, theme.DarkPreviewTheme, previewWidth, previewHeight)
+		auto := themeAutoCatalogPreview(props, theme.LightPreviewTheme, theme.DarkPreviewTheme, previewWidth, previewHeight)
+		preview = auto
 		inEditor := props.AutoEditor != nil && props.AutoEditor.Active
 		onEditorCanvas := inEditor && theme.ID == ""
 		if !theme.IsSystem && props.OnAutoEditSlot != nil && onEditorCanvas == inEditor {
-			preview = themeAutoSlotEditOverlay(props, preview, previewWidth, previewHeight, theme.LightPreviewTheme, theme.DarkPreviewTheme)
+			preview = themeAutoSlotEditOverlay(props, auto, theme.LightPreviewTheme, theme.DarkPreviewTheme)
 		}
+	} else {
+		preview = themeCatalogPreview(props, theme.PreviewTheme, previewWidth, previewHeight)
 	}
 	stageChildren := []woxwidget.StackChild{{Child: woxwidget.Container{Width: stageWidth, Height: stageHeight, Radius: stageRadius, Color: props.Theme.InputBackground}}}
 	if props.Wallpaper != nil {
@@ -522,55 +586,47 @@ func themeCatalogDemoWindow(props ThemeSettingsProps, theme woxcomponent.Theme, 
 	if props.PreviewAccessory != nil {
 		accessory = props.PreviewAccessory(theme.ResultSubtitle)
 	}
+	// The split preview shares its examples. Tint fallback glyphs independently on each side.
+	results := slices.Clone(props.PreviewResults)
+	for i := range results {
+		if results[i].Glyph != "" {
+			results[i].GlyphColor = theme.ResultTitle
+		}
+	}
 	return woxcomponent.LauncherDemoWindow(woxcomponent.LauncherDemoProps{
 		QueryAccessory: accessory,
 		Width:          width, Height: height, Window: props.Window, Backdrop: props.WallpaperBlurred, Background: theme.Background, Theme: theme, Opacity: 1,
-		Query: props.PreviewTitle, Results: themeCatalogDemoResults(props, theme), ShowQuery: true, ShowToolbar: true,
+		Query: props.PreviewTitle, Results: results, ShowQuery: true, ShowToolbar: true,
 		PrimaryAction: props.PreviewOpenLabel, ActionCopy: props.PreviewOpenLabel, ActionMore: props.PreviewMoreLabel,
 		QueryFontSize: props.Theme.Scaled(themeCatalogDemoQueryFontSize), ResultTitleFontSize: props.Theme.Scaled(themeCatalogDemoTitleFontSize), ResultSubtitleFontSize: props.Theme.Scaled(themeCatalogDemoSubtitleFontSize),
 		QueryHeight: themeCatalogDemoQueryHeight, RowHeight: themeCatalogDemoRowHeight, RowGap: themeCatalogDemoRowGap, ToolbarHeight: themeCatalogDemoToolbarHeight,
 	})
 }
 
-// themeCatalogDemoResults maps localized catalog copy onto the shared launcher demo rows.
-func themeCatalogDemoResults(props ThemeSettingsProps, theme woxcomponent.Theme) []woxcomponent.LauncherDemoResult {
-	results := make([]woxcomponent.LauncherDemoResult, 0, len(props.PreviewTexts))
-	for index, title := range props.PreviewTexts {
-		subtitle := ""
-		if index < len(props.PreviewSubtitles) {
-			subtitle = props.PreviewSubtitles[index]
-		}
-		results = append(results, woxcomponent.LauncherDemoResult{
-			Title: title, Subtitle: subtitle, Glyph: "📁", GlyphColor: theme.ResultTitle, Selected: index == 1,
-		})
-	}
-	return results
-}
-
-// themeAutoCatalogPreview splits two real catalog demos side by side so light and dark colors stay faithful.
-func themeAutoCatalogPreview(props ThemeSettingsProps, light, dark woxcomponent.Theme, width, height float32) woxwidget.Widget {
+// themeAutoCatalogPreview cuts two full launcher demos along the same diagonal as the Auto swatch.
+func themeAutoCatalogPreview(props ThemeSettingsProps, light, dark woxcomponent.Theme, width, height float32) woxwidget.Stack {
 	if width <= 0 || height <= 0 {
-		return woxwidget.Container{Width: max(float32(0), width), Height: max(float32(0), height)}
+		return woxwidget.Stack{Width: max(float32(0), width), Height: max(float32(0), height)}
 	}
 	lightWindow := themeCatalogDemoWindow(props, light, width, height)
 	darkWindow := themeCatalogDemoWindow(props, dark, width, height)
 	// The demo shrinks to its result count. Do not extend the seam into the wallpaper.
 	height = min(lightWindow.Height, darkWindow.Height)
 	windowRadius, borderColor, borderWidth := themePreviewWindowChrome(dark, width, height)
-	half := float32(int(width / 2))
-	rightWidth := max(float32(0), width-half)
-	leftHalf := woxwidget.Clip{Width: half, Height: height, OverflowX: true, Child: woxwidget.Align{Width: width, Height: height, Child: lightWindow}}
-	rightHalf := woxwidget.Clip{
-		Width: rightWidth, Height: height, OverflowX: true,
-		Child: woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
-			{Left: -half, Child: woxwidget.Align{Width: width, Height: height, Child: darkWindow}},
-		}},
+	// Shear only the clipping rectangle. Undo the shear inside it so text, images
+	// and chrome keep their original positions on both sides of the diagonal.
+	half := func(window woxwidget.Clip, originX float32) woxwidget.Widget {
+		slope := height / width
+		content := woxwidget.Transform{OriginX: originX, Matrix: woxui.AffineTransform{A: 1, B: slope, D: 1}, Child: window}
+		return woxwidget.Transform{OriginX: originX, Matrix: woxui.AffineTransform{A: 1, B: -slope, D: 1},
+			Child: woxwidget.Clip{Width: width, Height: height, Child: content}}
 	}
-	seam := woxwidget.Container{Width: 1, Height: height, Color: themeAlpha(woxui.Color{R: 255, G: 255, B: 255, A: 255}, 48)}
 	return woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
-		{Child: leftHalf},
-		{Left: half, Child: rightHalf},
-		{Left: half, Child: seam},
+		{Child: half(lightWindow, 0)},
+		{Child: half(darkWindow, 1)},
+		{Child: woxwidget.Painter{Width: width, Height: height, Paint: func(dl *woxui.DisplayList, bounds woxui.Rect) {
+			drawThemeDiagonalLine(dl, bounds, 2)
+		}}},
 		{Child: woxwidget.Container{
 			Width: width, Height: height, Radius: windowRadius, BorderColor: borderColor, BorderWidth: borderWidth,
 		}},
@@ -787,10 +843,10 @@ func themeActions(props ThemeSettingsProps, theme ThemeCatalogItem) []woxwidget.
 			label += "…"
 		}
 		variant := woxcomponent.ButtonSecondary
-		if operation == "install" || operation == "apply" || operation == "upgrade" {
+		if operation == "install" || operation == "upgrade" || (operation == "apply" && !theme.IsUpgradable) {
 			variant = woxcomponent.ButtonPrimary
 		}
-		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: id, Label: label, IntrinsicWidth: true, Height: woxcomponent.SettingsControlHeight, Disabled: busy || disabled, Variant: variant, OnTap: func() {
+		return woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: id, Label: label, IntrinsicWidth: true, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Disabled: busy || disabled, Variant: variant, OnTap: func() {
 			if props.OnOperation != nil {
 				props.OnOperation(operation)
 			}
@@ -810,14 +866,14 @@ func themeActions(props ThemeSettingsProps, theme ThemeCatalogItem) []woxwidget.
 	buttons = append(buttons, button("theme-apply", label, "apply", theme.Active))
 	if theme.IsAuto && !theme.IsSystem && props.OnEditAuto != nil {
 		buttons = append(buttons, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "theme-edit-auto", Label: props.EditAutoLabel, IntrinsicWidth: true, Height: woxcomponent.SettingsControlHeight, Disabled: busy,
+			ID: "theme-edit-auto", Label: props.EditAutoLabel, IntrinsicWidth: true, Height: props.Theme.Scaled(woxcomponent.SettingsControlHeight), Disabled: busy,
 			Variant: woxcomponent.ButtonSecondary, OnTap: props.OnEditAuto, Theme: props.Theme,
 		}))
 	}
 	if !theme.IsSystem {
 		label := props.UninstallLabel
 		if props.UninstallArmed == theme.ID {
-			label = "Confirm " + props.UninstallLabel
+			label = props.ConfirmUninstallLabel
 		}
 		buttons = append(buttons, button("theme-uninstall", label, "uninstall", false))
 	}
@@ -880,7 +936,8 @@ func themeAutoEditorDialog(props ThemeSettingsProps, overlayWidth, overlayHeight
 func themeAutoEditor(props ThemeSettingsProps, width, height float32) woxwidget.Widget {
 	editor := props.AutoEditor
 	const headerHeight = float32(80)
-	innerWidth := max(float32(0), width-40)
+	const inset = woxcomponent.SettingsCatalogDetailInset
+	innerWidth := max(float32(0), width-2*inset)
 	name := woxcomponent.WoxSettingTextField(woxcomponent.TextFieldProps{
 		ID: "theme-auto-name", Label: props.AutoNamePlaceholder, Hint: props.AutoNamePlaceholder, Width: max(float32(0), innerWidth-180),
 		Value: editor.Name.Text, Focused: editor.NameFocused, Window: props.Window, Theme: props.Theme,
@@ -891,7 +948,7 @@ func themeAutoEditor(props ThemeSettingsProps, width, height float32) woxwidget.
 		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-auto-cancel", Label: props.CancelAutoLabel, IntrinsicWidth: true, Disabled: editor.Saving, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnCancelAuto, Theme: props.Theme}),
 		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "theme-auto-save", Label: props.SaveAutoLabel, IntrinsicWidth: true, Disabled: busy, Variant: woxcomponent.ButtonPrimary, OnTap: props.OnSaveAuto, Theme: props.Theme}),
 	}}
-	header := woxwidget.Container{Width: width, Height: headerHeight, Padding: woxwidget.Insets{Left: 20, Right: 20}, Child: woxwidget.Align{Height: headerHeight, Vertical: 0.5, Child: woxwidget.Flex{
+	header := woxwidget.Container{Width: width, Height: headerHeight, Padding: woxwidget.Insets{Left: inset, Right: inset}, Child: woxwidget.Align{Height: headerHeight, Vertical: 0.5, Child: woxwidget.Flex{
 		Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			woxwidget.Expanded{Child: name},
 			actions,
@@ -931,7 +988,9 @@ func themeAutoEditorVariant(props ThemeSettingsProps, id string, light bool) wox
 	return woxcomponent.Theme{Background: woxui.Color{R: 43, G: 43, B: 43, A: 255}, QueryBackground: woxui.Color{R: 61, G: 61, B: 61, A: 255}, QueryText: woxui.Color{R: 255, G: 255, B: 255, A: 255}, ResultTitle: woxui.Color{R: 255, G: 255, B: 255, A: 255}}
 }
 
-func themeAutoSlotEditOverlay(props ThemeSettingsProps, preview woxwidget.Widget, width, height float32, lightTheme, darkTheme woxcomponent.Theme) woxwidget.Widget {
+// Anchor both actions to the rendered launcher, which can be shorter than its wallpaper.
+func themeAutoSlotEditOverlay(props ThemeSettingsProps, preview woxwidget.Stack, lightTheme, darkTheme woxcomponent.Theme) woxwidget.Widget {
+	width, height := preview.Width, preview.Height
 	busy := props.AutoEditor != nil && props.AutoEditor.Saving
 	button := func(id string, horizontal, vertical float32, slot string, previewTheme woxcomponent.Theme) woxwidget.StackChild {
 		return woxwidget.StackChild{Child: woxwidget.Align{Width: width, Height: height, Horizontal: horizontal, Vertical: vertical, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
@@ -986,13 +1045,16 @@ func themeAutoSlotAt(point woxui.Point, size woxui.Size) string {
 }
 
 func themeAutoPickerDialog(props ThemeSettingsProps, overlayWidth, overlayHeight float32) woxwidget.Widget {
-	title := props.PickLightTitle
-	if props.AutoEditor != nil && props.AutoEditor.PickerSlot == "dark" {
-		title = props.PickDarkTitle
+	title, current := props.PickLightTitle, props.AutoEditor.LightThemeID
+	if props.AutoEditor.PickerSlot == "dark" {
+		title, current = props.PickDarkTitle, props.AutoEditor.DarkThemeID
 	}
 	return ThemeAutoPickerView(ThemeAutoPickerProps{
 		OverlayWidth: overlayWidth, OverlayHeight: overlayHeight, Window: props.Window, Theme: props.Theme,
-		Title: title, SearchPlaceholder: props.SearchPlaceholder, CancelLabel: props.CancelAutoLabel,
-		Themes: props.AutoPickerThemes, OnChoose: props.OnAutoPickTheme, OnCancel: props.OnCancelAutoPicker,
+		Title: title, SearchPlaceholder: props.PickerSearchHint, EmptyLabel: props.PickerEmptyLabel, CancelLabel: props.CancelAutoLabel,
+		CurrentID: current, CurrentIcon: props.InstalledIcon, ImageThemeIcon: props.ImageThemeIcon, SystemIcon: props.SystemIcon,
+		OnSystemHover: themeCatalogTooltip(props, props.SystemLabel), OnImageHover: themeCatalogTooltip(props, props.ImageMemoryLabel),
+		OnCurrentHover: themeCatalogTooltip(props, props.PickerCurrentLabel),
+		Themes:         props.AutoPickerThemes, OnChoose: props.OnAutoPickTheme, OnCancel: props.OnCancelAutoPicker,
 	})
 }
