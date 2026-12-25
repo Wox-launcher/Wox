@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -256,7 +258,157 @@ func TestDeduplicationRebuildKeepsSourcesAndRemovesStaleAliases(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached, err := parseAppCacheContent(encoded)
-	if err != nil || len(cached) != 2 || cached[0].launchKey != "" || cached[1].launchKey != "" {
+	if err != nil || len(cached) != 2 || cached[0].launchKey != "" || cached[1].launchKey != "" || cached[0].launchIdentity != "" || cached[1].launchIdentity != "" {
 		t.Fatalf("cache did not preserve source entries independently: %+v, %v", cached, err)
+	}
+}
+
+// TestURLShortcutDeduplication merges identical .url targets across the Desktop and Start Menu.
+func TestURLShortcutDeduplication(t *testing.T) {
+	dir := t.TempDir()
+	writeURL := func(rel, target string) string {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("[InternetShortcut]\nURL="+target+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	startMenu := writeURL("Start/Game.url", "steam://rungameid/960090")
+	desktop := writeURL("Desktop/Game.url", "STEAM://RunGameID/960090")
+	other := writeURL("Desktop/Other.url", "steam://rungameid/427520")
+
+	apps := make([]appInfo, 0, 3)
+	for _, path := range []string{desktop, startMenu, other} {
+		info := appInfo{Name: "Game", Path: path, Type: AppTypeDesktop}
+		populateAppLaunchKey(context.Background(), &info)
+		if info.launchIdentity == "" {
+			t.Fatalf("url shortcut acquired no launch identity: %+v", info)
+		}
+		apps = append(apps, info)
+	}
+	roots := []string{appPathMatchKey(filepath.Join(dir, "Start")), "", appPathMatchKey(filepath.Join(dir, "Desktop")), ""}
+	got := deduplicateWindowsApps(apps, roots)
+	if len(got) != 2 {
+		t.Fatalf("expected one merged Game and one Other, got %+v", got)
+	}
+	for _, info := range got {
+		if info.Path == desktop {
+			t.Fatalf("desktop copy should merge into the Start Menu representative: %+v", got)
+		}
+	}
+}
+
+// TestOpaqueShortcutIdentityDeduplication merges identical shortcut copies the strict
+// reader rejects, while different arguments remain separate launch variants. The
+// identity is exercised against synthetic .lnk headers so elevation/show parsing
+// is covered; the strict/opaque merge sub-case asserts dedup map behavior given the
+// identities populateAppLaunchKey derives for every resolved shortcut.
+func TestOpaqueShortcutIdentityDeduplication(t *testing.T) {
+	writeHeaderShortcut := func(name string, runAs bool, show uint32) string {
+		path := filepath.Join(t.TempDir(), name)
+		header := make([]byte, 128)
+		binary.LittleEndian.PutUint32(header, lnkHeaderSize)
+		if runAs {
+			binary.LittleEndian.PutUint32(header[lnkFlagsOffset:], lnkRunAsUserFlag)
+		}
+		binary.LittleEndian.PutUint32(header[lnkShowOffset:], show)
+		if err := os.WriteFile(path, header, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	plain := writeHeaderShortcut("plain.lnk", false, 1)
+	elevated := writeHeaderShortcut("elevated.lnk", true, 1)
+	maximized := writeHeaderShortcut("maximized.lnk", false, 3)
+	launch := shortcutLaunchInfo{targetPath: `C:\Apps\Editor.exe`, workingDirectory: `C:\Apps`}
+	identity := shortcutLaunchIdentity(plain, launch)
+	if identity == "" {
+		t.Fatal("expected a launch identity for the shortcut")
+	}
+	if again := shortcutLaunchIdentity(plain, launch); again != identity {
+		t.Fatalf("identical launch produced different identities: %q vs %q", again, identity)
+	}
+	if shortcutLaunchIdentity(elevated, launch) == identity {
+		t.Fatal("elevated shortcut merged with the plain launch")
+	}
+	if shortcutLaunchIdentity(maximized, launch) == identity {
+		t.Fatal("maximized-window shortcut merged with the normal launch")
+	}
+	otherDir := launch
+	otherDir.workingDirectory = `C:\Elsewhere`
+	if shortcutLaunchIdentity(plain, otherDir) == identity {
+		t.Fatal("different working directory merged with the plain launch")
+	}
+	casedArgs := launch
+	casedArgs.arguments = "--Profile=Work"
+	lowerCasedArgs := launch
+	lowerCasedArgs.arguments = "--profile=work"
+	if shortcutLaunchIdentity(plain, casedArgs) == shortcutLaunchIdentity(plain, lowerCasedArgs) {
+		t.Fatal("argument casing was folded into one identity")
+	}
+	lowerTarget := launch
+	lowerTarget.targetPath = `c:\apps\editor.EXE`
+	if shortcutLaunchIdentity(plain, lowerTarget) != identity {
+		t.Fatal("target casing split identical launches")
+	}
+	if got := shortcutLaunchIdentity(filepath.Join(t.TempDir(), "missing.lnk"), launch); got != "" {
+		t.Fatalf("unreadable header must fail closed, got %q", got)
+	}
+	incomplete := launch
+	incomplete.incomplete = true
+	if got := shortcutLaunchIdentity(plain, incomplete); got != "" {
+		t.Fatalf("incomplete launch read must fail closed, got %q", got)
+	}
+
+	profileLaunch := launch
+	profileLaunch.arguments = "--profile=Work"
+	apps := []appInfo{
+		{Name: "Desktop copy", Path: `C:\User\Desktop\Editor.lnk`, Type: AppTypeDesktop, launchIdentity: identity},
+		{Name: "Start copy", Path: `C:\User\Start\Editor.lnk`, Type: AppTypeDesktop, launchIdentity: identity},
+		{Name: "Profile", Path: `C:\User\Start\Profile.lnk`, Type: AppTypeDesktop, launchIdentity: shortcutLaunchIdentity(plain, profileLaunch)},
+	}
+	roots := []string{`c:\user\start`, `c:\common\start`, `c:\user\desktop`, `c:\public\desktop`}
+	got := deduplicateWindowsApps(apps, roots)
+	if len(got) != 2 {
+		t.Fatalf("expected merged copies plus the profile variant, got %+v", got)
+	}
+	if got[0].Name != "Start copy" || !slices.Contains(got[0].SearchableNames, "Desktop copy") {
+		t.Fatalf("wrong representative or lost alias: %+v", got[0])
+	}
+
+	// A copy the strict reader accepts and an opaque copy of the same launch still merge.
+	strict := appInfo{Name: "Strict", Path: `C:\User\Start\Editor.lnk`, Type: AppTypeDesktop, launchKey: "strict", launchIdentity: identity}
+	opaque := appInfo{Name: "Opaque", Path: `C:\User\Desktop\Editor.lnk`, Type: AppTypeDesktop, launchIdentity: identity}
+	if merged := deduplicateWindowsApps([]appInfo{opaque, strict}, roots); len(merged) != 1 {
+		t.Fatalf("strict and opaque copies should merge by launch identity: %+v", merged)
+	}
+}
+
+// TestURLShortcutNormalization covers scheme/host casing, case-sensitive paths,
+// the fail-closed fallback, and duplicate URL keys (last wins, as launched).
+func TestURLShortcutNormalization(t *testing.T) {
+	if got, want := normalizeURLShortcutTarget("STEAM://RunGameID/960090"), "steam://rungameid/960090"; got != want {
+		t.Fatalf("scheme/host casing: got %q want %q", got, want)
+	}
+	if normalizeURLShortcutTarget("http://Example.com/Path") == normalizeURLShortcutTarget("http://example.com/path") {
+		t.Fatal("case-sensitive paths folded together")
+	}
+	if got := normalizeURLShortcutTarget("steam://rungameid/AB%zz"); got != "steam://rungameid/AB%zz" {
+		t.Fatalf("malformed URL must stay unchanged, got %q", got)
+	}
+	if got := normalizeURLShortcutTarget("Example.com/Path"); got != "Example.com/Path" {
+		t.Fatalf("scheme-less URL must stay unchanged, got %q", got)
+	}
+
+	path := filepath.Join(t.TempDir(), "dup.url")
+	content := "[InternetShortcut]\nURL=steam://rungameid/111\nURL = steam://rungameid/222 \n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := urlShortcutLaunchIdentity(path), "url:steam://rungameid/222"; got != want {
+		t.Fatalf("duplicate URL keys: got %q want %q", got, want)
 	}
 }

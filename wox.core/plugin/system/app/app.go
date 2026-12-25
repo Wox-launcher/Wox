@@ -91,6 +91,9 @@ type appInfo struct {
 	launchKey string
 	// Used only to prefer an original shortcut over its bare executable in search results.
 	shortcutTarget string
+	// Permissive duplicate identity (shortcut target+arguments+folder, or .url target) for
+	// copies the strict launchKey cannot describe. Display deduplication only, never persisted.
+	launchIdentity string
 	// Derived when rebuilding query entries; filtering must not query the shell while typing.
 	launchpadHidden bool
 	// Hidden for the active desktop environment (e.g. Linux OnlyShowIn/NotShowIn).
@@ -110,6 +113,7 @@ func (info appInfo) equals(other appInfo) bool {
 	return info.Name == other.Name &&
 		info.launchKey == other.launchKey &&
 		info.shortcutTarget == other.shortcutTarget &&
+		info.launchIdentity == other.launchIdentity &&
 		info.launchpadHidden == other.launchpadHidden &&
 		info.desktopHidden == other.desktopHidden &&
 		slices.Equal(info.SearchableNames, other.SearchableNames) &&
