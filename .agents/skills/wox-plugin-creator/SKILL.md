@@ -23,7 +23,7 @@ description: Create, scaffold, implement, and package Wox plugins (nodejs, pytho
 - For Node.js and Python, the scaffold clones the official template repos and replaces placeholders like `{{.ID}}`, `{{.Name}}`, `{{.Description}}`, `{{.TriggerKeywordsJSON}}`, `{{.Author}}`.
 - Before starting work in a new SDK plugin project, run `make init` in the project root when the project has not been initialized yet.
 - Script plugins are **single-file** plugins. Prefer filenames like `Wox.Plugin.Script.<Name>.<ext>` (e.g., `Wox.Plugin.Script.Memos.py`).
-- For script plugins, the scaffold copies Wox script templates from `~/.wox/ai/skills/wox-plugin-creator/assets/script_plugin_templates/` and fills metadata placeholders.
+- For script plugins, the scaffold copies Wox script templates from `assets/script_plugin_templates/` and fills metadata placeholders.
 - Prefer standard library features; avoid third-party dependencies unless absolutely necessary.
 - For SDK usage and API details, read `references/sdk_nodejs.md` or `references/sdk_python.md`.
 - For `plugin.json`, `SettingDefinitions`, `QueryRequirements`, validators, dynamic settings, and feature flags, read `references/plugin_json_schema.md` first.
@@ -35,9 +35,11 @@ description: Create, scaffold, implement, and package Wox plugins (nodejs, pytho
 
 ### 2) Author result and action icons
 
-- Read `references/icons.md` for icon selection, inline SVG patterns, and placement rules.
-- When the requested icon semantics already match a bundled generic icon under `assets/iconify/`, prefer reusing that local reference before searching for a new one.
-- Use `scripts/search_iconify.py` to search Iconify collections and fetch ready-to-inline SVG constants for `icons.ts` or `icons.py`.
+- Before adding or revising actions, read [icons.md](references/icons.md). Review every action visible together, including form, restored, updated and cross-plugin actions. Choose a distinct glyph for each different target. A translation plugin uses plain Copy for the translation and Copy Original (back arrow) for the source. Copy Path and Copy Name use `/` and `T`.
+- Use the [bundled verbs](references/icons.md#bundled-action-verbs) first. Run `python3 scripts/search_iconify.py action copy copy-original paste popup update --format rust` offline, or choose `js`, `ts`, `py` or `raw`. Execute uses the lightning glyph. Keep the leading verb monochrome. Wox adds the consumer logo at the right of cross-plugin actions.
+- Match custom actions to the 24-unit grid, 1.8-unit rounded stroke and `var(--wox-theme-icon-color)`. Wox centers the 20-unit glyph in a 22-unit slot at default density. Leave scaling and padding to Wox.
+- Verify the complete Action Panel in light and dark themes, with both normal and selected rows. Check duplicate glyphs, small internal marks and adjacent system actions. Keep shortcuts, action order and default behavior stable during a visual update.
+- Legacy script actions accept the inline string `svg:<svg ...>...</svg>` in their `icon` field. Follow the local JavaScript and Python examples in `assets/script_plugin_templates/`.
 
 ### 3) Package and submit plugin
 

@@ -23,6 +23,10 @@ def detect_repo_root() -> Path:
 
 
 def get_skill_templates_dir() -> Path:
+    bundled = Path(__file__).resolve().parents[1] / "assets" / "script_plugin_templates"
+    if bundled.is_dir():
+        return bundled
+
     home_dir = Path.home()
     skills_dir = (
         home_dir

@@ -62,11 +62,11 @@ Actions:
 
 Built-in Actions (handled automatically by Wox, no need to implement in action):
 - copy-to-clipboard: Copy text to clipboard
-  Usage: {"id": "copy-to-clipboard", "text": "text to copy"}
+  Usage: {"icon": ACTION_COPY, "id": "copy-to-clipboard", "text": "text to copy"}
 - open-url: Open URL in browser
   Usage: {"id": "open-url", "url": "https://example.com"}
 - open-directory: Open directory in file manager
-  Usage: {"id": "open-directory", "path": "/path/to/directory"}
+  Usage: {"icon": ACTION_FOLDER, "id": "open-directory", "path": "/path/to/directory"}
 - notify: Show notification
   Usage: {"id": "notify", "message": "notification message"}
 
@@ -220,7 +220,7 @@ class WoxPluginBase:
                 "subtitle": "This is a default result. Override the query method in your plugin class.",
                 "score": 100,
                 "actions": [
-                    {"name": "Copy", "id": "copy-to-clipboard", "text": "Hello Wox!"}
+                    {"name": "Copy", "icon": ACTION_COPY, "id": "copy-to-clipboard", "text": "Hello Wox!"}
                 ],
             }
         ]
@@ -322,6 +322,11 @@ class WoxPluginBase:
         return 0
 
 
+ACTION_COPY = 'svg:<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>'
+ACTION_FOLDER = 'svg:<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+ACTION_EXECUTE = 'svg:<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4.5 13.5h5.5L9 22l10-13h-6z"/></svg>'
+
+
 class MyPlugin(WoxPluginBase):
     def query(
         self, raw_query: str, trigger_keyword: str, command: str, search: str
@@ -338,7 +343,7 @@ class MyPlugin(WoxPluginBase):
                 "subtitle": "Click to copy the query to clipboard",
                 "score": 100,
                 "actions": [
-                    {"name": "Copy", "id": "copy-to-clipboard", "text": search}
+                    {"name": "Copy", "icon": ACTION_COPY, "id": "copy-to-clipboard", "text": search}
                 ],
             },
             {
@@ -347,15 +352,15 @@ class MyPlugin(WoxPluginBase):
                 "subtitle": "Right-click to see multiple actions",
                 "score": 90,
                 "actions": [
-                    {"name": "Copy", "id": "copy-to-clipboard", "text": "Copied text"},
+                    {"name": "Copy", "icon": ACTION_COPY, "id": "copy-to-clipboard", "text": "Copied text"},
                     {
                         "name": "Open Directory",
-                        "id": "open-directory",
+                        "icon": ACTION_FOLDER, "id": "open-directory",
                         "path": os.environ.get("WOX_DIRECTORY_USER_SCRIPT_PLUGINS", ""),
                     },
                     {
                         "name": "Custom Action",
-                        "id": "custom-action",
+                        "icon": ACTION_EXECUTE, "id": "custom-action",
                         "data": {"key": "value"},
                     },
                 ],
@@ -368,7 +373,7 @@ class MyPlugin(WoxPluginBase):
                 "actions": [
                     {
                         "name": "Copy API Key",
-                        "id": "copy-to-clipboard",
+                        "icon": ACTION_COPY, "id": "copy-to-clipboard",
                         "text": f"API Key: {api_key if api_key else 'Not configured'}",
                     }
                 ],

@@ -5,9 +5,18 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 API_BASE = "https://api.iconify.design"
+WOX_THEME_ICON_COLOR = "var(--wox-theme-icon-color)"
+ACTION_ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "iconify" / "action"
+
+
+def apply_wox_theme_variable(svg: str) -> str:
+    # Iconify monotone outlines use currentColor. The Action Panel only tints
+    # SVGs that contain the Wox theme variable, so rewrite it on fetch.
+    return svg.replace("currentColor", WOX_THEME_ICON_COLOR)
 
 
 def http_get_json(url: str) -> dict:
@@ -132,17 +141,31 @@ def search_icons(args: argparse.Namespace) -> int:
 def wrap_svg(svg: str, output_format: str, const_name: str) -> str:
     if output_format == "raw":
         return svg
-    if output_format == "ts":
+    if output_format == "rust":
+        return f'pub const {const_name}: &str = r#"{svg}"#;\n'
+    if output_format in ("js", "ts"):
         escaped = svg.replace("`", "\\`")
-        return f"export const {const_name} = `{escaped}`;\n"
+        prefix = "export " if output_format == "ts" else ""
+        return f"{prefix}const {const_name} = `{escaped}`;\n"
     if output_format == "py":
         escaped = svg.replace('"""', '\\"""')
         return f'{const_name} = """{escaped}"""\n'
     raise SystemExit(f"Unsupported format: {output_format}")
 
 
+def bundled_actions(args: argparse.Namespace) -> int:
+    """Emit local Wox verbs without fetching or transforming their SVG geometry."""
+    for verb in args.verbs:
+        svg = (ACTION_ICON_DIR / f"{verb}.svg").read_text(encoding="utf-8").strip()
+        name = "ACTION_" + verb.upper().replace("-", "_") + "_SVG"
+        print(wrap_svg(svg, args.format, name).rstrip())
+    return 0
+
+
 def fetch_icon(args: argparse.Namespace) -> int:
     svg = http_get_text(build_svg_url(args.icon, args.height, args.color))
+    if args.wox_theme:
+        svg = apply_wox_theme_variable(svg)
     content = wrap_svg(svg, args.format, args.const_name)
 
     if args.out:
@@ -155,8 +178,17 @@ def fetch_icon(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Search and fetch Iconify SVG icons")
+    parser = argparse.ArgumentParser(description="Use bundled Wox actions or search Iconify")
     subparsers = parser.add_subparsers(dest="command", required=True)
+
+    action_parser = subparsers.add_parser("action", help="Print bundled Wox action SVGs offline")
+    action_parser.add_argument(
+        "verbs", nargs="+", choices=sorted(path.stem for path in ACTION_ICON_DIR.glob("*.svg"))
+    )
+    action_parser.add_argument(
+        "--format", choices=["raw", "rust", "js", "ts", "py"], default="raw"
+    )
+    action_parser.set_defaults(func=bundled_actions)
 
     search_parser = subparsers.add_parser("search", help="Search icons by keyword")
     search_parser.add_argument("query", help="Search keyword")
@@ -204,6 +236,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     fetch_parser.add_argument(
         "--out", default="", help="Write output to a file instead of stdout"
+    )
+    fetch_parser.add_argument(
+        "--wox-theme",
+        dest="wox_theme",
+        action="store_true",
+        default=True,
+        help="Rewrite currentColor to var(--wox-theme-icon-color) (default)",
+    )
+    fetch_parser.add_argument(
+        "--no-wox-theme",
+        dest="wox_theme",
+        action="store_false",
+        help="Keep fetched paints unchanged, for colorful result icons",
     )
     fetch_parser.set_defaults(func=fetch_icon)
 
