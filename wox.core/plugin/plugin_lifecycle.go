@@ -21,12 +21,13 @@ import (
 // Query scheduling and UI routing remain outside this owner. Locks stay with the
 // operations they protect; releasePresentation clears plugin-owned UI messages and callbacks.
 type pluginLifecycle struct {
-	refreshWidgets func()
-	stopCtx        context.Context
-	cancelStop     context.CancelFunc
-	stopping       atomic.Bool
-	resultActions  *util.HashMap[*Instance, []*registeredResultAction]
-	instances      []*Instance
+	periodicWake  chan struct{}
+	periodicDone  chan struct{}
+	stopCtx       context.Context
+	cancelStop    context.CancelFunc
+	stopping      atomic.Bool
+	resultActions *util.HashMap[*Instance, []*registeredResultAction]
+	instances     []*Instance
 	// Offline transitions wait for in-flight loads before suspending instances.
 	offlineLifecycle         sync.RWMutex
 	instancesMu              sync.RWMutex
@@ -39,13 +40,13 @@ type pluginLifecycle struct {
 	singleFilePluginWatch    *util.DirectoryWatch
 	singleFileReloadTimers   *util.HashMap[string, *time.Timer]
 	// Manual recovery and watchdog restarts share this lock and backoff state.
-	hostRestartMu         sync.Mutex
-	hostWatchdogStates    map[string]*hostWatchdogState
-	hostWatchdogStop      chan struct{}
-	hostWatchdogDone      chan struct{}
-	hostWatchdogLifecycle sync.Mutex
-	hostWatchdogStarted   bool
-	hostWatchdogWake      chan struct{}
+	hostRestartMu       sync.Mutex
+	hostWatchdogStates  map[string]*hostWatchdogState
+	hostWatchdogStop    chan struct{}
+	hostWatchdogDone    chan struct{}
+	monitorLifecycle    sync.Mutex
+	hostWatchdogStarted bool
+	hostWatchdogWake    chan struct{}
 	// Startup, store installs and reloads of the same ID must not publish duplicates.
 	pluginLoadLocks              sync.Map
 	runtimeTriggerRegistrationMu sync.Mutex
@@ -59,6 +60,7 @@ type pluginLifecycle struct {
 func newPluginLifecycle() pluginLifecycle {
 	ctx, cancel := context.WithCancel(context.Background())
 	return pluginLifecycle{
+		periodicWake:           make(chan struct{}, 1),
 		stopCtx:                ctx,
 		cancelStop:             cancel,
 		resultActions:          util.NewHashMap[*Instance, []*registeredResultAction](),
@@ -86,6 +88,9 @@ func (l *pluginLifecycle) Stop(ctx context.Context) {
 		l.alarms.Stop()
 	}
 	l.stopHostWatchdog()
+	if l.periodicDone != nil {
+		<-l.periodicDone
+	}
 	l.offlineLifecycle.Lock()
 	defer l.offlineLifecycle.Unlock()
 
@@ -141,6 +146,7 @@ func (l *pluginLifecycle) appendPluginInstance(instance *Instance) bool {
 		}
 	}
 	l.instances = append(l.instances, instance)
+	l.wakePeriodic()
 	if l.alarms != nil {
 		l.alarms.Wake()
 	}
@@ -171,6 +177,7 @@ func (l *pluginLifecycle) removePluginInstances(shouldRemove func(*Instance) boo
 		}
 	}
 	l.instances = remaining
+	l.wakePeriodic()
 }
 
 func (l *pluginLifecycle) ReloadPlugin(ctx context.Context, metadata Metadata) error {
@@ -326,6 +333,7 @@ func (l *pluginLifecycle) DisablePlugin(ctx context.Context, pluginId string) er
 	if err := pluginInstance.Setting.Disabled.Set(true); err != nil {
 		return err
 	}
+	defer l.wakePeriodic()
 	l.deactivatePluginLocked(ctx, pluginInstance)
 	pluginInstance.setRuntimeTriggerKeywords(nil)
 	return nil
@@ -355,6 +363,7 @@ func (l *pluginLifecycle) EnablePlugin(ctx context.Context, pluginId string) err
 	if err := pluginInstance.Setting.Disabled.Set(false); err != nil {
 		return err
 	}
+	defer l.wakePeriodic()
 	if pluginInstance.process != nil {
 		pluginInstance.process.manualStop.Store(false)
 		pluginInstance.process.suspended.Store(false)

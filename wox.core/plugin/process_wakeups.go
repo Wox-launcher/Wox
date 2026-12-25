@@ -69,17 +69,29 @@ func (m *Manager) ProcessWakeups(ctx context.Context, instances []*Instance) map
 	return runs
 }
 
-// Before the first watchdog tick, an approved schedule is one full interval away.
+// Before the first planning pass, an approved schedule is one full interval away.
 func (i *Instance) nextScheduledRun(now time.Time) time.Time {
+	return i.scheduledDeadline(now, false)
+}
+
+// Only the planner arms the first slot. Inspecting deadlines must not start a clock.
+func (i *Instance) scheduledDeadline(now time.Time, arm bool) time.Time {
 	d := i.Metadata.Lifecycle
-	if d == nil || d.Mode != LifecycleScheduled || !processPermissionAllowed(i.process.scheduledPermission) {
+	if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds <= 0 {
 		return time.Time{}
 	}
 	p := i.process
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !processPermissionAllowed(p.scheduledPermission) {
+		return time.Time{}
+	}
 	if p.nextRun.IsZero() {
-		return now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+		at := now.Add(time.Duration(d.IntervalSeconds) * time.Second)
+		if arm {
+			p.nextRun = at
+		}
+		return at
 	}
 	return p.nextRun
 }

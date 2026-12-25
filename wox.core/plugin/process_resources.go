@@ -436,6 +436,7 @@ func (i *Instance) ProcessStatus() *ProcessSnapshot {
 
 // ControlProcess serializes user controls with watchdog recovery and idle exit.
 func (m *Manager) ControlProcess(ctx context.Context, id string, restart bool) error {
+	defer m.lifecycle.wakePeriodic()
 	i := m.GetPluginInstanceById(id)
 	if i == nil || i.process == nil {
 		return fmt.Errorf("no external process for %s", id)
@@ -581,16 +582,11 @@ func (l *pluginLifecycle) applyProcessPermission(ctx context.Context, i *Instanc
 	p.mu.Lock()
 	if key == PermissionScheduled && allow && i.Metadata.Lifecycle != nil && i.Metadata.Lifecycle.Mode == LifecycleScheduled && i.Metadata.Lifecycle.IntervalSeconds > 0 {
 		p.nextRun = time.Now().Add(time.Duration(i.Metadata.Lifecycle.IntervalSeconds) * time.Second)
-	} else {
+	} else if key != PermissionBackground {
 		p.nextRun = time.Time{}
 	}
 	p.mu.Unlock()
-	if key == PermissionScheduled {
-		select {
-		case l.hostWatchdogWake <- struct{}{}:
-		default:
-		}
-	}
+	l.wakePeriodic()
 	if i.IsOfflineSuspended() {
 		return nil
 	}

@@ -37,9 +37,9 @@ type hostWatchdogState struct {
 
 // startHostWatchdog schedules health, idle and resource checks for installed plugins.
 func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
-	l.hostWatchdogLifecycle.Lock()
+	l.monitorLifecycle.Lock()
 	if l.hostWatchdogStarted {
-		l.hostWatchdogLifecycle.Unlock()
+		l.monitorLifecycle.Unlock()
 		return
 	}
 	if l.hostWatchdogStop == nil {
@@ -49,112 +49,29 @@ func (l *pluginLifecycle) startHostWatchdog(ctx context.Context) {
 		l.hostWatchdogDone = make(chan struct{})
 	}
 	l.hostWatchdogStarted = true
-	l.hostWatchdogLifecycle.Unlock()
+	l.monitorLifecycle.Unlock()
 
 	util.Go(ctx, "start host watchdog", func() {
 		defer close(l.hostWatchdogDone)
 		logger.Info(ctx, "start host watchdog")
 		ticker := time.NewTicker(hostWatchdogCheckInterval)
 		defer ticker.Stop()
-		var fastTimer *time.Timer
-		var fastCh <-chan time.Time
-		resetFastTimer := func() {
-			interval := l.fastScheduleInterval()
-			if fastTimer != nil {
-				if !fastTimer.Stop() {
-					select {
-					case <-fastTimer.C:
-					default:
-					}
-				}
-				fastTimer = nil
-				fastCh = nil
-			}
-			if interval > 0 {
-				fastTimer = time.NewTimer(interval)
-				fastCh = fastTimer.C
-			}
-		}
-		defer func() {
-			if fastTimer != nil {
-				fastTimer.Stop()
-			}
-		}()
-		resetFastTimer()
 		for {
 			select {
 			case <-l.hostWatchdogStop:
 				logger.Info(ctx, "host watchdog stopped")
 				return
 			case <-ticker.C:
-				if l.refreshWidgets != nil {
-					l.refreshWidgets()
-				}
-				l.checkHostsHealth(util.NewTraceContext())
-				resetFastTimer()
 			case <-l.hostWatchdogWake:
-				l.checkHostsHealth(util.NewTraceContext())
-				resetFastTimer()
-			case <-fastCh:
-				l.runDueScheduledPlugins(util.NewTraceContext())
-				resetFastTimer()
 			}
+			l.checkHostsHealth(util.NewTraceContext())
 		}
 	})
 }
 
-// fastScheduleInterval returns the shortest interval (<5s) among enabled, approved scheduled plugins, or 0 if none.
-func (l *pluginLifecycle) fastScheduleInterval() time.Duration {
-	var shortest time.Duration
-	for _, i := range l.pluginInstancesSnapshot() {
-		if i.process == nil || pluginInstanceDisabled(i) || i.IsOfflineSuspended() {
-			continue
-		}
-		d := i.Metadata.Lifecycle
-		if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds < 1 || time.Duration(d.IntervalSeconds)*time.Second >= hostWatchdogCheckInterval {
-			continue
-		}
-		if !processPermissionAllowed(i.process.scheduledPermission) {
-			continue
-		}
-		interval := time.Duration(d.IntervalSeconds) * time.Second
-		if shortest == 0 || interval < shortest {
-			shortest = interval
-		}
-	}
-	return shortest
-}
-
-// runDueScheduledPlugins fires sub-5s scheduled plugins without running full health/resource reconciliation.
-func (l *pluginLifecycle) runDueScheduledPlugins(ctx context.Context) {
-	if l.stopping.Load() {
-		return
-	}
-	now := time.Now()
-	l.offlineLifecycle.RLock()
-	defer l.offlineLifecycle.RUnlock()
-	if l.stopping.Load() {
-		return
-	}
-	for _, i := range l.pluginInstancesSnapshot() {
-		if i.process == nil || pluginInstanceDisabled(i) || i.IsOfflineSuspended() {
-			continue
-		}
-		d := i.Metadata.Lifecycle
-		if d == nil || d.Mode != LifecycleScheduled || d.IntervalSeconds < 1 || time.Duration(d.IntervalSeconds)*time.Second >= hostWatchdogCheckInterval {
-			continue
-		}
-		p := i.process
-		p.transition.Lock()
-		if l.GetPluginInstanceById(i.Metadata.Id) == i {
-			l.triggerScheduledLocked(ctx, i, now)
-		}
-		p.transition.Unlock()
-	}
-}
-
 // CheckHostsAfterWake coalesces resume checks into the existing watchdog loop.
 func (m *Manager) CheckHostsAfterWake() {
+	m.lifecycle.wakePeriodic()
 	select {
 	case m.lifecycle.hostWatchdogWake <- struct{}{}:
 	default:
@@ -167,9 +84,9 @@ func (m *Manager) CheckHostsAfterWake() {
 // stopHostWatchdog stops the health monitor so Wox shutdown does not try to
 // restart hosts that pluginLifecycle.Stop is intentionally tearing down.
 func (l *pluginLifecycle) stopHostWatchdog() {
-	l.hostWatchdogLifecycle.Lock()
+	l.monitorLifecycle.Lock()
 	if !l.hostWatchdogStarted {
-		l.hostWatchdogLifecycle.Unlock()
+		l.monitorLifecycle.Unlock()
 		return
 	}
 	select {
@@ -178,7 +95,7 @@ func (l *pluginLifecycle) stopHostWatchdog() {
 		close(l.hostWatchdogStop)
 	}
 	done := l.hostWatchdogDone
-	l.hostWatchdogLifecycle.Unlock()
+	l.monitorLifecycle.Unlock()
 	<-done
 }
 

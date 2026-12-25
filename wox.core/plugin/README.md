@@ -54,6 +54,34 @@ preserves the public entry points and keeps UI refreshes in the coordinator.
   or job and exposes snapshots and manual controls to the Plugin Processes settings page (`Settings > Plugins > Plugin Processes`), while per-plugin permissions remain in `Installed Plugins`.
 - `offline.go` suspends external processes while preserving installed metadata and grants.
 
+### Periodic plugin work
+
+`periodic.go` uses one resettable timer for Scheduled handlers and periodic
+homepage and desktop widgets. The watchdog still checks health, resources
+and idle expiry. Alarms keep their independent durable scheduler.
+
+- An authorized Scheduled handler keeps its exact clock. Regular widgets
+  whose periods divide or are multiples of that interval join its slots.
+  Otherwise, the shortest compatible active widget interval sets the clock. Only delay
+  a normal refresh, by at most half its period or 30 seconds per correction,
+  whichever is smaller. A successful refresh anchors the next period at the
+  corrected slot. Do not move retries, initial loads or explicit requests.
+- After alignment, `scheduler` intersects same-owner deadlines. Regular
+  homepage refreshes have up to 1 second of dispatch slack when visible
+  or 5 seconds in the background. Desktop cards have 2 seconds. A stable
+  per-owner offset spreads unrelated work. Recent queries can defer
+  flexible work for 250 ms within that same window.
+- Only one periodic batch per plugin can run. Admit up to two owners when
+  hidden and one while visible. Busy slots can delay dispatch. Replan on
+  completion, visibility, permission and layout changes, and system wake.
+- Recheck grants before dispatch. Run Scheduled first, then request due
+  snapshots separately per surface under a shared activity pin. Hiding the
+  launcher cannot cancel the desktop request. Each surface retains its own
+  timeout, revision and refresh reason. Manual and resize events bypass the
+  periodic queue. Initial loads and retries have no alignment delay.
+- Advance from planned slots and skip missed periods. Keep snapshot timestamps
+  factual and in-memory scheduling state separate from saved widget layouts.
+
 ### WASM upgrades and alarms
 
 Core loads persisted alarms before starting asynchronous discovery. Registering

@@ -15,6 +15,7 @@ import (
 	"wox/cloudsync"
 	"wox/common"
 	"wox/common/widget"
+	"wox/plugin/scheduler"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -67,6 +68,8 @@ const (
 )
 
 type widgetAttempt struct {
+	// The periodic clock is independent of snapshot delivery and network latency.
+	periodicAt     time.Time
 	lastError      string
 	pendingManual  bool
 	pendingResize  bool
@@ -76,11 +79,18 @@ type widgetAttempt struct {
 	failures       int
 }
 type widgetJob struct {
+	slot        time.Time
 	instance    widget.Instance
 	declaration widget.Declaration
 	surface     widgetSurface
 	revision    uint64
 }
+type widgetRefresh struct {
+	parent context.Context
+	key    widgetBatchKey
+	jobs   []widgetJob
+}
+
 type widgetBatchKey struct {
 	inst    *Instance
 	surface widgetSurface
@@ -319,6 +329,7 @@ func (h *Widgets) declaration(c widget.Instance) (*Instance, widget.Declaration,
 // Edit applies a layout mutation to the newest saved snapshots. Structural and configuration
 // changes invalidate outstanding requests so old settings can never overwrite a newer card.
 func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
+	defer h.manager.lifecycle.wakePeriodic()
 	// Remote apply takes the sync lock before the widget lock. Release both
 	// before dispatching observers, which may call back into settings.
 	var oldLayout, l widget.Layout
@@ -411,6 +422,7 @@ func (h *Widgets) Edit(edit func(*widget.Layout) error) error {
 // EditDesktop applies a desktop layout mutation against the latest stored layout.
 // Position, layer, lock, and auto-page edits stay presentation-only and never cancel or trigger RPCs.
 func (h *Widgets) EditDesktop(edit func(*widget.DesktopLayout) error) error {
+	defer h.manager.lifecycle.wakePeriodic()
 	if h.desktopStore == nil {
 		return errors.New("desktop widgets store is unavailable")
 	}
@@ -559,6 +571,9 @@ func (h *Widgets) invalidateDesktopRequestsLocked() {
 // ObserveDesktop registers the desktop widget host callback independently of the launcher homepage.
 func (h *Widgets) ObserveDesktop(changed func()) {
 	h.mu.Lock()
+	if (changed != nil) != (h.desktopChanged != nil) {
+		defer h.manager.lifecycle.wakePeriodic()
+	}
 	opened := changed != nil && h.desktopChanged == nil && h.DesktopLayout().Enabled
 	if changed == nil && h.desktopChanged != nil {
 		h.invalidateDesktopRequestsLocked()
@@ -573,6 +588,9 @@ func (h *Widgets) ObserveDesktop(changed func()) {
 // Observe records when the primary launcher actually presents the homepage.
 func (h *Widgets) Observe(visible bool, changed func()) {
 	h.mu.Lock()
+	if visible != h.visible {
+		defer h.manager.lifecycle.wakePeriodic()
+	}
 	opened := visible && !h.visible && h.previewChanged == nil
 	if !visible && h.visible && h.previewChanged == nil {
 		h.invalidateRequestsLocked()
@@ -589,6 +607,9 @@ func (h *Widgets) Observe(visible bool, changed func()) {
 // including when the user has turned off the homepage strip.
 func (h *Widgets) ObservePreview(changed func()) {
 	h.mu.Lock()
+	if (changed != nil) != (h.previewChanged != nil) {
+		defer h.manager.lifecycle.wakePeriodic()
+	}
 	opened := changed != nil && h.previewChanged == nil && (!h.visible || !h.Layout().Enabled)
 	if changed == nil && h.previewChanged != nil && (!h.visible || !h.Layout().Enabled) {
 		h.invalidateRequestsLocked()
@@ -629,54 +650,158 @@ func (a widgetAttempt) refreshDeadline(c widget.Instance, intervalSeconds int, r
 		return time.Time{}, false
 	}
 	at := a.next
-	if due := c.UpdatedAt.Add(time.Duration(intervalSeconds) * time.Second); intervalSeconds > 0 && due.After(at) {
+	due := a.periodicAt
+	if due.IsZero() {
+		due = c.UpdatedAt.Add(time.Duration(intervalSeconds) * time.Second)
+	}
+	if intervalSeconds > 0 && due.After(at) {
 		at = due
 	}
 	return at, true
 }
 
-// appendProcessWakeups reports only pinned instances eligible for the next periodic refresh.
-func (h *Widgets) appendProcessWakeups(ctx context.Context, runs map[string][]ProcessWakeup) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+type periodicCard struct {
+	id          string
+	declaration widget.Declaration
+	window      scheduler.Window
+}
+
+// Compute eligibility and alignment from one layout revision for planning,
+// inspection and dispatch. Only regular refreshes can move or anchor a peer.
+func (h *Widgets) periodicCardsLocked(owner *Instance) map[*Instance][]periodicCard {
+	cards := make(map[*Instance][]periodicCard)
+	add := func(c widget.Instance, reason widget.Reason, slack time.Duration) {
+		if owner != nil && c.PluginId != owner.Metadata.Id {
+			return
+		}
+		i, d, ok := h.declaration(c)
+		if !ok || (owner != nil && i != owner) || !widgetAvailable(i) || d.RefreshIntervalSeconds == 0 {
+			return
+		}
+		attempt, _ := h.attempts.Load(c.Id)
+		at, eligible := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason)
+		if !eligible || attempt.running {
+			return
+		}
+		if attempt.failures > 0 || c.UpdatedAt.IsZero() || attempt.pendingManual || attempt.pendingResize {
+			slack = 0
+		}
+		cards[i] = append(cards[i], periodicCard{id: c.Id, declaration: d, window: scheduler.Window{Due: at, Latest: at.Add(slack)}})
+	}
 	layout := h.Layout()
 	if layout.Enabled || h.previewChanged != nil {
 		reason := h.refreshReasonLocked(widget.Interval)
+		slack := time.Second
+		if reason == widget.Background {
+			slack = 5 * time.Second
+		}
 		for _, c := range layout.Instances {
-			i, d, ok := h.declaration(c)
-			if !ok {
-				continue
-			}
-			id := i.Metadata.Id
-			attempt, _ := h.attempts.Load(c.Id)
-			if _, eligible := runs[id]; !eligible || attempt.running {
-				continue
-			}
-			if at, ok := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason); ok {
-				runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
-			}
+			add(c, reason, slack)
 		}
 	}
 	desktop := h.DesktopLayout()
 	if desktop.Enabled && h.desktopChanged != nil {
 		for _, c := range desktop.Instances {
-			if !c.AutoRefresh {
-				continue
-			}
-			i, d, ok := h.declaration(c.Instance)
-			if !ok || d.RefreshIntervalSeconds == 0 {
-				continue
-			}
-			id := i.Metadata.Id
-			attempt, _ := h.attempts.Load(c.Id)
-			if _, eligible := runs[id]; !eligible || attempt.running {
-				continue
-			}
-			if at, ok := attempt.refreshDeadline(c.Instance, d.RefreshIntervalSeconds, widget.Interval); ok {
-				runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: at})
+			if c.AutoRefresh {
+				add(c.Instance, widget.Interval, 2*time.Second)
 			}
 		}
 	}
+	for i, group := range cards {
+		anchor := i.scheduledCadence()
+		// A non-divisible Scheduled interval must not prevent two cards
+		// of the same period from sharing their own clock.
+		clocks := make(map[time.Duration]scheduler.Cadence)
+		for _, card := range group {
+			period := card.period()
+			if period == 0 || clocks[period].Period != 0 {
+				continue
+			}
+			if anchor.Compatible(period) {
+				clocks[period] = anchor
+			} else {
+				clocks[period] = widgetCadence(group, period, anchor)
+			}
+		}
+		for n, card := range group {
+			period := card.period()
+			if period == 0 {
+				continue
+			}
+			w := card.window
+			due := clocks[period].Align(w.Due, period)
+			group[n].window = scheduler.Window{Due: due, Latest: due.Add(w.Latest.Sub(w.Due))}
+		}
+	}
+	return cards
+}
+
+// Exact requests cannot be used as recurring anchors.
+func (c periodicCard) period() time.Duration {
+	if c.window.Due.Equal(c.window.Latest) {
+		return 0
+	}
+	return time.Duration(c.declaration.RefreshIntervalSeconds) * time.Second
+}
+
+// Only an armed and still authorized handler may shift widget deadlines.
+func (i *Instance) scheduledCadence() scheduler.Cadence {
+	p, d := i.process, i.Metadata.Lifecycle
+	if p == nil || d == nil || d.Mode != LifecycleScheduled || !processPermissionAllowed(p.scheduledPermission) {
+		return scheduler.Cadence{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.nextRun.IsZero() {
+		return scheduler.Cadence{}
+	}
+	return scheduler.Cadence{Slot: p.nextRun, Period: time.Duration(d.IntervalSeconds) * time.Second}
+}
+
+// Prefer the shortest compatible active interval and a stable reference across reorders.
+func widgetCadence(cards []periodicCard, target time.Duration, scheduled scheduler.Cadence) scheduler.Cadence {
+	var clock scheduler.Cadence
+	var id string
+	for _, c := range cards {
+		period := c.period()
+		if period == 0 || target%period != 0 || scheduled.Compatible(period) {
+			continue
+		}
+		if clock.Period == 0 || period < clock.Period || (period == clock.Period && c.id < id) {
+			clock = scheduler.Cadence{Slot: c.window.Due, Period: period}
+			id = c.id
+		}
+	}
+	// Prefer a slightly later peer over wrapping by almost a full period
+	// when snapshots finished just milliseconds apart.
+	limit := clock.Slot.Add(min(clock.Period/2, 30*time.Second))
+	for _, c := range cards {
+		if c.period() == clock.Period && c.window.Due.After(clock.Slot) && !c.window.Due.After(limit) {
+			clock.Slot = c.window.Due
+		}
+	}
+	return clock
+}
+
+// Drop the layout lock before inspecting translated names or building the plan.
+func (h *Widgets) visitPeriodic(visit func(*Instance, widget.Declaration, scheduler.Window)) {
+	h.mu.Lock()
+	cards := h.periodicCardsLocked(nil)
+	h.mu.Unlock()
+	for i, group := range cards {
+		for _, card := range group {
+			visit(i, card.declaration, card.window)
+		}
+	}
+}
+
+func (h *Widgets) appendProcessWakeups(ctx context.Context, runs map[string][]ProcessWakeup) {
+	h.visitPeriodic(func(i *Instance, d widget.Declaration, w scheduler.Window) {
+		id := i.Metadata.Id
+		if _, ok := runs[id]; ok {
+			runs[id] = append(runs[id], ProcessWakeup{Kind: ProcessWakeupWidget, Name: i.TranslateMetadataText(ctx, d.Name), At: w.Due})
+		}
+	})
 }
 
 // Refresh claims all currently due instances before launching one call per plugin.
@@ -730,9 +855,25 @@ func (h *Widgets) refreshSurface(surface widgetSurface, reason widget.Reason, id
 }
 
 func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool) {
+	for _, group := range h.claimRefreshes(includeHome, includeDesktop, reason, ids, pluginID, visibleOnly, nil) {
+		util.Go(util.NewTraceContext(), "refresh widgets", func() { h.refreshGroup(group.parent, group.key.inst, group.key.surface, group.jobs, group.key.reason) })
+	}
+}
+
+// Periodic work is bound to the original instance so a replacement cannot
+// inherit a queued wakeup. Interactive requests use the current layout directly.
+func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool, owner *Instance) []widgetRefresh {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	now := time.Now()
 	groups := map[widgetBatchKey][]widgetJob{}
+	var aligned map[string]time.Time
+	if owner != nil {
+		aligned = make(map[string]time.Time)
+		for _, card := range h.periodicCardsLocked(owner)[owner] {
+			aligned[card.id] = card.window.Due
+		}
+	}
 	manual := reason == widget.Manual
 	resize := reason == widget.Resize
 	immediate := manual || resize
@@ -745,7 +886,7 @@ func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reaso
 			return
 		}
 		inst, d, ok := h.declaration(c)
-		if !ok || !widgetAvailable(inst) {
+		if !ok || !widgetAvailable(inst) || (owner != nil && inst != owner) {
 			return
 		}
 		attempt, _ := h.attempts.Load(c.Id)
@@ -767,8 +908,21 @@ func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reaso
 			}
 			return
 		}
-		if !immediate && !attempt.pendingManual && !attempt.pendingResize && now.Before(deadline) {
-			return
+		var slot time.Time
+		if !immediate && !attempt.pendingManual && !attempt.pendingResize {
+			if owner != nil {
+				var planned bool
+				deadline, planned = aligned[c.Id]
+				if !planned {
+					return
+				}
+			}
+			if now.Before(deadline) {
+				return
+			}
+			if owner != nil && !c.UpdatedAt.IsZero() && attempt.failures == 0 {
+				slot = deadline
+			}
 		}
 		attempt.manualInFlight = manual || attempt.pendingManual
 		attempt.pendingManual = false
@@ -776,7 +930,7 @@ func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reaso
 		attempt.running = true
 		h.attempts.Store(c.Id, attempt)
 		key := widgetBatchKey{inst: inst, surface: surface, reason: jobReason}
-		groups[key] = append(groups[key], widgetJob{instance: c, declaration: d, surface: surface, revision: rev})
+		groups[key] = append(groups[key], widgetJob{instance: c, declaration: d, surface: surface, revision: rev, slot: slot})
 	}
 
 	if includeHome {
@@ -801,8 +955,7 @@ func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reaso
 	}
 
 	if len(groups) == 0 {
-		h.mu.Unlock()
-		return
+		return nil
 	}
 	if h.batchCtx == nil {
 		h.batchCtx, h.cancelBatches = context.WithCancel(util.NewTraceContext())
@@ -810,18 +963,15 @@ func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reaso
 	if h.desktopBatchCtx == nil {
 		h.desktopBatchCtx, h.cancelDesktopBatches = context.WithCancel(util.NewTraceContext())
 	}
-	homeParent := h.batchCtx
-	desktopParent := h.desktopBatchCtx
-	h.mu.Unlock()
+	refreshes := make([]widgetRefresh, 0, len(groups))
 	for key, jobs := range groups {
-		parent := homeParent
+		parent := h.batchCtx
 		if key.surface == widgetSurfaceDesktop {
-			parent = desktopParent
+			parent = h.desktopBatchCtx
 		}
-		k := key
-		j := jobs
-		util.Go(util.NewTraceContext(), "refresh widgets", func() { h.refreshGroup(parent, k.inst, k.surface, j, k.reason) })
+		refreshes = append(refreshes, widgetRefresh{parent: parent, key: key, jobs: jobs})
 	}
+	return refreshes
 }
 
 // widgetRequest overlays instance settings on today's defaults so a plugin upgrade
@@ -963,6 +1113,7 @@ func (m *Manager) prepareWidgetSnapshot(ctx context.Context, inst *Instance, s w
 
 // refreshGroup acquires one process lease for every due instance owned by this plugin and surface.
 func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widgetSurface, jobs []widgetJob, reason widget.Reason) {
+	defer h.manager.lifecycle.wakePeriodic()
 	ctx, cancel := context.WithTimeout(parent, h.manager.dynamicSnapshotRefreshTimeout(i))
 	defer cancel()
 	if h.manager.lifecycle.stopCtx != nil {
@@ -1073,13 +1224,17 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 		attempt.next = now.Add(min(time.Minute*5, time.Second*10<<min(attempt.failures-1, 5)))
 		fresh := accepted[j.instance.Id]
 		if canCommit && fresh != nil {
+			var next time.Time
+			if !j.slot.IsZero() {
+				next = scheduler.Next(j.slot, time.Duration(j.declaration.RefreshIntervalSeconds)*time.Second, now)
+			}
 			if surface == widgetSurfaceDesktop {
 				n := slices.IndexFunc(desktopLayout.Instances, func(c widget.DesktopInstance) bool { return c.Id == j.instance.Id })
 				if n >= 0 {
 					desktopLayout.Instances[n].Snapshot = fresh
 					desktopLayout.Instances[n].UpdatedAt = now
 					updated = true
-					attempt = widgetAttempt{}
+					attempt = widgetAttempt{periodicAt: next}
 				}
 			} else {
 				n := slices.IndexFunc(homeLayout.Instances, func(c widget.Instance) bool { return c.Id == j.instance.Id })
@@ -1087,7 +1242,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 					homeLayout.Instances[n].Snapshot = fresh
 					homeLayout.Instances[n].UpdatedAt = now
 					updated = true
-					attempt = widgetAttempt{}
+					attempt = widgetAttempt{periodicAt: next}
 				}
 			}
 		}

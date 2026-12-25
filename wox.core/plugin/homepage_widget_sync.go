@@ -114,6 +114,7 @@ func (h *Widgets) ApplySyncedHomepage(layout widget.Layout, deleted bool, exclud
 // NotifySyncedHomepage runs outside the sync mutation lock, since the UI
 // may be editing settings while waiting for a remote update to finish.
 func (h *Widgets) NotifySyncedHomepage() {
+	defer h.manager.lifecycle.wakePeriodic()
 	h.mu.Lock()
 	cb := h.notifyObserversLocked()
 	h.mu.Unlock()

@@ -30,6 +30,7 @@ func (i *Instance) IsOfflineSuspended() bool {
 // SuspendOfflinePlugins releases unsandboxed third-party runtimes and stops in-flight network
 // work for sandboxed plugins without changing saved plugin preferences.
 func (l *pluginLifecycle) SuspendOfflinePlugins(ctx context.Context) {
+	defer l.wakePeriodic()
 	l.offlineLifecycle.Lock()
 	defer l.offlineLifecycle.Unlock()
 	for _, instance := range l.pluginInstancesSnapshot() {
@@ -57,6 +58,7 @@ func (l *pluginLifecycle) SuspendOfflinePlugins(ctx context.Context) {
 
 // ResumeOfflinePlugins reactivates known instances and discovers plugins skipped at offline startup.
 func (l *pluginLifecycle) ResumeOfflinePlugins(ctx context.Context) error {
+	defer l.wakePeriodic()
 	if util.IsThirdPartyPluginsDisabled() {
 		return nil
 	}

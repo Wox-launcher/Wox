@@ -310,6 +310,9 @@ func (m *Manager) UsePluginProcess(ctx context.Context, i *Instance) (func(), er
 func (l *pluginLifecycle) resumeProcessWakeups(p *processLifecycle) {
 	stopped := p.manualStop.Swap(false)
 	suspended := p.suspended.Swap(false)
+	if stopped || suspended {
+		l.wakePeriodic()
+	}
 	if (stopped || suspended) && l.alarms != nil {
 		l.alarms.Wake()
 	}
@@ -357,7 +360,7 @@ func (m *Metadata) ValidateLifecycle() error {
 			return fmt.Errorf("background lifecycle requires Reason")
 		}
 	case LifecycleScheduled:
-		if d.IntervalSeconds < 1 || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
+		if d.IntervalSeconds < 1 || int64(d.IntervalSeconds) > (1<<63-1)/int64(time.Second) || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
 			return fmt.Errorf("scheduled lifecycle requires Reason, Handler and IntervalSeconds >= 1")
 		}
 	default:
@@ -464,35 +467,7 @@ func (p *processLifecycle) backgroundRetryAt() time.Time {
 	return p.retryAt
 }
 
-// maintainProcess reconciles a single plugin independently of other instances of its runtime.
-// triggerScheduledLocked fires a scheduled plugin if it is approved and due; caller must hold p.transition.
-func (l *pluginLifecycle) triggerScheduledLocked(ctx context.Context, i *Instance, now time.Time) bool {
-	p := i.process
-	d := i.Metadata.Lifecycle
-	if d == nil || d.Mode != LifecycleScheduled || !processPermissionAllowed(p.scheduledPermission) {
-		return false
-	}
-	p.mu.Lock()
-	if p.nextRun.IsZero() {
-		p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
-	}
-	due := !p.runningSchedule && !now.Before(p.nextRun)
-	if due {
-		p.nextRun = now.Add(time.Duration(d.IntervalSeconds) * time.Second)
-	}
-	p.mu.Unlock()
-	if due {
-		p.runningSchedule = true
-		p.scheduled.Store(true)
-		util.Go(ctx, "scheduled plugin", func() {
-			runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer cancel()
-			l.runScheduled(runCtx, i, *d)
-		})
-	}
-	return p.runningSchedule
-}
-
+// maintainProcess handles health and idle expiry independently of periodic work.
 func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visible bool, now time.Time) {
 	p := i.process
 	if !p.transition.TryLock() {
@@ -514,7 +489,7 @@ func (l *pluginLifecycle) maintainProcess(ctx context.Context, i *Instance, visi
 	if i.RuntimeLoaded {
 		i.sampleResources(ctx, now)
 	}
-	if l.triggerScheduledLocked(ctx, i, now) {
+	if p.runningSchedule {
 		return
 	}
 	if i.backgroundAllowed() {
@@ -640,7 +615,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 	p := i.process
 	l.offlineLifecycle.RLock()
 	p.transition.Lock()
-	if i.IsOfflineSuspended() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
+	if i.IsOfflineSuspended() || l.stopping.Load() || !processPermissionAllowed(p.scheduledPermission) || p.manualStop.Load() || p.suspended.Load() || pluginInstanceDisabled(i) || l.GetPluginInstanceById(i.Metadata.Id) != i {
 		p.runningSchedule = false
 		p.scheduled.Store(false)
 		p.transition.Unlock()
@@ -704,6 +679,11 @@ func (l *pluginLifecycle) validateReplacement(ctx context.Context, inst *Instanc
 
 // retireIdleOnDemandPlugin stops an on-demand plugin immediately after temporary use unless pinned.
 func (m *Manager) retireIdleOnDemandPlugin(ctx context.Context, inst *Instance) {
+	m.retireIdleGeneration(ctx, inst, nil)
+}
+
+// An old batch cannot retire a replacement that loaded after a timeout or manual restart.
+func (m *Manager) retireIdleGeneration(ctx context.Context, inst *Instance, generation *uint64) {
 	if inst == nil || inst.process == nil || inst.backgroundAllowed() {
 		return
 	}
@@ -715,7 +695,7 @@ func (m *Manager) retireIdleOnDemandPlugin(ctx context.Context, inst *Instance) 
 	p := inst.process
 	p.transition.Lock()
 	defer p.transition.Unlock()
-	if l.stopping.Load() || l.GetPluginInstanceById(inst.Metadata.Id) != inst || !inst.RuntimeLoaded {
+	if l.stopping.Load() || l.GetPluginInstanceById(inst.Metadata.Id) != inst || !inst.RuntimeLoaded || (generation != nil && *generation != p.generation) {
 		return
 	}
 	p.mu.Lock()

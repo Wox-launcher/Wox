@@ -14,6 +14,7 @@ import (
 	"wox/common/widget"
 	"wox/database"
 	"wox/setting"
+	"wox/util"
 )
 
 type testDesktopWidgetProvider struct {
@@ -546,5 +547,92 @@ func TestHomepageOpenDoesNotWakeDesktopWidgets(t *testing.T) {
 	case id := <-calls:
 		t.Fatalf("opening homepage or preview woke desktop widget %q", id)
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+// A hidden refresh may wait for a sibling, but cannot start it early, lose an
+// explicit refresh or keep waiting once the first card is a full tick overdue.
+func TestHiddenWasmWidgetWakeups(t *testing.T) {
+	logger = util.GetLogger()
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		auto   bool
+		reason widget.Reason
+		want   []string
+	}{
+		{"adjacent", 31 * time.Second, true, widget.Interval, nil},
+		{"within alignment limit", 36 * time.Second, true, widget.Interval, nil},
+		{"overdue beyond alignment limit", 48 * time.Second, true, widget.Interval, []string{"home"}},
+		{"disabled peer", 31 * time.Second, false, widget.Interval, []string{"home"}},
+		{"manual", 31 * time.Second, true, widget.Manual, []string{"home", "desk"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := make(chan string, 4)
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			provider := &testDesktopWidgetProvider{getSnapshots: func(_ context.Context, opt widget.GetWidgetSnapshotsOption) (widget.GetWidgetSnapshotsResult, error) {
+				for _, req := range opt.Instances {
+					calls <- req.InstanceId
+				}
+				<-release
+				return widget.GetWidgetSnapshotsResult{}, nil
+			}}
+			m, settings, inst := newDesktopWidgetTestHarness(t, provider)
+			inst.Metadata.Runtime = "wasm"
+			var starts atomic.Int32
+			pool := NewProcessPoolWithoutStandby(func() Host {
+				starts.Add(1)
+				return &lifecycleTestHost{implementation: provider}
+			})
+			defer pool.Stop(t.Context())
+			starts.Store(0) // Ignore the pool's prototype host.
+			host := &dedicatedHost{ProcessPool: pool, id: inst.Metadata.Id}
+			inst.Host = host
+			inst.process = newProcessLifecycleWithDB(inst.Metadata.Id, nil)
+			inst.API = NewAPI(inst)
+			inst.beginInitCycle()
+			now := time.Now()
+			home := widget.Instance{Id: "home", PluginId: "stocks", WidgetId: "ticker", Width: 6, Background: true, UpdatedAt: now.Add(-tc.age)}
+			desk := widget.DesktopInstance{Instance: widget.Instance{Id: "desk", PluginId: "stocks", WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-28 * time.Second)}, AutoRefresh: tc.auto}
+			require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{home}}))
+			require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{Enabled: true, Instances: []widget.DesktopInstance{desk}}))
+			m.Widgets.desktopChanged = func() {}
+			if tc.reason == widget.Manual {
+				m.Widgets.Refresh(tc.reason, "")
+			} else {
+				batches := m.periodicPlan(now, nil)
+				require.Len(t, batches, 1)
+				if len(tc.want) == 0 {
+					require.False(t, batches[0].window.Due.Before(desk.UpdatedAt.Add(30*time.Second)))
+				} else {
+					go m.runPeriodicBatch(inst)
+				}
+			}
+			if len(tc.want) == 0 {
+				for _, id := range []string{"home", "desk"} {
+					_, claimed := m.Widgets.attempts.Load(id)
+					require.False(t, claimed)
+				}
+				desk.UpdatedAt = home.UpdatedAt
+				require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{Enabled: true, Instances: []widget.DesktopInstance{desk}}))
+				go m.runPeriodicBatch(inst)
+				tc.want = []string{"home", "desk"}
+			}
+			var got []string
+			for range tc.want {
+				select {
+				case id := <-calls:
+					got = append(got, id)
+				case <-time.After(time.Second):
+					t.Fatal("expected refresh")
+				}
+			}
+			require.ElementsMatch(t, tc.want, got)
+			require.EqualValues(t, 1, starts.Load())
+			unblock()
+			require.Eventually(t, func() bool { return host.current() == nil }, time.Second, time.Millisecond)
+		})
 	}
 }

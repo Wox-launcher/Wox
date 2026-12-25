@@ -444,15 +444,18 @@ func TestProcessPermissionsSyncIndependently(t *testing.T) {
 	require.Equal(t, "false", oplogs[2].Value)
 }
 
-func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
+func TestPeriodicScheduleAndDueExecution(t *testing.T) {
 	logger = util.GetLogger()
 	ctx := context.Background()
 	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 	m := newManager()
-	ran := make(chan struct{}, 2)
+	settings := setting.NewWoxSetting(setting.NewWoxSettingStore(db))
+	m.Widgets.store = func() widgetLayoutStore { return settings.HomepageWidgetLayout }
+	m.Widgets.desktopStore = nil
+	ran := make(chan time.Time, 2)
 	pool := NewProcessPool(func() Host {
 		return &lifecycleTestHost{implementation: lifecycleManifestFixture{scheduled: func(context.Context) error {
-			ran <- struct{}{}
+			ran <- time.Now()
 			return nil
 		}}}
 	})
@@ -466,7 +469,7 @@ func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	require.NoError(t, slow.process.scheduledPermission.SetLocal(true))
 	slow.API = NewAPI(slow)
 	m.lifecycle.appendPluginInstance(slow)
-	require.Zero(t, m.lifecycle.fastScheduleInterval())
+	require.Len(t, m.periodicPlan(time.Now(), nil), 1)
 
 	fast := &Instance{
 		Metadata: Metadata{Id: "fast", Lifecycle: &LifecycleDeclaration{Mode: LifecycleScheduled, Handler: "refresh", IntervalSeconds: 1, Reason: "Fast"}},
@@ -475,26 +478,32 @@ func TestFastScheduleIntervalAndDueExecution(t *testing.T) {
 	}
 	fast.API = NewAPI(fast)
 	m.lifecycle.appendPluginInstance(fast)
-	require.Zero(t, m.lifecycle.fastScheduleInterval())
+	require.Len(t, m.periodicPlan(time.Now(), nil), 1)
 	require.Nil(t, fast.ProcessStatus().NextRunSeconds)
 
 	require.NoError(t, fast.process.scheduledPermission.SetLocal(true))
-	require.Equal(t, time.Second, m.lifecycle.fastScheduleInterval())
+	now := time.Now()
+	plan := m.periodicPlan(now, nil)
+	require.Len(t, plan, 2)
+	require.Same(t, fast, plan[0].owner)
+	require.Equal(t, now.Add(time.Second), plan[0].window.Due)
 	require.NotNil(t, fast.ProcessStatus().NextRunSeconds)
 	require.Equal(t, 1, *fast.ProcessStatus().NextRunSeconds)
 
-	// Force due and verify runDueScheduledPlugins invokes it.
+	// The same timer serves both long and sub-five-second periods.
 	fast.process.mu.Lock()
-	fast.process.nextRun = time.Now().Add(-time.Second)
+	deadline := time.Now().Add(100 * time.Millisecond)
+	fast.process.nextRun = deadline
 	fast.process.mu.Unlock()
-	m.lifecycle.runDueScheduledPlugins(ctx)
+	m.startPeriodicScheduler()
+	defer m.lifecycle.Stop(ctx)
 	select {
-	case <-ran:
+	case started := <-ran:
+		require.False(t, started.Before(deadline))
 	case <-time.After(2 * time.Second):
 		t.Fatal("fast scheduled plugin did not execute")
 	}
-	m.lifecycle.deactivatePlugin(ctx, fast)
-	m.lifecycle.deactivatePlugin(ctx, slow)
+	require.Eventually(t, func() bool { return fast.Host.(*dedicatedHost).current() == nil }, time.Second, time.Millisecond)
 }
 
 // The wildcard prompt names the plugin's explicit keywords so declining still leaves a way to use it.

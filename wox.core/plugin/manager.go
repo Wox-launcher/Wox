@@ -21,7 +21,6 @@ import (
 	"wox/analytics"
 	"wox/common"
 	"wox/common/icons"
-	"wox/common/widget"
 	"wox/database"
 	"wox/i18n"
 	"wox/setting"
@@ -85,6 +84,7 @@ type pendingSnapshotRefresh struct {
 }
 
 type Manager struct {
+	lastInteractiveQuery       atomic.Int64
 	Widgets                    *Widgets
 	resultBindingRestores      sync.Map
 	applyResultBindings        ResultBindingApplier
@@ -173,7 +173,6 @@ func newManager() *Manager {
 		attempts:       util.NewHashMap[string, widgetAttempt](),
 		desktopActions: util.NewHashMap[string, desktopActionState](),
 	}
-	m.lifecycle.refreshWidgets = func() { m.Widgets.Refresh(widget.Interval, "") }
 	m.presentation = newPluginPresentation(m.lifecycle.GetPluginInstanceById, func() common.UI { return m.ui })
 	m.presentation.wake = m.lifecycle.useProcess
 	m.presentation.wakeGlance = m.lifecycle.useSelectedSurfaceProcess
@@ -208,6 +207,7 @@ func (m *Manager) Start(ctx context.Context, ui common.UI) error {
 
 	// Start shared runtime host health monitoring
 	m.lifecycle.startHostWatchdog(ctx)
+	m.startPeriodicScheduler()
 
 	util.Go(ctx, "start store manager", func() {
 		GetStoreManager().Start(util.NewTraceContext())
@@ -1815,8 +1815,11 @@ func (m *Manager) serializeContextData(contextData map[string]string) string {
 
 func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 	queryStart := util.GetSystemTimestamp()
-	if m.autoQueryHistory != nil && !util.IsHeadlessSession(query.SessionId) {
-		m.autoQueryHistory.beginQuery(query)
+	if !util.IsHeadlessSession(query.SessionId) {
+		m.lastInteractiveQuery.Store(queryStart)
+		if m.autoQueryHistory != nil {
+			m.autoQueryHistory.beginQuery(query)
+		}
 	}
 	if tracker := timetracking.New("manager_query_enter"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
