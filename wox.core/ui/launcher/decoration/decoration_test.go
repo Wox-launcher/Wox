@@ -1,8 +1,11 @@
 package decoration
 
 import (
+	"bytes"
 	"testing"
 	"time"
+
+	ui "wox/ui/runtime"
 )
 
 // Boundary checks use the same instant in different time zones as well as a
@@ -88,5 +91,52 @@ func TestDecorationRegistryAllAndByID(t *testing.T) {
 	}
 	if ByID("") != nil || ByID("nonexistent") != nil {
 		t.Fatal("ByID should return nil for empty or unknown IDs")
+	}
+}
+
+// Rendering the same point in the timeline must give identical pixels after an idle trim.
+func TestDecorationRebuildsImagesAfterIdle(t *testing.T) {
+	for _, definition := range []*Definition{&christmasSnow, &newYearFireworks, &lunarNewYear} {
+		t.Run(definition.ID, func(t *testing.T) {
+			effect := definition.New()
+			frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 500, Height: definition.Height}, Scale: 2},
+				Now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC), Elapsed: 11 * time.Minute, Density: 1, CornerRadius: 14, LauncherHeight: 200}
+			draw := func() []byte {
+				var list ui.DisplayList
+				result := effect.Draw(&list, frame)
+				result.Edge.Draw(&list)
+				if list.ImageDrawCount() == 0 {
+					t.Fatal("expected decorated frame")
+				}
+				renderer, err := ui.NewSoftwareRenderer(500, int(definition.Height))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := renderer.Render(&list); err != nil {
+					t.Fatal(err)
+				}
+				return renderer.RGBA().Pix
+			}
+			before := draw()
+			effect.ReleaseImages()
+			effect.ReleaseImages()
+			switch e := effect.(type) {
+			case *snowfall:
+				if e.sprites != nil || e.bank != nil || e.icicles != nil || e.tip != nil {
+					t.Fatal("snow textures retained")
+				}
+			case *newYearEffect:
+				if e.sprites != nil || e.reflections != nil || e.train.atlas != nil || e.fish.atlas != nil || e.scenery.mountains != nil {
+					t.Fatal("new year textures retained")
+				}
+			case *lunarNewYearEffect:
+				if e.sprites != nil || e.reflections != nil || e.lion.atlas != nil || e.scenery.backdrop != nil {
+					t.Fatal("lunar new year textures retained")
+				}
+			}
+			if !bytes.Equal(before, draw()) {
+				t.Fatal("redrawing after image release changed pixels")
+			}
+		})
 	}
 }

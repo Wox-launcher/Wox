@@ -873,13 +873,22 @@ func (a *APIImpl) persistSetting(ctx context.Context, option SetSettingOption) S
 	}
 
 	if !exist || existValue != option.Value {
-		for _, callback := range a.pluginInstance.Callbacks().SettingChangeCallbacks {
-			util.Go(ctx, "plugin setting change callback", func() {
-				callback(ctx, option.Key, option.Value)
-			})
-		}
+		a.notifySettingChanged(ctx, option.Key, option.Value)
 	}
 	return SetSettingResult{Success: true}
+}
+
+// Settings RPCs end as soon as the write returns. A committed change must
+// still reach asynchronous consumers such as the file index after that point.
+func (a *APIImpl) notifySettingChanged(ctx context.Context, key, value string) {
+	if isTrustedSettingWrite(ctx) {
+		ctx = context.WithoutCancel(ctx)
+	}
+	for _, callback := range a.pluginInstance.Callbacks().SettingChangeCallbacks {
+		util.Go(ctx, "plugin setting change callback", func() {
+			callback(ctx, key, value)
+		})
+	}
 }
 
 func (a *APIImpl) OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string)) {

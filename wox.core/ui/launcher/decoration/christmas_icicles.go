@@ -81,8 +81,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 	pixels := image.NewNRGBA(image.Rect(0, 0, width, height))
 	cornerMargin := max(0, int(math.Ceil(float64(key.radius*key.scale))))
 	if 2*cornerMargin >= width {
-		layer, _ := ui.NewImage(pixels)
-		return layer, nil
+		return freezeImage(pixels), nil
 	}
 
 	lipDepths := make([]float64, width)
@@ -197,8 +196,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 				}
 			}
 			if piece != nil {
-				loose = &iceTip{}
-				loose.image, _ = ui.NewImage(piece)
+				loose = &iceTip{image: freezeImage(piece)}
 				sx, sy := key.width/float32(width), maxIcicleLength*key.density/float32(height)
 				loose.rect = ui.Rect{X: float32(piece.Rect.Min.X) * sx, Y: float32(piece.Rect.Min.Y) * sy,
 					Width: float32(piece.Rect.Dx()) * sx, Height: float32(piece.Rect.Dy()) * sy}
@@ -223,6 +221,5 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 		}
 	}
 
-	layer, _ := ui.NewImage(pixels)
-	return layer, loose
+	return freezeImage(pixels), loose
 }

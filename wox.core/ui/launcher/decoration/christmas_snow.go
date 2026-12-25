@@ -55,9 +55,9 @@ type winterBankKey struct {
 	width, scale, density, radius float32
 }
 
-// Reuse one sprite sheet for the lifetime of the effect. Rasterizing translucent
+// Reuse one sprite sheet across frames. Rasterizing translucent
 // paths in the snow window alongside the launcher can corrupt rounded edges on macOS.
-func newSnowfall() *snowfall {
+func buildSnowflakeSprites() *ui.Image {
 	pixels := image.NewNRGBA(image.Rect(0, 0, flakeAlphaLevels*flakeSpriteSize, int(flakeSpriteKindCount)*flakeSpriteSize))
 	half := float64(flakeSpriteSize) / 2
 	maxRadius := half - 0.5
@@ -79,8 +79,12 @@ func newSnowfall() *snowfall {
 			}
 		}
 	}
-	sprites, _ := ui.NewImage(pixels)
-	s := &snowfall{sprites: sprites, flakes: make([]winterFlake, 80)}
+	return freezeImage(pixels)
+}
+
+// Seed the same trajectories on every launcher.
+func newSnowfall() *snowfall {
+	s := &snowfall{sprites: buildSnowflakeSprites(), flakes: make([]winterFlake, 80)}
 	rng := rand.New(rand.NewPCG(11, 79))
 	// Interleave depth layers so any prefix slice keeps a balanced far/mid/near ratio.
 	for i := range s.flakes {
@@ -112,9 +116,17 @@ func newSnowfall() *snowfall {
 	return s
 }
 
+// ReleaseImages preserves the fall and regrowth cycle across hidden intervals.
+func (s *snowfall) ReleaseImages() {
+	s.sprites, s.bank, s.icicles, s.tip = nil, nil, nil, nil
+}
+
 // Draw advances deterministic trajectories from elapsed time. Resizing the
 // available strip crops the sky from the top instead of speeding up the flakes.
 func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
+	if s.sprites == nil {
+		s.sprites = buildSnowflakeSprites()
+	}
 	width, height := frame.Size.Width, frame.Size.Height
 	t := frame.Elapsed.Seconds()
 	growth := float32(min(1, t/snowFillTime.Seconds()))
@@ -291,8 +303,7 @@ func winterSnowBank(key winterBankKey) *ui.Image {
 			}
 		}
 	}
-	bank, _ := ui.NewImage(pixels)
-	return bank
+	return freezeImage(pixels)
 }
 
 func smoothstep(edge0, edge1, x float64) float64 {

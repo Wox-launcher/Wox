@@ -262,3 +262,17 @@ func TestWinterIciclesHandlesZeroAndNegativeRadius(t *testing.T) {
 		_ = tip
 	}
 }
+
+// Measure the one-frame cost of restoring all snow textures after a hidden trim.
+func BenchmarkSnowfallAfterIdle(b *testing.B) {
+	frame := Frame{
+		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 750, Height: winterSnowHeight}, Scale: 2},
+		Elapsed:   snowFillTime, Density: 1, CornerRadius: 14,
+	}
+	effect := newSnowfall()
+	b.ReportAllocs()
+	for b.Loop() {
+		effect.ReleaseImages()
+		effect.Draw(&ui.DisplayList{}, frame)
+	}
+}

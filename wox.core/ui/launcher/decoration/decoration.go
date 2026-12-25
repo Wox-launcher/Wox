@@ -29,6 +29,8 @@ type Definition struct {
 // Each launcher gets its own effect, including any cached drawing resources.
 type Effect interface {
 	Draw(*ui.DisplayList, Frame) FrameResult
+	// ReleaseImages keeps the animation clock and one-shot event state intact.
+	ReleaseImages()
 }
 
 // An effect paints above the launcher and can also hang an image from its inner top edge.

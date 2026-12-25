@@ -386,3 +386,28 @@ func TestFSEventsAcknowledgementSkipsDurableHistory(t *testing.T) {
 		t.Fatalf("lost event-id reset: %v", signals)
 	}
 }
+
+// A scan may need a cursor before the first Refresh starts watching a new root.
+func TestScannerDefersFSEventsUntilFirstRoot(t *testing.T) {
+	ctx := context.Background()
+	scanner := NewScanner(nil)
+	defer scanner.closeChangeFeed()
+	scanner.refreshChangeFeedWithRoots(ctx, []RootRecord{})
+	if scanner.changeFeed != nil {
+		t.Fatal("empty scanner allocated a native feed")
+	}
+	root := scanner.captureRootFeedSnapshot(ctx, RootRecord{ID: "test", Path: newStableFSEventsRoot(t, "lazy")})
+	if root.FeedType != RootFeedTypeFSEvents || root.FeedCursor == "" {
+		t.Fatalf("missing initial FSEvents snapshot: %+v", root)
+	}
+	feed := scanner.changeFeed
+	if cap(feed.Signals()) != fseventsSignalBufferSize {
+		t.Fatal("scanner lost FSEvents replay capacity")
+	}
+	scanner.refreshChangeFeedWithRoots(ctx, []RootRecord{root})
+	scanner.refreshChangeFeedWithRoots(ctx, []RootRecord{})
+	roots, _ := feed.(*FSEventsChangeFeed).copyRootSnapshot()
+	if scanner.changeFeed != feed || len(roots) != 0 {
+		t.Fatal("removing the final root must refresh the same feed with no roots")
+	}
+}

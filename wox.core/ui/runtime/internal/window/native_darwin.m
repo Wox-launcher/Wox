@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
 
 extern int32_t woxGoDarwinStart(uintptr_t context);
@@ -46,6 +47,7 @@ extern void woxGoDarwinPresentationDiagnostic(uintptr_t context, uint64_t frame_
 extern void woxGoDarwinWindowDiagnostic(const char *detail);
 extern void woxGoDarwinBeforeFocus(uintptr_t context);
 extern void woxGoDarwinFocus(uintptr_t context, uint64_t epoch, int32_t active);
+extern void woxGoDarwinHideOnBlur(uintptr_t context, WoxDarwinWindow *window);
 extern int32_t woxGoDarwinKey(uintptr_t context, const char *key, uint8_t modifiers, int32_t down, int32_t repeat, int32_t composing);
 extern void woxGoDarwinWebViewEscapeDiagnostic(uintptr_t context, const char *detail);
 extern void woxGoDarwinTextInput(uintptr_t context, uint8_t kind, const char *text);
@@ -107,6 +109,7 @@ typedef struct WoxDarwinRenderer WoxDarwinRenderer;
 
 typedef struct {
   uint64_t image_id;
+  CGRect source_pixels; // CGRectZero identifies a full image, including fractional source draws.
   uint64_t byte_size;
   uint64_t last_used;
   CGImageRef image;
@@ -123,6 +126,7 @@ struct WoxDarwinWindow {
   WoxDarwinRenderer *renderer;
   WoxDarwinRenderer *overlay_renderer;
   WoxDarwinRenderer *active_renderer;
+  WoxDarwinBlurWorkspace blur_workspace;
   NSMutableDictionary *web_view_cache;
   NSMutableDictionary *web_view_signatures;
   NSMutableDictionary *web_view_content_keys;
@@ -190,6 +194,7 @@ struct WoxDarwinWindow {
   uint64_t large_image_candidate_id;
   int32_t large_image_candidate_frames;
   bool cache_large_images;
+  bool large_image_unused;
   WoxRendererResourceStats frame_resource_stats;
 };
 
@@ -1089,12 +1094,18 @@ static WoxDarwinRenderer *create_renderer(CALayer *layer) {
   return renderer;
 }
 
-static void clear_renderer_surfaces(WoxDarwinRenderer *renderer) {
+// Remove the layer's presentation reference on the AppKit thread. The worker owns pool trimming.
+static void unpresent_surface(WoxDarwinRenderer *renderer) {
   renderer->content_layer.contents = nil;
   if (renderer->front_surface != nil) {
     atomic_fetch_sub_explicit(&renderer->front_surface->presentation_references, 1, memory_order_relaxed);
     renderer->front_surface = nil;
   }
+}
+
+// Hide and close own both the presentation and the render pool.
+static void clear_renderer_surfaces(WoxDarwinRenderer *renderer) {
+  unpresent_surface(renderer);
   [renderer->render_surfaces removeAllObjects];
 }
 
@@ -1105,8 +1116,11 @@ static const uint64_t wox_cached_large_image_max_bytes = 32ULL * 1024ULL * 1024U
 
 static void release_owned_pixels(void *info, const void *data, size_t size) {
   (void)info;
-  (void)size;
-  free((void *)data);
+  if (size > wox_cached_image_max_entry_bytes) {
+    munmap((void *)data, size);
+  } else {
+    free((void *)data);
+  }
 }
 
 static void release_cached_cgimage(WoxCachedCGImage *entry) {
@@ -1127,6 +1141,7 @@ static void clear_cached_large_image(WoxDarwinWindow *window) {
   }
   window->cached_large_image_id = 0;
   window->cached_large_image_bytes = 0;
+  window->large_image_unused = false;
 }
 
 // clear_cached_images drops every retained CGImage so hidden windows do not keep decoded pixels.
@@ -1145,9 +1160,9 @@ static void clear_cached_images(WoxDarwinWindow *window) {
   window->cache_large_images = false;
 }
 
-static CGImageRef find_cached_cgimage(WoxDarwinWindow *window, uint64_t image_id) {
+static CGImageRef find_cached_cgimage(WoxDarwinWindow *window, uint64_t image_id, CGRect source_pixels) {
   for (int32_t index = 0; index < window->cached_image_count; index++) {
-    if (window->cached_images[index].image_id == image_id) {
+    if (window->cached_images[index].image_id == image_id && CGRectEqualToRect(window->cached_images[index].source_pixels, source_pixels)) {
       window->cached_images[index].last_used = ++window->cached_image_use_serial;
       return window->cached_images[index].image;
     }
@@ -1172,7 +1187,7 @@ static void evict_oldest_cached_cgimage(WoxDarwinWindow *window) {
   window->frame_resource_stats.cache_evictions++;
 }
 
-static bool cache_cgimage(WoxDarwinWindow *window, uint64_t image_id, uint64_t byte_size, CGImageRef image) {
+static bool cache_cgimage(WoxDarwinWindow *window, uint64_t image_id, CGRect source_pixels, uint64_t byte_size, CGImageRef image) {
   if (window == NULL || image_id == 0 || image == NULL || byte_size == 0 || byte_size > wox_cached_image_max_entry_bytes) {
     return false;
   }
@@ -1187,6 +1202,7 @@ static bool cache_cgimage(WoxDarwinWindow *window, uint64_t image_id, uint64_t b
   }
   window->cached_images[window->cached_image_count++] = (WoxCachedCGImage){
       .image_id = image_id,
+      .source_pixels = source_pixels,
       .byte_size = byte_size,
       .last_used = ++window->cached_image_use_serial,
       .image = image,
@@ -1221,22 +1237,35 @@ static void note_large_image_repeat(WoxDarwinWindow *window, uint64_t image_id) 
 }
 
 static CGImageRef create_cgimage_from_pixels(const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, bool copy_pixels) {
-  size_t data_size = (size_t)row_stride * (size_t)image_height;
+  size_t image_stride = copy_pixels ? (size_t)image_width * 4 : (size_t)row_stride;
+  size_t data_size = image_stride * (size_t)image_height;
   const uint8_t *source = pixels;
   CGDataProviderReleaseDataCallback release = NULL;
   if (copy_pixels) {
-    uint8_t *owned = malloc(data_size);
-    if (owned == NULL) {
+    // A freed preview can stay resident in malloc's large allocation cache after
+    // the window disappears. Give only the oversized slot its own mapping.
+    uint8_t *owned = data_size > wox_cached_image_max_entry_bytes
+        ? mmap(NULL, data_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0)
+        : malloc(data_size);
+    if (owned == NULL || owned == MAP_FAILED) {
       return NULL;
     }
-    memcpy(owned, pixels, data_size);
+    if (image_stride == (size_t)row_stride) {
+      memcpy(owned, pixels, data_size);
+    } else {
+      // An atlas slice can end at the last pixel of the provider. Never read the
+      // gap after its final row or retain the atlas stride for a small sprite.
+      for (size_t row = 0; row < (size_t)image_height; row++) {
+        memcpy(owned + row * image_stride, pixels + row * row_stride, image_stride);
+      }
+    }
     source = owned;
     release = release_owned_pixels;
   }
   CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, source, data_size, release);
   if (provider == NULL) {
     if (copy_pixels) {
-      free((void *)source);
+      release_owned_pixels(NULL, source, data_size);
     }
     return NULL;
   }
@@ -1250,7 +1279,7 @@ static CGImageRef create_cgimage_from_pixels(const uint8_t *pixels, int32_t imag
       (size_t)image_height,
       8,
       32,
-      (size_t)row_stride,
+      image_stride,
       color_space,
       kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
       provider,
@@ -1274,7 +1303,7 @@ static void draw_cached_cgimage(WoxDarwinRenderer *renderer, CGImageRef image, f
     CGPathRelease(clip_path);
   }
   CGContextScaleCTM(renderer->context, 1.0, -1.0);
-  // Clip and sample the cached atlas without allocating a cropped CGImage per frame.
+  // Fractional source rectangles still sample the original image.
   CGContextClipToRect(renderer->context, CGRectMake(-width * 0.5f, -height * 0.5f, width, height));
   float scale_x = width / sw, scale_y = height / sh;
   CGContextDrawImage(renderer->context, CGRectMake(-width * 0.5f - sx * scale_x, -height * 0.5f - (CGImageGetHeight(image) - sy - sh) * scale_y, CGImageGetWidth(image) * scale_x, CGImageGetHeight(image) * scale_y), image);
@@ -1303,6 +1332,7 @@ static void release_presented_surfaces(WoxDarwinWindow *window) {
   if (window->overlay_renderer != NULL) {
     clear_renderer_surfaces(window->overlay_renderer);
   }
+  wox_darwin_release_blur_workspace(&window->blur_workspace);
   clear_cached_images(window);
   [CATransaction commit];
   [CATransaction flush];
@@ -1310,7 +1340,7 @@ static void release_presented_surfaces(WoxDarwinWindow *window) {
 
 // Hidden windows keep their AppKit state but release every IOSurface so the launcher has no
 // display-sized backing allocation while idle. A later frame recreates the pool on demand.
-static void hide_window_and_release_surfaces(WoxDarwinWindow *window) {
+void wox_darwin_window_hide_and_release_surfaces(WoxDarwinWindow *window) {
   window->visible = false;
   window->view->_ime_escape_down = NO;
   [window->primary_mouse_down_event release];
@@ -1324,9 +1354,9 @@ static void hide_window_and_release_surfaces(WoxDarwinWindow *window) {
 
 // acquire_render_surface returns a retained backing store no longer owned by Core Animation.
 static WoxDarwinSurface *acquire_render_surface(WoxDarwinRenderer *renderer, NSUInteger width, NSUInteger height) {
-  NSMutableArray *stale_surfaces = [NSMutableArray array];
   NSUInteger matching_count = 0;
-  for (WoxDarwinSurface *surface in renderer->render_surfaces) {
+  for (NSUInteger i = 0; i < renderer->render_surfaces.count;) {
+    WoxDarwinSurface *surface = renderer->render_surfaces[i];
     if (surface->width == width && surface->height == height) {
       matching_count++;
       if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) == 0 &&
@@ -1335,10 +1365,11 @@ static WoxDarwinSurface *acquire_render_surface(WoxDarwinRenderer *renderer, NSU
       }
     } else if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) == 0 &&
                !IOSurfaceIsInUse(surface->io_surface)) {
-      [stale_surfaces addObject:surface];
+      [renderer->render_surfaces removeObjectAtIndex:i];
+      continue;
     }
+    i++;
   }
-  [renderer->render_surfaces removeObjectsInArray:stale_surfaces];
 
   // Triple buffering absorbs compositor stalls while keeping the visible backing store bounded.
   if (matching_count >= 3) {
@@ -1372,8 +1403,16 @@ static void report_presentation_diagnostic(WoxDarwinWindow *window, WoxDarwinRen
       atomic_load_explicit(&window->presentation_generation, memory_order_relaxed));
 }
 
+// Run on AppKit inside the accepted background transaction. A synchronous resize can
+// overtake queued frames, so retire only overlays submitted before this background.
+static void clear_overlay_through(WoxDarwinRenderer *overlay, uint64_t sequence) {
+  if (sequence == 0 || sequence < overlay->presented_sequence) return;
+  overlay->presented_sequence = sequence;
+  if (overlay->front_surface != nil) unpresent_surface(overlay);
+}
+
 // present_render_surface joins resize frames to the caller's transaction and owns ordinary frame transactions.
-static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional) {
+static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional, uint64_t clear_overlay) {
   wox_darwin_note_main_phase("present_surface");
   uint8_t rejected_event = 0;
   if (window->closed || !window->visible) {
@@ -1387,6 +1426,8 @@ static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *r
   }
   if (rejected_event != 0) {
     atomic_fetch_sub_explicit(&surface->presentation_references, 1, memory_order_relaxed);
+    // A queued surface retains itself, but its renderer may already have been destroyed.
+    if (renderer != window->renderer && renderer != window->overlay_renderer) return;
     renderer->diagnostic_recovery_pending = true;
     report_presentation_diagnostic(window, renderer, frame_id, rejected_event, sequence, generation);
     return;
@@ -1405,6 +1446,7 @@ static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *r
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
   }
+  clear_overlay_through(window->overlay_renderer, clear_overlay);
   renderer->content_layer.frame = renderer->layer.bounds;
   renderer->content_layer.contentsScale = renderer->layer.contentsScale;
   renderer->content_layer.contents = (__bridge id)surface->io_surface;
@@ -2935,8 +2977,8 @@ static uint8_t portable_pointer_button(NSEvent *event) {
     }
   }
   emit_focus(owner, false);
-  if (!owner->closed && owner->hide_on_blur && owner->visible) {
-    hide_window_and_release_surfaces(owner);
+  if (!owner->closed && owner->hide_on_blur && owner->visible && owner->context != 0) {
+    woxGoDarwinHideOnBlur(owner->context, owner);
   }
 }
 @end
@@ -3365,7 +3407,7 @@ int32_t wox_darwin_window_hide(WoxDarwinWindow *window) {
     emit_focus(window, false);
     if (!window->closed) {
       stop_darwin_display_link(window);
-      hide_window_and_release_surfaces(window);
+      wox_darwin_window_hide_and_release_surfaces(window);
       restore_previous_active_app(window, was_wox_frontmost);
     }
   });
@@ -5001,47 +5043,50 @@ int32_t wox_darwin_window_begin_frame(WoxDarwinWindow *window, uint64_t frame_id
   window->embedded_surface_overlay_active = false;
   window->active_renderer = window->renderer;
   memset(&window->frame_resource_stats, 0, sizeof(window->frame_resource_stats));
-  return begin_darwin_renderer_frame(window, window->renderer, frame_id, logical_width, logical_height, scale, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha);
+  int32_t result = begin_darwin_renderer_frame(window, window->renderer, frame_id, logical_width, logical_height, scale, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha);
+  // A partial repaint can omit the preview even when it is still on screen.
+  if (result == 0 && window->renderer->frame_requested_full && window->cached_large_image != NULL) {
+    window->large_image_unused = true;
+  }
+  return result;
 }
 
-// wox_darwin_window_trim_render_surfaces keeps the presented surface and any requested spare.
-int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t max_surfaces) {
-  if (window == NULL || window->closed || window->renderer == NULL || max_surfaces < 1) {
-    return -1;
-  }
-  WoxDarwinRenderer *renderer = window->renderer;
-  if (renderer->frame_open || renderer->render_surfaces.count <= (NSUInteger)max_surfaces) {
-    return (int32_t)renderer->render_surfaces.count;
-  }
-
-  NSMutableArray *stale_surfaces = [NSMutableArray array];
-  NSMutableArray *matching_surfaces = [NSMutableArray array];
-  NSUInteger current_width = (NSUInteger)ceilf(renderer->viewport_size.width * renderer->scale);
-  NSUInteger current_height = (NSUInteger)ceilf(renderer->viewport_size.height * renderer->scale);
+// Only matching surfaces can serve as spares. A stale surface can outlive a resize
+// even when the pool is already below its normal count limit.
+static int32_t trim_renderer_surfaces(WoxDarwinRenderer *renderer, int32_t target) {
+  if (renderer == NULL || renderer->render_surfaces.count == 0) return 0;
+  if (renderer->frame_open) return target + 1;
+  NSUInteger width = (NSUInteger)ceilf(renderer->viewport_size.width * renderer->scale);
+  NSUInteger height = (NSUInteger)ceilf(renderer->viewport_size.height * renderer->scale);
+  NSUInteger matching = 0;
   for (WoxDarwinSurface *surface in renderer->render_surfaces) {
+    if (surface->width == width && surface->height == height) matching++;
+  }
+  bool retry = false;
+  for (NSUInteger i = renderer->render_surfaces.count; i > 0; i--) {
+    WoxDarwinSurface *surface = renderer->render_surfaces[i - 1];
+    bool current = surface->width == width && surface->height == height;
+    if (current && matching <= (NSUInteger)target) continue;
     if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) != 0 ||
         IOSurfaceIsInUse(surface->io_surface)) {
+      if (!current) retry = true;
       continue;
     }
-    if (surface->width == current_width && surface->height == current_height) {
-      [matching_surfaces addObject:surface];
-    } else {
-      [stale_surfaces addObject:surface];
-    }
+    [renderer->render_surfaces removeObjectAtIndex:i - 1];
+    if (current) matching--;
   }
+  return retry ? target + 1 : (int32_t)matching;
+}
 
-  for (WoxDarwinSurface *surface in stale_surfaces) {
-    if (renderer->render_surfaces.count <= (NSUInteger)max_surfaces) {
-      break;
-    }
-    [renderer->render_surfaces removeObjectIdenticalTo:surface];
-  }
-  NSUInteger spare_count = max_surfaces > 1 ? 1 : 0;
-  NSUInteger removable_matching_count = matching_surfaces.count > spare_count ? matching_surfaces.count - spare_count : 0;
-  for (NSUInteger index = 0; index < removable_matching_count && renderer->render_surfaces.count > (NSUInteger)max_surfaces; index++) {
-    [renderer->render_surfaces removeObjectIdenticalTo:matching_surfaces[index]];
-  }
-  return (int32_t)renderer->render_surfaces.count;
+// Report pressure in either pool to the render worker's bounded idle retry timer.
+int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t max_surfaces) {
+  if (window == NULL || window->closed || window->renderer == NULL || max_surfaces < 1) return -1;
+  wox_darwin_release_blur_workspace(&window->blur_workspace);
+  if (window->large_image_unused) clear_cached_large_image(window);
+  int32_t background = trim_renderer_surfaces(window->renderer, max_surfaces);
+  int32_t overlay_target = window->embedded_surface_overlay_active ? max_surfaces : 0;
+  int32_t overlay = trim_renderer_surfaces(window->overlay_renderer, overlay_target);
+  return overlay > overlay_target ? max_surfaces + 1 : MAX(background, overlay);
 }
 
 int32_t wox_darwin_window_fill_rounded_rect(WoxDarwinWindow *window, float x, float y, float width, float height, float radius, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
@@ -5156,7 +5201,7 @@ int32_t wox_darwin_window_floating_material(WoxDarwinWindow *window, float x, fl
   }
   if (!window->embedded_surface_overlay_active && (blur_sigma > 0.0f || brightness != 1.0f || saturation != 1.0f)) {
     // A failed blur leaves the backdrop intact; the authored tint still paints.
-    wox_darwin_blur_material(renderer->context, renderer->scale, darwin_paint_transform(renderer), CGRectMake(x, y, width, height), radius, blur_sigma, blur_margin, brightness, saturation, tint_red, tint_green, tint_blue);
+    wox_darwin_blur_material(&window->blur_workspace, renderer->context, renderer->scale, darwin_paint_transform(renderer), CGRectMake(x, y, width, height), radius, blur_sigma, blur_margin, brightness, saturation, tint_red, tint_green, tint_blue);
   }
   if (window->embedded_surface_overlay_active && tint_alpha != 0) {
     tint_alpha = 255;
@@ -5226,7 +5271,23 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
   }
   WoxDarwinRenderer *renderer = window->active_renderer;
   if (!darwin_transform_drawable(renderer)) return 0;
-  uint64_t image_bytes = (uint64_t)row_stride * (uint64_t)image_height;
+  uint64_t image_bytes = (uint64_t)image_width * image_height * 4;
+  CGRect source_pixels = CGRectZero;
+  // A destination clip does not stop Quartz from resampling the entire atlas.
+  // Pack only small, pixel-aligned regions where the saved work outweighs
+  // sharing one cache entry. Keep the full native resolution and filter.
+  CGRect region = CGRectMake(source_x, source_y, source_width, source_height);
+  double region_bytes = region.size.width * region.size.height * 4;
+  if (region_bytes <= image_bytes / 4 && region_bytes <= wox_cached_image_max_entry_bytes &&
+      !CGRectIsEmpty(region) && CGRectContainsRect(CGRectMake(0, 0, image_width, image_height), region) &&
+      CGRectEqualToRect(region, CGRectIntegral(region))) {
+    source_pixels = region;
+    pixels += (size_t)source_y * row_stride + (size_t)source_x * 4;
+    image_width = (int32_t)source_width;
+    image_height = (int32_t)source_height;
+    image_bytes = (uint64_t)region_bytes;
+    source_x = source_y = 0;
+  }
   bool large_image = image_bytes > wox_cached_image_max_entry_bytes;
   CGImageRef image = NULL;
   bool release_image = true;
@@ -5234,9 +5295,10 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
   // slot already holding this image keeps serving hits while an alternating image churns candidacy.
   if (large_image && window->cached_large_image_id == image_id && window->cached_large_image != NULL) {
     image = window->cached_large_image;
+    window->large_image_unused = false;
     release_image = false;
     window->frame_resource_stats.cache_hits++;
-  } else if (!large_image && (image = find_cached_cgimage(window, image_id)) != NULL) {
+  } else if (!large_image && (image = find_cached_cgimage(window, image_id, source_pixels)) != NULL) {
     release_image = false;
     window->frame_resource_stats.cache_hits++;
   } else {
@@ -5259,7 +5321,7 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
       window->cached_large_image_id = image_id;
       window->cached_large_image_bytes = image_bytes;
       release_image = false;
-    } else if (cache_regular && cache_cgimage(window, image_id, image_bytes, image)) {
+    } else if (cache_regular && cache_cgimage(window, image_id, source_pixels, image_bytes, image)) {
       release_image = false;
     }
   }
@@ -5329,7 +5391,7 @@ int32_t wox_darwin_window_clear_clip(WoxDarwinWindow *window) {
   return 0;
 }
 
-static int32_t finish_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, int32_t transactional) {
+static int32_t finish_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, int32_t transactional, uint64_t clear_overlay) {
   if (window == NULL || renderer == NULL || !renderer->frame_open) {
     return -1;
   }
@@ -5356,11 +5418,11 @@ static int32_t finish_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRe
   uint64_t generation = renderer->frame_generation;
   atomic_fetch_add_explicit(&surface->presentation_references, 1, memory_order_relaxed);
   if ([NSThread isMainThread]) {
-    present_render_surface(window, renderer, surface, frame_id, sequence, generation, transactional != 0);
+    present_render_surface(window, renderer, surface, frame_id, sequence, generation, transactional != 0, clear_overlay);
   } else {
     WoxDarwinSurface *present_surface = [surface retain];
     dispatch_async(dispatch_get_main_queue(), ^{
-      present_render_surface(window, renderer, present_surface, frame_id, sequence, generation, false);
+      present_render_surface(window, renderer, present_surface, frame_id, sequence, generation, false, clear_overlay);
       [present_surface release];
     });
   }
@@ -5377,7 +5439,7 @@ int32_t wox_darwin_window_begin_embedded_surface_overlay(WoxDarwinWindow *window
   CGAffineTransform transform = darwin_paint_transform(background);
   CGSize viewport = background->viewport_size;
   float scale = background->scale;
-  int32_t result = finish_darwin_renderer_frame(window, background, 0);
+  int32_t result = finish_darwin_renderer_frame(window, background, 0, 0);
   if (result != 0) {
     if (clip_path != NULL) CGPathRelease(clip_path);
     return result;
@@ -5396,26 +5458,17 @@ int32_t wox_darwin_window_begin_embedded_surface_overlay(WoxDarwinWindow *window
   return wox_darwin_window_set_transform(window, transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty);
 }
 
-// A window without embedded content never needs a second full-size surface pool.
-// Once an overlay has been drawn, queued presentations may still need a transparent replacement.
-static bool needs_overlay_clear(WoxDarwinWindow *window) {
-  return !window->embedded_surface_overlay_active && window->overlay_renderer->render_surfaces.count != 0;
+// An empty overlay needs no transparent replacement frame or full-size allocation.
+static uint64_t overlay_clear_sequence(WoxDarwinWindow *window) {
+  if (window->embedded_surface_overlay_active || window->overlay_renderer->render_surfaces.count == 0) return 0;
+  return window->overlay_renderer->submission_sequence;
 }
 
 int32_t wox_darwin_window_end_frame(WoxDarwinWindow *window, int32_t transactional) {
   if (window == NULL || window->active_renderer == NULL) {
     return -1;
   }
-  int32_t result = finish_darwin_renderer_frame(window, window->active_renderer, transactional);
-  if (result != 0 || !needs_overlay_clear(window)) {
-    window->active_renderer = NULL;
-    return result;
-  }
-  WoxDarwinRenderer *background = window->renderer;
-  result = begin_darwin_renderer_frame(window, window->overlay_renderer, background->frame_id, background->viewport_size.width, background->viewport_size.height, background->scale, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0, 0, 0);
-  if (result == 0) {
-    result = finish_darwin_renderer_frame(window, window->overlay_renderer, transactional);
-  }
+  int32_t result = finish_darwin_renderer_frame(window, window->active_renderer, transactional, overlay_clear_sequence(window));
   window->active_renderer = NULL;
   return result;
 }
@@ -5516,6 +5569,7 @@ void wox_darwin_test_destroy_target(WoxDarwinWindow *window) {
     CGContextRelease(renderer->context);
     free(renderer);
   }
+  wox_darwin_release_blur_workspace(&window->blur_workspace);
   clear_cached_images(window);
   free(window);
 }
@@ -5539,6 +5593,39 @@ int32_t wox_darwin_test_large_image_admission(void) {
     return -1;
   }
   return 0;
+}
+
+// Repaint a cached preview, then omit it from a partial and a full frame.
+int32_t wox_darwin_test_preview_retirement(void) {
+  @autoreleasepool {
+    const int width = 1024, height = 257, stride = width * 4;
+    uint8_t *pixels = calloc(height, stride);
+    if (pixels == NULL) return -1;
+    WoxDarwinRenderer overlay = {};
+    WoxDarwinWindow window = {.overlay_renderer = &overlay, .visible = true};
+    window.cached_large_image = create_cgimage_from_pixels(pixels, width, height, stride, true);
+    window.cached_large_image_id = 7;
+    window.cached_large_image_bytes = height * stride;
+    int32_t result = 0;
+    for (int frame = 0; frame < 3 && result == 0; frame++) {
+      window.renderer = create_renderer(nil);
+      float damage = frame == 1 ? 4 : 0;
+      if (window.cached_large_image == NULL ||
+          wox_darwin_window_begin_frame(&window, frame + 1, 32, 32, 2, 0, 0, damage, damage, 0, 0, 0, 255) != 0) {
+        result = -2;
+      } else if (frame == 0 && wox_darwin_window_draw_image(&window, 7, pixels, width, height, stride, 0, 0, 32, 16, 0, 0, 0, 0, width, height) != 0) {
+        result = -3;
+      }
+      // No AppKit presentation queue in this fixture.
+      destroy_renderer(window.renderer);
+      window.renderer = &overlay;
+      wox_darwin_window_trim_render_surfaces(&window, 2);
+      if ((window.cached_large_image != NULL) != (frame != 2)) result = -4 - frame;
+    }
+    clear_cached_images(&window);
+    free(pixels);
+    return result;
+  }
 }
 
 // wox_darwin_test_cached_image_owns_pixels proves a cached CGImage keeps a native pixel copy.
@@ -5619,14 +5706,26 @@ int32_t wox_darwin_test_overlay_clear(void) {
     if (overlay == NULL) return -1;
     WoxDarwinWindow window = {.overlay_renderer = overlay};
     int32_t result = 0;
-    if (needs_overlay_clear(&window)) result = -2;
+    if (overlay_clear_sequence(&window)) result = -2;
     WoxDarwinSurface *surface = acquire_render_surface(overlay, 128, 96);
-    if (surface == nil || !needs_overlay_clear(&window)) result = -3;
+    overlay->submission_sequence = 5;
+    if (surface == nil || overlay_clear_sequence(&window) != 5) {
+      [surface release];
+      destroy_renderer(overlay);
+      return -3;
+    }
     window.embedded_surface_overlay_active = true;
-    if (needs_overlay_clear(&window)) result = -4;
+    if (overlay_clear_sequence(&window)) result = -4;
     window.embedded_surface_overlay_active = false;
-    clear_renderer_surfaces(overlay);
-    if (needs_overlay_clear(&window)) result = -5;
+    overlay->front_surface = surface;
+    overlay->presented_sequence = 5;
+    atomic_store(&surface->presentation_references, 1);
+    clear_overlay_through(overlay, 4);
+    if (overlay->front_surface != surface || trim_renderer_surfaces(overlay, 0) == 0) result = -5;
+    clear_overlay_through(overlay, 6);
+    if (overlay->front_surface != nil || overlay->presented_sequence != 6 ||
+        atomic_load(&surface->presentation_references) != 0) result = -6;
+    if (trim_renderer_surfaces(overlay, 0) != 0 || overlay_clear_sequence(&window)) result = -7;
     [surface release];
     destroy_renderer(overlay);
     return result;
@@ -5657,6 +5756,17 @@ int32_t wox_darwin_test_idle_surface_trim(void) {
       if (wox_darwin_window_trim_render_surfaces(&window, 1) != 2) result = -4;
       atomic_store(&spare->presentation_references, 0);
       if (wox_darwin_window_trim_render_surfaces(&window, 1) != 1 || renderer->render_surfaces.firstObject != front) result = -5;
+      // A resize can leave just the front and an old-size buffer. The old size is not a spare.
+      WoxDarwinSurface *old = acquire_render_surface(renderer, 128, 128);
+      if (old == nil) {
+        result = -7;
+      } else {
+        atomic_store(&old->presentation_references, 1);
+        if (wox_darwin_window_trim_render_surfaces(&window, 2) <= 2 || renderer->render_surfaces.count != 2) result = -8;
+        atomic_store(&old->presentation_references, 0);
+        if (wox_darwin_window_trim_render_surfaces(&window, 2) != 1 || renderer->render_surfaces.firstObject != front) result = -9;
+        [old release];
+      }
       // A partial update after idle must initialize the entire newly allocated buffer.
       if (begin_darwin_renderer_frame(&window, renderer, 1, 64, 64, 1, 2, 2, 8, 8, 0, 0, 0, 255) != 0 ||
           renderer->frame_surface == front || renderer->damage_clip_active) result = -6;
@@ -5723,23 +5833,37 @@ int32_t wox_darwin_test_render_material(uint8_t *pixels, int32_t size, float sca
   CGContextTranslateCTM(context, 0, size);
   CGContextScaleCTM(context, scale, -scale);
   WoxDarwinRenderer renderer = {.context = context, .scale = scale, .viewport_size = CGSizeMake(96, 96), .frame_open = true};
-  WoxDarwinWindow window = {.active_renderer = &renderer, .embedded_surface_overlay_active = mode == 3};
+  WoxDarwinWindow window = {.renderer = &renderer, .active_renderer = &renderer, .embedded_surface_overlay_active = mode == 3};
+  int32_t result = 0;
   wox_darwin_window_fill_rounded_rect(&window, 0, 0, 96, 96, 0, 20, 40, 80, background_alpha);
   CGContextSetBlendMode(context, kCGBlendModeCopy);
   wox_darwin_window_fill_rounded_rect(&window, 0, 0, 96, 48, 0, 80, 40, 20, background_alpha);
   wox_darwin_window_fill_rounded_rect(&window, 44, 0, 8, 96, 0, 255, 255, 255, background_alpha);
   CGContextSetBlendMode(context, kCGBlendModeNormal);
-  if (mode != 0) {
+  if (mode == 4) {
+    // The tone-only path copies a subrectangle from a wider source stride.
+    wox_darwin_window_floating_material(&window, 16, 20, 64, 56, 0, 0, 0, 0.9f, 0.8f, 60, 80, 100, 0, 0, 0, 0, 0);
+    size_t sample_bytes = (size_t)(64 * scale) * (size_t)(56 * scale) * 4;
+    if (window.blur_workspace.capacity != sample_bytes) result = -2;
+  } else if (mode != 0) {
     wox_darwin_window_set_clip_rect(&window, 0, 26, 80, 54);
     wox_darwin_window_floating_material(&window, -8, 16, 88, 64, 10, 12, 36, 1, 1, 60, 80, 100, 64, 0, 0, 0, 0);
     if (mode == 2) {
+      void *first = window.blur_workspace.data;
       wox_darwin_window_floating_material(&window, 24, 36, 40, 32, 6, 12, 36, 1, 1, 100, 80, 60, 64, 0, 0, 0, 0);
+      if (first == NULL || first != window.blur_workspace.data) result = -3;
     }
     wox_darwin_window_clear_clip(&window);
   }
   CGContextFlush(context);
+  renderer.frame_open = false;
+  wox_darwin_window_trim_render_surfaces(&window, 1);
+  if (window.blur_workspace.data != NULL || window.blur_workspace.capacity != 0) {
+    wox_darwin_release_blur_workspace(&window.blur_workspace);
+    result = -4;
+  }
   CGContextRelease(context);
-  return 0;
+  return result;
 }
 
 // Keep composite scopes in target space so independently transformed children do not inherit their parent's matrix.

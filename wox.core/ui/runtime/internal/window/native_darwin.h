@@ -31,6 +31,7 @@ int32_t wox_darwin_window_set_title_bar_controls(WoxDarwinWindow *window, float 
 uint64_t wox_darwin_window_show(WoxDarwinWindow *window);
 void *wox_darwin_window_render_view(WoxDarwinWindow *window);
 int32_t wox_darwin_window_hide(WoxDarwinWindow *window);
+void wox_darwin_window_hide_and_release_surfaces(WoxDarwinWindow *window);
 int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window);
 int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y, float *width, float *height);
@@ -102,6 +103,7 @@ int32_t wox_darwin_test_overlay_clear(void);
 int32_t wox_darwin_test_idle_surface_trim(void);
 int32_t wox_darwin_test_fractional_damage(float scale, float x, float y);
 int32_t wox_darwin_test_cached_image_owns_pixels(void);
+int32_t wox_darwin_test_preview_retirement(void);
 int32_t wox_darwin_test_large_image_admission(void);
 
 int32_t wox_darwin_window_set_window_chrome(WoxDarwinWindow *window, int32_t custom, float radius);

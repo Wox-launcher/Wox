@@ -308,7 +308,11 @@ Neither Linux nor FSEvents allocates a Windows-style read buffer per directory.
 Linux has one fsnotify read buffer per native instance, plus kernel watch records;
 FSEvents owns a system-managed stream. Apps reserves 256 change signals per feed
 on each platform, while bulk filename feeds retain their larger bounded replay
-queue. Linux's shared pool has one 256-event delivery queue and one error slot
+queue. The filename scanner creates its feed on the first nonempty root refresh
+or pre-scan cursor snapshot. An empty configuration therefore skips the replay
+buffer and consumer. Once started, the consumer stays attached across refreshes,
+including removal of the last root, so the feed can stop watching stale paths.
+Linux's shared pool has one 256-event delivery queue and one error slot
 per subscribing feed, never per directory. Overflow is delivered separately from
 that full event queue and triggers recovery even if no further event arrives.
 

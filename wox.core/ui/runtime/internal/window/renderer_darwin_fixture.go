@@ -32,17 +32,24 @@ func (r *darwinOffscreenTarget) destroy() {
 	r.native = nil
 }
 
+func (r *darwinOffscreenTarget) resourceStats() FrameRendererResourceMetrics {
+	var stats C.WoxRendererResourceStats
+	C.wox_darwin_window_take_frame_resource_stats(r.native, &stats)
+	return rendererResourcesFromNative(stats)
+}
+
 // render shares the production command encoder and restores the target even when command encoding fails.
 func (r *darwinOffscreenTarget) render(d *DisplayList, scale float32) ([]byte, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	pool := C.wox_darwin_autorelease_pool_push()
 	defer C.wox_darwin_autorelease_pool_pop(pool)
-	damage, clear := d.NativeDamage(), d.clearColor
+	damage := d.NativeDamage()
+	clear, backgroundCleared := darwinFrameClear(d, Size{Width: float32(r.width) / scale, Height: float32(r.height) / scale}, scale)
 	if result := C.wox_darwin_test_begin_frame(r.native, C.float(scale), C.float(damage.X), C.float(damage.Y), C.float(damage.Width), C.float(damage.Height), C.uint8_t(clear.R), C.uint8_t(clear.G), C.uint8_t(clear.B), C.uint8_t(clear.A)); result != 0 {
 		return nil, fmt.Errorf("begin macOS offscreen frame: %d", result)
 	}
-	encoded := encodeDarwinCommands(r.native, d, nil, nil)
+	encoded := encodeDarwinCommands(r.native, d, backgroundCleared, nil, nil)
 	pixels := make([]byte, r.width*r.height*4)
 	result := C.wox_darwin_test_end_frame(r.native, (*C.uint8_t)(unsafe.Pointer(&pixels[0])), C.size_t(len(pixels)))
 	if encoded.failed {

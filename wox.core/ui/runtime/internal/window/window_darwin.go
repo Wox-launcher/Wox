@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"runtime"
 	"runtime/cgo"
 	"strings"
@@ -51,6 +52,7 @@ var darwinRuntime struct {
 type platformWindow struct {
 	mu                    sync.Mutex
 	renderMu              sync.Mutex
+	mainOwnsRenderer      bool // AppKit thread only, including nested window delegate callbacks.
 	native                *C.WoxDarwinWindow
 	options               WindowOptions
 	handle                cgo.Handle
@@ -317,6 +319,8 @@ func (w *platformWindow) runLockedOnMain(op func() error) error {
 	if callErr := platformCall(func() {
 		w.renderMu.Lock()
 		defer w.renderMu.Unlock()
+		w.mainOwnsRenderer = true
+		defer func() { w.mainOwnsRenderer = false }()
 		err = op()
 	}); callErr != nil {
 		return callErr
@@ -1207,8 +1211,42 @@ type darwinCommandEncoding struct {
 	result                              C.int32_t
 }
 
+// The launcher records a boundary for every embedded preview, even without floating UI.
+// Trailing clip changes alone have no pixels to place above the native view.
+func darwinOverlayHasContent(commands []displayCommand) bool {
+	for _, command := range commands {
+		switch command.kind {
+		case displayCommandSetClipRect, displayCommandClearClip:
+			continue
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// A full background over transparent pixels can replace the native clear. This
+// avoids blending the entire surface again, including on synchronous resizes.
+func darwinFrameClear(d *DisplayList, size Size, scale float32) (Color, bool) {
+	if d.clearColor.A != 0 || len(d.commands) == 0 {
+		return d.clearColor, false
+	}
+	first := d.commands[0]
+	if first.kind != displayCommandFillRoundedRect || first.radius != 0 || first.caret || first.transformed ||
+		first.rect != (Rect{Width: size.Width, Height: size.Height}) {
+		return d.clearColor, false
+	}
+	// The clear uses copy blending. A fractional edge requires the original
+	// coverage mask, particularly when repainting a clipped damage region.
+	width, height := float64(size.Width)*float64(scale), float64(size.Height)*float64(scale)
+	if width != math.Trunc(width) || height != math.Trunc(height) {
+		return d.clearColor, false
+	}
+	return first.color, true
+}
+
 // encodeDarwinCommands is the single production path shared by IOSurface frames and bitmap fixtures.
-func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, nativeFontFamily, nativeMonospaceFontFamily *C.char) darwinCommandEncoding {
+func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, backgroundCleared bool, nativeFontFamily, nativeMonospaceFontFamily *C.char) darwinCommandEncoding {
 	var result C.int32_t
 	var textCost time.Duration
 	var imageCost time.Duration
@@ -1221,6 +1259,9 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, n
 	backdropGroups := displayBackdropGroups(displayList)
 	displayList.forEachCommand(func(command displayCommand) bool {
 		commandIndex++
+		if commandIndex == 0 && backgroundCleared {
+			return true
+		}
 		nextTransform := IdentityTransform()
 		if command.transformed {
 			nextTransform = command.transform
@@ -1335,7 +1376,9 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, n
 			imageCost += time.Since(commandStart)
 			imageCount++
 		case displayCommandBeginEmbeddedSurfaceOverlay:
-			result = C.wox_darwin_window_begin_embedded_surface_overlay(native)
+			if darwinOverlayHasContent(displayList.commands[commandIndex+1:]) {
+				result = C.wox_darwin_window_begin_embedded_surface_overlay(native)
+			}
 		case displayCommandBeginOpacity:
 			result = C.wox_darwin_window_begin_opacity(native, C.float(command.rect.X), C.float(command.rect.Y), C.float(command.rect.Width), C.float(command.rect.Height), C.float(command.opacity), C.int32_t(boolByte(backdropGroups[commandIndex])))
 		case displayCommandEndOpacity:
@@ -1406,6 +1449,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	nativeMonospaceFontFamily := C.CString("Menlo")
 	defer C.free(unsafe.Pointer(nativeMonospaceFontFamily))
 	beginStart := time.Now()
+	clear, backgroundCleared := darwinFrameClear(displayList, frame.Size, frame.Scale)
 	result := C.wox_darwin_window_begin_frame(
 		native,
 		C.uint64_t(displayList.frameID),
@@ -1416,10 +1460,10 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 		C.float(nativeDamage.Y),
 		C.float(nativeDamage.Width),
 		C.float(nativeDamage.Height),
-		C.uint8_t(displayList.clearColor.R),
-		C.uint8_t(displayList.clearColor.G),
-		C.uint8_t(displayList.clearColor.B),
-		C.uint8_t(displayList.clearColor.A),
+		C.uint8_t(clear.R),
+		C.uint8_t(clear.G),
+		C.uint8_t(clear.B),
+		C.uint8_t(clear.A),
 	)
 	beginCost := time.Since(beginStart)
 	if result > 0 {
@@ -1460,7 +1504,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	}
 
 	encodeStart := time.Now()
-	encoded := encodeDarwinCommands(native, displayList, nativeFontFamily, nativeMonospaceFontFamily)
+	encoded := encodeDarwinCommands(native, displayList, backgroundCleared, nativeFontFamily, nativeMonospaceFontFamily)
 	textCost, imageCost := encoded.textCost, encoded.imageCost
 	textCount, imageCount := encoded.textCount, encoded.imageCount
 	commandIndex, encodeFailed, failedCommandKind := encoded.commandIndex, encoded.failed, encoded.failedCommandKind
@@ -1550,6 +1594,10 @@ func (w *platformWindow) recordNativeResourceMetrics(native *C.WoxDarwinWindow, 
 // testCachedCGImageOwnsNativePixels wraps the native lifetime check for Go tests.
 func testCachedCGImageOwnsNativePixels() int32 {
 	return int32(C.wox_darwin_test_cached_image_owns_pixels())
+}
+
+func testDarwinPreviewRetirement() int32 {
+	return int32(C.wox_darwin_test_preview_retirement())
 }
 
 // testLargeImageAdmission wraps the native large-image admission policy check for Go tests.
@@ -1750,6 +1798,19 @@ func woxGoDarwinBeforeFocus(context C.uintptr_t) {
 	if window.options.OnBeforeFocus != nil {
 		window.options.OnBeforeFocus()
 	}
+}
+
+// AppKit can resign key status during a locked window operation or independently
+// while the worker is reading cached pixels. Never unmap those pixels mid-frame.
+//
+//export woxGoDarwinHideOnBlur
+func woxGoDarwinHideOnBlur(context C.uintptr_t, native *C.WoxDarwinWindow) {
+	window := cgo.Handle(context).Value().(*platformWindow)
+	if !window.mainOwnsRenderer {
+		window.renderMu.Lock()
+		defer window.renderMu.Unlock()
+	}
+	C.wox_darwin_window_hide_and_release_surfaces(native)
 }
 
 //export woxGoDarwinFocus

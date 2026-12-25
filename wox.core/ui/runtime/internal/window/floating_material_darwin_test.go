@@ -49,6 +49,29 @@ func TestDarwinMaterialClipsAndStacks(t *testing.T) {
 	}
 }
 
+// TestDarwinMaterialToneOnly checks the native single-buffer path on a cropped backdrop.
+func TestDarwinMaterialToneOnly(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		pixels, size := testRenderDarwinMaterial(scale, 255, 4)
+		if len(pixels) == 0 {
+			t.Fatalf("scale %v: workspace check failed at native checkpoint %d", scale, size)
+		}
+		pixel := func(x, y float32) [4]byte {
+			offset := (int(y*scale)*size + int(x*scale)) * 4
+			return [4]byte(pixels[offset : offset+4])
+		}
+		// The white stripe must stay sharp and aligned across the sampled rows.
+		for _, y := range []float32{24, 40, 68} {
+			if pixel(43, y) != pixel(53, y) || pixel(48, y)[0] <= pixel(43, y)[0] {
+				t.Fatalf("scale %v: misaligned stripe at y=%v", scale, y)
+			}
+		}
+		if pixel(48, 24) == pixel(48, 12) || pixel(48, 12) != [4]byte{255, 255, 255, 255} {
+			t.Fatalf("scale %v: tone adjustment missing or escaped its bounds", scale)
+		}
+	}
+}
+
 // TestDarwinMaterialPreservesBackdropAlpha catches double-compositing the sampled pixels.
 func TestDarwinMaterialPreservesBackdropAlpha(t *testing.T) {
 	pixels, size := testRenderDarwinMaterial(2, 96, 1)

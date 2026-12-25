@@ -106,11 +106,8 @@ func (l *burstLightList) add(x, y float32, kind newYearSpriteKind, strength floa
 	l.count++
 }
 
-// newNewYearEffect pre-renders the spark/bloom/steam and reflection sprite sheets
-// and seeds subtle upper-sky stars, sparse gentle snowfall, and staggered firework channels.
+// Seed the stars, snowfall, and staggered firework channels independently of the raster caches.
 func newNewYearEffect() *newYearEffect {
-	sprites := buildNewYearSpriteSheet()
-	reflections := buildNewYearReflectionSheet()
 	rng := rand.New(rand.NewPCG(2026, 1230))
 	stars := make([]newYearSkyStar, 28)
 	for i := range stars {
@@ -146,14 +143,20 @@ func newNewYearEffect() *newYearEffect {
 		{cyclePeriod: 9.2, offset: 1.0, ascentDur: 0.42, burstDur: 1.75, minXFrac: 0.14, maxXFrac: 0.42, seed: 0x1a7f},
 		{cyclePeriod: 10.6, offset: 5.4, ascentDur: 0.42, burstDur: 1.75, minXFrac: 0.58, maxXFrac: 0.86, seed: 0x4c9b},
 	}
-	return &newYearEffect{
-		sprites:     sprites,
-		reflections: reflections,
-		stars:       stars,
-		snow:        snow,
-		channels:    channels,
-		quietMix:    1.0,
+	effect := &newYearEffect{
+		stars:    stars,
+		snow:     snow,
+		channels: channels,
+		quietMix: 1.0,
 	}
+	effect.buildSpriteSheets()
+	return effect
+}
+
+// Build both fixed-size atlases together at creation and after an idle trim.
+func (e *newYearEffect) buildSpriteSheets() {
+	e.sprites = buildNewYearSpriteSheet()
+	e.reflections = buildNewYearReflectionSheet()
 }
 
 func buildNewYearSpriteSheet() *ui.Image {
@@ -310,6 +313,13 @@ func (e *newYearEffect) updateQuietMix(frame Frame) {
 	}
 }
 
+// ReleaseImages drops the scene and atlases without rearming the opening salute.
+func (e *newYearEffect) ReleaseImages() {
+	e.sprites, e.reflections = nil, nil
+	e.sceneKey, e.scenery = newYearSceneKey{}, newYearScenery{}
+	e.train, e.fish = newYearTrainSprites{}, newYearFishSprites{}
+}
+
 // Draw renders the Winter Midnight Express railway scene, layered champagne-gold
 // fireworks behind the foreground pines/cabins/viaduct, upper-sky twinkling stars,
 // chimney smoke, steam puffs, gentle snow, leaping lake fish, and top-edge reflections.
@@ -317,6 +327,9 @@ func (e *newYearEffect) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 	width, height := frame.Size.Width, frame.Size.Height
 	t := frame.Elapsed.Seconds()
 
+	if e.sprites == nil {
+		e.buildSpriteSheets()
+	}
 	e.updateQuietMix(frame)
 
 	sKey := newYearSceneKey{

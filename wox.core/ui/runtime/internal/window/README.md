@@ -1,6 +1,16 @@
 # Native window backend
 
-On macOS, each renderer uses a bounded IOSurface pool. Ordinary frames allocate only the background pool. The embedded overlay pool starts on the first overlay draw. Subsequent frames without overlay content still submit a transparent replacement to erase previous or queued content until the window releases its surfaces.
+On macOS, ordinary frames allocate only the background IOSurface pool. A WebView boundary followed only by clip commands does not allocate an overlay. When floating content disappears, the background submission records the last overlay sequence it supersedes. AppKit clears the old layer in the same transaction as the accepted background. Earlier queued overlays cannot restore stale content, and a later overlay survives an out-of-order clear.
+
+The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.
+
+When the first command fills the entire transparent frame, the macOS encoder can use its color for the native clear and skip the redundant blend. This requires an untransformed, square-cornered fill covering whole device pixels. The clear still follows the surface's effective damage clip. The original display list and command indices remain intact for overlays and composite groups.
+
+Floating materials reuse one anonymous mapping per window across consecutive draws. It holds the sampled pixels and one temporary area shared by scaling and all three box passes. Tone-only draws use just one pixel buffer. Idle trimming, hiding and closing release the mapping so large transient allocations do not accumulate in the malloc heap.
+
+Small CGImages use the bounded per-window cache. The oversized preview slot uses an anonymous mapping owned by its CGDataProvider. A complete redraw that omits the preview makes the slot eligible for idle release. A partial redraw alone cannot prove the preview disappeared. Hiding or closing the window releases both caches.
+
+Quartz may resample a whole atlas before clipping to a single sprite. Integer source rectangles up to a quarter of the image area and at most 1 MiB use tightly packed, full-resolution pixels in the same cache, keyed by image ID and source rectangle. Interpolation stops at the sprite boundary, as it does for a standalone image. Destination size and display scale do not affect the key. Fractional and larger source regions continue to sample the original image.
 
 Drawing-transform work is in progress. Internal display commands, the software
 reference renderer and the Windows/Linux encoders support affine geometry and exact convex clipping; scene/DPI

@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 	"wox/network"
+	"wox/ui/launcher/decoration"
 
 	"wox/common"
 	"wox/common/icons"
@@ -670,6 +671,12 @@ func (a *App) stopIdleImageTrim() {
 func (a *App) trimIdleImageCache() {
 	if a.settingsWindow.open || a.onboarding.isOpen() {
 		return
+	}
+	if !a.visible && !a.decoration.active && a.decoration.effect != nil {
+		// The launcher edge also owns references to the accessory's textures.
+		// The next show paints a full frame, so no hidden invalidation is needed.
+		a.decoration.edge = decoration.LauncherEdge{}
+		a.decoration.effect.ReleaseImages()
 	}
 	a.imageStore.trimIdle()
 }

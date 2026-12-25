@@ -271,7 +271,32 @@ func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
 	}
 }
 
-type holidayFrameRecorder struct{ frame decoration.Frame }
+type holidayFrameRecorder struct {
+	frame    decoration.Frame
+	released bool
+}
+
+func (r *holidayFrameRecorder) ReleaseImages() { r.released = true }
+
+// A resumed launcher must not lose the edge texture to a stale trim callback.
+func TestHolidayDecorationIdleImageTrim(t *testing.T) {
+	app := bindTestApp(&App{})
+	recorder := &holidayFrameRecorder{}
+	s := &app.decoration
+	s.started = time.Now()
+	s.edge = decoration.LauncherEdge{Image: &ui.Image{}}
+	s.effect = recorder
+	app.visible = true
+	app.trimIdleImageCache()
+	if recorder.released || s.edge.Image == nil {
+		t.Fatal("visible decoration was trimmed")
+	}
+	app.visible = false
+	app.trimIdleImageCache()
+	if !recorder.released || s.edge != (decoration.LauncherEdge{}) || s.started.IsZero() || s.effect != recorder {
+		t.Fatal("idle trim must drop both image owners and preserve the effect timeline")
+	}
+}
 
 func (r *holidayFrameRecorder) Draw(_ *ui.DisplayList, frame decoration.Frame) decoration.FrameResult {
 	r.frame = frame

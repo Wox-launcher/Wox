@@ -67,10 +67,11 @@ type Scanner struct {
 	// pendingRescan remembers RequestRescan calls that arrived while requestCh
 	// already held a request or a scan was running. The channel is size 1 and
 	// used to drop extras, which left newly added roots stuck in Preparing.
-	pendingRescan    atomic.Bool
-	changeFeed       ChangeFeed
-	dirtyQueue       *DirtyQueue
-	dirtyQueueConfig DirtyQueueConfig
+	pendingRescan       atomic.Bool
+	changeFeed          ChangeFeed
+	startChangeFeedLoop func()
+	dirtyQueue          *DirtyQueue
+	dirtyQueueConfig    DirtyQueueConfig
 	// Optimization: watcher signals resolve root state through this Scanner-local
 	// cache once refreshChangeFeedWithRoots has installed a complete snapshot,
 	// avoiding SQLite lookups in the high-frequency change-signal path.
@@ -137,14 +138,22 @@ func newScannerWithPolicyState(db *FileSearchDB, policy *policyState) *Scanner {
 		requestCh:        make(chan scanRequest, 1),
 		wakeCh:           make(chan struct{}, 1),
 		dirtyCh:          make(chan struct{}, 1),
-		changeFeed:       newPlatformChangeFeed(),
 		dirtyQueueConfig: dirtyQueueConfig,
 		dirtyQueue:       NewDirtyQueue(dirtyQueueConfig),
 	}
-	if setter, ok := scanner.changeFeed.(DirectoryWatchFilterSetter); ok {
-		setter.SetDirectoryWatchFilter(scanner.shouldWatchDirectory)
-	}
 	return scanner
+}
+
+// Only the scanner worker creates the feed. Even an empty FSEvents replay
+// channel reserves over 1 MiB, so wait for a root or a pre-scan snapshot.
+func (s *Scanner) ensureChangeFeed() {
+	if s.changeFeed != nil {
+		return
+	}
+	s.changeFeed = newPlatformChangeFeed()
+	if setter, ok := s.changeFeed.(DirectoryWatchFilterSetter); ok {
+		setter.SetDirectoryWatchFilter(s.shouldWatchDirectory)
+	}
 }
 
 // shouldWatchDirectory keeps per-directory watch budgets for indexed trees.
@@ -183,10 +192,13 @@ func (s *Scanner) getContentHook() ContentHook {
 }
 
 func (s *Scanner) Start(ctx context.Context) {
-	s.wg.Add(1)
-	util.Go(ctx, "filesearch change feed loop", func() {
-		defer s.wg.Done()
-		s.changeFeedLoop(ctx)
+	// Start the consumer before the first Refresh can replay native events.
+	s.startChangeFeedLoop = sync.OnceFunc(func() {
+		s.wg.Add(1)
+		util.Go(ctx, "filesearch change feed loop", func() {
+			defer s.wg.Done()
+			s.changeFeedLoop(ctx)
+		})
 	})
 
 	s.wg.Add(1)
@@ -993,8 +1005,12 @@ func (s *Scanner) refreshChangeFeedWithRoots(ctx context.Context, roots []RootRe
 	// root snapshot. Replace the hot-path cache here rather than in listRoots,
 	// which is also used by planner/query paths.
 	s.replaceRootCache(roots)
-	if s.changeFeed == nil {
+	if len(roots) == 0 && s.changeFeed == nil {
 		return
+	}
+	s.ensureChangeFeed()
+	if s.startChangeFeedLoop != nil {
+		s.startChangeFeedLoop()
 	}
 
 	if err := s.changeFeed.Refresh(ctx, roots); err != nil {
@@ -1520,6 +1536,7 @@ func (s *Scanner) updateRootFeedMetadata(ctx context.Context, root RootRecord, r
 }
 
 func (s *Scanner) captureRootFeedSnapshot(ctx context.Context, root RootRecord) RootRecord {
+	s.ensureChangeFeed()
 	snapshotter, ok := s.changeFeed.(RootFeedSnapshotter)
 	if !ok {
 		if root.FeedType == "" {

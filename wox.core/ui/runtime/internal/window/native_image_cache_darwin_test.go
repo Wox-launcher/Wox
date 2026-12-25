@@ -2,7 +2,128 @@
 
 package window
 
-import "testing"
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/color"
+	"testing"
+)
+
+// A sprite must have the same edge filtering as its standalone source, even when
+// neighboring tiles are opaque and the destination falls between device pixels.
+func TestDarwinAtlasMatchesStandaloneImage(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 1536, 48))
+	for y := 0; y < 48; y++ {
+		for x := 0; x < 1536; x++ {
+			src.SetNRGBA(x, y, color.NRGBA{R: uint8(x), G: uint8(255 * (x % 2)), B: uint8(y * 5), A: uint8(255 - (x+y)%7*40)})
+		}
+	}
+	atlas, err := NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, draw := nativeTransformTarget(t, 128, 128)
+	for _, tile := range []image.Rectangle{image.Rect(0, 0, 24, 24), image.Rect(480, 0, 504, 24), image.Rect(1512, 24, 1536, 48)} {
+		sprite, err := NewImage(src.SubImage(tile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		region := Rect{X: float32(tile.Min.X), Y: float32(tile.Min.Y), Width: 24, Height: 24}
+		for _, scale := range []float32{1, 1.25, 1.5, 2, 2.5} {
+			for _, size := range []float32{3.75, 11, 24, 36.5} {
+				dst := Rect{X: 5.25, Y: 7.125, Width: size, Height: size}
+				var actual, reference DisplayList
+				actual.DrawRoundedImageRegion(atlas, region, dst, 1.5)
+				reference.DrawRoundedImageRegion(sprite, Rect{Width: 24, Height: 24}, dst, 1.5)
+				if !bytes.Equal(draw(&actual, scale).Pix, draw(&reference, scale).Pix) {
+					t.Fatalf("tile %v differs from standalone sprite at scale %g, size %g", tile, scale, size)
+				}
+			}
+		}
+	}
+}
+
+// Packed entries share the normal cache budget. Fractional samples still need
+// the original atlas and must not collide with a packed entry at the origin.
+func TestDarwinAtlasCacheKeysAndBytes(t *testing.T) {
+	atlas, err := NewImage(image.NewRGBA(image.Rect(0, 0, 1536, 48)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := newDarwinOffscreenTarget(128, 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	dst := Rect{Width: 10, Height: 10}
+	var d DisplayList
+	for _, x := range []float32{0, 24, 0} {
+		d.DrawImageRegion(atlas, Rect{X: x, Width: 24, Height: 24}, dst)
+	}
+	if _, err := target.render(&d, 2); err != nil {
+		t.Fatal(err)
+	}
+	if stats := target.resourceStats(); stats.ImageCreates != 2 || stats.CacheHits != 1 || stats.ResidentBytes != 2*24*24*4 {
+		t.Fatalf("unexpected sprite cache usage: %+v", stats)
+	}
+	var fractional DisplayList
+	fractional.DrawImageRegion(atlas, Rect{X: 0.5, Width: 24, Height: 24}, dst)
+	if _, err := target.render(&fractional, 1.25); err != nil {
+		t.Fatal(err)
+	}
+	if stats := target.resourceStats(); stats.ResidentBytes != 1536*48*4+2*24*24*4 {
+		t.Fatalf("fractional tile should use the original atlas: %+v", stats)
+	}
+	var mixed DisplayList
+	mixed.DrawImage(atlas, dst)
+	mixed.DrawImageRegion(atlas, Rect{Width: 24, Height: 24}, dst)
+	if _, err := target.render(&mixed, 1.25); err != nil {
+		t.Fatal(err)
+	}
+	if stats := target.resourceStats(); stats.ResidentBytes != 1536*48*4+2*24*24*4 {
+		t.Fatalf("unexpected mixed cache usage: %+v", stats)
+	}
+}
+
+// A small source tile must stay independent of the oversized preview slot,
+// including after the full atlas has qualified for repeated reuse.
+func TestDarwinAtlasWithCachedPreview(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1024, 512))
+	src.SetRGBA(1023, 511, color.RGBA{G: 255, A: 255})
+	atlas, err := NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := newDarwinOffscreenTarget(64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	dst := Rect{Width: 32, Height: 32}
+	var full, tile DisplayList
+	full.DrawImage(atlas, dst)
+	tile.DrawImageRegion(atlas, Rect{X: 1023, Y: 511, Width: 1, Height: 1}, dst)
+	for range 3 {
+		if _, err := target.render(&full, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pixels, err := target.render(&tile, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pixels[(32*64+32)*4+1] != 255 || target.resourceStats().ResidentBytes != 1024*512*4+4 {
+		t.Fatal("bottom-right tile and full preview did not retain independent pixels")
+	}
+}
+
+// Only an idle full repaint without the preview may evict its mapped pixels.
+func TestDarwinPreviewRetirement(t *testing.T) {
+	if result := testDarwinPreviewRetirement(); result != 0 {
+		t.Fatalf("preview retirement failed at native checkpoint %d", result)
+	}
+}
 
 func TestCachedCGImageOwnsNativePixels(t *testing.T) {
 	if result := testCachedCGImageOwnsNativePixels(); result != 0 {
@@ -13,5 +134,41 @@ func TestCachedCGImageOwnsNativePixels(t *testing.T) {
 func TestLargeImageAdmissionRequiresCurrentCandidate(t *testing.T) {
 	if result := testLargeImageAdmission(); result != 0 {
 		t.Fatalf("large-image slot admission was not bound to the current candidate, status=%d", result)
+	}
+}
+
+// BenchmarkDarwinAtlas includes native encoding and readback for a frame of
+// downscaled sprites. Go allocation counts exclude Quartz.
+func BenchmarkDarwinAtlas(b *testing.B) {
+	src := image.NewRGBA(image.Rect(0, 0, 1536, 48))
+	for i := range src.Pix {
+		src.Pix[i] = uint8(i / 4)
+	}
+	atlas, err := NewImage(src)
+	if err != nil {
+		b.Fatal(err)
+	}
+	// Quartz can reuse a scaled atlas when only a few destination sizes repeat.
+	for _, sizes := range []int{1, 13, 42} {
+		b.Run(fmt.Sprintf("%d-sizes", sizes), func(b *testing.B) {
+			target, err := newDarwinOffscreenTarget(320, 140)
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer target.destroy()
+			var d DisplayList
+			for i := 0; i < 42; i++ {
+				size := 1.75 + float32(i%sizes)*6.5/float32(sizes)
+				d.DrawImageRegion(atlas,
+					Rect{X: float32(i%12) * 24, Y: float32(i%2) * 24, Width: 24, Height: 24},
+					Rect{X: float32(i%14)*11 + 0.25, Y: float32(i/14)*21 + 0.75, Width: size, Height: size})
+			}
+			for b.Loop() {
+				if _, err := target.render(&d, 2); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(target.resourceStats().ResidentBytes), "cached-B")
+		})
 	}
 }

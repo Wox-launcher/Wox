@@ -95,11 +95,8 @@ func (l *lunarBurstLightList) add(x, y float32, kind lunarSpriteKind, strength f
 	l.count++
 }
 
-// newLunarNewYearEffect pre-renders spark, bloom, chimney smoke, 4-angle plum petal,
-// red firecracker confetti, soft contact shadow, and glass-edge reflection sprite sheets.
+// Seed the sky and petal trajectories independently of the raster caches.
 func newLunarNewYearEffect() *lunarNewYearEffect {
-	sprites := buildLunarSpriteSheet()
-	reflections := buildLunarReflectionSheet()
 	rng := rand.New(rand.NewPCG(2027, 8888))
 
 	stars := make([]newYearSkyStar, 26)
@@ -135,13 +132,19 @@ func newLunarNewYearEffect() *lunarNewYearEffect {
 		}
 	}
 
-	return &lunarNewYearEffect{
-		sprites:     sprites,
-		reflections: reflections,
-		stars:       stars,
-		petals:      petals,
-		quietMix:    1.0,
+	effect := &lunarNewYearEffect{
+		stars:    stars,
+		petals:   petals,
+		quietMix: 1.0,
 	}
+	effect.buildSpriteSheets()
+	return effect
+}
+
+// Build both fixed-size atlases together at creation and after an idle trim.
+func (e *lunarNewYearEffect) buildSpriteSheets() {
+	e.sprites = buildLunarSpriteSheet()
+	e.reflections = buildLunarReflectionSheet()
 }
 
 func buildLunarSpriteSheet() *ui.Image {
@@ -293,7 +296,19 @@ func formatLunarGreeting(tpl string) string {
 	return cleaned
 }
 
+// ReleaseImages drops the scene and atlases without rearming the opening salute.
+func (e *lunarNewYearEffect) ReleaseImages() {
+	e.sprites, e.reflections = nil, nil
+	e.sceneKey, e.scenery = lunarSceneKey{}, lunarScenery{}
+	e.lanterns, e.drums = lunarLanternSprites{}, lunarDrumSprites{}
+	e.firecrackers, e.poles = lunarFirecrackerSprites{}, lunarPoleSprites{}
+	e.lion = lunarLionSprites{}
+}
+
 func (e *lunarNewYearEffect) ensureCaches(frame Frame) {
+	if e.sprites == nil {
+		e.buildSpriteSheets()
+	}
 	sceneKey := lunarSceneKey{
 		width:     frame.Size.Width,
 		scale:     frame.Scale,
