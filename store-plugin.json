@@ -4069,7 +4069,7 @@
     "Id": "5879c4fa-8da8-43eb-a64d-418c780b3c52",
     "Name": "Gofer",
     "Author": "dragonish",
-    "Version": "1.3.0",
+    "Version": "1.4.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "wasm",
     "Description": "i18n:plugin_desc",
@@ -4086,7 +4086,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-15 19:22:10",
-    "DateUpdated": "2026-12-19 15:24:53",
+    "DateUpdated": "2026-12-25 11:42:59",
     "Permissions": {
       "AllowCustomNetwork": true,
       "Capabilities": [
@@ -4176,7 +4176,7 @@
     "Id": "471c79ad-287b-49ea-81fa-f33fbbb6a264",
     "Name": "i18n:plugin_name",
     "Author": "dragonish",
-    "Version": "1.0.0",
+    "Version": "1.0.1",
     "MinWoxVersion": "2.5.3",
     "Runtime": "wasm",
     "Description": "i18n:plugin_desc",
@@ -4192,7 +4192,7 @@
       "Darwin"
     ],
     "DateCreated": "2026-12-20 19:05:50",
-    "DateUpdated": "2026-12-20 19:05:50",
+    "DateUpdated": "2026-12-25 11:50:21",
     "Permissions": {
       "AllowCustomNetwork": true,
       "Capabilities": [
