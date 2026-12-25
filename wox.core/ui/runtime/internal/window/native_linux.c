@@ -389,6 +389,21 @@ static void trace_linux_render(const char *format, ...) {
   }
 }
 
+// Empty GtkGLArea overlays turn opaque black on some X11 sessions such as Deepin 25.
+// Keep the visibility workaround scoped to X11 so Wayland keeps its existing pipeline.
+static bool linux_overlay_hidden_until_content(const WoxLinuxWindow *window) {
+#ifdef GDK_WINDOWING_X11
+  if (window == NULL || window->window == NULL) {
+    return false;
+  }
+  GdkDisplay *display = gtk_widget_get_display(window->window);
+  return display != NULL && GDK_IS_X11_DISPLAY(display);
+#else
+  (void)window;
+  return false;
+#endif
+}
+
 static const char *linux_renderer_name(WoxLinuxWindow *window, WoxLinuxRenderer *renderer) {
   return window != NULL && renderer == &window->overlay_renderer ? "overlay" : "main";
 }
@@ -3371,10 +3386,12 @@ static void hide_native(WoxLinuxWindow *window, bool restore_previous) {
   }
   reset_large_image_policy(window);
   destroy_linux_background_effect(window);
-  if (window->overlay_gl_area != NULL) {
-    gtk_widget_hide(window->overlay_gl_area);
+  if (linux_overlay_hidden_until_content(window)) {
+    if (window->overlay_gl_area != NULL) {
+      gtk_widget_hide(window->overlay_gl_area);
+    }
+    window->overlay_content_active = false;
   }
-  window->overlay_content_active = false;
   if (window->window != NULL) {
     gtk_widget_hide(window->window);
   }
@@ -4028,10 +4045,14 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   gtk_widget_set_valign(window->accessibility_layer, GTK_ALIGN_FILL);
   gtk_widget_show(window->overlay);
   gtk_widget_show(window->gl_area);
-  // Keep the overlay unmapped until a frame actually paints embedded content.
-  // Mapping an empty transparent GtkGLArea over an opaque X11 window turns the
-  // whole surface black, hiding the main GtkGLArea underneath.
-  gtk_widget_set_no_show_all(window->overlay_gl_area, TRUE);
+  if (linux_overlay_hidden_until_content(window)) {
+    // Keep the overlay unmapped until a frame actually paints embedded content.
+    // Mapping an empty transparent GtkGLArea over an opaque X11 window turns the
+    // whole surface black, hiding the main GtkGLArea underneath.
+    gtk_widget_set_no_show_all(window->overlay_gl_area, TRUE);
+  } else {
+    gtk_widget_show(window->overlay_gl_area);
+  }
   gtk_widget_show(window->accessibility_layer);
 
   g_signal_connect(window->gl_area, "realize", G_CALLBACK(on_gl_realize), window);
@@ -7346,14 +7367,16 @@ static gboolean linux_present_overlay_idle(gpointer data) {
     window->overlay_present_idle = g_idle_add(linux_present_overlay_idle, window);
     return G_SOURCE_REMOVE;
   }
-  if (!window->overlay_content_active) {
-    if (gtk_widget_get_visible(window->overlay_gl_area)) {
-      gtk_widget_hide(window->overlay_gl_area);
+  if (linux_overlay_hidden_until_content(window)) {
+    if (!window->overlay_content_active) {
+      if (gtk_widget_get_visible(window->overlay_gl_area)) {
+        gtk_widget_hide(window->overlay_gl_area);
+      }
+      return G_SOURCE_REMOVE;
     }
-    return G_SOURCE_REMOVE;
-  }
-  if (!gtk_widget_get_visible(window->overlay_gl_area)) {
-    gtk_widget_show(window->overlay_gl_area);
+    if (!gtk_widget_get_visible(window->overlay_gl_area)) {
+      gtk_widget_show(window->overlay_gl_area);
+    }
   }
   gtk_gl_area_queue_render(GTK_GL_AREA(window->overlay_gl_area));
   return G_SOURCE_REMOVE;
@@ -7380,17 +7403,46 @@ int32_t wox_linux_window_end_frame(WoxLinuxWindow *window) {
     return -1;
   }
   bool switched_to_overlay = window->active_renderer != &window->renderer;
-  bool frame_uses_overlay = window->embedded_surface_overlay_active;
-  int32_t result = finish_linux_renderer_frame(window, window->active_renderer);
-  window->overlay_content_active = result == 0 && frame_uses_overlay;
-  window->embedded_surface_overlay_active = false;
-  if (result == 0 && window->overlay_gl_area != NULL) {
-    if (should_schedule_linux_overlay_present(window->accessory_parent != NULL && window->accessory_embedded, frame_uses_overlay, window->overlay_has_content)) {
-      window->overlay_frame_pending = !frame_uses_overlay;
+  if (linux_overlay_hidden_until_content(window)) {
+    bool frame_uses_overlay = window->embedded_surface_overlay_active;
+    int32_t result = finish_linux_renderer_frame(window, window->active_renderer);
+    window->overlay_content_active = result == 0 && frame_uses_overlay;
+    window->embedded_surface_overlay_active = false;
+    if (result == 0 && window->overlay_gl_area != NULL) {
+      if (should_schedule_linux_overlay_present(window->accessory_parent != NULL && window->accessory_embedded, frame_uses_overlay, window->overlay_has_content)) {
+        window->overlay_frame_pending = !frame_uses_overlay;
+      }
+      schedule_linux_overlay_present(window);
     }
-    schedule_linux_overlay_present(window);
+    if (window->rendering) {
+      window->active_renderer = NULL;
+      window->active_gl_area = NULL;
+      // Embedded drawing already made the overlay context current. GTK still
+      // composites the background drawable after this signal returns.
+      if (switched_to_overlay && linux_gl_area_can_make_current(window->gl_area)) {
+        wox_linux_note_stage("end-frame-make-current");
+        gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
+        wox_linux_note_stage("end-frame-make-current-done");
+      }
+      return result;
+    }
+    if (linux_gl_area_can_make_current(window->gl_area)) {
+      wox_linux_note_stage("end-frame-make-current");
+      gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
+      wox_linux_note_stage("end-frame-make-current-done");
+    }
+    window->active_renderer = NULL;
+    window->active_gl_area = NULL;
+    return result;
   }
+  int32_t result = finish_linux_renderer_frame(window, window->active_renderer);
   if (window->rendering) {
+    if (result == 0 && window->overlay_gl_area != NULL &&
+        should_schedule_linux_overlay_present(window->accessory_parent != NULL && window->accessory_embedded, window->embedded_surface_overlay_active, window->overlay_has_content)) {
+      window->overlay_frame_pending = !window->embedded_surface_overlay_active;
+      schedule_linux_overlay_present(window);
+    }
+    window->embedded_surface_overlay_active = false;
     window->active_renderer = NULL;
     window->active_gl_area = NULL;
     // Embedded drawing already made the overlay context current. GTK still
@@ -7401,6 +7453,18 @@ int32_t wox_linux_window_end_frame(WoxLinuxWindow *window) {
       wox_linux_note_stage("end-frame-make-current-done");
     }
     return result;
+  }
+  if (result == 0 && !window->embedded_surface_overlay_active) {
+    WoxLinuxRenderer *background = &window->renderer;
+    window->active_renderer = &window->overlay_renderer;
+    window->active_gl_area = window->overlay_gl_area;
+    result = begin_linux_renderer_frame(window, window->active_renderer, window->active_gl_area, false, background->logical_width, background->logical_height, background->scale, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0, 0, 0);
+    if (result == 0) {
+      result = finish_linux_renderer_frame(window, window->active_renderer);
+    }
+  }
+  if (result == 0 && window->overlay_gl_area != NULL) {
+    gtk_gl_area_queue_render(GTK_GL_AREA(window->overlay_gl_area));
   }
   if (linux_gl_area_can_make_current(window->gl_area)) {
     wox_linux_note_stage("end-frame-make-current");
