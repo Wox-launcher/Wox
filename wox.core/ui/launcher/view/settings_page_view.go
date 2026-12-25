@@ -190,7 +190,7 @@ func SettingRow(props SettingRowProps) woxwidget.Widget {
 		})}
 	}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: props.Title, Description: props.Description, Width: props.Width, Height: woxcomponent.SettingsRowHeight, LabelWidth: labelWidth, Gap: controlGap,
+		Label: props.Title, Description: props.Description, Width: props.Width, LabelWidth: labelWidth, Gap: controlGap,
 		Radius: 6, Background: props.Background, Padding: woxwidget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: 5}, Child: valueField, Theme: fieldTheme,
 	})
 }

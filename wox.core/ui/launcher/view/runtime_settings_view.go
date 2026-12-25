@@ -105,7 +105,7 @@ func buildRuntimeSettingsView(props RuntimeSettingsProps) woxwidget.Widget {
 	}
 	children = append(children,
 		runtimeStatusGrid(props, contentWidth),
-		woxwidget.Container{Width: contentWidth, Height: woxcomponent.SectionHeaderLead},
+		woxwidget.Container{Width: contentWidth, Height: props.Theme.Scaled(woxcomponent.SectionHeaderLead)},
 		woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: props.Labels.ExecutableSection, Width: contentWidth, Theme: props.Theme}),
 	)
 	if props.Labels.ExecutableHelp != "" {

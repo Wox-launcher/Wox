@@ -630,11 +630,11 @@ func TestOnboardingStepsStartWithIntroductionAndOmitAdvancedQuerySetup(t *testin
 	}
 }
 
-func TestDefaultOnboardingQueryHotkeyUsesPlatformPrimaryModifier(t *testing.T) {
+func TestDefaultOnboardingQueryHotkeyUsesPlatformSuggestion(t *testing.T) {
 	want := "Ctrl+Shift+V"
 	switch runtime.GOOS {
 	case "darwin":
-		want = "Cmd+Shift+V"
+		want = "CapsLock+V"
 	case "linux":
 		want = "Ctrl+Alt+V"
 	}
@@ -643,34 +643,47 @@ func TestDefaultOnboardingQueryHotkeyUsesPlatformPrimaryModifier(t *testing.T) {
 	}
 }
 
-func TestUpsertOnboardingQueryHotkeyPreservesOtherQueries(t *testing.T) {
-	items := upsertOnboardingQueryHotkey([]queryHotkeySetting{
+func TestOnboardingQueryHotkeysPreserveOtherBindings(t *testing.T) {
+	current := []queryHotkeySetting{
 		{Hotkey: "Ctrl+G", Query: "github"},
-		{Hotkey: "Ctrl+C", Query: "cb ", Disabled: true},
-	}, "Ctrl+Shift+V")
-	if len(items) != 2 || items[0].Hotkey != "Ctrl+G" || items[1].Hotkey != "Ctrl+Shift+V" || items[1].Disabled {
-		t.Fatalf("query hotkeys = %#v", items)
+		{Hotkey: "Ctrl+C", Query: " cb ", Disabled: true, Name: "custom", Width: 600},
+		{Hotkey: "Ctrl+1", Query: "emoji rocket", Name: "Rocket", Position: "mouse_screen"},
+		{Hotkey: "Ctrl+2", Query: "emoji rocket"},
+	}
+	s := newOnboardingQueryHotkeys(current)
+	if len(s.examples) != 3 || s.examples[0].savedHotkey != "" || s.examples[1].savedHotkey != "Ctrl+1" || s.examples[2].savedHotkey != "" {
+		t.Fatalf("examples: %+v", s.examples)
+	}
+	items := s.examples[0].update(current, "Ctrl+V")
+	if len(items) != 4 || items[1].Disabled || items[1].Width != 600 || items[1].Name != "custom" || !current[1].Disabled {
+		t.Fatalf("enabled: %+v", items)
+	}
+	items = s.examples[2].update(items, "Alt+Shift+P")
+	if items[4].Query != "wpm install awake" || items[4].Hotkey != "Alt+Shift+P" {
+		t.Fatalf("new binding: %+v", items)
+	}
+	edited := s.examples[1].update(items, "Ctrl+3")
+	if edited[2].Name != "Rocket" || edited[2].Hotkey != "Ctrl+3" || edited[2].Position != "mouse_screen" || edited[3] != current[3] {
+		t.Fatalf("edited: %+v", edited)
+	}
+	removed := s.examples[1].update(items, "")
+	if len(removed) != 4 || removed[0] != current[0] || removed[2] != current[3] || removed[3] != items[4] {
+		t.Fatalf("removed: %+v", removed)
 	}
 }
 
-func TestRemoveOnboardingQueryHotkeyPreservesOtherQueries(t *testing.T) {
-	items := removeOnboardingQueryHotkey([]queryHotkeySetting{{Hotkey: "Ctrl+G", Query: "github"}, {Hotkey: "Ctrl+V", Query: " cb "}})
-	if len(items) != 1 || items[0].Query != "github" {
-		t.Fatalf("query hotkeys = %#v", items)
+func TestRecordingConfiguredOnboardingQueryHotkeyPreservesBinding(t *testing.T) {
+	s := newOnboardingQueryHotkeys([]queryHotkeySetting{{Query: "emoji rocket", Hotkey: "Ctrl+1"}})
+	app := bindTestApp(&App{onboarding: onboardingController{open: true, queryHotkey: s}})
+	recorded := -1
+	app.onboarding.startHotkeyRecording = func(_ string, target *formFieldsState, i int, _ string, _ []string, _ func(woxui.KeyEvent) bool) {
+		if target == &s.form {
+			recorded = i
+		}
 	}
-}
-
-func TestRecordingConfiguredOnboardingQueryHotkeyPreservesReadyState(t *testing.T) {
-	state := &onboardingQueryHotkeyState{selected: true, ready: true, saved: true}
-	app := bindTestApp(&App{
-		onboarding:     onboardingController{queryHotkey: state},
-		hotkeySettings: newHotkeySettingsController(CommonDeps{}),
-	})
-
-	app.onboarding.recordOnboardingQueryHotkey()
-
-	if !state.ready {
-		t.Fatal("configured query hotkey became not ready when recording started")
+	app.onboarding.recordOnboardingQueryHotkey(1)
+	if s.examples[1].savedHotkey != "Ctrl+1" || recorded != 1 || s.preview != 1 {
+		t.Fatal("recording changed the active shortcut or targeted the wrong example")
 	}
 }
 
@@ -1204,7 +1217,7 @@ func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
 	app.onboarding.clearStagedMainHotkey()
 
 	app.onboarding.prepareOnboardingQueryHotkey()
-	if state := app.onboarding.queryHotkey; state.selected || state.cancelCheck != nil || state.saving {
+	if state := app.onboarding.queryHotkey; state.examples[0].savedHotkey != "" || state.cancelCheck != nil || state.saving {
 		t.Fatal("visiting the page must not opt in to the clipboard shortcut")
 	}
 	releaseCheck := func() {
@@ -1216,13 +1229,13 @@ func TestOnboardingSkipSavesFinishedAndGuardsImport(t *testing.T) {
 			t.Fatal("availability result did not reach the UI")
 		}
 	}
-	app.onboarding.toggleOnboardingQueryHotkey(true)
-	app.onboarding.toggleOnboardingQueryHotkey(false)
+	app.onboarding.toggleOnboardingQueryHotkey(0, true)
+	app.onboarding.toggleOnboardingQueryHotkey(0, false)
 	releaseCheck()
-	if state := app.onboarding.queryHotkey; state.selected || state.saving {
+	if state := app.onboarding.queryHotkey; state.examples[0].savedHotkey != "" || state.saving {
 		t.Fatal("a late availability result re-enabled the shortcut")
 	}
-	app.onboarding.toggleOnboardingQueryHotkey(true)
+	app.onboarding.toggleOnboardingQueryHotkey(0, true)
 	app.onboarding.skipOnboarding()
 	select {
 	case <-done:
@@ -1296,23 +1309,23 @@ func TestOnboardingNoteLauncherShownMarksTriedHotkeys(t *testing.T) {
 	}
 
 	app.onboarding.step = stepIndex("queryHotkeys")
-	app.onboarding.queryHotkey = &onboardingQueryHotkeyState{ready: true, selected: true}
+	app.onboarding.queryHotkey = newOnboardingQueryHotkeys([]queryHotkeySetting{{Query: "cb ", Hotkey: "Ctrl+V"}})
 	app.onboarding.noteLauncherShownOnUI(common.ShowSourceDefault, "cb ")
-	if app.onboarding.queryHotkey.tried {
+	if app.onboarding.queryHotkey.examples[0].tried {
 		t.Fatal("ShowSourceDefault should not mark query hotkey tried")
 	}
 	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "calc 1+1")
-	if app.onboarding.queryHotkey.tried {
+	if app.onboarding.queryHotkey.examples[0].tried {
 		t.Fatal("non-clipboard query should not mark query hotkey tried")
 	}
-	app.onboarding.queryHotkey.selected = false
+	app.onboarding.queryHotkey.examples[0].savedHotkey = ""
 	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "cb ")
-	if app.onboarding.queryHotkey.tried {
+	if app.onboarding.queryHotkey.examples[0].tried {
 		t.Fatal("disabled query hotkey should not mark tried")
 	}
-	app.onboarding.queryHotkey.selected = true
+	app.onboarding.queryHotkey.examples[0].savedHotkey = "Ctrl+V"
 	app.onboarding.noteLauncherShownOnUI(common.ShowSourceQueryHotkey, "cb ")
-	if !app.onboarding.queryHotkey.tried {
+	if !app.onboarding.queryHotkey.examples[0].tried {
 		t.Fatal("ShowSourceQueryHotkey with cb should mark query hotkey tried")
 	}
 }
@@ -1356,5 +1369,119 @@ func TestOnboardingIncludesQueryConceptBeforeQueryHotkeys(t *testing.T) {
 		if labels[key] == "" {
 			t.Fatalf("onboarding label %q is empty", key)
 		}
+	}
+}
+
+// Capture the same full-list writes used by Settings without registering OS shortcuts.
+type onboardingQueryServices struct {
+	contract.Services
+	items []queryHotkeySetting
+	fail  bool
+}
+
+func (s *onboardingQueryServices) StopHotkeyRecording(context.Context, string) error { return nil }
+
+func (s *onboardingQueryServices) CheckHotkeyAvailability(_ context.Context, _, key string) (contract.HotkeyAvailability, error) {
+	for _, item := range s.items {
+		if queryHotkeyChord(item.Hotkey) == queryHotkeyChord(key) {
+			return contract.HotkeyAvailability{ConflictType: "query", ConflictValue: item.Query}, nil
+		}
+	}
+	return contract.HotkeyAvailability{Available: true}, nil
+}
+
+func (s *onboardingQueryServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
+	if s.fail || key != "QueryHotkeys" {
+		return fmt.Errorf("cannot save %s", key)
+	}
+	return json.Unmarshal([]byte(value), &s.items)
+}
+
+// Exercise draft recording, opt-in, conflicts, rollback and removal in one session.
+func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
+	services := &onboardingQueryServices{}
+	app := bindTestApp(&App{services: services, lifecycleCtx: t.Context(), onboarding: onboardingController{open: true},
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()), hotkeySettings: newHotkeySettingsController(CommonDeps{})})
+	guide := &app.onboarding
+	guide.prepareOnboardingQueryHotkey()
+	s := guide.queryHotkey
+	updates := make(chan func(), 4)
+	guide.runOnUI = func(op string, fn func()) error {
+		// Queue background completions only. Nested window lookups run synchronously on the UI thread.
+		if strings.HasPrefix(op, "apply onboarding query hotkey") {
+			updates <- fn
+		} else {
+			fn()
+		}
+		return nil
+	}
+	guide.reloadSettings = func() error {
+		app.generalSettings.ApplyData(settingsData{QueryHotkeys: append([]queryHotkeySetting(nil), services.items...)})
+		return nil
+	}
+	guide.hotkeyConflictMessage = func(_, value string) string { return "Conflict: " + value }
+	apply := func() {
+		t.Helper()
+		select {
+		case fn := <-updates:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatal("waiting for query hotkey update")
+		}
+	}
+	record := func(index int, chord string) {
+		t.Helper()
+		state := &hotkeyRecordingState{target: &s.form, fieldIndex: index, idPrefix: "onboarding-query-hotkey", diagnosticCtx: t.Context()}
+		app.hotkeyRecording.SetRecording(state)
+		app.hotkeyRecording.acceptRecordedHotkey(state, chord)
+	}
+	record(1, "Ctrl+J")
+	if s.saving || s.form.values["emoji rocket"] != "Ctrl+J" || s.examples[1].savedHotkey != "" {
+		t.Fatal("draft was registered or dropped")
+	}
+	guide.toggleOnboardingQueryHotkey(1, true)
+	guide.previewOnboardingQueryHotkey(0)
+	apply()
+	apply()
+	if len(services.items) != 1 || services.items[0].Hotkey != "Ctrl+J" || services.items[0].Query != "emoji rocket" || s.preview != 0 {
+		t.Fatalf("wrong target: %+v", services.items)
+	}
+	app.hotkeyRecording.SetRecording(&hotkeyRecordingState{target: &s.form, fieldIndex: 1, idPrefix: "onboarding-query-hotkey", diagnosticCtx: t.Context(), display: "Ctrl+J", allowed: map[string]bool{"normalCombo": true}})
+	if err := app.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: "ctrl+j", Kind: "normalCombo"}); err != nil || app.hotkeyRecording.Recording() != nil || s.saving {
+		t.Fatal("recording the active shortcut should finish without claiming a conflict")
+	}
+	s.form.values["cb "] = "Ctrl+J"
+	guide.toggleOnboardingQueryHotkey(0, true)
+	apply()
+	if s.error != "Conflict: emoji rocket" || s.examples[0].savedHotkey != "" || s.saving {
+		t.Fatalf("conflicting draft registered: %+v", s)
+	}
+	guide.toggleOnboardingQueryHotkey(2, true)
+	apply()
+	apply()
+	if len(services.items) != 2 || services.items[1].Query != "wpm install awake" {
+		t.Fatalf("second opt-in replaced first: %+v", services.items)
+	}
+	services.fail = true
+	record(1, "Ctrl+K")
+	apply()
+	if s.form.values["emoji rocket"] != "Ctrl+J" || s.error == "" {
+		t.Fatal("failed edit did not restore previous binding")
+	}
+	services.fail = false
+	record(1, "Ctrl+K")
+	apply()
+	if services.items[0].Hotkey != "Ctrl+K" || s.examples[1].savedHotkey != "Ctrl+K" {
+		t.Fatal("new hotkey was not saved")
+	}
+	guide.toggleOnboardingQueryHotkey(1, false)
+	apply()
+	if len(services.items) != 1 || services.items[0].Query != "wpm install awake" || s.examples[1].savedHotkey != "" {
+		t.Fatalf("unchecked wrong example: %+v", services.items)
+	}
+	guide.toggleOnboardingQueryHotkey(2, false)
+	apply()
+	if services.items == nil || len(services.items) != 0 {
+		t.Fatalf("expected an empty settings array, got %#v", services.items)
 	}
 }

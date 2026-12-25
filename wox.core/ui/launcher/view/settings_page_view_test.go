@@ -174,3 +174,25 @@ func TestSettingRestartActionAlignsWithSwitch(t *testing.T) {
 		host.Dispose()
 	}
 }
+
+// Short rows use the same density rhythm for switches, choices and action-free headings.
+func TestSettingsPageRowAndSectionDensity(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{
+				woxwidget.Keyed{Key: "header", Child: woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{Label: "启动", Width: 700, Theme: theme})},
+				woxwidget.Keyed{Key: "switch", Child: SettingRow(SettingRowProps{ID: "auto", Title: "Autostart", Description: "Start at login", Kind: "bool", Width: 700, Theme: theme})},
+				woxwidget.Keyed{Key: "choice", Child: SettingRow(SettingRowProps{ID: "mode", Title: "Launch mode", Width: 700, Theme: theme})},
+			}}
+		})
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 700, Height: 300}, PixelSize: woxui.PixelSize{Width: 1400, Height: 600}, Scale: 2})
+		for key, want := range map[woxwidget.Key]float32{"header": 1 + theme.Scaled(36), "switch": theme.Scaled(56), "choice": theme.Scaled(56)} {
+			if bounds, ok := host.BoundsForKey(key); !ok || bounds.Height != want {
+				t.Fatalf("density %v: %s bounds %+v, want height %v", density, key, bounds, want)
+			}
+		}
+		host.Dispose()
+	}
+}

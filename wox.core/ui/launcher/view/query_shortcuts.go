@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strings"
+
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -55,8 +57,8 @@ func QueryShortcutHint(p QueryShortcutHintProps) woxwidget.Widget {
 		children = append(children, queryShortcutRow(row, width-2*inset, t))
 	}
 	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Bottom: t.Scaled(16)}, Child: woxwidget.Container{
-		Width: width, Padding: woxwidget.UniformInsets(inset), Radius: t.Scaled(10), Color: t.InputBackground,
-		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: t.Scaled(4), Children: children},
+		Width: width, Padding: woxwidget.Insets{Left: inset, Right: inset, Top: t.Scaled(8), Bottom: t.Scaled(8)}, Radius: t.Scaled(8), Color: t.InputBackground,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: t.Scaled(2), Children: children},
 	}}
 }
 
@@ -72,7 +74,7 @@ func queryShortcutRow(p QueryShortcutProps, width float32, t woxcomponent.Contro
 			}
 		},
 	})
-	field := woxwidget.Semantics{Key: woxwidget.Key(p.ID), AutomationID: p.ID, Role: woxui.AccessibilityRoleButton, Label: p.Label, Description: p.Query, Disabled: p.Busy,
+	field := woxwidget.Semantics{Key: woxwidget.Key(p.ID), AutomationID: p.ID, Role: woxui.AccessibilityRoleButton, Label: p.Label, Description: p.Query, Value: strings.Join(p.Labels, " + "), Disabled: p.Busy,
 		Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate}, OnAction: func(action woxui.AccessibilityAction, _ string) error {
 			if action == woxui.AccessibilityActionActivate {
 				p.Record()
@@ -81,7 +83,7 @@ func queryShortcutRow(p QueryShortcutProps, width float32, t woxcomponent.Contro
 		},
 		Child: woxwidget.Gesture{ID: p.ID, OnTap: p.Record, Child: recorder}}
 	actions := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: t.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: p.ID + "-add", Label: p.AddLabel, Height: t.Scaled(32), Variant: woxcomponent.ButtonSecondary, Disabled: p.Busy || p.Blocked, OnTap: p.Add, Theme: t}),
+		woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: p.ID + "-add", Label: p.AddLabel, FontSize: woxcomponent.ButtonFontSize, Height: t.Scaled(woxcomponent.SettingsControlHeight), Variant: woxcomponent.ButtonSecondary, Disabled: p.Busy || p.Blocked, OnTap: p.Add, Theme: t}),
 		woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{ID: p.ID + "-dismiss", Label: p.DismissLabel, Icon: woxwidget.Image{Source: p.CloseIcon, Width: t.Scaled(16), Height: t.Scaled(16)}, Width: t.Scaled(32), Height: t.Scaled(32), Disabled: p.Busy, HoverBackground: themeAlpha(t.Text, 25), FocusRingColor: t.Focus, OnTap: p.Dismiss}),
 	}}
 	var title woxwidget.Widget = woxwidget.Wrap{Gap: t.Scaled(8), Children: []woxwidget.Widget{

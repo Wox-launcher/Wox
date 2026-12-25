@@ -26,7 +26,7 @@ type HotkeyRecorderProps struct {
 	OnKey         func(woxui.KeyEvent) bool
 }
 
-// WoxHotkeyRecorder matches Flutter's outlined recorder with platform-labelled keycaps.
+// WoxHotkeyRecorder keeps the editable target stable while recording or hovering.
 func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 	if props.Disabled {
 		props.Theme.Text, props.Theme.ControlText = props.Theme.TextSecondary, props.Theme.TextSecondary
@@ -34,7 +34,8 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 	props.Theme.Text = props.Paint.foreground(props.Theme.Text)
 	props.Theme.ControlText = props.Paint.foreground(props.Theme.ControlText)
 	border := withAlpha(props.Theme.Text, 140)
-	if props.Subtle && !props.Focused {
+	props.Subtle = props.Subtle || props.Theme.SubtleHotkeys
+	if props.Subtle && !props.Focused && len(props.Labels) > 0 {
 		border = woxui.Color{}
 	}
 	if props.Error {
@@ -50,7 +51,11 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 		Value: props.Placeholder, Style: woxui.TextStyle{Size: labelSize}, Color: props.Theme.Text,
 	}}
 	if props.Hold && len(props.Labels) > 0 {
-		label := strings.TrimSpace(props.HoldPrefix + " " + strings.Join(props.Labels, " + "))
+		keys := strings.Join(props.Labels, " + ")
+		if props.Subtle {
+			keys = HotkeyDisplayText(props.Labels)
+		}
+		label := strings.TrimSpace(props.HoldPrefix + " " + keys)
 		contentWidth = float32(len([]rune(label)))*props.Theme.Scaled(8) + props.Theme.Scaled(2)
 		if props.Window != nil {
 			if metrics, err := props.Window.MeasureText(label, woxui.TextStyle{Size: labelSize, Weight: woxui.FontWeightSemibold}); err == nil {
@@ -60,17 +65,14 @@ func WoxHotkeyRecorder(props HotkeyRecorderProps) (woxwidget.Widget, float32) {
 		content = woxwidget.Align{Width: contentWidth, Height: keycapHeight, Vertical: 0.5, Child: woxwidget.Text{
 			Value: label, Style: woxui.TextStyle{Size: labelSize, Weight: woxui.FontWeightSemibold}, Color: props.Theme.ControlText,
 		}}
+	} else if props.Subtle && len(props.Labels) > 0 {
+		content, contentWidth = WoxSettingsHotkey(props.Labels, props.Theme, props.Window)
 	} else if len(props.Labels) > 0 {
 		keycaps := HotkeyProps{
 			// Flutter's recorder uses the app's default Material canvas rather than the launcher theme,
 			// so key legends stay light and keyboard-like on both light and dark Wox surfaces.
 			Labels: props.Labels, Foreground: props.Paint.foreground(woxui.Color{R: 33, G: 33, B: 33, A: 255}), Background: woxui.Color{R: 250, G: 250, B: 250, A: 255},
 			Border: woxui.Color{R: 0, G: 0, B: 0, A: 31}, Compact: true, DensityScale: props.Theme.DensityScale, Window: props.Window,
-		}
-		if props.Subtle {
-			keycaps.Foreground = props.Theme.Text
-			keycaps.Background = props.Theme.Hover
-			keycaps.Border = props.Theme.Border
 		}
 		content, contentWidth = WoxHotkey(keycaps)
 	}
@@ -132,7 +134,7 @@ func (s *hotkeyRecorderFocusState) Build(context woxwidget.StateContext, widget 
 	contentBox := config.Child.(woxwidget.Container)
 	if s.hovered && !config.Props.Disabled {
 		contentBox.Color = controlHoverColor(contentBox.Color, config.Props.Theme.Text)
-		if !config.Props.Error {
+		if !config.Props.Error && (!config.Props.Subtle || config.Props.Focused) {
 			contentBox.BorderColor = withAlpha(config.Props.Theme.Text, 200)
 		}
 	}

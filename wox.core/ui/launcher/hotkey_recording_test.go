@@ -29,12 +29,18 @@ func TestHotkeyRecordingHintMatchesAllowedKinds(t *testing.T) {
 				allowed, want = append(allowed, kind), append(want, labels[i])
 			}
 		}
+		if containsString(allowed, "normalCombo") {
+			want = []string{"normal"}
+		}
 		if got := app.hotkeyRecording.hotkeyRecordingHint(allowed, false); got != strings.Join(want, " · ") {
 			t.Fatalf("kinds %v: hint = %q, want %v", allowed, got, want)
 		}
 	}
-	if got := app.hotkeyRecording.hotkeyRecordingHint([]string{"normalCombo", "pressModifier"}, true); got != "normal · win" {
+	if got := app.hotkeyRecording.hotkeyRecordingHint([]string{"normalCombo", "pressModifier"}, true); got != "normal" {
 		t.Fatalf("Windows main hotkey hint = %q", got)
+	}
+	if got := app.hotkeyRecording.hotkeyRecordingHint([]string{"pressModifier"}, true); got != "win" {
+		t.Fatalf("Windows modifier-only hint = %q", got)
 	}
 }
 

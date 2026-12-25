@@ -43,6 +43,10 @@ type ControlTheme struct {
 	ScrollbarWidth            *int
 	ScrollbarHoverWidth       *int
 	ScrollbarBorderRadius     *int
+	// FilledDropdowns uses the input surface and border instead of a transparent trigger.
+	FilledDropdowns bool
+	// SubtleHotkeys uses theme keycaps with platform symbols across fields and tables.
+	SubtleHotkeys bool
 	// DensityScale is the active Interface size. Zero and one keep normal-density bases.
 	DensityScale float32
 }

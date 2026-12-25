@@ -95,8 +95,8 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 	cardGap := theme.Scaled(12)
 	cardPadding := theme.Scaled(12)
 	cardRadius := theme.Scaled(8)
-	stageHeight := theme.Scaled(112)
-	stageToHeaderGap := theme.Scaled(12)
+	stageHeight := theme.Scaled(84)
+	stageToHeaderGap := theme.Scaled(8)
 	headerHeight := theme.Scaled(20)
 	headerToDescGap := theme.Scaled(4)
 
@@ -138,12 +138,13 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 		width := startPageOptionWidth(innerWidth, cardGap, cardWidth, count, index)
 		contentWidth := max(float32(0), width-cardPadding*2)
 
-		cardBackground := theme.InputBackground
+		cardBackground := settingsColorAlpha(theme.InputBackground, 4)
+		hoverBackground := settingsColorAlpha(theme.Hover, 12)
 		borderColor := theme.Border
 		titleColor := theme.Text
 		if option.Selected {
-			cardBackground = theme.SelectionBackground
-			borderColor = settingsColorAlpha(theme.Focus, 180)
+			cardBackground = settingsColorAlpha(theme.SelectionBackground, 16)
+			borderColor = settingsColorAlpha(theme.Border, 96)
 			titleColor = theme.SelectionText
 		}
 		if props.Disabled {
@@ -202,21 +203,22 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 		}
 
 		cards = append(cards, woxcomponent.WoxListItem(woxcomponent.ListItemProps{
-			ID:          id,
-			Label:       option.Label,
-			Width:       width,
-			Height:      cardHeight,
-			Radius:      &cardRadius,
-			Padding:     woxwidget.UniformInsets(cardPadding),
-			Background:  &cardBackground,
-			BorderColor: borderColor,
-			BorderWidth: 1,
-			Selected:    option.Selected,
-			Disabled:    props.Disabled,
-			Theme:       theme,
-			OnTap:       onTap,
-			OnKey:       onKey,
-			Child:       woxwidget.Flex{Axis: woxwidget.Vertical, Children: bodyChildren},
+			ID:              id,
+			Label:           option.Label,
+			Width:           width,
+			Height:          cardHeight,
+			Radius:          &cardRadius,
+			Padding:         woxwidget.UniformInsets(cardPadding),
+			Background:      &cardBackground,
+			HoverBackground: &hoverBackground,
+			BorderColor:     borderColor,
+			BorderWidth:     1,
+			Selected:        option.Selected,
+			Disabled:        props.Disabled,
+			Theme:           theme,
+			OnTap:           onTap,
+			OnKey:           onKey,
+			Child:           woxwidget.Flex{Axis: woxwidget.Vertical, Children: bodyChildren},
 		}))
 	}
 
@@ -234,7 +236,7 @@ func (*startPageSettingState) Build(ctx woxwidget.StateContext, value any) woxwi
 
 	return woxwidget.Container{
 		Width:   props.Width,
-		Padding: woxwidget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: theme.Scaled(12)},
+		Padding: woxwidget.Insets{Left: settingRowHorizontalInset, Right: settingRowHorizontalInset, Bottom: theme.Scaled(20)},
 		Child: woxwidget.Flex{
 			Axis: woxwidget.Vertical,
 			Gap:  theme.Scaled(12),
@@ -285,22 +287,12 @@ func paintStartPageSchematic(dl *woxui.DisplayList, bounds woxui.Rect, kind Star
 	if bounds.Width <= 0 || bounds.Height <= 0 {
 		return
 	}
-	u := bounds.Height / 112
-	stageRadius := 6 * u
-
-	stageFill := settingsColorAlpha(theme.Background, 148)
-	if !theme.Dark {
-		stageFill = settingsColorAlpha(theme.Border, 28)
-	}
-	dl.FillRoundedRect(bounds, stageRadius, stageFill)
-	dl.StrokeRoundedRect(bounds, stageRadius, 1, settingsColorAlpha(theme.Border, 28))
-
-	launcherW := min(216*u, max(108*u, bounds.Width-24*u))
-	if launcherW > bounds.Width-8*u {
-		launcherW = max(float32(0), bounds.Width-8*u)
-	}
+	// Draw directly on the card. The schematic uses an 88-unit window with four
+	// units of breathing room at either edge of its 96-unit vertical view box.
+	u := bounds.Height / 96
+	launcherW := min(224*u, bounds.Width)
 	lx := bounds.X + (bounds.Width-launcherW)/2
-	ly := bounds.Y + 12*u
+	ly := bounds.Y + 4*u
 	pad := 5 * u
 	queryH := 18 * u
 	windowRadius := 7 * u
@@ -326,7 +318,7 @@ func paintStartPageSchematic(dl *woxui.DisplayList, bounds woxui.Rect, kind Star
 
 	winH := queryH + pad*2
 	if kind == StartPagePreviewHomepage {
-		winH = max(winH, bounds.Height-24*u)
+		winH = bounds.Height - 8*u
 	}
 	winRect := woxui.Rect{X: lx, Y: ly, Width: launcherW, Height: winH}
 	dl.FillRoundedRect(winRect, windowRadius, winFill)

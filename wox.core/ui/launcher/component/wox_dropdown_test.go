@@ -74,3 +74,31 @@ func TestWoxDropdownGivesLabelRemainingSpaceAfterTrailing(t *testing.T) {
 		t.Fatalf("trailing child = %#v, want intrinsic version text", flex.Children[2])
 	}
 }
+
+// Filled settings triggers keep an explicit focus outline and hover over their resting surface.
+func TestDropdownFilledThemeAndOutline(t *testing.T) {
+	theme := ControlTheme{
+		FilledDropdowns: true, InputBackground: woxui.Color{R: 250, A: 10},
+		Border: woxui.Color{R: 240, A: 40}, Focus: woxui.Color{R: 220, A: 255},
+		Text: woxui.Color{R: 230, G: 231, B: 232, A: 255},
+	}
+	props := DropdownProps{Theme: theme, Foreground: theme.Text, OnTap: func() {}}
+	for _, explicit := range []bool{false, true} {
+		border := theme.Border
+		if explicit {
+			props.Outline = theme.Focus
+			border = theme.Focus
+		}
+		trigger := WoxDropdown(props).(woxwidget.Semantics).Child.(woxwidget.Focusable)
+		for _, hovered := range []bool{false, true} {
+			want := theme.InputBackground
+			if hovered {
+				want = controlHoverColor(want, theme.Text)
+			}
+			face := buildHoverable(trigger.Child, hovered).(woxwidget.Gesture).Child.(woxwidget.Container)
+			if face.Color != want || face.BorderColor != border || trigger.FocusRingColor != theme.Focus {
+				t.Fatalf("explicit=%v hover=%v: fill=%+v border=%+v focus=%+v", explicit, hovered, face.Color, face.BorderColor, trigger.FocusRingColor)
+			}
+		}
+	}
+}

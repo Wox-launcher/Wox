@@ -408,11 +408,6 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			focus: a.hotkeySettings.focusHotkeySettingsField, openTable: a.hotkeySettings.openHotkeySettingsTable, recordKey: a.hotkeySettings.recordHotkeySettingsField,
 		}
 		for index, definition := range hotkeyForm.definitions {
-			if definition.Value.Key == "QueryHotkeys" {
-				if hint := a.shortcutHint(snapshot, contentWidth, imageScale); hint != nil {
-					children = append(children, hint)
-				}
-			}
 			if definition.Value.Key == "ActionPanelHotkey" {
 				children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_in_app_hotkeys"), contentWidth, snapshot.palette))
 			}
@@ -435,15 +430,15 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				// Indent custom direction rows under Navigation bindings while keeping right-aligned recorders on the same edge.
 				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: 16}, Child: field}
 			}
-			if definition.Type == "table" {
-				// Flutter wraps built-in setting tables in a 24px outer bottom gap so
-				// adjacent tables keep the same breathing room as the settings form.
-				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Bottom: 24}, Child: field}
-			}
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
 			})
 			children = append(children, woxwidget.Keyed{Key: formFieldRowKey("settings-hotkey", index), Child: target})
+			if definition.Value.Key == "QueryHotkeys" {
+				if hint := a.shortcutHint(snapshot, contentWidth, imageScale); hint != nil {
+					children = append(children, hint)
+				}
+			}
 			if definition.Value.Key == "ActionPanelHotkey" && navigationHotkeyRow != nil {
 				children = append(children, navigationHotkeyRow)
 			}
@@ -469,11 +464,6 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				keepVisibleKey = formFieldRowKey("settings-general", index)
 			}
 			field := a.buildFormField(generalForm, callbacks, snapshot.palette, index, definition, contentWidth, 0)
-			if definition.Type == "table" {
-				// Flutter wraps built-in setting tables in a 24px outer bottom gap so
-				// adjacent tables keep the same breathing room as the settings form.
-				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Bottom: 24}, Child: field}
-			}
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
 			})

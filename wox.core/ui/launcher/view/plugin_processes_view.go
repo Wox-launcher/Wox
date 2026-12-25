@@ -484,19 +484,14 @@ func pluginProcessSettingRow(row PluginProcessSetting, theme woxcomponent.Contro
 			woxwidget.Text{Value: row.Unit, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsSecondaryFontSize)}, Color: theme.TextSecondary},
 		}}
 	}
-	height := woxcomponent.SettingsRowHeight
-	hasError := strings.TrimSpace(row.Error) != ""
-	if hasError {
-		// Let the row grow so the message under the control is never clipped.
-		height = 0
-	}
+	// Keep the search highlight as tall as the field when translated help wraps.
 	field := woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: row.Title, Description: row.Description, Width: width, Height: height, Gap: 28,
+		Label: row.Title, Description: row.Description, Width: width, Gap: 28,
 		Padding: woxwidget.Insets{Top: 5}, DescriptionMaxLines: 2, Child: control, Theme: theme,
 	})
-	target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{Width: width, Height: height, Highlighted: row.Highlighted, Child: field, Theme: theme})
+	target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{Width: width, Highlighted: row.Highlighted, Child: field, Theme: theme})
 	var content woxwidget.Widget = target
-	if hasError {
+	if strings.TrimSpace(row.Error) != "" {
 		content = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: []woxwidget.Widget{target, woxwidget.Semantics{
 			AutomationID: row.ID + "-error", Role: woxui.AccessibilityRoleText, Label: row.Error, Value: row.Error, LiveRegion: woxui.AccessibilityLiveRegionPolite,
 			Child: woxwidget.TextBlock{Value: row.Error, Width: width, MinLineHeight: theme.Scaled(16), Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: theme.Error},

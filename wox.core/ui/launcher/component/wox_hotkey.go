@@ -22,8 +22,7 @@ type HotkeyProps struct {
 	FontSize float32
 	// Compact removes the extra vertical space around the keycaps.
 	Compact bool
-	// PlatformSymbols uses native symbols for display only. Recorders and
-	// non-key labels such as aliases retain their original text by default.
+	// PlatformSymbols uses native symbols for display only. Aliases retain their original text.
 	PlatformSymbols bool
 	// Dense shrinks title-row chips so they sit on the result title line.
 	Dense bool
@@ -32,6 +31,14 @@ type HotkeyProps struct {
 	Window       *woxui.Window
 	// Keep per-key preview outlines attached to the measured bounds.
 	decorateKey func(key woxwidget.Stack, radius float32) woxwidget.Widget
+}
+
+// WoxSettingsHotkey shares the same keycaps between editable fields and read-only cells.
+func WoxSettingsHotkey(labels []string, theme ControlTheme, window *woxui.Window) (woxwidget.Widget, float32) {
+	return WoxHotkey(HotkeyProps{
+		Labels: labels, PlatformSymbols: true, Compact: true, DensityScale: theme.DensityScale, Window: window,
+		Foreground: theme.Text, Background: theme.Hover, Border: theme.Border,
+	})
 }
 
 // WoxHotkey builds shared keycaps and returns their total width.
@@ -133,8 +140,8 @@ func WoxHotkey(props HotkeyProps) (woxwidget.Widget, float32) {
 	}}, totalWidth
 }
 
-// The return arrow sits high in its line box. Center its outline in both live and preview keycaps.
+// Return and Control sit high in their line boxes. Center the glyph ink in live and preview keycaps.
 func keycapText(label string, style woxui.TextStyle, color woxui.Color) woxwidget.Text {
-	style.CenterInk = label == "↵"
+	style.CenterInk = label == "↵" || label == "⌃"
 	return woxwidget.Text{Value: label, Style: style, Color: color}
 }

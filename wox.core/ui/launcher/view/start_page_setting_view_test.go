@@ -97,10 +97,22 @@ func TestStartPageSettingRowRendersEqualHeightCardsAndDistinctSchematics(t *test
 
 	blankDL := &woxui.DisplayList{}
 	homeDL := &woxui.DisplayList{}
-	bounds := woxui.Rect{X: 0, Y: 0, Width: 260, Height: 112}
+	bounds := woxui.Rect{X: 0, Y: 0, Width: 260, Height: 84}
 	theme := testStartPageTheme(1)
 	paintStartPageSchematic(blankDL, bounds, StartPagePreviewBlank, true, theme)
 	paintStartPageSchematic(homeDL, bounds, StartPagePreviewHomepage, true, theme)
+	// The schematic should leave the card surface visible around the launcher.
+	renderer, err := woxui.NewSoftwareRenderer(int(bounds.Width), int(bounds.Height))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := renderer.Render(homeDL); err != nil {
+		t.Fatal(err)
+	}
+	pixels := renderer.RGBA()
+	if pixels.RGBAAt(12, 42).A != 0 || pixels.RGBAAt(130, 42).A == 0 {
+		t.Fatal("expected a centered launcher without a second background or frame")
+	}
 	if blankDL.CommandCount() == 0 || homeDL.CommandCount() <= blankDL.CommandCount() {
 		t.Fatalf("schematic draw commands: blank=%d homepage=%d, want homepage to draw widgets and results beyond blank query box", blankDL.CommandCount(), homeDL.CommandCount())
 	}

@@ -44,6 +44,18 @@ func platformKeycapLabel(label string) string {
 	}
 }
 
+// HotkeyDisplayText is the compact text fallback for a chord that cannot fit as separate keycaps.
+func HotkeyDisplayText(labels []string) string {
+	if runtime.GOOS != "darwin" {
+		return strings.Join(labels, " + ")
+	}
+	display := make([]string, len(labels))
+	for i, label := range labels {
+		display[i] = platformKeycapLabel(label)
+	}
+	return strings.Join(display, " ")
+}
+
 // KeycapText returns the displayed chord in binding order for matching searches by symbol.
 func KeycapText(labels []string) string {
 	var chord strings.Builder

@@ -162,11 +162,13 @@ func recordableHotkeyKinds(allowed []string, capability contract.HotkeyRecording
 	return kinds
 }
 
-// hotkeyRecordingHint lists independent actions so arbitrary supported subsets remain accurate in every locale.
+// A single prompt covers ordinary shortcuts. Only restricted fields need instructions for specific triggers.
 func (c *hotkeyRecordingController) hotkeyRecordingHint(allowedKinds []string, windowsMain bool) string {
+	if containsString(allowedKinds, "normalCombo") {
+		return c.language.translate("i18n:ui_hotkey_hint_normal_combo")
+	}
 	var hints []string
 	for _, item := range []struct{ kind, key string }{
-		{"normalCombo", "ui_hotkey_hint_normal_combo"},
 		{"doubleModifier", "ui_hotkey_hint_double_modifier"},
 		{"capsLockCombo", "ui_hotkey_hint_caps_lock_combo"},
 		{"pressModifier", "ui_hotkey_hint_press_modifier"},
@@ -326,6 +328,14 @@ func (c *hotkeyRecordingController) applyRecordedHotkey(payload recordedHotkeyPa
 	}
 	if state.checking || (payload.Kind != "" && !state.allowed[payload.Kind]) {
 		return nil
+	}
+	// Repeating the current example finishes editing without probing its own registration.
+	if state.idPrefix == "onboarding-query-hotkey" && canonical != "" {
+		key := state.target.definitions[state.fieldIndex].Value.Key
+		if queryHotkeyChord(canonical) == queryHotkeyChord(state.target.values[key]) {
+			c.stopHotkeyRecording()
+			return nil
+		}
 	}
 	if canonical == state.display && !state.statusError {
 		// Recording the displayed main shortcut retries a failed registration.
@@ -503,7 +513,10 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 		return
 	}
 	if c.onboarding.isOpen() && state.idPrefix == "onboarding-query-hotkey" {
-		c.onboarding.saveOnboardingQueryHotkey(value)
+		// Unchecked examples keep the new combination as a draft.
+		if c.onboarding.queryHotkey.examples[state.fieldIndex].savedHotkey != "" {
+			c.onboarding.saveOnboardingQueryHotkey(state.fieldIndex, value)
+		}
 		c.stopHotkeyRecording()
 		return
 	}

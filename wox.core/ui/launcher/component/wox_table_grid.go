@@ -9,7 +9,7 @@ import (
 const TableGridBorderWidth = float32(1)
 
 // SettingsTableRadius keeps intrinsic and scrollable Settings tables on the same silhouette.
-const SettingsTableRadius = float32(8)
+const SettingsTableRadius = float32(6)
 
 // TableGridCellProps describes one collapsed table cell.
 type TableGridCellProps struct {

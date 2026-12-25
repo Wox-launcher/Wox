@@ -93,12 +93,18 @@ func woxDropdownTrigger(props DropdownProps, hovered bool, onHoverAt func(bool, 
 		)
 	}
 	children = append(children, WoxDropdownIndicator(indicatorWidth, props.Height, props.Foreground))
+	background := woxui.Color{}
 	outline := props.Outline
+	if props.Theme.FilledDropdowns {
+		background = props.Theme.InputBackground
+		if outline.A == 0 {
+			outline = props.Theme.Border
+		}
+	}
 	if outline.A == 0 {
 		// Keep the outline on the value text token so ResultSubtitle cannot restyle Settings chrome.
 		outline = withAlpha(props.Foreground, 80)
 	}
-	background := woxui.Color{}
 	if hovered {
 		background = controlHoverColor(background, props.Foreground)
 	}

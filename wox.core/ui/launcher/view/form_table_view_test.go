@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -451,7 +452,7 @@ func TestFormTableHotkeySemantics(t *testing.T) {
 }
 
 func TestFormTableHotkeyStatusUsesRemainingControlWidth(t *testing.T) {
-	theme := woxcomponent.ControlTheme{Warning: woxui.Color{R: 253, G: 186, B: 116, A: 255}}
+	theme := woxcomponent.ControlTheme{Warning: woxui.Color{R: 253, G: 186, B: 116, A: 255}, TextSecondary: woxui.Color{R: 150, A: 255}}
 	control := formTableRowControl(FormTableRowFieldProps{
 		ID: "hotkey", Kind: "hotkey", Recording: true, RecordingStatus: "Press a key", Theme: theme,
 	}, 400, 40).(woxwidget.Flex)
@@ -459,8 +460,8 @@ func TestFormTableHotkeyStatusUsesRemainingControlWidth(t *testing.T) {
 		t.Fatalf("hotkey recording status slot = %T, want Expanded", control.Children[1])
 	}
 	status := control.Children[1].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Text)
-	if status.Color != theme.Warning || status.Style.Weight != woxui.FontWeightSemibold {
-		t.Fatalf("recording status = %#v, want emphasized warm text", status)
+	if status.Color != theme.TextSecondary || status.Style.Weight != woxui.FontWeightRegular {
+		t.Fatalf("recording status = %#v, want regular secondary text", status)
 	}
 }
 
@@ -667,7 +668,7 @@ func formTableDataCellSlot(t *testing.T, cell woxwidget.Widget) (woxwidget.Clip,
 		t.Fatalf("data cell child = %T, want Clip around a centered slot", container.Child)
 	}
 	align, ok := clip.Child.(woxwidget.Align)
-	if !ok || align.Height != tableSurfaceRowHeight || align.Vertical != 0.5 {
+	if !ok || align.Height != container.Height || align.Vertical != 0.5 {
 		t.Fatalf("data cell slot = %#v, want a full-height vertically centered Align inside Clip", clip.Child)
 	}
 	return clip, align, align.Child
@@ -684,6 +685,54 @@ func formTableDataCellInner(content woxwidget.Widget) woxwidget.Widget {
 		return semantics.Child
 	}
 	return content
+}
+
+func TestFormTableHotkeyKeepsAccessibleValueInNarrowCells(t *testing.T) {
+	const binding = "ctrl+alt+enter"
+	cell := FormTableCell{Text: "Ctrl + Alt + Enter", SearchText: binding, HotkeyLabels: woxcomponent.FormatHotkeyLabels(binding)}
+	for _, width := range []float32{240, 88} {
+		_, _, raw := formTableDataCellSlot(t, formTableDataCell(FormTableFieldProps{}, cell, width))
+		sem := raw.(woxwidget.Semantics)
+		if sem.Label != cell.Text || sem.Value != binding {
+			t.Fatalf("changed binding at width %v: %+v", width, sem)
+		}
+		if width == 240 {
+			caps := sem.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+			if len(caps) != 3 {
+				t.Fatalf("got %d keycaps", len(caps))
+			}
+			continue
+		}
+		want := cell.Text
+		if runtime.GOOS == "darwin" {
+			want = "⌃ ⌥ ↵"
+		}
+		if got := sem.Child.(woxwidget.TextBlock).Value; got != want {
+			t.Fatalf("fallback label = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestFormTableOptionalEmptyGridScalesLikeOneRow(t *testing.T) {
+	for _, scale := range []float32{.9, 1, 1.1, 1.2} {
+		props := FormTableFieldProps{ID: "queries", Width: 640, Columns: []FormTableColumn{{Label: "Query"}}, OperationLabel: "Operation", EmptyGridLabel: "No data", Theme: woxcomponent.ControlTheme{DensityScale: scale}}
+		height := formTableSurfaceHeight(props)
+		grid := formTableGridFlex(t, buildFormTableGrid(props, props.Width, height, newFormTableGridState()))
+		header := grid.Children[0].(woxwidget.Flex)
+		body := grid.Children[1].(woxwidget.Align)
+		if len(header.Children) != 2 || body.Horizontal != .5 || body.Vertical != .5 || body.Child.(woxwidget.Text).Value != "No data" || body.Height != props.Theme.Scaled(36) || height != props.Theme.Scaled(32)+body.Height {
+			t.Fatalf("scale %v: empty grid height %v, body %+v", scale, height, body)
+		}
+		props.Rows = []FormTableRow{{Index: 0}}
+		if got := formTableSurfaceHeight(props); got != height {
+			t.Fatalf("adding first row changed height from %v to %v", height, got)
+		}
+		props.Rows = nil
+		props.EmptyLabel = "No matches"
+		if formTableShowsEmptyGrid(props) {
+			t.Fatal("search feedback must take precedence")
+		}
+	}
 }
 
 func TestFormTableDataCellExposesPathText(t *testing.T) {
@@ -744,7 +793,7 @@ func TestFormTableTextUsesMeasuredLineHeightAtLargeDensity(t *testing.T) {
 	for _, line := range []woxwidget.TextBlock{header, plain.(woxwidget.TextBlock), withIcon.Children[1].(woxwidget.TextBlock)} {
 		metrics, _ := services.MeasureText(line.Value, line.Style)
 		measured := woxwidget.MeasureStateless(services, line, 230)
-		if measured.Height < metrics.Size.Height || measured.Height > tableSurfaceHeaderHeight {
+		if measured.Height < metrics.Size.Height || measured.Height > props.Theme.Scaled(tableSurfaceHeaderHeight) {
 			t.Errorf("%q height = %g, want a full %g-unit line within the table row", line.Value, measured.Height, metrics.Size.Height)
 		}
 	}
@@ -771,7 +820,7 @@ func TestFormTableUsesQuietHorizontalSeparators(t *testing.T) {
 		t.Fatalf("table frame children = %d, want background, content, and outer stroke", len(frame.Children))
 	}
 	outline := frame.Children[2].Child.(woxwidget.Container)
-	if outline.BorderWidth != tableSurfaceBorderWidth || outline.BorderColor != newTableSurfaceStyle(theme).border || outline.Radius != 8 || outline.Color.A != 0 {
+	if outline.BorderWidth != tableSurfaceBorderWidth || outline.BorderColor != newTableSurfaceStyle(theme).border || outline.Radius != woxcomponent.SettingsTableRadius || outline.Color.A != 0 {
 		t.Fatalf("outer table stroke = %#v, want a quiet rounded frame", outline)
 	}
 
@@ -860,9 +909,9 @@ func TestFormTableHeightShowsWholeRows(t *testing.T) {
 		rows, maximum int
 		want          float32
 	}{
-		{0, 300, 0}, {1, 300, 76}, {6, 300, 276}, {7, 300, 276}, {20, 0, 276}, {20, 120, 116}, {20, 316, 316},
+		{0, 300, 0}, {1, 300, 68}, {6, 300, 248}, {7, 300, 284}, {20, 0, 284}, {20, 120, 104}, {20, 316, 284},
 	} {
-		if got := formTableGridHeight(tc.rows, tc.maximum); got != tc.want {
+		if got := formTableGridHeight(tc.rows, tc.maximum, woxcomponent.ControlTheme{}); got != tc.want {
 			t.Fatalf("height(%d,%d) = %v, want %v", tc.rows, tc.maximum, got, tc.want)
 		}
 	}

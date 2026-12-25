@@ -27,7 +27,7 @@ type SettingFieldProps struct {
 func WoxSettingField(props SettingFieldProps) woxwidget.Widget {
 	height := props.Height
 	if height <= 0 {
-		height = SettingsRowHeight
+		height = props.Theme.Scaled(SettingsRowHeight)
 	}
 	gap := props.Gap
 	if gap <= 0 {

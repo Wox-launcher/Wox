@@ -2,7 +2,6 @@ package launcher
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -39,26 +38,6 @@ var onboardingAccentColor = woxui.Color{R: 20, G: 184, B: 166, A: 255}
 type onboardingStepSpec struct {
 	id  launcherview.OnboardingStepID
 	key string
-}
-
-type onboardingQueryHotkeyState struct {
-	form        formFieldsState
-	ready       bool
-	selected    bool
-	saved       bool
-	cancelCheck context.CancelFunc
-	saving      bool
-	tried       bool
-	error       string
-}
-
-// cancelAvailability revokes permission to save even if the platform check ignores cancellation.
-func (s *onboardingQueryHotkeyState) cancelAvailability() {
-	if s != nil && s.cancelCheck != nil {
-		s.cancelCheck()
-		s.cancelCheck = nil
-		s.selected = false
-	}
 }
 
 // onboardingPluginState tracks the catalog and the single install operation shown during onboarding.
@@ -272,11 +251,15 @@ func (c *onboardingController) noteLauncherShownOnUI(showSource common.ShowSourc
 			c.invalidateOnboardingWindow()
 		}
 	case launcherview.StepQueryHotkeys:
-		state := c.queryHotkey
-		if state != nil && state.ready && state.selected && !state.tried &&
-			showSource == common.ShowSourceQueryHotkey && strings.EqualFold(strings.TrimSpace(queryText), "cb") {
-			state.tried = true
-			c.invalidateOnboardingWindow()
+		if s := c.queryHotkey; s != nil && showSource == common.ShowSourceQueryHotkey {
+			for i, example := range s.examples {
+				if example.savedHotkey != "" && example.matches(queryText) {
+					s.preview = i
+					s.examples[i].tried = true
+					c.invalidateOnboardingWindow()
+					break
+				}
+			}
 		}
 	}
 }
@@ -340,8 +323,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	labels["hotkey.try"] = c.language.translate("i18n:onboarding_hotkey_try")
 	labels["hotkey.tried"] = c.language.translate("i18n:onboarding_hotkey_tried")
 	labels["hotkey.change"] = c.language.translate("i18n:onboarding_hotkey_change")
-	labels["hotkey.preview"] = c.language.translate("i18n:onboarding_hotkey_preview")
-	labels["queryHotkeys.try"] = c.language.translate("i18n:onboarding_query_hotkeys_try")
+	labels["hotkey.exercise"] = c.language.translate("i18n:onboarding_hotkey_exercise")
 	labels["queryHotkeys.tried"] = c.language.translate("i18n:onboarding_query_hotkeys_tried")
 	labels["queryHotkeys.change"] = c.language.translate("i18n:onboarding_query_hotkeys_change")
 	if c.pageError != "" {
@@ -431,38 +413,35 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		}
 	}
 	nextDisabled := step.ID == launcherview.StepMainHotkey && hotkeyBlocked
-	var queryHotkeyLabels []string
-	queryHotkeyStatus := labels["queryHotkeys.checking"]
-	queryHotkeyError := false
-	queryHotkeyRecording := false
-	queryHotkeyReady := false
-	queryHotkeySelected := false
-	queryHotkeyBusy := false
-	queryHotkeyTried := false
-	if state := c.queryHotkey; state != nil {
-		queryHotkeyLabels = formatHotkeyLabels(state.form.values["Hotkey"])
-		queryHotkeyReady = state.ready
-		queryHotkeySelected = state.selected
-		queryHotkeyBusy = state.saving
-		queryHotkeyTried = state.tried
-		queryHotkeyError = state.error != ""
-		if state.error != "" {
-			queryHotkeyStatus = state.error
-		} else if !state.selected && !state.saving {
-			queryHotkeyStatus = labels["queryHotkeys.notConfigured"]
-		} else if state.ready && !state.saving {
-			queryHotkeyStatus = labels["queryHotkeys.configured"]
+	var clipboardTextIcon *woxui.Image
+	var queryHotkeys []launcherview.OnboardingQueryHotkey
+	if s := c.queryHotkey; s != nil && (step.ID == launcherview.StepQueryHotkeys || step.ID == launcherview.StepFinish) {
+		for i, example := range s.examples {
+			item := launcherview.OnboardingQueryHotkey{
+				Kind: example.kind, Name: labels["queryHotkeys."+string(example.kind)], Query: strings.TrimSpace(example.query),
+				Keys: formatHotkeyLabels(s.form.values[example.query]), Enabled: example.savedHotkey != "", Preview: i == s.preview,
+				Busy: s.saving || s.cancelCheck != nil, Checking: i == s.pending && s.cancelCheck != nil,
+			}
+			if step.ID == launcherview.StepQueryHotkeys {
+				if item.Kind == launcherview.OnboardingClipboard && item.Preview {
+					clipboardTextIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.ActionText)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+				}
+				item.Icon = c.imageForSurface(fromCoreImage(icons.Get(example.icon)), physicalImageSize(int(snapshot.palette.Scaled(34)), frame.Scale), snapshot.palette.Background)
+				if rec := c.hotkeyRecordingFieldStatus("onboarding-query-hotkey", i); rec.Active {
+					item.Recording = true
+					item.Keys = formatHotkeyLabels(rec.Value)
+					item.Status, item.Error = rec.Status, rec.Error
+				} else if item.Busy && i == s.pending {
+					item.Status = labels["queryHotkeys.checking"]
+				} else if item.Preview && s.error != "" {
+					item.Status, item.Error = s.error, true
+				} else if item.Preview && !item.Busy && example.tried {
+					item.Status = labels["queryHotkeys.tried"]
+				}
+				nextDisabled = nextDisabled || item.Busy || item.Recording
+			}
+			queryHotkeys = append(queryHotkeys, item)
 		}
-		presentation := c.hotkeyRecordingFieldStatus("onboarding-query-hotkey", 0)
-		if presentation.Active {
-			queryHotkeyLabels = formatHotkeyLabels(presentation.Value)
-			queryHotkeyStatus = presentation.Status
-			queryHotkeyError = presentation.Error
-			queryHotkeyRecording = true
-		}
-	}
-	if step.ID == launcherview.StepQueryHotkeys {
-		nextDisabled = queryHotkeyBusy || queryHotkeyRecording || (queryHotkeySelected && !queryHotkeyReady)
 	}
 	plugins := make([]launcherview.OnboardingPlugin, len(c.plugins.plugins))
 	for index, plugin := range c.plugins.plugins {
@@ -523,7 +502,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		nextDisabled = true
 	}
 	var calculatorIcon *woxui.Image
-	if step.ID == launcherview.StepWelcome {
+	if step.ID == launcherview.StepWelcome || step.ID == launcherview.StepMainHotkey {
 		calculatorIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginCalculator)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
 	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
@@ -532,9 +511,8 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		Steps: steps, ActiveStep: active, ReducedMotion: c.reducedMotion, Labels: labels, Language: language,
 		GlanceEnabled: snapshot.general.Data.EnableGlance, GlanceLabel: glanceLabel, GlanceValue: glanceValue, GlanceIcon: glanceIcon,
 		MainHotkeyLabels: mainHotkeyLabels, SelectHotkeyLabels: selectionHotkeyLabels,
-		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried,
-		QueryHotkeyLabels: queryHotkeyLabels, QueryHotkeyStatus: queryHotkeyStatus, QueryHotkeyError: queryHotkeyError,
-		QueryHotkeyRecording: queryHotkeyRecording, QueryHotkeyReady: queryHotkeyReady, QueryHotkeySelected: queryHotkeySelected, QueryHotkeyBusy: queryHotkeyBusy, QueryHotkeyTried: queryHotkeyTried,
+		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried, FirstSearchDone: c.firstSearchDone,
+		QueryHotkeys: queryHotkeys, ClipboardTextIcon: clipboardTextIcon,
 		Plugins: plugins, PluginsLoading: c.plugins.loading, PluginsError: c.plugins.error,
 		Themes: themes, ThemesLoading: c.themes.loading, ThemesApplying: c.themes.applying, ThemesError: c.themes.error,
 		MigrationChoosing: c.migration.choosing, MigrationSources: migrationSources, MigrationCategories: migrationCategories,
@@ -572,6 +550,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 				c.recordHotkeySettingsField(0)
 			}
 		},
+		OnPreviewQueryHotkey:    c.previewOnboardingQueryHotkey,
 		OnRecordQueryHotkey:     c.recordOnboardingQueryHotkey,
 		OnToggleQueryHotkey:     c.toggleOnboardingQueryHotkey,
 		OnInstallPlugin:         c.installOnboardingPlugin,
@@ -621,9 +600,6 @@ func (c *onboardingController) onboardingSteps() []launcherview.OnboardingStep {
 func (c *onboardingController) onboardingLabels() map[string]string {
 	labels := map[string]string{
 		"migrate.pending":                    c.language.translate("i18n:onboarding_migrate_status_pending"),
-		"queryHotkeys.link":                  c.language.translate("i18n:onboarding_copied_link"),
-		"queryHotkeys.text":                  c.language.translate("i18n:onboarding_copied_text"),
-		"finish.clipboard":                   c.language.translate("i18n:onboarding_finish_summary_clipboard"),
 		"welcome.body":                       c.language.translate("i18n:onboarding_welcome_description"),
 		"welcome.copy":                       c.language.translate("i18n:plugin_calculator_copy_result_with_thousands_separator"),
 		"welcome.hint":                       c.language.translate("i18n:onboarding_welcome_hint"),
@@ -645,12 +621,16 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"glance.body":                        c.language.translate("i18n:onboarding_glance_description"),
 		"queryHotkeys.body":                  c.language.translate("i18n:onboarding_query_hotkeys_body"),
 		"queryHotkeys.checking":              c.language.translate("i18n:onboarding_query_hotkeys_checking"),
-		"queryHotkeys.configured":            c.language.translate("i18n:onboarding_query_hotkeys_configured"),
-		"queryHotkeys.notConfigured":         c.language.translate("i18n:onboarding_query_hotkeys_not_configured"),
-		"queryHotkeys.status.title":          c.language.translate("i18n:onboarding_query_hotkeys_status_title"),
-		"queryHotkeys.status.body":           c.language.translate("i18n:onboarding_query_hotkeys_status_body"),
+		"queryHotkeys.today":                 c.language.translate("i18n:plugin_clipboard_group_today"),
+		"queryHotkeys.notInstalled":          c.language.translate("i18n:plugin_wpm_refinement_status_not_installed"),
+		"queryHotkeys.uninstall":             c.language.translate("i18n:plugin_wpm_uninstall"),
+		"queryHotkeys.emoji":                 c.language.translate("i18n:onboarding_query_hotkeys_emoji"),
+		"queryHotkeys.plugins":               c.language.translate("i18n:onboarding_query_hotkeys_plugins"),
+		"queryHotkeys.travel":                c.language.translate("i18n:onboarding_query_hotkeys_travel"),
+		"queryHotkeys.awake":                 c.language.translate("i18n:onboarding_query_hotkeys_awake"),
+		"queryHotkeys.ai":                    c.language.translate("i18n:plugin_emoji_ai_group"),
+		"queryHotkeys.paste":                 c.language.translate("i18n:onboarding_migrate_value_emoji_paste"),
 		"queryHotkeys.clipboard":             c.language.translate("i18n:onboarding_query_hotkeys_clipboard"),
-		"queryHotkeys.shortcut":              c.language.translate("i18n:onboarding_query_hotkeys_shortcut"),
 		"plugins.loading":                    c.language.translate("i18n:onboarding_plugins_loading"),
 		"plugins.install":                    c.language.translate("i18n:ui_plugin_install"),
 		"plugins.installing":                 c.language.translate("i18n:ui_plugin_installing"),
@@ -692,41 +672,41 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"mainHotkey.query":                   "apps",
 		"selectionHotkey.query":              "Roadmap.md",
 		"glance.query":                       "wox",
-		"queryHotkeys.query":                 "github repo",
-		"trayQueries.query":                  "weather",
-		"wpmInstall.query":                   "wpm install",
-		"themeInstall.query":                 "theme",
-		"finish.query":                       "setting",
-		"preview.more":                       c.language.translate("i18n:onboarding_action_panel_title"),
-		"demo.concept.title":                 c.language.translate("i18n:onboarding_query_concept_title"),
-		"demo.concept.trigger":               c.language.translate("i18n:onboarding_query_concept_trigger_keyword"),
-		"demo.concept.command":               c.language.translate("i18n:onboarding_query_concept_command"),
-		"demo.concept.search":                c.language.translate("i18n:onboarding_query_concept_search_term"),
-		"demo.concept.optional":              c.language.translate("i18n:onboarding_query_concept_optional"),
-		"demo.concept.result1.subtitle":      c.language.translate("i18n:onboarding_query_concept_result1_subtitle"),
-		"demo.concept.result2.subtitle":      c.language.translate("i18n:onboarding_query_concept_result2_subtitle"),
-		"demo.concept.result3.subtitle":      c.language.translate("i18n:onboarding_query_concept_result3_subtitle"),
-		"demo.install":                       c.language.translate("i18n:plugin_wpm_install"),
-		"demo.installing":                    c.language.translate("i18n:plugin_wpm_installing"),
-		"demo.installed":                     c.language.translate("i18n:plugin_wpm_start_using"),
-		"demo.apply":                         c.language.translate("i18n:ui_setting_theme_apply"),
-		"demo.actions":                       c.language.translate("i18n:onboarding_action_panel_title"),
-		"demo.action.header":                 c.language.translate("i18n:ui_actions"),
-		"demo.action.search":                 c.language.translate("i18n:ui_action_panel_search"),
-		"demo.action.select":                 c.language.translate("i18n:ui_select"),
-		"demo.action.close":                  c.language.translate("i18n:ui_close"),
-		"demo.action.copy":                   c.language.translate("i18n:onboarding_action_panel_copy"),
-		"demo.action.more":                   c.language.translate("i18n:onboarding_action_panel_more"),
-		"demo.selection.preview":             c.language.translate("i18n:selection_preview"),
-		"demo.selection.copy_path":           c.language.translate("i18n:selection_copy_path"),
-		"demo.selection.open_folder":         c.language.translate("i18n:selection_open_containing_folder"),
-		"demo.glance.provider":               c.language.translate("i18n:onboarding_glance_sample_provider"),
-		"demo.glance.value":                  c.language.translate("i18n:onboarding_glance_sample_time"),
-		"demo.permission.ready":              c.language.translate("i18n:onboarding_permission_ready"),
-		"demo.finish.title":                  c.language.translate("i18n:onboarding_finish_card_title"),
-		"demo.finish.badge":                  c.language.translate("i18n:onboarding_finish_badge"),
-		"demo.finish.settings":               c.language.translate("i18n:plugin_sys_open_wox_settings"),
-		"demo.finish.system_settings":        c.language.translate("i18n:plugin_sys_open_system_settings"),
+
+		"trayQueries.query":             "weather",
+		"wpmInstall.query":              "wpm install",
+		"themeInstall.query":            "theme",
+		"finish.query":                  "setting",
+		"preview.more":                  c.language.translate("i18n:onboarding_action_panel_title"),
+		"demo.concept.title":            c.language.translate("i18n:onboarding_query_concept_title"),
+		"demo.concept.trigger":          c.language.translate("i18n:onboarding_query_concept_trigger_keyword"),
+		"demo.concept.command":          c.language.translate("i18n:onboarding_query_concept_command"),
+		"demo.concept.search":           c.language.translate("i18n:onboarding_query_concept_search_term"),
+		"demo.concept.optional":         c.language.translate("i18n:onboarding_query_concept_optional"),
+		"demo.concept.result1.subtitle": c.language.translate("i18n:onboarding_query_concept_result1_subtitle"),
+		"demo.concept.result2.subtitle": c.language.translate("i18n:onboarding_query_concept_result2_subtitle"),
+		"demo.concept.result3.subtitle": c.language.translate("i18n:onboarding_query_concept_result3_subtitle"),
+		"demo.install":                  c.language.translate("i18n:plugin_wpm_install"),
+		"demo.installing":               c.language.translate("i18n:plugin_wpm_installing"),
+		"demo.installed":                c.language.translate("i18n:plugin_wpm_start_using"),
+		"demo.apply":                    c.language.translate("i18n:ui_setting_theme_apply"),
+		"demo.actions":                  c.language.translate("i18n:onboarding_action_panel_title"),
+		"demo.action.header":            c.language.translate("i18n:ui_actions"),
+		"demo.action.search":            c.language.translate("i18n:ui_action_panel_search"),
+		"demo.action.select":            c.language.translate("i18n:ui_select"),
+		"demo.action.close":             c.language.translate("i18n:ui_close"),
+		"demo.action.copy":              c.language.translate("i18n:onboarding_action_panel_copy"),
+		"demo.action.more":              c.language.translate("i18n:onboarding_action_panel_more"),
+		"demo.selection.preview":        c.language.translate("i18n:selection_preview"),
+		"demo.selection.copy_path":      c.language.translate("i18n:selection_copy_path"),
+		"demo.selection.open_folder":    c.language.translate("i18n:selection_open_containing_folder"),
+		"demo.glance.provider":          c.language.translate("i18n:onboarding_glance_sample_provider"),
+		"demo.glance.value":             c.language.translate("i18n:onboarding_glance_sample_time"),
+		"demo.permission.ready":         c.language.translate("i18n:onboarding_permission_ready"),
+		"demo.finish.title":             c.language.translate("i18n:onboarding_finish_card_title"),
+		"demo.finish.badge":             c.language.translate("i18n:onboarding_finish_badge"),
+		"demo.finish.settings":          c.language.translate("i18n:plugin_sys_open_wox_settings"),
+		"demo.finish.system_settings":   c.language.translate("i18n:plugin_sys_open_system_settings"),
 	}
 	for _, step := range []string{"welcome", "permissions", "mainHotkey", "queryConcept", "selectionHotkey", "glance", "queryHotkeys", "trayQueries", "wpmInstall", "themeInstall", "migrate", "finish"} {
 		labels[step+".preview"] = labels[step+".body"]
@@ -764,7 +744,7 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 			return
 		}
 	}
-	if index > c.step && steps[c.step].ID == launcherview.StepQueryHotkeys && (c.queryHotkey == nil || (c.queryHotkey.selected && !c.queryHotkey.ready)) {
+	if index > c.step && steps[c.step].ID == launcherview.StepQueryHotkeys && (c.queryHotkey == nil || c.queryHotkey.cancelCheck != nil) {
 		return
 	}
 	if index != c.step {
@@ -798,211 +778,10 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 	c.invalidateOnboardingWindow()
 }
 
-func defaultOnboardingQueryHotkey() string {
-	if runtime.GOOS == "darwin" {
-		return "Cmd+Shift+V"
-	}
-	// Ctrl+Shift+V pastes in Linux terminals and many apps.
-	if runtime.GOOS == "linux" {
-		return "Ctrl+Alt+V"
-	}
-	return "Ctrl+Shift+V"
-}
-
-// prepareOnboardingQueryHotkey reflects existing settings without binding a global shortcut on page entry.
-func (c *onboardingController) prepareOnboardingQueryHotkey() {
-	if c.queryHotkey != nil {
-		return
-	}
-	hotkey := defaultOnboardingQueryHotkey()
-	form := newFormFieldsState([]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "Hotkey"}}}, map[string]string{"Hotkey": hotkey}, true)
-	state := &onboardingQueryHotkeyState{form: form}
-	c.queryHotkey = state
-	for _, item := range c.generalSettings().Data().QueryHotkeys {
-		if strings.EqualFold(strings.TrimSpace(item.Query), "cb") {
-			state.form.values["Hotkey"] = item.Hotkey
-			if item.Disabled {
-				continue
-			}
-			state.selected = true
-			state.ready = true
-			state.saved = true
-			return
-		}
-	}
-}
-
-// enableOnboardingQueryHotkey checks the suggested chord only after explicit opt-in.
-func (c *onboardingController) enableOnboardingQueryHotkey() {
-	state := c.queryHotkey
-	hotkey := state.form.values["Hotkey"]
-	state.selected = true
-	state.error = ""
-	ctx, cancel := context.WithTimeout(c.lifecycleCtx, 8*time.Second)
-	state.cancelCheck = cancel
-	c.invalidateOnboardingWindow()
-	util.Go(c.lifecycleCtx, "check onboarding query hotkey", func() {
-		defer cancel()
-		availability, err := c.services.CheckHotkeyAvailability(ctx, c.sessionID, hotkey)
-		_ = c.runOnUI("apply onboarding query hotkey availability", func() {
-			if !c.open || c.finishing || c.queryHotkey != state || !state.selected || ctx.Err() == context.Canceled {
-				return
-			}
-			state.cancelCheck = nil
-			if ctx.Err() != nil {
-				err = ctx.Err()
-			}
-			if err != nil {
-				state.error = err.Error()
-			} else if !availability.Available {
-				state.error = c.hotkeyConflictMessage(availability.ConflictType, availability.ConflictValue)
-			} else {
-				c.saveOnboardingQueryHotkey(hotkey)
-			}
-			c.invalidateOnboardingWindow()
-		})
-	})
-}
-
-func (c *onboardingController) recordOnboardingQueryHotkey() {
-	state := c.queryHotkey
-	if c.finishing || state == nil || state.saving {
-		return
-	}
-	// Recording a custom chord must never register the suggested one in the meantime.
-	state.cancelAvailability()
-	state.selected = state.ready
-	state.error = ""
-	c.startHotkeyRecording("onboarding-query-hotkey", &state.form, 0, "", defaultHotkeyRecordingKinds, nil)
-}
-
-func (c *onboardingController) saveOnboardingQueryHotkey(hotkey string) {
-	state := c.queryHotkey
-	if !c.open || c.finishing || state == nil || state.saving {
-		return
-	}
-	state.saving = true
-	state.error = ""
-	c.invalidateOnboardingWindow()
-	items := upsertOnboardingQueryHotkey(c.generalSettings().Data().QueryHotkeys, hotkey)
-	raw, err := json.Marshal(items)
-	if err != nil {
-		state.saving = false
-		state.error = err.Error()
-		return
-	}
-	util.Go(c.lifecycleCtx, "save onboarding query hotkey", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "QueryHotkeys", string(raw))
-		cancel()
-		if err == nil {
-			err = c.reloadSettings()
-		}
-		_ = c.runOnUI("apply onboarding query hotkey", func() {
-			if c.queryHotkey != state {
-				return
-			}
-			state.saving = false
-			if err != nil {
-				state.error = err.Error()
-			} else {
-				state.form.values["Hotkey"] = hotkey
-				state.ready = true
-				state.selected = true
-				state.saved = true
-				state.tried = false
-				state.error = ""
-			}
-			c.invalidateOnboardingWindow()
-		})
-	})
-}
-
-func (c *onboardingController) toggleOnboardingQueryHotkey(enabled bool) {
-	state := c.queryHotkey
-	if !c.open || c.finishing || state == nil || state.saving || state.selected == enabled {
-		return
-	}
-	c.stopHotkeyRecording()
-	if enabled {
-		c.enableOnboardingQueryHotkey()
-		return
-	}
-	state.cancelAvailability()
-	state.selected = false
-	state.ready = false
-	state.tried = false
-	state.error = ""
-	if !state.saved {
-		c.invalidateOnboardingWindow()
-		return
-	}
-	state.saving = true
-	c.invalidateOnboardingWindow()
-	raw, err := json.Marshal(removeOnboardingQueryHotkey(c.generalSettings().Data().QueryHotkeys))
-	if err != nil {
-		state.saving = false
-		state.selected = true
-		state.ready = true
-		state.error = err.Error()
-		return
-	}
-	util.Go(c.lifecycleCtx, "remove onboarding query hotkey", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "QueryHotkeys", string(raw))
-		cancel()
-		if err == nil {
-			err = c.reloadSettings()
-		}
-		_ = c.runOnUI("apply removed onboarding query hotkey", func() {
-			if c.queryHotkey != state {
-				return
-			}
-			state.saving = false
-			if err != nil {
-				state.selected = true
-				state.ready = true
-				state.error = err.Error()
-			} else {
-				state.saved = false
-			}
-			c.invalidateOnboardingWindow()
-		})
-	})
-}
-
-// upsertOnboardingQueryHotkey preserves existing query hotkeys while keeping one enabled clipboard shortcut.
-func upsertOnboardingQueryHotkey(current []queryHotkeySetting, hotkey string) []queryHotkeySetting {
-	items := append([]queryHotkeySetting(nil), current...)
-	updated := false
-	for index, item := range items {
-		if strings.EqualFold(strings.TrimSpace(item.Query), "cb") {
-			items[index].Hotkey = hotkey
-			items[index].Disabled = false
-			updated = true
-			break
-		}
-	}
-	if !updated {
-		items = append(items, queryHotkeySetting{Hotkey: hotkey, Query: "cb "})
-	}
-	return items
-}
-
-func removeOnboardingQueryHotkey(current []queryHotkeySetting) []queryHotkeySetting {
-	items := make([]queryHotkeySetting, 0, len(current))
-	for _, item := range current {
-		if !strings.EqualFold(strings.TrimSpace(item.Query), "cb") {
-			items = append(items, item)
-		}
-	}
-	return items
-}
-
 // onboardingRecommendedPlugins selects the curated store entries in their intended display order.
 func onboardingRecommendedPlugins(plugins []pluginSettingsPlugin, goos string) []pluginSettingsPlugin {
 	ids := []string{
-		"6dd42f91-009d-4d14-909c-97f25454eea7",
+		launcherview.OnboardingAwakeID,
 	}
 	if goos == "windows" {
 		ids = append(ids, "6987b7b1-89da-41ef-bab3-d1ba2e3daba0")

@@ -1,8 +1,8 @@
 package launcher
 
 import (
+	"strings"
 	"testing"
-	woxcomponent "wox/ui/launcher/component"
 
 	woxui "wox/ui/runtime"
 )
@@ -28,8 +28,8 @@ func TestFormTableHotkeysFormatOnlyTheVisibleLabel(t *testing.T) {
 		{"shift+ctrl+l", "Shift + Ctrl + L"}, {"", ""},
 	} {
 		row := map[string]any{"Hotkey": tc.raw}
-		cell := a.formTables.formTableViewCell(formTableColumn{Key: "Hotkey", Type: "hotkey"}, row, woxcomponent.ControlTheme{}, 1)
-		if cell.Text != tc.want || cell.SearchText != tc.raw || row["Hotkey"] != tc.raw {
+		cell := a.formTables.formTableViewCell(formTableColumn{Key: "Hotkey", Type: "hotkey"}, row, settingsPalette(), 1)
+		if strings.Join(cell.HotkeyLabels, " + ") != tc.want || cell.Text != tc.want || cell.SearchText != tc.raw || row["Hotkey"] != tc.raw {
 			t.Fatalf("hotkey %q: cell=%#v row=%v", tc.raw, cell, row)
 		}
 	}

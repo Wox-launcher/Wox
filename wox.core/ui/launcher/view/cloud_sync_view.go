@@ -1036,7 +1036,6 @@ func cloudDeviceHeader(props CloudDevicesProps, width float32, theme woxcomponen
 
 // cloudHelpField is a settings row whose help text wraps and keeps a gap before the next title.
 func cloudHelpField(props woxcomponent.SettingFieldProps) woxwidget.Widget {
-	props.Height = woxcomponent.SettingsRowHeight
 	props.Padding = woxwidget.Insets{Bottom: cloudHelpRowBottom}
 	return woxcomponent.WoxSettingField(props)
 }
@@ -1354,7 +1353,7 @@ func CloudConfigNotesDialog(props CloudConfigNotesDialogProps) woxwidget.Widget 
 
 	const tableTopPad = float32(6)
 	maxTableGridHeight := max(float32(120), maxPanelHeight-pad*2-headerHeight-actionsHeight-bodyGap*2-tableTopPad)
-	gridHeight := formTableGridHeight(len(props.Notes.Items), int(maxTableGridHeight))
+	gridHeight := formTableGridHeight(len(props.Notes.Items), int(maxTableGridHeight), props.Theme)
 	tableHeight := gridHeight + tableTopPad
 	panelHeight := min(maxPanelHeight, pad*2+headerHeight+bodyGap+tableHeight+bodyGap+actionsHeight)
 

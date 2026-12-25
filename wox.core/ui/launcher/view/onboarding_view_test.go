@@ -44,10 +44,10 @@ func TestOnboardingViewExposesWindowAndChoiceOverlay(t *testing.T) {
 	}
 }
 
-func TestOnboardingPageCentersTitleAndUsesStaticFeatureVisual(t *testing.T) {
+func TestOnboardingMainHotkeyPageLayout(t *testing.T) {
 	page := onboardingPage(OnboardingProps{
 		Width: 1040, MainHotkeyLabels: []string{"Alt", "Space"}, HotkeyStatus: "Available",
-		Labels: map[string]string{"mainHotkey.body": "Choose a hotkey.", "hotkey.change": "Click to record", "hotkey.preview": "Type to search"}, Theme: woxcomponent.ControlTheme{},
+		Labels: map[string]string{"mainHotkey.body": "Choose a hotkey.", "hotkey.change": "Click to record", "hotkey.exercise": "Try {query}, then press {esc}."}, Theme: woxcomponent.ControlTheme{},
 	}, OnboardingStep{ID: "mainHotkey", Title: "Set hotkey"}, 660).(woxwidget.Container)
 	content := page.Child.(woxwidget.Flex)
 	title := content.Children[1].(woxwidget.TextBlock)
@@ -62,36 +62,27 @@ func TestOnboardingPageCentersTitleAndUsesStaticFeatureVisual(t *testing.T) {
 		t.Fatal("feature visual must be centered with the heading")
 	}
 	hotkeyVisual := content.Children[len(content.Children)-1].(woxwidget.Flex)
-	if len(hotkeyVisual.Children) != 3 {
-		t.Fatalf("main hotkey children = %d, want keys, status row, and preview without inline hint", len(hotkeyVisual.Children))
+	if len(hotkeyVisual.Children) != 4 {
+		t.Fatalf("main hotkey children = %d, want keys, status, preview and exercise", len(hotkeyVisual.Children))
 	}
-	tooltip := hotkeyVisual.Children[0].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
+	tooltip := hotkeyVisual.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
 	if tooltip.Message != "Click to record" {
 		t.Fatalf("main hotkey tooltip = %q, want %q", tooltip.Message, "Click to record")
 	}
-	preview := hotkeyVisual.Children[len(hotkeyVisual.Children)-1].(woxwidget.Stack)
-	if preview.Height != 184 {
-		t.Fatalf("hotkey preview height = %v, want 184", preview.Height)
+	preview := hotkeyVisual.Children[2].(woxwidget.Stack)
+	grid := preview.Children[0].Child.(woxwidget.Painter)
+	window := preview.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	if grid.Height != preview.Height || preview.Height != 238 || window.Width != 520 || window.Height+preview.Children[1].Top > grid.Height {
+		t.Fatalf("calculator should fit the full grid, got %vx%v on %v", window.Width, window.Height, grid.Height)
 	}
-	grid, ok := preview.Children[0].Child.(woxwidget.Painter)
-	if !ok {
-		t.Fatalf("hotkey preview backdrop = %T, want fading grid painter", preview.Children[0].Child)
-	}
-	if grid.Height != 184 || preview.Children[0].Top != 0 {
-		t.Fatalf("hotkey grid = height %v top %v, want full-stage backdrop", grid.Height, preview.Children[0].Top)
-	}
-	previewColumn := preview.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	if len(previewColumn.Children) != 2 {
-		t.Fatalf("hotkey preview children = %d, want arrow and QueryBox without duplicate keycaps", len(previewColumn.Children))
-	}
-	if previewColumn.Gap != 20 {
-		t.Fatalf("hotkey preview gap = %v, want 20 to center arrow optically", previewColumn.Gap)
-	}
+}
+
+func TestOnboardingFinishQueryChrome(t *testing.T) {
 	queryPreview := onboardingQueryPreview(OnboardingProps{Theme: woxcomponent.ControlTheme{
 		Surface: woxui.Color{R: 35, G: 35, B: 38, A: 255}, Border: woxui.Color{R: 255, G: 255, B: 255, A: 40}, Text: woxui.Color{R: 245, G: 245, B: 247, A: 255},
 	}, PreviewTheme: woxcomponent.Theme{
 		ActionBackground: woxui.Color{R: 35, G: 35, B: 38, A: 255}, PreviewSplit: woxui.Color{R: 255, G: 255, B: 255, A: 40}, ResultTitle: woxui.Color{R: 245, G: 245, B: 247, A: 255},
-	}}, 480, "Type to search", false, false).(woxwidget.Stack)
+	}}, 480, "setting").(woxwidget.Stack)
 	if queryPreview.Width != 544 || queryPreview.Height != 104 {
 		t.Fatalf("query preview = %vx%v, want 544x104 chrome", queryPreview.Width, queryPreview.Height)
 	}
@@ -113,7 +104,7 @@ func TestOnboardingWelcomeShowsCalculationAfterTyping(t *testing.T) {
 		Labels:         map[string]string{"welcome.copy": "复制"},
 		Theme:          woxcomponent.ControlTheme{}, ThemePreviewMore: "操作",
 	}
-	complete := onboardingWelcomeDemoProps(props, 640)
+	complete := onboardingCalculatorDemoProps(props, 640, StepWelcome)
 	if !complete.ShowToolbar || !complete.TransparentToolbar {
 		t.Fatal("welcome actions should sit directly on the launcher background")
 	}
@@ -124,7 +115,7 @@ func TestOnboardingWelcomeShowsCalculationAfterTyping(t *testing.T) {
 		t.Fatalf("welcome demo should match the calculator result, got %+v", complete.Results)
 	}
 	props.motion = &onboardingMotion{elapsedMS: 480}
-	typing := onboardingWelcomeDemoProps(props, 640)
+	typing := onboardingCalculatorDemoProps(props, 640, StepWelcome)
 	if typing.QueryParts[0].Text != "1+" || typing.ResultsOpacity != 0 {
 		t.Fatal("result should wait until the last key")
 	}
@@ -137,7 +128,7 @@ func TestOnboardingQueryPreviewUsesConfiguredGlance(t *testing.T) {
 	props := OnboardingProps{
 		GlanceEnabled: true, GlanceValue: "62%", Theme: woxcomponent.ControlTheme{},
 	}
-	preview := onboardingQueryPreview(props, 480, "setting", true, true).(woxwidget.Stack)
+	preview := onboardingQueryPreview(props, 480, "setting").(woxwidget.Stack)
 	query := preview.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	trailing := query.Children[len(query.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child
 	measurer := &glanceTestMeasurer{}
@@ -146,10 +137,11 @@ func TestOnboardingQueryPreviewUsesConfiguredGlance(t *testing.T) {
 		t.Fatalf("query glance value = %q, want configured value", measurer.line)
 	}
 
-	preGlance := onboardingQueryPreview(props, 480, "Type to search", false, false).(woxwidget.Stack)
+	props.GlanceEnabled = false
+	preGlance := onboardingQueryPreview(props, 480, "setting").(woxwidget.Stack)
 	preQuery := preGlance.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	if _, ok := preQuery.Children[len(preQuery.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Image); !ok {
-		t.Fatalf("pre-Glance query trailing = %T, want search glyph Image", preQuery.Children[len(preQuery.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child)
+		t.Fatalf("disabled Glance query trailing = %T, want search glyph Image", preQuery.Children[len(preQuery.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child)
 	}
 }
 
@@ -160,7 +152,7 @@ func TestOnboardingHotkeyButtonDoesNotConsumeRecordedCombos(t *testing.T) {
 			MainHotkeyLabels: []string{"Alt", "Space"}, HotkeyRecording: recording,
 			OnRecordHotkey: func() { activated = true },
 		}, 660, woxui.Color{}).(woxwidget.Flex)
-		button := visual.Children[0].(woxwidget.Align).Child.(woxwidget.Semantics).Child.(woxwidget.Focusable)
+		button := visual.Children[0].(woxwidget.Semantics).Child.(woxwidget.Focusable)
 		for _, key := range []woxui.Key{woxui.KeySpace, woxui.KeyEnter} {
 			if button.OnKey(woxui.KeyEvent{Key: key, Down: true, Modifiers: woxui.KeyModifierAlt}) || activated {
 				t.Fatalf("button consumed Alt+%s while recording=%v", key, recording)
@@ -189,72 +181,58 @@ func TestOnboardingHotkeyConflictDisablesNext(t *testing.T) {
 	}
 }
 
-func TestOnboardingQueryHotkeyVisualShowsClipboardMapping(t *testing.T) {
-	toggled := true
-	selected := woxui.Color{R: 30, G: 60, B: 60, A: 255}
-	title := woxui.Color{R: 240, G: 240, B: 240, A: 255}
-	subtitle := woxui.Color{R: 160, G: 160, B: 160, A: 255}
-	visual := onboardingQueryHotkeysVisual(OnboardingProps{
-		QueryHotkeyLabels: []string{"Ctrl", "Shift", "V"}, QueryHotkeyStatus: "Available", QueryHotkeyReady: true, QueryHotkeySelected: true,
-		GlanceEnabled: true, GlanceValue: "62%",
-		Labels: map[string]string{
-			"queryHotkeys.clipboard": "Clipboard", "queryHotkeys.status.title": "Query Hotkey",
-			"queryHotkeys.status.body": "Add more in Settings", "queryHotkeys.configured": "1 configured", "queryHotkeys.notConfigured": "Not configured",
-			"queryHotkeys.shortcut": "Clipboard search", "queryHotkeys.try": "Try pressing {hotkey} now", "queryHotkeys.tried": "It works!",
-			"queryHotkeys.change": "Click keys to change",
-			"hotkey.change":       "Click the hotkey to record another one",
-		},
-		Theme: woxcomponent.ControlTheme{Text: title, TextSecondary: subtitle, SelectionBackground: selected}, PreviewTheme: woxcomponent.Theme{QueryText: title, Cursor: subtitle, ResultTitle: title, ResultSubtitle: subtitle, SelectedBackground: selected}, OnToggleQueryHotkey: func(value bool) { toggled = value },
-	}, 760, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
-	showcase := visual.Children[0].(woxwidget.Flex)
-	shortcutBox := showcase.Children[0].(woxwidget.Container)
-	if shortcutBox.Width != 264 {
-		t.Fatalf("left shortcut column width = %.0f, want 264", shortcutBox.Width)
+func TestOnboardingQueryHotkeysPreviewIndependently(t *testing.T) {
+	selected := -1
+	p := OnboardingProps{QueryHotkeys: []OnboardingQueryHotkey{
+		{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Ctrl", "V"}, Enabled: true},
+		{Kind: OnboardingEmoji, Name: "Emoji", Query: "emoji rocket", Keys: []string{"Alt", "E"}, Preview: true},
+		{Kind: OnboardingPlugins, Name: "Plugins", Query: "wpm install awake", Keys: []string{"Alt", "P"}},
+	}, OnPreviewQueryHotkey: func(i int) { selected = i }}
+	visual := onboardingQueryHotkeysVisual(p, 860, woxui.Color{}).(woxwidget.Flex)
+	split := visual.Children[0].(woxwidget.Flex)
+	rows := split.Children[0].(woxwidget.Flex).Children
+	if len(visual.Children) != 1 || len(rows) != 3 || len(split.Children) != 2 {
+		t.Fatal("expected just three examples and a launcher preview")
 	}
-	shortcutColumn := shortcutBox.Child.(woxwidget.Flex)
-	if len(shortcutColumn.Children) != 2 {
-		t.Fatalf("shortcut column children = %d, want keys tooltip and status row without inline hint", len(shortcutColumn.Children))
+	for i, row := range rows {
+		example := row.(woxwidget.Flex).Children[0].(woxwidget.Semantics)
+		if example.Selected != (i == 1) {
+			t.Fatal("selection followed opt-in")
+		}
+		if err := example.OnAction(woxui.AccessibilityActionActivate, ""); err != nil || selected != i {
+			t.Fatal("wrong example preview")
+		}
 	}
-	shortcutTooltip := shortcutColumn.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
-	if shortcutTooltip.Message != "Click keys to change" {
-		t.Fatalf("query hotkey tooltip = %q, want %q", shortcutTooltip.Message, "Click keys to change")
+	if p.QueryHotkeys[1].Enabled || !p.QueryHotkeys[0].Enabled {
+		t.Fatal("preview modified the enabled shortcuts")
 	}
-	shortcut := shortcutTooltip.Child.(woxwidget.Semantics)
-	if shortcut.Label != "Ctrl + Shift + V" || shortcut.AutomationID != "onboarding.query_hotkey" {
-		t.Fatalf("query shortcut = %#v", shortcut)
+	p.Theme.DensityScale = 1.2
+	p.QueryHotkeys[1].Keys = []string{"Ctrl", "Shift", "Alt", "Backspace"}
+	p.QueryHotkeys[1].Error = true
+	p.QueryHotkeys[1].Status = "Conflict"
+	visual = onboardingQueryHotkeysVisual(p, 760, woxui.Color{}).(woxwidget.Flex)
+	if visual.Children[0].(woxwidget.Flex).Axis != woxwidget.Vertical || visual.Children[1].(woxwidget.TextBlock).Value != "Conflict" {
+		t.Fatal("narrow preview or error feedback missing")
 	}
-	statusRow := shortcutColumn.Children[1].(woxwidget.Flex)
-	if statusText := statusRow.Children[1].(woxwidget.TextBlock); statusText.Value != "Try pressing Ctrl + Shift + V now" {
-		t.Fatalf("status row text = %q, want interpolated try prompt", statusText.Value)
+}
+
+func TestOnboardingQueryPreviewsMatchPluginLayouts(t *testing.T) {
+	icon := &woxui.Image{Width: 32, Height: 32}
+	p := OnboardingProps{Labels: map[string]string{"queryHotkeys.travel": "Travel & Places", "queryHotkeys.ai": "AI Matches", "queryHotkeys.paste": "Paste", "plugins.install": "Install"}}
+	emoji := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingEmoji, Query: "emoji rocket", Icon: icon}, 420)
+	if emoji.Query != "emoji rocket" || len(emoji.Results) > 0 || emoji.HomepageRow == nil || emoji.QueryAccessory.(woxwidget.Image).Source != icon || emoji.PrimaryAction != "Paste" {
+		t.Fatal("emoji needs a grid, plugin icon and paste action")
 	}
-	window := showcase.Children[2].(woxwidget.Container)
-	queryWindow := window.Child.(woxwidget.Flex)
-	query := queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Text)
-	caret := queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	if len(queryWindow.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children) != 2 {
-		t.Fatal("Glance should not appear before the theme step")
+	groups := emoji.HomepageRow(400).(woxwidget.Container).Child.(woxwidget.Flex).Children
+	rocket := groups[0].(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Container)
+	related := groups[1].(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	if rocket.BorderWidth != 2 || rocket.Child.(woxwidget.Align).Child.(woxwidget.Text).Value != "🚀" || len(related.Children) < 4 {
+		t.Fatal("missing selected rocket or related grid")
 	}
-	firstResult := queryWindow.Children[1].(woxwidget.Align).Child.(woxwidget.Container)
-	firstTitle := firstResult.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Text)
-	if query.Value != "cb" || query.Color != title || caret.Width != 2 || caret.Height != 22 || caret.Color != subtitle || firstResult.Color != selected || firstTitle.Value != "https://www.woxlauncher.com" || window.Width != 420 || window.Height != 188 {
-		t.Fatalf("query demo = value %q color %#v caret %#v result %#v first %q window %.0f", query.Value, query.Color, caret, firstResult.Color, firstTitle.Value, window.Height)
-	}
-	if spacer := visual.Children[1].(woxwidget.Container); spacer.Height != 44 {
-		t.Fatalf("demo-to-divider spacing = %.0f, want 44", spacer.Height)
-	}
-	bottom := visual.Children[4].(woxwidget.Container).Child.(woxwidget.Flex)
-	if icon := bottom.Children[0].(woxwidget.Container); icon.Color != settingsColorAlpha(title, 14) {
-		t.Fatalf("keyboard background = %#v", icon.Color)
-	}
-	if gap := bottom.Children[3].(woxwidget.Container); gap.Width != 16 {
-		t.Fatalf("text-to-switch gap = %.0f, want 16", gap.Width)
-	}
-	toggle := bottom.Children[4].(woxwidget.Semantics)
-	if toggle.AutomationID != "onboarding-query-hotkey-enabled" || !toggle.Checked {
-		t.Fatalf("query hotkey switch = %#v", toggle)
-	}
-	if err := toggle.OnAction(woxui.AccessibilityActionToggle, ""); err != nil || toggled {
-		t.Fatalf("toggle result = %v, value %v", err, toggled)
+	cb := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingClipboard, Query: "cb"}, 420)
+	plugins := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingPlugins, Query: "wpm install awake"}, 420)
+	if len(cb.Results) != 3 || !cb.Results[0].Selected || plugins.Results[0].Title != "Awake" || plugins.PrimaryAction != "Install" || !cb.TransparentToolbar || !emoji.TransparentToolbar {
+		t.Fatal("unexpected launcher results or actions")
 	}
 }
 
@@ -263,40 +241,26 @@ func TestOnboardingHotkeyRecordingHighlightsKeyBorders(t *testing.T) {
 	main := onboardingMainHotkeyVisual(OnboardingProps{
 		MainHotkeyLabels: []string{"Alt", "Space"}, HotkeyRecording: true, Labels: map[string]string{}, Theme: woxcomponent.ControlTheme{},
 	}, 640, accent).(woxwidget.Flex)
-	mainStateful := main.Children[0].(woxwidget.Align).Child.(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
+	mainStateful := main.Children[0].(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
 	mainState := mainStateful.CreateState().(*onboardingHotkeyButtonState)
 	mainGesture := mainState.Build(woxwidget.StateContext{}, mainStateful.Widget).(woxwidget.Gesture)
 	if mainGesture.Cursor != woxui.PointerCursorHand {
 		t.Fatalf("main hotkey cursor = %v, want PointerCursorHand", mainGesture.Cursor)
 	}
-	mainKeys := mainGesture.Child.(woxwidget.Flex)
-	mainKey := mainKeys.Children[0].(woxwidget.Container)
+	mainKey := mainGesture.Child.(woxwidget.Wrap).Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
 	recordingBorder := onboardingHotkeyRecordingBorder(woxcomponent.ControlTheme{})
-	if mainKey.Width != 52 || mainKey.Height != 44 || mainKey.Radius != 7 || mainKey.BorderColor != recordingBorder || mainKey.BorderWidth != 2 {
+	if mainKey.Width != 68 || mainKey.Height != 55 || mainKey.Radius != 10 || mainKey.BorderColor != recordingBorder || mainKey.BorderWidth != 2 {
 		t.Fatalf("main recording key = %#v", mainKey)
 	}
 
-	query := onboardingQueryHotkeysVisual(OnboardingProps{
-		QueryHotkeyLabels: []string{"Ctrl", "Shift", "V"}, QueryHotkeyRecording: true, Labels: map[string]string{}, Theme: woxcomponent.ControlTheme{},
-	}, 640, accent).(woxwidget.Flex)
-	queryStateful := query.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
-	queryState := queryStateful.CreateState().(*onboardingHotkeyButtonState)
-	queryGesture := queryState.Build(woxwidget.StateContext{}, queryStateful.Widget).(woxwidget.Gesture)
-	if queryGesture.Cursor != woxui.PointerCursorHand {
-		t.Fatalf("query hotkey cursor = %v, want PointerCursorHand", queryGesture.Cursor)
-	}
-	queryKey := queryGesture.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
-	if queryKey.BorderColor != recordingBorder || queryKey.BorderWidth != 2 {
-		t.Fatalf("query recording border = %#v/%.0f", queryKey.BorderColor, queryKey.BorderWidth)
-	}
 }
 
 func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 	props := OnboardingProps{
-		MainHotkeyLabels: []string{"Alt", "Backspace"},
+		MainHotkeyLabels: []string{"Alt", "Right Shift"},
 		GlanceEnabled:    true,
 		GlanceValue:      "175.8 MB",
-		Labels:           map[string]string{"hotkey.preview": "Type to search…", "finish.query": "setting"},
+		Labels:           map[string]string{"finish.query": "setting"},
 		Theme: woxcomponent.ControlTheme{
 			Text:            woxui.Color{R: 240, G: 240, B: 240, A: 255},
 			TextSecondary:   woxui.Color{R: 160, G: 160, B: 160, A: 255},
@@ -306,22 +270,22 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 		},
 	}
 	visual := onboardingMainHotkeyVisual(props, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
-	stateful := visual.Children[0].(woxwidget.Align).Child.(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
+	stateful := visual.Children[0].(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
 	state := stateful.CreateState().(*onboardingHotkeyButtonState)
 	idleGesture := state.Build(woxwidget.StateContext{}, stateful.Widget).(woxwidget.Gesture)
 	if idleGesture.Cursor != woxui.PointerCursorHand {
 		t.Fatalf("idle hotkey cursor = %v, want PointerCursorHand", idleGesture.Cursor)
 	}
-	idleFlex := idleGesture.Child.(woxwidget.Flex)
-	altKey := idleFlex.Children[0].(woxwidget.Container)
-	backspaceKey := idleFlex.Children[2].(woxwidget.Container)
+	idleKeys := idleGesture.Child.(woxwidget.Wrap)
+	altKey := idleKeys.Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
+	backspaceKey := idleKeys.Children[1].(woxwidget.Flex).Children[1].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
 	if backspaceKey.Width <= altKey.Width {
-		t.Fatalf("Backspace width %v should exceed Alt width %v", backspaceKey.Width, altKey.Width)
+		t.Fatalf("Right Shift width %v should exceed Alt width %v", backspaceKey.Width, altKey.Width)
 	}
 
 	state.hovered = true
 	hoverGesture := state.Build(woxwidget.StateContext{}, stateful.Widget).(woxwidget.Gesture)
-	hoverAlt := hoverGesture.Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
+	hoverAlt := hoverGesture.Child.(woxwidget.Wrap).Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
 	if hoverAlt.Color == altKey.Color || hoverAlt.BorderColor == altKey.BorderColor {
 		t.Fatalf("hover state did not update keycap appearance: idle=(%#v,%#v) hover=(%#v,%#v)",
 			altKey.Color, altKey.BorderColor, hoverAlt.Color, hoverAlt.BorderColor)
@@ -330,20 +294,17 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 	scaledProps := props
 	scaledProps.Theme.DensityScale = 1.2
 	scaledVisual := onboardingMainHotkeyVisual(scaledProps, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
-	scaledStateful := scaledVisual.Children[0].(woxwidget.Align).Child.(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
+	scaledStateful := scaledVisual.Children[0].(woxwidget.Semantics).Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
 	scaledState := scaledStateful.CreateState().(*onboardingHotkeyButtonState)
-	scaledAlt := scaledState.Build(woxwidget.StateContext{}, scaledStateful.Widget).(woxwidget.Gesture).Child.(woxwidget.Flex).Children[0].(woxwidget.Container)
+	scaledAlt := scaledState.Build(woxwidget.StateContext{}, scaledStateful.Widget).(woxwidget.Gesture).Child.(woxwidget.Wrap).Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
 	if scaledAlt.Width <= altKey.Width || scaledAlt.Height <= altKey.Height {
 		t.Fatalf("scaled keycap did not grow: normal=%vx%v scaled=%vx%v", altKey.Width, altKey.Height, scaledAlt.Width, scaledAlt.Height)
 	}
 
-	preview := onboardingHotkeyPreview(props, 640).(woxwidget.Stack)
-	previewQuery := preview.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Stack)
-	previewFlex := previewQuery.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
-	if _, ok := previewFlex.Children[len(previewFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Image); !ok {
-		t.Fatalf("main hotkey preview should hide Glance and show search icon, got %T", previewFlex.Children[len(previewFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child)
+	demo := onboardingCalculatorDemoProps(props, 640, StepMainHotkey)
+	if len(demo.QueryParts) != 1 || demo.QueryParts[0].Text != "1+1" || demo.QueryAccessory != nil || !demo.TransparentToolbar {
+		t.Fatal("the hotkey example should show the calculation without a resting caret or Glance")
 	}
-
 	finish := onboardingFinishVisual(props, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	finishQuery := finish.Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	finishFlex := finishQuery.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
@@ -355,21 +316,54 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 	}
 }
 
+// Keep the exercise visible on smaller screens without resizing the launcher text.
+func TestOnboardingMainHotkeyCompactLayout(t *testing.T) {
+	props := OnboardingProps{Width: 760, Height: 680, Theme: woxcomponent.ControlTheme{DensityScale: 1.2}, Labels: map[string]string{"hotkey.exercise": "Type {query}, then press {esc}."}}
+	height := props.Height - props.Theme.Scaled(OnboardingHeaderHeight) - props.Theme.Scaled(OnboardingFooterHeight)
+	page := onboardingPage(props, OnboardingStep{ID: StepMainHotkey}, height).(woxwidget.Container).Child.(woxwidget.Flex)
+	visual := page.Children[5].(woxwidget.Flex)
+	stage := visual.Children[2].(woxwidget.Stack)
+	window := stage.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Clip)
+	if window.Height+stage.Children[1].Top > stage.Height || window.Width != props.Theme.Scaled(520) {
+		t.Fatal("large calculator should fit the compact stage at its natural scale")
+	}
+	size := woxwidget.MeasureStateless(&glanceTestMeasurer{}, page, props.Width)
+	if size.Height > height {
+		t.Fatalf("exercise extends beyond viewport: %v > %v", size.Height, height)
+	}
+}
+
+// Only key faces use the platform symbols. Assistive technology still reads key names.
+func TestOnboardingMainHotkeyPlatformLabels(t *testing.T) {
+	props := OnboardingProps{MainHotkeyLabels: []string{"Cmd", "Space"}}
+	visual := onboardingMainHotkeyVisual(props, 640, woxui.Color{}).(woxwidget.Flex)
+	control := visual.Children[0].(woxwidget.Semantics)
+	if control.Label != "Cmd + Space" {
+		t.Fatalf("accessible shortcut = %q", control.Label)
+	}
+	stateful := control.Child.(woxwidget.Focusable).Child.(woxwidget.Stateful)
+	gesture := stateful.CreateState().Build(woxwidget.StateContext{}, stateful.Widget).(woxwidget.Gesture)
+	keys := gesture.Child.(woxwidget.Wrap).Children
+	first := keys[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Container)
+	label := first.Child.(woxwidget.Align).Child.(woxwidget.Text).Value
+	want := "Cmd"
+	if runtime.GOOS == "darwin" {
+		want = "⌘"
+	}
+	if label != want || keys[1].(woxwidget.Flex).Children[1].(woxwidget.Stack).Width != 119 {
+		t.Fatalf("expected %q and wide space bar, got %q", want, label)
+	}
+}
+
 func TestOnboardingHotkeyTryAndTriedVisualFeedback(t *testing.T) {
 	accent := woxui.Color{R: 20, G: 184, B: 166, A: 255}
 	secondary := woxui.Color{R: 160, G: 160, B: 160, A: 255}
 	props := OnboardingProps{
-		MainHotkeyLabels:    []string{"Alt", "Space"},
-		QueryHotkeyLabels:   []string{"Ctrl", "Shift", "V"},
-		QueryHotkeyReady:    true,
-		QueryHotkeySelected: true,
-		Steps:               []OnboardingStep{{ID: "mainHotkey", Title: "Main hotkey", Accent: accent}},
+		MainHotkeyLabels: []string{"Alt", "Space"},
+		Steps:            []OnboardingStep{{ID: "mainHotkey", Title: "Main hotkey", Accent: accent}},
 		Labels: map[string]string{
-			"hotkey.preview":        "Type to search…",
-			"hotkey.change":         "Click to change",
-			"queryHotkeys.shortcut": "Example: opens cb",
-			"queryHotkeys.try":      "Try pressing {hotkey} now",
-			"queryHotkeys.tried":    "It works!",
+			"hotkey.exercise": "Try typing {query} in Wox, then press {esc} to return.",
+			"hotkey.change":   "Click to change",
 		},
 		Theme: woxcomponent.ControlTheme{
 			Text:          woxui.Color{R: 240, G: 240, B: 240, A: 255},
@@ -379,84 +373,48 @@ func TestOnboardingHotkeyTryAndTriedVisualFeedback(t *testing.T) {
 	}
 
 	mainIdle := onboardingMainHotkeyVisual(props, 640, accent).(woxwidget.Flex)
-	idleTooltip := mainIdle.Children[0].(woxwidget.Align).Child.(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
+	idleTooltip := mainIdle.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
 	if idleTooltip.Message != "Click to change" || !idleTooltip.PreferAbove || !idleTooltip.CenterX {
 		t.Fatalf("main hotkey tooltip = %#v, want centered above 'Click to change'", idleTooltip)
 	}
-	idleStatusIcon := mainIdle.Children[1].(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
-	wantKeyboard := woxcomponent.KeyboardGlyph(18, accent).(woxwidget.Image)
+	idleStatusIcon := mainIdle.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
+	wantKeyboard := woxcomponent.KeyboardGlyph(16, secondary).(woxwidget.Image)
 	if idleStatusIcon.Source != wantKeyboard.Source {
 		t.Fatal("main hotkey status icon before try should be keyboard glyph")
 	}
-	idleArrow := mainIdle.Children[2].(woxwidget.Stack).Children[1].Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
-	wantSecondaryArrow := woxcomponent.KeyboardArrowDownGlyph(20, secondary).(woxwidget.Image)
-	if idleArrow.Source != wantSecondaryArrow.Source {
-		t.Fatal("main hotkey preview arrow should be secondary before try")
+	if len(mainIdle.Children) != 4 {
+		t.Fatal("the initial exercise must explain how to try a calculation")
 	}
-
 	recordingProps := props
 	recordingProps.HotkeyRecording = true
 	mainRecording := onboardingMainHotkeyVisual(recordingProps, 640, accent).(woxwidget.Flex)
-	if _, ok := mainRecording.Children[0].(woxwidget.Align).Child.(woxwidget.Semantics); !ok {
+	if _, ok := mainRecording.Children[0].(woxwidget.Semantics); !ok {
 		t.Fatalf("recording main hotkey child = %T, want Semantics without tooltip", mainRecording.Children[0].(woxwidget.Align).Child)
 	}
 
 	triedProps := props
 	triedProps.MainHotkeyTried = true
-	triedProps.QueryHotkeyTried = true
+
 	mainTried := onboardingMainHotkeyVisual(triedProps, 640, accent).(woxwidget.Flex)
-	triedStatusIcon := mainTried.Children[1].(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
-	wantCheck := woxcomponent.CheckCircleGlyph(18, accent).(woxwidget.Image)
+	triedStatusIcon := mainTried.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
+	wantCheck := woxcomponent.CheckCircleGlyph(16, accent).(woxwidget.Image)
 	if triedStatusIcon.Source != wantCheck.Source {
 		t.Fatal("main hotkey status icon after try should be check circle glyph")
 	}
-	triedArrow := mainTried.Children[2].(woxwidget.Stack).Children[1].Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.Image)
-	if triedArrow.Source != wantSecondaryArrow.Source {
-		t.Fatal("main hotkey preview arrow should remain secondary after try")
+	if len(mainTried.Children) != 4 {
+		t.Fatal("opening Wox alone must not complete the calculation")
 	}
-
-	queryTried := onboardingQueryHotkeysVisual(triedProps, 760, accent).(woxwidget.Flex)
-	queryShowcase := queryTried.Children[0].(woxwidget.Flex)
-	queryLeft := queryShowcase.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	queryTooltip, ok := queryLeft.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
-	if !ok || !queryTooltip.PreferAbove || !queryTooltip.CenterX {
-		t.Fatalf("query hotkey tooltip = %#v, want WoxTooltip centered above", queryLeft.Children[0])
-	}
-	queryStatus := queryLeft.Children[1].(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
-	if queryStatus.Value != "It works!" || queryStatus.Color != accent {
-		t.Fatalf("query tried status = %#v, want 'It works!' in accent", queryStatus)
-	}
-	queryArrow := queryShowcase.Children[1].(woxwidget.Image)
-	wantSecondaryRight := woxcomponent.ArrowRightGlyph(24, secondary).(woxwidget.Image)
-	if queryArrow.Source != wantSecondaryRight.Source {
-		t.Fatal("query hotkey arrow should remain secondary after try")
-	}
-	queryWindow := queryShowcase.Children[2].(woxwidget.Container)
-	wantBorder := settingsColorAlpha(props.Theme.Border, 48)
-	if queryWindow.BorderColor != wantBorder {
-		t.Fatalf("query preview border after try = %#v, want neutral %#v", queryWindow.BorderColor, wantBorder)
-	}
-
-	checking := props
-	checking.QueryHotkeyReady = false
-	checking.QueryHotkeyStatus = "Checking shortcut…"
-	checking.QueryHotkeyLabels = []string{"Ctrl", "Shift", "Alt", "Backspace"}
-	checking.Theme.DensityScale = 1.2
-	wide := onboardingQueryHotkeysVisual(checking, 760, accent).(woxwidget.Flex).Children[0].(woxwidget.Flex)
-	left := wide.Children[0].(woxwidget.Container)
-	if wide.Axis == woxwidget.Horizontal && left.Width+64+wide.Children[2].(woxwidget.Container).Width > 760 {
-		t.Fatal("wide chord overlaps the query demo")
-	}
-	if got := left.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[1].(woxwidget.TextBlock).Value; got != checking.QueryHotkeyStatus {
-		t.Fatalf("missing availability feedback: %q", got)
-	}
-
-	disabledProps := props
-	disabledProps.QueryHotkeySelected = false
-	queryDisabled := onboardingQueryHotkeysVisual(disabledProps, 760, accent).(woxwidget.Flex)
-	disabledLeft := queryDisabled.Children[0].(woxwidget.Flex).Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	if len(disabledLeft.Children) != 1 {
-		t.Fatalf("disabled query hotkey left children = %d, want tooltip-wrapped keys only", len(disabledLeft.Children))
+	for _, state := range []OnboardingProps{{FirstSearchDone: true}, {HotkeyRecording: true}, {HotkeyError: true}} {
+		state.Labels = props.Labels
+		state.MainHotkeyTried = true
+		visual := onboardingMainHotkeyVisual(state, 640, accent).(woxwidget.Flex)
+		if len(visual.Children) != 3 {
+			t.Fatal("exercise should be hidden while recording, blocked or complete")
+		}
+		status := visual.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
+		if (status.Color == accent) != state.FirstSearchDone {
+			t.Fatal("recording or error must override earlier success")
+		}
 	}
 }
 
@@ -485,23 +443,6 @@ func TestOnboardingPluginsVisualUsesStoreMetadataAndInstallActions(t *testing.T)
 	second := rows.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
 	if status := second.Children[2].(woxwidget.Flex).Children[1].(woxwidget.Text); status.Value != "Installed" {
 		t.Fatalf("installed status = %q", status.Value)
-	}
-}
-
-func TestOnboardingQueryHotkeySelectedResultUsesSelectedForeground(t *testing.T) {
-	theme := woxcomponent.Theme{
-		ResultTitle: woxui.Color{R: 1, A: 255}, ResultSubtitle: woxui.Color{R: 2, A: 255},
-		SelectedBackground: woxui.Color{R: 3, A: 255}, SelectedTitle: woxui.Color{R: 4, A: 255}, SelectedSubtitle: woxui.Color{R: 5, A: 255},
-	}
-	row := onboardingQueryHotkeyResult(OnboardingProps{PreviewTheme: theme}, 420, "Clipboard", "Clipboard history", true).(woxwidget.Align).Child.(woxwidget.Container)
-	content := row.Child.(woxwidget.Flex)
-	texts := content.Children[1].(woxwidget.Flex)
-	if row.Color != theme.SelectedBackground || texts.Children[0].(woxwidget.Text).Color != theme.SelectedTitle || texts.Children[1].(woxwidget.Text).Color != theme.SelectedSubtitle {
-		t.Fatalf("selected result colors = background %#v title %#v subtitle %#v", row.Color, texts.Children[0].(woxwidget.Text).Color, texts.Children[1].(woxwidget.Text).Color)
-	}
-	wantIcon := woxcomponent.CopyGlyph(18, theme.SelectedSubtitle).(woxwidget.Image)
-	if icon := content.Children[0].(woxwidget.Image); icon.Source != wantIcon.Source {
-		t.Fatal("selected result icon does not use selected subtitle color")
 	}
 }
 
@@ -635,8 +576,8 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 	visual := onboardingFinishVisual(OnboardingProps{
 		PreviewTheme:     woxcomponent.Theme{Cursor: cursor},
 		MainHotkeyLabels: []string{"Alt", "Space"}, GlanceEnabled: true, GlanceLabel: "Current time",
-		QueryHotkeySelected: true, QueryHotkeyReady: true, QueryHotkeyLabels: []string{"Ctrl", "Shift", "V"},
-		Plugins: []OnboardingPlugin{{Name: "Awake", Installed: true}, {Name: "Everything", Installed: true}},
+		QueryHotkeys: []OnboardingQueryHotkey{{Name: "Clipboard", Enabled: true, Keys: []string{"Ctrl", "Shift", "V"}}, {Name: "Emoji"}},
+		Plugins:      []OnboardingPlugin{{Name: "Awake", Installed: true}, {Name: "Everything", Installed: true}},
 		Labels: map[string]string{
 			"finish.query": "setting", "finish.hotkey": "Open hotkey", "finish.glance": "Glance",
 			"finish.plugins": "Starter plugin", "finish.hint": "Change more in Settings",
@@ -1913,5 +1854,48 @@ func TestOnboardingNarrowMigrationFooter(t *testing.T) {
 	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
 	if selected != len(props.Steps)-1 {
 		t.Fatalf("click on the last step selected %d", selected)
+	}
+}
+
+// Verify actual hit testing, including nested record/checkbox targets and the tooltip overlay.
+func TestOnboardingQueryHotkeyPointerTargets(t *testing.T) {
+	for _, density := range []float32{.9, 1, 1.2} {
+		var preview, edit, toggle int
+		p := OnboardingProps{Width: 1040, Height: 800, ReducedMotion: true, Theme: woxcomponent.ControlTheme{DensityScale: density},
+			Steps:  []OnboardingStep{{ID: StepQueryHotkeys, Title: "Query hotkeys"}},
+			Labels: map[string]string{"queryHotkeys.change": "Edit keys", "queryHotkeys.body": "Choose your shortcuts"},
+			QueryHotkeys: []OnboardingQueryHotkey{
+				{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Caps Lock", "V"}, Preview: true},
+				{Kind: OnboardingEmoji, Name: "Find an emoji", Query: "emoji rocket", Keys: []string{"Alt", "Shift", "E"}},
+				{Kind: OnboardingPlugins, Name: "Search plugins", Query: "wpm install awake", Keys: []string{"Alt", "Shift", "P"}},
+			},
+			OnPreviewQueryHotkey: func(i int) { preview += i + 1 },
+			OnRecordQueryHotkey:  func(i int) { edit += i + 1 },
+			OnToggleQueryHotkey: func(i int, value bool) {
+				if value {
+					toggle += i + 1
+				}
+			},
+		}
+		h := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(p) })
+		h.AttachServices(actionSearchHostServices{})
+		h.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: p.Width, Height: p.Height}, Scale: 2})
+		click := func(key woxwidget.Key) {
+			t.Helper()
+			b, ok := h.BoundsForKey(key)
+			if !ok || b.Width <= 0 || b.Height <= 0 || b.Y < 0 || b.Y+b.Height > p.Height-p.Theme.Scaled(OnboardingFooterHeight) {
+				t.Fatalf("unreachable %s at %v: %+v", key, density, b)
+			}
+			point := woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}
+			h.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+			h.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+		}
+		click("onboarding-query-clipboard")
+		click("onboarding-query-emoji-keys")
+		click("onboarding-query-plugins-enabled")
+		h.Dispose()
+		if preview != 1 || edit != 2 || toggle != 3 {
+			t.Fatalf("density %.1f got preview=%d edit=%d toggle=%d", density, preview, edit, toggle)
+		}
 	}
 }

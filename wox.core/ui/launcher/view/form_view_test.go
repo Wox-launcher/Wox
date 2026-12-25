@@ -323,30 +323,32 @@ func TestFormHotkeyFieldStatusPlacementBelowUsesControlColumn(t *testing.T) {
 	if control.Axis != woxwidget.Vertical {
 		t.Fatalf("below placement axis = %v, want vertical", control.Axis)
 	}
-	if status := control.Children[1].(woxwidget.TextBlock); status.Value != "Press any key" || status.Color != theme.Warning || status.Style.Weight != woxui.FontWeightSemibold || status.MaxLines != 0 {
-		t.Fatalf("recording status = %#v, want emphasized warm text", status)
+	if status := control.Children[1].(woxwidget.TextBlock); status.Value != "Press any key" || status.Color != theme.TextSecondary || status.Style.Weight != woxui.FontWeightRegular || status.MaxLines != 0 {
+		t.Fatalf("recording status = %#v, want regular secondary text", status)
 	}
 	if description := controlColumn.Children[1].(woxwidget.TextBlock); description.Color != theme.TextSecondary {
 		t.Fatalf("description color = %#v, want secondary text", description.Color)
 	}
 }
 
-func TestHotkeyStatusColorPreservesErrorsAndLauncherFallback(t *testing.T) {
+func TestHotkeyStatusTextPreservesErrorsAndLauncherFallback(t *testing.T) {
 	theme := woxcomponent.ControlTheme{Text: woxui.Color{R: 20, A: 255}, Error: woxui.Color{R: 255, A: 255}}
-	if hotkeyStatusColor(theme, false) != theme.Text || hotkeyStatusColor(theme, true) != theme.Error {
+	failure := hotkeyStatusText(theme, "In use", true)
+	if hotkeyStatusText(theme, "Press a shortcut", false).Color != theme.Text || failure.Color != theme.Error || failure.Style.Weight != woxui.FontWeightSemibold {
 		t.Fatal("recording status must fall back to text color and retain error color")
 	}
 	theme.Warning = woxui.Color{R: 253, G: 230, B: 138, A: 255}
 	theme.WarningText = woxui.Color{R: 102, G: 60, A: 255}
-	if hotkeyStatusColor(theme, false) != theme.Text {
+	if hotkeyStatusText(theme, "Press a shortcut", false).Color != theme.Text {
 		t.Fatal("a tag background must not be used as recording text on launcher themes")
 	}
 }
 
 func TestFormHotkeyFieldUsesFlutterSettingsLayout(t *testing.T) {
+	theme := woxcomponent.ControlTheme{TextSecondary: woxui.Color{R: 150, A: 255}, Warning: woxui.Color{R: 253, G: 186, B: 116, A: 255}}
 	field := FormHotkeyField(FormHotkeyFieldProps{
 		ID: "main-hotkey", Label: "Hotkey", Description: "Show or hide Wox",
-		Width: 1120, LabelWidth: 550, SettingsLayout: true, Recording: true, Status: "Press any key", Theme: woxcomponent.ControlTheme{},
+		Width: 1120, LabelWidth: 550, SettingsLayout: true, Recording: true, Status: "Press a shortcut", Theme: theme,
 	})
 	container := field.(woxwidget.Container)
 	row := container.Child.(woxwidget.Flex)
@@ -369,6 +371,10 @@ func TestFormHotkeyFieldUsesFlutterSettingsLayout(t *testing.T) {
 		t.Fatalf("settings hint geometry = position %#v child %#v", hint, hintAlignment)
 	}
 	hintClip := hintAlignment.Child.(woxwidget.Clip)
+	prompt := hintClip.Child.(woxwidget.Align).Child.(woxwidget.Text)
+	if prompt.Value != "Press a shortcut" || prompt.Color != theme.TextSecondary || prompt.Style.Weight != woxui.FontWeightRegular {
+		t.Fatalf("unexpected recording prompt: %+v", prompt)
+	}
 	if hintClip.Width != 1006 {
 		t.Fatalf("settings hint clip width = %.0f, want the same 12px gap used by right-side hints", hintClip.Width)
 	}
@@ -531,11 +537,11 @@ func TestFormStaticFieldHeadUsesSectionHeader(t *testing.T) {
 		Width: 400, Value: "Content Search", Kind: "head", Theme: theme,
 	}).(woxwidget.Container)
 	if field.Width != 400 || field.Padding.Top != woxcomponent.SectionHeaderLead {
-		t.Fatalf("head lead-in = %#v, want 20 above the shared section divider", field)
+		t.Fatalf("head lead-in = %#v, want the shared gap above the shared section divider", field)
 	}
 	header := field.Child.(woxwidget.Container)
-	if header.Width != 400 || header.Height != 43 {
-		t.Fatalf("head geometry = %#v, want a 43-high section header", header)
+	if header.Width != 400 || header.Height != 1+woxcomponent.SectionLabelHeight {
+		t.Fatalf("head geometry = %#v, want the shared section height", header)
 	}
 	column := header.Child.(woxwidget.Flex)
 	if column.Axis != woxwidget.Vertical || len(column.Children) != 2 {

@@ -236,7 +236,7 @@ func TestSettingsSectionLabelMatchesFlutterGrouping(t *testing.T) {
 	}
 }
 
-func TestHotkeySettingsTablesKeepFlutterOuterGap(t *testing.T) {
+func TestHotkeySettingsQueryTablePrecedesSuggestions(t *testing.T) {
 	windows := woxui.NewWindowManager()
 	app := newApp(false, nil, windows, newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer app.cancel()
@@ -245,6 +245,7 @@ func TestHotkeySettingsTablesKeepFlutterOuterGap(t *testing.T) {
 		return nil
 	}
 	form := newHotkeySettingsForm(settingsData{MainHotkey: "Alt+Space", SelectionHotkey: "Alt+Shift+Space", IsLinuxWaylandSession: false})
+	app.hotkeySettings.showShortcuts(previewQueryShortcuts(app.language.translate))
 	app.hotkeySettings.SetForm(&form)
 
 	page := app.buildSettingsPage(settingsSnapshot{tab: "hotkey", hotkey: app.hotkeySettings.Snapshot(), palette: settingsPalette()}, nil, 800, 600, 1)
@@ -252,29 +253,30 @@ func TestHotkeySettingsTablesKeepFlutterOuterGap(t *testing.T) {
 	scroll := container.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	rows := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
 
-	tableSpacers := 0
-	var lastTableSpacer woxwidget.Container
-	for _, row := range rows {
-		keyed, ok := row.(woxwidget.Keyed)
-		if !ok {
+	for index, definition := range form.definitions {
+		if definition.Type != "table" {
 			continue
 		}
-		target, ok := keyed.Child.(woxwidget.Container)
-		if !ok {
-			continue
+		key := formFieldRowKey("settings-hotkey", index)
+		at := slices.IndexFunc(rows, func(row woxwidget.Widget) bool {
+			keyed, ok := row.(woxwidget.Keyed)
+			return ok && keyed.Key == key
+		})
+		if at < 0 {
+			t.Fatalf("missing %s", key)
 		}
-		spacer, ok := target.Child.(woxwidget.Container)
-		if !ok || spacer.Padding.Bottom != 24 {
-			continue
+		field := rows[at].(woxwidget.Keyed).Child.(woxwidget.Container).Child.(woxwidget.Container)
+		if field.Padding.Bottom != 10 {
+			t.Fatalf("unexpected extra spacing around %s: %+v", key, field.Padding)
 		}
-		tableSpacers++
-		lastTableSpacer = spacer
-	}
-	if tableSpacers != 3 {
-		t.Fatalf("hotkey table spacers = %d, want IgnoredHotkeyApps, ResultBindings, QueryHotkeys", tableSpacers)
-	}
-	if lastTableSpacer.Padding.Bottom != 24 {
-		t.Fatalf("last table outer bottom gap = %v, want Flutter's 24px", lastTableSpacer.Padding.Bottom)
+		if definition.Value.Key == "QueryHotkeys" {
+			if at+1 >= len(rows) {
+				t.Fatal("missing shortcut suggestions")
+			}
+			if _, ok := findSemantics(rows[at+1], "query-shortcuts-disable"); !ok {
+				t.Fatal("suggestions should immediately follow the query hotkey table")
+			}
+		}
 	}
 }
 
@@ -301,7 +303,7 @@ func TestQueryHotkeysScrollWithSettingsPage(t *testing.T) {
 		host.AttachServices(formTableHostServices{})
 		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, PixelSize: woxui.PixelSize{Width: int(width * 2), Height: 800}, Scale: 2})
 		body, ok := host.BoundsForKey(woxwidget.Key(props.ID + "-columns-body"))
-		if !ok || body.Height != 40*float32(len(data.QueryHotkeys)) {
+		if !ok || body.Height != 36*float32(len(data.QueryHotkeys)) {
 			t.Errorf("width %v: expected all query rows in the page, got %+v", width, body)
 		}
 		host.Pointer(woxui.PointerEvent{Kind: woxui.PointerScroll, Position: woxui.Point{X: body.X + 10, Y: body.Y + 10}, Scroll: woxui.Point{Y: -60}})
@@ -415,7 +417,7 @@ func TestNavigationChoiceDescriptionsAppearOnlyInMenu(t *testing.T) {
 	}
 }
 
-func TestGeneralSettingsTablesKeepFlutterOuterGap(t *testing.T) {
+func TestGeneralSettingsTablesPrecedeNetwork(t *testing.T) {
 	windows := woxui.NewWindowManager()
 	app := newApp(false, nil, windows, newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer app.cancel()
@@ -430,31 +432,6 @@ func TestGeneralSettingsTablesKeepFlutterOuterGap(t *testing.T) {
 	container := page.(woxwidget.Container)
 	scroll := container.Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
 	rows := scroll.Content.(woxwidget.Container).Child.(woxwidget.Flex).Children
-
-	tableSpacers := 0
-	var lastTableSpacer woxwidget.Container
-	for _, row := range rows {
-		keyed, ok := row.(woxwidget.Keyed)
-		if !ok {
-			continue
-		}
-		target, ok := keyed.Child.(woxwidget.Container)
-		if !ok {
-			continue
-		}
-		spacer, ok := target.Child.(woxwidget.Container)
-		if !ok || spacer.Padding.Bottom != 24 {
-			continue
-		}
-		tableSpacers++
-		lastTableSpacer = spacer
-	}
-	if tableSpacers != 2 {
-		t.Fatalf("general table spacers = %d, want QueryAliases, TrayQueries", tableSpacers)
-	}
-	if lastTableSpacer.Padding.Bottom != 24 {
-		t.Fatalf("last table outer bottom gap = %v, want Flutter's 24px", lastTableSpacer.Padding.Bottom)
-	}
 
 	var keys []woxwidget.Key
 	for _, row := range rows {
@@ -665,5 +642,38 @@ func TestSettingsDescriptionsHaveNoTrailingPeriod(t *testing.T) {
 				t.Errorf("%s key %s ends with period: %q", name, key, value)
 			}
 		}
+	}
+}
+
+// The default General viewport should include both homepage controls without scrolling.
+func TestGeneralHomepageSettingsFitDefaultViewport(t *testing.T) {
+	for _, lang := range []string{"en_US", "zh_CN"} {
+		t.Run(lang, func(t *testing.T) {
+			app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+			t.Cleanup(app.cancel)
+			raw, err := resource.LangFS.ReadFile("lang/" + lang + ".json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(raw, &app.language.translations); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := settingsSnapshot{tab: "general", palette: settingsPalette()}
+			snapshot.general.Data.StartPage = "homepage"
+			snapshot.general.Data.LaunchMode = "continue"
+			width := settingsWindowWidth - woxcomponent.SettingsRailWidth(settingsWindowWidth)
+			height := settingsWindowHeight - launcherview.SettingsPageTop("darwin")
+			page := app.buildSettingsPage(snapshot, settingItemsForSnapshot(snapshot), width, height, 2).(woxwidget.Container)
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return page })
+			host.AttachServices(formTableHostServices{})
+			t.Cleanup(host.Dispose)
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: height}, PixelSize: woxui.PixelSize{Width: int(width * 2), Height: int(height * 2)}, Scale: 2})
+			card, cardOK := host.BoundsForKey(launcherview.StartPageOptionKey("homepage"))
+			manage, manageOK := host.BoundsForKey("widget-settings-manage")
+			frequent, frequentOK := host.BoundsForKey("setting-row-ShowHomepageResults")
+			if !cardOK || !manageOK || !frequentOK || manage.Y < card.Y+card.Height || frequent.Y < manage.Y+manage.Height || frequent.Y+frequent.Height > height-page.Padding.Bottom {
+				t.Fatalf("homepage controls do not fit: card=%+v manage=%+v frequent=%+v", card, manage, frequent)
+			}
+		})
 	}
 }

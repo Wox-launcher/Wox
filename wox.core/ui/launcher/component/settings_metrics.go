@@ -6,7 +6,7 @@ const (
 	SettingsCompactControlHeight = float32(28)
 	SettingsControlHeight        = float32(32)
 	SettingsSearchHeight         = float32(40)
-	SettingsRowHeight            = float32(64)
+	SettingsRowHeight            = float32(56)
 	SettingsSwitchWidth          = float32(36)
 	// SettingsChoiceControlWidth is the shared trailing slot for switches and dropdowns.
 	SettingsChoiceControlWidth = float32(200)

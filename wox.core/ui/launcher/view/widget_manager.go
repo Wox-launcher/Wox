@@ -255,7 +255,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			},
 		})
 		layout = append(layout, component.WoxSettingField(component.SettingFieldProps{
-			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w, Height: component.SettingsRowHeight, Gap: 28,
+			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w, Gap: 28,
 			Padding: widget.Insets{Left: 2, Right: 2, Bottom: 4}, Child: toggle, Theme: t,
 		}))
 		layout = append(layout, section(p.DesktopLayoutTitle, p.LayoutSummary, nil))

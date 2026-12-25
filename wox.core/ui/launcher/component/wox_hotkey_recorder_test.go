@@ -269,6 +269,32 @@ func (s *hotkeyRecorderHostServices) UpdateAccessibility(tree woxui.Accessibilit
 	return nil
 }
 
+func TestSettingsRecorderUsesPlatformKeycaps(t *testing.T) {
+	props := HotkeyRecorderProps{ID: "settings", Labels: FormatHotkeyLabels("ctrl+alt+enter"), Theme: ControlTheme{SubtleHotkeys: true, Hover: woxui.Color{A: 16}}}
+	recorder, _ := WoxHotkeyRecorder(props)
+	box := hotkeyRecorderBox(recorder)
+	keys := box.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+	want := []string{"Ctrl", "Alt", "Enter"}
+	if runtime.GOOS == "darwin" {
+		want = []string{"⌃", "⌥", "↵"}
+	}
+	if len(keys) != len(want) || box.BorderColor.A != 0 {
+		t.Fatalf("got %d keys, outline %v", len(keys), box.BorderColor)
+	}
+	for i, k := range keys {
+		layers := k.(woxwidget.Stack).Children
+		label := layers[2].Child.(woxwidget.Align).Child.(woxwidget.Text).Value
+		if label != want[i] || layers[0].Child.(woxwidget.Container).Color != props.Theme.Hover {
+			t.Errorf("key %d = %q, want %q on the settings surface", i, label, want[i])
+		}
+	}
+	props.Labels = nil
+	recorder, _ = WoxHotkeyRecorder(props)
+	if hotkeyRecorderBox(recorder).BorderColor.A == 0 {
+		t.Fatal("unbound recorder needs a visible target")
+	}
+}
+
 // Subtle recorders keep the standard keyboard focus and validation affordances.
 func TestWoxHotkeyRecorderSubtle(t *testing.T) {
 	theme := ControlTheme{Text: woxui.Color{A: 255}, Hover: woxui.Color{A: 20}, Error: woxui.Color{R: 255, A: 255}}

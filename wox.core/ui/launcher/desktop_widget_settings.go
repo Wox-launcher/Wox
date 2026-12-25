@@ -297,7 +297,7 @@ func (a *App) desktopWidgetManagerPage(
 
 		// Reset position button.
 		rows = append(rows, component.WoxSettingField(component.SettingFieldProps{
-			Label: tr("ui_desktop_widget_reset_position"), Width: contentWidth, Height: component.SettingsRowHeight, Gap: 28,
+			Label: tr("ui_desktop_widget_reset_position"), Width: contentWidth, Gap: 28,
 			Padding: widget.Insets{Left: 2, Right: 2, Bottom: 5}, Theme: t,
 			Child: component.WoxButton(component.ButtonProps{
 				ID: "desktop-widget-reset-pos-" + active.Id, Label: tr("ui_desktop_widget_reset_position"), Theme: t,

@@ -7,28 +7,30 @@ import (
 )
 
 const (
-	tableSurfaceHeaderHeight = float32(36)
-	tableSurfaceRowHeight    = float32(40)
+	tableSurfaceHeaderHeight = float32(32)
+	tableSurfaceRowHeight    = float32(36)
 	tableSurfaceBorderWidth  = woxcomponent.TableGridBorderWidth
 )
 
 // tableSurfaceStyle keeps every column-based table on the same theme-derived visual tokens.
 type tableSurfaceStyle struct {
-	headerBackground woxui.Color
-	bodyBackground   woxui.Color
-	headerText       woxui.Color
-	border           woxui.Color
-	rowDivider       woxui.Color
+	headerHeight, rowHeight float32
+	headerBackground        woxui.Color
+	bodyBackground          woxui.Color
+	headerText              woxui.Color
+	border                  woxui.Color
+	rowDivider              woxui.Color
 }
 
-// newTableSurfaceStyle resolves the shared table colors for the active theme.
+// newTableSurfaceStyle resolves the shared table dimensions and colors for the active theme.
 func newTableSurfaceStyle(theme woxcomponent.ControlTheme) tableSurfaceStyle {
 	return tableSurfaceStyle{
-		headerBackground: tableSurfaceAlpha(theme.Text, 14),
-		bodyBackground:   tableSurfaceAlpha(theme.Text, 5),
+		headerHeight: theme.Scaled(tableSurfaceHeaderHeight), rowHeight: theme.Scaled(tableSurfaceRowHeight),
+		headerBackground: tableSurfaceAlpha(theme.Text, 10),
+		bodyBackground:   tableSurfaceAlpha(theme.Text, 4),
 		headerText:       theme.TextSecondary,
-		border:           tableSurfaceAlpha(theme.Border, min(theme.Border.A, 40)),
-		rowDivider:       tableSurfaceAlpha(theme.Border, min(theme.Border.A, 26)),
+		border:           tableSurfaceAlpha(theme.Border, min(theme.Border.A, 32)),
+		rowDivider:       tableSurfaceAlpha(theme.Border, min(theme.Border.A, 20)),
 	}
 }
 
@@ -40,7 +42,7 @@ func tableSurfaceAlpha(color woxui.Color, alpha uint8) woxui.Color {
 // tableSurfaceCell maps Settings table colors onto the shared collapsed grid cell.
 func tableSurfaceCell(width, height float32, style tableSurfaceStyle, bottom bool, padding woxwidget.Insets, child woxwidget.Widget) woxwidget.Container {
 	border := style.rowDivider
-	if height == tableSurfaceHeaderHeight {
+	if height == style.headerHeight {
 		border = style.border
 	}
 	return woxcomponent.WoxTableGridCell(woxcomponent.TableGridCellProps{
@@ -52,5 +54,5 @@ func tableSurfaceCell(width, height float32, style tableSurfaceStyle, bottom boo
 // formTableGridChrome wraps a Settings table in the shared 1px outer frame.
 func formTableGridChrome(props FormTableFieldProps, width, height float32, child woxwidget.Widget) woxwidget.Widget {
 	style := newTableSurfaceStyle(props.Theme)
-	return woxcomponent.WoxSettingsTableFrame(width, height, tableSurfaceHeaderHeight, style.border, style.headerBackground, style.bodyBackground, child)
+	return woxcomponent.WoxSettingsTableFrame(width, height, style.headerHeight, style.border, style.headerBackground, style.bodyBackground, child)
 }

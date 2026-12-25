@@ -217,6 +217,10 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 			onSecondary = func() { c.selectSettingTab("privacy") }
 		}
 	}
+	emptyGridLabel := ""
+	if callbacks.idPrefix == "hotkey-settings" && definition.Value.Key == "QueryHotkeys" {
+		emptyGridLabel = c.language.translate("i18n:ui_no_data")
+	}
 	hideCloneAction := false
 	hideAddAction := false
 	if callbacks.idPrefix == "plugin-settings" && isWindowManagerGroupsTable(definition) && c.selectedPluginID() == windowManagerPluginID {
@@ -236,12 +240,12 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 	return launcherview.FormTableFieldProps{
 		ID: fmt.Sprintf("%s-field-%d", callbacks.idPrefix, index), Title: c.language.translate(formTableTitle(definition)), Description: c.language.translate(definition.Value.Tooltip),
 		Width: width, Height: height, LabelWidth: callbacks.labelWidth, MaxHeight: definition.Value.MaxHeight, InlineTitle: definition.Value.InlineTable, Invalid: err != nil, Disabled: callbacks.serviceBusy,
-		ExpandRows:   expandRows,
+		ExpandRows: expandRows, EmptyGridLabel: emptyGridLabel,
 		HeaderWeight: formTableHeaderWeight(callbacks.idPrefix),
 		EnableSearch: definition.Value.EnableSearch, SearchColumnKey: definition.Value.SearchColumnKey, UsePinYin: c.usePinYin(),
 		StateKey:    callbacks.idPrefix + ":" + c.selectedPluginID() + ":" + definition.Value.Key,
 		SearchLabel: c.language.translate("i18n:ui_table_search"), SearchPlaceholder: c.language.translate("i18n:ui_filter_placeholder"), NoMatchesLabel: c.language.translate("i18n:ui_no_matches"),
-		SearchIcon: c.imageForTint(settingControlIconSource("search"), &foreground, headerIconRasterSize), SearchWindow: c.settings.settingsNativeWindow(),
+		SearchIcon: c.imageForTint(settingControlIconSource("search"), &foreground, headerIconRasterSize), Window: c.settings.settingsNativeWindow(),
 		Columns: columns, Rows: viewRows, SecondaryLabel: secondaryLabel, HideAddAction: hideAddAction, HideCloneAction: hideCloneAction, AddLabel: c.language.translate("i18n:ui_add"), EditLabel: c.language.translate("i18n:ui_setting_theme_edit"), CloneLabel: c.language.translate("i18n:ui_clone_row"), DeleteLabel: c.language.translate("i18n:ui_delete"), ConfirmDeleteLabel: c.language.translate("i18n:ui_delete_row_confirm"),
 		OperationLabel: c.language.translate("i18n:ui_operation"),
 		InfoIcon:       c.imageForTint(settingNavIconSource("about"), &foreground, infoIconRasterSize), DemoIcon: demoIcon, DemoKind: demoKind, SecondaryIcon: secondaryIcon, AddIcon: c.imageForTint(settingControlIconSource("add"), &foreground, headerIconRasterSize),
@@ -503,9 +507,14 @@ func (c *formTableController) formTableViewCellWithEntry(column formTableColumn,
 	cell := launcherview.FormTableCell{Text: compactFormTableText(text, 80), SearchText: text}
 	if column.Type == "hotkey" {
 		// Format only the visible label; raw text remains searchable and editable.
-		cell.Text = strings.Join(formatHotkeyLabels(text), " + ")
+		labels := formatHotkeyLabels(text)
+		cell.Text = strings.Join(labels, " + ")
+		if theme.SubtleHotkeys && len(labels) > 0 {
+			cell.HotkeyLabels = labels
+		}
 		if strings.HasPrefix(strings.TrimSpace(text), "hold:") {
-			cell.Text = c.language.translate("i18n:ui_hotkey_hold_prefix") + " " + cell.Text
+			cell.HoldPrefix = c.language.translate("i18n:ui_hotkey_hold_prefix")
+			cell.Text = cell.HoldPrefix + " " + cell.Text
 		}
 		return cell
 	}

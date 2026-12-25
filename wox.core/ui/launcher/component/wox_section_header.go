@@ -8,7 +8,10 @@ import (
 )
 
 // SectionHeaderLead is the empty space settings pages leave above a section divider.
-const SectionHeaderLead = float32(20)
+const SectionHeaderLead = float32(16)
+
+// SectionLabelHeight excludes the one-unit divider and any inline actions.
+const SectionLabelHeight = float32(36)
 
 // SectionHeaderProps describes a divider and label between settings groups.
 type SectionHeaderProps struct {
@@ -35,10 +38,15 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 	label, size := SettingsChromeLabel(props.Label)
 	t := props.Theme
 	titleStyle := woxui.TextStyle{Size: t.Scaled(size), Weight: woxui.FontWeightSemibold}
-	var title woxwidget.Widget = woxwidget.Align{Height: t.Scaled(42), Vertical: 0.5, Child: woxwidget.Text{
+	labelHeight := t.Scaled(SectionLabelHeight)
+	if props.Action != nil {
+		// Leave room above and below a standard button, including its focus ring.
+		labelHeight = t.Scaled(SettingsControlHeight + 10)
+	}
+	var title woxwidget.Widget = woxwidget.Align{Height: labelHeight, Vertical: 0.5, Child: woxwidget.Text{
 		Value: label, Style: titleStyle, Color: t.TextSecondary,
 	}}
-	height := t.Scaled(42) + 1
+	height := labelHeight + 1
 	if props.Description != "" {
 		// Let longer translations flow below the title within the space left by the actions.
 		height = 0

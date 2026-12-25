@@ -30,7 +30,7 @@ func TestLauncherHotkeySymbolsAreDisplayOnly(t *testing.T) {
 			for _, key := range keys {
 				align := key.(woxwidget.Stack).Children[2].Child.(woxwidget.Align)
 				label := align.Child.(woxwidget.Text)
-				if align.Horizontal != .5 || align.Vertical != .5 || label.Style.CenterInk != (label.Value == "↵") {
+				if align.Horizontal != .5 || align.Vertical != .5 || label.Style.CenterInk != (label.Value == "↵" || label.Value == "⌃") {
 					t.Fatalf("unexpected keycap alignment for %q: %+v", label.Value, align)
 				}
 				got = append(got, label.Value)

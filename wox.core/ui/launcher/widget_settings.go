@@ -45,6 +45,7 @@ func (a *App) homepageWidgetSettingRow(snapshot settingsSnapshot, width float32)
 	}
 	manage := component.WoxButton(component.ButtonProps{
 		ID: "widget-settings-manage", Label: tr("ui_widget_manage"), Theme: t,
+		FontSize: component.ButtonFontSize, Height: t.Scaled(component.SettingsControlHeight),
 		OnTap: func() {
 			a.widgets.openManager()
 			invalidate()
@@ -58,7 +59,7 @@ func (a *App) homepageWidgetSettingRow(snapshot settingsSnapshot, width float32)
 	})
 	controls := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(12), Children: []widget.Widget{manage, enable}}
 	return component.WoxSettingField(component.SettingFieldProps{
-		Label: tr("ui_widget_enable"), Description: tr("ui_widget_enable_tips"), Width: width, Height: component.SettingsRowHeight, Gap: 28,
+		Label: tr("ui_widget_enable"), Description: tr("ui_widget_enable_tips"), Width: width, Gap: 28,
 		Padding: widget.Insets{Left: 2, Right: 2, Bottom: 5}, Child: controls, Theme: t,
 	})
 }

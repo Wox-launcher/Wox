@@ -41,15 +41,15 @@ func TestWoxSettingsTableFrameRoundsContinuousFills(t *testing.T) {
 	bounds := woxui.Rect{X: 12, Y: 20, Width: 400, Height: 116}
 	var got, want woxui.DisplayList
 	painter.Paint(&got, bounds)
-	want.FillRoundedRect(bounds, 8, body)
+	want.FillRoundedRect(bounds, 6, body)
 	want.PushClipRect(woxui.Rect{X: 12, Y: 20, Width: 400, Height: 36})
-	want.FillRoundedRect(bounds, 8, header)
+	want.FillRoundedRect(bounds, 6, header)
 	want.PopClipRect()
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal("table fills must share a rounded silhouette with the header clipped to its band")
 	}
 	outline := frame.Children[2].Child.(woxwidget.Container)
-	if outline.Radius != 8 || outline.BorderWidth != 1 || outline.BorderColor != border {
+	if outline.Radius != 6 || outline.BorderWidth != 1 || outline.BorderColor != border {
 		t.Fatalf("unexpected outline: %#v", outline)
 	}
 }

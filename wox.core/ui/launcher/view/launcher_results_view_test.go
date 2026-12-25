@@ -551,7 +551,8 @@ func TestLauncherResultTitleTagsStayVisibleWhenTitleIsLong(t *testing.T) {
 		t.Fatalf("last hotkey keycap = %q, want S", got)
 	}
 	aliasStyle := launcherResultHotkeyKeycapText(aliasCaps[0]).Style
-	hotkeyStyle := launcherResultHotkeyKeycapText(hotkeyCaps[0]).Style
+	// Compare letter keycaps because modifier glyphs can need optical centering.
+	hotkeyStyle := launcherResultHotkeyKeycapText(hotkeyCaps[2]).Style
 	if aliasStyle != hotkeyStyle || aliasStyle.Size != woxcomponent.ResultTitleTagFontSize {
 		t.Fatalf("title tag text style = alias %+v hotkey %+v, want the same keycap type", aliasStyle, hotkeyStyle)
 	}

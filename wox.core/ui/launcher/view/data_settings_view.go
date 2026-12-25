@@ -202,7 +202,7 @@ func dataStorageField(props DataSettingsProps, width float32) woxwidget.Widget {
 func dataAutoBackupField(props DataSettingsProps, width float32) woxwidget.Widget {
 	label := props.Labels.AutoBackupTitle
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-		Label: label, Description: props.Labels.AutoBackupDescription, Width: width, Height: woxcomponent.SettingsRowHeight,
+		Label: label, Description: props.Labels.AutoBackupDescription, Width: width,
 		Gap: 12, Padding: woxwidget.Insets{Top: 5}, Theme: props.Theme,
 		Child: woxwidget.Align{Width: woxcomponent.SettingsSwitchWidth, Height: woxcomponent.SettingsControlHeight, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxSwitch(woxcomponent.SwitchProps{
 			ID: "data-auto-backup-switch", Label: label, Value: props.AutoBackup, OnChange: func(bool) {
@@ -390,7 +390,7 @@ func dataLogLevelField(props DataSettingsProps, width float32) woxwidget.Widget 
 	})}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: props.Labels.LogLevelTitle, Description: props.Labels.LogLevelDescription,
-		Width: width, Height: woxcomponent.SettingsRowHeight, Gap: 32, Padding: woxwidget.Insets{Top: 5}, Child: choice, Theme: props.Theme,
+		Width: width, Gap: 32, Padding: woxwidget.Insets{Top: 5}, Child: choice, Theme: props.Theme,
 	})
 }
 
@@ -401,7 +401,7 @@ func dataLogActionsField(props DataSettingsProps, width float32) woxwidget.Widge
 	}
 	return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
 		Label: props.Labels.LogClearTitle, Description: props.Labels.LogClearDescription,
-		Width: width, Height: woxcomponent.SettingsRowHeight, Gap: 10, Padding: woxwidget.Insets{Top: 5}, Theme: props.Theme,
+		Width: width, Gap: 10, Padding: woxwidget.Insets{Top: 5}, Theme: props.Theme,
 		Child: woxwidget.Container{Height: 44, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 10, Children: []woxwidget.Widget{
 			dataButton(props, "data-log-clear", clearLabel, woxcomponent.ButtonSecondary, props.OnClearLogs),
 			dataButton(props, "data-log-open", props.Labels.LogOpenButton, woxcomponent.ButtonSecondary, props.OnOpenLog),

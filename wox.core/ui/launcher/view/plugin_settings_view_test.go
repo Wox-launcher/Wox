@@ -433,7 +433,7 @@ func TestPluginDetailsShareDescriptionFirstLayout(t *testing.T) {
 			}
 			if installed {
 				header := content[1].(woxwidget.Container)
-				if header.Height != 43 {
+				if header.Height != 1+woxcomponent.SectionLabelHeight {
 					t.Fatal("plugin groups must use the shared settings section header")
 				}
 				if content[2].(woxwidget.Flex).Children[0].(woxwidget.Keyed).Key != "plugin-setting-row-1" {
@@ -480,8 +480,8 @@ func TestPluginEditorOrdersCommandsToolsAndWidgets(t *testing.T) {
 func pluginSectionHeaderLabel(t *testing.T, widget woxwidget.Widget) string {
 	t.Helper()
 	header := widget.(woxwidget.Container)
-	if header.Height != 43 {
-		t.Fatalf("section header height = %v, want 43", header.Height)
+	if header.Height != 1+woxcomponent.SectionLabelHeight {
+		t.Fatalf("section header height = %v, want the shared section height", header.Height)
 	}
 	title := header.Child.(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Expanded).Child.(woxwidget.Align).Child.(woxwidget.Text)
 	return title.Value
@@ -702,7 +702,7 @@ func TestFormTableColumnWidthsMatchFlutterAndDoNotScale(t *testing.T) {
 	}
 
 	widths := formTableColumnWidths(columns, 626)
-	want := []float32{110, 110, 130, 190, 70, 70, 130}
+	want := []float32{110, 110, 130, 190, 70, 70, 96}
 	if len(widths) != len(want) {
 		t.Fatalf("column width count = %d, want %d", len(widths), len(want))
 	}
@@ -733,12 +733,12 @@ func TestFormTablePinsOperationColumnBesideScrollableContent(t *testing.T) {
 	if !left.Horizontal {
 		t.Fatal("table content should scroll horizontally")
 	}
-	if left.Width != 496 || left.ContentWidth != 680 {
-		t.Fatalf("left table geometry = viewport %v, content %v; want 496 and 680", left.Width, left.ContentWidth)
+	if left.Width != 516 || left.ContentWidth != 680 {
+		t.Fatalf("left table geometry = viewport %v, content %v; want 516 and 680", left.Width, left.ContentWidth)
 	}
 	operationHeader := header.Children[1].(woxwidget.Container)
-	if operationHeader.Width != 130 {
-		t.Fatalf("pinned operation width = %v, want 130", operationHeader.Width)
+	if operationHeader.Width != 110 {
+		t.Fatalf("pinned operation width = %v, want 110", operationHeader.Width)
 	}
 }
 
@@ -754,12 +754,12 @@ func TestFormTableExpandsLastColumnBeforePinnedOperation(t *testing.T) {
 	left := header.Children[0].(woxwidget.ScrollView)
 	leftHeader := left.Child.(woxwidget.Flex)
 	column := leftHeader.Children[0].(woxwidget.Container)
-	if column.Width != 496 || left.ContentWidth != 496 {
-		t.Fatalf("expanded column geometry = column %v, content %v; want 496 and 496", column.Width, left.ContentWidth)
+	if column.Width != 516 || left.ContentWidth != 516 {
+		t.Fatalf("expanded column geometry = column %v, content %v; want 516 and 516", column.Width, left.ContentWidth)
 	}
 	operation := header.Children[1].(woxwidget.Container)
-	if operation.Width != 130 {
-		t.Fatalf("operation column width = %v, want 130", operation.Width)
+	if operation.Width != 110 {
+		t.Fatalf("operation column width = %v, want 110", operation.Width)
 	}
 }
 
@@ -861,7 +861,7 @@ func TestReadonlyFormTableShowsLeadingActionsWithoutMutatingControls(t *testing.
 	if !formTableShowsOperations(props) {
 		t.Fatal("read-only command table with a test action should keep the operation column")
 	}
-	if got := formTableOperationColumnWidth(props); got < formTableOperationWidth+formTableHorizontalMargin*2 {
+	if got := formTableOperationColumnWidth(props); got < formTableOperationWidth {
 		t.Fatalf("command operation width = %.0f, want room for the Operation header", got)
 	}
 
@@ -881,7 +881,7 @@ func TestReadonlyFormTableShowsLeadingActionsWithoutMutatingControls(t *testing.
 		t.Fatalf("command header children = %d, want data columns and operations", len(header.Children))
 	}
 	operation := header.Children[1].(woxwidget.Container)
-	if operation.Width != formTableOperationWidth+formTableHorizontalMargin*2 {
+	if operation.Width != formTableOperationWidth {
 		t.Fatalf("command operation header width = %v, want the standard Operation column", operation.Width)
 	}
 }
@@ -897,7 +897,7 @@ func TestFormTableOperationColumnGrowsForLeadingActions(t *testing.T) {
 		}},
 	}
 	want := formTableOperationColumnWidth(props)
-	if want <= formTableOperationWidth+formTableHorizontalMargin*2 {
+	if want <= formTableOperationWidth {
 		t.Fatalf("operation width = %.0f, want more than the standard 3-action cluster", want)
 	}
 	grid := formTableGridFlex(t, buildFormTableGrid(props, props.Width, props.Height, newFormTableGridState()))

@@ -226,11 +226,10 @@ func FormStaticField(props FormStaticFieldProps) woxwidget.Widget {
 		return woxwidget.Painter{Width: props.Width, Height: height}
 	}
 	if props.Kind == "head" {
-		// Plugin forms pack fields tightly, so add the same lead-in other
-		// settings pages get from 64-high rows or an explicit spacer.
+		// Plugin fields have no trailing row space before a divider.
 		return woxwidget.Container{
 			Width:   props.Width,
-			Padding: woxwidget.Insets{Top: woxcomponent.SectionHeaderLead},
+			Padding: woxwidget.Insets{Top: props.Theme.Scaled(woxcomponent.SectionHeaderLead)},
 			Child: woxcomponent.WoxSectionHeader(woxcomponent.SectionHeaderProps{
 				Label: props.Value, Width: props.Width, Theme: props.Theme,
 			}),
@@ -284,7 +283,7 @@ type FormModelFieldProps struct {
 func FormModelField(props FormModelFieldProps) woxwidget.Widget {
 	controlWidth := formFieldControlWidth(props.Width, props.LabelWidth)
 	control := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-		ID: props.ID, Label: props.Label, Value: props.Value, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
+		ID: props.ID, Label: props.Label, Value: props.Value, Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Outline: formDropdownOutline(props.Focused, props.Theme),
 		Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTapBounds: props.OnTap,
 	})
 	return formFieldLayout(props.ID, props.Label, props.Description, props.Width, props.Height, props.LabelWidth, control, woxcomponent.SettingsControlHeight, props.Theme, props.OnOpenLink, nil)
@@ -409,7 +408,7 @@ func FormHotkeyField(props FormHotkeyFieldProps) woxwidget.Widget {
 		controlChildren[0] = woxwidget.StackChild{Right: edgeInset, AnchorRight: true, Child: recorderSlot}
 	}
 	if showStatus && placement != HotkeyStatusBelow && controlWidth > recorderWidth+statusGap {
-		statusColor := hotkeyStatusColor(props.Theme, props.Error)
+		status := hotkeyStatusText(props.Theme, props.Status, props.Error)
 		if props.SettingsLayout && placement == HotkeyStatusLeft {
 			const labelGap = float32(32)
 			recorderLeft := controlWidth - 2 - recorderWidth
@@ -417,37 +416,34 @@ func FormHotkeyField(props FormHotkeyFieldProps) woxwidget.Widget {
 			hintWidth := max(float32(0), recorderLeft-statusGap-hintLeft)
 			// Flutter positions the hint from its actual render box. Clip Go's wider overflow area before the recorder so fallback glyphs cannot outpaint measured text bounds.
 			controlChildren = append(controlChildren, woxwidget.StackChild{Left: hintLeft, Child: woxwidget.Align{Width: hintWidth, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: woxwidget.Clip{
-				Width: hintWidth, Height: 22, Child: woxwidget.Align{Width: hintWidth, Height: 22, Horizontal: 1, Vertical: 0.5, Child: woxwidget.Text{
-					Value: props.Status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: statusColor,
-				}},
+				Width: hintWidth, Height: 22, Child: woxwidget.Align{Width: hintWidth, Height: 22, Horizontal: 1, Vertical: 0.5, Child: status},
 			}}})
 		} else if placement == HotkeyStatusLeft {
 			hintWidth := max(float32(0), controlWidth-recorderWidth-statusGap)
 			controlChildren = append(controlChildren, woxwidget.StackChild{Left: 0, Child: woxwidget.Align{Width: hintWidth, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: woxwidget.Clip{
-				Width: hintWidth, Height: 22, Child: woxwidget.Text{Value: props.Status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: statusColor},
+				Width: hintWidth, Height: 22, Child: status,
 			}}})
 		} else {
 			statusWidth := max(float32(0), controlWidth-recorderWidth-statusGap)
-			controlChildren = append(controlChildren, woxwidget.StackChild{Left: recorderWidth + statusGap, Child: woxwidget.Align{Width: statusWidth, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: woxwidget.Text{
-				Value: props.Status, Style: woxui.TextStyle{Size: props.Theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: statusColor,
-			}}})
+			controlChildren = append(controlChildren, woxwidget.StackChild{Left: recorderWidth + statusGap, Child: woxwidget.Align{Width: statusWidth, Height: woxcomponent.SettingsControlHeight, Vertical: 0.5, Child: status}})
 		}
 	}
 	var control woxwidget.Widget = woxwidget.Stack{Width: controlWidth, Height: woxcomponent.SettingsControlHeight, Children: controlChildren}
 	if props.SettingsLayout {
 		const gap = float32(32)
 		return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{
-			Label: props.Label, Description: props.Description, Width: props.Width, Height: woxcomponent.SettingsRowHeight, LabelWidth: settingsLabelWidth, Gap: gap,
+			Label: props.Label, Description: props.Description, Width: props.Width, LabelWidth: settingsLabelWidth, Gap: gap,
 			Padding: woxwidget.Insets{Left: 2, Top: 5, Right: 2, Bottom: 5},
 			Child:   control, Theme: props.Theme,
 		})
 	}
 	if showStatus && placement == HotkeyStatusBelow {
+		status := hotkeyStatusText(props.Theme, props.Status, props.Error)
 		control = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: []woxwidget.Widget{
 			control,
 			woxwidget.TextBlock{
 				Value: props.Status, Width: controlWidth, LineHeight: props.Theme.Scaled(18),
-				Style: woxui.TextStyle{Size: props.Theme.Scaled(12), Weight: woxui.FontWeightSemibold}, Color: hotkeyStatusColor(props.Theme, props.Error),
+				Style: status.Style, Color: status.Color,
 			},
 		}}
 	}
@@ -466,15 +462,16 @@ func resolveHotkeyStatusPlacement(props FormHotkeyFieldProps) HotkeyStatusPlacem
 	return HotkeyStatusRight
 }
 
-func hotkeyStatusColor(theme woxcomponent.ControlTheme, isError bool) woxui.Color {
+// hotkeyStatusText keeps ordinary recording guidance quiet and makes conflicts stand out.
+func hotkeyStatusText(theme woxcomponent.ControlTheme, value string, isError bool) woxwidget.Text {
+	text := woxwidget.Text{Value: value, Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize), Weight: woxui.FontWeightRegular}, Color: theme.TextSecondary}
 	if isError {
-		return theme.Error
+		text.Color = theme.Error
+		text.Style.Weight = woxui.FontWeightSemibold
+	} else if text.Color.A == 0 {
+		text.Color = theme.Text
 	}
-	// Launcher Warning is a tag background, not a text color; it may be too pale on light themes.
-	if theme.Warning.A == 0 || theme.WarningText.A != 0 {
-		return theme.Text
-	}
-	return theme.Warning
+	return text
 }
 
 // FormSwitchFieldProps contains one Flutter-style plugin boolean row.
@@ -572,7 +569,7 @@ func FormSelectField(props FormSelectFieldProps) woxwidget.Widget {
 		controlHeight = props.Theme.Scaled(controlHeight)
 	}
 	control := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: controlHeight, Outline: formFieldOutline(props.Focused, props.Theme),
+		ID: props.ID, Label: props.Label, Value: props.Value, Leading: props.Leading, Width: controlWidth, Height: controlHeight, Outline: formDropdownOutline(props.Focused, props.Theme),
 		Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTap: props.OnTap, OnTapBounds: props.OnChoiceTap,
 	})
 	control = formFieldControlWithError(props.ID, props.Error, control, props.Theme)
@@ -649,7 +646,7 @@ func (s *formAIModelFieldState) Build(context woxwidget.StateContext, widget any
 	selectorsWidth := max(float32(0), controlWidth-editWidth-gap)
 	providerWidth := max(float32(90), (selectorsWidth-gap)/3)
 	modelWidth := max(float32(120), selectorsWidth-gap-providerWidth)
-	outline := formFieldOutline(props.Focused, props.Theme)
+	outline := formDropdownOutline(props.Focused, props.Theme)
 
 	provider := woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
 		ID: props.ID + "-provider", Label: props.Label + " provider", Value: props.Provider, Leading: props.ProviderIcon,
@@ -660,7 +657,7 @@ func (s *formAIModelFieldState) Build(context woxwidget.StateContext, widget any
 	if s.editing {
 		model = woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
 			ID: props.ID + "-name", Label: props.Label, Hint: props.ModelNameHint, Width: modelWidth, Height: formAIModelControlHeight, Radius: 4,
-			Padding: woxwidget.Insets{Left: 10, Top: 6, Right: 9, Bottom: 6}, Transparent: true, BorderColor: outline, BorderWidth: 1,
+			Padding: woxwidget.Insets{Left: 10, Top: 6, Right: 9, Bottom: 6}, Transparent: true, BorderColor: formFieldOutline(props.Focused, props.Theme), BorderWidth: 1,
 			Style: woxui.TextStyle{Size: 13}, Controller: s.controller, FocusNode: s.focusNode, Autofocus: true, MaxLines: 1, Window: props.Window, Theme: props.Theme,
 			OnChanged: props.OnModelNameChanged,
 		})
@@ -958,6 +955,14 @@ func formFieldLabel(label string, width, height, top float32, theme woxcomponent
 	return woxwidget.Container{Width: width, Height: height, Padding: woxwidget.Insets{Top: top}, Child: woxwidget.Text{
 		Value: label, Style: woxui.TextStyle{Size: theme.Scaled(13), Weight: weight}, Color: theme.Text,
 	}}
+}
+
+// Only override the shared dropdown chrome while the form owns keyboard focus.
+func formDropdownOutline(focused bool, theme woxcomponent.ControlTheme) woxui.Color {
+	if focused {
+		return formFieldOutline(true, theme)
+	}
+	return woxui.Color{}
 }
 
 func formFieldOutline(focused bool, theme woxcomponent.ControlTheme) woxui.Color {
