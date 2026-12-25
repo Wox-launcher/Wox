@@ -393,7 +393,7 @@ func mappedIcon(image common.WoxImage, action bool) common.WoxImage {
 		return image
 	}
 	if image.ImageType == "raycast" {
-		name := map[string]string{"Clipboard": icons.ActionCopy, "CopyClipboard": icons.ActionCopy, "Folder": icons.PluginFolder,
+		name := map[string]string{"Clipboard": icons.ActionCopy, "CopyClipboard": icons.ActionCopy, "Folder": icons.ResultFolder,
 			"MagnifyingGlass": icons.ActionSearch, "Star": icons.ActionStar, "ArrowNe": icons.ActionOpen}[image.ImageData]
 		if name != "" {
 			return icons.Get(name)

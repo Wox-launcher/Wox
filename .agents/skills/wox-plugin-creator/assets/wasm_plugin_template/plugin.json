@@ -7,7 +7,7 @@
   "MinWoxVersion": "{{MinWoxVersion}}",
   "Runtime": "WASM",
   "Entry": "plugin.wasm",
-  "Icon": "emoji:🧩",
+  "Icon": "relative:images/app.svg",
   "TriggerKeywords": [],
   "SupportedOS": ["Windows", "Darwin", "Linux"],
   "Permissions": {

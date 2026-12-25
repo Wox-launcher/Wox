@@ -4,33 +4,37 @@ import "wox/common"
 
 var tuneUIIcon = common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>`)
 
+// Flared sides and handles continuing into the bag distinguish it from a padlock.
+var storeBagIcon = newActionIcon(`<path d="M6 8h12l2.5 12a.8.8 0 0 1-.8 1H4.3a.8.8 0 0 1-.8-1Z"/><path d="M8.5 10.5v-4a3.5 3.5 0 0 1 7 0v4"/>`)
+
+var themePaletteIcon = newActionIcon(`<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a1.5 1.5 0 0 1 0-3h2a7 7 0 0 0 7-7c0-2.76-4.03-5-9-5z"/><path d="M7.5 10.5h.01M9.5 6.5h.01M14.5 6.5h.01M17 10h.01"/>`)
+
 var defaultUIIcons = map[string]common.WoxImage{
 	StatusOffline:      newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="m3 3 18 18M2 8.8a16 16 0 0 1 3.2-2.1M9 5.2a16 16 0 0 1 13 3.6M5 12a11 11 0 0 1 3.5-1.9M13 9.1a11 11 0 0 1 6 2.9M8.5 15.5a5 5 0 0 1 7 0M12 19h.01"/>`),
 	ControlPreviewOpen: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="var(--wox-theme-icon-color)" stroke-width="2"/><path d="M15 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4z" fill="var(--wox-theme-icon-color)"/></svg>`),
 
 	// Compact menu glyphs.
-	MenuGuide:     newActionIcon(`<path d="M12 6c-2.5-1.8-5.5-2-8.5-1v13.5c3-1 6-.8 8.5 1 2.5-1.8 5.5-2 8.5-1V5c-3-1-6-.8-8.5 1Zm0 0v13.5"/>`),
-	MenuChangelog: newActionIcon(`<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>`),
-	// Flared sides and handles continuing into the bag distinguish it from a padlock.
-	MenuPluginStore: newActionIcon(`<path d="M6 8h12l2.5 12a.8.8 0 0 1-.8 1H4.3a.8.8 0 0 1-.8-1Z"/><path d="M8.5 10.5v-4a3.5 3.5 0 0 1 7 0v4"/>`),
+	MenuGuide:       newActionIcon(`<path d="M12 6c-2.5-1.8-5.5-2-8.5-1v13.5c3-1 6-.8 8.5 1 2.5-1.8 5.5-2 8.5-1V5c-3-1-6-.8-8.5 1Zm0 0v13.5"/>`),
+	MenuChangelog:   newActionIcon(`<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>`),
+	MenuPluginStore: storeBagIcon,
 
 	// Settings navigation.
-	SettingsGeneral:          newMonochromeUIIcon(`<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3V9.6h.1A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.4.28.75.62 1 .99.25.38.39.82.4 1.27v1.48c-.01.45-.15.9-.4 1.27-.25.37-.6.71-1 .99z"/>`),
-	SettingsUi:               newMonochromeUIIcon(`<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a1.5 1.5 0 0 1 0-3h2a7 7 0 0 0 7-7c0-2.76-4.03-5-9-5z"/><path d="M7.5 10.5h.01M9.5 6.5h.01M14.5 6.5h.01M17 10h.01"/>`),
-	SettingsAi:               newMonochromeUIIcon(`<path d="m12 3 1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4zM18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>`),
-	SettingsHotkey:           newMonochromeUIIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 9h.01M9 9h.01M12 9h.01M15 9h.01M18 9h.01M6 13h.01M9 13h.01M12 13h6M8 16h8"/>`),
+	SettingsGeneral:          defaultActionIcons[ActionSettings],
+	SettingsUi:               newActionIcon(`<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M3 9h18M9 9v11"/>`),
+	SettingsAi:               newActionIcon(`<path d="M12 2.8C13.5 9 15 10.5 21.2 12 15 13.5 13.5 15 12 21.2 10.5 15 9 13.5 2.8 12 9 10.5 10.5 9 12 2.8Z"/>`),
+	SettingsHotkey:           defaultActionIcons[ActionHotkey],
 	SettingsNetwork:          newMonochromeUIIcon(`<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>`),
 	SettingsData:             newMonochromeUIIcon(`<path d="M3 7.5h6l2-2h10v13H3z"/>`),
-	SettingsDataBackup:       newMonochromeUIIcon(`<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 8.6 4.7 4.7 0 0 0 7 18z"/><path d="m9 13 3-3 3 3M12 10v6"/>`),
+	SettingsDataBackup:       newActionIcon(`<rect x="2.5" y="4" width="19" height="5" rx="1.5"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/>`),
 	SettingsDataCloudsync:    newMonochromeUIIcon(`<path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.2 8.6 4.7 4.7 0 0 0 7 18z"/>`),
 	SettingsPlugins:          newMonochromeUIIcon(`<path d="M8.5 3v4H5a2 2 0 0 0-2 2v3.5h4a2 2 0 1 1 0 4H3V21h6a2 2 0 0 0 2-2v-3.5h3.5a2 2 0 1 0 4 0H21V9a2 2 0 0 0-2-2h-3.5V3a2 2 0 1 0-4 0z"/>`),
-	SettingsPluginsStore:     newMonochromeUIIcon(`<path d="M6 8h12l1 13H5zM9 8V6a3 3 0 0 1 6 0v2"/>`),
-	SettingsPluginsInstalled: newMonochromeUIIcon(`<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M17 14v6M14 17h6"/>`),
+	SettingsPluginsStore:     storeBagIcon,
+	SettingsPluginsInstalled: newActionIcon(`<rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.25"/><rect x="14" y="3.5" width="6.5" height="6.5" rx="1.25"/><rect x="3.5" y="14" width="6.5" height="6.5" rx="1.25"/><rect x="14" y="14" width="6.5" height="6.5" rx="1.25"/>`),
 	SettingsPluginsRuntime:   newMonochromeUIIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 10 2 2-2 2M12 15h4"/>`),
 	SettingsPluginsProcesses: newMonochromeUIIcon(`<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>`),
-	SettingsThemes:           newMonochromeUIIcon(`<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a1.5 1.5 0 0 1 0-3h2a7 7 0 0 0 7-7c0-2.76-4.03-5-9-5z"/><path d="M7.5 10.5h.01M9.5 6.5h.01M14.5 6.5h.01M17 10h.01"/>`),
-	SettingsThemesStore:      newMonochromeUIIcon(`<path d="M6 8h12l1 13H5zM9 8V6a3 3 0 0 1 6 0v2"/>`),
-	SettingsThemesInstalled:  newMonochromeUIIcon(`<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`),
+	SettingsThemes:           themePaletteIcon,
+	SettingsThemesStore:      storeBagIcon,
+	SettingsThemesInstalled:  themePaletteIcon,
 	SettingsThemesEdit:       tuneUIIcon,
 	SettingsUsage:            newMonochromeUIIcon(`<path d="M4 19V9M9 19V5M14 19v-7M19 19V3"/>`),
 	SettingsDebug:            newMonochromeUIIcon(`<path d="M8 9h8M9 4h6l1 3H8zM6 12h12v5a6 6 0 0 1-12 0zM3 14h3M18 14h3M4 20l3-2M20 20l-3-2"/>`),
@@ -85,6 +89,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	ControlBuild:             newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M17.4 3.35a5.5 5.5 0 0 0-6.95 7.32l-6.7 6.7a2.1 2.1 0 1 0 2.97 2.97l6.7-6.7a5.5 5.5 0 0 0 7.23-7.04l-3.8 3.8-2.65-.6-.6-2.65z"/>`),
 	ControlArticle:           newMonochromeUIIcon(`<rect x="5" y="3" width="14" height="18" rx="1"/><path d="M9 7h6M9 11h6M9 15h4"/>`),
 	ControlTerminal:          newMonochromeUIIcon(`<path d="m5 7 5 5-5 5M12 17h7"/>`),
+	ControlMusicNote:         common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="var(--wox-theme-icon-color)" d="M12 3v10.55c-.59-.34-1.27-.55-2-.55c-2.21 0-4 1.79-4 4s1.79 4 4 4s4-1.79 4-4V7h4V3h-6z"/></svg>`),
 	ControlPlayArrow:         common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="var(--wox-theme-icon-color)" d="M8 5v14l11-7z"/></svg>`),
 	ControlHourglassEmpty:    newMonochromeUIIcon(`<path d="M6 2h12M6 22h12M7 2c0 5 2 7 5 10-3 3-5 5-5 10M17 2c0 5-2 7-5 10 3 3 5 5 5 10"/>`),
 	ControlLightbulb:         newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M9 16c0-3-4-3.5-4-7a7 7 0 0 1 14 0c0 3.5-4 4-4 7H9ZM10 9l2 2 2-2m-2 2v5M9 19h6m-5 3h4"/>`),

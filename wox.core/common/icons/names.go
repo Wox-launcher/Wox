@@ -39,6 +39,8 @@ const (
 	PluginCloudSync     = "plugin.cloudsync"
 	PluginQuickJump     = "plugin.quickjump"
 	PluginFolder        = "plugin.folder"
+	PluginGlance        = "plugin.glance"
+	PluginUpdate        = "plugin.update"
 	PluginSandboxed     = "plugin.sandboxed"
 	PluginSystem        = "plugin.system"
 
@@ -151,7 +153,9 @@ const (
 	ActionAdd                  = "action.add"
 	ActionRemove               = "action.remove"
 
-	// Result identities retain their artwork independently of action glyphs.
+	// Content icons stay independent of plugin identities and action glyphs.
+	ResultFile          = "result.file"
+	ResultFolder        = "result.folder"
 	ResultMultipleFiles = "result.multiple-files"
 
 	// Chat catalog marks retain color alongside plugin identities.
@@ -266,6 +270,7 @@ const (
 	ControlBuild               = "control.build"
 	ControlArticle             = "control.article"
 	ControlTerminal            = "control.terminal"
+	ControlMusicNote           = "control.music-note"
 	ControlPlayArrow           = "control.play-arrow"
 	ControlHourglassEmpty      = "control.hourglass-empty"
 	ControlLightbulb           = "control.lightbulb"

@@ -14,5 +14,5 @@ func ForPath(path string, isDir bool) common.WoxImage {
 	if !isDir || runtime.GOOS == "darwin" && strings.EqualFold(filepath.Ext(strings.TrimRight(path, `/\`)), ".app") {
 		return common.NewWoxImageFileIcon(path)
 	}
-	return Get(PluginFolder)
+	return Get(ResultFolder)
 }

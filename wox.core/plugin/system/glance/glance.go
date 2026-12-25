@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 	"wox/common"
+	"wox/common/icons"
 	"wox/common/widget"
 	"wox/plugin"
 	"wox/util"
@@ -22,7 +23,6 @@ const systemGlancePluginId = common.GlancePluginID
 const systemMetricRefreshIntervalMs = 3000
 
 const (
-	glancePluginSvg  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" stroke="#8AB4F8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="#8AB4F8"/></svg>`
 	glanceTimeSvg    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#8AB4F8" stroke-width="2"/><path d="M12 7v5l3 2" stroke="#8AB4F8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
 	glanceDateSvg    = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="15" rx="2.5" stroke="#8AB4F8" stroke-width="2"/><path d="M8 3v4M16 3v4M4 10h16" stroke="#8AB4F8" stroke-width="2" stroke-linecap="round"/><path d="M8 14h2M12 14h2M16 14h1M8 17h2M12 17h2" stroke="#8AB4F8" stroke-width="1.8" stroke-linecap="round"/></svg>`
 	glanceBatterySvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="7" width="16" height="10" rx="2" stroke="#8AB4F8" stroke-width="2"/><path d="M21 10v4" stroke="#8AB4F8" stroke-width="2" stroke-linecap="round"/><rect x="6" y="10" width="8" height="4" rx="1" fill="#8AB4F8"/></svg>`
@@ -66,7 +66,7 @@ func (p *GlancePlugin) GetMetadata() plugin.Metadata {
 		MinWoxVersion:   "2.0.0",
 		Runtime:         "Go",
 		Description:     "i18n:plugin_glance_plugin_description",
-		Icon:            glanceSvgString(glancePluginSvg),
+		Icon:            icons.Get(icons.PluginGlance).String(),
 		Entry:           "",
 		TriggerKeywords: []string{"glance"},
 		SupportedOS:     []string{"Windows", "Macos", "Linux"},

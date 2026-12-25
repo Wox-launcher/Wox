@@ -679,7 +679,7 @@ func (c *cloudSettingsController) resolveStoragePluginDisplay(snapshot settingsS
 				img = c.imageForSurface(p.Icon, physicalImageSize(20, imageScale), fallbackColor)
 			}
 			if img == nil {
-				img = c.imageForTint(fromCoreImage(icons.Get(icons.PluginWPM)), &fallbackColor, physicalImageSize(20, imageScale))
+				img = c.imageForTint(fromCoreImage(icons.Get(icons.MenuPluginStore)), &fallbackColor, physicalImageSize(20, imageScale))
 			}
 			return name, img
 		}
@@ -689,7 +689,7 @@ func (c *cloudSettingsController) resolveStoragePluginDisplay(snapshot settingsS
 		shortID = shortID[:8]
 	}
 	name := strings.ReplaceAll(c.language.translate("i18n:ui_cloud_storage_uninstalled_plugin"), "{id}", shortID)
-	img := c.imageForTint(fromCoreImage(icons.Get(icons.PluginWPM)), &fallbackColor, physicalImageSize(20, imageScale))
+	img := c.imageForTint(fromCoreImage(icons.Get(icons.MenuPluginStore)), &fallbackColor, physicalImageSize(20, imageScale))
 	return name, img
 }
 

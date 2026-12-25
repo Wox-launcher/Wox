@@ -607,7 +607,7 @@ func TestActionGroupHeaderGeometryMatchesScrollExtentAcrossDensities(t *testing.
 func TestActionPanelFilterCannotGrow(t *testing.T) {
 	unfiltered := make([]ActionItem, 10)
 	unfiltered = append(unfiltered, ActionItem{Kind: ActionItemKindSeparator}, ActionItem{}, ActionItem{})
-	props := ActionsProps{WindowWidth: 800, WindowHeight: 900, QueryHeight: 60, ToolbarHeight: 40, Items: unfiltered, ListHeightLimit: ActionPanelListHeight(unfiltered)}
+	props := ActionsProps{WindowWidth: 800, WindowHeight: 900, QueryHeight: 60, ToolbarHeight: 40, Items: unfiltered}
 	_, _, original, _ := actionPanelGeometry(props)
 	filtered := make([]ActionItem, 3)
 	filtered = append(filtered, ActionItem{Kind: ActionItemKindSeparator})
@@ -617,8 +617,10 @@ func TestActionPanelFilterCannotGrow(t *testing.T) {
 	if height != original || viewport != 8*ActionRowHeight {
 		t.Fatalf("filtered panel=%v viewport=%v, original=%v", height, viewport, original)
 	}
-	if ActionPanelListHeight(filtered) <= viewport {
-		t.Fatal("fixture must overflow because of the divider")
+	panel := buildActionsView(woxwidget.StateContext{}, props, woxwidget.NewScrollController(0)).(woxwidget.Gesture).Child.(woxwidget.Container)
+	scroll := actionScrollProps(panel.Child.(woxwidget.Flex).Children[2])
+	if scroll.Height != viewport || scroll.ContentHeight != viewport+ActionGroupDividerHeight {
+		t.Fatalf("scroll height=%v content=%v, want the divider to overflow inside the list", scroll.Height, scroll.ContentHeight)
 	}
 	props.Items = []ActionItem{{}}
 	_, _, shorter, _ := actionPanelGeometry(props)

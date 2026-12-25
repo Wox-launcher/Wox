@@ -62,19 +62,32 @@ func TestPluginIconsAreVectorOnly(t *testing.T) {
 	}
 }
 
-// TestPluginStoreIconFillsCanvas prevents transparent padding from shrinking its menu identity.
-func TestPluginStoreIconFillsCanvas(t *testing.T) {
-	icon := Get(PluginWPM)
-	if icon.ImageType != common.WoxImageTypeSvg {
-		t.Fatalf("plugin store icon type = %q, want svg", icon.ImageType)
-	}
-	img, err := woxsvg.Render(icon.ImageData, 18, 18)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, point := range [][2]int{{0, 9}, {17, 9}, {9, 0}, {9, 17}} {
-		if img.RGBAAt(point[0], point[1]).A == 0 {
-			t.Fatalf("plugin store icon has transparent padding at %v", point)
+// Check the rendered silhouette so different view boxes can still share one optical size.
+func TestBuiltInPluginIconsFillRoundedTiles(t *testing.T) {
+	for name, icon := range defaultPluginIcons {
+		// These catalog illustrations have no corresponding built-in plugin.
+		if name == PluginNotes || name == PluginWebview {
+			continue
+		}
+		if strings.Contains(icon.ImageData, "var(--wox-theme-icon-color)") {
+			t.Errorf("%s must keep its colors in both appearances", name)
+		}
+		for _, size := range []int{16, 18, 24, 32, 48} {
+			img, err := woxsvg.Render(icon.ImageData, size, size)
+			if err != nil {
+				t.Fatalf("render %s at %d: %v", name, size, err)
+			}
+			mid, end := size/2, size-1
+			for _, p := range [][2]int{{0, mid}, {end, mid}, {mid, 0}, {mid, end}} {
+				if img.RGBAAt(p[0], p[1]).A < 128 {
+					t.Errorf("%s at %d px has transparent padding at %v", name, size, p)
+				}
+			}
+			for _, p := range [][2]int{{0, 0}, {end, 0}, {0, end}, {end, end}} {
+				if img.RGBAAt(p[0], p[1]).A != 0 {
+					t.Errorf("%s at %d px has a filled corner at %v", name, size, p)
+				}
+			}
 		}
 	}
 }
@@ -188,9 +201,26 @@ func TestWindowChromeIconsMatchWindowsCaptionGeometry(t *testing.T) {
 	}
 }
 
-func TestThemeEditorReusesTuneIcon(t *testing.T) {
-	if Get(SettingsThemesEdit) != Get(ControlTune) {
-		t.Fatal("theme editor icon does not reuse the tune icon")
+func TestSettingsNavigationReusesCatalogIcons(t *testing.T) {
+	for name, shared := range map[string]string{
+		SettingsGeneral:         ActionSettings,
+		SettingsHotkey:          ActionHotkey,
+		SettingsPluginsStore:    MenuPluginStore,
+		SettingsThemesStore:     MenuPluginStore,
+		SettingsThemesInstalled: SettingsThemes,
+		SettingsThemesEdit:      ControlTune,
+	} {
+		if Get(name) != Get(shared) {
+			t.Errorf("%s should reuse %s", name, shared)
+		}
+	}
+}
+
+func TestSettingsNavigationOutlinesUseThemeColor(t *testing.T) {
+	for _, name := range []string{SettingsUi, SettingsAi, SettingsDataBackup, SettingsPluginsInstalled, SettingsThemesInstalled} {
+		t.Run(name, func(t *testing.T) {
+			checkThemeIconStroke(t, Get(name).ImageData)
+		})
 	}
 }
 

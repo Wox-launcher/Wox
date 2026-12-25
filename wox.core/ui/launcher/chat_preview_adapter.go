@@ -1228,11 +1228,11 @@ func (a *App) chatAttachmentProps(attachments []common.AIChatAttachment, quoteLa
 				item.DisplayName = strings.TrimSuffix(label, ext)
 			}
 			item.Text = attachment.URL
-			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.PluginFile)))
+			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.ResultFile)))
 		case common.AIChatAttachmentFolder:
 			item.TypeLabel = a.language.translate("i18n:ui_file_preview_type_folder")
 			item.Text = attachment.URL
-			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.PluginFolder)))
+			item.Image = a.imageFor(fromCoreImage(icons.Get(icons.ResultFolder)))
 		case common.AIChatAttachmentImage:
 			item.Text = a.language.translate("i18n:plugin_ai_chat_image_label")
 			if path := common.ChatAttachmentPath(attachment); path != "" {

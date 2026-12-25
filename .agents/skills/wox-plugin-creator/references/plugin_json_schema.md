@@ -23,7 +23,7 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | `MinWoxVersion`   | `string`   | Minimum Wox version required (SemVer). Floors: single-file SDK >= `"2.4.2"`, WASM >= `"2.5.2"` (raise for newer APIs). | `"2.5.2"` / `"2.4.2"`                      |
 | `Runtime`         | `string`   | Runtime environment. Enum: `WASM` (default recommended), `NODEJS`, `PYTHON`. Wox requires Python 3.10+ or Node.js 20+ for non-WASM runtimes. | `"WASM"`                                 |
 | `Entry`           | `string`   | Main entry file path relative to plugin root.                                                      | `"plugin.wasm"`, `"main.py"`, or `"dist/index.js"` |
-| `Icon`            | `Icon`     | Plugin logo. See [Icon Formats](#icon-formats) below.                                              | `"emoji:🧮"`                               |
+| `Icon`            | `Icon`     | Plugin logo. See [Icon Formats](#icon-formats) below.                                              | `"relative:images/app.svg"`                               |
 | `TriggerKeywords` | `string[]` | Array of keywords to trigger the plugin. Use `"*"` for global triggers (careful!). Can't be empty. | `["calc", "math"]`                         |
 | `SupportedOS`     | `string[]` | Array of supported operating systems. Enum: `Windows`, `Linux`, `Darwin`. Can't be empty.          | `["Windows", "Darwin"]`                    |
 
@@ -404,7 +404,7 @@ The `Icon` string uses a `prefix:data` format. Supported prefixes:
 | Prefix      | Description                                  | Example                               |
 | ----------- | -------------------------------------------- | ------------------------------------- |
 | `emoji:`    | Use a unicode emoji.                         | `"emoji:🚀"`                          |
-| `relative:` | Path relative to the plugin directory.       | `"relative:assets/icon.png"`          |
+| `relative:` | Path relative to the plugin directory.       | `"relative:images/app.svg"`          |
 | `absolute:` | Absolute file path.                          | `"absolute:/usr/local/bin/python"`    |
 | `fileicon:` | Use the system icon for a specific file/app. | `"fileicon:/Applications/Safari.app"` |
 | `base64:`   | Base64 encoded image data (PNG), use data URI format. | `"base64:data:image/png;base64,iVBORw0KGgoAAAANSUhEUg..."`  |
@@ -412,7 +412,7 @@ The `Icon` string uses a `prefix:data` format. Supported prefixes:
 | `url:`      | Remote image URL.                            | `"url:https://example.com/icon.png"`  |
 | `lottie:`   | Lottie animation JSON.                       | `"lottie:{...}"`                      |
 
-Plugin metadata and result-row `Icon` values may use any of these formats. Give `ResultActions[].Icon` a [monochrome verb](icons.md#use-the-assets-offline) with `ImageType: "svg"` and raw SVG markup in `ImageData`. Keep the consumer logo in the metadata so Wox can show it on the right.
+For a new [plugin logo](plugin_logo_design.md), default to `relative:images/app.svg` in packages or inline `svg:` in single-file headers. Other supported formats remain available for content and existing artwork. Give `ResultActions[].Icon` a [monochrome verb](icons.md#use-the-assets-offline) with `ImageType: "svg"` and raw SVG markup in `ImageData`. Keep the consumer logo in the metadata so Wox can show it on the right.
 
 ## Features Specification
 
@@ -489,7 +489,7 @@ Instead, restorability is declared **per result**:
   "MinWoxVersion": "2.0.0",
   "Runtime": "NODEJS",
   "Entry": "dist/index.js",
-  "Icon": "emoji:🔍",
+  "Icon": "relative:images/app.svg",
   "TriggerKeywords": ["ss", "search"],
   "SupportedOS": ["Windows", "Darwin"],
   "Features": [{ "Name": "querySelection" }, { "Name": "debounce", "Params": { "IntervalMs": 200 } }]

@@ -56,8 +56,8 @@ func TestFolderPreviewScroll(t *testing.T) {
 			last = last || source.ImageData == filepath.Join(root, "item-519.txt")
 			return nil
 		default:
-			folderIcon = folderIcon || source == fromCoreImage(icons.Get(icons.PluginFolder))
-			fallback = fallback || source == fromCoreImage(icons.Get(icons.PluginFile))
+			folderIcon = folderIcon || source == fromCoreImage(icons.Get(icons.ResultFolder))
+			fallback = fallback || source == fromCoreImage(icons.Get(icons.ResultFile))
 			return &woxui.Image{}
 		}
 	}

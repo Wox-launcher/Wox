@@ -165,7 +165,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
   "MinWoxVersion": "2.5.2",
   "Runtime": "WASM",
   "Entry": "plugin.wasm",
-  "Icon": "relative:images/app.png",
+  "Icon": "relative:images/app.svg",
   "TriggerKeywords": ["my"],
   "SupportedOS": ["Windows", "Darwin", "Linux"],
   "Permissions": {
@@ -219,10 +219,11 @@ If `detect_local_runtime.py --json` reports `wasm_in_alternate_toolchain: true`,
 ```bash
 rustup target add wasm32-wasip1
 cargo build --release --target wasm32-wasip1
-# Stage dist/ with plugin.wasm, plugin.json, and any images/ or lang/
-mkdir -p dist
+# Include the logo referenced by plugin.json and any additional assets or lang/ files.
+mkdir -p dist/images
 cp target/wasm32-wasip1/release/<crate_name_underscored>.wasm dist/plugin.wasm
 cp plugin.json dist/
+cp images/app.svg dist/images/
 # Package into .wox and install/reload into a running Wox (cross-platform; no zip needed on Windows):
 python3 scripts/install_wox_plugin.py --dir dist --output my-plugin.wox
 ```

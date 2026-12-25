@@ -10,7 +10,9 @@ git clone https://github.com/Wox-launcher/Wox.Plugin.Template.Python my-plugin
 
 Before editing a new project, run `make init` in the project root when initialization has not been done yet.
 
-Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic.
+Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic. Replace the placeholder with a [plugin-specific SVG](plugin_logo_design.md) at `images/app.svg`. Check that the manifest references `relative:images/app.svg` and the build copies it into `dist/images/`.
+
+The Python sample may also point an action at `images/app.svg`. Give the action its own [monochrome verb](icons.md#use-the-assets-offline) before shipping.
 
 For an Action Panel integration, publish typed payloads in `query` or register a consumer in `init`. [SDK example](sdk_python.md#cross-plugin-result-actions)
 

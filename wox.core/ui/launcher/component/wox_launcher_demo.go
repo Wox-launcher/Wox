@@ -22,6 +22,7 @@ type LauncherDemoResult struct {
 	Title      string
 	Subtitle   string
 	Tail       string
+	Icon       *woxui.Image // When supplied, use the original artwork instead of the tinted glyph.
 	Glyph      string
 	GlyphColor woxui.Color
 	Selected   bool
@@ -84,6 +85,7 @@ type LauncherDemoProps struct {
 	Theme                  Theme
 	Opacity                float32
 	ShowQuery, ShowToolbar bool
+	TransparentToolbar     bool // Draw actions directly on the demo window without a separate material or divider.
 	ToolbarPressed         bool
 	ActionProgress         float32
 	ActionCopy, ActionMore string
@@ -236,9 +238,14 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 			resultAlpha = demoScaledAlpha(opacity*props.ResultsOpacity, 255)
 		}
 		rowWidth := max(float32(0), resultWidth-appInsets.Left-appInsets.Right-resultInsets.Left-resultInsets.Right)
+		row := demoResultRow(props, result, rowWidth, rowHeight, resultAlpha)
+		if props.TransparentToolbar && footerHeight > 0 && rowTop+rowHeight > renderHeight-footerHeight {
+			// During expansion there is no toolbar material to mask the unrevealed part of the row.
+			row = woxwidget.Clip{Width: rowWidth, Height: max(float32(0), renderHeight-footerHeight-rowTop), Child: row}
+		}
 		children = append(children, woxwidget.StackChild{
 			Left: appInsets.Left + resultInsets.Left, Top: rowTop, Right: max(appInsets.Right, props.Width-resultWidth+appInsets.Right+resultInsets.Right), StretchWidth: true,
-			Child: demoResultRow(props, result, rowWidth, rowHeight, resultAlpha),
+			Child: row,
 		})
 	}
 	if props.Preview != nil && (!props.FadeResults || props.ResultsOpacity > .01) {
@@ -392,10 +399,19 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 		subtitle := woxwidget.Text{Value: result.Subtitle, Style: woxui.TextStyle{Size: demoResultSubtitleFontSize(props)}, Color: withAlpha(demoResultColor(result.Selected, props.Theme.SelectedSubtitle, props.Theme.ResultSubtitle), alpha)}
 		labels = append(labels, demoInlineHighlight(subtitle, subtitleLine, 3, props.HighlightTarget == LauncherDemoHighlightResultSubtitle && !result.Selected, props.HighlightColor))
 	}
-	children := []woxwidget.Widget{
-		woxwidget.Align{Width: iconSize, Height: baseHeight, Vertical: .5, Child: woxwidget.Container{Width: iconSize, Height: iconSize, Radius: 7, Color: withAlpha(result.GlyphColor, demoScaledAlpha(float32(alpha)/255, 54)), Child: woxwidget.Align{
+	var icon woxwidget.Widget
+	if result.Icon != nil {
+		icon = woxwidget.Image{Source: result.Icon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
+		if alpha < 255 {
+			icon = woxwidget.Opacity{Value: float32(alpha) / 255, Child: icon}
+		}
+	} else {
+		icon = woxwidget.Container{Width: iconSize, Height: iconSize, Radius: 7, Color: withAlpha(result.GlyphColor, demoScaledAlpha(float32(alpha)/255, 54)), Child: woxwidget.Align{
 			Width: iconSize, Height: iconSize, Horizontal: .5, Vertical: .5, Child: woxwidget.Text{Value: result.Glyph, Style: woxui.TextStyle{Size: 15, Weight: woxui.FontWeightSemibold}, Color: withAlpha(result.GlyphColor, alpha)},
-		}}},
+		}}
+	}
+	children := []woxwidget.Widget{
+		woxwidget.Align{Width: iconSize, Height: baseHeight, Vertical: .5, Child: icon},
 		woxwidget.Clip{Width: textWidth, Height: baseHeight, Child: woxwidget.Align{Width: textWidth, Height: baseHeight, Vertical: .5, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 2, Children: labels}}},
 	}
 	if tailWidth > 0 {
@@ -515,6 +531,12 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 		label(more, props.Theme.ToolbarText, highlightText),
 		shortcut,
 	}}
+	actions := woxwidget.Container{Width: props.Width, Height: height, Padding: padding, Child: woxwidget.Align{
+		Width: max(float32(0), props.Width-padding.Left-padding.Right), Height: height, Horizontal: 1, Vertical: .5, Child: content,
+	}}
+	if props.TransparentToolbar {
+		return actions
+	}
 	// Live toolbar uses Floating material. A solid fill keeps Glass's near-clear
 	// tint as a hard band. Extend the rounded rect above the clip so only the
 	// window's bottom corners stay rounded — the same trick as LauncherToolbarView.
@@ -531,9 +553,7 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 					displayList.FillRect(bounds, demoColorOpacity(props.Theme.ToolbarBorder, props.Opacity))
 				}
 			}}},
-			{Child: woxwidget.Container{Width: props.Width, Height: height, Padding: padding, Child: woxwidget.Align{
-				Width: max(float32(0), props.Width-padding.Left-padding.Right), Height: height, Horizontal: 1, Vertical: .5, Child: content,
-			}}},
+			{Child: actions},
 		}},
 	}}
 	return demoHighlight(toolbar, props.Width, height, windowRadius, props.HighlightTarget == LauncherDemoHighlightToolbarBackground, props.HighlightColor, props.HighlightCorners)

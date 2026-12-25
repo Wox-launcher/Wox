@@ -240,6 +240,17 @@ func TestAboutMenuCurrentEntriesIgnoreResultRefresh(t *testing.T) {
 	}
 }
 
+// The Community header must not increase the window height reserved for a full panel.
+func TestAboutMenuUsesFullActionPanelHeight(t *testing.T) {
+	entries := aboutMenuEntries("2.4.4")
+	about := actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries))
+	actions := make([]actionPanelEntry, launcherview.MaxVisibleActions)
+	full := actionPanelVisibleListHeight(actions, actionPanelUnfilteredIndices(actions))
+	if about != full {
+		t.Fatalf("About reserves %v for its list, want the same %v as Actions", about, full)
+	}
+}
+
 func TestAboutMenuDisplayItemsInsertCommunityHeaderAfterFilter(t *testing.T) {
 	entries := aboutMenuEntries("2.4.4")
 	items := actionPanelDisplayItems(entries, actionPanelUnfilteredIndices(entries), false, nil)

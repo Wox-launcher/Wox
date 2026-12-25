@@ -507,7 +507,7 @@ func (a *previewController) buildLargeFilePreview(file filePreviewContent, palet
 	size := physicalImageSize(int(theme.Controls.Scaled(previewview.LargeFileIconSize)), imageScale)
 	icon := a.imageForSize(fromCoreImage(common.NewWoxImageFileIcon(file.Path)), size)
 	if icon == nil {
-		icon = a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
+		icon = a.imageForSize(fromCoreImage(icons.Get(icons.ResultFile)), size)
 	}
 	props := previewview.LargeFilePreviewProps{
 		Width: width, Height: height, Theme: theme, Icon: icon, Path: file.Path, Title: filepath.Base(file.Path),
@@ -783,7 +783,7 @@ func (a *previewController) listPreviewIcon(source woxImage, size int) func() *w
 	return func() *woxui.Image {
 		icon := a.imageForSize(source, size)
 		if icon == nil && source.ImageType == common.WoxImageTypeFileIcon {
-			return a.imageForSize(fromCoreImage(icons.Get(icons.PluginFile)), size)
+			return a.imageForSize(fromCoreImage(icons.Get(icons.ResultFile)), size)
 		}
 		return icon
 	}

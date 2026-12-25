@@ -25,7 +25,7 @@ func TestCurrentDirectoryDefersFileIcons(t *testing.T) {
 		t.Fatalf("got %d directory entries, want 2", len(results))
 	}
 	// ReadDir returns entries in filename order.
-	if results[0].Icon != icons.Get(icons.PluginFolder) {
+	if results[0].Icon != icons.Get(icons.ResultFolder) {
 		t.Fatal("expected the standard folder icon for albums")
 	}
 	payload, err := common.ParseWoxLazyLoadImagePayload(results[1].Icon)

@@ -49,26 +49,19 @@ func TestOnboardingPageCentersTitleAndUsesStaticFeatureVisual(t *testing.T) {
 		Width: 1040, MainHotkeyLabels: []string{"Alt", "Space"}, HotkeyStatus: "Available",
 		Labels: map[string]string{"mainHotkey.body": "Choose a hotkey.", "hotkey.change": "Click to record", "hotkey.preview": "Type to search"}, Theme: woxcomponent.ControlTheme{},
 	}, OnboardingStep{ID: "mainHotkey", Title: "Set hotkey"}, 660).(woxwidget.Container)
-	content := page.Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	content := page.Child.(woxwidget.Flex)
 	title := content.Children[1].(woxwidget.TextBlock)
 	if !title.Centered || title.Width != 880 {
 		t.Fatalf("title = %#v, want centered 880-wide title", title)
 	}
 	gap := content.Children[2].(woxwidget.Container)
-	if gap.Height != 12 {
-		t.Fatalf("title gap = %v, want 12", gap.Height)
+	if gap.Height != 8 {
+		t.Fatalf("title gap = %v, want 8", gap.Height)
 	}
-	visual, ok := content.Children[len(content.Children)-1].(woxwidget.Align)
-	if !ok {
-		t.Fatalf("last page child = %#v, want centered feature visual", content.Children[len(content.Children)-1])
+	if content.CrossAxisAlignment != woxwidget.CrossAxisCenter {
+		t.Fatal("feature visual must be centered with the heading")
 	}
-	if visual.Vertical != 0.25 {
-		t.Fatalf("feature visual vertical alignment = %v, want 0.25", visual.Vertical)
-	}
-	if _, ok := visual.Child.(woxwidget.Flex); !ok {
-		t.Fatalf("feature visual = %#v, want onboarding-specific hotkey layout", visual.Child)
-	}
-	hotkeyVisual := visual.Child.(woxwidget.Flex)
+	hotkeyVisual := content.Children[len(content.Children)-1].(woxwidget.Flex)
 	if len(hotkeyVisual.Children) != 3 {
 		t.Fatalf("main hotkey children = %d, want keys, status row, and preview without inline hint", len(hotkeyVisual.Children))
 	}
@@ -113,27 +106,30 @@ func TestOnboardingPageCentersTitleAndUsesStaticFeatureVisual(t *testing.T) {
 	}
 }
 
-func TestOnboardingWelcomeUsesSharedGridAndQueryPreview(t *testing.T) {
-	visual := onboardingWelcomeVisual(OnboardingProps{
-		Labels: map[string]string{
-			"welcome.apps": "Apps", "welcome.files": "Files", "welcome.plugins": "Plugins", "welcome.ai": "AI", "welcome.hint": "A few steps remain",
-		},
-		Theme: woxcomponent.ControlTheme{},
-	}, 640).(woxwidget.Flex)
-	stage := visual.Children[0].(woxwidget.Stack)
-	if _, ok := stage.Children[0].Child.(woxwidget.Painter); !ok {
-		t.Fatalf("welcome backdrop = %T, want shared fading grid painter", stage.Children[0].Child)
+// The first example teaches the calculation used by the hotkey exercise.
+func TestOnboardingWelcomeShowsCalculationAfterTyping(t *testing.T) {
+	props := OnboardingProps{
+		CalculatorIcon: &woxui.Image{Width: 56, Height: 56},
+		Labels:         map[string]string{"welcome.copy": "复制"},
+		Theme:          woxcomponent.ControlTheme{}, ThemePreviewMore: "操作",
 	}
-	query := stage.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Stack)
-	if query.Width != 544 || query.Height != 104 {
-		t.Fatalf("welcome query preview = %vx%v, want 544x104", query.Width, query.Height)
+	complete := onboardingWelcomeDemoProps(props, 640)
+	if !complete.ShowToolbar || !complete.TransparentToolbar {
+		t.Fatal("welcome actions should sit directly on the launcher background")
 	}
-	caret := query.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[1].(woxwidget.Container)
-	if caret.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) {
-		t.Fatalf("welcome caret color = %#v, want white", caret.Color)
+	if complete.QueryParts[0].Text != "1+1" || complete.ResultsOpacity != 1 || complete.PrimaryAction != "复制" || complete.ActionMore != "操作" {
+		t.Fatalf("settled welcome demo = %+v", complete)
 	}
-	if hint := visual.Children[1].(woxwidget.Text); hint.Value != "A few steps remain" {
-		t.Fatalf("welcome hint = %q", hint.Value)
+	if len(complete.Results) != 1 || complete.Results[0].Title != "2" || complete.Results[0].Icon != props.CalculatorIcon || complete.Results[0].Subtitle != "" || !complete.Results[0].Selected {
+		t.Fatalf("welcome demo should match the calculator result, got %+v", complete.Results)
+	}
+	props.motion = &onboardingMotion{elapsedMS: 480}
+	typing := onboardingWelcomeDemoProps(props, 640)
+	if typing.QueryParts[0].Text != "1+" || typing.ResultsOpacity != 0 {
+		t.Fatal("result should wait until the last key")
+	}
+	if woxcomponent.LauncherDemoWindow(typing).Height >= woxcomponent.LauncherDemoWindow(complete).Height {
+		t.Fatal("the launcher should grow down to reveal the result")
 	}
 }
 
@@ -181,7 +177,7 @@ func TestOnboardingHotkeyConflictDisablesNext(t *testing.T) {
 		Width: 1040, NextDisabled: true, Steps: []OnboardingStep{{ID: "mainHotkey", Title: "Hotkey"}, {ID: "finish", Title: "Finish"}},
 		Labels: map[string]string{"next": "Next", "finish": "Finish"}, Theme: woxcomponent.ControlTheme{},
 	}, 0).(woxwidget.Container)
-	stack := footer.Child.(woxwidget.Stack)
+	stack := footer.Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	next := stack.Children[len(stack.Children)-1].Child.(woxwidget.Semantics)
 	if !next.Disabled || len(next.Actions) != 0 {
 		t.Fatalf("next semantics = %#v, want disabled while hotkey conflicts", next)
@@ -208,7 +204,7 @@ func TestOnboardingQueryHotkeyVisualShowsClipboardMapping(t *testing.T) {
 			"queryHotkeys.change": "Click keys to change",
 			"hotkey.change":       "Click the hotkey to record another one",
 		},
-		Theme: woxcomponent.ControlTheme{Text: title, TextSecondary: subtitle, SelectionBackground: selected}, PreviewTheme: woxcomponent.Theme{ResultTitle: title, ResultSubtitle: subtitle, SelectedBackground: selected}, OnToggleQueryHotkey: func(value bool) { toggled = value },
+		Theme: woxcomponent.ControlTheme{Text: title, TextSecondary: subtitle, SelectionBackground: selected}, PreviewTheme: woxcomponent.Theme{QueryText: title, Cursor: subtitle, ResultTitle: title, ResultSubtitle: subtitle, SelectedBackground: selected}, OnToggleQueryHotkey: func(value bool) { toggled = value },
 	}, 760, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	showcase := visual.Children[0].(woxwidget.Flex)
 	shortcutBox := showcase.Children[0].(woxwidget.Container)
@@ -240,7 +236,7 @@ func TestOnboardingQueryHotkeyVisualShowsClipboardMapping(t *testing.T) {
 	}
 	firstResult := queryWindow.Children[1].(woxwidget.Align).Child.(woxwidget.Container)
 	firstTitle := firstResult.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Text)
-	if query.Value != "cb" || query.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || caret.Width != 2 || caret.Height != 22 || caret.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) || firstResult.Color != selected || firstTitle.Value != "https://www.woxlauncher.com" || window.Width != 420 || window.Height != 188 {
+	if query.Value != "cb" || query.Color != title || caret.Width != 2 || caret.Height != 22 || caret.Color != subtitle || firstResult.Color != selected || firstTitle.Value != "https://www.woxlauncher.com" || window.Width != 420 || window.Height != 188 {
 		t.Fatalf("query demo = value %q color %#v caret %#v result %#v first %q window %.0f", query.Value, query.Color, caret, firstResult.Color, firstTitle.Value, window.Height)
 	}
 	if spacer := visual.Children[1].(woxwidget.Container); spacer.Height != 44 {
@@ -349,7 +345,7 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 	}
 
 	finish := onboardingFinishVisual(props, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
-	finishQuery := finish.Children[0].(woxwidget.Stack).Children[2].Child.(woxwidget.Align).Child.(woxwidget.Stack)
+	finishQuery := finish.Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	finishFlex := finishQuery.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	accessory := finishFlex.Children[len(finishFlex.Children)-1].(woxwidget.Expanded).Child.(woxwidget.Align).Child
 	measurer := &glanceTestMeasurer{}
@@ -534,7 +530,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 		Theme:             woxcomponent.ControlTheme{},
 		OnSelectTheme:     func(id string) { selectedID = id },
 	}
-	visual := onboardingFeatureVisual(props, props.Steps[0], 880, 516).(woxwidget.Align).Child.(woxwidget.Flex)
+	visual := onboardingFeatureVisual(props, props.Steps[0], 880, 516).(woxwidget.Flex)
 	split := visual.Children[0].(woxwidget.Flex)
 	if split.Axis != woxwidget.Horizontal || len(split.Children) != 2 {
 		t.Fatalf("theme layout = axis %v children %d, want horizontal list + preview", split.Axis, len(split.Children))
@@ -585,7 +581,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 
 	loading := props
 	loading.Themes, loading.ThemesLoading = nil, true
-	waiting := onboardingThemesVisual(loading, glance.Width, accent).(woxwidget.Flex)
+	waiting := onboardingThemesVisual(loading, glance.Width, 516, accent).(woxwidget.Flex)
 	if waiting.Children[0].(woxwidget.Align).Height != stage.Height || waiting.Children[2].(woxwidget.Align).Width != glance.Width {
 		t.Fatal("loading themes moved the Glance row")
 	}
@@ -602,7 +598,7 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 			last, hasLast := host.BoundsForKey("onboarding-theme-jade")
 			toggle, hasToggle := host.BoundsForKey("onboarding-glance-enable")
 			picker, hasPicker := host.BoundsForKey("onboarding-glance-choice")
-			if !hasLast || !hasToggle || toggle.Y <= last.Y+last.Height || toggle.Y+toggle.Height > props.Height-OnboardingFooterHeight || toggle.X+toggle.Width != props.Width-last.X {
+			if !hasLast || !hasToggle || toggle.Y <= last.Y+last.Height || toggle.Y+toggle.Height > props.Height-props.Theme.Scaled(OnboardingFooterHeight) || toggle.X+toggle.Width != props.Width-last.X {
 				t.Fatalf("density %v: last theme %+v, Glance switch %+v outside its row", density, last, toggle)
 			}
 			if hasPicker != enabled || enabled && (picker.X+picker.Width >= toggle.X || picker.Y+picker.Height/2 != toggle.Y+toggle.Height/2) {
@@ -622,11 +618,11 @@ func TestOnboardingThemeStepUsesContinueLabel(t *testing.T) {
 		Width: 1040, Steps: []OnboardingStep{{ID: "themeInstall", Title: "Theme"}, {ID: "finish", Title: "Finish"}},
 		Labels: map[string]string{"next": "Continue"}, Theme: woxcomponent.ControlTheme{},
 	}, 0).(woxwidget.Container)
-	button := footer.Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Semantics)
+	button := footer.Child.(woxwidget.Align).Child.(woxwidget.Stack).Children[1].Child.(woxwidget.Semantics)
 	if button.Label != "Continue" {
 		t.Fatalf("theme step action = %q", button.Label)
 	}
-	dots := footer.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Align).Child.(woxwidget.Flex)
+	dots := footer.Child.(woxwidget.Align).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	active := dots.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Semantics)
 	next := dots.Children[1].(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps).Child.(woxwidget.Semantics)
 	if !active.Selected || next.Selected {
@@ -635,7 +631,9 @@ func TestOnboardingThemeStepUsesContinueLabel(t *testing.T) {
 }
 
 func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.T) {
+	cursor := woxui.Color{R: 128, B: 255, A: 255}
 	visual := onboardingFinishVisual(OnboardingProps{
+		PreviewTheme:     woxcomponent.Theme{Cursor: cursor},
 		MainHotkeyLabels: []string{"Alt", "Space"}, GlanceEnabled: true, GlanceLabel: "Current time",
 		QueryHotkeySelected: true, QueryHotkeyReady: true, QueryHotkeyLabels: []string{"Ctrl", "Shift", "V"},
 		Plugins: []OnboardingPlugin{{Name: "Awake", Installed: true}, {Name: "Everything", Installed: true}},
@@ -646,18 +644,18 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 		Theme: woxcomponent.ControlTheme{},
 	}, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	queryStage := visual.Children[0].(woxwidget.Stack)
-	if queryStage.Height != 180 {
-		t.Fatalf("finish query stage height = %.0f, want 180", queryStage.Height)
+	if queryStage.Height != 132 {
+		t.Fatalf("finish query stage height = %.0f, want 132", queryStage.Height)
 	}
 	if _, ok := queryStage.Children[0].Child.(woxwidget.Painter); !ok {
 		t.Fatalf("finish query backdrop = %T, want fading grid painter", queryStage.Children[0].Child)
 	}
-	queryPreview := queryStage.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Stack)
+	queryPreview := queryStage.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	query := queryPreview.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	if text := query.Children[0].(woxwidget.Text); text.Value != "setting" {
 		t.Fatalf("finish query = %q", text.Value)
 	}
-	if caret := query.Children[1].(woxwidget.Container); caret.Width != 2 || caret.Height != 24 || caret.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) {
+	if caret := query.Children[1].(woxwidget.Container); caret.Width != 2 || caret.Height != 24 || caret.Color != cursor {
 		t.Fatalf("finish caret = %#v", caret)
 	}
 	rows := visual.Children[1].(woxwidget.Flex)
@@ -786,7 +784,7 @@ func TestOnboardingHeaderAndFooterUseCompactChrome(t *testing.T) {
 		t.Fatalf("header height = %v, want %v", header.Height, OnboardingHeaderHeight)
 	}
 	footer := onboardingFooter(props, 0).(woxwidget.Container)
-	stack := footer.Child.(woxwidget.Stack)
+	stack := footer.Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	if len(stack.Children) != 2 {
 		t.Fatalf("first-step footer children = %d, want progress and continue only", len(stack.Children))
 	}
@@ -795,9 +793,9 @@ func TestOnboardingHeaderAndFooterUseCompactChrome(t *testing.T) {
 	if tip.Message != "Welcome" {
 		t.Fatalf("step tooltip = %q", tip.Message)
 	}
-	activeDot := tip.Child.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Align).Child.(woxwidget.Container)
-	if activeDot.Color != (woxui.Color{R: 255, G: 255, B: 255, A: 255}) {
-		t.Fatalf("active progress color = %#v, want white", activeDot.Color)
+	activeDot := tip.Child.(woxwidget.Semantics)
+	if !activeDot.Selected || activeDot.OnAction == nil {
+		t.Fatal("active step should expose selection and activation")
 	}
 }
 
@@ -1562,7 +1560,7 @@ func TestOnboardingMigrationFooterKeepsSkipBesideImport(t *testing.T) {
 		Steps:  []OnboardingStep{{ID: "theme", Title: "Theme"}, {ID: "migrate", Title: "Migrate"}, {ID: "finish", Title: "Finish"}},
 		Labels: map[string]string{"next": "Next", "finish": "Finish", "back": "Back"}, Theme: woxcomponent.ControlTheme{},
 	}, 1).(woxwidget.Container)
-	stack := footer.Child.(woxwidget.Stack)
+	stack := footer.Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	cluster := stack.Children[len(stack.Children)-1].Child.(woxwidget.Flex)
 	skip := cluster.Children[0].(woxwidget.Semantics)
 	next := cluster.Children[1].(woxwidget.Semantics)
@@ -1618,8 +1616,8 @@ func TestOnboardingPermissionsUseSharedTypographyAndVectorCheck(t *testing.T) {
 		t.Fatalf("permission title style = %+v, want %v semibold", title.Style, woxcomponent.SettingsLabelFontSize)
 	}
 	desc := copyStack.Children[1].(woxwidget.TextBlock)
-	if desc.Style.Size != woxcomponent.SettingsHelpFontSize || desc.LineHeight != 0 {
-		t.Fatalf("permission description = size %v lineHeight %v, want %v with natural line height",
+	if desc.Style.Size != woxcomponent.SettingsHelpFontSize || desc.LineHeight != 16 {
+		t.Fatalf("permission description = size %v lineHeight %v, want %v with a 16-unit line height",
 			desc.Style.Size, desc.LineHeight, woxcomponent.SettingsHelpFontSize)
 	}
 	assertOnboardingCheck(t, firstContent.Children[2].(woxwidget.Align).Child, 16, accent)
@@ -1634,13 +1632,16 @@ func TestOnboardingPermissionsUseSharedTypographyAndVectorCheck(t *testing.T) {
 	}
 	normalPage := onboardingPage(props, OnboardingStep{ID: "permissions", Title: "Permissions"}, 660).(woxwidget.Container)
 	scaledPage := onboardingPage(scaledProps, OnboardingStep{ID: "permissions", Title: "Permissions"}, 660).(woxwidget.Container)
-	normalTitle := normalPage.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
-	scaledTitle := scaledPage.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
-	normalBody := normalPage.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[3].(woxwidget.TextBlock)
-	scaledBody := scaledPage.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[3].(woxwidget.TextBlock)
-	if scaledTitle.Height <= normalTitle.Height || scaledBody.Height <= normalBody.Height {
+	normalTitle := normalPage.Child.(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
+	scaledTitle := scaledPage.Child.(woxwidget.Flex).Children[1].(woxwidget.TextBlock)
+	normalBody := normalPage.Child.(woxwidget.Flex).Children[3].(woxwidget.TextBlock)
+	scaledBody := scaledPage.Child.(woxwidget.Flex).Children[3].(woxwidget.TextBlock)
+	if normalTitle.Style.Size != woxcomponent.SettingsPageTitleFontSize || normalBody.Style.Size != woxcomponent.SettingsPageDescriptionFontSize {
+		t.Fatal("onboarding should use shared page typography")
+	}
+	if scaledTitle.LineHeight <= normalTitle.LineHeight || scaledBody.LineHeight <= normalBody.LineHeight {
 		t.Fatalf("scaled heading boxes did not grow: title %v->%v body %v->%v",
-			normalTitle.Height, scaledTitle.Height, normalBody.Height, scaledBody.Height)
+			normalTitle.LineHeight, scaledTitle.LineHeight, normalBody.LineHeight, scaledBody.LineHeight)
 	}
 }
 
@@ -1662,7 +1663,7 @@ func TestOnboardingHeaderShowsSkipSetupBeforeFinish(t *testing.T) {
 		OnSkipOnboarding: func() { skipped = true },
 	}
 	header := onboardingHeader(props).(woxwidget.Container)
-	row := header.Child.(woxwidget.Flex)
+	row := header.Child.(woxwidget.Align).Child.(woxwidget.Flex)
 	trailing := row.Children[1].(woxwidget.Flex)
 	skipButton := trailing.Children[0].(woxwidget.Semantics)
 	if skipButton.AutomationID != "onboarding-skip-setup" || skipButton.Label != "Skip setup" || skipButton.Disabled {
@@ -1680,7 +1681,7 @@ func TestOnboardingHeaderShowsSkipSetupBeforeFinish(t *testing.T) {
 	disabledProps := props
 	disabledProps.SkipOnboardingDisabled = true
 	disabledHeader := onboardingHeader(disabledProps).(woxwidget.Container)
-	disabledSkip := disabledHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Semantics)
+	disabledSkip := disabledHeader.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Semantics)
 	if !disabledSkip.Disabled || len(disabledSkip.Actions) != 0 {
 		t.Fatalf("disabled skip button = %#v, want disabled with no actions", disabledSkip)
 	}
@@ -1688,9 +1689,9 @@ func TestOnboardingHeaderShowsSkipSetupBeforeFinish(t *testing.T) {
 	lastProps := props
 	lastProps.ActiveStep = len(steps) - 1
 	lastHeader := onboardingHeader(lastProps).(woxwidget.Container)
-	lastTrailing, ok := lastHeader.Child.(woxwidget.Flex).Children[1].(woxwidget.Semantics)
+	lastTrailing, ok := lastHeader.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Semantics)
 	if !ok || lastTrailing.AutomationID != "onboarding-language" {
-		t.Fatalf("last step header trailing = %#v, want language dropdown without skip button", lastHeader.Child.(woxwidget.Flex).Children[1])
+		t.Fatalf("last step header trailing = %#v, want language dropdown without skip button", lastHeader.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1])
 	}
 }
 
@@ -1722,8 +1723,8 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 	}
 
 	page := onboardingPage(props, OnboardingStep{ID: "queryConcept", Title: "How Wox queries work"}, 660).(woxwidget.Container)
-	content := page.Child.(woxwidget.Align).Child.(woxwidget.Flex)
-	visual := content.Children[len(content.Children)-1].(woxwidget.Align).Child.(woxwidget.Flex)
+	content := page.Child.(woxwidget.Flex)
+	visual := content.Children[len(content.Children)-1].(woxwidget.Flex)
 	if len(visual.Children) != 2 {
 		t.Fatalf("queryConcept visual children = %d, want anatomy breakdown and examples card", len(visual.Children))
 	}
@@ -1830,5 +1831,87 @@ func TestOnboardingQueryExampleRowCenters(t *testing.T) {
 			}
 		}
 		host.Dispose()
+	}
+}
+
+// Keep both navigation bars stationary while tabbing through a page taller than its viewport.
+func TestOnboardingScrollKeepsActionsVisible(t *testing.T) {
+	props := OnboardingProps{
+		Width: 800, Height: 480, ReducedMotion: true, ActiveStep: 1,
+		Steps: []OnboardingStep{{ID: StepWelcome, Title: "Welcome"}, {ID: StepQueryConcept, Title: "了解 Wox 的查询结构"}, {ID: StepFinish, Title: "Finish"}},
+		Labels: map[string]string{
+			"title": "Set up Wox", "language": "Language", "skipOnboarding": "Skip setup", "next": "Continue", "back": "Back",
+			"queryConcept.body": strings.Repeat("A longer translated description. ", 12), "queryConcept.try": "试一试",
+		},
+		Language: "English", OnSkipOnboarding: func() {}, OnTryQuery: func(string) {}, OnNext: func() {}, OnBack: func() {},
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(props) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	frame := func() {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 1.5})
+	}
+	bounds := func(key woxwidget.Key) woxui.Rect {
+		t.Helper()
+		rect, ok := host.BoundsForKey(key)
+		if !ok {
+			t.Fatalf("missing %s", key)
+		}
+		return rect
+	}
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		props.Theme.DensityScale = density
+		props.ActiveStep = 0
+		frame()
+		props.ActiveStep = 1
+		frame()
+		frame()
+		language, next := bounds("onboarding-language"), bounds("onboarding-next")
+		for _, key := range []woxwidget.Key{"onboarding-language", "onboarding-skip-setup", "onboarding-try-global", "onboarding-back", "onboarding-next", "onboarding-step-queryConcept"} {
+			if got, want := bounds(key).Height, props.Theme.Scaled(woxcomponent.SettingsControlHeight); got != want {
+				t.Errorf("%s height at %.1f = %v, want %v", key, density, got, want)
+			}
+		}
+		before := bounds("onboarding-try-command")
+		if !host.FocusAutomationID("onboarding-try-trigger") || !host.Key(woxui.KeyEvent{Key: woxui.KeyTab, Down: true}) {
+			t.Fatal("Tab should focus the final example")
+		}
+		frame()
+		after := bounds("onboarding-try-command")
+		if after.Y >= before.Y || after.Y+after.Height > props.Height-props.Theme.Scaled(OnboardingFooterHeight)+0.5 || !host.HasFocus("onboarding-try-command") {
+			t.Fatalf("density %v, focused example did not scroll into view: %+v -> %+v", density, before, after)
+		}
+		if bounds("onboarding-next") != next || bounds("onboarding-language") != language {
+			t.Fatal("scrolling moved the fixed controls")
+		}
+	}
+}
+
+// A long skip label used to cover the final progress targets on the import page.
+func TestOnboardingNarrowMigrationFooter(t *testing.T) {
+	props := OnboardingProps{
+		Width: 760, Height: 680, ActiveStep: 2, ReducedMotion: true, Theme: woxcomponent.ControlTheme{DensityScale: 1.2},
+		NextLabel: "Импорт", SkipLabel: "Не импортировать", OnSkip: func() {}, OnNext: func() {}, OnBack: func() {},
+		Labels: map[string]string{"title": "Wox", "language": "Language", "back": "Назад"},
+	}
+	for _, id := range []OnboardingStepID{StepWelcome, StepPermissions, StepMigrate, StepMainHotkey, StepQueryConcept, StepQueryHotkeys, StepTheme, StepPlugins, StepFinish} {
+		props.Steps = append(props.Steps, OnboardingStep{ID: id, Title: string(id)})
+	}
+	selected := -1
+	props.OnStep = func(index int) { selected = index }
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(props) })
+	defer host.Dispose()
+	host.AttachServices(actionSearchHostServices{})
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 2})
+	last, hasLast := host.BoundsForKey("onboarding-step-finish")
+	skip, hasSkip := host.BoundsForKey("onboarding-skip")
+	if !hasLast || !hasSkip || last.X+last.Width > skip.X || last.Width <= 0 {
+		t.Fatalf("last step %+v must remain clear of Skip %+v", last, skip)
+	}
+	point := woxui.Point{X: last.X + last.Width/2, Y: last.Y + last.Height/2}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+	if selected != len(props.Steps)-1 {
+		t.Fatalf("click on the last step selected %d", selected)
 	}
 }

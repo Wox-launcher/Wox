@@ -6,7 +6,7 @@
 #   "MinWoxVersion": "{{.MinWoxVersion}}",
 #   "Runtime": "{{.Runtime}}",
 #   "Description": "{{.Description}}",
-#   "Icon": "svg:<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'><rect width='48' height='48' rx='12' fill='#2563eb'/><path d='M14 11h14l7 7v19H14z' fill='#eff6ff'/><path d='M28 11v7h7' fill='#bfdbfe'/><path d='M19 24h11M19 29h11M19 34h7' fill='none' stroke='#2563eb' stroke-width='2.5' stroke-linecap='round'/></svg>",
+#   "Icon": "svg:<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='#3165DC'/><path fill='#FFFFFF' d='M12 13h6v-1a4 4 0 0 1 8 0v1h6q3 0 3 3v6h1a4 4 0 0 1 0 8h-1v6q0 3-3 3h-6v-1a4 4 0 0 0-8 0v1h-6q-3 0-3-3v-6h1a4 4 0 0 0 0-8H9v-6q0-3 3-3Z'/></svg>",
 #   "TriggerKeywords": {{.TriggerKeywordsJSON}},
 #   "SupportedOS": ["Windows", "Linux", "Macos"]
 # }
@@ -27,12 +27,7 @@ relative image paths. Use a packaged .wox SDK plugin for those.
 from wox_plugin import Context, PluginInitParams, Query, QueryResponse, Result, WoxImage
 
 RESULT_ICON = WoxImage.new_svg(
-    "<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'>"
-    "<rect width='48' height='48' rx='12' fill='#2563eb'/>"
-    "<path d='M14 11h14l7 7v19H14z' fill='#eff6ff'/>"
-    "<path d='M28 11v7h7' fill='#bfdbfe'/>"
-    "<path d='M19 24h11M19 29h11M19 34h7' fill='none' stroke='#2563eb' stroke-width='2.5' stroke-linecap='round'/>"
-    "</svg>"
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='11' fill='#3165DC'/><path fill='#FFFFFF' d='M12 13h6v-1a4 4 0 0 1 8 0v1h6q3 0 3 3v6h1a4 4 0 0 1 0 8h-1v6q0 3-3 3h-6v-1a4 4 0 0 0-8 0v1h-6q-3 0-3-3v-6h1a4 4 0 0 0 0-8H9v-6q0-3 3-3Z'/></svg>"
 )
 
 

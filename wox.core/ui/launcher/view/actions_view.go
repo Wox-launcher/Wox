@@ -80,36 +80,18 @@ func ActionItemHeight(item ActionItem) float32 {
 	}
 }
 
-// ActionPanelListHeight sizes the visible action list, counting at most MaxVisibleActions rows.
+// ActionPanelListHeight keeps headers and dividers inside the same viewport
+// as plain actions so grouping cannot enlarge the launcher window.
 func ActionPanelListHeight(items []ActionItem) float32 {
-	if len(items) == 0 {
-		return ActionRowHeight
-	}
-	visibleActions := 0
-	height := float32(0)
+	const limit = MaxVisibleActions * ActionRowHeight
+	var height float32
 	for _, item := range items {
-		if item.Kind == ActionItemKindSeparator {
-			if visibleActions > 0 && visibleActions < MaxVisibleActions {
-				height += ActionGroupDividerHeight
-			}
-			continue
+		height += ActionItemHeight(item)
+		if height >= limit {
+			return limit
 		}
-		if item.Kind == ActionItemKindGroupHeader {
-			if visibleActions < MaxVisibleActions {
-				height += ActionGroupHeaderHeight
-			}
-			continue
-		}
-		if visibleActions >= MaxVisibleActions {
-			break
-		}
-		height += ActionRowHeight
-		visibleActions++
 	}
-	if visibleActions == 0 {
-		return ActionRowHeight
-	}
-	return height
+	return max(float32(ActionRowHeight), height)
 }
 
 // ActionsProps contains the action panel state and callbacks.
@@ -134,20 +116,18 @@ type ActionsProps struct {
 	HeaderLabel       string
 	NoMatchesLabel    string
 	FilterHint        string
-	// ListHeightLimit is the unfiltered list budget; zero leaves sizing unconstrained.
-	ListHeightLimit float32
-	Items           []ActionItem
-	Selected        int
-	Filter          string
-	OnSelect        func(int)                 `boundary:"stable"`
-	OnActivate      func()                    `boundary:"stable"`
-	OnFilterChanged func(string)              `boundary:"stable"`
-	OnFilterKey     func(woxui.KeyEvent) bool `boundary:"stable"`
+	Items             []ActionItem
+	Selected          int
+	Filter            string
+	OnSelect          func(int)                 `boundary:"stable"`
+	OnActivate        func()                    `boundary:"stable"`
+	OnFilterChanged   func(string)              `boundary:"stable"`
+	OnFilterKey       func(woxui.KeyEvent) bool `boundary:"stable"`
 }
 
 // Equal compares every render dependency for the floating action panel.
 func (p ActionsProps) Equal(other ActionsProps) bool {
-	if p.ListHeightLimit != other.ListHeightLimit || p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryText != other.ActionQueryText || p.ResultTail != other.ResultTail || p.SelectedTail != other.SelectedTail || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.FilterHint != other.FilterHint || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
+	if p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryText != other.ActionQueryText || p.ResultTail != other.ResultTail || p.SelectedTail != other.SelectedTail || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.FilterHint != other.FilterHint || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
 		return false
 	}
 	for index := range p.Items {
@@ -233,11 +213,6 @@ func actionPanelGeometry(props ActionsProps) (panelWidth, innerWidth, panelHeigh
 	panelWidth = ActionPanelWidth(props.ActionPadding, props.WindowWidth)
 	innerWidth = max(float32(0), panelWidth-props.ActionPadding.Left-props.ActionPadding.Right)
 	listHeight = ActionPanelListHeight(props.Items)
-	// Filtering can bring a divider above the fold without adding actions.
-	// Keep that extra chrome inside the original scroll budget.
-	if props.ListHeightLimit > 0 {
-		listHeight = min(listHeight, props.ListHeightLimit)
-	}
 	panelHeight = ActionPanelBaseHeight(props.ActionPadding) + listHeight
 	bottomOffset := props.BottomOffset
 	if bottomOffset <= 0 {

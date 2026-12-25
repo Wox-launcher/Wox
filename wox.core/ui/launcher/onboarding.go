@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wox/common"
+	"wox/common/icons"
 	"wox/i18n"
 	"wox/plugin/thirdparty/migrate"
 	"wox/setting"
@@ -521,8 +522,12 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	if c.finishing || c.migration.mainHotkeyPending {
 		nextDisabled = true
 	}
+	var calculatorIcon *woxui.Image
+	if step.ID == launcherview.StepWelcome {
+		calculatorIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginCalculator)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
-		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource),
+		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource), CalculatorIcon: calculatorIcon,
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
 		Steps: steps, ActiveStep: active, ReducedMotion: c.reducedMotion, Labels: labels, Language: language,
 		GlanceEnabled: snapshot.general.Data.EnableGlance, GlanceLabel: glanceLabel, GlanceValue: glanceValue, GlanceIcon: glanceIcon,
@@ -620,10 +625,7 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"queryHotkeys.text":                  c.language.translate("i18n:onboarding_copied_text"),
 		"finish.clipboard":                   c.language.translate("i18n:onboarding_finish_summary_clipboard"),
 		"welcome.body":                       c.language.translate("i18n:onboarding_welcome_description"),
-		"welcome.apps":                       c.language.translate("i18n:onboarding_welcome_apps"),
-		"welcome.files":                      c.language.translate("i18n:onboarding_welcome_files"),
-		"welcome.plugins":                    c.language.translate("i18n:onboarding_welcome_plugins"),
-		"welcome.ai":                         c.language.translate("i18n:onboarding_welcome_ai"),
+		"welcome.copy":                       c.language.translate("i18n:plugin_calculator_copy_result_with_thousands_separator"),
 		"welcome.hint":                       c.language.translate("i18n:onboarding_welcome_hint"),
 		"permissions.body":                   c.language.translate("i18n:onboarding_permissions_description"),
 		"mainHotkey.body":                    c.language.translate("i18n:onboarding_main_hotkey_description"),

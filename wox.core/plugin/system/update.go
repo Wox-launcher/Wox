@@ -17,7 +17,7 @@ import (
 	"wox/util/shell"
 )
 
-var updateIcon = icons.Get(icons.ActionUpdate)
+var updateIcon = icons.Get(icons.PluginUpdate)
 
 func init() {
 	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &UpdatePlugin{})

@@ -1801,7 +1801,7 @@ func resolveFileSearchResultIcon(ctx context.Context, result filesearch.SearchRe
 		if shouldResolveFileSearchMacAppBundleIcon(result.Path) {
 			return common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(result.Path), common.ResultListIconSize)
 		}
-		return icons.Get(icons.PluginFolder)
+		return icons.Get(icons.ResultFolder)
 	}
 
 	extension := strings.ToLower(strings.TrimSpace(filepath.Ext(result.Path)))

@@ -5,6 +5,8 @@ import "wox/common"
 var successCheck = common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#21BF4B"/><path fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6" d="m7 12.3 3.1 3.1L17.2 8.3"/></svg>`)
 
 var defaultMiscIcons = map[string]common.WoxImage{
+	ResultFile:   common.NewWoxImageSvg(`<svg t="1715182653592" class="icon" viewBox="0 0 1024 1024" version="1.1" xmlns="http://www.w3.org/2000/svg" p-id="7787" width="200" height="200"><path d="M0 0m102.4 0l819.2 0q102.4 0 102.4 102.4l0 819.2q0 102.4-102.4 102.4l-819.2 0q-102.4 0-102.4-102.4l0-819.2q0-102.4 102.4-102.4Z" fill="#8A73F2" p-id="7788"></path><path d="M767.36 776.7552c0 16.9472-8.5248 29.6448-21.2992 29.6448H307.1744c-12.8 0-25.5744-12.6976-25.5744-29.6448V247.2448c0-16.9472 8.5248-29.6448 21.2992-29.6448h235.8784l227.072 215.2448 1.5104 343.9104z" fill="#EEF0FF" p-id="7789"></path><path d="M766.5664 432.896h-194.2784c-20.8128 0-34.688-20.8128-34.688-48.6144V217.6l228.9664 215.296z" fill="#CDC7FB" p-id="7790"></path></svg>`),
+	ResultFolder: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24"><path fill="#F4B400" d="M10 4l2 2h6a2 2 0 0 1 2 2v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z"/><path fill="#FFE082" d="M3 9h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`),
 	ResultMultipleFiles: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
 <defs>
 <linearGradient id="sheet" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#E1E8F4"/></linearGradient>

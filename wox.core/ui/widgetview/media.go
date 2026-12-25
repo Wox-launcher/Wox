@@ -42,7 +42,7 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 		}
 	}
 	if artwork == nil {
-		var glyph widget.Widget = component.IconGlyph(icons.PluginMediaPlayer, coverSize/2, t.TextSecondary)
+		var glyph widget.Widget = component.IconGlyph(icons.ControlMusicNote, coverSize/2, t.TextSecondary)
 		if p.Declaration.Icon != "" && p.Image != nil {
 			glyph = widget.Image{Source: p.Image(p.Declaration.Icon, coverSize/2), Width: coverSize / 2, Height: coverSize / 2, Fit: widget.ImageFitContain}
 		}

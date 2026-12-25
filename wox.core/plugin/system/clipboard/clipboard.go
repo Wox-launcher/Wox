@@ -1525,7 +1525,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 
 func (c *ClipboardPlugin) resolveClipboardFileRecordIcon(filePaths []string) common.WoxImage {
 	if len(filePaths) == 0 {
-		return icons.Get(icons.PluginFile)
+		return icons.Get(icons.ResultFile)
 	}
 
 	if len(filePaths) > 1 {
@@ -1534,10 +1534,10 @@ func (c *ClipboardPlugin) resolveClipboardFileRecordIcon(filePaths []string) com
 
 	singlePath := strings.TrimSpace(filePaths[0])
 	if singlePath == "" {
-		return icons.Get(icons.PluginFile)
+		return icons.Get(icons.ResultFile)
 	}
 	if util.IsDirExists(singlePath) {
-		return icons.Get(icons.PluginFolder)
+		return icons.Get(icons.ResultFolder)
 	}
 
 	return common.NewWoxImageFileIcon(singlePath)

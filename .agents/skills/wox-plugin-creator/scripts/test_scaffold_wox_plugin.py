@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -9,6 +10,79 @@ import scaffold_wox_plugin as scaffold
 
 
 class ScaffoldWoxPluginTest(unittest.TestCase):
+    def scaffold_weather(self, runtime: str, target: Path) -> None:
+        argv = [
+            "scaffold_wox_plugin.py",
+            "--type",
+            runtime,
+            "--output-dir",
+            str(target),
+            "--name",
+            "Weather",
+            "--trigger-keywords",
+            "weather",
+        ]
+        with mock.patch.object(sys, "argv", argv):
+            scaffold.main()
+
+    def assert_package_logo(self, root: Path, manifest: dict) -> None:
+        self.assertEqual(manifest["Icon"], "relative:images/app.svg")
+        logo = root / manifest["Icon"].removeprefix("relative:")
+        self.assertEqual(logo.read_bytes(), scaffold.STARTER_LOGO.read_bytes())
+
+    def test_starter_logo_has_fixed_color_vector_tile(self) -> None:
+        svg = ET.parse(scaffold.STARTER_LOGO).getroot()
+        self.assertEqual(svg.get("viewBox"), "0 0 48 48")
+        tile = svg[0]
+        self.assertEqual(tile.tag, "{http://www.w3.org/2000/svg}rect")
+        self.assertEqual((tile.get("x", "0"), tile.get("y", "0")), ("0", "0"))
+        self.assertEqual(
+            (tile.get("width"), tile.get("height"), tile.get("rx")), ("48", "48", "11")
+        )
+        self.assertGreater(len(svg), 1)
+        self.assertIsNone(svg.find(".//{*}image"))
+        markup = ET.tostring(svg, encoding="unicode")
+        self.assertNotIn("var(", markup)
+        self.assertNotIn("currentColor", markup)
+
+    def test_cloned_package_uses_bundled_logo(self) -> None:
+        def clone(cmd: list[str]) -> None:
+            root = Path(cmd[-1])
+            (root / "images").mkdir(parents=True)
+            (root / "images" / "app.svg").write_text("<svg/>", encoding="utf-8")
+            # The Python template contains an unquoted array placeholder before rendering.
+            (root / "plugin.json").write_text(
+                '{"Name":"{{.Name}}","Icon":"relative:images/app.svg",'
+                '"TriggerKeywords":{{.TriggerKeywordsJSON}}}',
+                encoding="utf-8",
+            )
+
+        for runtime in ("nodejs", "python"):
+            with self.subTest(runtime=runtime), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / "Plugin"
+                with mock.patch.object(scaffold, "run", clone):
+                    self.scaffold_weather(runtime, root)
+                manifest = json.loads(
+                    (root / "plugin.json").read_text(encoding="utf-8")
+                )
+                self.assertEqual(manifest["Name"], "Weather")
+                self.assert_package_logo(root, manifest)
+
+    def test_remote_single_file_logo_update_preserves_content_icon(self) -> None:
+        template = (
+            '// {\n//   "Icon": "emoji:🧩"\n// }\nconst item = {"Icon": "emoji:📁"}\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = Path(tmp) / "Weather.js"
+            with mock.patch.object(
+                scaffold, "fetch_single_file_template", return_value=template
+            ):
+                self.scaffold_weather("singlefile-nodejs", entry)
+            lines = entry.read_text(encoding="utf-8").splitlines()
+            manifest = json.loads("\n".join(line[2:] for line in lines[:3]))
+            self.assertTrue(manifest["Icon"].startswith("svg:<svg"))
+            self.assertEqual(lines[3], 'const item = {"Icon": "emoji:📁"}')
+
     def test_scaffold_wasm_plugin_creates_expected_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "MyWasmPlugin"
@@ -32,6 +106,7 @@ class ScaffoldWoxPluginTest(unittest.TestCase):
             self.assertEqual(manifest["MinWoxVersion"], scaffold.WASM_MIN_WOX_VERSION)
             self.assertEqual(manifest["TriggerKeywords"], ["mw", "wasm"])
             self.assertEqual(manifest["SupportedOS"], ["Windows", "Darwin", "Linux"])
+            self.assert_package_logo(out, manifest)
 
             cargo_toml = (out / "Cargo.toml").read_text(encoding="utf-8")
             self.assertIn('wox-plugin = "0.1.12"', cargo_toml)
@@ -177,6 +252,13 @@ class ScaffoldWoxPluginTest(unittest.TestCase):
                     self.assertEqual(manifest["Description"], description)
                     self.assertEqual(manifest["Author"], author)
                     self.assertEqual(manifest["TriggerKeywords"], ["sp"])
+                    self.assertTrue(manifest["Icon"].startswith("svg:<svg"))
+                    markup = manifest["Icon"].removeprefix("svg:")
+                    expected = scaffold.STARTER_LOGO.read_text(encoding="utf-8")
+                    self.assertEqual(
+                        ET.canonicalize(markup, strip_text=True),
+                        ET.canonicalize(expected, strip_text=True),
+                    )
                     if ext == "py":
                         compile(source, str(out), "exec")
                     else:

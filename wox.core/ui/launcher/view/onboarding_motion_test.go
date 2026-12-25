@@ -20,10 +20,10 @@ func TestOnboardingEntrancePlayback(t *testing.T) {
 				t.Fatal("expected finite playback keyed only by step")
 			}
 			children := func(page woxwidget.Widget) []woxwidget.Widget {
-				return page.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex).Children
+				return page.(woxwidget.Container).Child.(woxwidget.Flex).Children
 			}
 			opening := children(timeline.Builder(50 * time.Millisecond))
-			if opening[1].(woxwidget.Opacity).Value <= 0 || opening[3].(woxwidget.Opacity).Value != 0 || opening[4].(woxwidget.Opacity).Value != 0 {
+			if opening[1].(woxwidget.Opacity).Value <= 0 || opening[3].(woxwidget.Opacity).Value != 0 || opening[5].(woxwidget.Opacity).Value != 0 {
 				t.Fatal("title should lead the description and visual")
 			}
 			static := props
@@ -33,7 +33,7 @@ func TestOnboardingEntrancePlayback(t *testing.T) {
 				if settled[1].(woxwidget.TextBlock).Value != step.Title {
 					t.Fatal("settled page should show the latest title")
 				}
-				if _, ok := settled[4].(woxwidget.Align); !ok {
+				if _, animated := settled[5].(woxwidget.Opacity); animated {
 					t.Fatal("settled visual should have no entrance wrapper")
 				}
 			}
@@ -45,7 +45,7 @@ func TestOnboardingFinishSequence(t *testing.T) {
 	props := OnboardingProps{Labels: map[string]string{"finish.query": "设置"}, GlanceEnabled: true, motion: &onboardingMotion{elapsedMS: 500}}
 	visual := onboardingFinishVisual(props, 640, props.Theme.Focus).(woxwidget.Flex)
 	stage := visual.Children[0].(woxwidget.Stack)
-	query := stage.Children[2].Child.(woxwidget.Align).Child.(woxwidget.Stack)
+	query := stage.Children[1].Child.(woxwidget.Align).Child.(woxwidget.Stack)
 	text := query.Children[1].Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Text)
 	if text.Value != "设" {
 		t.Fatalf("partially typed query = %q", text.Value)

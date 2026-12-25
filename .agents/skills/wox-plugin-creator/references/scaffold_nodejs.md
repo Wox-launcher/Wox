@@ -10,7 +10,7 @@ git clone https://github.com/Wox-launcher/Wox.Plugin.Template.Nodejs my-plugin
 
 Before editing a new project, run `make init` in the project root when initialization has not been done yet.
 
-Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic.
+Then follow the template README, update `plugin.json` fields (ID, Name, Description, TriggerKeywords), and implement your plugin logic. Replace the placeholder with a [plugin-specific SVG](plugin_logo_design.md) at `images/app.svg`. Check that the manifest references `relative:images/app.svg` and the build copies it into `dist/images/`.
 
 For an Action Panel integration, publish typed payloads in `query` or register a consumer in `init`. [SDK example](sdk_nodejs.md#cross-plugin-result-actions)
 

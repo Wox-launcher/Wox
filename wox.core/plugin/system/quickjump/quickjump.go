@@ -484,7 +484,7 @@ func (c *QuickJumpPlugin) buildDirectoryEntryResult(ctx context.Context, query p
 	// when their rows become visible, including custom icons on macOS app bundles.
 	var icon common.WoxImage
 	if isDir && !(util.IsMacOS() && strings.EqualFold(filepath.Ext(title), ".app")) {
-		icon = icons.Get(icons.PluginFolder)
+		icon = icons.Get(icons.ResultFolder)
 	} else {
 		icon = common.NewWoxImageLazyLoadCandidate(common.NewWoxImageFileIcon(fullPath), common.ResultListIconSize)
 	}

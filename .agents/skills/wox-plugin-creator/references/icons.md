@@ -2,7 +2,7 @@
 
 ## Result and action identity
 
-- Give the plugin a distinct [metadata logo](plugin_logo_design.md). Reserve image generation and the rounded-square mask for that logo.
+- Use a fixed-color, rounded 48 × 48 SVG tile for the [metadata logo](plugin_logo_design.md). Keep its brand colors in both themes.
 - A result icon identifies the item. Use a brand mark, product artwork or a colorful SVG where appropriate. Single-file plugins can use inline SVG, base64, emoji or a URL for result identity.
 - The **left** icon in the Action Panel shows what the action does. Use a monochrome outline SVG. Keep logos, emoji, colored tiles and photographs out of this column.
 - For [cross-plugin actions](result_actions.md#action-panel-behavior), the consumer sets the leading verb on its descriptor. Wox adds the consumer logo at the **right**. For “Save to Notes”, use a pencil or add glyph on the left and let Wox supply the Notes logo once. The plugin publishing the text has no icon to set for that action.

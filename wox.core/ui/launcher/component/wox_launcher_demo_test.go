@@ -333,6 +333,31 @@ func TestWoxLauncherDemoKeepsQueryPartsAdjacent(t *testing.T) {
 	}
 }
 
+// The growing result must not paint through a transparent toolbar.
+func TestDemoTransparentToolbarDuringReveal(t *testing.T) {
+	for _, background := range []woxui.Color{{A: 255}, {R: 255, G: 255, B: 255, A: 255}} {
+		props := LauncherDemoProps{
+			Width: 520, Height: 192, Opacity: 1, ShowQuery: true, ShowToolbar: true, TransparentToolbar: true,
+			Theme:       Theme{Background: background, ToolbarBackground: woxui.Color{R: 255, A: 255}, ToolbarBorderWidth: 1},
+			FadeResults: true, ResultsOpacity: .5, Results: []LauncherDemoResult{{Title: "2", Selected: true}},
+		}
+		demo := LauncherDemoWindow(props)
+		children := demo.Child.(woxwidget.Stack).Children
+		row, toolbar := children[len(children)-3], children[len(children)-2]
+		clip := row.Child.(woxwidget.Clip)
+		if clip.Height <= 0 || row.Top+clip.Height != toolbar.Top {
+			t.Fatal("revealed result should stop at the toolbar")
+		}
+		actions := toolbar.Child.(woxwidget.Container)
+		if actions.Floating || actions.Color.A != 0 || actions.Surface != nil || actions.Height+toolbar.Top != demo.Height {
+			t.Fatal("transparent toolbar should leave the window background visible")
+		}
+		if len(actions.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children) != 4 {
+			t.Fatal("both action labels and shortcuts should remain visible")
+		}
+	}
+}
+
 func TestWoxLauncherDemoCollapsesFadedResults(t *testing.T) {
 	results := []LauncherDemoResult{{Title: "One"}, {Title: "Two"}, {Title: "Three"}}
 	hidden := WoxLauncherDemo(LauncherDemoProps{
@@ -592,5 +617,27 @@ func TestDemoCornerLocatorKeepsContentAndUsesUnfilledPainter(t *testing.T) {
 			t.Fatal("corner locator must not use a filled rectangle")
 		}
 		painter.Paint(&woxui.DisplayList{}, woxui.Rect{X: 10, Y: 20, Width: 100, Height: 40})
+	}
+}
+
+// Real artwork follows the row fade without inheriting the placeholder background or tint.
+func TestLauncherDemoResultArtwork(t *testing.T) {
+	source := &woxui.Image{Width: 56, Height: 56}
+	result := LauncherDemoResult{Icon: source, Glyph: "=", GlyphColor: woxui.Color{R: 255, A: 255}}
+	icon := func(alpha uint8) woxwidget.Widget {
+		row := demoResultRow(LauncherDemoProps{}, result, 400, 56, alpha).(woxwidget.Container)
+		return row.Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child
+	}
+	image := icon(255).(woxwidget.Image)
+	if image.Source != source || image.Width != 28 || image.Height != 28 || image.Fit != woxwidget.ImageFitContain {
+		t.Fatalf("unexpected demo icon: %+v", image)
+	}
+	fade := icon(128).(woxwidget.Opacity)
+	if fade.Value != float32(128)/255 || fade.Child.(woxwidget.Image).Source != source {
+		t.Fatal("the original icon must fade with the result")
+	}
+	result.Icon = nil
+	if _, ok := icon(255).(woxwidget.Container); !ok {
+		t.Fatal("glyph-only demos must retain their tinted background")
 	}
 }
