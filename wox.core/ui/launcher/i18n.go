@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"time"
+	"wox/i18n"
 )
 
 // reloadTranslations loads the active language table published by core.
@@ -13,6 +14,16 @@ func (a *App) reloadTranslations() error {
 	languageChanged, err := a.language.reload(ctx, a.services, a.sessionID)
 	if err != nil {
 		return err
+	}
+	if a.helper != nil {
+		// Native controls also translate through the process-local manager.
+		manager := i18n.GetI18nManager()
+		code := i18n.LangCode(a.language.activeCode())
+		if languageChanged || code != manager.GetCurrentLangCode() {
+			if err := manager.UpdateLang(ctx, code); err != nil {
+				return err
+			}
+		}
 	}
 	if languageChanged {
 		var reload, store bool

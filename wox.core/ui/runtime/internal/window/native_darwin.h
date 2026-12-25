@@ -98,6 +98,7 @@ int32_t wox_darwin_window_clear_clip(WoxDarwinWindow *window);
 int32_t wox_darwin_window_end_frame(WoxDarwinWindow *window, int32_t transactional);
 int32_t wox_darwin_window_take_frame_resource_stats(WoxDarwinWindow *window, WoxRendererResourceStats *out);
 int32_t wox_darwin_test_render_material(uint8_t *pixels, int32_t size, float scale, uint8_t background_alpha, int32_t mode);
+int32_t wox_darwin_test_overlay_clear(void);
 int32_t wox_darwin_test_idle_surface_trim(void);
 int32_t wox_darwin_test_fractional_damage(float scale, float x, float y);
 int32_t wox_darwin_test_cached_image_owns_pixels(void);

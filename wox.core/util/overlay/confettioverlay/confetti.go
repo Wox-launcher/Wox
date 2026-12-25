@@ -1,6 +1,7 @@
 package confettioverlay
 
 import (
+	"context"
 	"errors"
 	"math"
 	"math/rand"
@@ -35,6 +36,7 @@ var confettiRuntime = struct {
 }{}
 
 type confettiSession struct {
+	done    chan struct{}
 	started time.Time
 	surface *confettiSurface
 	timer   *time.Timer
@@ -64,29 +66,51 @@ type confettiParticle struct {
 
 // Show starts or restarts a passive confetti animation on the display under the mouse.
 func Show() error {
-	var showErr error
-	if err := woxui.Call(func() { showErr = showConfettiOnUI() }); err != nil {
-		return err
-	}
-	return showErr
+	_, err := show()
+	return err
 }
 
-// showConfettiOnUI reuses a running surface or creates one on the display under the mouse.
-func showConfettiOnUI() error {
-	manager := overlay.WindowManager()
-	if manager == nil {
-		return errors.New("confetti window manager is not initialized")
-	}
-	displays, err := screen.ListDisplays()
+// ShowAndWait keeps a worker alive until the animation window is closed, including any restarts.
+// Call it off the UI thread so the native event loop can keep drawing.
+func ShowAndWait(ctx context.Context) error {
+	session, err := show()
 	if err != nil {
 		return err
 	}
+	select {
+	case <-session.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Select the session on the UI thread so a restart cannot replace it between dispatch and return.
+func show() (*confettiSession, error) {
+	var session *confettiSession
+	var showErr error
+	if err := woxui.Call(func() { session, showErr = showConfettiOnUI() }); err != nil {
+		return nil, err
+	}
+	return session, showErr
+}
+
+// showConfettiOnUI reuses a running surface or creates one on the display under the mouse.
+func showConfettiOnUI() (*confettiSession, error) {
+	manager := overlay.WindowManager()
+	if manager == nil {
+		return nil, errors.New("confetti window manager is not initialized")
+	}
+	displays, err := screen.ListDisplays()
+	if err != nil {
+		return nil, err
+	}
 	if len(displays) == 0 {
-		return errors.New("no displays are available for confetti")
+		return nil, errors.New("no displays are available for confetti")
 	}
 	display, ok := confettiDisplayAtMouse(displays, screen.GetMouseScreen())
 	if !ok {
-		return errors.New("failed to find the display under the mouse")
+		return nil, errors.New("failed to find the display under the mouse")
 	}
 
 	confettiRuntime.Lock()
@@ -97,13 +121,13 @@ func showConfettiOnUI() error {
 	sessionID := confettiRuntime.nextID
 	confettiRuntime.Unlock()
 	if activeSession != nil {
-		return activeSession.restart(display)
+		return activeSession, activeSession.restart(display)
 	}
 
-	session := &confettiSession{started: time.Now()}
+	session := &confettiSession{started: time.Now(), done: make(chan struct{})}
 	size := confettiDisplaySize(display)
 	if size.Width <= 0 || size.Height <= 0 {
-		return errors.New("no usable displays are available for confetti")
+		return nil, errors.New("no usable displays are available for confetti")
 	}
 	surface := &confettiSurface{
 		width: size.Width, height: size.Height,
@@ -114,21 +138,21 @@ func showConfettiOnUI() error {
 		surface.draw(displayList, time.Since(session.started).Seconds())
 	}))
 	if openErr != nil {
-		return openErr
+		return nil, openErr
 	}
 	surface.managed = managed
 	surface.window = managed.Window()
 	if boundsErr := setConfettiDisplayBounds(surface.window, display); boundsErr != nil {
 		session.close()
-		return boundsErr
+		return nil, boundsErr
 	}
 	if passthroughErr := surface.window.SetPointerPassthrough(true); passthroughErr != nil {
 		session.close()
-		return passthroughErr
+		return nil, passthroughErr
 	}
 	if _, showErr := managed.Show(); showErr != nil {
 		session.close()
-		return showErr
+		return nil, showErr
 	}
 	_ = surface.window.RequestAnimationFrame()
 
@@ -136,7 +160,7 @@ func showConfettiOnUI() error {
 	confettiRuntime.session = session
 	confettiRuntime.Unlock()
 	session.resetTimer()
-	return nil
+	return session, nil
 }
 
 func confettiWindowID(sessionID uint64) string {
@@ -218,6 +242,7 @@ func (session *confettiSession) close() {
 	if session.surface != nil && session.surface.managed != nil {
 		_ = session.surface.managed.Close()
 	}
+	close(session.done)
 }
 
 // draw renders one frame and requests the next vsync while the animation is active.

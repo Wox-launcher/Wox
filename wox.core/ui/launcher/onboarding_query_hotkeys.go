@@ -224,7 +224,7 @@ func (c *onboardingController) saveOnboardingQueryHotkey(index int, hotkey strin
 	s.saving = true
 	s.error = ""
 	c.invalidateOnboardingWindow()
-	util.Go(c.lifecycleCtx, "save onboarding query hotkey", func() {
+	c.runSave(c.lifecycleCtx, "save onboarding query hotkey", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "QueryHotkeys", string(raw))
 		cancel()

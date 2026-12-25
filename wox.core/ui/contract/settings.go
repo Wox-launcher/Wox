@@ -256,8 +256,18 @@ type MacOSPermissionStatus struct {
 	FullDiskAccess string
 }
 
-// OnboardingSettingsServices exposes first-run permission state and actions.
+// OnboardingPlugin carries just the card data, without plugin settings or widget definitions.
+type OnboardingPlugin struct {
+	ID              string
+	Name            string
+	TriggerKeywords []string
+	Icon            common.WoxImage
+	IsInstalled     bool
+}
+
+// OnboardingSettingsServices exposes first-run recommendations, permission state and actions.
 type OnboardingSettingsServices interface {
+	OnboardingPlugins(ctx context.Context, sessionID string, ids []string, fetchIfMissing bool) ([]OnboardingPlugin, error)
 	MacOSPermissionStatus(ctx context.Context, sessionID string) (MacOSPermissionStatus, error)
 	OpenMacOSPermission(ctx context.Context, sessionID string, permissionType string) error
 }
@@ -455,6 +465,11 @@ type ThemeCatalogRevision struct {
 type ThemeCatalogSettingsServices interface {
 	ThemeCatalogRevision(catalog ThemeCatalog) ThemeCatalogRevision
 	Themes(ctx context.Context, sessionID string, catalog ThemeCatalog) ([]ThemeCatalogItem, error)
+}
+
+// ThemePreviewSettingsServices loads package artwork only for visible installed previews.
+type ThemePreviewSettingsServices interface {
+	InstalledThemePreview(ctx context.Context, sessionID, themeID string) common.Theme
 }
 
 // ThemeCurrentSettingsServices exposes the active platform-resolved theme.
@@ -679,6 +694,7 @@ type SettingsServices interface {
 	ModelManagementSettingsServices
 	ThemeCatalogSettingsServices
 	ThemeCurrentSettingsServices
+	ThemePreviewSettingsServices
 	ThemeOperationSettingsServices
 	PluginCatalogSettingsServices
 	PluginOperationSettingsServices

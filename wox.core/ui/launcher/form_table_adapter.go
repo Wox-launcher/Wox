@@ -174,7 +174,7 @@ func (c *formTableController) formTableFieldProps(fields formFieldsSnapshot, cal
 	}
 	viewRows := c.formTableViewRowsWithEntry(definition, visibleColumns, rows, entry, theme, callbacks.imageScale, true)
 	if isFileSearchRootsTable(callbacks.idPrefix, definition, c.selectedPluginID()) {
-		volumeRows := fileSearchServiceVolumeRows(visibleColumns, fileSearchIndexedVolumes(), c.language.translate("i18n:plugin_file_setting_service_volume_tooltip"))
+		volumeRows := fileSearchServiceVolumeRows(visibleColumns, c.fileSearchIndexedVolumes(), c.language.translate("i18n:plugin_file_setting_service_volume_tooltip"))
 		if len(volumeRows) > 0 {
 			viewRows = append(volumeRows, viewRows...)
 		}

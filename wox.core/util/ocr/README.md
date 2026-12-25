@@ -8,6 +8,8 @@ On macOS, Wox starts `--internal-helper vision-ocr` for each Apple Vision reques
 
 When `PaddleOCR v6 Small` is selected, Wox runs inference inside `--internal-helper paddle-ocr` and shuts the worker down after an idle timeout (or immediately when no consumer keeps it enabled), keeping ONNX Runtime and model weights out of the main launcher process.
 
+The worker uses an independent `internal/rpcprocess` session. Startup supplies the model and library directories once. Each serialized `recognize` call sends an image path and returns recognized lines, bounds and engine status. The parent closes a cancelled or disconnected session before reuse. The request timeout is 60 seconds and the idle timeout is 30 seconds. Disabling the last consumer releases the worker immediately after any ongoing inference.
+
 Each OCR consumer keeps its own `ocr_model` setting. The setting stores `system` or `paddle_ppocrv6_small`; model files themselves are shared.
 
 The local layout is:

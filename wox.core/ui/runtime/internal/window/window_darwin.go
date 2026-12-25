@@ -1562,6 +1562,10 @@ func testDarwinRenderLayerDropsTransitions() int32 {
 	return int32(C.wox_darwin_test_render_layer_drops_transitions())
 }
 
+func testDarwinOverlayClear() int32 {
+	return int32(C.wox_darwin_test_overlay_clear())
+}
+
 func testDarwinIdleSurfaceTrim() int32 {
 	return int32(C.wox_darwin_test_idle_surface_trim())
 }

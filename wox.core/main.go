@@ -473,6 +473,7 @@ func run() {
 	}
 	coreServices := ui.NewCoreServices()
 	embeddedGoUIApp = golauncher.New(util.IsDev(), coreServices)
+	embeddedGoUIApp.EnableManagementProcesses(coreServices)
 	overlay.SetWindowManager(embeddedGoUIApp.WindowManager())
 	themeProvider := func() common.Theme {
 		return ui.GetUIManager().GetCurrentTheme(context.Background())

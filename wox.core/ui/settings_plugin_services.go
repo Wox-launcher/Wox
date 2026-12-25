@@ -21,6 +21,56 @@ import (
 	"github.com/samber/lo"
 )
 
+// OnboardingPlugins resolves installed cards locally and only consults the store for missing ones.
+// The store normally has a platform-filtered catalog from startup. Avoid a second network fetch
+// and the full Settings conversion just to render a handful of recommendations.
+func (s *CoreServices) OnboardingPlugins(ctx context.Context, sessionID string, ids []string, fetchIfMissing bool) ([]contract.OnboardingPlugin, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	cards := make([]contract.OnboardingPlugin, 0, len(ids))
+	var manifests []plugin.StorePluginManifest
+	storeLoaded := false
+	offline := network.IsOffline()
+	for _, id := range ids {
+		if instance, ok := findPluginInstance(id); ok {
+			cards = append(cards, contract.OnboardingPlugin{
+				ID: id, Name: instance.GetName(ctx), TriggerKeywords: instance.ConfiguredTriggerKeywords(),
+				Icon: resolvePluginInstanceIcon(ctx, instance), IsInstalled: true,
+			})
+			continue
+		}
+		if offline {
+			continue
+		}
+		if !storeLoaded {
+			storeLoaded = true
+			store := plugin.GetStoreManager()
+			manifests = store.Search(ctx, "")
+			// Startup publishes the catalog through ReloadSettingPlugins. Only a direct visit
+			// with no cards should retry a missing catalog over the network.
+			if fetchIfMissing && len(manifests) == 0 {
+				manifests = store.GetStorePluginManifests(ctx)
+			}
+		}
+		for _, manifest := range manifests {
+			if manifest.Id != id {
+				continue
+			}
+			card := contract.OnboardingPlugin{ID: id, Name: manifest.GetName(ctx), TriggerKeywords: slices.Clone(manifest.TriggerKeywords)}
+			if manifest.IconEmoji != "" {
+				card.Icon = common.NewWoxImageEmoji(manifest.IconEmoji)
+			} else if manifest.IconUrl != "" {
+				card.Icon = common.NewWoxImageUrl(manifest.IconUrl)
+			}
+			cards = append(cards, card)
+			break
+		}
+	}
+	if offline && len(cards) == 0 {
+		return nil, network.ErrOffline
+	}
+	return cards, nil
+}
+
 // Plugins returns one plugin catalog without exposing the HTTP DTO boundary.
 func (s *CoreServices) Plugins(ctx context.Context, sessionID string, catalog contract.PluginCatalog) ([]contract.PluginCatalogItem, error) {
 	ctx = uiServiceContext(ctx, sessionID)
@@ -417,4 +467,35 @@ func (s *CoreServices) ControlPluginProcess(ctx context.Context, sessionID strin
 // SetPluginProcessOnDemand revokes persistent lifecycle grants so an external plugin exits when idle.
 func (s *CoreServices) SetPluginProcessOnDemand(ctx context.Context, sessionID string, pluginID string) error {
 	return plugin.GetPluginManager().SetProcessPermission(uiServiceContext(ctx, sessionID), pluginID, plugin.PermissionOnDemand, true)
+}
+
+// Read the live plugin's attached volumes so an excluded drive is never shown
+// as a locked, automatically indexed Settings row.
+func (*CoreServices) IndexedVolumes() []string {
+	manager := plugin.GetPluginManager()
+	if manager == nil {
+		return nil
+	}
+	instance := manager.GetPluginInstanceById(common.FileSearchPluginID)
+	if instance == nil {
+		return nil
+	}
+	if source, ok := instance.Plugin.(interface{ NativeVolumeRoots() []string }); ok {
+		return source.NativeVolumeRoots()
+	}
+	return nil
+}
+
+// InstalledPluginTools reads the current registrations, including dynamic tools.
+func (*CoreServices) InstalledPluginTools(ctx context.Context, pluginID string) []contract.PluginContribution {
+	listed := plugin.GetPluginManager().ListPluginTools(ctx, nil, plugin.ListPluginToolsOption{PluginId: pluginID})
+	tools := make([]contract.PluginContribution, 0, len(listed.Tools))
+	for _, item := range listed.Tools {
+		tools = append(tools, contract.PluginContribution{Name: item.Tool.Name, Description: item.Tool.Description})
+	}
+	return tools
+}
+
+func (*CoreServices) PluginDisplayName(ctx context.Context, id string) string {
+	return plugin.ResolvePluginDisplayName(ctx, id)
 }

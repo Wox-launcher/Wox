@@ -217,7 +217,14 @@ func (c *themeSettingsController) loadSettingsThemeEditor() error {
 	hash := sha256.Sum256(encoded)
 	return c.runOnUI("apply settings theme editor", func() {
 		c.SetThemeEditor(newThemeEditorState(fmt.Sprintf("settings-theme|%x", hash[:8]), raw))
-		c.ThemeEditor().surfaces = fromCoreTheme(theme).Surfaces
+		state := c.ThemeEditor()
+		state.surfaces = fromCoreTheme(theme).Surfaces
+		// Reuse a draft only when the saved theme still has the same content.
+		if draft := c.resumeDraft; draft != nil && draft.Key == state.key {
+			state.values = copyStringMap(draft.Values)
+			c.applySettingsThemeEditorDraft()
+		}
+		c.resumeDraft = nil
 		c.preloadThemeEditorModels()
 		c.preloadDemoWallpaper(true)
 		c.invalidateThemeEditorWindow()
@@ -299,6 +306,9 @@ func (c *themeSettingsController) applySettingsThemeEditorDraft() {
 	theme, err := themeEditorDraftTheme(state.raw, state.values, state.surfaces)
 	if err == nil {
 		c.applyTheme(theme)
+		if c.previewDraft != nil {
+			c.previewDraft(theme)
+		}
 	}
 }
 
@@ -475,7 +485,7 @@ func (c *themeSettingsController) saveThemeEditorDraft(name string, overwrite bo
 	c.restoreThemeEditorTextInput()
 	c.invalidateThemeEditorWindow()
 
-	util.Go(c.lifecycleCtx, "save theme editor draft", func() {
+	c.settings.runSave(c.lifecycleCtx, "save theme editor draft", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		encodedDraft, err := json.Marshal(draft)

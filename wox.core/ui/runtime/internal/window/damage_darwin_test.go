@@ -15,6 +15,13 @@ func TestDarwinFractionalDamagePreservesPixels(t *testing.T) {
 	}
 }
 
+// Unused overlay layers must stay unallocated without leaving stale embedded content visible.
+func TestDarwinOverlayClear(t *testing.T) {
+	if result := testDarwinOverlayClear(); result != 0 {
+		t.Fatalf("overlay clearing failed at native checkpoint %d", result)
+	}
+}
+
 // Idle trimming must preserve pending presentations and allow partial updates to resume.
 func TestDarwinIdleSurfaceTrim(t *testing.T) {
 	if result := testDarwinIdleSurfaceTrim(); result != 0 {

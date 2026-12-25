@@ -174,7 +174,7 @@ func (c *formTableController) addLocalSkill(state *formTableEditorState, path st
 	state.saving = true
 	c.settings.saving = true
 	c.closeFormTableEditor()
-	util.Go(c.lifecycleCtx, "save settings table after local skill add", func() {
+	c.settings.runSave(c.lifecycleCtx, "save settings table after local skill add", func() {
 		c.saveSettingsTable(state, key, value, previousValue)
 	})
 }

@@ -190,7 +190,7 @@ func (c *aiSettingsController) setAIBuiltinToolEnabled(name string, enabled bool
 	}
 	c.generalSettings().Update(func(d *settingsData) { d.AIDisabledBuiltinTools = next })
 	c.settings.invalidateSettingsWindow()
-	util.Go(c.lifecycleCtx, "save AI builtin tool enabled", func() {
+	c.settings.runSave(c.lifecycleCtx, "save AI builtin tool enabled", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "AIDisabledBuiltinTools", string(encoded))
 		cancel()

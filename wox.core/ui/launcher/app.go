@@ -22,6 +22,7 @@ import (
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
+	"wox/ui/settingsrpc"
 	woxwidget "wox/ui/widget"
 	"wox/ui/woxview"
 	wrappedui "wox/ui/wrapped"
@@ -462,6 +463,8 @@ type formValidatorValue struct {
 // App composes one launcher instance and coordinates cross-feature transitions.
 // Feature controllers own their state and receive only the capabilities they need.
 type App struct {
+	management      *managementWindows
+	helper          *managementChild
 	widgets         widgetState
 	desktopWidgets  *desktopwidget.Controller
 	wakeMetrics     launcherWakeMetrics
@@ -583,6 +586,9 @@ func (a *App) WindowManager() *woxui.WindowManager {
 // newApp builds isolated launcher state while sharing only process-wide window and message infrastructure.
 func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager, instances *appInstanceRegistry, primary *App, isPrimary bool, instanceName string, windowID woxui.WindowID) *App {
 	sessionID := newID()
+	if remote, ok := services.(*settingsrpc.Client); ok {
+		sessionID = remote.SessionID
+	}
 	lifecycleCtx, cancel := context.WithCancel(context.Background())
 	if windowID == "" {
 		windowID = woxui.WindowID("wox.instance." + sessionID)
@@ -680,7 +686,9 @@ func newApp(isDev bool, services contract.Services, windows *woxui.WindowManager
 				app.dismissOfflineIndicatorTooltip()
 				app.imageStore.retryErrors()
 			}
-			_ = app.window.Invalidate()
+			if app.window != nil {
+				_ = app.window.Invalidate()
+			}
 			app.settingsWindow.invalidateSettingsWindow()
 		})
 	}))
@@ -996,7 +1004,7 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.cancel(started)
 			return
 		}
-		a.onboarding.noteLauncherShownOnUI(source, a.querySession.query.QueryText)
+		a.noteTutorialLauncherShown(source, a.querySession.query.QueryText)
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()
 		a.scheduleHolidayDecorationOnShow()
@@ -1493,8 +1501,8 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 		a.applyRefinementsLocked(*refinements)
 	}
 	a.resultList.publishRows(queryID, results)
-	if a.visible && a.onboarding.open && common.ShowSource(a.show.ShowSource) == common.ShowSourceMainHotkey {
-		a.onboarding.noteSearchResults(a.querySession.query.QueryText, results)
+	if a.visible && common.ShowSource(a.show.ShowSource) == common.ShowSourceMainHotkey {
+		a.noteTutorialResults(a.querySession.query.QueryText, results)
 	}
 	a.querySession.queryComplete = complete
 	enterChatMode := layout != nil && layout.ChatMode
@@ -2333,7 +2341,11 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 				util.GetLogger().Warn(a.lifecycleCtx, "hide launcher failed: "+diagnostic.ErrorKind(err))
 				return
 			}
-			a.onboarding.refocusIfOpen()
+			if p := a.onboardingPeer(); p != nil {
+				_ = p.Notify(a.lifecycleCtx, "focus", true)
+			} else {
+				a.onboarding.refocusIfOpen()
+			}
 		})
 		return true
 	default:

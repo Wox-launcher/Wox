@@ -322,6 +322,9 @@ func activeSettingNavID(tab string, pluginsStore bool, themesMode string) string
 
 // openSettings creates or focuses the independent settings window at one platform-neutral route.
 func (a *App) openSettings(windowContext settingWindowContext) error {
+	if a.helper != nil && a.helper.task == OnboardingHelperTask {
+		return a.helper.peer.Notify(a.lifecycleCtx, "settings", windowContext)
+	}
 	wasOnboarding := false
 	var onboardingView *woxui.ManagedWindow
 	if err := a.runOnUI("leave onboarding for settings", func() {
@@ -338,11 +341,19 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 			return err
 		}
 	}
+	if a.management != nil {
+		if err := a.hideWindow(true); err != nil {
+			return err
+		}
+		return a.openManagementWindow(SettingsHelperTask, windowContext)
+	}
 	if err := a.reloadSettings(); err != nil {
 		return err
 	}
-	if err := a.hideWindow(true); err != nil {
-		return err
+	if a.helper == nil {
+		if err := a.hideWindow(true); err != nil {
+			return err
+		}
 	}
 	tab := settingTabForPath(windowContext.Path)
 	if tab == "debug" && !a.isDev {
@@ -687,6 +698,19 @@ func (a *App) reloadSettingsSnapshot() (uint64, error) {
 		homepageChanged := previous.ShowHomepageResults != data.ShowHomepageResults ||
 			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount
 		a.generalSettings.ApplyData(data)
+		if a.helper != nil {
+			if network.IsOffline() != data.EnableOfflineMode {
+				network.Default.SetOffline(data.EnableOfflineMode)
+				network.Notify()
+			}
+			if previous.HttpProxyEnabled != data.HttpProxyEnabled || previous.HttpProxyURL != data.HttpProxyURL {
+				proxy := ""
+				if data.HttpProxyEnabled {
+					proxy = data.HttpProxyURL
+				}
+				util.UpdateHTTPProxy(ctx, proxy)
+			}
+		}
 		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
 		a.generalSettings.languagePicker.setCatalog(languages)
@@ -1486,7 +1510,7 @@ func (c *generalSettingsController) startGeneralSettingSave(job string, item set
 	}
 	c.settings.pendingBuiltInText = nil
 	c.settings.beginSettingSave()
-	util.Go(c.lifecycleCtx, job, func() {
+	c.settings.runSave(c.lifecycleCtx, job, func() {
 		if leadingKey != "" {
 			if err := c.writeGeneralSetting(leadingKey, leadingValue); err != nil {
 				c.saveSettingFailed(leadingKey, err)

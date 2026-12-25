@@ -192,3 +192,35 @@ func TestWindowStateConcurrentNotifications(t *testing.T) {
 		t.Fatal("window state did not settle after all windows closed")
 	}
 }
+
+// A late disconnect must never stop a recording that the guide has taken over.
+func TestSettingsDisconnectReleasesOnlyItsRecorder(t *testing.T) {
+	var state windowState
+	state.setSettingsOpen(true)
+	state.setRecording(true)
+	if !state.setSettingsOpen(false) || state.recordingActive() || state.setSettingsOpen(false) {
+		t.Fatal("settings recorder should be released exactly once")
+	}
+	state.setSettingsOpen(true)
+	state.setOnboardingOpen(true)
+	state.setRecording(true)
+	if state.setSettingsOpen(false) || !state.recordingActive() {
+		t.Fatal("settings disconnect interrupted onboarding")
+	}
+}
+
+// A delayed exit from the guide must preserve a new Settings recording.
+func TestOnboardingDisconnectReleasesOnlyItsRecorder(t *testing.T) {
+	var state windowState
+	state.setOnboardingOpen(true)
+	state.setRecording(true)
+	if !state.setOnboardingOpen(false) || state.recordingActive() || state.setOnboardingOpen(false) {
+		t.Fatal("onboarding recorder should be released exactly once")
+	}
+	state.setOnboardingOpen(true)
+	state.setSettingsOpen(true)
+	state.setRecording(true)
+	if state.setOnboardingOpen(false) || !state.recordingActive() {
+		t.Fatal("onboarding disconnect interrupted settings")
+	}
+}

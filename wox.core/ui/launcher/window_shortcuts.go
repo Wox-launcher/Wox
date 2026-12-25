@@ -42,6 +42,10 @@ func (a *App) requestSettingsFromShortcut(pluginID string) {
 		a.primary.requestSettingsFromShortcut(pluginID)
 		return
 	}
+	if a.settingsPeer() != nil {
+		a.sendSettingsEvent("shortcut", pluginID)
+		return
+	}
 	if !a.settingsWindow.openingShortcut.CompareAndSwap(false, true) {
 		return
 	}

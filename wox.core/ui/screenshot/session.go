@@ -2,16 +2,15 @@ package screenshot
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"runtime"
 	"sync"
 
 	"wox/common"
+	"wox/internal/rpc"
+	"wox/internal/rpcprocess"
 	"wox/internal/selfexec"
 	woxui "wox/ui/runtime"
 	"wox/util"
@@ -25,51 +24,27 @@ import (
 
 const CaptureHelperTask selfexec.Task = "screenshot"
 
-type helperEventKind string
-
-const (
-	clipReady    helperEventKind = "clipboard_ready"
-	editorClosed helperEventKind = "editor_closed"
-	publishPNG   helperEventKind = "publish_png"
-	publishText  helperEventKind = "publish_text"
-	captureDone  helperEventKind = "completed"
-)
-
-type helperEvent struct {
-	Kind                 helperEventKind
+type captureCompletion struct {
 	Result               ScreenshotResult
 	Error                string
-	Text                 string
 	SceneSaved           bool
 	DisplayLayoutChanged bool
 }
 
-type helperCommand string
-
-const (
-	stopRecording      helperCommand = "stop_recording"
-	clipboardPublished helperCommand = "published"
-	clipboardFailed    helperCommand = "publish_failed"
-)
-
 type helperRequest struct {
 	ScreenshotOptions
-	LogLevel      string
-	EventHandle   uintptr
 	ClipboardPath string
 	HTTPProxyURL  string
 	OverlayTheme  common.Theme
 }
 
 type captureHelper struct {
-	cmd           *exec.Cmd
-	control       io.WriteCloser
-	events        io.ReadCloser
-	sendMu        sync.Mutex
+	process       *rpcprocess.Process
 	clipboardPath string
+	completed     chan captureCompletion
 }
 
-// Keep the control pipe open for repeat shortcuts and for detecting an exiting parent.
+// Only the foreground editor owns the repeat shortcut. Archives can finish concurrently.
 var activeHelper struct {
 	sync.Mutex
 	editor *captureHelper
@@ -87,28 +62,15 @@ func captureSession(options ScreenshotOptions) (ScreenshotResult, error) {
 	if child.clipboardPath != "" {
 		defer os.Remove(child.clipboardPath)
 	}
-	defer child.events.Close()
-	defer child.control.Close()
 	defer child.releaseEditor()
-	completion, readErr := receiveCaptureResult(child.events, options.OnClipboardReady, child.releaseEditor, func(event helperEvent) error {
-		var err error
-		if event.Kind == publishPNG && options.PublishClipboardPNG != nil {
-			err = options.PublishClipboardPNG(child.clipboardPath)
-		} else if event.Kind == publishText && options.PublishClipboardText != nil {
-			err = options.PublishClipboardText(event.Text)
-		} else {
-			err = errors.New("clipboard provider is unavailable")
-		}
-		if err != nil {
-			return child.send(clipboardFailed)
-		}
-		return child.send(clipboardPublished)
-	})
-	if readErr != nil {
-		_ = child.cmd.Process.Kill()
-	}
-	if err := errors.Join(readErr, child.cmd.Wait()); err != nil {
+	if err := child.process.Wait(); err != nil {
 		return ScreenshotResult{}, err
+	}
+	var completion captureCompletion
+	select {
+	case completion = <-child.completed:
+	default:
+		return ScreenshotResult{}, errors.New("screenshot helper exited without a result")
 	}
 	result, err := completion.captureResult()
 	if err != nil {
@@ -151,121 +113,81 @@ func (child *captureHelper) releaseEditor() {
 	}
 }
 
-// Shortcut commands and clipboard acknowledgments can arrive on different goroutines.
-func (child *captureHelper) send(command helperCommand) error {
-	child.sendMu.Lock()
-	defer child.sendMu.Unlock()
-	return json.NewEncoder(child.control).Encode(command)
-}
-
-// Serialize process creation while allowing a completed editor to finish its archive.
+// startCaptureHelper gives each archive its own RPC lifetime, independent of later captures.
 func startCaptureHelper(options ScreenshotOptions) (*captureHelper, error) {
 	activeHelper.Lock()
 	defer activeHelper.Unlock()
-	if activeHelper.editor != nil {
+	if current := activeHelper.editor; current != nil {
 		if options.AllowVideoRecording {
-			_ = activeHelper.editor.send(stopRecording)
+			_ = current.process.Peer.Notify(context.Background(), "stopRecording", true)
 		}
 		return nil, nil
 	}
-	cmd, err := selfexec.Command(context.Background(), CaptureHelperTask)
-	if err != nil {
-		return nil, err
-	}
-	control, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, err
-	}
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		control.Close()
-		return nil, err
-	}
-	// A dedicated descriptor keeps native diagnostics off the result channel.
-	eventHandle, err := inheritCaptureEvents(cmd, writer)
-	if err != nil {
-		reader.Close()
-		writer.Close()
-		control.Close()
-		return nil, err
-	}
-	var level string
-	cmd.Stderr, level = util.GetLogger().ChildLogOutput()
-	var clipboardPath string
+	child := &captureHelper{completed: make(chan captureCompletion, 1)}
 	if runtime.GOOS == "linux" {
 		// The parent owns the staging file even if the child is cancelled mid-publication.
-		file, e := os.CreateTemp("", "wox-capture-*.png")
-		if e != nil {
-			control.Close()
-			reader.Close()
-			writer.Close()
-			return nil, e
+		file, err := os.CreateTemp("", "wox-capture-*.png")
+		if err != nil {
+			return nil, err
 		}
-		clipboardPath = file.Name()
+		child.clipboardPath = file.Name()
 		file.Close()
 	}
-	err = cmd.Start()
-	writer.Close()
-	if err == nil {
-		err = json.NewEncoder(control).Encode(helperRequest{
-			ScreenshotOptions: options,
-			LogLevel:          level,
-			EventHandle:       eventHandle,
-			ClipboardPath:     clipboardPath,
-			HTTPProxyURL:      util.CurrentHTTPProxyURL(),
-			OverlayTheme:      overlay.CurrentTheme(),
-		})
-	}
+	process, err := rpcprocess.Start(context.Background(), rpcprocess.Spec{
+		Task: CaptureHelperTask,
+		Init: helperRequest{ScreenshotOptions: options, ClipboardPath: child.clipboardPath,
+			HTTPProxyURL: util.CurrentHTTPProxyURL(), OverlayTheme: overlay.CurrentTheme()},
+		Bind: func(p *rpc.Peer) { child.bindParent(p, options) },
+	})
 	if err != nil {
-		control.Close()
-		reader.Close()
-		if clipboardPath != "" {
-			os.Remove(clipboardPath)
-		}
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+		if child.clipboardPath != "" {
+			_ = os.Remove(child.clipboardPath)
 		}
 		return nil, err
 	}
-	activeHelper.editor = &captureHelper{cmd: cmd, control: control, events: reader, clipboardPath: clipboardPath}
-	return activeHelper.editor, nil
+	child.process = process
+	activeHelper.editor = child
+	return child, nil
 }
 
-// Clipboard publication precedes file persistence; preserve that ordering even on a later failure.
-func receiveCaptureResult(reader io.Reader, ready, editorDone func(), publish func(helperEvent) error) (helperEvent, error) {
-	decoder := json.NewDecoder(reader)
-	for {
-		var event helperEvent
-		if err := decoder.Decode(&event); err != nil {
-			return helperEvent{}, fmt.Errorf("read screenshot helper result: %w", err)
+// Acknowledged callbacks preserve clipboard and editor ordering even when the later archive fails.
+func (child *captureHelper) bindParent(p *rpc.Peer, options ScreenshotOptions) {
+	rpc.Bind(p, "clipboardReady", func(context.Context, bool) (any, error) {
+		if options.OnClipboardReady != nil {
+			options.OnClipboardReady()
 		}
-		switch event.Kind {
-		case publishPNG, publishText:
-			if publish == nil {
-				return helperEvent{}, errors.New("unexpected clipboard request")
-			}
-			if err := publish(event); err != nil {
-				return helperEvent{}, err
-			}
-		case clipReady:
-			if ready != nil {
-				ready()
-			}
-		case editorClosed:
-			if editorDone != nil {
-				editorDone()
-			}
-		case captureDone:
-			return event, nil
+		return nil, nil
+	})
+	rpc.Bind(p, "editorClosed", func(context.Context, bool) (any, error) {
+		child.releaseEditor()
+		return nil, nil
+	})
+	rpc.Bind(p, "completed", func(_ context.Context, result captureCompletion) (any, error) {
+		select {
+		case child.completed <- result:
+			return nil, nil
 		default:
-			return helperEvent{}, fmt.Errorf("unexpected screenshot helper event %q", event.Kind)
+			return nil, errors.New("duplicate screenshot result")
 		}
+	})
+	if child.clipboardPath != "" {
+		rpc.Bind(p, "publishPNG", func(context.Context, bool) (any, error) {
+			if options.PublishClipboardPNG == nil || options.PublishClipboardPNG(child.clipboardPath) != nil {
+				return nil, errors.New("launcher could not publish clipboard data")
+			}
+			return nil, nil
+		})
+		rpc.Bind(p, "publishText", func(_ context.Context, text string) (any, error) {
+			if options.PublishClipboardText == nil || options.PublishClipboardText(text) != nil {
+				return nil, errors.New("launcher could not publish clipboard data")
+			}
+			return nil, nil
+		})
 	}
 }
 
 // Decode a completed task after reaping it. Only protocol failures require killing the worker.
-func (event helperEvent) captureResult() (ScreenshotResult, error) {
+func (event captureCompletion) captureResult() (ScreenshotResult, error) {
 	if event.DisplayLayoutChanged {
 		return ScreenshotResult{}, ErrScreenshotDisplayLayoutChanged
 	}
@@ -287,35 +209,36 @@ func (event helperEvent) captureResult() (ScreenshotResult, error) {
 	return result, nil
 }
 
-// RunCaptureHelper runs the native event loop with separate control, event and diagnostic streams.
+// RunCaptureHelper keeps the native loop on the initial thread while RPC handles control requests.
 func RunCaptureHelper(prepareThumbnails func(string) error) int {
-	input := json.NewDecoder(os.Stdin)
 	var request helperRequest
-	if err := input.Decode(&request); err != nil || request.EventHandle <= 2 {
+	peer, err := rpcprocess.Connect(&request)
+	if err != nil {
 		return 1
 	}
-	output := os.NewFile(request.EventHandle, "screenshot-result")
-	if output == nil {
-		return 1
-	}
-	defer output.Close()
-	encoder := json.NewEncoder(output)
-	var encodeMu sync.Mutex
-	sendEvent := func(ev helperEvent) error {
-		encodeMu.Lock()
-		defer encodeMu.Unlock()
-		return encoder.Encode(ev)
-	}
+	defer peer.Close()
+	ctx := context.Background()
 	options := request.ScreenshotOptions
-	util.InitChildLogger(os.Stderr, request.LogLevel)
+	options.WindowManager = NewWindowManager()
+	bindCaptureControls(peer, options.WindowManager)
+	finished := make(chan struct{})
+	defer close(finished)
+	go func() {
+		_ = peer.Serve()
+		select {
+		case <-finished:
+		default:
+			// Never leave a fullscreen selector or a recording running without its owner.
+			os.Exit(1)
+		}
+	}()
 	if request.HTTPProxyURL != "" {
 		util.UpdateHTTPProxy(context.Background(), request.HTTPProxyURL)
 	}
-	err := util.GetLocation().Init()
-	event := helperEvent{Kind: captureDone}
+	err = util.GetLocation().Init()
+	var event captureCompletion
 	if err == nil {
 		options.inHelper = true
-		options.WindowManager = NewWindowManager()
 		overlay.SetWindowManager(options.WindowManager)
 		defer overlay.SetWindowManager(nil)
 		overlay.SetThemeProvider(func() common.Theme { return request.OverlayTheme })
@@ -327,7 +250,7 @@ func RunCaptureHelper(prepareThumbnails func(string) error) int {
 		})
 		defer mainthread.SetDispatcher(nil)
 		published := false
-		options.OnClipboardReady = func() { published = true; _ = sendEvent(helperEvent{Kind: clipReady}) }
+		options.OnClipboardReady = func() { published = true; _ = peer.Call(ctx, "clipboardReady", true, nil) }
 		err = woxui.RunTask(func() error {
 			// A later archive failure still leaves the published image pasteable after exit.
 			defer func() {
@@ -337,28 +260,19 @@ func RunCaptureHelper(prepareThumbnails func(string) error) int {
 					}
 				}
 			}()
-			ack := make(chan helperCommand, 1)
-			go watchCaptureParent(input, options.WindowManager, ack)
 			if request.ClipboardPath != "" {
-				publish := func(ev helperEvent) error {
-					if err := sendEvent(ev); err != nil {
-						return err
-					}
-					if <-ack != clipboardPublished {
-						return errors.New("launcher could not publish clipboard data")
-					}
-					return nil
-				}
 				options.publishPNG = func(data []byte) error {
 					if err := os.WriteFile(request.ClipboardPath, data, 0600); err != nil {
 						return err
 					}
-					return publish(helperEvent{Kind: publishPNG})
+					return peer.Call(ctx, "publishPNG", true, nil)
 				}
-				options.PublishClipboardText = func(value string) error { return publish(helperEvent{Kind: publishText, Text: value}) }
+				options.PublishClipboardText = func(value string) error { return peer.Call(ctx, "publishText", value, nil) }
 			}
 			result, captureErr := captureInProcess(options)
-			_ = sendEvent(helperEvent{Kind: editorClosed})
+			if err := peer.Call(ctx, "editorClosed", true, nil); err != nil {
+				return err
+			}
 			if captureErr != nil {
 				return captureErr
 			}
@@ -383,29 +297,19 @@ func RunCaptureHelper(prepareThumbnails func(string) error) int {
 		event.Error = err.Error()
 		event.DisplayLayoutChanged = errors.Is(err, ErrScreenshotDisplayLayoutChanged)
 	}
-	if err := sendEvent(event); err != nil {
+	if err := peer.Call(ctx, "completed", event, nil); err != nil {
 		return 1
 	}
 	return 0
 }
 
-// A second capture shortcut stops the active recording. EOF means the launcher has gone away.
-func watchCaptureParent(input *json.Decoder, manager *WindowManager, ack chan<- helperCommand) {
-	for {
-		var command helperCommand
-		if err := input.Decode(&command); err != nil {
-			os.Exit(1)
-		}
-		if command == clipboardPublished || command == clipboardFailed {
-			ack <- command
-			continue
-		}
-		if command == stopRecording {
-			_ = woxui.Post(func() {
-				if recording, ok := activeScreenshotRecordings.Load(manager); ok {
-					recording.stopFromCaptureCommand()
-				}
-			})
-		}
-	}
+// A second shortcut stops an active recording on the UI thread.
+func bindCaptureControls(peer *rpc.Peer, manager *WindowManager) {
+	rpc.Bind(peer, "stopRecording", func(context.Context, bool) (any, error) {
+		return nil, woxui.Post(func() {
+			if recording, ok := activeScreenshotRecordings.Load(manager); ok {
+				recording.stopFromCaptureCommand()
+			}
+		})
+	})
 }

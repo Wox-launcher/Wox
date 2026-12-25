@@ -317,6 +317,17 @@ func (a *App) formFieldNativeWindow(idPrefix string) *woxui.Window {
 
 // publishSettingsChanged keeps every top-level surface on the same shared settings snapshot.
 func (a *App) publishSettingsChanged(payload any) {
+	if child := a.helper; child != nil {
+		if key, ok := payload.(string); ok {
+			// A final edit can outlive its window. Wait until Core has published it before exiting.
+			ctx, cancel := a.lifecycleContext()
+			defer cancel()
+			if err := child.peer.Call(ctx, "changed", key, nil); err != nil {
+				util.GetLogger().Warn(ctx, "publish settings change failed: "+diagnostic.ErrorKind(err))
+			}
+		}
+		return
+	}
 	if a.windows == nil {
 		return
 	}
@@ -447,6 +458,12 @@ func (a *App) onSettingsWindowClosed() {
 	if wasRecording {
 		a.hotkeyRecording.postHotkeyRecordingStopped()
 	}
+	if child := a.helper; child != nil {
+		if wasOpen {
+			child.finish()
+		}
+		return
+	}
 	if wasOpen {
 		if err := a.notifySettingViewChanged(false); err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "notify Wox core after settings close failed: "+diagnostic.ErrorKind(err))
@@ -465,6 +482,12 @@ func (a *App) onSettingsWindowClosed() {
 // openOnboarding replaces Settings with the first-run guide and hands the hotkey
 // recorder to the guide's hotkey page.
 func (a *App) openOnboarding() error {
+	if a.management != nil {
+		return a.openManagementWindow(OnboardingHelperTask, settingWindowContext{})
+	}
+	if a.helper != nil && a.helper.task == SettingsHelperTask {
+		return a.helper.peer.Notify(a.lifecycleCtx, "onboarding", true)
+	}
 	if err := a.reloadSettings(); err != nil {
 		return err
 	}
@@ -500,6 +523,10 @@ func (a *App) onOnboardingWindowClosed() {
 	if wasRecording {
 		a.hotkeyRecording.ClearRecording()
 		a.hotkeyRecording.postHotkeyRecordingStopped()
+	}
+	if wasOpen && a.helper != nil {
+		a.helper.finish()
+		return
 	}
 	if wasOpen {
 		if err := a.onboarding.notifyOnboardingViewChanged(false); err != nil {

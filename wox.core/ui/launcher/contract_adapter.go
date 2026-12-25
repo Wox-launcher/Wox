@@ -159,6 +159,9 @@ func (a *App) RefreshGlance(_ context.Context, pluginID string, ids []string) er
 
 // RecordHotkey applies a raw core recorder result to the active settings field.
 func (a *App) RecordHotkey(_ context.Context, hotkey string, kind string) error {
+	if _, p := a.managementPeer(); p != nil {
+		return p.Notify(a.lifecycleCtx, "hotkey", recordedHotkeyPayload{Hotkey: hotkey, Kind: kind})
+	}
 	var applyErr error
 	if err := a.runOnUI("record hotkey", func() {
 		applyErr = a.hotkeyRecording.applyRecordedHotkey(recordedHotkeyPayload{Hotkey: hotkey, Kind: kind})
@@ -192,6 +195,9 @@ func (a *App) OpenSetting(_ context.Context, windowContext common.SettingWindowC
 func (a *App) FocusSetting(_ context.Context) error {
 	if !a.isPrimary && a.primary != nil {
 		return a.primary.FocusSetting(context.Background())
+	}
+	if p := a.settingsPeer(); p != nil {
+		return p.Notify(a.lifecycleCtx, "focus", true)
 	}
 	var settingsView *woxui.ManagedWindow
 	if err := a.runOnUI("resolve settings window for focus", func() {
@@ -337,6 +343,7 @@ func (a *App) SendAIQuestion(_ context.Context, questionID string, question stri
 
 // ReloadSettingPlugins refreshes plugin-backed settings and glance catalogs.
 func (a *App) ReloadSettingPlugins(_ context.Context) error {
+	a.sendManagementEvent("plugins", true)
 	if err := a.runOnUI("invalidate chat plugin mentions", func() {
 		a.chat.reloadChatResourceName("mentions")
 		a.pluginSettings.refreshInstalledRuntimeState()
@@ -350,6 +357,12 @@ func (a *App) ReloadSettingPlugins(_ context.Context) error {
 
 // ReloadSetting refreshes settings, translations, and any eligible glance item.
 func (a *App) ReloadSetting(_ context.Context) error {
+	a.sendManagementEvent("reload", true)
+	return a.reloadLocalSettings()
+}
+
+// reloadLocalSettings refreshes this instance without echoing changes to a closing helper.
+func (a *App) reloadLocalSettings() error {
 	revision, err := a.reloadSettingsSnapshot()
 	if err != nil || revision == 0 {
 		return err
@@ -389,6 +402,7 @@ func (a *App) ReloadSettingThemes(_ context.Context) error {
 
 // CloudSyncProgressChanged applies transient sync progress immediately.
 func (a *App) CloudSyncProgressChanged(_ context.Context, progress cloudsync.CloudSyncProgress) error {
+	a.sendSettingsEvent("cloud", progress)
 	return a.runOnUI("apply cloud sync progress", func() {
 		a.applyTypedCloudSyncProgress(progress)
 	})
@@ -396,6 +410,10 @@ func (a *App) CloudSyncProgressChanged(_ context.Context, progress cloudsync.Clo
 
 // RefreshAccountStatus reloads the authoritative account and sync snapshot.
 func (a *App) RefreshAccountStatus(_ context.Context) error {
+	if a.settingsPeer() != nil {
+		a.sendSettingsEvent("account", true)
+		return nil
+	}
 	a.cloudSettings.SetOffersExpanded(false)
 	util.Go(a.lifecycleCtx, "refresh account status", a.cloudSettings.reloadCloudSync)
 	return nil
@@ -946,7 +964,10 @@ func (a *App) applyTypedCloudSyncProgress(progress cloudsync.CloudSyncProgress) 
 	} else {
 		a.cloudSettings.SetSyncProgress(nil)
 	}
-	_ = a.window.Invalidate()
+	a.settingsWindow.invalidateSettingsWindow()
+	if a.window != nil {
+		_ = a.window.Invalidate()
+	}
 	if !progress.Active {
 		// Background syncs finish while the settings window is closed most of the time.
 		// Reloading then would fetch and keep the whole installed plugin catalog for a

@@ -23,10 +23,13 @@ Dependencies point from `screenshot` to `runtime`. Runtime supplies general wind
 
 On macOS, Windows and Linux, new captures, history edits and plugin screenshot
 requests launch `--internal-helper screenshot`. The helper owns the selector,
-editor, export and editable scene. Stdin carries controls. A separate inherited
-pipe carries clipboard, editor-closed and completion events. Unix uses descriptor
-3 and Windows inherits the pipe's explicit handle. The native UI loop stays
-alive through export, even after the last editor window closes.
+editor, export and editable scene. Each capture uses its own `rpcprocess.Start`
+session. The repeat shortcut sends a stop notification to the current editor.
+Clipboard publication, editor closure and completion use acknowledged RPC calls
+so a later save failure cannot overtake a successful clipboard notification.
+After editor closure the next capture can start while the previous child saves
+its scene. The launcher waits for a clean process exit before consuming the
+result. Loss of the parent connection terminates the selector or recording.
 
 macOS and Windows publish clipboard formats in the helper. macOS materializes
 promised formats before exit. On Linux, the helper stages the encoded PNG and

@@ -2317,7 +2317,7 @@ func (c *pluginSettingsController) submitPluginSettings() {
 	submitted := state
 	c.settings.invalidateSettingsWindow()
 
-	util.Go(c.lifecycleCtx, "save plugin settings", func() {
+	c.settings.runSave(c.lifecycleCtx, "save plugin settings", func() {
 		ctx := c.lifecycleCtx
 		if !slices.Contains(splitPluginTriggerKeywords(persistedValues["TriggerKeywords"]), "*") {
 			var cancel context.CancelFunc

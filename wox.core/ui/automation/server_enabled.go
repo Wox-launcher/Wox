@@ -137,7 +137,25 @@ func newHandler(controller Controller, token string) http.Handler {
 	})
 }
 
+// DispatchSurface runs a forwarded UI action without creating another automation listener.
+func DispatchSurface(ctx context.Context, controller Controller, method string, params json.RawMessage) (any, error) {
+	value, failure := dispatch(ctx, controller, method, params)
+	if failure != nil {
+		return nil, errors.New(failure.Message)
+	}
+	return value, nil
+}
+
 func dispatch(ctx context.Context, controller Controller, method string, rawParams json.RawMessage) (any, *rpcError) {
+	if strings.HasPrefix(method, "semantics.") || strings.HasPrefix(method, "input.") || strings.HasPrefix(method, "render.") || method == "window.hide" || method == "window.capture" || method == "window.bounds" || method == "window.set_bounds" {
+		if forwarder, ok := controller.(interface {
+			ForwardAutomation(context.Context, string, json.RawMessage) (any, bool, error)
+		}); ok {
+			if result, handled, err := forwarder.ForwardAutomation(ctx, method, rawParams); handled {
+				return resultOrError(result, err)
+			}
+		}
+	}
 	switch method {
 	case "i18n.translate":
 		var params struct {

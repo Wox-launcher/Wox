@@ -5396,15 +5396,18 @@ int32_t wox_darwin_window_begin_embedded_surface_overlay(WoxDarwinWindow *window
   return wox_darwin_window_set_transform(window, transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty);
 }
 
+// A window without embedded content never needs a second full-size surface pool.
+// Once an overlay has been drawn, queued presentations may still need a transparent replacement.
+static bool needs_overlay_clear(WoxDarwinWindow *window) {
+  return !window->embedded_surface_overlay_active && window->overlay_renderer->render_surfaces.count != 0;
+}
+
 int32_t wox_darwin_window_end_frame(WoxDarwinWindow *window, int32_t transactional) {
   if (window == NULL || window->active_renderer == NULL) {
     return -1;
   }
   int32_t result = finish_darwin_renderer_frame(window, window->active_renderer, transactional);
-  // A desktop window that has never painted an embedded overlay has nothing
-  // to clear. Keep submitting transparent frames if a real overlay needs erasing.
-  bool empty_desktop_overlay = window->desktop_window && window->overlay_renderer->render_surfaces.count == 0;
-  if (result != 0 || window->embedded_surface_overlay_active || empty_desktop_overlay) {
+  if (result != 0 || !needs_overlay_clear(window)) {
     window->active_renderer = NULL;
     return result;
   }
@@ -5606,6 +5609,27 @@ int32_t wox_darwin_capture_display_bgra(uint32_t display_id, int32_t x, int32_t 
     CGContextRelease(context);
     CGImageRelease(crop);
     return 0;
+  }
+}
+
+// Exercise the overlay lifecycle without scheduling a presentation on the AppKit thread.
+int32_t wox_darwin_test_overlay_clear(void) {
+  @autoreleasepool {
+    WoxDarwinRenderer *overlay = create_renderer(nil);
+    if (overlay == NULL) return -1;
+    WoxDarwinWindow window = {.overlay_renderer = overlay};
+    int32_t result = 0;
+    if (needs_overlay_clear(&window)) result = -2;
+    WoxDarwinSurface *surface = acquire_render_surface(overlay, 128, 96);
+    if (surface == nil || !needs_overlay_clear(&window)) result = -3;
+    window.embedded_surface_overlay_active = true;
+    if (needs_overlay_clear(&window)) result = -4;
+    window.embedded_surface_overlay_active = false;
+    clear_renderer_surfaces(overlay);
+    if (needs_overlay_clear(&window)) result = -5;
+    [surface release];
+    destroy_renderer(overlay);
+    return result;
   }
 }
 

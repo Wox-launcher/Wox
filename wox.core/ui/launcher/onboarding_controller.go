@@ -15,7 +15,6 @@ type onboardingServices interface {
 	contract.GeneralSettingsServices
 	contract.OnboardingSettingsServices
 	contract.HotkeyInteractionSettingsServices
-	contract.PluginCatalogSettingsServices
 	contract.PluginOperationSettingsServices
 	contract.ThemeCatalogSettingsServices
 	contract.ThemeOperationSettingsServices
@@ -53,6 +52,10 @@ type onboardingController struct {
 	currentThemeID     func() string
 	loadGlanceCatalog  func()
 	showLauncher       func(showAppParams) error
+	handoff            func() error
+	finishHelper       func()
+	requestExample     func(string) error
+	runSave            func(context.Context, string, func())
 	openQuery          func(contract.OpenInstanceOptions) error
 
 	startHotkeyRecording       func(idPrefix string, target *formFieldsState, index int, persistKey string, allowedKinds []string, onKey func(woxui.KeyEvent) bool)
@@ -123,6 +126,9 @@ func (a *App) bindOnboarding() {
 	c.currentThemeID = func() string { return a.themeSettings.currentThemeID() }
 	c.loadGlanceCatalog = a.loadGlanceCatalog
 	c.showLauncher = a.showWindow
+	c.requestExample = c.launchExample
+	c.handoff = c.returnToLauncher
+	c.runSave = a.settingsWindow.runSave
 	c.openQuery = func(options contract.OpenInstanceOptions) error {
 		return openAppInstance(a.lifecycleCtx, a, options)
 	}

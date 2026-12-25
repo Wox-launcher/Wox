@@ -288,13 +288,14 @@ func decodeDemoWallpaperWithCache(path string, includeBlurred bool, cacheDirecto
 		return nil, nil, err
 	}
 	defer file.Close()
-	source, _, err := image.Decode(file)
+	const previewWidth = 2048
+	source, err := wallpaper.DecodePreview(file, previewWidth)
 	if err != nil {
 		return nil, nil, err
 	}
 	bounds := source.Bounds()
-	if bounds.Dx() > 2048 {
-		source = imaging.Resize(source, 2048, 0, imaging.CatmullRom)
+	if bounds.Dx() > previewWidth {
+		source = imaging.Resize(source, previewWidth, 0, imaging.CatmullRom)
 	}
 	stage := imaging.Fill(source, demoWallpaperWidth, demoWallpaperHeight, imaging.Center, imaging.Lanczos)
 	maskDemoWallpaperRoundedCorners(stage, demoWallpaperCornerRadius)

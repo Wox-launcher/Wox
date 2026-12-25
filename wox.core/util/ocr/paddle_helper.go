@@ -1,15 +1,13 @@
 package ocr
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os/exec"
-	"sync"
 	"time"
+
+	"wox/internal/rpc"
+	"wox/internal/rpcprocess"
 	"wox/internal/selfexec"
 )
 
@@ -19,156 +17,77 @@ const (
 	paddleHelperRequestTimeout               = 60 * time.Second
 )
 
-type paddleHelperRequest struct {
-	ModelDir     string `json:"modelDir"`
-	SherpaLibDir string `json:"sherpaLibDir"`
-	ONNXLibDir   string `json:"onnxLibDir"`
-	ImagePath    string `json:"imagePath"`
+type paddleHelperConfig struct {
+	ModelDir, SherpaLibDir, ONNXLibDir string
 }
 
 type paddleHelperResponse struct {
-	Result      Result `json:"result"`
-	Error       string `json:"error,omitempty"`
-	Unavailable bool   `json:"unavailable,omitempty"`
+	Result      Result
+	Error       string
+	Unavailable bool
 }
 
-type paddleHelperProcess struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	stdout *bufio.Reader
-	waitCh chan error
+// RunPaddleHelper keeps native inference and model weights in the worker process.
+func RunPaddleHelper() int {
+	var config paddleHelperConfig
+	peer, err := rpcprocess.Connect(&config)
+	if err != nil {
+		return 1
+	}
+	defer peer.Close()
+	return servePaddleHelper(peer, config)
 }
 
-// close ends the worker stdin stream and reaps the child process without blocking indefinitely.
-func (h *paddleHelperProcess) close() {
-	if h == nil {
-		return
-	}
-	if h.stdin != nil {
-		_ = h.stdin.Close()
-	}
-	select {
-	case <-h.waitCh:
-	case <-time.After(2 * time.Second):
-		if h.cmd != nil && h.cmd.Process != nil {
-			_ = h.cmd.Process.Kill()
+// servePaddleHelper binds one immutable model installation for the life of the worker.
+func servePaddleHelper(peer *rpc.Peer, config paddleHelperConfig) int {
+	libs, initErr := NewNativeLibManager(config.SherpaLibDir, config.ONNXLibDir)
+	manager := &PaddleModelManager{modelDir: config.ModelDir, runtimeManager: libs}
+	rpc.Bind(peer, "recognize", func(ctx context.Context, path string) (any, error) {
+		if initErr != nil {
+			return paddleHelperResponse{Error: initErr.Error(), Unavailable: true}, nil
 		}
-		<-h.waitCh
-	}
-}
-
-// RunPaddleHelper serves PaddleOCR requests sequentially in an isolated process so ONNX Runtime
-// and model weights stay out of the main launcher's resident memory.
-func RunPaddleHelper(in io.Reader, out io.Writer) int {
-	decoder := json.NewDecoder(in)
-	encoder := json.NewEncoder(out)
-
-	var (
-		manager      *PaddleModelManager
-		modelDir     string
-		sherpaLibDir string
-		onnxLibDir   string
-	)
-	defer func() {
-		if manager != nil {
-			manager.closeDirect(context.Background())
-		}
-	}()
-
-	for {
-		var req paddleHelperRequest
-		if err := decoder.Decode(&req); err != nil {
-			if errors.Is(err, io.EOF) {
-				return 0
-			}
-			return 1
-		}
-
-		if manager == nil || modelDir != req.ModelDir || sherpaLibDir != req.SherpaLibDir || onnxLibDir != req.ONNXLibDir {
-			if manager != nil {
-				manager.closeDirect(context.Background())
-				manager = nil
-			}
-			runtimeManager, err := NewNativeLibManager(req.SherpaLibDir, req.ONNXLibDir)
-			if err != nil {
-				if encodeErr := encoder.Encode(paddleHelperResponse{Error: err.Error(), Unavailable: true}); encodeErr != nil {
-					return 1
-				}
-				continue
-			}
-			manager = &PaddleModelManager{
-				modelDir:       req.ModelDir,
-				runtimeManager: runtimeManager,
-				status:         newPaddleModelStatus(ModelDownloadStateNotDownloaded, 0, ""),
-			}
-			modelDir, sherpaLibDir, onnxLibDir = req.ModelDir, req.SherpaLibDir, req.ONNXLibDir
-		}
-
-		result, err := manager.recognizeDirect(context.Background(), req.ImagePath)
+		result, err := manager.recognizeDirect(ctx, path)
 		resp := paddleHelperResponse{Result: result}
 		if err != nil {
 			resp.Error = err.Error()
 			resp.Unavailable = errors.Is(err, ErrUnavailable)
 		}
-		if encodeErr := encoder.Encode(resp); encodeErr != nil {
-			return 1
-		}
-	}
+		return resp, nil
+	})
+	_ = peer.Serve()
+	// Inference can still be returning from native code when the caller cancels.
+	manager.runMu.Lock()
+	defer manager.runMu.Unlock()
+	manager.closeDirect(context.Background())
+	return 0
 }
 
-func (m *PaddleModelManager) stopHelperLocked() *paddleHelperProcess {
+// stopHelperLocked runs under runMu, including when a consumer is disabled during inference.
+func (m *PaddleModelManager) stopHelperLocked() {
 	if m.helperTimer != nil {
 		m.helperTimer.Stop()
 		m.helperTimer = nil
 	}
-	h := m.helper
-	m.helper = nil
-	m.helperGeneration++
-	return h
+	if m.helper != nil {
+		_ = m.helper.Close()
+		m.helper = nil
+	}
 }
 
-func (m *PaddleModelManager) startHelper() (*paddleHelperProcess, uint64, error) {
-	cmd, err := selfexec.Command(context.Background(), PaddleHelperTask)
-	if err != nil {
-		return nil, 0, err
-	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, 0, err
-	}
-	stdoutPipe, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		return nil, 0, err
-	}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		return nil, 0, err
-	}
-	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
-	h := &paddleHelperProcess{
-		cmd:    cmd,
-		stdin:  stdin,
-		stdout: bufio.NewReader(stdoutPipe),
-		waitCh: waitCh,
-	}
-	m.engineMu.Lock()
-	m.helper = h
-	m.helperGeneration++
-	gen := m.helperGeneration
-	m.engineMu.Unlock()
-	return h, gen, nil
+// A stopped timer may already be waiting on runMu. Only the most recent deadline can retire the worker.
+func (m *PaddleModelManager) scheduleHelperCloseLocked(delay time.Duration) {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		m.runMu.Lock()
+		defer m.runMu.Unlock()
+		if m.helperTimer == timer {
+			m.stopHelperLocked()
+		}
+	})
+	m.helperTimer = timer
 }
 
-func (m *PaddleModelManager) hasWorkflowConsumers() bool {
-	m.consumerMu.Lock()
-	defer m.consumerMu.Unlock()
-	return len(m.workflowConsumers) > 0
-}
-
+// recognizeViaHelper serializes model access and retires a cancelled or broken worker before reuse.
 func (m *PaddleModelManager) recognizeViaHelper(ctx context.Context, imagePath string) (Result, error) {
 	if err := verifyPaddleModelFiles(m.modelDir); err != nil {
 		return Result{}, fmt.Errorf("PaddleOCR model is not ready: %w", err)
@@ -179,116 +98,47 @@ func (m *PaddleModelManager) recognizeViaHelper(ctx context.Context, imagePath s
 
 	m.runMu.Lock()
 	defer m.runMu.Unlock()
-
-	m.engineMu.Lock()
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	if m.helperTimer != nil {
 		m.helperTimer.Stop()
 		m.helperTimer = nil
 	}
-	m.helperInUse = true
-	h := m.helper
-	gen := m.helperGeneration
-	m.engineMu.Unlock()
-
-	defer func() {
-		m.engineMu.Lock()
-		m.helperInUse = false
-		m.engineMu.Unlock()
-	}()
-
-	if h == nil {
-		var err error
-		h, gen, err = m.startHelper()
+	if m.helper != nil {
+		select {
+		case <-m.helper.Peer.Done():
+			m.stopHelperLocked()
+		default:
+		}
+	}
+	if m.helper == nil {
+		// A single request's deadline must not cancel the next user's session.
+		child, err := rpcprocess.Start(context.Background(), rpcprocess.Spec{
+			Task: PaddleHelperTask,
+			Init: paddleHelperConfig{ModelDir: m.modelDir, SherpaLibDir: m.runtimeManager.sherpaLibDir, ONNXLibDir: m.runtimeManager.onnxRuntimeLibDir},
+		})
 		if err != nil {
 			return Result{}, fmt.Errorf("%w: start PaddleOCR helper: %v", ErrUnavailable, err)
 		}
+		m.helper = child
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, paddleHelperRequestTimeout)
 	defer cancel()
-
-	req := paddleHelperRequest{
-		ModelDir:     m.modelDir,
-		SherpaLibDir: m.runtimeManager.sherpaLibDir,
-		ONNXLibDir:   m.runtimeManager.onnxRuntimeLibDir,
-		ImagePath:    imagePath,
-	}
-	payload, err := json.Marshal(req)
-	if err != nil {
-		return Result{}, fmt.Errorf("marshal PaddleOCR request: %w", err)
-	}
-	payload = append(payload, '\n')
-	if _, err := h.stdin.Write(payload); err != nil {
-		m.engineMu.Lock()
-		stale := m.stopHelperLocked()
-		m.engineMu.Unlock()
-		stale.close()
-		return Result{}, fmt.Errorf("%w: write PaddleOCR request: %v", ErrUnavailable, err)
-	}
-
-	type readOutcome struct {
-		line []byte
-		err  error
-	}
-	readCh := make(chan readOutcome, 1)
-	var readOnce sync.Once
-	go func() {
-		line, readErr := h.stdout.ReadBytes('\n')
-		readOnce.Do(func() {
-			readCh <- readOutcome{line: line, err: readErr}
-		})
-	}()
-
-	var outcome readOutcome
-	select {
-	case <-reqCtx.Done():
-		m.engineMu.Lock()
-		stale := m.stopHelperLocked()
-		m.engineMu.Unlock()
-		stale.close()
-		return Result{}, reqCtx.Err()
-	case outcome = <-readCh:
-	}
-
-	if outcome.err != nil {
-		m.engineMu.Lock()
-		stale := m.stopHelperLocked()
-		m.engineMu.Unlock()
-		stale.close()
-		return Result{}, fmt.Errorf("%w: read PaddleOCR response: %v", ErrUnavailable, outcome.err)
-	}
-
 	var resp paddleHelperResponse
-	if err := json.Unmarshal(outcome.line, &resp); err != nil {
-		m.engineMu.Lock()
-		stale := m.stopHelperLocked()
-		m.engineMu.Unlock()
-		stale.close()
-		return Result{}, fmt.Errorf("%w: decode PaddleOCR response: %v", ErrUnavailable, err)
-	}
-
-	if m.hasWorkflowConsumers() {
-		m.engineMu.Lock()
-		if m.helper == h && m.helperGeneration == gen {
-			m.helperTimer = time.AfterFunc(paddleHelperIdleTimeout, func() {
-				m.engineMu.Lock()
-				if m.helper != h || m.helperGeneration != gen || m.helperInUse {
-					m.engineMu.Unlock()
-					return
-				}
-				stale := m.stopHelperLocked()
-				m.engineMu.Unlock()
-				stale.close()
-			})
+	if err := m.helper.Peer.Call(reqCtx, "recognize", imagePath, &resp); err != nil {
+		m.stopHelperLocked()
+		if reqCtx.Err() != nil {
+			return Result{}, reqCtx.Err()
 		}
-		m.engineMu.Unlock()
-	} else {
-		m.engineMu.Lock()
-		stale := m.stopHelperLocked()
-		m.engineMu.Unlock()
-		stale.close()
+		return Result{}, fmt.Errorf("%w: PaddleOCR helper: %v", ErrUnavailable, err)
 	}
-
+	if len(m.workflowConsumers) == 0 {
+		m.stopHelperLocked()
+	} else {
+		m.scheduleHelperCloseLocked(paddleHelperIdleTimeout)
+	}
 	if resp.Error != "" {
 		if resp.Unavailable {
 			return Result{}, fmt.Errorf("%w: %s", ErrUnavailable, resp.Error)

@@ -458,10 +458,10 @@ func (c *themeSettingsController) selectTheme(index int) {
 	if c.ThemeOperation() != "" || index < 0 || index >= len(themes) {
 		return
 	}
+	c.autoEditor = nil
 	c.SetThemeSelected(index)
 	c.SetThemeUninstallArmed("")
 	c.SetThemesError("")
-	c.SetAutoEditor(nil)
 	c.settings.invalidateSettingsWindow()
 }
 
@@ -719,6 +719,7 @@ func (c *themeSettingsController) pickAutoThemeEndpoint(themeID string) {
 		editor.lightThemeID = themeID
 	}
 	editor.error = ""
+	c.refreshThemePreview()
 	c.closeAutoThemePicker()
 }
 
@@ -743,7 +744,7 @@ func (c *themeSettingsController) saveAutoThemeEditor() {
 	lightID := editor.lightThemeID
 	darkID := editor.darkThemeID
 	c.settings.invalidateSettingsWindow()
-	util.Go(c.lifecycleCtx, "save auto theme", func() {
+	c.settings.runSave(c.lifecycleCtx, "save auto theme", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		saved, err := c.services.SaveAutoTheme(ctx, c.sessionID, name, lightID, darkID, sourceID, overwrite)
 		cancel()

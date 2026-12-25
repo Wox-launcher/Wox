@@ -1,46 +1,49 @@
 package ocr
 
 import (
-	"bytes"
-	"encoding/json"
+	"context"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"wox/internal/rpc"
 )
 
+// A recognition error must leave the same connection usable without requiring native models.
 func TestRunPaddleHelperSequentialRequestsAndEOF(t *testing.T) {
-	tmpDir := t.TempDir()
-	var stdin bytes.Buffer
-	encoder := json.NewEncoder(&stdin)
-
-	for i := range 2 {
-		req := paddleHelperRequest{
-			ModelDir:     filepath.Join(tmpDir, "missing-model"),
-			SherpaLibDir: filepath.Join(tmpDir, "sherpa"),
-			ONNXLibDir:   filepath.Join(tmpDir, "onnx"),
-			ImagePath:    filepath.Join(tmpDir, "image.png"),
-		}
-		if i == 1 {
-			req.ModelDir = filepath.Join(tmpDir, "missing-model-2")
-		}
-		if err := encoder.Encode(req); err != nil {
-			t.Fatalf("encode request %d: %v", i, err)
-		}
+	root := t.TempDir()
+	config := paddleHelperConfig{
+		ModelDir:     filepath.Join(root, "missing-model"),
+		SherpaLibDir: filepath.Join(root, "sherpa"),
+		ONNXLibDir:   filepath.Join(root, "onnx"),
 	}
-
-	var stdout bytes.Buffer
-	if code := RunPaddleHelper(&stdin, &stdout); code != 0 {
-		t.Fatalf("RunPaddleHelper exit code = %d, want 0", code)
-	}
-
-	decoder := json.NewDecoder(&stdout)
+	left, right := net.Pipe()
+	parent, child := rpc.New(left), rpc.New(right)
+	defer parent.Close()
+	defer child.Close()
+	go parent.Serve()
+	done := make(chan int, 1)
+	go func() { done <- servePaddleHelper(child, config) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	for i := range 2 {
 		var resp paddleHelperResponse
-		if err := decoder.Decode(&resp); err != nil {
-			t.Fatalf("decode response %d: %v", i, err)
+		if err := parent.Call(ctx, "recognize", filepath.Join(root, "image.png"), &resp); err != nil {
+			t.Fatal(err)
 		}
-		if resp.Error == "" || !strings.Contains(resp.Error, "PaddleOCR model is not ready") {
-			t.Fatalf("response %d error = %q, want model-not-ready", i, resp.Error)
+		if !strings.Contains(resp.Error, "PaddleOCR model is not ready") {
+			t.Fatalf("response %d error = %q", i, resp.Error)
 		}
+	}
+	parent.Close()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("exit status %d", code)
+		}
+	case <-ctx.Done():
+		t.Fatal("worker did not exit on disconnect")
 	}
 }

@@ -1,5 +1,7 @@
 # Native window backend
 
+On macOS, each renderer uses a bounded IOSurface pool. Ordinary frames allocate only the background pool. The embedded overlay pool starts on the first overlay draw. Subsequent frames without overlay content still submit a transparent replacement to erase previous or queued content until the window releases its surfaces.
+
 Drawing-transform work is in progress. Internal display commands, the software
 reference renderer and the Windows/Linux encoders support affine geometry and exact convex clipping; scene/DPI
 conversion composes onto the matrix without also scaling local text/image geometry.

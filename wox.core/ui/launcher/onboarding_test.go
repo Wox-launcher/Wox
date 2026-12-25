@@ -700,20 +700,20 @@ func TestRecordingConfiguredOnboardingQueryHotkeyPreservesBinding(t *testing.T) 
 }
 
 func TestOnboardingRecommendedPluginsUsesStableOrderAndPlatformFilter(t *testing.T) {
-	plugins := []pluginSettingsPlugin{
+	plugins := []contract.OnboardingPlugin{
 		{ID: "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", Name: "IP Geolocation"},
 		{ID: "6987b7b1-89da-41ef-bab3-d1ba2e3daba0", Name: "Everything"},
 		{ID: "0057ebd4-1a85-4653-8bfa-d51557c0c7a1", Name: "Unsplash", TriggerKeywords: []string{"*", "unsplash", "wallpaper"}},
 		{ID: "6dd42f91-009d-4d14-909c-97f25454eea7", Name: "Awake", IsInstalled: true, TriggerKeywords: []string{"aw"}},
 	}
-	windows := onboardingRecommendedPlugins(plugins, "windows")
+	windows := onboardingRecommendedPlugins(plugins, onboardingPluginCards("windows"))
 	if len(windows) != 4 || windows[0].Name != "Awake" || windows[1].Name != "Everything" || windows[2].Name != "Unsplash" || windows[3].Name != "IP Geolocation" {
 		t.Fatalf("Windows recommendations = %#v", windows)
 	}
 	if windows[0].Keyword != "aw" || !windows[0].IsInstalled || windows[1].Keyword != "" || windows[2].Keyword != "unsplash" {
 		t.Fatalf("unexpected recommendation keywords or install state: %+v", windows)
 	}
-	linux := onboardingRecommendedPlugins(plugins, "linux")
+	linux := onboardingRecommendedPlugins(plugins, onboardingPluginCards("linux"))
 	if len(linux) != 3 || linux[0].Name != "Awake" || linux[1].Name != "Unsplash" || linux[2].Name != "IP Geolocation" {
 		t.Fatalf("Linux recommendations = %#v", linux)
 	}
@@ -1157,7 +1157,7 @@ func (*onboardingExampleServices) LauncherShowOptions(context.Context, string) c
 // An injected query must survive fresh launch mode without leaving the guide.
 func TestOnboardingTryQuery(t *testing.T) {
 	app := bindTestApp(&App{services: &onboardingExampleServices{}, lifecycleCtx: t.Context()})
-	c := app.onboarding
+	c := &app.onboarding
 	c.open = true
 	for i, step := range c.onboardingSteps() {
 		if step.ID == "queryConcept" {

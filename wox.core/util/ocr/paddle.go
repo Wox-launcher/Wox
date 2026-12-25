@@ -19,6 +19,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"wox/internal/rpcprocess"
 	"wox/util/diagnostic"
 
 	"wox/util"
@@ -112,15 +113,13 @@ type PaddleModelManager struct {
 	downloadMu sync.Mutex
 	status     PaddleModelStatus
 
-	engineMu         sync.Mutex
-	workflow         *paddleocr.Workflow
-	helper           *paddleHelperProcess
-	helperTimer      *time.Timer
-	helperGeneration uint64
-	helperInUse      bool
-	runMu            sync.Mutex
-	// Consumers prevent one OCR feature from releasing sessions still selected by another.
-	consumerMu        sync.Mutex
+	engineMu sync.Mutex
+	workflow *paddleocr.Workflow
+	// Keep consumer changes, inference and idle shutdown under one lock to avoid
+	// taking the consumer and inference locks in opposite orders on disable.
+	runMu             sync.Mutex
+	helper            *rpcprocess.Process
+	helperTimer       *time.Timer
 	workflowConsumers map[string]struct{}
 
 	workflowMemoryBaseline      uint64
@@ -529,8 +528,10 @@ func (m *PaddleModelManager) Recognize(ctx context.Context, imagePath string) (R
 func (m *PaddleModelManager) recognizeDirect(ctx context.Context, imagePath string) (Result, error) {
 	m.runMu.Lock()
 	defer func() {
+		if len(m.workflowConsumers) == 0 {
+			m.closeDirect(ctx)
+		}
 		m.runMu.Unlock()
-		m.releaseWorkflowIfUnused(ctx)
 	}()
 
 	if err := m.ensureWorkflow(ctx); err != nil {
@@ -573,8 +574,8 @@ func (m *PaddleModelManager) recognizeDirect(ctx context.Context, imagePath stri
 
 // setWorkflowConsumer updates one configured owner and closes the workflow when none remain.
 func (m *PaddleModelManager) setWorkflowConsumer(ctx context.Context, consumer string, needed bool) {
-	m.consumerMu.Lock()
-	defer m.consumerMu.Unlock()
+	m.runMu.Lock()
+	defer m.runMu.Unlock()
 	if m.workflowConsumers == nil {
 		m.workflowConsumers = map[string]struct{}{}
 	}
@@ -584,29 +585,14 @@ func (m *PaddleModelManager) setWorkflowConsumer(ctx context.Context, consumer s
 	}
 	delete(m.workflowConsumers, consumer)
 	if len(m.workflowConsumers) == 0 {
-		m.closeWorkflow(ctx)
+		m.closeDirect(ctx)
 	}
 }
 
-// releaseWorkflowIfUnused handles a queued recognition that outlives its setting change.
-func (m *PaddleModelManager) releaseWorkflowIfUnused(ctx context.Context) {
-	m.consumerMu.Lock()
-	defer m.consumerMu.Unlock()
-	if len(m.workflowConsumers) == 0 {
-		m.closeWorkflow(ctx)
-	}
-}
-
-// closeWorkflow waits for active inference before releasing both ONNX sessions and any helper.
-func (m *PaddleModelManager) closeWorkflow(ctx context.Context) {
-	m.runMu.Lock()
-	defer m.runMu.Unlock()
-	m.closeDirect(ctx)
-}
-
+// closeDirect releases native sessions or their remote owner while runMu excludes inference.
 func (m *PaddleModelManager) closeDirect(ctx context.Context) {
+	m.stopHelperLocked()
 	m.engineMu.Lock()
-	staleHelper := m.stopHelperLocked()
 	workflow := m.workflow
 	m.workflow = nil
 	m.workflowMemoryBaseline = 0
@@ -615,9 +601,6 @@ func (m *PaddleModelManager) closeDirect(ctx context.Context) {
 	m.workflowMemoryMeasured = false
 	m.engineMu.Unlock()
 
-	if staleHelper != nil {
-		staleHelper.close()
-	}
 	if workflow == nil {
 		return
 	}

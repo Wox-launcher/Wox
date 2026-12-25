@@ -87,19 +87,25 @@ func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog con
 	themes := GetUIManager().GetAllThemes(ctx)
 	result := make([]contract.ThemeCatalogItem, len(themes))
 	for index, theme := range themes {
-		// Stop between packages instead of reading every wallpaper after Settings closes.
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		theme.IsInstalled = true
 		theme.IsSystem = GetUIManager().IsSystemTheme(theme.ThemeId)
 		result[index] = contract.ThemeCatalogItem{
-			// The installed catalog renders per-theme previews, so packaged assets are loaded here.
-			Theme:        GetUIManager().ThemeWithAssets(ctx, theme),
+			Theme:        stripThemeAssets(theme),
 			IsUpgradable: GetUIManager().IsThemeUpgradable(theme.ThemeId, theme.Version),
 		}
 	}
 	return result, nil
+}
+
+// InstalledThemePreview resolves the same platform variant as the catalog before reading its images.
+func (s *CoreServices) InstalledThemePreview(ctx context.Context, sessionID, themeID string) common.Theme {
+	ctx = uiServiceContext(ctx, sessionID)
+	manager := GetUIManager()
+	theme := manager.resolvePlatformTheme(ctx, manager.GetThemeById(themeID))
+	return manager.ThemeWithAssets(ctx, theme)
 }
 
 // OperateTheme performs one theme lifecycle action against core-owned managers.

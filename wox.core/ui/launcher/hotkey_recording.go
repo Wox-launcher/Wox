@@ -525,7 +525,7 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 		c.pluginSettings().submitPluginSettings()
 	}
 	if state.persistKey != "" {
-		util.Go(c.lifecycleCtx, "save recorded hotkey setting", func() {
+		c.formTables.settings.runSave(c.lifecycleCtx, "save recorded hotkey setting", func() {
 			c.saveRecordedHotkeySetting(state, key, value, previous)
 		})
 	}

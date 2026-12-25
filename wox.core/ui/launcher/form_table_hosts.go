@@ -86,6 +86,10 @@ func (a *App) runLauncherQueryTest(query plainQuery) {
 	}
 	a.settingsWindow.setSettingChoiceTooltip(false, "", woxui.Rect{})
 
+	if child := a.helper; child != nil {
+		_ = child.peer.Notify(a.lifecycleCtx, "testQuery", query)
+		return
+	}
 	params := a.show
 	params.SelectAll = false
 	params.HideQueryBox = false

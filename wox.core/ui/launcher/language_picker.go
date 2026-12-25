@@ -70,6 +70,7 @@ func (a *App) reloadLanguagePicker() error {
 		a.generalSettings.languagePicker.setCatalog(catalog)
 		a.generalSettings.Update(func(data *settingsData) { data.LangCode = a.language.activeCode() })
 		a.syncHolidayDecoration()
+		a.onboarding.refreshOnboardingPlugins(false)
 	}); err != nil {
 		return err
 	}

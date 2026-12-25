@@ -1181,7 +1181,7 @@ func (c *formTableController) saveFormTableRowEdit() {
 		c.invalidateFormTableWindow()
 	}
 	if persist {
-		util.Go(c.lifecycleCtx, "save settings table", func() {
+		c.settings.runSave(c.lifecycleCtx, "save settings table", func() {
 			c.saveSettingsTable(state, key, value, previousValue)
 		})
 	} else if pluginTarget {
@@ -1295,7 +1295,7 @@ func (c *formTableController) confirmFormTableRowDelete() {
 		c.invalidateFormTableWindow()
 	}
 	if persist {
-		util.Go(c.lifecycleCtx, "save settings table after delete", func() {
+		c.settings.runSave(c.lifecycleCtx, "save settings table after delete", func() {
 			c.saveSettingsTable(state, key, value, previousValue)
 		})
 	} else if pluginTarget {

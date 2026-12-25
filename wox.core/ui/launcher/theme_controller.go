@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,6 +76,8 @@ type themeSettingsController struct {
 
 	reloadTheme             func() error
 	applyTheme              func(theme themeData)
+	previewDraft            func(themeData)
+	resumeDraft             *settingsThemeDraft
 	reloadSettings          func() error
 	imageForTint            func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface         func(woxImage, int, woxui.Color) *woxui.Image
@@ -89,6 +92,7 @@ type themeSettingsController struct {
 	chatRoundProps     func(item chatRenderItem, theme woxcomponent.Theme, toggle func()) previewview.ChatMessageProps
 	prepareChatMessage func(props previewview.ChatMessageProps, window *woxui.Window, width, imageScale float32) previewview.ChatMessageProps
 
+	cancelPreview         context.CancelFunc
 	installedCatalog      themeCatalogCache
 	storeCatalog          themeCatalogCache
 	catalogLoadID         uint64
@@ -117,6 +121,7 @@ type themeSettingsController struct {
 type themeSettingsServices interface {
 	contract.ThemeCatalogSettingsServices
 	contract.ThemeCurrentSettingsServices
+	contract.ThemePreviewSettingsServices
 	contract.ThemeOperationSettingsServices
 	AIModels(ctx context.Context, sessionID string) ([]contract.AIModel, error)
 }
@@ -225,6 +230,7 @@ func (c *themeSettingsController) ThemeSelected() int {
 
 func (c *themeSettingsController) SetThemeSelected(index int) {
 	c.themeSelected = index
+	c.refreshThemePreview()
 }
 
 func (c *themeSettingsController) ThemeSearchEditor() *woxui.TextEditor {
@@ -321,6 +327,7 @@ func (c *themeSettingsController) AutoEditor() *autoThemeEditorState {
 
 func (c *themeSettingsController) SetAutoEditor(editor *autoThemeEditorState) {
 	c.autoEditor = editor
+	c.refreshThemePreview()
 }
 
 func (c *themeSettingsController) catalogCache(catalog contract.ThemeCatalog) *themeCatalogCache {
@@ -334,6 +341,7 @@ func (c *themeSettingsController) catalogCache(catalog contract.ThemeCatalog) *t
 func (c *themeSettingsController) resetThemeCatalog(mode string) {
 	// A late response must not replace the list restored by a newer navigation.
 	c.catalogLoadID++
+	c.clearThemePreview()
 	c.themesMode = mode
 	c.themes = nil
 	c.pickerCatalog = nil
@@ -357,6 +365,7 @@ func (c *themeSettingsController) prepareThemeCatalog() bool {
 	cache := c.catalogCache(catalog)
 	if cache.themes != nil || cache.cancelPreload != nil {
 		if cache.revision != c.services.ThemeCatalogRevision(catalog) {
+			c.clearThemePreview()
 			cache.clear()
 			c.themes = nil
 			c.themeSelected = -1
@@ -384,7 +393,74 @@ func (c *themeSettingsController) restoreThemeCatalog(cache *themeCatalogCache) 
 func (c *themeSettingsController) showThemeCatalog() {
 	if c.prepareThemeCatalog() {
 		c.preloadCatalog(contract.ThemeCatalog(c.themesMode))
+	} else if c.themesLoaded {
+		c.refreshThemePreview()
 	}
+}
+
+// clearThemePreview drops the decorated copy without changing previously published snapshots.
+func (c *themeSettingsController) clearThemePreview() {
+	if c.cancelPreview != nil {
+		c.cancelPreview()
+		c.cancelPreview = nil
+		c.themes = c.installedCatalog.themes
+		c.pickerCatalog = nil
+	}
+}
+
+// refreshThemePreview keeps decoded surfaces scoped to the current selection or AUTO pair.
+// The cached catalog contains only swatches, so scrolling through themes cannot retain every wallpaper.
+func (c *themeSettingsController) refreshThemePreview() {
+	c.clearThemePreview()
+	if c.settings == nil || !c.settings.open || c.settings.tab != "theme" || c.themesMode != "installed" || !c.themesLoaded {
+		return
+	}
+	var light, dark string
+	if editor := c.autoEditor; editor != nil {
+		light, dark = editor.lightThemeID, editor.darkThemeID
+	} else if c.themeSelected >= 0 && c.themeSelected < len(c.themes) {
+		selected := c.themes[c.themeSelected]
+		if selected.IsAuto {
+			light, dark = selected.LightThemeID, selected.DarkThemeID
+		} else {
+			light = selected.ID
+		}
+	}
+	var indexes []int
+	for i := range c.themes {
+		theme := &c.themes[i]
+		if theme.ImageTheme && (theme.ID == light || theme.ID == dark) {
+			indexes = append(indexes, i)
+		}
+	}
+	if len(indexes) == 0 {
+		return
+	}
+	ctx, cancel := context.WithCancel(c.lifecycleCtx)
+	c.cancelPreview = cancel
+	themes := slices.Clone(c.themes)
+	util.Go(ctx, "load selected theme preview", func() {
+		for _, i := range indexes {
+			if ctx.Err() != nil {
+				return
+			}
+			source := c.services.InstalledThemePreview(ctx, c.sessionID, themes[i].ID)
+			if ctx.Err() != nil {
+				return
+			}
+			if source.ThemeId == themes[i].ID {
+				themes[i].previewTheme = fromCoreTheme(source)
+			}
+		}
+		c.deps.OnUI("publish selected theme preview", func() {
+			if ctx.Err() != nil {
+				return
+			}
+			c.themes = themes
+			c.pickerCatalog = nil
+			c.deps.Invalidate()
+		})
+	})
 }
 
 // preloadCatalogs warms both lists without activating a page or building its detail view.
@@ -433,6 +509,7 @@ func (c *themeSettingsController) preloadCatalog(catalog contract.ThemeCatalog) 
 				c.themesError = err.Error()
 			} else {
 				c.restoreThemeCatalog(cache)
+				c.refreshThemePreview()
 			}
 			c.deps.Invalidate()
 		})
@@ -459,6 +536,7 @@ func (c *themeSettingsController) ReloadThemes(ctx context.Context, service cont
 			return
 		}
 		// A mutation must refresh from Core even if an earlier preload is pending.
+		c.clearThemePreview()
 		c.catalogCache(catalog).clear()
 		c.catalogLoadID++
 		loadID = c.catalogLoadID
@@ -498,7 +576,7 @@ func (c *themeSettingsController) ReloadThemes(ctx context.Context, service cont
 		if c.themeDetailTab == "" {
 			c.themeDetailTab = "preview"
 		}
-		c.themeSelected = themeCatalogSelection(themes, preferredID, fallbackID)
+		c.SetThemeSelected(themeCatalogSelection(themes, preferredID, fallbackID))
 		c.deps.Invalidate()
 	})
 	return nil
@@ -535,6 +613,11 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		source := item.Theme
 		// Installed documents do not carry the store ImageTheme flag. Packaged surface images are the same memory cost.
 		sources, sourceErr := source.ThemeAssetSources()
+		// Swatches use colors only. Skip even the image header reads until selection.
+		if len(sources) > 0 {
+			source.Surfaces = nil
+			source.AssetFiles = nil
+		}
 		themes = append(themes, themeSettingsTheme{
 			ID: source.ThemeId, Name: source.GetName(ctx), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx),
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,

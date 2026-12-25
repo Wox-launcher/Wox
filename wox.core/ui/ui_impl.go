@@ -118,9 +118,6 @@ func (u *uiImpl) FocusSettingWindow(ctx context.Context) {
 }
 
 func (u *uiImpl) OpenOnboardingWindow(ctx context.Context) {
-	// Onboarding reuses the same UI process and command path as the
-	// settings window. Keeping it here avoids a second desktop window lifecycle
-	// while still letting UI choose the dedicated onboarding view.
 	u.applyView(ctx, "open onboarding", func(view contract.View) error { return view.OpenOnboarding(ctx) })
 }
 

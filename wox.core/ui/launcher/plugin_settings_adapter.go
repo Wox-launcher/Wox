@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"context"
 	"fmt"
 	"net/url"
 	"slices"
@@ -722,23 +721,10 @@ func (c *pluginSettingsController) pluginToolsForSettings(plugin pluginSettingsP
 }
 
 func (c *pluginSettingsController) listInstalledPluginTools(pluginID string) []contract.PluginContribution {
-	if strings.TrimSpace(pluginID) == "" {
-		return nil
+	if lookup, ok := c.services.(contract.SettingsLookupServices); ok && pluginID != "" {
+		return lookup.InstalledPluginTools(c.lifecycleCtx, pluginID)
 	}
-	manager := woxplugin.GetPluginManager()
-	if manager == nil {
-		return nil
-	}
-	ctx := c.lifecycleCtx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	listed := manager.ListPluginTools(ctx, nil, woxplugin.ListPluginToolsOption{PluginId: pluginID})
-	tools := make([]contract.PluginContribution, 0, len(listed.Tools))
-	for _, item := range listed.Tools {
-		tools = append(tools, contract.PluginContribution{Name: item.Tool.Name, Description: item.Tool.Description})
-	}
-	return tools
+	return nil
 }
 
 // addPluginKeywordQueryTests puts a launcher test action first in each keyword row's operation column.

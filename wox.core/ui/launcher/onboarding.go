@@ -53,7 +53,7 @@ type onboardingRecommendation struct {
 // onboardingPluginState tracks the catalog and the single install operation shown during onboarding.
 type onboardingPluginState struct {
 	plugins     []onboardingRecommendation
-	loading     bool
+	cancelLoad  context.CancelFunc
 	operationID string
 	error       string
 }
@@ -83,7 +83,7 @@ func (c *onboardingController) beginSessionLocked(installations []migrate.Instal
 	c.pageError = ""
 	c.queryHotkey.cancelAvailability()
 	c.queryHotkey = nil
-	c.plugins = onboardingPluginState{}
+	c.resetOnboardingPlugins()
 	c.themes = onboardingThemeState{generation: c.themes.generation + 1}
 	c.migration = newOnboardingMigrationState(installations)
 }
@@ -94,6 +94,7 @@ func (c *onboardingController) leaveLocked() bool {
 	wasOpen := c.open
 	if wasOpen {
 		c.releaseOnboardingMigrationSession()
+		c.resetOnboardingPlugins()
 		c.themes = onboardingThemeState{generation: c.themes.generation + 1}
 		if ts := c.themeSettings(); ts != nil {
 			ts.releaseDemoWallpaperLocked()
@@ -110,7 +111,7 @@ func (c *onboardingController) leaveLocked() bool {
 	return wasOpen
 }
 
-// present shows the guide window and starts the loads its first pages depend on.
+// present shows the welcome page before starting background work for later steps.
 func (c *onboardingController) present() error {
 	if err := c.notifyOnboardingViewChanged(true); err != nil {
 		return err
@@ -132,7 +133,10 @@ func (c *onboardingController) present() error {
 	if _, err := onboardingView.Show(); err != nil {
 		return err
 	}
-	if err := c.runOnUI("load onboarding themes", c.loadOnboardingThemes); err != nil {
+	if err := c.runOnUI("preload onboarding catalogs", func() {
+		c.refreshOnboardingPlugins(false)
+		c.loadOnboardingThemes()
+	}); err != nil {
 		return err
 	}
 	util.Go(c.lifecycleCtx, "load onboarding glance catalog", c.loadGlanceCatalog)
@@ -188,9 +192,6 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 			})
 			return
 		}
-		show := fromCoreShowOptions(c.services.LauncherShowOptions(ctx, c.sessionID))
-		// A tutorial query such as "cb " should not scope the first real search.
-		show.LaunchMode = setting.LaunchModeFresh
 		cancel()
 		var onboardingView *woxui.ManagedWindow
 		_ = c.runOnUI("leave onboarding", func() {
@@ -211,37 +212,56 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 				util.GetLogger().Warn(c.lifecycleCtx, "restore current shortcut after skipping onboarding: "+diagnostic.ErrorKind(err))
 			}
 		}
-		if err := c.showLauncher(show); err != nil {
-			util.GetLogger().Warn(context.Background(), "show launcher after onboarding failed: "+diagnostic.ErrorKind(err))
+		if c.finishHelper != nil {
+			defer c.finishHelper()
+		}
+		if err := c.handoff(); err != nil {
+			util.GetLogger().Warn(context.Background(), "finish onboarding handoff: "+err.Error())
+			return
 		}
 		if celebrate {
-			if err := confettioverlay.Show(); err != nil {
-				util.GetLogger().Warn(context.Background(), "show onboarding confetti failed: "+diagnostic.ErrorKind(err))
+			// Only the guide's worker waits. The launcher is already interactive.
+			if err := confettioverlay.ShowAndWait(c.lifecycleCtx); err != nil {
+				util.GetLogger().Warn(c.lifecycleCtx, "show onboarding confetti: "+err.Error())
 			}
 		}
 	})
 }
 
+// returnToLauncher always runs in the primary process.
+func (c *onboardingController) returnToLauncher() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	show := fromCoreShowOptions(c.services.LauncherShowOptions(ctx, c.sessionID))
+	// A tutorial query should never scope the first real search.
+	show.LaunchMode = setting.LaunchModeFresh
+	return c.showLauncher(show)
+}
+
 // tryOnboardingQuery presents real results in the primary launcher without running a result action.
 func (c *onboardingController) tryOnboardingQuery(text string) {
 	util.Go(c.lifecycleCtx, "prepare onboarding example", func() {
-		show := c.services.LauncherShowOptions(c.lifecycleCtx, c.sessionID)
-		// Fresh mode would clear the injected example as the launcher opens.
-		show.LaunchMode = setting.LaunchModeContinue
-		show.SelectAll = false
 		_ = c.runOnUI("show onboarding example", func() {
 			steps := c.onboardingSteps()
 			if !c.open || c.finishing || c.confirmSkip || c.step < 0 || c.step >= len(steps) || steps[c.step].ID != launcherview.StepQueryConcept {
 				return
 			}
 			c.pageError = ""
-			if err := c.openQuery(contract.OpenInstanceOptions{
-				Query: common.PlainQuery{QueryType: "input", QueryText: text}, Show: show,
-			}); err != nil {
+			if err := c.requestExample(text); err != nil {
 				c.showPageError(err.Error())
 			}
 			c.invalidateOnboardingWindow()
 		})
+	})
+}
+
+// launchExample keeps launcher history and window placement in Core.
+func (c *onboardingController) launchExample(text string) error {
+	show := c.services.LauncherShowOptions(c.lifecycleCtx, c.sessionID)
+	show.LaunchMode = setting.LaunchModeContinue
+	show.SelectAll = false
+	return c.openQuery(contract.OpenInstanceOptions{
+		Query: common.PlainQuery{QueryType: "input", QueryText: text}, Show: show,
 	})
 }
 
@@ -276,20 +296,22 @@ func (c *onboardingController) noteLauncherShownOnUI(showSource common.ShowSourc
 
 // noteSearchResults only acknowledges the exercise once a real calculator result is visible.
 func (c *onboardingController) noteSearchResults(text string, results []queryResult) {
-	if !c.mainHotkeyTried || c.firstSearchDone || strings.ReplaceAll(text, " ", "") != "1+1" {
+	if tutorialCalculation(text, results) {
+		c.acknowledgeCalculation()
+	}
+}
+
+// acknowledgeCalculation is shared by the in-process and remote tutorial.
+func (c *onboardingController) acknowledgeCalculation() {
+	if !c.mainHotkeyTried || c.firstSearchDone {
 		return
 	}
 	steps := c.onboardingSteps()
 	if c.step < 0 || c.step >= len(steps) || steps[c.step].ID != launcherview.StepMainHotkey {
 		return
 	}
-	for _, row := range results {
-		if !row.IsGroup && row.Title == "2" {
-			c.firstSearchDone = true
-			c.invalidateOnboardingWindow()
-			return
-		}
-	}
+	c.firstSearchDone = true
+	c.invalidateOnboardingWindow()
 }
 
 // refocusIfOpen returns keyboard focus to the onboarding guide after the user dismisses the launcher with Escape.
@@ -530,7 +552,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		MainHotkeyLabels: mainHotkeyLabels, SelectHotkeyLabels: selectionHotkeyLabels,
 		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried, FirstSearchDone: c.firstSearchDone,
 		QueryHotkeys: queryHotkeys, ClipboardTextIcon: clipboardTextIcon,
-		Plugins: plugins, PluginInstallIcon: pluginInstallIcon, PluginsLoading: c.plugins.loading, PluginsError: c.plugins.error,
+		Plugins: plugins, PluginInstallIcon: pluginInstallIcon, PluginsLoading: c.plugins.cancelLoad != nil, PluginsError: c.plugins.error,
 		Themes: themes, ThemesLoading: c.themes.loading, ThemesApplying: c.themes.applying, ThemesError: c.themes.error,
 		MigrationChoosing: c.migration.choosing, MigrationSources: migrationSources, MigrationCategories: migrationCategories,
 		MigrationLoading: c.migration.loading, MigrationImporting: c.migration.importing, MigrationDone: c.migration.done,
@@ -797,48 +819,87 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 	c.invalidateOnboardingWindow()
 }
 
-// onboardingRecommendedPlugins selects the curated store entries in their intended display order.
-func onboardingRecommendedPlugins(plugins []pluginSettingsPlugin, goos string) []onboardingRecommendation {
-	byID := make(map[string]pluginSettingsPlugin, len(plugins))
-	for _, plugin := range plugins {
-		byID[plugin.ID] = plugin
+// onboardingPluginCards defines platform availability, presentation order and localized copy.
+func onboardingPluginCards(goos string) []onboardingRecommendation {
+	cards := []onboardingRecommendation{
+		{ID: launcherview.OnboardingAwakeID, DescriptionKey: "i18n:onboarding_plugin_awake_description"},
 	}
-	recommended := make([]onboardingRecommendation, 0, 4)
-	add := func(id, descriptionKey string) {
-		if plugin, ok := byID[id]; ok {
-			recommended = append(recommended, onboardingRecommendation{
-				ID: id, Name: plugin.Name, DescriptionKey: descriptionKey, Icon: plugin.Icon,
-				Keyword: primaryPluginTriggerKeyword(plugin.TriggerKeywords), IsInstalled: plugin.IsInstalled,
-			})
-		}
-	}
-	add(launcherview.OnboardingAwakeID, "i18n:onboarding_plugin_awake_description")
 	if goos == "windows" {
-		add("6987b7b1-89da-41ef-bab3-d1ba2e3daba0", "i18n:onboarding_plugin_everything_description")
+		cards = append(cards, onboardingRecommendation{ID: "6987b7b1-89da-41ef-bab3-d1ba2e3daba0", DescriptionKey: "i18n:onboarding_plugin_everything_description"})
 	}
-	add("0057ebd4-1a85-4653-8bfa-d51557c0c7a1", "i18n:onboarding_plugin_unsplash_description")
-	add("8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", "i18n:onboarding_plugin_ip_description")
-	return recommended
+	return append(cards,
+		onboardingRecommendation{ID: "0057ebd4-1a85-4653-8bfa-d51557c0c7a1", DescriptionKey: "i18n:onboarding_plugin_unsplash_description"},
+		onboardingRecommendation{ID: "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", DescriptionKey: "i18n:onboarding_plugin_ip_description"},
+	)
 }
 
-// loadOnboardingPlugins loads real localized metadata from the plugin store once per onboarding session.
+// Only show recommendations present in the current catalog or installed locally.
+func onboardingRecommendedPlugins(plugins []contract.OnboardingPlugin, cards []onboardingRecommendation) []onboardingRecommendation {
+	result := make([]onboardingRecommendation, 0, len(cards))
+	for _, card := range cards {
+		for _, item := range plugins {
+			if item.ID != card.ID {
+				continue
+			}
+			card.Name = item.Name
+			card.Icon = fromCoreImage(item.Icon)
+			card.Keyword = primaryPluginTriggerKeyword(item.TriggerKeywords)
+			card.IsInstalled = item.IsInstalled
+			result = append(result, card)
+			break
+		}
+	}
+	return result
+}
+
+// Discard late replies when the guide closes or reopens.
+func (c *onboardingController) resetOnboardingPlugins() {
+	if c.plugins.cancelLoad != nil {
+		c.plugins.cancelLoad()
+	}
+	c.plugins = onboardingPluginState{}
+}
+
+// Step navigation joins the welcome-page preload and can retry an unavailable catalog.
 func (c *onboardingController) loadOnboardingPlugins() {
-	if c.plugins.loading || len(c.plugins.plugins) > 0 {
+	if c.plugins.cancelLoad == nil && len(c.plugins.plugins) == 0 {
+		c.refreshOnboardingPlugins(true)
+	}
+}
+
+// Keep existing cards visible while localized metadata or installation state changes.
+func (c *onboardingController) refreshOnboardingPlugins(fetchIfMissing bool) {
+	if !c.open || c.finishing || c.plugins.operationID != "" {
 		return
 	}
-	c.plugins.loading = true
+	if c.plugins.cancelLoad != nil {
+		c.plugins.cancelLoad()
+	}
+	ctx, cancel := context.WithCancel(c.lifecycleCtx)
+	c.plugins.cancelLoad = cancel
 	c.plugins.error = ""
-	c.invalidateOnboardingWindow()
-	util.Go(c.lifecycleCtx, "load onboarding plugins", func() {
-		plugins, err := loadPluginSettingsPlugins(context.Background(), c.services, c.sessionID, true)
+	util.Go(ctx, "preload onboarding plugins", func() {
+		cards := onboardingPluginCards(runtime.GOOS)
+		ids := make([]string, len(cards))
+		for i, card := range cards {
+			ids[i] = card.ID
+		}
+		request, stop := context.WithTimeout(ctx, 15*time.Second)
+		items, err := c.services.OnboardingPlugins(request, c.sessionID, ids, fetchIfMissing)
+		stop()
+		plugins := onboardingRecommendedPlugins(items, cards)
 		_ = c.runOnUI("apply onboarding plugins", func() {
-			c.plugins.loading = false
+			if ctx.Err() != nil {
+				return
+			}
+			cancel()
+			c.plugins.cancelLoad = nil
 			if err != nil {
 				c.plugins.error = err.Error()
-			} else {
-				c.plugins.plugins = onboardingRecommendedPlugins(plugins, runtime.GOOS)
-				c.plugins.error = ""
+			} else if len(plugins) > 0 {
+				c.plugins.plugins = plugins
 			}
+			// The next welcome-page frame requests the same DPI-specific icons used by the cards.
 			c.invalidateOnboardingWindow()
 		})
 	})
@@ -862,31 +923,24 @@ func (c *onboardingController) installOnboardingPlugin(pluginID string) {
 	c.plugins.operationID = pluginID
 	c.plugins.error = ""
 	c.invalidateOnboardingWindow()
-	util.Go(c.lifecycleCtx, "install onboarding plugin", func() {
+	c.runSave(c.lifecycleCtx, "install onboarding plugin", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		operationErr := c.services.OperatePlugin(ctx, c.sessionID, pluginID, contract.PluginOperationInstall)
 		cancel()
-		var plugins []pluginSettingsPlugin
-		var refreshErr error
-		if operationErr == nil {
-			plugins, refreshErr = loadPluginSettingsPlugins(context.Background(), c.services, c.sessionID, true)
-		}
 		_ = c.runOnUI("apply onboarding plugin install", func() {
+			if c.plugins.operationID != pluginID {
+				return
+			}
 			c.plugins.operationID = ""
 			if operationErr != nil {
 				c.plugins.error = operationErr.Error()
 			} else {
-				if refreshErr == nil {
-					c.plugins.plugins = onboardingRecommendedPlugins(plugins, runtime.GOOS)
-					c.plugins.error = ""
-				} else {
-					for index := range c.plugins.plugins {
-						if c.plugins.plugins[index].ID == pluginID {
-							c.plugins.plugins[index].IsInstalled = true
-						}
+				for i := range c.plugins.plugins {
+					if c.plugins.plugins[i].ID == pluginID {
+						c.plugins.plugins[i].IsInstalled = true
 					}
-					c.plugins.error = refreshErr.Error()
 				}
+				c.refreshOnboardingPlugins(false)
 				c.pluginSettings().invalidateCachedPlugins(true)
 				c.pluginSettings().invalidateCachedPlugins(false)
 				c.settingsSearch().SetLoaded(false)
@@ -1042,7 +1096,7 @@ func (c *onboardingController) selectOnboardingTheme(themeID string) {
 	c.themes.applying = true
 	c.themes.error = ""
 	c.invalidateOnboardingWindow()
-	util.Go(c.lifecycleCtx, "apply onboarding theme", func() {
+	c.runSave(c.lifecycleCtx, "apply onboarding theme", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := c.services.OperateTheme(ctx, c.sessionID, themeID, contract.ThemeOperationApply)
 		cancel()
@@ -1166,7 +1220,7 @@ func (c *onboardingController) setOnboardingGlanceEnabled(enabled bool) {
 }
 
 func (c *onboardingController) saveOnboardingSetting(key, value string) {
-	util.Go(c.lifecycleCtx, "save onboarding setting", func() {
+	c.runSave(c.lifecycleCtx, "save onboarding setting", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, key, value)
 		cancel()

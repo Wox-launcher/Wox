@@ -1,6 +1,8 @@
 package launcher
 
 import (
+	"context"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +33,7 @@ type settingsWindowController struct {
 	onSettingsWindowClosed            func()
 	tooltips                          *tooltipController
 
+	pendingSaves    sync.WaitGroup
 	openingShortcut atomic.Bool
 	view            *woxui.ManagedWindow
 	host            *woxwidget.Host
@@ -213,4 +216,13 @@ func (c *settingsWindowController) clearFlashLocked() {
 		c.flashTimer = nil
 	}
 	c.flash = ""
+}
+
+// Register on the UI thread before dispatch so window teardown cannot race the last write.
+func (c *settingsWindowController) runSave(ctx context.Context, name string, save func()) {
+	c.pendingSaves.Add(1)
+	util.Go(ctx, name, func() {
+		defer c.pendingSaves.Done()
+		save()
+	})
 }

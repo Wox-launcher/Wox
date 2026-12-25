@@ -75,6 +75,9 @@ func TestSettingsThemeEditorAppliesAndCancelsLiveColor(t *testing.T) {
 	controller.SetThemeEditor(state)
 	app := bindTestApp(&App{themeSettings: controller})
 
+	var previews []themeData
+	controller.previewDraft = func(theme themeData) { previews = append(previews, theme) }
+
 	app.themeSettings.updateThemeEditorDialogColor(func(color themeColorHSV) themeColorHSV {
 		color.hue = 0
 		color.saturation = 1
@@ -86,6 +89,9 @@ func TestSettingsThemeEditorAppliesAndCancelsLiveColor(t *testing.T) {
 	}
 
 	app.themeSettings.cancelThemeEditorDialog()
+	if len(previews) != 2 || paletteForTheme(previews[0]).background != (woxui.Color{R: 255, A: 255}) || paletteForTheme(previews[1]).background != (woxui.Color{A: 255}) {
+		t.Fatal("Settings did not forward both preview and cancellation to the launcher")
+	}
 	if app.appearance.palette.background != (woxui.Color{A: 255}) {
 		t.Fatalf("cancelled background = %#v, want black", app.appearance.palette.background)
 	}

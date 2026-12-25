@@ -1460,7 +1460,10 @@ func (m *Manager) releaseHiddenCoreMemory(ctx context.Context) {
 
 func (m *Manager) PostOnSetting(ctx context.Context, isInSettingView bool) {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.setSettingsOpen(isInSettingView)
+		if impl.setSettingsOpen(isInSettingView) {
+			// A disconnected Settings helper cannot send its final stop request.
+			utilhotkey.StopRecordingSession()
+		}
 	}
 }
 
@@ -1478,7 +1481,9 @@ func (m *Manager) PostOnInstanceDestroyed(ctx context.Context) {
 
 func (m *Manager) PostOnOnboarding(ctx context.Context, isInOnboardingView bool) {
 	if impl, ok := m.ui.(*uiImpl); ok {
-		impl.setOnboardingOpen(isInOnboardingView)
+		if impl.setOnboardingOpen(isInOnboardingView) {
+			utilhotkey.StopRecordingSession()
+		}
 	}
 }
 

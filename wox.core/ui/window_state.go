@@ -56,27 +56,31 @@ func (s *windowState) forgetSecondary(sessionID string) {
 
 // Settings and onboarding replace each other. A late close from the previous
 // window must not clear the recorder belonging to its replacement.
-func (s *windowState) setSettingsOpen(open bool) {
+func (s *windowState) setSettingsOpen(open bool) (stopRecorder bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stopRecorder = s.settingsOpen && !open && s.recording
 	s.settingsOpen = open
 	if open {
 		s.onboardingOpen = false
 	} else if !s.onboardingOpen {
 		s.recording = false
 	}
+	return stopRecorder
 }
 
 // setOnboardingOpen tracks the guide even while the launcher is hidden.
-func (s *windowState) setOnboardingOpen(open bool) {
+func (s *windowState) setOnboardingOpen(open bool) (stopRecorder bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	stopRecorder = s.onboardingOpen && !open && s.recording
 	s.onboardingOpen = open
 	if open {
 		s.settingsOpen = false
 	} else if !s.settingsOpen {
 		s.recording = false
 	}
+	return stopRecorder
 }
 
 func (s *windowState) setRecording(recording bool) {

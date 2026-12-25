@@ -11,7 +11,7 @@ import (
 	"wox/account"
 	"wox/cloudsync"
 	"wox/common/icons"
-	"wox/plugin"
+	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -533,7 +533,10 @@ func (c *cloudSettingsController) cloudSyncProgressPluginName(pluginID string) s
 			}
 		}
 	}
-	return plugin.ResolvePluginDisplayName(context.Background(), pluginID)
+	if lookup, ok := c.services.(contract.SettingsLookupServices); ok {
+		return lookup.PluginDisplayName(context.Background(), pluginID)
+	}
+	return pluginID
 }
 
 func cloudStateTimestamp(state *cloudSyncState, pull bool) int64 {
@@ -1093,11 +1096,9 @@ func (c *cloudSettingsController) cloudPluginBackupsViewProps(snapshot settingsS
 			if inst.Icon.ImageData != "" && c.imageForSurface != nil {
 				icon = c.imageForSurface(inst.Icon, iconSize, snapshot.palette.Surface)
 			}
-		} else if storeMgr := plugin.GetStoreManager(); storeMgr != nil {
-			if manifest, err := storeMgr.GetStorePluginManifestById(context.Background(), b.PluginID); err == nil && strings.TrimSpace(manifest.Name) != "" {
-				displayName = manifest.GetName(context.Background())
-				nameResolved = true
-			}
+		} else if lookup, ok := c.services.(contract.SettingsLookupServices); ok {
+			displayName = lookup.PluginDisplayName(context.Background(), b.PluginID)
+			nameResolved = displayName != b.PluginID
 		}
 
 		updatedText, detailTooltip := c.formatCloudBackupTime(b.UpdatedAt, now)
