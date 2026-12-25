@@ -29,10 +29,11 @@ active window recorded by Wox when processing the call. Showing the launcher
 or triggering a plugin hotkey can update this window. The context follows the
 standard plugin API convention and is independent of the paste target.
 
-Core publishes the content to the clipboard, hides the launcher, and verifies
-focus before sending the shortcut. Clipboard History, Emoji, Snippets search
-results, and AI Command use this same operation. Built-in actions can supply a
-clipboard writer to retain formats such as file selections and cached images.
+Core verifies focus before sending the shortcut. By default it writes the
+clipboard before hiding the launcher. Clipboard History can hide first while
+restoring files, text and cached images. When the image provider requires
+focus, as on KDE Wayland, the launcher stays visible until publication finishes.
+Emoji, Snippets search results and AI Command keep the default ordering.
 If focus or shortcut delivery fails after the write, the content remains
 available for manual paste.
 

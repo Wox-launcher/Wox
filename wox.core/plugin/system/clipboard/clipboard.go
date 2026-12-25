@@ -2050,37 +2050,23 @@ func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, rec
 		return fmt.Errorf("clipboard restore skipped, file missing: id=%s", record.ID)
 	}
 
-	// On Windows, also load DIB data from cache for better performance in pasting to apps
+	// A missing Windows DIB is recoverable from the PNG, including synced favorites.
+	var dib []byte
 	if util.IsWindows() {
-		dibPath := c.getDibCachePath(record.ID)
-		if util.IsFileExists(dibPath) {
-			pngData, pngErr := os.ReadFile(record.FilePath)
-			if pngErr != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read PNG cache: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(record.FilePath), diagnostic.ErrorKind(pngErr)))
-			} else {
-				dibData, readErr := os.ReadFile(dibPath)
-				if readErr != nil {
-					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read DIB cache: id=%s pathKind=%s err=%s", record.ID, diagnostic.PathKind(dibPath), diagnostic.ErrorKind(readErr)))
-				} else {
-					c.api.Log(
-						ctx,
-						plugin.LogLevelInfo,
-						fmt.Sprintf("restoring image from cache: pngBytes=%d dibBytes=%d", len(pngData), len(dibData)),
-					)
-
-					if writeErr := clipboard.WriteImageBytes(pngData, dibData); writeErr == nil {
-						c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("restored image from cache to clipboard: id=%s", record.ID))
-						return nil
-					} else {
-						c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore image from PNG+DIB cache: id=%s err=%s", record.ID, diagnostic.ErrorKind(writeErr)))
-					}
-				}
+		var err error
+		dib, err = os.ReadFile(c.getDibCachePath(record.ID))
+		if err != nil {
+			dib = nil
+			if !os.IsNotExist(err) {
+				c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("failed to read DIB cache: id=%s err=%s", record.ID, diagnostic.ErrorKind(err)))
 			}
-		} else {
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("DIB cache not found, fallback to image decode: id=%s pathKind=%s", record.ID, diagnostic.PathKind(dibPath)))
 		}
 	}
+	if err := clipboard.WritePNGFile(record.FilePath, dib); err == nil {
+		return nil
+	}
 
+	// Imported images may use a different format even with a .png extension.
 	if img := c.loadImageFromFile(ctx, record.FilePath); img != nil {
 		c.api.Log(
 			ctx,

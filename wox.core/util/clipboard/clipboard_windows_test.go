@@ -1,16 +1,20 @@
 package clipboard
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
 	"image/gif"
+	"image/png"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/image/bmp"
 )
 
 // TestNativeWritesSurviveOwnerCleanup checks every native writer after its temporary HWND is destroyed.
@@ -62,9 +66,36 @@ func TestNativeWritesSurviveOwnerCleanup(t *testing.T) {
 	if err != nil || snapshot == nil || snapshot.Bounds() != img.Bounds() {
 		t.Fatalf("image after owner cleanup = %v, %v", snapshot, err)
 	}
+	defer snapshot.Release()
 	decoded, err := snapshot.Decode(0)
 	if err != nil || color.RGBAModel.Convert(decoded.At(0, 0)) != color.RGBAModel.Convert(img.At(0, 0)) {
 		t.Fatalf("image pixels after owner cleanup: %v", err)
+	}
+
+	// Both cached and rebuilt DIBs must remain readable after the message-only owner exits.
+	var encoded, bitmap bytes.Buffer
+	if err := png.Encode(&encoded, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := bmp.Encode(&bitmap, img); err != nil {
+		t.Fatal(err)
+	}
+	pngPath := filepath.Join(t.TempDir(), "cached.png")
+	if err := os.WriteFile(pngPath, encoded.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, dib := range [][]byte{bitmap.Bytes()[14:], nil} {
+		if err := WriteText("clear previous image"); err != nil {
+			t.Fatal(err)
+		}
+		if err := WritePNGFile(pngPath, dib); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadImageSnapshot()
+		if err != nil || got == nil || got.Bounds() != img.Bounds() {
+			t.Fatalf("restored PNG with %d cached DIB bytes: %v, %v", len(dib), got, err)
+		}
+		got.Release()
 	}
 }
 

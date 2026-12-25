@@ -41,7 +41,7 @@ duplicate detection, history insertion, failed-job cleanup and subsequent OCR.
 Text, file lists and smaller images keep their existing in-process handling.
 A single copied image file follows the same size policy.
 
-High-level `Write`, `WriteImageBytes`, and `WriteAnimatedGIF` open a short
+High-level `Write`, `WriteImageBytes`, `WritePNGFile`, and `WriteAnimatedGIF` open a short
 settle window so the watcher does not read a half-published clipboard. The copy
 stays visible after that window, so clipboard history records text and images
 Wox itself copies. Low-level UI publication is observable immediately. These
@@ -58,7 +58,10 @@ KDE Wayland reads and watches through `ext-data-control-v1`; text and file write
 use a native data-control source that serves immutable payloads until ownership
 changes. This avoids creating a RemoteDesktop session, whose startup authorization
 dialog appears on every launch. No `wl-copy` executable is required. Image writes
-retain the focused GTK adapter. GNOME continues to use its portal backend. Once a
+retain the focused GTK adapter. Cached PNGs go directly to that adapter by
+path. Other Linux backends receive the original PNG bytes. Windows publishes
+the PNG with the cached DIB or builds only the missing DIB from the PNG.
+GNOME continues to use its portal backend. Once a
 user authorizes the GNOME portal session after startup, Wox watches for session
 teardown (`Session.Closed`, portal owner changes, dead-session errors, and wake
 checks) and automatically re-opens the portal authorization dialog after screen

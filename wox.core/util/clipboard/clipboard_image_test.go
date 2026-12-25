@@ -113,3 +113,28 @@ func TestClipboardImageReusesEncodedPNG(t *testing.T) {
 		t.Fatalf("clipboard changed straight-alpha pixels: %v", clipboard.pixels)
 	}
 }
+
+// A truncated cache can still have a readable IHDR but must not replace the clipboard.
+func TestClipboardPNGFileChecksCompletion(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewNRGBA(image.Rect(0, 0, 24, 12))); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "cached.png")
+	if err := os.WriteFile(path, encoded.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadClipboardImage(path)
+	if err != nil || !bytes.Equal(got.png, encoded.Bytes()) || got.width != 24 || got.height != 12 {
+		t.Fatalf("unexpected PNG file preparation: %v", err)
+	}
+	if clipboardUsesEncodedPNG && len(got.pixels) != 0 {
+		t.Fatal("delayed provider retained pixels")
+	}
+	if err := os.Truncate(path, int64(encoded.Len()-12)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadEncodedPNG(path); err == nil {
+		t.Fatal("truncated PNG accepted")
+	}
+}

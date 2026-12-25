@@ -17,12 +17,19 @@ type PasteOption struct {
 	Text     string
 	WoxImage *common.WoxImage
 
-	prepareClipboard func(context.Context) error
+	prepareClipboard      func(context.Context) error
+	hideBeforePreparation bool
 }
 
 // WithClipboardPreparation lets built-in actions publish formats such as files and cached images.
 func (option PasteOption) WithClipboardPreparation(prepareClipboard func(context.Context) error) PasteOption {
 	option.prepareClipboard = prepareClipboard
+	return option
+}
+
+// WithEarlyHide lets built-in writers that work without launcher focus prepare after dismissal.
+func (option PasteOption) WithEarlyHide() PasteOption {
+	option.hideBeforePreparation = true
 	return option
 }
 
@@ -58,14 +65,18 @@ func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
 	if option.Type == CopyTypePlainText && option.Text == "" {
 		return PasteResult{ErrMsg: "paste text is empty"}
 	}
+	// Capture the target before dismissal. Other providers still need launcher focus to write.
+	hideFirst := option.prepareClipboard != nil && option.hideBeforePreparation
+	if hideFirst {
+		ui.HideApp(ctx)
+	}
 	var err error
 	if option.prepareClipboard != nil {
 		err = option.prepareClipboard(ctx)
 	} else {
 		err = writeClipboardContent(ctx, CopyParams{Type: option.Type, Text: option.Text, WoxImage: option.WoxImage})
 	}
-	// Some clipboard providers need launcher focus during publication. Built-in actions hide even if their writer fails.
-	if err == nil || option.prepareClipboard != nil {
+	if !hideFirst && (err == nil || option.prepareClipboard != nil) {
 		ui.HideApp(ctx)
 	}
 	if err != nil {

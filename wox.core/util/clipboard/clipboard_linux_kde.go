@@ -49,6 +49,11 @@ func (kdeWaylandClipboard) writeFilePaths(paths []string) error {
 	return writeDataControlSelection(portalMimeURIList, payload)
 }
 
+// KWin requires the focused GTK owner. A cached image needs no temporary file.
+func (kdeWaylandClipboard) writeFocusedImageFile(path string) error {
+	return writeNativeImageFile(util.NewTraceContext(), path)
+}
+
 func (kdeWaylandClipboard) writeImageBytes(pngData []byte) error {
 	if err := writeKDEWaylandImageBytesViaUI(pngData); err != nil {
 		return err

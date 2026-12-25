@@ -15,6 +15,16 @@ import (
 	"unsafe"
 )
 
+// writePNGFile lets AppKit provide TIFF on demand from the original PNG.
+func writePNGFile(path string, _ []byte) error {
+	prepared, err := PrepareEncodedPNGFile(path)
+	if err != nil {
+		return err
+	}
+	defer prepared.Close()
+	return prepared.Publish(0)
+}
+
 // publishNativeImage publishes PNG directly, or normalizes native pixels for compatibility consumers.
 func publishNativeImage(_ uintptr, payload *clipboardImage, _ *preparedImageNative) error {
 	var result C.int32_t

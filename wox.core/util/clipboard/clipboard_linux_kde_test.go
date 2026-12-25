@@ -3,6 +3,8 @@
 package clipboard
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,4 +86,22 @@ func TestKDEClipboardLiveRoundTrip(t *testing.T) {
 	}
 	require.True(t, backend.isChanged())
 	require.False(t, backend.isChanged())
+}
+
+// The focused adapter must finish before Wox releases focus, even when publication fails.
+func TestKDEImageRestoreUsesOriginalFileSynchronously(t *testing.T) {
+	previous := linuxClipboardBackend()
+	linuxBackend = newKDEWaylandClipboard()
+	t.Cleanup(func() { linuxBackend = previous })
+	path := filepath.Join(t.TempDir(), "cached.png")
+	wantErr := errors.New("GTK publication failed")
+	var received string
+	SetNativeImageFileWriter(func(_ context.Context, file string) error {
+		received = file
+		return wantErr
+	})
+	t.Cleanup(func() { SetNativeImageFileWriter(nil) })
+	require.True(t, ImageWriteRequiresFocus())
+	require.ErrorIs(t, writePNGFile(path, nil), wantErr)
+	require.Equal(t, path, received)
 }

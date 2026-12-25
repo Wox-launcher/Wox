@@ -153,6 +153,33 @@ func writeFilePaths(filePaths []string) error {
 	return nil
 }
 
+// A focused image writer transfers ownership through the active UI window.
+type focusedImageWriter interface {
+	writeFocusedImageFile(path string) error
+}
+
+// ImageWriteRequiresFocus follows the selected backend, including X11 sessions on Wayland-capable desktops.
+func ImageWriteRequiresFocus() bool {
+	_, focused := linuxClipboardBackend().(focusedImageWriter)
+	return focused
+}
+
+// writePNGFile gives window-owned backends the existing file and byte transports the original PNG.
+func writePNGFile(path string, _ []byte) error {
+	if writer, ok := linuxClipboardBackend().(focusedImageWriter); ok {
+		if err := writer.writeFocusedImageFile(path); err != nil {
+			return err
+		}
+		invalidateDataControlCache()
+		return nil
+	}
+	payload, err := loadEncodedPNG(path)
+	if err != nil {
+		return err
+	}
+	return writeImageBytes(payload.png, nil)
+}
+
 func writeImageData(img image.Image) error {
 	if img == nil {
 		return errors.New("clipboard: image is nil")

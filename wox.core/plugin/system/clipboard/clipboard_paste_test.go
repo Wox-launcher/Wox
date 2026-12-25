@@ -1,8 +1,13 @@
 package system
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"testing"
+	"wox/plugin"
 	"wox/util"
+	"wox/util/clipboard"
 )
 
 func TestClipboardMetadataRegistersPasteCommand(t *testing.T) {
@@ -34,24 +39,68 @@ func TestResolvePasteCursorEmptyMeansNewest(t *testing.T) {
 	}
 }
 
+type sequentialPasteTestAPI struct {
+	clipboardFavoritesTestAPI
+	success bool
+}
+
+func (a *sequentialPasteTestAPI) Paste(context.Context, plugin.PasteOption) plugin.PasteResult {
+	return plugin.PasteResult{Success: a.success}
+}
+
+func (a *sequentialPasteTestAPI) GetTranslation(ctx context.Context, key string) string {
+	if key == "plugin_clipboard_paste_next" {
+		return "Next: %s"
+	}
+	return a.clipboardFavoritesTestAPI.GetTranslation(ctx, key)
+}
+
+// The launcher retains the last row until the plugin asks it to refresh.
 func TestAdvancePasteCursorWalksNewestToOldestAndStays(t *testing.T) {
-	records := []ClipboardRecord{
-		{ID: "c", Content: "C"},
-		{ID: "b", Content: "B"},
-		{ID: "a", Content: "A"},
+	api := &sequentialPasteTestAPI{}
+	db := &trackingDB{recent: []ClipboardRecord{
+		{ID: "c", Type: "text", Content: "C"},
+		{ID: "b", Type: "text", Content: "B"},
+		{ID: "a", Type: "text", Content: "A"},
+	}}
+	c := &ClipboardPlugin{api: api, db: db}
+	query := plugin.Query{Command: clipboardPasteCommand, Env: plugin.QueryEnv{ActiveWindowTitle: "Editor"}}
+	row := c.Query(t.Context(), query).Results[0]
+	paste := func() {
+		t.Helper()
+		for _, action := range row.Actions {
+			if action.IsDefault {
+				action.Action(t.Context(), plugin.ActionContext{ResultId: row.Id})
+				return
+			}
+		}
+		t.Fatal("missing default paste action")
 	}
 
-	cursor := advancePasteCursor(records, "")
-	if cursor != "b" {
-		t.Fatalf("after C: cursor=%q, want b", cursor)
+	paste()
+	if api.refreshCount != 0 || c.pasteCursorID != "" {
+		t.Fatal("failed paste advanced the row")
 	}
-	cursor = advancePasteCursor(records, cursor)
-	if cursor != "a" {
-		t.Fatalf("after B: cursor=%q, want a", cursor)
+	api.success = true
+	for i, want := range []struct{ id, title, subtitle string }{
+		{"c", "C", "Next: B"},
+		{"b", "B", "Next: A"},
+		{"a", "A", ""},
+	} {
+		if row.Id != want.id || row.Title != want.title || row.SubTitle != want.subtitle {
+			t.Fatalf("row = %q / %q / %q, want %+v", row.Id, row.Title, row.SubTitle, want)
+		}
+		paste()
+		if i == len(db.recent)-1 {
+			break
+		}
+		if api.refreshCount != i+1 || !api.lastRefresh.PreserveSelectedIndex {
+			t.Fatalf("after successful paste %d: got %d in-place refreshes, want %d", i+1, api.refreshCount, i+1)
+		}
+		row = c.Query(t.Context(), query).Results[0]
 	}
-	cursor = advancePasteCursor(records, cursor)
-	if cursor != "a" {
-		t.Fatalf("after A: cursor=%q, want to stay on a", cursor)
+	if c.pasteCursorID != "a" || api.refreshCount != 2 {
+		t.Fatal("oldest record must stay selected")
 	}
 }
 
@@ -137,5 +186,57 @@ func TestSkipHistoryCaptureDoesNotResetCursor(t *testing.T) {
 	}
 	if plugin.pasteCursorID != "b" {
 		t.Fatal("skip-history window must not reset the paste cursor")
+	}
+}
+
+type clipboardPasteTimingUI struct {
+	imagePasteFailureUI
+	onHide func()
+}
+
+func (ui clipboardPasteTimingUI) HideApp(context.Context) { ui.onHide() }
+
+// A broken image exercises restoration without altering the system clipboard or sending input.
+func TestClipboardImagePasteRespectsWriteFocus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "broken.png")
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := plugin.GetPluginManager()
+	previous := manager.GetUI()
+	t.Cleanup(func() { manager.AttachUI(previous) })
+	record := ClipboardRecord{ID: "broken", Type: "image", FilePath: path}
+	for _, command := range []string{"", clipboardPasteCommand} {
+		t.Run("cb "+command, func(t *testing.T) {
+			api := &clipboardFavoritesTestAPI{}
+			c := &ClipboardPlugin{
+				api:        api,
+				db:         &trackingDB{recent: []ClipboardRecord{record, {ID: "older", Type: "text", Content: "older"}}},
+				imageCache: util.NewHashMap[string, *ImageCacheEntry](),
+			}
+			query := plugin.Query{TriggerKeyword: "cb", Command: command, Env: plugin.QueryEnv{ActiveWindowTitle: "Editor"}}
+			row := c.Query(t.Context(), query).Results[0]
+			needsFocus := clipboard.ImageWriteRequiresFocus()
+			if row.Actions[0].PreventHideAfterAction == needsFocus {
+				t.Errorf("unexpected copy dismissal policy for focus requirement %t", needsFocus)
+			}
+			beforeRestore := len(api.logs)
+			hides := 0
+			manager.AttachUI(clipboardPasteTimingUI{onHide: func() {
+				hides++
+				restoreStarted := len(api.logs) != beforeRestore || c.shouldSkipHistoryCapture()
+				if restoreStarted != needsFocus {
+					t.Errorf("restoration started before hide = %t, requires focus = %t", restoreStarted, needsFocus)
+				}
+			}})
+			for _, action := range row.Actions {
+				if action.IsDefault {
+					action.Action(t.Context(), plugin.ActionContext{ResultId: row.Id})
+				}
+			}
+			if hides != 1 || api.notification == "" || api.refreshCount != 0 || c.pasteCursorID != "" {
+				t.Fatalf("failed paste: hides=%d, notification=%q, refreshes=%d, cursor=%q", hides, api.notification, api.refreshCount, c.pasteCursorID)
+			}
+		})
 	}
 }

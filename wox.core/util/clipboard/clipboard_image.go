@@ -56,9 +56,26 @@ func PrepareEncodedPNGFile(path string) (*PreparedImage, error) {
 	if !clipboardUsesEncodedPNG {
 		return PrepareImageFile(path)
 	}
+	payload, err := loadEncodedPNG(path)
+	if err != nil {
+		return nil, err
+	}
+	return prepareImagePayload(payload)
+}
+
+// loadEncodedPNG reads a cache file without allocating a full raster.
+func loadEncodedPNG(path string) (*clipboardImage, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
+	}
+	return encodedPNGImage(data)
+}
+
+// DecodeConfig stops at the first IDAT. Reject incomplete cache writes before claiming the clipboard.
+func encodedPNGImage(data []byte) (*clipboardImage, error) {
+	if !bytes.HasSuffix(data, []byte("IEND\xae\x42\x60\x82")) {
+		return nil, errors.New("clipboard: missing PNG end marker")
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -67,7 +84,7 @@ func PrepareEncodedPNGFile(path string) (*PreparedImage, error) {
 	if config.Width <= 0 || config.Height <= 0 || config.Width > 16384 || config.Height > 16384 {
 		return nil, fmt.Errorf("clipboard image dimensions are invalid: %dx%d", config.Width, config.Height)
 	}
-	return prepareImagePayload(&clipboardImage{width: config.Width, height: config.Height, png: data})
+	return &clipboardImage{width: config.Width, height: config.Height, png: data}, nil
 }
 
 // prepareImagePayload creates native formats before UI-thread dispatch or clipboard locking.
@@ -112,6 +129,17 @@ func (prepared *PreparedImage) Publish(owner uintptr) error {
 	return publishNativeImage(owner, prepared.payload, prepared.native)
 }
 
+// WritePNGFile restores a cached PNG using the desktop's clipboard transport.
+// Windows can reuse an optional DIB alongside the original PNG.
+func WritePNGFile(path string, dib []byte) error {
+	beginSelfWrite()
+	if err := writePNGFile(path, dib); err != nil {
+		return err
+	}
+	endSelfWrite()
+	return nil
+}
+
 // Close releases untransferred native handles and borrowed Go buffers, including repeated teardown.
 func (prepared *PreparedImage) Close() {
 	if prepared == nil {
@@ -145,6 +173,12 @@ func loadClipboardImage(filePath string) (*clipboardImage, error) {
 	encoded, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("read clipboard image: %w", err)
+	}
+	// The focused GTK file adapter can serve PNG bytes without decoding pixels while visible.
+	if clipboardUsesEncodedPNG {
+		if payload, err := encodedPNGImage(encoded); err == nil {
+			return payload, nil
+		}
 	}
 	source, format, err := image.Decode(bytes.NewReader(encoded))
 	if err != nil {

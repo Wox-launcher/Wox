@@ -528,9 +528,23 @@ func writeImageData(img image.Image) error {
 	return writeImageDataIfSequence(img, 0)
 }
 
-func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
-	const fileHeaderLen = 14
+// writePNGFile skips rasterization on a cache hit and only rebuilds the DIB on a miss.
+func writePNGFile(path string, dib []byte) error {
+	payload, err := loadEncodedPNG(path)
+	if err != nil {
+		return err
+	}
+	if len(dib) > 0 {
+		return writeImageBytes(payload.png, dib)
+	}
+	img, err := png.Decode(bytes.NewReader(payload.png))
+	if err != nil {
+		return err
+	}
+	return writeImageWithPNG(img, payload.png, 0)
+}
 
+func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
 	// Encode outside clipboard lock
 	var pngData []byte
 	pngBuf := new(bytes.Buffer)
@@ -538,6 +552,12 @@ func writeImageDataIfSequence(img image.Image, expectedSeq uint64) error {
 		pngData = pngBuf.Bytes()
 	}
 
+	return writeImageWithPNG(img, pngData, expectedSeq)
+}
+
+// writeImageWithPNG converts just the compatibility bitmap before opening the clipboard.
+func writeImageWithPNG(img image.Image, pngData []byte, expectedSeq uint64) error {
+	const fileHeaderLen = 14
 	bmpBuf := new(bytes.Buffer)
 	if err := bmp.Encode(bmpBuf, img); err != nil {
 		return fmt.Errorf("clipboard: failed to encode image to BMP: %w", err)

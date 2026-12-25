@@ -143,6 +143,12 @@ func GetActiveWindowIcon(ctx context.Context) (common.WoxImage, error) {
 
 // GetPasteToActiveWindowAction uses the query's foreground window to label the action.
 func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target plugin.QueryEnv, prepareClipboard func(context.Context) error) (plugin.QueryResultAction, error) {
+	option := plugin.PasteOption{}.WithClipboardPreparation(prepareClipboard)
+	return GetPasteToActiveWindowActionWithOptions(ctx, api, target, option, nil)
+}
+
+// GetPasteToActiveWindowActionWithOptions runs onSuccess only after focus and shortcut delivery succeed.
+func GetPasteToActiveWindowActionWithOptions(ctx context.Context, api plugin.API, target plugin.QueryEnv, option plugin.PasteOption, onSuccess func(context.Context)) (plugin.QueryResultAction, error) {
 	windowName, windowPid := target.ActiveWindowTitle, target.ActiveWindowPid
 	if windowName == "" {
 		windowName = window.GetWindowNameByPid(windowPid)
@@ -156,7 +162,6 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target pl
 		actionName = fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_to_window"), window.CompactTitle(windowName, window.ActionTitleMaxRunes))
 	}
 
-	option := plugin.PasteOption{}.WithClipboardPreparation(prepareClipboard)
 	action := plugin.QueryResultAction{
 		Name:                   actionName,
 		Icon:                   icons.Get(icons.ActionPaste),
@@ -165,6 +170,10 @@ func GetPasteToActiveWindowAction(ctx context.Context, api plugin.API, target pl
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			if result := api.Paste(ctx, option); !result.Success {
 				api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: result.ErrMsg})
+				return
+			}
+			if onSuccess != nil {
+				onSuccess(ctx)
 			}
 		},
 	}

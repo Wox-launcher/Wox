@@ -3,6 +3,9 @@
 package clipboard
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,6 +37,8 @@ func TestDataControlSelectionContentType(t *testing.T) {
 }
 
 func TestSelectLinuxClipboard(t *testing.T) {
+	previous := linuxClipboardBackend()
+	t.Cleanup(func() { linuxBackend = previous })
 	tests := []struct {
 		name     string
 		wayland  bool
@@ -53,7 +58,9 @@ func TestSelectLinuxClipboard(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			assert.Equal(t, test.expected, selectLinuxClipboardFor(test.wayland, test.kde, test.gnome, test.hyprland).name())
+			linuxBackend = selectLinuxClipboardFor(test.wayland, test.kde, test.gnome, test.hyprland)
+			assert.Equal(t, test.expected, linuxBackend.name())
+			assert.Equal(t, test.kde && test.wayland, ImageWriteRequiresFocus())
 		})
 	}
 }
@@ -103,6 +110,31 @@ func TestWaylandPasteTextPreservesNewlines(t *testing.T) {
 
 type testLinuxClipboardWriter struct {
 	linuxClipboard
+	receivedPNG *[]byte
+}
+
+func (w testLinuxClipboardWriter) writeImageBytes(data []byte) error {
+	*w.receivedPNG = data
+	return nil
+}
+
+// A non-default compression level makes any decode/re-encode round trip observable.
+func TestLinuxClipboardReusesEncodedPNG(t *testing.T) {
+	previous := linuxClipboardBackend()
+	var received []byte
+	linuxBackend = testLinuxClipboardWriter{linuxClipboard: previous, receivedPNG: &received}
+	t.Cleanup(func() { linuxBackend = previous })
+	var encoded bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.NoCompression}
+	require.NoError(t, encoder.Encode(&encoded, image.NewNRGBA(image.Rect(0, 0, 16, 16))))
+	path := filepath.Join(t.TempDir(), "original.png")
+	require.NoError(t, os.WriteFile(path, encoded.Bytes(), 0600))
+	require.NoError(t, writePNGFile(path, nil))
+	require.Equal(t, encoded.Bytes(), received)
+	received = nil
+	require.NoError(t, os.WriteFile(path, []byte("broken"), 0600))
+	require.Error(t, writePNGFile(path, nil))
+	require.Nil(t, received)
 }
 
 func (testLinuxClipboardWriter) writeText(string) error { return nil }

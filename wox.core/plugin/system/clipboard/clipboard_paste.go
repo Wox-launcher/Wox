@@ -146,11 +146,12 @@ func (c *ClipboardPlugin) querySequentialPaste(ctx context.Context, query plugin
 	}
 
 	result := c.convertRecordToResult(ctx, record, query)
-	result.Actions = c.sequentialPasteActions(ctx, record, query)
 	result.Group = ""
 	result.GroupScore = 0
 	result.Preview = plugin.WoxPreview{}
-	if next, ok := nextPasteRecord(records, resolvedCursorID); ok {
+	next, hasNext := nextPasteRecord(records, resolvedCursorID)
+	result.Actions = c.sequentialPasteActions(ctx, record, query.Env, next.ID)
+	if hasNext {
 		result.SubTitle = fmt.Sprintf(c.api.GetTranslation(ctx, "plugin_clipboard_paste_next"), clipboardRecordDescription(next))
 	}
 	return plugin.NewQueryResponse([]plugin.QueryResult{result})
@@ -166,30 +167,46 @@ func (c *ClipboardPlugin) pasteHistoryRecords(ctx context.Context) ([]ClipboardR
 
 // sequentialPasteActions builds copy and paste actions that restore the item
 // without promoting it in clipboard history.
-func (c *ClipboardPlugin) sequentialPasteActions(ctx context.Context, record ClipboardRecord, query plugin.Query) []plugin.QueryResultAction {
+func (c *ClipboardPlugin) sequentialPasteActions(ctx context.Context, record ClipboardRecord, target plugin.QueryEnv, nextID string) []plugin.QueryResultAction {
+	advance := func(ctx context.Context) {
+		if nextID == "" {
+			return
+		}
+		c.pasteMu.Lock()
+		c.pasteCursorID = nextID
+		c.pasteMu.Unlock()
+
+		// Reopening keeps the previous row. Rebuild it with the next record's
+		// identity, actions and drag data while preserving the selection.
+		c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+	}
+
 	actions := []plugin.QueryResultAction{
 		{
 			Name: "i18n:plugin_clipboard_copy",
 			Icon: icons.Get(icons.ActionCopy),
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			Action: func(ctx context.Context, _ plugin.ActionContext) {
 				if err := c.restoreRecordForSequentialPaste(ctx, record); err != nil {
 					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to restore clipboard record for sequential paste: id=%s err=%s", record.ID, diagnostic.ErrorKind(err)))
+					return
 				}
+				advance(ctx)
 			},
 		},
 	}
 
-	return c.withPasteAction(ctx, actions, query.Env, primaryActionValuePaste, func(actionCtx context.Context) error {
+	option := plugin.PasteOption{}.WithClipboardPreparation(func(actionCtx context.Context) error {
 		if err := c.restoreRecordForSequentialPaste(actionCtx, record); err != nil {
 			return fmt.Errorf("failed to restore clipboard record before paste: %w", err)
 		}
 		return nil
 	})
+	return c.withPasteAction(ctx, actions, target, primaryActionValuePaste, option, clipboard.Type(record.Type), advance)
 }
 
 // withHistoryPasteAction restores any record format and updates recency only after publication.
 func (c *ClipboardPlugin) withHistoryPasteAction(ctx context.Context, actions []plugin.QueryResultAction, target plugin.QueryEnv, record ClipboardRecord, primaryAction string) []plugin.QueryResultAction {
-	return c.withPasteAction(ctx, actions, target, primaryAction, func(actionCtx context.Context) error {
+	option := plugin.PasteOption{}.WithClipboardPreparation(func(actionCtx context.Context) error {
 		if err := c.writeRecordToClipboard(actionCtx, record); err != nil {
 			if record.Type == string(clipboard.ClipboardTypeImage) {
 				c.api.Log(actionCtx, plugin.LogLevelError, err.Error())
@@ -200,11 +217,23 @@ func (c *ClipboardPlugin) withHistoryPasteAction(ctx context.Context, actions []
 		c.recordUsed(actionCtx, record)
 		return nil
 	})
+	return c.withPasteAction(ctx, actions, target, primaryAction, option, clipboard.Type(record.Type), nil)
 }
 
 // withPasteAction applies the configured Copy/Paste primary action for both history and sequential paste.
-func (c *ClipboardPlugin) withPasteAction(ctx context.Context, actions []plugin.QueryResultAction, target plugin.QueryEnv, primaryAction string, prepare func(context.Context) error) []plugin.QueryResultAction {
-	action, err := system.GetPasteToActiveWindowAction(ctx, c.api, target, prepare)
+func (c *ClipboardPlugin) withPasteAction(ctx context.Context, actions []plugin.QueryResultAction, target plugin.QueryEnv, primaryAction string, option plugin.PasteOption, recordType clipboard.Type, onSuccess func(context.Context)) []plugin.QueryResultAction {
+	// Only a focused image provider needs the launcher to remain visible during publication.
+	if recordType != clipboard.ClipboardTypeImage || !clipboard.ImageWriteRequiresFocus() {
+		option = option.WithEarlyHide()
+		copyRecord := actions[0].Action
+		actions[0].PreventHideAfterAction = true
+		actions[0].Action = func(ctx context.Context, actionContext plugin.ActionContext) {
+			c.api.HideApp(ctx)
+			copyRecord(ctx, actionContext)
+		}
+	}
+
+	action, err := system.GetPasteToActiveWindowActionWithOptions(ctx, c.api, target, option, onSuccess)
 	if err != nil {
 		applyCopyPastePrimaryAction(&actions[0], nil, primaryAction)
 		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("skip paste to active window action: %s", diagnostic.ErrorKind(err)))
@@ -215,14 +244,13 @@ func (c *ClipboardPlugin) withPasteAction(ctx context.Context, actions []plugin.
 }
 
 // restoreRecordForSequentialPaste writes the current item back to the system
-// clipboard without promoting it in history, then advances the paste cursor.
+// clipboard without promoting it in history.
 func (c *ClipboardPlugin) restoreRecordForSequentialPaste(ctx context.Context, record ClipboardRecord) error {
 	c.markSkipHistoryCapture()
 	if err := c.writeRecordToClipboard(ctx, record); err != nil {
 		c.clearSkipHistoryCapture()
 		return err
 	}
-	c.advancePasteCursorFromHistory(ctx)
 	return nil
 }
 
@@ -245,20 +273,4 @@ func (c *ClipboardPlugin) writeRecordToClipboard(ctx context.Context, record Cli
 	default:
 		return fmt.Errorf("unknown clipboard record type: id=%s type=%s", record.ID, record.Type)
 	}
-}
-
-// advancePasteCursorFromHistory moves the in-memory pointer to the next older record.
-func (c *ClipboardPlugin) advancePasteCursorFromHistory(ctx context.Context) {
-	if c.db == nil {
-		return
-	}
-	records, err := c.pasteHistoryRecords(ctx)
-	if err != nil {
-		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to advance paste cursor: %s", diagnostic.ErrorKind(err)))
-		return
-	}
-
-	c.pasteMu.Lock()
-	c.pasteCursorID = advancePasteCursor(records, c.pasteCursorID)
-	c.pasteMu.Unlock()
 }
