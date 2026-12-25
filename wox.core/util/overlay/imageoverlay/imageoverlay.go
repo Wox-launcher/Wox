@@ -1,7 +1,6 @@
 package imageoverlay
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"fmt"
@@ -27,7 +26,6 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
-	"wox/util/imagecache"
 	"wox/util/overlay"
 	"wox/util/overlay/textoverlay"
 	"wox/util/screen"
@@ -44,11 +42,13 @@ type overlayImageKind string
 
 const (
 	overlayImageKindImage overlayImageKind = "image"
+	overlayImageKindSVG   overlayImageKind = "svg"
 	overlayImageKindFile  overlayImageKind = "file"
 )
 
 type overlayImage struct {
 	kind     overlayImageKind
+	vector   *overlay.SVGImage
 	image    image.Image
 	filePath string
 }
@@ -250,13 +250,16 @@ func Show(ctx context.Context, opts Options) error {
 	if title == "" {
 		title = imageOverlayTitle(opts.Image)
 	}
-	decoded, err := decodeOverlayImage(overlayImage)
-	if err != nil {
-		return err
-	}
-	runtimeImage, err := newRuntimeOverlayImage(decoded)
-	if err != nil {
-		return fmt.Errorf("failed to create runtime image overlay: %w", err)
+	var runtimeImage *woxui.Image
+	if overlayImage.vector == nil {
+		decoded, err := decodeOverlayImage(overlayImage)
+		if err != nil {
+			return err
+		}
+		runtimeImage, err = newRuntimeOverlayImage(decoded)
+		if err != nil {
+			return fmt.Errorf("failed to create runtime image overlay: %w", err)
+		}
 	}
 	var runtimeLogo *woxui.Image
 	if runtime.GOOS != "darwin" {
@@ -293,11 +296,15 @@ func Show(ctx context.Context, opts Options) error {
 		TitleBarControls: woxui.TitleBarControls{Height: imageOverlayTitleBarHeight, Close: opts.Closable || opts.CloseOnEscape},
 	}
 	overlay.ShowWindow(window, overlay.View{Kind: "image", Build: func(_ *woxui.Window, frame woxui.FrameInfo) woxwidget.Widget {
+		colors := imageOverlayThemeColors()
+		if overlayImage.vector != nil {
+			runtimeImage = overlayImage.vector.ForTheme(colors.Dark)
+		}
 		return woxwidget.Stateful{
 			Key: woxwidget.Key("image-overlay-title-" + opts.ID), Type: (*imageOverlayTitleBarState)(nil),
 			Widget: imageOverlayTitleBarProps{
 				ID: opts.ID, Width: frame.Size.Width, Height: frame.Size.Height, Title: title,
-				Platform: runtime.GOOS, Colors: imageOverlayThemeColors(), Image: runtimeImage, Logo: runtimeLogo,
+				Platform: runtime.GOOS, Colors: colors, Image: runtimeImage, Logo: runtimeLogo,
 				Closable: opts.Closable || opts.CloseOnEscape, Active: frame.WindowFocused,
 				OnClose: func() { overlay.RequestClose(opts.ID) },
 			},
@@ -562,10 +569,24 @@ func showImageOverlayErrorOverlay(ctx context.Context, opts Options) {
 // prepareImageOverlay returns an image source plus intrinsic dimensions without showing a window.
 func prepareImageOverlay(ctx context.Context, woxImage common.WoxImage) (overlayImage, float64, float64, error) {
 	if woxImage.ImageType == common.WoxImageTypeUrl {
-		return prepareURLImageOverlay(ctx, woxImage.ImageData)
+		parsed, err := url.Parse(woxImage.ImageData)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+			return overlayImage{}, 0, 0, fmt.Errorf("image overlay only supports http/https image urls")
+		}
+		woxImage, err = woxImage.MaterializeURLImage(ctx)
+		if err != nil {
+			return overlayImage{}, 0, 0, fmt.Errorf("failed to download image overlay url: %w", err)
+		}
 	}
-
-	if woxImage.ImageType == common.WoxImageTypeAbsolutePath && !strings.EqualFold(filepath.Ext(woxImage.ImageData), ".svg") {
+	if woxImage.IsSVG() {
+		vector, err := overlay.NewSVGImage(woxImage)
+		if err != nil {
+			return overlayImage{}, 0, 0, err
+		}
+		width, height := vector.IntrinsicSize()
+		return overlayImage{kind: overlayImageKindSVG, vector: vector}, width, height, nil
+	}
+	if woxImage.ImageType == common.WoxImageTypeAbsolutePath {
 		return prepareFileImageOverlay(ctx, woxImage.ImageData)
 	}
 
@@ -605,65 +626,6 @@ func prepareFileImageOverlay(ctx context.Context, filePath string) (overlayImage
 	}
 	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay file prepared: pathKind=%s, fileBytes=%d, size=%dx%d, headerCost=%s", diagnostic.PathKind(filePath), info.Size(), width, height, time.Since(headerStart)))
 	return newFileOverlaySource(filePath), float64(width), float64(height), nil
-}
-
-func prepareURLImageOverlay(ctx context.Context, imageURL string) (overlayImage, float64, float64, error) {
-	parsedURL, err := url.Parse(imageURL)
-	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-		return overlayImage{}, 0, 0, fmt.Errorf("image overlay only supports http/https image urls")
-	}
-
-	cachePath := buildURLImageOverlayCachePath(imageURL, parsedURL.Path)
-	if cachedInfo, statErr := os.Stat(cachePath); statErr == nil && !cachedInfo.IsDir() && cachedInfo.Size() > 0 {
-		headerStart := time.Now()
-		width, height, headerErr := readFileImageSize(cachePath)
-		if headerErr == nil {
-			// Remote preview images are immutable enough for URL-keyed cache reuse.
-			util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url cache hit: fileBytes=%d, size=%dx%d, headerCost=%s", cachedInfo.Size(), width, height, time.Since(headerStart)))
-			imagecache.Touch(ctx, cachePath, cachedInfo)
-			return newFileOverlaySource(cachePath), float64(width), float64(height), nil
-		}
-		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to read cached image overlay header, refreshing cache: err=%T", headerErr))
-	}
-
-	// Cache remote raster bytes so repeated previews only pay the runtime decode cost.
-	totalStart := time.Now()
-	downloadStart := time.Now()
-	data, err := util.HttpGet(ctx, imageURL)
-	if err != nil {
-		return overlayImage{}, 0, 0, fmt.Errorf("failed to download image overlay url: %w", err)
-	}
-	downloadCost := time.Since(downloadStart)
-
-	headerStart := time.Now()
-	if strings.EqualFold(filepath.Ext(parsedURL.Path), ".svg") {
-		svgImage := common.NewWoxImageSvg(string(data))
-		img, err := svgImage.ToImage()
-		if err != nil {
-			return overlayImage{}, 0, 0, fmt.Errorf("failed to decode image overlay svg url: %w", err)
-		}
-		bounds := img.Bounds()
-		if bounds.Dx() <= 0 || bounds.Dy() <= 0 {
-			return overlayImage{}, 0, 0, fmt.Errorf("image overlay url has invalid size")
-		}
-		util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: downloadedBytes=%d, size=%dx%d, downloadCost=%s, decodeCost=%s, totalCost=%s", len(data), bounds.Dx(), bounds.Dy(), downloadCost, time.Since(headerStart), time.Since(totalStart)))
-		return newImageOverlaySource(img), float64(bounds.Dx()), float64(bounds.Dy()), nil
-	}
-
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return overlayImage{}, 0, 0, fmt.Errorf("failed to decode image overlay url header: %w", err)
-	}
-	if config.Width <= 0 || config.Height <= 0 {
-		return overlayImage{}, 0, 0, fmt.Errorf("image overlay url has invalid size")
-	}
-
-	writeStart := time.Now()
-	if writeErr := writeURLImageOverlayCache(cachePath, data); writeErr != nil {
-		return overlayImage{}, 0, 0, fmt.Errorf("failed to cache image overlay url: %w", writeErr)
-	}
-	util.GetLogger().Info(ctx, fmt.Sprintf("image overlay url prepared: downloadedBytes=%d, size=%dx%d, downloadCost=%s, headerCost=%s, writeCost=%s, totalCost=%s", len(data), config.Width, config.Height, downloadCost, time.Since(headerStart), time.Since(writeStart), time.Since(totalStart)))
-	return newFileOverlaySource(cachePath), float64(config.Width), float64(config.Height), nil
 }
 
 // fitImageOverlaySize caps preview-style overlays to the pointer's display while preserving aspect
@@ -725,37 +687,4 @@ func readFileImageSize(filePath string) (int, int, error) {
 		return 0, 0, err
 	}
 	return config.Width, config.Height, nil
-}
-
-func buildURLImageOverlayCachePath(imageURL string, urlPath string) string {
-	ext := strings.ToLower(filepath.Ext(urlPath))
-	if ext == "" || len(ext) > 10 || strings.ContainsAny(ext, `/\`) {
-		ext = ".img"
-	}
-	return filepath.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("image_overlay_url_%s%s", util.Md5([]byte(imageURL)), ext))
-}
-
-func writeURLImageOverlayCache(cachePath string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
-		return err
-	}
-	// A unique temp file keeps concurrent writers independent while rename publishes atomically.
-	tmpFile, err := os.CreateTemp(filepath.Dir(cachePath), filepath.Base(cachePath)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath := tmpFile.Name()
-	if closeErr := tmpFile.Close(); closeErr != nil {
-		_ = os.Remove(tmpPath)
-		return closeErr
-	}
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := os.Rename(tmpPath, cachePath); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
 }

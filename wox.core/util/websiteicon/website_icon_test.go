@@ -143,8 +143,8 @@ func TestFetchSiteFaviconHTMLRankingBaseAndFallbacks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("fetchSiteFavicon() error = %v", err)
 		}
-		if img.Bounds().Dx() != 180 {
-			t.Fatalf("width = %d, want 180", img.Bounds().Dx())
+		if img.raster.Bounds().Dx() != 180 {
+			t.Fatalf("width = %d, want 180", img.raster.Bounds().Dx())
 		}
 	})
 
@@ -157,7 +157,7 @@ func TestFetchSiteFaviconHTMLRankingBaseAndFallbacks(t *testing.T) {
 		t.Cleanup(server.Close)
 
 		img, err := fetchSiteFavicon(context.Background(), server.URL)
-		if err != nil || img.Bounds().Dx() != 32 {
+		if err != nil || img.raster.Bounds().Dx() != 32 {
 			t.Fatalf("data png fetch failed: img=%v err=%v", img, err)
 		}
 
@@ -168,7 +168,7 @@ func TestFetchSiteFaviconHTMLRankingBaseAndFallbacks(t *testing.T) {
 		t.Cleanup(svgServer.Close)
 
 		svgImg, err := fetchSiteFavicon(context.Background(), svgServer.URL)
-		if err != nil || svgImg.Bounds().Dx() == 0 {
+		if err != nil || svgImg.svg == "" || svgImg.raster != nil {
 			t.Fatalf("data svg fetch failed: img=%v err=%v", svgImg, err)
 		}
 	})
@@ -185,7 +185,7 @@ func TestFetchSiteFaviconHTMLRankingBaseAndFallbacks(t *testing.T) {
 		t.Cleanup(server.Close)
 
 		img, err := fetchSiteFavicon(context.Background(), server.URL)
-		if err != nil || img.Bounds().Dx() != 16 {
+		if err != nil || img.raster.Bounds().Dx() != 16 {
 			t.Fatalf("fallback /favicon.ico failed: img=%v err=%v", img, err)
 		}
 	})
@@ -232,5 +232,37 @@ func TestFetchCachesResolvedFaviconOnDisk(t *testing.T) {
 	}
 	if second.ImageType != common.WoxImageTypeAbsolutePath || hits.Load() != firstHits {
 		t.Fatalf("expected cache hit on second Fetch, second=%+v hits=%d->%d", second, firstHits, hits.Load())
+	}
+}
+
+// Settings must stay scalable both on discovery and after reopening the on-disk favicon cache.
+func TestEmbeddedSVGSurvivesFaviconCache(t *testing.T) {
+	prev := util.GetLocation().GetUserDataDirectory()
+	util.GetLocation().UpdateUserDataDirectory(t.TempDir())
+	t.Cleanup(func() { util.GetLocation().UpdateUserDataDirectory(prev) })
+	if err := os.MkdirAll(util.GetLocation().GetImageCacheDirectory(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const source = `<svg viewBox="0 0 16 16"><rect width="16" height="16" fill="var(--wox-theme-icon-color)"/></svg>`
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/vector" {
+			downloads.Add(1)
+			w.Header().Set("Content-Type", "image/svg+xml")
+			_, _ = w.Write([]byte(source))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head><link rel="icon" type="image/svg+xml" sizes="any" href="/vector"></head></html>`))
+	}))
+	defer server.Close()
+	for range 2 {
+		embedded, err := FetchEmbedded(t.Context(), server.URL)
+		if err != nil || embedded != common.NewWoxImageSvg(source) {
+			t.Fatalf("embedded source = %+v, err = %v", embedded, err)
+		}
+	}
+	if downloads.Load() != 1 {
+		t.Fatalf("favicon downloads = %d", downloads.Load())
 	}
 }

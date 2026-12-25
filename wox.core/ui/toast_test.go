@@ -2,7 +2,6 @@ package ui
 
 import (
 	"context"
-	"image/color"
 	"testing"
 
 	"wox/common"
@@ -37,13 +36,17 @@ func TestPrepareToastUpdateIconFollowsAppearance(t *testing.T) {
 		t.Run(background, func(t *testing.T) {
 			overlay.SetThemeProvider(func() common.Theme { return common.Theme{OverlayBackgroundColor: background} })
 			toast := prepareToast(t.Context(), common.ToastMsg{Text: "Checking for updates", Icon: icons.Get(icons.ActionUpdate).String()})
-			if toast.Icon == nil {
+			if toast.VectorIcon == nil || toast.Icon != nil {
 				t.Fatal("update icon was discarded")
 			}
+			icon := toast.VectorIcon.ForTheme(!overlay.CurrentThemeChrome().Light).RasterAt(40, 40)
+			if icon == nil || icon.Width != 40 || icon.Height != 40 {
+				t.Fatal("expected 40px toast icon at 2x")
+			}
 			visible := false
-			for y := 0; y < toast.Icon.Bounds().Dy(); y++ {
-				for x := 0; x < toast.Icon.Bounds().Dx(); x++ {
-					pixel := color.RGBAModel.Convert(toast.Icon.At(x, y)).(color.RGBA)
+			for y := 0; y < icon.Height; y++ {
+				for x := 0; x < icon.Width; x++ {
+					pixel := icon.RGBAAt(x, y)
 					if pixel.A == 0 {
 						continue
 					}
@@ -68,7 +71,7 @@ func TestPrepareToastUpdateIconFollowsAppearance(t *testing.T) {
 func TestPrepareToastInvalidIconUsesFallback(t *testing.T) {
 	icon := common.NewWoxImageSvg(`<svg><path fill="var(--missing-color)" d="M0 0h8v8H0z"/></svg>`)
 	toast := prepareToast(t.Context(), common.ToastMsg{Text: "Checking for updates", Icon: icon.String()})
-	if toast.Icon != nil || toast.Message != "Checking for updates" {
+	if toast.Icon != nil || toast.VectorIcon != nil || toast.Message != "Checking for updates" {
 		t.Fatalf("invalid icon did not leave the notification ready for its default icon: %+v", toast)
 	}
 }

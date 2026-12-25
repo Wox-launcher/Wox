@@ -30,8 +30,13 @@ func TranslationTransform(x, y float32) AffineTransform { return graphics.Transl
 func ScaleTransform(x, y float32) AffineTransform       { return graphics.ScaleTransform(x, y) }
 func RotationTransform(radians float32) AffineTransform { return graphics.RotationTransform(radians) }
 
-// Image stores immutable packed pixels ready for native GPU upload.
+// Image holds immutable pixels or a scalable source.
 type Image = graphics.Image
+
+// NewScalableImage defers a thread-safe rasterizer until the display list knows the target pixels.
+func NewScalableImage(width, height int, rasterize func(int, int) *Image) *Image {
+	return graphics.NewScalableImage(width, height, rasterize)
+}
 
 // DecodeImage decodes a supported raster image into the renderer's shared pixel format.
 func DecodeImage(reader io.Reader) (*Image, error) { return graphics.DecodeImage(reader) }

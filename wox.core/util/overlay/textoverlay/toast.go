@@ -50,7 +50,7 @@ func (instance *runtimeTextOverlay) measureToast(window *woxui.Window, workArea 
 		maxHeight = min(maxHeight, float32(opts.Window.MaxHeight))
 	}
 	reserved := t.padding.Left + t.padding.Right + t.controlSize + scale(8)
-	if instance.icon != nil {
+	if instance.icon != nil || toast.VectorIcon != nil {
 		t.iconSize = scale(20)
 		reserved += t.iconSize + scale(12)
 	}
@@ -178,8 +178,12 @@ func (instance *runtimeTextOverlay) buildToast(chrome overlay.ThemeChrome) widge
 	if t.bodyInset > 0 {
 		align = widget.CrossAxisStart
 	}
-	if instance.icon != nil {
-		icon := widget.Image{Source: instance.icon, Width: t.iconSize, Height: t.iconSize, Fit: widget.ImageFitContain}
+	source := instance.icon
+	if toast.VectorIcon != nil {
+		source = toast.VectorIcon.ForTheme(!chrome.Light)
+	}
+	if source != nil {
+		icon := widget.Image{Source: source, Width: t.iconSize, Height: t.iconSize, Fit: widget.ImageFitContain}
 		text = widget.Flex{Axis: widget.Horizontal, Gap: scale(12), CrossAxisAlignment: align, Children: []widget.Widget{icon, text}}
 	}
 	if t.bodyInset > 0 {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"image"
 	"io"
 	"net/url"
 	"path"
@@ -30,10 +29,10 @@ type faviconCandidate struct {
 }
 
 // fetchSiteFavicon discovers favicon links from the site's HTML head and standard origin paths.
-func fetchSiteFavicon(ctx context.Context, hostURL string) (image.Image, error) {
+func fetchSiteFavicon(ctx context.Context, hostURL string) (siteImage, error) {
 	baseURL, err := url.Parse(hostURL)
 	if err != nil {
-		return nil, err
+		return siteImage{}, err
 	}
 
 	var candidates []faviconCandidate
@@ -70,32 +69,30 @@ func fetchSiteFavicon(ctx context.Context, hostURL string) (image.Image, error) 
 		attempts++
 
 		img, decodeErr := fetchAndDecodeCandidate(ctx, candidate.url)
-		if decodeErr == nil && img.Bounds().Dx() > 0 && img.Bounds().Dy() > 0 {
+		if decodeErr == nil {
 			return img, nil
 		}
-		if decodeErr != nil {
-			lastErr = decodeErr
-		}
+		lastErr = decodeErr
 	}
 
 	if lastErr != nil {
-		return nil, lastErr
+		return siteImage{}, lastErr
 	}
-	return nil, errors.New("no valid favicon found")
+	return siteImage{}, errors.New("no valid favicon found")
 }
 
-func fetchAndDecodeCandidate(ctx context.Context, candidateURL string) (image.Image, error) {
+func fetchAndDecodeCandidate(ctx context.Context, candidateURL string) (siteImage, error) {
 	if strings.HasPrefix(strings.ToLower(candidateURL), "data:") {
 		data, err := decodeDataImageURI(candidateURL)
 		if err != nil {
-			return nil, err
+			return siteImage{}, err
 		}
 		return decodeImageBytes(data)
 	}
 
 	data, err := fetchImageBytes(ctx, candidateURL)
 	if err != nil {
-		return nil, err
+		return siteImage{}, err
 	}
 	return decodeImageBytes(data)
 }

@@ -32,6 +32,8 @@ type imageStore struct {
 	imageVariantKeys     map[string]string
 	imageLastUsed        map[string]uint64
 	imageUseSequence     uint64
+	// Only the UI thread checks row and action colors. Keep source digests, never the Base64 payloads.
+	base64SVGThemeColors map[string]bool
 	// Viewport pins are excluded from the ordinary icon-cache budget.
 	imageViewport    map[string]struct{}
 	imageCacheSize   int

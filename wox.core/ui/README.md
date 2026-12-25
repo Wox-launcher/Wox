@@ -414,6 +414,19 @@ On the same Windows machine (October 10, 2026; `sqlite_fts5,wox_automation` buil
 
 Without any web preview, both builds settle at about 59 MB.
 
+## SVG rendering
+
+Pass the current backing scale with logical bounds when requesting decoded
+launcher or WoxView artwork. Keep the original source for later size and
+appearance changes. The launcher image store owns its bounded cache and
+animation frames. WoxView also enforces a per-frame memory budget.
+
+For controls and overlays, `woxui.NewScalableImage` accepts intrinsic dimensions
+and a thread-safe rasterizer. The display list resolves visible draws at their
+destination in physical pixels before recording the GPU resource. Each source
+retains only its last raster. Explicit pixel reads use the intrinsic size.
+The runtime has no dependency on SVG parsing, theme policy or the icon catalog.
+
 ## SVG theme colors
 
 SVG icons can use `fill="var(--wox-theme-icon-color)"` or `stroke="var(--wox-theme-icon-color)"` to follow Wox appearance: white in dark themes and black in light themes. Fixed colors remain unchanged, including in SVGs that mix brand colors with this variable. This applies to inline, file, and Base64 SVGs in the shared launcher image pipeline. Controls that explicitly tint an entire icon retain that behavior.

@@ -575,6 +575,7 @@ func (s *session) build(frame ui.FrameInfo) widget.Widget {
 	document := s.document
 	theme := controlTheme(chrome)
 	body := s.view.Build(woxview.BuildProps{
+		DisplayScale:     frame.Scale,
 		Caption:          s.caption(width, theme),
 		DataFolder:       s.dataFolder,
 		EnsureAttachment: plugin.EnsurePluginDataFileByAbsolutePath,

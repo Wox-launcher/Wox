@@ -27,11 +27,16 @@ func TestSVGFitPreservesSourceAspect(t *testing.T) {
 				v := NewView()
 				v.SetTree(mustParse(t, fmt.Sprintf(`{"version":1,"root":{"type":"column","children":[{"type":"image","props":{"source":{"imageType":"svg","imageData":"<svg viewBox='0 0 20 10'><rect width='20' height='10' fill='#ff0000'/></svg>"},"fit":%q,"style":{"width":80,"height":40}}}]}}`, fit)))
 				host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
-					return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height})
+					return v.Build(BuildProps{DisplayScale: f.Scale, Width: f.Size.Width, Height: f.Size.Height})
 				})
 				host.AttachServices(fakeServices{})
 				defer host.Dispose()
 				img := animationFrameImage(t, host, scale)
+				for key := range v.images.entries {
+					if key.rasterSize != int(80*scale) {
+						t.Fatalf("raster size = %d, want %g", key.rasterSize, 80*scale)
+					}
+				}
 				red := 0
 				for i := 0; i < len(img.Pix); i += 4 {
 					if img.Pix[i] > 250 && img.Pix[i+1] < 5 && img.Pix[i+3] > 250 {
@@ -52,7 +57,7 @@ func TestSourceSVGUsesExplicitAppearance(t *testing.T) {
 	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"column","children":[{"type":"image","props":{"source":{"imageType":"svg","imageData":"<svg viewBox='0 0 10 10'><rect width='10' height='10' fill='var(--wox-theme-icon-color)'/></svg>"},"style":{"width":20,"height":20}}}]}}`))
 	theme := component.ControlTheme{Dark: true, Text: ui.Color{A: 255}}
 	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
-		return v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, Theme: theme})
+		return v.Build(BuildProps{DisplayScale: f.Scale, Width: f.Size.Width, Height: f.Size.Height, Theme: theme})
 	})
 	host.AttachServices(fakeServices{})
 	defer host.Dispose()
@@ -73,14 +78,14 @@ func TestSourceSVGUsesExplicitAppearance(t *testing.T) {
 // TestImageDecodeBudgets rejects oversized headers before decoding and caps large SVG viewports.
 func TestImageDecodeBudgets(t *testing.T) {
 	svg := ImageSource{ImageType: common.WoxImageTypeSvg, ImageData: `<svg viewBox="0 0 20 10"/>`}
-	decoded, _, err := decodeImage(svg, 32768, maxImageCacheBytes)
+	decoded, _, err := decodeImage(svg, 32768, maxImageCacheBytes, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if decoded.Width != maxSVGRasterSize || decoded.Height != maxSVGRasterSize/2 {
 		t.Fatalf("unbounded or distorted SVG: %dx%d", decoded.Width, decoded.Height)
 	}
-	if _, _, err := decodeImage(svg, 32, 1); err != errImageFrameBudget {
+	if _, _, err := decodeImage(svg, 32, 1, false); err != errImageFrameBudget {
 		t.Fatalf("frame budget: %v", err)
 	}
 
@@ -102,7 +107,7 @@ func TestImageDecodeBudgets(t *testing.T) {
 		{ImageType: common.WoxImageTypeBase64, ImageData: "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)},
 		{ImageType: common.WoxImageTypeAbsolutePath, ImageData: path},
 	} {
-		if _, _, err := decodeImage(source, 32, maxImageCacheBytes); err == nil || !strings.Contains(err.Error(), "limit") {
+		if _, _, err := decodeImage(source, 32, maxImageCacheBytes, false); err == nil || !strings.Contains(err.Error(), "limit") {
 			t.Fatalf("oversized %s decoded: %v", source.ImageType, err)
 		}
 	}
@@ -115,7 +120,7 @@ func TestImageDecodeBudgets(t *testing.T) {
 		t.Fatal(err)
 	}
 	file.Close()
-	if _, _, err := decodeImage(ImageSource{ImageType: common.WoxImageTypeAbsolutePath, ImageData: file.Name()}, 32, maxImageCacheBytes); err == nil || !strings.Contains(err.Error(), "32 MiB") {
+	if _, _, err := decodeImage(ImageSource{ImageType: common.WoxImageTypeAbsolutePath, ImageData: file.Name()}, 32, maxImageCacheBytes, false); err == nil || !strings.Contains(err.Error(), "32 MiB") {
 		t.Fatalf("unbounded file input: %v", err)
 	}
 }

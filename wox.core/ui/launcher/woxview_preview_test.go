@@ -51,7 +51,7 @@ func TestSlowWoxViewPreviewReceivesLatestChanges(t *testing.T) {
 	app.sessionID, app.previews.sessionID, app.visible = "session", "session", true
 	result := queryResult{ID: "row", QueryID: "query"}
 	preview := queryPreview{WoxViewID: "doc", PreviewData: `{"version":1,"root":{"type":"column","children":[{"type":"button","props":{"onPress":{"$handler":"block"}}},{"type":"slider","props":{"onChange":{"$handler":"change"}}},{"type":"button","props":{"onPress":{"$handler":"submit"}}}]}}`}
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	queue := app.previews.woxViewEvents
 	queue.Push(woxview.Event{Handler: "block", Args: []byte(`[]`)})
 	select {
@@ -103,7 +103,7 @@ func TestWoxViewPreviewReusesValidatedTree(t *testing.T) {
 	if prepared.woxViewTree == nil {
 		t.Fatal("validated tree discarded before UI handoff")
 	}
-	app.buildWoxViewPreview(app.resultList.results[0], "key", prepared, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(app.resultList.results[0], "key", prepared, uiPalette{}, 200, 100, 1)
 	if app.previews.woxView.Tree() != prepared.woxViewTree {
 		t.Fatal("UI reparsed the accepted document")
 	}
@@ -139,7 +139,7 @@ func TestWoxViewPreviewClick(t *testing.T) {
 	result := queryResult{ID: "row", QueryID: "query"}
 	preview := queryPreview{PreviewType: "woxview", WoxViewID: "doc", PreviewData: `{"version":1,"root":{"type":"column","children":[{"type":"button","key":"add","props":{"label":"Add","onPress":{"$handler":"h"},"style":{"width":100,"height":40}}}]}}`}
 	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
-		return app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+		return app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	})
 	host.AttachServices(formTableHostServices{})
 	defer host.Dispose()
@@ -167,11 +167,11 @@ func TestWoxViewPreviewVisibility(t *testing.T) {
 	app.visible = true
 	result := queryResult{ID: "row", QueryID: "query"}
 	preview := queryPreview{WoxViewID: "doc", PreviewData: `{"version":1,"root":{"type":"text","props":{"text":"hello"}}}`}
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	app.previews.clearWoxViewPreview()
 	app.previews.clearWoxViewPreview()
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	app.disposeControllers()
 	for _, want := range []plugin.WoxViewPreviewEventType{plugin.WoxViewPreviewEventShow, plugin.WoxViewPreviewEventHide, plugin.WoxViewPreviewEventShow, plugin.WoxViewPreviewEventHide} {
 		select {
@@ -198,12 +198,12 @@ func TestHiddenWoxViewDoesNotStartWork(t *testing.T) {
 	app.sessionID, app.previews.sessionID = "session", "session"
 	result := queryResult{ID: "row", QueryID: "query"}
 	preview := queryPreview{WoxViewID: "doc", PreviewData: `{"version":1,"root":{"type":"text"}}`}
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	if app.previews.woxViewShown {
 		t.Fatal("hidden preview was marked visible")
 	}
 	app.visible = true
-	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+	app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	app.previews.clearWoxViewPreview()
 	for _, want := range []plugin.WoxViewPreviewEventType{plugin.WoxViewPreviewEventShow, plugin.WoxViewPreviewEventHide} {
 		select {
@@ -243,7 +243,7 @@ func TestWoxViewPreviewLifecycle(t *testing.T) {
 	if p.woxView != first {
 		t.Fatal("tree update replaced the view")
 	}
-	app.buildWoxViewPreview(queryResult{}, "query/result", queryPreview{PreviewData: `{"version":1,"root":{"type":"button","props":{"onPress":{"$handler":"h"}}}}`}, uiPalette{}, 300, 200)
+	app.buildWoxViewPreview(queryResult{}, "query/result", queryPreview{PreviewData: `{"version":1,"root":{"type":"button","props":{"onPress":{"$handler":"h"}}}}`}, uiPalette{}, 300, 200, 1)
 	if p.woxView != first || p.woxViewData == `{"version":1,"root":{"type":"button","props":{"onPress":{"$handler":"h"}}}}` {
 		t.Fatal("invalid interactive tree replaced the current view")
 	}
@@ -259,7 +259,7 @@ func TestWoxViewPreviewLifecycle(t *testing.T) {
 
 func (p *previewController) initWoxViewForTest(t *testing.T, app *App, key, data string) {
 	t.Helper()
-	app.buildWoxViewPreview(queryResult{}, key, queryPreview{PreviewData: data}, uiPalette{}, 300, 200)
+	app.buildWoxViewPreview(queryResult{}, key, queryPreview{PreviewData: data}, uiPalette{}, 300, 200, 1)
 	if p.woxView == nil || p.woxViewKey != key || p.woxViewData != data {
 		t.Fatal("failed to install WoxView preview")
 	}
@@ -281,7 +281,7 @@ func TestWoxViewPreviewEscapeReturnsFocusToQueryBox(t *testing.T) {
 			Axis: widget.Vertical,
 			Children: []widget.Widget{
 				widget.Focusable{Key: launcherview.LauncherQueryInputKey, Child: widget.Container{Width: 100, Height: 30}},
-				app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100),
+				app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1),
 			},
 		}
 	})

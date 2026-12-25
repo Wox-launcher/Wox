@@ -2,13 +2,12 @@ package component
 
 import (
 	"math"
-	"strings"
 	"sync"
 
+	"wox/common"
 	"wox/common/icons"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
-	woxsvg "wox/util/svg"
 )
 
 // Keep the search and label columns fixed while the glyph changes with the row type.
@@ -33,9 +32,9 @@ func ActionIconSlot(glyph woxwidget.Widget, slotSize, rowHeight float32) woxwidg
 }
 
 type svgIconCacheKey struct {
-	name       string
-	rasterSize int
-	color      woxui.Color
+	name        string
+	logicalSize int
+	color       woxui.Color
 }
 
 var svgIconCache sync.Map
@@ -49,7 +48,7 @@ func svgIcon(name string, size float32, color woxui.Color) woxwidget.Widget {
 	return woxwidget.Image{Source: image, Width: size, Height: size}
 }
 
-// svgIconImage returns the cached raster used by static and animated icon widgets.
+// svgIconImage returns the scalable source used by static and animated icon widgets.
 func svgIconImage(name string, size float32, color woxui.Color) *woxui.Image {
 	source := icons.Get(name)
 	if source.ImageType != "svg" || source.ImageData == "" {
@@ -59,28 +58,31 @@ func svgIconImage(name string, size float32, color woxui.Color) *woxui.Image {
 }
 
 func svgSourceImage(name, source string, size float32, color woxui.Color) *woxui.Image {
-	rasterSize := max(32, int(math.Ceil(float64(size*2))))
-	key := svgIconCacheKey{name: name, rasterSize: rasterSize, color: color}
+	logicalSize := max(1, int(math.Ceil(float64(size))))
+	key := svgIconCacheKey{name: name, logicalSize: logicalSize, color: color}
 	if cached, ok := svgIconCache.Load(key); ok {
 		return cached.(*woxui.Image)
 	}
 	// These monochrome component icons are tinted below; resolve the theme variable to a mask first.
-	source = strings.ReplaceAll(source, "var(--wox-theme-icon-color)", "#ffffff")
-	rgba, err := woxsvg.Render(source, rasterSize, rasterSize)
+	icon, err := common.ParseSVG(source, true)
 	if err != nil {
 		return nil
 	}
-	for index := 0; index < len(rgba.Pix); index += 4 {
-		alpha := uint8((uint16(rgba.Pix[index+3])*uint16(color.A) + 127) / 255)
-		rgba.Pix[index] = uint8((uint16(color.R)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+1] = uint8((uint16(color.G)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+2] = uint8((uint16(color.B)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+3] = alpha
-	}
-	image, err := woxui.NewImage(rgba)
-	if err != nil {
-		return nil
-	}
+	image := woxui.NewScalableImage(logicalSize, logicalSize, func(width, height int) *woxui.Image {
+		rgba, err := icon.Render(width, height)
+		if err != nil {
+			return nil
+		}
+		for index := 0; index < len(rgba.Pix); index += 4 {
+			alpha := uint8((uint16(rgba.Pix[index+3])*uint16(color.A) + 127) / 255)
+			rgba.Pix[index] = uint8((uint16(color.R)*uint16(alpha) + 127) / 255)
+			rgba.Pix[index+1] = uint8((uint16(color.G)*uint16(alpha) + 127) / 255)
+			rgba.Pix[index+2] = uint8((uint16(color.B)*uint16(alpha) + 127) / 255)
+			rgba.Pix[index+3] = alpha
+		}
+		raster, _ := woxui.NewImageFromPackedRGBA(rgba)
+		return raster
+	})
 	actual, _ := svgIconCache.LoadOrStore(key, image)
 	return actual.(*woxui.Image)
 }
@@ -90,7 +92,7 @@ func IconGlyph(name string, size float32, color woxui.Color) woxwidget.Widget {
 	return svgIcon(name, size, color)
 }
 
-// IconImage returns the cached tinted raster for a catalog icon, or nil when it is not an SVG.
+// IconImage returns a scalable tinted image for a catalog icon, or nil when it is not an SVG.
 func IconImage(name string, size float32, color woxui.Color) *woxui.Image {
 	return svgIconImage(name, size, color)
 }

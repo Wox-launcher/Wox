@@ -21,7 +21,6 @@ import (
 	widget "wox/ui/widget"
 	"wox/util"
 	"wox/util/diagnostic"
-	woxsvg "wox/util/svg"
 )
 
 // ImageFit controls aspect-ratio handling inside the image box.
@@ -110,7 +109,9 @@ func (p *ImageProps) prepare() error {
 			return errors.New("image source has no data")
 		}
 		p.digest = sha256.Sum256([]byte(p.Source.ImageType + "\x00" + p.Source.ImageData))
-		p.themed = p.Source.ImageType == common.WoxImageTypeSvg && strings.Contains(p.Source.ImageData, svgThemeIconColor)
+		// File and encoded sources are inspected only on decode. Keep potential theme variants distinct.
+		p.themed = p.Source.ImageType == common.WoxImageTypeSvg && strings.Contains(p.Source.ImageData, svgThemeIconColor) ||
+			p.Source.ImageType == common.WoxImageTypeAbsolutePath && common.MayBeSVGPath(p.Source.ImageData) || p.Source.ImageType == common.WoxImageTypeBase64 && common.IsSVGDataURI(p.Source.ImageData)
 	}
 	switch p.Fit {
 	case "", ImageFitContain, ImageFitCover, ImageFitFill:
@@ -188,9 +189,10 @@ type imageCacheEntry struct {
 // Build are dropped so replaced images do not accumulate. Failed decodes are cached as nil
 // so a broken source is not retried every frame.
 type imageCache struct {
-	entries    map[imageCacheKey]*imageCacheEntry
-	bytes      int
-	frameBytes int
+	displayScale float32
+	entries      map[imageCacheKey]*imageCacheEntry
+	bytes        int
+	frameBytes   int
 }
 
 func (c *imageCache) beginBuild() {
@@ -209,16 +211,20 @@ func (c *imageCache) endBuild() {
 	}
 }
 
-// get decodes synchronously on first use. SVG rasterizes at twice the logical size for HiDPI;
-// raster formats keep their own pixels and are scaled by the Image widget.
+// get keys SVGs by destination pixels while reusing raster images across scales.
 func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float32) *woxui.Image {
 	source := *props.Source
 	key := imageCacheKey{digest: props.digest, lightTheme: lightTheme && props.themed}
 	// File sources may also contain SVG. Clamp before converting to int and
 	// before decoding so a large logical box cannot allocate a giant square.
-	key.rasterSize = int(min(float64(maxSVGRasterSize), max(32, math.Ceil(float64(max(width, height)*2)))))
+	scale := c.displayScale
+	if scale <= 0 {
+		scale = 1
+	}
+	key.rasterSize = int(min(float64(maxSVGRasterSize), max(1, math.Ceil(float64(max(width, height)*scale)))))
 	bitmapKey := key
 	bitmapKey.rasterSize = 0
+	bitmapKey.lightTheme = false
 	if _, ok := c.entries[bitmapKey]; ok {
 		key = bitmapKey
 	}
@@ -232,15 +238,7 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 		entry.used = true
 		return entry.image
 	}
-	if props.themed {
-		// The launcher pipeline resolves the Wox theme variable to white on dark themes and black on light themes.
-		color := "#ffffff"
-		if lightTheme {
-			color = "#000000"
-		}
-		source.ImageData = strings.ReplaceAll(source.ImageData, svgThemeIconColor, color)
-	}
-	decoded, vector, err := decodeImage(source, key.rasterSize, maxImageCacheBytes-c.frameBytes)
+	decoded, vector, err := decodeImage(source, key.rasterSize, maxImageCacheBytes-c.frameBytes, lightTheme)
 	if errors.Is(err, errImageFrameBudget) {
 		// Retry next frame: removing other images can make room without changing this source.
 		return nil
@@ -249,7 +247,7 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 		util.GetLogger().Warn(context.Background(), fmt.Sprintf("woxview: failed to decode %s image: %s", source.ImageType, diagnostic.ErrorKind(err)))
 	}
 	if !vector {
-		key.rasterSize = 0
+		key = bitmapKey
 	}
 	size := 0
 	if decoded != nil {
@@ -273,7 +271,7 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 var errImageFrameBudget = errors.New("woxview image frame exceeds 64 MiB")
 
 // decodeImage bounds encoded input and decoded pixels before allocating raster buffers.
-func decodeImage(source ImageSource, rasterSize, remainingBytes int) (*woxui.Image, bool, error) {
+func decodeImage(source ImageSource, rasterSize, remainingBytes int, lightTheme bool) (*woxui.Image, bool, error) {
 	var data []byte
 	switch source.ImageType {
 	case common.WoxImageTypeSvg:
@@ -307,24 +305,8 @@ func decodeImage(source ImageSource, rasterSize, remainingBytes int) (*woxui.Ima
 	if len(data) > maxImageSourceBytes {
 		return nil, false, errors.New("image source exceeds 32 MiB")
 	}
-	isSVG := source.ImageType == common.WoxImageTypeSvg || source.ImageType == common.WoxImageTypeAbsolutePath && (strings.EqualFold(filepath.Ext(source.ImageData), ".svg") || bytes.Contains(data[:min(len(data), 512)], []byte("<svg")))
-	if isSVG {
-		icon, err := woxsvg.Parse(bytes.NewReader(data))
-		if err != nil {
-			return nil, false, err
-		}
-		width, height := icon.ViewBoxSize()
-		scale := float64(min(maxSVGRasterSize, max(1, rasterSize))) / max(width, height)
-		pixelWidth, pixelHeight := max(1, int(math.Round(width*scale))), max(1, int(math.Round(height*scale)))
-		if pixelWidth*pixelHeight*4 > remainingBytes {
-			return nil, false, errImageFrameBudget
-		}
-		// Keep the source aspect ratio; Image owns contain/cover/fill in logical coordinates.
-		rgba, err := icon.Render(pixelWidth, pixelHeight)
-		if err != nil {
-			return nil, false, err
-		}
-		converted, err := woxui.NewImageFromPackedRGBA(rgba)
+	if source.ImageType == common.WoxImageTypeSvg || source.ImageType == common.WoxImageTypeAbsolutePath && strings.EqualFold(filepath.Ext(source.ImageData), ".svg") || common.IsSVGBytes(data) {
+		converted, err := decodeSVG(data, rasterSize, remainingBytes, lightTheme)
 		return converted, true, err
 	}
 	config, _, err := image.DecodeConfig(bytes.NewReader(data))
@@ -339,4 +321,23 @@ func decodeImage(source ImageSource, rasterSize, remainingBytes int) (*woxui.Ima
 	}
 	converted, err := woxui.DecodeImage(bytes.NewReader(data))
 	return converted, false, err
+}
+
+// decodeSVG uses the same pixel and memory limits for image nodes and editor attachments.
+func decodeSVG(data []byte, rasterSize, remainingBytes int, lightTheme bool) (*woxui.Image, error) {
+	icon, err := common.ParseSVG(string(data), !lightTheme)
+	if err != nil {
+		return nil, err
+	}
+	width, height := icon.IntrinsicSize()
+	scale := float64(min(maxSVGRasterSize, max(1, rasterSize))) / max(width, height)
+	pixelWidth, pixelHeight := max(1, int(math.Round(width*scale))), max(1, int(math.Round(height*scale)))
+	if pixelWidth*pixelHeight*4 > remainingBytes {
+		return nil, errImageFrameBudget
+	}
+	rgba, err := icon.Render(pixelWidth, pixelHeight)
+	if err != nil {
+		return nil, err
+	}
+	return woxui.NewImageFromPackedRGBA(rgba)
 }

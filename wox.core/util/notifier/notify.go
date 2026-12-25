@@ -24,6 +24,7 @@ type Toast struct {
 	PluginID       string
 	Status         common.ToastStatus
 	Icon           image.Image
+	VectorIcon     *overlay.SVGImage
 	Title          string
 	Message        string
 	Persistent     bool
@@ -36,10 +37,25 @@ type Toast struct {
 // activeToast is only accessed on the UI thread.
 var activeToast *Toast
 
+// SetIcon resolves only local artwork, deferring SVG pixels until the toast has a display.
+func (toast *Toast) SetIcon(ctx context.Context, source common.WoxImage) error {
+	local, err := source.LocalSource(ctx)
+	if err != nil {
+		return err
+	}
+	toast.Icon, toast.VectorIcon = nil, nil
+	if local.IsSVG() {
+		toast.VectorIcon, err = overlay.NewSVGImage(local)
+	} else {
+		toast.Icon, err = local.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true})
+	}
+	return err
+}
+
 // Plugin identity and explicit artwork take precedence over system status cues.
-func (toast Toast) displayIcon() image.Image {
-	if toast.Icon != nil {
-		return toast.Icon
+func (toast *Toast) ensureIcon() {
+	if toast.Icon != nil || toast.VectorIcon != nil {
+		return
 	}
 	name := icons.BrandWox
 	if toast.PluginID == "" {
@@ -52,8 +68,7 @@ func (toast Toast) displayIcon() image.Image {
 			name = icons.StatusError
 		}
 	}
-	icon, _ := icons.Get(name).ToImageWithOptions(context.Background(), common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
-	return icon
+	_ = toast.SetIcon(context.Background(), icons.Get(name))
 }
 
 // ShowToastAsync displays a toast without blocking the caller on the UI thread.
@@ -70,7 +85,7 @@ func ShowToast(toast Toast) bool {
 	if toast.Message == "" {
 		return false
 	}
-	toast.Icon = toast.displayIcon()
+	toast.ensureIcon()
 	shown := false
 	if err := woxui.Call(func() {
 		if toast.IsValid != nil && !toast.IsValid() {
@@ -97,7 +112,7 @@ func ShowToast(toast Toast) bool {
 			},
 			AutoCloseSeconds: autoCloseSeconds, Message: toast.Message, Icon: toast.Icon,
 			Toast: &textoverlay.ToastOptions{
-				Title: toast.Title, ActionLabel: toast.ActionLabel,
+				Title: toast.Title, ActionLabel: toast.ActionLabel, VectorIcon: toast.VectorIcon,
 				CloseLabel: i18n.GetI18nManager().TranslateWox(context.Background(), "i18n:ui_close"),
 				OnAction: func() {
 					if activeToast == &toast {

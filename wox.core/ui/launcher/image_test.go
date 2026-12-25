@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,7 +46,7 @@ func TestMalformedSVGPreviewFinishesWithError(t *testing.T) {
 			})
 			app.language.translations = map[string]string{"ui_preview_image_load_failed": "Image unavailable", "ui_preview_retry": "Retry"}
 			source := app.filePreview.filePreviewFor(path).Image
-			app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300)
+			app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300, 2)
 			revision := app.imageStore.imagesRevision.Load()
 			select {
 			case apply := <-applied:
@@ -57,7 +58,7 @@ func TestMalformedSVGPreviewFinishesWithError(t *testing.T) {
 			if app.imageStore.imagesRevision.Load() == revision {
 				t.Fatal("decode failure did not invalidate the cached preview")
 			}
-			view := app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300)
+			view := app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300, 2)
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return view })
 			defer host.Dispose()
 			host.AttachServices(&chatEditorHostServices{})
@@ -243,12 +244,12 @@ func TestPreviewImageRequestSizeUsesPreviewSurfaceDimensions(t *testing.T) {
 	}{
 		{name: "wide preview", width: 400, height: 180, want: 800},
 		{name: "tall preview", width: 320, height: 700, want: 1400},
-		{name: "minimum resolution", width: 120, height: 80, want: 512},
+		{name: "small preview", width: 120, height: 80, want: 240},
 		{name: "maximum resolution", width: 1400, height: 1200, want: 2048},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := previewImageRequestSize(test.width, test.height); got != test.want {
+			if got := previewImageRequestSize(test.width, test.height, 2); got != test.want {
 				t.Fatalf("previewImageRequestSize(%v, %v) = %d, want %d", test.width, test.height, got, test.want)
 			}
 		})
@@ -710,6 +711,80 @@ func TestPaletteAppearanceUsesVisibleContent(t *testing.T) {
 	}
 }
 
+// Different rows and action tints share one theme decision but keep their own raster variants.
+func TestBase64SVGThemeColorSharedByRowsAndActions(t *testing.T) {
+	palette := defaultPalette()
+	palette.resultTitle, palette.selectedTitle = woxui.Color{R: 40, A: 255}, woxui.Color{G: 200, A: 255}
+	palette.actionText, palette.actionSelectedText = palette.resultTitle, palette.selectedTitle
+	app := bindTestApp(&App{appearance: appearanceController{palette: palette}, imageStore: imageStore{
+		images: map[string]*woxui.Image{}, imageRequested: map[string]string{}, imageLastUsed: map[string]uint64{}, imageErrors: map[string]string{},
+	}})
+	for _, tc := range []struct {
+		paint  string
+		themed bool
+	}{{"var(--wox-theme-icon-color)", true}, {"#ff0088", false}} {
+		svg := `<svg viewBox="0 0 12 12"><rect width="12" height="12" fill="` + tc.paint + `"/></svg>`
+		source := woxImage{ImageType: "base64", ImageData: "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(svg))}
+		cached := func(size int, tint, themeColor *woxui.Color) *woxui.Image {
+			key, _, _ := imageAppearanceCacheKey(source, tint, size, size, palette.isDark(), themeColor)
+			img := &woxui.Image{Width: size, Height: size}
+			app.imageStore.images[key] = img
+			return img
+		}
+		var idle, active *woxui.Color
+		if tc.themed {
+			idle, active = &palette.resultTitle, &palette.selectedTitle
+		}
+		row := cached(64, nil, idle)
+		selected := row
+		action := cached(40, idle, nil)
+		selectedAction := action
+		if tc.themed {
+			selected = cached(64, nil, active)
+			selectedAction = cached(40, active, nil)
+		}
+		if got := app.imageForResultRow("first", source, 64, palette, false); got != row {
+			t.Fatalf("%s: wrong idle image", tc.paint)
+		}
+		if got, ok := app.imageStore.base64SVGThemeColors[imageKey(source)]; !ok || got != tc.themed {
+			t.Fatalf("%s: cached decision = %v, present = %v", tc.paint, got, ok)
+		}
+		key := imageKey(source)
+		if allocs := testing.AllocsPerRun(20, func() { app.imageStore.cachedSVGUsesThemeIconColor(source, key) }); allocs != 0 {
+			t.Fatalf("%s: cached check made %g allocations", tc.paint, allocs)
+		}
+		if got := app.imageForResultRow("second", source, 64, palette, true); got != selected {
+			t.Fatalf("%s: wrong selected image", tc.paint)
+		}
+		got, selectedGot := app.actionPanelIcons(actionPanelEntry{Icon: source}, palette, 40)
+		if got != action || selectedGot != selectedAction {
+			t.Fatalf("%s: wrong action images", tc.paint)
+		}
+	}
+	if len(app.imageStore.base64SVGThemeColors) != 2 || len(app.imageStore.imageRequested) != 0 {
+		t.Fatal("expected one decision per source and no new raster requests")
+	}
+}
+
+// A run of unique plugin icons must not retain arbitrarily many source keys.
+func TestBase64SVGThemeColorCacheBound(t *testing.T) {
+	var store imageStore
+	png := woxImage{ImageType: "base64", ImageData: "data:image/png;base64,iVBORw0KGgo="}
+	store.cachedSVGUsesThemeIconColor(png, imageKey(png))
+	if len(store.base64SVGThemeColors) != 0 {
+		t.Fatal("raster populated the SVG cache")
+	}
+	for i := 0; i <= launcherImageCacheLimit; i++ {
+		data := base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf(`<svg width="%d" height="1"/>`, i+1)))
+		source := woxImage{ImageType: "base64", ImageData: "data:image/svg+xml;base64," + data}
+		key := imageKey(source)
+		themed := store.cachedSVGUsesThemeIconColor(source, key)
+		if _, ok := store.base64SVGThemeColors[key]; !ok || themed || len(store.base64SVGThemeColors) > launcherImageCacheLimit {
+			t.Fatalf("invalid cache at icon %d", i)
+		}
+	}
+}
+
 // TestResultIconColors verifies selection variants preserve authored brand paints.
 func TestResultIconColors(t *testing.T) {
 	source := woxImage{ImageType: "svg", ImageData: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><path fill="var(--wox-theme-icon-color)" d="M0 0h10v10H0z"/><path fill="#4D6BFE" d="M10 0h10v10H10z"/></svg>`}
@@ -969,7 +1044,7 @@ func TestPinnedPreviewKeepsOrdinaryCacheBounded(t *testing.T) {
 // TestPreviewImageRebuildKeepsOversizePin prevents redraws from unpinning and reloading the same picture.
 func TestPreviewImageRebuildKeepsOversizePin(t *testing.T) {
 	source := woxImage{ImageType: "absolute", ImageData: "/tmp/pinned-preview.png"}
-	size := previewImageRequestSize(400, 300)
+	size := previewImageRequestSize(400, 300, 2)
 	key, _, _ := imageAppearanceCacheKey(source, nil, size, size, false, nil)
 	picture := &woxui.Image{Width: 4096, Height: 4096}
 	app := bindTestApp(&App{
@@ -983,7 +1058,7 @@ func TestPreviewImageRebuildKeepsOversizePin(t *testing.T) {
 	})
 	app.imageStore.insertImageLocked(key, picture)
 	for i := 0; i < 3; i++ {
-		app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300)
+		app.previews.buildPreviewImage(source, source, app.appearance.palette, 400, 300, 2)
 		if app.imageStore.images[key] != picture || !app.imageStore.imageViewportPinned(key) {
 			t.Fatal("unchanged image was released during rebuild")
 		}
@@ -1155,16 +1230,16 @@ func TestAbsoluteImageMarksDownloadingWhileResolving(t *testing.T) {
 }
 
 func TestIsBase64SVGImageDataChecksHeaderOnly(t *testing.T) {
-	if !isBase64SVGImageData("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=") {
+	if !common.IsSVGDataURI("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=") {
 		t.Fatal("expected svg data uri to match")
 	}
-	if !isBase64SVGImageData("DATA:IMAGE/SVG+XML;BASE64,PHN2Zz48L3N2Zz4=") {
+	if !common.IsSVGDataURI("DATA:IMAGE/SVG+XML;BASE64,PHN2Zz48L3N2Zz4=") {
 		t.Fatal("expected uppercase svg data uri to match")
 	}
-	if isBase64SVGImageData("data:image/png;base64,image/svg+xml") {
+	if common.IsSVGDataURI("data:image/png;base64,image/svg+xml") {
 		t.Fatal("expected png payload containing svg text after comma not to match")
 	}
-	if isBase64SVGImageData("data:image/png;base64," + strings.Repeat("A", 200)) {
+	if common.IsSVGDataURI("data:image/png;base64," + strings.Repeat("A", 200)) {
 		t.Fatal("expected png data uri not to match")
 	}
 }

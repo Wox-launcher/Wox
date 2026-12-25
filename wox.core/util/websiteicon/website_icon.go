@@ -42,6 +42,16 @@ func FetchEmbedded(ctx context.Context, websiteURL string) (common.WoxImage, err
 	if err != nil {
 		return common.WoxImage{}, err
 	}
+	if icon.IsSVG() {
+		source, err := icon.SVGSource()
+		if err != nil {
+			return common.WoxImage{}, err
+		}
+		return common.NewWoxImageSvg(source), nil
+	}
+	if icon.ImageType == common.WoxImageTypeBase64 {
+		return icon, nil
+	}
 	decoded, err := icon.ToImageWithContext(ctx)
 	if err != nil {
 		return common.WoxImage{}, err
@@ -59,13 +69,13 @@ func Fetch(ctx context.Context, websiteUrl string) (common.WoxImage, error) {
 
 	// check if existed in cache
 	iconPathMd5 := fmt.Sprintf("%x", md5.Sum([]byte(hostUrl)))
-	iconCachePath := path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("website_icon_%s.png", iconPathMd5))
-	if info, statErr := os.Stat(iconCachePath); statErr == nil {
-		imagecache.Touch(ctx, iconCachePath, info)
-		return common.WoxImage{
-			ImageType: common.WoxImageTypeAbsolutePath,
-			ImageData: iconCachePath,
-		}, nil
+	basePath := path.Join(util.GetLocation().GetImageCacheDirectory(), "website_icon_"+iconPathMd5)
+	iconCachePath := basePath + ".png"
+	for _, candidate := range []string{basePath + ".svg", iconCachePath} {
+		if info, statErr := os.Stat(candidate); statErr == nil && info.Size() > 0 && !info.IsDir() {
+			imagecache.Touch(ctx, candidate, info)
+			return common.NewWoxImageAbsolutePath(candidate), nil
+		}
 	}
 	if network.IsOffline() && !network.LocalURL(parseUrl) {
 		return icons.Get(icons.PluginWebsearch), network.ErrOffline
@@ -86,13 +96,18 @@ func Fetch(ctx context.Context, websiteUrl string) (common.WoxImage, error) {
 		return icons.Get(icons.PluginWebsearch), fmt.Errorf("failed to fetch icons for %s: %s", hostUrl, fetchErr.Error())
 	}
 
-	woxImage, woxImageErr := common.NewWoxImage(img)
+	woxImage, woxImageErr := img.embedded()
 	if woxImageErr != nil {
 		return icons.Get(icons.PluginWebsearch), fmt.Errorf("failed to convert image for %s: %s", hostUrl, woxImageErr.Error())
 	}
 
 	// save to cache
-	saveErr := imaging.Save(img, iconCachePath)
+	var saveErr error
+	if img.svg != "" {
+		saveErr = os.WriteFile(basePath+".svg", []byte(img.svg), 0644)
+	} else {
+		saveErr = imaging.Save(img.raster, iconCachePath)
+	}
 	if saveErr != nil {
 		return woxImage, fmt.Errorf("failed to save image for %s: %s", hostUrl, saveErr.Error())
 	}

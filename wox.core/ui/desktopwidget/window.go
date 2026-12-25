@@ -536,7 +536,8 @@ func (w *desktopWindow) build(frame ui.FrameInfo) widget.Widget {
 				return widget.Container{Width: width, Height: height}
 			}
 			return w.charts[index].Build(woxview.BuildProps{
-				Width: width, Height: height, Theme: theme.Controls, Window: w.window,
+				DisplayScale: backingScale,
+				Width:        width, Height: height, Theme: theme.Controls, Window: w.window,
 				IDPrefix:     "desktop-widget-" + w.id + "-chart-" + strconv.Itoa(index),
 				OnChartHover: onHover, SuppressChartTooltip: true,
 			})

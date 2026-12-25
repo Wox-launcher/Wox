@@ -18,7 +18,6 @@ import (
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/markdowndoc"
-	woxsvg "wox/util/svg"
 )
 
 const (
@@ -162,7 +161,11 @@ func (s *markdownEditorState) editorImageMaxDim() int {
 		width = 720
 	}
 	height := component.MarkdownEditorImageMaxHeight * max(s.Zoom, 1)
-	raw := int(math.Ceil(float64(2 * max(width, height))))
+	scale := s.config.host.DisplayScale
+	if scale <= 0 {
+		scale = 1
+	}
+	raw := int(math.Ceil(float64(scale * max(width, height))))
 	bucket := ((raw + 255) / 256) * 256
 	return max(512, min(maxSVGRasterSize, bucket))
 }
@@ -342,24 +345,8 @@ func decodeEditorImage(ctx context.Context, source string, isRemote bool, maxDim
 	if len(data) > maxImageSourceBytes {
 		return nil, errors.New("image source exceeds 32 MiB")
 	}
-	if strings.EqualFold(filepath.Ext(path), ".svg") || bytes.Contains(data[:min(len(data), 512)], []byte("<svg")) {
-		color := "#ffffff"
-		if lightTheme {
-			color = "#000000"
-		}
-		svgSource := strings.ReplaceAll(string(data), svgThemeIconColor, color)
-		icon, err := woxsvg.Parse(strings.NewReader(svgSource))
-		if err != nil {
-			return nil, err
-		}
-		width, height := icon.ViewBoxSize()
-		scale := float64(max(1, min(maxSVGRasterSize, maxDim))) / max(width, height)
-		pixelWidth, pixelHeight := max(1, int(math.Round(width*scale))), max(1, int(math.Round(height*scale)))
-		rgba, err := icon.Render(pixelWidth, pixelHeight)
-		if err != nil {
-			return nil, err
-		}
-		return ui.NewImageFromPackedRGBA(rgba)
+	if strings.EqualFold(filepath.Ext(path), ".svg") || common.IsSVGBytes(data) {
+		return decodeSVG(data, maxDim, maxImageCacheBytes, lightTheme)
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {

@@ -14,6 +14,8 @@ const SectionLabelHeight = float32(36)
 type SectionHeaderProps struct {
 	Label       string
 	Description string
+	// Metadata sits next to the label, leaving the trailing edge for actions.
+	Metadata    woxwidget.Widget
 	Width       float32
 	Action      woxwidget.Widget
 	ActionWidth float32
@@ -40,9 +42,16 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 		// Leave room above and below a standard button, including its focus ring.
 		labelHeight = t.Scaled(SettingsControlHeight + 10)
 	}
-	var title woxwidget.Widget = woxwidget.Align{Height: labelHeight, Vertical: 0.5, Child: woxwidget.Text{
+	withMetadata := func(text woxwidget.Widget) woxwidget.Widget {
+		if props.Metadata == nil {
+			return text
+		}
+		return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: t.Scaled(SettingsContentGap), CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{text, woxwidget.Flexible{Child: props.Metadata}}}
+	}
+	var title woxwidget.Widget = woxwidget.Align{Height: labelHeight, Vertical: 0.5, Child: withMetadata(woxwidget.Text{
 		Value: label, Style: titleStyle, Color: t.TextSecondary,
-	}}
+	})}
 	height := labelHeight + 1
 	if props.Description != "" {
 		// Let longer translations flow below the title within the space left by the actions.
@@ -51,7 +60,7 @@ func WoxSectionHeader(props SectionHeaderProps) woxwidget.Widget {
 		title = woxwidget.Semantics{Role: woxui.AccessibilityRoleHeading, Label: props.Label, Description: props.Description, Child: woxwidget.Container{
 			Padding: woxwidget.Insets{Top: t.Scaled(12), Bottom: t.Scaled(12)},
 			Child: woxwidget.Wrap{Gap: t.Scaled(12), RunGap: t.Scaled(SettingsDescriptionGap), Children: []woxwidget.Widget{
-				woxwidget.TextBlock{Value: label, Style: titleStyle, Color: t.Text, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
+				withMetadata(woxwidget.TextBlock{Value: label, Style: titleStyle, Color: t.Text, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5}),
 				woxwidget.TextBlock{Value: props.Description, Style: woxui.TextStyle{Size: t.Scaled(SettingsSectionMetadataFontSize), Weight: woxui.FontWeightRegular}, Color: t.TextSecondary, ShrinkWrap: true, MinLineHeight: lineHeight, AlignmentY: 0.5},
 			}},
 		}}

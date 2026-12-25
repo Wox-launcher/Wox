@@ -42,6 +42,7 @@ type Options struct {
 
 // ToastOptions keeps notification chrome separate from hints and dialog title bars.
 type ToastOptions struct {
+	VectorIcon  *overlay.SVGImage
 	Title       string
 	ActionLabel string
 	CloseLabel  string

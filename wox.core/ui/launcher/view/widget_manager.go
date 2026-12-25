@@ -1,6 +1,7 @@
 package view
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
+	"wox/ui/widgetview"
 	"wox/util"
 )
 
@@ -228,8 +230,8 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		})
 	}
 	header := widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: headerChildren}
-	section := func(title, description string, trailing widget.Widget) widget.Widget {
-		return component.WoxSectionHeader(component.SectionHeaderProps{Label: title, Description: description, Width: w, Action: trailing, Theme: t})
+	section := func(title, description string, metadata, trailing widget.Widget) widget.Widget {
+		return component.WoxSectionHeader(component.SectionHeaderProps{Label: title, Description: description, Metadata: metadata, Width: w, Action: trailing, Theme: t})
 	}
 	count := len(p.Pinned)
 	var tools []widget.Widget
@@ -258,7 +260,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			Label: p.DesktopEnableLabel, Description: p.DesktopEnableTips, Width: w,
 			Child: toggle, Theme: t,
 		})
-		layout = append(layout, widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{enableField, section(p.DesktopLayoutTitle, p.LayoutSummary, nil)}})
+		layout = append(layout, widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{enableField, section(p.DesktopLayoutTitle, p.LayoutSummary, nil, nil)}})
 		if len(p.DesktopItems) == 0 {
 			layout = append(layout, widget.Container{
 				Width: w, Height: t.Scaled(72), Radius: t.Scaled(8),
@@ -305,7 +307,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		}
 	} else {
 		layout = []widget.Widget{
-			section(p.Layout, p.LayoutSummary, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
+			section(p.Layout, p.LayoutSummary, nil, widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: tools}),
 			s.previewLayout(ctx, p, w, onDrag),
 		}
 	}
@@ -348,7 +350,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 			ID: item.ID, Label: p.Add + " · " + item.Name,
 			Icon: plusIcon, IdleIcon: plusIdleIcon, HoverIcon: plusHoverIcon,
 			Width: plusSize, Height: plusSize, Radius: plusSize / 2,
-			Background: t.InputBackground, HoverBackground: t.Accent,
+			HoverBackground:   t.Accent,
 			PressedBackground: settingsColorAlpha(t.Accent, 200),
 			FocusRingColor:    t.Focus, Disabled: disabled,
 			OnTap: func() { s.addLibraryWidget(ctx, p, item) },
@@ -356,8 +358,12 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		if !disabled {
 			plus = component.WoxTooltip(component.TooltipProps{Key: widget.Key(item.ID + "-hint"), Message: p.Add, Theme: t, Child: plus})
 		}
+		identity := component.WoxTooltip(component.TooltipProps{
+			Key: widget.Key(item.ID + "-description"), Message: item.Description, Theme: t, DeferPressToParent: true,
+			Child: widgetLibraryIdentity(t, item, p.addedLabel(item.AddedCount)),
+		})
 		content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
-			widget.Expanded{Child: widgetLibraryIdentity(t, item, p.addedLabel(item.AddedCount), t.Scaled(36))},
+			widget.Expanded{Child: identity},
 			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card)},
 			plus,
 		}}
@@ -366,7 +372,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		if selected {
 			border = t.Focus
 		}
-		var tile widget.Widget = component.WoxListItem(component.ListItemProps{ID: item.ID + "/card", Label: item.Name, Width: cellWidth, Height: cellHeight,
+		var tile widget.Widget = component.WoxListItem(component.ListItemProps{ID: item.ID + "/card", Label: item.Name, Description: item.Description, Width: cellWidth, Height: cellHeight,
 			Padding: widget.Insets{Left: cellInset, Right: cellInset}, Theme: t, Selected: selected, BorderWidth: 1, BorderColor: border,
 			OnTap: func() { ctx.SetState(func() { s.selectedLibraryID = item.ID }) },
 			Child: widget.Align{Width: cellWidth - 2*cellInset, Height: cellHeight, Vertical: .5, Child: content}})
@@ -379,18 +385,19 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		tiles = append(tiles, tile)
 	}
 
-	var countBadge widget.Widget
+	var libraryCount widget.Widget
 	if len(p.Available) > 0 {
 		countText := fmt.Sprintf("%d", len(p.Available))
 		if query != "" || activeCategory != WidgetCategoryAll {
 			countText = fmt.Sprintf("%d / %d", len(tiles), len(p.Available))
 		}
-		countBadge = component.WoxTag(countText, t.TextSecondary, t)
+		libraryCount = widget.Semantics{AutomationID: "widget-library-count", Role: ui.AccessibilityRoleText, Label: countText,
+			Child: widget.TextBlock{Value: countText, ShrinkWrap: true, MaxLines: 1, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSectionMetadataFontSize)}}}
 	}
 
 	toolbar := s.libraryToolbar(ctx, p, presentCategories, activeCategory, w, gap)
 	library := []widget.Widget{
-		widget.Keyed{Key: "widget-library-heading", Child: section(p.Library, p.LibraryHint, countBadge)},
+		widget.Keyed{Key: "widget-library-heading", Child: section(p.Library, p.LibraryHint, libraryCount, nil)},
 		toolbar,
 	}
 	for i := 0; i < len(tiles); i += columns {
@@ -402,8 +409,21 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	children := []widget.Widget{header, widget.Flex{Axis: widget.Vertical, Gap: gap, Children: layout}}
 	librarySection := widget.Flex{Axis: widget.Vertical, Gap: gap, Children: library}
 	if len(p.Fields) > 0 {
-		fields := append([]widget.Widget{section(p.SettingsLabel, "", nil)}, p.Fields...)
-		settings := widget.Semantics{AutomationID: "widget-instance-settings", Role: ui.AccessibilityRoleGroup, Label: p.SettingsLabel, Child: widget.Flex{Axis: widget.Vertical, Children: fields}}
+		name, icon := s.selectedIdentity(p)
+		var metadata widget.Widget
+		if name != "" {
+			var parts []widget.Widget
+			if icon != nil {
+				size := t.Scaled(14)
+				parts = append(parts, widget.Image{Source: icon, Width: size, Height: size, Fit: widget.ImageFitContain})
+			}
+			parts = append(parts, widget.Flexible{Child: widget.TextBlock{Value: name, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true,
+				Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSectionMetadataFontSize)}}})
+			metadata = component.WoxTooltip(component.TooltipProps{Key: "widget-instance-name", Message: name, Theme: t, OnlyWhenTruncated: true,
+				Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: parts}})
+		}
+		fields := append([]widget.Widget{section(p.SettingsLabel, "", metadata, nil)}, p.Fields...)
+		settings := widget.Semantics{AutomationID: "widget-instance-settings", Role: ui.AccessibilityRoleGroup, Label: p.SettingsLabel, Description: name, Child: widget.Flex{Axis: widget.Vertical, Children: fields}}
 		// The last setting already supplies the space before the library divider.
 		children = append(children, widget.Flex{Axis: widget.Vertical, Children: []widget.Widget{settings, librarySection}})
 	} else {
@@ -415,6 +435,48 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	}
 	page := SettingsPage(SettingsPageProps{ID: "widget-manager", ScrollController: s.scroll, Width: p.Width, Height: p.Height, Theme: t, SeparateSections: true, Children: children})
 	return s.dragSurface(ctx, p, page)
+}
+
+// Prefer the preview's current heading so multiple instances of the same widget are distinguishable.
+func (s *widgetLayoutEditor) selectedIdentity(p WidgetManagerProps) (string, *ui.Image) {
+	if p.DesktopMode {
+		for _, item := range p.DesktopItems {
+			if item.Selected {
+				return item.Name, item.Icon
+			}
+		}
+		return "", nil
+	}
+	if p.Selected < 0 || p.Selected >= len(p.Pinned) {
+		return "", nil
+	}
+	item := p.Pinned[p.Selected]
+	card := item.Card
+	d, snapshot := card.Declaration, card.Instance.Snapshot
+	name, source := item.Name, d.Icon
+	if d.HasListHeader() {
+		name = cmp.Or(string(d.Title), name)
+		source = cmp.Or(d.TitleIcon, source)
+	}
+	// Empty snapshots can use their title for setup instructions rather than an instance name.
+	if snapshot != nil && !snapshot.Empty(d.Template) {
+		if d.Template != widgetmodel.List {
+			name = cmp.Or(snapshot.Title, name)
+		}
+		icon := snapshot.TitleIcon
+		if d.Template == widgetmodel.Charts {
+			pages := widgetview.Paginate(d.Template, snapshot, card.Instance.Width, s.firstItems[item.ID])
+			first, _ := pages.Range()
+			name, icon, _ = widgetview.ChartHeading(snapshot, first, name)
+		}
+		source = cmp.Or(icon, source)
+	}
+	if source != "" && card.Image != nil {
+		if image := card.Image(source, p.Theme.Scaled(14)); image != nil {
+			return name, image
+		}
+	}
+	return name, item.Icon
 }
 
 func (s *widgetLayoutEditor) libraryToolbar(ctx widget.StateContext, p WidgetManagerProps, presentCategories []WidgetLibraryCategory, activeCategory WidgetLibraryCategory, w, gap float32) widget.Widget {
@@ -498,39 +560,27 @@ func widgetLibraryFilterWidth(label string, t component.ControlTheme) float32 {
 	return t.Scaled(min(110, max(44, width)))
 }
 
-// widgetLibraryIdentity pairs the provider icon with the widget name, optional added badge, and provider/description subtitle.
-func widgetLibraryIdentity(t component.ControlTheme, item WidgetManagerEntry, addedLabel string, size float32) widget.Widget {
-	iconSize := size - t.Scaled(8)
-	mark := widget.Container{Width: size, Height: size, Radius: t.Scaled(8), Color: t.InputBackground, Child: widget.Align{Width: size, Height: size, Horizontal: .5, Vertical: .5,
-		Child: widget.Image{Source: item.Icon, Width: iconSize, Height: iconSize, Fit: widget.ImageFitContain}}}
+// Keep the provider visible even when a long widget name is truncated.
+func widgetLibraryIdentity(t component.ControlTheme, item WidgetManagerEntry, addedLabel string) widget.Widget {
+	size := t.Scaled(28)
+	mark := widget.Image{Source: item.Icon, Width: size, Height: size, Fit: widget.ImageFitContain}
 	title := widget.TextBlock{Value: item.Name, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsLabelFontSize), Weight: ui.FontWeightSemibold}}
 	var titleRow widget.Widget = title
 	if addedLabel != "" {
 		title.ShrinkWrap = true
 		titleRow = widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: t.Scaled(6), Children: []widget.Widget{
 			widget.Flexible{Child: title},
-			widget.Keyed{Key: widget.Key(item.ID + "-added"), Child: component.WoxTag(addedLabel, t.Success, t)},
+			widget.Keyed{Key: widget.Key(item.ID + "-added"), Child: component.WoxTag(addedLabel, t.TextSecondary, t)},
 		}}
 	}
 	lines := []widget.Widget{titleRow}
-	if subtitle := widgetLibrarySubtitle(item); subtitle != "" {
-		lines = append(lines, widget.TextBlock{Value: subtitle, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
+	if item.Provider != "" {
+		lines = append(lines, widget.TextBlock{Value: item.Provider, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
 	}
 	return widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(10), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
 		mark,
 		widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: lines}},
 	}}
-}
-
-func widgetLibrarySubtitle(item WidgetManagerEntry) string {
-	switch {
-	case item.Provider != "" && item.Description != "":
-		return item.Provider + " · " + item.Description
-	case item.Provider != "":
-		return item.Provider
-	default:
-		return item.Description
-	}
 }
 
 func widgetManagerIconButton(t component.ControlTheme, id, label, glyph string, disabled bool, activate func()) widget.Widget {

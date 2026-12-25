@@ -215,3 +215,28 @@ func TestFitImageOverlaySizeToScreenCapsToPointerDisplay(t *testing.T) {
 		t.Fatalf("small image size = %vx%v, want original 400x300", width, height)
 	}
 }
+
+// An overlay can move displays, resize or switch appearance without reloading the document.
+func TestPrepareSVGOverlayIsScalable(t *testing.T) {
+	source := common.NewWoxImageSvg(`<svg viewBox="0 0 20 10"><rect width="20" height="10" fill="var(--wox-theme-icon-color)"/></svg>`)
+	prepared, width, height, err := prepareImageOverlay(t.Context(), source)
+	if err != nil || width != 20 || height != 10 || prepared.vector == nil || prepared.image != nil {
+		t.Fatalf("bad vector overlay: %+v %v", prepared, err)
+	}
+	for _, dark := range []bool{true, false, true} {
+		vector := prepared.vector.ForTheme(dark)
+		if !vector.IsScalable() {
+			t.Fatal("preview lost its source")
+		}
+		for _, width := range []int{72, 108, 144} {
+			img := vector.RasterAt(width, width/2)
+			if img == nil || img.Width != width || img.Height != width/2 {
+				t.Fatalf("bad raster size at %d", width)
+			}
+			c := img.RGBAAt(width/2, width/4)
+			if c.A != 255 || dark && c.R != 255 || !dark && c.R != 0 {
+				t.Fatalf("dark=%v color=%+v", dark, c)
+			}
+		}
+	}
+}

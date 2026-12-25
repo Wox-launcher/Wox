@@ -18,7 +18,6 @@ import (
 	"wox/common"
 	"wox/util"
 	"wox/util/ico"
-	woxsvg "wox/util/svg"
 
 	"github.com/disintegration/imaging"
 	_ "golang.org/x/image/webp"
@@ -43,7 +42,7 @@ func FetchDirectImage(ctx context.Context, imageURL string) (common.WoxImage, er
 	if err != nil {
 		return common.WoxImage{}, err
 	}
-	return common.NewWoxImage(decoded)
+	return decoded.embedded()
 }
 
 func fetchImageBytes(ctx context.Context, imageURL string) ([]byte, error) {
@@ -112,7 +111,7 @@ func imageRequestHeaders(rawURL string) map[string]string {
 
 // isImagePayload accepts image Content-Type, sniffed raster bytes, ICO, or SVG markup.
 func isImagePayload(contentType string, peek []byte) bool {
-	if looksLikeSVG(peek) || ico.IsICO(peek) {
+	if common.IsSVGBytes(peek) || ico.IsICO(peek) {
 		return true
 	}
 	mediaType, _, err := mime.ParseMediaType(contentType)
@@ -122,26 +121,40 @@ func isImagePayload(contentType string, peek []byte) bool {
 	return strings.HasPrefix(http.DetectContentType(peek), "image/")
 }
 
-// looksLikeSVG detects inline SVG before HTML pages are treated as images.
-func looksLikeSVG(data []byte) bool {
-	trimmed := bytes.TrimLeft(data, " \t\r\n")
-	if bytes.HasPrefix(trimmed, []byte("<svg")) || bytes.HasPrefix(trimmed, []byte("<SVG")) {
-		return true
-	}
-	if bytes.HasPrefix(trimmed, []byte("<?xml")) || bytes.HasPrefix(trimmed, []byte("<?XML")) {
-		lower := bytes.ToLower(trimmed)
-		return bytes.Contains(lower, []byte("<svg"))
-	}
-	return false
+// siteImage retains the authored SVG for both the disk cache and embedded settings.
+type siteImage struct {
+	svg    string
+	raster image.Image
 }
 
-// decodeImageBytes rasterizes SVG locally, decodes ICO natively, and uses the shared decoder for other formats.
-func decodeImageBytes(data []byte) (image.Image, error) {
-	if looksLikeSVG(data) {
-		return woxsvg.Render(string(data), 64, 64)
+func (img siteImage) embedded() (common.WoxImage, error) {
+	if img.svg != "" {
+		return common.NewWoxImageSvg(img.svg), nil
 	}
+	return common.NewWoxImage(img.raster)
+}
+
+// Validate vector candidates before accepting them so malformed icons still fall through.
+func decodeImageBytes(data []byte) (siteImage, error) {
+	if common.IsSVGBytes(data) {
+		source := string(data)
+		if _, err := common.ParseSVG(source, false); err != nil {
+			return siteImage{}, err
+		}
+		return siteImage{svg: source}, nil
+	}
+	var raster image.Image
+	var err error
 	if ico.IsICO(data) {
-		return ico.DecodeBytes(data)
+		raster, err = ico.DecodeBytes(data)
+	} else {
+		raster, err = imaging.Decode(bytes.NewReader(data))
 	}
-	return imaging.Decode(bytes.NewReader(data))
+	if err != nil {
+		return siteImage{}, err
+	}
+	if raster == nil || raster.Bounds().Empty() {
+		return siteImage{}, ErrNotAnImage
+	}
+	return siteImage{raster: raster}, nil
 }

@@ -713,9 +713,24 @@ func (d *DisplayList) DrawRotatedImage(image *Image, rect Rect, radians float32)
 	d.DrawRotatedRoundedImage(image, rect, radians, 0)
 }
 
+// Resolve only visible draws. Region draws need the pixel dimensions of the full image.
+func (d *DisplayList) rasterAtDestination(img *Image, width, height float32) *Image {
+	scale := d.RasterScale
+	if scale <= 0 {
+		scale = 1
+	}
+	return img.RasterAt(int(math.Ceil(float64(width*scale))), int(math.Ceil(float64(height*scale))))
+}
+
 // DrawRotatedRoundedImage scales, clips, and rotates an image around the destination center.
 func (d *DisplayList) DrawRotatedRoundedImage(image *Image, rect Rect, radians, radius float32) {
-	if image == nil || image.Width <= 0 || image.Height <= 0 || len(image.NativePixels()) == 0 || rect.Width <= 0 || rect.Height <= 0 || !d.shouldRecord(rotatedRectBounds(rect, radians)) {
+	if image == nil || image.Width <= 0 || image.Height <= 0 || rect.Width <= 0 || rect.Height <= 0 || !d.shouldRecord(rotatedRectBounds(rect, radians)) {
+		return
+	}
+	if image.IsScalable() {
+		image = d.rasterAtDestination(image, rect.Width, rect.Height)
+	}
+	if image == nil || len(image.NativePixels()) == 0 {
 		return
 	}
 	d.appendCommand(displayCommand{kind: displayCommandDrawImage, rect: rect, image: image, rotation: radians, radius: min(max(float32(0), radius), min(rect.Width, rect.Height)/2)})
@@ -829,7 +844,19 @@ func (d *DisplayList) DrawImageRegion(image *Image, source, destination Rect) {
 
 // DrawRoundedImageRegion clips the destination in logical units while sampling the source in pixels.
 func (d *DisplayList) DrawRoundedImageRegion(image *Image, source, destination Rect, radius float32) {
-	if image == nil || len(image.NativePixels()) == 0 || (math.IsNaN(float64(source.X+source.Y+source.Width+source.Height)) || math.IsInf(float64(source.X+source.Y+source.Width+source.Height), 0)) || source.X < 0 || source.Y < 0 || source.Width <= 0 || source.Height <= 0 || source.X+source.Width > float32(image.Width) || source.Y+source.Height > float32(image.Height) || destination.Width <= 0 || destination.Height <= 0 || !d.shouldRecord(destination) {
+	if image == nil || (math.IsNaN(float64(source.X+source.Y+source.Width+source.Height)) || math.IsInf(float64(source.X+source.Y+source.Width+source.Height), 0)) || source.X < 0 || source.Y < 0 || source.Width <= 0 || source.Height <= 0 || source.X+source.Width > float32(image.Width) || source.Y+source.Height > float32(image.Height) || destination.Width <= 0 || destination.Height <= 0 || !d.shouldRecord(destination) {
+		return
+	}
+	if image.IsScalable() {
+		width, height := float32(image.Width), float32(image.Height)
+		image = d.rasterAtDestination(image, destination.Width*(width/source.Width), destination.Height*(height/source.Height))
+		if image == nil {
+			return
+		}
+		sx, sy := float32(image.Width)/width, float32(image.Height)/height
+		source = Rect{X: source.X * sx, Y: source.Y * sy, Width: source.Width * sx, Height: source.Height * sy}
+	}
+	if len(image.NativePixels()) == 0 {
 		return
 	}
 	d.appendCommand(displayCommand{kind: displayCommandDrawImage, rect: destination, image: image, imageSource: source, radius: min(max(0, radius), min(destination.Width, destination.Height)/2)})

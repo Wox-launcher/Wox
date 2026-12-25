@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,7 +15,6 @@ import (
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
 	"wox/util/notifier"
-	"wox/util/overlay"
 
 	"github.com/samber/lo"
 )
@@ -677,18 +675,14 @@ func (a *APIImpl) ShowToastMsg(ctx context.Context, option ShowToastMsgOption) S
 		return ShowToastMsgResult{ErrMsg: "action requires a name and callback"}
 	}
 	icon := a.pluginInstance.Metadata.Icon
-	var imageIcon image.Image
+	epoch := a.pluginInstance.toastEpoch.Load()
+	toast := notifier.Toast{PluginID: a.pluginInstance.Metadata.Id, Title: a.GetTranslation(ctx, option.Title), Message: a.GetTranslation(ctx, option.Message), IsValid: func() bool { return a.pluginInstance.toastEpoch.Load() == epoch }}
 	if parsed, err := common.ParseWoxImage(icon); err == nil {
 		converted := a.pluginInstance.ConvertIcon(ctx, parsed)
-		decoded, decodeErr := converted.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true, Dark: !overlay.CurrentThemeChrome().Light})
-		if decodeErr != nil {
+		if decodeErr := toast.SetIcon(ctx, converted); decodeErr != nil {
 			util.GetLogger().Warn(ctx, "failed to load plugin toast icon: "+diagnostic.ErrorKind(decodeErr))
-		} else {
-			imageIcon = decoded
 		}
 	}
-	epoch := a.pluginInstance.toastEpoch.Load()
-	toast := notifier.Toast{PluginID: a.pluginInstance.Metadata.Id, Icon: imageIcon, Title: a.GetTranslation(ctx, option.Title), Message: a.GetTranslation(ctx, option.Message), IsValid: func() bool { return a.pluginInstance.toastEpoch.Load() == epoch }}
 	if option.Action != nil {
 		action := *option.Action
 		action.ContextData = make(common.ContextData, len(option.Action.ContextData))
@@ -1669,7 +1663,7 @@ func writeClipboardContentWithWriter(ctx context.Context, params CopyParams, wri
 			defer cleanup()
 			return writer.WriteAnimatedGIF(path)
 		}
-		img, err := params.WoxImage.ToImage()
+		img, err := params.WoxImage.ToImageWithContext(ctx)
 		if err != nil {
 			return fmt.Errorf("decode clipboard image: %w", err)
 		}

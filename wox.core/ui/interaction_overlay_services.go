@@ -84,7 +84,7 @@ func (s *CoreServices) LoadLazyResultImage(ctx context.Context, sessionID string
 	return plugin.GetPluginManager().LoadLazyResultIcon(uiServiceContext(ctx, sessionID), token)
 }
 
-// ResolveImage converts core-owned URL, emoji, and file-icon sources into raster payloads.
+// ResolveImage supplies local files or sized raster payloads to the UI decoder.
 func (s *CoreServices) ResolveImage(ctx context.Context, sessionID string, source common.WoxImage, size int) (common.WoxImage, error) {
 	ctx = uiServiceContext(ctx, sessionID)
 	if source.IsEmpty() {
@@ -115,12 +115,15 @@ func (s *CoreServices) ResolveImage(ctx context.Context, sessionID string, sourc
 		return common.WoxImage{}, fmt.Errorf("image type %s does not require core resolution", source.ImageType)
 	}
 	if source.ImageType == common.WoxImageTypeUrl {
-		// Keep remote GIFs as cached files so UI can play every frame. Rasterizing
-		// here would collapse them to a PNG of the first frame.
-		converted := common.ConvertIconWithSize(ctx, source, "", size)
-		if converted.IsAnimatedGif() && converted.ImageType == common.WoxImageTypeAbsolutePath && !converted.IsEmpty() {
-			return converted, nil
+		cached, err := source.MaterializeURLImage(ctx)
+		if err != nil {
+			return common.WoxImage{}, err
 		}
+		// Preserve scalable artwork and animation until the UI knows the output dimensions.
+		if cached.IsSVG() || cached.IsAnimatedGif() {
+			return cached, nil
+		}
+		source = cached
 	}
 	var decoded image.Image
 	var err error

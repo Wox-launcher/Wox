@@ -34,7 +34,7 @@ const (
 	gifMaxRetainedFrameBytes = 8 << 20
 )
 
-// Image stores immutable packed pixels ready for native GPU upload.
+// Image holds either immutable pixels or a scalable source with intrinsic dimensions.
 type Image struct {
 	Width  int
 	Height int
@@ -44,6 +44,44 @@ type Image struct {
 	// animation is set only on the decoded head image. Individual frames stay
 	// static so widget paint can swap them without re-entering GIF playback.
 	animation *imageAnimation
+	scalable  *scalableImage
+}
+
+// Keep one resolved size per source so a resizing window cannot grow an unbounded cache.
+// The rasterizer must be safe to call concurrently and return an immutable raster.
+type scalableImage struct {
+	rasterize func(width, height int) *Image
+	last      atomic.Pointer[Image]
+}
+
+// NewScalableImage defers drawing until physical bounds are known. Explicit pixel reads
+// use the intrinsic size. Every resolved raster has its own renderer resource ID.
+func NewScalableImage(width, height int, rasterize func(int, int) *Image) *Image {
+	if width <= 0 || height <= 0 || rasterize == nil {
+		return nil
+	}
+	return &Image{Width: width, Height: height, id: nextImageID.Add(1), scalable: &scalableImage{rasterize: rasterize}}
+}
+
+func (i *Image) IsScalable() bool { return i != nil && i.scalable != nil }
+
+// RasterAt returns a bitmap for the requested pixel bounds, leaving ordinary rasters intact.
+func (i *Image) RasterAt(width, height int) *Image {
+	if !i.IsScalable() {
+		return i
+	}
+	if width <= 0 || height <= 0 || width > 16384 || height > 16384 || width*height > 16*1024*1024 {
+		return nil
+	}
+	if cached := i.scalable.last.Load(); cached != nil && cached.Width == width && cached.Height == height {
+		return cached
+	}
+	raster := i.scalable.rasterize(width, height)
+	if raster == nil || raster.IsScalable() || raster.Width != width || raster.Height != height {
+		return nil
+	}
+	i.scalable.last.Store(raster)
+	return raster
 }
 
 // imageAnimation holds composited GIF frames that share one cache entry.
@@ -321,10 +359,26 @@ func (i *Image) ID() uint64 {
 
 // NativePixels exposes the immutable backing bytes to native encoders without allocating a second raster.
 // Callers must retain the Image and any external capture backing it, and must not modify the slice.
-func (i *Image) NativePixels() []byte { return i.pixels }
+func (i *Image) NativePixels() []byte {
+	if i.IsScalable() {
+		i = i.RasterAt(i.Width, i.Height)
+	}
+	if i == nil {
+		return nil
+	}
+	return i.pixels
+}
 
 // NativeFormat identifies RGBA or opaque BGRX in the native renderer command contract.
-func (i *Image) NativeFormat() uint8 { return uint8(i.format) }
+func (i *Image) NativeFormat() uint8 {
+	if i.IsScalable() {
+		i = i.RasterAt(i.Width, i.Height)
+	}
+	if i == nil {
+		return 0
+	}
+	return uint8(i.format)
+}
 
 // IsAnimated reports whether this image has more than one GIF playback frame.
 func (i *Image) IsAnimated() bool {
@@ -375,6 +429,9 @@ func (i *Image) PixelBytes() int {
 	if i == nil {
 		return 0
 	}
+	if i.IsScalable() {
+		return i.scalable.last.Load().PixelBytes()
+	}
 	bytes := i.Width * i.Height * 4
 	if i.animation == nil {
 		return bytes
@@ -392,6 +449,9 @@ func (i *Image) PixelBytes() int {
 func (i *Image) RGBAAt(x, y int) color.RGBA {
 	if i == nil || x < 0 || y < 0 || x >= i.Width || y >= i.Height {
 		return color.RGBA{}
+	}
+	if i.IsScalable() {
+		return i.RasterAt(i.Width, i.Height).RGBAAt(x, y)
 	}
 	offset := (y*i.Width + x) * 4
 	if i.format == imagePixelFormatBGRAOpaque {

@@ -113,18 +113,11 @@ const (
 	screenshotEditorActionConfirm
 )
 
-type screenshotEditorIconCacheKey struct {
-	name  string
-	color Color
-}
-
 type screenshotEditorCapturedCursor struct {
 	raster  *image.RGBA
 	preview *Image
 	hotspot Point
 }
-
-var screenshotEditorIconCache sync.Map
 
 const (
 	screenshotEditorCursorWidth    = float32(28)
@@ -1893,34 +1886,9 @@ func drawScreenshotEditorToolbarIcon(displayList *DisplayList, name string, rect
 
 func drawScreenshotEditorToolbarIconSized(displayList *DisplayList, name string, rect Rect, color Color, uiScale, logicalSize float32) {
 	slot := screenshotEditorToolbarIconRect(rect, logicalSize, uiScale)
-	key := screenshotEditorIconCacheKey{name: name, color: color}
-	if cached, ok := screenshotEditorIconCache.Load(key); ok {
-		displayList.DrawImage(cached.(*Image), slot)
-		return
+	if glyph := woxcomponent.IconImage(name, slot.Width, color); glyph != nil {
+		displayList.DrawImage(glyph, slot)
 	}
-	icon := icons.Get(name)
-	if icon.ImageType != common.WoxImageTypeSvg || icon.ImageData == "" {
-		return
-	}
-	// Resolve theme paints before rasterizing the mask; toolbar tint is applied below.
-	source := strings.ReplaceAll(icon.ImageData, "var(--wox-theme-icon-color)", "#ffffff")
-	rgba, err := woxsvg.Render(source, 48, 48)
-	if err != nil {
-		return
-	}
-	for index := 0; index < len(rgba.Pix); index += 4 {
-		alpha := uint8((uint16(rgba.Pix[index+3])*uint16(color.A) + 127) / 255)
-		rgba.Pix[index] = uint8((uint16(color.R)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+1] = uint8((uint16(color.G)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+2] = uint8((uint16(color.B)*uint16(alpha) + 127) / 255)
-		rgba.Pix[index+3] = alpha
-	}
-	image, err := NewImage(rgba)
-	if err != nil {
-		return
-	}
-	actual, _ := screenshotEditorIconCache.LoadOrStore(key, image)
-	displayList.DrawImage(actual.(*Image), slot)
 }
 
 // screenshotEditorToolbarIconRect centers a glyph in its slot on both axes.

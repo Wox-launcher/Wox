@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -2019,7 +2020,20 @@ func (m *Manager) toTrayIconBytes(ctx context.Context, icon common.WoxImage) []b
 		return resource.GetAppIcon()
 	}
 
-	img, err := icon.ToImageWithoutRemoteFetch()
+	// Windows loads the ICO at 32px. Linux publishes a set of pixmaps up to 64px.
+	// AppKit uses a 16pt status item shared across the attached displays.
+	pixels := 32
+	if util.IsLinux() {
+		pixels = 64
+	} else if runtime.GOOS == "darwin" && icon.IsSVG() {
+		if displays, err := screen.ListDisplays(); err == nil && len(displays) > 0 {
+			pixels = 16
+			for _, display := range displays {
+				pixels = max(pixels, int(math.Ceil(16*display.Scale)))
+			}
+		}
+	}
+	img, err := icon.ToImageWithOptions(ctx, common.WoxImageRenderOptions{LocalOnly: true, PixelWidth: pixels, PixelHeight: pixels})
 	if err != nil {
 		if icon.ImageType == common.WoxImageTypeEmoji {
 			m.warmTrayEmojiIconCache(ctx, icon)

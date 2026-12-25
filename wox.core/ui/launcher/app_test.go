@@ -396,7 +396,7 @@ func TestBuildPreviewImageKeepsOverlayTapInSidebarPreview(t *testing.T) {
 }
 
 func builtPreviewImageGesture(app *App, source woxImage, width, height float32) woxwidget.Gesture {
-	view := app.previews.buildPreviewImage(source, source, defaultPalette(), width, height).(woxwidget.Stateful)
+	view := app.previews.buildPreviewImage(source, source, defaultPalette(), width, height, 2).(woxwidget.Stateful)
 	return view.CreateState().Build(woxwidget.StateContext{}, view.Widget).(woxwidget.Gesture)
 }
 
@@ -405,7 +405,7 @@ func previewImageTestSource() woxImage {
 }
 
 func newPreviewImageTestApp(show showAppParams, source woxImage, width, height float32) *App {
-	size := previewImageRequestSize(width, height)
+	size := previewImageRequestSize(width, height, 2)
 	key := imageKey(source) + fmt.Sprintf("-svg-%d", size)
 	image := &woxui.Image{Width: 16, Height: 16}
 	return bindTestApp(&App{

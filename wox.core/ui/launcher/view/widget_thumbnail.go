@@ -12,7 +12,7 @@ const widgetThumbnailWidth = float32(104)
 
 // Catalog thumbnails illustrate widget layouts using only metadata. The parent
 // decides whether a row is interactive or read-only.
-func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widget.Widget {
+func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widget.Container {
 	d := card.Declaration
 	width, height := t.Scaled(widgetThumbnailWidth), t.Scaled(40)
 	inset := t.Scaled(6)
@@ -84,7 +84,6 @@ func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widg
 		body = column(4, track, progress)
 	}
 	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(inset), Radius: t.Scaled(5), Color: t.Surface,
-		BorderWidth: t.Scaled(1), BorderColor: settingsColorAlpha(t.Border, t.Border.A/2),
 		Child: widget.Align{Width: innerWidth, Height: innerHeight, Vertical: .5, Child: body}}
 }
 

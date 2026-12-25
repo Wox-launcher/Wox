@@ -459,22 +459,15 @@ func actionPanelGroupHeaderItem(entry actionPanelEntry, index int, makeItem func
 // they follow the row label. Brand and plugin SVGs stay as authored; a source-in
 // tint would flatten their filled shapes into a solid blob.
 func (a *App) actionPanelIcons(action actionPanelEntry, palette uiPalette, iconSize int) (*woxui.Image, *woxui.Image) {
-	if action.Source == actionPanelSourceLocal || svgUsesThemeIconColor(action.Icon) {
-		return a.imageForTint(action.Icon, &palette.actionText, iconSize), a.imageForTint(action.Icon, &palette.actionSelectedText, iconSize)
+	baseKey := imageKey(action.Icon)
+	resolve := func(tint *woxui.Color) *woxui.Image {
+		return a.imageStore.imageForTintAppearanceWithBaseKey(action.Icon, baseKey, tint, iconSize, iconSize, a.appearance.palette.isDark(), nil, false)
 	}
-	icon := a.imageForSize(action.Icon, iconSize)
+	if action.Source == actionPanelSourceLocal || a.imageStore.cachedSVGUsesThemeIconColor(action.Icon, baseKey) {
+		return resolve(&palette.actionText), resolve(&palette.actionSelectedText)
+	}
+	icon := resolve(nil)
 	return icon, icon
-}
-
-func svgUsesThemeIconColor(source woxImage) bool {
-	switch source.ImageType {
-	case "svg":
-		return strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
-	case "base64":
-		return isBase64SVGImageData(source.ImageData) && strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
-	default:
-		return false
-	}
 }
 
 // actionPanelVisibleListHeight sizes the scroll list from filtered entries, including a visible group divider.

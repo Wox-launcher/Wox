@@ -15,7 +15,8 @@ func TestToastDisplayIcon(t *testing.T) {
 	pluginIcon := image.NewRGBA(image.Rect(0, 0, 8, 8))
 	for _, status := range []common.ToastStatus{common.ToastStatusInfo, common.ToastStatusSuccess, common.ToastStatusWarning, common.ToastStatusError} {
 		toast := Toast{PluginID: "sample", Icon: pluginIcon, Status: status}
-		if toast.displayIcon() != pluginIcon {
+		toast.ensureIcon()
+		if toast.Icon != pluginIcon || toast.VectorIcon != nil {
 			t.Fatalf("status %v replaced the plugin icon", status)
 		}
 	}
@@ -29,8 +30,23 @@ func TestToastDisplayIcon(t *testing.T) {
 		{Toast{Status: common.ToastStatusWarning}, icons.StatusWarning},
 		{Toast{Status: common.ToastStatusError}, icons.StatusError},
 	} {
-		want, err := icons.Get(tc.name).ToImage()
-		if err != nil || want == nil || !reflect.DeepEqual(tc.toast.displayIcon(), want) {
+		want, err := icons.Get(tc.name).ToImageWithOptions(t.Context(), common.WoxImageRenderOptions{PixelWidth: 40, PixelHeight: 40})
+		tc.toast.ensureIcon()
+		actual := tc.toast.Icon
+		if tc.toast.VectorIcon != nil {
+			pixels := tc.toast.VectorIcon.ForTheme(false).RasterAt(40, 40)
+			if pixels == nil {
+				t.Fatal("missing vector pixels")
+			}
+			rgba := image.NewRGBA(image.Rect(0, 0, pixels.Width, pixels.Height))
+			for y := range pixels.Height {
+				for x := range pixels.Width {
+					rgba.SetRGBA(x, y, pixels.RGBAAt(x, y))
+				}
+			}
+			actual = rgba
+		}
+		if err != nil || !reflect.DeepEqual(actual, want) {
 			t.Fatalf("plugin %q status %v: expected %s, decode error %v", tc.toast.PluginID, tc.toast.Status, tc.name, err)
 		}
 	}

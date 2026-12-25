@@ -106,7 +106,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 	case plugin.WoxPreviewTypeShell:
 		return a.buildShellPreview(result, theme, width, height, imageScale, fullBleed)
 	case "woxview":
-		return a.buildWoxViewPreview(result, scrollKey, preview, palette, width, height)
+		return a.buildWoxViewPreview(result, scrollKey, preview, palette, width, height, imageScale)
 	case "text":
 		return a.previews.buildTextPreview(scrollKey, preview.PreviewData, preview.ScrollPosition, palette, width, height)
 	case "markdown":
@@ -120,12 +120,12 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 		if candidate, valid := parsePreviewImage(preview.PreviewOverlayData); valid {
 			overlay = candidate
 		}
-		return a.previews.buildPreviewImage(source, overlay, palette, width, height)
+		return a.previews.buildPreviewImage(source, overlay, palette, width, height, imageScale)
 	case "file":
 		file := a.previews.displayFilePreview(preview)
 		switch file.Kind {
 		case filePreviewImage:
-			return a.previews.buildPreviewImage(file.Image, file.Image, palette, width, height)
+			return a.previews.buildPreviewImage(file.Image, file.Image, palette, width, height, imageScale)
 		case filePreviewError:
 			failure := previewview.PreviewFailureProps{Message: a.language.translate(file.Text), Width: width, Height: height, Theme: theme}
 			if file.Path != "" {
@@ -190,7 +190,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 }
 
 // buildWoxViewPreview retains the selected document and updates its tree in place.
-func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryPreview, palette uiPalette, width, height float32) woxwidget.Widget {
+func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryPreview, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
 	data := preview.PreviewData
 	if a.previews.woxView == nil || a.previews.woxViewKey != key || a.previews.woxViewID != preview.WoxViewID || a.previews.woxViewData != data {
 		tree := preview.woxViewTree
@@ -220,7 +220,8 @@ func (a *App) buildWoxViewPreview(result queryResult, key string, preview queryP
 	}
 	view, events := a.previews.woxView, a.previews.woxViewEvents
 	return a.previews.woxView.Build(woxview.BuildProps{
-		Width: width, Height: height, Theme: palette.componentTheme().Controls, Window: a.window,
+		DisplayScale: imageScale,
+		Width:        width, Height: height, Theme: palette.componentTheme().Controls, Window: a.window,
 		IDPrefix: "preview/" + key, Translate: a.language.translate,
 		OnNodeEvent: func(event woxview.Event) {
 			if a.previews.woxView != view || !view.HasHandler(event.Handler) || events == nil {
@@ -695,8 +696,8 @@ func (a *previewController) releasePinnedPreviewImage() {
 	a.pinnedPreview = viewportPreviewPin{}
 }
 
-func (a *previewController) buildPreviewImage(source, overlay woxImage, palette uiPalette, width, height float32) woxwidget.Widget {
-	size := previewImageRequestSize(width, height)
+func (a *previewController) buildPreviewImage(source, overlay woxImage, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	size := previewImageRequestSize(width, height, imageScale)
 	key, _, _ := imageAppearanceCacheKey(source, nil, size, size, a.appearance.palette.isDark(), nil)
 	if a.pinnedPreview.key != key {
 		a.releasePinnedPreviewImage()

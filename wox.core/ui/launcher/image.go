@@ -15,7 +15,6 @@ import (
 	"image/color"
 	"math"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -131,14 +130,15 @@ func (a *App) imageForSize(source woxImage, size int) *woxui.Image {
 // Icons that do not use the theme variable share one bitmap across selection. A separate
 // selected-color entry would miss the cache and flash the light lazy placeholder.
 func (a *App) imageForResult(source woxImage, size int, palette uiPalette, selected bool) *woxui.Image {
-	if !resultIconFollowsRowColor(source) {
-		return a.imageForSize(source, size)
+	baseKey := imageKey(source)
+	if !a.imageStore.resultIconFollowsRowColor(source, baseKey) {
+		return a.imageStore.imageForTintAppearanceWithBaseKey(source, baseKey, nil, size, size, a.appearance.palette.isDark(), nil, false)
 	}
 	color := palette.resultTitle
 	if selected {
 		color = palette.selectedTitle
 	}
-	return a.imageStore.imageForTintAppearance(source, nil, size, size, palette.isDark(), &color, false)
+	return a.imageStore.imageForTintAppearanceWithBaseKey(source, baseKey, nil, size, size, palette.isDark(), &color, false)
 }
 
 // imageForResultRow resolves one result icon and keeps the previous bitmap while a
@@ -192,25 +192,69 @@ func (a *resultController) pruneRetainedResultIcons(results []queryResult, revis
 	}
 }
 
+// Use the same digest as the bitmap cache so a hit never hashes the Base64 payload twice.
+func (s *imageStore) cachedSVGUsesThemeIconColor(source woxImage, baseKey string) bool {
+	if source.ImageType != "base64" {
+		return svgUsesThemeIconColor(source)
+	}
+	if themed, ok := s.base64SVGThemeColors[baseKey]; ok {
+		return themed
+	}
+	if !common.IsSVGDataURI(source.ImageData) {
+		return false
+	}
+
+	themed := svgUsesThemeIconColor(source)
+	if s.base64SVGThemeColors == nil {
+		s.base64SVGThemeColors = make(map[string]bool)
+	}
+	if len(s.base64SVGThemeColors) >= launcherImageCacheLimit {
+		clear(s.base64SVGThemeColors)
+	}
+	s.base64SVGThemeColors[baseKey] = themed
+	return themed
+}
+
+// svgUsesThemeIconColor inspects the authored SVG without applying the current appearance.
+func svgUsesThemeIconColor(source woxImage) bool {
+	switch source.ImageType {
+	case "svg":
+		return strings.Contains(source.ImageData, "var(--wox-theme-icon-color)")
+	case "base64":
+		if !common.IsSVGDataURI(source.ImageData) {
+			return false
+		}
+		data, err := common.NewWoxImageBase64(source.ImageData).SVGSource()
+		return err == nil && strings.Contains(data, "var(--wox-theme-icon-color)")
+	default:
+		return false
+	}
+}
+
 // absoluteSVGThemeColorCache remembers which on-disk SVGs opt into the row label color.
 var absoluteSVGThemeColorCache sync.Map
 
 // resultIconFollowsRowColor reports whether the active row may repaint this icon.
 // Remote results and ordinary rasters do not contain the theme variable, so selection
 // must not allocate a second cache entry for them.
-func resultIconFollowsRowColor(source woxImage) bool {
+func (s *imageStore) resultIconFollowsRowColor(source woxImage, baseKey string) bool {
 	switch source.ImageType {
 	case "svg", "base64":
-		return svgUsesThemeIconColor(source)
+		return s.cachedSVGUsesThemeIconColor(source, baseKey)
 	case "absolute":
-		if !strings.EqualFold(filepath.Ext(source.ImageData), ".svg") {
+		if !common.MayBeSVGPath(source.ImageData) {
 			return false
 		}
 		if cached, ok := absoluteSVGThemeColorCache.Load(source.ImageData); ok {
 			return cached.(bool)
 		}
-		data, err := os.ReadFile(source.ImageData)
-		uses := err == nil && bytes.Contains(data, []byte("var(--wox-theme-icon-color)"))
+		local := common.NewWoxImageAbsolutePath(source.ImageData)
+		if !local.IsSVG() {
+			absoluteSVGThemeColorCache.Store(source.ImageData, false)
+			return false
+		}
+		data, err := local.SVGSource()
+		uses := err == nil && strings.Contains(data, "var(--wox-theme-icon-color)")
 		absoluteSVGThemeColorCache.Store(source.ImageData, uses)
 		return uses
 	default:
@@ -232,9 +276,12 @@ func physicalImageSize(logicalSize int, scale float32) int {
 }
 
 // previewImageRequestSize returns a bounded raster size for images displayed in a preview surface.
-func previewImageRequestSize(width, height float32) int {
-	maxDimension := max(width, height)
-	return int(min(float32(2048), max(float32(512), float32(math.Ceil(float64(maxDimension*2))))))
+func previewImageRequestSize(width, height, scale float32) int {
+	if scale <= 0 {
+		scale = 1
+	}
+	return min(2048, max(1, int(math.Ceil(float64(max(width, height)*scale)))))
+
 }
 
 // centeredSVGText extracts a single centered label so the native text renderer can cover SVG text unsupported by the rasterizer.
@@ -741,12 +788,13 @@ func decodeWoxImageWithTint(source woxImage, tint *woxui.Color, svgSize int) (*w
 func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (*woxui.Image, error) {
 	switch source.ImageType {
 	case "absolute":
-		if strings.EqualFold(filepath.Ext(source.ImageData), ".svg") {
-			data, err := os.ReadFile(source.ImageData)
+		local := common.NewWoxImageAbsolutePath(source.ImageData)
+		if local.IsSVG() {
+			data, err := local.SVGSource()
 			if err != nil {
 				return nil, err
 			}
-			return decodeSVGImage(string(data), svgWidth, svgHeight, tint, dark, themeIconColor)
+			return decodeSVGImage(data, svgWidth, svgHeight, tint, dark, themeIconColor)
 		}
 		file, err := os.Open(source.ImageData)
 		if err != nil {
@@ -763,7 +811,7 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 		if err != nil {
 			return nil, err
 		}
-		if isBase64SVGImageData(source.ImageData) {
+		if common.IsSVGDataURI(source.ImageData) || common.IsSVGBytes(pixels) {
 			return decodeSVGImage(string(pixels), svgWidth, svgHeight, tint, dark, themeIconColor)
 		}
 		return woxui.DecodeImageMax(bytes.NewReader(pixels), max(svgWidth, svgHeight))
@@ -798,14 +846,11 @@ func decodeEmbeddedAppIcon(maxDimension int) (*woxui.Image, error) {
 
 func decodeSVGImage(data string, width, height int, tint *woxui.Color, dark bool, themeIconColor *woxui.Color) (*woxui.Image, error) {
 	// Resolve Wox's opt-in icon color without changing standard SVG currentColor semantics.
-	iconColor := "#000000"
-	if dark {
-		iconColor = "#ffffff"
-	}
+	iconColor := ""
 	if themeIconColor != nil {
 		iconColor = fmt.Sprintf("#%02x%02x%02x%02x", themeIconColor.R, themeIconColor.G, themeIconColor.B, themeIconColor.A)
 	}
-	data = strings.ReplaceAll(data, "var(--wox-theme-icon-color)", iconColor)
+	data = common.ResolveSVGThemeColor(data, dark, iconColor)
 	var currentColor color.Color
 	if tint != nil {
 		currentColor = color.NRGBA{R: tint.R, G: tint.G, B: tint.B, A: tint.A}
@@ -856,18 +901,6 @@ func decodeThemeImage(data string) (*woxui.Image, error) {
 	return decodeSVGImage(common.ThemeSwatchSVG(theme), 128, 128, nil, false, nil)
 }
 
-// isBase64SVGImageData checks only the data URI media-type header so large
-// raster payloads are never copied or scanned just to detect SVG.
-func isBase64SVGImageData(data string) bool {
-	header := data
-	if comma := strings.IndexByte(header, ','); comma >= 0 {
-		header = header[:comma]
-	} else if len(header) > 128 {
-		header = header[:128]
-	}
-	return strings.Contains(strings.ToLower(header), "image/svg+xml")
-}
-
 // imageAppearanceCacheKey is the decoded-image cache id, including the appearance
 // adjustments applied before decoding. dark is the value decode must use.
 func imageAppearanceCacheKey(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (string, string, bool) {
@@ -880,9 +913,10 @@ func imageAppearanceCacheKeyWithBase(source woxImage, baseKey string, tint *woxu
 	case "emoji", "fileicon", "appicon", "theme":
 		dark = false
 	case "absolute":
-		dark = dark && strings.EqualFold(filepath.Ext(source.ImageData), ".svg")
+		// Extensionless sources are sniffed by the decoder, never on a frame cache lookup.
+		dark = dark && common.MayBeSVGPath(source.ImageData)
 	case "base64":
-		dark = dark && isBase64SVGImageData(source.ImageData)
+		dark = dark && common.IsSVGDataURI(source.ImageData)
 	}
 	if baseKey == "" {
 		baseKey = imageKey(source)

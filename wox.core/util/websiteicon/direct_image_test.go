@@ -87,8 +87,9 @@ func TestFetchDirectImage(t *testing.T) {
 		}))
 		t.Cleanup(server.Close)
 
-		if _, err := FetchDirectImage(context.Background(), server.URL+"/icon.svg"); err != nil {
-			t.Fatalf("FetchDirectImage() error = %v", err)
+		icon, err := FetchDirectImage(context.Background(), server.URL+"/icon.svg")
+		if err != nil || icon != common.NewWoxImageSvg(svgBody) {
+			t.Fatalf("direct SVG changed: %+v, error = %v", icon, err)
 		}
 	})
 

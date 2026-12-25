@@ -10,6 +10,7 @@ import (
 type ListItemProps struct {
 	ID              string
 	Label           string
+	Description     string
 	Width           float32
 	Height          float32
 	Radius          *float32
@@ -94,7 +95,7 @@ func WoxListItem(props ListItemProps) woxwidget.Widget {
 		}, Child: content}
 	}
 	semantics := woxwidget.Semantics{
-		Key: key, AutomationID: props.ID, Role: woxui.AccessibilityRoleListItem, Label: props.Label,
+		Key: key, AutomationID: props.ID, Role: woxui.AccessibilityRoleListItem, Label: props.Label, Description: props.Description,
 		Actions: actions, Disabled: props.Disabled, Selected: props.Selected,
 		Child: child,
 	}

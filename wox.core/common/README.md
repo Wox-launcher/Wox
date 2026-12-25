@@ -2,6 +2,18 @@ Due to the GO's cyclic reference limitation, some common type definitions are de
 
 ## Image conversion
 
+Keep SVG artwork as a `WoxImage` until a surface needs pixels. The icon
+conversion paths preserve inline SVG, SVG data URIs and local SVG files.
+`MaterializeURLImage` caches the original bytes and recognizes extensionless
+SVG downloads. `LocalSource` performs cache-only resolution. Neither operation
+creates a PNG thumbnail for SVG artwork.
+
+For bitmap outputs, `WoxImageRenderOptions.PixelWidth` and `PixelHeight` specify
+physical pixels. A single dimension preserves the intrinsic aspect ratio. Without
+a target, SVG exports use absolute document dimensions or the viewBox, capped
+at 4096 pixels on the longest side. Explicit requests are limited to 16384 pixels
+per axis and 16 megapixels. Raster input keeps its existing dimensions.
+
 `WoxImage.ToImageWithOptions` lets raster consumers supply the surface appearance
 and disable remote fetches. Explicit `var(--wox-theme-icon-color)` paints resolve
 to white in dark appearances and black in light appearances; fixed paints and

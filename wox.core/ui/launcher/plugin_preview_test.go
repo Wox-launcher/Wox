@@ -97,7 +97,7 @@ func TestRequestHomepageClearsRadioPluginPreview(t *testing.T) {
 	if radio == nil {
 		t.Fatal("Radio query did not install a plugin preview")
 	}
-	app.buildWoxViewPreview(*radio, "radio-preview", radio.Preview, uiPalette{}, 300, 200)
+	app.buildWoxViewPreview(*radio, "radio-preview", radio.Preview, uiPalette{}, 300, 200, 1)
 	if app.previews.woxView == nil {
 		t.Fatal("Radio preview did not mount its WoxView")
 	}

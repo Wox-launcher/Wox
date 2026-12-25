@@ -18,7 +18,9 @@ import (
 // BuildProps carries everything a View needs from the embedding feature. woxview never reads
 // global theme or window state, so the same tree can render in windows, settings, or previews.
 type BuildProps struct {
-	Caption *WindowCaption
+	// DisplayScale is the active display's physical pixels per logical unit. Zero defaults to 1.
+	DisplayScale float32
+	Caption      *WindowCaption
 	// DataFolder is supplied by plugin windows for explicitly enabled editor attachments.
 	DataFolder string
 	// EnsureAttachment allows plugin windows to lazily materialize cloud-synced attachments
@@ -159,6 +161,10 @@ func (v *View) HasHandler(id HandlerID) bool {
 
 // Build compiles the current tree into widgets sized to props.Width and props.Height.
 func (v *View) Build(props BuildProps) widget.Widget {
+	if props.DisplayScale <= 0 {
+		props.DisplayScale = 1
+	}
+	v.images.displayScale = props.DisplayScale
 	v.theme = props.Theme
 	prefix := props.IDPrefix
 	if prefix == "" {

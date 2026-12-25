@@ -270,7 +270,7 @@ func TestWidgetManagerCapacity(t *testing.T) {
 		}
 		host.Frame(&ui.DisplayList{}, frame)
 		full := count == 20
-		want := map[string]string{"首页布局": fmt.Sprintf("已添加 %d 个，最多 20 个", count)}
+		want := map[string]string{"首页布局": fmt.Sprintf("%d / 20", count)}
 		if full {
 			want["首页布局"] = "已添加 20 个，已满"
 			want["可添加的小组件"] = chinese["ui_widget_library_full_hint"]

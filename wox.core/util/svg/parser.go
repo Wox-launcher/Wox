@@ -84,17 +84,45 @@ type svgGradient struct {
 
 // Icon is a parsed SVG document that can be rendered repeatedly at different sizes.
 type Icon struct {
-	viewBox             viewBox
-	preserveAspectRatio string
-	shapes              []svgShape
-	groups              []svgGroup
-	gradients           map[string]*rasterx.Gradient
-	masks               map[string][]svgShape
+	intrinsicWidth, intrinsicHeight float64
+	viewBox                         viewBox
+	preserveAspectRatio             string
+	shapes                          []svgShape
+	groups                          []svgGroup
+	gradients                       map[string]*rasterx.Gradient
+	masks                           map[string][]svgShape
 }
 
 // ViewBoxSize exposes the authored aspect ratio without coupling callers to SVG internals.
 func (icon *Icon) ViewBoxSize() (width, height float64) {
 	return icon.viewBox.width, icon.viewBox.height
+}
+
+// absoluteLength ignores dimensions that depend on a viewport or font.
+func absoluteLength(value string) float64 {
+	if strings.HasSuffix(value, "em") || strings.HasSuffix(value, "ex") || strings.HasSuffix(value, "%") {
+		return 0
+	}
+	length, err := parseLength(value)
+	if err != nil || !(length > 0) || math.IsInf(length, 0) {
+		return 0
+	}
+	return length
+}
+
+// IntrinsicSize prefers the authored viewport, falling back to the viewBox for scalable assets.
+func (icon *Icon) IntrinsicSize() (float64, float64) {
+	w, h := icon.intrinsicWidth, icon.intrinsicHeight
+	vw, vh := icon.ViewBoxSize()
+	switch {
+	case w == 0 && h == 0:
+		return vw, vh
+	case w == 0:
+		w = h * (vw / vh)
+	case h == 0:
+		h = w * (vh / vw)
+	}
+	return w, h
 }
 
 // openElement is one start tag still waiting for its end tag.
@@ -248,7 +276,7 @@ func parseIcon(reader io.Reader, currentColor color.Color) (*Icon, error) {
 
 	// Resolve gradient href chains after parsing so forward references work.
 	icon.gradients = resolveGradients(rawGradients)
-	if icon.viewBox.width <= 0 || icon.viewBox.height <= 0 {
+	if !(icon.viewBox.width > 0 && icon.viewBox.height > 0) || math.IsInf(icon.viewBox.width, 0) || math.IsInf(icon.viewBox.height, 0) {
 		return nil, fmt.Errorf("SVG requires a positive viewBox or width and height")
 	}
 	return icon, nil
@@ -281,6 +309,8 @@ func (icon *Icon) readRoot(attributes map[string]string) error {
 		}
 		icon.viewBox = viewBox{x: values[0], y: values[1], width: values[2], height: values[3]}
 	}
+	icon.intrinsicWidth = absoluteLength(attributes["width"])
+	icon.intrinsicHeight = absoluteLength(attributes["height"])
 	if icon.viewBox.width == 0 {
 		icon.viewBox.width, _ = parseLength(attributes["width"])
 	}

@@ -95,7 +95,7 @@ func TestRemoteWoxViewClick(t *testing.T) {
 	app.visible = true
 	result := queryResult{ID: "row", QueryID: "query"}
 	host := widget.NewHost(func(ui.FrameInfo) widget.Widget {
-		return app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100)
+		return app.buildWoxViewPreview(result, "key", preview, uiPalette{}, 200, 100, 1)
 	})
 	host.AttachServices(formTableHostServices{})
 	defer host.Dispose()

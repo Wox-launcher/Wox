@@ -343,8 +343,66 @@ func TestWidgetDragHintCentersContent(t *testing.T) {
 	}
 }
 
-// The catalog should reflow at the same logical width regardless of the display scale,
-// filter by template category, and display quiet template and added metadata without thumbnails.
+// The editor follows the preview page, including when a refresh removes the page being edited.
+func TestWidgetManagerSelectedHeading(t *testing.T) {
+	chart := widgetmodel.Chart{Type: widgetmodel.BarChart, Props: json.RawMessage(`{"values":[1]}`)}
+	snapshot := &widgetmodel.Snapshot{InstanceId: "stock", ChartPages: []widgetmodel.ChartPage{
+		{Title: "BTC", TitleIcon: "bitcoin", Chart: chart}, {Title: "TSLA", TitleIcon: "tesla", Chart: chart},
+	}}
+	artwork, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	require.NoError(t, err)
+	instance := widgetmodel.Instance{Id: snapshot.InstanceId, Width: 12, Snapshot: snapshot}
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		theme := component.ControlTheme{DensityScale: density}
+		var icon string
+		card := WidgetCardProps{Instance: instance, Theme: theme, Preview: true, PageLabel: "Page %d of %d",
+			Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts, Name: "Stock chart"},
+			Image:       func(src string, _ float32) *ui.Image { icon = src; return artwork },
+		}
+		p := WidgetManagerProps{Width: 440, Height: 720, Theme: theme, SettingsLabel: "Widget Settings", Fields: []widget.Widget{widget.Container{Height: 56}},
+			Back: "Back", Remove: "Remove", SearchLabel: "Search", DesktopEnableLabel: "Enable",
+			Row:    widgetmodel.Layout{Instances: []widgetmodel.Instance{instance}},
+			Pinned: []WidgetManagerEntry{{ID: "slot-stock", InstanceID: instance.Id, Name: "Stock chart", Card: card}},
+		}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
+		host.AttachServices(actionSearchHostServices{})
+		check := func(name string) {
+			t.Helper()
+			host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, Scale: 1.5, PixelSize: ui.PixelSize{Width: 660, Height: 1080}})
+			require.Empty(t, host.Snapshot().Diagnostics)
+			group, ok := findAccessibilityNode(host.Snapshot().Tree, "widget-instance-settings")
+			require.True(t, ok)
+			require.Equal(t, name, group.Description)
+			label, ok := host.BoundsForKey("widget-instance-name/trigger")
+			require.True(t, ok)
+			require.Greater(t, label.Width, float32(0))
+			require.LessOrEqual(t, label.X+label.Width, group.Bounds.X+group.Bounds.Width+0.01)
+		}
+		check("BTC")
+		require.Equal(t, "bitcoin", icon)
+		dot, ok := host.BoundsForKey("widget-page-stock-2")
+		require.True(t, ok)
+		point := ui.Point{X: dot.X + dot.Width/2, Y: dot.Y + dot.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: point})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: point})
+		check("TSLA")
+		require.Equal(t, "tesla", icon)
+		updated := *snapshot
+		updated.ChartPages = updated.ChartPages[:1]
+		p.Pinned[0].Card.Instance.Snapshot = &updated
+		check("BTC")
+		p.Pinned[0].Card.Instance.Snapshot = &widgetmodel.Snapshot{InstanceId: instance.Id, Title: "Enter stock codes"}
+		check("Stock chart")
+		p.Pinned[0].Card.Instance.Snapshot = nil
+		check("Stock chart")
+		p.DesktopMode = true
+		p.DesktopItems = []WidgetManagerDesktopItem{{Name: "World clock", Selected: true, ID: "clock", DuplicateTip: "Duplicate", RemoveTip: "Remove"}}
+		check("World clock")
+		host.Dispose()
+	}
+}
+
+// The catalog reflows by logical width and keeps the thumbnail and add button aligned.
 func TestWidgetCatalogColumns(t *testing.T) {
 	for _, tc := range []struct {
 		width, scale, density float32
@@ -525,7 +583,7 @@ func TestWidgetCatalogThumbnailTemplates(t *testing.T) {
 
 // Localized catalog entries remain searchable by English names and by pinyin when enabled.
 func TestWidgetCatalogSearch(t *testing.T) {
-	p := WidgetManagerProps{Width: 800, Height: 720, Back: "Back", SearchLabel: "Search widgets", Add: "Add",
+	p := WidgetManagerProps{Width: 800, Height: 720, Back: "Back", SearchLabel: "Search widgets", Add: "Add", Library: "Available widgets",
 		Available: []WidgetManagerEntry{
 			{ID: "chart", Name: "个股走势", NameEn: "Stock chart", Provider: "股票", ProviderEn: "Stock", Description: "Track market trend"},
 			{ID: "watch", Name: "自选股", NameEn: "Watchlist", Provider: "股票", ProviderEn: "Stock"},
@@ -538,7 +596,18 @@ func TestWidgetCatalogSearch(t *testing.T) {
 		host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 800, Height: 720}, Scale: 1})
 		require.Empty(t, host.Snapshot().Diagnostics)
 	}
+	checkCount := func(want string) {
+		t.Helper()
+		count, ok := findAccessibilityNode(host.Snapshot().Tree, "widget-library-count")
+		require.True(t, ok)
+		require.Equal(t, want, count.Label)
+		heading, ok := host.BoundsForKey("widget-library-heading")
+		require.True(t, ok)
+		require.Greater(t, count.Bounds.X, heading.X)
+		require.Less(t, count.Bounds.X+count.Bounds.Width, heading.X+heading.Width/2)
+	}
 	frame()
+	checkCount("3")
 	for _, test := range []struct {
 		query   string
 		pinyin  bool
@@ -560,6 +629,7 @@ func TestWidgetCatalogSearch(t *testing.T) {
 		require.True(t, host.RequestFocus("widget-library-search"))
 		require.True(t, host.TextInput(ui.TextInputEvent{Kind: ui.TextInputCommit, Text: test.query}))
 		frame()
+		checkCount(fmt.Sprintf("%d / 3", len(test.visible)))
 		for _, item := range p.Available {
 			_, visible := host.BoundsForKey(widget.Key(item.ID + "/card"))
 			require.Equal(t, slices.Contains(test.visible, item.ID), visible, "%s, query %q, pinyin %t", item.ID, test.query, test.pinyin)
@@ -2143,11 +2213,46 @@ func TestWidgetMultiItemMetricsAndChartsSelection(t *testing.T) {
 	})
 }
 
+// A hidden description remains accessible without stealing clicks from its row.
+func TestWidgetLibraryDescription(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		item := WidgetManagerEntry{ID: "stock", Name: "Stock chart", Provider: "Stock", Description: "View market data"}
+		p := WidgetManagerProps{Width: 720, Height: 640, Back: "Back", SearchLabel: "Search", Add: "Add", Available: []WidgetManagerEntry{item}}
+		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
+		defer host.Dispose()
+		host.AttachServices(actionSearchHostServices{})
+		draw := func() {
+			host.Frame(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: p.Width, Height: p.Height}, PixelSize: ui.PixelSize{Width: 720, Height: 640}, Scale: 1})
+			require.Empty(t, host.Snapshot().Diagnostics)
+		}
+		draw()
+		row, ok := findAccessibilityNode(host.Snapshot().Tree, "stock/card")
+		require.True(t, ok)
+		require.Equal(t, item.Description, row.Description)
+		trigger, ok := host.BoundsForKey("stock-description/trigger")
+		require.True(t, ok)
+		pos := ui.Point{X: trigger.X + trigger.Width/2, Y: trigger.Y + trigger.Height/2}
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: pos})
+		time.Sleep(component.HoverTooltipDelay)
+		draw()
+		draw()
+		hint, ok := findAccessibilityNode(host.Snapshot().Tree, "stock-description/hint")
+		require.True(t, ok)
+		require.Equal(t, item.Description, hint.Label)
+		require.False(t, host.HasInteractiveOverlay())
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
+		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
+		draw()
+		row, ok = findAccessibilityNode(host.Snapshot().Tree, "stock/card")
+		require.True(t, ok && row.Selected)
+	})
+}
+
 // Only presses outside the add button can drag a library card into the preview.
 func TestWidgetLibraryDragStart(t *testing.T) {
 	var added, dropped int
 	p := WidgetManagerProps{Width: 720, Height: 640, Back: "Back", SearchLabel: "Search", Add: "Add", Available: []WidgetManagerEntry{{
-		ID: "stock", Name: "Stock chart",
+		ID: "stock", Name: "Stock chart", Provider: "Stock", Description: "View market data",
 		Activate: func() { added++ },
 		Place:    func(string, bool) { dropped++ },
 	}}}
@@ -2174,7 +2279,7 @@ func TestWidgetLibraryDragStart(t *testing.T) {
 	drag(plus, preview)
 	require.Zero(t, dropped)
 	require.Zero(t, added)
-	drag(center("stock/card"), preview)
+	drag(center("stock-description/trigger"), preview)
 	require.Equal(t, 1, dropped)
 	require.Zero(t, added)
 	drag(plus, ui.Point{X: plus.X + 6, Y: plus.Y})
@@ -2246,6 +2351,7 @@ func TestWidgetLibraryAddHoverAndFlyAnimation(t *testing.T) {
 	// Hovering the plus button fills it with the bright Accent circle.
 	center := ui.Point{X: plusBounds.X + plusBounds.Width/2, Y: plusBounds.Y + plusBounds.Height/2}
 	sampleX, sampleY := int(center.X), int(plusBounds.Y+3)
+	require.Equal(t, idlePixels.RGBAAt(int(plusBounds.X-3), sampleY), idlePixels.RGBAAt(sampleX, sampleY))
 	host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: center})
 	hoverPixels := render()
 	require.Greater(t, int(hoverPixels.RGBAAt(sampleX, sampleY).R)-int(idlePixels.RGBAAt(sampleX, sampleY).R), 100)

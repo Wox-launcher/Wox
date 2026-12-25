@@ -990,7 +990,8 @@ func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Wi
 				return widget.Container{Width: width, Height: height}
 			}
 			return c.charts[index].Build(woxview.BuildProps{
-				Width: width, Height: height, Theme: theme.Controls, Window: window,
+				DisplayScale: scale,
+				Width:        width, Height: height, Theme: theme.Controls, Window: window,
 				IDPrefix:     "widget-" + c.Id + "-chart-" + strconv.Itoa(index),
 				OnChartHover: onHover, SuppressChartTooltip: true,
 			})

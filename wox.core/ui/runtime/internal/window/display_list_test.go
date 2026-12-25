@@ -5,6 +5,7 @@ import (
 	"math"
 	"runtime"
 	"testing"
+	"wox/ui/runtime/internal/graphics"
 )
 
 func TestDrawRotatedImageRecordsCenterRotation(t *testing.T) {
@@ -345,5 +346,40 @@ func TestDisplayListResetReusesBoundedCapacityAndReleaseFrees(t *testing.T) {
 	displayList.release()
 	if cap(displayList.commands) != 0 {
 		t.Fatalf("commands cap after release = %d, want 0", cap(displayList.commands))
+	}
+}
+
+// Scalable images should survive display changes without rerasterizing every draw.
+func TestScalableImageUsesDestinationPixels(t *testing.T) {
+	calls := 0
+	source := graphics.NewScalableImage(16, 16, func(w, h int) *Image {
+		calls++
+		img, err := NewImageFromPackedRGBA(image.NewRGBA(image.Rect(0, 0, w, h)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	})
+	if source.PixelBytes() != 0 || calls != 0 {
+		t.Fatal("allocated before paint")
+	}
+	for index, scale := range []float32{1, 1.25, 1.5, 2, 3, 1} {
+		list := &DisplayList{RasterScale: scale}
+		rect := Rect{X: -10, Width: 72, Height: 36}
+		list.DrawImage(source, rect)
+		list.DrawRotatedRoundedImage(source, rect, 0.1, 3)
+		if len(list.commands) != 2 {
+			t.Fatal("missing draw")
+		}
+		frame := list.commands[0].image
+		if frame.IsScalable() || frame != list.commands[1].image || calls != index+1 || frame.Width != int(72*scale) || frame.Height != int(36*scale) {
+			t.Fatalf("scale %g: %dx%d, calls %d", scale, frame.Width, frame.Height, calls)
+		}
+	}
+	list := &DisplayList{RasterScale: 1.5}
+	list.DrawImageRegion(source, Rect{X: 4, Y: 4, Width: 8, Height: 8}, Rect{Width: 20, Height: 20})
+	cmd := list.commands[0]
+	if cmd.image.Width != 60 || cmd.imageSource != (Rect{X: 15, Y: 15, Width: 30, Height: 30}) {
+		t.Fatalf("scaled source region = %+v", cmd.imageSource)
 	}
 }

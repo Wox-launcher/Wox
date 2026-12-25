@@ -339,8 +339,8 @@ func TestIsSvgBytes(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if got := isSvgBytes([]byte(test.data)); got != test.want {
-				t.Fatalf("isSvgBytes() = %t, want %t", got, test.want)
+			if got := IsSVGBytes([]byte(test.data)); got != test.want {
+				t.Fatalf("IsSVGBytes() = %t, want %t", got, test.want)
 			}
 		})
 	}
@@ -362,7 +362,7 @@ func TestWoxImage_URLSvgWithoutExtensionByContentType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected extensionless SVG URL to decode, got %v", err)
 	}
-	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+	if img.Bounds().Dx() != 16 || img.Bounds().Dy() != 16 {
 		t.Fatalf("unexpected rendered svg size: %dx%d", img.Bounds().Dx(), img.Bounds().Dy())
 	}
 
@@ -413,7 +413,7 @@ func TestWoxImage_CachedImgSvgWithoutRefetch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected cached .img SVG to decode, got %v", err)
 	}
-	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+	if img.Bounds().Dx() != 16 || img.Bounds().Dy() != 16 {
 		t.Fatalf("unexpected rendered svg size: %dx%d", img.Bounds().Dx(), img.Bounds().Dy())
 	}
 }
@@ -474,7 +474,7 @@ func TestWoxImage_AbsolutePathSvg(t *testing.T) {
 		t.Fatalf("expected svg absolute path can be decoded, got err: %v", err)
 	}
 
-	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+	if img.Bounds().Dx() != 16 || img.Bounds().Dy() != 16 {
 		t.Fatalf("unexpected rendered svg size: %dx%d", img.Bounds().Dx(), img.Bounds().Dy())
 	}
 
@@ -483,7 +483,7 @@ func TestWoxImage_AbsolutePathSvg(t *testing.T) {
 		t.Fatalf("expected svg absolute path can be converted to png, got err: %v", err)
 	}
 
-	if pngImg.Bounds().Dx() != 32 || pngImg.Bounds().Dy() != 32 {
+	if pngImg.Bounds().Dx() != 16 || pngImg.Bounds().Dy() != 16 {
 		t.Fatalf("unexpected png svg size: %dx%d", pngImg.Bounds().Dx(), pngImg.Bounds().Dy())
 	}
 }

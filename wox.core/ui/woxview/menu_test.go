@@ -217,7 +217,9 @@ func TestContextMenuIconColumnAndTint(t *testing.T) {
 							if pixel.G > 240 && pixel.R < 10 && pixel.B < 10 {
 								firstText = min(firstText, x)
 							}
-							if x < int((bounds.X+float32(tc.labelInset))*scale) && pixel.R == glyphColor.R && pixel.G == glyphColor.G && pixel.B == glyphColor.B && pixel.A == 255 {
+							// At 1x a thin check mark can be antialiased across every pixel on the black surface.
+							matchesTint := pixel.G == 0 && (glyphColor.R == 255 && pixel.R >= 224 && pixel.B == 0 || glyphColor.B == 255 && pixel.B >= 224 && pixel.R == 0)
+							if x < int((bounds.X+float32(tc.labelInset))*scale) && matchesTint && pixel.A == 255 {
 								sawTint = true
 							}
 						}

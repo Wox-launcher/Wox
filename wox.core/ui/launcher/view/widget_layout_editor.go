@@ -302,7 +302,7 @@ func widgetFlyCard(t component.ControlTheme, item WidgetManagerEntry, width, hei
 	backing := t.Background
 	backing.A = 255
 	content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
-		widget.Expanded{Child: widgetLibraryIdentity(t, item, "", t.Scaled(36))},
+		widget.Expanded{Child: widgetLibraryIdentity(t, item, "")},
 		widgetCatalogThumbnail(t, item.Card),
 	}}
 	card := widget.Container{
@@ -414,7 +414,8 @@ func (s *widgetLayoutEditor) previewSlot(ctx widget.StateContext, p WidgetManage
 	transparent := ui.Color{}
 	border := transparent
 	if selected {
-		border = t.Focus
+		// Keep keyboard focus brighter than the persistent selection outline.
+		border = t.TextSecondary
 	}
 	selector := component.WoxListItem(component.ListItemProps{
 		ID: item.ID, Label: item.Name, Theme: t, Width: width, Height: height, Selected: selected,

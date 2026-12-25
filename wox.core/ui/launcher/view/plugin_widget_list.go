@@ -61,7 +61,9 @@ func pluginWidgetRow(d widgetmodel.Declaration, id string, width float32, t comp
 	if !d.Template.Valid() {
 		return row
 	}
-	thumbnail := widget.Keyed{Key: widget.Key(id + "-thumbnail"), Child: widgetCatalogThumbnail(t, WidgetCardProps{Declaration: d})}
+	preview := widgetCatalogThumbnail(t, WidgetCardProps{Declaration: d})
+	preview.BorderWidth, preview.BorderColor = t.Scaled(1), settingsColorAlpha(t.Border, t.Border.A/2)
+	thumbnail := widget.Keyed{Key: widget.Key(id + "-thumbnail"), Child: preview}
 	if width-2*padding-gap-t.Scaled(widgetThumbnailWidth) < t.Scaled(minTextWidth) {
 		row.Child = widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(component.SettingsContentGap), Children: []widget.Widget{text, thumbnail}}
 	} else {

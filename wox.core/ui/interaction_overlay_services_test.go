@@ -8,10 +8,47 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"wox/common"
 	"wox/util"
 )
+
+// A small catalog preview must not force a later high-DPI request to upscale a thumbnail.
+func TestResolveImagePreservesRemoteSVGAcrossSizes(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(util.TestWoxDataDirEnv, root)
+	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" fill="var(--wox-theme-icon-color)"/></svg>`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		_, _ = w.Write([]byte(svg))
+	}))
+	defer server.Close()
+
+	services := NewCoreServices()
+	for _, size := range []int{32, 108, 144} {
+		for _, path := range []string{"/app.svg", "/asset"} {
+			got, err := services.ResolveImage(t.Context(), "test", common.NewWoxImageUrl(server.URL+path), size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.ImageType != common.WoxImageTypeAbsolutePath || filepath.Ext(got.ImageData) != ".svg" {
+				t.Fatalf("%s at %dpx resolved to %s, want a cached SVG file", path, size, got.ImageType)
+			}
+			if data, err := os.ReadFile(got.ImageData); err != nil || string(data) != svg {
+				t.Fatalf("%s at %dpx lost original vector data: %v", path, size, err)
+			}
+		}
+		if size == 32 {
+			server.Close()
+		}
+	}
+}
 
 func TestFetchWebsiteIconLoadsDirectImage(t *testing.T) {
 	pngBytes := testServicePNGBytes(t)

@@ -80,7 +80,7 @@ func (a *App) buildPluginDetailPreview(data pluginDetailPreviewData, palette uiP
 	if len(data.ScreenshotURLs) > 0 && !network.IsOffline() && height > headerHeight+previewview.PluginDetailPreviewMinScreenshotSpace(densityScale) {
 		screenshotHeight := max(float32(0), height-headerHeight-previewview.PluginDetailPreviewScreenshotGap(densityScale))
 		source := woxImage{ImageType: "url", ImageData: data.ScreenshotURLs[0]}
-		screenshot = a.previews.buildPreviewImage(source, source, palette, width, screenshotHeight)
+		screenshot = a.previews.buildPreviewImage(source, source, palette, width, screenshotHeight, imageScale)
 	}
 
 	var icon *woxui.Image

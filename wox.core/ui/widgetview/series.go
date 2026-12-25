@@ -148,6 +148,8 @@ type widgetChartPageConfig struct {
 	props        WidgetCardProps
 	charts       []widgetmodel.Chart
 	title        string
+	icon         string
+	spans        []widgetmodel.TextSpan
 	width        float32
 	bodyHeight   float32
 	headingInset float32
@@ -180,14 +182,6 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 	first, end, perItem := cfg.first, cfg.end, cfg.perItem
 	t, st := p.Theme, p.Instance.Snapshot
 
-	icon, spans := st.TitleIcon, st.TitleAccessory
-	if len(st.ChartPages) > 0 {
-		page := st.ChartPages[first]
-		if page.Title != "" {
-			title = page.Title
-		}
-		icon, spans = page.TitleIcon, page.TitleAccessory
-	}
 	heading := func(props WidgetCardProps, headingTitle string, headingWidth float32, headingIcon string, acc widget.Widget) widget.Widget {
 		header := props.heading(headingTitle, max(1, headingWidth-2*headingInset), headingIcon, acc)
 		if headingInset == 0 {
@@ -198,14 +192,14 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 
 	var children []widget.Widget
 	if !perItem {
-		activeSpans := spans
+		activeSpans := cfg.spans
 		if s.hover != nil && s.hoveredIndex >= first && s.hoveredIndex < end {
 			if hoverSpans := widgetChartHoverSpans(s.hover); len(hoverSpans) > 0 {
 				activeSpans = hoverSpans
 			}
 		}
 		accessory, _ := widgetTitleAccessory(p, activeSpans, width)
-		children = append(children, heading(p, title, width, icon, accessory))
+		children = append(children, heading(p, title, width, cfg.icon, accessory))
 	}
 	if end > first {
 		var cells []widget.Widget
@@ -318,18 +312,20 @@ func widgetSpanReading(spans []widgetmodel.TextSpan) string {
 	return strings.Join(labels, " ")
 }
 
+// ChartHeading keeps the card, its accessible reading and the settings editor on the same chart page.
+func ChartHeading(s *widgetmodel.Snapshot, first int, title string) (string, string, []widgetmodel.TextSpan) {
+	if first >= 0 && first < len(s.ChartPages) {
+		page := s.ChartPages[first]
+		return cmp.Or(page.Title, title), page.TitleIcon, page.TitleAccessory
+	}
+	return title, s.TitleIcon, s.TitleAccessory
+}
+
 // widgetChartPage preserves legacy shared headers while allowing each chart its own title, readings and actions.
 func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string, width, bodyHeight, headingInset float32) ([]widget.Widget, string, string) {
 	s := p.Instance.Snapshot
 	first, end := p.Pages.Range()
-	spans := s.TitleAccessory
-	if len(s.ChartPages) > 0 {
-		page := s.ChartPages[first]
-		if page.Title != "" {
-			title = page.Title
-		}
-		spans = page.TitleAccessory
-	}
+	title, icon, spans := ChartHeading(s, first, title)
 	perItem := false
 	for _, c := range charts[first:end] {
 		if c.Title != "" || len(c.Accessories) > 0 {
@@ -352,7 +348,7 @@ func widgetChartPage(p WidgetCardProps, charts []widgetmodel.Chart, title string
 		}
 	}
 	cfg := widgetChartPageConfig{
-		props: p, charts: charts, title: title,
+		props: p, charts: charts, title: title, icon: icon, spans: spans,
 		width: width, bodyHeight: bodyHeight, headingInset: headingInset,
 		first: first, end: end, perItem: perItem,
 	}
