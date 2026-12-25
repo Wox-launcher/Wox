@@ -61,10 +61,10 @@ func aboutMenuEntries(version string) []actionPanelEntry {
 	local := actionPanelSourceLocal
 	return []actionPanelEntry{
 		{Key: "about:feedback", ID: aboutMenuFeedbackID, Name: "i18n:ui_about_menu_feedback", Icon: fromCoreImage(icons.Get(icons.ActionFeedback)), Source: local},
-		{Key: "about:guide", ID: aboutMenuGuideID, Name: "i18n:ui_about_menu_guide", Icon: settingControlIconSource("documentation"), Tail: aboutMenuGuideTail, Source: local},
-		{Key: "about:changelog", ID: aboutMenuChangelogID, Name: "i18n:ui_about_menu_changelog", Icon: settingControlIconSource("article"), Tail: aboutMenuVersionTail(version), Source: local},
+		{Key: "about:guide", ID: aboutMenuGuideID, Name: "i18n:ui_about_menu_guide", Icon: fromCoreImage(icons.Get(icons.MenuGuide)), Tail: aboutMenuGuideTail, Source: local},
+		{Key: "about:changelog", ID: aboutMenuChangelogID, Name: "i18n:ui_about_menu_changelog", Icon: fromCoreImage(icons.Get(icons.MenuChangelog)), Tail: aboutMenuVersionTail(version), Source: local},
 		{Key: "about:settings", ID: aboutMenuSettingsID, Name: "i18n:ui_about_menu_settings", Icon: fromCoreImage(icons.Get(icons.ActionSettings)), Hotkey: primaryHotkey(","), Source: local},
-		{Key: "about:plugin-store", ID: aboutMenuPluginStoreID, Name: "i18n:ui_about_menu_plugin_store", Icon: settingNavIconSource("plugins.installed"), Source: local},
+		{Key: "about:plugin-store", ID: aboutMenuPluginStoreID, Name: "i18n:ui_about_menu_plugin_store", Icon: fromCoreImage(icons.Get(icons.MenuPluginStore)), Source: local},
 		{Key: "about:community", ID: aboutMenuCommunityID, Name: "i18n:ui_about_menu_community", IsGroupHeader: true, Source: local},
 		{Key: "about:github", ID: aboutMenuGithubID, Name: "i18n:ui_about_menu_github", Icon: fromCoreImage(icons.Get(icons.BrandGithubMonochrome)), Tail: aboutMenuGithubTail, Source: local},
 		{Key: "about:reddit", ID: aboutMenuRedditID, Name: "i18n:ui_about_menu_reddit", Icon: fromCoreImage(icons.Get(icons.BrandRedditMonochrome)), Tail: aboutMenuRedditTail, Source: local},
@@ -72,11 +72,11 @@ func aboutMenuEntries(version string) []actionPanelEntry {
 	}
 }
 
-// aboutMenuQuery is the launcher query that opens a system plugin in place.
 func isAboutMenuCommunityEntry(entry actionPanelEntry) bool {
 	return entry.ID == aboutMenuGithubID || entry.ID == aboutMenuRedditID || entry.ID == aboutMenuDiscordID
 }
 
+// aboutMenuQuery is the launcher query that opens a system plugin in place.
 func aboutMenuQuery(id string) (string, bool) {
 	switch id {
 	case aboutMenuFeedbackID:

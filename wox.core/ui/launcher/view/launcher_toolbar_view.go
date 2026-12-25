@@ -87,6 +87,7 @@ func LauncherToolbarBoundary(props LauncherToolbarProps) woxwidget.Widget {
 
 const (
 	LauncherToolbarShieldID     = "launcher-toolbar-shield"
+	LauncherToolbarActionsKey   = "launcher-toolbar-actions"
 	launcherToolbarMoreActionID = "result-toolbar-more"
 	LauncherToolbarPanelCloseID = "action-panel-close"
 )
@@ -167,6 +168,11 @@ func LauncherToolbarView(props LauncherToolbarProps) woxwidget.Widget {
 			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(8, props.DensityScale), Children: leftWidgets},
 		}}
 	}
+	var actions woxwidget.Widget = woxwidget.Container{Width: rightWidth, Height: contentHeight, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: rightChildren}}
+	// The menu has a fixed width. A status message, on the other hand, can reflow when Select disappears.
+	if props.MenuVisible && rightWidth > 0 {
+		actions = woxwidget.Keyed{Key: LauncherToolbarActionsKey, Child: actions}
+	}
 	body := woxwidget.Container{
 		Width: props.Width, Height: props.Height, Color: props.Theme.ToolbarBackground, Floating: true, Material: props.Theme.ToolbarMaterial, Surface: props.Theme.Surfaces.Get("Toolbar"),
 		Padding: woxwidget.Insets{Left: props.Padding.Left, Right: props.Padding.Right},
@@ -175,7 +181,7 @@ func LauncherToolbarView(props LauncherToolbarProps) woxwidget.Widget {
 			woxwidget.Gesture{ID: "launcher-toolbar-drag-area", OnDragStart: props.OnDragStart, Child: woxwidget.Container{
 				Width: max(float32(0), contentWidth-leftWidth-rightWidth), Height: contentHeight,
 			}},
-			woxwidget.Container{Width: rightWidth, Height: contentHeight, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 0, Children: rightChildren}},
+			actions,
 		}}},
 	}
 	var surface woxwidget.Widget = body
@@ -407,7 +413,8 @@ func launcherToolbarContentHeight(densityScale float32) float32 {
 func launcherToolbarSplit(contentWidth, naturalLeft, reservedRight, statusGap float32) (leftWidth, rightAvailable float32) {
 	if naturalLeft > 0 && reservedRight > 0 {
 		leftWidth = min(naturalLeft, max(float32(0), contentWidth-reservedRight-statusGap))
-		return leftWidth, max(float32(0), contentWidth-leftWidth-statusGap)
+		// Subtracting the rounded status width can lose a fraction of a pixel and drop the trailing action.
+		return leftWidth, min(contentWidth, max(reservedRight, contentWidth-leftWidth-statusGap))
 	}
 	if reservedRight > 0 {
 		return 0, contentWidth

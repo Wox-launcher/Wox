@@ -412,7 +412,7 @@ The `Icon` string uses a `prefix:data` format. Supported prefixes:
 | `url:`      | Remote image URL.                            | `"url:https://example.com/icon.png"`  |
 | `lottie:`   | Lottie animation JSON.                       | `"lottie:{...}"`                      |
 
-Plugin metadata and result-row `Icon` values may use any of these formats. Action Panel leading icons should be `svg:` markup that paints with `var(--wox-theme-icon-color)`. See `references/icons.md`.
+Plugin metadata and result-row `Icon` values may use any of these formats. Give `ResultActions[].Icon` a [monochrome verb](icons.md#use-the-assets-offline) with `ImageType: "svg"` and raw SVG markup in `ImageData`. Keep the consumer logo in the metadata so Wox can show it on the right.
 
 ## Features Specification
 

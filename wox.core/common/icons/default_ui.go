@@ -8,6 +8,12 @@ var defaultUIIcons = map[string]common.WoxImage{
 	StatusOffline:      newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="m3 3 18 18M2 8.8a16 16 0 0 1 3.2-2.1M9 5.2a16 16 0 0 1 13 3.6M5 12a11 11 0 0 1 3.5-1.9M13 9.1a11 11 0 0 1 6 2.9M8.5 15.5a5 5 0 0 1 7 0M12 19h.01"/>`),
 	ControlPreviewOpen: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="var(--wox-theme-icon-color)" stroke-width="2"/><path d="M15 5h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-4z" fill="var(--wox-theme-icon-color)"/></svg>`),
 
+	// Compact menu glyphs.
+	MenuGuide:     newActionIcon(`<path d="M12 6c-2.5-1.8-5.5-2-8.5-1v13.5c3-1 6-.8 8.5 1 2.5-1.8 5.5-2 8.5-1V5c-3-1-6-.8-8.5 1Zm0 0v13.5"/>`),
+	MenuChangelog: newActionIcon(`<rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>`),
+	// Flared sides and handles continuing into the bag distinguish it from a padlock.
+	MenuPluginStore: newActionIcon(`<path d="M6 8h12l2.5 12a.8.8 0 0 1-.8 1H4.3a.8.8 0 0 1-.8-1Z"/><path d="M8.5 10.5v-4a3.5 3.5 0 0 1 7 0v4"/>`),
+
 	// Settings navigation.
 	SettingsGeneral:          newMonochromeUIIcon(`<path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21H9.6v-.1A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3V9.6h.1A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.4.28.75.62 1 .99.25.38.39.82.4 1.27v1.48c-.01.45-.15.9-.4 1.27-.25.37-.6.71-1 .99z"/>`),
 	SettingsUi:               newMonochromeUIIcon(`<path d="M12 3a9 9 0 1 0 0 18h1.5a1.5 1.5 0 0 0 0-3H12a1.5 1.5 0 0 1 0-3h2a7 7 0 0 0 7-7c0-2.76-4.03-5-9-5z"/><path d="M7.5 10.5h.01M9.5 6.5h.01M14.5 6.5h.01M17 10h.01"/>`),

@@ -40,6 +40,7 @@ LOCAL_SINGLE_FILE_TEMPLATE_DIR = (
 LOCAL_WASM_TEMPLATE_DIR = (
     Path(__file__).resolve().parent.parent / "assets" / "wasm_plugin_template"
 )
+ACTION_ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "iconify" / "action"
 
 
 SEMVER_RE = re.compile(
@@ -275,9 +276,11 @@ def scaffold_wasm_plugin(
     """Copy and render the Rust WASM starter template into output_dir."""
     if not LOCAL_WASM_TEMPLATE_DIR.is_dir():
         raise SystemExit(f"WASM template directory not found: {LOCAL_WASM_TEMPLATE_DIR}")
+    copy_icon = (ACTION_ICON_DIR / "copy.svg").read_text(encoding="utf-8").strip()
     prepare_clone_target(output_dir, force)
     render_values = {
         **values,
+        "CopyIconSVG": copy_icon,
         "CrateName": f"wox-plugin-{sanitize_crate_slug(values['Name'])}",
         "Version": version,
     }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"wox/cloudsync"
+	"wox/common"
 	"wox/setting"
 	"wox/test/smokefixture"
 	"wox/test/smokeperf"
@@ -76,6 +77,12 @@ func TestSeedSmokeSettings(t *testing.T) {
 	}
 	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", "ActionPanelHotkey@"+runtime.GOOS).Scan(&value); err != nil || value != setting.DefaultActionPanelHotkey() {
 		t.Fatalf("action panel hotkey = %q, err=%v", value, err)
+	}
+	if err := db.QueryRow("SELECT value FROM wox_settings WHERE key = ?", "HolidayDecorations").Scan(&value); err != nil || value != "false" {
+		t.Fatalf("holiday decorations = %q, err=%v", value, err)
+	}
+	if err := db.QueryRow("SELECT value FROM plugin_settings WHERE plugin_id = ? AND key = ?", common.MediaPlayerPluginID, "showPlaybackIndicator").Scan(&value); err != nil || value != "false" {
+		t.Fatalf("playback indicator = %q, err=%v", value, err)
 	}
 	if _, err := db.Exec("UPDATE wox_settings SET value = ? WHERE key = ?", "f12", "MainHotkey@"+runtime.GOOS); err != nil {
 		t.Fatal(err)

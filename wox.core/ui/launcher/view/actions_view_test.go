@@ -192,7 +192,7 @@ func TestActionFilterUsesReadableTypeWithoutChangingGeometry(t *testing.T) {
 	if field.Label != "Search menu..." || field.Hint != field.Label || !field.Autofocus || field.Width != searchSlot.Width {
 		t.Fatal("the full search slot must stay focused and expose its localized hint")
 	}
-	if field.Padding.Left != ActionIconSize+actionIconSlotPadding || glyph.Width != ActionIconSize || glyph.Horizontal != .5 || glyph.Vertical != .5 || field.Theme.TextSecondary.A >= 255 {
+	if field.Padding.Left != 37 || glyph.Width != 22 || glyph.Horizontal != .5 || glyph.Vertical != .5 || field.Theme.TextSecondary.A >= 255 {
 		t.Fatal("search guidance must align with the row icon and text columns and stay secondary")
 	}
 	if searchSlot.Height != ActionSearchHeight || search.Height != 40 {
@@ -435,12 +435,12 @@ func TestActionRowUsesSelectedIconWithLabelColor(t *testing.T) {
 		},
 	}, woxwidget.NewScrollController(0)).(woxwidget.Gesture)
 	rows := actionScrollProps(view.Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2]).Content.(woxwidget.Flex).Children
-	selectedIcon := rows[0].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Image)
-	if selectedIcon.Source != selected {
+	selectedIcon := rows[0].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if selectedIcon.Source != selected || selectedIcon.Width != 20 || selectedIcon.Height != 20 {
 		t.Fatalf("selected action icon = %#v, want the selected-text tint", selectedIcon.Source)
 	}
-	idleIcon := rows[1].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Image)
-	if idleIcon.Source != normal {
+	idleIcon := rows[1].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[0].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Image)
+	if idleIcon.Source != normal || idleIcon.Width != 20 || idleIcon.Height != 20 {
 		t.Fatalf("unselected action icon = %#v, want the default text tint", idleIcon.Source)
 	}
 }
@@ -529,11 +529,11 @@ func TestActionRowCentersSmallerBrandIconInLeadingSlot(t *testing.T) {
 	}, woxwidget.NewScrollController(0)).(woxwidget.Gesture)
 	content := actionScrollProps(view.Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2]).Content.(woxwidget.Flex).Children[0].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex)
 	slot := content.Children[0].(woxwidget.Align)
-	if slot.Width != ActionIconSize+actionIconSlotPadding {
+	if slot.Width != 37 {
 		t.Fatalf("brand icon slot width = %v, want the shared leading gutter", slot.Width)
 	}
 	centered := slot.Child.(woxwidget.Container).Child.(woxwidget.Align)
-	if centered.Width != ActionIconSize || centered.Height != ActionIconSize || centered.Horizontal != 0.5 || centered.Vertical != 0.5 {
+	if centered.Width != 22 || centered.Height != 22 || centered.Horizontal != 0.5 || centered.Vertical != 0.5 {
 		t.Fatalf("brand icon centering = %#v", centered)
 	}
 	image := centered.Child.(woxwidget.Image)

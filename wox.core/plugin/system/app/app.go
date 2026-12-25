@@ -1043,7 +1043,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name:        "i18n:plugin_app_copy_path",
-		Icon:        icons.Get(icons.ActionCopy),
+		Icon:        icons.Get(icons.ActionCopyPath),
 		ContextData: contextData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(info.Path); err != nil {
@@ -1055,7 +1055,7 @@ func (a *ApplicationPlugin) buildAppActions(info appInfo, displayName string, co
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name:        "i18n:plugin_app_copy_name",
-		Icon:        icons.Get(icons.ActionCopy),
+		Icon:        icons.Get(icons.ActionCopyName),
 		ContextData: contextData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(appCopyName(displayName, info)); err != nil {

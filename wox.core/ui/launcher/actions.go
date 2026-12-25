@@ -510,7 +510,7 @@ func (a *App) buildActionPanel(snapshot viewSnapshot, windowWidth, windowHeight,
 	items := actionPanelDisplayItems(snapshot.actionEntries, snapshot.actionIndices, snapshot.actionFilter != "", func(index int, action actionPanelEntry) launcherview.ActionItem {
 		iconSize := float32(launcherview.ActionIconSize)
 		var paintedIconSize float32
-		if isAboutMenuCommunityEntry(action) {
+		if snapshot.actionPanelPurpose == actionPanelPurposeAbout && isAboutMenuCommunityEntry(action) {
 			iconSize = launcherview.ActionBrandIconSize
 			paintedIconSize = iconSize
 		}
@@ -792,7 +792,7 @@ func (a *actionPanelController) setActionFilterValue(value string) {
 			hadSelection := a.actionSelected >= 0
 			a.selectFirstFilteredActionLocked()
 			// The footer gains or loses Select only when the filter crosses zero matches.
-			if hadSelection != (a.actionSelected >= 0) {
+			if hadSelection != (a.actionSelected >= 0) && !a.host().InvalidateKey(launcherview.LauncherToolbarActionsKey) {
 				a.host().InvalidateKey(launcherview.LauncherToolbarShieldID)
 			}
 		}

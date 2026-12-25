@@ -25,15 +25,10 @@ const (
 	ActionPanelTopGap = 8
 	// ActionPanelMargin is added to theme app padding for the overlay inset.
 	ActionPanelMargin = 10
-	// ActionIconSize is the logical leading glyph size before launcher density scaling.
-	// The adapter rasterizes at the same scaled size so the panel never resamples.
-	ActionIconSize = 22
-	// ActionBrandIconSize is slightly smaller so filled community marks match stroke verbs.
-	ActionBrandIconSize   = 18
-	ActionTailIconSize    = 18
-	actionIconLeft        = 5
-	actionIconRight       = 10
-	actionIconSlotPadding = actionIconLeft + actionIconRight
+	// The adapter rasterizes at the same logical sizes after density and display scaling.
+	ActionIconSize      = woxcomponent.ActionIconSize
+	ActionBrandIconSize = 16
+	ActionTailIconSize  = 18
 )
 
 // ActionItemKind distinguishes selectable actions from non-interactive group chrome.
@@ -259,7 +254,8 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 	panelWidth, innerWidth, panelHeight, listHeight := actionPanelGeometry(props)
 	actionTitleFontSize := scaledLauncherSize(woxcomponent.ActionTitleFontSize, props.DensityScale)
 	iconSize := scaledLauncherSize(ActionIconSize, props.DensityScale)
-	iconSlotWidth := iconSize + actionIconSlotPadding
+	iconSlotSize := scaledLauncherSize(woxcomponent.ActionIconSlotSize, props.DensityScale)
+	iconSlotWidth := iconSlotSize + woxcomponent.ActionIconSlotPadding
 	actionFilterFontSize := scaledLauncherSize(woxcomponent.ActionFilterFontSize, props.DensityScale)
 	emptyFontSize := scaledLauncherSize(woxcomponent.ListEmptyFontSize, props.DensityScale)
 	headerLineHeight := scaledLauncherSize(ActionHeaderHeight, props.DensityScale)
@@ -299,14 +295,9 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		if item.IconSize > 0 {
 			glyphSize = scaledLauncherSize(item.IconSize, props.DensityScale)
 		}
-		var icon woxwidget.Widget = woxwidget.Painter{Width: iconSize, Height: iconSize}
+		var icon woxwidget.Widget = woxwidget.Painter{}
 		if iconSource != nil {
-			image := woxwidget.Image{Source: iconSource, Width: glyphSize, Height: glyphSize}
-			if glyphSize == iconSize {
-				icon = image
-			} else {
-				icon = woxwidget.Align{Width: iconSize, Height: iconSize, Horizontal: 0.5, Vertical: 0.5, Child: image}
-			}
+			icon = woxwidget.Image{Source: iconSource, Width: glyphSize, Height: glyphSize}
 		}
 		trailingWidth := float32(0)
 		var trailing []woxwidget.Widget
@@ -384,9 +375,7 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			OnTap: activate,
 			Child: woxwidget.Container{Width: innerWidth, Height: ActionRowHeight, Radius: props.Theme.ActionItemRadius, Color: background, Child: woxwidget.Flex{
 				Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-					woxwidget.Align{Width: iconSlotWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.Container{
-						Width: iconSlotWidth, Padding: woxwidget.Insets{Left: actionIconLeft, Right: actionIconRight}, Child: icon,
-					}},
+					woxcomponent.ActionIconSlot(icon, iconSlotSize, ActionRowHeight),
 					woxwidget.Align{Width: labelWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.TextBlock{
 						Value: item.Label, Width: labelWidth, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5,
 						Style: woxui.TextStyle{Size: actionTitleFontSize}, Color: foreground,
@@ -507,8 +496,8 @@ func actionSearchBoundary(props actionSearchProps) woxwidget.Widget {
 			// A non-interactive overlay keeps the entire search slot clickable.
 			return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: []woxwidget.StackChild{
 				{Child: field},
-				{Left: actionIconLeft, Child: woxwidget.Align{
-					Width: props.Padding.Left - actionIconSlotPadding, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
+				{Left: woxcomponent.ActionIconLeft, Child: woxwidget.Align{
+					Width: props.Padding.Left - woxcomponent.ActionIconSlotPadding, Height: props.Height, Horizontal: 0.5, Vertical: 0.5,
 					Child: woxcomponent.SearchGlyph(props.IconSize, props.Theme.TextSecondary),
 				}},
 			}}

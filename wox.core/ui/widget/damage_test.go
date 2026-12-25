@@ -125,6 +125,22 @@ func TestCoverRenderedMaterialsKeepsAdjacentCardsLocal(t *testing.T) {
 	if joined := unionDamageRects(panel, toolbar); damageRectContains(got, joined) {
 		t.Fatalf("adjacent-card caret damage = %+v swallowed the result list between panel and toolbar %+v", got, joined)
 	}
+
+	// A filtered card and a changing button below it arrive as one native rectangle.
+	button := woxui.Rect{X: 610, Y: 544, Width: 130, Height: 32}
+	joined := unionDamageRects(panel, button)
+	want = expandDamageRect(woxui.Rect{X: 400, Y: 120, Width: 340, Height: 460}, margin)
+	for _, surfaces := range [][]woxui.Rect{{panel, toolbar}, {toolbar, panel, toolbar, panel}} {
+		if got := coverRenderedMaterials(joined, surfaces, margin, 1.5); got != want {
+			t.Fatalf("coalesced card and button damage = %+v, want their columns plus sample halo %+v", got, want)
+		}
+	}
+	// Damage crossing the side of another surface can affect its backdrop.
+	offset := woxui.Rect{X: 380, Y: 540, Width: 350, Height: 40}
+	got = coverRenderedMaterials(joined, []woxui.Rect{panel, offset}, margin, 1.5)
+	if !damageRectContains(got, expandDamageRect(offset, margin)) {
+		t.Fatalf("damage crossing a surface edge must preserve its sample margin: %+v", got)
+	}
 }
 
 // Native invalidation rounds outward to physical pixels before returning logical damage.

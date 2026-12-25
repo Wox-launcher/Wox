@@ -515,9 +515,10 @@ func TestWoxLauncherDemoActionRowsLeadWithIcons(t *testing.T) {
 		if iconSlot.Width != 37 || iconSlot.Height != 38 || iconSlot.Vertical != .5 {
 			t.Fatalf("action row %d icon align = %#v, want a 37x38 vertically centered slot", index, iconSlot)
 		}
-		icon, ok := iconSlot.Child.(woxwidget.Container).Child.(woxwidget.Image)
-		if !ok || icon.Source == nil || icon.Width != 22 || icon.Height != 22 {
-			t.Fatalf("action row %d icon = %#v, want the shared 22px action glyph", index, iconSlot.Child)
+		center := iconSlot.Child.(woxwidget.Container).Child.(woxwidget.Align)
+		icon, ok := center.Child.(woxwidget.Image)
+		if !ok || icon.Source == nil || icon.Width != 20 || icon.Height != 20 || center.Width != 22 || center.Horizontal != .5 {
+			t.Fatalf("action row %d icon = %#v, want the shared 20px action glyph", index, iconSlot.Child)
 		}
 		label := content.Children[1].(woxwidget.Align)
 		if label.Height != 38 || label.Vertical != .5 {

@@ -103,8 +103,8 @@ func unionDamageRects(left, right woxui.Rect) woxui.Rect {
 }
 
 // coverRenderedMaterials grows damage so a renderer-blurred surface can resample its
-// backdrop. The blur reads the back buffer, so a change under a surface (or in its
-// sample halo) must repaint that whole surface plus sampleMargin.
+// backdrop. The blur reads the back buffer, so repainting a surface must include
+// the sample margin around the affected region.
 //
 // Adjacent cards such as the action panel and launcher toolbar often sit within one
 // blur kernel of each other. Unioning both into one axis-aligned rect would swallow
@@ -158,12 +158,26 @@ func coverRenderedMaterials(damage woxui.Rect, materials []woxui.Rect, sampleMar
 			}
 		}
 	}
+	result := damage
 	for index, material := range materials {
-		if covered[index] {
-			damage = unionDamageRects(damage, expandDamageRect(material, sampleMargin))
+		if !covered[index] {
+			continue
 		}
+		// A single native invalidation can join a whole card to a button on a
+		// separate, wider strip. Replay the affected columns of the strip with
+		// their full sampling halo, without widening the card to the strip's width.
+		spansDamage := material.X <= damage.X && material.X+material.Width >= damage.X+damage.Width
+		if containedCount == 0 && spansDamage && material.Width > damage.Width && damageRectsOverlap(material, damage) {
+			for _, card := range materials {
+				if damageRectContains(damage, card) && (card.Y+card.Height <= material.Y || card.Y >= material.Y+material.Height) {
+					material.X, material.Width = damage.X, damage.Width
+					break
+				}
+			}
+		}
+		result = unionDamageRects(result, expandDamageRect(material, sampleMargin))
 	}
-	return damage
+	return result
 }
 
 func damageRectsOverlap(left, right woxui.Rect) bool {

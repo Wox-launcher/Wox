@@ -11,6 +11,27 @@ import (
 	woxsvg "wox/util/svg"
 )
 
+// Keep the search and label columns fixed while the glyph changes with the row type.
+const (
+	ActionIconSize        = 20
+	ActionIconSlotSize    = 22
+	ActionIconLeft        = 5
+	actionIconRight       = 10
+	ActionIconSlotPadding = ActionIconLeft + actionIconRight
+)
+
+// ActionIconSlot centers a density-scaled glyph in the same gutter in the launcher and theme demo.
+func ActionIconSlot(glyph woxwidget.Widget, slotSize, rowHeight float32) woxwidget.Align {
+	width := slotSize + ActionIconSlotPadding
+	return woxwidget.Align{
+		Width: width, Height: rowHeight, Vertical: 0.5,
+		Child: woxwidget.Container{
+			Width: width, Padding: woxwidget.Insets{Left: ActionIconLeft, Right: actionIconRight},
+			Child: woxwidget.Align{Width: slotSize, Height: slotSize, Horizontal: 0.5, Vertical: 0.5, Child: glyph},
+		},
+	}
+}
+
 type svgIconCacheKey struct {
 	name       string
 	rasterSize int

@@ -986,7 +986,7 @@ func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstan
 		batch.addToHomepageAction = QueryResultAction{
 			Id:                     systemActionAddToHomepageID,
 			Name:                   "i18n:homepage_add_action",
-			Icon:                   icons.Get(icons.ActionAdd),
+			Icon:                   icons.Get(icons.ActionAddToHomepage),
 			IsSystemAction:         true,
 			PreventHideAfterAction: true,
 			Action:                 m.addToHomepageActionFn,
@@ -994,7 +994,7 @@ func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstan
 		batch.removeFromHomepageAction = QueryResultAction{
 			Id:                     systemActionRemoveFromHomepageID,
 			Name:                   "i18n:homepage_remove_action",
-			Icon:                   icons.Get(icons.ActionDelete),
+			Icon:                   icons.Get(icons.ActionRemoveFromHomepage),
 			IsSystemAction:         true,
 			PreventHideAfterAction: true,
 			Action:                 m.removeFromHomepageActionFn,
@@ -2690,7 +2690,7 @@ func (m *Manager) queryHomepage(ctx context.Context, sessionId, queryId string, 
 			removeHomepageAction := QueryResultAction{
 				Id:                     systemActionRemoveFromHomepageID,
 				Name:                   i18n.GetI18nManager().TranslateWox(ctx, "homepage_remove_action"),
-				Icon:                   icons.Get(icons.ActionDelete),
+				Icon:                   icons.Get(icons.ActionRemoveFromHomepage),
 				IsSystemAction:         true,
 				PreventHideAfterAction: true,
 				Action:                 m.removeFromHomepageActionFn,

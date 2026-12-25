@@ -1,6 +1,6 @@
 ---
 name: wox-plugin-creator
-description: Create, scaffold, implement, design logos for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, homepage widgets, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
+description: Create, scaffold, implement, design logos and Action Panel icons for, and package Wox plugins (wasm [Rust, default recommended], nodejs, python, singlefile-python, singlefile-nodejs). Use for plugin metadata, settings, i18n, APIs, refinements, hotkeys, structured queries, cross-plugin result actions, homepage widgets, Plugin Tools, permissions, lifecycle, and local packaging. For official store submission or listing checks, prefer wox-plugin-submit2store.
 ---
 
 # Wox Plugin Creator
@@ -98,10 +98,13 @@ When designing a new plugin, consider whether a homepage widget adds value (curr
 
 ### 2) Design the plugin logo and icons
 - Use [plugin_logo_design.md](references/plugin_logo_design.md) for the plugin identity logo (iOS-like rounded square with transparent corners via `scripts/round_plugin_logo.py`). Replace scaffold placeholder logos.
-- Read [icons.md](references/icons.md) for result and action icons. Action Panel leading icons must be monochrome SVGs using `var(--wox-theme-icon-color)` (bundled verbs in `assets/iconify/action/` or fetched via `scripts/search_iconify.py`). Execute actions use `action/execute.svg` (lightning).
+- Before adding or revising actions, read [icons.md](references/icons.md). Review every action visible together, including form, restored, updated and cross-plugin actions. Choose a distinct glyph for each different target. A translation plugin uses plain Copy for the translation and Copy Original (back arrow) for the source. Copy Path and Copy Name use `/` and `T`.
+- Use the [bundled verbs](references/icons.md#bundled-action-verbs) first. Run `python3 scripts/search_iconify.py action copy copy-original paste popup update --format rust` offline, or choose `js`, `ts`, `py` or `raw`. Execute uses the lightning glyph. Keep the leading verb monochrome. Wox adds the consumer logo at the right of cross-plugin actions.
+- Match custom actions to the 24-unit grid, 1.8-unit rounded stroke and `var(--wox-theme-icon-color)`. Wox centers the 20-unit glyph in a 22-unit slot at default density. Leave scaling and padding to Wox.
 - Single-file SDK plugins must inline SVG/base64 data rather than using relative paths.
 
 ### 3) Build, install locally, and submit
+- Verify the complete Action Panel in light and dark themes, with both normal and selected rows. Check duplicate glyphs, small internal marks and adjacent system actions. Keep shortcuts, action order and default behavior stable during a visual update.
 - **WASM (Rust)**: build with `cargo build --release --target wasm32-wasip1`, stage `dist/plugin.wasm` (from `target/wasm32-wasip1/release/<crate_name_underscored>.wasm`) and `dist/plugin.json` (plus any assets/`lang/`), then package & install via `scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox`.
 - **Node.js / Python packages**: run `make package` (or `scripts/install_wox_plugin.py --dir ./dist --output ./my-plugin.wox` on Windows), then install via `scripts/install_wox_plugin.py ./my-plugin.wox`.
 - `scripts/install_wox_plugin.py` discovers the active local HTTP API (`~/.wox/wox.control.port` / `wox.control.token`) for direct install, falling back to interactive `wox://install?path=...` over the running instance's IPC (never invoke raw OS `open wox://install?...` against a dev build). If `autoInstallHint` is printed in `--json`, mention once per session that enabling **Settings → General → Developer → Local HTTP API** enables automatic installs. For permission reviews, open plugins one at a time.

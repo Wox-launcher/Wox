@@ -30,6 +30,10 @@ func Test003LauncherFolderFavorite(t *testing.T) {
 		if !result.Selected {
 			smoke.SelectLauncherResult(t, ctx, client, result.AutomationID)
 		}
+		beforeSave, err := client.QueryState(ctx)
+		if err != nil {
+			t.Fatalf("read folder query before saving favorite: %v", err)
+		}
 		smoke.ActivateSelectedResultAction(t, ctx, client, "action-result-add_folder_favorite-")
 
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
@@ -47,12 +51,14 @@ func Test003LauncherFolderFavorite(t *testing.T) {
 			t.Fatalf("save folder favorite: %v", err)
 		}
 		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			refreshed, found := folderResultByPath(snapshot, root)
+			_, found := folderResultByPath(snapshot, root)
 			_, formOpen := automationdriver.Find(snapshot, "form-save")
-			results, resultsFound := automationdriver.Find(snapshot, "launcher.results")
-			// The form closes before its async callback persists the favorite.
-			// Wait for the replacement result produced by the callback's query refresh.
-			return found && refreshed.AutomationID != result.AutomationID && !formOpen && resultsFound && results.Value == "complete"
+			if formOpen || !found {
+				return false
+			}
+			// Path IDs survive refreshes. The save callback starts a new query only after persistence.
+			refreshed, err := client.QueryState(ctx)
+			return err == nil && refreshed.QueryID != beforeSave.QueryID && refreshed.QueryText == root && refreshed.Complete
 		}); err != nil {
 			t.Fatalf("wait for folder favorite save: %v", err)
 		}
@@ -66,7 +72,7 @@ func Test003LauncherFolderFavorite(t *testing.T) {
 			smoke.SelectLauncherResult(t, ctx, client, favorite.AutomationID)
 		}
 		smoke.ActivateSelectedResultAction(t, ctx, client, "action-result-delete_folder_favorite-")
-		snapshot, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		snapshot, err = client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
 			_, favoriteFound := folderResultByPath(snapshot, root)
 			_, panelOpen := automationdriver.Find(snapshot, "action-search")
 			results, resultsFound := automationdriver.Find(snapshot, "launcher.results")

@@ -34,7 +34,10 @@ strip = true
 
 ## 2. Implementing `WoxPlugin`
 
+For this example generate `ACTION_COPY_SVG` with `python3 scripts/search_iconify.py action copy --format rust` in the skill directory and put the output in the plugin's `src/icons.rs`. Keep [action variants](icons.md#translation-example) consistent across query, update and restore. The default scaffold already includes a Copy constant in `src/lib.rs`.
+
 ```rust
+mod icons;
 use wox_plugin::{
     export_wox_plugin, Context, CopyParams, HttpFetchOption, InitParams, PluginResult, Query,
     QueryResponse, QueryResult, QueryResultRestore, RestoreQueryResultRequest, WoxApi, WoxImage,
@@ -54,7 +57,7 @@ impl WoxPlugin for MyPlugin {
         let title = if res.success { res.body } else { res.err_msg };
         let action = api.action(ctx, "Copy", move |ctx, api, _| {
             api.copy(ctx, CopyParams::text(&title));
-        });
+        }).with_icon(WoxImage::svg(icons::ACTION_COPY_SVG));
         let result = QueryResult::new("Result")
             .with_subtitle("Fetched via sandboxed HttpFetch")
             .with_icon(WoxImage::emoji("🛡️"))
@@ -76,7 +79,7 @@ impl WoxPlugin for MyPlugin {
         }
         let action = api.action(ctx, "Copy", move |ctx, api, _| {
             api.copy(ctx, CopyParams::text("restored"));
-        });
+        }).with_icon(WoxImage::svg(icons::ACTION_COPY_SVG));
         Ok(Some(
             QueryResult::new("Result")
                 .with_identity_key(id.clone())
@@ -199,6 +202,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
 - For `"scheduled"`, also set `IntervalSeconds` (minimum `1`), `Handler` (passed to `on_scheduled`), and `Description` (shown in the permission prompt & Process settings).
 
 ### `PluginTools` and `ResultActions`
+- For each manifest result action, put the [leading SVG verb](icons.md#use-the-assets-offline) in `ResultActions[].Icon`. Wox supplies the trailing logo.
 - Declare static `PluginTools` and `ResultActions` in `plugin.json` so Core can index them without waking sleeping WASM plugins:
   - Plugin Tool: `WoxPlugin::on_manifest_tool`
   - Execute Result Action: `WoxPlugin::on_manifest_result_action`

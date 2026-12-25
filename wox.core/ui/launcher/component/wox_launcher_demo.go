@@ -3,6 +3,7 @@ package component
 import (
 	"runtime"
 
+	"wox/common/icons"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -221,6 +222,11 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	}
 	showActionPanel := props.ActionProgress > .01
 	for index, result := range props.Results {
+		// Clipping the window still lays out rows behind the toolbar with too little room for their labels.
+		rowTop := resultTop + float32(index)*(rowHeight+rowGap)
+		if rowTop+rowHeight > props.Height-footerHeight {
+			break
+		}
 		// The panel owns the active highlight. Only soften the demo's local copy.
 		if showActionPanel && result.Selected {
 			result.Selected, result.Hovered = false, true
@@ -231,7 +237,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		}
 		rowWidth := max(float32(0), resultWidth-appInsets.Left-appInsets.Right-resultInsets.Left-resultInsets.Right)
 		children = append(children, woxwidget.StackChild{
-			Left: appInsets.Left + resultInsets.Left, Top: resultTop + float32(index)*(rowHeight+rowGap), Right: max(appInsets.Right, props.Width-resultWidth+appInsets.Right+resultInsets.Right), StretchWidth: true,
+			Left: appInsets.Left + resultInsets.Left, Top: rowTop, Right: max(appInsets.Right, props.Width-resultWidth+appInsets.Right+resultInsets.Right), StretchWidth: true,
 			Child: demoResultRow(props, result, rowWidth, rowHeight, resultAlpha),
 		})
 	}
@@ -559,12 +565,11 @@ func demoActionPanel(props LauncherDemoProps, width, height float32, alpha uint8
 	}
 	actions := []struct {
 		label string
-		icon  func(float32, woxui.Color) woxwidget.Widget
+		icon  string
 	}{
-		{copyLabel, CopyGlyph},
-		{moreLabel, MenuGlyph},
+		{copyLabel, icons.ActionCopy},
+		{moreLabel, icons.ActionContextMenu},
 	}
-	const iconSize, iconSlotWidth = float32(22), float32(37)
 	for index, action := range actions {
 		background, foreground := woxui.Color{}, props.Theme.ActionText
 		if index == 0 {
@@ -574,9 +579,7 @@ func demoActionPanel(props LauncherDemoProps, width, height float32, alpha uint8
 		iconColor := withAlpha(foreground, alpha)
 		row := woxwidget.Container{Width: innerWidth, Height: demoActionRowHeight, Radius: props.Theme.ActionItemRadius, Color: withAlpha(background, demoScaledAlpha(float32(alpha)/255, background.A)), Child: woxwidget.Flex{
 			Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
-				woxwidget.Align{Width: iconSlotWidth, Height: demoActionRowHeight, Vertical: .5, Child: woxwidget.Container{
-					Width: iconSlotWidth, Padding: woxwidget.Insets{Left: 5, Right: 10}, Child: action.icon(iconSize, iconColor),
-				}},
+				ActionIconSlot(IconGlyph(action.icon, ActionIconSize, iconColor), ActionIconSlotSize, demoActionRowHeight),
 				woxwidget.Align{Height: demoActionRowHeight, Vertical: .5, Child: demoInlineHighlight(woxwidget.Text{Value: action.label, Style: woxui.TextStyle{Size: 10}, Color: withAlpha(foreground, alpha)}, 16, 3, textHighlight, props.HighlightColor)},
 			},
 		}}
@@ -597,7 +600,7 @@ func demoActionPanel(props LauncherDemoProps, width, height float32, alpha uint8
 	query := woxwidget.Container{
 		Width: innerWidth, Height: 28, Radius: queryRadius, Color: demoColorOpacity(props.Theme.ActionQueryBackground, float32(alpha)/255),
 		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-			woxwidget.Container{Width: iconSlotWidth, Padding: woxwidget.Insets{Left: 5, Right: 10}, Child: woxwidget.Align{Width: iconSize, Horizontal: .5, Child: SearchGlyph(16, hintColor)}},
+			ActionIconSlot(SearchGlyph(16, hintColor), ActionIconSlotSize, 28),
 			woxwidget.Expanded{Child: woxwidget.TextBlock{Value: props.PanelLabels.Search, Style: woxui.TextStyle{Size: 10}, Color: hintColor, MaxLines: 1, HardEllipsis: true, AlignmentY: .5}},
 		}},
 	}

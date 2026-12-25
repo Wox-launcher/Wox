@@ -45,7 +45,7 @@ Core matches descriptors locally during queries. Only execution or form submissi
 
 ## Action Panel behavior
 
-Wox lists matching actions between native and system actions. It adds the consumer's logo as the trailing icon and its name as a search alias. Supply an optional leading verb icon, extra `SearchAliases`, or `PreventHideAfterAction` to keep the launcher open. The consumer's catalog supplies translations for the action name and form fields. Enter and shortcut assignments belong to native actions.
+Wox lists matching actions between native and system actions. It adds the consumer's logo as the trailing icon and its name as a search alias. Set the descriptor's optional `Icon` to a [bundled monochrome verb](icons.md#bundled-action-verbs) for both execute and form actions. Wox defaults to the lightning glyph when omitted. For example, a note consumer can use `edit.svg` for Save to Notes and leave the only colored logo on the right. The consumer owns this choice, including for WASM manifest actions. Use `SearchAliases` for additional terms and `PreventHideAfterAction` to keep the launcher open. The consumer's catalog supplies translations for the action name and form fields. Enter and shortcut assignments belong to native actions.
 
 Users can disable a consumer's actions in its plugin settings with the built-in `AllowActionInjection` switch. Wox ranks the group by use count and recency for the source, then global use count and plugin/action names. This usage history stays on the device.
 

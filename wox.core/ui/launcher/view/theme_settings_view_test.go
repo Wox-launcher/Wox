@@ -430,7 +430,8 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 	preview := themePreviewTab(ThemeSettingsProps{
 		Theme:     woxcomponent.ControlTheme{Background: woxui.Color{R: 20, G: 20, B: 20, A: 255}, Text: woxui.Color{A: 255}},
 		Wallpaper: wallpaper, WallpaperBlurred: blurred,
-	}, ThemeCatalogItem{IsAuto: true, LightPreviewTheme: woxcomponent.Theme{Background: woxui.Color{R: 255, G: 255, B: 255, A: 255}}, DarkPreviewTheme: woxcomponent.Theme{Background: woxui.Color{A: 255}}}, 600, 700).(woxwidget.Container)
+		PreviewTexts: []string{"One", "Two", "Three", "Four", "Five"}, PreviewSubtitles: []string{"1", "2", "3", "4", "5"},
+	}, ThemeCatalogItem{IsAuto: true, LightPreviewTheme: woxcomponent.Theme{Background: woxui.Color{R: 255, G: 255, B: 255, A: 255}}, DarkPreviewTheme: woxcomponent.Theme{Background: woxui.Color{A: 255}}}, 460, 540).(woxwidget.Container)
 	children := preview.Child.(woxwidget.Flex).Children
 	if len(children) != 1 {
 		t.Fatal("AUTO preview must not repeat the theme description")
@@ -447,6 +448,26 @@ func TestThemeAutoPreviewUsesSplitVariantsWithoutDuplicateHelp(t *testing.T) {
 	leftDemo := autoPreview.Children[0].Child.(woxwidget.Clip).Child.(woxwidget.Align).Child.(woxwidget.Clip)
 	if autoWallpaper := leftDemo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); autoWallpaper.Source != blurred || autoWallpaper.Radius != 12 {
 		t.Fatal("theme preview did not reuse the loaded wallpaper layers")
+	}
+	// The default Settings pane fits only three of the five catalog rows above the toolbar.
+	rows := 0
+	for _, child := range leftDemo.Child.(woxwidget.Stack).Children {
+		if row, ok := child.Child.(woxwidget.Container); ok && row.Height == themeCatalogDemoRowHeight {
+			rows++
+		}
+	}
+	if rows != 3 {
+		t.Fatalf("split theme preview laid out %d rows, want 3 complete rows", rows)
+	}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return preview })
+	defer host.Dispose()
+	host.AttachServices(tallMetricFontServices{})
+	if err := host.SetRepaintDebugMode(woxwidget.RepaintDebugVerify); err != nil {
+		t.Fatal(err)
+	}
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: preview.Width, Height: preview.Height}, Scale: 1.5})
+	if diagnostics := host.Snapshot().Diagnostics; len(diagnostics) != 0 {
+		t.Fatalf("split theme preview layout: %v", diagnostics)
 	}
 }
 

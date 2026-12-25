@@ -560,7 +560,7 @@ func (p *FolderPlugin) buildCopyPathAction(path string) plugin.QueryResultAction
 	return plugin.QueryResultAction{
 		Id:   folderCopyPathActionID,
 		Name: "i18n:plugin_folder_copy_path",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyPath),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if p.api != nil {
 				p.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: path})
@@ -575,7 +575,7 @@ func (p *FolderPlugin) buildCopyNameAction(name string, path string) plugin.Quer
 	return plugin.QueryResultAction{
 		Id:   folderCopyNameActionID,
 		Name: "i18n:plugin_folder_copy_name",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyName),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if p.api != nil {
 				p.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: copiedName})

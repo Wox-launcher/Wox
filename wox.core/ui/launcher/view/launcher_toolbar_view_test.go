@@ -71,9 +71,14 @@ func TestToolbarTextOnlyCount(t *testing.T) {
 }
 
 func TestLauncherToolbarSplitEllipsizesStatusToKeepReservedShortcuts(t *testing.T) {
-	left, right := launcherToolbarSplit(300, 220, 150, 16)
-	if left != 134 || right != 150 {
-		t.Fatalf("toolbar split = left %v right %v, want the long status to shrink to 134 so Enter and More stay", left, right)
+	for _, tc := range []struct{ width, reserved, wantLeft float32 }{
+		{300, 150, 134},
+		{730, 215.3434, 498.65662},
+	} {
+		left, right := launcherToolbarSplit(tc.width, 800, tc.reserved, 16)
+		if left != tc.wantLeft || right != tc.reserved {
+			t.Fatalf("toolbar split = left %v right %v, want %v and %v to keep both reserved actions", left, right, tc.wantLeft, tc.reserved)
+		}
 	}
 }
 

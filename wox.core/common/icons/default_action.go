@@ -2,45 +2,49 @@ package icons
 
 import "wox/common"
 
-// Action verbs opt into the appearance variable. The Action Panel then tints
-// only these SVGs to the row label color; brand and plugin icons stay authored.
-//
-// Glyphs are drawn on a 24 grid with a 2-unit stroke and keep roughly a 3-unit
-// margin so every verb reads at the same optical size. The panel renders them at
-// 22 logical px; a 2-unit stroke lands closer to whole device pixels there than
-// the previous 1.8, which softened straight edges on 100% displays.
+// Keep the front sheet large enough for a single mark at menu size.
+const markedCopySheets = `<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`
+
+const homepageOutline = `<path d="M3 10.5 12 3l9 7.5M5 9.5V19q0 1.5 1.5 1.5h11Q19 20.5 19 19V9.5M9 14h6"/>`
+const pinOutline = `<path d="M8 4h8m-1 0v6l3 4H6l3-4V4m3 10v6"/>`
+
+// Action and menu outlines share a 24-unit grid and follow the active row's label color.
 func newActionIcon(paths string) common.WoxImage {
-	return common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`)
+	return common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`)
 }
 
 var defaultActionIcons = map[string]common.WoxImage{
 	ActionNewWindow:            newActionIcon(`<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M12 12v5M9.5 14.5h5"/>`),
-	ActionHotkey:               newActionIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M6 9h.01M9 9h.01M12 9h.01M15 9h.01M18 9h.01M6 13h.01M9 13h.01M12 13h6M8 16h8"/>`),
-	ActionFeedback:             newActionIcon(`<path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-3a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M7 9h10M7 13h7"/>`),
+	ActionHotkey:               newActionIcon(`<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/>`),
+	ActionFeedback:             newActionIcon(`<path d="M6 4h12a2.5 2.5 0 0 1 2.5 2.5V15a2.5 2.5 0 0 1-2.5 2.5H10L5.5 21v-3.55a2.5 2.5 0 0 1-2-2.45V6.5A2.5 2.5 0 0 1 6 4Z"/><path d="M7.5 8.5h9M7.5 13h6"/>`),
 	ActionDebug:                newActionIcon(`<path d="m8 3 2 2m6-2-2 2M9 8V7a3 3 0 0 1 6 0v1M6 12H2m16 0h4M6 17H3l-1 3m16-3h3l1 3M7 9H4L2 6m15 3h3l2-3M12 12v9"/><rect x="6" y="8" width="12" height="13" rx="6"/>`),
 	ActionInstall:              newActionIcon(`<path d="M12 4v12M8 12l4 4 4-4M5 20h14"/>`),
-	ActionPin:                  newActionIcon(`<path d="m9 3 6 0-1 6 4 4H6l4-4zM12 13v6"/>`),
-	ActionUnpin:                newActionIcon(`<path d="m9 3 6 0-1 6 4 4H6l4-4zM12 13v6M5 5l14 14"/>`),
-	ActionRevertRanking:        newActionIcon(`<path d="M9 7 5 11l4 4"/><path d="M5 11h8a6 6 0 0 1 6 6v1"/>`),
+	ActionPin:                  newActionIcon(pinOutline),
+	ActionUnpin:                newActionIcon(pinOutline + `<path d="M5 5l14 14"/>`),
+	ActionRevertRanking:        newActionIcon(`<path d="M4 10a8 8 0 1 1 1.7 7.2M4 5v5h5"/>`),
 	ActionQueryAlias:           newActionIcon(`<path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4zM9 10h6M12 7v6"/>`),
 	ActionResultAlias:          newActionIcon(`<path d="M3 5a2 2 0 0 1 2-2h7l8.5 8.5a2 2 0 0 1 0 2.8l-6.2 6.2a2 2 0 0 1-2.8 0L3 12z"/><circle cx="8" cy="8" r="1"/>`),
 	ActionOpenContainingFolder: newActionIcon(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`),
 	ActionContextMenu:          newActionIcon(`<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>`),
 	ActionPreview:              newActionIcon(`<path d="M3 12s3-6.5 9-6.5 9 6.5 9 6.5-3 6.5-9 6.5S3 12 3 12z"/><circle cx="12" cy="12" r="3"/>`),
+	ActionPopup:                newActionIcon(`<path d="M9 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2"/><rect x="12" y="12" width="9" height="7" rx="1.5"/>`),
 	// Eye-off keeps only the two lid arcs and the slash. The pupil arc made this
 	// the densest verb in the panel without adding meaning next to the slash.
 	ActionHide:                 newActionIcon(`<path d="M3 3l18 18"/><path d="M10.4 5.7A9.6 9.6 0 0 1 12 5.5c6 0 9 6.5 9 6.5a15.7 15.7 0 0 1-2.7 3.5"/><path d="M6.6 6.6A15.5 15.5 0 0 0 3 12s3 6.5 9 6.5a9 9 0 0 0 3.4-.7"/>`),
 	ActionAirdrop:              newActionIcon(`<circle cx="12" cy="12" r="2"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="9"/>`),
 	ActionCopy:                 newActionIcon(`<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>`),
+	ActionCopyPath:             newActionIcon(markedCopySheets + `<path d="M16 12l-3 5"/>`),
+	ActionCopyName:             newActionIcon(markedCopySheets + `<path d="M12 12h5m-2.5 0v5"/>`),
+	ActionCopyOriginal:         newActionIcon(markedCopySheets + `<path d="M17 14.5h-5m2.5-2.5L12 14.5l2.5 2.5"/>`),
+	ActionAddToHomepage:        newActionIcon(homepageOutline + `<path d="M12 11v6"/>`),
+	ActionRemoveFromHomepage:   newActionIcon(homepageOutline),
 	ActionOpen:                 newActionIcon(`<path d="M14 5h5v5M19 5l-9 9"/><path d="M13 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-7"/>`),
 	ActionOpenInSystemTerminal: newActionIcon(`<path d="m6 8 5 4-5 4M12 16h7"/>`),
 	ActionTerminate:            newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>`),
 	ActionText:                 newActionIcon(`<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`),
 	ActionError:                newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>`),
 	ActionCorrect:              newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`),
-	// The gear path is full-bleed in a 24 box. A wider viewBox insets it to the
-	// optical size of other action verbs; stroke is scaled so line weight stays 2.
-	ActionSettings: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="-3 -3 30 30" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`),
+	ActionSettings:             newActionIcon(`<path d="M10.5 3h3l.6 2.1 1.3.5 1.9-1 2.1 2.1-1 1.9.5 1.3 2.1.6v3l-2.1.6-.5 1.3 1 1.9-2.1 2.1-1.9-1-1.3.5-.6 2.1h-3l-.6-2.1-1.3-.5-1.9 1-2.1-2.1 1-1.9-.5-1.3L3 13.5v-3l2.1-.6.5-1.3-1-1.9 2.1-2.1 1.9 1 1.3-.5Z"/><circle cx="12" cy="12" r="3"/>`),
 	// Star pairs with Unstar for "Favorites", the per-plugin collections a user
 	// curates (clipboard, color, folder, notes). Pin/Unpin above are reserved for
 	// the global "Pin in current query" ranking action, which appears on every
@@ -55,7 +59,7 @@ var defaultActionIcons = map[string]common.WoxImage{
 	// Exit is "leave Wox", so it uses the door-and-arrow log-out glyph and pairs
 	// with ActionOpen's frame-and-arrow. Power-off lives in SysShutdown.
 	// Fixed red keeps quitting recognizable on both light and dark launcher surfaces.
-	ActionExit:               common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>`),
+	ActionExit:               common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#EF4444" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>`),
 	ActionCPUProfile:         newActionIcon(`<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>`),
 	ActionSearch:             newActionIcon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>`),
 	ActionUpdate:             newActionIcon(`<path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/>`),

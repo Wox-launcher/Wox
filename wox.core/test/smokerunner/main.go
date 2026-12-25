@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"wox/cloudsync"
+	"wox/common"
 	"wox/setting"
 	"wox/test/automationdriver"
 	"wox/test/smokefixture"
@@ -580,6 +581,15 @@ func seedSmokeSettings(userDataDirectory string) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS wox_settings (key TEXT PRIMARY KEY, value TEXT)`); err != nil {
 		return fmt.Errorf("create smoke settings table: %w", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS plugin_settings (
+		plugin_id TEXT NOT NULL,
+		key TEXT NOT NULL,
+		value TEXT,
+		is_local numeric NOT NULL DEFAULT false,
+		PRIMARY KEY (plugin_id, key)
+	)`); err != nil {
+		return fmt.Errorf("create smoke plugin settings table: %w", err)
+	}
 	// Avoid competing with a user's running Wox for its default shortcut.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "MainHotkey@"+runtime.GOOS, smokeMainHotkey); err != nil {
 		return fmt.Errorf("seed smoke main hotkey: %w", err)
@@ -588,6 +598,13 @@ func seedSmokeSettings(userDataDirectory string) error {
 	// install; retain the fresh-install Action Panel default used by smoke cases.
 	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "ActionPanelHotkey@"+runtime.GOOS, setting.DefaultActionPanelHotkey()); err != nil {
 		return fmt.Errorf("seed smoke action panel hotkey: %w", err)
+	}
+	// Calendar effects and the host's playback waveform repaint independently of the interaction under test.
+	if _, err := db.Exec(`INSERT OR IGNORE INTO wox_settings(key, value) VALUES (?, ?)`, "HolidayDecorations", "false"); err != nil {
+		return fmt.Errorf("seed smoke holiday decorations: %w", err)
+	}
+	if _, err := db.Exec(`INSERT OR IGNORE INTO plugin_settings(plugin_id, key, value) VALUES (?, ?, ?)`, common.MediaPlayerPluginID, "showPlaybackIndicator", "false"); err != nil {
+		return fmt.Errorf("seed smoke playback indicator: %w", err)
 	}
 	// Without background permission Wox filters out "*" and only the explicit
 	// phase2slow query reaches the plugin, so the isolation case has no slow query.
@@ -640,15 +657,6 @@ func seedMissingFaviconURLHistoryFixture(woxDataDirectory, userDataDirectory str
 		return fmt.Errorf("open smoke user database: %w", err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS plugin_settings (
-		plugin_id TEXT NOT NULL,
-		key TEXT NOT NULL,
-		value TEXT,
-		is_local numeric NOT NULL DEFAULT false,
-		PRIMARY KEY (plugin_id, key)
-	)`); err != nil {
-		return fmt.Errorf("create smoke plugin settings table: %w", err)
-	}
 	if _, err := db.Exec(
 		"INSERT OR REPLACE INTO plugin_settings(plugin_id, key, value, is_local) VALUES (?, ?, ?, ?)",
 		smokefixture.URLPluginID,

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 	"wox/common"
+	"wox/common/icons"
 	"wox/database"
 	"wox/setting"
 
@@ -847,7 +848,7 @@ func TestAddToAndRemoveFromHomepageSystemActions(t *testing.T) {
 
 	polishedRestorable := prepare(restorable)
 	require.True(t, slices.ContainsFunc(polishedRestorable.Actions, func(a QueryResultAction) bool {
-		return a.Id == systemActionAddToHomepageID
+		return a.Id == systemActionAddToHomepageID && a.Icon == icons.Get(icons.ActionAddToHomepage)
 	}))
 	require.False(t, slices.ContainsFunc(polishedRestorable.Actions, func(a QueryResultAction) bool {
 		return a.Id == systemActionRemoveFromHomepageID
@@ -886,7 +887,7 @@ func TestAddToAndRemoveFromHomepageSystemActions(t *testing.T) {
 	cache, ok := manager.resultStore.findInSession(q.SessionId, q.Id, polishedRestorable.Id)
 	require.True(t, ok)
 	require.True(t, slices.ContainsFunc(cache.Result.Actions, func(a QueryResultAction) bool {
-		return a.Id == systemActionRemoveFromHomepageID
+		return a.Id == systemActionRemoveFromHomepageID && a.Icon == icons.Get(icons.ActionRemoveFromHomepage)
 	}), "in-place update should toggle action to Remove from homepage")
 	require.False(t, slices.ContainsFunc(cache.Result.Actions, func(a QueryResultAction) bool {
 		return a.Id == systemActionAddToHomepageID

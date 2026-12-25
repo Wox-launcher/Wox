@@ -1596,7 +1596,7 @@ func (c *FileSearchPlugin) RestoreQueryResult(ctx context.Context, request plugi
 func (c *FileSearchPlugin) buildCopyPathAction(path string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name: "i18n:plugin_file_copy_path",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyPath),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: path})
 		},
@@ -1608,7 +1608,7 @@ func (c *FileSearchPlugin) buildCopyNameAction(item filesearch.SearchResult) plu
 	name := fileSearchCopyName(item)
 	return plugin.QueryResultAction{
 		Name: "i18n:plugin_file_copy_name",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyName),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: name})
 		},

@@ -89,9 +89,15 @@ const (
 	ActionOpenContainingFolder = "action.open-containing-folder"
 	ActionContextMenu          = "action.context-menu"
 	ActionPreview              = "action.preview"
+	ActionPopup                = "action.popup"
 	ActionHide                 = "action.hide"
 	ActionAirdrop              = "action.airdrop"
 	ActionCopy                 = "action.copy"
+	ActionCopyPath             = "action.copy-path"
+	ActionCopyName             = "action.copy-name"
+	ActionCopyOriginal         = "action.copy-original"
+	ActionAddToHomepage        = "action.add-to-homepage"
+	ActionRemoveFromHomepage   = "action.remove-from-homepage"
 	ActionOpen                 = "action.open"
 	ActionNewWindow            = "action.new-window"
 	ActionOpenInSystemTerminal = "action.open-in-system-terminal"
@@ -173,6 +179,11 @@ const (
 	SysOnboarding   = "sys.onboarding"
 	SysWidgets      = "sys.widgets"
 	SysWrapped      = "sys.wrapped"
+
+	// Compact menu glyphs.
+	MenuGuide       = "menu.guide"
+	MenuChangelog   = "menu.changelog"
+	MenuPluginStore = "menu.plugin-store"
 
 	// UI chrome.
 	SettingsGeneral            = "settings.general"

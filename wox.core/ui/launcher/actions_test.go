@@ -79,8 +79,8 @@ func TestActionPanelFooterFollowsSelection(t *testing.T) {
 		for _, query := range []string{"zzzz", ""} {
 			services.damage = woxui.Rect{}
 			app.actions.setActionFilterValue(query)
-			if services.damage.Width < 600 {
-				t.Fatalf("filter %q did not invalidate footer: %v", query, services.damage)
+			if services.damage.X <= 0 || services.damage.Width <= 0 || services.damage.X > buttons["action-panel-close"].Bounds.X {
+				t.Fatalf("filter %q should invalidate only the toolbar actions: %v", query, services.damage)
 			}
 			buttons = render()
 			if _, ok := buttons["action-panel-select"]; ok != (query == "") || buttons["action-panel-close"].Label != "关闭" {
@@ -123,7 +123,8 @@ func TestActionUpdatesRepaintOldAndNewPanelBounds(t *testing.T) {
 		resultList: resultController{results: []queryResult{{Actions: []resultAction{{ID: "open", Name: "Open"}, {ID: "copy", Name: "Copy"}}}}},
 	})
 	services := &actionDamageServices{}
-	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+	app.imageStore.isDestroyed = func() bool { return true }
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
 		height := float32(200)
 		if app.actions.actionFilter.State().Text != "" {
 			height = 100
@@ -131,15 +132,15 @@ func TestActionUpdatesRepaintOldAndNewPanelBounds(t *testing.T) {
 		return woxwidget.Stack{Width: 800, Height: 600, Children: []woxwidget.StackChild{{
 			Left: 450, Top: 550 - height,
 			Child: woxwidget.Gesture{ID: "action-panel-surface", Child: woxwidget.Container{Width: 300, Height: height, Floating: true}},
-		}, {Top: 570, Child: woxwidget.Container{Width: 800, Height: 30, Floating: true}}}}
+		}, {Top: 560, Child: app.buildFooter(app.snapshot(), 800, 40, frame.Scale)}}}
 	})
 	app.host = host
 	host.AttachServices(services)
 	defer host.Dispose()
-	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 600}, Scale: 1}
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 600}, Scale: 1.5}
 	host.Frame(&woxui.DisplayList{}, frame)
 	previousDamage := woxui.Rect{}
-	for _, update := range []func(){func() { app.actions.setActionFilterValue("missing") }, func() { app.actions.setActionFilterValue("") }, func() { app.actions.moveActionSelection(1) }, func() { app.actions.selectAction(0) }} {
+	for step, update := range []func(){func() { app.actions.setActionFilterValue("missing") }, func() { app.actions.setActionFilterValue("") }, func() { app.actions.moveActionSelection(1) }, func() { app.actions.selectAction(0) }} {
 		services.damage, services.full = woxui.Rect{}, false
 		update()
 		if services.full || services.damage.Width <= 0 {
@@ -154,13 +155,18 @@ func TestActionUpdatesRepaintOldAndNewPanelBounds(t *testing.T) {
 		previousDamage = services.damage
 		var list woxui.DisplayList
 		host.Frame(&list, frame)
-		want := woxui.Rect{X: 446, Y: 346, Width: 308, Height: 208}
+		left, top, bottom := float32(446), float32(346), float32(554)
 		if len(list.RenderedFloatingMaterialRects()) > 0 {
 			margin := woxui.FloatingMaterialBlurMargin
-			want = woxui.Rect{X: want.X - margin, Y: want.Y - margin, Width: want.Width + 2*margin, Height: want.Height + 2*margin}
+			left, top, bottom = left-margin, top-margin, bottom+margin
 		}
-		if got := list.NativeDamage(); got != want {
-			t.Fatalf("action damage = %+v, want old and new panel bounds %+v", got, want)
+		// Only crossing zero matches changes the footer. Even then the left side must stay clean.
+		if step < 2 {
+			bottom = 600
+		}
+		got := list.NativeDamage()
+		if got.X != left || got.Y != top || got.X+got.Width < 750 || got.Y+got.Height != bottom {
+			t.Fatalf("step %d: action damage = %+v, want panel from (%v, %v) through y=%v", step, got, left, top, bottom)
 		}
 		// A user can pause before clearing. Let both buffers forget the larger panel.
 		if app.actions.actionFilter.State().Text != "" {
@@ -179,10 +185,47 @@ func TestAboutMenuIconsUseMonochromeArtwork(t *testing.T) {
 		if entry.IsGroupHeader {
 			continue
 		}
-		if entry.ID == aboutMenuFeedbackID || entry.ID == aboutMenuGithubID || entry.ID == aboutMenuRedditID || entry.ID == aboutMenuDiscordID {
-			if !svgUsesThemeIconColor(entry.Icon) {
-				t.Fatalf("%s needs theme-adaptive monochrome artwork", entry.ID)
-			}
+		if !svgUsesThemeIconColor(entry.Icon) {
+			t.Fatalf("%s needs theme-adaptive monochrome artwork", entry.ID)
+		}
+	}
+}
+
+// Check both row tints at large density and 150% display scale. A plugin can reuse a menu ID.
+func TestActionPanelIconSizesAndTints(t *testing.T) {
+	app := New(false, nil)
+	defer app.cancel()
+	app.imageStore.isDestroyed = func() bool { return true }
+	palette := defaultPalette()
+	palette.actionSelectedText = woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	menu := map[string]actionPanelEntry{}
+	for _, entry := range aboutMenuEntries("") {
+		menu[entry.ID] = entry
+	}
+	result := actionPanelEntry{ID: aboutMenuRedditID, Icon: fromCoreImage(icons.Get(icons.ActionCopy))}
+	for _, tc := range []struct {
+		purpose actionPanelPurpose
+		entry   actionPanelEntry
+		icon    string
+		logical float32
+		pixels  int
+	}{
+		{actionPanelPurposeAbout, menu[aboutMenuPluginStoreID], icons.MenuPluginStore, 0, 36},
+		{actionPanelPurposeAbout, menu[aboutMenuRedditID], icons.BrandRedditMonochrome, 16, 29},
+		{actionPanelPurposeResult, result, icons.ActionCopy, 0, 36},
+	} {
+		source := fromCoreImage(icons.Get(tc.icon))
+		normal, selected := &woxui.Image{}, &woxui.Image{}
+		normalKey, _, _ := imageAppearanceCacheKey(source, &palette.actionText, tc.pixels, tc.pixels, false, nil)
+		selectedKey, _, _ := imageAppearanceCacheKey(source, &palette.actionSelectedText, tc.pixels, tc.pixels, false, nil)
+		app.imageStore.images[normalKey], app.imageStore.images[selectedKey] = normal, selected
+		panel, _, _ := app.buildActionPanel(viewSnapshot{
+			palette: palette, densityMetrics: launcherDensityMetricsFor("large"), actionPanelPurpose: tc.purpose,
+			actionEntries: []actionPanelEntry{tc.entry}, actionIndices: []int{0},
+		}, 600, 600, 60, 40, 1.5)
+		item := panel.(woxwidget.Stateful).Widget.(launcherview.ActionsProps).Items[0]
+		if item.IconSize != tc.logical || item.Icon != normal || item.SelectedIcon != selected {
+			t.Errorf("%s: expected size %v and both tints rasterized at %d px, got %+v", tc.icon, tc.logical, tc.pixels, item)
 		}
 	}
 }

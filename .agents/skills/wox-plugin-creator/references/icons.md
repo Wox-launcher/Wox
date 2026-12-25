@@ -1,99 +1,90 @@
 # Icons
 
-Use this reference for result, action, setting, and other functional icons. Prefer SVG for these icons; use other supported formats when appropriate to the content or explicitly requested. The plugin logo has a separate workflow.
+## Result and action identity
 
-## Result vs action
+- Give the plugin a distinct [metadata logo](plugin_logo_design.md). Reserve image generation and the rounded-square mask for that logo.
+- A result icon identifies the item. Use a brand mark, product artwork or a colorful SVG where appropriate. Single-file plugins can use inline SVG, base64, emoji or a URL for result identity.
+- The **left** icon in the Action Panel shows what the action does. Use a monochrome outline SVG. Keep logos, emoji, colored tiles and photographs out of this column.
+- For [cross-plugin actions](result_actions.md#action-panel-behavior), the consumer sets the leading verb on its descriptor. Wox adds the consumer logo at the **right**. For “Save to Notes”, use a pencil or add glyph on the left and let Wox supply the Notes logo once. The plugin publishing the text has no icon to set for that action.
 
-Treat result icons and Action Panel icons as different contracts.
+## Design the set together
 
-- **Plugin metadata logo** follows [plugin_logo_design.md](plugin_logo_design.md): design an iOS-like rounded-square identity logo unless the user wants to keep an existing or supplied logo. The image generator and rounded-square mask are reserved for this logo.
-- **Result-row icons** should preferably be SVG and may be colorful. A result representing the plugin itself may reuse its logo. When the row represents a company, app, or product with a stable logo URL, use that image; emoji and other supported formats remain available when appropriate.
-- **Action Panel leading icons must be monochrome theme-adaptive SVGs.** Prefer verbs that match Wox's built-in `action.*` catalog: copy, open, execute (lightning), delete, edit, paste, add, search, settings.
-- Do not reuse the plugin logo, a colored result icon, an emoji, or a brand logo as the leading action glyph. The Action Panel only tints SVGs that contain `var(--wox-theme-icon-color)`. A colored or emoji action stays authored and looks out of place next to system actions.
-- For a [cross-plugin result action](result_actions.md), Wox supplies the consumer’s metadata logo as the trailing icon. Use the optional descriptor icon for the leading verb.
-- Execute actions use the lightning verb, not a gear or a play triangle.
-- Result identity can stay colorful even when the same row's actions are monochrome.
+1. List the actions that can appear together, including default, form and injected actions. Repeat for selection, restored results, updates, errors and retry states. Retain the same icon for the same operation across states.
+2. Start with a [bundled verb](#bundled-action-verbs). For similar actions keep a shared silhouette and use one clear interior mark for the distinct target. For different destinations, show the destination. Keep labels explicit and localized so the meaning survives without the mark.
+3. Check the whole panel next to Wox actions such as Pin, Reset Ranking and Settings. Keep plugin favorites distinct from ranking pins. Reserve the trash can for deletion. Removing an item from a collection should show the collection or an appropriate minus.
+4. Keep artwork independent of locale, hotkeys and selection. A change in color alone cannot distinguish two actions. Avoid tiny badges, flags, font-dependent text and extra outlines.
 
-Third-party plugins cannot call `icons.Get`. Copy a bundled action SVG from `assets/iconify/action/`, or author the same stroke style with the theme variable.
+### Translation example
 
-## Defaults
+A DeepL-style result offers two different clipboard actions. Keep the default copy simple. Put a short return arrow inside the source copy so the pair remains distinct even when filtering the panel to “Copy”.
 
-- Prefer inline SVG constants in `icons.ts` or `icons.py` for suitable result and action glyphs.
-- Colorful SVGs are suitable for result identity; the generated raster logo is for plugin metadata.
-- Keep action icons in one monochrome family (Wox verbs or Lucide/Tabler outlines).
-- Prefer simple shapes that remain legible at 16-32 px after downscaling.
-- Check `assets/iconify/action/` first for Action Panel verbs. Only search Iconify when no bundled verb matches.
+| Visible action | Bundled verb | Meaning |
+| --- | --- | --- |
+| Copy | `copy` | Copy the translation, plain double sheet |
+| Paste to active window | `paste` | Clipboard |
+| Show in popup | `popup` | Small window in front of the main window |
+| Copy original | `copy-original` | Double sheet with a left arrow back to the source |
+| Retranslate | `update` | Repeat the operation, clockwise arrow |
 
-## SVG Theme Colors
+Before translation, use `execute` for Translate and `edit` for a target-language form. A setup panel offering two hotkeys can show `popup` for the popup shortcut and `paste` for the replacement shortcut. Keep the shortcut wording in the labels.
 
-- For paints that should adapt to Wox appearance, explicitly use `fill="var(--wox-theme-icon-color)"` or `stroke="var(--wox-theme-icon-color)"`. Wox resolves this variable to white (`#ffffff`) in dark themes and black (`#000000`) in light themes.
-- The Action Panel then tints those theme-adaptive SVGs to the row label (`ActionText` / `ActionSelectedText`). The variable itself is appearance black/white, not a per-row text color.
-- Apply the variable only to theme-adaptive parts. Preserve fixed brand colors, gradients, and SVG mask colors; do not infer theme behavior from authored black/white paints or recolor an entire mixed-color SVG.
-- Standard SVG `currentColor` is not the Wox theme variable. When adapting an Iconify SVG for an action, replace theme-adaptive `currentColor` paints with `var(--wox-theme-icon-color)` (`scripts/search_iconify.py fetch` does this by default).
-- The variable is resolved by Wox's shared launcher image pipeline, not by a browser or arbitrary SVG renderer. Do not assume it is automatically defined inside a plugin's HTML preview.
+## Bundled action verbs
+
+Third-party plugins cannot call Go's `icons.Get`. Use the files in `assets/iconify/action/`. Each verb below is the filename without `.svg`. The SVGs mirror the Wox `action.*` catalog byte for byte. The default WASM scaffold embeds the bundled Copy SVG when it creates the project.
+
+| Verb | Use for |
+| --- | --- |
+| `copy` | Default copy or duplicate, empty front sheet |
+| `copy-path` / `copy-name` | Copy path (slash) / copy name (T) |
+| `copy-original` | Copy original, source or unmodified input (left arrow) |
+| `paste` | Paste or replace selection |
+| `open` / `open-containing-folder` | Open a target / reveal in its folder |
+| `popup` / `preview` | Open a floating window / preview content |
+| `execute` | Execute or run a command (lightning) |
+| `update` | Refresh, retry or repeat |
+| `edit` / `add` / `delete` | Edit or fill a form / create / delete |
+| `star` / `unstar` | Add to / remove from plugin favorites |
+| `add-to-homepage` / `remove-from-homepage` | Homepage membership (house with plus or minus). Avoid duplicating Wox-provided actions. |
+| `search` / `settings` / `hotkey` | Search / open settings / configure a shortcut |
+
+### Use the assets offline
+
+Run from the skill directory. Choose only the verbs the plugin needs.
+
+```bash
+python3 scripts/search_iconify.py action copy copy-original paste popup update --format rust
+python3 scripts/search_iconify.py action copy-path copy-name --format ts
+python3 scripts/search_iconify.py action execute edit --format js
+python3 scripts/search_iconify.py action star unstar --format py
+python3 scripts/search_iconify.py action popup --format raw
+```
+
+Place the emitted constants in the plugin's `icons.rs`, `icons.ts` or `icons.py`, or directly inside a single-file plugin. Merge them with existing constants. The skill directory is only available at authoring time.
+
+| Runtime | Example using the emitted constant |
+| --- | --- |
+| Rust/WASM | `.with_icon(WoxImage::svg(ACTION_COPY_ORIGINAL_SVG))` |
+| Node.js / TypeScript | `Icon: { ImageType: "svg", ImageData: ACTION_COPY_ORIGINAL_SVG }` |
+| Python | `icon=WoxImage.new_svg(ACTION_COPY_ORIGINAL_SVG)` |
+| WASM manifest `ResultActions` | Use an `Icon` object with `ImageType` set to `"svg"` and the raw SVG string in `ImageData`. Serialize it with a JSON encoder. |
+
+## Custom outlines and theme colors
+
+If no bundled verb covers the operation, design one simple mark or adapt a monochrome outline such as Lucide or Tabler. Use a 24 × 24 viewBox, about 3 units of outer space, a 1.8-unit stroke, rounded caps and joins, and no background. Match the visible weight of neighboring verbs. At default density Wox centers the 20-unit image in a 22-unit slot. Leave the slot padding, row height, selection, search icon and trailing keys to Wox. Never bake display scaling into the file.
 
 ```xml
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
   <rect x="8" y="8" width="12" height="12" rx="2"/>
   <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
 </svg>
 ```
 
-SDK plugins pass the markup as `WoxImage` type `svg`. Single-file Node.js plugins use `{ ImageType: "svg", ImageData: "<svg>...</svg>" }`.
+- Use `stroke="var(--wox-theme-icon-color)"` or `fill="var(--wox-theme-icon-color)"` for adaptive paints. Wox resolves it to white in dark themes and black in light themes. The Action Panel tints adaptive SVGs to `ActionText` or `ActionSelectedText`. A browser or HTML preview needs its own color definition.
+- Authored black, white and `currentColor` do not request Wox tinting. Preserve fixed brand colors, gradients and mask paints in mixed-color artwork. Keep those assets separate from action outlines.
+- For a missing verb, `python3 scripts/search_iconify.py search "split" --prefixes tabler,lucide --palette monotone` finds candidate outlines. `python3 scripts/search_iconify.py fetch lucide:split --height 24` replaces `currentColor` only. Inspect the viewBox, stroke, margins and any child overrides before use. For multicolor result artwork use `--no-wox-theme`.
 
-## Bundled Action Verbs
+## Verify in Wox
 
-Reuse these files as the default Action Panel glyphs. They are byte-for-byte mirrors of Wox's own `action.*` catalog in `wox.core/common/icons/default_action.go` (24 grid, 2-unit stroke, about 3 units of margin), so a plugin action sits next to system actions without a visible weight or size change. `TestPluginCreatorSkillActionAssetsMatchCatalog` in `wox.core/common/icons` fails when they drift; when a catalog verb changes, copy the new SVG here.
+Check light and dark appearances, idle and selected rows, default and compact density, and 1× and 2× rendering where available. Look for clipped outlines, filled-in internal marks, duplicate logos, uneven weight and shifts in the label column. Filter by a repeated verb such as “Copy” to check the variants side by side. Confirm the same icons survive updates and restoration. An icon-only revision should preserve labels, hotkeys, callbacks, default action and ordering.
 
-| Verb | File | Use for |
-| --- | --- | --- |
-| Execute | `assets/iconify/action/execute.svg` | Execute, run command. Lightning, not settings or play. |
-| Copy | `assets/iconify/action/copy.svg` | Copy, duplicate, clipboard |
-| Open | `assets/iconify/action/open.svg` | Open, launch, open in browser |
-| Open folder | `assets/iconify/action/open-containing-folder.svg` | Reveal / open containing folder |
-| Delete | `assets/iconify/action/delete.svg` | Delete, remove, trash |
-| Edit | `assets/iconify/action/edit.svg` | Edit, rename, fill parameters |
-| Paste | `assets/iconify/action/paste.svg` | Paste |
-| Add | `assets/iconify/action/add.svg` | New, create, add |
-| Search | `assets/iconify/action/search.svg` | Search |
-| Settings | `assets/iconify/action/settings.svg` | Open settings (not Execute) |
-
-When one of the action verbs already matches the intent, treat it as the default choice. Only search Iconify again when the user asks for a different metaphor or the plugin needs a stronger domain-specific **result** icon.
-
-## Family Selection
-
-- Action icons: monochrome families such as `tabler`, `lucide`, or `material-symbols`, then rewrite paints to `var(--wox-theme-icon-color)`.
-- Result icons: palette-enabled families only when the result identity clearly benefits from multicolor icons.
-- Avoid mixing stroke-heavy outline actions with dense filled actions in the same plugin.
-
-## Search Workflow
-
-1. For an action, pick a bundled verb from the table above.
-2. If no verb matches, search Iconify for a monochrome outline and apply the theme variable.
-3. For a result icon, prefer a suitable SVG; use another supported format when appropriate. For the plugin logo, follow [plugin_logo_design.md](plugin_logo_design.md).
-4. Prefer icons whose silhouette still reads when scaled down.
-5. Store the selected SVG as a shared constant in `icons.ts` or `icons.py`.
-
-Helper commands:
-
-```bash
-python3 scripts/search_iconify.py search "copy" --prefixes tabler,lucide --palette monotone
-python3 scripts/search_iconify.py fetch tabler:copy --height 24 --format ts --const-name ACTION_COPY_SVG
-python3 scripts/search_iconify.py fetch tabler:list-details --height 48 --format py --const-name RESULT_ICON_SVG --no-wox-theme
-```
-
-`fetch` rewrites `currentColor` to `var(--wox-theme-icon-color)` unless `--no-wox-theme` is set. Use `--no-wox-theme` only for brand or mixed-color **result** icons.
-
-## API Notes
-
-- Search API: `https://api.iconify.design/search`
-- SVG API: `https://api.iconify.design/{prefix}/{name}.svg`
-- The Search API enforces a minimum `limit` of `32`.
-- Collection metadata includes whether a family uses a color palette, which is useful for filtering.
-
-## Output Placement
-
-- Put shared constants in `icons.ts` or `icons.py`.
-- If designers need to replace assets manually, put the chosen SVGs under the plugin's own `icons/` directory and reference them with `relative` for **results** only. Action icons still need the theme variable in the SVG itself.
-- Do not reference files from the skill folder at runtime.
-- Single-file SDK plugins cannot use relative image paths. Inline the SVG (or use emoji/URL/base64 for result identity only).
+When maintaining Wox, update the semantic catalog first and mirror the SVG in this skill. Run `TestPluginCreatorSkillActionAssetsMatchCatalog` and the scaffold tests to catch drift.

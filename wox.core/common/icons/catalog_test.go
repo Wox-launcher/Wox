@@ -334,8 +334,19 @@ func TestActionIconsUseSemanticSVGColors(t *testing.T) {
 var pluginCreatorActionAssets = map[string]string{
 	"execute.svg":                ActionExecute,
 	"copy.svg":                   ActionCopy,
+	"copy-path.svg":              ActionCopyPath,
+	"copy-name.svg":              ActionCopyName,
+	"copy-original.svg":          ActionCopyOriginal,
 	"open.svg":                   ActionOpen,
 	"open-containing-folder.svg": ActionOpenContainingFolder,
+	"popup.svg":                  ActionPopup,
+	"preview.svg":                ActionPreview,
+	"update.svg":                 ActionUpdate,
+	"hotkey.svg":                 ActionHotkey,
+	"star.svg":                   ActionStar,
+	"unstar.svg":                 ActionUnstar,
+	"add-to-homepage.svg":        ActionAddToHomepage,
+	"remove-from-homepage.svg":   ActionRemoveFromHomepage,
 	"delete.svg":                 ActionDelete,
 	"edit.svg":                   ActionEdit,
 	"paste.svg":                  ActionPaste,
@@ -366,8 +377,40 @@ func renderCatalogSVG(data string, width, height int) error {
 	return err
 }
 
+// The front-sheet marks must survive at small densities and fractional display scales.
+func TestCopyActionMarks(t *testing.T) {
+	for _, size := range []int{18, 20, 25, 40} {
+		// The T has the widest top stroke, while the back arrow has the widest middle stroke.
+		markWidth := func(name string, y int) int {
+			svg := strings.ReplaceAll(Get(name).ImageData, "var(--wox-theme-icon-color)", "#ffffff")
+			img, err := woxsvg.Render(svg, size, size)
+			if err != nil {
+				t.Fatal(err)
+			}
+			width := 0
+			for x := size * 11 / 24; x < size*18/24; x++ {
+				if img.RGBAAt(x, y).A > 127 {
+					width++
+				}
+			}
+			return width
+		}
+		top, middle := size/2, size*29/48
+		blank, path, name := markWidth(ActionCopy, top), markWidth(ActionCopyPath, top), markWidth(ActionCopyName, top)
+		if blank != 0 || path == 0 || name <= path {
+			t.Errorf("copy marks at %d px: blank=%d, slash=%d, T=%d", size, blank, path, name)
+		}
+		if markWidth(ActionCopyOriginal, middle) <= markWidth(ActionCopyName, middle) {
+			t.Errorf("missing back arrow in copy original at %d px", size)
+		}
+	}
+}
+
 func TestAboutMenuMonochromeIconsRender(t *testing.T) {
-	for _, name := range []string{ActionFeedback, BrandRedditMonochrome, BrandDiscordMonochrome, BrandGithubMonochrome, ControlRefresh} {
+	for _, name := range []string{ActionFeedback, MenuGuide, MenuChangelog, ActionSettings, MenuPluginStore} {
+		checkThemeIconStroke(t, Get(name).ImageData)
+	}
+	for _, name := range []string{BrandRedditMonochrome, BrandDiscordMonochrome, BrandGithubMonochrome, ControlRefresh} {
 		for _, color := range []string{"#000000", "#ffffff"} {
 			svg := strings.ReplaceAll(Get(name).ImageData, "var(--wox-theme-icon-color)", color)
 			img, err := woxsvg.Render(svg, 22, 22)
@@ -387,6 +430,30 @@ func TestAboutMenuMonochromeIconsRender(t *testing.T) {
 			if !visible {
 				t.Fatalf("%s rendered blank", name)
 			}
+		}
+	}
+}
+
+// A rectangular body reads as a lock at menu size. Check the silhouette below the handles.
+func TestMenuPluginStoreBagWidensAtBase(t *testing.T) {
+	source := strings.ReplaceAll(Get(MenuPluginStore).ImageData, "var(--wox-theme-icon-color)", "#ffffff")
+	for _, size := range []int{20, 25, 40} {
+		img, err := woxsvg.Render(source, size, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		widthAt := func(y int) int {
+			left, right := size, -1
+			for x := range size {
+				if img.RGBAAt(x, y).A > 127 {
+					left, right = min(left, x), max(right, x)
+				}
+			}
+			return right - left + 1
+		}
+		top, base := widthAt(size/2), widthAt(3*size/4)
+		if top <= 0 || base <= top {
+			t.Errorf("bag at %d px: upper body width %d, base width %d", size, top, base)
 		}
 	}
 }
