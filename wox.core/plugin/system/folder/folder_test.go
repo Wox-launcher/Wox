@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"wox/common"
+	"wox/common/icons"
 	"wox/plugin"
 	"wox/util"
 )
@@ -34,6 +35,19 @@ func TestFolderActionsExposeStableIDs(t *testing.T) {
 		folderCopyNameActionID,
 		folderToggleHiddenFilesActionID,
 	})
+
+	for i, name := range []string{icons.ActionOpen, icons.ActionBrowse, icons.ActionOpenContainingFolder} {
+		if fileActions[i].Icon != icons.Get(name) {
+			t.Errorf("%s must use %s", fileActions[i].Id, name)
+		}
+	}
+	if folderPlugin.buildToggleHiddenFilesAction().Icon != icons.Get(icons.ActionPreview) {
+		t.Fatal("show hidden files needs the open eye")
+	}
+	folderPlugin.showHiddenFiles.Store(true)
+	if folderPlugin.buildToggleHiddenFilesAction().Icon != icons.Get(icons.ActionHide) {
+		t.Fatal("hide hidden files needs the crossed-out eye")
+	}
 
 	favoriteActions := folderPlugin.buildFavoriteActions("favorite", "folder", true, 0)
 	assertFolderActionIDs(t, favoriteActions, []string{

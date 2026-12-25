@@ -718,7 +718,7 @@ func (s *ShellPlugin) buildOpenInInteractiveShellAction(data shellContextData) p
 	return plugin.QueryResultAction{
 		Id:                     "open_in_interactive_shell",
 		Name:                   "i18n:plugin_shell_open_in_interactive_shell",
-		Icon:                   shellIcon,
+		Icon:                   icons.Get(icons.ActionTerminal),
 		PreventHideAfterAction: true,
 		ContextData:            s.buildActionContextDataForCommand(data),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
@@ -790,7 +790,7 @@ func (s *ShellPlugin) buildAddCommandAction(data shellContextData) plugin.QueryR
 	return plugin.QueryResultAction{
 		Id:                     "add_as_command",
 		Name:                   "i18n:plugin_shell_add_as_command",
-		Icon:                   icons.Get(icons.ActionPin),
+		Icon:                   icons.Get(icons.ActionAdd),
 		Type:                   plugin.QueryResultActionTypeForm,
 		PreventHideAfterAction: true,
 		ContextData:            s.buildActionContextDataForCommand(data),
@@ -827,7 +827,7 @@ func (s *ShellPlugin) buildRunWithInterpreterAction(data shellContextData, templ
 	return plugin.QueryResultAction{
 		Id:                     "run_with_interpreter",
 		Name:                   "i18n:plugin_shell_run_with_interpreter",
-		Icon:                   icons.Get(icons.ActionRun),
+		Icon:                   icons.Get(icons.ActionCode),
 		Type:                   plugin.QueryResultActionTypeForm,
 		PreventHideAfterAction: true,
 		ContextData:            s.buildActionContextDataForCommand(data),
@@ -1335,7 +1335,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, query plugin.Query, sear
 			{
 				Id:                     "execute_background",
 				Name:                   "i18n:plugin_shell_execute_background",
-				Icon:                   icons.Get(icons.ActionOpen),
+				Icon:                   icons.Get(icons.ActionExecuteBackground),
 				PreventHideAfterAction: false,
 				Hotkey:                 util.PrimaryHotkey("enter"),
 				ContextData:            actionCtxData,
@@ -1491,7 +1491,7 @@ func (s *ShellPlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 					{
 						Id:                     interactive.FocusActionID,
 						Name:                   "i18n:plugin_shell_interactive_open",
-						Icon:                   icons.Get(icons.ActionEdit),
+						Icon:                   icons.Get(icons.ActionTerminal),
 						IsDefault:              true,
 						PreventHideAfterAction: true,
 						Action:                 func(context.Context, plugin.ActionContext) {},
@@ -1553,7 +1553,7 @@ func (s *ShellPlugin) buildDirectExecuteResult(ctx context.Context, command stri
 		{
 			Id:                     "execute_background",
 			Name:                   "i18n:plugin_shell_execute_background",
-			Icon:                   icons.Get(icons.ActionOpen),
+			Icon:                   icons.Get(icons.ActionExecuteBackground),
 			PreventHideAfterAction: false,
 			Hotkey:                 util.PrimaryHotkey("enter"),
 			ContextData:            actionCtxData,
@@ -1809,7 +1809,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 				{
 					Id:                     "execute_background",
 					Name:                   "i18n:plugin_shell_execute_background",
-					Icon:                   icons.Get(icons.ActionOpen),
+					Icon:                   icons.Get(icons.ActionExecuteBackground),
 					IsDefault:              true,
 					PreventHideAfterAction: false,
 					ContextData:            actionCtxData,
@@ -1852,7 +1852,7 @@ func (s *ShellPlugin) queryCommands(ctx context.Context, query plugin.Query, int
 				{
 					Id:                     "execute_background",
 					Name:                   "i18n:plugin_shell_execute_background",
-					Icon:                   icons.Get(icons.ActionOpen),
+					Icon:                   icons.Get(icons.ActionExecuteBackground),
 					PreventHideAfterAction: false,
 					Hotkey:                 util.PrimaryHotkey("enter"),
 					ContextData:            actionCtxData,

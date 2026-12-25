@@ -128,10 +128,14 @@ func (a *AttentionPlugin) buildItemActions(ctx context.Context, item database.At
 	}
 	if storedAction != nil && (storedAction.Type == plugin.AttentionActionTypeChangeQuery || storedAction.Type == plugin.AttentionActionTypeOpenPluginSettings) {
 		query := storedAction.Query
+		openIcon := icons.ActionOpen
+		if storedAction.Type == plugin.AttentionActionTypeOpenPluginSettings {
+			openIcon = icons.ActionSettings
+		}
 		actions = append(actions, plugin.QueryResultAction{
 			Id:                     attentionOpenActionID,
 			Name:                   "i18n:plugin_attention_action_open",
-			Icon:                   icons.Get(icons.ActionRun),
+			Icon:                   icons.Get(openIcon),
 			IsDefault:              true,
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
@@ -165,7 +169,7 @@ func (a *AttentionPlugin) buildItemActions(ctx context.Context, item database.At
 		actions = append(actions, plugin.QueryResultAction{
 			Id:                     attentionMarkUnreadActionID,
 			Name:                   "i18n:plugin_attention_action_mark_unread",
-			Icon:                   icons.Get(icons.ControlInbox),
+			Icon:                   icons.Get(icons.ActionMarkUnread),
 			IsDefault:              len(actions) == 0,
 			PreventHideAfterAction: true,
 			Hotkey:                 util.PrimaryHotkey("enter"),

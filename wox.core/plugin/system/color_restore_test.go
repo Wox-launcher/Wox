@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 	"wox/common"
+	"wox/common/icons"
 	"wox/plugin"
 )
 
@@ -31,6 +32,11 @@ func TestColorRestoreQueryResultRebuildsHex(t *testing.T) {
 	}
 	if restored.IdentityKey != "#4F7CFF" || restored.Restore == nil || restored.Restore.Data["hex"] != "#4F7CFF" {
 		t.Fatalf("restored color = %#v", restored)
+	}
+	for i, name := range []string{icons.ActionCopy, icons.ActionCopyRGB, icons.ActionCopyHSL, icons.ActionCopyComplement, icons.ActionCopyAnalogous} {
+		if len(restored.Actions) <= i || restored.Actions[i].Icon != icons.Get(name) {
+			t.Errorf("restored copy action %d must use %s", i, name)
+		}
 	}
 	if _, err := colorPlugin.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{}); err == nil {
 		t.Fatal("empty context should fail restore")

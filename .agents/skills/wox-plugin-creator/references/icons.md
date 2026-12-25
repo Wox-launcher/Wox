@@ -37,12 +37,22 @@ Third-party plugins cannot call Go's `icons.Get`. Use the files in `assets/iconi
 | `copy` | Default copy or duplicate, empty front sheet |
 | `copy-path` / `copy-name` | Copy path (slash) / copy name (T) |
 | `copy-original` | Copy original, source or unmodified input (left arrow) |
+| `copy-text` / `copy-image` / `copy-expression` | Copy text, an image or an expression with its result |
+| `copy-rgb` / `copy-hsl` | Copy RGB channels or hue, saturation and lightness. Keep the default color copy plain. |
+| `copy-complement` / `copy-analogous` | Copy the complementary color or a pair of neighboring colors |
 | `paste` | Paste or replace selection |
 | `open` / `open-containing-folder` | Open a target / reveal in its folder |
+| `context-menu` | Show the context menu for an item |
+| `browse` / `jump` | Browse a folder in Wox / jump to a destination |
+| `move-left` / `move-right` | Move an item horizontally or navigate back and forward |
 | `popup` / `preview` | Open a floating window / preview content |
 | `execute` | Execute or run a command (lightning) |
+| `execute-background` | Run a command in the background |
+| `terminal` / `code` | Open an interactive terminal / choose an interpreter or inspect code |
 | `update` | Refresh, retry or repeat |
 | `edit` / `add` / `delete` | Edit or fill a form / create / delete |
+| `save` / `remove` | Save changes / remove from a collection without deleting |
+| `switch` / `mark-unread` | Switch between alternatives / mark a message as unread |
 | `star` / `unstar` | Add to / remove from plugin favorites |
 | `add-to-homepage` / `remove-from-homepage` | Homepage membership (house with plus or minus). Avoid duplicating Wox-provided actions. |
 | `search` / `settings` / `hotkey` | Search / open settings / configure a shortcut |

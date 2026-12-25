@@ -54,6 +54,7 @@ type DoctorCheckResult struct {
 	Ignored                bool
 	Description            string
 	ActionName             string
+	ActionIconName         string                                                 `json:"-"`
 	Action                 func(ctx context.Context, actionContext ActionContext) `json:"-"`
 	PreventHideAfterAction bool
 }
@@ -153,6 +154,7 @@ func checkTriggerKeywordConflicts(ctx context.Context) DoctorCheckResult {
 		Passed:                 false,
 		Description:            description,
 		ActionName:             "i18n:plugin_doctor_trigger_keyword_conflict_action",
+		ActionIconName:         icons.ActionSettings,
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext ActionContext) {
 			GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{
@@ -197,6 +199,7 @@ func checkWoxVersion(ctx context.Context) DoctorCheckResult {
 			Severity:               DoctorCheckSeverityWarning,
 			Description:            i18n.GetI18nManager().TranslateWox(ctx, "ui_offline_paused"),
 			ActionName:             "i18n:ui_offline_open_settings",
+			ActionIconName:         icons.ActionSettings,
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext ActionContext) {
 				GetPluginManager().GetUI().OpenSettingWindow(ctx, common.SettingWindowContext{Path: "/privacy"})
@@ -299,11 +302,12 @@ func checkAccessibilityPermission(hasPermission, hasCapsLockCombos, usesCombined
 			actionName = "i18n:plugin_sys_open_system_settings"
 		}
 		return DoctorCheckResult{
-			Name:        name,
-			Type:        DoctorCheckAccessibility,
-			Passed:      false,
-			Description: description,
-			ActionName:  actionName,
+			Name:           name,
+			Type:           DoctorCheckAccessibility,
+			Passed:         false,
+			Description:    description,
+			ActionName:     actionName,
+			ActionIconName: icons.ActionSettings,
 			Action: func(ctx context.Context, actionContext ActionContext) {
 				GetPluginManager().GetUI().OpenMacOSPermissionFlow(ctx, string(permission.MacOSPermissionAccessibility))
 			},
@@ -344,6 +348,7 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 	}
 
 	actionName := ""
+	actionIcon := icons.ActionOpenContainingFolder
 	action := func(ctx context.Context, actionContext ActionContext) {}
 	if event, _ := database.LatestRecovery(util.GetLocation().GetBackupDirectory()); passed && event.Timestamp > 0 {
 		desc = databaseRecoverySummary(ctx, event)
@@ -354,10 +359,12 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 		}
 		if event.Mode == database.RecoveryEmpty {
 			actionName = "i18n:plugin_doctor_database_open_cloud"
+			actionIcon = icons.ActionSettings
 		}
 	}
 	if !passed {
 		actionName = "i18n:plugin_doctor_database_repair_action"
+		actionIcon = icons.ActionExecute
 		action = func(ctx context.Context, actionContext ActionContext) {
 			GetPluginManager().GetUI().ShowToast(ctx, common.ToastMsg{
 				Text:           i18n.GetI18nManager().TranslateWox(ctx, "plugin_doctor_database_repair_start"),
@@ -396,6 +403,7 @@ func checkDatabaseHealth(ctx context.Context) DoctorCheckResult {
 		Passed:                 passed,
 		Description:            desc,
 		ActionName:             actionName,
+		ActionIconName:         actionIcon,
 		PreventHideAfterAction: !passed,
 		Action:                 action,
 	}

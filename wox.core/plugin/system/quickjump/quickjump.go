@@ -474,7 +474,7 @@ func (c *QuickJumpPlugin) buildDirectoryEntryResult(ctx context.Context, query p
 	}
 	if isDir {
 		defaultAction.Name = "i18n:plugin_quickjump_jump_to"
-		defaultAction.Icon = icons.Get(icons.ActionOpen)
+		defaultAction.Icon = icons.Get(icons.ActionJump)
 		defaultAction.Action = func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.jumpToFolder(ctx, query.Env, fullPath)
 		}
@@ -622,7 +622,7 @@ func (c *QuickJumpPlugin) buildJumpFolderResult(ctx context.Context, query plugi
 	actions := []plugin.QueryResultAction{
 		{
 			Name:                   "i18n:plugin_quickjump_jump_to",
-			Icon:                   icons.Get(icons.ActionOpen),
+			Icon:                   icons.Get(icons.ActionJump),
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				c.jumpToFolder(ctx, query.Env, folderPath)

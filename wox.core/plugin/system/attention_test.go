@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"testing"
 	"wox/common"
+	"wox/common/icons"
 	"wox/database"
 	"wox/plugin"
 	"wox/plugin/plugintest"
@@ -57,6 +58,9 @@ func TestAttentionSettingsActionIsDefault(t *testing.T) {
 	actions := (&AttentionPlugin{manager: manager}).buildItemActions(ctx, item)
 	if len(actions) != 2 || actions[0].Id != attentionOpenActionID || !actions[0].IsDefault || actions[1].IsDefault {
 		t.Fatalf("settings action must precede mark-read as the default: %+v", actions)
+	}
+	if actions[0].Icon != icons.Get(icons.ActionSettings) || actions[1].Icon != icons.Get(icons.ActionCorrect) {
+		t.Fatal("settings and mark-read must use their respective action glyphs")
 	}
 }
 
@@ -170,6 +174,10 @@ func TestAttentionActionMarksItemUnread(t *testing.T) {
 	}
 	if len(response.Results[0].Actions) < 2 || response.Results[0].Actions[1].Id != attentionMarkUnreadActionID {
 		t.Fatalf("read item actions = %#v, want mark unread", response.Results[0].Actions)
+	}
+	actions := response.Results[0].Actions
+	if actions[0].Icon != icons.Get(icons.ActionOpen) || actions[1].Icon != icons.Get(icons.ActionMarkUnread) {
+		t.Fatal("query and mark-unread must use their respective action glyphs")
 	}
 
 	response.Results[0].Actions[1].Action(ctx, plugin.ActionContext{})

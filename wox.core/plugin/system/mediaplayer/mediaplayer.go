@@ -444,16 +444,17 @@ func (m *MediaPlayerPlugin) buildMediaActions(mediaInfo *MediaInfo, preferredDef
 	}
 }
 
-func mediaCommandActionIcon(command string) common.WoxImage {
+// Query results and widget actions use the same outlined transport glyphs.
+func mediaCommandActionIconName(command string) string {
 	switch command {
 	case mediaControlPause:
-		return icons.Get(icons.ActionPause)
+		return icons.ActionPause
 	case mediaControlNext:
-		return icons.Get(icons.ActionSkipNext)
+		return icons.ActionSkipNext
 	case mediaControlPrevious:
-		return icons.Get(icons.ActionSkipPrevious)
+		return icons.ActionSkipPrevious
 	default:
-		return icons.Get(icons.ActionRun)
+		return icons.ActionRun
 	}
 }
 
@@ -462,7 +463,7 @@ func (m *MediaPlayerPlugin) buildMediaCommandAction(command string, name string,
 	return plugin.QueryResultAction{
 		Id:                     "media-control-" + command,
 		Name:                   name,
-		Icon:                   mediaCommandActionIcon(command),
+		Icon:                   icons.Get(mediaCommandActionIconName(command)),
 		IsDefault:              isDefault,
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {

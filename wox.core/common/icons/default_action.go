@@ -25,7 +25,8 @@ var defaultActionIcons = map[string]common.WoxImage{
 	ActionQueryAlias:           newActionIcon(`<path d="M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4zM9 10h6M12 7v6"/>`),
 	ActionResultAlias:          newActionIcon(`<path d="M3 5a2 2 0 0 1 2-2h7l8.5 8.5a2 2 0 0 1 0 2.8l-6.2 6.2a2 2 0 0 1-2.8 0L3 12z"/><circle cx="8" cy="8" r="1"/>`),
 	ActionOpenContainingFolder: newActionIcon(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>`),
-	ActionContextMenu:          newActionIcon(`<path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/>`),
+	ActionBrowse:               newActionIcon(`<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 13h8m-3-3 3 3-3 3"/>`),
+	ActionContextMenu:          newActionIcon(`<path d="M9 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v4M7 8.5h9M7 13h2M12 12l9 3-4 2-2 4Z"/>`),
 	ActionPreview:              newActionIcon(`<path d="M3 12s3-6.5 9-6.5 9 6.5 9 6.5-3 6.5-9 6.5S3 12 3 12z"/><circle cx="12" cy="12" r="3"/>`),
 	ActionPopup:                newActionIcon(`<path d="M9 19H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2"/><rect x="12" y="12" width="9" height="7" rx="1.5"/>`),
 	// Eye-off keeps only the two lid arcs and the slash. The pupil arc made this
@@ -36,26 +37,40 @@ var defaultActionIcons = map[string]common.WoxImage{
 	ActionCopyPath:             newActionIcon(markedCopySheets + `<path d="M16 12l-3 5"/>`),
 	ActionCopyName:             newActionIcon(markedCopySheets + `<path d="M12 12h5m-2.5 0v5"/>`),
 	ActionCopyOriginal:         newActionIcon(markedCopySheets + `<path d="M17 14.5h-5m2.5-2.5L12 14.5l2.5 2.5"/>`),
+	ActionCopyText:             newActionIcon(markedCopySheets + `<path d="M12 13h5m-5 3.5h3"/>`),
+	ActionCopyImage:            newActionIcon(markedCopySheets + `<path d="m11.5 17 2.5-3 3.5 3M17 12h.01"/>`),
+	ActionCopyExpression:       newActionIcon(markedCopySheets + `<path d="M12 13h5m-5 3.5h5"/>`),
+	ActionCopyRGB:              newActionIcon(markedCopySheets + `<path d="M11.5 14v3m3-5v5m3-4v4"/>`),
+	ActionCopyHSL:              newActionIcon(markedCopySheets + `<circle cx="14.5" cy="14.5" r="2.7"/>`),
+	ActionCopyComplement:       newActionIcon(markedCopySheets + `<path d="M13 11.5a3 3 0 0 1 0 6z"/>`),
+	ActionCopyAnalogous:        newActionIcon(markedCopySheets + `<path d="m14 12-2.5 5m6-5L15 17"/>`),
 	ActionAddToHomepage:        newActionIcon(homepageOutline + `<path d="M12 11v6"/>`),
 	ActionRemoveFromHomepage:   newActionIcon(homepageOutline),
 	ActionOpen:                 newActionIcon(`<path d="M14 5h5v5M19 5l-9 9"/><path d="M13 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-7"/>`),
+	ActionJump:                 newActionIcon(`<path d="M4 19v-5a6 6 0 0 1 6-6h10m-5-5 5 5-5 5"/>`),
 	ActionOpenInSystemTerminal: newActionIcon(`<path d="m6 8 5 4-5 4M12 16h7"/>`),
+	ActionTerminal:             newActionIcon(`<rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3.5 3L7 15m6 0h4"/>`),
+	ActionCode:                 newActionIcon(`<path d="m8 6-5 6 5 6m8-12 5 6-5 6"/>`),
 	ActionTerminate:            newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>`),
 	ActionText:                 newActionIcon(`<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 12h6M9 16h6"/>`),
 	ActionError:                newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/>`),
 	ActionCorrect:              newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>`),
+	ActionMarkUnread:           newActionIcon(`<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>`),
 	ActionSettings:             newActionIcon(`<path d="M10.5 3h3l.6 2.1 1.3.5 1.9-1 2.1 2.1-1 1.9.5 1.3 2.1.6v3l-2.1.6-.5 1.3 1 1.9-2.1 2.1-1.9-1-1.3.5-.6 2.1h-3l-.6-2.1-1.3-.5-1.9 1-2.1-2.1 1-1.9-.5-1.3L3 13.5v-3l2.1-.6.5-1.3-1-1.9 2.1-2.1 1.9 1 1.3-.5Z"/><circle cx="12" cy="12" r="3"/>`),
 	// Star pairs with Unstar for "Favorites", the per-plugin collections a user
 	// curates (clipboard, color, folder, notes). Pin/Unpin above are reserved for
 	// the global "Pin in current query" ranking action, which appears on every
 	// result; keeping the two glyphs distinct is what stops an Action Panel from
 	// showing two identical pins side by side.
-	ActionStar:     newActionIcon(`<path d="m12 3 2.6 5.4 6 .9-4.3 4.2 1 5.9L12 16.8 6.7 19.4l1-5.9L3.4 9.3l6-.9z"/>`),
-	ActionUnstar:   newActionIcon(`<path d="m12 3 2.6 5.4 6 .9-4.3 4.2 1 5.9L12 16.8 6.7 19.4l1-5.9L3.4 9.3l6-.9z"/><path d="M5 5l14 14"/>`),
-	ActionMoveUp:   newActionIcon(`<path d="M12 19V5m-5 5 5-5 5 5"/>`),
-	ActionMoveDown: newActionIcon(`<path d="M12 5v14m-5-5 5 5 5-5"/>`),
-	ActionLock:     newActionIcon(`<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`),
-	ActionDelete:   newActionIcon(`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>`),
+	ActionStar:      newActionIcon(`<path d="m12 3 2.6 5.4 6 .9-4.3 4.2 1 5.9L12 16.8 6.7 19.4l1-5.9L3.4 9.3l6-.9z"/>`),
+	ActionUnstar:    newActionIcon(`<path d="m12 3 2.6 5.4 6 .9-4.3 4.2 1 5.9L12 16.8 6.7 19.4l1-5.9L3.4 9.3l6-.9z"/><path d="M5 5l14 14"/>`),
+	ActionMoveUp:    newActionIcon(`<path d="M12 19V5m-5 5 5-5 5 5"/>`),
+	ActionMoveDown:  newActionIcon(`<path d="M12 5v14m-5-5 5 5 5-5"/>`),
+	ActionMoveLeft:  newActionIcon(`<path d="M19 12H5m5-5-5 5 5 5"/>`),
+	ActionMoveRight: newActionIcon(`<path d="M5 12h14m-5-5 5 5-5 5"/>`),
+	ActionSwitch:    newActionIcon(`<path d="M4 8h16l-4-4m4 12H4l4 4"/>`),
+	ActionLock:      newActionIcon(`<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>`),
+	ActionDelete:    newActionIcon(`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>`),
 	// Exit is "leave Wox", so it uses the door-and-arrow log-out glyph and pairs
 	// with ActionOpen's frame-and-arrow. Power-off lives in SysShutdown.
 	// Fixed red keeps quitting recognizable on both light and dark launcher surfaces.
@@ -65,15 +80,17 @@ var defaultActionIcons = map[string]common.WoxImage{
 	ActionUpdate:             newActionIcon(`<path d="M20 11a8 8 0 1 0-2.34 5.66M20 4v7h-7"/>`),
 	ActionRunAsAdministrator: newActionIcon(`<path d="M12 3 5 6v5c0 4.8 2.9 8.2 7 10 4.1-1.8 7-5.2 7-10V6z"/><path d="m9 12 2 2 4-4"/>`),
 	ActionExecute:            newActionIcon(`<path d="M13 2 4.5 13.5h5.5L9 22l10-13h-6z"/>`),
+	ActionExecuteBackground:  newActionIcon(`<path d="M15 3 8 13h5l-1 8 9-12h-6zM3 8h4m-4 9h5"/>`),
 	// Play is stroked like Pause and Skip so media rows do not mix a filled
 	// triangle with outlined neighbours.
 	ActionRun:           newActionIcon(`<path d="M8 5v14l11-7z"/>`),
 	ActionEdit:          newActionIcon(`<path d="M13.5 6.5l4 4M4 20h4l10.5-10.5a2.83 2.83 0 1 0-4-4L4 16v4z"/>`),
+	ActionSave:          newActionIcon(`<path d="M5 4h11l4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a1 1 0 0 1 1-1zM8 4v6h7V4M8 20v-6h8v6"/>`),
 	ActionUpgrade:       newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 16V8M8 11l4-4 4 4"/>`),
 	ActionTooltip:       newActionIcon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/>`),
 	ActionMultipleFiles: newActionIcon(`<path d="M8 5h8l4 4v10H8z"/><path d="M16 5v4h4M4 9v12h12"/>`),
 	ActionVolume:        newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7"/>`),
-	ActionVolumeUp:      newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 8.5a5 5 0 0 1 0 7M19 10v4M17 12h4"/>`),
+	ActionVolumeUp:      newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M18.5 9.5v5M16 12h5"/>`),
 	ActionVolumeDown:    newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 12h5"/>`),
 	ActionMute:          newActionIcon(`<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="m16 9 5 5M21 9l-5 5"/>`),
 	ActionPause:         newActionIcon(`<path d="M8 5v14M16 5v14"/>`),
@@ -82,4 +99,5 @@ var defaultActionIcons = map[string]common.WoxImage{
 	ActionSkipPrevious: newActionIcon(`<path d="M19 7v10l-11-5zM5 6v12"/>`),
 	ActionPaste:        newActionIcon(`<rect x="6" y="7" width="12" height="14" rx="2"/><path d="M9 7V5h6v2M9 13h6M9 17h4"/>`),
 	ActionAdd:          newActionIcon(`<path d="M12 5v14M5 12h14"/>`),
+	ActionRemove:       newActionIcon(`<path d="M5 12h14"/>`),
 }

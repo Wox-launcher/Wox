@@ -268,10 +268,14 @@ func buildClipboardLinkResultPreview(rawContent string, normalized string, previ
 
 // copyLinkTextAction creates a metadata copy action shared by initial and live results.
 func (c *ClipboardPlugin) copyLinkTextAction(id string, name string, text string) plugin.QueryResultAction {
+	icon := icons.ActionCopyText
+	if id == clipboardCopyLinkTitleActionID {
+		icon = icons.ActionCopyName
+	}
 	return plugin.QueryResultAction{
 		Id:   id,
 		Name: name,
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icon),
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			if strings.TrimSpace(text) == "" {
 				return

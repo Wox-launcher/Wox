@@ -24,12 +24,13 @@ type CodePreviewProps struct {
 // CodePreview keeps numbers outside the selectable value and scrolls both columns together.
 func CodePreview(props CodePreviewProps) woxwidget.Widget {
 	scaled := props.Theme.Controls.Scaled
-	style := woxui.TextStyle{Size: scaled(woxcomponent.PreviewCodeFontSize), Family: woxui.FontFamilyMonospace}
-	lineHeight, padding, gap := scaled(20), scaled(12), scaled(12)
+	style := woxui.TextStyle{Size: scaled(12), Family: woxui.FontFamilyMonospace}
+	numberStyle := woxui.TextStyle{Size: scaled(11), Family: woxui.FontFamilyMonospace}
+	lineHeight, padding, gap := scaled(18), scaled(12), scaled(12)
 	lines := strings.Split(props.Value, "\n")
 	gutterWidth := scaled(24)
 	if props.Window != nil {
-		metrics, _ := props.Window.MeasureText(strconv.Itoa(len(lines)), style)
+		metrics, _ := props.Window.MeasureText(strconv.Itoa(len(lines)), numberStyle)
 		gutterWidth = max(gutterWidth, metrics.Size.Width)
 	}
 	scroll := woxcomponent.ScrollViewProps{
@@ -54,7 +55,7 @@ func CodePreview(props CodePreviewProps) woxwidget.Widget {
 		visualLines += count
 		numbers = append(numbers, woxwidget.Container{Width: gutterWidth, Height: float32(count) * lineHeight,
 			Child: woxwidget.Align{Horizontal: 1, Child: woxwidget.TextBlock{
-				Value: strconv.Itoa(index + 1), Style: style, Color: previewColorWithOpacity(props.Theme.PreviewText, 0.55),
+				Value: strconv.Itoa(index + 1), Style: numberStyle, Color: previewColorWithOpacity(props.Theme.PreviewText, 0.55),
 				LineHeight: lineHeight, MaxLines: 1, ShrinkWrap: true,
 			}},
 		})
@@ -73,7 +74,7 @@ func CodePreview(props CodePreviewProps) woxwidget.Widget {
 	}}}
 	if props.Note != "" {
 		children = append(children, woxwidget.TextBlock{Value: props.Note, Width: scroll.ContentViewportWidth(),
-			Style: woxui.TextStyle{Size: scaled(woxcomponent.PreviewCodeFontSize)}, LineHeight: lineHeight,
+			Style: woxui.TextStyle{Size: style.Size}, LineHeight: lineHeight,
 			Color: previewColorWithOpacity(props.Theme.PreviewText, 0.65)})
 	}
 	scroll.Content = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: children}

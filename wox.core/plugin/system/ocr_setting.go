@@ -76,7 +76,7 @@ func NormalizeOCRModelID(raw string) string {
 func NewCopyOCRTextAction(api plugin.API, text string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name: "i18n:plugin_ocr_copy_text",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyText),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: text})
 		},

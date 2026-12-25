@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"wox/common/icons"
 	"wox/plugin"
 	"wox/plugin/system/converter/engine"
 	"wox/plugin/system/converter/modules"
@@ -261,6 +262,11 @@ func TestConverterRoutingAndCopyActions(t *testing.T) {
 		r := c.Query(ctx, plugin.Query{Search: input})
 		if len(r.Results) != 1 || len(r.Results[0].Actions) != 3 {
 			t.Fatalf("missing result/actions for %s: %+v", input, r)
+		}
+		for i, name := range []string{icons.ActionCopy, icons.ActionCopyOriginal, icons.ActionCopyExpression} {
+			if r.Results[0].Actions[i].Icon != icons.Get(name) {
+				t.Errorf("%s: copy action %d must use %s", input, i, name)
+			}
 		}
 		if r.Results[0].Restore == nil || r.Results[0].Restore.Data["query"] != input {
 			t.Fatal("Restore lost original query")

@@ -115,7 +115,7 @@ func (p *HotkeyOverviewPlugin) buildGlobalEntryResult() plugin.QueryResult {
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   "i18n:plugin_hotkey_overview_open_overview",
-				Icon:                   icons.Get(icons.ActionRun),
+				Icon:                   icons.Get(icons.ActionOpen),
 				IsDefault:              true,
 				PreventHideAfterAction: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {

@@ -13,7 +13,7 @@ import (
 func TestCodePreviewPreservesSourceAndWrappedLineNumbers(t *testing.T) {
 	const source = "// 中文 comment\n\npackage main\nvar message = `a long string that wraps in a narrow preview and keeps its original line number`\n"
 	tokens := TokenizeCode("main.go", source)
-	for _, scale := range []float32{0.9, 1, 1.1, 1.5} {
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2, 1.5} {
 		for _, width := range []float32{160, 420} {
 			theme := woxcomponent.Theme{Controls: woxcomponent.ControlTheme{DensityScale: scale}, PreviewText: woxui.Color{R: 240, G: 240, B: 240, A: 255}}
 			window := &woxui.Window{}
@@ -26,8 +26,11 @@ func TestCodePreviewPreservesSourceAndWrappedLineNumbers(t *testing.T) {
 			if !scroll.ReserveScrollbarSpace || contentWidth != scroll.ContentViewportWidth() || body.Children[1].(woxwidget.TextBlock).Width != contentWidth {
 				t.Fatalf("code and note must fit beside the scrollbar: content=%v viewport=%v", contentWidth, scroll.ContentViewportWidth())
 			}
-			if !field.ReadOnly || field.Value != source || field.Style.Family != woxui.FontFamilyMonospace || field.Style.Size != theme.Controls.Scaled(13) {
+			if !field.ReadOnly || field.Value != source || field.Style.Family != woxui.FontFamilyMonospace {
 				t.Fatalf("code field lost source, read-only behavior, or scaled monospace: %#v", field)
+			}
+			if field.Style.Size != theme.Controls.Scaled(12) || field.LineHeight != theme.Controls.Scaled(18) {
+				t.Fatalf("scale %v: code size %v, line height %v", scale, field.Style.Size, field.LineHeight)
 			}
 			numbers := row.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children
 			if len(numbers) != strings.Count(source, "\n")+1 || len(body.Children) != 2 {
@@ -35,7 +38,12 @@ func TestCodePreviewPreservesSourceAndWrappedLineNumbers(t *testing.T) {
 			}
 			var gutterHeight float32
 			for _, number := range numbers {
-				gutterHeight += number.(woxwidget.Container).Height
+				cell := number.(woxwidget.Container)
+				label := cell.Child.(woxwidget.Align).Child.(woxwidget.TextBlock)
+				if label.Style.Size != theme.Controls.Scaled(11) || label.Style.Family != field.Style.Family || label.LineHeight != field.LineHeight {
+					t.Fatalf("scale %v: line number style %+v, line height %v", scale, label.Style, label.LineHeight)
+				}
+				gutterHeight += cell.Height
 			}
 			count := woxcomponent.TextFieldVisualLineCount(source, window, field.Style, field.Width, field.RichRuns)
 			if gutterHeight != float32(count)*field.LineHeight || field.Height != gutterHeight+1 {

@@ -89,7 +89,7 @@ func (r *DoctorPlugin) diagnosticExportResult(ctx context.Context, report Doctor
 				},
 			},
 			{
-				Name: "i18n:plugin_doctor_save_json", Icon: icons.Get(icons.ActionOpenContainingFolder),
+				Name: "i18n:plugin_doctor_save_json", Icon: icons.Get(icons.ActionSave),
 				Action: func(ctx context.Context, _ plugin.ActionContext) {
 					dir := filepath.Join(util.GetLocation().GetWoxDataDirectory(), "diagnostics")
 					path, err := report.writeJSON(dir)

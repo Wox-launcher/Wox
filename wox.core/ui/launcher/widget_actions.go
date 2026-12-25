@@ -87,9 +87,13 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 			delete(descriptors, actionID)
 
 			id := "widget-" + c.Id + "-action-" + action.Id
+			icon := action.PanelIconName
+			if icon == "" {
+				icon = view.WidgetActionIcon(c.Snapshot.Media, action.Id)
+			}
 			entry := actionPanelEntry{
 				ID: id, Key: id, Name: action.Title, ToolbarTitle: action.ToolbarTitle, SearchAliases: action.SearchAliases,
-				Icon:   fromCoreImage(icons.Get(view.WidgetActionIcon(c.Snapshot.Media, action.Id))),
+				Icon:   fromCoreImage(icons.Get(icon)),
 				Source: actionPanelSourceWidget, WidgetInstanceID: c.Id, WidgetActionID: action.Id,
 				IsDefault: action.Id == primary, PanelHotkeys: itemHotkeys[action.Id],
 			}
@@ -117,7 +121,7 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 		}
 		entries = append(entries, entry)
 	}
-	add(widgetRefresh, "ui_refresh", icons.ControlRefresh, "")
+	add(widgetRefresh, "ui_refresh", icons.ActionUpdate, "")
 	if c.failed {
 		add(widgetShowError, "ui_widget_show_error", icons.ActionError, "")
 	}
@@ -131,17 +135,17 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 		}
 	}
 	if c.leftID != "" {
-		add(widgetMoveLeft, "ui_widget_left", icons.ControlArrowLeft, primaryHotkey("alt+left"))
+		add(widgetMoveLeft, "ui_widget_left", icons.ActionMoveLeft, primaryHotkey("alt+left"))
 	}
 	if c.rightID != "" {
-		add(widgetMoveRight, "ui_widget_right", icons.ControlArrowRight, primaryHotkey("alt+right"))
+		add(widgetMoveRight, "ui_widget_right", icons.ActionMoveRight, primaryHotkey("alt+right"))
 	}
 	if (c.leftID != "" || c.rightID != "") && c.rowRight-c.rowLeft < 1 && c.rowCardCount > 1 && c.rowCardCount < widget.CardsPerRow {
 		if c.Width > widget.MinWidth {
-			add(widgetShrink, "ui_widget_shrink", icons.ControlRemove, primaryHotkey("-"))
+			add(widgetShrink, "ui_widget_shrink", icons.ActionRemove, primaryHotkey("-"))
 		}
 		if c.Width < widget.MaxWidth(c.rowCardCount) {
-			add(widgetGrow, "ui_widget_grow", icons.ControlAdd, primaryHotkey("="))
+			add(widgetGrow, "ui_widget_grow", icons.ActionAdd, primaryHotkey("="))
 		}
 	}
 	add(widgetPinToDesktop, "ui_desktop_widget_pin", icons.ActionPin, "")
@@ -154,7 +158,7 @@ func (c widgetCard) actionPanelEntries(selectedItemID string) []actionPanelEntry
 			IsSystemAction: action.IsSystemAction, Source: actionPanelSourceWidget, WidgetInstanceID: c.Id, WidgetCommand: widgetConfigurePlugin,
 		})
 	}
-	add(widgetRemove, "ui_widget_remove_from_homepage", icons.ActionDelete, "")
+	add(widgetRemove, "ui_widget_remove_from_homepage", icons.ActionRemoveFromHomepage, "")
 	return entries
 }
 

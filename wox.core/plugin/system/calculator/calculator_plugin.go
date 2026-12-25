@@ -165,7 +165,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 			Actions: []plugin.QueryResultAction{
 				{
 					Name: "i18n:plugin_calculator_copy_result",
-					Icon: icons.Get(icons.ActionCopy),
+					Icon: icons.Get(icons.ActionCopyOriginal),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						c.histories = append(c.histories, CalculatorHistory{
 							Expression: query.Search,
@@ -214,7 +214,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 				Actions: []plugin.QueryResultAction{
 					{
 						Name: "i18n:plugin_calculator_copy_result",
-						Icon: icons.Get(icons.ActionCopy),
+						Icon: icons.Get(icons.ActionCopyOriginal),
 						Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 							clipboard.WriteText(result)
 						},
@@ -258,7 +258,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 					Actions: []plugin.QueryResultAction{
 						{
 							Name: "i18n:plugin_calculator_copy_result",
-							Icon: icons.Get(icons.ActionCopy),
+							Icon: icons.Get(icons.ActionCopyOriginal),
 							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 								clipboard.WriteText(h.Result)
 							},
@@ -273,7 +273,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 						},
 						{
 							Name:                   "i18n:plugin_calculator_recalculate",
-							Icon:                   icons.Get(icons.ActionRun),
+							Icon:                   icons.Get(icons.ActionUpdate),
 							PreventHideAfterAction: true,
 							Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 								c.api.ChangeQuery(ctx, common.PlainQuery{
@@ -334,7 +334,7 @@ func (c *CalculatorPlugin) RestoreQueryResult(ctx context.Context, request plugi
 		Actions: []plugin.QueryResultAction{
 			{
 				Name: "i18n:plugin_calculator_copy_result",
-				Icon: icons.Get(icons.ActionCopy),
+				Icon: icons.Get(icons.ActionCopyOriginal),
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					clipboard.WriteText(result)
 				},

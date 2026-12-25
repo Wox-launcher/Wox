@@ -63,7 +63,7 @@ func (m *MediaPlayerPlugin) GetWidgetSnapshots(ctx context.Context, option widge
 		target := mediaWidgetTarget(info)
 		action := func(command string) string {
 			id := command + "/" + target
-			s.Actions = append(s.Actions, widget.Action{Id: id, Title: "i18n:plugin_mediaplayer_" + command})
+			s.Actions = append(s.Actions, widget.Action{Id: id, Title: "i18n:plugin_mediaplayer_" + command, PanelIconName: mediaCommandActionIconName(command)})
 			return id
 		}
 		playPause := mediaControlPlay

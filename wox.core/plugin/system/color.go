@@ -268,11 +268,11 @@ func (c *ColorPlugin) buildColorActions(ctx context.Context, color parsedColor, 
 	}
 
 	return []plugin.QueryResultAction{
-		c.buildCopyAction("i18n:plugin_color_copy_hex", color.Hex, true),
-		c.buildCopyAction("i18n:plugin_color_copy_rgb", rgb, false),
-		c.buildCopyAction("i18n:plugin_color_copy_hsl", hsl, false),
-		c.buildCopyAction("i18n:plugin_color_copy_complement", complement, false),
-		c.buildCopyAction("i18n:plugin_color_copy_analogous", analogousLeft+" "+analogousRight, false),
+		c.buildCopyAction("i18n:plugin_color_copy_hex", icons.ActionCopy, color.Hex, true),
+		c.buildCopyAction("i18n:plugin_color_copy_rgb", icons.ActionCopyRGB, rgb, false),
+		c.buildCopyAction("i18n:plugin_color_copy_hsl", icons.ActionCopyHSL, hsl, false),
+		c.buildCopyAction("i18n:plugin_color_copy_complement", icons.ActionCopyComplement, complement, false),
+		c.buildCopyAction("i18n:plugin_color_copy_analogous", icons.ActionCopyAnalogous, analogousLeft+" "+analogousRight, false),
 		{
 			Name:                   favoriteActionName,
 			Icon:                   favoriteActionIcon,
@@ -316,10 +316,10 @@ func (c *ColorPlugin) buildColorActions(ctx context.Context, color parsedColor, 
 	}
 }
 
-func (c *ColorPlugin) buildCopyAction(name string, text string, isDefault bool) plugin.QueryResultAction {
+func (c *ColorPlugin) buildCopyAction(name, iconName, text string, isDefault bool) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name:      name,
-		Icon:      icons.Get(icons.ActionCopy),
+		Icon:      icons.Get(iconName),
 		IsDefault: isDefault,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if err := clipboard.WriteText(text); err != nil {

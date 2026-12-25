@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"wox/common/icons"
 	"wox/common/widget"
 	"wox/plugin"
 	"wox/plugin/system/shell/interactive"
@@ -41,11 +42,15 @@ func TestShellCommandsWidgetSnapshotsAndPrivacy(t *testing.T) {
 	require.Equal(t, "run/quick deploy", snap.Items[1].ActionId)
 	require.Equal(t, "query/greet", snap.Items[2].ActionId)
 
+	require.Equal(t, icons.ActionExecute, snap.Actions[0].PanelIconName)
+	require.Equal(t, icons.ActionEdit, snap.Actions[2].PanelIconName)
+
 	// Cached widget snapshots must not leak raw command scripts.
 	encoded, err := json.Marshal(snap)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "secret-token-build")
 	require.NotContains(t, string(encoded), "deploy-secret.sh")
+	require.NotContains(t, string(encoded), "PanelIconName")
 }
 
 func TestShellCommandsWidgetRunAndQueryActions(t *testing.T) {

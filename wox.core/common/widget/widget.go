@@ -73,6 +73,8 @@ type GetWidgetSnapshotsOption struct {
 type GetWidgetSnapshotsResult struct{ Snapshots []Snapshot }
 type Action struct {
 	Id, Title string
+	// In-process plugins can select a catalog glyph for the panel without changing card artwork or the SDK wire format.
+	PanelIconName string `json:"-"`
 	// ToolbarTitle is an optional short label for the footer. The action panel uses Title.
 	ToolbarTitle  string   `json:",omitempty"`
 	SearchAliases []string `json:",omitempty"`

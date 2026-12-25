@@ -319,8 +319,12 @@ func TestActionIconsUseSemanticSVGColors(t *testing.T) {
 			if !strings.Contains(icon.ImageData, `stroke="#EF4444"`) || strings.Contains(icon.ImageData, "var(--wox-theme-icon-color)") {
 				t.Fatal("exit must retain its fixed red stroke across appearances")
 			}
-		} else if !strings.Contains(icon.ImageData, "var(--wox-theme-icon-color)") {
-			t.Fatalf("action icon %q must use var(--wox-theme-icon-color)", name)
+		} else {
+			for _, attr := range []string{`viewBox="0 0 24 24"`, `fill="none"`, `stroke="var(--wox-theme-icon-color)"`, `stroke-width="1.8"`, `stroke-linecap="round"`, `stroke-linejoin="round"`} {
+				if !strings.Contains(icon.ImageData, attr) {
+					t.Errorf("action icon %q is missing %s", name, attr)
+				}
+			}
 		}
 		if err := renderCatalogSVG(icon.ImageData, 24, 24); err != nil {
 			t.Fatalf("render %s: %v", name, err)
@@ -333,12 +337,23 @@ func TestActionIconsUseSemanticSVGColors(t *testing.T) {
 // icons.Get, so the skill ships copies; this keeps them from drifting.
 var pluginCreatorActionAssets = map[string]string{
 	"execute.svg":                ActionExecute,
+	"execute-background.svg":     ActionExecuteBackground,
 	"copy.svg":                   ActionCopy,
 	"copy-path.svg":              ActionCopyPath,
 	"copy-name.svg":              ActionCopyName,
 	"copy-original.svg":          ActionCopyOriginal,
+	"copy-text.svg":              ActionCopyText,
+	"copy-image.svg":             ActionCopyImage,
+	"copy-expression.svg":        ActionCopyExpression,
+	"copy-rgb.svg":               ActionCopyRGB,
+	"copy-hsl.svg":               ActionCopyHSL,
+	"copy-complement.svg":        ActionCopyComplement,
+	"copy-analogous.svg":         ActionCopyAnalogous,
 	"open.svg":                   ActionOpen,
+	"jump.svg":                   ActionJump,
 	"open-containing-folder.svg": ActionOpenContainingFolder,
+	"browse.svg":                 ActionBrowse,
+	"context-menu.svg":           ActionContextMenu,
 	"popup.svg":                  ActionPopup,
 	"preview.svg":                ActionPreview,
 	"update.svg":                 ActionUpdate,
@@ -349,8 +364,16 @@ var pluginCreatorActionAssets = map[string]string{
 	"remove-from-homepage.svg":   ActionRemoveFromHomepage,
 	"delete.svg":                 ActionDelete,
 	"edit.svg":                   ActionEdit,
+	"save.svg":                   ActionSave,
 	"paste.svg":                  ActionPaste,
 	"add.svg":                    ActionAdd,
+	"terminal.svg":               ActionTerminal,
+	"code.svg":                   ActionCode,
+	"mark-unread.svg":            ActionMarkUnread,
+	"move-left.svg":              ActionMoveLeft,
+	"move-right.svg":             ActionMoveRight,
+	"switch.svg":                 ActionSwitch,
+	"remove.svg":                 ActionRemove,
 	"search.svg":                 ActionSearch,
 	"settings.svg":               ActionSettings,
 }

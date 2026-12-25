@@ -297,7 +297,7 @@ func (p *ScreenshotPlugin) newScreenshotResult() plugin.QueryResult {
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:      "i18n:plugin_screenshot_capture_action",
-				Icon:      icons.Get(icons.ActionRun),
+				Icon:      icons.Get(icons.ActionExecute),
 				IsDefault: true,
 				// A launcher result dismisses its window before capture. The user may reopen it during export.
 				PreventHideAfterAction: true,

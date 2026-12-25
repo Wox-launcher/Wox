@@ -607,7 +607,7 @@ func (e *EmojiPlugin) buildEmojiActions(ctx context.Context, query plugin.Query,
 
 	actions = append(actions, plugin.QueryResultAction{
 		Name: "i18n:plugin_emoji_copy_large",
-		Icon: icons.Get(icons.ActionCopy),
+		Icon: icons.Get(icons.ActionCopyImage),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			img, err := emojiimage.Render(emoji, 200)
 			if err != nil {
@@ -665,7 +665,7 @@ func (e *EmojiPlugin) buildEmojiActions(ctx context.Context, query plugin.Query,
 	if isFrequentlyUsed {
 		actions = append(actions, plugin.QueryResultAction{
 			Name:                   "i18n:plugin_emoji_remove_frequently_used",
-			Icon:                   icons.Get(icons.ActionDelete),
+			Icon:                   icons.Get(icons.ActionRemove),
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				e.removeUsage(ctx, emoji)

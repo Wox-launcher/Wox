@@ -63,7 +63,7 @@ func doctorToolbarMessage(checks []DoctorCheckResult, trigger string) (common.Sy
 			Id: doctorToolbarMessageID, Title: title, Icon: icons.Get(icons.StatusWarning),
 			Priority: common.SystemToolbarPriorityFallback, EmptyQueryFallback: true,
 			Actions: []common.SystemToolbarAction{{
-				Id: "open-doctor", Name: "i18n:plugin_doctor_handle", Icon: icons.Get(icons.PluginDoctor),
+				Id: "open-doctor", Name: "i18n:plugin_doctor_handle", Icon: icons.Get(icons.ActionOpen),
 				QueryText: trigger + " ",
 			}},
 		}, true

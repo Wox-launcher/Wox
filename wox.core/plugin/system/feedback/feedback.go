@@ -197,7 +197,7 @@ func (p *FeedbackPlugin) buildBugResult() plugin.QueryResult {
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:      "i18n:plugin_feedback_bug_title",
-				Icon:      icons.Get(icons.ActionOpen),
+				Icon:      icons.Get(icons.ActionFeedback),
 				IsDefault: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					p.exportDiagnostics(ctx, nil)
@@ -219,7 +219,7 @@ func (p *FeedbackPlugin) buildFeatureResult() plugin.QueryResult {
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:      "i18n:plugin_feedback_feature_title",
-				Icon:      icons.Get(icons.ActionOpen),
+				Icon:      icons.Get(icons.ActionFeedback),
 				IsDefault: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					p.openFeatureRequest(ctx)
@@ -308,7 +308,7 @@ func (p *FeedbackPlugin) buildCrashIncidentActions(incident supervisor.CrashInci
 	return []plugin.QueryResultAction{
 		{
 			Name:                   "i18n:plugin_feedback_action_package_issue",
-			Icon:                   icons.Get(icons.ActionOpenContainingFolder),
+			Icon:                   icons.Get(icons.ActionFeedback),
 			IsDefault:              true,
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {

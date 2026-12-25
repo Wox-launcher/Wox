@@ -98,10 +98,14 @@ func (r *DoctorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 			icon = icons.Get(icons.ActionStar)
 		}
 
+		actionIcon := check.ActionIconName
+		if actionIcon == "" {
+			actionIcon = icons.ActionOpen
+		}
 		actions := []plugin.QueryResultAction{
 			{
 				Name:                   check.ActionName,
-				Icon:                   icons.Get(icons.ActionRun),
+				Icon:                   icons.Get(actionIcon),
 				PreventHideAfterAction: check.PreventHideAfterAction,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 					if check.Action != nil {

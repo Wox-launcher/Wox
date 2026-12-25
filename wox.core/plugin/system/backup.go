@@ -126,6 +126,7 @@ func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) plugin.Q
 				},
 				{
 					Name: "i18n:plugin_backup_open_backup_folder",
+					Icon: icons.Get(icons.ActionOpenContainingFolder),
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						openErr := shell.Open(backup.Path)
 						if openErr != nil {

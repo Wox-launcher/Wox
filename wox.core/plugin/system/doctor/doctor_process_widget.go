@@ -426,9 +426,10 @@ func buildDoctorProcessSummarySnapshot(ctx context.Context, request widget.Reque
 
 func openDoctorProcessesWidgetAction() widget.Action {
 	return widget.Action{
-		Id:           string(doctorProcessActionOpenProcesses),
-		Title:        "i18n:plugin_doctor_widget_action_open_processes",
-		ToolbarTitle: "i18n:ui_runtime_processes_section",
+		Id:            string(doctorProcessActionOpenProcesses),
+		PanelIconName: icons.ActionOpen,
+		Title:         "i18n:plugin_doctor_widget_action_open_processes",
+		ToolbarTitle:  "i18n:ui_runtime_processes_section",
 	}
 }
 
@@ -440,9 +441,10 @@ func buildDoctorProcessItemActions(ctx context.Context, item doctorPluginProcess
 	if nameEn == "" {
 		nameEn = item.name
 	}
-	makeAction := func(kind doctorProcessActionKind, titleKey, toolbarKey string) widget.Action {
+	makeAction := func(kind doctorProcessActionKind, iconName, titleKey, toolbarKey string) widget.Action {
 		return widget.Action{
 			Id:            string(kind) + "/" + item.pluginID,
+			PanelIconName: iconName,
 			Title:         fmt.Sprintf(i18nMgr.TranslateWox(ctx, titleKey), item.name),
 			ToolbarTitle:  "i18n:" + toolbarKey,
 			SearchAliases: []string{fmt.Sprintf(i18nMgr.TranslateWoxEnUs(ctx, titleKey), nameEn)},
@@ -450,19 +452,19 @@ func buildDoctorProcessItemActions(ctx context.Context, item doctorPluginProcess
 	}
 
 	actions := []widget.Action{
-		makeAction(doctorProcessActionOpenSettings, "plugin_sys_open_plugin_settings", "plugin_doctor_widget_action_open_plugin_settings"),
+		makeAction(doctorProcessActionOpenSettings, icons.ActionSettings, "plugin_sys_open_plugin_settings", "plugin_doctor_widget_action_open_plugin_settings"),
 	}
 	if item.disabled {
 		return actions
 	}
 	if item.snapshot.IsRunning() {
-		actions = append(actions, makeAction(doctorProcessActionStop, "plugin_doctor_widget_action_stop_plugin", "ui_plugin_process_stop"))
+		actions = append(actions, makeAction(doctorProcessActionStop, icons.ActionTerminate, "plugin_doctor_widget_action_stop_plugin", "ui_plugin_process_stop"))
 	}
 	if !offline || item.sandboxed {
-		actions = append(actions, makeAction(doctorProcessActionRestart, "plugin_doctor_widget_action_restart_plugin", "ui_plugin_process_restart"))
+		actions = append(actions, makeAction(doctorProcessActionRestart, icons.ActionUpdate, "plugin_doctor_widget_action_restart_plugin", "ui_plugin_process_restart"))
 	}
 	if item.snapshot.Policy.Background || item.snapshot.Policy.Scheduled {
-		actions = append(actions, makeAction(doctorProcessActionOnDemand, "plugin_doctor_widget_action_on_demand_plugin", "ui_plugin_process_on_demand"))
+		actions = append(actions, makeAction(doctorProcessActionOnDemand, icons.ActionExecute, "plugin_doctor_widget_action_on_demand_plugin", "ui_plugin_process_on_demand"))
 	}
 	return actions
 }

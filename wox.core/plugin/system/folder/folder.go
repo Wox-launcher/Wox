@@ -170,7 +170,7 @@ func (p *FolderPlugin) browsePathTool(ctx context.Context, option plugin.InvokeP
 func BrowsePathAction(api plugin.API, path string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name:                   "i18n:plugin_folder_browse_here",
-		Icon:                   icons.Get(icons.ActionOpen),
+		Icon:                   icons.Get(icons.ActionBrowse),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, _ plugin.ActionContext) {
 			plugin.InvokePluginToolAndNotify(ctx, api, plugin.InvokePluginToolOption{
@@ -544,7 +544,7 @@ func (p *FolderPlugin) buildBrowseAction(path string, isDir bool) plugin.QueryRe
 	return plugin.QueryResultAction{
 		Id:                     id,
 		Name:                   name,
-		Icon:                   icons.Get(icons.ActionOpen),
+		Icon:                   icons.Get(icons.ActionBrowse),
 		Hotkey:                 "shift+enter",
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
@@ -600,15 +600,15 @@ func folderCopyName(name string, path string) string {
 // buildToggleHiddenFilesAction flips hidden-child visibility and refreshes the current folder query.
 func (p *FolderPlugin) buildToggleHiddenFilesAction() plugin.QueryResultAction {
 	showHiddenFiles := p.showHiddenFiles.Load()
-	actionName := "i18n:plugin_folder_show_hidden_files"
+	actionName, actionIcon := "i18n:plugin_folder_show_hidden_files", icons.ActionPreview
 	if showHiddenFiles {
-		actionName = "i18n:plugin_folder_hide_hidden_files"
+		actionName, actionIcon = "i18n:plugin_folder_hide_hidden_files", icons.ActionHide
 	}
 
 	return plugin.QueryResultAction{
 		Id:                     folderToggleHiddenFilesActionID,
 		Name:                   actionName,
-		Icon:                   icons.Get(icons.ActionHide),
+		Icon:                   icons.Get(actionIcon),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			p.showHiddenFiles.Store(!showHiddenFiles)

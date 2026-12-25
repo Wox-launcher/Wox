@@ -303,7 +303,7 @@ func (p *UpdatePlugin) buildSwitchReleaseChannelAction(ctx context.Context, auto
 	return plugin.QueryResultAction{
 		Id:                     fmt.Sprintf("switch_to_%s_channel", targetChannel),
 		Name:                   p.switchReleaseChannelActionName(ctx, targetChannel, updateChannelLatestVersion(channelVersions, targetChannel)),
-		Icon:                   icons.Get(icons.ActionStar),
+		Icon:                   icons.Get(icons.ActionSwitch),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if network.IsOffline() {

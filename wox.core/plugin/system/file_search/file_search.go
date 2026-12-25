@@ -1471,7 +1471,7 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 	actions := []plugin.QueryResultAction{
 		{
 			Name: "i18n:plugin_file_open",
-			Icon: icons.Get(icons.ActionPreview),
+			Icon: icons.Get(icons.ActionOpen),
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 				if err := shell.Open(item.Path); err != nil {
 					c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to open file search result: pathKind=%s err=%s", diagnostic.PathKind(item.Path), diagnostic.ErrorKind(err)))
@@ -1495,7 +1495,7 @@ func (c *FileSearchPlugin) buildFileSearchResultActions(ctx context.Context, ite
 	}
 	actions = append(actions, plugin.QueryResultAction{
 		Name:                   browseName,
-		Icon:                   icons.Get(icons.ActionOpen),
+		Icon:                   icons.Get(icons.ActionBrowse),
 		Hotkey:                 "shift+enter",
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
@@ -1631,7 +1631,7 @@ func fileSearchCopyName(item filesearch.SearchResult) string {
 func (c *FileSearchPlugin) buildIndexFilesAction() plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name:                   "i18n:plugin_file_index_files",
-		Icon:                   icons.Get(icons.ActionRun),
+		Icon:                   icons.Get(icons.ActionExecute),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.indexFilesFromScratch(ctx)
@@ -1643,7 +1643,7 @@ func (c *FileSearchPlugin) buildIndexFilesAction() plugin.QueryResultAction {
 func (c *FileSearchPlugin) buildRebuildContentIndexAction() plugin.QueryResultAction {
 	return plugin.QueryResultAction{
 		Name:                   "i18n:plugin_file_rebuild_content_index",
-		Icon:                   icons.Get(icons.ActionRun),
+		Icon:                   icons.Get(icons.ActionUpdate),
 		PreventHideAfterAction: true,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.rebuildContentIndex(ctx)

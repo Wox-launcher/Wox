@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"wox/common/icons"
 	"wox/common/widget"
 	"wox/i18n"
 	"wox/plugin"
@@ -30,6 +31,7 @@ func (c *ClipboardPlugin) GetWidgetSnapshots(ctx context.Context, option widget.
 		s.Items = append(s.Items, widget.Item{Id: favorite.ID, Title: title, ActionId: action})
 		s.Actions = append(s.Actions, widget.Action{
 			Id:            action,
+			PanelIconName: icons.ActionCopy,
 			Title:         fmt.Sprintf(c.api.GetTranslation(ctx, "plugin_clipboard_widget_copy"), title),
 			ToolbarTitle:  "i18n:plugin_clipboard_copy",
 			SearchAliases: []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWoxEnUs(ctx, "plugin_clipboard_widget_copy"), title)},

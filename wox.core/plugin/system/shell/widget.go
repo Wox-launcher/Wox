@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"wox/common"
+	"wox/common/icons"
 	"wox/common/widget"
 	"wox/i18n"
 	"wox/plugin"
@@ -54,12 +55,14 @@ func (s *ShellPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetW
 			snapshot.Actions = append(snapshot.Actions,
 				widget.Action{
 					Id:            openAction,
+					PanelIconName: icons.ActionPreview,
 					Title:         fmt.Sprintf(s.translateWidget(ctx, "plugin_shell_widget_open"), title),
 					ToolbarTitle:  "i18n:plugin_shell_view_output",
 					SearchAliases: []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWoxEnUs(ctx, "plugin_shell_widget_open"), title)},
 				},
 				widget.Action{
 					Id:            stopAction,
+					PanelIconName: icons.ActionTerminate,
 					Title:         fmt.Sprintf(s.translateWidget(ctx, "plugin_shell_widget_stop"), title),
 					ToolbarTitle:  "i18n:plugin_shell_stop",
 					SearchAliases: []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWoxEnUs(ctx, "plugin_shell_widget_stop"), title)},
@@ -75,6 +78,7 @@ func (s *ShellPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetW
 			}
 			snapshot.Actions = append(snapshot.Actions, widget.Action{
 				Id:            queryAction,
+				PanelIconName: icons.ActionEdit,
 				Title:         fmt.Sprintf(s.translateWidget(ctx, "plugin_shell_widget_input"), title),
 				ToolbarTitle:  "i18n:plugin_shell_execute",
 				SearchAliases: []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWoxEnUs(ctx, "plugin_shell_widget_input"), title)},
@@ -93,6 +97,7 @@ func (s *ShellPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetW
 			}
 			snapshot.Actions = append(snapshot.Actions, widget.Action{
 				Id:            runAction,
+				PanelIconName: icons.ActionExecute,
 				Title:         fmt.Sprintf(s.translateWidget(ctx, "plugin_shell_widget_run"), title),
 				ToolbarTitle:  "i18n:plugin_shell_execute",
 				SearchAliases: []string{fmt.Sprintf(i18n.GetI18nManager().TranslateWoxEnUs(ctx, "plugin_shell_widget_run"), title)},

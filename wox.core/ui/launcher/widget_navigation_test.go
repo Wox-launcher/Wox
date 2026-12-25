@@ -1036,7 +1036,7 @@ func TestWidgetCardAvailableLayoutActions(t *testing.T) {
 
 // A missing item action leaves its digit unused. On a one-item last page Enter and the panel use that item's ordered commands.
 func TestWidgetMetricActionPositions(t *testing.T) {
-	s := &widgetmodel.Snapshot{InstanceId: "cpu", CardActionIds: []string{"all"}, Actions: []widgetmodel.Action{{Id: "all", Title: "Overview"}, {Id: "open", Title: "Open"}, {Id: "copy", Title: "Copy"}}, Stats: []widgetmodel.Metric{{Label: "Read only"}, {Id: "two", Label: "Two", ActionIds: []string{"copy"}}, {Id: "three", Label: "Three", ActionIds: []string{"open", "copy"}}}}
+	s := &widgetmodel.Snapshot{InstanceId: "cpu", CardActionIds: []string{"all"}, Actions: []widgetmodel.Action{{Id: "all", Title: "Overview"}, {Id: "open", Title: "Open", PanelIconName: icons.ActionOpen}, {Id: "copy", Title: "Copy", PanelIconName: icons.ActionCopy}}, Stats: []widgetmodel.Metric{{Label: "Read only"}, {Id: "two", Label: "Two", ActionIds: []string{"copy"}}, {Id: "three", Label: "Three", ActionIds: []string{"open", "copy"}}}}
 	app := bindTestApp(&App{isPrimary: true, visible: true, show: showAppParams{StartPage: setting.StartPageHomepage}})
 	c := widgetCard{Instance: widgetmodel.Instance{Id: "cpu", Width: 6, Snapshot: s}, declaration: widgetmodel.Declaration{Template: widgetmodel.Stats}, pages: widgetview.Paginate(widgetmodel.Stats, s, 6, 0)}
 	app.widgets.cards = []widgetCard{c}
@@ -1052,6 +1052,9 @@ func TestWidgetMetricActionPositions(t *testing.T) {
 	require.Equal(t, "open", entries[0].WidgetActionID)
 	require.Equal(t, "copy", entries[1].WidgetActionID)
 	require.Equal(t, "all", entries[2].WidgetActionID)
+	require.Equal(t, fromCoreImage(icons.Get(icons.ActionOpen)), entries[0].Icon)
+	require.Equal(t, fromCoreImage(icons.Get(icons.ActionCopy)), entries[1].Icon)
+	require.Equal(t, fromCoreImage(icons.Get(icons.ActionExecute)), entries[2].Icon)
 }
 
 // The wheel, page gestures and keyboard share the same logical bounds after a display or density change.

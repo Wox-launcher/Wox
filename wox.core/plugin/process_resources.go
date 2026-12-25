@@ -625,7 +625,7 @@ func (i *Instance) processAlert(ctx context.Context, message string) {
 		if message == "ui_plugin_process_crash_loop" {
 			primary = "restart"
 		}
-		for _, option := range []struct{ key, icon string }{{"stop", icons.ControlStop}, {"restart", icons.ControlRefresh}, {"on_demand", icons.ActionExecute}} {
+		for _, option := range []struct{ key, icon string }{{"stop", icons.ActionTerminate}, {"restart", icons.ActionUpdate}, {"on_demand", icons.ActionExecute}} {
 			action := common.SystemToolbarAction{ShowInToolbar: option.key == primary, Id: option.key, Name: tr("ui_plugin_process_" + option.key), Icon: icons.Get(option.icon), Execute: func(c context.Context) {
 				if m.GetPluginInstanceById(id) != i {
 					return

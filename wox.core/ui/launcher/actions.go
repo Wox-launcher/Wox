@@ -106,35 +106,35 @@ func webViewLocalActionPanelEntries(results []queryResult, selected int, goos st
 	entries := []actionPanelEntry{
 		{
 			Key: "local:webview:reload", ID: localActionWebViewReloadID, Name: "i18n:ui_action_webview_refresh",
-			Icon: settingControlIconSource("refresh"), Hotkey: primaryHotkey("r"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionUpdate)), Hotkey: primaryHotkey("r"), Source: actionPanelSourceLocal,
 		},
 		{
 			Key: "local:webview:go-back", ID: localActionWebViewGoBackID, Name: "i18n:ui_action_webview_go_back",
-			Icon: settingControlIconSource("arrow-left"), Hotkey: primaryHotkey("["), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionMoveLeft)), Hotkey: primaryHotkey("["), Source: actionPanelSourceLocal,
 		},
 		{
 			Key: "local:webview:go-forward", ID: localActionWebViewGoForwardID, Name: "i18n:ui_action_webview_go_forward",
-			Icon: settingControlIconSource("arrow-right"), Hotkey: primaryHotkey("]"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionMoveRight)), Hotkey: primaryHotkey("]"), Source: actionPanelSourceLocal,
 		},
 		{
 			Key: "local:webview:open-in-browser", ID: localActionWebViewOpenInBrowserID, Name: "i18n:ui_action_webview_open_in_browser",
-			Icon: settingControlIconSource("external"), Hotkey: primaryHotkey("o"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionOpen)), Hotkey: primaryHotkey("o"), Source: actionPanelSourceLocal,
 		},
 	}
 	if hidePage {
 		entries = append(entries, actionPanelEntry{
 			Key: "local:webview:hide-page", ID: localActionWebViewHidePageID, Name: "i18n:ui_action_webview_hide_page",
-			Icon: settingControlIconSource("window-minimize"), Hotkey: primaryHotkey("h"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionHide)), Hotkey: primaryHotkey("h"), Source: actionPanelSourceLocal,
 		})
 	}
 	return append(entries,
 		actionPanelEntry{
 			Key: "local:webview:close-page", ID: localActionWebViewClosePageID, Name: "i18n:ui_action_webview_close_page",
-			Icon: settingControlIconSource("close"), Hotkey: primaryHotkey("w"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionTerminate)), Hotkey: primaryHotkey("w"), Source: actionPanelSourceLocal,
 		},
 		actionPanelEntry{
 			Key: "local:webview:open-dev-tools", ID: localActionWebViewOpenDevToolsID, Name: "i18n:ui_action_webview_open_inspector",
-			Icon: settingControlIconSource("build"), Source: actionPanelSourceLocal,
+			Icon: fromCoreImage(icons.Get(icons.ActionCode)), Source: actionPanelSourceLocal,
 		},
 	)
 }
@@ -236,7 +236,7 @@ func (a *App) queryFormPrimaryAction(kind plugin.WoxPreviewType) actionPanelEntr
 		primary.Disabled = !form.validation.canSave()
 	}
 	primary.Name = "i18n:plugin_query_requirement_settings_save"
-	primary.Icon = fromCoreImage(icons.Get(icons.ControlSave))
+	primary.Icon = fromCoreImage(icons.Get(icons.ActionSave))
 	if saving {
 		primary.Name, primary.Hotkey, primary.Disabled = "i18n:ui_saving", "", true
 	}

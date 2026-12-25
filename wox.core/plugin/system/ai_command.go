@@ -663,7 +663,7 @@ func (c *Plugin) buildAICommandActions(command commandSetting, conversations []c
 	actions := []plugin.QueryResultAction{
 		{
 			Name:                   "i18n:plugin_ai_command_run",
-			Icon:                   icons.Get(icons.ActionRun),
+			Icon:                   icons.Get(icons.ActionExecute),
 			IsDefault:              defaultAction == aiCommandDefaultActionRun,
 			PreventHideAfterAction: true,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {

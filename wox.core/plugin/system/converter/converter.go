@@ -268,9 +268,13 @@ func (c *Converter) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 	presentation := c.catalog.Format(evaluation, engine.FormatOptions{DecimalSeparator: options.DecimalSeparator, ThousandsSeparator: options.ThousandsSeparator, Translate: func(key string) string { return c.api.GetTranslation(ctx, key) }})
 	actions := []plugin.QueryResultAction{}
-	for _, item := range []struct{ key, text string }{{"plugin_converter_copy_result", presentation.Formatted}, {"plugin_converter_copy_raw", presentation.Raw}, {"plugin_converter_copy_question_answer", presentation.Expression + " = " + presentation.Formatted}} {
+	for _, item := range []struct{ key, text, icon string }{
+		{"plugin_converter_copy_result", presentation.Formatted, icons.ActionCopy},
+		{"plugin_converter_copy_raw", presentation.Raw, icons.ActionCopyOriginal},
+		{"plugin_converter_copy_question_answer", presentation.Expression + " = " + presentation.Formatted, icons.ActionCopyExpression},
+	} {
 		text := item.text
-		actions = append(actions, plugin.QueryResultAction{Name: "i18n:" + item.key, Icon: icons.Get(icons.ActionCopy), Action: func(context.Context, plugin.ActionContext) { clipboard.WriteText(text) }})
+		actions = append(actions, plugin.QueryResultAction{Name: "i18n:" + item.key, Icon: icons.Get(item.icon), Action: func(context.Context, plugin.ActionContext) { clipboard.WriteText(text) }})
 	}
 	return plugin.QueryResponse{AutoRecordQueryHistory: true, Results: []plugin.QueryResult{{
 		Title:       presentation.Formatted,
@@ -294,7 +298,7 @@ func (c *Converter) buildCryptoConsentResult() plugin.QueryResult {
 			{
 				Id:                     cryptoConsentActionID,
 				Name:                   "i18n:plugin_converter_crypto_consent_allow",
-				Icon:                   icons.Get(icons.ActionRun),
+				Icon:                   icons.Get(icons.ActionCorrect),
 				IsDefault:              true,
 				PreventHideAfterAction: true,
 				Action: func(actionCtx context.Context, actionContext plugin.ActionContext) {

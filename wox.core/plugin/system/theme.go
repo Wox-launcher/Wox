@@ -112,7 +112,7 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 				Actions: []plugin.QueryResultAction{
 					{
 						Name:                   changeThemeText,
-						Icon:                   icons.Get(icons.ActionRun),
+						Icon:                   icons.Get(icons.ActionCorrect),
 						PreventHideAfterAction: true,
 						Action:                 changeThemeByID(uiManager, theme.ThemeId),
 					},
@@ -239,7 +239,7 @@ func (c *ThemePlugin) RestoreQueryResult(ctx context.Context, request plugin.Res
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   changeThemeText,
-				Icon:                   icons.Get(icons.ActionRun),
+				Icon:                   icons.Get(icons.ActionCorrect),
 				PreventHideAfterAction: true,
 				Action:                 changeThemeByID(uiManager, themeID),
 			},
