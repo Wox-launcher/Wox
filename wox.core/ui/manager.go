@@ -2514,7 +2514,7 @@ func (m *Manager) ChangeUserDataDirectory(ctx context.Context, newDirectory stri
 	}
 
 	// Skip if old and new directories are the same
-	if oldDirectory == newDirectory {
+	if oldDirectory != "" && newDirectory != "" && filepath.Clean(oldDirectory) == filepath.Clean(newDirectory) {
 		logger.Info(ctx, "New directory is the same as current directory, skipping")
 		return nil
 	}
@@ -2524,7 +2524,15 @@ func (m *Manager) ChangeUserDataDirectory(ctx context.Context, newDirectory stri
 	if expandErr != nil {
 		return fmt.Errorf("failed to expand directory path: %w", expandErr)
 	}
+	if expandedDir != "" {
+		expandedDir = filepath.Clean(expandedDir)
+	}
 	newDirectory = expandedDir
+
+	if oldDirectory != "" && newDirectory != "" && filepath.Clean(oldDirectory) == newDirectory {
+		logger.Info(ctx, "New directory is the same as current directory, skipping")
+		return nil
+	}
 
 	if privacy.IsEnabled() {
 		if err := privacy.ValidateUserDataDirectory(newDirectory); err != nil {

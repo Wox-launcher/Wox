@@ -2,7 +2,6 @@ package util
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestPluginCacheDirectoryUsesPluginID(t *testing.T) {
 	pluginID := "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63"
 	folder, err := GetLocation().GetPluginCacheDirectory(pluginID)
 	require.NoError(t, err)
-	assert.Equal(t, path.Join(GetLocation().GetCacheDirectory(), "plugins", pluginID), folder)
+	assert.Equal(t, filepath.Join(GetLocation().GetCacheDirectory(), "plugins", pluginID), folder)
 }
 
 func TestEnsurePluginCacheDirectoryCreatesFolder(t *testing.T) {
@@ -42,7 +41,7 @@ func TestRemovePluginCacheDirectoryDeletesFolder(t *testing.T) {
 
 	folder, err := GetLocation().EnsurePluginCacheDirectory("to-remove")
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path.Join(folder, "download.gif"), []byte("gif"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "download.gif"), []byte("gif"), 0644))
 
 	require.NoError(t, GetLocation().RemovePluginCacheDirectory("to-remove"))
 	_, statErr := os.Stat(folder)
@@ -67,17 +66,19 @@ func TestLocationCachesDerivedPathsAcrossInitAndUpdate(t *testing.T) {
 	initPluginCacheTestLocation(t)
 
 	loc := GetLocation()
-	assert.Equal(t, path.Join(loc.GetWoxDataDirectory(), "log"), loc.GetLogDirectory())
-	assert.Equal(t, path.Join(loc.GetWoxDataDirectory(), "cache"), loc.GetCacheDirectory())
-	assert.Equal(t, path.Join(loc.GetCacheDirectory(), "plugins"), loc.GetPluginCacheRootDirectory())
-	assert.Equal(t, path.Join(loc.GetCacheDirectory(), "images"), loc.GetImageCacheDirectory())
-	assert.Equal(t, path.Join(loc.GetUserDataDirectory(), "plugins"), loc.GetPluginDirectory())
-	assert.Equal(t, path.Join(loc.GetUserDataDirectory(), "themes"), loc.GetThemeDirectory())
-	assert.Equal(t, path.Join(loc.GetUserDataDirectory(), "settings"), loc.GetPluginSettingDirectory())
+	assert.Equal(t, filepath.Join(loc.GetWoxDataDirectory(), "log"), loc.GetLogDirectory())
+	assert.Equal(t, filepath.Join(loc.GetWoxDataDirectory(), "cache"), loc.GetCacheDirectory())
+	assert.Equal(t, filepath.Join(loc.GetCacheDirectory(), "plugins"), loc.GetPluginCacheRootDirectory())
+	assert.Equal(t, filepath.Join(loc.GetCacheDirectory(), "images"), loc.GetImageCacheDirectory())
+	assert.Equal(t, filepath.Join(loc.GetUserDataDirectory(), "plugins"), loc.GetPluginDirectory())
+	assert.Equal(t, filepath.Join(loc.GetUserDataDirectory(), "themes"), loc.GetThemeDirectory())
+	assert.Equal(t, filepath.Join(loc.GetUserDataDirectory(), "settings"), loc.GetPluginSettingDirectory())
 
 	newUserDir := filepath.Join(t.TempDir(), "custom-user")
-	loc.UpdateUserDataDirectory(newUserDir)
-	assert.Equal(t, path.Join(newUserDir, "plugins"), loc.GetPluginDirectory())
-	assert.Equal(t, path.Join(newUserDir, "themes"), loc.GetThemeDirectory())
-	assert.Equal(t, path.Join(newUserDir, "settings"), loc.GetPluginSettingDirectory())
+	loc.UpdateUserDataDirectory(filepath.ToSlash(newUserDir) + "/sub")
+	expectedUserDir := filepath.Join(newUserDir, "sub")
+	assert.Equal(t, expectedUserDir, loc.GetUserDataDirectory())
+	assert.Equal(t, filepath.Join(expectedUserDir, "plugins"), loc.GetPluginDirectory())
+	assert.Equal(t, filepath.Join(expectedUserDir, "themes"), loc.GetThemeDirectory())
+	assert.Equal(t, filepath.Join(expectedUserDir, "settings"), loc.GetPluginSettingDirectory())
 }

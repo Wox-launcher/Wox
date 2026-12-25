@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -46,7 +45,7 @@ type Location struct {
 	// portableUserData is true when this launch reads user data from a wox-user directory beside the executable.
 	portableUserData bool
 
-	// Cached derived directories avoid repeated path.Join allocations on query/icon hot paths.
+	// Cached derived directories avoid repeated filepath.Join allocations on query/icon hot paths.
 	logDirectory             string
 	cacheDirectory           string
 	pluginCacheRootDirectory string
@@ -75,7 +74,7 @@ func GetLocation() *Location {
 // ResolveWoxDataDirectory returns the Wox data directory without creating files or directories.
 func ResolveWoxDataDirectory() (string, error) {
 	if override := GetTestWoxDataDirectoryOverride(); override != "" {
-		return override, nil
+		return filepath.Clean(override), nil
 	}
 	dirname, err := os.UserHomeDir()
 	if err != nil {
@@ -105,11 +104,11 @@ func (l *Location) Init() error {
 		return directoryErr
 	}
 
-	l.userDataDirectoryShortcutPath = path.Join(l.woxDataDirectory, ".userdata.location")
+	l.userDataDirectoryShortcutPath = filepath.Join(l.woxDataDirectory, ".userdata.location")
 	l.portableUserData = false
 	userDataDirectoryOverride := GetTestUserDataDirectoryOverride()
 	if userDataDirectoryOverride != "" {
-		l.userDataDirectory = userDataDirectoryOverride
+		l.userDataDirectory = filepath.Clean(userDataDirectoryOverride)
 	} else if portableDir, ok := portableUserDataDirectory(); ok {
 		// Leave .userdata.location untouched. Writing the portable path there would retarget
 		// a normal install that shares this machine data directory.
@@ -125,7 +124,7 @@ func (l *Location) Init() error {
 			defer file.Close()
 
 			// write data directory path to file
-			_, writeErr := file.WriteString(path.Join(l.woxDataDirectory, "wox-user"))
+			_, writeErr := file.WriteString(filepath.Join(l.woxDataDirectory, "wox-user"))
 			if writeErr != nil {
 				return fmt.Errorf("failed to write user data directory path to shortcut file: %w", writeErr)
 			}
@@ -136,8 +135,11 @@ func (l *Location) Init() error {
 		if readFileErr != nil {
 			return fmt.Errorf("failed to read shortcut file: %w", readFileErr)
 		}
-		userDataDirectory, _ := ExpandHomeDir(string(readFile))
-		userDataDirectory = strings.ReplaceAll(userDataDirectory, "\n", "")
+		rawUserDataDir := strings.NewReplacer("\r", "", "\n", "").Replace(string(readFile))
+		userDataDirectory, _ := ExpandHomeDir(rawUserDataDir)
+		if userDataDirectory != "" {
+			userDataDirectory = filepath.Clean(userDataDirectory)
+		}
 		l.userDataDirectory = userDataDirectory
 	}
 	l.refreshDerivedPaths()
@@ -225,10 +227,10 @@ func (l *Location) EnsureDirectoryExist(directory string) error {
 
 func (l *Location) refreshDerivedPaths() {
 	if l.woxDataDirectory != "" {
-		l.logDirectory = path.Join(l.woxDataDirectory, "log")
-		l.cacheDirectory = path.Join(l.woxDataDirectory, "cache")
-		l.pluginCacheRootDirectory = path.Join(l.cacheDirectory, "plugins")
-		l.imageCacheDirectory = path.Join(l.cacheDirectory, "images")
+		l.logDirectory = filepath.Join(l.woxDataDirectory, "log")
+		l.cacheDirectory = filepath.Join(l.woxDataDirectory, "cache")
+		l.pluginCacheRootDirectory = filepath.Join(l.cacheDirectory, "plugins")
+		l.imageCacheDirectory = filepath.Join(l.cacheDirectory, "images")
 	} else {
 		l.logDirectory = ""
 		l.cacheDirectory = ""
@@ -236,9 +238,9 @@ func (l *Location) refreshDerivedPaths() {
 		l.imageCacheDirectory = ""
 	}
 	if l.userDataDirectory != "" {
-		l.pluginDirectory = path.Join(l.userDataDirectory, "plugins")
-		l.themeDirectory = path.Join(l.userDataDirectory, "themes")
-		l.pluginSettingDirectory = path.Join(l.userDataDirectory, "settings")
+		l.pluginDirectory = filepath.Join(l.userDataDirectory, "plugins")
+		l.themeDirectory = filepath.Join(l.userDataDirectory, "themes")
+		l.pluginSettingDirectory = filepath.Join(l.userDataDirectory, "settings")
 	} else {
 		l.pluginDirectory = ""
 		l.themeDirectory = ""
@@ -250,7 +252,7 @@ func (l *Location) GetLogDirectory() string {
 	if l.logDirectory != "" {
 		return l.logDirectory
 	}
-	return path.Join(l.woxDataDirectory, "log")
+	return filepath.Join(l.woxDataDirectory, "log")
 }
 
 func (l *Location) GetWoxDataDirectory() string {
@@ -260,41 +262,41 @@ func (l *Location) GetWoxDataDirectory() string {
 // GetLogPluginDirectory is the legacy per-plugin log root. Plugins now log into the shared
 // Wox log, so this path is only referenced by the migration that removes old files.
 func (l *Location) GetLogPluginDirectory() string {
-	return path.Join(l.GetLogDirectory(), "plugins")
+	return filepath.Join(l.GetLogDirectory(), "plugins")
 }
 
 func (l *Location) GetLogHostsDirectory() string {
-	return path.Join(l.GetLogDirectory(), "hosts")
+	return filepath.Join(l.GetLogDirectory(), "hosts")
 }
 
 func (l *Location) GetPluginDirectory() string {
 	if l.pluginDirectory != "" {
 		return l.pluginDirectory
 	}
-	return path.Join(l.userDataDirectory, "plugins")
+	return filepath.Join(l.userDataDirectory, "plugins")
 }
 
 func (l *Location) GetUserScriptPluginsDirectory() string {
-	return path.Join(l.GetPluginDirectory(), "scripts")
+	return filepath.Join(l.GetPluginDirectory(), "scripts")
 }
 
 // GetUserSingleFilePluginsDirectory returns the shared directory for single-file SDK plugins.
 func (l *Location) GetUserSingleFilePluginsDirectory() string {
-	return path.Join(l.GetPluginDirectory(), "single-file")
+	return filepath.Join(l.GetPluginDirectory(), "single-file")
 }
 
 func (l *Location) GetThemeDirectory() string {
 	if l.themeDirectory != "" {
 		return l.themeDirectory
 	}
-	return path.Join(l.userDataDirectory, "themes")
+	return filepath.Join(l.userDataDirectory, "themes")
 }
 
 func (l *Location) GetPluginSettingDirectory() string {
 	if l.pluginSettingDirectory != "" {
 		return l.pluginSettingDirectory
 	}
-	return path.Join(l.userDataDirectory, "settings")
+	return filepath.Join(l.userDataDirectory, "settings")
 }
 
 func (l *Location) GetUserDataDirectory() string {
@@ -307,77 +309,77 @@ func (l *Location) IsPortableUserData() bool {
 }
 
 func (l *Location) GetWoxSettingPath() string {
-	return path.Join(l.GetPluginSettingDirectory(), "wox.json")
+	return filepath.Join(l.GetPluginSettingDirectory(), "wox.json")
 }
 
 func (l *Location) GetWoxAppDataPath() string {
-	return path.Join(l.GetPluginSettingDirectory(), "wox.data.json")
+	return filepath.Join(l.GetPluginSettingDirectory(), "wox.data.json")
 }
 
 func (l *Location) GetHostDirectory() string {
-	return path.Join(l.woxDataDirectory, "hosts")
+	return filepath.Join(l.woxDataDirectory, "hosts")
 }
 
 func (l *Location) GetUpdatesDirectory() string {
-	return path.Join(l.woxDataDirectory, "updates")
+	return filepath.Join(l.woxDataDirectory, "updates")
 }
 
 func (l *Location) GetUIDirectory() string {
-	return path.Join(l.woxDataDirectory, "ui")
+	return filepath.Join(l.woxDataDirectory, "ui")
 }
 
 func (l *Location) GetOthersDirectory() string {
-	return path.Join(l.woxDataDirectory, "others")
+	return filepath.Join(l.woxDataDirectory, "others")
 }
 
 // GetRuntimeDirectory returns the directory for versioned native runtimes.
 func (l *Location) GetRuntimeDirectory() string {
-	return path.Join(l.woxDataDirectory, "runtime")
+	return filepath.Join(l.woxDataDirectory, "runtime")
 }
 
 // GetModelsDirectory returns the directory for downloadable models.
 func (l *Location) GetModelsDirectory() string {
-	return path.Join(l.woxDataDirectory, "models")
+	return filepath.Join(l.woxDataDirectory, "models")
 }
 
 // GetONNXRuntimeDirectory returns the platform-specific ONNX Runtime location.
 func (l *Location) GetONNXRuntimeDirectory(version string) string {
-	return path.Join(l.GetRuntimeDirectory(), "onnxruntime", version, runtime.GOOS+"-"+runtime.GOARCH)
+	return filepath.Join(l.GetRuntimeDirectory(), "onnxruntime", version, runtime.GOOS+"-"+runtime.GOARCH)
 }
 
 // GetSherpaONNXRuntimeDirectory returns the platform-specific sherpa-onnx location.
 func (l *Location) GetSherpaONNXRuntimeDirectory(version string) string {
-	return path.Join(l.GetRuntimeDirectory(), "sherpa-onnx", version, runtime.GOOS+"-"+runtime.GOARCH)
+	return filepath.Join(l.GetRuntimeDirectory(), "sherpa-onnx", version, runtime.GOOS+"-"+runtime.GOARCH)
 }
 
 // GetDictationModelsDirectory returns the directory for dictation models.
 func (l *Location) GetDictationModelsDirectory() string {
-	return path.Join(l.GetModelsDirectory(), "dictation")
+	return filepath.Join(l.GetModelsDirectory(), "dictation")
 }
 
 // GetOCRModelsDirectory returns the directory for OCR models.
 func (l *Location) GetOCRModelsDirectory() string {
-	return path.Join(l.GetModelsDirectory(), "ocr")
+	return filepath.Join(l.GetModelsDirectory(), "ocr")
 }
 
 // GetLegacyDictationDirectory returns the pre-runtime-layout directory for migration only.
 func (l *Location) GetLegacyDictationDirectory() string {
-	return path.Join(l.woxDataDirectory, "dictation")
+	return filepath.Join(l.woxDataDirectory, "dictation")
 }
 
 func (l *Location) GetAISkillsDirectory() string {
-	return path.Join(l.woxDataDirectory, "ai", "skills")
+	return filepath.Join(l.woxDataDirectory, "ai", "skills")
 }
 
 func (l *Location) GetAISkillsCacheDirectory() string {
-	return path.Join(l.woxDataDirectory, "ai", "skills-cache")
+	return filepath.Join(l.woxDataDirectory, "ai", "skills-cache")
 }
 
 func (l *Location) GetCacheDirectory() string {
 	if l.cacheDirectory != "" {
 		return l.cacheDirectory
 	}
-	return path.Join(l.woxDataDirectory, "cache")
+	return filepath.Join(l.woxDataDirectory, "cache")
 }
 
 // GetPluginCacheRootDirectory is the shared parent for plugin-owned cache folders.
@@ -385,7 +387,7 @@ func (l *Location) GetPluginCacheRootDirectory() string {
 	if l.pluginCacheRootDirectory != "" {
 		return l.pluginCacheRootDirectory
 	}
-	return path.Join(l.GetCacheDirectory(), "plugins")
+	return filepath.Join(l.GetCacheDirectory(), "plugins")
 }
 
 // GetPluginCacheDirectory returns ~/.wox/cache/plugins/<plugin-id> for a loaded plugin.
@@ -394,7 +396,7 @@ func (l *Location) GetPluginCacheDirectory(pluginID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return path.Join(l.GetPluginCacheRootDirectory(), safeID), nil
+	return filepath.Join(l.GetPluginCacheRootDirectory(), safeID), nil
 }
 
 // EnsurePluginCacheDirectory creates the plugin cache folder if needed and returns it.
@@ -430,7 +432,7 @@ func sanitizePluginDirectoryID(pluginID string) (string, error) {
 		return "", fmt.Errorf("plugin id is empty")
 	}
 	// Both data and cache paths must stay inside their per-plugin roots.
-	if id == "." || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\:`) || strings.Contains(id, "..") || path.Base(id) != id {
+	if id == "." || !filepath.IsLocal(id) || strings.ContainsAny(id, `/\:`) || strings.Contains(id, "..") || filepath.Base(id) != id {
 		return "", fmt.Errorf("plugin id is not a safe folder name: %s", pluginID)
 	}
 	return id, nil
@@ -452,28 +454,31 @@ func (l *Location) GetImageCacheDirectory() string {
 	if l.imageCacheDirectory != "" {
 		return l.imageCacheDirectory
 	}
-	return path.Join(l.GetCacheDirectory(), "images")
+	return filepath.Join(l.GetCacheDirectory(), "images")
 }
 
 func (l *Location) GetBackupDirectory() string {
-	return path.Join(l.woxDataDirectory, "backup")
+	return filepath.Join(l.woxDataDirectory, "backup")
 }
 
 func (l *Location) GetFileSearchDirectory() string {
-	return path.Join(l.woxDataDirectory, "filesearch")
+	return filepath.Join(l.woxDataDirectory, "filesearch")
 }
 
 // GetScreenshotDirectory stores captured images with the user's other data, alongside notes and chats.
 func (l *Location) GetScreenshotDirectory() string {
-	return path.Join(l.userDataDirectory, "screenshots")
+	return filepath.Join(l.userDataDirectory, "screenshots")
 }
 
 // GetLegacyScreenshotDirectory returns the pre-user-data screenshot directory for migration only.
 func (l *Location) GetLegacyScreenshotDirectory() string {
-	return path.Join(l.woxDataDirectory, "screenshots")
+	return filepath.Join(l.woxDataDirectory, "screenshots")
 }
 
 func (l *Location) UpdateUserDataDirectory(newDirectory string) {
+	if newDirectory != "" {
+		newDirectory = filepath.Clean(newDirectory)
+	}
 	l.userDataDirectory = newDirectory
 	l.refreshDerivedPaths()
 }

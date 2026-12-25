@@ -2,7 +2,6 @@ package util
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 	"testing"
 
@@ -78,10 +77,10 @@ func TestInitWithoutPortableDirectoryKeepsUserDataShortcut(t *testing.T) {
 	require.NoError(t, GetLocation().Init())
 
 	assert.False(t, GetLocation().IsPortableUserData())
-	assert.Equal(t, path.Join(dataDir, "wox-user"), GetLocation().GetUserDataDirectory())
+	assert.Equal(t, filepath.Join(dataDir, "wox-user"), GetLocation().GetUserDataDirectory())
 	shortcut, err := os.ReadFile(filepath.Join(dataDir, ".userdata.location"))
 	require.NoError(t, err)
-	assert.Equal(t, path.Join(dataDir, "wox-user"), string(shortcut))
+	assert.Equal(t, filepath.Join(dataDir, "wox-user"), string(shortcut))
 	_, statErr := os.Stat(filepath.Join(executableDir, portableUserDataDirectoryName))
 	assert.True(t, os.IsNotExist(statErr))
 }
@@ -116,4 +115,25 @@ func TestPortableUserDataFollowsExecutableSymlink(t *testing.T) {
 	got, ok := portableUserDataDirectory()
 	assert.True(t, ok)
 	assert.Equal(t, filepath.Join(realDir, portableUserDataDirectoryName), got)
+}
+
+func TestInitNormalizesExistingUserDataShortcutPath(t *testing.T) {
+	dataDir := t.TempDir()
+	executableDir := t.TempDir()
+	rawShortcut := filepath.ToSlash(dataDir) + "/wox-user\r\n"
+	shortcutPath := filepath.Join(dataDir, ".userdata.location")
+	require.NoError(t, os.WriteFile(shortcutPath, []byte(rawShortcut), 0o644))
+	t.Setenv(TestWoxDataDirEnv, dataDir)
+	t.Setenv(TestUserDataDirEnv, "")
+	useExecutablePath(t, filepath.Join(executableDir, "Wox.exe"))
+
+	require.NoError(t, GetLocation().Init())
+
+	expectedUserDir := filepath.Join(dataDir, "wox-user")
+	assert.Equal(t, expectedUserDir, GetLocation().GetUserDataDirectory())
+	assert.Equal(t, filepath.Join(expectedUserDir, "plugins"), GetLocation().GetPluginDirectory())
+
+	shortcut, err := os.ReadFile(shortcutPath)
+	require.NoError(t, err)
+	assert.Equal(t, rawShortcut, string(shortcut))
 }
