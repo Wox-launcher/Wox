@@ -109,11 +109,11 @@
     "Id": "09ea2847-929c-440a-aa2c-9b74bcaae69f",
     "Name": "DeepL translator",
     "Author": "Wox-launcher",
-    "Version": "1.1.3",
+    "Version": "1.1.4",
     "MinWoxVersion": "2.5.4",
     "Runtime": "WASM",
     "Description": "DeepL translation plugin for Wox",
-    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/refs/tags/v1.1.3/images/app.svg",
+    "IconUrl": "https://raw.githubusercontent.com/Wox-launcher/Wox.Plugin.DeepL/refs/tags/v1.1.4/images/app.svg",
     "Website": "https://github.com/Wox-launcher/Wox.Plugin.DeepL",
     "DownloadUrl": "https://github.com/Wox-launcher/Wox.Plugin.DeepL/releases/latest/download/Wox.Plugin.DeepL.wox",
     "ScreenshotUrls": [
@@ -127,7 +127,7 @@
       "Linux"
     ],
     "DateCreated": "2024-02-23 19:09:00",
-    "DateUpdated": "2026-12-25 02:13:57",
+    "DateUpdated": "2026-12-25 03:26:02",
     "StarCount": 1,
     "DownloadCount": 3854,
     "Permissions": {
