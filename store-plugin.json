@@ -4315,7 +4315,8 @@
     "Widgets": [
       {
         "Id": "unread-entries",
-        "Name": "i18n:widget_unread_name"
+        "Name": "i18n:widget_unread_name",
+        "Template": "list"
       }
     ],
     "I18n": {
