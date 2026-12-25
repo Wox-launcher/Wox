@@ -36,7 +36,7 @@ func TestUpdatePluginStore(t *testing.T) {
 		{name: "download failure", loadErr: fmt.Errorf("download failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			updated, err := updatePluginStore([]byte(original), func(string) (storePluginManifest, error) {
+			updated, err := updatePluginStore(t.TempDir(), []byte(original), func(string) (storePluginManifest, error) {
 				return tc.metadata, tc.loadErr
 			}, func(string) (*pluginRelease, error) { return nil, nil })
 			if err != nil {
@@ -82,7 +82,7 @@ func TestUpdatePluginStoreReleaseDate(t *testing.T) {
 		{name: "pinned download failed", pinnedErr: fmt.Errorf("offline")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			updated, err := updatePluginStore([]byte(original), func(url string) (storePluginManifest, error) {
+			updated, err := updatePluginStore(t.TempDir(), []byte(original), func(url string) (storePluginManifest, error) {
 				if url == "latest" {
 					return metadata, nil
 				}
@@ -228,7 +228,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore([]byte(catalog), load, nil)
+	updated, err := updatePluginStore(t.TempDir(), []byte(catalog), load, nil)
 	if err != nil ||
 		!strings.Contains(string(updated), `"radio.example"`) ||
 		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
@@ -237,7 +237,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 		!strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("permission update: %s %v", updated, err)
 	}
-	again, err := updatePluginStore(updated, load, nil)
+	again, err := updatePluginStore(t.TempDir(), updated, load, nil)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated update: %s %v", again, err)
 	}
@@ -253,7 +253,7 @@ func TestUpdatePluginStoreSyncsRuntimeTransitions(t *testing.T) {
 		return &pluginRelease{DownloadURL: "pinned", PublishedAt: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}, nil
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore([]byte(catalog), load, release)
+	updated, err := updatePluginStore(t.TempDir(), []byte(catalog), load, release)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +280,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore([]byte(catalog), load, nil)
+	updated, err := updatePluginStore(t.TempDir(), []byte(catalog), load, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	if !strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("unrelated field was lost: %s", updated)
 	}
-	again, err := updatePluginStore(updated, load, nil)
+	again, err := updatePluginStore(t.TempDir(), updated, load, nil)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated widget sync must be idempotent: %s %v", again, err)
 	}
@@ -310,7 +310,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	changedTemplate.Widgets = []catalogWidget{
 		{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: "timer", SupportedOS: []string{"Macos", "windows"}},
 	}
-	templateUpdated, err := updatePluginStore(updated, func(string) (storePluginManifest, error) { return changedTemplate, nil }, nil)
+	templateUpdated, err := updatePluginStore(t.TempDir(), updated, func(string) (storePluginManifest, error) { return changedTemplate, nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +324,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 
 	// Removing widgets deletes the field cleanly at the same version.
 	noWidgets := storePluginManifest{Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2"}
-	removed, err := updatePluginStore(updated, func(string) (storePluginManifest, error) { return noWidgets, nil }, nil)
+	removed, err := updatePluginStore(t.TempDir(), updated, func(string) (storePluginManifest, error) { return noWidgets, nil }, nil)
 	if err != nil || strings.Contains(string(removed), `"Widgets"`) {
 		t.Fatalf("removed widgets should delete field: %s %v", removed, err)
 	}
@@ -341,7 +341,7 @@ func TestUpdatePluginStorePrunesUnusedTranslations(t *testing.T) {
 		{"Name":"Plain","I18n":{"en_US":{"plugin_name":"unused"}}}
 	]`
 	load := func(string) (storePluginManifest, error) { return storePluginManifest{}, fmt.Errorf("offline") }
-	got, err := updatePluginStore([]byte(catalog), load, nil)
+	got, err := updatePluginStore(t.TempDir(), []byte(catalog), load, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +349,7 @@ func TestUpdatePluginStorePrunesUnusedTranslations(t *testing.T) {
 	if compactJSON(got) != want {
 		t.Fatalf("unexpected catalog: %s", got)
 	}
-	if again, err := updatePluginStore(got, load, nil); err != nil || !bytes.Equal(again, got) {
+	if again, err := updatePluginStore(t.TempDir(), got, load, nil); err != nil || !bytes.Equal(again, got) {
 		t.Fatalf("repeated cleanup changed catalog: %s %v", again, err)
 	}
 }
@@ -411,7 +411,7 @@ func TestFormatStoreJSONExpandsSjsonFields(t *testing.T) {
 		Permissions: &catalogPermissions{Capabilities: []string{"audio"}},
 		Widgets:     []catalogWidget{{Id: "now", Name: "Now", Template: "media"}},
 	}
-	updated, err := updatePluginStore([]byte(catalog), func(string) (storePluginManifest, error) { return metadata, nil }, nil)
+	updated, err := updatePluginStore(t.TempDir(), []byte(catalog), func(string) (storePluginManifest, error) { return metadata, nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

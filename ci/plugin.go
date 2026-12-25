@@ -49,6 +49,8 @@ type storePluginManifest struct {
 	Runtime         string
 	Description     string // supported i18n
 	IconUrl         string
+	Icon            json.RawMessage `json:",omitempty"`
+	iconSVG         string
 	IconEmoji       string
 	Website         string
 	DownloadUrl     string
@@ -80,7 +82,7 @@ func checkPluginNewVersion() error {
 		return err
 	}
 
-	updated, err := updatePluginStore(fileStr, getLatestPluginMetadata, getPluginRelease)
+	updated, err := updatePluginStore("../store/plugin-icons", fileStr, getLatestPluginMetadata, getPluginRelease)
 	if err != nil {
 		return err
 	}
@@ -105,8 +107,8 @@ func formatStoreJSON(raw []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// updatePluginStore synchronizes version requirements without rewriting unrelated catalog fields.
-func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
+// updatePluginStore synchronizes artifact metadata and artwork without rewriting unrelated catalog fields.
+func updatePluginStore(iconDir string, fileStr []byte, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
 	var plugins []storePluginManifest
 	unmarshalErr := json.Unmarshal(fileStr, &plugins)
 	if unmarshalErr != nil {
@@ -157,8 +159,12 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 		triggersChange := (len(normalizedTriggers) > 0 || len(plugin.TriggerKeywords) > 0) &&
 			!slices.Equal(normalizeTriggerKeywords(plugin.TriggerKeywords), normalizedTriggers)
 		mergedI18n, widgetI18nChange := mergeWidgetI18n(plugin.I18n, metadata.I18n, normalizedWidgets)
+		iconURL := plugin.catalogIcon(metadata.iconSVG)
+		iconChange := iconURL != "" && (iconURL != plugin.IconUrl || plugin.IconEmoji != "")
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
-		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && (minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange || triggersChange || widgetI18nChange)) {
+		metadataChange := minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange ||
+			triggersChange || widgetI18nChange || iconChange
+		if currentVersion.GreaterThan(existVersion) || (currentVersion.Equal(existVersion) && metadataChange) {
 			updatedAt := plugin.DateUpdated
 			if currentVersion.GreaterThan(existVersion) {
 				release, releaseErr := loadRelease(plugin.DownloadUrl)
@@ -172,7 +178,10 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				} else {
 					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
 					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version || pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) || !reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) || !slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) {
+					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version ||
+						pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) ||
+						!reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) ||
+						!slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) || (iconChange && pinned.iconSVG != metadata.iconSVG) {
 						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
 						continue
 					}
@@ -237,6 +246,19 @@ func updatePluginStore(fileStr []byte, loadMetadata func(string) (storePluginMan
 				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.I18n", index), mergedI18n)
 				if setErr != nil {
 					return nil, fmt.Errorf("set I18n err: %w", setErr)
+				}
+			}
+			if iconChange {
+				if err := saveCatalogIcon(iconDir, plugin.Id, metadata.iconSVG); err != nil {
+					return nil, fmt.Errorf("write icon for %s: %w", plugin.Id, err)
+				}
+				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.IconUrl", index), iconURL)
+				if setErr != nil {
+					return nil, setErr
+				}
+				updatedBytes, setErr = sjson.DeleteBytes(updatedBytes, fmt.Sprintf("%d.IconEmoji", index))
+				if setErr != nil {
+					return nil, setErr
 				}
 			}
 			fileStr = updatedBytes
@@ -434,6 +456,7 @@ func getLatestPluginMetadata(downloadURL string) (storePluginManifest, error) {
 					}
 				}
 			}
+			metadata.iconSVG = artifactSVG(metadata.Icon, archive)
 			metadata.Widgets = normalizeCatalogWidgets(metadata.Widgets)
 			if len(referencedWidgetI18nKeys(metadata.Widgets)) > 0 {
 				mergeArchiveLangI18n(archive, &metadata)
@@ -471,6 +494,7 @@ headerLines:
 	if err := json.NewDecoder(strings.NewReader(header.String()[start:])).Decode(&metadata); err != nil {
 		return metadata, fmt.Errorf("parse inline plugin metadata: %w", err)
 	}
+	metadata.iconSVG = artifactSVG(metadata.Icon, nil)
 	metadata.Widgets = normalizeCatalogWidgets(metadata.Widgets)
 	return metadata, nil
 }

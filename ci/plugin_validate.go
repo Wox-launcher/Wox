@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -183,7 +184,9 @@ func validatePluginStorePR(
 		}
 
 		runtimeLower := strings.ToLower(strings.TrimSpace(entry.Runtime))
-		if !slices.Contains([]string{"wasm", "nodejs", "python"}, runtimeLower) {
+		refresh := isCatalogRefresh(baseByID[id], headRaw[idx])
+		legacyScript := refresh && runtimeLower == "script"
+		if !legacyScript && !slices.Contains([]string{"wasm", "nodejs", "python"}, runtimeLower) {
 			addIssue(idx, fmt.Sprintf("Invalid Runtime %q (expected wasm, nodejs, or python) / Runtime 必须是 wasm、nodejs 或 python", entry.Runtime))
 		}
 
@@ -191,13 +194,14 @@ func validatePluginStorePR(
 			addIssue(idx, "SupportedOS must not be empty / SupportedOS 不能为空")
 		} else {
 			for _, osName := range entry.SupportedOS {
-				if !slices.Contains([]string{"Windows", "Darwin", "Linux"}, osName) {
+				// Some existing entries used lower-case OS names. Keep the canonical spellings mandatory for submissions and platform edits.
+				if !slices.Contains([]string{"Windows", "Darwin", "Linux"}, osName) && !(refresh && slices.Contains([]string{"windows", "darwin", "linux"}, osName)) {
 					addIssue(idx, fmt.Sprintf("Invalid SupportedOS value %q (expected Windows, Darwin, or Linux) / SupportedOS 只能包含 Windows、Darwin、Linux", osName))
 				}
 			}
 		}
 
-		if isHTTPSURL(entry.DownloadUrl) {
+		if !legacyScript && isHTTPSURL(entry.DownloadUrl) {
 			if err := validateDownloadAndFloor(entry, runtimeLower, minVer, minErr); err != nil {
 				addIssue(idx, err.Error())
 			}
@@ -343,6 +347,23 @@ func validatePluginStorePR(
 	}
 
 	return issues, len(changedIndices), nil
+}
+
+// Legacy scripts predate the single-file SDK. Keep their original runtime and
+// source fixed when refreshing artwork or publishing a new version.
+func isCatalogRefresh(base string, head json.RawMessage) bool {
+	if base == "" {
+		return false
+	}
+	var old, next map[string]any
+	if json.Unmarshal([]byte(base), &old) != nil || json.Unmarshal(head, &next) != nil {
+		return false
+	}
+	for _, field := range []string{"Version", "DateUpdated", "IconUrl", "IconEmoji"} {
+		delete(old, field)
+		delete(next, field)
+	}
+	return reflect.DeepEqual(old, next)
 }
 
 func validateDownloadAndFloor(entry storePluginManifest, runtimeLower string, minVer *semver.Version, minErr error) error {
