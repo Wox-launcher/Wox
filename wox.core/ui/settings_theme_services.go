@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"wox/ai"
+	"wox/i18n"
 	"wox/network"
 	"wox/plugin"
 	"wox/resource"
@@ -24,9 +25,23 @@ func (s *CoreServices) CurrentTheme(ctx context.Context, sessionID string) (comm
 	return GetUIManager().GetCurrentTheme(uiServiceContext(ctx, sessionID)), nil
 }
 
+// ThemeCatalogRevision validates cached rows without reading packages or fetching manifests.
+func (s *CoreServices) ThemeCatalogRevision(catalog contract.ThemeCatalog) contract.ThemeCatalogRevision {
+	_, language := i18n.GetI18nManager().ActiveLanguage()
+	revision := contract.ThemeCatalogRevision{Themes: GetUIManager().themeRevision.Load(), Language: language}
+	if catalog == contract.ThemeCatalogStore {
+		revision.Store = GetStoreManager().themeManifestRevision()
+		revision.Offline = network.IsOffline()
+	}
+	return revision
+}
+
 // Themes returns one resolved theme catalog for the current platform.
 func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
 	ctx = uiServiceContext(ctx, sessionID)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// The guide needs only built-in previews. Skip user package reads and image decoding entirely.
 	if catalog == contract.ThemeCatalogSystem {
 		manager := GetUIManager()
@@ -40,13 +55,7 @@ func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog con
 		}
 		return items, nil
 	}
-	installedIDs := make(map[string]bool)
-	for _, theme := range GetUIManager().GetAllThemes(ctx) {
-		installedIDs[theme.ThemeId] = true
-	}
-	var themes []common.Theme
-	switch catalog {
-	case contract.ThemeCatalogStore:
+	if catalog == contract.ThemeCatalogStore {
 		if network.IsOffline() {
 			return nil, network.ErrOffline
 		}
@@ -57,6 +66,10 @@ func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog con
 			}
 			manifests = GetStoreManager().GetThemeManifests()
 		}
+		installedIDs := make(map[string]bool)
+		for _, theme := range GetUIManager().GetAllThemes(ctx) {
+			installedIDs[theme.ThemeId] = true
+		}
 		result := make([]contract.ThemeCatalogItem, 0, len(manifests))
 		for _, manifest := range manifests {
 			result = append(result, contract.ThemeCatalogItem{
@@ -66,15 +79,19 @@ func (s *CoreServices) Themes(ctx context.Context, sessionID string, catalog con
 			})
 		}
 		return result, nil
-	case contract.ThemeCatalogInstalled:
-		themes = GetUIManager().GetAllThemes(ctx)
-	default:
+	}
+	if catalog != contract.ThemeCatalogInstalled {
 		return nil, fmt.Errorf("unsupported theme catalog %q", catalog)
 	}
 
+	themes := GetUIManager().GetAllThemes(ctx)
 	result := make([]contract.ThemeCatalogItem, len(themes))
 	for index, theme := range themes {
-		theme.IsInstalled = installedIDs[theme.ThemeId]
+		// Stop between packages instead of reading every wallpaper after Settings closes.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		theme.IsInstalled = true
 		theme.IsSystem = GetUIManager().IsSystemTheme(theme.ThemeId)
 		result[index] = contract.ThemeCatalogItem{
 			// The installed catalog renders per-theme previews, so packaged assets are loaded here.

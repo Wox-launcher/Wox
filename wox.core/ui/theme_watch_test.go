@@ -138,7 +138,11 @@ func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	revision := manager.themeRevision.Load()
 	manager.StoreTheme(updated)
+	if manager.themeRevision.Load() == revision {
+		t.Fatal("updating an installed theme should invalidate Settings previews")
+	}
 	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
 		t.Fatal("expected StoreTheme to invalidate resolved theme cache")
 	}
@@ -148,7 +152,11 @@ func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
 		t.Fatalf("unexpected updated themes: %+v", themes)
 	}
 
+	revision = manager.themeRevision.Load()
 	manager.RemoveTheme(context.Background(), updated)
+	if manager.themeRevision.Load() == revision {
+		t.Fatal("removing a theme should invalidate the installed list")
+	}
 	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
 		t.Fatal("expected RemoveTheme to invalidate resolved theme cache")
 	}

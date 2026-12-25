@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"wox/common"
+	"wox/ui/launcher/component"
 )
 
 // TestBuiltinThemesUseV2 preserves legacy styles except for intentional theme updates.
@@ -50,12 +51,22 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			oldIndicator := paletteForTheme(fromCoreTheme(before)).componentTheme().ResultIndicator()
-			newIndicator := paletteForTheme(fromCoreTheme(after)).componentTheme().ResultIndicator()
-			if oldIndicator != newIndicator {
-				t.Fatalf("%s: indicator appearance changed", name)
-			}
 			expected := fromCoreTheme(before)
+			wantIndicator := paletteForTheme(expected).componentTheme().ResultIndicator()
+			if name == "light" || name == "dark" {
+				applyDefaultThemeExpectations(&expected, name, target[0], target[1])
+				accent, ok := decodeThemeColor(expected.QueryBoxCursorColor)
+				if !ok {
+					t.Fatal("invalid expected accent")
+				}
+				wantIndicator = component.ResultIndicatorStyle{
+					Width: 3, Left: 2, Top: 12, Bottom: 12, Radius: 2, Color: accent,
+				}
+			}
+			newIndicator := paletteForTheme(fromCoreTheme(after)).componentTheme().ResultIndicator()
+			if wantIndicator != newIndicator {
+				t.Fatalf("%s/%v: indicator = %+v, want %+v", name, target, newIndicator, wantIndicator)
+			}
 			// Built-in themes now use symmetric result gutters instead of the legacy spacing.
 			expected.ResultContainerPaddingTop = 8
 			expected.ResultContainerPaddingBottom = 8
@@ -147,6 +158,68 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Light and Dark share geometry and interaction states, with different contrast on each surface.
+func applyDefaultThemeExpectations(expected *themeData, name, platform, variant string) {
+	background, alpha := "#F9FBFF", "E8"
+	text, secondary, active := "#202124", "#596273FF", "#202124FF"
+	accent, selection := "#3478F6", "#3478F61A"
+	if name == "dark" {
+		background, alpha = "#1B1E25", "E0"
+		text, secondary, active = "#F1F4F9", "#A5ADBCFF", "#FFFFFFFF"
+		accent, selection = "#659FFF", "#659FFF2E"
+		expected.ResultItemActiveSubTitleColor = "#C5D4EBFF"
+		expected.ResultItemActiveTailTextColor = "#C0DBFFFF"
+		expected.ResultItemActiveTailBackgroundColor = "#659FFF24"
+		expected.ResultItemHoverBackgroundColor = "#659FFF16"
+		expected.QueryBoxTextSelectionBackgroundColor = "#315A96FF"
+		expected.ActionQueryBoxBackgroundColor = "#FFFFFF0D"
+		expected.ActionContainerBackgroundColor = "#242831C9"
+		if platform == "windows" || platform == "linux" {
+			expected.ActionContainerBackgroundColor = "#242831E5"
+		}
+		expected.WidgetBackgroundColor = expected.ActionContainerBackgroundColor
+	} else {
+		expected.ResultItemActiveSubTitleColor = "#424E63FF"
+		expected.ResultItemActiveTailTextColor = "#1553A5FF"
+		expected.ResultItemActiveTailBackgroundColor = selection
+		expected.ResultItemHoverBackgroundColor = "#3478F60D"
+		expected.QueryBoxTextSelectionBackgroundColor = "#BCD6FFFF"
+		expected.ActionQueryBoxBackgroundColor = "#2021240A"
+	}
+	switch {
+	case platform == "windows" && variant == "win10":
+		alpha = "BF"
+	case platform == "linux" && variant == "hyprland":
+		alpha = "F9"
+	case platform == "linux":
+		alpha = "FF"
+	}
+	title := text + "FF"
+	expected.AppBackgroundColor = background + alpha
+	expected.ResultItemBorderRadius = 8
+	expected.ResultItemPaddingLeft, expected.ResultItemPaddingRight = 8, 8
+	expected.ResultItemTitleColor, expected.ResultItemSubTitleColor = title, secondary
+	expected.ResultItemTailTextColor = secondary
+	expected.ResultItemActiveBackgroundColor = selection
+	expected.ResultItemActiveTitleColor = active
+	expected.QueryBoxBackgroundColor = "#FFFFFF00"
+	expected.QueryBoxCursorColor = accent + "FF"
+	expected.QueryBoxFontColor, expected.QueryBoxTextSelectionColor = title, active
+	expected.ActionItemBorderRadius = new(8)
+	expected.ActionContainerHeaderFontColor = secondary
+	expected.ActionItemActiveBackgroundColor = selection
+	expected.ActionItemActiveFontColor, expected.ActionItemFontColor = active, title
+	expected.ActionQueryBoxFontColor = title
+	expected.ActionItemActiveHotkeyFontColor, expected.ActionItemActiveHotkeyBorderColor = active, accent+"66"
+	expected.PreviewFontColor = title
+	expected.PreviewPropertyTitleColor, expected.PreviewPropertyContentColor = secondary, title
+	expected.GlanceFontColor, expected.GlanceIconColor = text+"E6", text+"A6"
+	expected.ToolbarBackgroundColor, expected.ToolbarBorderColor = background+"04", text+"14"
+	expected.ToolbarPrimaryFontColor, expected.ToolbarPrimaryHotkeyFontColor = active, active
+	expected.ToolbarHotkeyBackgroundColor = text + "06"
+	expected.ToolbarPrimaryHotkeyBackgroundColor = expected.ToolbarHotkeyBackgroundColor
 }
 
 // TestBuiltinResultTailStyle keeps compact geometry opt-in across all bundled palettes.

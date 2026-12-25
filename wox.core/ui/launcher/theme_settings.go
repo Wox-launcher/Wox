@@ -163,7 +163,7 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		}
 	}
 	if themeSnap.ThemesLoading && len(themeSnap.Themes) == 0 {
-		props.Message = c.language.translate("i18n:ui_cloud_sync_plugin_exclusions_loading")
+		props.Message = c.language.translate("i18n:ui_setting_theme_loading")
 	} else if themeSnap.ThemesError != "" && len(themeSnap.Themes) == 0 {
 		props.Message = themeSnap.ThemesError
 		props.MessageError = true
@@ -302,7 +302,7 @@ func (c *themeSettingsController) switchThemeSettingsMode(mode string) {
 	if mode != "installed" && mode != "store" && mode != "editor" {
 		return
 	}
-	if c.ThemeOperation() != "" || c.ThemesLoading() || c.ThemesMode() == mode {
+	if c.ThemeOperation() != "" || c.ThemesMode() == mode {
 		return
 	}
 	themeEditor := c.ThemeEditor()
@@ -311,20 +311,8 @@ func (c *themeSettingsController) switchThemeSettingsMode(mode string) {
 		c.settings.invalidateSettingsWindow()
 		return
 	}
-	c.SetThemesMode(mode)
-	c.SetThemesError("")
-	c.SetThemeUninstallArmed("")
-	c.SetThemeSearchFocused(false)
-	if mode != "editor" {
-		c.SetThemes(nil)
-		c.SetThemesLoaded(false)
-		c.SetThemesLoading(true)
-		c.SetThemeSelected(-1)
-		c.SetThemeSearchEditor(woxui.NewTextEditor(""))
-		c.SetThemeSearchFocused(false)
-		c.SetThemeDetailTab("preview")
-		c.SetAutoEditor(nil)
-	}
+	c.resetThemeCatalog(mode)
+	c.showThemeCatalog()
 	loadEditor := mode == "editor" && (themeEditor == nil || !strings.HasPrefix(themeEditor.key, "settings-theme|"))
 	c.updateSettingsText(false)
 	c.settings.invalidateSettingsWindow()
@@ -336,14 +324,6 @@ func (c *themeSettingsController) switchThemeSettingsMode(mode string) {
 					c.SetThemesError(err.Error())
 					c.settings.invalidateSettingsWindow()
 				})
-			}
-		})
-		return
-	}
-	if mode != "editor" {
-		util.Go(c.lifecycleCtx, "load theme catalog", func() {
-			if err := c.reloadThemes(mode, ""); err != nil {
-				util.GetLogger().Warn(c.lifecycleCtx, fmt.Sprintf("load %s themes failed: %s", mode, diagnostic.ErrorKind(err)))
 			}
 		})
 	}

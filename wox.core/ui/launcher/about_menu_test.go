@@ -120,7 +120,7 @@ func TestAboutMenuButtonVisibleDefersMessageWhileOpen(t *testing.T) {
 	}
 }
 
-func TestAboutMenuHotkeyOpensAndClosesPanel(t *testing.T) {
+func TestAboutMenuHotkeyAndKeyboardNavigation(t *testing.T) {
 	modifiers := woxui.KeyModifierControl | woxui.KeyModifierShift
 	if runtime.GOOS == "darwin" {
 		modifiers = woxui.KeyModifierMeta | woxui.KeyModifierShift
@@ -129,6 +129,40 @@ func TestAboutMenuHotkeyOpensAndClosesPanel(t *testing.T) {
 	event := woxui.KeyEvent{Key: "k", Modifiers: modifiers, Down: true}
 	if !app.actions.onActionKey(event) || !app.actions.actionPanel || app.actions.actionPanelPurpose != actionPanelPurposeAbout {
 		t.Fatal("about menu hotkey should open the left panel")
+	}
+	if app.actions.onActionKey(woxui.KeyEvent{Key: woxui.KeyArrowRight, Down: true}) {
+		t.Fatal("ordinary rows must leave horizontal arrows to the search field")
+	}
+	for _, step := range []struct {
+		key woxui.Key
+		id  string
+	}{
+		{woxui.KeyArrowUp, aboutMenuDiscordID},
+		{woxui.KeyArrowRight, aboutMenuGithubID},
+		{woxui.KeyArrowLeft, aboutMenuDiscordID},
+		{woxui.KeyArrowLeft, aboutMenuRedditID},
+		{woxui.KeyArrowUp, aboutMenuGithubID},
+		{woxui.KeyArrowUp, aboutMenuPluginStoreID},
+		{woxui.KeyArrowDown, aboutMenuGithubID},
+		{woxui.KeyArrowDown, aboutMenuRedditID},
+		{woxui.KeyArrowRight, aboutMenuDiscordID},
+	} {
+		if !app.actions.onActionKey(woxui.KeyEvent{Key: step.key, Down: true}) {
+			t.Fatalf("%s was not handled", step.key)
+		}
+		entry := app.actions.currentActionPanelEntries()[app.actions.actionSelected]
+		if entry.ID != step.id || entry.Key != app.actions.actionSelectionKey {
+			t.Fatalf("%s selected %q (%q), want %q", step.key, entry.ID, app.actions.actionSelectionKey, step.id)
+		}
+	}
+	var activated string
+	app.actions.activateActionPanelEntry = func(entry actionPanelEntry) { activated = entry.ID }
+	if !app.actions.onActionKey(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || activated != aboutMenuDiscordID {
+		t.Fatalf("Enter activated %q, want Discord", activated)
+	}
+	app.actions.setActionFilterValue("dis")
+	if app.actions.onActionKey(woxui.KeyEvent{Key: woxui.KeyArrowLeft, Down: true}) || app.actions.actionSelectionKey != "about:discord" {
+		t.Fatal("editing the search must preserve the matching community action")
 	}
 	if !app.actions.onActionKey(event) || app.actions.actionPanel {
 		t.Fatal("about menu hotkey should close an already open about menu")
@@ -253,14 +287,13 @@ func TestAboutMenuCurrentEntriesIgnoreResultRefresh(t *testing.T) {
 	}
 }
 
-// The Community header must not increase the window height reserved for a full panel.
-func TestAboutMenuUsesFullActionPanelHeight(t *testing.T) {
+// All three community targets fit above the search field without scrolling.
+func TestAboutMenuCommunityUsesOneRow(t *testing.T) {
 	entries := aboutMenuEntries("2.4.4")
 	about := actionPanelVisibleListHeight(entries, actionPanelUnfilteredIndices(entries))
-	actions := make([]actionPanelEntry, launcherview.MaxVisibleActions)
-	full := actionPanelVisibleListHeight(actions, actionPanelUnfilteredIndices(actions))
-	if about != full {
-		t.Fatalf("About reserves %v for its list, want the same %v as Actions", about, full)
+	const want = 6*launcherview.ActionRowHeight + launcherview.ActionGroupHeaderHeight
+	if about != want {
+		t.Fatalf("About list height = %v, want %v", about, want)
 	}
 }
 
@@ -271,12 +304,20 @@ func TestAboutMenuDisplayItemsInsertCommunityHeaderAfterFilter(t *testing.T) {
 		t.Fatalf("unfiltered items = %#v, want community header before github", items)
 	}
 	filtered := filteredActionIndices(entries, "red", nil, false)
-	filteredItems := actionPanelDisplayItems(entries, filtered, false, nil)
-	if len(filteredItems) != 2 || filteredItems[0].Kind != launcherview.ActionItemKindGroupHeader || filteredItems[1].ID != aboutMenuRedditID {
+	filteredItems := actionPanelDisplayItems(entries, filtered, true, nil)
+	if len(filteredItems) != 2 || filteredItems[0].Kind != launcherview.ActionItemKindGroupHeader || filteredItems[1].ID != aboutMenuRedditID || filteredItems[1].Kind != launcherview.ActionItemKindAction {
 		t.Fatalf("reddit filter items = %#v", filteredItems)
 	}
+	matches := filteredActionIndices(entries, "di", map[string]string{"ui_about_menu_discord": "Discord", "ui_about_menu_reddit": "Reddit"}, false)
+	results := actionPanelDisplayItems(entries, matches, true, nil)
+	if len(results) != 3 || results[0].ID != aboutMenuCommunityID || results[1].ID != aboutMenuDiscordID || results[2].ID != aboutMenuRedditID {
+		t.Fatalf("di filter items = %#v, want Community, Discord and Reddit", results)
+	}
+	if height := launcherview.ActionPanelListHeight(results); height != launcherview.ActionGroupHeaderHeight+2*launcherview.ActionRowHeight {
+		t.Fatalf("di filter height = %v, want two separate rows below the header", height)
+	}
 	feedback := filteredActionIndices(entries, "feedback", map[string]string{"ui_about_menu_feedback": "Send Feedback"}, false)
-	feedbackItems := actionPanelDisplayItems(entries, feedback, false, nil)
+	feedbackItems := actionPanelDisplayItems(entries, feedback, true, nil)
 	if len(feedbackItems) != 1 || feedbackItems[0].ID != aboutMenuFeedbackID {
 		t.Fatalf("feedback filter should omit the community header: %#v", feedbackItems)
 	}
@@ -339,13 +380,7 @@ func TestAboutMenuTails(t *testing.T) {
 	if byID[aboutMenuGuideID].Tail != aboutMenuGuideTail {
 		t.Fatalf("guide tail = %q", byID[aboutMenuGuideID].Tail)
 	}
-	if byID[aboutMenuGithubID].Tail != aboutMenuGithubTail {
-		t.Fatalf("github tail = %q", byID[aboutMenuGithubID].Tail)
-	}
-	if byID[aboutMenuRedditID].Tail != aboutMenuRedditTail {
-		t.Fatalf("reddit tail = %q", byID[aboutMenuRedditID].Tail)
-	}
-	for _, id := range []string{aboutMenuFeedbackID, aboutMenuPluginStoreID, aboutMenuCommunityID, aboutMenuDiscordID} {
+	for _, id := range []string{aboutMenuFeedbackID, aboutMenuPluginStoreID, aboutMenuCommunityID, aboutMenuGithubID, aboutMenuRedditID, aboutMenuDiscordID} {
 		if byID[id].Tail != "" || byID[id].TailIcon.ImageData != "" {
 			t.Fatalf("%s should have no tail", id)
 		}

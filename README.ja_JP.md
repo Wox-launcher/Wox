@@ -169,7 +169,7 @@ curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launc
 Issue・Discussion・Pull Request での貢献を歓迎します。
 
 - [Reddit](https://www.reddit.com/r/WoxLauncher/)
-- [Discord](https://discord.gg/WcPAXtY6h)
+- [Discord](https://discord.gg/xHAjaCdu4d)
 - [Discussions](https://github.com/Wox-launcher/Wox/discussions)
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)

@@ -39,7 +39,7 @@ func storeManifestDTOs(manifests []plugin.StorePluginManifest) []dto.PluginDto {
 			Id: manifest.Id, Name: manifest.Name, Author: manifest.Author,
 			Version: manifest.Version, MinWoxVersion: manifest.MinWoxVersion,
 			Runtime: string(manifest.Runtime), Description: manifest.Description,
-			Website: manifest.Website, ScreenshotUrls: manifest.ScreenshotUrls,
+			Website: manifest.Website, ScreenshotUrls: manifest.ScreenshotUrls, TriggerKeywords: manifest.TriggerKeywords,
 			SupportedOS: manifest.SupportedOS, Permissions: manifest.Permissions, Store: manifest.Store, StarCount: manifest.StarCount, DownloadCount: manifest.DownloadCount, DateUpdated: manifest.DateUpdated,
 		}
 	}

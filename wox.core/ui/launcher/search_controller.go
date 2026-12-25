@@ -2,9 +2,7 @@ package launcher
 
 import (
 	"context"
-	"sort"
 	"strings"
-	"time"
 
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -19,7 +17,6 @@ func (a *App) bindSettingsSearch() {
 		return
 	}
 	c.services = a.services
-	c.sessionID = a.sessionID
 	c.lifecycleCtx = a.lifecycleCtx
 	c.runOnUI = a.runOnUI
 	c.language = &a.language
@@ -66,7 +63,6 @@ type settingsSearchController struct {
 	deps CommonDeps
 
 	services     contract.PluginCatalogSettingsServices
-	sessionID    string
 	lifecycleCtx context.Context
 	runOnUI      func(string, func()) error
 	language     *languageCatalog
@@ -181,17 +177,13 @@ func (c *settingsSearchController) ReleaseWindowMemory() {
 	c.errMsg = ""
 }
 
-// ReloadPlugins fetches the installed-plugin list that backs the search index. It is a no-op
-// if a load is already in flight or has already completed successfully, mirroring the original
-// load guard in loadSettingsSearchPlugins. On success Loaded becomes true, Loading false, and
-// Plugins holds the sorted catalog; on failure Loading false, Loaded false, Error records the
-// message. The caller is responsible for any post-load invalidation; this method only invalidates
-// around the loading-state transitions.
+// ReloadPlugins loads the installed plugin index once per Settings session. The
+// plugin page shares its sorted results without changing search focus or selection.
 func (c *settingsSearchController) ReloadPlugins(ctx context.Context, service contract.PluginCatalogSettingsServices, sessionID string) error {
 	shouldLoad := false
 	var revision uint64
 	if !c.deps.OnUI("start loading settings search plugins", func() {
-		if c.loading || c.loaded {
+		if ctx.Err() != nil || c.loading || c.loaded {
 			return
 		}
 		c.revision++
@@ -204,24 +196,9 @@ func (c *settingsSearchController) ReloadPlugins(ctx context.Context, service co
 		return nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	loaded, err := service.Plugins(timeoutCtx, sessionID, contract.PluginCatalogInstalled)
-	var plugins []pluginSettingsPlugin
-	if err == nil {
-		plugins, err = pluginSettingsPluginsFromContract(loaded)
-	}
-	if err == nil {
-		sort.SliceStable(plugins, func(i, j int) bool {
-			if plugins[i].IsSystem != plugins[j].IsSystem {
-				return plugins[i].IsSystem
-			}
-			return strings.ToLower(plugins[i].Name) < strings.ToLower(plugins[j].Name)
-		})
-	}
-
+	plugins, err := loadPluginSettingsPlugins(ctx, service, sessionID, false)
 	c.deps.OnUI("apply settings search plugins", func() {
-		if revision != c.revision {
+		if revision != c.revision || ctx.Err() != nil {
 			return
 		}
 		c.loading = false
@@ -229,7 +206,7 @@ func (c *settingsSearchController) ReloadPlugins(ctx context.Context, service co
 		if err != nil {
 			c.errMsg = err.Error()
 		} else {
-			c.plugins = append([]pluginSettingsPlugin(nil), plugins...)
+			c.plugins = plugins
 			c.errMsg = ""
 		}
 		c.deps.Invalidate()

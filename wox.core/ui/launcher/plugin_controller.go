@@ -57,6 +57,20 @@ type pluginSettingsServices interface {
 	OpenPath(ctx context.Context, sessionID string, path string) error
 }
 
+// Each catalog can be prepared independently while Settings displays another page.
+type pluginCatalogCache struct {
+	plugins       []pluginSettingsPlugin
+	loaded        bool
+	cancelPreload context.CancelFunc
+}
+
+func (cache *pluginCatalogCache) stopPreload() {
+	if cache.cancelPreload != nil {
+		cache.cancelPreload()
+		cache.cancelPreload = nil
+	}
+}
+
 // pluginSettingsController owns the Plugins settings page: catalogs, selection, search,
 // filters, detail tabs, lifecycle operations, the editable settings form and its
 // auto-save. The page renders in the Settings window and shares that window's choice
@@ -111,10 +125,8 @@ type pluginSettingsController struct {
 	nativeSettingsPluginID string
 
 	plugins              []pluginSettingsPlugin
-	installedPlugins     []pluginSettingsPlugin
-	storePlugins         []pluginSettingsPlugin
-	installedLoaded      bool
-	storeLoaded          bool
+	installedCatalog     pluginCatalogCache
+	storeCatalog         pluginCatalogCache
 	pluginsLoading       bool
 	pluginsLoaded        bool
 	pluginsError         string
@@ -195,32 +207,37 @@ func (c *pluginSettingsController) SetPlugins(plugins []pluginSettingsPlugin) {
 	c.plugins = append([]pluginSettingsPlugin(nil), plugins...)
 }
 
+func (c *pluginSettingsController) catalogCache(store bool) *pluginCatalogCache {
+	if store {
+		return &c.storeCatalog
+	}
+	return &c.installedCatalog
+}
+
 // CachedPlugins returns the previously loaded catalog for immediate list switching.
 func (c *pluginSettingsController) CachedPlugins(store bool) ([]pluginSettingsPlugin, bool) {
-	if store {
-		return append([]pluginSettingsPlugin(nil), c.storePlugins...), c.storeLoaded
-	}
-	return append([]pluginSettingsPlugin(nil), c.installedPlugins...), c.installedLoaded
+	cache := c.catalogCache(store)
+	return slices.Clone(cache.plugins), cache.loaded
 }
 
 // cachePlugins stores one catalog independently from the currently visible list.
 func (c *pluginSettingsController) cachePlugins(store bool, plugins []pluginSettingsPlugin) {
-	if store {
-		c.storePlugins = append([]pluginSettingsPlugin(nil), plugins...)
-		c.storeLoaded = true
-		return
-	}
-	c.installedPlugins = append([]pluginSettingsPlugin(nil), plugins...)
-	c.installedLoaded = true
+	cache := c.catalogCache(store)
+	cache.plugins = slices.Clone(plugins)
+	cache.loaded = true
 }
 
-// invalidateCachedPlugins prevents lifecycle changes from exposing stale related-catalog data.
+// invalidateCachedPlugins also prevents an earlier preload from restoring stale metadata.
 func (c *pluginSettingsController) invalidateCachedPlugins(store bool) {
-	if store {
-		c.storeLoaded = false
-		return
+	cache := c.catalogCache(store)
+	cache.stopPreload()
+	cache.loaded = false
+	if !store && c.settingsSearch != nil {
+		search := c.settingsSearch()
+		search.revision++
+		search.SetLoaded(false)
+		search.SetLoading(false)
 	}
-	c.installedLoaded = false
 }
 
 func (c *pluginSettingsController) PluginsLoading() bool {
@@ -357,10 +374,10 @@ func (c *pluginSettingsController) ReleaseWindowMemory() {
 	c.dynamicRevision++
 	c.resolvingDynamic = ""
 	c.plugins = nil
-	c.installedPlugins = nil
-	c.storePlugins = nil
-	c.installedLoaded = false
-	c.storeLoaded = false
+	c.installedCatalog.stopPreload()
+	c.storeCatalog.stopPreload()
+	c.installedCatalog = pluginCatalogCache{}
+	c.storeCatalog = pluginCatalogCache{}
 	c.pluginsLoading = false
 	c.pluginsLoaded = false
 	c.pluginsError = ""
@@ -383,23 +400,39 @@ func (c *pluginSettingsController) ReleaseWindowMemory() {
 // failure PluginsLoaded becomes false and PluginsError records the message.
 func (c *pluginSettingsController) ReloadPlugins(ctx context.Context, service contract.PluginCatalogSettingsServices, sessionID string, store bool, preferredID string) error {
 	var revision uint64
+	var load bool
 	if !c.deps.OnUI("start loading plugin catalog", func() {
+		if c.settings != nil && !c.settings.open && c.pluginForm == nil {
+			return
+		}
+		load = true
 		revision = c.memoryRevision
+		cache := c.catalogCache(store)
+		if cache.cancelPreload != nil {
+			c.invalidateCachedPlugins(store)
+		}
+		if c.settings != nil && c.pluginsStore != store {
+			return
+		}
 		c.pluginsLoading = true
 		c.pluginsError = ""
 		c.deps.Invalidate()
-	}) {
+	}) || !load {
 		return nil
 	}
 
 	plugins, err := loadPluginSettingsPlugins(ctx, service, sessionID, store)
 	if err != nil {
-		c.finishPluginLoadError(err, revision)
+		c.finishPluginLoadError(err, revision, store)
 		return err
 	}
 
 	c.deps.OnUI("apply plugin catalog", func() {
 		if revision != c.memoryRevision {
+			return
+		}
+		if c.settings != nil && store != c.pluginsStore {
+			c.cachePlugins(store, plugins)
 			return
 		}
 		if preferredID == "" && c.pluginSelected >= 0 && c.pluginSelected < len(c.plugins) {
@@ -438,17 +471,19 @@ func (c *pluginSettingsController) ReloadPlugins(ctx context.Context, service co
 // PreloadPlugins fills one catalog cache without changing the visible plugin page.
 func (c *pluginSettingsController) PreloadPlugins(ctx context.Context, service contract.PluginCatalogSettingsServices, sessionID string, store bool) error {
 	var revision uint64
+	var load bool
 	if !c.deps.OnUI("start preloading plugin catalog", func() {
+		load = c.settings == nil || c.settings.open
 		revision = c.memoryRevision
-	}) {
-		return nil
+	}) || !load || ctx.Err() != nil {
+		return ctx.Err()
 	}
 	plugins, err := loadPluginSettingsPlugins(ctx, service, sessionID, store)
 	if err != nil {
 		return err
 	}
 	c.deps.OnUI("cache plugin catalog", func() {
-		if revision != c.memoryRevision {
+		if revision != c.memoryRevision || ctx.Err() != nil {
 			return
 		}
 		c.cachePlugins(store, plugins)
@@ -550,9 +585,9 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 
 // finishPluginLoadError records a failed catalog load unless Settings memory was
 // released while the request was in flight.
-func (c *pluginSettingsController) finishPluginLoadError(err error, revision uint64) {
+func (c *pluginSettingsController) finishPluginLoadError(err error, revision uint64, store bool) {
 	c.deps.OnUI("apply plugin catalog error", func() {
-		if revision != c.memoryRevision {
+		if revision != c.memoryRevision || (c.settings != nil && store != c.pluginsStore) {
 			return
 		}
 		c.pluginsLoading = false
@@ -572,8 +607,8 @@ func (c *pluginSettingsController) Snapshot() pluginSettingsSnapshot {
 	}
 	return pluginSettingsSnapshot{
 		Plugins:              append([]pluginSettingsPlugin(nil), c.plugins...),
-		InstalledPlugins:     append([]pluginSettingsPlugin(nil), c.installedPlugins...),
-		InstalledLoaded:      c.installedLoaded,
+		InstalledPlugins:     append([]pluginSettingsPlugin(nil), c.installedCatalog.plugins...),
+		InstalledLoaded:      c.installedCatalog.loaded,
 		PluginsLoading:       c.pluginsLoading,
 		PluginsLoaded:        c.pluginsLoaded,
 		PluginsError:         c.pluginsError,

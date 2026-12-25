@@ -20,6 +20,9 @@ type LauncherDemoQueryPart struct {
 // LauncherDemoBorderWidth is the fallback outline shown before a draft overrides it.
 const LauncherDemoBorderWidth = 1
 
+// The preview treats tints within about 4% of full opacity as solid.
+const demoOpaqueAlpha = 245
+
 // LauncherDemoResult describes one simulated launcher result.
 type LauncherDemoResult struct {
 	Title      string
@@ -242,8 +245,8 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		}
 		rowWidth := max(float32(0), resultWidth-appInsets.Left-appInsets.Right-resultInsets.Left-resultInsets.Right)
 		row := demoResultRow(props, result, rowWidth, rowHeight, resultAlpha)
-		if props.TransparentToolbar && footerHeight > 0 && rowTop+rowHeight > renderHeight-footerHeight {
-			// During expansion there is no toolbar material to mask the unrevealed part of the row.
+		if footerHeight > 0 && rowTop+rowHeight > renderHeight-footerHeight {
+			// During expansion a translucent toolbar cannot mask the unrevealed part of a row.
 			row = woxwidget.Clip{Width: rowWidth, Height: max(float32(0), renderHeight-footerHeight-rowTop), Child: row}
 		}
 		children = append(children, woxwidget.StackChild{
@@ -540,12 +543,15 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 	if props.TransparentToolbar {
 		return actions
 	}
-	// Live toolbar uses Floating material. A solid fill keeps Glass's near-clear
-	// tint as a hard band. Extend the rounded rect above the clip so only the
-	// window's bottom corners stay rounded — the same trick as LauncherToolbarView.
+	// The demo has already composited the blurred wallpaper into the window.
+	// Sampling it again pushes even a near-clear toolbar toward its tint color.
+	// Keep explicit material settings and custom window chrome on the live path.
+	blendWithWindow := !props.Theme.AppWindowChrome && props.Theme.Background.A > 0 && props.Theme.Background.A < demoOpaqueAlpha &&
+		props.Theme.ToolbarBackground.A <= 255-demoOpaqueAlpha && props.Theme.ToolbarMaterial == nil
 	fill := woxwidget.Container{
 		Width: props.Width, Height: height + windowRadius, Radius: windowRadius,
-		Color: demoColorOpacity(props.Theme.ToolbarBackground, props.Opacity), Surface: props.Theme.Surfaces.Get("Toolbar"), Floating: true, Material: props.Theme.ToolbarMaterial,
+		Color: demoColorOpacity(props.Theme.ToolbarBackground, props.Opacity), Surface: props.Theme.Surfaces.Get("Toolbar"),
+		Floating: !blendWithWindow, Material: props.Theme.ToolbarMaterial,
 	}
 	toolbar := woxwidget.Container{Width: props.Width, Height: height, Child: woxwidget.Clip{
 		Width: props.Width, Height: height,
@@ -757,7 +763,7 @@ func demoFallbackUnderlay(background woxui.Color) woxui.Color {
 }
 
 func demoMicaColor(color woxui.Color) woxui.Color {
-	if color.A >= 245 {
+	if color.A >= demoOpaqueAlpha {
 		color.A = 255
 		return color
 	}

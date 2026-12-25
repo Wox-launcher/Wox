@@ -84,6 +84,7 @@ type actionPanelEntry struct {
 	IsInjectedAction     bool
 	IsSystemAction       bool
 	IsGroupHeader        bool
+	Inline               bool
 }
 
 // A panel row can represent several item shortcuts. Keep the footer and closed-panel routing on Hotkey.
@@ -420,11 +421,14 @@ func actionPanelDisplayItems(entries []actionPanelEntry, indices []int, searchin
 			items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindSeparator})
 			insertedDivider = true
 		}
+		item := launcherview.ActionItem{Index: index, ID: entry.ID}
 		if makeItem != nil {
-			items = append(items, makeItem(index, entry))
-			continue
+			item = makeItem(index, entry)
 		}
-		items = append(items, launcherview.ActionItem{Kind: launcherview.ActionItemKindAction, Index: index, ID: entry.ID})
+		if entry.Inline && !searching {
+			item.Kind = launcherview.ActionItemKindInline
+		}
+		items = append(items, item)
 	}
 	return items
 }
@@ -510,7 +514,7 @@ func (a *App) buildActionPanel(snapshot viewSnapshot, windowWidth, windowHeight,
 	items := actionPanelDisplayItems(snapshot.actionEntries, snapshot.actionIndices, snapshot.actionFilter != "", func(index int, action actionPanelEntry) launcherview.ActionItem {
 		iconSize := float32(launcherview.ActionIconSize)
 		var paintedIconSize float32
-		if snapshot.actionPanelPurpose == actionPanelPurposeAbout && isAboutMenuCommunityEntry(action) {
+		if snapshot.actionPanelPurpose == actionPanelPurposeAbout && action.Inline {
 			iconSize = launcherview.ActionBrandIconSize
 			paintedIconSize = iconSize
 		}
@@ -607,6 +611,10 @@ func (a *actionPanelController) onActionKey(event woxui.KeyEvent) bool {
 		case woxui.KeyArrowDown:
 			a.moveActionSelection(1)
 			return true
+		case woxui.KeyArrowLeft, woxui.KeyArrowRight:
+			if a.actionPanelPurpose == actionPanelPurposeAbout {
+				return a.moveAboutCommunitySelection(event.Key)
+			}
 		case woxui.KeyEnter:
 			a.activateSelectedAction()
 			return true
@@ -762,16 +770,15 @@ func (a *actionPanelController) moveActionSelection(delta int) {
 	}
 	entries := a.currentActionPanelEntries()
 	indices := filteredActionIndices(entries, a.actionFilter.State().Text, a.language.translationSnapshot(), a.usePinYin())
+	a.moveWithinActions(entries, indices, delta)
+}
+
+// Both the full menu and a horizontal row wrap in their displayed order.
+func (a *actionPanelController) moveWithinActions(entries []actionPanelEntry, indices []int, delta int) {
 	if len(indices) == 0 {
 		return
 	}
-	position := 0
-	for index, actionIndex := range indices {
-		if actionIndex == a.actionSelected {
-			position = index
-			break
-		}
-	}
+	position := max(0, slices.Index(indices, a.actionSelected))
 	position = (position + delta + len(indices)) % len(indices)
 	a.actionSelected = indices[position]
 	a.actionSelectionKey = entries[a.actionSelected].Key

@@ -352,17 +352,6 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	if tab == "theme" {
 		themeMode = themeSettingsModeForPath(windowContext.Path)
 	}
-	if tab == "plugins" {
-		store := pluginSettingsPathIsStore(windowContext.Path)
-		if err := a.runOnUI("prepare plugin settings route", func() {
-			a.pluginSettings.SetPluginsStore(store)
-		}); err != nil {
-			return err
-		}
-		if err := a.pluginSettings.reloadPlugins(store, windowContext.Param); err != nil {
-			util.GetLogger().Warn(a.lifecycleCtx, "load settings plugins failed: "+diagnostic.ErrorKind(err))
-		}
-	}
 	if err := a.runOnUI("open settings state", func() {
 		a.settingsWindow.beginSessionLocked(tab)
 		if isWidgetSettingsPath(windowContext.Path) {
@@ -386,6 +375,12 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		a.settingsSearch.SetPanel(false)
 		a.settingsSearch.SetSelected(0)
 		if tab == "plugins" {
+			store := pluginSettingsPathIsStore(windowContext.Path)
+			if windowContext.Param == "" {
+				a.pluginSettings.showPluginCatalog(store, 0)
+			} else {
+				a.pluginSettings.SetPluginsStore(store)
+			}
 			if a.pluginSettings.SearchEditor() == nil {
 				a.pluginSettings.SetSearchEditor(woxui.NewTextEditor(""))
 			}
@@ -411,17 +406,9 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		}
 		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
 		if tab == "theme" {
-			a.themeSettings.SetThemesMode(themeMode)
-			a.themeSettings.SetThemes(nil)
-			a.themeSettings.SetThemesLoaded(false)
-			a.themeSettings.SetThemesLoading(false)
-			a.themeSettings.SetThemesError("")
-			a.themeSettings.SetThemeSelected(-1)
-			a.themeSettings.SetThemeSearchEditor(woxui.NewTextEditor(""))
-			a.themeSettings.SetThemeSearchFocused(false)
-			a.themeSettings.SetThemeDetailTab("preview")
+			a.themeSettings.resetThemeCatalog(themeMode)
+			a.themeSettings.prepareThemeCatalog()
 			a.themeSettings.SetThemeOperation("")
-			a.themeSettings.SetThemeUninstallArmed("")
 		}
 		if form := a.pluginSettings.Form(); form != nil {
 			form.active = false
@@ -440,18 +427,17 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}); err != nil {
 		return err
 	}
-	if tab == "theme" && themeMode == "editor" {
-		a.themeSettings.preloadDemoWallpaper(true)
-		if err := a.themeSettings.loadSettingsThemeEditor(); err != nil {
-			_ = a.runOnUI("apply theme editor load error", func() {
-				a.themeSettings.SetThemesError(err.Error())
-			})
+	if tab == "plugins" && windowContext.Param != "" {
+		if err := a.pluginSettings.reloadPlugins(pluginSettingsPathIsStore(windowContext.Path), windowContext.Param); err != nil {
+			util.GetLogger().Warn(a.lifecycleCtx, "load settings plugins failed: "+diagnostic.ErrorKind(err))
 		}
 	}
-	if tab == "theme" && themeMode != "editor" {
+	if tab == "theme" {
 		a.themeSettings.preloadDemoWallpaper(true)
-		if err := a.themeSettings.reloadThemes(themeMode, ""); err != nil {
-			_ = a.runOnUI("apply theme catalog load error", func() {
+	}
+	if tab == "theme" && themeMode == "editor" {
+		if err := a.themeSettings.loadSettingsThemeEditor(); err != nil {
+			_ = a.runOnUI("apply theme editor load error", func() {
 				a.themeSettings.SetThemesError(err.Error())
 			})
 		}
@@ -487,7 +473,6 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "privacy" {
 		util.Go(a.lifecycleCtx, "reload privacy version", a.reloadAboutVersion)
-		util.Go(a.lifecycleCtx, "reload privacy plugins", a.reloadPrivacyInstalledPlugins)
 	}
 	util.Go(a.lifecycleCtx, "reload update channel versions", a.reloadUpdateChannelVersions)
 
@@ -495,6 +480,9 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	if err != nil {
 		_ = a.runOnUI("rollback settings open", func() {
 			a.settingsWindow.open = false
+			a.settingsSearch.ReleaseWindowMemory()
+			a.pluginSettings.ReleaseWindowMemory()
+			a.themeSettings.releaseThemeCatalog()
 			a.themeSettings.releaseDemoWallpaperLocked()
 		})
 		return err
@@ -517,7 +505,12 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		return err
 	}
 	a.updateSettingsTextInput(false)
-	util.Go(a.lifecycleCtx, "load settings search plugins", a.settingsSearch.loadSettingsSearchPlugins)
+	if err := a.runOnUI("preload settings catalogs", func() {
+		a.pluginSettings.preloadCatalogs()
+		a.themeSettings.preloadCatalogs()
+	}); err != nil {
+		return err
+	}
 	if tab == "hotkey" && (windowContext.Param == "MainHotkey" || windowContext.Param == "ResultBindings") {
 		if err := a.runOnUI("focus hotkey setting", func() {
 			a.focusHotkeySetting(windowContext.Param)
@@ -1056,9 +1049,7 @@ func (a *App) selectSettingTab(tab string) {
 	a.widgets.managing = false
 	a.settingsSearch.blurSettingsSearch()
 	a.hotkeyRecording.stopHotkeyRecording()
-	loadPlugins := false
 	loadTheme := false
-	loadThemes := false
 	loadUsage := false
 	loadAbout := false
 	loadAIProviders := false
@@ -1135,14 +1126,15 @@ func (a *App) selectSettingTab(tab string) {
 		util.Go(a.lifecycleCtx, "reload runtime plugin processes", a.runtimeSettings.reloadPluginProcesses)
 	}
 	if tab == "privacy" {
-		util.Go(a.lifecycleCtx, "reload privacy plugins", a.reloadPrivacyInstalledPlugins)
+		a.pluginSettings.preloadCatalog(false)
 	}
-	pluginSnap := a.pluginSettings.Snapshot()
-	loadPlugins = tab == "plugins" && !pluginSnap.PluginsLoaded && !pluginSnap.PluginsLoading
+	if tab == "plugins" && !a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
+		a.pluginSettings.showPluginCatalog(a.pluginSettings.PluginsStore(), 0)
+	}
 	themeEditor := a.themeSettings.ThemeEditor()
 	loadTheme = tab == "theme" && a.themeSettings.ThemesMode() == "editor" && (themeEditor == nil || !strings.HasPrefix(themeEditor.key, "settings-theme|"))
-	loadThemes = tab == "theme" && a.themeSettings.ThemesMode() != "editor" && !a.themeSettings.ThemesLoaded() && !a.themeSettings.ThemesLoading()
 	if tab == "theme" {
+		a.themeSettings.showThemeCatalog()
 		a.themeSettings.preloadDemoWallpaper(true)
 	}
 	usageSnap := a.usageSettings.Snapshot()
@@ -1162,15 +1154,7 @@ func (a *App) selectSettingTab(tab string) {
 	loadBilling := tab == "cloud" && !a.cloudSettings.BillingCurrent() && !a.cloudSettings.BillingLoading()
 	updateSnap := a.updateSettings.Snapshot()
 	loadUpdateChannels = tab == "updates" && len(updateSnap.ChannelVersions) == 0 && !updateSnap.ChannelsLoading
-	pluginStore := a.pluginSettings.PluginsStore()
 	a.updateSettingsTextInput(false)
-	if loadPlugins {
-		util.Go(a.lifecycleCtx, "reload settings plugins", func() {
-			if err := a.pluginSettings.reloadPlugins(pluginStore, ""); err != nil {
-				util.GetLogger().Warn(a.lifecycleCtx, "load plugins failed: "+diagnostic.ErrorKind(err))
-			}
-		})
-	}
 	if loadTheme {
 		util.Go(a.lifecycleCtx, "load settings theme editor", func() {
 			if err := a.themeSettings.loadSettingsThemeEditor(); err != nil {
@@ -1178,14 +1162,6 @@ func (a *App) selectSettingTab(tab string) {
 					a.themeSettings.SetThemesError(err.Error())
 					a.settingsWindow.invalidateSettingsWindow()
 				})
-			}
-		})
-	}
-	if loadThemes {
-		mode := a.themeSettings.ThemesMode()
-		util.Go(a.lifecycleCtx, "reload settings themes", func() {
-			if err := a.themeSettings.reloadThemes(mode, ""); err != nil {
-				util.GetLogger().Warn(a.lifecycleCtx, "load themes failed: "+diagnostic.ErrorKind(err))
 			}
 		})
 	}
@@ -1237,12 +1213,7 @@ func (a *App) selectSettingsNavItem(item settingNavSpec) {
 			return
 		}
 		if a.pluginSettings.PluginsStore() != store {
-			a.pluginSettings.SetPluginsStore(store)
-			a.pluginSettings.SetPlugins(nil)
-			a.pluginSettings.SetPluginsLoaded(false)
-			a.pluginSettings.SetPluginsLoading(false)
-			a.pluginSettings.SetSelected(-1)
-			a.pluginSettings.SetForm(nil)
+			a.pluginSettings.showPluginCatalog(store, 0)
 		}
 		a.selectSettingTab("plugins")
 		return
@@ -1254,14 +1225,7 @@ func (a *App) selectSettingsNavItem(item settingNavSpec) {
 			return
 		}
 		if a.themeSettings.ThemesMode() != mode {
-			a.themeSettings.SetThemesMode(mode)
-			a.themeSettings.SetThemes(nil)
-			a.themeSettings.SetThemesLoaded(false)
-			a.themeSettings.SetThemesLoading(false)
-			a.themeSettings.SetThemeSelected(-1)
-			a.themeSettings.SetThemeSearchEditor(woxui.NewTextEditor(""))
-			a.themeSettings.SetThemeSearchFocused(false)
-			a.themeSettings.SetThemeDetailTab("preview")
+			a.themeSettings.resetThemeCatalog(mode)
 		}
 		a.selectSettingTab("theme")
 		return
@@ -1654,15 +1618,8 @@ func (a *App) openInstalledPluginSettings(pluginID string) {
 	if pluginID == "" {
 		return
 	}
-	plugins := a.pluginSettings.Plugins()
-	if !a.pluginSettings.PluginsStore() && a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
-		for index, item := range plugins {
-			if item.ID == pluginID {
-				a.selectSettingTab("plugins")
-				a.pluginSettings.selectPlugin(index)
-				return
-			}
-		}
+	if a.pluginSettings.openCachedInstalledPlugin(pluginID) {
+		return
 	}
 	if form := a.pluginSettings.Form(); form != nil {
 		syncFormFieldsEditorLocked(&form.formFieldsState)

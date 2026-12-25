@@ -345,9 +345,12 @@ func (s *CoreServices) ExecuteToolbarMessageAction(ctx context.Context, sessionI
 	return plugin.GetPluginManager().ExecuteToolbarMsgAction(uiServiceContext(ctx, sessionID), sessionID, toolbarMessageID, actionID)
 }
 
+// Attach tracing to the caller's context so window cancellation and deadlines reach Core.
 func uiServiceContext(ctx context.Context, sessionID string) context.Context {
-	if ctx == nil || util.GetContextTraceId(ctx) == "" {
+	if ctx == nil {
 		ctx = util.NewTraceContext()
+	} else if util.GetContextTraceId(ctx) == "" {
+		ctx = context.WithValue(ctx, util.ContextKeyTraceId, uuid.NewString())
 	}
 	return util.WithSessionContext(ctx, sessionID)
 }
@@ -364,9 +367,6 @@ func (s *CoreServices) SelectedResultChanged(ctx context.Context, sessionID, que
 
 // BeginSessionQuery invalidates stale results before background query work starts.
 func (s *CoreServices) BeginSessionQuery(ctx context.Context, sessionID, queryID string) context.Context {
-	if ctx != nil && util.GetContextTraceId(ctx) == "" {
-		ctx = context.WithValue(ctx, util.ContextKeyTraceId, uuid.NewString())
-	}
 	ctx = util.WithQueryIdContext(uiServiceContext(ctx, sessionID), queryID)
 	return GetUIManager().replaceSessionQuery(ctx, sessionID, queryID)
 }

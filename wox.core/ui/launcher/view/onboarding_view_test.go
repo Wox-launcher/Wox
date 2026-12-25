@@ -97,26 +97,28 @@ func TestOnboardingFinishQueryChrome(t *testing.T) {
 	}
 }
 
-// The first example teaches the calculation used by the hotkey exercise.
-func TestOnboardingWelcomeShowsCalculationAfterTyping(t *testing.T) {
+func TestOnboardingWelcomeShowsAppAfterTyping(t *testing.T) {
 	props := OnboardingProps{
-		CalculatorIcon: &woxui.Image{Width: 56, Height: 56},
-		Labels:         map[string]string{"welcome.copy": "复制"},
-		Theme:          woxcomponent.ControlTheme{}, ThemePreviewMore: "操作",
+		WelcomeAppIcon:   &woxui.Image{Width: 48, Height: 48},
+		Labels:           map[string]string{"welcome.app": "Google Chrome", "welcome.appType": "应用程序"},
+		ThemePreviewOpen: "打开", ThemePreviewMore: "操作",
 	}
-	complete := onboardingCalculatorDemoProps(props, 640, StepWelcome)
+	complete := onboardingLauncherDemoProps(props, 640, StepWelcome)
 	if !complete.ShowToolbar || !complete.TransparentToolbar {
 		t.Fatal("welcome actions should sit directly on the launcher background")
 	}
-	if complete.QueryParts[0].Text != "1+1" || complete.ResultsOpacity != 1 || complete.PrimaryAction != "复制" || complete.ActionMore != "操作" {
+	if len(complete.QueryParts) != 2 || complete.QueryParts[0].Text != "chr" || !complete.QueryParts[1].Caret {
+		t.Fatalf("welcome query = %+v, want chr with a caret", complete.QueryParts)
+	}
+	if complete.ResultsOpacity != 1 || complete.PrimaryAction != "打开" || complete.ActionMore != "操作" {
 		t.Fatalf("settled welcome demo = %+v", complete)
 	}
-	if len(complete.Results) != 1 || complete.Results[0].Title != "2" || complete.Results[0].Icon != props.CalculatorIcon || complete.Results[0].Subtitle != "" || !complete.Results[0].Selected {
-		t.Fatalf("welcome demo should match the calculator result, got %+v", complete.Results)
+	if len(complete.Results) != 1 || complete.Results[0].Title != "Google Chrome" || complete.Results[0].Icon != props.WelcomeAppIcon || complete.Results[0].Subtitle != "应用程序" || !complete.Results[0].Selected {
+		t.Fatalf("welcome demo should show the selected app, got %+v", complete.Results)
 	}
 	props.motion = &onboardingMotion{elapsedMS: 480}
-	typing := onboardingCalculatorDemoProps(props, 640, StepWelcome)
-	if typing.QueryParts[0].Text != "1+" || typing.ResultsOpacity != 0 {
+	typing := onboardingLauncherDemoProps(props, 640, StepWelcome)
+	if typing.QueryParts[0].Text != "ch" || typing.ResultsOpacity != 0 {
 		t.Fatal("result should wait until the last key")
 	}
 	if woxcomponent.LauncherDemoWindow(typing).Height >= woxcomponent.LauncherDemoWindow(complete).Height {
@@ -186,7 +188,7 @@ func TestOnboardingQueryHotkeysPreviewIndependently(t *testing.T) {
 	p := OnboardingProps{QueryHotkeys: []OnboardingQueryHotkey{
 		{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Ctrl", "V"}, Enabled: true},
 		{Kind: OnboardingEmoji, Name: "Emoji", Query: "emoji rocket", Keys: []string{"Alt", "E"}, Preview: true},
-		{Kind: OnboardingPlugins, Name: "Plugins", Query: "wpm install awake", Keys: []string{"Alt", "P"}},
+		{Kind: OnboardingPlugins, Name: "Plugins", Query: "store install awake", Keys: []string{"Alt", "P"}},
 	}, OnPreviewQueryHotkey: func(i int) { selected = i }}
 	visual := onboardingQueryHotkeysVisual(p, 860, woxui.Color{}).(woxwidget.Flex)
 	split := visual.Children[0].(woxwidget.Flex)
@@ -230,7 +232,7 @@ func TestOnboardingQueryPreviewsMatchPluginLayouts(t *testing.T) {
 		t.Fatal("missing selected rocket or related grid")
 	}
 	cb := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingClipboard, Query: "cb"}, 420)
-	plugins := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingPlugins, Query: "wpm install awake"}, 420)
+	plugins := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingPlugins, Query: "store install awake"}, 420)
 	if len(cb.Results) != 3 || !cb.Results[0].Selected || plugins.Results[0].Title != "Awake" || plugins.PrimaryAction != "Install" || !cb.TransparentToolbar || !emoji.TransparentToolbar {
 		t.Fatal("unexpected launcher results or actions")
 	}
@@ -260,7 +262,8 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 		MainHotkeyLabels: []string{"Alt", "Right Shift"},
 		GlanceEnabled:    true,
 		GlanceValue:      "175.8 MB",
-		Labels:           map[string]string{"finish.query": "setting"},
+		Labels:           map[string]string{"finish.query": "setting", "hotkey.copy": "复制"},
+		CalculatorIcon:   &woxui.Image{Width: 56, Height: 56},
 		Theme: woxcomponent.ControlTheme{
 			Text:            woxui.Color{R: 240, G: 240, B: 240, A: 255},
 			TextSecondary:   woxui.Color{R: 160, G: 160, B: 160, A: 255},
@@ -301,9 +304,12 @@ func TestOnboardingMainHotkeyHoverAndScaledKeycaps(t *testing.T) {
 		t.Fatalf("scaled keycap did not grow: normal=%vx%v scaled=%vx%v", altKey.Width, altKey.Height, scaledAlt.Width, scaledAlt.Height)
 	}
 
-	demo := onboardingCalculatorDemoProps(props, 640, StepMainHotkey)
+	demo := onboardingLauncherDemoProps(props, 640, StepMainHotkey)
 	if len(demo.QueryParts) != 1 || demo.QueryParts[0].Text != "1+1" || demo.QueryAccessory != nil || !demo.TransparentToolbar {
 		t.Fatal("the hotkey example should show the calculation without a resting caret or Glance")
+	}
+	if len(demo.Results) != 1 || demo.Results[0].Title != "2" || demo.Results[0].Icon != props.CalculatorIcon || demo.PrimaryAction != "复制" {
+		t.Fatalf("hotkey exercise should offer to copy the calculator result, got %+v", demo)
 	}
 	finish := onboardingFinishVisual(props, 640, woxui.Color{G: 184, A: 255}).(woxwidget.Flex)
 	finishQuery := finish.Children[0].(woxwidget.Stack).Children[1].Child.(woxwidget.Align).Child.(woxwidget.Stack)
@@ -418,31 +424,100 @@ func TestOnboardingHotkeyTryAndTriedVisualFeedback(t *testing.T) {
 	}
 }
 
+// Plugin cards show an example keyword and keep the store hint as passive text.
 func TestOnboardingPluginsVisualUsesStoreMetadataAndInstallActions(t *testing.T) {
-	installedIcon := &woxui.Image{Width: 40, Height: 40}
+	icon := &woxui.Image{Width: 144, Height: 144}
 	clickedID := ""
-	visual := onboardingPluginsVisual(OnboardingProps{
+	props := OnboardingProps{
 		Plugins: []OnboardingPlugin{
-			{ID: "awake", Name: "Awake", Description: "Keep your computer awake", Icon: installedIcon},
+			{ID: "awake", Name: "Awake", Keyword: "awake", Description: "Keep your computer awake", Icon: icon},
 			{ID: "unsplash", Name: "Unsplash", Description: "Search images", Installed: true},
+			{ID: "ip", Name: "IP Geolocation", Keyword: "ip", Installing: true},
 		},
 		Labels: map[string]string{"plugins.install": "Install", "plugins.installing": "Installing", "plugins.installed": "Installed", "plugins.more": "More in Store"},
-		Theme:  woxcomponent.ControlTheme{}, OnInstallPlugin: func(id string) { clickedID = id },
-	}, 640).(woxwidget.Flex)
-	rows := visual.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	first := rows.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	icon := first.Children[0].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Image)
-	button := first.Children[2].(woxwidget.Semantics)
-	if icon.Source != installedIcon || icon.Width != 28 || icon.Height != 28 || button.Label != "Install" {
-		t.Fatalf("plugin row = icon %#v button %#v", icon.Source, button)
+		Theme:  woxcomponent.ControlTheme{Success: woxui.Color{G: 222, A: 255}}, OnInstallPlugin: func(id string) { clickedID = id },
+	}
+	visual := onboardingPluginsVisual(props, 880).(woxwidget.Flex)
+	grid := visual.Children[0].(woxwidget.Grid)
+	if grid.Columns != 3 || len(grid.Children) != 3 || visual.Children[1].(woxwidget.TextBlock).Value != "More in Store" {
+		t.Fatal("expected three cards and the original non-interactive store hint")
+	}
+	first := grid.Children[0].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	image := first[0].(woxwidget.Align).Child.(woxwidget.Image)
+	keyword := first[6].(woxwidget.Container).Child.(woxwidget.TextBlock)
+	button := first[len(first)-1].(woxwidget.Semantics)
+	if image.Source != icon || image.Width != OnboardingPluginIconSize || image.Height != image.Width || keyword.Value != "awake" || button.Label != "Install" {
+		t.Fatalf("plugin card = icon %#v keyword %q button %#v", image.Source, keyword.Value, button)
 	}
 	focusedControlGesture(button).OnTap()
 	if clickedID != "awake" {
 		t.Fatalf("install action id = %q", clickedID)
 	}
-	second := rows.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
-	if status := second.Children[2].(woxwidget.Flex).Children[1].(woxwidget.Text); status.Value != "Installed" {
-		t.Fatalf("installed status = %q", status.Value)
+	second := grid.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	status := second[len(second)-1].(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Text)
+	if status.Value != "Installed" || status.Color != props.Theme.Success || second[6].(woxwidget.Container).Child != nil {
+		t.Fatal("installed card should show success and omit the missing keyword")
+	}
+	third := grid.Children[2].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	busy := third[len(third)-1].(woxwidget.Semantics)
+	if !busy.Disabled || busy.Label != "Installing" || focusedControlGesture(busy).OnTap != nil {
+		t.Fatal("installing card must prevent duplicate installs")
+	}
+}
+
+// Verify the real scroll layout and keyboard targets with both platform recommendation counts.
+func TestOnboardingPluginCardsLayout(t *testing.T) {
+	for _, tc := range []struct {
+		width, density float32
+		count, columns int
+	}{
+		{1040, 1, 3, 3}, {1040, 1, 4, 4}, {760, 1.2, 3, 3}, {760, 1.2, 4, 2},
+	} {
+		props := OnboardingProps{
+			Width: tc.width, Height: 800, ReducedMotion: true, Theme: woxcomponent.ControlTheme{DensityScale: tc.density},
+			Steps:  []OnboardingStep{{ID: StepPlugins, Title: "Extend Wox with plugins"}},
+			Labels: map[string]string{"plugins.install": "インストール", "plugins.more": "You can install more later from the plugin store"},
+		}
+		clicked := ""
+		props.OnInstallPlugin = func(id string) { clicked = id }
+		names := []string{"Awake", "Unsplash", "IP Geolocation", "Everything"}
+		for _, name := range names[:tc.count] {
+			props.Plugins = append(props.Plugins, OnboardingPlugin{ID: name, Name: name, Description: "Keep your computer awake during long tasks."})
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(props) })
+		host.AttachServices(actionSearchHostServices{})
+		frame := func() {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: props.Width, Height: props.Height}, Scale: 1.5})
+		}
+		frame()
+		var first, prev woxui.Rect
+		for index, name := range names[:tc.count] {
+			rect, ok := host.BoundsForKey(woxwidget.Key("onboarding-plugin-install-" + name))
+			if !ok || rect.Height != props.Theme.Scaled(woxcomponent.SettingsControlHeight) || rect.X < 0 || rect.X+rect.Width > props.Width {
+				t.Fatalf("%+v: invalid button bounds for %s: %+v", tc, name, rect)
+			}
+			if index == 0 {
+				first = rect
+			} else if index%tc.columns == 0 {
+				if rect.X != first.X || rect.Y <= prev.Y+prev.Height {
+					t.Fatalf("%+v: expected new row at %s: %+v", tc, name, rect)
+				}
+			} else if rect.Y != prev.Y || rect.X < prev.X+prev.Width {
+				t.Fatalf("%+v: misaligned %s: %+v after %+v", tc, name, rect, prev)
+			}
+			prev = rect
+		}
+		last := names[tc.count-1]
+		if !host.FocusAutomationID("onboarding-plugin-install-"+last) || !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) || clicked != last {
+			t.Fatalf("%+v: keyboard installed %q, want %q", tc, clicked, last)
+		}
+		frame()
+		props.Plugins[0].Installed = true
+		frame()
+		if _, ok := host.BoundsForKey("onboarding-plugin-install-Awake"); ok {
+			t.Fatal("installed card still exposes an install action")
+		}
+		host.Dispose()
 	}
 }
 
@@ -450,12 +525,16 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 	selectedID := ""
 	wallpaper := &woxui.Image{Width: 64, Height: 32}
 	blurred := &woxui.Image{Width: 64, Height: 32}
+	glass := woxcomponent.Theme{
+		Background:        woxui.Color{R: 22, G: 22, B: 26, A: 148},
+		ToolbarBackground: woxui.Color{R: 22, G: 22, B: 26, A: 4},
+	}
 	accent := woxui.Color{R: 20, G: 184, B: 166, A: 255}
 	props := OnboardingProps{
 		Width: 1040, Height: 800, Steps: []OnboardingStep{{ID: StepTheme, Title: "Personalize Wox", Accent: accent}},
-		Labels: map[string]string{"glance.enable": "Enable Glance", "glance.enable.body": "You can always change this in Settings."},
+		Labels: map[string]string{"glance.enable": "Enable Glance", "glance.enable.body": "Show the time or memory usage on the right side of the search box."},
 		Themes: []OnboardingTheme{
-			{ID: "glass", Name: "Wox Glass", Selected: true},
+			{ID: "glass", Name: "Wox Glass", Selected: true, PreviewTheme: glass},
 			{ID: "dark", Name: "Wox Dark"},
 			{ID: "light", Name: "Wox Light"},
 			{ID: "jade", Name: "Wox Jade"},
@@ -518,6 +597,11 @@ func TestOnboardingThemesUseLeftListAndSettingsPreviewStage(t *testing.T) {
 	}
 	if demoBackdrop := demo.Child.(woxwidget.Stack).Children[0].Child.(woxwidget.Image); demoBackdrop.Source != blurred {
 		t.Fatal("onboarding theme preview demo did not forward blurred wallpaper")
+	}
+	children := demo.Child.(woxwidget.Stack).Children
+	toolbar := children[len(children)-2].Child.(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Stack)
+	if fill := toolbar.Children[0].Child.(woxwidget.Container); fill.Floating || fill.Color != glass.ToolbarBackground {
+		t.Fatalf("Glass should tint the existing blurred backdrop once, got floating=%t color=%v", fill.Floating, fill.Color)
 	}
 
 	loading := props
@@ -854,13 +938,13 @@ func TestOnboardingTypedQueryDemosShowResultsAfterQuery(t *testing.T) {
 		duration time.Duration
 		build    func(progress float32) woxwidget.Clip
 	}{
-		{"welcome", "wpm install everything", .28, onboardingDemoDuration("welcome"), func(progress float32) woxwidget.Clip {
+		{"welcome", "store install everything", .28, onboardingDemoDuration("welcome"), func(progress float32) woxwidget.Clip {
 			return onboardingWelcomeDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{ID: "welcome"}, 640, 360, progress).(woxwidget.Clip)
 		}},
 		{"queryAliases", "gh repo", .18, onboardingDemoDuration("queryAliases"), func(progress float32) woxwidget.Clip {
 			return onboardingQueryAliasesDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}, Labels: labels}, OnboardingStep{ID: "queryAliases"}, 640, 360, progress).(woxwidget.Clip)
 		}},
-		{"wpmInstall", "wpm install", .50, onboardingDemoDuration("wpmInstall"), func(progress float32) woxwidget.Clip {
+		{"wpmInstall", "store install", .50, onboardingDemoDuration("wpmInstall"), func(progress float32) woxwidget.Clip {
 			return onboardingPluginStoreDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{ID: "wpmInstall"}, 640, 360, progress).(woxwidget.Clip)
 		}},
 		{"themeInstall", "theme ocean dark", .08, onboardingDemoDuration("themeInstall"), func(progress float32) woxwidget.Clip {
@@ -1109,7 +1193,7 @@ func TestOnboardingDemoHintCardTextIsCentered(t *testing.T) {
 }
 
 func TestOnboardingPluginStoreUsesSharedWindowMetrics(t *testing.T) {
-	window := onboardingPluginStoreWindow(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 700, 320, "wpm install", "Install", 1, 1).(woxwidget.Clip)
+	window := onboardingPluginStoreWindow(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 700, 320, "store install", "Install", 1, 1).(woxwidget.Clip)
 	children := window.Child.(woxwidget.Stack).Children
 	query := children[2].Child.(woxwidget.Container)
 	result := children[3].Child.(woxwidget.Container)
@@ -1121,7 +1205,7 @@ func TestOnboardingPluginStoreUsesSharedWindowMetrics(t *testing.T) {
 }
 
 func TestOnboardingPluginStorePreviewFillsToToolbar(t *testing.T) {
-	window := onboardingPluginStoreWindow(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 700, 320, "wpm install", "Install", 1, 1).(woxwidget.Clip)
+	window := onboardingPluginStoreWindow(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 700, 320, "store install", "Install", 1, 1).(woxwidget.Clip)
 	children := window.Child.(woxwidget.Stack).Children
 	preview := children[len(children)-3]
 	toolbar := children[len(children)-2]
@@ -1653,7 +1737,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 			"queryConcept.example.trigger.title": "Target a plugin",
 			"queryConcept.example.trigger.desc":  "Search for a rocket in the Emoji plugin.",
 			"queryConcept.example.command.title": "Run a plugin command",
-			"queryConcept.example.command.desc":  "Run wpm install to add plugins.",
+			"queryConcept.example.command.desc":  "Find Awake in the plugin store.",
 		},
 		Theme: woxcomponent.ControlTheme{
 			Text:            woxui.Color{R: 240, G: 240, B: 240, A: 255},
@@ -1697,7 +1781,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 	}{
 		{[]string{"", "", "1+1"}, "Global search", "Search apps and files directly."},
 		{[]string{"emoji", "", "rocket"}, "Target a plugin", "Search for a rocket in the Emoji plugin."},
-		{[]string{"wpm", "install", "awake"}, "Run a plugin command", "Run wpm install to add plugins."},
+		{[]string{"store", "install", "awake"}, "Run a plugin command", "Find Awake in the plugin store."},
 	}
 	for index, want := range wantRows {
 		row := examplesCard.Children[index].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
@@ -1730,7 +1814,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 			t.Fatalf("row %d has no active example button", index)
 		}
 		focusedControlGesture(button).OnTap()
-		if expected := []string{"1+1", "emoji rocket", "wpm install awake"}[index]; tried != expected {
+		if expected := []string{"1+1", "emoji rocket", "store install awake"}[index]; tried != expected {
 			t.Fatalf("row %d tried %q, want %q", index, tried, expected)
 		}
 		textCol := row.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
@@ -1867,7 +1951,7 @@ func TestOnboardingQueryHotkeyPointerTargets(t *testing.T) {
 			QueryHotkeys: []OnboardingQueryHotkey{
 				{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Caps Lock", "V"}, Preview: true},
 				{Kind: OnboardingEmoji, Name: "Find an emoji", Query: "emoji rocket", Keys: []string{"Alt", "Shift", "E"}},
-				{Kind: OnboardingPlugins, Name: "Search plugins", Query: "wpm install awake", Keys: []string{"Alt", "Shift", "P"}},
+				{Kind: OnboardingPlugins, Name: "Search plugins", Query: "store install awake", Keys: []string{"Alt", "Shift", "P"}},
 			},
 			OnPreviewQueryHotkey: func(i int) { preview += i + 1 },
 			OnRecordQueryHotkey:  func(i int) { edit += i + 1 },

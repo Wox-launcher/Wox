@@ -259,13 +259,6 @@ func (a *App) buildPrivacySettingsPage(snapshot settingsSnapshot, width, height,
 	})
 }
 
-func (a *App) reloadPrivacyInstalledPlugins() {
-	if a.services == nil || a.pluginSettings == nil {
-		return
-	}
-	_ = a.pluginSettings.PreloadPlugins(a.lifecycleCtx, a.services, a.sessionID, false)
-}
-
 func (a *App) revokeAllPrivacyPluginPermissions(targets []privacyRevokeTarget) {
 	if a.services == nil || len(targets) == 0 {
 		return

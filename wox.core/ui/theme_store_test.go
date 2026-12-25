@@ -8,6 +8,27 @@ import (
 	"wox/util"
 )
 
+// A periodic refresh may return newly allocated manifests with identical content.
+func TestThemeStoreManifestRevision(t *testing.T) {
+	store := &Store{}
+	initial := store.themeManifestRevision()
+	for range 2 {
+		store.publishThemeManifests([]common.StoreThemeManifest{{Id: "a", ScreenshotUrls: []string{"a.png"}}})
+		if store.themeManifestRevision() != initial {
+			t.Fatal("first fetch or identical refresh invalidated the store list")
+		}
+	}
+	store.publishThemeManifests([]common.StoreThemeManifest{{Id: "a", ScreenshotUrls: []string{"b.png"}}})
+	updated := store.themeManifestRevision()
+	if updated == initial {
+		t.Fatal("new artwork should invalidate the store even without a version change")
+	}
+	store.publishThemeManifests([]common.StoreThemeManifest{})
+	if store.themeManifestRevision() == updated {
+		t.Fatal("removing the last store entry should invalidate the list")
+	}
+}
+
 func TestResolveThemeManifestPreservesFetchFailure(t *testing.T) {
 	store := &Store{manifests: []common.StoreThemeManifest{{Id: "cached"}}}
 	ctx, cancel := context.WithCancel(context.Background())

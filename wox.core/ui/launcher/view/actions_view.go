@@ -1,6 +1,8 @@
 package view
 
 import (
+	"iter"
+
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -38,6 +40,8 @@ const (
 	ActionItemKindAction ActionItemKind = iota
 	ActionItemKindSeparator
 	ActionItemKindGroupHeader
+	// Consecutive inline actions share a row but keep their own selection indices.
+	ActionItemKindInline
 )
 
 // ActionItem contains resolved presentation data for one result action or group chrome.
@@ -80,13 +84,32 @@ func ActionItemHeight(item ActionItem) float32 {
 	}
 }
 
+// actionPanelRows keeps sizing, painting and scroll targeting on the same row boundaries.
+func actionPanelRows(all []ActionItem) iter.Seq[[]ActionItem] {
+	return func(yield func([]ActionItem) bool) {
+		items := all
+		for len(items) > 0 {
+			n := 1
+			if items[0].Kind == ActionItemKindInline {
+				for n < len(items) && items[n].Kind == ActionItemKindInline {
+					n++
+				}
+			}
+			if !yield(items[:n]) {
+				return
+			}
+			items = items[n:]
+		}
+	}
+}
+
 // ActionPanelListHeight keeps headers and dividers inside the same viewport
 // as plain actions so grouping cannot enlarge the launcher window.
 func ActionPanelListHeight(items []ActionItem) float32 {
 	const limit = MaxVisibleActions * ActionRowHeight
 	var height float32
-	for _, item := range items {
-		height += ActionItemHeight(item)
+	for row := range actionPanelRows(items) {
+		height += ActionItemHeight(row[0])
 		if height >= limit {
 			return limit
 		}
@@ -242,23 +265,14 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			Style: style, Color: props.ActionHeader,
 		}
 	}
-	rows := make([]woxwidget.Widget, 0, max(1, len(props.Items)))
-	for _, item := range props.Items {
-		if item.Kind == ActionItemKindSeparator {
-			rows = append(rows, actionPanelDivider(innerWidth, props.Theme.ActionDividerColor()))
-			continue
-		}
-		if item.Kind == ActionItemKindGroupHeader {
-			// Keep the label closer to its own rows without changing the scroll extent.
-			rows = append(rows, woxwidget.Align{
-				Width: innerWidth, Height: ActionItemHeight(item), Vertical: 0.8, Child: header(item.Label),
-			})
-			continue
-		}
+	var keepVisible *woxwidget.ScrollRange
+	offset := float32(0)
+	buildAction := func(item ActionItem, width float32) woxwidget.Widget {
 		selected := item.Index == props.Selected
 		background := woxui.Color{}
 		foreground := props.Theme.ActionText
 		if selected {
+			keepVisible = &woxwidget.ScrollRange{Start: offset, End: offset + ActionRowHeight}
 			background = props.Theme.ActionSelected
 			foreground = props.Theme.ActionSelectedText
 		}
@@ -325,8 +339,29 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 				Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: trailing,
 			}}
 		}
-		labelWidth := max(float32(40), innerWidth-iconSlotWidth-trailingWidth)
 		labelLineHeight := scaledLauncherSize(18, props.DensityScale)
+		label := woxwidget.TextBlock{
+			Value: item.Label, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5,
+			Style: woxui.TextStyle{Size: actionTitleFontSize}, Color: foreground,
+		}
+		content := woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter}
+		if item.Kind == ActionItemKindInline {
+			label.ShrinkWrap = true
+			label.HardEllipsis = true
+			content.MainAxisAlignment = woxwidget.MainAxisCenter
+			content.Gap = 6
+			content.Children = []woxwidget.Widget{
+				woxwidget.Align{Width: glyphSize, Height: ActionRowHeight, Vertical: 0.5, Child: icon},
+				woxwidget.Flexible{Child: label},
+			}
+		} else {
+			label.Width = max(float32(40), width-iconSlotWidth-trailingWidth)
+			content.Children = []woxwidget.Widget{
+				woxcomponent.ActionIconSlot(icon, iconSlotSize, ActionRowHeight),
+				woxwidget.Align{Width: label.Width, Height: ActionRowHeight, Vertical: 0.5, Child: label},
+				hotkey,
+			}
+		}
 		activate := func() {
 			if props.OnSelect != nil {
 				props.OnSelect(item.Index)
@@ -337,7 +372,7 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		}
 		automationID := "action-" + item.ID
 		row := woxwidget.Gesture{
-			ID: "action-" + item.ID,
+			ID: automationID,
 			// Hover after layout follows a still pointer. Selecting on that path
 			// would steal the default action when Ctrl/Cmd+J opens the panel
 			// under an existing cursor. PointerMove is a real user motion.
@@ -348,22 +383,13 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 				return false
 			},
 			OnTap: activate,
-			Child: woxwidget.Container{Width: innerWidth, Height: ActionRowHeight, Radius: props.Theme.ActionItemRadius, Color: background, Child: woxwidget.Flex{
-				Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-					woxcomponent.ActionIconSlot(icon, iconSlotSize, ActionRowHeight),
-					woxwidget.Align{Width: labelWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.TextBlock{
-						Value: item.Label, Width: labelWidth, Height: labelLineHeight, LineHeight: labelLineHeight, MaxLines: 1, AlignmentY: 0.5,
-						Style: woxui.TextStyle{Size: actionTitleFontSize}, Color: foreground,
-					}},
-					hotkey,
-				},
-			}},
+			Child: woxwidget.Container{Width: width, Height: ActionRowHeight, Radius: props.Theme.ActionItemRadius, Color: background, Child: content},
 		}
 		semanticLabel := item.Label
 		if item.Tail != "" {
 			semanticLabel = item.Label + " " + item.Tail
 		}
-		rows = append(rows, woxwidget.Semantics{
+		return woxwidget.Semantics{
 			Key: woxwidget.Key(automationID), AutomationID: automationID, Role: woxui.AccessibilityRoleMenuItem, Label: semanticLabel, Selected: selected,
 			Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
 			OnAction: func(action woxui.AccessibilityAction, _ string) error {
@@ -373,22 +399,35 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 				return nil
 			},
 			Child: row,
-		})
+		}
+	}
+	rows := make([]woxwidget.Widget, 0, max(1, len(props.Items)))
+	for group := range actionPanelRows(props.Items) {
+		item := group[0]
+		height := ActionItemHeight(item)
+		switch item.Kind {
+		case ActionItemKindSeparator:
+			rows = append(rows, actionPanelDivider(innerWidth, props.Theme.ActionDividerColor()))
+		case ActionItemKindGroupHeader:
+			rows = append(rows, woxwidget.Align{Width: innerWidth, Height: height, Vertical: 0.8, Child: header(item.Label)})
+		case ActionItemKindInline:
+			const gap = 4
+			width := (innerWidth - gap*float32(len(group)-1)) / float32(len(group))
+			cells := make([]woxwidget.Widget, len(group))
+			for i, action := range group {
+				cells[i] = buildAction(action, width)
+			}
+			rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: cells})
+		default:
+			rows = append(rows, buildAction(item, innerWidth))
+		}
+		offset += height
 	}
 	if len(rows) == 0 {
 		rows = append(rows, woxwidget.Align{
 			Width: innerWidth, Height: ActionRowHeight, Horizontal: 0.5, Vertical: 0.5,
 			Child: woxwidget.Text{Value: props.NoMatchesLabel, Style: woxui.TextStyle{Size: emptyFontSize}, Color: props.ActionHeader},
 		})
-	}
-	var keepVisible *woxwidget.ScrollRange
-	offset := float32(0)
-	for _, item := range props.Items {
-		height := ActionItemHeight(item)
-		if item.Kind == ActionItemKindAction && item.Index == props.Selected {
-			keepVisible = &woxwidget.ScrollRange{Start: offset, End: offset + height}
-		}
-		offset += height
 	}
 	// Let the scrollbar use the panel gutter while rows retain their themed width.
 	panelPadding := props.ActionPadding

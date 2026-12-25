@@ -13,6 +13,7 @@ import (
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
 )
 
 // themeSettingsSnapshot is the immutable Theme tab state consumed by the view layer.
@@ -34,6 +35,21 @@ type themeSettingsSnapshot struct {
 	ThemeWallpaperLoading bool
 	ThemeEditor           *themeEditorPreviewSnapshot
 	AutoEditor            *autoThemeEditorSnapshot
+}
+
+// A non-nil slice also caches a successful empty catalog.
+type themeCatalogCache struct {
+	themes        []themeSettingsTheme
+	revision      contract.ThemeCatalogRevision
+	cancelPreload context.CancelFunc
+}
+
+// clear invalidates even a request whose UI callback is already queued.
+func (cache *themeCatalogCache) clear() {
+	if cache.cancelPreload != nil {
+		cache.cancelPreload()
+	}
+	*cache = themeCatalogCache{}
 }
 
 // themeSettingsController owns the Theme settings page and the theme editor: catalog
@@ -73,6 +89,9 @@ type themeSettingsController struct {
 	chatRoundProps     func(item chatRenderItem, theme woxcomponent.Theme, toggle func()) previewview.ChatMessageProps
 	prepareChatMessage func(props previewview.ChatMessageProps, window *woxui.Window, width, imageScale float32) previewview.ChatMessageProps
 
+	installedCatalog      themeCatalogCache
+	storeCatalog          themeCatalogCache
+	catalogLoadID         uint64
 	themes                []themeSettingsTheme
 	pickerCatalog         *themePickerCatalog
 	themesMode            string
@@ -304,27 +323,198 @@ func (c *themeSettingsController) SetAutoEditor(editor *autoThemeEditorState) {
 	c.autoEditor = editor
 }
 
+func (c *themeSettingsController) catalogCache(catalog contract.ThemeCatalog) *themeCatalogCache {
+	if catalog == contract.ThemeCatalogStore {
+		return &c.storeCatalog
+	}
+	return &c.installedCatalog
+}
+
+// resetThemeCatalog clears navigation state while keeping both catalogs available.
+func (c *themeSettingsController) resetThemeCatalog(mode string) {
+	// A late response must not replace the list restored by a newer navigation.
+	c.catalogLoadID++
+	c.themesMode = mode
+	c.themes = nil
+	c.pickerCatalog = nil
+	c.themesLoaded = false
+	c.themesLoading = false
+	c.themesError = ""
+	c.themeSelected = -1
+	c.themeSearchEditor = nil
+	c.themeSearchFocused = false
+	c.themeDetailTab = "preview"
+	c.themeUninstallArmed = ""
+	c.autoEditor = nil
+}
+
+// prepareThemeCatalog restores a valid list before the first frame and reports whether to fetch it.
+func (c *themeSettingsController) prepareThemeCatalog() bool {
+	if c.themesMode == "editor" || c.themesLoading {
+		return false
+	}
+	catalog := contract.ThemeCatalog(c.themesMode)
+	cache := c.catalogCache(catalog)
+	if cache.themes != nil || cache.cancelPreload != nil {
+		if cache.revision != c.services.ThemeCatalogRevision(catalog) {
+			cache.clear()
+			c.themes = nil
+			c.themeSelected = -1
+			c.themesLoaded = false
+		} else if cache.themes != nil && !c.themesLoaded {
+			c.restoreThemeCatalog(cache)
+		}
+	}
+	if c.themeSearchEditor == nil {
+		c.themeSearchEditor = woxui.NewTextEditor("")
+	}
+	c.themesLoading = !c.themesLoaded
+	return c.themesLoading && cache.cancelPreload == nil
+}
+
+// Restore against the current theme, which may have changed since preloading began.
+func (c *themeSettingsController) restoreThemeCatalog(cache *themeCatalogCache) {
+	c.themes = cache.themes
+	c.themeSelected = themeCatalogSelection(c.themes, "", c.currentThemeID())
+	c.themesLoaded = true
+	c.themesError = ""
+}
+
+// showThemeCatalog joins an existing preload when navigation beats the first response.
+func (c *themeSettingsController) showThemeCatalog() {
+	if c.prepareThemeCatalog() {
+		c.preloadCatalog(contract.ThemeCatalog(c.themesMode))
+	}
+}
+
+// preloadCatalogs warms both lists without activating a page or building its detail view.
+func (c *themeSettingsController) preloadCatalogs() {
+	if !c.settings.open {
+		return
+	}
+	c.preloadCatalog(contract.ThemeCatalogInstalled)
+	c.preloadCatalog(contract.ThemeCatalogStore)
+}
+
+// preloadCatalog reserves the request on the UI thread. Only the catalog currently
+// awaiting its first frame may publish selection, loading or error state.
+func (c *themeSettingsController) preloadCatalog(catalog contract.ThemeCatalog) {
+	cache := c.catalogCache(catalog)
+	if cache.themes != nil || cache.cancelPreload != nil || c.services == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(c.lifecycleCtx)
+	revision := c.services.ThemeCatalogRevision(catalog)
+	cache.revision = revision
+	cache.cancelPreload = cancel
+	util.Go(ctx, "preload settings themes", func() {
+		defer cancel()
+		themes, err := loadThemeCatalog(ctx, c.services, c.sessionID, catalog)
+		c.deps.OnUI("finish theme catalog preload", func() {
+			if ctx.Err() != nil {
+				return
+			}
+			cache.cancelPreload = nil
+			waiting := contract.ThemeCatalog(c.themesMode) == catalog && c.themesLoading
+			if revision != c.services.ThemeCatalogRevision(catalog) {
+				if waiting {
+					c.preloadCatalog(catalog)
+				}
+				return
+			}
+			if err == nil {
+				cache.themes = themes
+			}
+			if !waiting {
+				return
+			}
+			c.themesLoading = false
+			if err != nil {
+				c.themesError = err.Error()
+			} else {
+				c.restoreThemeCatalog(cache)
+			}
+			c.deps.Invalidate()
+		})
+	})
+}
+
+// releaseThemeCatalog drops packaged artwork when the Settings window closes.
+func (c *themeSettingsController) releaseThemeCatalog() {
+	c.resetThemeCatalog("")
+	c.installedCatalog.clear()
+	c.storeCatalog.clear()
+}
+
 // ReloadThemes fetches one catalog while retaining the full resolved palette for local preview.
 // preferredID, when non-empty, selects which theme becomes ThemeSelected after the load.
 func (c *themeSettingsController) ReloadThemes(ctx context.Context, service contract.ThemeCatalogSettingsServices, sessionID string, mode, preferredID, fallbackID string) error {
 	if mode != "store" && mode != "installed" {
 		return fmt.Errorf("unsupported theme catalog %q", mode)
 	}
+	catalog := contract.ThemeCatalog(mode)
+	var loadID uint64
 	if !c.deps.OnUI("start loading theme catalog", func() {
+		if c.settings != nil && (!c.settings.open || c.themesMode != mode) {
+			return
+		}
+		// A mutation must refresh from Core even if an earlier preload is pending.
+		c.catalogCache(catalog).clear()
+		c.catalogLoadID++
+		loadID = c.catalogLoadID
 		c.themesLoading = true
 		c.themesError = ""
 		c.deps.Invalidate()
-	}) {
+	}) || loadID == 0 {
 		return nil
 	}
 
-	timeoutCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	items, err := service.Themes(timeoutCtx, sessionID, contract.ThemeCatalog(mode))
+	// Sample before reading so a concurrent file edit cannot mark old previews as fresh.
+	revision := service.ThemeCatalogRevision(catalog)
+	themes, err := loadThemeCatalog(ctx, service, sessionID, catalog)
 	if err != nil {
-		return c.finishThemeLoadError(err)
+		return c.finishThemeLoadError(loadID, err)
 	}
 
+	c.deps.OnUI("apply theme catalog", func() {
+		if loadID != c.catalogLoadID {
+			return
+		}
+		*c.catalogCache(catalog) = themeCatalogCache{themes: themes, revision: revision}
+		if preferredID == "" && c.themesMode == mode && c.themeSelected >= 0 && c.themeSelected < len(c.themes) {
+			preferredID = c.themes[c.themeSelected].ID
+		}
+		if preferredID == "" && mode == "installed" {
+			preferredID = fallbackID
+		}
+		c.themes = themes
+		c.themesMode = mode
+		c.themesLoading = false
+		c.themesLoaded = true
+		c.themesError = ""
+		if c.themeSearchEditor == nil {
+			c.themeSearchEditor = woxui.NewTextEditor("")
+		}
+		if c.themeDetailTab == "" {
+			c.themeDetailTab = "preview"
+		}
+		c.themeSelected = themeCatalogSelection(themes, preferredID, fallbackID)
+		c.deps.Invalidate()
+	})
+	return nil
+}
+
+// loadThemeCatalog builds the same immutable rows for background loads and explicit refreshes.
+func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettingsServices, sessionID string, catalog contract.ThemeCatalog) ([]themeSettingsTheme, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	items, err := service.Themes(ctx, sessionID, catalog)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	themes := make([]themeSettingsTheme, 0, len(items))
 	for _, item := range items {
 		if strings.TrimSpace(item.Manifest.Id) != "" {
@@ -354,38 +544,14 @@ func (c *themeSettingsController) ReloadThemes(ctx context.Context, service cont
 		})
 	}
 	sort.SliceStable(themes, func(i, j int) bool {
-		if mode == "installed" && themes[i].IsSystem != themes[j].IsSystem {
+		if catalog == contract.ThemeCatalogInstalled && themes[i].IsSystem != themes[j].IsSystem {
 			return themes[i].IsSystem
 		}
 		return strings.ToLower(themes[i].Name) < strings.ToLower(themes[j].Name)
 	})
-
-	c.deps.OnUI("apply theme catalog", func() {
-		if preferredID == "" && c.themesMode == mode && c.themeSelected >= 0 && c.themeSelected < len(c.themes) {
-			preferredID = c.themes[c.themeSelected].ID
-		}
-		if preferredID == "" && mode == "installed" {
-			preferredID = fallbackID
-		}
-		c.themes = themes
-		c.themesMode = mode
-		c.themesLoading = false
-		c.themesLoaded = true
-		c.themesError = ""
-		if c.themeSearchEditor == nil {
-			c.themeSearchEditor = woxui.NewTextEditor("")
-		}
-		if c.themeDetailTab == "" {
-			c.themeDetailTab = "preview"
-		}
-		c.themeSelected = themeCatalogSelection(themes, preferredID, fallbackID)
-		c.deps.Invalidate()
-	})
-	return nil
+	return themes, nil
 }
 
-// themeCatalogSelection keeps the list on the requested theme, then the applied
-// theme, instead of the first row when an uninstalled id is gone.
 // storeThemeSwatchPreview keeps only the colors the catalog icon paints.
 func storeThemeSwatchPreview(colors common.StoreThemeIconColors) themeData {
 	query := colors.Query
@@ -415,6 +581,8 @@ func storeThemeSwatchPreview(colors common.StoreThemeIconColors) themeData {
 	return preview
 }
 
+// themeCatalogSelection keeps the list on the requested theme, then the applied
+// theme, instead of the first row when an uninstalled id is gone.
 func themeCatalogSelection(themes []themeSettingsTheme, preferredID, fallbackID string) int {
 	if len(themes) == 0 {
 		return -1
@@ -441,8 +609,11 @@ func indexOfThemeID(themes []themeSettingsTheme, id string) int {
 }
 
 // finishThemeLoadError releases the loading gate on both transport and decode failures.
-func (c *themeSettingsController) finishThemeLoadError(err error) error {
+func (c *themeSettingsController) finishThemeLoadError(loadID uint64, err error) error {
 	c.deps.OnUI("apply theme catalog error", func() {
+		if loadID != c.catalogLoadID {
+			return
+		}
 		c.themesLoading = false
 		c.themesLoaded = false
 		c.themesError = err.Error()

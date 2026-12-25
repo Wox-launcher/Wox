@@ -169,7 +169,7 @@ curl -q -fsSL --proto-redir '=https' https://raw.githubusercontent.com/Wox-launc
 欢迎通过 Issue、Discussion 和 Pull Request 参与 Wox 的建设。
 
 - [Reddit](https://www.reddit.com/r/WoxLauncher/)
-- [Discord](https://discord.gg/WcPAXtY6h)
+- [Discord](https://discord.gg/xHAjaCdu4d)
 - [Discussions](https://github.com/Wox-launcher/Wox/discussions)
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)

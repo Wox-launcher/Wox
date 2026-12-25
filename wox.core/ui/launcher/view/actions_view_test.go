@@ -592,13 +592,52 @@ func TestActionScrollbarUsesPanelGutter(t *testing.T) {
 
 func TestActionGroupHeaderGeometryMatchesScrollExtentAcrossDensities(t *testing.T) {
 	for _, scale := range []float32{0.9, 1, 1.1} {
-		props := ActionsProps{WindowWidth: 600, WindowHeight: 600, DensityScale: scale,
-			Items: []ActionItem{{Kind: ActionItemKindGroupHeader, Label: "Community"}, {ID: "discord", Index: 1, Label: "Discord"}}, Selected: 1}
+		props := ActionsProps{WindowWidth: 600, WindowHeight: 600, DensityScale: scale, Selected: 3,
+			Items: []ActionItem{
+				{Kind: ActionItemKindGroupHeader, Label: "Community"},
+				{Kind: ActionItemKindInline, ID: "github", Index: 1, Label: "GitHub"},
+				{Kind: ActionItemKindInline, ID: "reddit", Index: 2, Label: "Reddit"},
+				{Kind: ActionItemKindInline, ID: "discord", Index: 3, Label: "Discord"},
+			},
+		}
 		panel := buildActionsView(woxwidget.StateContext{}, props, woxwidget.NewScrollController(0)).(woxwidget.Gesture).Child.(woxwidget.Container)
 		scroll := actionScrollProps(panel.Child.(woxwidget.Flex).Children[2])
 		header := scroll.Content.(woxwidget.Flex).Children[0].(woxwidget.Align)
 		if header.Height != ActionItemHeight(props.Items[0]) || scroll.ContentHeight != header.Height+ActionRowHeight || scroll.KeepVisible.Start != header.Height {
 			t.Fatalf("density %v: header %v, content %v, selected offset %v", scale, header.Height, scroll.ContentHeight, scroll.KeepVisible.Start)
+		}
+		// Verify independent hit targets in logical units on a 150% display.
+		selected := 0
+		props.OnSelect = func(index int) { selected = index }
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			panel, _, _ := ActionsView(props)
+			return panel
+		})
+		host.AttachServices(actionSearchHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{
+			Size: woxui.Size{Width: 600, Height: 600}, PixelSize: woxui.PixelSize{Width: 900, Height: 900}, Scale: 1.5,
+		})
+		right := float32(0)
+		count := 0
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.Role != woxui.AccessibilityRoleMenuItem {
+				continue
+			}
+			count++
+			b := node.Bounds
+			if node.AutomationID != "action-"+props.Items[count].ID || node.Selected != (count == props.Selected) ||
+				b.Y != ActionHeaderHeight+ActionHeaderGap+ActionGroupHeaderHeight || b.X < right || b.Height != ActionRowHeight {
+				t.Fatalf("density %v: incorrect inline target %d: %+v", scale, count, node)
+			}
+			right = b.X + b.Width
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}})
+			if selected != count {
+				t.Fatalf("hovering %s selected %d", node.Label, selected)
+			}
+		}
+		host.Dispose()
+		if count != 3 || right != ActionPanelContentWidth {
+			t.Fatalf("density %v: %d community targets end at %v", scale, count, right)
 		}
 	}
 }

@@ -80,6 +80,7 @@ type Manager struct {
 
 	themes         *util.HashMap[string, common.Theme]
 	resolvedThemes *util.HashMap[string, resolvedThemeCacheEntry]
+	themeRevision  atomic.Uint64
 	themeFileIDs   *util.HashMap[string, string]
 	// themePackageDirs maps a user theme id to the directory holding its asset files. Stored
 	// themes keep AssetFiles nil and reload the bytes from here only when a theme is applied,
@@ -1135,6 +1136,8 @@ func (m *Manager) invalidateResolvedTheme(themeID string) {
 	if m.resolvedThemes != nil {
 		m.resolvedThemes.Delete(themeID)
 	}
+	// Publish after invalidation so the next catalog read sees the new preview.
+	m.themeRevision.Add(1)
 }
 
 func (m *Manager) GetAllThemes(ctx context.Context) []common.Theme {

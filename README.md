@@ -169,7 +169,7 @@ See the [installation guide](https://www.woxlauncher.com/guide/installation.html
 Contributions are welcome through issues, discussions, and pull requests.
 
 - [Reddit](https://www.reddit.com/r/WoxLauncher/)
-- [Discord](https://discord.gg/WcPAXtY6h)
+- [Discord](https://discord.gg/xHAjaCdu4d)
 - [Discussions](https://github.com/Wox-launcher/Wox/discussions)
 - [Issues](https://github.com/Wox-launcher/Wox/issues)
 - [Pull requests](https://github.com/Wox-launcher/Wox/pulls)

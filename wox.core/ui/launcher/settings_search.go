@@ -70,19 +70,6 @@ var builtInSettingSearchAliases = map[string][]string{
 	"EnableAnonymousUsageStats": {"telemetry", "analytics"},
 }
 
-// loadSettingsSearchPlugins keeps the search index independent from the installed/store plugin page state.
-// The controller owns the loading/loaded/error/plugins state and the load guard; the App still drives
-// the call so it can invalidate the settings window at the right lifecycle points.
-func (c *settingsSearchController) loadSettingsSearchPlugins() {
-	c.settings.invalidateSettingsWindow()
-	if err := c.ReloadPlugins(c.lifecycleCtx, c.services, c.sessionID); err != nil {
-		return
-	}
-	_ = c.runOnUI("cache installed plugin catalog", func() {
-		c.pluginSettings().cachePlugins(false, c.Plugins())
-	})
-}
-
 // settingsSearchResults builds one ranked index across built-in controls, sections, plugins, and plugin settings.
 func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapshot) []settingsSearchResult {
 	query := strings.TrimSpace(snapshot.search.Query.Text)
@@ -518,18 +505,10 @@ func (c *settingsSearchController) focusBuiltInSettingsSearchTarget(tab, setting
 
 // activateSettingsPluginSearchResult preserves the plugin page's dirty-state guard while loading an installed destination.
 func (c *settingsSearchController) activateSettingsPluginSearchResult(result settingsSearchResult) {
-	installedReady := !c.pluginSettings().PluginsStore() && c.pluginSettings().PluginsLoaded() && !c.pluginSettings().PluginsLoading()
-	plugins := append([]pluginSettingsPlugin(nil), c.pluginSettings().Plugins()...)
-	if installedReady {
-		c.selectSettingTab("plugins")
-		for index, plugin := range plugins {
-			if plugin.ID == result.pluginID {
-				c.pluginSettings().selectPlugin(index)
-				c.settings.flashLocked(settingsSearchHighlightTarget(result))
-				c.focusPluginSettingsSearchTarget(result.pluginID, result.settingKey)
-				return
-			}
-		}
+	if c.pluginSettings().openCachedInstalledPlugin(result.pluginID) {
+		c.settings.flashLocked(settingsSearchHighlightTarget(result))
+		c.focusPluginSettingsSearchTarget(result.pluginID, result.settingKey)
+		return
 	}
 
 	form := c.pluginSettings().Form()

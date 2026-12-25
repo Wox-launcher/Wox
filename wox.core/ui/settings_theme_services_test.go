@@ -2,12 +2,25 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"testing"
 	"wox/ai"
 	"wox/common"
 	"wox/setting"
+	"wox/ui/contract"
 )
+
+// Settings preloads start with a cancellable window context that has no trace ID.
+func TestThemeCatalogHonorsWindowCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, catalog := range []contract.ThemeCatalog{contract.ThemeCatalogInstalled, contract.ThemeCatalogStore} {
+		if _, err := (&CoreServices{}).Themes(ctx, "window", catalog); !errors.Is(err, context.Canceled) {
+			t.Fatalf("%s returned %v after close", catalog, err)
+		}
+	}
+}
 
 type themeSuggestionStream struct{ calls int }
 

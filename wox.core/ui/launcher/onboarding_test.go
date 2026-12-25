@@ -659,7 +659,7 @@ func TestOnboardingQueryHotkeysPreserveOtherBindings(t *testing.T) {
 		t.Fatalf("enabled: %+v", items)
 	}
 	items = s.examples[2].update(items, "Alt+Shift+P")
-	if items[4].Query != "wpm install awake" || items[4].Hotkey != "Alt+Shift+P" {
+	if items[4].Query != "store install awake" || items[4].Hotkey != "Alt+Shift+P" {
 		t.Fatalf("new binding: %+v", items)
 	}
 	edited := s.examples[1].update(items, "Ctrl+3")
@@ -669,6 +669,18 @@ func TestOnboardingQueryHotkeysPreserveOtherBindings(t *testing.T) {
 	removed := s.examples[1].update(items, "")
 	if len(removed) != 4 || removed[0] != current[0] || removed[2] != current[3] || removed[3] != items[4] {
 		t.Fatalf("removed: %+v", removed)
+	}
+}
+
+func TestOnboardingRecognizesExistingWPMHotkey(t *testing.T) {
+	current := []queryHotkeySetting{{Query: "wpm install awake", Hotkey: "Ctrl+1"}}
+	example := newOnboardingQueryHotkeys(current).examples[2]
+	if example.query != "store install awake" || example.savedHotkey != "Ctrl+1" {
+		t.Fatalf("existing store shortcut was not recognized: %+v", example)
+	}
+	edited := example.update(current, "Ctrl+2")
+	if len(edited) != 1 || edited[0].Query != current[0].Query || edited[0].Hotkey != "Ctrl+2" {
+		t.Fatalf("editing the shortcut should preserve its original query: %+v", edited)
 	}
 }
 
@@ -691,12 +703,15 @@ func TestOnboardingRecommendedPluginsUsesStableOrderAndPlatformFilter(t *testing
 	plugins := []pluginSettingsPlugin{
 		{ID: "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", Name: "IP Geolocation"},
 		{ID: "6987b7b1-89da-41ef-bab3-d1ba2e3daba0", Name: "Everything"},
-		{ID: "0057ebd4-1a85-4653-8bfa-d51557c0c7a1", Name: "Unsplash"},
-		{ID: "6dd42f91-009d-4d14-909c-97f25454eea7", Name: "Awake"},
+		{ID: "0057ebd4-1a85-4653-8bfa-d51557c0c7a1", Name: "Unsplash", TriggerKeywords: []string{"*", "unsplash", "wallpaper"}},
+		{ID: "6dd42f91-009d-4d14-909c-97f25454eea7", Name: "Awake", IsInstalled: true, TriggerKeywords: []string{"aw"}},
 	}
 	windows := onboardingRecommendedPlugins(plugins, "windows")
 	if len(windows) != 4 || windows[0].Name != "Awake" || windows[1].Name != "Everything" || windows[2].Name != "Unsplash" || windows[3].Name != "IP Geolocation" {
 		t.Fatalf("Windows recommendations = %#v", windows)
+	}
+	if windows[0].Keyword != "aw" || !windows[0].IsInstalled || windows[1].Keyword != "" || windows[2].Keyword != "unsplash" {
+		t.Fatalf("unexpected recommendation keywords or install state: %+v", windows)
 	}
 	linux := onboardingRecommendedPlugins(plugins, "linux")
 	if len(linux) != 3 || linux[0].Name != "Awake" || linux[1].Name != "Unsplash" || linux[2].Name != "IP Geolocation" {
@@ -1459,7 +1474,7 @@ func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
 	guide.toggleOnboardingQueryHotkey(2, true)
 	apply()
 	apply()
-	if len(services.items) != 2 || services.items[1].Query != "wpm install awake" {
+	if len(services.items) != 2 || services.items[1].Query != "store install awake" {
 		t.Fatalf("second opt-in replaced first: %+v", services.items)
 	}
 	services.fail = true
@@ -1476,7 +1491,7 @@ func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
 	}
 	guide.toggleOnboardingQueryHotkey(1, false)
 	apply()
-	if len(services.items) != 1 || services.items[0].Query != "wpm install awake" || s.examples[1].savedHotkey != "" {
+	if len(services.items) != 1 || services.items[0].Query != "store install awake" || s.examples[1].savedHotkey != "" {
 		t.Fatalf("unchecked wrong example: %+v", services.items)
 	}
 	guide.toggleOnboardingQueryHotkey(2, false)

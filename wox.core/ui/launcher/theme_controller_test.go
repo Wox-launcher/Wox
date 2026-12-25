@@ -47,6 +47,8 @@ func TestActionBorderThemeMapping(t *testing.T) {
 }
 
 type themeFakeService struct {
+	contract.Services
+	revision contract.ThemeCatalogRevision
 	themes   map[contract.ThemeCatalog][]contract.ThemeCatalogItem
 	storeErr error
 	instErr  error
@@ -64,6 +66,10 @@ func TestActiveResultBorderThemeMapping(t *testing.T) {
 			t.Fatalf("unexpected marker color: %#v", theme.Cursor)
 		}
 	}
+}
+
+func (f *themeFakeService) ThemeCatalogRevision(contract.ThemeCatalog) contract.ThemeCatalogRevision {
+	return f.revision
 }
 
 func (f *themeFakeService) Themes(_ context.Context, _ string, catalog contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
@@ -218,8 +224,9 @@ func TestThemeControllerReloadInstalledImageTheme(t *testing.T) {
 	}
 }
 
-// The installed catalog must show the applied theme even while previewing another one.
-func TestInstalledThemeCatalogPreview(t *testing.T) {
+// Use the bundled English labels and synchronous artwork for catalog view tests.
+func newThemeCatalogTestController(t *testing.T) *themeSettingsController {
+	t.Helper()
 	app := bindTestApp(&App{})
 	raw, err := resource.LangFS.ReadFile("lang/en_US.json")
 	if err != nil {
@@ -239,6 +246,191 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	c.imageForSurface = func(source woxImage, size int, _ woxui.Color) *woxui.Image {
 		return c.imageForTint(source, nil, size)
 	}
+	return c
+}
+
+// Returning from the store must restore installed previews before the next frame.
+func TestInstalledThemeCatalogSwitchBack(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	c.deps, _ = newThemeControllerDeps()
+	c.settings.open = true
+	c.lifecycleCtx = context.Background()
+	c.updateSettingsText = func(bool) {}
+	c.generalSettings().Update(func(data *settingsData) { data.ThemeID = "night" })
+	service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+		contract.ThemeCatalogInstalled: {{Theme: common.Theme{ThemeId: "day", ThemeName: "Day"}}, {Theme: common.Theme{ThemeId: "night", ThemeName: "Night"}}},
+		contract.ThemeCatalogStore:     {{Manifest: common.StoreThemeManifest{Id: "other", Name: "Other"}}},
+	}}
+	c.services = service
+	for _, mode := range []string{"installed", "store"} {
+		c.SetThemesMode(mode)
+		if err := c.ReloadThemes(context.Background(), service, "session", mode, "", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.SetThemeSearchEditor(woxui.NewTextEditor("other"))
+	c.switchThemeSettingsMode("installed")
+	snap := c.Snapshot()
+	if snap.ThemesLoading || !snap.ThemesLoaded || len(snap.Themes) != 2 {
+		t.Fatalf("first frame after switch: loading=%t, loaded=%t, themes=%d", snap.ThemesLoading, snap.ThemesLoaded, len(snap.Themes))
+	}
+	if snap.ThemeSearch.Text != "" || snap.ThemeSelected != 1 || snap.Themes[1].ID != "night" {
+		t.Fatal("the restored list should clear store search and select the applied theme")
+	}
+}
+
+// A warm store should display its own rows immediately after browsing installed themes.
+func TestThemeStoreSwitchBack(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	c.deps, _ = newThemeControllerDeps()
+	c.settings.open = true
+	c.lifecycleCtx = context.Background()
+	c.updateSettingsText = func(bool) {}
+	c.services = &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+		contract.ThemeCatalogStore:     {{Manifest: common.StoreThemeManifest{Id: "store-only", Name: "Store theme"}}},
+		contract.ThemeCatalogInstalled: {{Theme: common.Theme{ThemeId: "local"}}},
+	}}
+	for _, mode := range []string{"store", "installed"} {
+		c.resetThemeCatalog(mode)
+		if err := c.reloadThemes(mode, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.SetThemeSearchEditor(woxui.NewTextEditor("local"))
+	c.switchThemeSettingsMode("store")
+	snap := c.Snapshot()
+	if snap.ThemesLoading || !snap.ThemesLoaded || len(snap.Themes) != 1 {
+		t.Fatalf("first store frame: loading=%t, loaded=%t, themes=%d", snap.ThemesLoading, snap.ThemesLoaded, len(snap.Themes))
+	}
+	if snap.ThemeSearch.Text != "" || snap.ThemeSelected != 0 || snap.Themes[0].ID != "store-only" {
+		t.Fatal("the store should clear installed search and show its own first theme")
+	}
+}
+
+// Successful empty lists are reusable until their inputs change or the window closes.
+func TestThemeCatalogInvalidation(t *testing.T) {
+	for _, mode := range []string{"installed", "store"} {
+		t.Run(mode, func(t *testing.T) {
+			c := newThemeCatalogTestController(t)
+			c.deps, _ = newThemeControllerDeps()
+			c.settings.open = true
+			service := &themeFakeService{}
+			c.services = service
+			revisions := []contract.ThemeCatalogRevision{{}, {Themes: 1}, {Themes: 1, Language: 1}}
+			if mode == "store" {
+				revisions = append(revisions, contract.ThemeCatalogRevision{Themes: 1, Language: 1, Store: 1})
+			}
+			for _, revision := range revisions {
+				service.revision = revision
+				c.resetThemeCatalog(mode)
+				if !c.prepareThemeCatalog() {
+					t.Fatalf("expected a fresh load for revision %+v", revision)
+				}
+				if err := c.reloadThemes(mode, ""); err != nil {
+					t.Fatal(err)
+				}
+				c.resetThemeCatalog(mode)
+				if c.prepareThemeCatalog() || !c.ThemesLoaded() || c.ThemesLoading() {
+					t.Fatalf("reloaded unchanged revision %+v", revision)
+				}
+			}
+			c.releaseThemeCatalog()
+			c.resetThemeCatalog(mode)
+			if !c.prepareThemeCatalog() {
+				t.Fatal("closed settings retained the catalog")
+			}
+		})
+	}
+}
+
+// Offline errors should replace online rows without becoming a cached empty result.
+func TestThemeStoreOfflineRetry(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	c.deps, _ = newThemeControllerDeps()
+	c.settings.open = true
+	service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+		contract.ThemeCatalogStore: {{Manifest: common.StoreThemeManifest{Id: "a"}}},
+	}}
+	c.services = service
+	c.resetThemeCatalog("store")
+	if err := c.reloadThemes("store", ""); err != nil {
+		t.Fatal(err)
+	}
+	service.revision.Offline = true
+	service.storeErr = errors.New("offline")
+	if !c.prepareThemeCatalog() || len(c.themes) != 0 {
+		t.Fatal("offline mode reused online results")
+	}
+	if err := c.reloadThemes("store", ""); err == nil {
+		t.Fatal("expected the offline error")
+	}
+	service.revision.Offline = false
+	service.storeErr = nil
+	c.resetThemeCatalog("store")
+	if !c.prepareThemeCatalog() {
+		t.Fatal("failed store requests must be retried")
+	}
+}
+
+// Simulate navigation or window closure between fetching a catalog and publishing its result.
+func TestThemeCatalogIgnoresLateResponse(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	c.deps, _ = newThemeControllerDeps()
+	c.settings.open = true
+	c.updateSettingsText = func(bool) {}
+	c.services = &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+		contract.ThemeCatalogInstalled: {{Theme: common.Theme{ThemeId: "day"}}},
+	}}
+	c.resetThemeCatalog("installed")
+	if err := c.reloadThemes("installed", ""); err != nil {
+		t.Fatal(err)
+	}
+	c.resetThemeCatalog("store")
+	c.deps.RunOnUI = func(name string, apply func()) error {
+		if name == "apply theme catalog" {
+			c.switchThemeSettingsMode("installed")
+		}
+		apply()
+		return nil
+	}
+	if err := c.reloadThemes("store", ""); err != nil {
+		t.Fatal(err)
+	}
+	if c.ThemesMode() != "installed" || c.ThemesLoading() || len(c.themes) != 1 || c.themes[0].ID != "day" {
+		t.Fatal("a late store response replaced the installed list")
+	}
+	c.deps.RunOnUI = func(name string, apply func()) error {
+		if name == "apply theme catalog" {
+			c.releaseThemeCatalog()
+		}
+		apply()
+		return nil
+	}
+	if err := c.reloadThemes("installed", ""); err != nil {
+		t.Fatal(err)
+	}
+	if c.themes != nil || c.installedCatalog.themes != nil || c.storeCatalog.themes != nil {
+		t.Fatal("a late response retained previews after closing settings")
+	}
+}
+
+// Both catalogs show a loading message before their first results arrive.
+func TestThemeCatalogLoadingMessage(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	for _, mode := range []string{"installed", "store"} {
+		snapshot := settingsSnapshot{palette: settingsPalette()}
+		snapshot.theme.ThemesMode = mode
+		snapshot.theme.ThemesLoading = true
+		props := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+		if props.Message != "Loading themes..." {
+			t.Errorf("%s loading message = %q", mode, props.Message)
+		}
+	}
+}
+
+// The installed catalog must show the applied theme even while previewing another one.
+func TestInstalledThemeCatalogPreview(t *testing.T) {
+	c := newThemeCatalogTestController(t)
 	snapshot := settingsSnapshot{palette: settingsPalette()}
 	snapshot.general.Data.ThemeID = "glass"
 	snapshot.theme.ThemesMode = "installed"

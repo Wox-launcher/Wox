@@ -67,6 +67,8 @@ type StorePluginManifest struct {
 	DateUpdated    string
 	StarCount      *int
 	DownloadCount  *int
+	// Show the default keywords before installation. Installed plugins use their configured keywords.
+	TriggerKeywords []string `json:",omitempty"`
 	// Permissions mirrors plugin.json so users can review them before installing.
 	Permissions *MetadataPermissions `json:",omitempty"`
 	// Widgets mirrors plugin.json widget summaries so catalogs can filter and preview them before installing.
@@ -289,7 +291,7 @@ func (s *Store) setPluginManifests(ctx context.Context, manifests []StorePluginM
 func (s *Store) buildManifestSignature(manifests []StorePluginManifest) string {
 	items := make([]string, 0, len(manifests))
 	for _, m := range manifests {
-		items = append(items, fmt.Sprintf("%s@%s:%s:%s:%s:%s:%s:%s", m.Id, m.Version, storeStatSignature(m.StarCount), storeStatSignature(m.DownloadCount), m.DateUpdated, storeWidgetsSignature(m.Widgets), m.IconUrl, m.IconEmoji))
+		items = append(items, fmt.Sprintf("%s@%s:%s:%s:%s:%s:%s:%s:%q", m.Id, m.Version, storeStatSignature(m.StarCount), storeStatSignature(m.DownloadCount), m.DateUpdated, storeWidgetsSignature(m.Widgets), m.IconUrl, m.IconEmoji, m.TriggerKeywords))
 	}
 	sort.Strings(items)
 	return strings.Join(items, ";")

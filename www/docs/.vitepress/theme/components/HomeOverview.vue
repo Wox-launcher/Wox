@@ -136,7 +136,7 @@ const plugins = computed(() => [
     <a :href="local('/changelog/')">{{ zh ? "更新日志" : "Changelog" }}</a>
     <a :href="local('/development/')">{{ zh ? "开发者文档" : "Developers" }}</a>
     <a href="https://github.com/Wox-launcher/Wox">GitHub</a>
-    <a href="https://discord.gg/WcPAXtY6h">Discord</a>
+    <a href="https://discord.gg/xHAjaCdu4d">Discord</a>
     <a href="https://www.reddit.com/r/WoxLauncher/">Reddit</a>
   </nav>
 </template>

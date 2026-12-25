@@ -8,6 +8,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 	"wox/cloudsync"
@@ -31,8 +32,9 @@ var storeInstance *Store
 var storeOnce sync.Once
 
 type Store struct {
-	mu        sync.RWMutex
-	manifests []common.StoreThemeManifest
+	mu               sync.RWMutex
+	manifests        []common.StoreThemeManifest
+	manifestRevision uint64
 }
 
 func GetStoreManager() *Store {
@@ -62,7 +64,7 @@ func (s *Store) Start(ctx context.Context) {
 }
 
 func (s *Store) GetStoreThemes(ctx context.Context) ([]common.StoreThemeManifest, error) {
-	var storeThemeManifests []common.StoreThemeManifest
+	storeThemeManifests := []common.StoreThemeManifest{}
 
 	for _, store := range s.getStoreManifests(ctx) {
 		themeManifest, manifestErr := s.GetStoreTheme(ctx, store)
@@ -96,10 +98,25 @@ func (s *Store) RefreshThemeManifests(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	s.manifests = manifests
-	s.mu.Unlock()
+	s.publishThemeManifests(manifests)
 	return nil
+}
+
+// The first fetch populates the revision already requested by Settings. Subsequent
+// background refreshes only invalidate visible catalog data when its contents change.
+func (s *Store) publishThemeManifests(manifests []common.StoreThemeManifest) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.manifests != nil && !reflect.DeepEqual(s.manifests, manifests) {
+		s.manifestRevision++
+	}
+	s.manifests = manifests
+}
+
+func (s *Store) themeManifestRevision() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.manifestRevision
 }
 
 func (s *Store) GetStoreTheme(ctx context.Context, store storeManifest) ([]common.StoreThemeManifest, error) {

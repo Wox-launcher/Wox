@@ -127,10 +127,6 @@ func (a *App) resetAutomationPerfCatalog() {
 		a.pluginSettings.SetSelected(-1)
 	}
 	if a.themeSettings != nil {
-		a.themeSettings.SetThemes(nil)
-		a.themeSettings.SetThemesLoaded(false)
-		a.themeSettings.SetThemesLoading(false)
-		a.themeSettings.SetThemesError("")
-		a.themeSettings.SetThemeSelected(-1)
+		a.themeSettings.releaseThemeCatalog()
 	}
 }

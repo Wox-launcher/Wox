@@ -397,7 +397,7 @@ func onboardingWelcomeDemo(props OnboardingProps, step OnboardingStep, width, he
 		cardOpacity = 1 - demoEaseOutCubic(demoInterval(progress, .20, .28))
 	}
 	windowProgress := demoEaseOutCubic(demoInterval(progress, .20, .28))
-	query, resultsOpacity := demoTypedQueryScene("wpm install everything", progress, .28, onboardingDemoDuration(string(step.ID)))
+	query, resultsOpacity := demoTypedQueryScene(onboardingStoreInstall+" everything", progress, .28, onboardingDemoDuration(string(step.ID)))
 	actionProgress := float32(0)
 	if progress >= .56 && progress < .62 {
 		actionProgress = demoEaseOutCubic(demoInterval(progress, .56, .62))
@@ -447,8 +447,8 @@ func onboardingQueryConceptCard(props OnboardingProps, step OnboardingStep, widt
 		label string
 		color woxui.Color
 	}{
-		{"wpm", props.Labels["demo.concept.trigger"], step.Accent},
-		{"install", props.Labels["demo.concept.command"], woxui.Color{R: 250, G: 204, B: 21, A: 255}},
+		{onboardingStoreKeyword, props.Labels["demo.concept.trigger"], step.Accent},
+		{onboardingStoreCommand, props.Labels["demo.concept.command"], woxui.Color{R: 250, G: 204, B: 21, A: 255}},
 		{"everything", props.Labels["demo.concept.search"], woxui.Color{R: 74, G: 222, B: 128, A: 255}},
 	}
 	children := []woxwidget.Widget{woxwidget.Text{Value: props.Labels["demo.concept.title"], Style: woxui.TextStyle{Size: 10, Weight: woxui.FontWeightSemibold}, Color: settingsColorAlpha(props.PreviewTheme.ResultSubtitle, demoAlpha(opacity))}}
@@ -471,19 +471,16 @@ func onboardingQueryConceptCard(props OnboardingProps, step OnboardingStep, widt
 	}
 }
 
+// Keep each partially typed word in the color of its query segment.
 func onboardingColoredQueryParts(query string, accent woxui.Color) []onboardingDemoQueryPart {
-	runes := []rune(query)
-	part := func(start, end int, color woxui.Color) onboardingDemoQueryPart {
-		end = min(end, len(runes))
-		start = min(start, end)
-		return onboardingDemoQueryPart{Text: string(runes[start:end]), Color: color}
-	}
-	parts := []onboardingDemoQueryPart{part(0, 3, accent)}
-	if len(runes) > 3 {
-		parts = append(parts, part(3, 11, woxui.Color{R: 250, G: 204, B: 21, A: 255}))
-	}
-	if len(runes) > 11 {
-		parts = append(parts, part(11, len(runes), woxui.Color{R: 74, G: 222, B: 128, A: 255}))
+	words := strings.SplitN(query, " ", 3)
+	colors := [...]woxui.Color{accent, {R: 250, G: 204, B: 21, A: 255}, {R: 74, G: 222, B: 128, A: 255}}
+	parts := make([]onboardingDemoQueryPart, len(words))
+	for i, word := range words {
+		if i > 0 {
+			word = " " + word
+		}
+		parts[i] = onboardingDemoQueryPart{Text: word, Color: colors[i]}
 	}
 	return parts
 }
@@ -906,7 +903,7 @@ func onboardingPluginStoreDemo(props OnboardingProps, step OnboardingStep, width
 	contentLeft := float32(48)
 	contentTop := demoHintTop()
 	contentWidth := width - 100
-	children := []woxwidget.StackChild{{Left: contentLeft, Top: contentTop, Child: onboardingDemoHintCard(props, step, step.Title, "wpm install", "Plugin Store", contentWidth, 255)}}
+	children := []woxwidget.StackChild{{Left: contentLeft, Top: contentTop, Child: onboardingDemoHintCard(props, step, step.Title, onboardingStoreInstall, "Plugin Store", contentWidth, 255)}}
 	gridOpacity := float32(1)
 	if progress < .08 {
 		gridOpacity = demoEaseOutCubic(demoInterval(progress, 0, .08))
@@ -931,7 +928,7 @@ func onboardingPluginStoreDemo(props OnboardingProps, step OnboardingStep, width
 		} else if progress >= .90 && progress < .97 {
 			tail = props.Labels["demo.installed"]
 		}
-		query, resultsOpacity := demoTypedQueryScene("wpm install", progress, .50, onboardingDemoDuration(string(step.ID)))
+		query, resultsOpacity := demoTypedQueryScene(onboardingStoreInstall, progress, .50, onboardingDemoDuration(string(step.ID)))
 		children = append(children, onboardingPlaceExpandedWidget(
 			width, areaTop, areaBottom,
 			onboardingPluginStoreWindow(

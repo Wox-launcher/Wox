@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"wox/util/diagnostic"
 
@@ -30,12 +31,10 @@ const (
 	aboutMenuChangelogURL     = "https://github.com/Wox-launcher/Wox/releases"
 	aboutMenuGithubURL        = "https://github.com/Wox-launcher/Wox"
 	aboutMenuRedditURL        = "https://www.reddit.com/r/WoxLauncher/"
-	aboutMenuDiscordURL       = "https://discord.gg/WcPAXtY6h"
+	aboutMenuDiscordURL       = "https://discord.gg/xHAjaCdu4d"
 
 	aboutMenuDefaultSettingsPath = "/"
 	aboutMenuGuideTail           = "woxlauncher.com"
-	aboutMenuGithubTail          = "Wox-Launcher/Wox"
-	aboutMenuRedditTail          = "r/WoxLauncher"
 
 	aboutMenuTooltipName = "go-ui-about-menu"
 )
@@ -66,14 +65,29 @@ func aboutMenuEntries(version string) []actionPanelEntry {
 		{Key: "about:settings", ID: aboutMenuSettingsID, Name: "i18n:ui_about_menu_settings", Icon: fromCoreImage(icons.Get(icons.ActionSettings)), Hotkey: primaryHotkey(","), Source: local},
 		{Key: "about:plugin-store", ID: aboutMenuPluginStoreID, Name: "i18n:ui_about_menu_plugin_store", Icon: fromCoreImage(icons.Get(icons.MenuPluginStore)), Source: local},
 		{Key: "about:community", ID: aboutMenuCommunityID, Name: "i18n:ui_about_menu_community", IsGroupHeader: true, Source: local},
-		{Key: "about:github", ID: aboutMenuGithubID, Name: "i18n:ui_about_menu_github", Icon: fromCoreImage(icons.Get(icons.BrandGithubMonochrome)), Tail: aboutMenuGithubTail, Source: local},
-		{Key: "about:reddit", ID: aboutMenuRedditID, Name: "i18n:ui_about_menu_reddit", Icon: fromCoreImage(icons.Get(icons.BrandRedditMonochrome)), Tail: aboutMenuRedditTail, Source: local},
-		{Key: "about:discord", ID: aboutMenuDiscordID, Name: "i18n:ui_about_menu_discord", Icon: fromCoreImage(icons.Get(icons.BrandDiscordMonochrome)), Source: local},
+		{Key: "about:github", ID: aboutMenuGithubID, Name: "i18n:ui_about_menu_github", Icon: fromCoreImage(icons.Get(icons.BrandGithubMonochrome)), Inline: true, Source: local},
+		{Key: "about:reddit", ID: aboutMenuRedditID, Name: "i18n:ui_about_menu_reddit", Icon: fromCoreImage(icons.Get(icons.BrandRedditMonochrome)), Inline: true, Source: local},
+		{Key: "about:discord", ID: aboutMenuDiscordID, Name: "i18n:ui_about_menu_discord", Icon: fromCoreImage(icons.Get(icons.BrandDiscordMonochrome)), Inline: true, Source: local},
 	}
 }
 
-func isAboutMenuCommunityEntry(entry actionPanelEntry) bool {
-	return entry.ID == aboutMenuGithubID || entry.ID == aboutMenuRedditID || entry.ID == aboutMenuDiscordID
+// Horizontal arrows stay with the search editor unless an unfiltered community link is selected.
+func (a *actionPanelController) moveAboutCommunitySelection(key woxui.Key) bool {
+	if a.actionFilter == nil || a.actionFilter.State().Text != "" {
+		return false
+	}
+	entries := a.currentActionPanelEntries()
+	indices := actionPanelUnfilteredIndices(entries)
+	community := slices.DeleteFunc(indices, func(index int) bool { return !entries[index].Inline })
+	if !slices.Contains(community, a.actionSelected) {
+		return false
+	}
+	delta := 1
+	if key == woxui.KeyArrowLeft {
+		delta = -1
+	}
+	a.moveWithinActions(entries, community, delta)
+	return true
 }
 
 // aboutMenuQuery is the launcher query that opens a system plugin in place.

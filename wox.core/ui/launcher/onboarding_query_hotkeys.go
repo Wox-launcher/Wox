@@ -56,7 +56,7 @@ func newOnboardingQueryHotkeys(current []queryHotkeySetting) *onboardingQueryHot
 	s := &onboardingQueryHotkeyState{examples: []onboardingQueryExample{
 		{kind: launcherview.OnboardingClipboard, query: "cb ", icon: icons.PluginClipboard, suggestion: defaultOnboardingQueryHotkey()},
 		{kind: launcherview.OnboardingEmoji, query: "emoji rocket", icon: icons.PluginEmoji, suggestion: "Alt+Shift+E"},
-		{kind: launcherview.OnboardingPlugins, query: "wpm install awake", icon: icons.PluginWPM, suggestion: "Alt+Shift+P"},
+		{kind: launcherview.OnboardingPlugins, query: launcherview.OnboardingAwakeQuery, icon: icons.PluginWPM, suggestion: "Alt+Shift+P"},
 	}}
 	values := make(map[string]string, len(s.examples))
 	var fields []formDefinition
@@ -84,7 +84,12 @@ func newOnboardingQueryHotkeys(current []queryHotkeySetting) *onboardingQueryHot
 }
 
 func (e onboardingQueryExample) matches(query string) bool {
-	return strings.EqualFold(strings.TrimSpace(e.query), strings.TrimSpace(query))
+	query = strings.TrimSpace(query)
+	// Older setups saved the same example with the wpm alias. Keep the stored query intact.
+	if e.kind == launcherview.OnboardingPlugins && strings.EqualFold(query, "wpm install awake") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(e.query), query)
 }
 
 func (c *onboardingController) prepareOnboardingQueryHotkey() {

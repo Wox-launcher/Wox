@@ -26,10 +26,7 @@ func (a *App) reloadTranslations() error {
 			a.pluginSettings.invalidateCachedPlugins(true)
 			a.pluginSettings.SetPluginsLoaded(false)
 			a.pluginSettings.SetPluginsLoading(false)
-			a.settingsSearch.revision++
 			a.settingsSearch.SetPlugins(nil)
-			a.settingsSearch.SetLoaded(false)
-			a.settingsSearch.SetLoading(false)
 			a.chat.reloadChatResourceName("mentions")
 			reload = a.settingsWindow.open && a.settingsWindow.tab == "plugins"
 			store = a.pluginSettings.PluginsStore()

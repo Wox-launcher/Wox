@@ -10,8 +10,10 @@ import (
 )
 
 const (
-	OnboardingHeaderHeight = float32(64)
-	OnboardingFooterHeight = float32(72)
+	OnboardingHeaderHeight    = float32(64)
+	OnboardingFooterHeight    = float32(72)
+	OnboardingPluginIconSize  = 72
+	OnboardingInstallIconSize = 16
 )
 
 // OnboardingStepID also identifies the page to automation and navigation controls.
@@ -47,6 +49,7 @@ type OnboardingPermission struct {
 
 // OnboardingPlugin describes one recommended Store plugin and its install state.
 type OnboardingPlugin struct {
+	Keyword     string
 	ID          string
 	Name        string
 	Description string
@@ -109,6 +112,7 @@ type OnboardingProps struct {
 	Width                   float32
 	Height                  float32
 	AppIcon                 *woxui.Image
+	WelcomeAppIcon          *woxui.Image
 	CalculatorIcon          *woxui.Image
 	Wallpaper               *woxui.Image
 	WallpaperBlurred        *woxui.Image
@@ -130,6 +134,7 @@ type OnboardingProps struct {
 	QueryHotkeys            []OnboardingQueryHotkey
 	ClipboardTextIcon       *woxui.Image
 	Plugins                 []OnboardingPlugin
+	PluginInstallIcon       *woxui.Image
 	PluginsLoading          bool
 	PluginsError            string
 	Themes                  []OnboardingTheme
@@ -375,7 +380,7 @@ func onboardingFeatureVisual(props OnboardingProps, step OnboardingStep, width, 
 	case StepQueryHotkeys:
 		return onboardingQueryHotkeysVisual(props, min(float32(860), width), step.Accent)
 	case StepPlugins:
-		return onboardingPluginsVisual(props, contentWidth)
+		return onboardingPluginsVisual(props, width)
 	case StepTheme:
 		return onboardingThemesVisual(props, min(float32(816), width), height, step.Accent)
 	case StepMigrate:
@@ -569,7 +574,7 @@ func onboardingMainHotkeyVisual(props OnboardingProps, width float32, accent wox
 	children := []woxwidget.Widget{
 		hotkeyControl,
 		woxwidget.Container{Padding: woxwidget.Insets{Top: scale(18), Bottom: scale(8)}, Child: status},
-		onboardingCalculatorStage(props, width, StepMainHotkey),
+		onboardingLauncherStage(props, width, StepMainHotkey),
 	}
 	if !props.HotkeyError && !props.HotkeyRecording && !props.FirstSearchDone && props.Labels["hotkey.exercise"] != "" {
 		children = append(children, props.motion.reveal(onboardingHotkeyExercise(props), 560, 0))
@@ -662,13 +667,23 @@ func onboardingFeatureCard(props OnboardingProps, width, height float32, child w
 const onboardingCalculation = "1+1"
 
 // Only the welcome animation has a resting caret. The exercise uses the real launcher for input.
-func onboardingCalculatorDemoProps(props OnboardingProps, width float32, step OnboardingStepID) woxcomponent.LauncherDemoProps {
+func onboardingLauncherDemoProps(props OnboardingProps, width float32, step OnboardingStepID) woxcomponent.LauncherDemoProps {
 	scale := props.Theme.Scaled
 	theme := props.PreviewTheme
 	theme.Controls.DensityScale = props.Theme.DensityScale
-	typed := int(props.motion.progress(240, 300) * float32(len(onboardingCalculation)))
-	parts := []woxcomponent.LauncherDemoQueryPart{{Text: onboardingCalculation[:typed], Color: theme.QueryText}}
-	if step == StepWelcome || typed < len(onboardingCalculation) {
+	query := onboardingCalculation
+	result := woxcomponent.LauncherDemoResult{Title: "2", Icon: props.CalculatorIcon, Selected: true}
+	action := props.Labels["hotkey.copy"]
+	if step == StepWelcome {
+		query = "chr"
+		result = woxcomponent.LauncherDemoResult{
+			Title: props.Labels["welcome.app"], Subtitle: props.Labels["welcome.appType"], Icon: props.WelcomeAppIcon, Selected: true,
+		}
+		action = props.ThemePreviewOpen
+	}
+	typed := int(props.motion.progress(240, 300) * float32(len(query)))
+	parts := []woxcomponent.LauncherDemoQueryPart{{Text: query[:typed], Color: theme.QueryText}}
+	if step == StepWelcome || typed < len(query) {
 		parts = append(parts, woxcomponent.LauncherDemoQueryPart{Caret: true, Color: theme.Cursor})
 	}
 	return woxcomponent.LauncherDemoProps{
@@ -679,15 +694,13 @@ func onboardingCalculatorDemoProps(props OnboardingProps, width float32, step On
 		ResultSubtitleFontSize: scale(woxcomponent.ResultSubtitleFontSize),
 		QueryParts:             parts,
 		FadeResults:            true, ResultsOpacity: props.motion.progress(540, 200),
-		Results: []woxcomponent.LauncherDemoResult{{
-			Title: "2", Icon: props.CalculatorIcon, Selected: true,
-		}},
-		PrimaryAction: props.Labels["welcome.copy"], ActionMore: props.ThemePreviewMore,
+		Results:       []woxcomponent.LauncherDemoResult{result},
+		PrimaryAction: action, ActionMore: props.ThemePreviewMore,
 	}
 }
 
 // Keep the launcher anchored while the query is typed and the result opens.
-func onboardingCalculatorStage(props OnboardingProps, width float32, step OnboardingStepID) woxwidget.Widget {
+func onboardingLauncherStage(props OnboardingProps, width float32, step OnboardingStepID) woxwidget.Widget {
 	scale := props.Theme.Scaled
 	stageHeight, top := scale(238), scale(38)
 	if step == StepWelcome {
@@ -696,17 +709,17 @@ func onboardingCalculatorStage(props OnboardingProps, width float32, step Onboar
 		// Keep the exercise above the footer at large interface sizes.
 		stageHeight, top = scale(200), scale(16)
 	}
-	preview := woxcomponent.WoxLauncherDemo(onboardingCalculatorDemoProps(props, width, step))
+	preview := woxcomponent.WoxLauncherDemo(onboardingLauncherDemoProps(props, width, step))
 	return woxwidget.Stack{Width: width, Height: stageHeight, Children: []woxwidget.StackChild{
 		{Child: woxcomponent.FadingGrid(woxcomponent.FadingGridProps{Width: width, Height: stageHeight, CenterY: stageHeight / 2, RadiusY: scale(120), Color: props.Theme.Border})},
 		{Top: top, Child: woxwidget.Align{Width: width, Horizontal: 0.5, Child: props.motion.reveal(preview, 160, 12)}},
 	}}
 }
 
-// Place the setup hint below the shared calculator example.
+// Place the setup hint below the app search example.
 func onboardingWelcomeVisual(props OnboardingProps, width float32) woxwidget.Widget {
 	scale := props.Theme.Scaled
-	stage := onboardingCalculatorStage(props, width, StepWelcome)
+	stage := onboardingLauncherStage(props, width, StepWelcome)
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 		stage,
 		props.motion.reveal(woxwidget.TextBlock{Value: props.Labels["welcome.hint"], Width: width, Centered: true, LineHeight: scale(18), Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary}, 560, 0),
@@ -727,6 +740,14 @@ func onboardingQueryTokenPill(theme woxcomponent.ControlTheme, text string, colo
 	}
 }
 
+const (
+	onboardingStoreKeyword = "store"
+	onboardingStoreCommand = "install"
+	onboardingStoreSearch  = "awake"
+	onboardingStoreInstall = onboardingStoreKeyword + " " + onboardingStoreCommand
+	OnboardingAwakeQuery   = onboardingStoreInstall + " " + onboardingStoreSearch
+)
+
 // onboardingQueryConceptVisual explains Wox's query grammar with a breakdown bar and three progressive examples.
 func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidget.Widget {
 	triggerColor := woxui.Color{R: 20, G: 184, B: 166, A: 255}
@@ -740,9 +761,9 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 		optional bool
 	}
 	parts := []anatomyPart{
-		{token: "wpm", label: props.Labels["queryConcept.trigger"], color: triggerColor, optional: true},
-		{token: "install", label: props.Labels["queryConcept.command"], color: commandColor, optional: true},
-		{token: "awake", label: props.Labels["queryConcept.search"], color: searchColor, optional: false},
+		{token: onboardingStoreKeyword, label: props.Labels["queryConcept.trigger"], color: triggerColor, optional: true},
+		{token: onboardingStoreCommand, label: props.Labels["queryConcept.command"], color: commandColor, optional: true},
+		{token: onboardingStoreSearch, label: props.Labels["queryConcept.search"], color: searchColor, optional: false},
 	}
 
 	const (
@@ -819,7 +840,7 @@ func onboardingQueryConceptVisual(props OnboardingProps, width float32) woxwidge
 		},
 		{
 			id:     "command",
-			tokens: [3]string{"wpm", "install", "awake"},
+			tokens: [3]string{parts[0].token, parts[1].token, parts[2].token},
 			title:  props.Labels["queryConcept.example.command.title"],
 			desc:   props.Labels["queryConcept.example.command.desc"],
 		},
@@ -892,60 +913,123 @@ func onboardingPluginsVisual(props OnboardingProps, width float32) woxwidget.Wid
 			Value: props.PluginsError, Width: width, MaxLines: 3, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: props.Theme.Error,
 		}}
 	}
-	rowHeight := max(float32(64), props.Theme.Scaled(64))
-	rows := make([]woxwidget.Widget, 0, len(props.Plugins))
-	for index, plugin := range props.Plugins {
-		plugin := plugin
-		var icon woxwidget.Widget = woxcomponent.ExtensionGlyph(24, props.Theme.TextSecondary)
-		if plugin.Icon != nil {
-			icon = woxwidget.Image{Source: plugin.Icon, Width: 28, Height: 28}
+	scale := props.Theme.Scaled
+	gap := scale(16)
+	columns := len(props.Plugins)
+	// Keep partial catalogs centered and use two balanced rows for four Windows recommendations on narrow screens.
+	if width < float32(columns)*scale(176)+float32(columns-1)*gap {
+		columns = 2
+		if width < 2*scale(176)+gap {
+			columns = 1
 		}
-		var action woxwidget.Widget
-		if plugin.Installed {
-			action = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				woxcomponent.CheckCircleGlyph(18, props.Theme.TextSecondary),
-				woxwidget.Text{Value: props.Labels["plugins.installed"], Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary},
-			}}
-		} else {
-			label := props.Labels["plugins.install"]
-			if plugin.Installing {
-				label = props.Labels["plugins.installing"]
-			}
-			action = onboardingButton(woxcomponent.ButtonProps{
-				ID: "onboarding-plugin-install-" + plugin.ID, Label: label, Width: props.Theme.Scaled(104), Variant: woxcomponent.ButtonSecondary,
-				Disabled: plugin.Disabled, Theme: props.Theme, OnTap: func() {
-					if props.OnInstallPlugin != nil {
-						props.OnInstallPlugin(plugin.ID)
-					}
-				},
-			})
-		}
-		bottomBorder := float32(1)
-		if index == len(props.Plugins)-1 {
-			bottomBorder = 0
-		}
-		rows = append(rows, woxwidget.Container{
-			Width: width, Height: rowHeight, Padding: woxwidget.Insets{Left: 16, Top: 12, Right: 16, Bottom: 12},
-			BottomBorderColor: settingsColorAlpha(props.Theme.Border, 48), BottomBorderWidth: bottomBorder,
-			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-				woxwidget.Container{Width: 40, Height: 40, Radius: 8, Color: settingsColorAlpha(props.Theme.Text, 14), Child: woxwidget.Align{Width: 40, Height: 40, Horizontal: 0.5, Vertical: 0.5, Child: icon}},
-				woxwidget.Expanded{Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 4, Children: []woxwidget.Widget{
-					woxwidget.Text{Value: plugin.Name, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightSemibold}, Color: props.Theme.Text},
-					woxwidget.TextBlock{Value: plugin.Description, MaxLines: 1, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary},
-				}}},
-				action,
-			}},
-		})
 	}
-	props.motion.stagger(rows, 140)
+	gridWidth := min(width, float32(columns)*scale(268)+float32(columns-1)*gap)
+	cardWidth := (gridWidth - float32(columns-1)*gap) / float32(columns)
+	descriptionWidth := max(1, min(scale(176), cardWidth-2*scale(16)))
+	descriptionStyle := woxui.TextStyle{Size: scale(woxcomponent.SettingsLabelFontSize)}
+	lineHeight := scale(20)
+	descriptionHeight := 2 * lineHeight
+	// Reserve the longest translation's height on every card so actions stay on the same baseline.
+	if props.Window != nil {
+		for _, plugin := range props.Plugins {
+			layout := woxwidget.LayoutTextBlock(props.Window, plugin.Description, descriptionStyle, descriptionWidth, 0, lineHeight)
+			descriptionHeight = max(descriptionHeight, layout.Size.Height)
+		}
+	}
+
+	// Leave room for the store hint above the fixed footer on short displays.
+	spacing := scale(16)
+	if props.Height > 0 && props.Height < scale(728) {
+		spacing = scale(8)
+	}
+	cards := make([]woxwidget.Widget, 0, len(props.Plugins))
+	for _, plugin := range props.Plugins {
+		description := woxwidget.TextBlock{
+			Value: plugin.Description, Width: descriptionWidth, Style: descriptionStyle, Color: props.Theme.TextSecondary,
+			LineHeight: lineHeight, Centered: true, AlignmentY: 0.5,
+		}
+		cards = append(cards, onboardingPluginCard(props, plugin, spacing, woxwidget.Align{
+			Height: descriptionHeight, Horizontal: 0.5, Vertical: 0.5, Child: description,
+		}))
+	}
+	props.motion.stagger(cards, 140)
 	children := []woxwidget.Widget{
-		woxwidget.Container{Width: width, Height: float32(len(rows)) * rowHeight, Radius: 10, Color: settingsColorAlpha(props.Theme.Text, 10), BorderColor: settingsColorAlpha(props.Theme.Border, 48), BorderWidth: 1, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: rows}},
-		woxwidget.Text{Value: props.Labels["plugins.more"], Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary},
+		woxwidget.Grid{Width: gridWidth, Columns: columns, ColumnGap: gap, RowGap: gap, Children: cards},
+		woxwidget.TextBlock{
+			Value: props.Labels["plugins.more"], Width: width, Centered: true, LineHeight: scale(18),
+			Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.TextSecondary,
+		},
 	}
 	if props.PluginsError != "" {
-		children = append(children, woxwidget.TextBlock{Value: props.PluginsError, Width: width, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.Error})
+		children = append(children, woxwidget.TextBlock{Value: props.PluginsError, Width: width, MaxLines: 2, Centered: true, Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsHelpFontSize)}, Color: props.Theme.Error})
 	}
-	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 20, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 2 * spacing, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+}
+
+// onboardingPluginCard keeps the keyword and action slots stable as icons load and installation completes.
+func onboardingPluginCard(props OnboardingProps, plugin OnboardingPlugin, spacing float32, description woxwidget.Widget) woxwidget.Widget {
+	theme := props.Theme
+	scale := theme.Scaled
+	size := scale(OnboardingPluginIconSize)
+	var icon woxwidget.Widget = woxcomponent.ExtensionGlyph(scale(48), theme.TextSecondary)
+	if plugin.Icon != nil {
+		icon = woxwidget.Image{Source: plugin.Icon, Width: size, Height: size}
+	}
+	keyword := woxwidget.Container{Height: scale(28)}
+	if plugin.Keyword != "" {
+		keyword.Radius = scale(6)
+		keyword.Padding = woxwidget.Insets{Left: scale(12), Right: scale(12)}
+		keyword.Color, keyword.BorderColor, keyword.BorderWidth = theme.Surface, theme.Border, 1
+		keyword.Child = woxwidget.TextBlock{
+			Value: plugin.Keyword, Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsLabelFontSize), Family: woxui.FontFamilyMonospace},
+			LineHeight: keyword.Height, AlignmentY: 0.5, ShrinkWrap: true, MaxLines: 1, HardEllipsis: true, Color: theme.Text,
+		}
+	}
+	return woxwidget.Container{
+		Padding: woxwidget.Insets{Top: spacing + scale(12), Bottom: spacing + scale(8), Left: scale(16), Right: scale(16)},
+		Radius:  scale(14), Color: theme.InputBackground, BorderColor: theme.Border, BorderWidth: 1,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.Align{Height: size, Horizontal: 0.5, Vertical: 0.5, Child: icon},
+			woxwidget.Container{Height: spacing},
+			woxwidget.TextBlock{Value: plugin.Name, Centered: true, MaxLines: 1, LineHeight: scale(24), AlignmentY: 0.5,
+				Style: woxui.TextStyle{Size: scale(16), Weight: woxui.FontWeightSemibold}, Color: theme.Text},
+			woxwidget.Container{Height: scale(8)}, description,
+			woxwidget.Container{Height: spacing}, keyword,
+			woxwidget.Container{Height: spacing + scale(8)}, onboardingPluginAction(props, plugin),
+		}},
+	}
+}
+
+// onboardingPluginAction shares a single control height across install, progress, and success states.
+func onboardingPluginAction(props OnboardingProps, plugin OnboardingPlugin) woxwidget.Widget {
+	theme := props.Theme
+	scale := theme.Scaled
+	if plugin.Installed {
+		return woxwidget.Align{Height: scale(woxcomponent.SettingsControlHeight), Horizontal: 0.5, Vertical: 0.5,
+			Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scale(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+				woxcomponent.CheckCircleGlyph(scale(18), theme.Success),
+				woxwidget.Text{Value: props.Labels["plugins.installed"], Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsLabelFontSize), Weight: woxui.FontWeightMedium}, Color: theme.Success},
+			}},
+		}
+	}
+	label, icon := props.Labels["plugins.install"], props.PluginInstallIcon
+	opacity := float32(1)
+	if plugin.Disabled {
+		opacity = float32(woxcomponent.DisabledContentAlpha) / 255
+	}
+	if plugin.Installing {
+		label, icon = props.Labels["plugins.installing"], nil
+	}
+	return onboardingButton(woxcomponent.ButtonProps{
+		ID: "onboarding-plugin-install-" + plugin.ID, Label: label, Icon: icon, IconOpacity: &opacity, IconSize: scale(OnboardingInstallIconSize), IconGap: scale(8),
+		Width: scale(144), Radius: scale(6), FontWeight: woxui.FontWeightSemibold, Variant: woxcomponent.ButtonOutlinedSurface,
+		Paint: &woxcomponent.ControlPaint{BorderColor: &theme.Border}, Theme: theme, Disabled: plugin.Disabled || plugin.Installing,
+		OnTap: func() {
+			if props.OnInstallPlugin != nil {
+				props.OnInstallPlugin(plugin.ID)
+			}
+		},
+	})
 }
 
 // onboardingThemesVisual keeps Glance available while the theme catalog loads or fails.

@@ -227,6 +227,35 @@ func TestWoxLauncherDemoOwnsSharedWindowChrome(t *testing.T) {
 	}
 }
 
+func TestDemoToolbarRespectsThemeMaterial(t *testing.T) {
+	material := woxui.DefaultFloatingMaterialStyle()
+	material.Brightness = .3
+	for _, tc := range []struct {
+		name            string
+		backgroundAlpha uint8
+		tint            woxui.Color
+		material        *woxui.FloatingMaterialStyle
+		floating        bool
+	}{
+		{"clear", 191, woxui.Color{}, nil, false},
+		{"glass", 148, woxui.Color{R: 22, G: 22, B: 26, A: 4}, nil, false},
+		{"dark", 224, woxui.Color{R: 27, G: 30, B: 37, A: 4}, nil, false},
+		{"light", 232, woxui.Color{R: 249, G: 251, B: 255, A: 4}, nil, false},
+		{"strong tint", 191, woxui.Color{R: 35, G: 41, B: 51, A: 178}, nil, true},
+		{"opaque window", 255, woxui.Color{A: 4}, nil, true},
+		{"custom blur", 191, woxui.Color{}, &material, true},
+	} {
+		props := LauncherDemoProps{Width: 520, Opacity: 1, Theme: Theme{
+			Background: woxui.Color{A: tc.backgroundAlpha}, ToolbarBackground: tc.tint, ToolbarMaterial: tc.material,
+		}}
+		toolbar := demoToolbar(props, 40, 12, 255).(woxwidget.Container).Child.(woxwidget.Clip).Child.(woxwidget.Stack)
+		fill := toolbar.Children[0].Child.(woxwidget.Container)
+		if fill.Floating != tc.floating || fill.Color != tc.tint || fill.Material != tc.material {
+			t.Errorf("%s: floating=%t color=%v material=%v", tc.name, fill.Floating, fill.Color, fill.Material)
+		}
+	}
+}
+
 func TestWoxLauncherDemoKeepsThemedChromeWhileFading(t *testing.T) {
 	backdrop := &woxui.Image{Width: 10, Height: 10}
 	background := woxui.Color{R: 22, G: 22, B: 26, A: 180}

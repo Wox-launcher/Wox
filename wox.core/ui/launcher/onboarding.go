@@ -40,9 +40,19 @@ type onboardingStepSpec struct {
 	key string
 }
 
+// Keep the short card copy local to onboarding and resolve it in the active language at render time.
+type onboardingRecommendation struct {
+	ID             string
+	Name           string
+	DescriptionKey string
+	Keyword        string
+	Icon           woxImage
+	IsInstalled    bool
+}
+
 // onboardingPluginState tracks the catalog and the single install operation shown during onboarding.
 type onboardingPluginState struct {
-	plugins     []pluginSettingsPlugin
+	plugins     []onboardingRecommendation
 	loading     bool
 	operationID string
 	error       string
@@ -443,11 +453,12 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			queryHotkeys = append(queryHotkeys, item)
 		}
 	}
+	pluginIconSize := physicalImageSize(int(snapshot.palette.Scaled(launcherview.OnboardingPluginIconSize)), frame.Scale)
 	plugins := make([]launcherview.OnboardingPlugin, len(c.plugins.plugins))
 	for index, plugin := range c.plugins.plugins {
 		plugins[index] = launcherview.OnboardingPlugin{
-			ID: plugin.ID, Name: plugin.Name, Description: plugin.Description,
-			Icon: c.imageForSurface(plugin.Icon, physicalImageSize(28, frame.Scale), snapshot.palette.Background), Installed: plugin.IsInstalled,
+			ID: plugin.ID, Name: plugin.Name, Description: c.language.translate(plugin.DescriptionKey), Keyword: plugin.Keyword,
+			Icon: c.imageForSurface(plugin.Icon, pluginIconSize, snapshot.palette.Background), Installed: plugin.IsInstalled,
 			Installing: c.plugins.operationID == plugin.ID,
 			Disabled:   c.plugins.operationID != "",
 		}
@@ -501,19 +512,25 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	if c.finishing || c.migration.mainHotkeyPending {
 		nextDisabled = true
 	}
-	var calculatorIcon *woxui.Image
-	if step.ID == launcherview.StepWelcome || step.ID == launcherview.StepMainHotkey {
+	var welcomeAppIcon, calculatorIcon, pluginInstallIcon *woxui.Image
+	switch step.ID {
+	case launcherview.StepPlugins:
+		pluginInstallIcon = c.imageForTint(settingControlIconSource("add"), &snapshot.palette.ControlText, physicalImageSize(int(snapshot.palette.Scaled(launcherview.OnboardingInstallIconSize)), frame.Scale))
+	case launcherview.StepWelcome:
+		welcomeAppIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.BrandChrome)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+	case launcherview.StepMainHotkey:
 		calculatorIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginCalculator)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
 	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
-		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource), CalculatorIcon: calculatorIcon,
+		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource),
+		WelcomeAppIcon: welcomeAppIcon, CalculatorIcon: calculatorIcon,
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
 		Steps: steps, ActiveStep: active, ReducedMotion: c.reducedMotion, Labels: labels, Language: language,
 		GlanceEnabled: snapshot.general.Data.EnableGlance, GlanceLabel: glanceLabel, GlanceValue: glanceValue, GlanceIcon: glanceIcon,
 		MainHotkeyLabels: mainHotkeyLabels, SelectHotkeyLabels: selectionHotkeyLabels,
 		HotkeyStatus: hotkeyStatus, HotkeyError: hotkeyError, HotkeyRecording: hotkeyRecording, MainHotkeyTried: c.mainHotkeyTried, FirstSearchDone: c.firstSearchDone,
 		QueryHotkeys: queryHotkeys, ClipboardTextIcon: clipboardTextIcon,
-		Plugins: plugins, PluginsLoading: c.plugins.loading, PluginsError: c.plugins.error,
+		Plugins: plugins, PluginInstallIcon: pluginInstallIcon, PluginsLoading: c.plugins.loading, PluginsError: c.plugins.error,
 		Themes: themes, ThemesLoading: c.themes.loading, ThemesApplying: c.themes.applying, ThemesError: c.themes.error,
 		MigrationChoosing: c.migration.choosing, MigrationSources: migrationSources, MigrationCategories: migrationCategories,
 		MigrationLoading: c.migration.loading, MigrationImporting: c.migration.importing, MigrationDone: c.migration.done,
@@ -601,7 +618,9 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 	labels := map[string]string{
 		"migrate.pending":                    c.language.translate("i18n:onboarding_migrate_status_pending"),
 		"welcome.body":                       c.language.translate("i18n:onboarding_welcome_description"),
-		"welcome.copy":                       c.language.translate("i18n:plugin_calculator_copy_result_with_thousands_separator"),
+		"welcome.app":                        c.language.translate("i18n:plugin_websearch_browser_google_chrome"),
+		"welcome.appType":                    c.language.translate("i18n:ui_theme_preview_application"),
+		"hotkey.copy":                        c.language.translate("i18n:plugin_calculator_copy_result_with_thousands_separator"),
 		"welcome.hint":                       c.language.translate("i18n:onboarding_welcome_hint"),
 		"permissions.body":                   c.language.translate("i18n:onboarding_permissions_description"),
 		"mainHotkey.body":                    c.language.translate("i18n:onboarding_main_hotkey_description"),
@@ -667,14 +686,14 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 		"finish.glance":                      c.language.translate("i18n:onboarding_finish_summary_glance"),
 		"finish.plugins":                     c.language.translate("i18n:onboarding_finish_summary_plugins"),
 		"finish.hint":                        c.language.translate("i18n:onboarding_finish_summary_hint"),
-		"welcome.query":                      "wpm install everything",
+		"welcome.query":                      "store install everything",
 		"permissions.query":                  "permissions",
 		"mainHotkey.query":                   "apps",
 		"selectionHotkey.query":              "Roadmap.md",
 		"glance.query":                       "wox",
 
 		"trayQueries.query":             "weather",
-		"wpmInstall.query":              "wpm install",
+		"wpmInstall.query":              "store install",
 		"themeInstall.query":            "theme",
 		"finish.query":                  "setting",
 		"preview.more":                  c.language.translate("i18n:onboarding_action_panel_title"),
@@ -779,27 +798,26 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 }
 
 // onboardingRecommendedPlugins selects the curated store entries in their intended display order.
-func onboardingRecommendedPlugins(plugins []pluginSettingsPlugin, goos string) []pluginSettingsPlugin {
-	ids := []string{
-		launcherview.OnboardingAwakeID,
-	}
-	if goos == "windows" {
-		ids = append(ids, "6987b7b1-89da-41ef-bab3-d1ba2e3daba0")
-	}
-	ids = append(ids,
-		"0057ebd4-1a85-4653-8bfa-d51557c0c7a1",
-		"8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10",
-	)
+func onboardingRecommendedPlugins(plugins []pluginSettingsPlugin, goos string) []onboardingRecommendation {
 	byID := make(map[string]pluginSettingsPlugin, len(plugins))
 	for _, plugin := range plugins {
 		byID[plugin.ID] = plugin
 	}
-	recommended := make([]pluginSettingsPlugin, 0, len(ids))
-	for _, id := range ids {
+	recommended := make([]onboardingRecommendation, 0, 4)
+	add := func(id, descriptionKey string) {
 		if plugin, ok := byID[id]; ok {
-			recommended = append(recommended, plugin)
+			recommended = append(recommended, onboardingRecommendation{
+				ID: id, Name: plugin.Name, DescriptionKey: descriptionKey, Icon: plugin.Icon,
+				Keyword: primaryPluginTriggerKeyword(plugin.TriggerKeywords), IsInstalled: plugin.IsInstalled,
+			})
 		}
 	}
+	add(launcherview.OnboardingAwakeID, "i18n:onboarding_plugin_awake_description")
+	if goos == "windows" {
+		add("6987b7b1-89da-41ef-bab3-d1ba2e3daba0", "i18n:onboarding_plugin_everything_description")
+	}
+	add("0057ebd4-1a85-4653-8bfa-d51557c0c7a1", "i18n:onboarding_plugin_unsplash_description")
+	add("8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", "i18n:onboarding_plugin_ip_description")
 	return recommended
 }
 

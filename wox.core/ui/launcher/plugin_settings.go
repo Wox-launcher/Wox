@@ -423,6 +423,9 @@ func (c *pluginSettingsController) reloadPlugins(store bool, preferredID string)
 	requestModels := false
 	requestProviders := false
 	if err := c.runOnUI("apply loaded plugin catalog", func() {
+		if !c.pluginsLoaded || c.pluginsStore != store {
+			return
+		}
 		plugins := c.Plugins()
 		if !store {
 			c.settingsSearch().SetPlugins(plugins)
@@ -448,28 +451,73 @@ func pluginSettingsPathIsStore(path string) bool {
 	return path == "/plugins/store" || path == "plugins.store"
 }
 
-// switchPluginList swaps the shared list between installed and store data without duplicating its UI state.
-func (c *pluginSettingsController) switchPluginList(store bool) {
-	form := c.Form()
-	if c.Operation() != "" || c.PluginsLoading() || (c.PluginsStore() == store && c.PluginsLoaded()) {
+// preloadCatalogs starts only after the window is shown. Search owns the installed
+// fetch, so opening Settings directly on an installed plugin needs no second read.
+func (c *pluginSettingsController) preloadCatalogs() {
+	if !c.settings.open {
 		return
 	}
-	if form != nil {
-		syncFormFieldsEditorLocked(&form.formFieldsState)
-		if pluginFormDirty(form.definitions, form.values, form.initial) {
-			c.submitPluginSettings()
+	c.preloadCatalog(false)
+	c.preloadCatalog(true)
+}
+
+// preloadCatalog reserves the request on the UI thread before scheduling any I/O.
+// Navigation can then join it, and closing the window cancels even a queued job.
+func (c *pluginSettingsController) preloadCatalog(store bool) {
+	cache := c.catalogCache(store)
+	if cache.loaded || cache.cancelPreload != nil || c.services == nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(c.lifecycleCtx)
+	cache.cancelPreload = cancel
+	util.Go(ctx, "preload settings plugin catalog", func() {
+		defer cancel()
+		var err error
+		if store {
+			err = c.PreloadPlugins(ctx, c.services, c.sessionID, true)
+		} else {
+			err = c.settingsSearch().ReloadPlugins(ctx, c.services, c.sessionID)
 		}
+		_ = c.runOnUI("finish settings plugin preload", func() {
+			if ctx.Err() != nil {
+				return
+			}
+			cache.cancelPreload = nil
+			if !store && err == nil && c.settingsSearch().Loaded() {
+				c.cachePlugins(false, c.settingsSearch().plugins)
+				c.settings.invalidateSettingsWindow()
+			}
+			if c.pluginsStore != store || !c.pluginsLoading || c.pluginsLoaded {
+				return
+			}
+			c.pluginsLoading = false
+			if err != nil {
+				c.pluginsError = err.Error()
+			} else if cache.loaded {
+				c.restorePluginCatalog(cache, 0)
+			}
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
+// restorePluginCatalog builds the requested detail form only when its catalog is opened.
+func (c *pluginSettingsController) restorePluginCatalog(cache *pluginCatalogCache, index int) {
+	c.SetPlugins(cache.plugins)
+	c.pluginsLoaded = true
+	c.pluginsLoading = false
+	if len(c.plugins) > 0 {
+		c.setPluginSelectionLocked(index)
+		c.startPluginFormAIModelLoads(c.queuePluginFormAIModelsLocked())
 	}
-	plugins, loaded := c.CachedPlugins(store)
-	if !loaded && !store && c.settingsSearch().Loaded() {
-		plugins = c.settingsSearch().Plugins()
-		c.cachePlugins(false, plugins)
-		loaded = true
-	}
+}
+
+// showPluginCatalog is shared by sidebar navigation and switches between the two catalogs.
+func (c *pluginSettingsController) showPluginCatalog(store bool, index int) {
 	c.SetPluginsStore(store)
-	c.SetPlugins(plugins)
-	c.SetPluginsLoaded(loaded)
-	c.SetPluginsLoading(!loaded)
+	c.SetPlugins(nil)
+	c.SetPluginsLoaded(false)
+	c.SetPluginsLoading(true)
 	c.SetPluginsError("")
 	c.SetSelected(-1)
 	c.SetForm(nil)
@@ -486,20 +534,57 @@ func (c *pluginSettingsController) switchPluginList(store bool) {
 	} else {
 		c.SetDetailTab("settings")
 	}
-	c.updateSettingsText(false)
-	c.settings.invalidateSettingsWindow()
-	if loaded {
-		if len(plugins) > 0 {
-			c.setPluginSelectionLocked(0)
+	cache := c.catalogCache(store)
+	if cache.loaded {
+		c.restorePluginCatalog(cache, index)
+	} else {
+		c.preloadCatalog(store)
+	}
+}
+
+// openCachedInstalledPlugin keeps jumps from search and privacy on the same catalog
+// as the sidebar. An active form still goes through selectPlugin's dirty-edit guard.
+func (c *pluginSettingsController) openCachedInstalledPlugin(pluginID string) bool {
+	active := !c.pluginsStore && c.pluginsLoaded && !c.pluginsLoading
+	plugins := c.installedCatalog.plugins
+	if active {
+		plugins = c.plugins
+	} else if !c.installedCatalog.loaded || (!c.pluginsStore && c.pluginForm != nil) {
+		return false
+	}
+	for index, item := range plugins {
+		if item.ID != pluginID {
+			continue
 		}
-		c.settings.invalidateSettingsWindow()
+		if !active {
+			c.showPluginCatalog(false, index)
+		}
+		c.selectSettingTab("plugins")
+		if active {
+			c.selectPlugin(index)
+		}
+		return true
+	}
+	return false
+}
+
+// switchPluginList preserves edits before switching the visible catalog.
+func (c *pluginSettingsController) switchPluginList(store bool) {
+	if c.Operation() != "" || (c.pluginsLoading && c.catalogCache(c.pluginsStore).cancelPreload == nil) {
 		return
 	}
-	util.Go(c.lifecycleCtx, "switch plugin list", func() {
-		if err := c.reloadPlugins(store, ""); err != nil {
-			util.GetLogger().Warn(c.lifecycleCtx, "switch plugin list failed: "+diagnostic.ErrorKind(err))
+	if c.pluginsStore == store && (c.pluginsLoaded || c.pluginsLoading) {
+		return
+	}
+	if form := c.Form(); form != nil {
+		syncFormFieldsEditorLocked(&form.formFieldsState)
+		if pluginFormDirty(form.definitions, form.values, form.initial) {
+			c.submitPluginSettings()
 		}
-	})
+	}
+	c.showPluginCatalog(store, 0)
+	c.updateSettingsText(false)
+	c.settings.invalidateSettingsWindow()
 }
 
 // runPluginOperation uses the same core install operation for fresh installs and upgrades.
@@ -564,24 +649,10 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 			err = c.reloadPlugins(store, plugin.ID)
 		}
 		if err == nil {
-			_ = c.runOnUI("invalidate related plugin catalog", func() {
+			_ = c.runOnUI("refresh related plugin catalog", func() {
 				c.invalidateCachedPlugins(!store)
-				if store {
-					c.settingsSearch().SetLoaded(false)
-				}
-			})
-			util.Go(c.lifecycleCtx, "refresh related plugin catalog", func() {
-				if preloadErr := c.PreloadPlugins(c.lifecycleCtx, c.services, c.sessionID, !store); preloadErr != nil {
-					util.GetLogger().Warn(c.lifecycleCtx, "refresh related plugin catalog failed: "+diagnostic.ErrorKind(preloadErr))
-					return
-				}
-				if store {
-					_ = c.runOnUI("refresh installed plugin search cache", func() {
-						plugins, _ := c.CachedPlugins(false)
-						c.settingsSearch().SetPlugins(plugins)
-						c.settingsSearch().SetLoaded(true)
-						c.settingsSearch().SetError("")
-					})
+				if c.settings.open {
+					c.preloadCatalog(!store)
 				}
 			})
 		}
@@ -1463,6 +1534,9 @@ func (c *pluginSettingsController) uninstallInstalledPlugin(pluginID string, onE
 		}
 		if err == nil {
 			_ = c.runOnUI("invalidate store plugin cache after uninstall", func() {
+				if !c.settings.open {
+					return
+				}
 				c.invalidateCachedPlugins(true)
 				plugins, _ := c.CachedPlugins(false)
 				c.settingsSearch().SetPlugins(plugins)
@@ -2340,7 +2414,7 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 		}
 		current := c.Plugins()
 		if c.PluginsStore() {
-			current = c.installedPlugins
+			current = c.installedCatalog.plugins
 		}
 		for index := range current {
 			if current[index].ID != pluginID {
@@ -2400,7 +2474,7 @@ func (c *pluginSettingsController) refreshPluginFormDefinitions(pluginID string,
 func (c *pluginSettingsController) applySavedPluginSettingValues(pluginID string, values map[string]string) {
 	plugins := c.Plugins()
 	if c.PluginsStore() {
-		plugins = c.installedPlugins
+		plugins = c.installedCatalog.plugins
 	}
 	for index := range plugins {
 		if plugins[index].ID != pluginID {
@@ -2490,10 +2564,10 @@ func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 	if c == nil || c.services == nil {
 		return
 	}
-	_, hasCached := c.CachedPlugins(false)
-	if !hasCached && len(c.installedPlugins) == 0 && (c.PluginsStore() || len(c.Plugins()) == 0) {
+	if !c.installedCatalog.loaded && len(c.installedCatalog.plugins) == 0 && (c.PluginsStore() || len(c.plugins) == 0) {
 		return
 	}
+	revision := c.memoryRevision
 	saveRevisions := maps.Clone(c.settingSaveRevisions)
 	util.Go(c.lifecycleCtx, "refresh installed plugin runtime state", func() {
 		plugins, err := loadPluginSettingsPlugins(c.lifecycleCtx, c.services, c.sessionID, false)
@@ -2502,6 +2576,9 @@ func (c *pluginSettingsController) refreshInstalledRuntimeState() {
 			return
 		}
 		_ = c.runOnUI("apply installed plugin runtime state", func() {
+			if revision != c.memoryRevision {
+				return
+			}
 			c.applyInstalledRuntimeStateWithRevisionsLocked(plugins, saveRevisions)
 			c.settings.invalidateSettingsWindow()
 		})
@@ -2514,11 +2591,11 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateLocked(updatedPlugi
 
 func (c *pluginSettingsController) applyInstalledRuntimeStateWithRevisionsLocked(updatedPlugins []pluginSettingsPlugin, saveRevisions map[string]uint64) {
 	activeInstalled := !c.PluginsStore() && len(c.Plugins()) > 0
-	current := c.installedPlugins
+	current := c.installedCatalog.plugins
 	if activeInstalled {
 		current = c.Plugins()
 	}
-	if len(current) == 0 && !c.installedLoaded {
+	if len(current) == 0 && !c.installedCatalog.loaded {
 		return
 	}
 	existingByID := make(map[string]pluginSettingsPlugin, len(current))

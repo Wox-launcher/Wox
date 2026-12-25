@@ -443,8 +443,17 @@ type ThemeCatalogItem struct {
 	IsUpgradable bool
 }
 
+// ThemeCatalogRevision tracks the inputs to a localized list, including store install badges.
+type ThemeCatalogRevision struct {
+	Themes   uint64
+	Language uint64
+	Store    uint64
+	Offline  bool
+}
+
 // ThemeCatalogSettingsServices exposes system, installed and store theme collections.
 type ThemeCatalogSettingsServices interface {
+	ThemeCatalogRevision(catalog ThemeCatalog) ThemeCatalogRevision
 	Themes(ctx context.Context, sessionID string, catalog ThemeCatalog) ([]ThemeCatalogItem, error)
 }
 
