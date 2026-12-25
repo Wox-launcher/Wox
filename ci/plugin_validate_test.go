@@ -304,7 +304,7 @@ func TestUpdatePluginStoreSyncsTriggerKeywords(t *testing.T) {
 		Runtime:         "nodejs",
 		TriggerKeywords: []string{" foo ", "FOO", "bar"},
 	}
-	updated, err := updatePluginStore([]byte(original), func(string) (storePluginManifest, error) {
+	updated, err := updatePluginStore(t.TempDir(), []byte(original), func(string) (storePluginManifest, error) {
 		return metadata, nil
 	}, func(string) (*pluginRelease, error) { return nil, nil })
 	if err != nil {
@@ -316,5 +316,27 @@ func TestUpdatePluginStoreSyncsTriggerKeywords(t *testing.T) {
 	}
 	if !slices.Equal(plugins[0].TriggerKeywords, []string{"foo", "bar"}) {
 		t.Fatalf("TriggerKeywords = %v, want [foo bar]", plugins[0].TriggerKeywords)
+	}
+}
+
+func TestLegacyCatalogRefresh(t *testing.T) {
+	const base = `[{"Id":"test","Author":"author","Name":"Legacy","Version":"1.0.0","Runtime":"script","MinWoxVersion":"2.0.0","DownloadUrl":"https://example.com/old.py","Website":"https://example.com","SupportedOS":["darwin"],"ScreenshotUrls":["https://example.com/shot.png"],"IconEmoji":"⏱"}]`
+	head := strings.Replace(strings.Replace(base, "1.0.0", "1.0.1", 1), `"IconEmoji":"⏱"`, `"IconUrl":"https://example.com/app.svg"`, 1)
+	for _, tc := range []struct {
+		name, base, head string
+		valid            bool
+	}{
+		{"refresh", base, head, true},
+		{"new entry", "[]", strings.Replace(head, "darwin", "Darwin", 1), false},
+		{"different OS", base, strings.Replace(head, "darwin", "windows", 1), false},
+		{"different download", base, strings.Replace(head, "old.py", "new.py", 1), false},
+		{"metadata change", base, strings.Replace(head, "Legacy", "New", 1), false},
+	} {
+		issues, n, err := validatePluginStorePR([]byte(tc.base), []byte(tc.head), func(string) (storePluginManifest, error) {
+			return storePluginManifest{Id: "test", Version: "1.0.1", MinWoxVersion: "2.0.0", TriggerKeywords: []string{"test"}}, nil
+		}, func(string) error { return nil }, &strings.Builder{})
+		if err != nil || n != 1 || (len(issues) == 0) != tc.valid {
+			t.Errorf("%s: %v %v", tc.name, issues, err)
+		}
 	}
 }

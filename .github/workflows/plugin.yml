@@ -29,5 +29,7 @@ jobs:
           title: "[Bot] Update plugin store manifests"
           commit-message: "[Bot] Update plugin store manifests"
           branch: update-plugin-store
-          add-paths: store-plugin.json
+          add-paths: |
+            store-plugin.json
+            store/plugin-icons/*.svg
           reviewers: qianlifeng

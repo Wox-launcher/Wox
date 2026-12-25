@@ -6,6 +6,8 @@ on:
       - "store-plugin.json"
       - "ci/main.go"
       - "ci/plugin.go"
+      - "ci/plugin_icon.go"
+      - "ci/plugin_icon_test.go"
       - "ci/plugin_validate.go"
       - "ci/plugin_validate_test.go"
       - ".github/workflows/plugin-store-pr.yml"
