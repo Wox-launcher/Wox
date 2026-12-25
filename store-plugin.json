@@ -4282,5 +4282,54 @@
     "TriggerKeywords": [
       "btl"
     ]
+  },
+  {
+    "Id": "b8d8dc79-87ce-48e9-a3e9-dfb804c7d62e",
+    "Name": "Miniflux",
+    "Author": "MiaoJR",
+    "Version": "0.1.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/Myraxion/Wox.Plugin.Miniflux/main/images/app.svg",
+    "Website": "https://github.com/Myraxion/Wox.Plugin.Miniflux",
+    "DownloadUrl": "https://github.com/Myraxion/Wox.Plugin.Miniflux/releases/latest/download/wox-plugin-miniflux.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Myraxion/Wox.Plugin.Miniflux/main/images/screenshot.jpg"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-25 22:21:57",
+    "DateUpdated": "2026-12-25 14:19:50",
+    "Permissions": {
+      "Network": [],
+      "AllowCustomNetwork": true,
+      "Capabilities": [
+        "open_url",
+        "clipboard_write"
+      ]
+    },
+    "Widgets": [
+      {
+        "Id": "unread-entries",
+        "Name": "i18n:widget_unread_name"
+      }
+    ],
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Browse, search, preview, and manage entries on your self-hosted Miniflux instance.",
+        "widget_unread_name": "Miniflux Unread"
+      },
+      "zh_CN": {
+        "plugin_description": "浏览、搜索、预览并管理自部署 Miniflux 中的文章。",
+        "widget_unread_name": "Miniflux 未读文章"
+      }
+    },
+    "TriggerKeywords": [
+      "mf"
+    ]
   }
 ]
