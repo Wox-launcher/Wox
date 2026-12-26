@@ -25,6 +25,7 @@ wox.core/resource/others/crash_handler
 wox.core/resource/others/file_index_service/*.exe
 wox.exe
 wox.core/wox
+wox.core/launcher.test
 *.syso
 www/docs/.vitepress/cache
 www/docs/.vitepress/dist
