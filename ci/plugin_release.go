@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"regexp"
 	"strings"
@@ -33,7 +35,7 @@ type pluginRelease struct {
 
 // getPluginRelease resolves a GitHub release asset to its fixed URL and publication time.
 func getPluginRelease(downloadURL string) (*pluginRelease, error) {
-	return fetchPluginRelease(downloadURL, githubAPI, &http.Client{Timeout: time.Minute})
+	return fetchPluginRelease(downloadURL, githubAPI, &http.Client{Timeout: time.Minute}, publicGistHead)
 }
 
 // The Actions installation token works for repository endpoints but gets
@@ -127,28 +129,40 @@ func samePluginSource(old, next string) bool {
 	return false
 }
 
+// Public Gists are Git repositories. Reading just HEAD avoids both the
+// unsupported Actions installation token and the shared anonymous REST quota.
+func publicGistHead(id string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-c", "credential.helper=", "ls-remote", "--exit-code", "https://gist.github.com/"+id+".git", "HEAD")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Gist %s HEAD: %w", id, err)
+	}
+	sha, ref, ok := strings.Cut(strings.TrimSpace(string(output)), "\t")
+	if !ok || ref != "HEAD" {
+		return "", fmt.Errorf("unexpected Git response for Gist %s", id)
+	}
+	return sha, nil
+}
+
 // Resolve an immutable script revision or a tagged release asset before reading metadata.
-func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*pluginRelease, error) {
+func fetchPluginRelease(downloadURL, apiBase string, client *http.Client, gistHead func(string) (string, error)) (*pluginRelease, error) {
 	if m := gistScript.FindStringSubmatch(downloadURL); m != nil {
-		name, err := url.PathUnescape(m[4])
+		sha, err := gistHead(m[2])
 		if err != nil {
 			return nil, err
 		}
-		// Resolve the script and icon in one request to conserve the anonymous quota.
-		var gist struct {
-			Files map[string]struct {
-				RawURL string `json:"raw_url"`
-			}
+		if !commitSHA.MatchString(sha) {
+			return nil, fmt.Errorf("invalid Gist commit for %s", m[2])
 		}
-		if err := readPluginGitHubJSON(client, apiBase+"/gists/"+m[2], &gist); err != nil {
-			return nil, err
-		}
-		raw := gist.Files[name].RawURL
-		pin := gistScript.FindStringSubmatch(raw)
-		if pin == nil || pin[1] != m[1] || pin[3] == "" || pin[4] != m[4] {
-			return nil, fmt.Errorf("missing or unrelated Gist revision for %s", name)
-		}
-		return &pluginRelease{DownloadURL: raw, GistIconURL: gist.Files["app.svg"].RawURL}, nil
+		// A Gist commit pins the entire tree. Preserve the escaped filename.
+		base := m[1] + sha + "/"
+		return &pluginRelease{DownloadURL: base + m[4], GistIconURL: base + "app.svg"}, nil
 	}
 	if m := rawScriptURL.FindStringSubmatch(downloadURL); m != nil {
 		// Raw repository scripts follow the default branch. A moving branch

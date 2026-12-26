@@ -79,7 +79,7 @@ func TestCatalogIconUpdate(t *testing.T) {
 	const hash = "0123456789abcdef0123456789abcdef01234567"
 	for _, tc := range []struct{ name, download, old, want, icon string }{
 		{"release", "https://github.com/owner/repo/releases/latest/download/a.wox", repo + "v0/icons/app.svg", repo + "release-1/images/new%20icon.svg", "relative:images/new icon.svg"},
-		{"script", gist + strings.Repeat("1", 40) + "/script.py", gist + strings.Repeat("0", 40) + "/app.svg", gist + hash + "/app.svg", "svg:" + iconTestSVG},
+		{"script", gist + hash + "/script.py", gist + strings.Repeat("0", 40) + "/app.svg", gist + hash + "/app.svg", "svg:" + iconTestSVG},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := storePluginManifest{Id: iconTestID, Version: "1.0.0", MinWoxVersion: "2.0.0", DateUpdated: "old", DownloadUrl: tc.download, IconUrl: tc.old}
@@ -96,11 +96,7 @@ func TestCatalogIconUpdate(t *testing.T) {
 				if tc.name == "release" {
 					return &pluginRelease{TagName: "release-1", DownloadURL: tc.download}, nil
 				}
-				// No second Gist API request should be needed to resolve the icon.
-				const endpoint = githubAPI + "/gists/abcdef"
-				files[endpoint] = fmt.Sprintf(`{"files":{"script.py":{"raw_url":%q},"app.svg":{"raw_url":%q}}}`, tc.download, tc.want)
-				defer delete(files, endpoint)
-				return fetchPluginRelease(raw, githubAPI, client)
+				return fetchPluginRelease(raw, githubAPI, client, func(string) (string, error) { return hash, nil })
 			}
 			want := bytes.Replace(data, []byte(tc.old), []byte(tc.want), 1)
 			updated, _, err := updatePluginStore(client, data, testStableWox, load, release)

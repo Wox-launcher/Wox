@@ -127,15 +127,15 @@ func TestFetchPluginRelease(t *testing.T) {
 		"https://github.com/owner/repo/releases/latest/download/plugin.wox",
 		"https://github.com/owner/repo/releases/download/old-tag/plugin.wox",
 	} {
-		release, err := fetchPluginRelease(downloadURL, server.URL, server.Client())
+		release, err := fetchPluginRelease(downloadURL, server.URL, server.Client(), nil)
 		if err != nil || release == nil || release.DownloadURL != "https://github.com/owner/repo/releases/download/v1.0/plugin.wox" || release.PublishedAt.UTC().Format(time.RFC3339) != "2026-11-04T01:22:32Z" {
 			t.Fatalf("release for %q = %+v, %v", downloadURL, release, err)
 		}
 	}
-	if release, err := fetchPluginRelease("https://gist.github.com/owner/123", server.URL, server.Client()); err == nil || release != nil {
+	if release, err := fetchPluginRelease("https://gist.github.com/owner/123", server.URL, server.Client(), nil); err == nil || release != nil {
 		t.Fatalf("non-release URL = %+v, %v", release, err)
 	}
-	if _, err := fetchPluginRelease("https://github.com/owner/repo/releases/latest/download/missing.wox", server.URL, server.Client()); err == nil {
+	if _, err := fetchPluginRelease("https://github.com/owner/repo/releases/latest/download/missing.wox", server.URL, server.Client(), nil); err == nil {
 		t.Fatal("missing asset must fail")
 	}
 }
@@ -148,7 +148,7 @@ func TestFetchPluginReleaseRejectsUnpublishedRelease(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fmt.Fprint(w, body)
 		}))
-		_, err := fetchPluginRelease("https://github.com/owner/repo/releases/latest/download/plugin.wox", server.URL, server.Client())
+		_, err := fetchPluginRelease("https://github.com/owner/repo/releases/latest/download/plugin.wox", server.URL, server.Client(), nil)
 		server.Close()
 		if err == nil {
 			t.Fatalf("expected an error for %s", body)

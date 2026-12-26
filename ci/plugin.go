@@ -205,6 +205,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 		// same repository receives an update under a new tag.
 		if plugin.DownloadUrl != release.DownloadURL {
 			if !upgrading && isPinnedPluginURL(plugin.DownloadUrl) {
+				fmt.Fprintf(os.Stdout, "[%s] Exist version: %s, New version: %s (keeping current pin)\n", name, existVersion, currentVersion)
 				continue
 			}
 			fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.DownloadUrl", index), release.DownloadURL)
