@@ -2,6 +2,7 @@ package fuzzymatch
 
 import (
 	"math/rand"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -392,7 +393,49 @@ func TestFuzzyMatchASCIIPathUsesBestAlignmentScoreOnShortText(t *testing.T) {
 	assert.True(t, result.IsMatch)
 
 	bestScore := bestASCIIAlignmentScoreExhaustive("a_b_abc", "abc")
-	assert.Equal(t, bestScore, result.Score, "ASCII fast path should keep the best scoring alignment for short texts")
+	assert.Equal(t, rankContiguous(bestScore, 3, len("a_b_abc")), result.Score, "the best contiguous alignment should determine the rank")
+}
+
+// A later path segment must not steal the final letter of a matching username.
+func TestFuzzyMatchContiguousURLWhileTyping(t *testing.T) {
+	const first = "https://dashboard.example.org/quinlarsen/project/wallets"
+	const second = "https://www.example.org/user/quinlarsen/m/launcher/new/"
+	const username = "quinlarsen"
+	for i := 1; i <= len(username); i++ {
+		query := username[:i]
+		want := FuzzyMatch(first, query, false)
+		assert.True(t, want.IsMatch, query)
+		assert.Equal(t, want, FuzzyMatch(second, query, false), query)
+	}
+}
+
+// All match entry points should score the best contiguous occurrence, including
+// when a higher minimum could otherwise select a scattered alignment.
+func TestFuzzyMatchContiguousScore(t *testing.T) {
+	for _, tc := range []struct {
+		text, pattern string
+		start         int
+	}{
+		{"/ab/b", "ab", 1},
+		{"/abc/c", "ABC", 1},
+		{"/ábc/c", "abc", 1},
+		{"xabc/abc", "abc", 5},
+		{"a" + strings.Repeat("x", 65) + "/abc", "abc", 67},
+		{"a" + strings.Repeat("中", 65) + "/abc", "abc", 67},
+	} {
+		positions := make([]int, len(tc.pattern))
+		for i := range positions {
+			positions[i] = tc.start + i
+		}
+		original := []rune(tc.text)
+		raw := calculateScore(original, original, positions, len(positions))
+		want := FuzzyMatchResult{IsMatch: true, Score: rankContiguous(raw, len(positions), len(original))}
+		pattern := PreparePattern(tc.pattern)
+		assert.Equal(t, want, FuzzyMatch(tc.text, tc.pattern, false), tc.text)
+		assert.Equal(t, want, FuzzyMatchPrepared(PrepareText(tc.text), pattern, false), tc.text)
+		assert.Equal(t, want, FuzzyMatchPatternAtLeast(tc.text, pattern, isASCII(tc.text), false, want.Score), tc.text)
+		assert.False(t, FuzzyMatchPatternAtLeast(tc.text, pattern, isASCII(tc.text), false, want.Score+1).IsMatch, tc.text)
+	}
 }
 
 func TestFuzzyMatchASCIIPathPreservesSubstringFallbackParity(t *testing.T) {
@@ -401,6 +444,46 @@ func TestFuzzyMatchASCIIPathPreservesSubstringFallbackParity(t *testing.T) {
 
 	assert.True(t, unicodeResult.IsMatch, "normalized path should keep substring fallback coverage for short contained patterns")
 	assert.Equal(t, unicodeResult, asciiResult, "ASCII fast path should stay in sync with the normalized path and Dart matcher for short contained substrings")
+}
+
+// Check every prefix, including the switch from optimal to greedy alignment.
+// The scattered name has a boundary bonus that must not outrank a literal span.
+func TestMatchQualityWhileTyping(t *testing.T) {
+	for _, input := range []string{"quinlarsen", "abcdefghijklmnopqrst", "项目计划进度管理系统", "répertoire"} {
+		chars := []rune(input)
+		for end := 1; end <= len(chars); end++ {
+			query := string(chars[:end])
+			pattern := PreparePattern(query)
+			texts := []string{query, query + "-suffix", "long-name-" + query + "-suffix"}
+			if end >= 2 {
+				texts = append(texts, string(chars[:1])+"-"+string(chars[1:end]))
+			}
+			var previous int64
+			for i, text := range texts {
+				full := FuzzyMatch(text, query, true)
+				if !full.IsMatch || full.Score > 200 || i > 0 && full.Score >= previous {
+					t.Errorf("%q on %q: got %+v after %d", query, text, full, previous)
+				}
+				previous = full.Score
+				assert.Equal(t, full, FuzzyMatchPrepared(PrepareText(text), pattern, true), text)
+				assert.Equal(t, full, FuzzyMatchPatternAtLeast(text, pattern, isASCII(text), true, full.Score), text)
+				assert.False(t, FuzzyMatchPatternAtLeast(text, pattern, isASCII(text), true, full.Score+1).IsMatch, text)
+			}
+		}
+	}
+}
+
+// A literal prefix stays ahead of an equivalent pinyin spelling or initials.
+func TestPinyinBelowLiteralPrefix(t *testing.T) {
+	for _, query := range []string{"nh", "nihao"} {
+		literal := FuzzyMatch(query+"-notes", query, true)
+		phonetic := FuzzyMatch("你好", query, true)
+		assert.True(t, phonetic.IsMatch)
+		assert.Greater(t, literal.Score, phonetic.Score)
+		pattern := PreparePattern(query)
+		assert.Equal(t, phonetic, FuzzyMatchPatternAtLeast("你好", pattern, false, true, phonetic.Score))
+		assert.False(t, FuzzyMatchPatternAtLeast("你好", pattern, false, true, literal.Score).IsMatch)
+	}
 }
 
 // cpu: Apple M1 Max

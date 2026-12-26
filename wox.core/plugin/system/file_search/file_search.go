@@ -1231,7 +1231,13 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 	showHiddenFiles := !c.getConfiguredSkipHiddenFiles(ctx)
 	contentSearchEnabled := c.isContentSearchEnabled(ctx)
 	queryResults := make([]plugin.QueryResult, 0, len(results))
-	for _, item := range results {
+	for index, item := range results {
+		score := item.Score
+		if query.IsGlobalQuery() {
+			// File scores include index-specific tiers above the global cap. Use
+			// their order so the launcher does not re-sort all hits as ties.
+			score = plugin.GlobalQueryPluginScoreLimit - int64(index)
+		}
 		icon := resolveFileSearchResultIcon(ctx, item, fileTypeIcons, diagnostics)
 		actions := c.buildFileSearchResultActions(ctx, item, contentSearchEnabled)
 
@@ -1241,7 +1247,7 @@ func (c *FileSearchPlugin) materializeFileSearchResults(ctx context.Context, que
 			Title:       item.Name,
 			SubTitle:    item.Path,
 			Icon:        icon,
-			Score:       item.Score,
+			Score:       score,
 			IdentityKey: item.Path,
 			Group:       group,
 			GroupScore:  groupScore,

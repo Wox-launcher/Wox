@@ -1,6 +1,7 @@
 package fuzzymatch
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -146,7 +147,7 @@ func FuzzyMatch(text string, pattern string, usePinYin bool) FuzzyMatchResult {
 	textRunes := *textBufPtr
 	originalRunes := *originalBufPtr
 
-	return fuzzyMatchRunes(text, pattern, originalRunes, textRunes, patternRunes, hasChineseChar, nil, nil, usePinYin, true)
+	return fuzzyMatchRunes(text, originalRunes, textRunes, patternRunes, hasChineseChar, nil, nil, usePinYin, true)
 }
 
 // FuzzyMatchPattern reuses query normalization without retaining per-candidate text.
@@ -174,9 +175,9 @@ func FuzzyMatchPatternAtLeast(text string, pattern *PreparedPattern, asciiText b
 		}
 		n := len(lowerPattern)
 		if minimum > 0 {
-			upper := max(int64(bonusPrefixMatch+n*scoreMatch+bonusFirstCharMatch), int64(n*(scoreMatch+bonusBoundary+bonusNonWord)+(n-1)*bonusConsecutive+10))
+			upper := PrefixScore(n)
 			if len(text) == n {
-				upper = max(upper, int64(bonusExactMatch+n*scoreMatch))
+				upper = ExactScore(n)
 			}
 			if upper < minimum {
 				return FuzzyMatchResult{}
@@ -192,7 +193,7 @@ func FuzzyMatchPatternAtLeast(text string, pattern *PreparedPattern, asciiText b
 	defer putRuneBuffer(textBuffer)
 	defer putRuneBuffer(originalBuffer)
 	hasChinese := processText(text, originalBuffer, textBuffer)
-	result := fuzzyMatchRunesAtLeast(text, pattern.raw, *originalBuffer, *textBuffer, pattern.normalizedRunes, hasChinese, nil, nil, usePinyin, false, minimum)
+	result := fuzzyMatchRunesAtLeast(text, *originalBuffer, *textBuffer, pattern.normalizedRunes, hasChinese, nil, nil, usePinyin, false, minimum)
 	if result.Score < minimum {
 		return FuzzyMatchResult{}
 	}
@@ -356,7 +357,6 @@ func FuzzyMatchPrepared(text *PreparedText, pattern *PreparedPattern, usePinYin 
 
 	return fuzzyMatchRunes(
 		text.raw,
-		pattern.raw,
 		text.originalRunes,
 		text.normalizedRunes,
 		pattern.normalizedRunes,
@@ -369,60 +369,50 @@ func FuzzyMatchPrepared(text *PreparedText, pattern *PreparedPattern, usePinYin 
 }
 
 // fuzzyMatchRunes applies the shared scoring pipeline to normalized text and pattern data.
-func fuzzyMatchRunes(text string, pattern string, originalRunes []rune, textRunes []rune, patternRunes []rune, hasChineseChar bool, pinyinSegments []PinyinSegment, pinyinLetterUpperBounds *[26]int, usePinYin, cachePinyin bool) FuzzyMatchResult {
-	return fuzzyMatchRunesAtLeast(text, pattern, originalRunes, textRunes, patternRunes, hasChineseChar, pinyinSegments, pinyinLetterUpperBounds, usePinYin, cachePinyin, -1<<63)
+func fuzzyMatchRunes(text string, originalRunes []rune, textRunes []rune, patternRunes []rune, hasChineseChar bool, pinyinSegments []PinyinSegment, pinyinLetterUpperBounds *[26]int, usePinYin, cachePinyin bool) FuzzyMatchResult {
+	return fuzzyMatchRunesAtLeast(text, originalRunes, textRunes, patternRunes, hasChineseChar, pinyinSegments, pinyinLetterUpperBounds, usePinYin, cachePinyin, -1<<63)
 }
 
-func fuzzyMatchRunesAtLeast(text string, pattern string, originalRunes []rune, textRunes []rune, patternRunes []rune, hasChineseChar bool, pinyinSegments []PinyinSegment, pinyinLetterUpperBounds *[26]int, usePinYin, cachePinyin bool, minimum int64) FuzzyMatchResult {
+func fuzzyMatchRunesAtLeast(text string, originalRunes []rune, textRunes []rune, patternRunes []rune, hasChineseChar bool, pinyinSegments []PinyinSegment, pinyinLetterUpperBounds *[26]int, usePinYin, cachePinyin bool, minimum int64) FuzzyMatchResult {
 	// Try exact match first (highest priority)
 	if equalRunes(textRunes, patternRunes) {
-		return FuzzyMatchResult{IsMatch: true, Score: bonusExactMatch + int64(len(pattern)*scoreMatch)}
+		return FuzzyMatchResult{IsMatch: true, Score: ExactScore(len(patternRunes))}
 	}
 
 	// Try prefix match (high priority)
 	if hasPrefixRunes(textRunes, patternRunes) {
-		patternRuneCount := len(patternRunes)
-		score := bonusPrefixMatch + int64(patternRuneCount*scoreMatch) + bonusFirstCharMatch
-		return FuzzyMatchResult{IsMatch: true, Score: score}
+		return FuzzyMatchResult{IsMatch: true, Score: PrefixScore(len(patternRunes))}
 	}
 
-	// Try fuzzy match on the original text
-	result := fuzzyMatchCore(originalRunes, textRunes, patternRunes)
-	if result.IsMatch {
-		if len(patternRunes) >= 3 && !containsRunes(textRunes, patternRunes) {
-			result.Score = max(1, result.Score-8)
+	if minimum >= PrefixScore(len(patternRunes)) {
+		return FuzzyMatchResult{}
+	}
+	// A word boundary elsewhere must not pull letters out of a contiguous match.
+	// Keep weak substrings as a fallback after pinyin, as before.
+	var contiguous FuzzyMatchResult
+	if len(patternRunes) > 1 {
+		contiguous = bestContiguousRunes(originalRunes, textRunes, patternRunes)
+	}
+	if contiguous.IsMatch {
+		contiguous.Score = rankContiguous(contiguous.Score, len(patternRunes), len(textRunes))
+		if contiguous.Score > BaseScore(len(patternRunes)) {
+			return contiguous
 		}
-		return result
+	} else {
+		result := fuzzyMatchCore(originalRunes, textRunes, patternRunes)
+		if result.IsMatch {
+			if len(patternRunes) >= 2 {
+				result.Score = rankScattered(result.Score, len(patternRunes))
+			}
+			return result
+		}
 	}
 
 	// Try pinyin matching for Chinese text
 	if usePinYin && hasChineseChar {
 		n := len(patternRunes)
-		hanCount := 0
-		hasNonHan := false
-		for _, r := range originalRunes {
-			if (r >= 0x4E00 && r <= 0x9FFF) || unicode.Is(unicode.Han, r) {
-				hanCount++
-			} else {
-				hasNonHan = true
-			}
-		}
-		minSegments := hanCount
-		if hasNonHan {
-			minSegments++
-		}
-		if pinyinSegments != nil {
-			minSegments = len(pinyinSegments)
-		}
-		var pinyinUpper int64
-		if minSegments > n {
-			pinyinUpper = max(
-				int64(bonusPrefixMatch+n*scoreMatch+bonusFirstCharMatch),
-				int64(n*scoreMatch*2+max(0, n-1)*bonusConsecutive+bonusPrefixMatch+10),
-			)
-		} else {
-			pinyinUpper = int64(n*scoreMatch*2 + max(0, n-1)*bonusConsecutive + bonusExactMatch + 10)
-		}
+		// Pronunciation scores cannot displace a literal prefix.
+		pinyinUpper := PrefixScore(n) - 1
 		if minimum <= pinyinUpper && (pinyinLetterUpperBounds == nil || canPossiblyMatchPinyin(patternRunes, *pinyinLetterUpperBounds)) {
 			var pinyinResult FuzzyMatchResult
 			// General string matching still memoizes repeated titles. Compiled
@@ -435,16 +425,19 @@ func fuzzyMatchRunesAtLeast(text string, pattern string, originalRunes []rune, t
 				}
 				pinyinResult = matchPinyinStrict(pinyinSegments, patternRunes)
 			}
-			if pinyinResult.IsMatch {
+			if pinyinResult.IsMatch && pinyinResult.Score > contiguous.Score {
+				pinyinResult.Score = min(pinyinResult.Score, pinyinUpper)
 				return pinyinResult
 			}
 		}
 	}
 
 	// Fallback: substring match (lower score)
-	if minimum <= int64(len(patternRunes)) && containsRunes(textRunes, patternRunes) {
-		score := int64(len(patternRunes))
-		return FuzzyMatchResult{IsMatch: true, Score: score}
+	if contiguous.IsMatch {
+		return contiguous
+	}
+	if len(patternRunes) == 1 && slices.Contains(textRunes, patternRunes[0]) {
+		return FuzzyMatchResult{IsMatch: true, Score: int64(len(patternRunes))}
 	}
 
 	return FuzzyMatchResult{IsMatch: false, Score: 0}
@@ -482,14 +475,17 @@ func fuzzyMatchASCIILowerAtLeast(text string, lowerPattern string, longSuffixMax
 
 	// Exact match check (case-insensitive)
 	if textLen == patternLen && equalFoldASCIILower(text, lowerPattern) {
-		return FuzzyMatchResult{IsMatch: true, Score: bonusExactMatch + int64(patternLen*scoreMatch)}
+		return FuzzyMatchResult{IsMatch: true, Score: ExactScore(patternLen)}
 	}
 
 	// Prefix match check (case-insensitive)
 	if hasPrefixFoldASCIILower(text, lowerPattern) {
-		return FuzzyMatchResult{IsMatch: true, Score: bonusPrefixMatch + int64(patternLen*scoreMatch) + bonusFirstCharMatch}
+		return FuzzyMatchResult{IsMatch: true, Score: PrefixScore(patternLen)}
 	}
 
+	if minimum >= PrefixScore(patternLen) {
+		return FuzzyMatchResult{}
+	}
 	if patternLen == 1 {
 		target := lowerPattern[0]
 		firstIdx := -1
@@ -512,22 +508,10 @@ func fuzzyMatchASCIILowerAtLeast(text string, lowerPattern string, longSuffixMax
 		return FuzzyMatchResult{}
 	}
 
-	if patternLen == 2 && textLen <= optimalAlignmentTextLimit {
-		score, found := scoreTwoASCIILower(text, lowerPattern)
-		if !found {
-			return FuzzyMatchResult{}
-		}
-		if score >= calculateMinScoreThreshold(patternLen, textLen) {
-			return FuzzyMatchResult{IsMatch: true, Score: score}
-		}
-		if minimum <= 2 && containsFoldASCIILower(text, lowerPattern) {
-			return FuzzyMatchResult{IsMatch: true, Score: 2}
-		}
-		return FuzzyMatchResult{}
-	}
-
-	if shouldUseOptimalAlignment(textLen, patternLen) {
-		firstIdx := -1
+	// Reject misses before scanning short candidates for contiguous occurrences.
+	optimal := shouldUseOptimalAlignment(textLen, patternLen)
+	firstIdx := 0
+	if optimal && patternLen > 2 {
 		patternIdx := 0
 		for textIdx := 0; textIdx < textLen; textIdx++ {
 			if toLowerByte(text[textIdx]) == lowerPattern[patternIdx] {
@@ -543,24 +527,38 @@ func fuzzyMatchASCIILowerAtLeast(text string, lowerPattern string, longSuffixMax
 		if patternIdx != patternLen {
 			return FuzzyMatchResult{}
 		}
-		score, ok := calculateBestAlignmentScoreASCIILower(text, lowerPattern, firstIdx, minimum)
-		if ok && score >= calculateMinScoreThreshold(patternLen, textLen) {
-			if score < minimum {
-				return FuzzyMatchResult{}
-			}
-			// Penalize scattered matches only after the eligibility check so abbreviations remain searchable.
-			if patternLen >= 3 && !containsFoldASCIILower(text, lowerPattern) {
-				score = max(1, score-8)
-			}
-			return FuzzyMatchResult{IsMatch: true, Score: score}
-		}
-		if minimum <= int64(patternLen) && containsFoldASCIILower(text, lowerPattern) {
-			return FuzzyMatchResult{IsMatch: true, Score: int64(patternLen)}
-		}
-		return FuzzyMatchResult{}
 	}
 
-	return scoreLongASCIILower(text, lowerPattern, longSuffixMax, minimum)
+	// Only compare scattered alignments when no contiguous occurrence exists.
+	if contiguous := bestContiguousASCII(text, lowerPattern, firstIdx); contiguous.IsMatch {
+		contiguous.Score = rankContiguous(contiguous.Score, patternLen, textLen)
+		return contiguous
+	}
+
+	if minimum >= BaseScore(patternLen) {
+		return FuzzyMatchResult{}
+	}
+	// The alignment pruners operate on raw points. Invert rankScattered
+	// with ceiling division so a tie at the requested rank remains eligible.
+	if minimum > 1 {
+		span := BaseScore(patternLen) - 1
+		minimum = (minimum*alignmentUpperBound(patternLen) + span - 1) / span
+	}
+	if !optimal {
+		return scoreLongASCIILower(text, lowerPattern, longSuffixMax, minimum)
+	}
+
+	var score int64
+	var found bool
+	if patternLen == 2 {
+		score, found = scoreTwoASCIILower(text, lowerPattern)
+	} else {
+		score, found = calculateBestAlignmentScoreASCIILower(text, lowerPattern, firstIdx, minimum)
+	}
+	if !found || score < calculateMinScoreThreshold(patternLen, textLen) {
+		return FuzzyMatchResult{}
+	}
+	return FuzzyMatchResult{IsMatch: true, Score: rankScattered(score, patternLen)}
 }
 
 // scoreLongASCIILower computes the greedy left-most score in a single streaming
@@ -626,15 +624,9 @@ func scoreLongASCIILower(text string, lowerPattern string, longSuffixMax []int64
 		if score < minimum {
 			return FuzzyMatchResult{}
 		}
-		if patternLen >= 3 && !containsFoldASCIILower(text, lowerPattern) {
-			score = max(1, score-8)
-		}
-		return FuzzyMatchResult{IsMatch: true, Score: score}
+		return FuzzyMatchResult{IsMatch: true, Score: rankScattered(score, patternLen)}
 	}
 
-	if minimum <= int64(patternLen) && containsFoldASCIILower(text, lowerPattern) {
-		return FuzzyMatchResult{IsMatch: true, Score: int64(patternLen)}
-	}
 	return FuzzyMatchResult{}
 }
 
@@ -662,26 +654,30 @@ func hasPrefixFoldASCIILower(a, lowerB string) bool {
 	return true
 }
 
-func containsFoldASCIILower(s, lowerSubstr string) bool {
-	if len(lowerSubstr) == 0 {
-		return true
+// contiguousScore applies the same position and compactness rules as a gap-free alignment.
+func contiguousScore(textLen, patternLen, start int, bonusAt func(int) int64) int64 {
+	score := int64(patternLen*scoreMatch + (patternLen-1)*bonusConsecutive)
+	for i := start; i < start+patternLen; i++ {
+		score += bonusAt(i)
 	}
-	if len(lowerSubstr) > len(s) {
-		return false
-	}
-	for start := 0; start <= len(s)-len(lowerSubstr); start++ {
-		matched := true
-		for offset := 0; offset < len(lowerSubstr); offset++ {
-			if toLowerByte(s[start+offset]) != lowerSubstr[offset] {
-				matched = false
-				break
-			}
+	return score + calculateLeadingGapPenalty(start) + calculateTrailingGapPenalty(textLen, start+patternLen-1) + calculateMatchRatioBonus(patternLen, textLen)
+}
+
+// bestContiguousASCII compares all occurrences because their boundary bonuses can differ.
+func bestContiguousASCII(text, lowerPattern string, firstIdx int) FuzzyMatchResult {
+	var best FuzzyMatchResult
+	for start := firstIdx; start <= len(text)-len(lowerPattern); start++ {
+		if toLowerByte(text[start]) != lowerPattern[0] || !hasPrefixFoldASCIILower(text[start+1:], lowerPattern[1:]) {
+			continue
 		}
-		if matched {
-			return true
+		score := contiguousScore(len(text), len(lowerPattern), start, func(i int) int64 {
+			return calculateMatchBonusASCII(text, i)
+		})
+		if !best.IsMatch || score > best.Score {
+			best = FuzzyMatchResult{IsMatch: true, Score: score}
 		}
 	}
-	return false
+	return best
 }
 
 // equalFoldASCII checks if two ASCII strings are equal (case-insensitive)
@@ -805,11 +801,7 @@ func calculateLeadingGapPenalty(matchIdx int) int64 {
 		return 0
 	}
 
-	penalty := int64(matchIdx) * scoreGapExtension
-	if penalty < -15 {
-		penalty = -15
-	}
-	return penalty
+	return max(-maxLeadingPenalty, int64(matchIdx)*scoreGapExtension)
 }
 
 // calculateGapPenalty returns the penalty between two matched positions.
@@ -829,11 +821,7 @@ func calculateTrailingGapPenalty(textLen, matchIdx int) int64 {
 	}
 
 	trailingGap := textLen - matchIdx - 1
-	penalty := int64(trailingGap) * scoreGapExtension / 2
-	if penalty < -10 {
-		penalty = -10
-	}
-	return penalty
+	return max(-maxTrailingPenalty, int64(trailingGap)*scoreGapExtension/2)
 }
 
 // calculateMatchRatioBonus rewards compact matches regardless of the chosen alignment.
@@ -1877,24 +1865,22 @@ func hasPrefixRunes(s, prefix []rune) bool {
 	return len(s) >= len(prefix) && equalRunes(s[:len(prefix)], prefix)
 }
 
-func containsRunes(s, substr []rune) bool {
-	if len(substr) == 0 {
-		return true
-	}
-	if len(substr) > len(s) {
-		return false
-	}
-
-	// Simple brute force - same as strings.Contains default for short strings
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if equalRunes(s[i:i+len(substr)], substr) {
-			return true
+// bestContiguousRunes matches normalized characters but scores the original casing and boundaries.
+func bestContiguousRunes(original, text, pattern []rune) FuzzyMatchResult {
+	var best FuzzyMatchResult
+	for start := 0; start <= len(text)-len(pattern); start++ {
+		if text[start] != pattern[0] || !hasPrefixRunes(text[start+1:], pattern[1:]) {
+			continue
+		}
+		score := contiguousScore(len(text), len(pattern), start, func(i int) int64 {
+			return calculateMatchBonus(original, i)
+		})
+		if !best.IsMatch || score > best.Score {
+			best = FuzzyMatchResult{IsMatch: true, Score: score}
 		}
 	}
-	return false
+	return best
 }
-
-// equalRune compares two runes for equality (case-insensitive, diacritics-insensitive)
 
 // isBoundaryChar checks if the character at the given index is at a word boundary
 func isBoundaryChar(runes []rune, idx int) bool {
@@ -2115,11 +2101,15 @@ func ASCIIScoreUpperBoundHint(pattern *PreparedPattern, textLen int, hints, seco
 		prev = curr
 	}
 	bound += ratio
+	// A literal span can outrank its raw alignment after normalization.
+	if n >= 2 {
+		bound = rankContiguous(bound, n, textLen)
+	}
 	if n > 0 && byte(hints>>52)&127 == toLowerByte(raw[0]) {
-		bound = max(bound, int64(bonusPrefixMatch+n*scoreMatch+bonusFirstCharMatch))
+		bound = max(bound, PrefixScore(n))
 	}
 	if n == textLen || hints&(uint64(1)<<59) != 0 {
-		bound = max(bound, int64(bonusExactMatch+n*scoreMatch))
+		bound = max(bound, ExactScore(n))
 	}
 	return bound
 }

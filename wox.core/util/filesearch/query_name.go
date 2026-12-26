@@ -198,7 +198,7 @@ func exactColumnNameThreshold(ctx context.Context, view column.View, query Searc
 			if isExact {
 				exactCount++
 				if exactCount >= limit {
-					return 4000 + 100 + int64(rawLen*16)
+					return 4000 + fuzzymatch.ExactScore(rawLen)
 				}
 			} else if prefixCount >= limit {
 				break
@@ -316,4 +316,4 @@ type columnNameBounds struct {
 	first, second uint64
 }
 
-func columnPrefixScore(length int) int64 { return 4000 + 32 + int64(length*16) }
+func columnPrefixScore(length int) int64 { return 4000 + fuzzymatch.PrefixScore(length) }

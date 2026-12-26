@@ -155,3 +155,34 @@ func TestFileSearchShorterNamesAndPathsRankFirstOnEqualScore(t *testing.T) {
 		}
 	}
 }
+
+// A filename prefix must stay in the global top five even as spaced names
+// accumulate consecutive and word-boundary bonuses on either side of the gap.
+func TestFileSearchPrefixWhileTyping(t *testing.T) {
+	db, ctx := openTestFileSearchDB(t)
+	now := time.Now().UnixMilli()
+	root := RootRecord{ID: "typing", Path: t.TempDir(), Kind: RootKindUser, Status: RootStatusIdle, CreatedAt: now, UpdatedAt: now}
+	mustInsertRoot(t, ctx, db, root)
+	const folder = "quinlarsen"
+	var entries []EntryRecord
+	for _, name := range []string{
+		"ABC-123-练习 1-QUIN LARSEN.docx", "ABC-123-练习 2-QUIN LARSEN.docx", "ABC-123-练习 3-QUIN LARSEN.docx",
+		"项目报告-QUIN LARSEN-123456789.docx", "项目报告 2-QUIN LARSEN-123456789.docx", folder,
+	} {
+		entries = append(entries, EntryRecord{Path: filepath.Join(root.Path, name), RootID: root.ID, ParentPath: root.Path, Name: name, IsDir: name == folder, Mtime: now, UpdatedAt: now})
+	}
+	if err := db.ReplaceRootEntries(ctx, root, entries, nil); err != nil {
+		t.Fatal(err)
+	}
+	provider := &columnSearchProvider{db: db}
+	for i := 1; i <= len(folder); i++ {
+		query := folder[:i]
+		results, err := provider.Search(ctx, SearchQuery{Raw: query}, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) == 0 || results[0].Name != folder || len(results) > 1 && results[0].Score <= results[1].Score {
+			t.Errorf("%q: expected a strict lead for the folder, got %v", query, results)
+		}
+	}
+}

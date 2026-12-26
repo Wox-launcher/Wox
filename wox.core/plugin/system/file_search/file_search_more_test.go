@@ -129,3 +129,24 @@ func TestFileSearchMoreResult(t *testing.T) {
 		})
 	}
 }
+
+// A shared score cap must not turn the file index's order into a title-length sort.
+func TestGlobalFileResultsKeepIndexOrder(t *testing.T) {
+	search := &FileSearchPlugin{api: &fileSearchMoreTestAPI{}}
+	query := plugin.Query{Type: plugin.QueryTypeInput, Search: "abc"}
+	items := []filesearch.SearchResult{
+		{Name: "abc-long-prefix", Path: "/abc-long-prefix", IsDir: true, Score: 1004080},
+		{Name: "xabc", Path: "/xabc", Score: 1004060},
+	}
+	rows := search.materializeFileSearchResults(t.Context(), query, items, false, &fileSearchQueryDiagnostics{})
+	if len(rows) != 2 || rows[0].Score > plugin.GlobalQueryPluginScoreLimit || rows[0].Score <= rows[1].Score {
+		t.Fatal("global file scores must preserve index order under the shared cap")
+	}
+	query.TriggerKeyword = "f"
+	rows = search.materializeFileSearchResults(t.Context(), query, items, false, &fileSearchQueryDiagnostics{})
+	for i, item := range items {
+		if rows[i].Score != item.Score {
+			t.Fatalf("file command changed score for %q", item.Name)
+		}
+	}
+}

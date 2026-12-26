@@ -29,6 +29,7 @@ import (
 	"wox/util"
 	"wox/util/browser"
 	"wox/util/diagnostic"
+	"wox/util/fuzzymatch"
 	"wox/util/notifier"
 	"wox/util/selection"
 	"wox/util/timetracking"
@@ -45,7 +46,7 @@ var logger *util.Log
 const (
 	previewDataMaxSize          = 1024
 	remotePreviewTextMaxRunes   = 2000
-	globalQueryPluginScoreLimit = 200
+	GlobalQueryPluginScoreLimit = fuzzymatch.MaxScore
 	// rankAboveUsageScore sits above action history. Query pins are a separate display tier.
 	rankAboveUsageScore int64 = 50000
 	fileSearchPluginID        = common.FileSearchPluginID
@@ -1423,11 +1424,11 @@ func shouldClearGroupForGlobalQuery(query Query, pluginInstance *Instance) bool 
 
 // limitGlobalQueryPluginScore keeps plugin-provided global scores within Wox's shared ranking scale.
 func limitGlobalQueryPluginScore(query Query, score int64) int64 {
-	if !query.IsGlobalQuery() || score <= globalQueryPluginScoreLimit {
+	if !query.IsGlobalQuery() || score <= GlobalQueryPluginScoreLimit {
 		return score
 	}
 
-	return globalQueryPluginScoreLimit
+	return GlobalQueryPluginScoreLimit
 }
 
 func resultIdentityHash(pluginId string, result QueryResult) setting.ResultHash {

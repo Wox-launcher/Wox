@@ -22,10 +22,7 @@ import (
 
 var indicatorIcon = icons.Get(icons.PluginIndicator)
 
-const (
-	indicatorQueryResultLimit           = 30
-	indicatorDescriptionMinScorePerRune = 16
-)
+const indicatorQueryResultLimit = 30
 
 func init() {
 	plugin.AllSystemPlugin = append(plugin.AllSystemPlugin, &IndicatorPlugin{})
@@ -309,7 +306,7 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 
 // strongIndicatorDescriptionMatch prevents long prose from matching through widely scattered characters.
 func strongIndicatorDescriptionMatch(match fuzzymatch.FuzzyMatchResult, search string) fuzzymatch.FuzzyMatchResult {
-	if match.IsMatch && match.Score >= int64(utf8.RuneCountInString(search)*indicatorDescriptionMinScorePerRune) {
+	if match.IsMatch && match.Score >= fuzzymatch.BaseScore(utf8.RuneCountInString(search)) {
 		return match
 	}
 	return fuzzymatch.FuzzyMatchResult{}

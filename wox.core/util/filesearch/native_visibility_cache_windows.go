@@ -16,7 +16,7 @@ import (
 
 // Bump the version when the layout, ignore semantics or filename scores change.
 func (f *nativeQueryVisibility) cacheKey(v string) []byte {
-	return []byte("visibility-v2/" + v + "/" + f.rules.CacheKey())
+	return []byte("visibility-v3/" + v + "/" + f.rules.CacheKey())
 }
 
 func (f *nativeQueryVisibility) loadCache(v column.View) *nativeBaseVisibility {
