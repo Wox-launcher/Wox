@@ -243,7 +243,7 @@ func (s *CoreServices) StartQuery(ctx context.Context, request contract.QueryReq
 	}
 	ctx = s.BeginSessionQuery(ctx, request.SessionID, request.Query.QueryId)
 	if request.Query.IsEmpty() {
-		GetUIManager().refreshDoctorToolbar(ctx)
+		GetUIManager().refreshDoctorToolbarForEmptyQuery(ctx)
 	}
 	util.Go(ctx, "handle typed UI query", func() {
 		runUIQuery(ctx, request, view)
@@ -257,7 +257,7 @@ func (s *CoreServices) QueryStartPage(ctx context.Context, req plugin.StartPageR
 	if ctx.Err() != nil {
 		return plugin.StartPageResponse{}, ctx.Err()
 	}
-	GetUIManager().refreshDoctorToolbar(ctx)
+	GetUIManager().refreshDoctorToolbarForEmptyQuery(ctx)
 	return plugin.GetPluginManager().QueryStartPage(ctx, req), ctx.Err()
 }
 
