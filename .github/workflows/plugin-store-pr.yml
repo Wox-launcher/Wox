@@ -9,6 +9,8 @@ on:
       - "ci/plugin_test.go"
       - "ci/plugin_release.go"
       - "ci/plugin_release_test.go"
+      - "ci/plugin_report.go"
+      - "ci/plugin_report_test.go"
       - "ci/plugin_icon.go"
       - "ci/plugin_icon_test.go"
       - "ci/plugin_validate.go"

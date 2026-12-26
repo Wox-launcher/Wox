@@ -304,7 +304,7 @@ func TestUpdatePluginStoreSyncsTriggerKeywords(t *testing.T) {
 		Runtime:         "nodejs",
 		TriggerKeywords: []string{" foo ", "FOO", "bar"},
 	}
-	updated, err := updatePluginStore(nil, []byte(original), testStableWox, func(string) (storePluginManifest, error) {
+	updated, _, err := updatePluginStore(nil, []byte(original), testStableWox, func(string) (storePluginManifest, error) {
 		return metadata, nil
 	}, unchangedRelease)
 	if err != nil {

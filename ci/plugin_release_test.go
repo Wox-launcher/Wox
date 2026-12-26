@@ -47,16 +47,16 @@ func TestPluginStoreDefersUntilStableRelease(t *testing.T) {
 			return storePluginManifest{}, nil
 		}
 	}
-	got, err := updatePluginStore(client, []byte(original), testStableWox, load, resolve)
+	got, _, err := updatePluginStore(client, []byte(original), testStableWox, load, resolve)
 	var rows []json.RawMessage
 	if err != nil || json.Unmarshal(got, &rows) != nil || len(rows) != 2 || !strings.HasPrefix(original, "["+string(rows[0])+",") || !bytes.Contains(rows[1], []byte(base+"build-7/b.wox")) {
 		t.Fatalf("mixed release: %s %v", got, err)
 	}
-	retry, err := updatePluginStore(client, got, testStableWox, load, resolve)
+	retry, _, err := updatePluginStore(client, got, testStableWox, load, resolve)
 	if err != nil || !bytes.Equal(retry, got) {
 		t.Fatalf("blocked upgrade produced a diff: %s %v", retry, err)
 	}
-	next, err := updatePluginStore(client, got, semver.MustParse("2.5.10"), load, resolve)
+	next, _, err := updatePluginStore(client, got, semver.MustParse("2.5.10"), load, resolve)
 	if err != nil || !bytes.Contains(next, []byte(base+"build-7/a.wox")) || !bytes.Contains(next, []byte(`"Version":"1.1.0"`)) {
 		t.Fatalf("deferred release not published: %s %v", next, err)
 	}
@@ -90,12 +90,12 @@ func TestStorePinsWithoutChangingVersionDate(t *testing.T) {
 	}
 	pin := "https://github.com/o/r/releases/download/release-42/a.wox"
 	resolve := func(string) (*pluginRelease, error) { return &pluginRelease{DownloadURL: pin}, nil }
-	got, err := updatePluginStore(nil, []byte(original), testStableWox, load, resolve)
+	got, _, err := updatePluginStore(nil, []byte(original), testStableWox, load, resolve)
 	if err != nil || string(got) != strings.Replace(original, "latest/download", "download/release-42", 1) {
 		t.Fatalf("pin: %s %v", got, err)
 	}
 	pin = "https://github.com/o/r/releases/download/release-43/a.wox"
-	again, err := updatePluginStore(nil, got, testStableWox, load, resolve)
+	again, _, err := updatePluginStore(nil, got, testStableWox, load, resolve)
 	if err != nil || !bytes.Equal(again, got) {
 		t.Fatalf("republished same version: %s %v", again, err)
 	}

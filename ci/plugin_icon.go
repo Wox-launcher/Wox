@@ -127,11 +127,11 @@ func (p storePluginManifest) taggedIconBase() string {
 // catalogIcon verifies that the public file matches the artwork users install.
 // A missing file or a stale CDN response leaves the previous link in place.
 func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePluginManifest, base string, release *pluginRelease) (string, error) {
-	if p.IconEmoji != "" || metadata.iconSVG == "" || !staticCatalogSVG(metadata.iconSVG) {
+	if release == nil || p.IconEmoji != "" || metadata.iconSVG == "" || !staticCatalogSVG(metadata.iconSVG) {
 		return "", nil
 	}
 	var candidate string
-	if base != "" && release != nil {
+	if base != "" {
 		var icon string
 		if json.Unmarshal(metadata.Icon, &icon) != nil {
 			return "", nil
@@ -146,15 +146,11 @@ func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePlug
 		if p.IconUrl != "" && (!sameGist || !gistIconPath.MatchString(current)) {
 			return "", nil
 		}
-		raw, err := gistFileURL(client, githubAPI, match[2], "app.svg")
-		if err != nil {
-			return "", err
-		}
-		path, ok := strings.CutPrefix(raw, match[1])
+		path, ok := strings.CutPrefix(release.GistIconURL, match[1])
 		if !ok || !gistIconPath.MatchString(path) {
 			return "", fmt.Errorf("missing or unrelated Gist app.svg")
 		}
-		candidate = raw
+		candidate = release.GistIconURL
 	} else {
 		return "", nil
 	}

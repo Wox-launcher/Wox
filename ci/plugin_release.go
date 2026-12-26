@@ -28,6 +28,7 @@ type pluginRelease struct {
 	TagName     string
 	DownloadURL string
 	PublishedAt time.Time
+	GistIconURL string
 }
 
 // getPluginRelease resolves a GitHub release asset to its fixed URL and publication time.
@@ -35,8 +36,8 @@ func getPluginRelease(downloadURL string) (*pluginRelease, error) {
 	return fetchPluginRelease(downloadURL, githubAPI, &http.Client{Timeout: time.Minute})
 }
 
-// Use the workflow token only for GitHub API lookups. Public asset URLs
-// must remain accessible without credentials.
+// The Actions installation token works for repository endpoints but gets
+// HTTP 403 from the public Gist API. Keep Gist requests anonymous.
 func getPluginGitHubAPI(client *http.Client, endpoint string) (*http.Response, error) {
 	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
@@ -44,7 +45,7 @@ func getPluginGitHubAPI(client *http.Client, endpoint string) (*http.Response, e
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("User-Agent", "Wox-plugin-store")
-	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
+	if token := os.Getenv("GITHUB_TOKEN"); token != "" && strings.HasPrefix(request.URL.Path, "/repos/") {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	return client.Do(request)
@@ -84,7 +85,7 @@ func latestGitHubRelease(client *http.Client, apiBase, repo string) (githubRelea
 	return release, nil
 }
 
-// Only GitHub API requests carry the workflow token. Assets must be public.
+// Limit API metadata reads independently of plugin package downloads.
 func readPluginGitHubJSON(client *http.Client, endpoint string, result any) error {
 	response, err := getPluginGitHubAPI(client, endpoint)
 	if err != nil {
@@ -133,15 +134,21 @@ func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*plug
 		if err != nil {
 			return nil, err
 		}
-		raw, err := gistFileURL(client, apiBase, m[2], name)
-		if err != nil {
+		// Resolve the script and icon in one request to conserve the anonymous quota.
+		var gist struct {
+			Files map[string]struct {
+				RawURL string `json:"raw_url"`
+			}
+		}
+		if err := readPluginGitHubJSON(client, apiBase+"/gists/"+m[2], &gist); err != nil {
 			return nil, err
 		}
+		raw := gist.Files[name].RawURL
 		pin := gistScript.FindStringSubmatch(raw)
 		if pin == nil || pin[1] != m[1] || pin[3] == "" || pin[4] != m[4] {
 			return nil, fmt.Errorf("missing or unrelated Gist revision for %s", name)
 		}
-		return &pluginRelease{DownloadURL: raw}, nil
+		return &pluginRelease{DownloadURL: raw, GistIconURL: gist.Files["app.svg"].RawURL}, nil
 	}
 	if m := rawScriptURL.FindStringSubmatch(downloadURL); m != nil {
 		// Raw repository scripts follow the default branch. A moving branch
@@ -188,17 +195,4 @@ func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*plug
 		}
 	}
 	return nil, fmt.Errorf("release does not contain asset %q", assetName)
-}
-
-// GitHub supplies a separate immutable raw URL for each Gist file.
-func gistFileURL(client *http.Client, apiBase, id, name string) (string, error) {
-	var gist struct {
-		Files map[string]struct {
-			RawURL string `json:"raw_url"`
-		}
-	}
-	if err := readPluginGitHubJSON(client, apiBase+"/gists/"+id, &gist); err != nil {
-		return "", err
-	}
-	return gist.Files[name].RawURL, nil
 }

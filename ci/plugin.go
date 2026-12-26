@@ -87,9 +87,16 @@ func checkPluginNewVersion() error {
 	if err != nil {
 		return err
 	}
-	updated, err := updatePluginStore(client, fileStr, stable, getLatestPluginMetadata, getPluginRelease)
+	updated, report, err := updatePluginStore(client, fileStr, stable, getLatestPluginMetadata, getPluginRelease)
 	if err != nil {
 		return err
+	}
+	if err := report.publish(os.Stdout, os.Getenv("GITHUB_STEP_SUMMARY")); err != nil {
+		return err
+	}
+	// Partial outages still allow verified upgrades to reach the store PR.
+	if report.total > 0 && len(report.failures) == report.total {
+		return fmt.Errorf("all %d plugin update checks failed", report.total)
 	}
 	if !bytes.Equal(fileStr, updated) {
 		formatted, err := formatStoreJSON(updated)
@@ -113,42 +120,53 @@ func formatStoreJSON(raw []byte) ([]byte, error) {
 }
 
 // updatePluginStore synchronizes artifact metadata and artwork without rewriting unrelated catalog fields.
-func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.Version, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
+func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.Version, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, pluginCheckReport, error) {
+	var report pluginCheckReport
 	var plugins []storePluginManifest
 	unmarshalErr := json.Unmarshal(fileStr, &plugins)
 	if unmarshalErr != nil {
-		return nil, fmt.Errorf("unmarshal plugin store json err: %s", unmarshalErr.Error())
+		return nil, report, fmt.Errorf("unmarshal plugin store json err: %s", unmarshalErr.Error())
 	}
 
+	report.total = len(plugins)
 	// Keep deferred rows byte-for-byte intact, including any pending translation cleanup.
 	deferred := make([]bool, len(plugins))
 	for index, plugin := range plugins {
+		name := plugin.Name
+		if key, ok := strings.CutPrefix(name, "i18n:"); ok {
+			name = plugin.I18n["en_US"][key]
+		}
+		name = strings.Join(strings.Fields(name), " ")
+		if name == "" {
+			name = plugin.Id
+		}
+
 		// Resolve first so the version, permissions and download URL all come from
 		// the same artifact, even if a new release appears during this run.
 		release, err := loadRelease(plugin.DownloadUrl)
 		if err != nil {
-			fmt.Printf("[%s] Resolve latest plugin artifact: %v\n", plugin.Name, err)
+			report.fail(name, plugin.Id, "resolve latest artifact: %v", err)
 			continue
 		}
 		metadata, metadataErr := loadMetadata(release.DownloadURL)
 		if metadataErr != nil {
-			fmt.Printf("[%s] Get latest plugin metadata err: %s\n", plugin.Name, metadataErr.Error())
+			report.fail(name, plugin.Id, "read artifact metadata: %v", metadataErr)
 			continue
 		}
 		if metadata.Id != plugin.Id {
-			fmt.Printf("[%s] Plugin metadata Id %q does not match store Id %q\n", plugin.Name, metadata.Id, plugin.Id)
+			report.fail(name, plugin.Id, "artifact has a different Id %q", metadata.Id)
 			continue
 		}
 
 		existVersion, existVersionErr := semver.NewVersion(plugin.Version)
 		if existVersionErr != nil {
-			fmt.Printf("[%s] Parse exist version err: %s", plugin.Name, existVersionErr.Error())
+			report.fail(name, plugin.Id, "invalid catalog version %q", plugin.Version)
 			continue
 		}
 
 		currentVersion, currentVersionErr := semver.NewVersion(metadata.Version)
 		if currentVersionErr != nil {
-			fmt.Printf("[%s] Parse new version err: %s", plugin.Name, currentVersionErr.Error())
+			report.fail(name, plugin.Id, "invalid artifact version %q", metadata.Version)
 			continue
 		}
 
@@ -159,13 +177,14 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 		}
 		required, err := semver.NewVersion(minimum)
 		if err != nil {
-			fmt.Printf("[%s] Parse MinWoxVersion err: %s\n", plugin.Name, err.Error())
+			report.fail(name, plugin.Id, "invalid MinWoxVersion %q", minimum)
 			continue
 		}
 
 		if required.GreaterThan(stable) {
 			deferred[index] = true
-			fmt.Printf("[%s] Skipping %s: requires Wox %s, latest stable is %s\n", plugin.Name, currentVersion, required, stable)
+			report.deferred++
+			fmt.Printf("[%s] Skipping %s: requires Wox %s, latest stable is %s\n", name, currentVersion, required, stable)
 			continue
 		}
 
@@ -190,7 +209,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 			}
 			fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.DownloadUrl", index), release.DownloadURL)
 			if err != nil {
-				return nil, fmt.Errorf("set DownloadUrl: %w", err)
+				return nil, report, fmt.Errorf("set DownloadUrl: %w", err)
 			}
 		}
 
@@ -200,6 +219,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 		if upgrading || metadataChange {
 			updatedAt := plugin.DateUpdated
 			if upgrading {
+				report.upgrades++
 				published := release.PublishedAt
 				if published.IsZero() {
 					published = time.Now()
@@ -211,20 +231,20 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 			// (avoid marshaling the whole manifest which would introduce missing optional fields).
 			updatedBytes, setErr := sjson.SetBytes(fileStr, fmt.Sprintf("%d.Version", index), currentVersion.String())
 			if setErr != nil {
-				return nil, fmt.Errorf("set Version err: %w", setErr)
+				return nil, report, fmt.Errorf("set Version err: %w", setErr)
 			}
 			updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.MinWoxVersion", index), minimum)
 			if setErr != nil {
-				return nil, fmt.Errorf("set MinWoxVersion err: %w", setErr)
+				return nil, report, fmt.Errorf("set MinWoxVersion err: %w", setErr)
 			}
 			updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.DateUpdated", index), updatedAt)
 			if setErr != nil {
-				return nil, fmt.Errorf("set DateUpdated err: %w", setErr)
+				return nil, report, fmt.Errorf("set DateUpdated err: %w", setErr)
 			}
 			if runtimeChange {
 				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.Runtime", index), newRuntime)
 				if setErr != nil {
-					return nil, fmt.Errorf("set Runtime err: %w", setErr)
+					return nil, report, fmt.Errorf("set Runtime err: %w", setErr)
 				}
 			}
 			if permissionChange {
@@ -235,7 +255,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, metadata.Permissions)
 				}
 				if setErr != nil {
-					return nil, setErr
+					return nil, report, setErr
 				}
 			}
 			if widgetsChange {
@@ -246,7 +266,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, normalizedWidgets)
 				}
 				if setErr != nil {
-					return nil, fmt.Errorf("set Widgets err: %w", setErr)
+					return nil, report, fmt.Errorf("set Widgets err: %w", setErr)
 				}
 			}
 			if triggersChange {
@@ -257,38 +277,39 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.V
 					updatedBytes, setErr = sjson.SetBytes(updatedBytes, key, normalizedTriggers)
 				}
 				if setErr != nil {
-					return nil, fmt.Errorf("set TriggerKeywords err: %w", setErr)
+					return nil, report, fmt.Errorf("set TriggerKeywords err: %w", setErr)
 				}
 			}
 			if widgetI18nChange {
 				updatedBytes, setErr = sjson.SetBytes(updatedBytes, fmt.Sprintf("%d.I18n", index), mergedI18n)
 				if setErr != nil {
-					return nil, fmt.Errorf("set I18n err: %w", setErr)
+					return nil, report, fmt.Errorf("set I18n err: %w", setErr)
 				}
 			}
 			fileStr = updatedBytes
 
-			fmt.Printf("[%s] Exist version: %s, New version: %s, MinWoxVersion: %s -> %s, update found\n", plugin.Name, existVersion, currentVersion, plugin.MinWoxVersion, minimum)
+			fmt.Printf("[%s] Exist version: %s, New version: %s, MinWoxVersion: %s -> %s, update found\n", name, existVersion, currentVersion, plugin.MinWoxVersion, minimum)
 		} else {
-			fmt.Printf("[%s] Exist version: %s, New version: %s\n", plugin.Name, existVersion, currentVersion)
+			fmt.Printf("[%s] Exist version: %s, New version: %s\n", name, existVersion, currentVersion)
 		}
 
 		// Icon-only changes must leave the published date and version untouched.
 		iconURL, err := plugin.catalogIcon(iconClient, metadata, plugin.taggedIconBase(), release)
 		if err != nil {
-			fmt.Printf("[%s] Keeping current icon: %v\n", plugin.Name, err)
+			report.iconWarnings = append(report.iconWarnings, fmt.Sprintf("%s (%s): keeping current icon: %v", name, plugin.Id, err))
 			continue
 		}
 		if iconURL != "" {
 			fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.IconUrl", index), iconURL)
 			if err != nil {
-				return nil, fmt.Errorf("set IconUrl: %w", err)
+				return nil, report, fmt.Errorf("set IconUrl: %w", err)
 			}
 		}
 	}
 
 	// Use the final widget declarations, including unchanged entries whose downloads failed.
-	return pruneStoreI18n(fileStr, deferred)
+	updated, err := pruneStoreI18n(fileStr, deferred)
+	return updated, report, err
 }
 
 // catalogI18n keeps translations referenced by the published catalog, independent of plugin internals.
