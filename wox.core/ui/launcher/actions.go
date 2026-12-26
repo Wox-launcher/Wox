@@ -492,11 +492,11 @@ func actionPanelUnfilteredIndices(entries []actionPanelEntry) []int {
 // filtered list, or a group divider appearing, cannot move the filter field.
 func actionPanelFloatingPlacement(left, windowHeight, queryHeight, toolbarHeight, panelWidth, panelHeight, bottomOffset float32) (launcherview.LauncherFloatingView, woxui.Rect) {
 	return launcherview.LauncherFloatingView{
-			Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
-		}, woxui.Rect{
-			X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
-			Width: panelWidth, Height: panelHeight,
-		}
+		Left: left, Bottom: toolbarHeight + bottomOffset, AnchorBottom: true,
+	}, woxui.Rect{
+		X: left, Y: max(queryHeight+launcherview.ActionPanelTopGap, windowHeight-toolbarHeight-panelHeight-bottomOffset),
+		Width: panelWidth, Height: panelHeight,
+	}
 }
 
 // buildActionPanel resolves action labels and icons before delegating to the pure panel view.
@@ -1072,6 +1072,7 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		a.webView.enterWebViewPreviewMode(resultIndex, action.ContextData)
 		return
 	}
+	showEpoch := a.showEpoch
 	if action.RestoreDefault {
 		util.Go(a.lifecycleCtx, "restore selected result action", func() {
 			restored, id, err := a.services.ResolveDefaultAction(a.lifecycleCtx, a.sessionID, result.QueryID, result.ID)
@@ -1087,7 +1088,7 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 				row.QueryID = result.QueryID
 				for _, candidate := range row.Actions {
 					if candidate.ID == id {
-						a.dispatchResultAction(row, candidate)
+						a.dispatchResultAction(row, candidate, showEpoch)
 						return
 					}
 				}
@@ -1095,7 +1096,7 @@ func (a *App) activateAction(resultIndex, actionIndex int) {
 		})
 		return
 	}
-	a.dispatchResultAction(result, action)
+	a.dispatchResultAction(result, action, showEpoch)
 }
 
 // restoreSelectedDeferredResult wakes a sleeping MRU plugin when the user opens its Action Panel,
@@ -1149,7 +1150,7 @@ func (a *App) restoreSelectedDeferredResult() {
 }
 
 // dispatchResultAction honors the resolved action's form and window visibility policy.
-func (a *App) dispatchResultAction(result queryResult, action resultAction) {
+func (a *App) dispatchResultAction(result queryResult, action resultAction, showEpoch woxui.FocusEpoch) {
 	if action.Type == "form" {
 		a.forms.openFormAction(result, action)
 		return
@@ -1164,6 +1165,11 @@ func (a *App) dispatchResultAction(result queryResult, action resultAction) {
 			return
 		}
 		if err := a.runOnUI("finish result action", func() {
+			// An async action can finish after the launcher has been hidden and reopened.
+			// Only dismiss the panel and window that initiated the action.
+			if a.showEpoch != showEpoch {
+				return
+			}
 			a.actions.hideActionPanel()
 			if !action.PreventHideAfterAction {
 				if err := a.hideWindow(true); err != nil {

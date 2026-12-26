@@ -4,6 +4,8 @@ On macOS, ordinary frames allocate only the background IOSurface pool. A WebView
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.
 
+When all three matching IOSurfaces are busy and WindowServer still holds a superseded surface after 32 ms, the renderer can replay the frame into an independent Core Graphics bitmap. Each renderer queues at most one such image. It follows the same sequence and visibility checks as a normal frame. Every draw tries the pool first, so a released surface immediately becomes eligible for reuse. A queue full of pending AppKit presentations still applies backpressure.
+
 Each macOS window reuses at most 64 shaped Core Text lines of up to 128 UTF-16 code units each. The resolved font, exact text and foreground RGBA must match. The draw context still supplies positioning, clipping and scale. Explicit hide and AppKit hide on focus loss clear these lines, pending frames and the spare Go display list.
 
 When the first command fills the entire transparent frame, all three native encoders can use its color for the native clear and skip the redundant blend. This requires an untransformed, square-cornered fill covering whole device pixels. The clear still follows the surface's effective damage clip. The original display list and command indices remain intact for overlays and composite groups.
