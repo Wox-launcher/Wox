@@ -90,9 +90,9 @@ func TestCatalogIconUpdate(t *testing.T) {
 			load := func(string) (storePluginManifest, error) { return meta, nil }
 			release := func(string) (*pluginRelease, error) {
 				if tc.name != "release" {
-					t.Fatal("script needs no GitHub release")
+					return unchangedRelease(tc.download)
 				}
-				return &pluginRelease{TagName: "release-1"}, nil
+				return &pluginRelease{TagName: "release-1", DownloadURL: tc.download}, nil
 			}
 			files := map[string]string{
 				"https://api.github.com/gists/abcdef": fmt.Sprintf(`{"files":{"app.svg":{"raw_url":%q}}}`, tc.want),
@@ -100,16 +100,16 @@ func TestCatalogIconUpdate(t *testing.T) {
 			}
 			client := iconTestClient(t, files)
 			want := bytes.Replace(data, []byte(tc.old), []byte(tc.want), 1)
-			updated, err := updatePluginStore(client, data, load, release)
+			updated, err := updatePluginStore(client, data, testStableWox, load, release)
 			if err != nil || !bytes.Equal(updated, want) {
 				t.Fatalf("expected only IconUrl to change: %s %v", updated, err)
 			}
-			same, err := updatePluginStore(client, updated, load, release)
+			same, err := updatePluginStore(client, updated, testStableWox, load, release)
 			if err != nil || !bytes.Equal(updated, same) {
 				t.Fatalf("non-idempotent update: %s %v", same, err)
 			}
 			files[tc.want] = "<svg/>"
-			unchanged, err := updatePluginStore(client, data, load, release)
+			unchanged, err := updatePluginStore(client, data, testStableWox, load, release)
 			if err != nil || !bytes.Equal(data, unchanged) {
 				t.Fatalf("published mismatched icon: %s %v", unchanged, err)
 			}
@@ -146,16 +146,17 @@ func TestCatalogIconChecksReleaseBeforeUpdating(t *testing.T) {
 		load := func(url string) (storePluginManifest, error) {
 			m := entry
 			m.Version = v
+			m.MinWoxVersion = "2.5.5"
 			m.iconSVG = iconTestSVG
-			if url == "pinned" {
-				m.iconSVG = strings.ReplaceAll(iconTestSVG, "#fff", "#888")
+			if url != "pinned" {
+				t.Fatalf("read unpinned URL %q", url)
 			}
 			return m, nil
 		}
 		release := func(string) (*pluginRelease, error) {
 			return &pluginRelease{DownloadURL: "pinned", PublishedAt: time.Now()}, nil
 		}
-		updated, err := updatePluginStore(iconTestClient(t, nil), data, load, release)
+		updated, err := updatePluginStore(iconTestClient(t, nil), data, testStableWox, load, release)
 		if err != nil || !bytes.Equal(data, updated) {
 			t.Fatalf("published unverified icon %s: %s %v", v, updated, err)
 		}

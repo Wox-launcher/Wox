@@ -1,96 +1,99 @@
-# Store Plugin Entry
+# Store plugin entry
 
-Use this reference when constructing a new object inside `store-plugin.json`.
+Add one JSON object to the existing array in `store-plugin.json`. Use the published artifact for metadata and GitHub for the pinned download URL. Replace each placeholder with a value from the plugin being submitted.
 
-## Field Mapping
-
-Use this shape as the starting point and adapt it to the current plugin:
+## Entry template
 
 ```json
 {
   "Id": "<plugin-id>",
-  "Name": "<plain name or i18n key>",
+  "Name": "<name-or-i18n-key>",
   "Author": "<author>",
-  "Version": "<version>",
-  "MinWoxVersion": "<min-wox-version>",
+  "Version": "<artifact-version>",
+  "MinWoxVersion": "<minimum-wox-version>",
   "Runtime": "<runtime>",
-  "Description": "<plain description or i18n key>",
-  "IconUrl": "<public icon url>",
-  "Website": "<gist html url or github repository url>",
-  "DownloadUrl": "<gist raw .js/.py url or github latest-release .wox asset url>",
-  "ScreenshotUrls": ["<public screenshot url>"],
-  "SupportedOS": ["Windows", "Darwin", "Linux"],
-  "DateCreated": "YYYY-MM-DD HH:MM:SS",
-  "DateUpdated": "YYYY-MM-DD HH:MM:SS"
+  "Description": "<description-or-i18n-key>",
+  "IconUrl": "<public-icon-url>",
+  "Website": "<repository-or-gist-url>",
+  "DownloadUrl": "<pinned-artifact-url>",
+  "ScreenshotUrls": ["<public-screenshot-url>"],
+  "SupportedOS": ["<supported-os>"],
+  "DateCreated": "<local-creation-time>",
+  "DateUpdated": "<utc-update-time>",
+  "TriggerKeywords": ["<trigger-keyword>"]
 }
 ```
 
-Add `Widgets` when the plugin declares homepage widgets (omit when the plugin has no widgets):
+## Resolve the download URL
 
-```json
-"Widgets": [
-  {
-    "Id": "<widget-id>",
-    "Name": "<widget name or i18n:key>",
-    "Description": "<optional widget description or i18n:key>",
-    "SupportedOS": ["Windows", "Darwin", "Linux"]
-  }
-]
+Use the repository or Gist HTML URL for `Website`. Choose the `DownloadUrl` format by source.
+
+| Source | Pinned `DownloadUrl` |
+| --- | --- |
+| GitHub release | `https://github.com/<owner>/<repo>/releases/download/<tag>/<asset-filename>` |
+| Public Gist | `https://gist.githubusercontent.com/<owner>/<gist-id>/raw/<revision>/<script-filename>` |
+| Repository script | `https://raw.githubusercontent.com/<owner>/<repo>/<commit-sha>/<script-path>` |
+
+- **Release** — Query `repos/<owner>/<repo>/releases/latest`, select the exact asset by filename, and copy its `browser_download_url`. Read `Version` from the artifact. The release tag may differ from that version. Prefer a stable filename across releases.
+- **Gist** — Query `gists/<gist-id>` and copy the script's `files[filename].raw_url`. Preserve the 40-character revision and filename escaping. Files in the same Gist can have different revisions.
+- **Repository script** — Resolve `repos/<owner>/<repo>/commits/HEAD` and use the full 40-character `sha` before the script's repository-relative path. Scheduled CI follows that path on the default branch.
+
+## Check Wox compatibility
+
+Read the published artifact's `MinWoxVersion`. CI treats an omitted value as `2.0.0`. Verify the format-specific floor in `ci/plugin_validate.go` before comparing against the latest stable Wox release.
+
+| Artifact | Runtime | Minimum Wox |
+| --- | --- | --- |
+| `.wox` | `nodejs` or `python` | `2.0.0` |
+| `.wox` | `wasm` | `2.5.2` |
+| `.js` | `nodejs` | `2.4.2` |
+| `.py` | `python` | `2.4.2` |
+
+```sh
+gh api repos/Wox-launcher/Wox/releases/latest --jq '{tag_name, published_at, draft, prerelease}'
 ```
 
-Keep each widget entry lightweight: include only `Id`, `Name`, optional `Description`, and optional `SupportedOS` (only needed when narrower than the plugin's `SupportedOS`, normalized to `Windows`, `Darwin`, `Linux`). Do not copy runtime-only declaration fields such as `Template`, `RefreshIntervalSeconds`, `SettingDefinitions`, or `PreviewMetrics`.
+Require a published release with a valid stable SemVer tag. Exclude drafts, prereleases, and tags with a prerelease suffix. Compare versions using SemVer, allowing equality. The repository's `updater.json` can change before the corresponding release is published.
 
-For an entry with `"Name": "i18n:plugin_name"` and `"Description": "i18n:plugin_description"`, include the referenced translations.
+If the release cannot be verified, report the lookup failure. If the minimum exceeds the stable release, defer the submission. For an existing listing, scheduled CI retries on later runs. A new plugin still needs its initial submission.
+
+## Field mapping
+
+- Copy `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, `Runtime`, and `Description` from the verified package or script. Use lowercase runtime names. Resolve any template placeholders before submission.
+- Copy the complete `TriggerKeywords` list, preserving order and `"*"`. The artifact must contain at least one nonempty keyword. Other plugins sharing a keyword trigger a warning only.
+- Include the actual supported operating systems in `SupportedOS`. Use `Windows`, `Darwin`, and `Linux`, mapping macOS aliases to `Darwin`.
+- Set `DateCreated` to the current local time. For release assets, use the release's `published_at` in UTC for `DateUpdated`. For Gist or repository scripts, use the current UTC time. Format both as `YYYY-MM-DD HH:MM:SS`.
+- For WASM, use the catalog permissions derived from the published manifest by `ci/plugin.go`. Include the capabilities implied by `ai` and `queryEnv` features when present. Omit `Permissions` for other runtimes.
+- Use a public icon and at least one cropped Wox launcher screenshot showing the plugin's actual results. Repository images or GitHub user attachments are suitable. The download pin applies to `DownloadUrl`. Screenshot and icon URLs can follow their own image sources.
+- When the plugin declares widgets, include the summaries produced by `normalizeCatalogWidgets` in `ci/plugin.go`. Preserve `Id`, `Name`, and applicable `Description`, `Template`, and `SupportedOS` fields. Leave out runtime settings and refresh intervals.
+- Include only translations referenced by `i18n:` keys in plugin or widget names and descriptions. Preserve all available locales from the artifact's `I18n` and `lang/<locale>.json`. Omit empty locales and unused optional fields.
+
+For example, merge these fields into the same entry if a plugin declares this widget and translations.
 
 ```json
-"I18n": {
-  "en_US": {
-    "plugin_name": "<english name>",
-    "plugin_description": "<english description>"
-  },
-  "zh_CN": {
-    "plugin_name": "<simplified chinese name>",
-    "plugin_description": "<simplified chinese description>"
+{
+  "Widgets": [
+    {
+      "Id": "recent",
+      "Name": "i18n:widget_recent",
+      "Template": "list"
+    }
+  ],
+  "I18n": {
+    "en_US": {
+      "widget_recent": "Recent items"
+    },
+    "zh_CN": {
+      "widget_recent": "最近项目"
+    }
   }
 }
 ```
 
-## Sourcing Rules
+## Validation checklist
 
-Read fields from the local `plugin.json` for packaged plugins, or from the single-file `.js`/`.py` header.
-
-- `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, `Runtime`, `Description`: local metadata. Store `Runtime` is lowercase (`wasm`, `nodejs`, `python`).
-- `TriggerKeywords` (optional): when syncing metadata, preserve the full `TriggerKeywords` list from the artifact (including `"*"` and original order) so it matches CI metadata verification. Ignore `"*"` when checking for conflicts. Warn about other shared keywords and continue submission.
-- `SupportedOS`: normalize to `Windows`, `Darwin`, `Linux` even if local metadata uses `Macos` or lowercase values.
-- `Widgets`: when local metadata declares `Widgets`, copy each widget's `Id`, `Name`, optional `Description`, and optional normalized `SupportedOS`. If `Name` or `Description` uses `i18n:<key>`, include the corresponding translations (from `plugin.json` `I18n` or `lang/<locale>.json`) in `I18n`. `ci/plugin.go` also keeps `Widgets` synchronized automatically on scheduled runs, but declaring it at submission time ensures widget filtering works immediately.
-- `DateCreated`: use the current local time. `DateUpdated`: use the latest release's publication time in UTC for packaged plugins, or the current UTC time for single-file plugins, in `YYYY-MM-DD HH:MM:SS` format.
-- `I18n`: collect the exact keys following `i18n:` in the published plugin and widget names and descriptions. Keep their translations in all available locales. Omit unreferenced keys, empty locales, and empty `I18n` objects. The scheduled sync removes unused translations.
-
-### Single-file SDK (gist)
-
-Prefer a public GitHub gist. Example: https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede
-
-- `Website`: gist HTML URL, `https://gist.github.com/<user>/<gist-id>`
-- `DownloadUrl`: unversioned gist raw URL **including the filename**, `https://gist.githubusercontent.com/<user>/<gist-id>/raw/Wox.Plugin.<Name>.js` (or `.py`). Do not include a revision hash; the URL must track the current gist content. The GitHub Release `latest` URL rule does not apply to gists.
-- `IconUrl` and `ScreenshotUrls`: GitHub user-attachment URLs after uploading the images, `https://gist.github.com/user-attachments/assets/<id>` (for example `https://gist.github.com/user-attachments/assets/7502acdc-1ea5-4ef6-a3fb-31875353dabe`). `ScreenshotUrls` is required and must contain at least one image of the plugin running in Wox.
-- Keep exactly one gist file, named `Wox.Plugin.<Name>.js` or `.py`. Do not use a `.wox` package.
-
-### Packaged SDK (GitHub repo)
-
-- `IconUrl`: public raw image in the plugin repository.
-- `Website`: canonical GitHub repository URL, not the raw URL.
-- `DownloadUrl`: use `https://github.com/<owner>/<repo>/releases/latest/download/<asset>.wox`, never a version-pinned release URL. The latest release must contain the asset, and its filename must be stable across releases rather than embedding a version. If there is no stable asset, stop and explain that the release needs one before submission.
-- Verify the published asset's `plugin.json` matches the entry's `Id`, `Version`, and `MinWoxVersion` (defaulting the latter to `2.0.0` if omitted).
-- `ScreenshotUrls`: required for every plugin. Include at least one public `https://` URL that shows the plugin running in Wox. Do not omit the field or leave it empty. Use a cropped Wox launcher screenshot that shows the query and the plugin's real results, like `https://raw.githubusercontent.com/<owner>/<repo>/main/images/screenshot.png`. Commit screenshots under `images/` in the plugin repo and use `raw.githubusercontent.com` URLs (or drag them onto a GitHub gist/issue for `user-attachments` URLs). Do not submit an icon, a README image, source code, or a full-desktop capture.
-
-## Validation Checklist
-
-- Verify that `Id` is absent from the current upstream `store-plugin.json` before adding the object.
-- Verify that every non-`*` trigger keyword is unique against existing store plugins (wildcard `"*"` is excluded).
-- Verify that every URL is public and stable (`https://`).
-- Verify that `ScreenshotUrls` contains at least one reachable public image URL (HTTP 2xx with image content). Do not submit the entry without it.
-- Verify that every translation in `I18n` is referenced by a plugin or widget name or description. Exclude internal command, action, and settings translations.
-- If the plugin declares `Widgets`, verify that `Widgets` is included with normalized `SupportedOS` and that any `i18n:` keys used in widget `Name`/`Description` are present in `I18n`.
-- For single-file plugins, verify that `DownloadUrl` is a public unversioned gist raw URL, its path ends with `.js` or `.py`, and the gist file name matches.
-- For packaged plugins, verify that the latest-release URL downloads the published `.wox` file and its stable asset name and metadata meet the rules above.
-- Verify that the entry matches the existing JSON formatting in the cloned Wox repository.
+- Confirm the upstream catalog has no matching ID and the diff adds one entry.
+- Verify the pinned URL downloads the intended public artifact. Reject floating release links, Gist URLs without a revision, and branch-based script URLs.
+- Check that the entry matches the downloaded artifact's ID, version, runtime, minimum Wox version, and trigger keywords. Check both the runtime floor and the published stable Wox version.
+- Verify every screenshot URL serves a public image. Require at least one screenshot showing the plugin in Wox.
+- Run the PR validator against the unmodified base catalog as described in [the submission workflow](../SKILL.md).

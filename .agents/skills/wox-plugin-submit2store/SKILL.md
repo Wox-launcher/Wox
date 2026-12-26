@@ -1,151 +1,46 @@
 ---
 name: wox-plugin-submit2store
-description: Submit a Wox plugin to the official store by ensuring the user has a reusable fork of Wox-launcher/Wox, checking whether the plugin ID already exists in store-plugin.json, adding a new store entry when missing, and preparing a pull request to Wox-launcher/Wox. Single-file SDK plugins should be hosted on a public GitHub gist. Do not open the store pull request unless ScreenshotUrls contains at least one public screenshot of the plugin running in Wox. Use when the user wants to publish a Wox plugin to the store, verify whether it has already been listed, or run the store submission PR workflow.
+description: Check whether a Wox plugin is listed in the official store, prepare a store-plugin.json entry from a pinned release or script, or submit a store pull request to Wox-launcher/Wox.
 ---
 
-# Wox Plugin Submit2store
+# Submit a Wox plugin to the store
 
-## Overview
+Use the plugin ID to check the current upstream catalog. For a listing check, report the result and stop. For a new submission, follow the workflow below. Only change `store-plugin.json` in the submission PR.
 
-Submit a plugin to the Wox store through a PR against `Wox-launcher/Wox`. Ensure a reusable fork exists first, read local plugin metadata, refuse duplicate submissions, and only modify `store-plugin.json` when the plugin ID is not already present. A store entry requires at least one public screenshot. Do not submit with an empty or omitted `ScreenshotUrls`, and do not open a PR that says a screenshot will be added later.
+## Check the listing
 
-For **single-file SDK plugins**, host the plugin on a public GitHub gist. That is the simplest store delivery. Do not require a GitHub repository, `plugin.json`, or a `.wox` package. Example: https://gist.github.com/qianlifeng/04a9609de66eaa582a473f5852450ede
+1. Read the plugin's `Id` from its local `plugin.json` or the leading JSON comment in the live `.js` or `.py` file. Single-file SDK plugins usually live under `~/.wox/wox-user/plugins/single-file/`.
+2. Look up the full ID in `store-plugin.json` on the default branch of `Wox-launcher/Wox`. Trim whitespace and compare case-insensitively, as PR CI does.
+3. If the ID exists, report the matching entry and its location. Stop before creating a fork or PR. Scheduled CI checks newer releases for existing plugins.
 
-## Workflow
+## Verify the published plugin
 
-1. Read the current plugin (packaged repo, or the single-file `.js`/`.py` header) and verify at least one publicly reachable Wox launcher screenshot URL exists **before** forking or cloning.
-2. Ensure the user already has a fork of `Wox-launcher/Wox`, or create one.
-3. Validate metadata, release assets, and the `MinWoxVersion` floor.
-4. Clone the user's fork into a temporary directory and add `upstream` for `https://github.com/Wox-launcher/Wox`.
-5. Check upstream `store-plugin.json` for duplicate plugin `Id` and conflicting non-`*` `TriggerKeywords`.
-6. Stop if the plugin ID already exists. For keyword conflicts, warn the user and continue without requiring a rename or confirmation.
-7. Add the new store entry when validation passes.
-8. Commit on a branch in the fork and open a PR to `Wox-launcher/Wox`.
+Complete these checks before creating a fork or cloning a workspace. Use [Store plugin entry](./references/store-plugin-entry.md) for the JSON template, download URL formats, and minimum versions.
 
-The `Wox-launcher/Wox` PR CI (`plugin-store-pr.yml`) automatically validates added or modified `store-plugin.json` entries for reachable image `ScreenshotUrls`, unique `Id`, `MinWoxVersion` floors, and artifact metadata consistency. Shared trigger keywords produce warnings only.
+1. Identify the public source using the plugin's repository remote or Gist. Prefer a public Gist for a new single-file SDK plugin. Existing scripts can also use a repository commit or a release asset.
+2. Resolve one fixed `DownloadUrl` using the actual GitHub release tag, the script's Gist revision, or the full repository commit SHA. Use `latest` and default branches only for discovery. Keep a single version per plugin ID.
+3. Download that exact artifact without credentials. Inspect the root `plugin.json` in a `.wox` archive or the script header without executing it. Compare the published metadata with the intended local build. If they disagree, report the mismatch before submitting. Never guess a release tag from the plugin version.
+4. Check the artifact's `MinWoxVersion` against both the runtime floor and the latest published stable Wox release. If the required version is still pending, report the required and available versions and defer the PR. Do not lower the declared minimum to pass validation.
+5. Verify a public icon and at least one public screenshot of the plugin running in Wox. Check that each screenshot returns image content via an unauthenticated HTTPS GET following redirects. Do not submit a placeholder, an empty `ScreenshotUrls` array, or a promise to add images later.
 
-## Ensure A Fork Exists First
+## Prepare the catalog change
 
-Treat fork setup as the first gate. Do not clone or edit a working copy until one of these is true:
+- Reuse the user's fork of `Wox-launcher/Wox` when present. If a fork is needed, create one with authenticated GitHub CLI or use [GitHub's fork page](https://github.com/Wox-launcher/Wox/fork). Direct contributors may use a branch in the upstream repository.
+- Work in a temporary clone. For a fork, set `origin` to the fork and `upstream` to the official repository. Base the branch on the latest upstream default branch. Recheck the plugin ID before editing.
+- Add one entry using the [field mapping and checklist](./references/store-plugin-entry.md). Preserve existing entries, ordering, and formatting. Do not add `StarCount`, `DownloadCount`, `UpdateUrl`, or a version history.
+- Check non-wildcard trigger keywords case-insensitively against existing plugins. Report any shared keyword and plugin name as a warning. Preserve the plugin's own keywords and continue.
+- Review the diff and run the same validator as `plugin-store-pr.yml` from the cloned repository root. Save the base catalog before editing or read it from the branch's base commit.
 
-- the user already has a fork of `Wox-launcher/Wox`
-- the current authenticated GitHub user can create one now
+```sh
+base_catalog=$(mktemp)
+git show HEAD:store-plugin.json > "$base_catalog"
+(cd ci && go run . validate-plugin-pr --base "$base_catalog" --head ../store-plugin.json)
+```
 
-Use this order:
+Run this before committing, while `HEAD` still points to the unchanged base. The validator checks the artifact, pinned GitHub URLs, metadata, runtime floors, and screenshot URLs. The stable Wox release check above also covers new submissions before the scheduled updater sees them.
 
-1. Check whether the user already has a fork and reuse it when present.
-2. If `gh` is available and authenticated, create the fork from the CLI.
-3. If `gh` is unavailable, unauthenticated, or fails, send the user to the web fork flow and continue only after the fork exists.
+## Submit and report
 
-For CLI-driven fork handling:
+For a requested submission, commit only the catalog change on a branch such as `add-<plugin-name>-store-entry`, push the branch, and open a PR against `Wox-launcher/Wox`. Use a title such as `Add <Plugin Name> to store`. Include the plugin, website, fixed download URL, and every public screenshot URL in the body.
 
-- prefer reusing an existing fork instead of creating a new one
-- if a fork is missing, create it with GitHub CLI
-- after the fork exists, treat the fork as `origin` and the official repo as `upstream`
-
-For web fallback:
-
-- direct the user to `https://github.com/Wox-launcher/Wox/fork`
-- wait for the user to confirm the fork is ready
-- continue by cloning the fork repository, not the upstream repository
-
-When the user has direct write access to `Wox-launcher/Wox`, a fork is not required. Otherwise, do not assume direct push access.
-
-## Read Local Metadata First
-
-For a **single-file SDK plugin**, read the JSON metadata header in the live `.js` or `.py` file (usually `~/.wox/wox-user/plugins/single-file/Wox.Plugin.<Name>.js`). Prefer a public gist as `Website` / `DownloadUrl`. Upload the screenshot and icon to GitHub and use `https://gist.github.com/user-attachments/assets/<id>` URLs for `IconUrl` and `ScreenshotUrls`.
-
-For a **packaged SDK plugin**, read at least:
-
-- `plugin.json` (`Runtime` may be `WASM`, `NODEJS`, or `PYTHON`)
-- `Cargo.toml` (for `WASM` plugins) or `package.json` when version information needs confirmation
-- local screenshots or icon files when URLs need to be derived
-- git remotes to determine the GitHub repository URL
-
-Extract or derive these values:
-
-- plugin `Id`
-- `Name`
-- `Author`
-- `Version`
-- `MinWoxVersion`
-- `Runtime`
-- `Description`
-- `Website` (gist HTML URL, or GitHub repository URL)
-- `DownloadUrl` (unversioned gist raw `.js`/`.py` URL, or a GitHub latest-release `.wox` asset URL)
-- public icon URL
-- required screenshot URLs: at least one public image of the plugin running in Wox
-- supported operating systems
-- `Widgets` summaries (`Id`, `Name`, optional `Description`, optional `SupportedOS`), whenever the plugin declares homepage widgets in `plugin.json` or its single-file metadata header (plus any `i18n:` translation keys referenced by those widget names/descriptions)
-
-Stop and ask the user to fix the source first when any of these conditions hold:
-
-- metadata still contains template placeholders such as `{{.Id}}` or `{{.Name}}`
-- a single-file plugin has no public gist whose raw URL path ends with `.js` or `.py`
-- a packaged plugin has no public repository URL or no installable `.wox` release asset
-- there is no screenshot, `ScreenshotUrls` would be empty or omitted, or the only screenshot is local and has no stable public URL
-- the icon is only local and no stable public URL can be formed
-
-## Clone The Fork And Check For Duplicates
-
-Clone the user's fork into a temporary directory instead of modifying the current plugin workspace. Add the official repository as `upstream` so the branch and PR target remain `Wox-launcher/Wox`.
-
-Inspect `store-plugin.json` from the current upstream default branch and search by the exact plugin ID from the local metadata.
-
-When the ID already exists:
-
-- do not modify `store-plugin.json`
-- tell the user that the plugin is already listed
-- include the existing matching entry or its location so the user can verify it quickly
-
-When the ID does not exist:
-
-- continue to create a new entry
-- preserve the file's existing formatting and ordering style
-
-## Build The Store Entry
-
-Use the field template and sourcing rules in [references/store-plugin-entry.md](./references/store-plugin-entry.md).
-
-Apply these rules while building the JSON object:
-
-- Keep `Id`, `Name`, `Author`, `Version`, `MinWoxVersion`, and `Runtime` aligned with local plugin metadata.
-- Omit `StarCount` and `DownloadCount` from new entries, including zero values; Wox automatically synchronizes these statistics. Preserve those fields in existing entries.
-- Prefer a plain `Description` string when no i18n payload exists.
-- Keep only translations referenced by `i18n:<key>` in the store entry’s `Name`, `Description`, `Widgets[].Name`, and `Widgets[].Description`. Preserve every available locale for those keys. Omit empty locales and omit `I18n` if nothing remains. Do not copy entire plugin language files.
-- When the plugin declares `Widgets`, include a lightweight `Widgets` array in the store entry (`Id`, `Name`, and optional `Description` / `SupportedOS` normalized to `Windows`, `Darwin`, `Linux`) so both the web store and Wox Settings can filter and preview its widgets immediately upon merge (without waiting for the scheduled CI sync). If widget `Name` or `Description` uses `i18n:<key>`, include those keys in `I18n`. Omit `Widgets` when the plugin has no widgets.
-- Convert local OS names to the store style: `Windows`, `Darwin`, `Linux` (`Macos` in plugin headers becomes `Darwin`).
-- Set `DateCreated` to the current local timestamp in `YYYY-MM-DD HH:MM:SS`. For a packaged plugin, set `DateUpdated` to the latest release's publication time in UTC using the same format; for a single-file plugin, use the current UTC timestamp.
-- For a gist-hosted single-file plugin: `Website` is the gist HTML URL and `DownloadUrl` is `https://gist.githubusercontent.com/<user>/<gist-id>/raw/<filename>.js` (or `.py`), without a revision hash so it tracks the current gist content. The GitHub Release `latest` URL rule does not apply to gists. Use `https://gist.github.com/user-attachments/assets/<id>` links for `IconUrl` / `ScreenshotUrls`. Runtime is lowercase `nodejs` or `python`.
-- For a packaged plugin: use the canonical repository URL for `Website` and `https://github.com/<owner>/<repo>/releases/latest/download/<asset>.wox` for `DownloadUrl`. Do not use a version-pinned release URL. The asset filename must remain the same across releases; a filename containing the version will break the latest URL and automatic updates. Verify the latest release contains that asset and its plugin metadata matches the store entry. If a stable asset is unavailable, stop and explain that the release needs one. Use public raw image URLs for `IconUrl` / `ScreenshotUrls`.
-- `ScreenshotUrls` must contain at least one public URL returning HTTP 200 image content (verify with `curl -fsSLI` or a short `GET`). Do not omit the field, submit `[]`, or continue while telling the user that no screenshot is included yet. Ask for a screenshot and stop until one is uploaded. Use a cropped Wox launcher screenshot that shows the query and the plugin's real results, like `https://raw.githubusercontent.com/<owner>/<repo>/main/images/screenshot.png`. For packaged GitHub repo plugins, commit the image under `images/screenshot.png` in the plugin repository and use its `raw.githubusercontent.com` URL (or drag it into a GitHub issue/gist to obtain a `user-attachments` URL). Do not submit an icon, a README image, source code, or a full-desktop capture.
-- Compare `TriggerKeywords` case-insensitively against existing store entries, ignoring `"*"`. Report the shared keyword and plugin name as a warning. Preserve the original keywords and proceed with submission.
-
-Before editing `store-plugin.json`, re-check that the generated URLs and filenames match the gist file name or the packaged repository layout.
-
-## Prepare The PR
-
-After editing the cloned fork workspace:
-
-1. Create a branch such as `add-<plugin-name>-store-entry`.
-2. Commit only the `store-plugin.json` change.
-3. Push to the user's fork.
-4. Open a PR targeting `Wox-launcher/Wox`.
-
-Use a concise PR title such as `Add <Plugin Name> to store`.
-
-Use a PR body that includes:
-
-- what plugin was added
-- the gist or repository URL
-- the download URL
-- every public screenshot URL. Stop instead of opening the PR when this list is empty
-
-## Report Back To The User
-
-Always end with one of these outcomes:
-
-- `Already listed`: explain that no submission is needed.
-- `Ready to submit`: summarize the new store entry and PR URL.
-- `Waiting for fork`: tell the user to finish the web fork flow before continuing.
-- `Blocked`: list the missing metadata or missing public assets that prevented submission.
+Report the PR URL or the prepared entry if the user requested preparation only. If blocked, identify the specific missing asset, version mismatch, validation failure, or access issue.

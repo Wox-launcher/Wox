@@ -175,6 +175,14 @@ func validatePluginStorePR(
 		if !isHTTPSURL(entry.DownloadUrl) {
 			addIssue(idx, fmt.Sprintf("DownloadUrl must be a valid https:// URL (got %q) / DownloadUrl 必须是有效的 https:// 链接", entry.DownloadUrl))
 		}
+		if u, err := url.Parse(entry.DownloadUrl); err == nil {
+			switch strings.ToLower(u.Hostname()) {
+			case "github.com", "gist.githubusercontent.com", "raw.githubusercontent.com":
+				if !isPinnedPluginURL(entry.DownloadUrl) {
+					addIssue(idx, "DownloadUrl must pin a release tag, Gist revision or commit SHA / 下载地址必须固定到发布标签、Gist 修订版本或提交 SHA")
+				}
+			}
+		}
 		if _, err := semver.NewVersion(strings.TrimSpace(entry.Version)); err != nil {
 			addIssue(idx, fmt.Sprintf("Invalid Version %q: %v / Version 不是合法 SemVer", entry.Version, err))
 		}
@@ -184,7 +192,7 @@ func validatePluginStorePR(
 		}
 
 		runtimeLower := strings.ToLower(strings.TrimSpace(entry.Runtime))
-		refresh := isCatalogRefresh(baseByID[id], headRaw[idx])
+		refresh, pinOnly := catalogRefresh(baseByID[id], headRaw[idx])
 		legacyScript := refresh && runtimeLower == "script"
 		if !legacyScript && !slices.Contains([]string{"wasm", "nodejs", "python"}, runtimeLower) {
 			addIssue(idx, fmt.Sprintf("Invalid Runtime %q (expected wasm, nodejs, or python) / Runtime 必须是 wasm、nodejs 或 python", entry.Runtime))
@@ -207,8 +215,8 @@ func validatePluginStorePR(
 			}
 		}
 
-		// Require at least one publicly reachable image screenshot.
-		if len(entry.ScreenshotUrls) == 0 {
+		// Allow pinning pre-existing entries that predate the screenshot requirement.
+		if len(entry.ScreenshotUrls) == 0 && !pinOnly {
 			addIssue(idx, "ScreenshotUrls must contain at least one public screenshot of the plugin running in Wox / ScreenshotUrls 不能为空，至少需要一张插件在 Wox 中实际运行的截图")
 		} else {
 			for _, shotURL := range entry.ScreenshotUrls {
@@ -351,19 +359,28 @@ func validatePluginStorePR(
 
 // Legacy scripts predate the single-file SDK. Keep their original runtime and
 // source fixed when refreshing artwork or publishing a new version.
-func isCatalogRefresh(base string, head json.RawMessage) bool {
+func catalogRefresh(base string, head json.RawMessage) (refresh, pinOnly bool) {
 	if base == "" {
-		return false
+		return false, false
 	}
 	var old, next map[string]any
 	if json.Unmarshal([]byte(base), &old) != nil || json.Unmarshal(head, &next) != nil {
-		return false
+		return false, false
+	}
+	oldURL, _ := old["DownloadUrl"].(string)
+	nextURL, _ := next["DownloadUrl"].(string)
+	if samePluginSource(oldURL, nextURL) {
+		delete(old, "DownloadUrl")
+		delete(next, "DownloadUrl")
+		if !isPinnedPluginURL(oldURL) && reflect.DeepEqual(old, next) {
+			return true, true
+		}
 	}
 	for _, field := range []string{"Version", "DateUpdated", "IconUrl", "IconEmoji"} {
 		delete(old, field)
 		delete(next, field)
 	}
-	return reflect.DeepEqual(old, next)
+	return reflect.DeepEqual(old, next), false
 }
 
 func validateDownloadAndFloor(entry storePluginManifest, runtimeLower string, minVer *semver.Version, minErr error) error {

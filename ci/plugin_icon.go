@@ -17,7 +17,6 @@ import (
 const maxCatalogSVG = 128 << 10
 
 var githubPackage = regexp.MustCompile(`^https://github\.com/([a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+)/releases/`)
-var gistScript = regexp.MustCompile(`^(https://gist\.githubusercontent\.com/[a-zA-Z0-9-]+/([a-f0-9]+)/raw/)(?:[a-f0-9]{40}/)?[^/?#]+$`)
 var gistIconPath = regexp.MustCompile(`^[a-f0-9]{40}/app\.svg$`)
 var localPaint = regexp.MustCompile("^url[(]#[A-Za-z_][A-Za-z0-9_.-]*[)]$")
 
@@ -147,7 +146,7 @@ func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePlug
 		if p.IconUrl != "" && (!sameGist || !gistIconPath.MatchString(current)) {
 			return "", nil
 		}
-		raw, err := gistIconURL(client, match[2])
+		raw, err := gistFileURL(client, githubAPI, match[2], "app.svg")
 		if err != nil {
 			return "", err
 		}
@@ -183,25 +182,4 @@ func (p storePluginManifest) catalogIcon(client *http.Client, metadata storePlug
 		return "", fmt.Errorf("public icon does not match the plugin")
 	}
 	return candidate, nil
-}
-
-// GitHub supplies a separate immutable raw URL for each Gist file.
-func gistIconURL(client *http.Client, id string) (string, error) {
-	response, err := getPluginGitHubAPI(client, "https://api.github.com/gists/"+id)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Gist: HTTP %d", response.StatusCode)
-	}
-	var gist struct {
-		Files map[string]struct {
-			RawURL string `json:"raw_url"`
-		}
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&gist); err != nil {
-		return "", err
-	}
-	return gist.Files["app.svg"].RawURL, nil
 }

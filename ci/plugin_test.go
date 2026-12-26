@@ -11,7 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Masterminds/semver/v3"
 )
+
+var testStableWox = semver.MustParse("2.5.4")
+
+func unchangedRelease(raw string) (*pluginRelease, error) {
+	return &pluginRelease{DownloadURL: raw}, nil
+}
 
 // TestUpdatePluginStore covers upgrades and compatibility repairs without altering other fields.
 func TestUpdatePluginStore(t *testing.T) {
@@ -36,9 +44,9 @@ func TestUpdatePluginStore(t *testing.T) {
 		{name: "download failure", loadErr: fmt.Errorf("download failed")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			updated, err := updatePluginStore(nil, []byte(original), func(string) (storePluginManifest, error) {
+			updated, err := updatePluginStore(nil, []byte(original), testStableWox, func(string) (storePluginManifest, error) {
 				return tc.metadata, tc.loadErr
-			}, func(string) (*pluginRelease, error) { return nil, nil })
+			}, unchangedRelease)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,14 +86,11 @@ func TestUpdatePluginStoreReleaseDate(t *testing.T) {
 	}{
 		{name: "release date", pinned: metadata, wantUpdate: true},
 		{name: "release lookup failed", releaseErr: fmt.Errorf("offline"), pinned: metadata},
-		{name: "release changed", pinned: storePluginManifest{Id: "test", Version: "1.2.0", MinWoxVersion: "2.0.0"}},
+		{name: "wrong artifact", pinned: storePluginManifest{Id: "other", Version: "1.2.0", MinWoxVersion: "2.0.0"}},
 		{name: "pinned download failed", pinnedErr: fmt.Errorf("offline")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			updated, err := updatePluginStore(nil, []byte(original), func(url string) (storePluginManifest, error) {
-				if url == "latest" {
-					return metadata, nil
-				}
+			updated, err := updatePluginStore(nil, []byte(original), testStableWox, func(url string) (storePluginManifest, error) {
 				if url != "pinned" {
 					t.Fatalf("unexpected URL %q", url)
 				}
@@ -99,7 +104,7 @@ func TestUpdatePluginStoreReleaseDate(t *testing.T) {
 			if !tc.wantUpdate && string(updated) != original {
 				t.Fatalf("unexpected update: %s", updated)
 			}
-			if tc.wantUpdate && (!strings.Contains(string(updated), `"Version":"1.1.0"`) || !strings.Contains(string(updated), `"DateUpdated":"2026-11-04 01:22:32"`)) {
+			if tc.wantUpdate && (!strings.Contains(string(updated), `"DownloadUrl":"pinned"`) || !strings.Contains(string(updated), `"Version":"1.1.0"`) || !strings.Contains(string(updated), `"DateUpdated":"2026-11-04 01:22:32"`)) {
 				t.Fatalf("wrong release update: %s", updated)
 			}
 		})
@@ -109,7 +114,7 @@ func TestUpdatePluginStoreReleaseDate(t *testing.T) {
 func TestFetchPluginRelease(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "test-token")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/owner/repo/releases/latest" && r.URL.Path != "/repos/owner/repo/releases/tags/v1.0" {
+		if r.URL.Path != "/repos/owner/repo/releases/latest" {
 			t.Errorf("unexpected API path %s", r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "Bearer test-token" {
@@ -120,14 +125,14 @@ func TestFetchPluginRelease(t *testing.T) {
 	defer server.Close()
 	for _, downloadURL := range []string{
 		"https://github.com/owner/repo/releases/latest/download/plugin.wox",
-		"https://github.com/owner/repo/releases/download/v1.0/plugin.wox",
+		"https://github.com/owner/repo/releases/download/old-tag/plugin.wox",
 	} {
 		release, err := fetchPluginRelease(downloadURL, server.URL, server.Client())
 		if err != nil || release == nil || release.DownloadURL != "https://github.com/owner/repo/releases/download/v1.0/plugin.wox" || release.PublishedAt.UTC().Format(time.RFC3339) != "2026-11-04T01:22:32Z" {
 			t.Fatalf("release for %q = %+v, %v", downloadURL, release, err)
 		}
 	}
-	if release, err := fetchPluginRelease("https://gist.github.com/owner/123", server.URL, server.Client()); err != nil || release != nil {
+	if release, err := fetchPluginRelease("https://gist.github.com/owner/123", server.URL, server.Client()); err == nil || release != nil {
 		t.Fatalf("non-release URL = %+v, %v", release, err)
 	}
 	if _, err := fetchPluginRelease("https://github.com/owner/repo/releases/latest/download/missing.wox", server.URL, server.Client()); err == nil {
@@ -228,7 +233,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore(nil, []byte(catalog), load, nil)
+	updated, err := updatePluginStore(nil, []byte(catalog), testStableWox, load, unchangedRelease)
 	if err != nil ||
 		!strings.Contains(string(updated), `"sound.example"`) ||
 		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
@@ -237,7 +242,7 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 		!strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("permission update: %s %v", updated, err)
 	}
-	again, err := updatePluginStore(nil, updated, load, nil)
+	again, err := updatePluginStore(nil, updated, testStableWox, load, unchangedRelease)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated update: %s %v", again, err)
 	}
@@ -253,7 +258,7 @@ func TestUpdatePluginStoreSyncsRuntimeTransitions(t *testing.T) {
 		return &pluginRelease{DownloadURL: "pinned", PublishedAt: time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)}, nil
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore(nil, []byte(catalog), load, release)
+	updated, err := updatePluginStore(nil, []byte(catalog), testStableWox, load, release)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +285,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
-	updated, err := updatePluginStore(nil, []byte(catalog), load, nil)
+	updated, err := updatePluginStore(nil, []byte(catalog), testStableWox, load, unchangedRelease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +305,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	if !strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("unrelated field was lost: %s", updated)
 	}
-	again, err := updatePluginStore(nil, updated, load, nil)
+	again, err := updatePluginStore(nil, updated, testStableWox, load, unchangedRelease)
 	if err != nil || !bytes.Equal(again, updated) {
 		t.Fatalf("repeated widget sync must be idempotent: %s %v", again, err)
 	}
@@ -310,7 +315,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 	changedTemplate.Widgets = []catalogWidget{
 		{Id: "clock", Name: "i18n:widget_clock", Description: "i18n:widget_clock_desc", Template: "timer", SupportedOS: []string{"Macos", "windows"}},
 	}
-	templateUpdated, err := updatePluginStore(nil, updated, func(string) (storePluginManifest, error) { return changedTemplate, nil }, nil)
+	templateUpdated, err := updatePluginStore(nil, updated, testStableWox, func(string) (storePluginManifest, error) { return changedTemplate, nil }, unchangedRelease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +329,7 @@ func TestUpdatePluginStorePublishesAndRemovesWidgetsAtSameVersion(t *testing.T) 
 
 	// Removing widgets deletes the field cleanly at the same version.
 	noWidgets := storePluginManifest{Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2"}
-	removed, err := updatePluginStore(nil, updated, func(string) (storePluginManifest, error) { return noWidgets, nil }, nil)
+	removed, err := updatePluginStore(nil, updated, testStableWox, func(string) (storePluginManifest, error) { return noWidgets, nil }, unchangedRelease)
 	if err != nil || strings.Contains(string(removed), `"Widgets"`) {
 		t.Fatalf("removed widgets should delete field: %s %v", removed, err)
 	}
@@ -341,7 +346,7 @@ func TestUpdatePluginStorePrunesUnusedTranslations(t *testing.T) {
 		{"Name":"Plain","I18n":{"en_US":{"plugin_name":"unused"}}}
 	]`
 	load := func(string) (storePluginManifest, error) { return storePluginManifest{}, fmt.Errorf("offline") }
-	got, err := updatePluginStore(nil, []byte(catalog), load, nil)
+	got, err := updatePluginStore(nil, []byte(catalog), testStableWox, load, unchangedRelease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +354,7 @@ func TestUpdatePluginStorePrunesUnusedTranslations(t *testing.T) {
 	if compactJSON(got) != want {
 		t.Fatalf("unexpected catalog: %s", got)
 	}
-	if again, err := updatePluginStore(nil, got, load, nil); err != nil || !bytes.Equal(again, got) {
+	if again, err := updatePluginStore(nil, got, testStableWox, load, unchangedRelease); err != nil || !bytes.Equal(again, got) {
 		t.Fatalf("repeated cleanup changed catalog: %s %v", again, err)
 	}
 }
@@ -411,7 +416,7 @@ func TestFormatStoreJSONExpandsSjsonFields(t *testing.T) {
 		Permissions: &catalogPermissions{Capabilities: []string{"audio"}},
 		Widgets:     []catalogWidget{{Id: "now", Name: "Now", Template: "media"}},
 	}
-	updated, err := updatePluginStore(nil, []byte(catalog), func(string) (storePluginManifest, error) { return metadata, nil }, nil)
+	updated, err := updatePluginStore(nil, []byte(catalog), testStableWox, func(string) (storePluginManifest, error) { return metadata, nil }, unchangedRelease)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -82,7 +82,12 @@ func checkPluginNewVersion() error {
 		return err
 	}
 
-	updated, err := updatePluginStore(&http.Client{Timeout: 30 * time.Second}, fileStr, getLatestPluginMetadata, getPluginRelease)
+	client := &http.Client{Timeout: 30 * time.Second}
+	stable, err := latestStableWox(client)
+	if err != nil {
+		return err
+	}
+	updated, err := updatePluginStore(client, fileStr, stable, getLatestPluginMetadata, getPluginRelease)
 	if err != nil {
 		return err
 	}
@@ -108,17 +113,24 @@ func formatStoreJSON(raw []byte) ([]byte, error) {
 }
 
 // updatePluginStore synchronizes artifact metadata and artwork without rewriting unrelated catalog fields.
-func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
+func updatePluginStore(iconClient *http.Client, fileStr []byte, stable *semver.Version, loadMetadata func(string) (storePluginManifest, error), loadRelease func(string) (*pluginRelease, error)) ([]byte, error) {
 	var plugins []storePluginManifest
 	unmarshalErr := json.Unmarshal(fileStr, &plugins)
 	if unmarshalErr != nil {
 		return nil, fmt.Errorf("unmarshal plugin store json err: %s", unmarshalErr.Error())
 	}
 
+	// Keep deferred rows byte-for-byte intact, including any pending translation cleanup.
+	deferred := make([]bool, len(plugins))
 	for index, plugin := range plugins {
-		// Read both versions from the artifact users actually install. Release tags
-		// can differ from plugin.json, especially when DownloadUrl pins a release.
-		metadata, metadataErr := loadMetadata(plugin.DownloadUrl)
+		// Resolve first so the version, permissions and download URL all come from
+		// the same artifact, even if a new release appears during this run.
+		release, err := loadRelease(plugin.DownloadUrl)
+		if err != nil {
+			fmt.Printf("[%s] Resolve latest plugin artifact: %v\n", plugin.Name, err)
+			continue
+		}
+		metadata, metadataErr := loadMetadata(release.DownloadURL)
 		if metadataErr != nil {
 			fmt.Printf("[%s] Get latest plugin metadata err: %s\n", plugin.Name, metadataErr.Error())
 			continue
@@ -143,10 +155,17 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata fun
 		// Match the core's compatibility default for older artifacts that omit this field.
 		minimum := strings.TrimSpace(metadata.MinWoxVersion)
 		if minimum == "" {
-			minimum = "2.0.0"
+			minimum = minWoxVersionDefault
 		}
-		if _, err := semver.NewVersion(minimum); err != nil {
+		required, err := semver.NewVersion(minimum)
+		if err != nil {
 			fmt.Printf("[%s] Parse MinWoxVersion err: %s\n", plugin.Name, err.Error())
+			continue
+		}
+
+		if required.GreaterThan(stable) {
+			deferred[index] = true
+			fmt.Printf("[%s] Skipping %s: requires Wox %s, latest stable is %s\n", plugin.Name, currentVersion, required, stable)
 			continue
 		}
 
@@ -162,43 +181,30 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata fun
 		if currentVersion.LessThan(existVersion) {
 			continue
 		}
-		// A tag can differ from the manifest version. Resolve it even for same-version
-		// repairs, but do not let an icon lookup failure block other metadata repairs.
 		upgrading := currentVersion.GreaterThan(existVersion)
-		iconBase := plugin.taggedIconBase()
-		var release *pluginRelease
-		if upgrading || (iconBase != "" && metadata.iconSVG != "") {
-			var releaseErr error
-			release, releaseErr = loadRelease(plugin.DownloadUrl)
-			if releaseErr != nil {
-				fmt.Printf("[%s] Get plugin release err: %s\n", plugin.Name, releaseErr)
-				if upgrading {
-					continue
-				}
-				release = nil
+		// Do not silently replace a published build when another asset in the
+		// same repository receives an update under a new tag.
+		if plugin.DownloadUrl != release.DownloadURL {
+			if !upgrading && isPinnedPluginURL(plugin.DownloadUrl) {
+				continue
+			}
+			fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.DownloadUrl", index), release.DownloadURL)
+			if err != nil {
+				return nil, fmt.Errorf("set DownloadUrl: %w", err)
 			}
 		}
+
 		// Equal versions must still repair compatibility metadata missed by older CI runs.
 		metadataChange := minimum != plugin.MinWoxVersion || permissionChange || runtimeChange || widgetsChange ||
 			triggersChange || widgetI18nChange
 		if upgrading || metadataChange {
 			updatedAt := plugin.DateUpdated
 			if upgrading {
-				if release == nil {
-					// Downloads without a GitHub release retain their existing update-time behavior.
-					updatedAt = time.Now().UTC().Format("2006-01-02 15:04:05")
-				} else {
-					// A latest URL can change between requests; verify the timestamp belongs to the artifact we inspected.
-					pinned, pinnedErr := loadMetadata(release.DownloadURL)
-					if pinnedErr != nil || pinned.Id != metadata.Id || pinned.Version != metadata.Version ||
-						pinned.MinWoxVersion != metadata.MinWoxVersion || !strings.EqualFold(pinned.Runtime, metadata.Runtime) ||
-						!reflect.DeepEqual(pinned.Permissions, metadata.Permissions) || !reflect.DeepEqual(normalizeCatalogWidgets(pinned.Widgets), normalizedWidgets) ||
-						!slices.Equal(normalizeTriggerKeywords(pinned.TriggerKeywords), normalizedTriggers) || (iconBase != "" && pinned.iconSVG != metadata.iconSVG) {
-						fmt.Printf("[%s] Release artifact changed or could not be verified: %v\n", plugin.Name, pinnedErr)
-						continue
-					}
-					updatedAt = release.PublishedAt.UTC().Format("2006-01-02 15:04:05")
+				published := release.PublishedAt
+				if published.IsZero() {
+					published = time.Now()
 				}
+				updatedAt = published.UTC().Format("2006-01-02 15:04:05")
 			}
 
 			// Update only the fields we need, keeping the original JSON structure
@@ -268,7 +274,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata fun
 		}
 
 		// Icon-only changes must leave the published date and version untouched.
-		iconURL, err := plugin.catalogIcon(iconClient, metadata, iconBase, release)
+		iconURL, err := plugin.catalogIcon(iconClient, metadata, plugin.taggedIconBase(), release)
 		if err != nil {
 			fmt.Printf("[%s] Keeping current icon: %v\n", plugin.Name, err)
 			continue
@@ -282,7 +288,7 @@ func updatePluginStore(iconClient *http.Client, fileStr []byte, loadMetadata fun
 	}
 
 	// Use the final widget declarations, including unchanged entries whose downloads failed.
-	return pruneStoreI18n(fileStr)
+	return pruneStoreI18n(fileStr, deferred)
 }
 
 // catalogI18n keeps translations referenced by the published catalog, independent of plugin internals.
@@ -309,12 +315,15 @@ func (p storePluginManifest) catalogI18n() (map[string]map[string]string, bool) 
 }
 
 // pruneStoreI18n edits only I18n so cleanup never changes release dates or unrelated fields.
-func pruneStoreI18n(raw []byte) ([]byte, error) {
+func pruneStoreI18n(raw []byte, deferred []bool) ([]byte, error) {
 	var plugins []storePluginManifest
 	if err := json.Unmarshal(raw, &plugins); err != nil {
 		return nil, err
 	}
 	for index, plugin := range plugins {
+		if deferred[index] {
+			continue
+		}
 		kept, changed := plugin.catalogI18n()
 		if !changed {
 			continue
@@ -331,90 +340,6 @@ func pruneStoreI18n(raw []byte) ([]byte, error) {
 		}
 	}
 	return raw, nil
-}
-
-type pluginRelease struct {
-	TagName     string
-	DownloadURL string
-	PublishedAt time.Time
-}
-
-// getPluginRelease resolves a GitHub release asset to its fixed URL and publication time.
-func getPluginRelease(downloadURL string) (*pluginRelease, error) {
-	return fetchPluginRelease(downloadURL, "https://api.github.com", &http.Client{Timeout: time.Minute})
-}
-
-// Use the workflow token only for GitHub API lookups. Public asset URLs
-// must remain accessible without credentials.
-func getPluginGitHubAPI(client *http.Client, endpoint string) (*http.Response, error) {
-	request, err := http.NewRequest(http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	request.Header.Set("Accept", "application/vnd.github+json")
-	request.Header.Set("User-Agent", "Wox-plugin-store")
-	if token := os.Getenv("GITHUB_TOKEN"); token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-	return client.Do(request)
-}
-
-// fetchPluginRelease returns nil for non-release URLs, which have no release date.
-func fetchPluginRelease(downloadURL, apiBase string, client *http.Client) (*pluginRelease, error) {
-	u, err := url.Parse(downloadURL)
-	if err != nil || u.Scheme != "https" || u.Host != "github.com" {
-		return nil, nil
-	}
-	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
-	if len(parts) != 6 || parts[2] != "releases" {
-		return nil, nil
-	}
-	var endpoint string
-	switch {
-	case parts[3] == "latest" && parts[4] == "download":
-		endpoint = "latest"
-	case parts[3] == "download":
-		endpoint = "tags/" + parts[4]
-	default:
-		return nil, nil
-	}
-	assetName, err := url.PathUnescape(parts[5])
-	if err != nil {
-		return nil, err
-	}
-	response, err := getPluginGitHubAPI(client, apiBase+"/repos/"+parts[0]+"/"+parts[1]+"/releases/"+endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("GitHub release: HTTP %d", response.StatusCode)
-	}
-	var release struct {
-		TagName     string `json:"tag_name"`
-		PublishedAt string `json:"published_at"`
-		Draft       bool   `json:"draft"`
-		Assets      []struct {
-			Name string `json:"name"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(response.Body).Decode(&release); err != nil {
-		return nil, err
-	}
-	published, err := time.Parse(time.RFC3339, release.PublishedAt)
-	if err != nil || release.Draft || release.TagName == "" {
-		return nil, fmt.Errorf("release has no valid publication time or tag")
-	}
-	for _, asset := range release.Assets {
-		if strings.EqualFold(asset.Name, assetName) {
-			return &pluginRelease{
-				TagName:     release.TagName,
-				DownloadURL: "https://github.com/" + parts[0] + "/" + parts[1] + "/releases/download/" + url.PathEscape(release.TagName) + "/" + url.PathEscape(asset.Name),
-				PublishedAt: published,
-			}, nil
-		}
-	}
-	return nil, fmt.Errorf("release does not contain asset %q", assetName)
 }
 
 // getLatestPluginMetadata reads packaged or inline metadata from the catalog's download URL.

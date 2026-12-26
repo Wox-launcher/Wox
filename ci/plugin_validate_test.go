@@ -304,9 +304,9 @@ func TestUpdatePluginStoreSyncsTriggerKeywords(t *testing.T) {
 		Runtime:         "nodejs",
 		TriggerKeywords: []string{" foo ", "FOO", "bar"},
 	}
-	updated, err := updatePluginStore(nil, []byte(original), func(string) (storePluginManifest, error) {
+	updated, err := updatePluginStore(nil, []byte(original), testStableWox, func(string) (storePluginManifest, error) {
 		return metadata, nil
-	}, func(string) (*pluginRelease, error) { return nil, nil })
+	}, unchangedRelease)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,6 +337,43 @@ func TestLegacyCatalogRefresh(t *testing.T) {
 		}, func(string) error { return nil }, &strings.Builder{})
 		if err != nil || n != 1 || (len(issues) == 0) != tc.valid {
 			t.Errorf("%s: %v %v", tc.name, issues, err)
+		}
+	}
+}
+
+// Existing scripts may change revision without opting a different source into legacy rules.
+func TestCatalogPinValidation(t *testing.T) {
+	const source = "https://gist.githubusercontent.com/owner/abc/raw/"
+	const template = `[{"Id":"demo","Name":"Demo","Author":"Author","Runtime":"script","MinWoxVersion":"2.0.0","SupportedOS":["windows"],"Website":"https://example.com","Version":"1.0.0","DownloadUrl":"%s"}]`
+	pin := source + strings.Repeat("a", 40) + "/demo.js"
+	base := fmt.Sprintf(template, source+"demo.js")
+	for _, tc := range []struct {
+		raw   string
+		valid bool
+	}{
+		{pin, true},
+		{strings.Replace(pin, "/abc/", "/def/", 1), false},
+		{strings.Replace(pin, "demo.js", "other.js", 1), false},
+		{source + "other.js", false},
+	} {
+		head := fmt.Sprintf(template, tc.raw)
+		issues, n, err := validatePluginStorePR([]byte(base), []byte(head), func(string) (storePluginManifest, error) {
+			return storePluginManifest{Id: "demo", Version: "1.0.0", TriggerKeywords: []string{"test"}}, nil
+		}, func(string) error { return nil }, &strings.Builder{})
+		if err != nil || n != 1 || (len(issues) == 0) != tc.valid {
+			t.Errorf("%s: %v, %v", tc.raw, issues, err)
+		}
+	}
+}
+
+func TestRejectFloatingGitHubDownloads(t *testing.T) {
+	const template = `[{"Id":"demo","Name":"Demo","Author":"Author","Runtime":"python","MinWoxVersion":"2.5.2","SupportedOS":["Windows"],"Website":"https://example.com","Version":"1.0.0","DownloadUrl":"%s","ScreenshotUrls":["https://example.com/app.png"]}]`
+	for _, raw := range []string{"https://github.com/o/r/releases/latest/download/a.py", "https://gist.githubusercontent.com/owner/abc/raw/a.py", "https://raw.githubusercontent.com/owner/repo/main/a.py"} {
+		issues, _, err := validatePluginStorePR(nil, []byte(fmt.Sprintf(template, raw)), func(string) (storePluginManifest, error) {
+			return storePluginManifest{Id: "demo", Version: "1.0.0", MinWoxVersion: "2.5.2", TriggerKeywords: []string{"test"}}, nil
+		}, func(string) error { return nil }, &strings.Builder{})
+		if err != nil || len(issues) != 1 || !strings.Contains(issues[0].Reason, "must pin") {
+			t.Errorf("%s: %v, %v", raw, issues, err)
 		}
 	}
 }
