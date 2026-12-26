@@ -1,6 +1,8 @@
 package decoration
 
 import (
+	"bytes"
+	"image"
 	"math"
 	"testing"
 	"time"
@@ -211,6 +213,67 @@ func TestWinterSnowBankScale(t *testing.T) {
 		if minDepth == 0 || maxDepth-minDepth < int(5*scale) || peaks < 4 {
 			t.Errorf("expected uneven multi-peak snowdrift relief (max=%d, min=%d, peaks=%d) at scale %v", maxDepth, minDepth, peaks, scale)
 		}
+	}
+}
+
+// Colors are premultiplied. A partially covered top row must not stretch to fill the pixel.
+func TestSnowBankRowCoverage(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	copy(src.Pix, []byte{
+		80, 0, 0, 80, 0, 0, 0, 0,
+		0, 0, 240, 240, 0, 160, 0, 160,
+	})
+	bank, err := ui.NewImageFromPackedRGBA(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scaledSnowBank(bank, 0) != nil || scaledSnowBank(bank, 2*snowDepthSteps) != bank {
+		t.Fatal("empty and full snowbanks should not allocate scaled images")
+	}
+	for _, test := range []struct {
+		depth int
+		want  []byte
+	}{
+		{snowDepthSteps / 2, []byte{20, 0, 60, 80, 0, 40, 0, 40}},
+		{snowDepthSteps, []byte{40, 0, 120, 160, 0, 80, 0, 80}},
+		{3 * snowDepthSteps / 2, []byte{40, 0, 0, 40, 0, 0, 0, 0, 20, 0, 180, 200, 0, 120, 0, 120}},
+	} {
+		got := scaledSnowBank(bank, test.depth)
+		if got.Width != bank.Width || !bytes.Equal(got.NativePixels(), test.want) {
+			t.Fatalf("depth %d: got %v, want %v", test.depth, got.NativePixels(), test.want)
+		}
+	}
+}
+
+// Reuse a backing-pixel raster until either the height step or the source changes.
+func TestSnowBankFrameLifetime(t *testing.T) {
+	effect := newSnowfall()
+	frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 260, Height: 90}, Scale: 2}, Density: 1, Elapsed: snowFillTime / 2}
+	draw := func() *ui.Image {
+		effect.Draw(&ui.DisplayList{}, frame)
+		return effect.bankFrame
+	}
+	first := draw()
+	frame.Elapsed += time.Second / 60
+	if first == nil || first.Height != 18 || draw() != first {
+		t.Fatal("adjacent flake frames should share the half-depth raster")
+	}
+	frame.CornerRadius = 12
+	rounded := draw()
+	if rounded == first {
+		t.Fatal("corner change reused a stale ridge")
+	}
+	frame.Scale = 1.25
+	resized := draw()
+	if resized.Width != 325 || resized.Height != 12 {
+		t.Fatalf("unexpected raster after scale change: %dx%d", resized.Width, resized.Height)
+	}
+	effect.ReleaseImages()
+	if effect.bankFrame != nil || effect.bankDepth != 0 {
+		t.Fatal("idle trim retained scaled snow")
+	}
+	if restored := draw(); restored == resized || !bytes.Equal(restored.NativePixels(), resized.NativePixels()) {
+		t.Fatal("idle restore did not rebuild the same ridge")
 	}
 }
 

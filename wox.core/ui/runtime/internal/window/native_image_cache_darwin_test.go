@@ -86,6 +86,68 @@ func TestDarwinAtlasCacheKeysAndBytes(t *testing.T) {
 	}
 }
 
+// A hot atlas should survive a full frame of small sprites. Admitting a
+// standalone image at capacity must still displace two least-recent tiles.
+func TestDarwinAtlasCacheBudget(t *testing.T) {
+	atlas, err := NewImage(image.NewRGBA(image.Rect(0, 0, 64*32, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := newDarwinOffscreenTarget(64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	dst := Rect{Width: 8, Height: 8}
+	var tiles DisplayList
+	for i := range 64 {
+		tiles.DrawImageRegion(atlas, Rect{X: float32(i * 32), Width: 32, Height: 32}, dst)
+	}
+	for range 2 {
+		if _, err := target.render(&tiles, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := target.resourceStats(); stats.ImageCreates != 64 || stats.CacheHits != 64 || stats.CacheEvictions != 0 {
+		t.Fatalf("small atlas tiles churned: %+v", stats)
+	}
+	var mixed DisplayList
+	mixed.DrawImage(atlas, dst)
+	mixed.DrawImageRegion(atlas, Rect{X: 64, Width: 32, Height: 32}, dst)
+	if _, err := target.render(&mixed, 1); err != nil {
+		t.Fatal(err)
+	}
+	if stats := target.resourceStats(); stats.CacheEvictions != 2 || stats.CacheHits != 65 || stats.ResidentBytes != (64+62)*4096 {
+		t.Fatalf("unexpected mixed cache usage: %+v", stats)
+	}
+}
+
+// Only small packed regions get extra capacity. Full images still obey both original limits.
+func TestDarwinFullImageCacheLimits(t *testing.T) {
+	for _, size := range []int{32, 512} {
+		target, err := newDarwinOffscreenTarget(64, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer target.destroy()
+		limit := min(32, (8<<20)/(size*size*4))
+		var d DisplayList
+		for range limit + 1 {
+			img, err := NewImage(image.NewRGBA(image.Rect(0, 0, size, size)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			d.DrawImage(img, Rect{Width: 32, Height: 32})
+		}
+		if _, err := target.render(&d, 1); err != nil {
+			t.Fatal(err)
+		}
+		if stats := target.resourceStats(); stats.CacheEvictions != 1 || stats.ResidentBytes != int64(limit*size*size*4) {
+			t.Fatalf("size %d: unexpected full image usage: %+v", size, stats)
+		}
+	}
+}
+
 // A small source tile must stay independent of the oversized preview slot,
 // including after the full atlas has qualified for repeated reuse.
 func TestDarwinAtlasWithCachedPreview(t *testing.T) {

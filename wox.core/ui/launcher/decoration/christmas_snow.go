@@ -13,6 +13,7 @@ import (
 const (
 	winterSnowHeight = 90
 	maxSnowDepth     = 18 // Logical units at the default launcher density.
+	snowDepthSteps   = 8  // Cached heights per backing pixel.
 	snowFillTime     = 10 * time.Minute
 	flakeSpriteSize  = 24 // Source pixels; the destination follows the launcher's density.
 	flakeAlphaLevels = 64
@@ -37,13 +38,15 @@ var christmasSnow = Definition{
 func init() { register(&christmasSnow) }
 
 type snowfall struct {
-	flakes  []winterFlake
-	sprites *ui.Image
-	bank    *ui.Image
-	icicles *ui.Image
-	tip     *iceTip
-	fall    icicleFall
-	bankKey winterBankKey
+	flakes    []winterFlake
+	sprites   *ui.Image
+	bank      *ui.Image
+	bankFrame *ui.Image
+	bankDepth int
+	icicles   *ui.Image
+	tip       *iceTip
+	fall      icicleFall
+	bankKey   winterBankKey
 }
 
 type winterFlake struct {
@@ -119,6 +122,7 @@ func newSnowfall() *snowfall {
 // ReleaseImages preserves the fall and regrowth cycle across hidden intervals.
 func (s *snowfall) ReleaseImages() {
 	s.sprites, s.bank, s.icicles, s.tip = nil, nil, nil, nil
+	s.bankFrame, s.bankDepth = nil, 0
 }
 
 // Draw advances deterministic trajectories from elapsed time. Resizing the
@@ -166,13 +170,22 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 	key := winterBankKey{width: width, scale: frame.Scale, density: frame.Density, radius: frame.CornerRadius}
 	if s.bank == nil || key != s.bankKey {
 		s.bank = winterSnowBank(key)
+		s.bankFrame, s.bankDepth = nil, 0
 		s.icicles, s.tip = winterIcicles(key)
 		s.bankKey = key
 	}
 	if s.bank != nil {
-		// Scale one full-depth silhouette upwards from the window edge. Growth
-		// changes the draw rectangle without uploading another texture per frame.
-		list.DrawImage(s.bank, ui.Rect{X: 0, Y: height - bankHeight, Width: width, Height: bankHeight})
+		// Quartz otherwise resamples a full-width strip on every flake frame,
+		// even when the ridge has only grown a fraction of a backing pixel.
+		depth := int(math.Round(float64(bankHeight * frame.Scale * snowDepthSteps)))
+		if depth != s.bankDepth {
+			s.bankFrame = scaledSnowBank(s.bank, depth)
+			s.bankDepth = depth
+		}
+		if s.bankFrame != nil {
+			h := float32(s.bankFrame.Height) / frame.Scale
+			list.DrawImage(s.bankFrame, ui.Rect{Y: height - h, Width: width, Height: h})
+		}
 	}
 	result := FrameResult{Animate: true}
 	if s.icicles != nil {
@@ -189,6 +202,37 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 		}
 	}
 	return result
+}
+
+// scaledSnowBank averages premultiplied rows from the bottom up. Uncovered
+// space in the top row stays transparent, including for subpixel snow depths.
+func scaledSnowBank(bank *ui.Image, depth int) *ui.Image {
+	if depth <= 0 {
+		return nil
+	}
+	if depth >= bank.Height*snowDepthSteps {
+		return bank
+	}
+	height := (depth + snowDepthSteps - 1) / snowDepthSteps
+	dst := image.NewRGBA(image.Rect(0, 0, bank.Width, height))
+	src := bank.NativePixels()
+	// Measure both row intervals in the same integer units so their overlap
+	// gives the exact coverage without rounding at source row boundaries.
+	span := snowDepthSteps * bank.Height
+	for row := 0; row < height; row++ {
+		start, end := row*span, (row+1)*span
+		first, last := start/depth, min(bank.Height, (end+depth-1)/depth)
+		for x := 0; x < dst.Stride; x++ {
+			sum := 0
+			for y := first; y < last; y++ {
+				weight := min(end, (y+1)*depth) - max(start, y*depth)
+				sum += int(src[(bank.Height-1-y)*dst.Stride+x]) * weight
+			}
+			dst.Pix[(height-1-row)*dst.Stride+x] = byte((sum + span/2) / span)
+		}
+	}
+	img, _ := ui.NewImageFromPackedRGBA(dst)
+	return img
 }
 
 // snowValueNoise returns deterministic smooth 1D noise in [-1, 1] using cubic Hermite interpolation.

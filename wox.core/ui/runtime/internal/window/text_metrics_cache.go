@@ -56,7 +56,6 @@ func newTextMetricsCache(capacity, maxBytes int) *textMetricsCache {
 	return &textMetricsCache{
 		capacity: capacity,
 		maxBytes: maxBytes,
-		entries:  make(map[textMetricsCacheKey]*textMetricsCacheEntry, capacity),
 	}
 }
 
@@ -72,6 +71,9 @@ func textMetricsKeyBytes(key textMetricsCacheKey) int {
 func (c *textMetricsCache) get(key textMetricsCacheKey) (TextMetrics, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.entries == nil {
+		return TextMetrics{}, false
+	}
 	entry, ok := c.entries[key]
 	if !ok {
 		return TextMetrics{}, false
@@ -91,6 +93,9 @@ func (c *textMetricsCache) put(key textMetricsCacheKey, value TextMetrics) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[textMetricsCacheKey]*textMetricsCacheEntry)
+	}
 	if entry, ok := c.entries[key]; ok {
 		entry.value = value
 		c.moveToFrontLocked(entry)
@@ -115,7 +120,7 @@ func ReleaseIdleTextMetricsCache() {
 func (c *textMetricsCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.entries = make(map[textMetricsCacheKey]*textMetricsCacheEntry)
+	c.entries = nil
 	c.head = nil
 	c.tail = nil
 	c.bytes = 0

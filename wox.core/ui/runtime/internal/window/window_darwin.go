@@ -65,6 +65,8 @@ type platformWindow struct {
 	renderStopped         bool
 	renderErrLogged       bool
 	pendingFrame          *darwinRenderFrame
+	spareDisplayList      *DisplayList
+	acceptDisplayList     bool
 	pendingDamage         Rect
 	damagePending         bool
 	fullDamage            bool
@@ -336,19 +338,27 @@ func (w *platformWindow) hide() error {
 		if C.wox_darwin_window_hide(native) != 0 {
 			return errors.New("woxui: failed to hide macOS window")
 		}
-		w.mu.Lock()
-		dropped := w.pendingFrame
-		w.pendingFrame = nil
-		w.cancelSurfaceBusyRetryLocked(true)
-		w.mu.Unlock()
-		if dropped != nil {
-			w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=window_hidden frameId=%d", dropped.displayList.frameID))
-			if w.options.frameMetrics != nil {
-				w.options.frameMetrics.dropFrame(dropped.displayList.frameID)
-			}
-		}
+		w.discardHiddenFrames()
 		return nil
 	})
+}
+
+// Both explicit hide and AppKit focus loss retire queued and reusable Go storage
+// while the main thread owns the renderer.
+func (w *platformWindow) discardHiddenFrames() {
+	w.mu.Lock()
+	dropped := w.pendingFrame
+	w.pendingFrame = nil
+	w.spareDisplayList = nil
+	w.acceptDisplayList = false
+	w.cancelSurfaceBusyRetryLocked(true)
+	w.mu.Unlock()
+	if dropped != nil {
+		w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=window_hidden frameId=%d", dropped.displayList.frameID))
+		if w.options.frameMetrics != nil {
+			w.options.frameMetrics.dropFrame(dropped.displayList.frameID)
+		}
+	}
 }
 
 func (w *platformWindow) setBounds(bounds Rect) error {
@@ -916,6 +926,8 @@ func (w *platformWindow) stopRenderWorkerLocked() {
 		return
 	}
 	w.renderStopped = true
+	w.spareDisplayList = nil
+	w.acceptDisplayList = false
 	dropped := w.pendingFrame
 	w.pendingFrame = nil
 	if dropped != nil {
@@ -1040,10 +1052,35 @@ func signalRenderWake(wake chan struct{}) {
 	}
 }
 
+// The worker may still be encoding the previous list while AppKit builds a new one.
+// Only a completed list can leave this single spare slot.
+func (w *platformWindow) acquireDisplayList() *DisplayList {
+	w.mu.Lock()
+	list := w.spareDisplayList
+	w.spareDisplayList = nil
+	w.acceptDisplayList = !w.renderStopped
+	w.mu.Unlock()
+	if list == nil {
+		return &DisplayList{}
+	}
+	return list
+}
+
+// Drop command references before parking a list. A hide during encoding disables
+// the slot until the next draw, so a late frame cannot refill a hidden window.
+func (w *platformWindow) recycleDisplayList(list *DisplayList) {
+	list.reset()
+	w.mu.Lock()
+	if w.acceptDisplayList {
+		w.spareDisplayList = list
+	}
+	w.mu.Unlock()
+}
+
 func (w *platformWindow) drawFrame(frame FrameInfo) {
 	frame.Damage = w.consumePendingDamage()
 	frameStart := time.Now()
-	displayList := &DisplayList{}
+	displayList := w.acquireDisplayList()
 	if w.options.frameMetrics != nil {
 		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
@@ -1061,7 +1098,7 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 	frame.Damage = w.consumePendingDamage()
 	frameStart := time.Now()
-	displayList := &DisplayList{}
+	displayList := w.acquireDisplayList()
 	if w.options.frameMetrics != nil {
 		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
@@ -1390,6 +1427,7 @@ func (w *platformWindow) encodePendingFrame() {
 
 // encodeFrameLocked records a frame for callers that already own the renderer transaction.
 func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, transactional bool) {
+	defer w.recycleDisplayList(renderFrame.displayList)
 	nativeStart := time.Now()
 	native, err := w.openNative()
 	if err != nil {
@@ -1776,6 +1814,7 @@ func woxGoDarwinHideOnBlur(context C.uintptr_t, native *C.WoxDarwinWindow) {
 		defer window.renderMu.Unlock()
 	}
 	C.wox_darwin_window_hide_and_release_surfaces(native)
+	window.discardHiddenFrames()
 }
 
 //export woxGoDarwinFocus

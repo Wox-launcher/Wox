@@ -4,6 +4,8 @@ On macOS, ordinary frames allocate only the background IOSurface pool. A WebView
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.
 
+Each macOS window reuses at most 64 shaped Core Text lines of up to 128 UTF-16 code units each. The resolved font, exact text and foreground RGBA must match. The draw context still supplies positioning, clipping and scale. Explicit hide and AppKit hide on focus loss clear these lines, pending frames and the spare Go display list.
+
 When the first command fills the entire transparent frame, all three native encoders can use its color for the native clear and skip the redundant blend. This requires an untransformed, square-cornered fill covering whole device pixels. The clear still follows the surface's effective damage clip. The original display list and command indices remain intact for overlays and composite groups.
 
 Windows keeps the original blend for partial Direct2D redraws. Linux also keeps it for translucent fills on forced-opaque windows. The launcher records the WebView boundary after the toolbar so a page without floating UI needs no overlay draw.
@@ -12,7 +14,7 @@ Windows and Linux trim blur storage and unused overlays after two seconds withou
 
 On macOS, floating materials reuse one anonymous mapping per window across consecutive draws. It holds the sampled pixels and one temporary area shared by scaling and all three box passes. Tone-only draws use just one pixel buffer. Idle trimming, hiding and closing release the mapping so large transient allocations do not accumulate in the malloc heap.
 
-Small CGImages use the bounded per-window cache. The oversized preview slot uses an anonymous mapping owned by its CGDataProvider. A complete redraw that omits the preview makes the slot eligible for idle release. A partial redraw alone cannot prove the preview disappeared. Hiding or closing the window releases both caches.
+Small CGImages share an 8 MiB per-window cache with 64 slots. Full images and larger tiles use two slots each. Packed atlas tiles of at most 4 KiB use one slot, so an animation can reuse more than 32 small sprites without evicting frequently drawn images every frame. The oversized preview slot uses an anonymous mapping owned by its CGDataProvider. A complete redraw that omits the preview makes the slot eligible for idle release. A partial redraw alone cannot prove the preview disappeared. Hiding or closing the window releases both caches.
 
 Quartz may resample a whole atlas before clipping to a single sprite. Integer source rectangles up to a quarter of the image area and at most 1 MiB use tightly packed, full-resolution pixels in the same cache, keyed by image ID and source rectangle. Interpolation stops at the sprite boundary, as it does for a standalone image. Destination size and display scale do not affect the key. Fractional and larger source regions continue to sample the original image.
 

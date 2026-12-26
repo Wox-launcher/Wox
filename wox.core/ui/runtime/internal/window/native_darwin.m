@@ -107,6 +107,8 @@ typedef struct WoxDarwinRenderer WoxDarwinRenderer;
 @class WoxWebViewToolbar;
 @class WoxResultDragSource;
 
+enum { wox_cached_image_slots = 64 };
+
 typedef struct {
   uint64_t image_id;
   CGRect source_pixels; // CGRectZero identifies a full image, including fractional source draws.
@@ -114,6 +116,15 @@ typedef struct {
   uint64_t last_used;
   CGImageRef image;
 } WoxCachedCGImage;
+
+// Only the shaped line is reusable. Position, clipping and DPI stay on the draw context.
+enum { kShortLineSlots = 64 };
+typedef struct {
+  NSString *text;
+  NSFont *font;
+  uint32_t color;
+  CTLineRef line;
+} WoxShortLine;
 
 struct WoxDarwinWindow {
   bool has_custom_window_chrome;
@@ -127,6 +138,7 @@ struct WoxDarwinWindow {
   WoxDarwinRenderer *overlay_renderer;
   WoxDarwinRenderer *active_renderer;
   WoxDarwinBlurWorkspace blur_workspace;
+  WoxShortLine short_lines[kShortLineSlots];
   NSMutableDictionary *web_view_cache;
   NSMutableDictionary *web_view_signatures;
   NSMutableDictionary *web_view_content_keys;
@@ -184,8 +196,9 @@ struct WoxDarwinWindow {
   NSMutableArray *accessibility_roots;
   uint64_t accessibility_generation;
   WoxResultDragSource *result_drag_source;
-  WoxCachedCGImage cached_images[32];
+  WoxCachedCGImage cached_images[wox_cached_image_slots];
   int32_t cached_image_count;
+  int32_t cached_image_slots;
   uint64_t cached_image_bytes;
   uint64_t cached_image_use_serial;
   CGImageRef cached_large_image;
@@ -1109,7 +1122,6 @@ static void clear_renderer_surfaces(WoxDarwinRenderer *renderer) {
   [renderer->render_surfaces removeAllObjects];
 }
 
-static const size_t wox_cached_image_max_count = 32;
 static const uint64_t wox_cached_image_max_bytes = 8ULL * 1024ULL * 1024ULL;
 static const uint64_t wox_cached_image_max_entry_bytes = 1ULL * 1024ULL * 1024ULL;
 static const uint64_t wox_cached_large_image_max_bytes = 32ULL * 1024ULL * 1024ULL;
@@ -1153,6 +1165,7 @@ static void clear_cached_images(WoxDarwinWindow *window) {
     release_cached_cgimage(&window->cached_images[index]);
   }
   window->cached_image_count = 0;
+  window->cached_image_slots = 0;
   window->cached_image_bytes = 0;
   clear_cached_large_image(window);
   window->large_image_candidate_id = 0;
@@ -1170,6 +1183,13 @@ static CGImageRef find_cached_cgimage(WoxDarwinWindow *window, uint64_t image_id
   return NULL;
 }
 
+// A single atlas can cycle through more than 32 tiles every frame, evicting
+// even frequently drawn images. Let two small tiles share the quota of one
+// ordinary image without increasing the byte budget or full-image limit.
+static int32_t cached_image_slot_cost(CGRect source_pixels, uint64_t byte_size) {
+  return !CGRectIsEmpty(source_pixels) && byte_size <= 4096 ? 1 : 2;
+}
+
 static void evict_oldest_cached_cgimage(WoxDarwinWindow *window) {
   if (window->cached_image_count <= 0) {
     return;
@@ -1181,6 +1201,7 @@ static void evict_oldest_cached_cgimage(WoxDarwinWindow *window) {
     }
   }
   window->cached_image_bytes -= window->cached_images[oldest].byte_size;
+  window->cached_image_slots -= cached_image_slot_cost(window->cached_images[oldest].source_pixels, window->cached_images[oldest].byte_size);
   release_cached_cgimage(&window->cached_images[oldest]);
   window->cached_images[oldest] = window->cached_images[window->cached_image_count - 1];
   window->cached_image_count--;
@@ -1191,12 +1212,13 @@ static bool cache_cgimage(WoxDarwinWindow *window, uint64_t image_id, CGRect sou
   if (window == NULL || image_id == 0 || image == NULL || byte_size == 0 || byte_size > wox_cached_image_max_entry_bytes) {
     return false;
   }
+  int32_t slots = cached_image_slot_cost(source_pixels, byte_size);
   while (window->cached_image_count > 0 &&
-         (window->cached_image_count >= (int32_t)wox_cached_image_max_count ||
+         (window->cached_image_slots + slots > wox_cached_image_slots ||
           window->cached_image_bytes + byte_size > wox_cached_image_max_bytes)) {
     evict_oldest_cached_cgimage(window);
   }
-  if (window->cached_image_count >= (int32_t)wox_cached_image_max_count ||
+  if (window->cached_image_count >= wox_cached_image_slots ||
       window->cached_image_bytes + byte_size > wox_cached_image_max_bytes) {
     return false;
   }
@@ -1208,6 +1230,7 @@ static bool cache_cgimage(WoxDarwinWindow *window, uint64_t image_id, CGRect sou
       .image = image,
   };
   window->cached_image_bytes += byte_size;
+  window->cached_image_slots += slots;
   return true;
 }
 
@@ -1316,6 +1339,21 @@ CGFloat wox_darwin_conceal_window(NSWindow *window) {
   return alpha;
 }
 
+static void release_short_line(WoxShortLine *slot) {
+  if (slot->line == NULL) return;
+  [slot->text release];
+  [slot->font release];
+  CFRelease(slot->line);
+  *slot = (WoxShortLine){0};
+}
+
+// Drop the text along with the window's other frame resources on hide.
+static void clear_short_lines(WoxDarwinWindow *window) {
+  for (size_t i = 0; i < kShortLineSlots; i++) {
+    release_short_line(&window->short_lines[i]);
+  }
+}
+
 // release_presented_surfaces drops WindowServer's mapping before the window leaves
 // the screen. orderOut or close while an IOSurface is still layer.contents pins
 // those display-sized buffers for the rest of the window's server lifetime, and
@@ -1334,6 +1372,7 @@ static void release_presented_surfaces(WoxDarwinWindow *window) {
   }
   wox_darwin_release_blur_workspace(&window->blur_workspace);
   clear_cached_images(window);
+  clear_short_lines(window);
   [CATransaction commit];
   [CATransaction flush];
 }
@@ -5215,6 +5254,32 @@ int32_t wox_darwin_window_floating_material(WoxDarwinWindow *window, float x, fl
   return 0;
 }
 
+// Use a bounded, per-window cache for labels repeated across query snapshots.
+// Always resolve the font first so a fallback or font change gets a fresh layout.
+static CTLineRef create_draw_line(WoxDarwinWindow *window, NSString *string, NSFont *font, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  uint32_t rgba = ((uint32_t)red << 24) | ((uint32_t)green << 16) | ((uint32_t)blue << 8) | alpha;
+  WoxShortLine *slot = NULL;
+  if (string.length <= 128) {
+    slot = &window->short_lines[string.hash % kShortLineSlots];
+    if (slot->line != NULL && slot->color == rgba && [slot->font isEqual:font] && [slot->text isEqualToString:string]) {
+      return (CTLineRef)CFRetain(slot->line);
+    }
+  }
+  NSColor *color = [NSColor colorWithSRGBRed:red / 255.0 green:green / 255.0 blue:blue / 255.0 alpha:alpha / 255.0];
+  NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+      font, (id)kCTFontAttributeName,
+      (id)color.CGColor, (id)kCTForegroundColorAttributeName,
+      nil];
+  NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:string attributes:attributes];
+  CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef)attributed);
+  [attributed release];
+  if (slot != NULL && line != NULL) {
+    release_short_line(slot);
+    *slot = (WoxShortLine){[string retain], [font retain], rgba, (CTLineRef)CFRetain(line)};
+  }
+  return line;
+}
+
 int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, const char *font_family, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t italic, uint8_t center_ink, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open || text == NULL) {
     return -1;
@@ -5230,13 +5295,9 @@ int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, c
     return -1;
   }
   NSFont *font = wox_font(font_family, font_size, font_weight, italic);
-  NSColor *color = [NSColor colorWithSRGBRed:red / 255.0 green:green / 255.0 blue:blue / 255.0 alpha:alpha / 255.0];
-  NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
-      font, (id)kCTFontAttributeName,
-      (id)color.CGColor, (id)kCTForegroundColorAttributeName,
-      nil];
-  NSAttributedString *attributed = [[NSAttributedString alloc] initWithString:string attributes:attributes];
-  CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef)attributed);
+  CTLineRef line = create_draw_line(window, string, font, red, green, blue, alpha);
+  [string release];
+  if (line == NULL) return -1;
   CGFloat ascent = 0.0;
   CGFloat descent = 0.0;
   CGFloat leading = 0.0;
@@ -5259,8 +5320,6 @@ int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, c
   CGContextRestoreGState(renderer->context);
 
   CFRelease(line);
-  [attributed release];
-  [string release];
   window->frame_resource_stats.text_rasterizations++;
   return 0;
 }
@@ -5571,6 +5630,7 @@ void wox_darwin_test_destroy_target(WoxDarwinWindow *window) {
   }
   wox_darwin_release_blur_workspace(&window->blur_workspace);
   clear_cached_images(window);
+  clear_short_lines(window);
   free(window);
 }
 

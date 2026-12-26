@@ -267,3 +267,62 @@ func TestDarwinResizeSupersedesEditWaitingForRenderer(t *testing.T) {
 		t.Fatalf("resize did not supersede the pending edit: coalesced=%d", got.CoalescedFrameCount)
 	}
 }
+
+func TestDarwinDisplayListReuseAfterEncoding(t *testing.T) {
+	w := &platformWindow{}
+	first := w.acquireDisplayList()
+	first.frameID = 7
+	first.SetNativeDamage(Rect{Width: 15, Height: 30})
+	first.appendRecordedCommand(displayCommand{kind: displayCommandDrawText, text: "old frame", image: &Image{}, points: []Point{{X: 1}}})
+	slot := &first.commands[0]
+	inFlight := w.acquireDisplayList()
+	if inFlight == first || first.frameID != 7 || slot.text != "old frame" {
+		t.Fatal("an in-flight frame was reused")
+	}
+	w.recycleDisplayList(first)
+	if slot.text != "" || slot.image != nil || slot.points != nil {
+		t.Fatal("spare list retained command references")
+	}
+	next := w.acquireDisplayList()
+	if next != first || next.frameID != 0 || next.textDraws != 0 || len(next.commands) != 0 || next.NativeDamage() != (Rect{}) {
+		t.Fatal("completed list was not reset for the next frame")
+	}
+	next.appendRecordedCommand(displayCommand{kind: displayCommandDrawText, text: "new frame"})
+	if &next.commands[0] != slot {
+		t.Fatal("command storage was reallocated")
+	}
+}
+
+func TestDarwinDisplayListRetentionLimit(t *testing.T) {
+	w := &platformWindow{}
+	list := w.acquireDisplayList()
+	list.commands = make([]displayCommand, maxRetainedDisplayListCommands+1)
+	w.recycleDisplayList(list)
+	list = w.acquireDisplayList()
+	if cap(list.commands) != 0 {
+		t.Fatal("oversized command storage survived recycling")
+	}
+	w.renderStop = make(chan struct{})
+	w.stopRenderWorkerLocked()
+	w.recycleDisplayList(list)
+	if w.spareDisplayList != nil {
+		t.Fatal("a late frame refilled the stopped renderer")
+	}
+}
+
+func TestDarwinHiddenFramesDiscarded(t *testing.T) {
+	w := &platformWindow{}
+	late := w.acquireDisplayList()
+	w.recycleDisplayList(w.acquireDisplayList())
+	w.queueFrame(&darwinRenderFrame{displayList: &DisplayList{frameID: 9}})
+	w.discardHiddenFrames()
+	w.recycleDisplayList(late)
+	if w.pendingFrame != nil || w.spareDisplayList != nil || w.acceptDisplayList {
+		t.Fatal("hidden renderer retained frame storage")
+	}
+	next := w.acquireDisplayList()
+	w.recycleDisplayList(next)
+	if w.spareDisplayList != next {
+		t.Fatal("renderer did not resume recycling on redraw")
+	}
+}
