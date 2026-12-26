@@ -2,6 +2,9 @@ package engine
 
 import (
 	"context"
+	"math"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -530,7 +533,7 @@ func TestSoulverSyntaxCorpus(t *testing.T) {
 		{"2sin(π/6)", "1"},
 		{"week number on March 12", "11"},
 		{"2/3 of 500", "333.3333333333333333"},
-		{"5 root of 2", "1.1486983549970351"},
+		{"5 root of 2 to 12 dp", "1.148698354997"},
 		{"$5,000 after 10 years at 5%", "$8,144.47"},
 		{"monthly repayment on $10,000 for 6 years at 6%", "$165.73"},
 		{"10am France to Japan", "17:00 (2026-09-08)"},
@@ -665,7 +668,7 @@ func TestSoulverSyntaxCorpus(t *testing.T) {
 		{"days since December 1", "281 days"},
 		{"days in March 12 to 31 December", "294 days"},
 		{"1e3", "1,000"},
-		{"3e5.5", "948,683.298050514"},
+		{"3e5.5 to 8 dp", "948,683.29805051"},
 		{"9.875%", "9.875%"},
 		{"500 / 40", "12.5"},
 		{"February 29", "2028-02-29"},
@@ -718,6 +721,41 @@ func TestSoulverSyntaxCorpus(t *testing.T) {
 			got := c.Format(r, FormatOptions{ThousandsSeparator: ",", DecimalSeparator: "."}).Formatted
 			if got != tc.formatted {
 				t.Fatalf("got %q, want %q (raw %q)", got, tc.formatted, c.Format(r, FormatOptions{}).Raw)
+			}
+		})
+	}
+}
+
+// Fractional powers use math.Pow, whose last bits can vary by architecture.
+// Compare against independently rounded references while checking grouping exactly.
+func TestSoulverApproximatePowers(t *testing.T) {
+	c, env := fixture()
+	for _, tc := range []struct {
+		input   string
+		want    float64
+		integer string
+	}{
+		{"5 root of 2", 1.1486983549970350068, "1"},
+		{"3e5.5", 948683.2980505137996, "948,683"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: ".", ThousandsSeparator: ","})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p := c.Format(r, FormatOptions{ThousandsSeparator: ",", DecimalSeparator: "."})
+			got, err := strconv.ParseFloat(p.Raw, 64)
+			ulp := math.Nextafter(tc.want, math.Inf(1)) - tc.want
+			if err != nil || math.IsNaN(got) || math.Abs(got-tc.want) > 2*ulp {
+				t.Fatalf("raw %q, want %g within 2 ULP", p.Raw, tc.want)
+			}
+			_, fraction, _ := strings.Cut(p.Raw, ".")
+			if want := tc.integer + "." + fraction; p.Formatted != want {
+				t.Fatalf("formatted %q, want %q", p.Formatted, want)
 			}
 		})
 	}
