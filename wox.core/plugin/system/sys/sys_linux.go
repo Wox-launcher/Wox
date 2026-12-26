@@ -3,10 +3,15 @@
 package sys
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
+	"sync"
+	"time"
 	"wox/util"
 	"wox/util/shell"
+
+	"github.com/godbus/dbus/v5"
 )
 
 func isVolumeCommandAvailable() bool {
@@ -35,6 +40,41 @@ func isSleepCommandAvailable() bool {
 
 func runSleepCommand() (*exec.Cmd, error) {
 	return shell.Run("systemctl", "suspend")
+}
+
+type hibernatePermission string
+
+const (
+	hibernateAllowed   hibernatePermission = "yes"
+	hibernateNeedsAuth hibernatePermission = "challenge"
+)
+
+// Query logind once during command discovery, never on every keystroke.
+// Kernel sleep states and swap alone cannot establish policy or user access.
+var isHibernateCommandAvailable = sync.OnceValue(func() bool {
+	if !commandExists("systemctl") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	manager := conn.Object("org.freedesktop.login1", "/org/freedesktop/login1")
+	return canHibernate(ctx, manager)
+})
+
+// systemctl can request authentication through the desktop's polkit agent.
+func canHibernate(ctx context.Context, manager dbus.BusObject) bool {
+	var permission hibernatePermission
+	err := manager.CallWithContext(ctx, "org.freedesktop.login1.Manager.CanHibernate", 0).Store(&permission)
+	return err == nil && (permission == hibernateAllowed || permission == hibernateNeedsAuth)
+}
+
+func runHibernateCommand() (*exec.Cmd, error) {
+	return shell.Run("systemctl", "hibernate")
 }
 
 func isSleepDisplaysCommandAvailable() bool {

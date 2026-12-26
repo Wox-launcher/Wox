@@ -51,8 +51,7 @@ func Test002RaycastImport(t *testing.T) {
 			}
 			activateOnboarding(t, ctx, client, "onboarding-next")
 		}
-		waitOnboardingSetting(t, ctx, "OnboardingFinished", "true")
-		smoke.ShowLauncher(t, ctx, client)
+		waitForOnboardingHandoff(t, ctx, client)
 		// Trigger routing requires the delimiter; the bare keyword is a global search.
 		snapshot := smoke.ReplaceLauncherQuery(t, ctx, client, raycastSmokeKeyword+" ")
 		if !smoke.HasLauncherResultLabel(snapshot, raycastSmokeTitle) {

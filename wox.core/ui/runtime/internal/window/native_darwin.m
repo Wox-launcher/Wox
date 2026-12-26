@@ -234,6 +234,9 @@ struct WoxDarwinRenderer {
   NSMutableArray *render_surfaces;
   WoxDarwinSurface *frame_surface;
   WoxDarwinSurface *front_surface;
+  uint64_t surface_busy_since_ns;
+  atomic_bool bitmap_pending;
+  bool last_submission_bitmap;
   CGContextRef context;
   CGSize viewport_size;
   float scale;
@@ -1091,6 +1094,7 @@ static WoxDarwinRenderer *create_renderer(CALayer *layer) {
     return NULL;
   }
   renderer->layer = layer;
+  atomic_init(&renderer->bitmap_pending, false);
   renderer->render_surfaces = [[NSMutableArray alloc] init];
   renderer->content_layer = [[CALayer alloc] init];
   renderer->content_layer.opaque = NO;
@@ -1119,6 +1123,8 @@ static void unpresent_surface(WoxDarwinRenderer *renderer) {
 // Hide and close own both the presentation and the render pool.
 static void clear_renderer_surfaces(WoxDarwinRenderer *renderer) {
   unpresent_surface(renderer);
+  renderer->surface_busy_since_ns = 0;
+  renderer->last_submission_bitmap = false;
   [renderer->render_surfaces removeAllObjects];
 }
 
@@ -1394,13 +1400,17 @@ void wox_darwin_window_hide_and_release_surfaces(WoxDarwinWindow *window) {
 // acquire_render_surface returns a retained backing store no longer owned by Core Animation.
 static WoxDarwinSurface *acquire_render_surface(WoxDarwinRenderer *renderer, NSUInteger width, NSUInteger height) {
   NSUInteger matching_count = 0;
+  bool compositor_busy = false;
   for (NSUInteger i = 0; i < renderer->render_surfaces.count;) {
     WoxDarwinSurface *surface = renderer->render_surfaces[i];
     if (surface->width == width && surface->height == height) {
       matching_count++;
-      if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) == 0 &&
-          !IOSurfaceIsInUse(surface->io_surface)) {
-        return [surface retain];
+      if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) == 0) {
+        if (!IOSurfaceIsInUse(surface->io_surface)) {
+          renderer->surface_busy_since_ns = 0;
+          return [surface retain];
+        }
+        compositor_busy = true;
       }
     } else if (atomic_load_explicit(&surface->presentation_references, memory_order_relaxed) == 0 &&
                !IOSurfaceIsInUse(surface->io_surface)) {
@@ -1413,8 +1423,14 @@ static WoxDarwinSurface *acquire_render_surface(WoxDarwinRenderer *renderer, NSU
   // Triple buffering absorbs compositor stalls while keeping the visible backing store bounded.
   if (matching_count >= 3) {
     renderer->diagnostic_recovery_pending = true;
+    if (!compositor_busy) {
+      renderer->surface_busy_since_ns = 0;
+    } else if (renderer->surface_busy_since_ns == 0) {
+      renderer->surface_busy_since_ns = wox_darwin_monotonic_ns();
+    }
     return nil;
   }
+  renderer->surface_busy_since_ns = 0;
   WoxDarwinSurface *surface = [[WoxDarwinSurface alloc] initWithWidth:width height:height];
   if (surface != nil) {
     [renderer->render_surfaces addObject:surface];
@@ -1447,11 +1463,11 @@ static void report_presentation_diagnostic(WoxDarwinWindow *window, WoxDarwinRen
 static void clear_overlay_through(WoxDarwinRenderer *overlay, uint64_t sequence) {
   if (sequence == 0 || sequence < overlay->presented_sequence) return;
   overlay->presented_sequence = sequence;
-  if (overlay->front_surface != nil) unpresent_surface(overlay);
+  if (overlay->front_surface != nil || overlay->content_layer.contents != nil) unpresent_surface(overlay);
 }
 
 // present_render_surface joins resize frames to the caller's transaction and owns ordinary frame transactions.
-static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional, uint64_t clear_overlay) {
+static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, CGImageRef bitmap, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional, uint64_t clear_overlay) {
   wox_darwin_note_main_phase("present_surface");
   uint8_t rejected_event = 0;
   if (window->closed || !window->visible) {
@@ -1464,22 +1480,19 @@ static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *r
     rejected_event = WOX_RENDER_DIAGNOSTIC_STALE_SEQUENCE;
   }
   if (rejected_event != 0) {
-    atomic_fetch_sub_explicit(&surface->presentation_references, 1, memory_order_relaxed);
+    if (surface != nil) atomic_fetch_sub_explicit(&surface->presentation_references, 1, memory_order_relaxed);
     // A queued surface retains itself, but its renderer may already have been destroyed.
     if (renderer != window->renderer && renderer != window->overlay_renderer) return;
+    if (bitmap != NULL) atomic_store(&renderer->bitmap_pending, false);
     renderer->diagnostic_recovery_pending = true;
     report_presentation_diagnostic(window, renderer, frame_id, rejected_event, sequence, generation);
     return;
   }
 
-  if (renderer->front_surface == surface) {
-    atomic_fetch_sub_explicit(&surface->presentation_references, 1, memory_order_relaxed);
-  } else {
-    if (renderer->front_surface != nil) {
-      atomic_fetch_sub_explicit(&renderer->front_surface->presentation_references, 1, memory_order_relaxed);
-    }
-    renderer->front_surface = surface;
+  if (renderer->front_surface != nil) {
+    atomic_fetch_sub_explicit(&renderer->front_surface->presentation_references, 1, memory_order_relaxed);
   }
+  renderer->front_surface = surface;
   renderer->presented_sequence = sequence;
   if (!transactional) {
     [CATransaction begin];
@@ -1488,7 +1501,8 @@ static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *r
   clear_overlay_through(window->overlay_renderer, clear_overlay);
   renderer->content_layer.frame = renderer->layer.bounds;
   renderer->content_layer.contentsScale = renderer->layer.contentsScale;
-  renderer->content_layer.contents = (__bridge id)surface->io_surface;
+  renderer->content_layer.contents = bitmap != NULL ? (__bridge id)bitmap : (__bridge id)surface->io_surface;
+  if (bitmap != NULL) atomic_store(&renderer->bitmap_pending, false);
   if (!transactional) {
     [CATransaction commit];
   }
@@ -1508,7 +1522,7 @@ static void destroy_renderer(WoxDarwinRenderer *renderer) {
       CGContextRestoreGState(renderer->context);
     }
     CGContextRelease(renderer->context);
-    IOSurfaceUnlock(renderer->frame_surface->io_surface, 0, NULL);
+    if (renderer->frame_surface != nil) IOSurfaceUnlock(renderer->frame_surface->io_surface, 0, NULL);
     [renderer->frame_surface release];
     renderer->frame_surface = nil;
   }
@@ -5002,30 +5016,38 @@ static int32_t begin_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRen
   }
   WoxDarwinSurface *surface = acquire_render_surface(renderer, pixel_width, pixel_height);
   if (surface == nil) {
-    return WOX_DARWIN_FRAME_SURFACE_BUSY;
-  }
-  if (IOSurfaceLock(surface->io_surface, 0, NULL) != kIOReturnSuccess) {
+    // WindowServer can keep every previous buffer in use until the layer changes.
+    // After the initial retries, submit one independent bitmap without writing
+    // to those buffers or growing the pool. Keep backpressure on queued frames.
+    const uint64_t bitmap_delay_ns = 32ULL * 1000000ULL;
+    if (renderer->surface_busy_since_ns == 0 ||
+        wox_darwin_monotonic_ns() - renderer->surface_busy_since_ns < bitmap_delay_ns ||
+        atomic_load(&renderer->bitmap_pending)) {
+      return WOX_DARWIN_FRAME_SURFACE_BUSY;
+    }
+    renderer->surface_busy_since_ns = 0;
+  } else if (IOSurfaceLock(surface->io_surface, 0, NULL) != kIOReturnSuccess) {
     [surface release];
     return -1;
   }
 
   CGColorSpaceRef color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
   if (color_space == NULL) {
-    IOSurfaceUnlock(surface->io_surface, 0, NULL);
+    if (surface != nil) IOSurfaceUnlock(surface->io_surface, 0, NULL);
     [surface release];
     return -1;
   }
   CGContextRef context = CGBitmapContextCreate(
-      IOSurfaceGetBaseAddress(surface->io_surface),
+      surface != nil ? IOSurfaceGetBaseAddress(surface->io_surface) : NULL,
       pixel_width,
       pixel_height,
       8,
-      IOSurfaceGetBytesPerRow(surface->io_surface),
+      surface != nil ? IOSurfaceGetBytesPerRow(surface->io_surface) : pixel_width * 4,
       color_space,
       kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
   CGColorSpaceRelease(color_space);
   if (context == NULL) {
-    IOSurfaceUnlock(surface->io_surface, 0, NULL);
+    if (surface != nil) IOSurfaceUnlock(surface->io_surface, 0, NULL);
     [surface release];
     return -1;
   }
@@ -5036,7 +5058,7 @@ static int32_t begin_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRen
   bool requested_full = damage_width <= 0.0f || damage_height <= 0.0f;
   CGRect requested_damage = CGRectMake(damage_x, damage_y, fmaxf(0.0f, damage_width), fmaxf(0.0f, damage_height));
   CGRect effective_damage = requested_damage;
-  bool effective_full = requested_full || surface->content_sequence == 0 || surface->content_sequence >= frame_sequence || frame_sequence - surface->content_sequence > 64;
+  bool effective_full = requested_full || surface == nil || surface->content_sequence == 0 || surface->content_sequence >= frame_sequence || frame_sequence - surface->content_sequence > 64;
   if (!effective_full) {
     for (uint64_t sequence = surface->content_sequence + 1; sequence < frame_sequence; sequence++) {
       const WoxDarwinDamageRecord record = renderer->damage_history[sequence % 64];
@@ -5512,30 +5534,40 @@ static int32_t finish_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRe
     renderer->damage_clip_active = false;
   }
   CGContextFlush(renderer->context);
+  WoxDarwinSurface *surface = renderer->frame_surface;
+  CGImageRef bitmap = surface == nil ? CGBitmapContextCreateImage(renderer->context) : NULL;
   CGContextRelease(renderer->context);
   renderer->context = NULL;
-  WoxDarwinSurface *surface = renderer->frame_surface;
-  IOSurfaceUnlock(surface->io_surface, 0, NULL);
+  if (surface != nil) IOSurfaceUnlock(surface->io_surface, 0, NULL);
   renderer->frame_surface = nil;
   renderer->frame_open = false;
+  if (surface == nil && bitmap == NULL) return WOX_DARWIN_FRAME_SURFACE_BUSY;
 
   uint64_t sequence = renderer->frame_sequence;
   uint64_t frame_id = renderer->frame_id;
   renderer->submission_sequence = sequence;
+  renderer->last_submission_bitmap = bitmap != NULL;
   renderer->damage_history[sequence % 64].sequence = sequence;
   renderer->damage_history[sequence % 64].damage = renderer->frame_requested_damage;
   renderer->damage_history[sequence % 64].full = renderer->frame_requested_full;
-  surface->content_sequence = sequence;
   uint64_t generation = renderer->frame_generation;
-  atomic_fetch_add_explicit(&surface->presentation_references, 1, memory_order_relaxed);
-  if ([NSThread isMainThread]) {
-    present_render_surface(window, renderer, surface, frame_id, sequence, generation, transactional != 0, clear_overlay);
+  if (surface != nil) {
+    surface->content_sequence = sequence;
+    atomic_fetch_add_explicit(&surface->presentation_references, 1, memory_order_relaxed);
   } else {
-    WoxDarwinSurface *present_surface = [surface retain];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      present_render_surface(window, renderer, present_surface, frame_id, sequence, generation, false, clear_overlay);
-      [present_surface release];
-    });
+    atomic_store(&renderer->bitmap_pending, true);
+  }
+  // The copied block retains the Objective-C surface. Transfer the CGImage's
+  // create reference to the same block, including rejected presentations.
+  bool synchronous = [NSThread isMainThread];
+  dispatch_block_t present = ^{
+    present_render_surface(window, renderer, surface, bitmap, frame_id, sequence, generation, synchronous && transactional != 0, clear_overlay);
+    if (bitmap != NULL) CGImageRelease(bitmap);
+  };
+  if (synchronous) {
+    present();
+  } else {
+    dispatch_async(dispatch_get_main_queue(), present);
   }
   [surface release];
   return 0;
@@ -5571,8 +5603,10 @@ int32_t wox_darwin_window_begin_embedded_surface_overlay(WoxDarwinWindow *window
 
 // An empty overlay needs no transparent replacement frame or full-size allocation.
 static uint64_t overlay_clear_sequence(WoxDarwinWindow *window) {
-  if (window->embedded_surface_overlay_active || window->overlay_renderer->render_surfaces.count == 0) return 0;
-  return window->overlay_renderer->submission_sequence;
+  WoxDarwinRenderer *overlay = window->overlay_renderer;
+  // A bitmap can outlive all IOSurfaces in a trimmed overlay pool.
+  if (window->embedded_surface_overlay_active || (!overlay->last_submission_bitmap && overlay->render_surfaces.count == 0)) return 0;
+  return overlay->submission_sequence;
 }
 
 int32_t wox_darwin_window_end_frame(WoxDarwinWindow *window, int32_t transactional) {

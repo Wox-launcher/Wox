@@ -531,6 +531,7 @@ type App struct {
 	requestedWindowBounds woxui.Rect
 
 	visible             bool
+	showEpoch           woxui.FocusEpoch
 	blurredSinceShow    bool
 	cancelIdleImageTrim context.CancelFunc
 	show                showAppParams
@@ -1000,10 +1001,13 @@ func (a *App) showWindow(params showAppParams) error {
 			a.wakeMetrics.begin(started, launcher.Window().FrameSequence())
 		}
 		a.prepareEmbeddedHolidayDecorationBeforeShow()
-		if _, showErr = launcher.Show(); showErr != nil {
+		epoch, err := launcher.Show()
+		if err != nil {
+			showErr = err
 			a.wakeMetrics.cancel(started)
 			return
 		}
+		a.showEpoch = epoch
 		a.noteTutorialLauncherShown(source, a.querySession.query.QueryText)
 		// Native input can run as soon as this UI turn returns.
 		a.restoreQueryFocusAfterShow()

@@ -11,6 +11,7 @@ import "C"
 import (
 	"fmt"
 	"os/exec"
+	"sync"
 	"unsafe"
 	"wox/util/shell"
 
@@ -24,6 +25,9 @@ var (
 	procSendMessageW        = user32Sys.NewProc("SendMessageW")
 	procSendMessageTimeoutW = user32Sys.NewProc("SendMessageTimeoutW")
 	procSHChangeNotify      = shell32Sys.NewProc("SHChangeNotify")
+	powrprofSys             = windows.NewLazySystemDLL("powrprof.dll")
+	procGetPwrCapabilities  = powrprofSys.NewProc("GetPwrCapabilities")
+	procSetSuspendState     = powrprofSys.NewProc("SetSuspendState")
 )
 
 func runPowerShellScript(script string) (*exec.Cmd, error) {
@@ -69,8 +73,68 @@ func isSleepCommandAvailable() bool {
 	return true
 }
 
+// rundll32 passes handles and a command line instead of the three BOOLEAN
+// parameters SetSuspendState expects. Call it directly to preserve wake events.
+func runSetSuspendState(hibernate bool) (*exec.Cmd, error) {
+	if err := procSetSuspendState.Find(); err != nil {
+		return nil, err
+	}
+	var hibernateArg uintptr
+	if hibernate {
+		hibernateArg = 1
+	}
+	ret, _, err := procSetSuspendState.Call(hibernateArg, 0, 0)
+	if byte(ret) == 0 {
+		if err != nil && err != windows.ERROR_SUCCESS {
+			return nil, fmt.Errorf("SetSuspendState failed: %w", err)
+		}
+		return nil, fmt.Errorf("SetSuspendState failed")
+	}
+	return nil, nil
+}
+
 func runSleepCommand() (*exec.Cmd, error) {
-	return shell.Run("rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0")
+	return runSetSuspendState(false)
+}
+
+// Some MinGW headers still expose HiberFileType as reserved bytes.
+// Mirror SYSTEM_POWER_CAPABILITIES through that field and leave room for
+// the full native write because GetPwrCapabilities takes no buffer size.
+type systemPowerCapabilities struct {
+	_                [6]byte
+	SystemS4         byte
+	_                byte
+	HiberFilePresent byte
+	_                [13]byte
+	HiberFileType    hiberFileType
+	_                [128]byte
+}
+
+type hiberFileType byte
+
+const (
+	hiberFileTypeUnspecified hiberFileType = 0
+	hiberFileTypeReduced     hiberFileType = 1
+	hiberFileTypeFull        hiberFileType = 2
+)
+
+// A reduced file only supports Fast Startup. Older kernels leave the type unset.
+func (c *systemPowerCapabilities) supportsHibernate() bool {
+	return c.SystemS4 != 0 && c.HiberFilePresent != 0 &&
+		(c.HiberFileType == hiberFileTypeFull || c.HiberFileType == hiberFileTypeUnspecified)
+}
+
+var isHibernateCommandAvailable = sync.OnceValue(func() bool {
+	if err := procGetPwrCapabilities.Find(); err != nil {
+		return false
+	}
+	var capabilities systemPowerCapabilities
+	ret, _, _ := procGetPwrCapabilities.Call(uintptr(unsafe.Pointer(&capabilities)))
+	return byte(ret) != 0 && capabilities.supportsHibernate()
+})
+
+func runHibernateCommand() (*exec.Cmd, error) {
+	return runSetSuspendState(true)
 }
 
 func isSleepDisplaysCommandAvailable() bool {

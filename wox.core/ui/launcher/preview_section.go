@@ -57,8 +57,11 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 	resolved := a.remotePreview.resolvePreview(result.Preview)
 	fullBleed := launcherPreviewTitleBarVisible(snapshot)
 	hidePreviewTags := snapshot.show.HidePreviewTags
-	if resolved.PreviewType == "media" || resolved.PreviewType == "chat" || resolved.PreviewType == "shell" {
-		// Live previews own finer-grained animation and scroll boundaries.
+	// The Markdown scroller learns its extent after layout and the image zoom
+	// hint follows hover. Cache Markdown content inside the scroller, leaving
+	// these interactive layers outside the immutable section boundary.
+	switch resolved.PreviewType {
+	case "media", "chat", "shell", "markdown", "image":
 		return a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, !fullBleed, fullBleed, hidePreviewTags)
 	}
 	translations, revision := a.language.translationSnapshotWithRevision()
@@ -90,6 +93,9 @@ func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, wid
 		props.Key.TerminalFullscreen = snapshot.terminalFullscreen
 		a.preparePreviewState(&props)
 		props.Child = a.buildPreviewWithChatHeader(result, snapshot.palette, width, height, imageScale, true, fullBleed, hidePreviewTags)
+		if props.Key.FileKind == filePreviewMarkdown || props.Key.FileKind == filePreviewImage {
+			return props.Child
+		}
 	}
 	return woxwidget.Boundary[previewSectionProps]{Key: "launcher-preview-section", Label: "preview", Props: props, Build: buildPreviewSectionChild}
 }

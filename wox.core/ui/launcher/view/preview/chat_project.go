@@ -146,6 +146,7 @@ func ChatProjectDialog(p ChatProjectDialogProps) woxwidget.Widget {
 		}),
 		woxcomponent.WoxButton(woxcomponent.ButtonProps{
 			ID: "chat-project-add-directory", Label: p.AddLabel, Icon: p.Icon, Width: s(120), Height: s(32), Theme: p.Theme, Disabled: p.Busy, OnTap: p.OnAdd,
+			Padding: woxwidget.Insets{Left: s(8), Right: s(8)},
 		}),
 	}})
 	if p.Error != "" {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"wox/i18n"
 	"wox/internal/rpc"
@@ -57,7 +58,7 @@ func (a *App) managementPeer() (selfexec.Task, *rpc.Peer) {
 // openManagementWindow routes subsequent opens to the active helper. Never wait for a
 // previous process to flush callbacks while holding the launcher's native event loop.
 func (a *App) openManagementWindow(task selfexec.Task, route settingWindowContext) error {
-	if previous, _ := a.managementPeer(); previous != "" && previous != task {
+	if previous, _ := a.managementPeer(); previous != "" && previous != task && route.Source != automationSettingsSource {
 		util.Go(a.lifecycleCtx, "switch management windows", func() {
 			if err := a.startManagementWindow(task, route); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("open %s: %v", task, err))
@@ -121,6 +122,12 @@ func (a *App) startManagementWindow(task selfexec.Task, route settingWindowConte
 	}
 	if task == OnboardingHelperTask && !started {
 		return p.Notify(a.lifecycleCtx, "focus", true)
+	}
+	// Automation can immediately act on the new route, including an already open window.
+	if route.Source == automationSettingsSource {
+		ctx, cancel := context.WithTimeout(a.lifecycleCtx, 10*time.Second)
+		defer cancel()
+		return p.Call(ctx, "open", route, nil)
 	}
 	return p.Notify(a.lifecycleCtx, "open", route)
 }
@@ -213,8 +220,16 @@ func (a *App) bindManagementChild(p *rpc.Peer) {
 		if err != nil {
 			util.GetLogger().Error(ctx, fmt.Sprintf("open %s: %v", a.helper.task, err))
 			p.Close()
-		} else {
-			firstOpen.Do(func() { close(ready) })
+			return nil, err
+		}
+		firstOpen.Do(func() { close(ready) })
+		if route.Source == automationSettingsSource {
+			// A reused host can still expose the previous route until the next frame.
+			generation := a.AutomationSnapshot().Tree.Generation
+			if err := a.RequestAutomationFrame(); err != nil {
+				return nil, err
+			}
+			_, err = a.WaitForAutomationChange(ctx, generation)
 		}
 		return nil, err
 	})

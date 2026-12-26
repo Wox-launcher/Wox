@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"time"
 
@@ -31,6 +32,7 @@ const (
 )
 
 const automationOverlayInstancePrefix = "overlay."
+const automationSettingsSource = "automation"
 
 func (a *App) automationSurface() (*woxwidget.Host, *woxui.Window, automationSurfaceKind) {
 	var pluginFocus bool
@@ -293,6 +295,18 @@ func (a *App) ResetAutomationState() error {
 	if a.window == nil || a.windows == nil {
 		return errors.New("launcher automation state is not initialized")
 	}
+	// The local window manager cannot close a helper. Let it flush pending saves
+	// and release focus before the next case can send input to the launcher.
+	if _, peer := a.managementPeer(); peer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := peer.Call(ctx, "close", true, nil); err != nil && !errors.Is(err, io.ErrClosedPipe) {
+			return err
+		}
+		if err := a.management.process.WaitForExit(ctx, peer); err != nil {
+			return err
+		}
+	}
 	var resetErr error
 	if err := woxui.Call(func() {
 		a.automationFocusInstance = ""
@@ -526,14 +540,8 @@ func (a *App) OpenAutomationSettings(path string) error {
 	if a.window == nil {
 		return errors.New("launcher window is not initialized")
 	}
-	var actionErr error
-	err := woxui.Call(func() {
-		actionErr = a.openSettings(settingWindowContext{Path: path, Source: "automation"})
-	})
-	if err != nil {
-		return err
-	}
-	return actionErr
+	// The helper calls back into Core while opening. Keep the parent UI thread free.
+	return a.openSettings(settingWindowContext{Path: path, Source: automationSettingsSource})
 }
 
 // HideAutomationWindow closes the launcher through its normal product path.

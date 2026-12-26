@@ -192,9 +192,16 @@ func WoxButton(props ButtonProps) woxwidget.Widget {
 		if props.IconOpacity != nil {
 			icon = woxwidget.Opacity{Value: *props.IconOpacity, Child: icon}
 		}
+		// Cap the label after reserving the icon. Keep shrink wrapping so short
+		// labels and their icons are still centered together.
+		if props.Width > 0 && !props.IntrinsicWidth {
+			caption := label
+			caption.Width = max(0, props.Width-padding.Left-padding.Right-accessoryWidth)
+			child = caption
+		}
 		child = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: iconGap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
 			icon,
-			label,
+			child,
 		}}
 	}
 	if props.TrailingIcon != nil {

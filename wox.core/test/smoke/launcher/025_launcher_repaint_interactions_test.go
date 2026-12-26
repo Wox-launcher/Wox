@@ -24,8 +24,13 @@ func Test025LauncherRepaintInteractions(t *testing.T) {
 	}
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		smoke.ShowLauncher(t, ctx, client)
-		smoke.SetLauncherQueryAndWaitComplete(t, ctx, client, "> "+actionPanelShellCommand)
+		// A live Shell grid repaints independently of filtering. Keep a static
+		// preview behind the panel so every damaged frame belongs to this interaction.
+		smoke.SetLauncherQueryAndWaitComplete(t, ctx, client, "wox-smoke preview-scope ")
 		snapshot := smoke.OpenResultActionPanel(t, ctx, client)
+		if len(actionPanelResultNodes(snapshot)) == 0 {
+			t.Fatal("expected result actions before filtering")
+		}
 		// Clear any desktop or prior-case pointer inside the window so shrinking the
 		// action panel cannot trigger unrelated hover transitions under a stray cursor.
 		if err := client.LeavePointer(ctx); err != nil {
