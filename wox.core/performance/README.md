@@ -3,10 +3,17 @@
 Start with the symptom. Each entry records what changed, what the measurements support and what to try next.
 The numbers describe particular workloads. The [UI smoke baselines](../test/smoke/perf/README.md) have their own calibration process.
 
+For a full macOS comparison use the [same-machine replay](macos/README.md).
+Give each physical machine a stable public alias. Record hardware, OS build,
+display configuration and power source. Only compare runs from the same machine,
+profile snapshot and workload. An older entry without a machine label can
+explain a decision but cannot serve as a numerical baseline for a new run.
+
 ## Investigations
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-26 | [End-to-end comparison on MBP-M3Max-01](2026-12-26-macos-end-to-end.md) | Compare the pre-helper and current revisions on the same Mac. Wakes, searches and post-close memory improved. Settings took longer to open. Keep background CPU and frame drops visible in the baseline. |
 | 2026-12-26 | [macOS input to first result frame](2026-12-26-macos-input-submission.md) | Time native submission separately from UI polling. Skip unchanged completion redraws and reduce the time large rounded paths hold the renderer. |
 | 2026-12-26 | [Repeated WASM starts on homepage return](2026-12-26-macos-widget-reentry.md) | A canceled refresh left the same cards overdue. Keep fully authorized batches alive and defer automatic opens during rapid input. |
 | 2026-12-26 | [macOS search response and homepage actions](2026-12-26-macos-search-actions.md) | Skip empty action batches and share homepage membership per execution. Continuous input used less CPU and allocated less. The homepage return workload also exposed repeated WASM starts. |
@@ -42,7 +49,7 @@ Copy the sections that apply. A small experiment can fit in a few lines.
 # Symptom and platform
 
 **Decision** — What did we keep, revert or leave unresolved, and why?
-**Setup** — Date, revision and local changes, OS/architecture, build, profiler, process scope and relevant data/cache state.
+**Setup** — Date, machine alias, model, CPU, RAM, OS build and architecture, displays, power, revision and local changes, build, profiler, process scope and relevant data/cache state.
 **Reproduce** — Command or steps, warm-up, input order, repetitions and exact sampling points.
 **Evidence** — Before → after with units, sample count and variation. Define the timing endpoints or memory counter.
 **Tradeoffs** — Include contrary runs, failed approaches, correctness checks and any unmeasured costs.
