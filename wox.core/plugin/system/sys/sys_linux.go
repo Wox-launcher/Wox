@@ -3,14 +3,15 @@
 package sys
 
 import (
+	"context"
 	"fmt"
-	"os"
 	"os/exec"
-	"slices"
-	"strings"
 	"sync"
+	"time"
 	"wox/util"
 	"wox/util/shell"
+
+	"github.com/godbus/dbus/v5"
 )
 
 func isVolumeCommandAvailable() bool {
@@ -41,56 +42,35 @@ func runSleepCommand() (*exec.Cmd, error) {
 	return shell.Run("systemctl", "suspend")
 }
 
-var (
-	hibernateAvailableOnce sync.Once
-	hibernateAvailable     bool
+type hibernatePermission string
+
+const (
+	hibernateAllowed   hibernatePermission = "yes"
+	hibernateNeedsAuth hibernatePermission = "challenge"
 )
 
-// isHibernateCommandAvailable reports whether the kernel advertises the
-// "disk" (hibernate) sleep state, a usable (non-zram) swap area exists, and
-// systemctl can request it. Cached for the Wox run, matching the
-// commandExists cache. This remains a heuristic: logind still validates
-// swap/resume details when the hibernate job runs, so a swapfile without
-// resume configuration can still fail at execution time.
-func isHibernateCommandAvailable() bool {
-	hibernateAvailableOnce.Do(func() {
-		if !commandExists("systemctl") {
-			return
-		}
-		content, err := os.ReadFile("/sys/power/state")
-		if err != nil || !hibernateSupportedByKernelStates(string(content)) {
-			return
-		}
-		swaps, err := os.ReadFile("/proc/swaps")
-		hibernateAvailable = err == nil && hasHibernateSwap(string(swaps))
-	})
-	return hibernateAvailable
-}
-
-// hasHibernateSwap reports whether a /proc/swaps listing contains a usable
-// swap area. zram-only entries do not count: compressed RAM swap cannot
-// hold a hibernation image on its own.
-func hasHibernateSwap(swaps string) bool {
-	for line := range strings.SplitSeq(swaps, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		if fields[1] != "partition" && fields[1] != "file" {
-			continue
-		}
-		if strings.HasPrefix(fields[0], "/dev/zram") {
-			continue
-		}
-		return true
+// Query logind once during command discovery, never on every keystroke.
+// Kernel sleep states and swap alone cannot establish policy or user access.
+var isHibernateCommandAvailable = sync.OnceValue(func() bool {
+	if !commandExists("systemctl") {
+		return false
 	}
-	return false
-}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	manager := conn.Object("org.freedesktop.login1", "/org/freedesktop/login1")
+	return canHibernate(ctx, manager)
+})
 
-// hibernateSupportedByKernelStates reports whether a /sys/power/state listing
-// (for example "freeze mem disk") includes the disk state used for hibernation.
-func hibernateSupportedByKernelStates(states string) bool {
-	return slices.Contains(strings.Fields(states), "disk")
+// systemctl can request authentication through the desktop's polkit agent.
+func canHibernate(ctx context.Context, manager dbus.BusObject) bool {
+	var permission hibernatePermission
+	err := manager.CallWithContext(ctx, "org.freedesktop.login1.Manager.CanHibernate", 0).Store(&permission)
+	return err == nil && (permission == hibernateAllowed || permission == hibernateNeedsAuth)
 }
 
 func runHibernateCommand() (*exec.Cmd, error) {

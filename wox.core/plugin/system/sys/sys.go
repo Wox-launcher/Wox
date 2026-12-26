@@ -73,9 +73,8 @@ type SysCommand struct {
 }
 
 const (
-	sysCommandIDContextKey        = "commandId"
-	sysCommandConfirmedContextKey = "confirmed"
-	sysCommandVolumeContextKey    = "volume"
+	sysCommandIDContextKey     = "commandId"
+	sysCommandVolumeContextKey = "volume"
 )
 
 func (r *SysPlugin) GetMetadata() plugin.Metadata {
@@ -198,9 +197,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Icon:                   icons.Get(icons.SysShutdown),
 			Aliases:                []string{"shutdown", "shut down", "power off", "关机", "关闭电脑"},
 			PreventHideAfterAction: true,
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				r.handleConfirmedSystemCommand(ctx, actionContext, "shutdown_computer")
-			},
+			Action:                 r.powerCommandAction("shutdown_computer", runShutdownCommand),
 		},
 		{
 			ID:                     "restart_computer",
@@ -208,9 +205,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Icon:                   icons.Get(icons.ActionUpdate),
 			Aliases:                []string{"restart", "reboot", "重启", "重启电脑"},
 			PreventHideAfterAction: true,
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				r.handleConfirmedSystemCommand(ctx, actionContext, "restart_computer")
-			},
+			Action:                 r.powerCommandAction("restart_computer", runRestartCommand),
 		},
 		{
 			ID:                     "open_wox_settings",
@@ -325,9 +320,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS:            []string{util.PlatformWindows, util.PlatformMacOS, util.PlatformLinux},
 			IsAvailable:            isSleepCommandAvailable,
 			PreventHideAfterAction: true,
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				r.handleConfirmedSystemCommand(ctx, actionContext, "sleep")
-			},
+			Action:                 r.powerCommandAction("sleep", runSleepCommand),
 		},
 		{
 			ID:                     "hibernate",
@@ -337,9 +330,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS:            []string{util.PlatformWindows, util.PlatformLinux},
 			IsAvailable:            isHibernateCommandAvailable,
 			PreventHideAfterAction: true,
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				r.handleConfirmedSystemCommand(ctx, actionContext, "hibernate")
-			},
+			Action:                 r.powerCommandAction("hibernate", runHibernateCommand),
 		},
 		{
 			ID:          "sleep-displays",
@@ -360,9 +351,7 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS:            []string{util.PlatformWindows, util.PlatformMacOS, util.PlatformLinux},
 			IsAvailable:            isLogoutCommandAvailable,
 			PreventHideAfterAction: true,
-			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				r.handleConfirmedSystemCommand(ctx, actionContext, "log-out")
-			},
+			Action:                 r.powerCommandAction("log-out", runLogoutCommand),
 		},
 		{
 			ID:          "eject-all-disks",
@@ -1094,40 +1083,28 @@ func (r *SysPlugin) buildCommandAction(command SysCommand, contextData common.Co
 	}
 }
 
-func (r *SysPlugin) handleConfirmedSystemCommand(ctx context.Context, actionContext plugin.ActionContext, commandID string) {
-	if actionContext.ContextData[sysCommandConfirmedContextKey] == "true" {
-		r.executeConfirmedSystemCommand(ctx, commandID)
-		return
-	}
-
-	updatable := r.api.GetUpdatableResult(ctx, actionContext.ResultId)
-	if updatable == nil {
-		return
-	}
-
-	titleKey, subtitleKey := r.getSystemPowerConfirmationText(commandID)
-	updatedTitle := titleKey
-	updatedSubtitle := subtitleKey
-	updatable.Title = &updatedTitle
-	updatable.SubTitle = &updatedSubtitle
-
-	if updatable.Actions != nil {
-		actions := *updatable.Actions
-		for i := range actions {
-			if actions[i].Id != actionContext.ResultActionId {
+// powerCommandAction arms only the live result's callback. ContextData is also
+// saved for homepage and shortcut restores, so it must never authorize execution.
+func (r *SysPlugin) powerCommandAction(commandID string, run func() (*exec.Cmd, error)) func(context.Context, plugin.ActionContext) {
+	return func(ctx context.Context, actionContext plugin.ActionContext) {
+		result := r.api.GetUpdatableResult(ctx, actionContext.ResultId)
+		if result == nil || result.Actions == nil {
+			return
+		}
+		for i := range *result.Actions {
+			action := &(*result.Actions)[i]
+			if action.Id != actionContext.ResultActionId {
 				continue
 			}
-			if actions[i].ContextData == nil {
-				actions[i].ContextData = common.ContextData{}
+			title, subtitle := r.getSystemPowerConfirmationText(commandID)
+			result.Title, result.SubTitle = &title, &subtitle
+			action.Action = func(ctx context.Context, _ plugin.ActionContext) {
+				r.executeConfirmedSystemCommand(ctx, commandID, run)
 			}
-			actions[i].ContextData[sysCommandIDContextKey] = commandID
-			actions[i].ContextData[sysCommandConfirmedContextKey] = "true"
-			actions[i].PreventHideAfterAction = true
+			r.api.UpdateResult(ctx, *result)
+			return
 		}
-		updatable.Actions = &actions
 	}
-
-	r.api.UpdateResult(ctx, *updatable)
 }
 
 func (r *SysPlugin) getSystemPowerConfirmationText(commandID string) (string, string) {
@@ -1145,34 +1122,16 @@ func (r *SysPlugin) getSystemPowerConfirmationText(commandID string) (string, st
 	}
 }
 
-func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID string) {
-	var cmd *exec.Cmd
-	var err error
-
-	switch commandID {
-	case "restart_computer":
-		cmd, err = runRestartCommand()
-	case "sleep":
-		cmd, err = runSleepCommand()
-	case "hibernate":
-		cmd, err = runHibernateCommand()
-	case "log-out":
-		cmd, err = runLogoutCommand()
-	default:
-		cmd, err = runShutdownCommand()
-	}
-
+// executeConfirmedSystemCommand reports both launch errors and unsuccessful exits.
+func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID string, run func() (*exec.Cmd, error)) {
+	cmd, err := run()
 	if err != nil {
 		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 		return
 	}
 	if cmd != nil && cmd.Process != nil {
-		// Reap confirmed actions like runSystemAction does. A failed exit
-		// (for example systemctl refusing hibernate) must surface instead of
-		// leaving a zombie and failing silently; on success Wait returns
-		// after the machine resumes. Background context because the action
-		// context may be done by the time a resumed machine reports back.
+		// The action context may expire before the machine resumes.
 		util.Go(context.Background(), "reap confirmed system command", func() {
 			if waitErr := cmd.Wait(); waitErr != nil {
 				r.api.Log(context.Background(), plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(waitErr)))

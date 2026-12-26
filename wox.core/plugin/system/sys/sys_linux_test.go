@@ -2,41 +2,44 @@
 
 package sys
 
-import "testing"
+import (
+	"context"
+	"testing"
 
-// TestHibernateSupportedByKernelStates checks the /sys/power/state gate that
-// decides whether the Hibernate command is offered on Linux.
-func TestHibernateSupportedByKernelStates(t *testing.T) {
-	cases := map[string]bool{
-		"freeze mem disk":    true,
-		"disk":               true,
-		"freeze mem disk\n":  true,
-		"freeze mem\n":       false,
-		"":                   false,
-		"  freeze   mem  \n": false,
-	}
-	for states, want := range cases {
-		if got := hibernateSupportedByKernelStates(states); got != want {
-			t.Errorf("hibernateSupportedByKernelStates(%q) = %v, want %v", states, got, want)
-		}
-	}
+	"github.com/godbus/dbus/v5"
+)
+
+type stubLogind struct {
+	dbus.BusObject
+	reply dbus.Call
 }
 
-// TestHasHibernateSwap checks the /proc/swaps gate: zram-only swap cannot
-// hold a hibernation image and must not enable the Hibernate command.
-func TestHasHibernateSwap(t *testing.T) {
-	header := "Filename\tType\tSize\tUsed\tPriority\n"
-	cases := map[string]bool{
-		header: false,
-		"":     false,
-		header + "/dev/zram0\tpartition\t524288\t0\t100\n":                                  false,
-		header + "/swapfile\tfile\t1048576\t0\t-2\n":                                        true,
-		header + "/dev/sda2\tpartition\t2097148\t0\t-2\n":                                   true,
-		header + "/dev/zram0\tpartition\t524288\t0\t100\n/swapfile\tfile\t1048576\t0\t-2\n": true,
+// Only the read-only capability query is valid during command discovery.
+func (s *stubLogind) CallWithContext(_ context.Context, method string, flags dbus.Flags, args ...any) *dbus.Call {
+	if method != "org.freedesktop.login1.Manager.CanHibernate" || flags != 0 || len(args) != 0 {
+		panic("unexpected logind call: " + method)
 	}
-	for swaps, want := range cases {
-		if got := hasHibernateSwap(swaps); got != want {
-			t.Errorf("hasHibernateSwap(%q) = %v, want %v", swaps, got, want)
+	return &s.reply
+}
+
+// TestCanHibernate exercises logind replies without touching the host power state.
+func TestCanHibernate(t *testing.T) {
+	for _, tc := range []struct {
+		answer string
+		err    error
+		want   bool
+	}{
+		{"yes", nil, true},
+		{"challenge", nil, true},
+		{"no", nil, false},
+		{"na", nil, false},
+		{"inhibited", nil, false},
+		{"unknown", nil, false},
+		{"", context.DeadlineExceeded, false},
+	} {
+		manager := &stubLogind{reply: dbus.Call{Body: []any{tc.answer}, Err: tc.err}}
+		if got := canHibernate(t.Context(), manager); got != tc.want {
+			t.Errorf("CanHibernate(%q, %v) = %v, want %v", tc.answer, tc.err, got, tc.want)
 		}
 	}
 }

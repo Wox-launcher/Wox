@@ -3,7 +3,9 @@ package sys
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -193,6 +195,68 @@ func TestHibernateCommandMirrorsSleepConfirmation(t *testing.T) {
 	}
 	if title, subtitle := plugin.getSystemPowerConfirmationText("hibernate"); title != "i18n:plugin_sys_hibernate_confirm_title" || subtitle != "i18n:plugin_sys_hibernate_confirm_subtitle" {
 		t.Fatalf("hibernate confirmation text = %q, %q, want hibernate keys", title, subtitle)
+	}
+}
+
+type powerCommandTestAPI struct {
+	plugin.API
+	row plugin.QueryResult
+}
+
+// Match Core's shallow copy of actions, including their shared context data.
+func (a *powerCommandTestAPI) GetUpdatableResult(_ context.Context, id string) *plugin.UpdatableResult {
+	actions := slices.Clone(a.row.Actions)
+	return &plugin.UpdatableResult{Id: id, Actions: &actions}
+}
+
+func (a *powerCommandTestAPI) UpdateResult(_ context.Context, result plugin.UpdatableResult) bool {
+	a.row.Title = *result.Title
+	a.row.Actions = *result.Actions
+	return true
+}
+
+// TestPowerCommandConfirmationIsLocalToResult simulates a homepage restore after
+// the first press and a shortcut saved by versions that persisted confirmation.
+func TestPowerCommandConfirmationIsLocalToResult(t *testing.T) {
+	api := &powerCommandTestAPI{}
+	p := &SysPlugin{api: api}
+	runs := 0
+	command := SysCommand{
+		ID: "hibernate", Title: "i18n:plugin_sys_hibernate", PreventHideAfterAction: true,
+		Action: p.powerCommandAction("hibernate", func() (*exec.Cmd, error) {
+			runs++
+			return nil, nil
+		}),
+	}
+	p.commands = []SysCommand{command}
+	ctx := t.Context()
+	press := func() {
+		action := api.row.Actions[0]
+		action.Action(ctx, plugin.ActionContext{ResultActionId: action.Id, ContextData: action.ContextData})
+	}
+	api.row = p.buildCommandResult(ctx, plugin.Query{}, command, 0)
+	press()
+	if runs != 0 || api.row.Title != "i18n:plugin_sys_hibernate_confirm_title" {
+		t.Fatalf("first press: runs=%d, title=%q", runs, api.row.Title)
+	}
+	snapshot := maps.Clone(api.row.Restore.Data)
+	if !maps.Equal(snapshot, common.ContextData{"commandId": "hibernate"}) {
+		t.Fatalf("confirmation leaked into restore data: %v", snapshot)
+	}
+	press()
+	if runs != 1 {
+		t.Fatalf("second press ran the command %d times", runs)
+	}
+	for _, data := range []common.ContextData{snapshot, {"commandId": "hibernate", "confirmed": "true"}} {
+		restored, err := p.RestoreQueryResult(ctx, plugin.RestoreQueryResultRequest{Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		api.row = *restored
+		press()
+		if runs != 1 || api.row.Title != "i18n:plugin_sys_hibernate_confirm_title" {
+			t.Fatalf("restored %v skipped confirmation: runs=%d, title=%q", data, runs, api.row.Title)
+		}
 	}
 }
 
