@@ -330,6 +330,18 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			},
 		},
 		{
+			ID:                     "hibernate",
+			Title:                  "i18n:plugin_sys_hibernate",
+			Icon:                   icons.Get(icons.SysHibernate),
+			Aliases:                []string{"hibernate", "hibernate computer", "休眠", "电脑休眠"},
+			SupportedOS:            []string{util.PlatformWindows, util.PlatformLinux},
+			IsAvailable:            isHibernateCommandAvailable,
+			PreventHideAfterAction: true,
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				r.handleConfirmedSystemCommand(ctx, actionContext, "hibernate")
+			},
+		},
+		{
 			ID:          "sleep-displays",
 			Title:       "i18n:plugin_sys_sleep_displays",
 			Icon:        icons.Get(icons.SysDisplaySleep),
@@ -1124,6 +1136,8 @@ func (r *SysPlugin) getSystemPowerConfirmationText(commandID string) (string, st
 		return "i18n:plugin_sys_restart_confirm_title", "i18n:plugin_sys_restart_confirm_subtitle"
 	case "sleep":
 		return "i18n:plugin_sys_sleep_confirm_title", "i18n:plugin_sys_sleep_confirm_subtitle"
+	case "hibernate":
+		return "i18n:plugin_sys_hibernate_confirm_title", "i18n:plugin_sys_hibernate_confirm_subtitle"
 	case "log-out":
 		return "i18n:plugin_sys_log_out_confirm_title", "i18n:plugin_sys_log_out_confirm_subtitle"
 	default:
@@ -1132,23 +1146,39 @@ func (r *SysPlugin) getSystemPowerConfirmationText(commandID string) (string, st
 }
 
 func (r *SysPlugin) executeConfirmedSystemCommand(ctx context.Context, commandID string) {
+	var cmd *exec.Cmd
 	var err error
 
 	switch commandID {
 	case "restart_computer":
-		_, err = runRestartCommand()
+		cmd, err = runRestartCommand()
 	case "sleep":
-		_, err = runSleepCommand()
+		cmd, err = runSleepCommand()
+	case "hibernate":
+		cmd, err = runHibernateCommand()
 	case "log-out":
-		_, err = runLogoutCommand()
+		cmd, err = runLogoutCommand()
 	default:
-		_, err = runShutdownCommand()
+		cmd, err = runShutdownCommand()
 	}
 
 	if err != nil {
 		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(err)))
 		r.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: err.Error()})
 		return
+	}
+	if cmd != nil && cmd.Process != nil {
+		// Reap confirmed actions like runSystemAction does. A failed exit
+		// (for example systemctl refusing hibernate) must surface instead of
+		// leaving a zombie and failing silently; on success Wait returns
+		// after the machine resumes. Background context because the action
+		// context may be done by the time a resumed machine reports back.
+		util.Go(context.Background(), "reap confirmed system command", func() {
+			if waitErr := cmd.Wait(); waitErr != nil {
+				r.api.Log(context.Background(), plugin.LogLevelError, fmt.Sprintf("failed to execute %s: %s", commandID, diagnostic.ErrorKind(waitErr)))
+				r.api.ShowToastMsg(context.Background(), plugin.ShowToastMsgOption{Message: waitErr.Error()})
+			}
+		})
 	}
 }
 

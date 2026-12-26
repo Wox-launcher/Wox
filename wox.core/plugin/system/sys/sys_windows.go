@@ -11,6 +11,7 @@ import "C"
 import (
 	"fmt"
 	"os/exec"
+	"sync"
 	"unsafe"
 	"wox/util/shell"
 
@@ -24,6 +25,9 @@ var (
 	procSendMessageW        = user32Sys.NewProc("SendMessageW")
 	procSendMessageTimeoutW = user32Sys.NewProc("SendMessageTimeoutW")
 	procSHChangeNotify      = shell32Sys.NewProc("SHChangeNotify")
+	powrprofSys             = windows.NewLazySystemDLL("powrprof.dll")
+	procGetPwrCapabilities  = powrprofSys.NewProc("GetPwrCapabilities")
+	procSetSuspendState     = powrprofSys.NewProc("SetSuspendState")
 )
 
 func runPowerShellScript(script string) (*exec.Cmd, error) {
@@ -69,8 +73,103 @@ func isSleepCommandAvailable() bool {
 	return true
 }
 
+// runSetSuspendState calls powrprof.SetSuspendState directly with real
+// BOOLEAN arguments (hibernate, forceCritical, disableWakeEvents). It must
+// not go through rundll32: rundll32 invokes entry points as
+// (HWND, HINSTANCE, LPSTR, int), so a "0,1,0" tail would be passed as a
+// string pointer while the booleans came from handle low bytes — which made
+// the previous Sleep invocation hibernate with wake events disabled.
+func runSetSuspendState(hibernate bool) (*exec.Cmd, error) {
+	if err := procSetSuspendState.Find(); err != nil {
+		return nil, err
+	}
+	var hibernateArg uintptr
+	if hibernate {
+		hibernateArg = 1
+	}
+	ret, _, err := procSetSuspendState.Call(hibernateArg, 1, 0)
+	if ret == 0 {
+		if err != nil {
+			return nil, fmt.Errorf("SetSuspendState failed: %w", err)
+		}
+		return nil, fmt.Errorf("SetSuspendState failed")
+	}
+	return nil, nil
+}
+
 func runSleepCommand() (*exec.Cmd, error) {
-	return shell.Run("rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0")
+	return runSetSuspendState(false)
+}
+
+// systemPowerCapabilities mirrors SYSTEM_POWER_CAPABILITIES (winnt.h /
+// ntpoapi.h) through HiberFileType at offset 22, followed by spare space for
+// the remaining fields this check does not read. GetPwrCapabilities takes no
+// size parameter and writes the full native structure, so the buffer must
+// stay oversized. HiberFilePresent (offset 8) and HiberFileType (offset 22)
+// are asserted by TestSystemPowerCapabilitiesOffsets.
+type systemPowerCapabilities struct {
+	PowerButtonPresent        byte
+	SleepButtonPresent        byte
+	LidPresent                byte
+	SystemS1                  byte
+	SystemS2                  byte
+	SystemS3                  byte
+	SystemS4                  byte
+	SystemS5                  byte
+	HiberFilePresent          byte
+	FullWake                  byte
+	VideoDimPresent           byte
+	ApmPresent                byte
+	UpsPresent                byte
+	ThermalControl            byte
+	ProcessorThrottle         byte
+	ProcessorMinThrottle      byte
+	ProcessorMaxThrottle      byte
+	FastSystemS4              byte
+	Hiberboot                 byte
+	WakeAlarmPresent          byte
+	AoAc                      byte
+	DiskSpinDown              byte
+	HiberFileType             byte
+	AoAcConnectivitySupported byte
+
+	reserved [128]byte
+}
+
+// hiberFileTypeReduced is the HiberFileType value of a reduced hiberfile
+// (powercfg /h /type reduced), which exists only for Fast Startup: the file
+// is present, but the machine cannot hibernate into it.
+const hiberFileTypeReduced = 1
+
+var (
+	hibernateAvailableOnce sync.Once
+	hibernateAvailable     bool
+)
+
+// isHibernateCommandAvailable reports whether Windows has hibernation enabled.
+// GetPwrCapabilities sets HiberFilePresent only when the hiberfile exists, so
+// machines with hibernation turned off stay hidden instead of offering a
+// command SetSuspendState could not fulfill. A reduced hiberfile (Fast
+// Startup only) also sets HiberFilePresent but rejects hibernation, so type
+// hiberFileTypeReduced is excluded explicitly; kernels predating the field
+// leave it 0 and stay accepted. Cached for the Wox run, matching the
+// commandExists cache. LazyProc.Find guards the Call (which panics when the
+// export cannot be resolved), and the call's last-error is ignored: a
+// successful capability query can still leave it set.
+func isHibernateCommandAvailable() bool {
+	hibernateAvailableOnce.Do(func() {
+		if err := procGetPwrCapabilities.Find(); err != nil {
+			return
+		}
+		var capabilities systemPowerCapabilities
+		ret, _, _ := procGetPwrCapabilities.Call(uintptr(unsafe.Pointer(&capabilities)))
+		hibernateAvailable = ret != 0 && capabilities.HiberFilePresent != 0 && capabilities.HiberFileType != hiberFileTypeReduced
+	})
+	return hibernateAvailable
+}
+
+func runHibernateCommand() (*exec.Cmd, error) {
+	return runSetSuspendState(true)
 }
 
 func isSleepDisplaysCommandAvailable() bool {

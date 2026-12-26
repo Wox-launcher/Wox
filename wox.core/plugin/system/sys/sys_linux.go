@@ -4,7 +4,11 @@ package sys
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
+	"strings"
+	"sync"
 	"wox/util"
 	"wox/util/shell"
 )
@@ -35,6 +39,62 @@ func isSleepCommandAvailable() bool {
 
 func runSleepCommand() (*exec.Cmd, error) {
 	return shell.Run("systemctl", "suspend")
+}
+
+var (
+	hibernateAvailableOnce sync.Once
+	hibernateAvailable     bool
+)
+
+// isHibernateCommandAvailable reports whether the kernel advertises the
+// "disk" (hibernate) sleep state, a usable (non-zram) swap area exists, and
+// systemctl can request it. Cached for the Wox run, matching the
+// commandExists cache. This remains a heuristic: logind still validates
+// swap/resume details when the hibernate job runs, so a swapfile without
+// resume configuration can still fail at execution time.
+func isHibernateCommandAvailable() bool {
+	hibernateAvailableOnce.Do(func() {
+		if !commandExists("systemctl") {
+			return
+		}
+		content, err := os.ReadFile("/sys/power/state")
+		if err != nil || !hibernateSupportedByKernelStates(string(content)) {
+			return
+		}
+		swaps, err := os.ReadFile("/proc/swaps")
+		hibernateAvailable = err == nil && hasHibernateSwap(string(swaps))
+	})
+	return hibernateAvailable
+}
+
+// hasHibernateSwap reports whether a /proc/swaps listing contains a usable
+// swap area. zram-only entries do not count: compressed RAM swap cannot
+// hold a hibernation image on its own.
+func hasHibernateSwap(swaps string) bool {
+	for line := range strings.SplitSeq(swaps, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		if fields[1] != "partition" && fields[1] != "file" {
+			continue
+		}
+		if strings.HasPrefix(fields[0], "/dev/zram") {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// hibernateSupportedByKernelStates reports whether a /sys/power/state listing
+// (for example "freeze mem disk") includes the disk state used for hibernation.
+func hibernateSupportedByKernelStates(states string) bool {
+	return slices.Contains(strings.Fields(states), "disk")
+}
+
+func runHibernateCommand() (*exec.Cmd, error) {
+	return shell.Run("systemctl", "hibernate")
 }
 
 func isSleepDisplaysCommandAvailable() bool {
