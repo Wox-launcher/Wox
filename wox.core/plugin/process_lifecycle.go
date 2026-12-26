@@ -319,6 +319,11 @@ func (l *pluginLifecycle) resumeProcessWakeups(p *processLifecycle) {
 }
 
 func (m *Metadata) ValidateLifecycle() error {
+	if m.IsSupportFeature(MetadataFeatureUnifiedRefresh) {
+		if err := validateRefreshVersion(m.MinWoxVersion); err != nil {
+			return err
+		}
+	}
 	seen := map[string]bool{}
 	for _, t := range m.PluginTools {
 		if !manifestHandlerName.MatchString(t.Handler) || seen[t.Name] {
@@ -360,8 +365,11 @@ func (m *Metadata) ValidateLifecycle() error {
 			return fmt.Errorf("background lifecycle requires Reason")
 		}
 	case LifecycleScheduled:
-		if d.IntervalSeconds < 1 || int64(d.IntervalSeconds) > (1<<63-1)/int64(time.Second) || !manifestHandlerName.MatchString(d.Handler) || strings.TrimSpace(d.Reason) == "" {
-			return fmt.Errorf("scheduled lifecycle requires Reason, Handler and IntervalSeconds >= 1")
+		if d.IntervalSeconds < 1 || int64(d.IntervalSeconds) > (1<<63-1)/int64(time.Second) || strings.TrimSpace(d.Reason) == "" {
+			return fmt.Errorf("scheduled lifecycle requires Reason and IntervalSeconds >= 1")
+		}
+		if (d.Handler != "" || !m.IsSupportFeature(MetadataFeatureUnifiedRefresh)) && !manifestHandlerName.MatchString(d.Handler) {
+			return fmt.Errorf("scheduled lifecycle requires a valid Handler")
 		}
 	default:
 		return fmt.Errorf("unknown lifecycle mode %q", d.Mode)
@@ -612,6 +620,19 @@ func (l *pluginLifecycle) maintainStandby(ctx context.Context, pool *ProcessPool
 
 // runScheduled enforces the scheduler deadline and rechecks the process generation before cleanup.
 func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d LifecycleDeclaration) {
+	err := l.runScheduleTask(ctx, i, func(ctx context.Context, implementation Plugin) error {
+		if dispatcher, ok := implementation.(manifestDispatcher); ok {
+			return dispatcher.RunScheduled(ctx, d.Handler)
+		}
+		return fmt.Errorf("missing scheduled handler")
+	})
+	if err != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("scheduled plugin run failed: %v", err))
+	}
+}
+
+// Both scheduled entry points run under the same permission, timeout and generation guards.
+func (l *pluginLifecycle) runScheduleTask(ctx context.Context, i *Instance, invoke func(context.Context, Plugin) error) error {
 	p := i.process
 	l.offlineLifecycle.RLock()
 	p.transition.Lock()
@@ -620,12 +641,16 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 		p.scheduled.Store(false)
 		p.transition.Unlock()
 		l.offlineLifecycle.RUnlock()
-		return
+		return context.Canceled
 	}
 	err := l.activatePluginOnline(ctx, i)
 	host := i.Host.(*dedicatedHost)
 	generation := host.current()
-	dispatcher, _ := i.Implementation().(manifestDispatcher)
+	// Capture the implementation under the transition lock. Never send a
+	// scheduled task to a replacement that was loaded after admission.
+	implementation := i.Implementation()
+	_, legacy := implementation.(manifestDispatcher)
+	missing := !legacy && !i.Metadata.IsSupportFeature(MetadataFeatureUnifiedRefresh)
 	p.transition.Unlock()
 	l.offlineLifecycle.RUnlock()
 	defer func() {
@@ -648,7 +673,7 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 				p.closing = true
 			}
 			p.mu.Unlock()
-			if ctx.Err() != nil || dispatcher == nil || retire {
+			if ctx.Err() != nil || missing || retire {
 				l.deactivatePluginLocked(cleanupCtx, i)
 				if !i.IsOfflineSuspended() && !p.manualStop.Load() && !pluginInstanceDisabled(i) && !l.stopping.Load() {
 					i.armProcessHotkeys(cleanupCtx)
@@ -656,12 +681,13 @@ func (l *pluginLifecycle) runScheduled(ctx context.Context, i *Instance, d Lifec
 			}
 		}
 	}()
-	if err == nil && dispatcher != nil {
-		err = dispatcher.RunScheduled(WithBackgroundSchedule(ctx), d.Handler)
-	}
 	if err != nil {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("scheduled plugin run failed: %v", err))
+		return err
 	}
+	if ctx.Err() != nil || !processPermissionAllowed(p.scheduledPermission) {
+		return context.Canceled
+	}
+	return invoke(WithBackgroundSchedule(ctx), implementation)
 }
 
 // validateReplacement respects the install deadline and never overrides a manual stop.

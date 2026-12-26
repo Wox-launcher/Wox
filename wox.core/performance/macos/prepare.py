@@ -4,6 +4,8 @@ from pathlib import Path
 import sqlite3
 import subprocess
 
+import timeline_hooks
+
 CORE = Path(__file__).resolve().parents[2]
 TAGS = "sqlite_fts5,wox_automation,wox_ghostty"
 
@@ -45,7 +47,7 @@ def instrument(root):
 
 import "sync/atomic"
 
-var Init, Widgets atomic.Uint64
+var Init, Widgets, Unified, HTTP atomic.Uint64
 """)
     for file in ("plugin/plugin_loader.go", "plugin/widgets.go", "ui/automation/server_enabled.go"):
         replace(root, file, "import (", 'import (\n "wox/internal/baseline"')
@@ -60,6 +62,24 @@ var Init, Widgets atomic.Uint64
     )
     call = "result, err = p.GetWidgetSnapshots(ctx, option)"
     replace(root, "plugin/widgets.go", call, "baseline.Widgets.Add(1)\n" + call)
+    # A shared call can return many cards. Scheduled-only work is not a widget call.
+    unified = "plugin/unified_refresh.go"
+    if (root / unified).exists():
+        replace(root, unified, "import (", 'import (\n "wox/internal/baseline"')
+        call = "result, err = p.Refresh(runCtx, option)"
+        replace(
+            root,
+            unified,
+            call,
+            """baseline.Unified.Add(1)
+            if len(option.Widgets)+len(option.Candidates)>0 { baseline.Widgets.Add(1) }
+            """
+            + call,
+        )
+    # Count each synchronous HTTP attempt after permission checks, including batch items.
+    replace(root, "plugin/api_http.go", "import (", 'import (\n "wox/internal/baseline"')
+    call = "response, err := client.Do(request)"
+    replace(root, "plugin/api_http.go", call, "baseline.HTTP.Add(1)\n" + call)
     replace(
         root,
         "ui/automation/server_enabled.go",
@@ -71,12 +91,13 @@ var Init, Widgets atomic.Uint64
         return map[string]uint64{
             "alloc": s.TotalAlloc, "gc": uint64(s.NumGC),
             "wasm": baseline.Init.Load(), "widgets": baseline.Widgets.Load(),
+            "unified": baseline.Unified.Load(), "http": baseline.HTTP.Load(),
         }, nil
     case "perf.runtime_stats":""",
     )
 
 
-def build(dest, sha):
+def build(dest, sha, timeline_ms=0):
     """Export tracked sources and supply the same locally staged dependencies."""
     dest.mkdir()
     with subprocess.Popen(
@@ -86,6 +107,12 @@ def build(dest, sha):
     if archive.returncode:
         raise RuntimeError("Git export failed")
     root = dest / "wox.core"
+    stage(root)
+    compile_launcher(root, timeline_ms)
+
+
+def stage(root):
+    """Copy identical dependencies into a private source tree."""
     for dep in (
         "resource/hosts",
         "resource/licenses/catalog",
@@ -97,9 +124,15 @@ def build(dest, sha):
             raise RuntimeError(f"Missing staged dependency {dep}")
         (root / dep).mkdir(exist_ok=True, parents=True)
         subprocess.run(["cp", "-cR", str(source) + "/.", root / dep], check=True)
+
+
+def compile_launcher(root, timeline_ms=0):
+    """Instrument only the exported sources, then build an optimized launcher."""
     instrument(root)
+    if timeline_ms:
+        timeline_hooks.install(root, timeline_ms, replace)
     subprocess.run(
-        ["go", "build", "-tags=" + TAGS, "-ldflags=-X wox/util.ProdEnv=true", "-o", dest / "wox", "."],
+        ["go", "build", "-tags=" + TAGS, "-ldflags=-X wox/util.ProdEnv=true", "-o", root.parent / "wox", "."],
         cwd=root,
         check=True,
     )

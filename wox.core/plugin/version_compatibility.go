@@ -18,6 +18,18 @@ const SingleFilePluginMinWoxVersion = "2.4.2"
 // WasmPluginMinWoxVersion is the first Wox release that can load sandboxed WASM plugins.
 const WasmPluginMinWoxVersion = "2.5.2"
 
+// UnifiedRefreshMinWoxVersion protects older hosts that require a named schedule handler.
+const UnifiedRefreshMinWoxVersion = "2.5.5"
+
+// Check the package floor independently of the running build, including in development.
+func validateRefreshVersion(value string) error {
+	version, err := semver.NewVersion(value)
+	if err != nil || version.LessThan(semver.MustParse(UnifiedRefreshMinWoxVersion)) {
+		return fmt.Errorf("unifiedRefresh requires MinWoxVersion >= %s", UnifiedRefreshMinWoxVersion)
+	}
+	return nil
+}
+
 func normalizeMinWoxVersion(minWoxVersion string) string {
 	if minWoxVersion == "" {
 		return defaultMinWoxVersion

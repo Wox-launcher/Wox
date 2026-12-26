@@ -40,9 +40,40 @@ Keep `Id` stable and unique within the plugin. `Name` and `Description` support 
 
 Settings draws each catalog thumbnail from the widget declaration. For `stats` and `gauges`, you can supply up to two example readings in `PreviewMetrics`, using the same metric fields as a snapshot. For example, `"PreviewMetrics": [{"Value":"09:41","Label":"UTC"}]` shows a clock reading. Wox provides a sample when the field is omitted.
 
+## Unified refresh
+
+Use this opt-in when Scheduled work and cards can share data, or when homepage and desktop cards can share a provider call. This excerpt applies to a package manifest or a single-file header. Keep existing features and widget declarations.
+
+```json
+{
+  "MinWoxVersion": "2.5.5",
+  "Features": [{ "Name": "unifiedRefresh" }],
+  "Lifecycle": {
+    "Mode": "scheduled",
+    "Reason": "Sync saved feeds",
+    "IntervalSeconds": 300
+  }
+}
+```
+
+Use an SDK and host with unified refresh support. A widget-only plugin can omit `Lifecycle`. An opted-in schedule can omit `Handler`. Without the flag, keep the existing scheduled handler and snapshot methods, even when the handler is named `refresh`. A migrated package needs the new version floor. Older Wox installations keep their existing plugin version.
+
+| SDK | Optional entry point |
+| --- | --- |
+| Rust/WASM | `WoxPlugin::refresh(&mut self, ctx: &Context, api: &WoxApi, option: RefreshOption) -> PluginResult<RefreshResult>` |
+| Node.js | Implement `Plugin & RefreshProvider` with `refresh(ctx, option): Promise<RefreshResult>` |
+| Python | Implement `async def refresh(self, ctx: Context, option: RefreshOption) -> RefreshResult` using the SDK's wire dictionaries |
+
+- Only `Scheduled: true` authorizes the scheduled side effect. It is absent when the schedule is revoked or not due. Scheduled-only calls can return `{"Snapshots":[]}`.
+- On an approved Scheduled tick, eligible automatic cards with the same interval join `Widgets` even if their fallback is still in the future. An earlier fallback still runs, so a card can refresh twice while the clocks first align. Hidden homepage cards need background permission and desktop cards need auto refresh. Retries keep their own backoff.
+- Plan fetches from the scheduled job and `Widgets`. Each target has `InstanceId`, `WidgetId`, `Settings`, `Width`, `Surface` (`homepage` or `desktop`) and its own `Reason` (`open`, `interval`, `background`, `manual` or `resize`). Rust exposes the instance fields on `item.request` and uses `item.surface` and `item.reason`.
+- Deduplicate by data requirements, including account and range. Fetch and parse each shared input once. Use `Candidates` only when the data already covers the card. Never issue a request just for a candidate.
+- Return complete `Snapshots` by `InstanceId`. Include a snapshot even for unchanged data to refresh its displayed timestamp and restart its fallback interval. A missing or failed required card keeps the last successful display and retries independently. Omitted candidates keep their prior deadlines. Choose whether partial data plus cached values is useful and label stale data when appropriate.
+- Manual refresh during an in-flight call runs separately afterward. Avoid repeating scheduled side effects on manual calls or errors. Widget actions still use the existing action handler.
+
 ## Return snapshots
 
-Wox calls `getWidgetSnapshots` in Node.js, `get_widget_snapshots` in Python and Rust, and `GetWidgetSnapshots` in Go. Each batch contains due instances of one plugin. Identify the declaration with `WidgetId` and return each snapshot under the corresponding `InstanceId`. Each request also includes `Width`, the card's share of the twelve-column row (`3` to `12`), so widgets can tailor text density for narrow or wide cards. The instance settings are strings and include declared defaults. The following Node.js handler assumes the plugin provides an asynchronous `readDiskUsage(volume)` function.
+For plugins without `unifiedRefresh`, Wox calls `getWidgetSnapshots` in Node.js, `get_widget_snapshots` in Python and Rust, and `GetWidgetSnapshots` in Go. Each batch contains due instances of one plugin. Identify the declaration with `WidgetId` and return each snapshot under the corresponding `InstanceId`. Each request also includes `Width`, the card's share of the twelve-column row (`3` to `12`), so widgets can tailor text density for narrow or wide cards. The instance settings are strings and include declared defaults. The following Node.js handler assumes the plugin provides an asynchronous `readDiskUsage(volume)` function.
 
 ```ts
 import type { Plugin } from "@wox-launcher/wox-plugin"

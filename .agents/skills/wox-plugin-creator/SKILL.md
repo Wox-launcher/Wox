@@ -47,6 +47,10 @@ Scaffold a plugin:
 - **Single-file SDK (`.js`/`.py`)**: `MinWoxVersion >= "2.4.2"`.
 - Raise `MinWoxVersion` to the minimum version required by any newer API the plugin uses. `scripts/scaffold_wox_plugin.py` enforces these floors and rejects lower values.
 
+### Scheduled work and widgets
+- When scheduled work or multiple widget instances share data, read [Unified refresh](references/homepage_widgets.md#unified-refresh) before implementing callbacks. For a compatible host and SDK, declare `Features: [{"Name":"unifiedRefresh"}]` with `MinWoxVersion >= "2.5.5"`. Keep older plugins on their existing callbacks unless explicitly migrating them.
+- Fetch from due work once and return per-instance snapshots. Never fetch solely for an early-update candidate. Verify actual network requests separately from callback and WASM initialization counts.
+
 ### Query budgets and cancellation
 - Global `*` queries get 1.5s; directed plugin queries get 5s (extendable to 15s via non-empty `PushResults` / `push_results`).
 - For long CPU work in Rust/WASM, poll `ctx.is_canceled()` between short batches and return `Ok(QueryResponse::default())` when canceled. [Rust cancellation example](references/sdk_rust_wasm.md#cooperative-query-cancellation)

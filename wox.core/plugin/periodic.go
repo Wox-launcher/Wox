@@ -147,6 +147,7 @@ func (m *Manager) runPeriodicBatch(i *Instance) {
 	l, p := &m.lifecycle, i.process
 	ctx := util.NewTraceContext()
 	var groups []widgetRefresh
+	unified := i.Metadata.IsSupportFeature(MetadataFeatureUnifiedRefresh)
 	if p != nil {
 		p.transition.Lock()
 		if l.stopping.Load() || l.GetPluginInstanceById(i.Metadata.Id) != i || pluginInstanceDisabled(i) || !widgetAvailable(i) {
@@ -175,6 +176,11 @@ func (m *Manager) runPeriodicBatch(i *Instance) {
 				m.retireIdleGeneration(ctx, i, &generation)
 			}
 		}()
+		if unified && scheduled {
+			groups = m.Widgets.claimRefreshes(true, true, widget.Interval, nil, i.Metadata.Id, false, i)
+			m.Widgets.refreshUnified(i, groups, true)
+			return
+		}
 		if scheduled {
 			runCtx, cancel := context.WithTimeout(l.stopCtx, time.Minute)
 			defer cancel()
@@ -192,6 +198,12 @@ func (m *Manager) runPeriodicBatch(i *Instance) {
 	}
 	var calls sync.WaitGroup
 	groups = m.Widgets.claimRefreshes(true, true, widget.Interval, nil, i.Metadata.Id, false, i)
+	if unified {
+		if len(groups) > 0 {
+			m.Widgets.refreshUnified(i, groups, false)
+		}
+		return
+	}
 	for _, group := range groups {
 		calls.Add(1)
 		util.Go(ctx, "periodic widget snapshots", func() {

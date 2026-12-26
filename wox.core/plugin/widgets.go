@@ -79,6 +79,7 @@ type widgetAttempt struct {
 	failures       int
 }
 type widgetJob struct {
+	candidate   bool
 	slot        time.Time
 	instance    widget.Instance
 	declaration widget.Declaration
@@ -757,6 +758,27 @@ func (h *Widgets) periodicCardsLocked(owner *Instance) map[*Instance][]periodicC
 	}
 	for i, group := range cards {
 		anchor := i.scheduledCadence()
+		if i.Metadata.IsSupportFeature(MetadataFeatureUnifiedRefresh) {
+			// A same-period schedule can cover the next regular refresh early.
+			// Keep an earlier fallback intact, including when the grant disappears.
+			if anchor.Period == 0 {
+				continue
+			}
+			if owner != nil {
+				// claimSchedule advanced the clock before dispatch. A widget-only
+				// wakeup must never pull work from a still-unclaimed schedule.
+				if !i.process.scheduled.Load() {
+					continue
+				}
+				anchor.Slot = anchor.Slot.Add(-anchor.Period)
+			}
+			for n, card := range group {
+				if card.period() == anchor.Period && anchor.Slot.Before(card.window.Due) {
+					group[n].window = scheduler.Window{Due: anchor.Slot, Latest: anchor.Slot}
+				}
+			}
+			continue
+		}
 		// A non-divisible Scheduled interval must not prevent two cards
 		// of the same period from sharing their own clock.
 		clocks := make(map[time.Duration]scheduler.Cadence)
@@ -903,8 +925,16 @@ func (h *Widgets) refreshSurface(surface widgetSurface, reason widget.Reason, id
 }
 
 func (h *Widgets) refreshSurfaceFiltered(includeHome, includeDesktop bool, reason widget.Reason, ids map[string]bool, pluginID string, visibleOnly bool) {
+	unified := make(map[*Instance][]widgetRefresh)
 	for _, group := range h.claimRefreshes(includeHome, includeDesktop, reason, ids, pluginID, visibleOnly, nil) {
+		if i := group.key.inst; i.Metadata.IsSupportFeature(MetadataFeatureUnifiedRefresh) {
+			unified[i] = append(unified[i], group)
+			continue
+		}
 		util.Go(util.NewTraceContext(), "refresh widgets", func() { h.refreshGroup(group.parent, group.key.inst, group.key.surface, group.jobs, group.key.reason) })
+	}
+	for i, groups := range unified {
+		util.Go(util.NewTraceContext(), "unified widget refresh", func() { h.refreshUnified(i, groups, false) })
 	}
 }
 
@@ -972,6 +1002,14 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 				slot = deadline
 			}
 		}
+		if inst.Metadata.IsSupportFeature(MetadataFeatureUnifiedRefresh) {
+			slot = time.Time{}
+			if attempt.pendingManual {
+				jobReason = widget.Manual
+			} else if !manual && attempt.pendingResize {
+				jobReason = widget.Resize
+			}
+		}
 		key := widgetBatchKey{inst: inst, surface: surface, reason: jobReason}
 		groups[key] = append(groups[key], widgetJob{instance: c, declaration: d, surface: surface, revision: rev, slot: slot})
 	}
@@ -1001,6 +1039,7 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 		}
 	}
 
+	h.addRefreshCandidatesLocked(groups, owner, now)
 	if len(groups) == 0 {
 		return nil
 	}
@@ -1015,7 +1054,7 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 		parent := h.batchCtx
 		if key.surface == widgetSurfaceDesktop {
 			parent = h.desktopBatchCtx
-		} else if immediate || slices.ContainsFunc(jobs, func(j widgetJob) bool {
+		} else if (immediate && !jobs[0].candidate) || key.reason == widget.Manual || key.reason == widget.Resize || slices.ContainsFunc(jobs, func(j widgetJob) bool {
 			return !j.instance.Background || j.declaration.RefreshIntervalSeconds == 0
 		}) {
 			// A single provider call cannot outlive the strictest grant in the batch.
@@ -1026,7 +1065,7 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 		}
 		for _, job := range jobs {
 			attempt, _ := h.attempts.Load(job.instance.Id)
-			attempt.manualInFlight = manual || attempt.pendingManual
+			attempt.manualInFlight = (manual && !job.candidate) || attempt.pendingManual
 			attempt.pendingManual = false
 			attempt.pendingResize = false
 			attempt.inFlight = parent
@@ -1204,6 +1243,11 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 			}
 		}
 	}
+	h.finishRefresh(ctx, parent, i, surface, jobs, result.Snapshots, err)
+}
+
+// Validate and commit each surface independently, including the legacy provider path.
+func (h *Widgets) finishRefresh(ctx, parent context.Context, i *Instance, surface widgetSurface, jobs []widgetJob, snapshots []widget.Snapshot, err error) {
 	// Decode and validate provider payloads before taking the layout lock. A slow
 	// chart must not block a settings edit that revokes this batch's permission.
 	h.mu.Lock()
@@ -1212,7 +1256,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 	accepted := map[string]*widget.Snapshot{}
 	failures := map[string]string{}
 	if err == nil && ctx.Err() == nil {
-		for _, snapshot := range result.Snapshots {
+		for _, snapshot := range snapshots {
 			n := slices.IndexFunc(jobs, func(j widgetJob) bool { return j.instance.Id == snapshot.InstanceId })
 			if n < 0 {
 				continue
@@ -1275,6 +1319,12 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 			repeatManual = append(repeatManual, j.instance.Id)
 		} else if attempt.pendingResize {
 			repeatResize = append(repeatResize, j.instance.Id)
+		}
+		// An omitted candidate makes no promise about freshness. Release the
+		// claim without changing its previous fallback deadline or retry state.
+		if j.candidate && (!canCommit || accepted[j.instance.Id] == nil) {
+			h.attempts.Store(j.instance.Id, attempt)
+			continue
 		}
 		attempt.failures++
 		attempt.lastError = failures[j.instance.Id]

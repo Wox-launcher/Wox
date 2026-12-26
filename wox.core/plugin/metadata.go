@@ -35,6 +35,9 @@ const (
 	// Params: MetadataFeatureParamsDebounce.
 	MetadataFeatureDebounce MetadataFeatureName = "debounce"
 
+	// Opt in explicitly because legacy scheduled handlers may already be named refresh.
+	MetadataFeatureUnifiedRefresh MetadataFeatureName = "unifiedRefresh"
+
 	// enable this feature to let Wox don't auto score results
 	// by default, Wox will auto score results by the frequency of their actioned times
 	MetadataFeatureIgnoreAutoScore MetadataFeatureName = "ignoreAutoScore"

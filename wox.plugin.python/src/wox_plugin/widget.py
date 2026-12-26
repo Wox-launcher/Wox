@@ -1,6 +1,8 @@
 """Widget handler inputs and display snapshots in their wire representation."""
 
-from typing import Any, Dict, List, Literal, Optional, TypedDict
+from typing import Any, Dict, List, Literal, Optional, Protocol, TypedDict
+
+from .models.context import Context
 
 from .models.woxview import WoxViewColor
 
@@ -15,8 +17,27 @@ class WidgetRequest(_WidgetRequestRequired, total=False):
     Width: int
 
 
+WidgetReason = Literal["open", "interval", "background", "manual", "resize"]
+
+
+class RefreshWidget(WidgetRequest):
+    Surface: Literal["homepage", "desktop"]
+    Reason: WidgetReason
+
+
+class _RefreshTargets(TypedDict):
+    Widgets: List[RefreshWidget]
+    Candidates: List[RefreshWidget]
+
+
+class RefreshOption(_RefreshTargets, total=False):
+    """Only scheduled work and required widgets authorize additional fetches."""
+
+    Scheduled: bool
+
+
 class GetWidgetSnapshotsOption(TypedDict):
-    Reason: Literal["open", "interval", "background", "manual", "resize"]
+    Reason: WidgetReason
     Instances: List[WidgetRequest]
 
 
@@ -189,6 +210,16 @@ class WidgetSnapshot(_WidgetSnapshotRequired, total=False):
     Media: WidgetMedia
     Actions: List[WidgetAction]
     Error: str
+
+
+class RefreshResult(TypedDict):
+    Snapshots: List[WidgetSnapshot]
+
+
+class RefreshProvider(Protocol):
+    """Optional provider for plugins declaring unifiedRefresh."""
+
+    async def refresh(self, ctx: Context, option: RefreshOption) -> RefreshResult: ...
 
 
 class GetWidgetSnapshotsResult(TypedDict):

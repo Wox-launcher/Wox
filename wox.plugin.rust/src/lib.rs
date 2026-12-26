@@ -35,6 +35,16 @@ pub trait WoxPlugin: Default + 'static {
         Ok(())
     }
 
+    /// Opt in via the unifiedRefresh feature. Do not replay scheduled side effects on retry.
+    fn refresh(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        _option: RefreshOption,
+    ) -> PluginResult<RefreshResult> {
+        Err("unified refresh handler is unavailable".into())
+    }
+
     fn on_scheduled(&mut self, _ctx: &Context, _api: &WoxApi, _handler: &str) -> PluginResult<()> {
         Ok(())
     }

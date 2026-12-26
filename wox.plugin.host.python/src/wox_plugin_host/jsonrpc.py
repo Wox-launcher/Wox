@@ -120,9 +120,9 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Hos
         return None
     if method == "query":
         return await _run_query(ctx, request)
-    if method in ("getWidgetSnapshots", "runWidgetAction"):
+    if method in ("unifiedRefresh", "getWidgetSnapshots", "runWidgetAction"):
         instance = plugin_instances.get(request["PluginId"])
-        name = "get_widget_snapshots" if method == "getWidgetSnapshots" else "run_widget_action"
+        name = {"unifiedRefresh": "refresh", "getWidgetSnapshots": "get_widget_snapshots", "runWidgetAction": "run_widget_action"}[method]
         handler = getattr(instance.plugin, name, None) if instance else None
         if not callable(handler):
             raise ValueError(f"Widget handler {name} is unavailable")

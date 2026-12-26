@@ -19,6 +19,8 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 | 2026-12-26 | [Windows AppsFolder notifications on WIN-155H-01](2026-12-26-windows-appsfolder.md) | Shell notifications and a ten-minute fallback reduced hidden tree CPU from 4.37% to 1.81% of one core over 120 s per build. Directory metadata stalls can delay refreshes. |
 | 2026-12-26 | [Windows renderer and periodic CPU on WIN-155H-01](2026-12-26-windows-render-idle.md) | Pausing AppsFolder polling roughly halved hidden CPU. Investigate change notifications. Hardware rendering reduced active CPU but added 79 MiB of hidden private working set. Keep WARP for now. |
 | 2026-12-26 | [Windows end-to-end comparison on WIN-155H-01](2026-12-26-windows-end-to-end.md) | Both launch orders showed faster median results and less CPU per edit. Settings opened more slowly and retained less memory after closing. One hidden interval had input. |
+| 2026-12-26 | [Concurrent plugin HTTP response reads](2026-12-26-macos-http-body.md) | Build text and Base64 from bounded blocks. The first quiet pair allocated 5.22 → 2.75 MiB during reads. Other plugin activity can overlap reads and dominate the launcher peak. |
+| 2026-12-26 | [WASM batch HTTP response allocations](2026-12-26-macos-wasm-http-batch.md) | Chunking large bodies cut mean Go allocations for a 1.34 MiB response from 8.12 to 1.46 MiB. All four hidden-window peaks preceded encoding. |
 | 2026-12-26 | [URL history misses the first batch on macOS](2026-12-26-macos-url-history.md) | A stale favicon path triggered an automount lookup on every match. Using the existing local cache reduced median query time from 12.00 ms to 0.039 ms in an isolated probe. |
 | 2026-12-26 | [End-to-end comparison on MBP-M3Max-01](2026-12-26-macos-end-to-end.md) | Compare the pre-helper and current revisions on the same Mac. Wakes, searches and post-close memory improved. Settings took longer to open. Keep background CPU and frame drops visible in the baseline. |
 | 2026-12-26 | [macOS input to first result frame](2026-12-26-macos-input-submission.md) | Time native submission separately from UI polling. Skip unchanged completion redraws and reduce the time large rounded paths hold the renderer. |
@@ -46,7 +48,7 @@ These links point to existing measurements or implementation decisions. The comm
 ## Recording a result
 
 1. Before measuring, check the relevant entry and its open question. Use the [memory](../../.agents/skills/wox-memory-debug/SKILL.md) or [CPU](../../.agents/skills/wox-cpu-debug/SKILL.md) workflow as appropriate.
-2. When measurements inform a decision, add a short `YYYY-MM-DD-topic.md` here and one row above. Include reverted attempts and inconclusive comparisons worth remembering. Routine test passes need no entry.
+2. When measurements inform a Wox performance decision, add a short `YYYY-MM-DD-topic.md` here and one row above. Keep external plugin investigations and benchmarks in the plugin's own repository. Include reverted attempts and inconclusive comparisons worth remembering. Routine test passes need no entry.
 3. Group retries of the same experiment together. For a changed workload or a later conclusion, label the new series and link both ways. Preserve the earlier evidence. Link existing module documentation when it already contains the measurements.
 4. Keep the note with the change. Use relative links and sanitized summaries. Leave profiles, raw logs, local paths, user data, tokens and binaries out of Git.
 

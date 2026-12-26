@@ -31,6 +31,18 @@ export interface GetWidgetSnapshotsOption {
   Reason: "open" | "interval" | "background" | "manual" | "resize"
   Instances: WidgetRequest[]
 }
+export interface RefreshWidget extends WidgetRequest {
+  Surface: "homepage" | "desktop"
+  Reason: GetWidgetSnapshotsOption["Reason"]
+}
+export interface RefreshOption {
+  /** Present only when an authorized schedule is due. */
+  Scheduled?: boolean
+  Widgets: RefreshWidget[]
+  /** Reuse this batch's data only. Omit a card if more input is needed. */
+  Candidates: RefreshWidget[]
+}
+export interface RefreshResult { Snapshots: WidgetSnapshot[] }
 export interface WidgetMetric {
   Id?: string
   Label?: string

@@ -2,6 +2,8 @@
 
 Wox requires **Node.js 20 or later**.
 
+For [unified refresh](homepage_widgets.md#unified-refresh), use `Plugin & RefreshProvider` with an async `refresh(ctx, option)` method. Keep the existing plugin interface for legacy handlers.
+
 ## Installation
 
 `pnpm add @wox-launcher/wox-plugin`

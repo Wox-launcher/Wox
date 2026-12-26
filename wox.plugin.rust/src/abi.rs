@@ -657,6 +657,11 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 .map(|cb| callback::invoke_chat_stream(&ctx, &api, &cb.callback_id, cb.event))
                 .map_err(|err| err.to_string()),
         ),
+        "unifiedRefresh" => write_plugin_result(
+            serde_json::from_value(env.params["Option"].clone())
+                .map_err(|error| error.to_string())
+                .and_then(|option| plugin.refresh(&ctx, &api, option)),
+        ),
         "getWidgetSnapshots" => {
             let result = serde_json::from_value(env.params["Option"].clone())
                 .map_err(|error| error.to_string())

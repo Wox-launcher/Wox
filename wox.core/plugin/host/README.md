@@ -108,7 +108,10 @@ and Job Objects on Windows define helper cleanup and resource attribution.
 Windows samples only the PIDs in each host job and queries their image names
 and parent PIDs directly. This keeps the five-second resource check independent
 of the number of unrelated processes on the machine.
-The `scheduled`, `onInvokePluginTool`, `onExecuteResultAction` and
+
+The `unifiedRefresh` RPC passes one JSON `Option` to the opt-in `refresh`
+provider and expects a `Snapshots` array in the result. The legacy
+`scheduled`, `onInvokePluginTool`, `onExecuteResultAction` and
 `onSubmitResultActionForm` requests resolve the public manifest handler on the
 loaded plugin. Core validates declarative metadata before assigning a host.
 

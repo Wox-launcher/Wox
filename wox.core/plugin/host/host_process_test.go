@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"wox/common/widget"
 	"wox/internal/localipc"
 	"wox/plugin"
 	"wox/util"
@@ -145,14 +146,21 @@ func TestPackagedScriptHostLifecycle(t *testing.T) {
 		{"node", "node", "node-host.cjs", "plugin.cjs", `let calls = 0
 module.exports.plugin = {
   async init() {},
-  async refresh() { calls++ },
+  async refresh(ctx, option) {
+    if (!option) { calls++; return }
+    return { Snapshots: option.Widgets.map(w => ({ InstanceId: w.InstanceId })) }
+  },
   async saveAction() { calls++ },
   async toolEcho(ctx, option) { return { Output: { calls, n: option.Arguments.n } } }
 }`, &NodejsHost{}},
 		{"python", os.Getenv("WOX_TEST_PYTHON"), "python-host.pyz", "plugin.py", `from wox_plugin import InvokePluginToolHandlerResult
 class Fixture:
     async def init(self, ctx, params): self.calls = 0
-    async def refresh(self, ctx): self.calls += 1
+    async def refresh(self, ctx, option=None):
+        if option is None:
+            self.calls += 1
+            return
+        return {"Snapshots": [{"InstanceId": w["InstanceId"]} for w in option["Widgets"]]}
     async def saveAction(self, ctx, action): self.calls += 1
     async def toolEcho(self, ctx, option):
         return InvokePluginToolHandlerResult(output={"calls": self.calls, "n": option.arguments["n"]})
@@ -203,6 +211,13 @@ plugin = Fixture()
 					if _, err := host.invokeMethod(ctx, metadata, call.method, call.params); err != nil {
 						t.Fatalf("%s: %v", call.method, err)
 					}
+				}
+				provider := &IPCPlugin{metadata: metadata, ipcHost: host}
+				result, err := provider.Refresh(ctx, plugin.RefreshOption{Scheduled: true, Widgets: []plugin.RefreshWidget{
+					{Request: widget.Request{InstanceId: "card"}, Surface: plugin.RefreshDesktop, Reason: widget.Interval},
+				}, Candidates: []plugin.RefreshWidget{}})
+				if err != nil || len(result.Snapshots) != 1 || result.Snapshots[0].InstanceId != "card" {
+					t.Fatalf("unexpected unified response: %v (%v)", result, err)
 				}
 				raw, err := host.invokeMethod(ctx, metadata, "onInvokePluginTool", map[string]string{"Handler": "toolEcho", "Arguments": `{"n":4}`})
 				if err != nil {

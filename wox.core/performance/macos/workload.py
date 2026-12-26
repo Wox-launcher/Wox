@@ -228,6 +228,9 @@ class Tree:
         result = workload(lambda: samples.append(self.read()))
         samples.append(self.read())
         after = client.call("baseline.stats")
+        window = {}
+        if "at_us" in before:
+            window["window_us"] = [before.pop("at_us"), after.pop("at_us")]
         had_input = input_during(samples[0]["time"])
         seconds = samples[-1]["time"] - samples[0]["time"]
         cpu = {}
@@ -255,8 +258,19 @@ class Tree:
             intervals=intervals,
             processes=processes,
             memory=[self.memory(s) for s in samples],
+            **window,
             **{key: after[key] - before[key] for key in before},
         )
+
+
+def read_timeline(client, profile):
+    """Drain once after all measurements so serialization cannot inflate a checkpoint."""
+    client.call("baseline.timeline.stop")
+    with (profile / "automation.json.memory").open() as stream:
+        rows = [json.loads(line) for line in stream]
+    if not rows or rows[0].get("kind") != "start" or rows[-1].get("kind") != "stop":
+        raise ValueError("Incomplete memory timeline")
+    return rows
 
 
 def replay(client, sample, inputs, clear):

@@ -54,6 +54,8 @@ This document defines the target architecture for Node.js and Python plugin isol
 | `scheduled` | Declared in manifest (`plugin.json` / single-file header) | User approval at install (and toggleable in Settings) | Core wakes the plugin on schedule, invokes its scheduled handler, and terminates/unloads it once complete. Enforces minimum interval `>= 1s` and per-run timeout `60s` (force-killed on hang). |
 | `background` | Declared in manifest or requested by `*` / live MRU | User approval at install (and toggleable in Settings) | Starts with Wox and stays resident until disabled, stopped by user, or suspended after repeated crash loops. |
 
+For [unified refresh](widgets.md#unified-refresh), the approved schedule is passed to the same call as due cards. Widget permissions remain independent. A widget refresh alone never authorizes the scheduled task.
+
 ### `keep_alive` SDK Contract
 
 Following Wox's `context + named option struct + named result struct` public plugin API convention:

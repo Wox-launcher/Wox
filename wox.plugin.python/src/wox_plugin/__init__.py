@@ -480,6 +480,11 @@ from .models.speech import (
 from .widget import (
     GetWidgetSnapshotsOption,
     GetWidgetSnapshotsResult,
+    RefreshOption,
+    RefreshProvider,
+    RefreshResult,
+    RefreshWidget,
+    WidgetReason,
     RunWidgetActionOption,
     RunWidgetActionResult,
     WidgetAction,
@@ -757,6 +762,11 @@ __all__: List[str] = [
     # Widgets
     "GetWidgetSnapshotsOption",
     "GetWidgetSnapshotsResult",
+    "RefreshOption",
+    "RefreshProvider",
+    "RefreshResult",
+    "RefreshWidget",
+    "WidgetReason",
     "RunWidgetActionOption",
     "RunWidgetActionResult",
     "WidgetAction",

@@ -2,6 +2,8 @@
 
 Wox requires **Python 3.10 or later**.
 
+For [unified refresh](homepage_widgets.md#unified-refresh), use `async def refresh(self, ctx: Context, option: RefreshOption) -> RefreshResult`. Keep the existing plugin interface for legacy handlers.
+
 ## Installation
 
 `uv add wox-plugin`

@@ -51,6 +51,62 @@ cleanup stages and multiple one-minute refreshes. Use `--idle-seconds 1800`
 for a 30-minute observation per process. Avoid inferring day-long stability
 from short runs.
 
+## Memory timeline
+
+For launcher peak attribution, run a separate diagnostic comparison. Choose
+commits with the mapped WASM allocator and the matching scheduler hooks.
+
+```sh
+python3 -B performance/macos/run.py fe73a9b2e 55326d1a1 \
+  --machine lab-mac-01 --idle-seconds 185 --timeline-ms 50 --out .tmp/diagnostic.json
+python3 -B performance/macos/memory_timeline.py .tmp/diagnostic.json .tmp/b1.trace.json --run B1
+```
+
+Open the exported Chrome trace in a local trace viewer. Select A1, B1, B2 or A2
+separately. The trace includes phase markers, concurrent calls, GC completion
+events and counters. Lanes separate overlapping work and have no OS thread
+identity. An interval still open at the end is clipped and marked `still_open`.
+Plugin tags are the first 12 hex digits of SHA-256 of the exact manifest ID.
+Treat these as pseudonyms. Keep the files private. No queries, URLs, response
+bodies, cache keys or credentials enter the timeline.
+
+The default run has no timeline hooks. With `--timeline-ms` (10–1000),
+both disposable builds write a buffered trace in the temporary profile.
+The launcher samples on a ticker and at the boundaries of plugin initialization,
+queries, Scheduled, Widget and unified calls, synchronous HTTP attempts and in-memory body reads,
+WASM batch response encoding and copying, loads, compilation, guest lifetime
+and growth, and WASM memory reclamation. The copy interval includes the guest
+allocation. Its byte count is the encoded payload length.
+The nested `read_body` span starts after headers and includes conversion to
+text or Base64. The start event records positive Content-Length values (zero
+for empty or unknown). The end event records returned body bytes, including
+Base64 expansion, or zero on failure. Concurrent reads share process counters.
+Measure their union rather than adding overlapping allocation deltas.
+The driver stops recording after the last workload. These probes add CPU,
+I/O and scheduling overhead. Use an uninstrumented pair for latency or CPU
+decisions. The external process tree sampler keeps its original cadence.
+
+Each run's `timeline` uses microseconds from recorder startup. Each measured
+block has a `window_us` pair bracketing its external samples. The report reads
+all counters at the same sampled hidden launcher peak. Tick and event-boundary
+maxima can miss shorter spikes. Use ticker points alone for time distributions
+so bursts of events don't outweigh idle intervals.
+
+| Counter | Interpretation |
+| --- | --- |
+| `footprint` | macOS physical footprint of this launcher PID in bytes |
+| `heap`, `live`, `alloc` | Go object bytes including unswept garbage, bytes live at the last GC, cumulative bytes allocated |
+| `free`, `released`, `retained` | Idle Go heap bytes available for reuse, bytes returned to the OS, runtime total minus released bytes |
+| `instances`, `linear` | Number of live WASM modules and sum of their logical bytes, reconstructed from begin, resize and end events |
+| `code` | OS page-rounded bytes mapped by wazero for executable code, including pages awaiting finalization. A private copy of the pinned dependency records successful maps and unmaps. |
+| `gc`, `forced` | Completed and forced GC counts. Separate events contain cycle numbers, completion times converted from runtime timestamps and total pause nanoseconds per cycle. |
+
+These counters overlap and cannot be summed to reconstruct physical memory.
+Compare the pre-call level, peak and post-reclaim level for each burst. Check
+overlapping calls, network responses, cached data ages and input before
+assigning a change to one plugin. A profile clone preserves absolute dates,
+so other plugins may have different work due as the comparison progresses.
+
 ## Isolation and build
 
 - [Preparation](prepare.py) exports committed source trees into a private
@@ -94,9 +150,12 @@ from short runs.
    separately. These are driver observations, before any guarantee of display
    scanout. Native frame counters include animations, feedback and retries.
    Dropped frames and lost searches have different denominators.
-4. Return home for five seconds. Count actual provider calls and WASM
-   initialization starts separately. A provider can serve multiple cards
-   and its network request count is unknown. Time three Settings opens through
+4. Return home for five seconds. Count provider calls and WASM initialization
+   starts separately. Unified calls include Scheduled-only work. A unified
+   call with cards also counts as one provider call. Count synchronous plugin
+   HTTP attempts across all plugins at `client.Do`, including each batch item.
+   Redirects, asynchronous downloads and traffic outside that API are excluded.
+   Time three Settings opens through
    the search field. Sample one second after opening and one second after
    closing. Verify the launcher surface returns, then measure hidden idle
    starting from that last closed checkpoint, without repeated automation

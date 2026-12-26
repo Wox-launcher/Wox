@@ -35,11 +35,11 @@ The `plugin.json` file must be a valid JSON object located in the root of your p
 | `Widgets`            | `WidgetDeclaration[]`  | Homepage cards provided by the plugin. See [Homepage widgets](homepage_widgets.md) for declarations and snapshot handlers. |
 | `TriggerQueryHints`  | `map[string]QueryHint` | Per-trigger `QueryHint` templates for triggers that take inline arguments without a separate `Command`. See [QueryHint](query_hint.md). |
 | `Commands`           | `Command[]`            | List of specific commands provided by the plugin.                                              |
-| `Features`           | `Feature[]`            | List of advanced features enabled for the plugin.                                              |
+| `Features`           | `Feature[]`            | List of advanced features. [`unifiedRefresh`](homepage_widgets.md#unified-refresh) requires Wox >= 2.5.5.                                              |
 | `SettingDefinitions` | `Setting[]`            | Definition of user-configurable settings. See [SettingDefinitions](#settingdefinitions) below. |
 | `QueryRequirements`  | `QueryRequirements`    | Static query preconditions for required settings. See [QueryRequirements](#queryrequirements). |
 | `Permissions`        | `MetadataPermissions`  | WASM sandbox allowlist: `{"Network": ["api.example.com"], "Capabilities": ["open_url", "clipboard_write"]}`. |
-| `Lifecycle`          | `LifecycleConfig`      | Process lifecycle policy: `Mode` (`"on_demand"`, `"scheduled"`, `"background"`), plus `IntervalSeconds` (`>= 1`), `Handler`, `Description` for `scheduled`. |
+| `Lifecycle`          | `LifecycleConfig`      | Process lifecycle policy: `Mode` (`"on_demand"`, `"scheduled"`, `"background"`), plus `IntervalSeconds` (`>= 1`) and `Reason` for `scheduled`. Include `Handler` unless using [unifiedRefresh](homepage_widgets.md#unified-refresh). |
 | `PluginTools`        | `PluginTool[]`         | Static tool definitions for WASM/manifest-declared tools handled by `on_manifest_tool`. |
 | `ResultActions`      | `ResultAction[]`       | Static cross-plugin result actions for WASM/manifest-declared plugins handled by `on_manifest_result_action` / `on_manifest_result_form_action`. |
 | `Glances`            | `GlanceDeclaration[]`  | Global Glance declarations handled by `glance` / `on_glance_action` (WASM only). |

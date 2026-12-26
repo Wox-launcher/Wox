@@ -284,21 +284,84 @@ func (a *APIImpl) httpFetch(ctx context.Context, option HttpFetchOption, budget 
 	if budget != nil {
 		responseReader = &batchBodyReader{Reader: responseReader, budget: budget, binary: option.ResponseBinary}
 	}
-	data, err := io.ReadAll(io.LimitReader(responseReader, maxBytes+1))
+	limited := &io.LimitedReader{R: responseReader, N: maxBytes + 1}
+	payload, err := readHttpFetchBody(limited, option.ResponseBinary)
 	if err != nil {
 		return classifyHttpFetchError(ctx, requestCtx, err)
 	}
-	if int64(len(data)) > maxBytes {
+	if limited.N == 0 {
 		failure := httpFetchFailure(HttpFetchErrorResponseTooLarge, fmt.Sprintf("response exceeds %d bytes", maxBytes))
 		failure.StatusCode, failure.FinalURL = result.StatusCode, result.FinalURL
 		return failure
 	}
 	if option.ResponseBinary {
-		result.BodyBase64 = base64.StdEncoding.EncodeToString(data)
+		result.BodyBase64 = payload
 	} else {
-		result.Body = string(data)
+		result.Body = payload
 	}
 	return result
+}
+
+const httpFetchBlockSize = 32 << 10
+
+// Reuse one block per active reader. Overflow blocks belong to the response
+// so a burst of large downloads cannot leave entire bodies in the pool.
+var httpFetchFirstBlock = sync.Pool{New: func() any { return new([httpFetchBlockSize]byte) }}
+
+// readHttpFetchBody assembles the final string directly from bounded blocks.
+// Decompressed and chunked responses often have no usable Content-Length.
+func readHttpFetchBody(r *io.LimitedReader, binary bool) (string, error) {
+	first := httpFetchFirstBlock.Get().(*[httpFetchBlockSize]byte)
+	defer httpFetchFirstBlock.Put(first)
+	block := first[:0]
+	blocks := make([][]byte, 0, 8)
+	total := 0
+	for {
+		n, err := r.Read(block[len(block):cap(block)])
+		if err != nil && err != io.EOF {
+			return "", err
+		}
+		if r.N == 0 {
+			// The caller includes one extra byte to distinguish an exact fit.
+			return "", nil
+		}
+		total += n
+		block = block[:len(block)+n]
+		if err == io.EOF {
+			break
+		}
+		if len(block) == cap(block) {
+			blocks = append(blocks, block)
+			// Keep the first overflow small for responses just over 32 KiB.
+			// Larger bodies amortize allocations without growing a contiguous slice.
+			size := httpFetchBlockSize
+			if len(blocks) > 1 {
+				size *= 2
+			}
+			block = make([]byte, 0, min(int64(size), r.N))
+		}
+	}
+	if len(blocks) == 0 && !binary {
+		return string(block), nil
+	}
+
+	blocks = append(blocks, block)
+	var out strings.Builder
+	if binary {
+		// One encoder carries partial triples across block boundaries.
+		out.Grow(base64.StdEncoding.EncodedLen(total))
+		enc := base64.NewEncoder(base64.StdEncoding, &out)
+		for _, part := range blocks {
+			_, _ = enc.Write(part)
+		}
+		_ = enc.Close()
+	} else {
+		out.Grow(total)
+		for _, part := range blocks {
+			out.Write(part)
+		}
+	}
+	return out.String(), nil
 }
 
 // errCacheWrite wraps local cache failures so they are not reported as network errors.

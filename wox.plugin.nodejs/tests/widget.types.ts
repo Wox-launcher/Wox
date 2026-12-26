@@ -23,3 +23,18 @@ export const readings: WidgetSnapshot = {
 }
 
 export const playback: WidgetSnapshot = { InstanceId: "track", Media: { Title: "Track", Position: { StartedAtMs: 1000 } } }
+
+import type { Context, Plugin, RefreshProvider } from "../types/index.js"
+
+// Existing scheduled handlers can be called refresh and return void.
+declare const base: Plugin
+export const legacy: Plugin & { refresh(ctx: Context): Promise<void> } = {
+  ...base,
+  async refresh() {}
+}
+export const unified: Plugin & RefreshProvider = {
+  ...base,
+  async refresh(_ctx, option) {
+    return { Snapshots: option.Widgets.map(({ InstanceId }) => ({ InstanceId })) }
+  }
+}

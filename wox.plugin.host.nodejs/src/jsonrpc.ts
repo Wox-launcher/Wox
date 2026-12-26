@@ -8,6 +8,7 @@ import {
   MapString,
   Plugin,
   PluginInitParams,
+  type RefreshProvider,
   InvokePluginToolHandlerResult,
   Query,
   QueryEnv,
@@ -213,6 +214,11 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       if (terminal) api?.speechCallbacks.delete(callbackId)
       await callback(ctx, event)
       return
+    }
+    case "unifiedRefresh": {
+      const instance = pluginInstances.get(request.PluginId)?.Plugin as (Plugin & Partial<RefreshProvider>) | undefined
+      if (typeof instance?.refresh !== "function") throw new Error("Unified refresh handler is unavailable")
+      return instance.refresh(ctx, JSON.parse(request.Params.Option))
     }
     case "getWidgetSnapshots": {
       const instance = pluginInstances.get(request.PluginId)?.Plugin

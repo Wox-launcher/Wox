@@ -199,7 +199,7 @@ Choose a batch size that takes comfortably less than the grace period on a slowe
 
 ### `Lifecycle`
 - `Mode`: `"on_demand"` (default), `"scheduled"`, or `"background"`.
-- For `"scheduled"`, also set `IntervalSeconds` (minimum `1`), `Handler` (passed to `on_scheduled`), and `Description` (shown in the permission prompt & Process settings).
+- For `"scheduled"`, set `IntervalSeconds` (minimum `1`) and `Reason`. Use [unified refresh](homepage_widgets.md#unified-refresh) to share a fetch with widgets. Otherwise set `Handler` and dispatch it in `on_scheduled`.
 
 ### `PluginTools` and `ResultActions`
 - For each manifest result action, put the [leading SVG verb](icons.md#use-the-assets-offline) in `ResultActions[].Icon`. Wox supplies the trailing logo.

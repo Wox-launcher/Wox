@@ -47,6 +47,40 @@ pub enum WidgetReason {
     Resize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RefreshSurface {
+    Homepage,
+    Desktop,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct RefreshWidget {
+    #[serde(flatten)]
+    pub request: WidgetRequest,
+    pub surface: RefreshSurface,
+    pub reason: WidgetReason,
+}
+
+/// Only scheduled work and required widgets may cause additional data requests.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct RefreshOption {
+    #[serde(default)]
+    pub scheduled: bool,
+    #[serde(default)]
+    pub widgets: Vec<RefreshWidget>,
+    #[serde(default)]
+    pub candidates: Vec<RefreshWidget>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct RefreshResult {
+    pub snapshots: Vec<WidgetSnapshot>,
+}
+
 impl GetWidgetSnapshotsOption {
     pub fn refresh_reason(&self) -> Option<WidgetReason> {
         use serde::de::value::{Error, StrDeserializer};
@@ -367,6 +401,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn unified_refresh_preserves_each_surface_and_reason() {
+        let request = json!({"Widgets":[{"InstanceId":"a","WidgetId":"x","Surface":"desktop",
+            "Reason":"manual","Settings":{},"Width":6}], "Candidates":[]});
+        let option: RefreshOption = serde_json::from_value(request).unwrap();
+        assert!(!option.scheduled);
+        assert_eq!(option.widgets[0].request.width, 6);
+        assert_eq!(option.widgets[0].surface, RefreshSurface::Desktop);
+        assert_eq!(option.widgets[0].reason, WidgetReason::Manual);
+        let result = serde_json::to_value(RefreshResult::default()).unwrap();
+        assert_eq!(result, json!({"Snapshots":[]}));
+    }
+
+    #[test]
     fn accepts_null_collections_and_preserves_typed_chart_wire_keys() {
         let option: GetWidgetSnapshotsOption =
             serde_json::from_value(json!({"Reason":"background","Instances":null})).unwrap();
@@ -403,7 +450,8 @@ mod tests {
         let metric: WidgetMetric = serde_json::from_value(json!({
             "Color": color,
             "Accessories": [{"Text": "+9.1%", "Tone": "positive"}]
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(serde_json::to_value(metric.color).unwrap(), color);
         let acc = metric.accessories.as_ref().unwrap();
         assert_eq!(acc.len(), 1);

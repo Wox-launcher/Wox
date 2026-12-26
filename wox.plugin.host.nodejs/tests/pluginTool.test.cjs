@@ -36,6 +36,24 @@ const context = () => ({
   }
 })
 
+test("unified refresh delivers a single batch and never falls back to legacy methods", async () => {
+  const id = "unified"
+  const option = { Scheduled: true, Widgets: [{ InstanceId: "x", Surface: "desktop", Reason: "interval" }], Candidates: [] }
+  const request = { PluginId: id, Method: "unifiedRefresh", Params: { Option: JSON.stringify(option) } }
+  const plugin = { async refresh(_ctx, value) {
+    assert.deepEqual(value, option)
+    return { Snapshots: [{ InstanceId: value.Widgets[0].InstanceId }] }
+  } }
+  rpc.pluginInstances.set(id, { Plugin: plugin })
+  try {
+    assert.deepEqual(await rpc.handleRequestFromWox(context(), request, {}), { Snapshots: [{ InstanceId: "x" }] })
+    delete plugin.refresh
+    await assert.rejects(rpc.handleRequestFromWox(context(), request, {}), /unavailable/)
+  } finally {
+    rpc.pluginInstances.delete(id)
+  }
+})
+
 test("widgets route batched instances and stable actions through the plugin host", async () => {
   const id = "widget-owner"
   const option = { Reason: "open", Instances: [

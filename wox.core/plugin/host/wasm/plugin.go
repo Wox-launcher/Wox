@@ -514,6 +514,15 @@ func (p *WasmPlugin) recordPeakMemory() uint64 {
 	return mem
 }
 
+// Refresh sends scheduled work and both widget surfaces in one call.
+func (p *WasmPlugin) Refresh(ctx context.Context, option plugin.RefreshOption) (result plugin.RefreshResult, err error) {
+	raw, err := p.callGuest(ctx, "unifiedRefresh", map[string]any{"Option": option})
+	if err == nil {
+		err = json.Unmarshal(raw, &result)
+	}
+	return result, err
+}
+
 // GetWidgetSnapshots forwards the instance-scoped request to the plugin.
 func (p *WasmPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
 	raw, err := p.callGuest(ctx, "getWidgetSnapshots", map[string]any{"Option": option})

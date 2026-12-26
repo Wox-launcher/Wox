@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean, median
 import sys
 
-MIB = 1024**2
+from memory_timeline import MIB, peak_metrics
 
 
 def percentile(values, fraction):
@@ -47,6 +47,8 @@ def validate(data):
     if [r["arm"] for r in runs] != list("ABBA"):
         raise ValueError("Expected one complete ABBA comparison")
     for r in runs:
+        if bool(data.get("timeline_ms")) != ("timeline" in r):
+            raise ValueError("Inconsistent timeline instrumentation")
         if r.get("machine", host) != host:
             raise ValueError("Cannot compare different machines or power/display settings")
         if (
@@ -146,6 +148,11 @@ def metrics(run):
         )
     for phase in ("clear", "prefix", "widgets", "idle"):
         yield phase + " provider calls / WASM starts", f'{run[phase]["widgets"]} / {run[phase]["wasm"]}'
+        if "unified" in run[phase]:
+            yield (
+                phase + " unified calls / plugin HTTP attempts",
+                f'{run[phase]["unified"]} / {run[phase]["http"]}',
+            )
     yield "Homepage after five seconds (MiB)", memory(run["widgets"]["memory"][-3:])
     cycles = run["settings"]
     yield "Settings opens (ms)", ", ".join(f'{row["ms"]:.1f}' for row in cycles)
@@ -164,6 +171,8 @@ def metrics(run):
     yield "Hidden CPU (%)", cpu(hidden)
     yield "Hidden CPU after 45 s (%)", cpu(hidden, 45)
     yield "Hidden launcher allocations (MiB) / GC", f'{hidden["alloc"]/MIB:.1f} / {hidden["gc"]}'
+    if "timeline" in run:
+        yield from peak_metrics(run["timeline"], hidden["window_us"])
     yield "First wake after idle (ms)", f'{run["resume_ms"]:.2f}'
     resumed = run["resume_query"][0]
     yield "Calculator after idle (ms)", f"{resumed:.2f}" if resumed is not None else "n/a"
@@ -178,6 +187,8 @@ def report(data):
     yield f'{data["started"]} · macOS {host["os"]} ({host["build"]}) · {host["go"]} · {host["power"]} · {", ".join(host["displays"])}'
     yield ""
     yield f'A `{data["refs"]["A"][:9]}` → B `{data["refs"]["B"][:9]}`. Each column is a fresh supervised run. Memory and CPU pairs show **launcher / tree**.'
+    if data.get("timeline_ms"):
+        yield f'Launcher timeline at {data["timeline_ms"]} ms plus event boundaries. Diagnostic probes affect timing. Logical guest sizes, mapped code, Go counters and footprint are separate measures.'
     first = data["runs"][0]
     yield f'Index entries {", ".join(first["indices"]) or "unknown"} · apps {", ".join(first["apps"]) or "unknown"} · aligned charts {first["charts"]} · {data["idle_seconds"]} s hidden per run.'
     yield ""

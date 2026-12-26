@@ -37,6 +37,21 @@ from wox_plugin_host.plugin_manager import PluginInstance, plugin_instances, wai
 
 
 class PluginToolHostTest(unittest.IsolatedAsyncioTestCase):
+    async def test_unified_refresh(self):
+        option = {"Scheduled": True, "Widgets": [{"InstanceId": "x", "Surface": "desktop", "Reason": "interval"}], "Candidates": []}
+        ctx = Context.new()
+        plugin = AsyncMock()
+        plugin.refresh.return_value = {"Snapshots": [{"InstanceId": "x"}]}
+        instance = PluginInstance(plugin=plugin, api=AsyncMock(), plugin_dir="", module_name="unified", toolbar_msg_actions={}, sys_paths=[])
+        request = {"PluginId": "unified", "Method": "unifiedRefresh", "Params": {"Option": json.dumps(option)}}
+        with patch.dict(plugin_instances, {"unified": instance}):
+            result = await jsonrpc.handle_request_from_wox(ctx, request, AsyncMock())
+            self.assertEqual(result, plugin.refresh.return_value)
+            plugin.refresh.assert_awaited_once_with(ctx, option)
+            plugin.refresh = None
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                await jsonrpc.handle_request_from_wox(ctx, request, AsyncMock())
+
     async def test_get_trigger_keywords_uses_core_effective_triggers(self):
         api = PluginAPI(AsyncMock(), "owner", "Owner")
         ctx = Context.new()

@@ -56,7 +56,57 @@ For `stats` and `gauges`, supply `UpdatedAtMs` as the source update time in Unix
 - Keep the full item `Title` and stable action IDs. When space runs short, omit optional `Accessory` or `Accessories` entries along with their separators. For news, a useful starting point is to hide votes and age below four units per populated column. For builds, the pass/fail status may be the most important detail. Choose the cutoff and priority for the content.
 - Let Core handle final ellipsis and hover for truncated rows. A field omitted from the snapshot cannot appear in that automatic tooltip. Keep important details available through the item's action or full query.
 
-## Implement the provider
+## Unified refresh
+
+Use this opt-in when Scheduled work and cards can share data, or when homepage and desktop cards can share a provider call. This excerpt applies to a package manifest or a single-file header. Keep existing features and widget declarations.
+
+```json
+{
+  "MinWoxVersion": "2.5.5",
+  "Features": [{ "Name": "unifiedRefresh" }],
+  "Lifecycle": {
+    "Mode": "scheduled",
+    "Reason": "Sync saved feeds",
+    "IntervalSeconds": 300
+  }
+}
+```
+
+Use an SDK and host with unified refresh support. A widget-only plugin can omit `Lifecycle`. An opted-in schedule can omit `Handler`. Without the flag, keep the existing scheduled handler and snapshot methods, even when the handler is named `refresh`. A migrated package needs the new version floor. Older Wox installations keep their existing plugin version.
+
+| SDK | Optional entry point |
+| --- | --- |
+| Rust/WASM | `WoxPlugin::refresh(&mut self, ctx: &Context, api: &WoxApi, option: RefreshOption) -> PluginResult<RefreshResult>` |
+| Node.js | Implement `Plugin & RefreshProvider` with `refresh(ctx, option): Promise<RefreshResult>` |
+| Python | Implement `async def refresh(self, ctx: Context, option: RefreshOption) -> RefreshResult` using the SDK's wire dictionaries |
+
+- Only `Scheduled: true` authorizes the scheduled side effect. It is absent when the schedule is revoked or not due. Scheduled-only calls can return `{"Snapshots":[]}`.
+- On an approved Scheduled tick, eligible automatic cards with the same interval join `Widgets` even if their fallback is still in the future. An earlier fallback still runs, so a card can refresh twice while the clocks first align. Hidden homepage cards need background permission and desktop cards need auto refresh. Retries keep their own backoff.
+- Plan fetches from the scheduled job and `Widgets`. Each target has `InstanceId`, `WidgetId`, `Settings`, `Width`, `Surface` (`homepage` or `desktop`) and its own `Reason` (`open`, `interval`, `background`, `manual` or `resize`). Rust exposes the instance fields on `item.request` and uses `item.surface` and `item.reason`.
+- Deduplicate by data requirements, including account and range. Fetch and parse each shared input once. Use `Candidates` only when the data already covers the card. Never issue a request just for a candidate.
+- Return complete `Snapshots` by `InstanceId`. Include a snapshot even for unchanged data to refresh its displayed timestamp and restart its fallback interval. A missing or failed required card keeps the last successful display and retries independently. Omitted candidates keep their prior deadlines. Choose whether partial data plus cached values is useful and label stale data when appropriate.
+- Manual refresh during an in-flight call runs separately afterward. Avoid repeating scheduled side effects on manual calls or errors. Widget actions still use the existing action handler.
+
+For example, a Node.js feed plugin can implement the following method. Here `syncFeeds` updates the subscription cache and returns the same map as `fetchFeeds`. Each returns a map keyed by feed ID.
+
+```js
+async refresh(ctx, option) {
+  const ids = [...new Set(option.Widgets.map(w => w.Settings.feed))]
+  const data = option.Scheduled
+    ? await syncFeeds(ctx, ids)
+    : await fetchFeeds(ctx, ids)
+  const Snapshots = []
+  for (const card of [...option.Widgets, ...option.Candidates]) {
+    const feed = data.get(card.Settings.feed)
+    if (feed) Snapshots.push({ InstanceId: card.InstanceId, Status: { Title: feed.title } })
+  }
+  return { Snapshots }
+}
+```
+
+Test two cards with the same settings across surfaces and a third candidate with a different feed. Check that the first two share the fetch and the third adds no requests. Repeat with Scheduled denied and manual refresh during a pending request.
+
+## Implement the legacy provider
 
 | Runtime | Snapshot handler | Handler for actionable cards |
 | --- | --- | --- |

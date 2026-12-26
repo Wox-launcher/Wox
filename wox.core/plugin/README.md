@@ -60,7 +60,7 @@ preserves the public entry points and keeps UI refreshes in the coordinator.
 homepage and desktop widgets. The watchdog still checks health, resources
 and idle expiry. Alarms keep their independent durable scheduler.
 
-- An authorized Scheduled handler keeps its exact clock. Regular widgets
+- An authorized Scheduled handler keeps its exact clock. For legacy plugins, regular widgets
   whose periods divide or are multiples of that interval join its slots.
   Otherwise, the shortest compatible active widget interval sets the clock. Only delay
   a normal refresh, by at most half its period or 30 seconds per correction,
@@ -83,7 +83,13 @@ and idle expiry. Alarms keep their independent durable scheduler.
 - Only one periodic batch per plugin can run. Admit up to two owners when
   hidden and one while visible. Busy slots can delay dispatch. Replan on
   completion, visibility, permission and layout changes, and system wake.
-- Recheck grants before dispatch. Run Scheduled first, then request due
+- With [unifiedRefresh](widgets.md#unified-refresh), each accepted snapshot restarts
+  its fallback interval. An approved Scheduled tick also claims eligible regular
+  cards with the same interval, so the time spent fetching data cannot push them
+  into a separate call. Earlier fallbacks still run on time. Other intervals,
+  retry backoff and manual requests keep their own deadlines. Never replay
+  legacy handlers on error.
+- For legacy plugins, recheck grants before dispatch. Run Scheduled first, then request due
   snapshots separately per surface under a shared activity pin. Hiding the
   launcher cannot cancel the desktop request. Each surface retains its own
   timeout, revision and refresh reason. Manual and resize events bypass the

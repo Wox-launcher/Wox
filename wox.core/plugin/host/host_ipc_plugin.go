@@ -279,6 +279,19 @@ func (w *IPCPlugin) RunAlarm(ctx context.Context, alarm plugin.PluginAlarm) erro
 	return err
 }
 
+// Refresh sends scheduled work and both widget surfaces in one call.
+func (w *IPCPlugin) Refresh(ctx context.Context, option plugin.RefreshOption) (result plugin.RefreshResult, err error) {
+	payload, err := json.Marshal(option)
+	if err != nil {
+		return result, err
+	}
+	raw, err := w.ipcHost.invokeMethod(ctx, w.metadata, "unifiedRefresh", map[string]string{"Option": string(payload)})
+	if err == nil {
+		err = w.ipcHost.decodeHostResult(raw, &result)
+	}
+	return result, err
+}
+
 // GetWidgetSnapshots forwards the instance-scoped request to the plugin.
 func (w *IPCPlugin) GetWidgetSnapshots(ctx context.Context, option widget.GetWidgetSnapshotsOption) (result widget.GetWidgetSnapshotsResult, err error) {
 	payload, err := json.Marshal(option)

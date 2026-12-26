@@ -182,7 +182,13 @@ func beginExclusiveAllocWindow() func() (delta uint64, exclusive bool) {
 	}
 }
 
-func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, resp hostAPIResponse) uint64 {
+// encodeHostAPIResponse applies the ABI limit to the escaped bytes sent to the guest.
+func encodeHostAPIResponse(resp hostAPIResponse) []byte {
+	if batch, ok := resp.Result.(plugin.HttpFetchBatchResult); ok && resp.Error == "" {
+		if size := batchBodyBytes(batch); size >= batchChunkBytes {
+			return encodeHTTPBatch(batch, size)
+		}
+	}
 	var buf bytes.Buffer
 	if ar, ok := resp.Result.(plugin.ReadNextArchiveEntryResult); ok {
 		extra := len(ar.Data) + len(ar.DataBase64)
@@ -200,8 +206,18 @@ func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, res
 		data = bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	}
 	if len(data) > maxABIPayloadBytes {
-		data, _ = json.Marshal(hostAPIResponse{Error: fmt.Sprintf("wox_api response exceeds %d bytes", maxABIPayloadBytes)})
+		return oversizedResponse()
 	}
+	return data
+}
+
+func oversizedResponse() []byte {
+	data, _ := json.Marshal(hostAPIResponse{Error: fmt.Sprintf("wox_api response exceeds %d bytes", maxABIPayloadBytes)})
+	return data
+}
+
+func (p *WasmPlugin) writeHostAPIResponse(ctx context.Context, m api.Module, resp hostAPIResponse) uint64 {
+	data := encodeHostAPIResponse(resp)
 	if inst := plugin.GetPluginManager().GetPluginInstanceById(p.metadata.Id); inst != nil {
 		inst.RecordABITransfer(uint64(len(data)))
 	}

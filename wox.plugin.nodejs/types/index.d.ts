@@ -7,8 +7,14 @@ export * from "./woxviewSession.js"
 import { MetadataCommand, PluginSettingDefinitionItem } from "./setting.js"
 import { AI } from "./ai.js"
 
-import type { GetWidgetSnapshotsOption, GetWidgetSnapshotsResult, RunWidgetActionOption, RunWidgetActionResult } from "./widget.js"
+import type { GetWidgetSnapshotsOption, GetWidgetSnapshotsResult, RefreshOption, RefreshResult, RunWidgetActionOption, RunWidgetActionResult } from "./widget.js"
 export * from "./widget.js"
+
+/** Implement alongside Plugin only when declaring the unifiedRefresh feature. */
+export interface RefreshProvider {
+  refresh(ctx: Context, option: RefreshOption): Promise<RefreshResult>
+}
+
 export * from "./setting.js"
 export * from "./ai.js"
 
