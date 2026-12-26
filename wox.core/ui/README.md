@@ -318,6 +318,8 @@ Windows builds embed the checked-in `resource/others/webview/WebView2Loader.dll`
 
 ## macOS memory baseline and renderer invariants
 
+See the [performance history](../performance/README.md) for subsequent heap, rendering and search experiments and their measurement conditions.
+
 The July 2026 M3 Max investigation established a release-build reference for the complete Wox process, not an isolated renderer demo. The original approximately 300 MB report motivated replacing the `CAMetalLayer` renderer with CoreGraphics drawing into a bounded IOSurface pool. After that renderer replacement, a controlled follow-up used the same real Wox data and process lifecycle for both sides:
 
 | Release checkpoint | Before the follow-up | After the follow-up |

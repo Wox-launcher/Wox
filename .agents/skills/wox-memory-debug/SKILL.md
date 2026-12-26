@@ -1,6 +1,6 @@
 ---
 name: wox-memory-debug
-description: Diagnose memory leaks and reduce query-time and idle memory in the single-process Wox Go UI on Windows or macOS. Use the real automation-enabled debug build to measure searches and settings lifecycles, attribute Go and native memory, implement focused optimizations, and verify memory savings without responsiveness or behavior regressions.
+description: Diagnose memory leaks and reduce query-time and idle memory in the Wox Go UI on Windows or macOS. Use the real automation-enabled debug build to measure searches and settings lifecycles, attribute Go and native memory, implement focused optimizations, and verify memory savings without responsiveness or behavior regressions.
 ---
 
 # Wox Memory Debug
@@ -14,7 +14,7 @@ This skill has two equally important goals:
 
 Run the real Go UI with the `wox_automation` endpoint. Unless the user limits the task to diagnosis, continue from measurement to attribution, focused implementation, and before/after verification. A `no leak signal` result completes only the leak check; it is not a reason to skip footprint optimization. If measured owners offer no justified improvement, report the evidence and tradeoffs rather than inventing a saving.
 
-Treat Wox as one Go process. Use post-warm-up growth as the leak criterion, and reproducible reductions in comparable query and idle measurements as the optimization criterion. Historical measurements are context, not universal memory budgets. Read `wox.core/ui/README.md`, especially its platform memory guidance and hidden-state ownership rules, before changing memory lifecycle behavior.
+Check the [performance history](../../../wox.core/performance/README.md) and [UI ownership rules](../../../wox.core/ui/README.md#helper-processes) before measuring. Keep one launcher PID per series and identify any helper PIDs separately. Use post-warm-up growth as the leak criterion and reproducible reductions at comparable checkpoints as the optimization criterion.
 
 ## Run the Debug Build
 
@@ -104,6 +104,8 @@ Use more blocks only when the trend is ambiguous. Keep the process alive for the
 
 ## Test Settings Window Cleanup
 
+For Settings and onboarding, measure the launcher and helper separately while visible. Check helper exit before sampling the idle launcher, including after the onboarding animation. Automation returning to the launcher only establishes UI closure. If process exit cannot be verified, state that limitation and label parent-only measurements.
+
 Run this lifecycle check after the query workload. It opens settings through the real `Open Wox Settings` result, waits for the independent settings semantics host, closes the settings window, waits until the launcher host owns automation again, and clears the opening query:
 
 ```bash
@@ -126,7 +128,7 @@ The first settings open may retain shared fonts, icons, and reusable renderer ca
 
 ## macOS Debug Reference
 
-Use the August 10, 2026 macOS arm64 run as a comparison point for the current settings cleanup behavior, not as an absolute budget. The run used macOS 26.5.2, Go 1.26.2, Delve 1.26.2, the `sqlite_fts5,wox_automation` build tags, real Wox data, one PID, a 10-second hidden/closed wait, and three `PhysicalFootprintMB` samples at two-second intervals.
+The August 10, 2026 macOS arm64 run predates the Settings helper. Use its trend to understand cleanup, and measure a fresh baseline for the current architecture. The run used macOS 26.5.2, Go 1.26.2, Delve 1.26.2, the `sqlite_fts5,wox_automation` build tags, real Wox data, one PID, a 10-second hidden/closed wait, and three `PhysicalFootprintMB` samples at two-second intervals.
 
 The query baseline was recorded after two 20-query warm-up blocks. The settings baseline was recorded after one complete warm-up open/close cycle:
 
@@ -222,6 +224,8 @@ Use `-query terminal` with query mode for an identical-query control only when t
 Do not lower the reported footprint by disabling ordinary functionality, changing the workload/data/renderer between runs, repeatedly forcing GC, or evicting the process working set with `EmptyWorkingSet` / `SetProcessWorkingSetSize(-1, -1)`. Normal lifecycle cleanup may return unused memory, but measurement-only trims do not count as an optimization. Report file-page residency and private commit separately when relevant, and retain the latency cost of rebuilding released caches in the comparison.
 
 ## Report
+
+For a measured decision, update the [performance history](../../../wox.core/performance/README.md) using its short template and link the entry in the report. Respect read-only requests.
 
 Include:
 

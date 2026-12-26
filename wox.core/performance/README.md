@@ -1,0 +1,43 @@
+# Wox performance investigations
+
+Start with the symptom. Each entry records what changed, what the measurements support and what to try next.
+The numbers describe particular workloads. The [UI smoke baselines](../test/smoke/perf/README.md) have their own calibration process.
+
+## Investigations
+
+| Date | Symptom | Finding and decision |
+| --- | --- | --- |
+| 2026-12-26 | [macOS heap release and search latency](2026-12-26-macos-heap-search.md) | Go released pages while physical footprint barely moved. Keep the existing GC schedule. Defer redundant permission probes and reuse short text layouts. Native frame times improved across four pairs. |
+| 2026-12-26 | [macOS Untagged memory and allocation churn](2026-12-26-macos-untagged.md) | Most sampled dirty pages traced to Go mappings. Keep direct icon resizing and bounded display list reuse for lower allocations. Switching to `posix_spawn` did not reduce Untagged in Wox. |
+
+## Earlier work
+
+These links point to existing measurements or implementation decisions. The commit references identify changes where no matching benchmark series was recovered.
+
+| Symptom | What to check first | Source |
+| --- | --- | --- |
+| Settings or onboarding memory survives close | Track the parent and helper separately. Finishing onboarding can leave the outgoing helper alive for confetti. Verify exit before measuring the idle parent. | [Helper lifetimes](../ui/README.md#helper-processes) · `37c4dd36d` |
+| macOS animation spikes | Check whether Quartz resamples a full atlas for one sprite. Check preview, blur and surface lifetimes before shrinking the surface pool. | [Native caches](../ui/runtime/internal/window/README.md) · [Renderer measurements](../ui/README.md#macos-memory-baseline-and-renderer-invariants) · `80cae2171` |
+| Periodic plugin wakeups | Count plugin activations, per-surface callbacks and network requests separately. One activation can serve several callbacks. | [Periodic work](../plugin/README.md#periodic-plugin-work) · `f681b2d34` |
+| macOS WASM memory growth | Separate reserved address space, logical guest size and resident pages. Check mapping lifetime through the last guest call. | [Embedded WASM](../plugin/host/README.md#embedded-wasm-host) · `c9bd93182` |
+| Windows hidden memory | Compare the same cleanup stage and distinguish private commit from working set. | [Windows lifecycle](../ui/README.md#windows-hidden-memory-lifecycle) |
+
+## Recording a result
+
+1. Before measuring, check the relevant entry and its open question. Use the [memory](../../.agents/skills/wox-memory-debug/SKILL.md) or [CPU](../../.agents/skills/wox-cpu-debug/SKILL.md) workflow as appropriate.
+2. When measurements inform a decision, add a short `YYYY-MM-DD-topic.md` here and one row above. Include reverted attempts and inconclusive comparisons worth remembering. Routine test passes need no entry.
+3. Group retries of the same experiment together. For a changed workload or a later conclusion, label the new series and link both ways. Preserve the earlier evidence. Link existing module documentation when it already contains the measurements.
+4. Keep the note with the change. Use relative links and sanitized summaries. Leave profiles, raw logs, local paths, user data, tokens and binaries out of Git.
+
+Copy the sections that apply. A small experiment can fit in a few lines.
+
+```md
+# Symptom and platform
+
+**Decision** — What did we keep, revert or leave unresolved, and why?
+**Setup** — Date, revision and local changes, OS/architecture, build, profiler, process scope and relevant data/cache state.
+**Reproduce** — Command or steps, warm-up, input order, repetitions and exact sampling points.
+**Evidence** — Before → after with units, sample count and variation. Define the timing endpoints or memory counter.
+**Tradeoffs** — Include contrary runs, failed approaches, correctness checks and any unmeasured costs.
+**Next check** — What observation would change the decision? Link the owner, test or follow-up.
+```

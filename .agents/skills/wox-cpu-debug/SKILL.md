@@ -1,11 +1,13 @@
 ---
 name: wox-cpu-debug
-description: Measure CPU usage, attribute CPU hotspots, and optimize them without materially increasing Go or native memory in the real single-process Wox Go UI. Use for continuous-query CPU regressions, high idle or hidden CPU, plugin/query hot paths, renderer or native platform activity, background work that continues after hide, and comparisons of Go pprof data with macOS or Windows process samples.
+description: Measure CPU usage, attribute CPU hotspots, and optimize them without materially increasing Go or native memory in the real Wox Go UI. Use for continuous-query CPU regressions, high idle or hidden CPU, plugin/query hot paths, renderer or native platform activity, background work that continues after hide, and comparisons of Go pprof data with macOS or Windows process samples.
 ---
 
 # Wox CPU Debug
 
 ## Goal
+
+Check the [performance history](../../../wox.core/performance/README.md) for comparable workloads and earlier attempts. Identify which PID owns the work and report launcher and helper CPU separately.
 
 Run the real Wox debug build with `wox_automation`, warm the same process, replay deterministic queries, and measure query-active and hidden CPU independently. Use Go CPU profiles for Go ownership and OS process/native samples for whole-process behavior. Keep profilers in separate identical runs so one profiler does not distort another.
 
@@ -260,6 +262,8 @@ Treat memory as a required guardrail for every CPU optimization:
 Do not conclude that memory is unchanged from Go heap data alone. CoreGraphics, AppKit, IOSurface, decoded images, cgo allocations, and plugin hosts can increase process memory without appearing in the Go heap.
 
 ## Report
+
+For a measured decision, update the [performance history](../../../wox.core/performance/README.md) using its short template and link the entry in the report. Respect read-only requests.
 
 Include:
 
