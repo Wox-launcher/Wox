@@ -186,21 +186,26 @@ func TestHidePreviewTagsOmitsTagStripAcrossPreviewPaths(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			result := queryResult{QueryID: "q1", ID: "r1", Preview: tc.preview}
 			baseShow := showAppParams{HideQueryBox: true, HideToolbar: true, HideResults: true, ShowPreviewTitleBar: true}
-			shownSection := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: baseShow}, 500, 300, 1).(woxwidget.Boundary[previewSectionProps])
+			shown := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: baseShow}, 500, 300, 1)
 			hiddenShow := baseShow
 			hiddenShow.HidePreviewTags = true
-			hiddenSection := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: hiddenShow}, 500, 300, 1).(woxwidget.Boundary[previewSectionProps])
-
-			if shownSection.Props.Equal(hiddenSection.Props) {
-				t.Fatal("preview boundary props must differ when HidePreviewTags changes")
+			hidden := app.buildPreviewSection(result, viewSnapshot{palette: defaultPalette(), show: hiddenShow}, 500, 300, 1)
+			if tc.preview.PreviewType != "markdown" {
+				shownSection := shown.(woxwidget.Boundary[previewSectionProps])
+				hiddenSection := hidden.(woxwidget.Boundary[previewSectionProps])
+				if shownSection.Props.Equal(hiddenSection.Props) {
+					t.Fatal("preview boundary props must differ when HidePreviewTags changes")
+				}
+				shown = buildPreviewSectionChild(shownSection.Props)
+				hidden = buildPreviewSectionChild(hiddenSection.Props)
 			}
 
-			shownStack := buildPreviewSectionChild(shownSection.Props).(woxwidget.Container).Child.(woxwidget.Stack)
+			shownStack := shown.(woxwidget.Container).Child.(woxwidget.Stack)
 			if len(shownStack.Children) != 2 {
 				t.Fatalf("default preview should include tag strip, got %d stack children", len(shownStack.Children))
 			}
 
-			hiddenStack := buildPreviewSectionChild(hiddenSection.Props).(woxwidget.Container).Child.(woxwidget.Stack)
+			hiddenStack := hidden.(woxwidget.Container).Child.(woxwidget.Stack)
 			if len(hiddenStack.Children) != 1 {
 				t.Fatalf("HidePreviewTags preview should omit tag strip, got %d stack children", len(hiddenStack.Children))
 			}

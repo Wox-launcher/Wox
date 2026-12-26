@@ -58,21 +58,7 @@ func Test001OnboardingWizard(t *testing.T) {
 			activateOnboarding(t, ctx, client, "onboarding-next")
 		}
 
-		if _, err := client.WaitForWindowState(ctx, "primary", func(state automationdriver.WindowState) bool {
-			return state.Visible
-		}); err != nil {
-			t.Fatalf("wait for launcher after onboarding: %v", err)
-		}
-		if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
-			_, onboardingOpen := automationdriver.Find(snapshot, "onboarding.window")
-			input, inputFound := automationdriver.Find(snapshot, "launcher.query.input")
-			return !onboardingOpen && inputFound && input.Value == ""
-		}); err != nil {
-			t.Fatalf("wait for launcher after the guide closes: %v", err)
-		}
-		waitOnboardingSetting(t, ctx, "OnboardingFinished", "true")
-
-		smoke.ShowLauncher(t, ctx, client)
+		waitForOnboardingHandoff(t, ctx, client)
 		snapshot := smoke.ReplaceLauncherQuery(t, ctx, client, onboardingAlias)
 		if !smoke.HasLauncherResultLabel(snapshot, onboardingAliasResult) {
 			t.Fatalf("imported alias %q did not show calculator result %q", onboardingAlias, onboardingAliasResult)
@@ -87,6 +73,25 @@ func onboardingWizardSteps() []string {
 		steps = append(steps, "permissions")
 	}
 	return append(steps, "migrate", "mainHotkey", "queryConcept", "queryHotkeys", "themeInstall", "wpmInstall", "finish")
+}
+
+// Finishing the guide shows a fresh launcher asynchronously. A second Show
+// could let a query run before that handoff clears the tutorial input.
+func waitForOnboardingHandoff(t *testing.T, ctx context.Context, client *automationdriver.Client) {
+	t.Helper()
+	if _, err := client.WaitForWindowState(ctx, "primary", func(state automationdriver.WindowState) bool {
+		return state.Visible && state.Lifecycle == "visible"
+	}); err != nil {
+		t.Fatalf("wait for launcher after onboarding: %v", err)
+	}
+	if _, err := client.WaitFor(ctx, func(snapshot woxwidget.AutomationSnapshot) bool {
+		_, onboardingOpen := automationdriver.Find(snapshot, "onboarding.window")
+		input, found := automationdriver.Find(snapshot, "launcher.query.input")
+		return !onboardingOpen && found && input.Value == ""
+	}); err != nil {
+		t.Fatalf("wait for launcher after the guide closes: %v", err)
+	}
+	waitOnboardingSetting(t, ctx, "OnboardingFinished", "true")
 }
 
 func openOnboarding(t *testing.T, ctx context.Context, client *automationdriver.Client) {

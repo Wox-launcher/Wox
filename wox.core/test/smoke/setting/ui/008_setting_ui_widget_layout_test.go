@@ -248,6 +248,13 @@ func Test008SettingUIWidgetLayout(t *testing.T) {
 		for _, kind := range []ui.PointerEventKind{ui.PointerDown, ui.PointerUp} {
 			require.NoError(t, c.Pointer(ctx, ui.PointerEvent{Kind: kind, Button: ui.PointerButtonPrimary, Position: at}))
 		}
+		// The selector installs its Backspace handler on the selected frame.
+		selector := "widget-select-" + strings.TrimPrefix(first, "preview-widget-card-")
+		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
+			n, ok := automationdriver.Find(s, selector)
+			return ok && n.Focused && n.Selected
+		})
+		require.NoError(t, err, "click focuses and selects the card")
 		require.NoError(t, c.PressKey(ctx, ui.KeyBackspace, 0))
 		_, err = c.WaitFor(ctx, func(s widget.AutomationSnapshot) bool {
 			_, present := automationdriver.Find(s, first)

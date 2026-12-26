@@ -147,7 +147,7 @@ func DispatchSurface(ctx context.Context, controller Controller, method string, 
 }
 
 func dispatch(ctx context.Context, controller Controller, method string, rawParams json.RawMessage) (any, *rpcError) {
-	if strings.HasPrefix(method, "semantics.") || strings.HasPrefix(method, "input.") || strings.HasPrefix(method, "render.") || method == "window.hide" || method == "window.capture" || method == "window.bounds" || method == "window.set_bounds" {
+	if strings.HasPrefix(method, "semantics.") || strings.HasPrefix(method, "input.") || strings.HasPrefix(method, "render.") || method == "window.hide" || method == "window.capture" || method == "window.bounds" || method == "window.set_bounds" || method == "perf.install_fixture" {
 		if forwarder, ok := controller.(interface {
 			ForwardAutomation(context.Context, string, json.RawMessage) (any, bool, error)
 		}); ok {

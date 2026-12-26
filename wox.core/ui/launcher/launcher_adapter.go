@@ -1217,6 +1217,10 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 	rowHeight := densityMetrics.resultRowHeight(snapshot.palette)
 	groupHeight := densityMetrics.groupHeaderHeight()
 	containerPadding := launcherListPadding(snapshot.palette, snapshot.show)
+	// A result can arrive before the native resize. Fit the gutters into the
+	// remaining space even when the query and toolbar consume the whole frame.
+	containerPadding.Top = min(containerPadding.Top, height)
+	containerPadding.Bottom = min(containerPadding.Bottom, height-containerPadding.Top)
 	height = max(0, height-containerPadding.Top-containerPadding.Bottom)
 	rowPadding := snapshot.palette.resultItemPadding
 	rowPadding.Left += densityMetrics.scaled(5)
