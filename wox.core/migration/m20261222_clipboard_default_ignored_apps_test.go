@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-	"wox/common"
 	"wox/database"
 	"wox/util/clipboard"
 
@@ -74,8 +73,8 @@ func TestClipboardDefaultIgnoredAppsMigration(t *testing.T) {
 		if len(rows) != 2 || rows[0].App.Identity != "com.apple.Passwords" || rows[1].App.Identity != "com.apple.keychainaccess" {
 			t.Fatalf("unexpected rows: %+v", rows)
 		}
-		if rows[0].App.Icon.ImageType != common.WoxImageTypeFileIcon || rows[0].App.Icon.ImageData != sampleDefaults[0].Path {
-			t.Fatalf("unexpected icon: %+v", rows[0].App.Icon)
+		if rows[0].App.Path != sampleDefaults[0].Path || !rows[0].App.Icon.IsEmpty() {
+			t.Fatalf("expected app path without a device icon: %+v", rows[0].App)
 		}
 		var ops []database.Oplog
 		if err := db.Find(&ops).Error; err != nil || len(ops) != 1 {

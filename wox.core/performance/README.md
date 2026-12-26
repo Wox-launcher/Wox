@@ -13,6 +13,7 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-26 | [URL history misses the first batch on macOS](2026-12-26-macos-url-history.md) | A stale favicon path triggered an automount lookup on every match. Using the existing local cache reduced median query time from 12.00 ms to 0.039 ms in an isolated probe. |
 | 2026-12-26 | [End-to-end comparison on MBP-M3Max-01](2026-12-26-macos-end-to-end.md) | Compare the pre-helper and current revisions on the same Mac. Wakes, searches and post-close memory improved. Settings took longer to open. Keep background CPU and frame drops visible in the baseline. |
 | 2026-12-26 | [macOS input to first result frame](2026-12-26-macos-input-submission.md) | Time native submission separately from UI polling. Skip unchanged completion redraws and reduce the time large rounded paths hold the renderer. |
 | 2026-12-26 | [Repeated WASM starts on homepage return](2026-12-26-macos-widget-reentry.md) | A canceled refresh left the same cards overdue. Keep fully authorized batches alive and defer automatic opens during rapid input. |

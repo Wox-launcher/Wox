@@ -59,6 +59,30 @@ func FetchEmbedded(ctx context.Context, websiteURL string) (common.WoxImage, err
 	return common.NewWoxImage(decoded)
 }
 
+// Cached resolves a site icon on this device without making a network request.
+func Cached(ctx context.Context, websiteURL string) (common.WoxImage, bool) {
+	parsed, err := url.Parse(websiteURL)
+	if err != nil {
+		return common.WoxImage{}, false
+	}
+	return cachedIcon(ctx, cacheBasePath(parsed.Scheme+"://"+parsed.Host))
+}
+
+func cacheBasePath(hostURL string) string {
+	return path.Join(util.GetLocation().GetImageCacheDirectory(), fmt.Sprintf("website_icon_%x", md5.Sum([]byte(hostURL))))
+}
+
+// Keep the same format preference for local queries and network-backed fetches.
+func cachedIcon(ctx context.Context, basePath string) (common.WoxImage, bool) {
+	for _, candidate := range []string{basePath + ".svg", basePath + ".png"} {
+		if info, err := os.Stat(candidate); err == nil && info.Size() > 0 && !info.IsDir() {
+			imagecache.Touch(ctx, candidate, info)
+			return common.NewWoxImageAbsolutePath(candidate), true
+		}
+	}
+	return common.WoxImage{}, false
+}
+
 // Fetch fetches a favicon or reuses the shared on-disk cache.
 func Fetch(ctx context.Context, websiteUrl string) (common.WoxImage, error) {
 	parseUrl, err := url.Parse(websiteUrl)
@@ -67,20 +91,15 @@ func Fetch(ctx context.Context, websiteUrl string) (common.WoxImage, error) {
 	}
 	hostUrl := parseUrl.Scheme + "://" + parseUrl.Host
 
-	// check if existed in cache
-	iconPathMd5 := fmt.Sprintf("%x", md5.Sum([]byte(hostUrl)))
-	basePath := path.Join(util.GetLocation().GetImageCacheDirectory(), "website_icon_"+iconPathMd5)
-	iconCachePath := basePath + ".png"
-	for _, candidate := range []string{basePath + ".svg", iconCachePath} {
-		if info, statErr := os.Stat(candidate); statErr == nil && info.Size() > 0 && !info.IsDir() {
-			imagecache.Touch(ctx, candidate, info)
-			return common.NewWoxImageAbsolutePath(candidate), nil
-		}
+	basePath := cacheBasePath(hostUrl)
+	if icon, ok := cachedIcon(ctx, basePath); ok {
+		return icon, nil
 	}
 	if network.IsOffline() && !network.LocalURL(parseUrl) {
 		return icons.Get(icons.PluginWebsearch), network.ErrOffline
 	}
 
+	iconCachePath := basePath + ".png"
 	// 1) Try Google favicon service first for public hostnames (usually returns PNG)
 	domain := parseUrl.Hostname()
 	if domain != "" && !strings.EqualFold(domain, "localhost") && net.ParseIP(domain) == nil {

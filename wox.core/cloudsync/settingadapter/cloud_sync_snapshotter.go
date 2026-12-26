@@ -105,7 +105,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 			EntityID:   item.Key,
 			Operation:  cloudsync.OpUpsert,
 			Key:        item.Key,
-			Value:      value,
+			Value:      setting.PortableSettingIcons("", item.Key, value),
 			Timestamp:  timestamp,
 		})
 	}
@@ -136,7 +136,7 @@ func (s *LocalSnapshotter) collectLocalSnapshotOplogs(ctx context.Context) ([]da
 			EntityID:   item.PluginID,
 			Operation:  cloudsync.OpUpsert,
 			Key:        item.Key,
-			Value:      item.Value,
+			Value:      setting.PortableSettingIcons(item.PluginID, item.Key, item.Value),
 			Timestamp:  timestamp,
 		})
 	}
@@ -365,6 +365,7 @@ func PrepareUploads(ctx context.Context, rows []database.Oplog) ([]database.Oplo
 	for _, row := range rows {
 		switch row.EntityType {
 		case cloudsync.EntityWoxSetting:
+			row.Value = setting.PortableSettingIcons("", row.Key, row.Value)
 			if !allowsWoxUpload(policy, row.Key) {
 				skipped = append(skipped, row.ID)
 				continue
@@ -384,6 +385,7 @@ func PrepareUploads(ctx context.Context, rows []database.Oplog) ([]database.Oplo
 				row.Value = value
 			}
 		case cloudsync.EntityPluginSetting:
+			row.Value = setting.PortableSettingIcons(row.EntityID, row.Key, row.Value)
 			var count int64
 			if err := database.GetDB().WithContext(ctx).Model(&database.PluginSetting{}).Where("plugin_id = ? AND key = ? AND is_local = ?", row.EntityID, row.Key, true).Count(&count).Error; err != nil {
 				return nil, nil, err

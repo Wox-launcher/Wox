@@ -152,6 +152,12 @@ func (w WoxImage) String() string {
 	return fmt.Sprintf("%s:%s", w.ImageType, w.ImageData)
 }
 
+// IsDeviceLocal identifies filesystem references and process-local lazy image tokens
+// without probing paths that might trigger an automount on another device.
+func (w WoxImage) IsDeviceLocal() bool {
+	return w.ImageType == WoxImageTypeAbsolutePath || w.ImageType == WoxImageTypeFileIcon || w.ImageType == WoxImageTypeLazyLoad
+}
+
 func (w WoxImage) IsEmpty() bool {
 	return w.ImageData == ""
 }

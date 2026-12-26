@@ -157,5 +157,5 @@ func sharedHotkeyOplog(base string, value any) (database.Oplog, error) {
 		Value:    encoded,
 	})
 	key := cloudsync.SharedHotkeyKey(base)
-	return database.Oplog{EntityType: cloudsync.EntityWoxSetting, EntityID: key, Key: key, Value: string(payload), Operation: cloudsync.OpUpsert}, err
+	return database.Oplog{EntityType: cloudsync.EntityWoxSetting, EntityID: key, Key: key, Value: PortableSettingIcons("", key, string(payload)), Operation: cloudsync.OpUpsert}, err
 }

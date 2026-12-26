@@ -20,6 +20,30 @@ import (
 	"wox/util/keyboard"
 )
 
+// Resolve icons from the current index without opening a saved path. A settings
+// snapshot may contain many assignments, so build the lookup only on first use.
+func localAppIconResolver(ctx context.Context) func(string, string) common.WoxImage {
+	var byIdentity, byPath map[string]common.WoxImage
+	return func(identity, path string) common.WoxImage {
+		if byIdentity == nil {
+			byIdentity = make(map[string]common.WoxImage)
+			byPath = make(map[string]common.WoxImage)
+			for _, app := range appplugin.GetHotkeyAppCandidates(ctx) {
+				if app.Identity != "" {
+					byIdentity[strings.ToLower(app.Identity)] = app.Icon
+				}
+				if app.Path != "" {
+					byPath[app.Path] = app.Icon
+				}
+			}
+		}
+		if icon, ok := byIdentity[strings.ToLower(strings.TrimSpace(identity))]; ok {
+			return icon
+		}
+		return byPath[path]
+	}
+}
+
 // HotkeyAppCandidates returns platform application identities suitable for exclusion rules.
 func (s *CoreServices) HotkeyAppCandidates(ctx context.Context, sessionID string) ([]contract.HotkeyApp, error) {
 	apps := appplugin.GetHotkeyAppCandidates(uiServiceContext(ctx, sessionID))

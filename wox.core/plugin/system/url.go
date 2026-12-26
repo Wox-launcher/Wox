@@ -13,6 +13,7 @@ import (
 	"wox/util"
 	"wox/util/diagnostic"
 	"wox/util/shell"
+	"wox/util/websiteicon"
 
 	"github.com/samber/lo"
 )
@@ -25,7 +26,7 @@ func init() {
 
 type UrlHistory struct {
 	Url   string
-	Icon  common.WoxImage
+	Icon  common.WoxImage `json:",omitzero"`
 	Title string
 }
 
@@ -62,12 +63,19 @@ func (r *UrlPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 	r.api = initParams.API
 	r.recentUrls = r.loadRecentUrls(ctx)
 
-	urls := lo.FilterMap(r.recentUrls, func(item UrlHistory, _ int) (string, bool) {
-		return item.Url, !item.Icon.IsValid()
-	})
-	if len(urls) > 0 && !network.IsOffline() {
+	if len(r.recentUrls) > 0 && !network.IsOffline() {
+		history := r.recentUrls
 		util.Go(ctx, "prefetch recent URL favicons", func() {
-			PrefetchWebsiteIcons(ctx, urls)
+			urls := lo.FilterMap(history, func(item UrlHistory, _ int) (string, bool) {
+				if !item.Icon.IsEmpty() {
+					return "", false
+				}
+				_, cached := websiteicon.Cached(ctx, item.Url)
+				return item.Url, !cached
+			})
+			if len(urls) > 0 {
+				PrefetchWebsiteIcons(ctx, urls)
+			}
 		})
 	}
 }
@@ -89,7 +97,19 @@ func (r *UrlPlugin) loadRecentUrls(ctx context.Context) []UrlHistory {
 		return []UrlHistory{}
 	}
 
+	// Older devices can sync path-backed icons even after the local migration.
+	for i := range urls {
+		urls[i].Icon = portableURLIcon(urls[i].Icon)
+	}
 	return urls
+}
+
+// Never stat a path from synced history. Even a missing path may trigger an automount.
+func portableURLIcon(icon common.WoxImage) common.WoxImage {
+	if icon.IsDeviceLocal() {
+		return common.WoxImage{}
+	}
+	return icon
 }
 
 func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
@@ -177,15 +197,12 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 	var icon common.WoxImage
 	title := ""
-	if network.Check(url) != nil {
-		// Leave icon empty when uncached so getRecentUrlIcon uses urlIcon now and Init prefetch repairs it online.
-		icon, _ = GetWebsiteIconFromCacheOnly(ctx, url)
-	} else {
+	if network.Check(url) == nil {
 		var err error
 		icon, err = GetWebsiteIconWithCache(ctx, url)
 		if err != nil {
 			r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
-			icon = urlIcon
+			icon = common.WoxImage{}
 		}
 
 		body, err := util.HttpGet(ctx, url)
@@ -202,7 +219,7 @@ func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 
 	newHistory := UrlHistory{
 		Url:   url,
-		Icon:  icon,
+		Icon:  portableURLIcon(icon),
 		Title: title,
 	}
 
@@ -212,26 +229,16 @@ func (r *UrlPlugin) saveRecentUrl(ctx context.Context, url string) {
 	})
 	r.recentUrls = append([]UrlHistory{newHistory}, r.recentUrls...)
 
-	urlsJson, err := json.Marshal(r.recentUrls)
-	if err != nil {
-		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", diagnostic.ErrorKind(err)))
-		return
-	}
-
-	r.api.SaveSetting(ctx, "recentUrls", string(urlsJson), false)
+	r.persistRecentUrls(ctx)
 }
 
 func (r *UrlPlugin) getRecentUrlIcon(ctx context.Context, history UrlHistory) common.WoxImage {
-	if history.Icon.IsValid() {
-		return history.Icon
-	}
-
-	// Queries must remain local-only. Missing favicons are repaired by the
-	// background prefetch started during initialization.
-	if icon, ok := GetWebsiteIconFromCacheOnly(ctx, history.Url); ok {
+	if icon, ok := websiteicon.Cached(ctx, history.Url); ok {
 		return icon
 	}
-
+	if icon := portableURLIcon(history.Icon); !icon.IsEmpty() {
+		return icon
+	}
 	return urlIcon
 }
 
@@ -239,7 +246,11 @@ func (r *UrlPlugin) removeRecentUrl(ctx context.Context, url string) {
 	r.recentUrls = lo.Filter(r.recentUrls, func(item UrlHistory, index int) bool {
 		return item.Url != url
 	})
+	r.persistRecentUrls(ctx)
+}
 
+// Keep additions and removals on the same cross-device history setting.
+func (r *UrlPlugin) persistRecentUrls(ctx context.Context) {
 	urlsJson, err := json.Marshal(r.recentUrls)
 	if err != nil {
 		r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("save url setting error: %s", diagnostic.ErrorKind(err)))
@@ -262,30 +273,10 @@ func (r *UrlPlugin) RestoreQueryResult(ctx context.Context, request plugin.Resto
 	}
 	url = util.NormalizeUrl(url)
 
-	// user may have cleared icon cache, so we need to get icon again
-	icon := request.Icon
-	if !icon.IsValid() {
-		if network.Check(url) != nil {
-			if cached, ok := GetWebsiteIconFromCacheOnly(ctx, url); ok {
-				icon = cached
-			} else {
-				icon = urlIcon
-			}
-		} else {
-			fetched, err := GetWebsiteIconWithCache(ctx, url)
-			if err != nil {
-				r.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("get url icon error: %s", diagnostic.ErrorKind(err)))
-				fetched = urlIcon
-			}
-			icon = fetched
-		}
-	}
-
 	result := &plugin.QueryResult{
 		Title:       url,
 		SubTitle:    title,
 		IdentityKey: url,
-		Icon:        icon,
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": url, "title": title, "type": typeStr}},
 	}
 
@@ -295,6 +286,10 @@ func (r *UrlPlugin) RestoreQueryResult(ctx context.Context, request plugin.Resto
 			if history.Url == url {
 				found = true
 				result.SubTitle = history.Title
+				if history.Icon.IsEmpty() {
+					history.Icon = request.Icon
+				}
+				result.Icon = r.getRecentUrlIcon(ctx, history)
 				break
 			}
 		}

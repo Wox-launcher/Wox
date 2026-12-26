@@ -858,6 +858,10 @@ func (m *Manager) restoreResultBindingWith(ctx context.Context, pluginInstance *
 		IsDynamic:   binding.IsDynamic,
 		ContextData: maps.Clone(binding.ContextData),
 	}
+	// Static external results have no live restore callback to replace a removed file icon.
+	if item.Icon.IsEmpty() && pluginInstance.process != nil {
+		item.Icon = common.ParseWoxImageOrDefault(pluginInstance.Metadata.Icon, common.WoxImage{})
+	}
 	// Filter environment for both alias and hotkey restores, just like QueryHomepage.
 	pluginQuery := m.buildPluginQueryEnv(ctx, pluginInstance, Query{Env: env})
 	// ponytail: skip overlapping restores for one binding; share in-flight results

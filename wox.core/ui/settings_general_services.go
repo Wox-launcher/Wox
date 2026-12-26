@@ -38,6 +38,13 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		skills = chater.GetAllSkills(ctx)
 	}
 	language, languageRevision := i18n.GetI18nManager().ActiveLanguage()
+	ignoredApps := append([]setting.IgnoredHotkeyApp(nil), woxSetting.IgnoredHotkeyApps.Get()...)
+	resolveIcon := localAppIconResolver(ctx)
+	for i, app := range ignoredApps {
+		if app.Icon.IsEmpty() || app.Icon.IsDeviceLocal() {
+			ignoredApps[i].Icon = resolveIcon(app.Identity, app.Path)
+		}
+	}
 	return contract.GeneralSettings{
 		EnableAutostart:                       woxSetting.EnableAutostart.Get(),
 		MainHotkey:                            woxSetting.MainHotkey.Get(),
@@ -56,7 +63,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		NavigationRightHotkey:                 woxSetting.NavigationRightHotkey.Get(),
 		IgnoreHotkeysOnFullscreen:             woxSetting.IgnoreHotkeysOnFullscreen.Get(),
 		FullscreenDetectionSupported:          window.SupportsActiveWindowFullscreen(),
-		IgnoredHotkeyApps:                     append([]setting.IgnoredHotkeyApp(nil), woxSetting.IgnoredHotkeyApps.Get()...),
+		IgnoredHotkeyApps:                     ignoredApps,
 		LogLevel:                              util.NormalizeLogLevel(woxSetting.LogLevel.Get()),
 		UsePinYin:                             woxSetting.UsePinYin.Get(),
 		SwitchInputMethodABC:                  woxSetting.SwitchInputMethodABC.Get(),

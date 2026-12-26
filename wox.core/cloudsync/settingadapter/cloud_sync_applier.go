@@ -59,6 +59,7 @@ func (a *LocalSettingApplier) ApplyWoxSetting(ctx context.Context, key string, o
 			return fmt.Errorf("unknown oplog op: %s", op)
 		}
 	}
+	rawValue = setting.PortableSettingIcons("", key, rawValue)
 	if base := cloudsync.SharedHotkeyBase(key); base != "" {
 		return a.applySharedHotkey(ctx, base, op, rawValue)
 	}
@@ -178,6 +179,7 @@ func (a *LocalSettingApplier) ApplyPluginSetting(ctx context.Context, pluginID s
 		}
 		return nil
 	case cloudsync.OpUpsert:
+		rawValue = setting.PortableSettingIcons(pluginID, key, rawValue)
 		if err := store.Set(key, rawValue); err != nil {
 			return err
 		}
@@ -217,7 +219,7 @@ func (a *LocalSettingApplier) RestorePluginSettings(ctx context.Context, pluginI
 		}
 		entries = append(entries, setting.PluginSettingSyncEntry{
 			Key:      key,
-			Value:    settings[key],
+			Value:    setting.PortableSettingIcons(pluginID, key, settings[key]),
 			Syncable: true,
 		})
 	}
@@ -251,7 +253,8 @@ func pluginSettingNoticeID(pluginID string, key string) string {
 func (a *LocalSettingApplier) DeliverDeferredPluginSettingNotification(ctx context.Context, pluginID string, key string, value string) {
 	normalizedKey := normalizePluginSettingKey(key)
 	notice := a.deferredNotices[pluginSettingNoticeID(pluginID, normalizedKey)]
-	if notice == nil || notice.value != value {
+	// The sync engine supplies the original wire value, while the notice holds the cleaned setting.
+	if notice == nil || notice.value != setting.PortableSettingIcons(pluginID, key, value) {
 		return
 	}
 	delete(a.deferredNotices, pluginSettingNoticeID(pluginID, normalizedKey))

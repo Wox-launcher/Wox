@@ -14,13 +14,13 @@ import (
 	"wox/common/icons"
 	"wox/network"
 	"wox/plugin"
-	"wox/plugin/system"
 	"wox/plugin/system/browser_bookmark/indexstats"
 	"wox/setting/definition"
 	"wox/util"
 	"wox/util/browser"
 	"wox/util/imagecache"
 	"wox/util/shell"
+	"wox/util/websiteicon"
 )
 
 func init() {
@@ -113,12 +113,7 @@ func (c *BrowserBookmarkPlugin) Query(ctx context.Context, query plugin.Query) p
 		var bookmark = b
 		isMatch, matchScore := matchBookmark(ctx, bookmark, query.Search, loose)
 		if isMatch {
-			// default icon, use cached favicon if exists (no network)
-			icon := browserBookmarkIcon
-			cachedIcon, ok := system.GetWebsiteIconFromCacheOnly(ctx, bookmark.Url)
-			if ok {
-				icon = cachedIcon
-			}
+			icon := bookmarkResultIcon(ctx, bookmark.Url, bookmark.Icon)
 			results = append(results, plugin.QueryResult{
 				Title:       bookmark.Name,
 				SubTitle:    bookmark.Url,
@@ -457,6 +452,17 @@ func (c *BrowserBookmarkPlugin) removeDuplicateBookmarks(bookmarks []Bookmark) [
 	return result
 }
 
+// Saved bindings can refer to another device. Never stat their icon paths.
+func bookmarkResultIcon(ctx context.Context, url string, fallback common.WoxImage) common.WoxImage {
+	if icon, ok := websiteicon.Cached(ctx, url); ok {
+		return icon
+	}
+	if !fallback.IsDeviceLocal() && !fallback.IsEmpty() {
+		return fallback
+	}
+	return browserBookmarkIcon
+}
+
 // RestoreQueryResult rebuilds a bookmark result when the bookmark still exists.
 func (c *BrowserBookmarkPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	name := request.Data["name"]
@@ -482,14 +488,7 @@ func (c *BrowserBookmarkPlugin) RestoreQueryResult(ctx context.Context, request 
 		return nil, fmt.Errorf("bookmark no longer exists: %s", name)
 	}
 
-	icon := request.Icon
-	if !icon.IsValid() {
-		// default icon, use cached favicon if exists (no network)
-		icon = browserBookmarkIcon
-		if cachedIcon, ok := system.GetWebsiteIconFromCacheOnly(context.Background(), url); ok {
-			icon = cachedIcon
-		}
-	}
+	icon := bookmarkResultIcon(ctx, url, request.Icon)
 
 	result := &plugin.QueryResult{
 		Title:       name,

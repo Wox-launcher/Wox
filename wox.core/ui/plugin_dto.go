@@ -8,6 +8,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/plugin/thirdparty/settings"
+	"wox/setting"
 	"wox/setting/definition"
 	"wox/ui/dto"
 	"wox/util"
@@ -157,9 +158,11 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	}
 
 	nonDynamicSettings := make(map[string]string)
+	resolveIcon := localAppIconResolver(ctx)
 	for _, item := range pluginDto.SettingDefinitions {
 		if item.Value != nil {
-			nonDynamicSettings[item.Value.GetKey()] = pluginInstance.API.GetSetting(ctx, item.Value.GetKey())
+			key := item.Value.GetKey()
+			nonDynamicSettings[key] = setting.ResolveAppPickerIcons(pluginInstance.Metadata.Id, key, pluginInstance.API.GetSetting(ctx, key), resolveIcon)
 		}
 	}
 	if s := pluginDto.Process; s != nil {

@@ -58,7 +58,7 @@ func (s *WoxSettingStore) Set(key string, value interface{}) error {
 		return fmt.Errorf("failed to serialize value: %w", err)
 	}
 
-	return s.db.Save(&database.WoxSetting{Key: key, Value: strValue}).Error
+	return s.db.Save(&database.WoxSetting{Key: key, Value: PortableSettingIcons("", key, strValue)}).Error
 }
 
 func (s *WoxSettingStore) Delete(key string) error {
@@ -129,7 +129,7 @@ func (s *WoxSettingStore) logOplog(key string, value interface{}, op string) err
 		EntityID:   key,
 		Operation:  op,
 		Key:        key,
-		Value:      strValue,
+		Value:      PortableSettingIcons("", key, strValue),
 	}
 
 	return writeCloudSyncOplog(s.db, oplog)
@@ -252,7 +252,7 @@ func (s *PluginSettingStore) set(key string, value interface{}, isLocal bool) er
 		return fmt.Errorf("failed to serialize plugin setting value: %w", err)
 	}
 
-	return s.db.Save(&database.PluginSetting{PluginID: s.pluginId, Key: key, Value: strValue, IsLocal: isLocal}).Error
+	return s.db.Save(&database.PluginSetting{PluginID: s.pluginId, Key: key, Value: PortableSettingIcons(s.pluginId, key, strValue), IsLocal: isLocal}).Error
 }
 
 func (s *PluginSettingStore) Delete(key string) error {
@@ -432,7 +432,7 @@ func (s *PluginSettingStore) logOplog(key string, value interface{}, op string) 
 		EntityID:   s.pluginId,
 		Operation:  op,
 		Key:        key,
-		Value:      strValue,
+		Value:      PortableSettingIcons(s.pluginId, key, strValue),
 	}
 
 	return writeCloudSyncOplog(s.db, oplog)
