@@ -3,7 +3,9 @@ package app
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/url"
@@ -52,7 +54,13 @@ func populateAppLaunchKey(ctx context.Context, info *appInfo) {
 					if strings.EqualFold(filepath.Ext(launch.targetPath), ".exe") {
 						info.shortcutTarget = appPathMatchKey(launch.targetPath)
 					}
-					info.launchIdentity = shortcutLaunchIdentity(info.Path, launch)
+					if info.launchKey != "" {
+						info.launchIdentity = shortcutLaunchIdentity(info.Path, launch)
+					} else {
+						// The strict reader rejected this link, so only byte-identical
+						// copies with the same resolved target may merge.
+						info.launchIdentity = opaqueShortcutLaunchIdentity(info.Path, launch)
+					}
 				}
 			}
 		}
@@ -74,14 +82,14 @@ type windowsShortcutLaunchIdentity struct {
 }
 
 // shortcutLaunchIdentity describes a shortcut copy permissively enough to recognize
-// identical Desktop/Start Menu duplicates the strict launch-key reader rejects (for
-// example links carrying AppUserModelID properties). Arguments stay case-sensitive
-// and working directory/elevation/show remain part of the identity, so shortcuts
-// that launch variants of the same executable are never merged by target alone.
-// Property-store data such as AppUserModelID is intentionally not part of the
-// identity: copies differing only there merge, and the retained .lnk keeps its own
-// Shell identity when launched. An incomplete launch read or an unreadable header
-// yields no identity rather than guessing zero flags.
+// identical Desktop/Start Menu duplicates the strict launch-key reader accepts,
+// including links whose target is not a bare executable (for example .msc shortcuts).
+// Arguments stay raw and case-sensitive (no trimming: a trailing space is a distinct
+// launch, as the strict key preserves), and working directory/elevation/show remain
+// part of the identity, so shortcuts that launch variants of the same executable are
+// never merged by target alone. Links the strict reader rejects get the conservative
+// opaqueShortcutLaunchIdentity instead. An incomplete launch read or an unreadable
+// header yields no identity rather than guessing zero flags.
 func shortcutLaunchIdentity(shortcutPath string, launch shortcutLaunchInfo) string {
 	if launch.incomplete {
 		return ""
@@ -92,7 +100,7 @@ func shortcutLaunchIdentity(shortcutPath string, launch shortcutLaunchInfo) stri
 	}
 	key, err := json.Marshal(windowsShortcutLaunchIdentity{
 		Target:             appPathMatchKey(launch.targetPath),
-		Arguments:          strings.TrimSpace(launch.arguments),
+		Arguments:          launch.arguments,
 		Directory:          appPathMatchKey(launch.workingDirectory),
 		RunAsAdministrator: runAsAdministrator,
 		Show:               showCommand,
@@ -101,6 +109,37 @@ func shortcutLaunchIdentity(shortcutPath string, launch shortcutLaunchInfo) stri
 		return ""
 	}
 	return string(key)
+}
+
+// opaqueShortcutLaunchIdentity identifies a shortcut the strict reader rejects
+// (for example links carrying AppUserModelID properties) by content: only
+// byte-identical copies with the same resolved target merge. The strict reader
+// withholds its key precisely because it cannot interpret such links safely, so
+// guessing from the readable launch fields could collapse distinct Shell
+// behavior. Unreadable files yield no identity rather than guessing.
+func opaqueShortcutLaunchIdentity(shortcutPath string, launch shortcutLaunchInfo) string {
+	if launch.incomplete {
+		return ""
+	}
+	hash, err := shortcutFileSHA256(shortcutPath)
+	if err != nil || hash == "" {
+		return ""
+	}
+	return "opaque:" + hash + ":" + appPathMatchKey(launch.targetPath)
+}
+
+// shortcutFileSHA256 streams a shortcut file's SHA-256 hex digest for content identity.
+func shortcutFileSHA256(shortcutPath string) (string, error) {
+	file, err := os.Open(shortcutPath)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 // shortcutHeaderLaunchFlags reads only the elevation flag and show command from the
@@ -189,8 +228,9 @@ func deduplicateAppLaunches(apps []appInfo) []appInfo {
 
 // deduplicateWindowsApps merges equivalent shortcuts and lets a shortcut replace its bare exe or Known Folder entry.
 // Shortcuts the strict launch-key reader rejects (and .url shortcuts, which it cannot
-// describe) still merge when their permissive launch identity matches exactly; differing
-// arguments keep launch variants separate. Sorting fixes the representative and alias
+// describe) still merge when their launch identity matches exactly; differing
+// arguments keep launch variants separate, and valid strict launch keys on both sides
+// are authoritative over the permissive identity. Sorting fixes the representative and alias
 // order regardless of parallel indexing completion order.
 func deduplicateWindowsApps(apps []appInfo, roots []string) []appInfo {
 	ordered := slices.Clone(apps)
@@ -224,6 +264,15 @@ func deduplicateWindowsApps(apps []appInfo, roots []string) []appInfo {
 		}
 		if !found && info.launchIdentity != "" {
 			index, found = byLaunchIdentity[info.launchIdentity]
+			// Strict launch keys are authoritative: two shortcuts the strict reader
+			// accepts but distinguishes (variant arguments, elevation, show command)
+			// must stay separate even when the permissive identity coincides, for
+			// example when WScript.Shell truncates or trims the readable fields.
+			if found && info.launchKey != "" {
+				if representativeKey := result[index].launchKey; representativeKey != "" && representativeKey != info.launchKey {
+					found = false
+				}
+			}
 		}
 		if !found {
 			index = len(result)

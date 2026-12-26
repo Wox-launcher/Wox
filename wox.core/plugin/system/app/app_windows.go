@@ -358,6 +358,7 @@ func readURLShortcut(appPath string) (targetURL, iconFile string, err error) {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	urlFound := false
 	for scanner.Scan() {
 		key, value, found := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
 		if !found {
@@ -365,7 +366,12 @@ func readURLShortcut(appPath string) (targetURL, iconFile string, err error) {
 		}
 		switch strings.ToLower(strings.TrimSpace(key)) {
 		case "url":
-			targetURL = strings.TrimSpace(value)
+			// Windows returns the first URL= value (IUniformResourceLocator::GetURL),
+			// so later duplicates in the same file do not change the effective target.
+			if !urlFound {
+				urlFound = true
+				targetURL = strings.TrimSpace(value)
+			}
 		case "iconfile":
 			iconFile = strings.TrimSpace(value)
 		}

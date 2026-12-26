@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 	"wox/util/diagnostic"
 
 	"github.com/go-ole/go-ole"
@@ -20,6 +21,10 @@ import (
 const (
 	oleSFalse       = 0x00000001
 	rpcEChangedMode = 0x80010106
+
+	// wscriptArgumentsTruncationLength is the character count at which
+	// WScript.Shell silently truncates the Arguments property without error.
+	wscriptArgumentsTruncationLength = 1023
 )
 
 var (
@@ -108,7 +113,7 @@ func readShortcutLaunchUncached(ctx context.Context, shortcutPath string) (short
 	}
 	defer cleanup()
 
-	target, err := readShortcutPropertyValue(dispatch, "TargetPath")
+	target, err := readShortcutPropertyValue(dispatch, "TargetPath", true)
 	if err != nil {
 		return shortcutLaunchInfo{}, err
 	}
@@ -118,12 +123,17 @@ func readShortcutLaunchUncached(ctx context.Context, shortcutPath string) (short
 	recordShortcutResolution(ctx, "native", shortcutPath)
 
 	launch := shortcutLaunchInfo{targetPath: filepath.Clean(target)}
-	if arguments, readErr := readShortcutPropertyValue(dispatch, "Arguments"); readErr != nil {
+	if arguments, readErr := readShortcutPropertyValue(dispatch, "Arguments", false); readErr != nil {
 		launch.incomplete = true
 	} else {
 		launch.arguments = arguments
+		// WScript.Shell silently truncates Arguments at 1,023 characters without
+		// reporting an error, so longer values cannot prove two launches identical.
+		if utf8.RuneCountInString(arguments) >= wscriptArgumentsTruncationLength {
+			launch.incomplete = true
+		}
 	}
-	if workingDirectory, readErr := readShortcutPropertyValue(dispatch, "WorkingDirectory"); readErr != nil {
+	if workingDirectory, readErr := readShortcutPropertyValue(dispatch, "WorkingDirectory", true); readErr != nil {
 		launch.incomplete = true
 	} else {
 		launch.workingDirectory = workingDirectory
@@ -151,7 +161,7 @@ func readShortcutPropertiesUncached(ctx context.Context, shortcutPath string, pr
 
 	values := make(map[string]string, len(properties))
 	for _, property := range properties {
-		value, err := readShortcutPropertyValue(dispatch, property)
+		value, err := readShortcutPropertyValue(dispatch, property, true)
 		if err != nil {
 			return nil, err
 		}
@@ -160,14 +170,20 @@ func readShortcutPropertiesUncached(ctx context.Context, shortcutPath string, pr
 	return values, nil
 }
 
-// readShortcutPropertyValue reads one trimmed shortcut property from an open dispatch.
-func readShortcutPropertyValue(dispatch *ole.IDispatch, property string) (string, error) {
+// readShortcutPropertyValue reads one shortcut property from an open dispatch,
+// trimming whitespace only when trim is set. Arguments must stay raw: leading and
+// trailing spaces are launch-significant, and the strict launch key preserves them.
+func readShortcutPropertyValue(dispatch *ole.IDispatch, property string, trim bool) (string, error) {
 	variant, err := oleutil.GetProperty(dispatch, property)
 	if err != nil {
 		return "", fmt.Errorf("read %s property failed: %w", property, err)
 	}
 	defer variant.Clear()
-	return strings.TrimSpace(variant.ToString()), nil
+	value := variant.ToString()
+	if trim {
+		value = strings.TrimSpace(value)
+	}
+	return value, nil
 }
 
 // openWScriptShortcut locks the calling thread, initializes COM, and creates the shortcut dispatch.

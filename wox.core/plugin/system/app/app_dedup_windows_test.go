@@ -7,8 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
+	"unsafe"
+
+	"github.com/go-ole/go-ole"
+	"golang.org/x/sys/windows"
 )
 
 // TestAppsFolderExecutableDeduplication covers each resolvable namespace and source priority.
@@ -349,6 +356,13 @@ func TestOpaqueShortcutIdentityDeduplication(t *testing.T) {
 	if shortcutLaunchIdentity(plain, casedArgs) == shortcutLaunchIdentity(plain, lowerCasedArgs) {
 		t.Fatal("argument casing was folded into one identity")
 	}
+	trailingSpaceArgs := launch
+	trailingSpaceArgs.arguments = "--profile=Work "
+	plainArgs := launch
+	plainArgs.arguments = "--profile=Work"
+	if shortcutLaunchIdentity(plain, trailingSpaceArgs) == shortcutLaunchIdentity(plain, plainArgs) {
+		t.Fatal("trailing-space argument difference was trimmed into one identity")
+	}
 	lowerTarget := launch
 	lowerTarget.targetPath = `c:\apps\editor.EXE`
 	if shortcutLaunchIdentity(plain, lowerTarget) != identity {
@@ -379,7 +393,7 @@ func TestOpaqueShortcutIdentityDeduplication(t *testing.T) {
 		t.Fatalf("wrong representative or lost alias: %+v", got[0])
 	}
 
-	// A copy the strict reader accepts and an opaque copy of the same launch still merge.
+	// Given matching identities, a copy with a strict key and a copy without one still merge.
 	strict := appInfo{Name: "Strict", Path: `C:\User\Start\Editor.lnk`, Type: AppTypeDesktop, launchKey: "strict", launchIdentity: identity}
 	opaque := appInfo{Name: "Opaque", Path: `C:\User\Desktop\Editor.lnk`, Type: AppTypeDesktop, launchIdentity: identity}
 	if merged := deduplicateWindowsApps([]appInfo{opaque, strict}, roots); len(merged) != 1 {
@@ -388,7 +402,7 @@ func TestOpaqueShortcutIdentityDeduplication(t *testing.T) {
 }
 
 // TestURLShortcutNormalization covers scheme/host casing, case-sensitive paths,
-// the fail-closed fallback, and duplicate URL keys (last wins, as launched).
+// the fail-closed fallback, and duplicate URL keys (first wins, as Windows launches).
 func TestURLShortcutNormalization(t *testing.T) {
 	if got, want := normalizeURLShortcutTarget("STEAM://RunGameID/960090"), "steam://rungameid/960090"; got != want {
 		t.Fatalf("scheme/host casing: got %q want %q", got, want)
@@ -408,7 +422,212 @@ func TestURLShortcutNormalization(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := urlShortcutLaunchIdentity(path), "url:steam://rungameid/222"; got != want {
+	if got, want := urlShortcutLaunchIdentity(path), "url:steam://rungameid/111"; got != want {
 		t.Fatalf("duplicate URL keys: got %q want %q", got, want)
 	}
+}
+
+// TestStrictLaunchKeyAuthoritativeOverLaunchIdentity keeps shortcuts the strict
+// reader distinguishes separate even when the permissive identity coincides.
+func TestStrictLaunchKeyAuthoritativeOverLaunchIdentity(t *testing.T) {
+	identity := "shared-identity"
+	work := appInfo{Name: "Work", Path: `C:\User\Start\Work.lnk`, Type: AppTypeDesktop, launchKey: "work", launchIdentity: identity}
+	home := appInfo{Name: "Home", Path: `C:\User\Start\Home.lnk`, Type: AppTypeDesktop, launchKey: "home", launchIdentity: identity}
+	if got := deduplicateWindowsApps([]appInfo{work, home}, nil); len(got) != 2 {
+		t.Fatalf("distinct strict launch keys merged by permissive identity: %+v", got)
+	}
+	// Without a strict key on one side, the identity may still merge the copies.
+	home.launchKey = ""
+	if got := deduplicateWindowsApps([]appInfo{work, home}, nil); len(got) != 1 {
+		t.Fatalf("strict and opaque copies with matching identity should merge: %+v", got)
+	}
+}
+
+// TestPopulatedShortcutVariantsStaySeparate drives real shortcuts through
+// populateAppLaunchKey: a trailing-space argument and arguments differing only
+// past WScript.Shell's 1,023-character read limit must not collapse.
+func TestPopulatedShortcutVariantsStaySeparate(t *testing.T) {
+	dir := t.TempDir()
+	target := dedupTestShortcutTarget(t)
+	populate := func(name, arguments string) appInfo {
+		path := filepath.Join(dir, name)
+		writeDedupShortcut(t, path, target, arguments, "")
+		info := appInfo{Name: name, Path: path, Type: AppTypeDesktop}
+		populateAppLaunchKey(context.Background(), &info)
+		return info
+	}
+
+	plain := populate("plain.lnk", `--profile="Work"`)
+	trailing := populate("trailing.lnk", `--profile="Work" `)
+	if plain.launchKey == "" || trailing.launchKey == "" || plain.launchKey == trailing.launchKey {
+		t.Fatalf("trailing-space argument difference lost its strict key: %q vs %q", plain.launchKey, trailing.launchKey)
+	}
+
+	longPrefix := strings.Repeat("a", 1200)
+	longWork := populate("long-work.lnk", longPrefix+" --profile=Work")
+	longHome := populate("long-home.lnk", longPrefix+" --profile=Home")
+	if longWork.launchKey == "" || longWork.launchKey == longHome.launchKey {
+		t.Fatalf("long-argument variants lost their strict keys: %q vs %q", longWork.launchKey, longHome.launchKey)
+	}
+	if longWork.launchIdentity != "" || longHome.launchIdentity != "" {
+		t.Fatalf("arguments at the WScript.Shell truncation limit must fail closed: %q / %q", longWork.launchIdentity, longHome.launchIdentity)
+	}
+
+	got := deduplicateWindowsApps([]appInfo{plain, trailing, longWork, longHome}, nil)
+	if len(got) != 4 {
+		t.Fatalf("launch variants collapsed through populateAppLaunchKey: %+v", got)
+	}
+}
+
+// TestOpaqueShortcutByteIdenticalDeduplication merges only byte-identical copies
+// of links the strict reader rejects; same-launch links with different bytes
+// (different Description) stay separate.
+func TestOpaqueShortcutByteIdenticalDeduplication(t *testing.T) {
+	dir := t.TempDir()
+	target := dedupTestShortcutTarget(t)
+	write := func(rel, description string) string {
+		path := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeDedupShortcut(t, path, target, "--profile=Work", description)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Reserved header bytes must be zero for the strict reader; setting one
+		// makes the link opaque while WScript.Shell still reads its launch fields.
+		data[70] = 1
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	desktop := write("Desktop/Editor.lnk", "Editor")
+	start := filepath.Join(dir, "Start", "Editor.lnk")
+	if err := os.MkdirAll(filepath.Dir(start), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(desktop); err != nil {
+		t.Fatal(err)
+	} else if err := os.WriteFile(start, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	other := write("Start/Other.lnk", "Other description")
+
+	apps := make([]appInfo, 0, 3)
+	for _, path := range []string{desktop, start, other} {
+		info := appInfo{Name: filepath.Base(path), Path: path, Type: AppTypeDesktop}
+		populateAppLaunchKey(context.Background(), &info)
+		if info.launchKey != "" {
+			t.Fatalf("reserved-byte fixture must be opaque to the strict reader: %+v", info)
+		}
+		if info.launchIdentity == "" {
+			t.Fatalf("opaque fixture acquired no content identity: %+v", info)
+		}
+		apps = append(apps, info)
+	}
+	if apps[0].launchIdentity == apps[2].launchIdentity {
+		t.Fatal("different opaque bytes shared one launch identity")
+	}
+	roots := []string{appPathMatchKey(filepath.Join(dir, "Start")), "", appPathMatchKey(filepath.Join(dir, "Desktop")), ""}
+	got := deduplicateWindowsApps(apps, roots)
+	if len(got) != 2 {
+		t.Fatalf("expected byte-identical copies merged and the different copy separate, got %+v", got)
+	}
+	for _, info := range got {
+		if info.Path == desktop {
+			t.Fatalf("desktop opaque copy should merge into the Start Menu representative: %+v", got)
+		}
+	}
+}
+
+// TestURLShortcutFirstURLWinsDeduplication keeps .url files whose first URL=
+// (the effective Windows target) differs separate even when a later duplicate
+// URL= line is identical.
+func TestURLShortcutFirstURLWinsDeduplication(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, first string) string {
+		path := filepath.Join(dir, name)
+		content := "[InternetShortcut]\nURL=" + first + "\nURL=steam://rungameid/222\n"
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	apps := make([]appInfo, 0, 2)
+	for _, path := range []string{write("a.url", "steam://rungameid/111"), write("b.url", "steam://rungameid/333")} {
+		info := appInfo{Name: "Game", Path: path, Type: AppTypeDesktop}
+		populateAppLaunchKey(context.Background(), &info)
+		if info.launchIdentity == "" {
+			t.Fatalf("url shortcut acquired no launch identity: %+v", info)
+		}
+		apps = append(apps, info)
+	}
+	if apps[0].launchIdentity == apps[1].launchIdentity {
+		t.Fatalf("different first URL= values merged: %+v", apps)
+	}
+	if got := deduplicateWindowsApps(apps, nil); len(got) != 2 {
+		t.Fatalf("first-URL variants collapsed: %+v", got)
+	}
+}
+
+// dedupTestShortcutTarget returns a real GUI executable usable as a shortcut target.
+func dedupTestShortcutTarget(t *testing.T) string {
+	t.Helper()
+	root := os.Getenv("SystemRoot")
+	if root == "" {
+		t.Skip("SystemRoot is not set")
+	}
+	return filepath.Join(root, "explorer.exe")
+}
+
+// writeDedupShortcut creates a real shortcut without launching its target.
+// It writes through IShellLink directly (like the util/shell tests) so the
+// strict launch-key reader accepts the files; WScript.Shell-saved links carry
+// extra data the strict reader rejects.
+func writeDedupShortcut(t *testing.T, link, target, arguments, description string) {
+	t.Helper()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
+		if oleErr, ok := err.(*ole.OleError); !ok || oleErr.Code() != oleSFalse {
+			t.Fatal(err)
+		}
+	}
+	defer ole.CoUninitialize()
+	shellLink, err := ole.CreateInstance(ole.NewGUID("{00021401-0000-0000-C000-000000000046}"), ole.NewGUID("{000214F9-0000-0000-C000-000000000046}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shellLink.Release()
+	for _, field := range []struct {
+		slot  int
+		value string
+	}{{20, target}, {11, arguments}, {9, ""}, {7, description}} {
+		value, err := windows.UTF16PtrFromString(field.value)
+		if err != nil || !dedupShortcutCOMCall(shellLink, field.slot, uintptr(unsafe.Pointer(value))) {
+			t.Fatalf("set Shell link field %d: %v", field.slot, err)
+		}
+	}
+	if !dedupShortcutCOMCall(shellLink, 15, uintptr(1)) {
+		t.Fatal("set show command")
+	}
+	var persist *ole.IUnknown
+	if err := shellLink.PutQueryInterface(ole.NewGUID("{0000010b-0000-0000-C000-000000000046}"), &persist); err != nil {
+		t.Fatal(err)
+	}
+	defer persist.Release()
+	if !dedupShortcutCOMCall(persist, 6, uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(link))), 1) {
+		t.Fatal("save Shell link")
+	}
+}
+
+// dedupShortcutCOMCall calls a raw COM vtable slot and reports S_OK.
+//
+//go:uintptrescapes
+func dedupShortcutCOMCall(object *ole.IUnknown, slot int, args ...uintptr) bool {
+	vtable := (*[32]uintptr)(unsafe.Pointer(object.RawVTable))
+	hr, _, _ := syscall.SyscallN(vtable[slot], append([]uintptr{uintptr(unsafe.Pointer(object))}, args...)...)
+	return hr == 0
 }
