@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"wox/internal/assetfs"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -35,8 +36,8 @@ var ThemeFS = assetfs.New(rawThemeFS)
 var rawIconFS embed.FS
 
 var iconFS = assetfs.New(rawIconFS)
-var appIcon = iconFS.MustReadFile("app.png")
-var appIconWindows = iconFS.MustReadFile("app.ico")
+var appIcon = sync.OnceValue(func() []byte { return iconFS.MustReadFile("app.png") })
+var appIconWindows = sync.OnceValue(func() []byte { return iconFS.MustReadFile("app.ico") })
 
 //go:embed others
 var rawOthersFS embed.FS
@@ -205,15 +206,15 @@ func GetEmbedThemes(ctx context.Context) []string {
 
 func GetAppIcon() []byte {
 	if util.IsWindows() {
-		return appIconWindows
+		return appIconWindows()
 	}
 
-	return appIcon
+	return appIcon()
 }
 
 // GetAppIconPNG returns the cross-platform PNG used by application UI surfaces.
 func GetAppIconPNG() []byte {
-	return appIcon
+	return appIcon()
 }
 
 // InstallLinuxDesktopIcon writes the user icon before GTK starts. gtk_init loads
@@ -255,13 +256,13 @@ func installLinuxDesktopIconFile() error {
 	if err != nil {
 		return fmt.Errorf("failed to get Linux desktop icon path: %w", err)
 	}
-	if existing, readErr := os.ReadFile(iconPath); readErr == nil && bytes.Equal(existing, appIcon) {
+	if existing, readErr := os.ReadFile(iconPath); readErr == nil && bytes.Equal(existing, appIcon()) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(iconPath), 0755); err != nil {
 		return fmt.Errorf("failed to create Linux desktop icon directory: %w", err)
 	}
-	if err := os.WriteFile(iconPath, appIcon, 0644); err != nil {
+	if err := os.WriteFile(iconPath, appIcon(), 0644); err != nil {
 		return fmt.Errorf("failed to write Linux desktop icon: %w", err)
 	}
 	return nil

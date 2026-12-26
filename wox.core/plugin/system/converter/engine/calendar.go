@@ -4,17 +4,32 @@ import (
 	"math/big"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
 
-var isoPrefix = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?`)
-var baseTargetSuffix = regexp.MustCompile(`(?i)^\s*(?:to|in|=\s*\?)\s+(?:hex|bin|oct|dec)\b`)
-var monthNamePat = `january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec`
-var datePrefix = regexp.MustCompile(`(?i)^(?:\d{4}-\d{2}-\d{2}|(?:` + monthNamePat + `)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:` + monthNamePat + `)(?:,?\s+\d{2,4})?|\d{1,2}[/.]\d{1,2}[/.]\d{4})(?:\b)`)
-var clockLiteralPrefix = regexp.MustCompile(`(?i)^` + clockSyntax)
-var dateStampClockRE = regexp.MustCompile(`(?i)^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:a\.?m\.?|p\.?m\.?))?`)
-var shortDatePrefix = regexp.MustCompile(`(?i)^(?:(?:` + monthNamePat + `)\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:` + monthNamePat + `))`)
+const monthNamePat = `january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec`
+
+type calendarRegexSet struct {
+	isoPrefix          *regexp.Regexp
+	baseTargetSuffix   *regexp.Regexp
+	datePrefix         *regexp.Regexp
+	clockLiteralPrefix *regexp.Regexp
+	dateStampClockRE   *regexp.Regexp
+	shortDatePrefix    *regexp.Regexp
+}
+
+var calendarRegexes = sync.OnceValue(func() calendarRegexSet {
+	return calendarRegexSet{
+		isoPrefix:          regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?`),
+		baseTargetSuffix:   regexp.MustCompile(`(?i)^\s*(?:to|in|=\s*\?)\s+(?:hex|bin|oct|dec)\b`),
+		datePrefix:         regexp.MustCompile(`(?i)^(?:\d{4}-\d{2}-\d{2}|(?:` + monthNamePat + `)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{2,4})?|\d{1,2}(?:st|nd|rd|th)?\s+(?:` + monthNamePat + `)(?:,?\s+\d{2,4})?|\d{1,2}[/.]\d{1,2}[/.]\d{4})(?:\b)`),
+		clockLiteralPrefix: regexp.MustCompile(`(?i)^` + clockSyntax),
+		dateStampClockRE:   regexp.MustCompile(`(?i)^\d{1,2}:\d{2}:\d{2}(?:\.\d+)?(?:\s*(?:a\.?m\.?|p\.?m\.?))?`),
+		shortDatePrefix:    regexp.MustCompile(`(?i)^(?:(?:` + monthNamePat + `)\s+\d{1,2}(?:st|nd|rd|th)?|\d{1,2}(?:st|nd|rd|th)?\s+(?:` + monthNamePat + `))`),
+	}
+})
 
 func splitDatePattern(input string) (expr, pattern string, ok bool) {
 	lower := strings.ToLower(input)
@@ -73,7 +88,7 @@ func goDateLayout(pattern string) string {
 
 // matchClockLiteral reads a clock token and rejects glued letter/digit tails like "3pmax".
 func matchClockLiteral(input string) string {
-	s := clockLiteralPrefix.FindString(input)
+	s := calendarRegexes().clockLiteralPrefix.FindString(input)
 	if s == "" {
 		return ""
 	}
@@ -97,7 +112,7 @@ func matchDateAttachedClock(input string) string {
 
 // matchStampClock reads HH:MM:SS[.ms] used on datestamps, not bare laptimes.
 func matchStampClock(input string) string {
-	s := dateStampClockRE.FindString(input)
+	s := calendarRegexes().dateStampClockRE.FindString(input)
 	if s == "" {
 		return ""
 	}
@@ -113,7 +128,7 @@ func matchStampClock(input string) string {
 
 // splitDateAndClock prefers "March 12, 09:30:35" over treating 09 as a two-digit year.
 func splitDateAndClock(input string) (date, clock, full string) {
-	date = shortDatePrefix.FindString(input)
+	date = calendarRegexes().shortDatePrefix.FindString(input)
 	if date == "" {
 		return "", "", ""
 	}
@@ -131,14 +146,15 @@ func splitDateAndClock(input string) (date, clock, full string) {
 
 // temporalLiteral recognizes literal syntax before ordinary numeric punctuation.
 func temporalLiteral(input string) (string, *temporalQuery) {
-	if s := isoPrefix.FindString(input); s != "" {
+	rx := calendarRegexes()
+	if s := rx.isoPrefix.FindString(input); s != "" {
 		return s, &temporalQuery{kind: "iso", date: s}
 	}
 	if date, clock, full := splitDateAndClock(input); full != "" {
 		return full, &temporalQuery{kind: "localLiteral", date: date, clock: clock}
 	}
-	if s := datePrefix.FindString(input); s != "" {
-		if baseTargetSuffix.MatchString(input[len(s):]) && (strings.HasSuffix(strings.ToLower(s), "oct") || strings.HasSuffix(strings.ToLower(s), "dec")) {
+	if s := rx.datePrefix.FindString(input); s != "" {
+		if rx.baseTargetSuffix.MatchString(input[len(s):]) && (strings.HasSuffix(strings.ToLower(s), "oct") || strings.HasSuffix(strings.ToLower(s), "dec")) {
 			return "", nil
 		}
 		rest := input[len(s):]

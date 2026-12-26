@@ -42,8 +42,8 @@ func TestInstallLinuxDesktopIconWritesEmbeddedPNG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read icon: %v", err)
 	}
-	if !bytes.Equal(got, appIcon) {
-		t.Fatalf("icon bytes = %d, embedded = %d", len(got), len(appIcon))
+	if !bytes.Equal(got, appIcon()) {
+		t.Fatalf("icon bytes = %d, embedded = %d", len(got), len(appIcon()))
 	}
 
 	info, err := os.Stat(iconPath)

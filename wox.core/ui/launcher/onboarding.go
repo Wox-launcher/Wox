@@ -456,7 +456,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			}
 			if step.ID == launcherview.StepQueryHotkeys {
 				if item.Kind == launcherview.OnboardingClipboard && item.Preview {
-					clipboardTextIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.ActionText)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+					clipboardTextIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.ActionText)), physicalImageSize(28, frame.Scale), glassPreviewTheme().Background)
 				}
 				item.Icon = c.imageForSurface(fromCoreImage(icons.Get(example.icon)), physicalImageSize(int(snapshot.palette.Scaled(34)), frame.Scale), snapshot.palette.Background)
 				if rec := c.hotkeyRecordingFieldStatus("onboarding-query-hotkey", i); rec.Active {
@@ -539,9 +539,9 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	case launcherview.StepPlugins:
 		pluginInstallIcon = c.imageForTint(settingControlIconSource("add"), &snapshot.palette.ControlText, physicalImageSize(int(snapshot.palette.Scaled(launcherview.OnboardingInstallIconSize)), frame.Scale))
 	case launcherview.StepWelcome:
-		welcomeAppIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.BrandChrome)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+		welcomeAppIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.BrandChrome)), physicalImageSize(28, frame.Scale), glassPreviewTheme().Background)
 	case launcherview.StepMainHotkey:
-		calculatorIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginCalculator)), physicalImageSize(28, frame.Scale), glassPreviewTheme.Background)
+		calculatorIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginCalculator)), physicalImageSize(28, frame.Scale), glassPreviewTheme().Background)
 	}
 	return launcherview.OnboardingView(launcherview.OnboardingProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, AppIcon: c.imageFor(appIconImageSource),
@@ -564,7 +564,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		ThemePreviewMore: c.language.translate("i18n:toolbar_more_actions"),
 		Permissions:      permissions, PermissionLoading: c.permissionLoading,
 		ChoiceKind: c.choice, ChoiceValue: choiceValue, ChoiceAnchor: c.choiceAnchor, Choices: choices,
-		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme,
+		Window: c.onboardingNativeWindow(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme(),
 		OnDrag: func() {
 			if window := c.onboardingNativeWindow(); window != nil {
 				_ = window.StartDragging()

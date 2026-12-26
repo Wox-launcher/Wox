@@ -235,7 +235,7 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		index = 0
 	}
 	props.Selected = index
-	previewTheme := glassPreviewTheme
+	previewTheme := glassPreviewTheme()
 	previewTheme.Controls.DensityScale = t.DensityScale
 	props.PreviewTheme = previewTheme
 	var current plugin.WidgetCandidate

@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"wox/common"
@@ -21,7 +20,22 @@ import (
 const DirectoryName = "raycast"
 const Runtime plugin.Runtime = "RAYCAST"
 
-var safeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
+func isSafeName(s string) bool {
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	c := s[0]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c = s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 type Preference struct {
 	Name        string `json:"name"`
@@ -97,7 +111,7 @@ func Parse(path string) (Descriptor, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Descriptor{}, err
 	}
-	if !safeName.MatchString(m.Name) || !safeName.MatchString(m.Author) || (m.Owner != "" && !safeName.MatchString(m.Owner)) || m.Title == "" {
+	if !isSafeName(m.Name) || !isSafeName(m.Author) || (m.Owner != "" && !isSafeName(m.Owner)) || m.Title == "" {
 		return Descriptor{}, fmt.Errorf("Raycast manifest requires a safe name, author and title")
 	}
 	owner := m.Owner
@@ -107,7 +121,7 @@ func Parse(path string) (Descriptor, error) {
 	d := Descriptor{Manifest: m}
 	seen := map[string]bool{}
 	for _, c := range m.Commands {
-		if !safeName.MatchString(c.Name) || seen[strings.ToLower(c.Name)] {
+		if !isSafeName(c.Name) || seen[strings.ToLower(c.Name)] {
 			return Descriptor{}, fmt.Errorf("invalid or repeated Raycast command: %s", c.Name)
 		}
 		seen[strings.ToLower(c.Name)] = true
@@ -204,7 +218,7 @@ func readManifest(directory string) ([]byte, error) {
 
 // preferenceDefinition translates the fields Wox already knows how to edit.
 func preferenceDefinition(p Preference, key string) (definition.PluginSettingDefinitionItem, error) {
-	if !safeName.MatchString(p.Name) {
+	if !isSafeName(p.Name) {
 		return definition.PluginSettingDefinitionItem{}, fmt.Errorf("invalid preference name %q", p.Name)
 	}
 	label := p.Title

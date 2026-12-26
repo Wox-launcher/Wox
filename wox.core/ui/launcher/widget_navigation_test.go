@@ -567,7 +567,7 @@ func TestWidgetManagerPreviewKeepsGlassWhenLauncherThemeChanges(t *testing.T) {
 	t.Cleanup(app.cancel)
 	settings := settingsSnapshot{palette: settingsPalette()}
 	settings.palette.DensityScale = 1.2
-	want := glassPreviewTheme
+	want := glassPreviewTheme()
 	want.Controls.DensityScale = settings.palette.DensityScale
 
 	for _, background := range []string{"#fafafa", "#302040"} {

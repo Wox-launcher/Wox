@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 )
@@ -21,27 +22,55 @@ type temporalQuery struct {
 
 const clockSyntax = `([0-9]{1,2}(?::[0-9]{2}(?::[0-9]{2})?)?\s*(?:a\.?m\.?|p\.?m\.?)|[0-9]{1,2}:[0-9]{2})`
 
-var clockPrefixRE = regexp.MustCompile(`(?i)^(?:(\d{4}-\d{2}-\d{2})\s+)?` + clockSyntax + `\s+`)
-var zoneConversionRE = regexp.MustCompile(`(?i)\s+(?:to|in)\s+`)
-var delayRE = regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)(?:\s+in\s+(.+))?$`)
-var placeDelayRE = regexp.MustCompile(`(?i)^(.+?)\s+(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)(?:\s+(ago|from\s+now))?$`)
-var weekdayRE = regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+in\s+(\d+)\s+(days?|weeks?)$`)
-var agoRE = regexp.MustCompile(`(?i)^(\d+)\s+(days?|weeks?)\s+ago$`)
-var explicitYearRE = regexp.MustCompile(`\d{4}`)
-var dateRE = regexp.MustCompile(`(?i)^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)(?:,?\s+(\d{2,4}))?$`)
-var monthFirstRE = regexp.MustCompile(`(?i)^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{2,4}))?$`)
-var numericDateRE = regexp.MustCompile(`^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$`)
-var dateArithmeticRE = regexp.MustCompile(`(?i)^(.+?)\s+([+-])\s+(\d+)(?:\s+(days?|weeks?|months?|years?|hours?|minutes?))?$`)
-var betweenRE = regexp.MustCompile(`(?i)^(?:time\s+)?difference\s+between\s+(.+?)\s+(?:and|&)\s+(.+)$`)
-var utcOffsetRE = regexp.MustCompile(`(?i)^(gmt|utc)\s*([+-])\s*(\d{1,2})(?::(\d{2}))?$`)
-var agoInRE = regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)\s+ago(?:\s+in\s+(.+))?$`)
-var fromNowRE = regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)\s+from\s+now(?:\s+in\s+(.+))?$`)
-var compactClockRE = regexp.MustCompile(`(?i)^(\d{3,4})\s+(.+)$`)
-var relativeWeekdayRE = regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(next|last|this)\s+week(?:\s+(.+))?$`)
-var sunEventRE = regexp.MustCompile(`(?i)^(sunrise|sunset)\s+in\s+(.+?)(?:\s+on\s+(.+))?$`)
-var hoursUntilRE = regexp.MustCompile(`(?i)^hours?\s+(?:until|till)\s+(.+)$`)
-var weekdayClockRangeRE = regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+` + clockSyntax + `\s*[-–−]\s*` + clockSyntax + `$`)
-var monthDayRangeRE = regexp.MustCompile(`(?i)^(` + monthNamePat + `)\s+(\d{1,2})\s*[-–−]\s*(\d{1,2})$`)
+type temporalRegexSet struct {
+	clockPrefixRE       *regexp.Regexp
+	zoneConversionRE    *regexp.Regexp
+	delayRE             *regexp.Regexp
+	placeDelayRE        *regexp.Regexp
+	weekdayRE           *regexp.Regexp
+	agoRE               *regexp.Regexp
+	explicitYearRE      *regexp.Regexp
+	dateRE              *regexp.Regexp
+	monthFirstRE        *regexp.Regexp
+	numericDateRE       *regexp.Regexp
+	dateArithmeticRE    *regexp.Regexp
+	betweenRE           *regexp.Regexp
+	utcOffsetRE         *regexp.Regexp
+	agoInRE             *regexp.Regexp
+	fromNowRE           *regexp.Regexp
+	compactClockRE      *regexp.Regexp
+	relativeWeekdayRE   *regexp.Regexp
+	sunEventRE          *regexp.Regexp
+	hoursUntilRE        *regexp.Regexp
+	weekdayClockRangeRE *regexp.Regexp
+	monthDayRangeRE     *regexp.Regexp
+}
+
+var temporalRegexes = sync.OnceValue(func() temporalRegexSet {
+	return temporalRegexSet{
+		clockPrefixRE:       regexp.MustCompile(`(?i)^(?:(\d{4}-\d{2}-\d{2})\s+)?` + clockSyntax + `\s+`),
+		zoneConversionRE:    regexp.MustCompile(`(?i)\s+(?:to|in)\s+`),
+		delayRE:             regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)(?:\s+in\s+(.+))?$`),
+		placeDelayRE:        regexp.MustCompile(`(?i)^(.+?)\s+(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)(?:\s+(ago|from\s+now))?$`),
+		weekdayRE:           regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+in\s+(\d+)\s+(days?|weeks?)$`),
+		agoRE:               regexp.MustCompile(`(?i)^(\d+)\s+(days?|weeks?)\s+ago$`),
+		explicitYearRE:      regexp.MustCompile(`\d{4}`),
+		dateRE:              regexp.MustCompile(`(?i)^(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]+)(?:,?\s+(\d{2,4}))?$`),
+		monthFirstRE:        regexp.MustCompile(`(?i)^([a-z]+)\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{2,4}))?$`),
+		numericDateRE:       regexp.MustCompile(`^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$`),
+		dateArithmeticRE:    regexp.MustCompile(`(?i)^(.+?)\s+([+-])\s+(\d+)(?:\s+(days?|weeks?|months?|years?|hours?|minutes?))?$`),
+		betweenRE:           regexp.MustCompile(`(?i)^(?:time\s+)?difference\s+between\s+(.+?)\s+(?:and|&)\s+(.+)$`),
+		utcOffsetRE:         regexp.MustCompile(`(?i)^(gmt|utc)\s*([+-])\s*(\d{1,2})(?::(\d{2}))?$`),
+		agoInRE:             regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)\s+ago(?:\s+in\s+(.+))?$`),
+		fromNowRE:           regexp.MustCompile(`(?i)^(\d+)\s+(milliseconds?|seconds?|minutes?|mins?|hours?|days?|weeks?)\s+from\s+now(?:\s+in\s+(.+))?$`),
+		compactClockRE:      regexp.MustCompile(`(?i)^(\d{3,4})\s+(.+)$`),
+		relativeWeekdayRE:   regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(next|last|this)\s+week(?:\s+(.+))?$`),
+		sunEventRE:          regexp.MustCompile(`(?i)^(sunrise|sunset)\s+in\s+(.+?)(?:\s+on\s+(.+))?$`),
+		hoursUntilRE:        regexp.MustCompile(`(?i)^hours?\s+(?:until|till)\s+(.+)$`),
+		weekdayClockRangeRE: regexp.MustCompile(`(?i)^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+` + clockSyntax + `\s*[-–−]\s*` + clockSyntax + `$`),
+		monthDayRangeRE:     regexp.MustCompile(`(?i)^(` + monthNamePat + `)\s+(\d{1,2})\s*[-–−]\s*(\d{1,2})$`),
+	}
+})
 
 // parseTemporal owns all time-prefixed forms in one entry, avoiding route-order fallback.
 func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
@@ -52,13 +81,14 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		q.kind = "lunar"
 		return q, true, nil
 	}
-	if m := monthDayRangeRE.FindStringSubmatch(s); m != nil {
+	rx := temporalRegexes()
+	if m := rx.monthDayRangeRE.FindStringSubmatch(s); m != nil {
 		q.kind = "dateRange"
 		q.date = m[1] + " " + m[2]
 		q.source = m[1] + " " + m[3]
 		return q, true, nil
 	}
-	if m := weekdayClockRangeRE.FindStringSubmatch(s); m != nil {
+	if m := rx.weekdayClockRangeRE.FindStringSubmatch(s); m != nil {
 		q.kind = "clockRange"
 		q.clock = m[2]
 		q.date = m[3]
@@ -69,7 +99,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		q.date = s
 		return q, true, nil
 	}
-	if m := sunEventRE.FindStringSubmatch(s); m != nil {
+	if m := rx.sunEventRE.FindStringSubmatch(s); m != nil {
 		q.kind = strings.ToLower(m[1])
 		q.target = strings.TrimSpace(m[2])
 		q.date = strings.TrimSpace(m[3])
@@ -81,7 +111,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		}
 		return q, true, nil
 	}
-	if m := agoInRE.FindStringSubmatch(s); m != nil {
+	if m := rx.agoInRE.FindStringSubmatch(s); m != nil {
 		place := strings.TrimSpace(m[3])
 		if isClockScaleUnit(m[2]) || place != "" {
 			q.kind = "delay"
@@ -97,7 +127,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 			return q, true, nil
 		}
 	}
-	if m := fromNowRE.FindStringSubmatch(s); m != nil {
+	if m := rx.fromNowRE.FindStringSubmatch(s); m != nil {
 		place := strings.TrimSpace(m[3])
 		if isClockScaleUnit(m[2]) || place != "" {
 			q.kind = "delay"
@@ -129,7 +159,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		}
 		return q, true, nil
 	}
-	if m := betweenRE.FindStringSubmatch(s); m != nil {
+	if m := rx.betweenRE.FindStringSubmatch(s); m != nil {
 		q.kind = "between"
 		q.source = strings.TrimSpace(m[1])
 		q.target = strings.TrimSpace(m[2])
@@ -151,12 +181,12 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		rest := strings.TrimSpace(s[strings.Index(lower, " in ")+len(" in "):])
 		q.kind = "now"
 		q.target = rest
-		if m := delayRE.FindStringSubmatch(rest); m != nil {
+		if m := rx.delayRE.FindStringSubmatch(rest); m != nil {
 			q.kind = "delay"
 			q.amount, _ = strconv.Atoi(m[1])
 			q.unit = m[2]
 			q.target = m[3]
-		} else if m := placeDelayRE.FindStringSubmatch(rest); m != nil {
+		} else if m := rx.placeDelayRE.FindStringSubmatch(rest); m != nil {
 			q.kind = "delay"
 			q.target = strings.TrimSpace(m[1])
 			q.amount, _ = strconv.Atoi(m[2])
@@ -224,7 +254,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		q.source = strings.TrimSpace(parts[1])
 		return q, true, nil
 	}
-	if m := hoursUntilRE.FindStringSubmatch(s); m != nil {
+	if m := rx.hoursUntilRE.FindStringSubmatch(s); m != nil {
 		q.kind = "hoursUntil"
 		q.date = strings.TrimSpace(m[1])
 		return q, true, nil
@@ -249,20 +279,20 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		q.date = strings.TrimSpace(s[strings.Index(lower, "since")+5:])
 		return q, true, nil
 	}
-	if m := weekdayRE.FindStringSubmatch(s); m != nil {
+	if m := rx.weekdayRE.FindStringSubmatch(s); m != nil {
 		q.kind = "weekday"
 		q.weekday, _ = parseWeekdayName(m[1])
 		q.amount, _ = strconv.Atoi(m[2])
 		q.unit = m[3]
 		return q, true, nil
 	}
-	if m := agoRE.FindStringSubmatch(s); m != nil {
+	if m := rx.agoRE.FindStringSubmatch(s); m != nil {
 		q.kind = "ago"
 		q.amount, _ = strconv.Atoi(m[1])
 		q.unit = m[2]
 		return q, true, nil
 	}
-	if match := clockPrefixRE.FindStringSubmatch(s); match != nil && !dateArithmeticRE.MatchString(s) && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "-") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "+") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "<") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), ">") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "=") {
+	if match := rx.clockPrefixRE.FindStringSubmatch(s); match != nil && !rx.dateArithmeticRE.MatchString(s) && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "-") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "+") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "<") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), ">") && !strings.HasPrefix(strings.TrimSpace(s[len(match[0]):]), "=") {
 		q.date = match[1]
 		q.clock = match[2]
 		rest := strings.TrimSpace(s[len(match[0]):])
@@ -273,7 +303,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		if hasIn {
 			rest = strings.TrimSpace(rest[3:])
 		}
-		parts := zoneConversionRE.Split(rest, 2)
+		parts := rx.zoneConversionRE.Split(rest, 2)
 		if len(parts) == 2 {
 			q.kind = "convert"
 			q.source = parts[0]
@@ -323,11 +353,11 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		}
 		return q, true, nil
 	}
-	if m := compactClockRE.FindStringSubmatch(s); m != nil && !dateArithmeticRE.MatchString(s) {
+	if m := rx.compactClockRE.FindStringSubmatch(s); m != nil && !rx.dateArithmeticRE.MatchString(s) {
 		clock, ok := parseCompactClock(m[1])
 		if ok {
 			rest := strings.TrimSpace(m[2])
-			parts := zoneConversionRE.Split(rest, 2)
+			parts := rx.zoneConversionRE.Split(rest, 2)
 			if len(parts) == 2 {
 				if _, err := c.location(parts[0]); err == nil {
 					if _, err := c.location(parts[1]); err == nil {
@@ -346,7 +376,7 @@ func (c *Catalog) parseTemporal(input string) (*temporalQuery, bool, error) {
 		q.date = t.Format(time.RFC3339Nano)
 		return q, true, nil
 	}
-	if m := dateArithmeticRE.FindStringSubmatch(s); m != nil {
+	if m := rx.dateArithmeticRE.FindStringSubmatch(s); m != nil {
 		if _, err := parseClock(m[1]); err == nil {
 			q.kind = "clockAdd"
 			q.clock = m[1]
@@ -444,7 +474,7 @@ func (c *Catalog) location(s string) (*time.Location, error) {
 
 // parseUTCOffset accepts GMT+8 / UTC-07:00 as a fixed offset, not an IANA name.
 func parseUTCOffset(s string) (*time.Location, bool) {
-	m := utcOffsetRE.FindStringSubmatch(strings.TrimSpace(s))
+	m := temporalRegexes().utcOffsetRE.FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return nil, false
 	}
@@ -576,7 +606,8 @@ func parseDate(s string, now time.Time) (time.Time, error) {
 	if t, err := time.ParseInLocation("2006-01-02", s, now.Location()); err == nil {
 		return t, nil
 	}
-	if n := numericDateRE.FindStringSubmatch(s); n != nil {
+	rx := temporalRegexes()
+	if n := rx.numericDateRE.FindStringSubmatch(s); n != nil {
 		day, _ := strconv.Atoi(n[1])
 		monthN, _ := strconv.Atoi(n[2])
 		year, _ := strconv.Atoi(n[3])
@@ -586,9 +617,9 @@ func parseDate(s string, now time.Time) (time.Time, error) {
 		}
 		return t, nil
 	}
-	m := dateRE.FindStringSubmatch(s)
+	m := rx.dateRE.FindStringSubmatch(s)
 	if m == nil {
-		if first := monthFirstRE.FindStringSubmatch(s); first != nil {
+		if first := rx.monthFirstRE.FindStringSubmatch(s); first != nil {
 			m = []string{first[0], first[2], first[1], first[3]}
 		}
 	}
@@ -852,13 +883,13 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 		if e != nil {
 			return r, e
 		}
-		if !explicitYearRE.MatchString(q.date) && target.Before(today) && q.kind == "until" {
+		if !temporalRegexes().explicitYearRE.MatchString(q.date) && target.Before(today) && q.kind == "until" {
 			target, e = parseDate(q.date, now.AddDate(1, 0, 0))
 			if e != nil {
 				return r, e
 			}
 		}
-		if !explicitYearRE.MatchString(q.date) && !target.Before(today) && q.kind == "since" {
+		if !temporalRegexes().explicitYearRE.MatchString(q.date) && !target.Before(today) && q.kind == "since" {
 			target, e = parseDate(q.date, now.AddDate(-1, 0, 0))
 			if e != nil {
 				return r, e
@@ -1152,7 +1183,7 @@ func isDurationUnitWord(s string) bool {
 
 // parseRelativeWeekday resolves "Tuesday next week" and an optional clock.
 func parseRelativeWeekday(s string, now time.Time) (time.Time, bool) {
-	m := relativeWeekdayRE.FindStringSubmatch(s)
+	m := temporalRegexes().relativeWeekdayRE.FindStringSubmatch(s)
 	if m == nil {
 		return time.Time{}, false
 	}

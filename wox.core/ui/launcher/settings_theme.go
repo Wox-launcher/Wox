@@ -3,6 +3,7 @@ package launcher
 import (
 	"encoding/json"
 	"runtime"
+	"sync"
 
 	"wox/resource"
 	woxcomponent "wox/ui/launcher/component"
@@ -10,7 +11,7 @@ import (
 )
 
 // The widget layout editor and onboarding samples share the bundled Glass palette.
-var glassPreviewTheme = func() woxcomponent.Theme {
+var glassPreviewTheme = sync.OnceValue(func() woxcomponent.Theme {
 	data, err := resource.ThemeFS.ReadFile("themes/glass.json")
 	if err != nil {
 		return defaultPalette().componentTheme()
@@ -20,7 +21,7 @@ var glassPreviewTheme = func() woxcomponent.Theme {
 		return defaultPalette().componentTheme()
 	}
 	return paletteForTheme(theme).componentTheme()
-}()
+})
 
 // settingsPalette owns fixed dark colors independently of launcher themes.
 // Settings and onboarding share this window background and popup palette.

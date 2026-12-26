@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,7 +31,10 @@ import (
 )
 
 var aiCommandIcon = icons.Get(icons.PluginAICommand)
-var aiCommandTitleIcon, _ = aiCommandIcon.ToImage()
+var aiCommandTitleIcon = sync.OnceValue(func() image.Image {
+	img, _ := aiCommandIcon.ToImage()
+	return img
+})
 
 var (
 	// Native overlays require the app main thread. Keeping the calls replaceable
@@ -468,7 +472,7 @@ func (c *Plugin) showAICommandResultOverlay(ctx context.Context, name string, ti
 			CloseOnEscape: true,
 		},
 		Title:        title,
-		TitleIcon:    aiCommandTitleIcon,
+		TitleIcon:    aiCommandTitleIcon(),
 		Closable:     true,
 		Message:      message,
 		Loading:      streamResult.Status == common.ChatStreamStatusStreaming && copyText == "",

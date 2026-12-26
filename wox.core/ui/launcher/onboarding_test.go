@@ -1008,8 +1008,8 @@ func TestGlassPreviewThemeUsesBundledPalette(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The bundled theme has platform overrides; compare the resolved palette.
-	if !reflect.DeepEqual(glassPreviewTheme, paletteForTheme(theme).componentTheme()) {
-		t.Fatalf("preview theme = %#v, want bundled Wox Glass palette", glassPreviewTheme)
+	if !reflect.DeepEqual(glassPreviewTheme(), paletteForTheme(theme).componentTheme()) {
+		t.Fatalf("preview theme = %#v, want bundled Wox Glass palette", glassPreviewTheme())
 	}
 }
 
