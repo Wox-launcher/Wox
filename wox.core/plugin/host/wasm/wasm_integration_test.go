@@ -34,6 +34,8 @@ func wasmFixturePath(t testing.TB, name string) string {
 
 func initTestWoxDirs(t testing.TB) {
 	t.Helper()
+	// Keep process-wide log handles outside the fixture's TempDir on Windows.
+	util.GetLogger()
 	root := t.TempDir()
 	t.Setenv(util.TestWoxDataDirEnv, root)
 	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
@@ -327,6 +329,39 @@ func TestWasmIntegrationForwardBackwardCompat(t *testing.T) {
 	require.Len(t, resp.Results, 1)
 	assert.Equal(t, "compat:compat-1", resp.Results[0].Title)
 	assert.Equal(t, "type:Unknown", resp.Results[0].SubTitle)
+}
+
+// Reuse the compiled fixture to isolate guest creation, growth and teardown.
+// Touch each new OS page so demand paging isn't mistaken for free memory.
+func BenchmarkWasmMemoryGrowth(b *testing.B) {
+	_, wp, _ := loadFixturePlugin(b, defaultMaxMemoryPages, nil)
+	ctx := b.Context()
+	stride := uint32(os.Getpagesize())
+	wp.callGate <- struct{}{}
+	defer func() { <-wp.callGate }()
+	wp.modMu.Lock()
+	defer wp.modMu.Unlock()
+	wp.closeGuestLocked()
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := wp.instantiateGuestLocked(ctx); err != nil {
+			b.Fatal(err)
+		}
+		mem := wp.mod.Memory()
+		for range 16 {
+			start := mem.Size()
+			if _, ok := mem.Grow(16); !ok {
+				b.Fatal("failed to grow memory by 1 MiB")
+			}
+			end := mem.Size()
+			for offset := start; offset < end; offset += stride {
+				if !mem.WriteByte(offset, 1) {
+					b.Fatal("new page is not writable")
+				}
+			}
+		}
+		wp.closeGuestLocked()
+	}
 }
 
 // Measure repeated background wakeups with a warm disk cache and a fresh guest.

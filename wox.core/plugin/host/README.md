@@ -125,13 +125,22 @@ reports an unsupported detached launch while ordinary plugin helpers remain usab
 
 ## Embedded WASM host
 
-On macOS each guest reserves its bounded linear address space with an
-anonymous mapping. Growth exposes additional zeroed pages without copying
-the previous heap. The configured memory limit and the reported logical
+On macOS, Linux and Windows each guest reserves its bounded linear address
+space. macOS and Linux use a private anonymous mapping. Windows reserves
+the range with VirtualAlloc and commits only the initial pages and each
+newly requested suffix. Growth exposes zeroed pages without copying the
+previous heap. The configured memory limit and the reported logical
 size still come from wazero. Cancellation may close a module while a host
 callback is unwinding, so the call gate owns the mapping through the last
 guest frame. Failure, replacement and unload release the old mapping before
 a new guest can use the slot.
+
+Run `BenchmarkWasmMemoryGrowth` and `BenchmarkWasmWidgetWakeup` with the
+Rust fixture built as described below. The first reuses a compiled module,
+grows by 1 MiB sixteen times and writes to each new OS page. The second
+includes host startup, loading from the warm compilation cache, a widget
+snapshot and shutdown. Go's B/op counts cumulative Go heap allocations
+and excludes native mappings. It does not measure resident memory.
 
 In ABI v1, a Rust SDK action may send an optional `HostCallbackId` alongside its
 public `Id`. Core caches the binding on the result row and echoes it when executing
