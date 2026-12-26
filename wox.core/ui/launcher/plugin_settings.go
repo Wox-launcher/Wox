@@ -391,6 +391,8 @@ type pluginSettingsData struct {
 }
 
 type pluginSettingsFormState struct {
+	hotkeyTargets []plugin.PluginHotkeyTarget
+	hotkeyRequest uint64
 	formFieldsState
 	pluginID    string
 	initial     map[string]string
@@ -402,6 +404,7 @@ type pluginSettingsFormState struct {
 }
 
 type pluginSettingsFormSnapshot struct {
+	hotkeyTargets []plugin.PluginHotkeyTarget
 	formFieldsSnapshot
 	pluginID    string
 	initial     map[string]string
@@ -825,7 +828,12 @@ func (c *pluginSettingsController) setPluginSelectionLocked(index int) {
 		initial[key] = value
 	}
 	c.SetSelected(index)
-	c.SetForm(&pluginSettingsFormState{formFieldsState: fields, pluginID: plugin.ID, initial: initial})
+	next := &pluginSettingsFormState{formFieldsState: fields, pluginID: plugin.ID, initial: initial}
+	if previousForm != nil && previousForm.pluginID == plugin.ID {
+		next.hotkeyTargets = previousForm.hotkeyTargets
+	}
+	c.SetForm(next)
+	c.loadPluginHotkeys()
 	if previousForm != nil {
 		var target *formFieldsState
 		if previousForm.pluginID == plugin.ID {
@@ -1013,6 +1021,7 @@ func snapshotPluginSettingsFormLocked(state *pluginSettingsFormState) *pluginSet
 	}
 	return &pluginSettingsFormSnapshot{
 		formFieldsSnapshot: snapshotFormFieldsLocked(&state.formFieldsState),
+		hotkeyTargets:      state.hotkeyTargets,
 		pluginID:           state.pluginID,
 		initial:            initial,
 		saving:             state.saving,
@@ -2610,9 +2619,13 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateWithRevisionsLocked
 		existingByID[existing.ID] = existing
 	}
 	selectedSettingsChanged := false
+	selectedRoutesChanged := false
 	merged := make([]pluginSettingsPlugin, 0, len(updatedPlugins))
 	for _, updated := range updatedPlugins {
 		if existing, ok := existingByID[updated.ID]; ok {
+			if activeInstalled && c.Form() != nil && c.Form().pluginID == existing.ID {
+				selectedRoutesChanged = !slices.Equal(existing.TriggerKeywords, updated.TriggerKeywords) || !slices.Equal(existing.Commands, updated.Commands)
+			}
 			existing.TriggerKeywords = updated.TriggerKeywords
 			existing.RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
 			existing.TriggerKeywordMetadata = updated.TriggerKeywordMetadata
@@ -2666,5 +2679,7 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateWithRevisionsLocked
 	c.settingsSearch().SetPlugins(merged)
 	if selectedSettingsChanged && c.Selected() >= 0 && c.Selected() < len(merged) && c.Form() != nil && c.Form().pluginID == merged[c.Selected()].ID {
 		c.setPluginSelectionLocked(c.Selected())
+	} else if selectedRoutesChanged {
+		c.loadPluginHotkeys()
 	}
 }

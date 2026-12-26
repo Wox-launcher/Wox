@@ -289,6 +289,10 @@ func (c *Client) ListCloudPluginBackups(ctx context.Context, a1 string) (v0 []cl
 	err = c.call(ctx, "ListCloudPluginBackups", []any{a1}, []any{&v0})
 	return
 }
+func (c *Client) ListPluginQueryHotkeys(ctx context.Context, a1 string) (v0 []plugin.PluginHotkeyTarget, err error) {
+	err = c.call(ctx, "ListPluginQueryHotkeys", []any{a1}, []any{&v0})
+	return
+}
 func (c *Client) LoadLazyResultImage(ctx context.Context, a1 string, a2 string) (v0 common.WoxImage, err error) {
 	err = c.call(ctx, "LoadLazyResultImage", []any{a1, a2}, []any{&v0})
 	return
@@ -403,6 +407,10 @@ func (c *Client) RegisterAccount(ctx context.Context, a1 string, a2 string, a3 s
 	err = c.call(ctx, "RegisterAccount", []any{a1, a2, a3, a4}, []any{&v0})
 	return
 }
+func (c *Client) RenamePluginTriggerKeyword(ctx context.Context, a1 contract.PluginKeywordRename) (v0 []setting.QueryHotkey, err error) {
+	err = c.call(ctx, "RenamePluginTriggerKeyword", []any{a1}, []any{&v0})
+	return
+}
 func (c *Client) RequestAccountPasswordReset(ctx context.Context, a1 string, a2 string, a3 string) (err error) {
 	err = c.call(ctx, "RequestAccountPasswordReset", []any{a1, a2, a3}, []any{})
 	return
@@ -457,6 +465,10 @@ func (c *Client) RuntimeStatuses(ctx context.Context, a1 string) (v0 []contract.
 }
 func (c *Client) SaveAutoTheme(ctx context.Context, a1 string, a2 string, a3 string, a4 string, a5 string, a6 bool) (v0 common.Theme, err error) {
 	err = c.call(ctx, "SaveAutoTheme", []any{a1, a2, a3, a4, a5, a6}, []any{&v0})
+	return
+}
+func (c *Client) SavePluginQueryHotkey(ctx context.Context, a1 contract.PluginQueryHotkeyEdit) (v0 []setting.QueryHotkey, err error) {
+	err = c.call(ctx, "SavePluginQueryHotkey", []any{a1}, []any{&v0})
 	return
 }
 func (c *Client) SaveTheme(ctx context.Context, a1 string, a2 string, a3 common.Theme, a4 bool) (v0 common.Theme, err error) {

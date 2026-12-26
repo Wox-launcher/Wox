@@ -16,6 +16,7 @@ const (
 	formTableDefaultMaxHeight          = float32(300)
 	formTableOperationWidth            = float32(96)
 	formTableColumnSpacing             = float32(10)
+	formTableCellInset                 = float32(12)
 	formTableHorizontalMargin          = float32(5)
 	formTableFlexibleColumnWidth       = float32(100)
 	formTableRowFieldGap               = float32(10)
@@ -34,10 +35,17 @@ type FormTableColumn struct {
 	Label   string
 	Tooltip string
 	Width   float32
+	// HeaderHint is opt-in. Editor tooltips can include long instructions and Markdown.
+	HeaderHint string
 	// Centered aligns the heading with short values or controls in this column.
 	Centered bool
 	// Secondary de-emphasizes supporting text while preserving disabled row styling.
 	Secondary bool
+}
+
+// ContentWidth returns the usable width for a fixed-width column without a tooltip.
+func (column FormTableColumn) ContentWidth() float32 {
+	return max(float32(0), column.Width+formTableColumnSpacing-2*formTableCellInset)
 }
 
 // FormTableCellIcon describes one image and its hover text in an icon collection.
@@ -78,6 +86,8 @@ type FormTableRowAction struct {
 
 // FormTableRow keeps display ordering tied to the source row used by the editor.
 type FormTableRow struct {
+	// MinHeight lets wrapped cells expand both the scrolling and pinned columns.
+	MinHeight        float32
 	Index            int
 	ReadOnly         bool
 	HideDeleteAction bool
@@ -199,11 +209,24 @@ func formTableGridHeight(rowCount, maximumHeight int, theme woxcomponent.Control
 	return min(maximum, style.headerHeight+bodyHeight)
 }
 
+// formTableRowExtents keeps the fixed-height fast path for ordinary grids.
+func formTableRowExtents(props FormTableFieldProps, base float32) (float32, func(int) float32) {
+	height := float32(len(props.Rows)) * base
+	for _, row := range props.Rows {
+		height += max(float32(0), row.MinHeight-base)
+	}
+	if height == float32(len(props.Rows))*base {
+		return height, nil
+	}
+	return height, func(i int) float32 { return max(base, props.Rows[i].MinHeight) }
+}
+
 func formTableSurfaceHeight(props FormTableFieldProps) float32 {
 	style := newTableSurfaceStyle(props.Theme)
 	if len(props.Rows) > 0 {
 		if props.ExpandRows {
-			return style.headerHeight + float32(len(props.Rows))*style.rowHeight
+			height, _ := formTableRowExtents(props, style.rowHeight)
+			return style.headerHeight + height
 		}
 		return formTableGridHeight(len(props.Rows), props.MaxHeight, props.Theme)
 	}
@@ -509,7 +532,7 @@ func buildFormTableGrid(props FormTableFieldProps, width, height float32, state 
 		}}
 		return formTableGridChrome(props, width, height, woxwidget.Flex{Axis: woxwidget.Vertical, Children: []woxwidget.Widget{header, body}})
 	}
-	contentHeight := float32(len(props.Rows)) * style.rowHeight
+	contentHeight, extentAt := formTableRowExtents(props, style.rowHeight)
 	columnWidths := widths[:len(props.Columns)]
 	// Expanded tables sit inside an enclosing page scroll, so leave Viewport 0
 	// to inherit that outer vertical viewport rather than a local scroll height.
@@ -525,6 +548,7 @@ func buildFormTableGrid(props FormTableFieldProps, width, height float32, state 
 		Viewport:     lazyViewport,
 		ItemCount:    len(props.Rows),
 		ItemExtent:   style.rowHeight,
+		ItemExtentAt: extentAt,
 		ItemKey: func(index int) woxwidget.Key {
 			return woxwidget.Key(fmt.Sprintf("%s-data-row-%d-%d", props.ID, index, props.Rows[index].Index))
 		},
@@ -535,11 +559,12 @@ func buildFormTableGrid(props FormTableFieldProps, width, height float32, state 
 	var operationContent woxwidget.Widget
 	if showsOperations {
 		operationContent = woxwidget.LazyList{
-			Key:        woxwidget.Key(props.ID + "-operation-rows"),
-			Width:      operationWidth,
-			Viewport:   lazyViewport,
-			ItemCount:  len(props.Rows),
-			ItemExtent: style.rowHeight,
+			Key:          woxwidget.Key(props.ID + "-operation-rows"),
+			Width:        operationWidth,
+			Viewport:     lazyViewport,
+			ItemCount:    len(props.Rows),
+			ItemExtent:   style.rowHeight,
+			ItemExtentAt: extentAt,
 			ItemKey: func(index int) woxwidget.Key {
 				return woxwidget.Key(fmt.Sprintf("%s-op-row-%d-%d", props.ID, index, props.Rows[index].Index))
 			},
@@ -632,17 +657,30 @@ func formTableExpandFlexibleColumn(columns []FormTableColumn, widths []float32, 
 
 func formTableHeaderCell(props FormTableFieldProps, column FormTableColumn, width float32, index int) woxwidget.Widget {
 	style := newTableSurfaceStyle(props.Theme)
-	contentWidth := max(float32(0), width-24)
+	contentWidth := max(float32(0), width-2*formTableCellInset)
 	label := woxwidget.TextBlock{
 		Value: column.Label, Width: contentWidth, Centered: column.Centered || index == len(props.Columns), MinLineHeight: props.Theme.Scaled(18), MaxLines: 1, AlignmentY: 0.5,
 		Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.TableHeaderFontSize), Weight: woxui.FontWeightRegular}, Color: style.headerText,
 	}
 
-	children := []woxwidget.Widget{label}
-
-	return tableSurfaceCell(width, style.headerHeight, style, true, woxwidget.Insets{Left: 12, Right: 12}, woxwidget.Align{Width: contentWidth, Height: style.headerHeight, Vertical: 0.5, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, Gap: 5, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
-	}})
+	heading := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: props.Theme.Scaled(5), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{label}}
+	var content woxwidget.Widget = heading
+	if column.HeaderHint != "" {
+		id := fmt.Sprintf("%s-header-%d", props.ID, index)
+		size := props.Theme.Scaled(14)
+		if props.InfoIcon != nil && contentWidth > size+heading.Gap {
+			label.Width -= size + heading.Gap
+			label.ShrinkWrap = true
+			heading.Children = []woxwidget.Widget{label, woxwidget.Image{Source: props.InfoIcon, Width: size, Height: size}}
+		}
+		content = woxcomponent.WoxTooltip(woxcomponent.TooltipProps{
+			Key: woxwidget.Key(id), Message: column.HeaderHint, Theme: props.Theme, PreferAbove: true,
+			Child: woxwidget.Semantics{AutomationID: id, Role: woxui.AccessibilityRoleText, Label: column.Label, Description: column.HeaderHint, Child: heading},
+		})
+	}
+	return tableSurfaceCell(width, style.headerHeight, style, true, woxwidget.Insets{Left: formTableCellInset, Right: formTableCellInset}, woxwidget.Align{
+		Width: contentWidth, Height: style.headerHeight, Vertical: 0.5, Child: content,
+	})
 }
 
 func formTableShowsEmptyGrid(props FormTableFieldProps) bool {
@@ -681,7 +719,7 @@ func formTableDataRowCells(props FormTableFieldProps, row FormTableRow, widths [
 		}
 		cells = append(cells, formTableDataCellAt(props, row, row.Index, index, cell, widths[index], lastRow))
 	}
-	return woxwidget.Container{Width: width, Height: props.Theme.Scaled(tableSurfaceRowHeight), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: cells}}
+	return woxwidget.Container{Width: width, Height: max(row.MinHeight, props.Theme.Scaled(tableSurfaceRowHeight)), Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: cells}}
 }
 
 // formTableShowsOperations keeps the pinned action column when rows can be edited
@@ -754,6 +792,7 @@ func formTableOperationColumnWidth(props FormTableFieldProps) float32 {
 // formTableOperationCell builds the pinned action portion of one row.
 func formTableOperationCell(props FormTableFieldProps, row FormTableRow, width float32, lastRow bool) woxwidget.Widget {
 	style := newTableSurfaceStyle(props.Theme)
+	style.rowHeight = max(style.rowHeight, row.MinHeight)
 	actions := make([]woxwidget.Widget, 0, 3+len(row.LeadingActions)+len(row.TrailingActions))
 	disabled := row.ReadOnly || props.Disabled
 	for index, action := range row.LeadingActions {
@@ -895,7 +934,8 @@ func formTableStatusLabel(status string, theme woxcomponent.ControlTheme) woxwid
 // formTableDataCellAt gives row-specific tooltip triggers stable table coordinates.
 func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, columnIndex int, cell FormTableCell, width float32, lastRow bool) woxwidget.Widget {
 	style := newTableSurfaceStyle(props.Theme)
-	contentWidth := max(float32(0), width-24)
+	style.rowHeight = max(style.rowHeight, row.MinHeight)
+	contentWidth := max(float32(0), width-2*formTableCellInset)
 	if cell.Tooltip != "" && props.InfoIcon != nil {
 		contentWidth = max(float32(0), contentWidth-20)
 	}
@@ -995,7 +1035,7 @@ func formTableDataCellAt(props FormTableFieldProps, row FormTableRow, rowIndex, 
 	}
 	// Clip the cell, then center inside it. A full-height Clip as Align's
 	// child has the same size as the slot, so Vertical: 0.5 cannot move text.
-	return tableSurfaceCell(width, style.rowHeight, style, !lastRow, woxwidget.Insets{Left: 12, Right: 12}, woxwidget.Clip{
+	return tableSurfaceCell(width, style.rowHeight, style, !lastRow, woxwidget.Insets{Left: formTableCellInset, Right: formTableCellInset}, woxwidget.Clip{
 		Width: contentWidth, Height: style.rowHeight, Child: woxwidget.Align{Width: contentWidth, Height: style.rowHeight, Horizontal: horizontal, Vertical: 0.5, Child: content},
 	})
 }
@@ -1371,6 +1411,14 @@ func formTableHelpRuneAdvance(r rune) float32 {
 	return formTableHelpWideAdvance
 }
 
+// FormTableRowDescription keeps help text consistent under editable and read-only values.
+func FormTableRowDescription(text string, width float32, theme woxcomponent.ControlTheme) woxwidget.TextBlock {
+	return woxwidget.TextBlock{
+		Value: text, Width: width, MinLineHeight: theme.Scaled(18),
+		Style: woxui.TextStyle{Size: theme.Scaled(woxcomponent.SettingsHelpFontSize)}, Color: formTableAlpha(theme.Text, 154),
+	}
+}
+
 // FormTableRowField renders labels, controls, and help text with the same split layout as Flutter.
 func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	labelWidth := min(max(float32(60), props.LabelWidth), max(float32(60), props.Width-120))
@@ -1379,10 +1427,7 @@ func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	control := formTableRowControl(props, controlWidth, controlHeight)
 	rightChildren := []woxwidget.Widget{control}
 	if props.Description != "" {
-		var description woxwidget.Widget = woxwidget.TextBlock{
-			Value: props.Description, Width: controlWidth, MinLineHeight: props.Theme.Scaled(18),
-			Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: formTableAlpha(props.Theme.Text, 154),
-		}
+		var description woxwidget.Widget = FormTableRowDescription(props.Description, controlWidth, props.Theme)
 		if props.DescriptionMarkdown {
 			description = woxcomponent.WoxMarkdown(woxcomponent.MarkdownProps{
 				ID: props.ID + "-description", Document: woxcomponent.ParseMarkdown(props.Description), Width: controlWidth,
@@ -1478,10 +1523,11 @@ func formTableRowControl(props FormTableRowFieldProps, width, height float32) wo
 		if !props.Recording || props.RecordingStatus == "" || width-recorderWidth <= 8 {
 			return recorder
 		}
-		return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
+		// The status expands only inside the control column, leaving room for the row label.
+		return woxwidget.Container{Width: width, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 8, Children: []woxwidget.Widget{
 			recorder,
 			woxwidget.Expanded{Child: woxwidget.Align{Height: height, Vertical: 0.5, Child: hotkeyStatusText(props.Theme, props.RecordingStatus, props.RecordingError)}},
-		}}
+		}}}
 	case "label":
 		return woxwidget.TextBlock{Value: props.Value, Width: width, Height: height, MaxLines: 1, Style: woxui.TextStyle{Size: props.Theme.Scaled(12)}, Color: props.Theme.TextSecondary}
 	default:

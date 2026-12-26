@@ -115,11 +115,7 @@ func (c *hotkeySettingsController) saveShortcut(d *shortcutDraft, dismiss bool) 
 		c.deps.OnUI("finish query shortcut", func() {
 			c.settings.saving = false
 			if err == nil && !dismiss {
-				raw := settingsRowsJSON(saved)
-				c.applyHotkeySettingsRawLocked("QueryHotkeys", raw)
-				if c.form != nil {
-					c.form.values["QueryHotkeys"] = raw
-				}
+				c.applySavedQueryHotkeys(saved)
 			}
 			if !c.ownsShortcut(&d.form) {
 				c.loadShortcuts(c.generalSettings().Data())
@@ -215,4 +211,13 @@ func (a *App) shortcutHint(snapshot settingsSnapshot, width, scale float32) woxw
 		DisableLabel: t("i18n:ui_shortcut_disable"), Busy: state.busy || snapshot.saving,
 		Disable: func() { c.setShortcutSuggestionsDisabled(true) },
 	})
+}
+
+// Keep both the settings snapshot and the existing table form current after a single-entry edit.
+func (c *hotkeySettingsController) applySavedQueryHotkeys(saved []setting.QueryHotkey) {
+	raw := settingsRowsJSON(saved)
+	c.applyHotkeySettingsRawLocked("QueryHotkeys", raw)
+	if c.form != nil {
+		c.form.values["QueryHotkeys"] = raw
+	}
 }

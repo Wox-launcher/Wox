@@ -260,7 +260,7 @@ func queryHotkeyRowIndex(snapshot woxwidget.AutomationSnapshot, hotkey string) (
 		if !strings.HasPrefix(node.AutomationID, prefix) || !strings.HasSuffix(node.AutomationID, suffix) {
 			continue
 		}
-		if !strings.EqualFold(node.Value, hotkey) {
+		if !sameQueryChord(node.Value, hotkey) {
 			continue
 		}
 		middle := strings.TrimSuffix(strings.TrimPrefix(node.AutomationID, prefix), suffix)
@@ -305,4 +305,11 @@ func queryHotkeyLogSize(t *testing.T, path string) int64 {
 		t.Fatalf("stat Wox log %q: %v", path, err)
 	}
 	return info.Size()
+}
+
+// Compare native modifiers so macOS Option matches Alt in the portable test fixture.
+func sameQueryChord(actual, expected string) bool {
+	got, ok := woxui.ParseHotkey(actual)
+	want, valid := woxui.ParseHotkey(expected)
+	return ok && valid && got == want
 }

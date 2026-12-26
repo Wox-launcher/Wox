@@ -449,7 +449,7 @@ func (m *Manager) RegisterQueryHotkeys(ctx context.Context, queryHotkeys []setti
 
 	registerErr := fmt.Errorf("failed to register query hotkey: %s", missing)
 	if restoreErr := m.registerWoxHotkeys(ctx, previousConfig, false); restoreErr != nil {
-		return fmt.Errorf("%w; failed to restore previous hotkeys: %v", registerErr, restoreErr)
+		return errors.Join(corehotkey.ErrRestoreFailed, registerErr, restoreErr)
 	}
 	return registerErr
 }

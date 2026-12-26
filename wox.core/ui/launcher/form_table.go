@@ -15,6 +15,7 @@ import (
 	"unicode"
 
 	"wox/plugin"
+	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -23,6 +24,7 @@ import (
 const formTableRowIDKey = "wox_table_row_id"
 
 type formTableEditorState struct {
+	pluginHotkey *contract.PluginQueryHotkeyEdit
 	target       *formFieldsState
 	fieldIndex   int
 	definition   formDefinition
@@ -57,6 +59,7 @@ type formTableEditorState struct {
 }
 
 type formTableEditorSnapshot struct {
+	pluginHotkeyQuery string
 	definition        formDefinition
 	rows              []map[string]any
 	selected          int
@@ -327,7 +330,16 @@ func snapshotFormTableEditorLocked(state *formTableEditorState) *formTableEditor
 		fields := snapshotFormFieldsLocked(state.mcpJSONImport.fields)
 		mcpJSONImport = &formTableMCPJSONImportSnapshot{fields: &fields, error: state.mcpJSONImport.error}
 	}
+	var pluginHotkeyQuery string
+	if edit := state.pluginHotkey; edit != nil {
+		pluginHotkeyQuery = edit.Query
+		// An existing command binding can use a different keyword from the default for new bindings.
+		if edit.Original != nil {
+			pluginHotkeyQuery = edit.Original.Value.Query
+		}
+	}
 	return &formTableEditorSnapshot{
+		pluginHotkeyQuery: strings.TrimSpace(pluginHotkeyQuery),
 		definition:        state.definition,
 		rows:              cloneFormTableRows(state.rows),
 		selected:          state.selected,
@@ -874,6 +886,9 @@ func (c *formTableController) applyQueryHotkeyPreset(preset string) {
 
 func (c *formTableController) cancelFormTableRowEdit() {
 	state := c.activeFormTableEditor()
+	if state != nil && state.saving && (state.pluginHotkey != nil || state.definition.Value.Key == "TriggerKeywords") {
+		return
+	}
 	closeEditor := state != nil && state.rowEditorOnly
 	if closeEditor {
 		c.closeFormTableEditor()
@@ -1147,6 +1162,9 @@ func (c *formTableController) saveFormTableRowEdit() {
 		state.fieldErrors = fieldErrors
 		expandFormTableGroupsForErrors(state)
 		c.invalidateFormTableWindow()
+		return
+	}
+	if (state.pluginHotkey != nil || state.definition.Value.Key == "TriggerKeywords") && c.pluginSettings().savePluginHotkeyRow(state) {
 		return
 	}
 	previousValue := state.target.values[state.definition.Value.Key]

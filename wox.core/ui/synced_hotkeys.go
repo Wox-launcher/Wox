@@ -56,19 +56,7 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		if err != nil {
 			return err
 		}
-		if err := plugin.ValidateQueryHotkeysAgainstBindings(queryHotkeys, resultBindingsFromWoxSetting(settings)); err != nil {
-			return err
-		}
-		if err := GetUIManager().RegisterQueryHotkeys(ctx, queryHotkeys); err != nil {
-			return err
-		}
-		previous := settings.QueryHotkeys.Get()
-		if err := settings.QueryHotkeys.Set(queryHotkeys); err != nil {
-			// Registration precedes storage. Do not leave an unsaved global binding active.
-			return errors.Join(err, GetUIManager().RegisterQueryHotkeys(ctx, previous))
-		}
-		plugin.GetPluginManager().DismissRemovedQueryHotkeys(ctx, previous, queryHotkeys)
-		return nil
+		return saveLocalQueryHotkeys(ctx, settings, queryHotkeys)
 	case "ResultBindings":
 		bindings, err := parseResultBindingsSettingValue(value)
 		if err != nil {
@@ -80,6 +68,34 @@ func updateLocalHotkeySetting(ctx context.Context, settings *setting.WoxSetting,
 		return saveErr
 	}
 	return privacy.RefreshPreservedSettings(settings)
+}
+
+// saveLocalQueryHotkeys accepts typed entries so editing one binding need not normalize other records.
+func saveLocalQueryHotkeys(ctx context.Context, settings *setting.WoxSetting, next []setting.QueryHotkey) error {
+	if err := plugin.ValidateQueryHotkeysAgainstBindings(next, resultBindingsFromWoxSetting(settings)); err != nil {
+		return err
+	}
+	previous := settings.QueryHotkeys.Get()
+	if err := commitQueryHotkeys(ctx, previous, next, GetUIManager().RegisterQueryHotkeys, settings.QueryHotkeys.Set); err != nil {
+		return err
+	}
+	plugin.GetPluginManager().DismissRemovedQueryHotkeys(ctx, previous, next)
+	return nil
+}
+
+// commitQueryHotkeys replaces callbacks even when only the query changed. Keep registration
+// outside SQLite retries and restore the old callbacks if the transaction fails.
+func commitQueryHotkeys(ctx context.Context, previous, next []setting.QueryHotkey, register func(context.Context, []setting.QueryHotkey) error, persist func([]setting.QueryHotkey) error) error {
+	if err := register(ctx, next); err != nil {
+		return err
+	}
+	if err := persist(next); err != nil {
+		if restoreErr := register(ctx, previous); restoreErr != nil {
+			return errors.Join(corehotkey.ErrRestoreFailed, err, restoreErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // ApplySyncedHotkeySetting saves the mapped settings even when a native binding is unavailable.

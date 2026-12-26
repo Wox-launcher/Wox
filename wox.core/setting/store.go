@@ -72,20 +72,24 @@ func (s *WoxSettingStore) SetWithSync(key string, value interface{}, syncable bo
 	return cloudsync.WithLocalSyncMutation(func() error {
 		return retrySQLiteWrite(func() error {
 			return s.db.Transaction(func(tx *gorm.DB) error {
-				txStore := &WoxSettingStore{db: tx}
-				if err := txStore.Set(key, value); err != nil {
-					return err
-				}
-				if !syncable {
-					return nil
-				}
-				if err := txStore.logOplog(key, value, cloudsync.OpUpsert); err != nil {
-					return err
-				}
-				return txStore.enqueueSharedHotkeyChange(key, value)
+				return NewWoxSettingStore(tx).writeSyncEntry(key, value, syncable)
 			})
 		})
 	})
+}
+
+// writeSyncEntry writes one value and its sync records in the caller's transaction.
+func (s *WoxSettingStore) writeSyncEntry(key string, value any, syncable bool) error {
+	if err := s.Set(key, value); err != nil {
+		return err
+	}
+	if !syncable {
+		return nil
+	}
+	if err := s.logOplog(key, value, cloudsync.OpUpsert); err != nil {
+		return err
+	}
+	return s.enqueueSharedHotkeyChange(key, value)
 }
 
 func (s *WoxSettingStore) DeleteWithSync(key string, syncable bool) error {

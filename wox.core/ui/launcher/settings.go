@@ -700,6 +700,9 @@ func (a *App) reloadSettingsSnapshot() (uint64, error) {
 		homepageChanged := previous.ShowHomepageResults != data.ShowHomepageResults ||
 			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount
 		a.generalSettings.applyReload(data, revision)
+		if a.settingsWindow.open && a.settingsWindow.tab == "plugins" {
+			a.pluginSettings.loadPluginHotkeys()
+		}
 		if a.helper != nil {
 			if network.IsOffline() != data.EnableOfflineMode {
 				network.Default.SetOffline(data.EnableOfflineMode)
@@ -1153,6 +1156,9 @@ func (a *App) selectSettingTab(tab string) {
 	}
 	if tab == "privacy" {
 		a.pluginSettings.preloadCatalog(false)
+	}
+	if tab == "plugins" && a.pluginSettings.PluginsLoaded() {
+		a.pluginSettings.loadPluginHotkeys()
 	}
 	if tab == "plugins" && !a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
 		a.pluginSettings.showPluginCatalog(a.pluginSettings.PluginsStore(), 0)

@@ -576,13 +576,27 @@ func (c *formTableController) buildFormTableOverlay(snapshot *formTableEditorSna
 	panelHeight := max(float32(0), min(float32(640), height-28))
 	innerWidth := max(float32(0), panelWidth-32)
 	bodyHeight := max(float32(120), panelHeight-84)
+	var queryRow, rowHint woxwidget.Widget
 	rowEditor := snapshot.rowForm != nil
 	if rowEditor {
 		labelWidth := c.formTableRowLabelWidth(snapshot.rowForm.definitions)
 		contentWidth := c.formTableRowEditorContentWidth(snapshot.definition, labelWidth)
+		if snapshot.pluginHotkeyQuery != "" {
+			// Only the management path widens the compact dialog. Field descriptions can wrap.
+			rowHint = c.pluginHotkeyManagementHint(palette)
+			hintWidth := woxwidget.MeasureStateless(c.formTableNativeWindow(), rowHint, width).Width
+			contentWidth = max(contentWidth, hintWidth+20)
+		}
 		panelWidth = max(float32(0), min(contentWidth+48, width-64))
 		innerWidth = max(float32(0), panelWidth-48)
-		contentHeight := c.formTableRowEditorContentHeight(snapshot, max(float32(0), innerWidth-20), labelWidth)
+		fieldWidth := max(float32(0), innerWidth-20)
+		contentHeight := c.formTableRowEditorContentHeight(snapshot, fieldWidth, labelWidth)
+		if rowHint != nil {
+			var queryHeight float32
+			queryRow, queryHeight = c.pluginHotkeyQueryRow(palette, snapshot.pluginHotkeyQuery, fieldWidth, labelWidth)
+			contentHeight += queryHeight + 10
+			contentHeight += 10 + woxwidget.MeasureStateless(c.formTableNativeWindow(), rowHint, fieldWidth).Height
+		}
 		if snapshot.definition.Value.Key == "AIProviders" {
 			description := c.aiProviderTestDescription(snapshot)
 			contentHeight += 10 + launcherview.FormTableRowFieldHeightFor("button", description, "", 1, false, max(float32(0), innerWidth-30-labelWidth))
@@ -605,7 +619,7 @@ func (c *formTableController) buildFormTableOverlay(snapshot *formTableEditorSna
 	}
 	var body woxwidget.Widget
 	if snapshot.rowForm != nil {
-		body = c.buildFormTableRowEditor(snapshot, palette, innerWidth, bodyHeight, imageScale)
+		body = c.buildFormTableRowEditor(snapshot, palette, innerWidth, bodyHeight, imageScale, queryRow, rowHint)
 	} else {
 		body = c.buildFormTableList(snapshot, palette, innerWidth, bodyHeight)
 	}
@@ -721,6 +735,9 @@ func (c *formTableController) formTableRowEditorSections(snapshot *formTableEdit
 func (c *formTableController) formTableRowEditorContentHeight(snapshot *formTableEditorSnapshot, fieldWidth, labelWidth float32) float32 {
 	controlWidth := max(float32(0), fieldWidth-labelWidth-10)
 	height := float32(0)
+	if snapshot.pluginHotkeyQuery != "" {
+		height += 32
+	}
 	visible := 0
 	for _, section := range c.formTableRowEditorSections(snapshot) {
 		if section.Group.Key != "" {
@@ -793,7 +810,7 @@ func (c *formTableController) buildFormTableList(snapshot *formTableEditorSnapsh
 	})
 }
 
-func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorSnapshot, palette woxcomponent.ControlTheme, width, height, imageScale float32) woxwidget.Widget {
+func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorSnapshot, palette woxcomponent.ControlTheme, width, height, imageScale float32, queryRow, rowHint woxwidget.Widget) woxwidget.Widget {
 	rowForm := snapshot.rowForm
 	callbacks := formFieldCallbacks{idPrefix: "form-table-row", imageScale: imageScale, focus: c.focusFormTableRowField, change: c.changeFormTableRowChoice, setText: c.setFormTableRowText, onKey: c.onFormTableKey, openChoice: c.openFormTableRowChoice, pickPath: c.pickFormTableRowPath, pickApp: c.openFormTableAppPicker, recordKey: c.recordFormTableRowHotkey,
 		openAIModelChoice: c.openFormTableAIModelChoice, setAIModelName: c.setFormTableAIModelName, finishAIModelEdit: c.finishFormTableAIModelEdit, openAISettings: func() { c.selectSettingTab("ai") }, openLink: c.openAboutLink, fieldErrors: snapshot.fieldErrors}
@@ -814,6 +831,9 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 	fieldWidth := max(float32(0), width-20)
 	controlWidth := max(float32(0), fieldWidth-labelWidth-10)
 	rows := make([]woxwidget.Widget, 0, len(rowForm.definitions))
+	if queryRow != nil {
+		rows = append(rows, queryRow)
+	}
 	var keepVisibleKey woxwidget.Key
 	for _, section := range c.formTableRowEditorSections(snapshot) {
 		if section.Group.Key != "" {
@@ -879,7 +899,13 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 			OnToggle: c.toggleFormTablePatternPreviewApp,
 		}))
 	}
+	if rowHint != nil {
+		rows = append(rows, rowHint)
+	}
 	title := ""
+	if snapshot.pluginHotkeyQuery != "" {
+		title = snapshot.definition.Value.Title
+	}
 	if snapshot.definition.Value.Key == "QueryHotkeys" {
 		title = c.language.translate("i18n:ui_query_hotkeys_dialog_create_title")
 		if snapshot.rowIndex >= 0 {

@@ -94,6 +94,7 @@ type formTableController struct {
 	setSettingChoiceTooltip func(inside bool, text string, anchor woxui.Rect)
 	setSettingsDemoHover    func(kind string, inside bool, anchor woxui.Rect)
 	selectSettingTab        func(tab string)
+	openQueryHotkeys        func()
 	openAboutLink           func(target string)
 
 	// Hotkey recording inside row editors.
@@ -158,6 +159,9 @@ func (a *App) bindFormTables() {
 	c.setSettingChoiceTooltip = a.settingsWindow.setSettingChoiceTooltip
 	c.setSettingsDemoHover = a.setSettingsDemoHover
 	c.selectSettingTab = a.selectSettingTab
+	c.openQueryHotkeys = func() {
+		a.settingsSearch.activateSettingsSearchResult(settingsSearchResult{kind: settingsSearchSetting, tab: "hotkey", settingKey: "QueryHotkeys"})
+	}
 	c.openAboutLink = a.openAboutLink
 
 	c.stopHotkeyRecording = a.hotkeyRecording.stopHotkeyRecording

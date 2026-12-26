@@ -343,6 +343,7 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 		})
 	}
 	c.applyPluginTriggerKeywordMetadata(&keywordTable, rowKeywords, plugin.TriggerKeywordMetadata, imageScale)
+	c.addPluginHotkeyColumn(&keywordTable, form, rowKeywords, false)
 	accent := snapshot.palette.Info
 	keywordField := pluginSettingFieldWithError(launcherview.FormTableField(keywordTable), form.fieldErrors[keywordDefinition.Value.Key], 0, snapshot.palette)
 	keywordRows := []woxwidget.Widget{woxwidget.Keyed{Key: pluginSettingRowKey(0), Child: keywordField}}
@@ -671,7 +672,14 @@ func (c *pluginSettingsController) pluginCommandsFormProps(snapshot settingsSnap
 		OnTooltip: c.setSettingChoiceTooltip, Theme: snapshot.palette,
 	}
 	if testable {
+		table.Window = c.settings.settingsNativeWindow()
+		table.InfoIcon = c.imageForTint(settingNavIconSource("about"), &table.Theme.Text, physicalImageSize(14, imageScale))
 		c.addPluginCommandQueryTests(&table, commands, testTriggers, imageScale)
+		names := make([]string, len(commands))
+		for i, cmd := range commands {
+			names[i] = cmd.Command
+		}
+		c.addPluginHotkeyColumn(&table, snapshot.plugins.PluginForm, names, true)
 	}
 	accent := snapshot.palette.Info
 	form := c.pluginDetailIntroFormProps(snapshot, imageScale, "", []woxwidget.Widget{

@@ -440,7 +440,7 @@ func (c *hotkeyRecordingController) checkRecordedHotkey(state *hotkeyRecordingSt
 // sameQueryHotkeyOwner lets the edited Query Hotkey row re-record its own active shortcut.
 // New, cloned and previously disabled rows never own the chord.
 func sameQueryHotkeyOwner(availability contract.HotkeyAvailability, editor *formTableEditorState, state *hotkeyRecordingState, candidate string) bool {
-	if availability.ConflictType != "query" || state.idPrefix != "form-table-row" || editor == nil || editor.definition.Value.Key != "QueryHotkeys" || editor.rowForm != state.target || editor.rowIndex < 0 {
+	if availability.ConflictType != "query" || state.idPrefix != "form-table-row" || editor == nil || (editor.definition.Value.Key != "QueryHotkeys" && editor.pluginHotkey == nil) || editor.rowForm != state.target || editor.rowIndex < 0 {
 		return false
 	}
 	if disabled, _ := editor.rowBase["Disabled"].(bool); disabled {

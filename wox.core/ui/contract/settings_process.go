@@ -17,6 +17,7 @@ type SettingsProcessServices interface {
 	AICommandTemplateServices
 	InteractionServices
 	QueryShortcutServices
+	PluginQueryHotkeyServices
 	SettingsLookupServices
 	DeveloperAPIToken() string
 	SnippetMigrationImportServices

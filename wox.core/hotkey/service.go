@@ -43,6 +43,9 @@ type Service struct {
 	shuttingDown      bool
 }
 
+// ErrRestoreFailed indicates the previous native group could not be reinstated.
+var ErrRestoreFailed = errors.New("failed to restore previous hotkeys")
+
 var errHotkeyServiceShuttingDown = errors.New("hotkey service is shutting down")
 
 // NewService creates a Wox hotkey service with the given trigger callbacks.
@@ -230,7 +233,7 @@ func (s *Service) registerSpecsLocked(ctx context.Context, entries []Entry, spec
 		if len(previousSpecs) > 0 {
 			restoreGroup, restoreErr := utilhotkey.RegisterGroup(ctx, previousSpecs)
 			if restoreErr != nil {
-				return fmt.Errorf("failed to register hotkeys: %w; failed to restore previous hotkeys: %v", err, restoreErr)
+				return fmt.Errorf("failed to register hotkeys: %w; %w: %v", err, ErrRestoreFailed, restoreErr)
 			}
 			s.group = restoreGroup
 			s.registeredSpecs, s.registered = registeredHotkeyState(previousSpecs, previousRegistered, restoreGroup.RegisteredCombineKeys())

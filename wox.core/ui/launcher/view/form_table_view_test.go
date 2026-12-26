@@ -453,9 +453,13 @@ func TestFormTableHotkeySemantics(t *testing.T) {
 
 func TestFormTableHotkeyStatusUsesRemainingControlWidth(t *testing.T) {
 	theme := woxcomponent.ControlTheme{Warning: woxui.Color{R: 253, G: 186, B: 116, A: 255}, TextSecondary: woxui.Color{R: 150, A: 255}}
-	control := formTableRowControl(FormTableRowFieldProps{
+	slot := formTableRowControl(FormTableRowFieldProps{
 		ID: "hotkey", Kind: "hotkey", Recording: true, RecordingStatus: "Press a key", Theme: theme,
-	}, 400, 40).(woxwidget.Flex)
+	}, 400, 40).(woxwidget.Container)
+	if slot.Width != 400 {
+		t.Fatalf("recorder and status occupy %v, want the control column width", slot.Width)
+	}
+	control := slot.Child.(woxwidget.Flex)
 	if _, ok := control.Children[1].(woxwidget.Expanded); !ok {
 		t.Fatalf("hotkey recording status slot = %T, want Expanded", control.Children[1])
 	}
@@ -790,6 +794,27 @@ func formTableGridFlex(t *testing.T, grid woxwidget.Widget) woxwidget.Flex {
 func formTableHeaderLabel(props FormTableFieldProps) woxwidget.TextBlock {
 	cell := formTableHeaderCell(props, FormTableColumn{Label: "Name"}, 120, 0).(woxwidget.Container)
 	return cell.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[0].(woxwidget.TextBlock)
+}
+
+// The hint reserves space for its icon without widening the column or changing the header height.
+func TestFormTableHeaderHint(t *testing.T) {
+	column := FormTableColumn{Label: "Hotkey", HeaderHint: "Run this query"}
+	for _, scale := range []float32{0.9, 1, 1.1, 1.2} {
+		props := FormTableFieldProps{ID: "commands", Columns: []FormTableColumn{column}, InfoIcon: &woxui.Image{}, Theme: woxcomponent.ControlTheme{DensityScale: scale}}
+		cell := formTableHeaderCell(props, column, 112, 0).(woxwidget.Container)
+		slot := cell.Child.(woxwidget.Align)
+		hint := slot.Child.(woxwidget.Stateful).Widget.(woxcomponent.TooltipProps)
+		node := hint.Child.(woxwidget.Semantics)
+		if hint.Message != column.HeaderHint || node.Description != hint.Message || node.Label != column.Label {
+			t.Fatalf("header help at scale %v = %+v", scale, node)
+		}
+		row := node.Child.(woxwidget.Flex)
+		label := row.Children[0].(woxwidget.TextBlock)
+		icon := row.Children[1].(woxwidget.Image)
+		if !label.ShrinkWrap || icon.Source != props.InfoIcon || label.Width+row.Gap+icon.Width != slot.Width || slot.Height != props.Theme.Scaled(tableSurfaceHeaderHeight) {
+			t.Fatalf("unexpected header geometry at scale %v: %+v", scale, slot)
+		}
+	}
 }
 
 func TestFormTableColumnTitleStaysRegular(t *testing.T) {
@@ -1161,4 +1186,37 @@ func findAccessibilityNode(tree woxui.AccessibilityTree, automationID string) (w
 		}
 	}
 	return woxui.AccessibilityNode{}, false
+}
+
+// The scrolling cells and pinned buttons must share row extents even on fractional-scale displays.
+func TestFormTableWrappedRowsKeepActionsAligned(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2} {
+		props := FormTableFieldProps{ID: "rows", Width: 360, InlineTitle: true, ExpandRows: true, Columns: []FormTableColumn{{Label: "Test"}}, Rows: []FormTableRow{
+			{Index: 0, MinHeight: 112, Cells: []FormTableCell{{Text: "First"}}},
+			{Index: 1, Cells: []FormTableCell{{Text: "Second"}}},
+		}}
+		style := newTableSurfaceStyle(props.Theme)
+		if got := formTableSurfaceHeight(props); got != style.headerHeight+112+style.rowHeight {
+			t.Fatalf("unexpected table height %v", got)
+		}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return FormTableField(props) })
+		host.AttachServices(translatedLabelHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 360, Height: 400}, PixelSize: woxui.PixelSize{Width: int(360 * scale), Height: int(400 * scale)}, Scale: scale})
+		tree := host.Snapshot().Tree
+		center := func(id string) float32 {
+			node, ok := findAccessibilityNode(tree, id)
+			if !ok {
+				t.Fatalf("missing node %s", id)
+			}
+			return node.Bounds.Y + node.Bounds.Height/2
+		}
+		for _, prefix := range []string{"rows-row-0", "rows-row-1"} {
+			if delta := center(prefix+"-cell-0") - center(prefix+"-edit"); delta < -1 || delta > 1 {
+				t.Fatalf("row %s at scale %v: action offset %v", prefix, scale, delta)
+			}
+		}
+		if delta := center("rows-row-1-edit") - center("rows-row-0-edit"); delta != (112+style.rowHeight)/2 {
+			t.Fatalf("incorrect center spacing %v", delta)
+		}
+	}
 }
