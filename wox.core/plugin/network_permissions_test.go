@@ -51,8 +51,8 @@ func TestRequestListRevokeNetworkPermissions(t *testing.T) {
 	store := openNetworkPermissionTestStore(t)
 	inst := &Instance{
 		Metadata: Metadata{
-			Id:      "rss-reader-test",
-			Name:    "RSS Reader",
+			Id:      "feed-demo-test",
+			Name:    "Feed Demo",
 			Runtime: string(PLUGIN_RUNTIME_WASM),
 			Permissions: &MetadataPermissions{
 				Network:            []string{"api.static.example"},

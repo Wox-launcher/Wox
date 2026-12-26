@@ -20,7 +20,7 @@ func initPluginCacheTestLocation(t *testing.T) {
 func TestPluginCacheDirectoryUsesPluginID(t *testing.T) {
 	initPluginCacheTestLocation(t)
 
-	pluginID := "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63"
+	pluginID := "aaaaaaaa-0000-4000-8aaa-000000000007"
 	folder, err := GetLocation().GetPluginCacheDirectory(pluginID)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(GetLocation().GetCacheDirectory(), "plugins", pluginID), folder)

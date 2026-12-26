@@ -217,7 +217,7 @@ func TestCombinedInstallPermissionReviewDocument(t *testing.T) {
 	items := []plugin.ProcessReviewItem{
 		{
 			Kind: plugin.ProcessReviewInstall,
-			Name: "Stock",
+			Name: "Meter",
 			Icon: common.NewWoxImageEmoji("📈"),
 			Groups: []plugin.PermissionReviewGroup{
 				{Kind: plugin.PermissionGroupCapabilities, Title: "Capabilities", Entries: []string{"Write to clipboard", "Open URLs"}},
@@ -226,14 +226,14 @@ func TestCombinedInstallPermissionReviewDocument(t *testing.T) {
 		},
 		{
 			Kind:            plugin.ProcessReviewPermission,
-			Name:            "Stock",
+			Name:            "Meter",
 			Permission:      plugin.PermissionScheduled,
 			IntervalSeconds: 60,
-			Reason:          "Refresh watchlist stock quotes every minute.",
+			Reason:          "Refresh meter readings every minute.",
 		},
 		{
 			Kind:       plugin.ProcessReviewPermission,
-			Name:       "Stock",
+			Name:       "Meter",
 			Permission: plugin.PermissionBackground,
 			Reason:     "Stay running in background.",
 		},
@@ -252,7 +252,7 @@ func TestCombinedInstallPermissionReviewDocument(t *testing.T) {
 	require.Contains(t, doc, "plugin_install_required_section")
 	require.Contains(t, doc, "plugin_install_optional_section")
 	require.Contains(t, doc, "plugin_process_allow_scheduled · Every 1 min")
-	require.Contains(t, doc, "Refresh watchlist stock quotes every minute.")
+	require.Contains(t, doc, "Refresh meter readings every minute.")
 
 	view := woxview.NewView()
 	view.SetTree(tree)

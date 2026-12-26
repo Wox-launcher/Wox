@@ -55,7 +55,7 @@ func TestRefreshScopesTemporaryContextData(t *testing.T) {
 
 // TestRefreshPreservesSelectedIndexThroughCompletion covers the final snapshot after an index-preserving refresh.
 func TestRefreshPreservesSelectedIndexThroughCompletion(t *testing.T) {
-	app := newSendQueryTestApp(&sendQueryRecorderServices{}, newInputQuery("radio "), showAppParams{MaxResultCount: 8})
+	app := newSendQueryTestApp(&sendQueryRecorderServices{}, newInputQuery("sound "), showAppParams{MaxResultCount: 8})
 	t.Cleanup(app.querySession.resetQueryLoadingLocked)
 	rows := []queryResult{{ID: "next"}, {ID: "station:first"}, {ID: "station:selected"}}
 	app.applyResults(app.querySession.query.QueryID, rows, nil, nil, nil, 0, true)

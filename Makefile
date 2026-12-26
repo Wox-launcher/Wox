@@ -666,7 +666,7 @@ pluginstats:
 themes:
 	cd ci && go run . theme
 
-# PLUGIN and OUT are optional. Example: make plugin-health PLUGIN=Obsidian OUT=plugin-health.json
+# PLUGIN and OUT are optional. Example: make plugin-health PLUGIN="<plugin-name>" OUT=plugin-health.json
 plugin-health: ensure-resources
 	cd ci/pluginhealth && go run -tags "$(SQLITE_BUILD_TAGS)" . \
 		-store "$(CURDIR)/store-plugin.json" \

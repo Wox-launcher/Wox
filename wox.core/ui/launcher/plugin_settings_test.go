@@ -364,7 +364,7 @@ func TestPluginTriggerKeywordsUseEditableTableAndPersistCoreCSV(t *testing.T) {
 	if definition.Type != "table" || !definition.Value.InlineTable || definition.Value.MinimumRowCount != 1 {
 		t.Fatalf("trigger keyword definition = %#v, want an inline table with one required row", definition)
 	}
-	value := encodePluginTriggerKeywordRows([]string{" dictation ", "*"})
+	value := encodePluginTriggerKeywordRows([]string{" recorder ", "*"})
 	state := &pluginSettingsFormState{
 		formFieldsState: formFieldsState{definitions: []formDefinition{definition}, values: map[string]string{"TriggerKeywords": value}},
 		initial:         map[string]string{"TriggerKeywords": "[]"},
@@ -373,7 +373,7 @@ func TestPluginTriggerKeywordsUseEditableTableAndPersistCoreCSV(t *testing.T) {
 	if err != nil {
 		t.Fatalf("prepare trigger keyword save: %v", err)
 	}
-	if persisted["TriggerKeywords"] != "dictation,*" {
+	if persisted["TriggerKeywords"] != "recorder,*" {
 		t.Fatalf("persisted trigger keywords = %q, want core CSV", persisted["TriggerKeywords"])
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"wox/resource"
 	"wox/setting"
 	"wox/ui/contract"
+	launcherview "wox/ui/launcher/view"
 	"wox/ui/omarchytheme"
 	woxui "wox/ui/runtime"
 	"wox/util/keyboard"
@@ -659,7 +660,7 @@ func TestOnboardingQueryHotkeysPreserveOtherBindings(t *testing.T) {
 		t.Fatalf("enabled: %+v", items)
 	}
 	items = s.examples[2].update(items, "Alt+Shift+P")
-	if items[4].Query != "store install awake" || items[4].Hotkey != "Alt+Shift+P" {
+	if items[4].Query != launcherview.OnboardingAwakeQuery || items[4].Hotkey != "Alt+Shift+P" {
 		t.Fatalf("new binding: %+v", items)
 	}
 	edited := s.examples[1].update(items, "Ctrl+3")
@@ -673,9 +674,9 @@ func TestOnboardingQueryHotkeysPreserveOtherBindings(t *testing.T) {
 }
 
 func TestOnboardingRecognizesExistingWPMHotkey(t *testing.T) {
-	current := []queryHotkeySetting{{Query: "wpm install awake", Hotkey: "Ctrl+1"}}
+	current := []queryHotkeySetting{{Query: strings.Replace(launcherview.OnboardingAwakeQuery, "store ", "wpm ", 1), Hotkey: "Ctrl+1"}}
 	example := newOnboardingQueryHotkeys(current).examples[2]
-	if example.query != "store install awake" || example.savedHotkey != "Ctrl+1" {
+	if example.query != launcherview.OnboardingAwakeQuery || example.savedHotkey != "Ctrl+1" {
 		t.Fatalf("existing store shortcut was not recognized: %+v", example)
 	}
 	edited := example.update(current, "Ctrl+2")
@@ -700,21 +701,25 @@ func TestRecordingConfiguredOnboardingQueryHotkeyPreservesBinding(t *testing.T) 
 }
 
 func TestOnboardingRecommendedPluginsUsesStableOrderAndPlatformFilter(t *testing.T) {
-	plugins := []contract.OnboardingPlugin{
-		{ID: "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10", Name: "IP Geolocation"},
-		{ID: "6987b7b1-89da-41ef-bab3-d1ba2e3daba0", Name: "Everything"},
-		{ID: "0057ebd4-1a85-4653-8bfa-d51557c0c7a1", Name: "Unsplash", TriggerKeywords: []string{"*", "unsplash", "wallpaper"}},
-		{ID: "6dd42f91-009d-4d14-909c-97f25454eea7", Name: "Awake", IsInstalled: true, TriggerKeywords: []string{"aw"}},
+	cards := onboardingPluginCards("windows")
+	if len(cards) != 4 {
+		t.Fatalf("unexpected recommendation count: %d", len(cards))
 	}
-	windows := onboardingRecommendedPlugins(plugins, onboardingPluginCards("windows"))
-	if len(windows) != 4 || windows[0].Name != "Awake" || windows[1].Name != "Everything" || windows[2].Name != "Unsplash" || windows[3].Name != "IP Geolocation" {
+	plugins := []contract.OnboardingPlugin{
+		{ID: cards[3].ID, Name: "Region Demo"},
+		{ID: cards[1].ID, Name: "Windows Demo"},
+		{ID: cards[2].ID, Name: "Gallery", TriggerKeywords: []string{"*", "gallery", "wallpaper"}},
+		{ID: cards[0].ID, Name: "Focus", IsInstalled: true, TriggerKeywords: []string{"fc"}},
+	}
+	windows := onboardingRecommendedPlugins(plugins, cards)
+	if len(windows) != 4 || windows[0].Name != "Focus" || windows[1].Name != "Windows Demo" || windows[2].Name != "Gallery" || windows[3].Name != "Region Demo" {
 		t.Fatalf("Windows recommendations = %#v", windows)
 	}
-	if windows[0].Keyword != "aw" || !windows[0].IsInstalled || windows[1].Keyword != "" || windows[2].Keyword != "unsplash" {
+	if windows[0].Keyword != "fc" || !windows[0].IsInstalled || windows[1].Keyword != "" || windows[2].Keyword != "gallery" {
 		t.Fatalf("unexpected recommendation keywords or install state: %+v", windows)
 	}
 	linux := onboardingRecommendedPlugins(plugins, onboardingPluginCards("linux"))
-	if len(linux) != 3 || linux[0].Name != "Awake" || linux[1].Name != "Unsplash" || linux[2].Name != "IP Geolocation" {
+	if len(linux) != 3 || linux[0].Name != "Focus" || linux[1].Name != "Gallery" || linux[2].Name != "Region Demo" {
 		t.Fatalf("Linux recommendations = %#v", linux)
 	}
 }
@@ -1474,7 +1479,7 @@ func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
 	guide.toggleOnboardingQueryHotkey(2, true)
 	apply()
 	apply()
-	if len(services.items) != 2 || services.items[1].Query != "store install awake" {
+	if len(services.items) != 2 || services.items[1].Query != launcherview.OnboardingAwakeQuery {
 		t.Fatalf("second opt-in replaced first: %+v", services.items)
 	}
 	services.fail = true
@@ -1491,7 +1496,7 @@ func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
 	}
 	guide.toggleOnboardingQueryHotkey(1, false)
 	apply()
-	if len(services.items) != 1 || services.items[0].Query != "store install awake" || s.examples[1].savedHotkey != "" {
+	if len(services.items) != 1 || services.items[0].Query != launcherview.OnboardingAwakeQuery || s.examples[1].savedHotkey != "" {
 		t.Fatalf("unchecked wrong example: %+v", services.items)
 	}
 	guide.toggleOnboardingQueryHotkey(2, false)

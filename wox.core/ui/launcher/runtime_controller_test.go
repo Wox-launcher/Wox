@@ -519,13 +519,13 @@ func TestRuntimeProcessRowsShowIdleAndPinnedTags(t *testing.T) {
 	pinned := running
 	pinned.PID = 12
 	pinned.PinReasons = []woxplugin.ProcessPinReason{woxplugin.ProcessPinRetainedQuery}
-	keepAlive := woxplugin.ProcessSnapshot{State: woxplugin.ProcessKeepAlive, PID: 13, Reasons: []string{"Playing radio"}}
+	keepAlive := woxplugin.ProcessSnapshot{State: woxplugin.ProcessKeepAlive, PID: 13, Reasons: []string{"Playing sound"}}
 	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
 		ProcessFilter: runtimeProcessFilterRunning, ProcessSort: runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
 			{PluginID: "idle", Name: "A", Snapshot: running},
 			{PluginID: "pinned", Name: "B", Snapshot: pinned},
-			{PluginID: "radio", Name: "C", Snapshot: keepAlive},
+			{PluginID: "sound", Name: "C", Snapshot: keepAlive},
 		}},
 	}}
 	rows := c.runtimeProcessRows(snapshot, 1)
@@ -538,7 +538,7 @@ func TestRuntimeProcessRowsShowIdleAndPinnedTags(t *testing.T) {
 	if len(rows[1].Tags) != 1 || rows[1].Tags[0].ID != "pinned" || !rows[1].Tags[0].Accent || rows[1].Tags[0].Tooltip != "Kept for the last query" {
 		t.Fatalf("pinned row tags = %+v", rows[1].Tags)
 	}
-	if len(rows[2].Tags) != 1 || rows[2].Tags[0].Tooltip != "Playing radio" {
+	if len(rows[2].Tags) != 1 || rows[2].Tags[0].Tooltip != "Playing sound" {
 		t.Fatalf("keep-alive row tags = %+v", rows[2].Tags)
 	}
 }
@@ -561,7 +561,7 @@ func TestRuntimeProcessRowsJoinMultiplePinReasons(t *testing.T) {
 		ProcessFilter: runtimeProcessFilterRunning,
 		ProcessSort:   runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
-			{PluginID: "radio", Name: "Radio", Snapshot: snap},
+			{PluginID: "sound", Name: "Sound", Snapshot: snap},
 		}},
 	}}, 1)
 	if len(rows) != 1 || len(rows[0].Tags) != 1 || rows[0].Tags[0].Tooltip != "Playing audio · Plugin window is open" {
@@ -604,7 +604,7 @@ func TestRuntimeProcessRowsIncludeRunningWasmWithoutPID(t *testing.T) {
 	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
 		ProcessFilter: runtimeProcessFilterRunning, ProcessSort: runtimeProcessSortMemory,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
-			{PluginID: "unsplash", Name: "Unsplash", Runtime: "WASM", Snapshot: wasmRunning},
+			{PluginID: "gallery", Name: "Gallery", Runtime: "WASM", Snapshot: wasmRunning},
 			{PluginID: "offline", Name: "Offline", Runtime: "WASM", Snapshot: wasmSleeping},
 		}},
 	}}
@@ -613,7 +613,7 @@ func TestRuntimeProcessRowsIncludeRunningWasmWithoutPID(t *testing.T) {
 		t.Fatalf("running filter rows = %d, want 1", len(rows))
 	}
 	row := rows[0]
-	if row.ID != "unsplash" || row.Memory != "3.5 MB" || row.CPU != "1.4%" || !row.CanStop {
+	if row.ID != "gallery" || row.Memory != "3.5 MB" || row.CPU != "1.4%" || !row.CanStop {
 		t.Fatalf("wasm running row = %+v", row)
 	}
 	if len(row.Tags) != 1 || row.Tags[0].ID != "idle" || row.Tags[0].Label != "Idle exit in 42 s" {
@@ -622,7 +622,7 @@ func TestRuntimeProcessRowsIncludeRunningWasmWithoutPID(t *testing.T) {
 
 	snapshot.runtime.ProcessFilter = runtimeProcessFilterAll
 	allRows := c.runtimeProcessRows(snapshot, 1)
-	if len(allRows) != 2 || allRows[0].ID != "unsplash" || allRows[1].CanStop {
+	if len(allRows) != 2 || allRows[0].ID != "gallery" || allRows[1].CanStop {
 		t.Fatalf("all filter rows = %+v", allRows)
 	}
 }
@@ -638,20 +638,20 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 		"ui_plugin_process_wake_alarm":  "Alarm “%s”",
 	}}
 	now := time.Now()
-	schedule := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupScheduled, At: now.Add(42 * time.Second), Name: "Refresh watchlist"}
+	schedule := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupScheduled, At: now.Add(42 * time.Second), Name: "Refresh sensors"}
 	widget := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupWidget, At: now.Add(90 * time.Second), Name: "Headlines"}
 	alarm := woxplugin.ProcessWakeup{Kind: woxplugin.ProcessWakeupAlarm, At: now.Add(2 * time.Minute), Name: "Daily reminder"}
 	snapshot := settingsSnapshot{runtime: runtimeSettingsSnapshot{
 		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
 			{
-				PluginID: "stock",
-				Name:     "Stock",
+				PluginID: "meter",
+				Name:     "Meter",
 				Runtime:  "WASM",
 				Snapshot: woxplugin.ProcessSnapshot{
 					Mode:   woxplugin.LifecycleScheduled,
 					State:  woxplugin.ProcessSleeping,
-					Reason: "Refresh watchlist",
+					Reason: "Refresh sensors",
 				},
 				Wakeups: []woxplugin.ProcessWakeup{schedule},
 			},
@@ -692,7 +692,7 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 	if len(rows) != 4 {
 		t.Fatalf("rows = %d, want 4", len(rows))
 	}
-	// Sorted by name: Active, Disabled, Feed, Stock
+	// Sorted by name: Active, Disabled, Feed, Meter
 	if len(rows[0].Tags) != 1 || rows[0].Tags[0].Tooltip != "Alarm “Daily reminder”" {
 		t.Fatalf("active scheduled task should still show its independent alarm: %+v", rows[0].Tags)
 	}
@@ -703,8 +703,8 @@ func TestRuntimeProcessRowsShowScheduledNextRunCountdown(t *testing.T) {
 		rows[2].Tags[0].Tooltip != "1m 30s · Refresh widget “Headlines”\n2m · Alarm “Daily reminder”" {
 		t.Fatalf("feed tags = %+v", rows[2].Tags)
 	}
-	if len(rows[3].Tags) != 1 || rows[3].Tags[0].ID != "next-run" || rows[3].Tags[0].Label != "Next run in 42s" || rows[3].Tags[0].Tooltip != "Refresh watchlist" {
-		t.Fatalf("stock tags = %+v", rows[3].Tags)
+	if len(rows[3].Tags) != 1 || rows[3].Tags[0].ID != "next-run" || rows[3].Tags[0].Label != "Next run in 42s" || rows[3].Tags[0].Tooltip != "Refresh sensors" {
+		t.Fatalf("meter tags = %+v", rows[3].Tags)
 	}
 	if rows[2].Tags[0].WakeupCount != 2 || rows[3].Tags[0].WakeupCount != 1 {
 		t.Fatal("the countdown tag should carry the number of pending tasks")
@@ -724,7 +724,7 @@ func TestRuntimeProcessCountdownTicksBetweenSamples(t *testing.T) {
 			"ui_plugin_process_next_run": "Next run in %s", "ui_plugin_process_due_now": "Due now",
 		}}
 		start := time.Now()
-		item := contract.PluginProcessItem{PluginID: "stock", Wakeups: []woxplugin.ProcessWakeup{
+		item := contract.PluginProcessItem{PluginID: "meter", Wakeups: []woxplugin.ProcessWakeup{
 			{Kind: woxplugin.ProcessWakeupScheduled, Name: "Quotes", At: start.Add(3 * time.Second)},
 			{Kind: woxplugin.ProcessWakeupScheduled, Name: "History", At: start.Add(time.Hour + 3*time.Second)},
 		}}
@@ -772,7 +772,7 @@ func TestRuntimeProcessRowsSetSandboxedShieldOnlyForWasm(t *testing.T) {
 		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
 			{PluginID: "calc", Name: "Calc", Runtime: "PYTHON", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping}},
-			{PluginID: "stock", Name: "Stock", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping}},
+			{PluginID: "meter", Name: "Meter", Runtime: "WASM", Snapshot: woxplugin.ProcessSnapshot{State: woxplugin.ProcessSleeping}},
 		}},
 	}}
 	rows := c.runtimeProcessRows(snapshot, 1)
@@ -782,7 +782,7 @@ func TestRuntimeProcessRowsSetSandboxedShieldOnlyForWasm(t *testing.T) {
 	if rows[0].ID != "calc" || rows[0].SandboxedIcon != nil || rows[0].SandboxedTooltip != "" {
 		t.Fatalf("non-wasm row should not have sandboxed shield: %+v", rows[0])
 	}
-	if rows[1].ID != "stock" || rows[1].SandboxedIcon != shield || rows[1].SandboxedTooltip != "Runs in WASM sandbox" {
+	if rows[1].ID != "meter" || rows[1].SandboxedIcon != shield || rows[1].SandboxedTooltip != "Runs in WASM sandbox" {
 		t.Fatalf("wasm row missing sandboxed shield or tooltip: %+v", rows[1])
 	}
 }
@@ -846,7 +846,7 @@ func TestRuntimeProcessRowsPopulateMemoryTooltipForRunningAndSleeping(t *testing
 		ProcessFilter: runtimeProcessFilterAll, ProcessSort: runtimeProcessSortName,
 		Processes: contract.RuntimeProcessSummary{Items: []contract.PluginProcessItem{
 			{
-				PluginID: "iconify", Name: "Iconify", Runtime: "WASM",
+				PluginID: "glyphs", Name: "Glyphs", Runtime: "WASM",
 				Snapshot: woxplugin.ProcessSnapshot{
 					State:     woxplugin.ProcessSleeping,
 					PeakBytes: 57 << 20,

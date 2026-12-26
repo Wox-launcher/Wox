@@ -17,9 +17,9 @@ var results = []struct {
 	color    woxui.Color
 }{
 	{title: "Wox", subtitle: "C:\\dev\\Wox", color: woxui.Color{R: 238, G: 241, B: 246, A: 255}},
-	{title: "Wox.Plugin.Projects", subtitle: "Open recent projects", color: woxui.Color{R: 255, G: 119, B: 81, A: 255}},
-	{title: "Wox.Plugin.CodexUsage", subtitle: "Inspect local Codex usage", color: woxui.Color{R: 61, G: 205, B: 175, A: 255}},
-	{title: "Wox.Plugin.ColorPicker", subtitle: "Pick a color from the screen", color: woxui.Color{R: 177, G: 104, B: 255, A: 255}},
+	{title: "Demo.Workspace", subtitle: "Open recent projects", color: woxui.Color{R: 255, G: 119, B: 81, A: 255}},
+	{title: "Demo.Metrics", subtitle: "Inspect local resource usage", color: woxui.Color{R: 61, G: 205, B: 175, A: 255}},
+	{title: "Demo.Palette", subtitle: "Pick a color from the screen", color: woxui.Color{R: 177, G: 104, B: 255, A: 255}},
 	{title: "Wox.Plugin.Clipboard", subtitle: "Search clipboard history", color: woxui.Color{R: 66, G: 153, B: 225, A: 255}},
 }
 

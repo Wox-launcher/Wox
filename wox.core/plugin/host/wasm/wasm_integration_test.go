@@ -94,6 +94,48 @@ func serverHostPort(t *testing.T, srv *httptest.Server) string {
 	return u.Host
 }
 
+// Exercise the unified request and response wire format with only the in-tree guest.
+func TestWasmUnifiedRefresh(t *testing.T) {
+	_, wp, _ := loadFixturePlugin(t, 1024, nil)
+	card := func(id, region string, surface plugin.RefreshSurface, reason widget.Reason) plugin.RefreshWidget {
+		return plugin.RefreshWidget{
+			Request: widget.Request{InstanceId: id, WidgetId: "region", Settings: map[string]string{"region": region}},
+			Surface: surface, Reason: reason,
+		}
+	}
+	home := card("home", "west", plugin.RefreshHomepage, widget.Background)
+	desk := card("desk", "west", plugin.RefreshDesktop, widget.Interval)
+	other := card("other", "east", plugin.RefreshDesktop, widget.Interval)
+	scheduled := card("scheduled", "default", plugin.RefreshHomepage, widget.Background)
+	ctx := plugin.WithBackgroundSchedule(t.Context())
+	result, err := wp.Refresh(ctx, plugin.RefreshOption{
+		Scheduled: true, Widgets: []plugin.RefreshWidget{home},
+		Candidates: []plugin.RefreshWidget{desk, other, scheduled},
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Snapshots, 3)
+	for i, expected := range []struct{ id, region, description string }{
+		{"home", "west", "Homepage Background"},
+		{"desk", "west", "Desktop Interval"},
+		{"scheduled", "default", "Homepage Background"},
+	} {
+		snap := result.Snapshots[i]
+		require.NoError(t, snap.Validate(widget.Status))
+		require.Equal(t, expected.id, snap.InstanceId)
+		require.Equal(t, expected.region, snap.Status.Title)
+		require.Equal(t, expected.description, snap.Status.Description)
+	}
+	desk.Reason = widget.Manual
+	result, err = wp.Refresh(t.Context(), plugin.RefreshOption{
+		Widgets: []plugin.RefreshWidget{desk}, Candidates: []plugin.RefreshWidget{scheduled},
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Snapshots, 1)
+	require.Equal(t, "desk", result.Snapshots[0].InstanceId)
+	require.NotNil(t, result.Snapshots[0].Status)
+	require.Equal(t, "Desktop Manual", result.Snapshots[0].Status.Description)
+}
+
 func TestWasmWidgets(t *testing.T) {
 	_, wp, _ := loadFixturePlugin(t, 1024, nil)
 	ctx := context.Background()

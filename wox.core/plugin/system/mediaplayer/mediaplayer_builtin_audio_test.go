@@ -54,8 +54,8 @@ func TestCompositeMediaRetrieverPrefersBuiltinAudio(t *testing.T) {
 	inst := &plugin.Instance{
 		PluginDirectory: tmpDir,
 		Metadata: plugin.Metadata{
-			Id:      "radio-test",
-			Name:    "Radio",
+			Id:      "sound-test",
+			Name:    "Sound",
 			Runtime: string(plugin.PLUGIN_RUNTIME_WASM),
 			Permissions: &plugin.MetadataPermissions{
 				Capabilities: []plugin.PluginCapability{plugin.PluginCapabilityAudio},
@@ -103,7 +103,7 @@ func TestCompositeMediaRetrieverPrefersBuiltinAudio(t *testing.T) {
 	require.NotNil(t, cur)
 	assert.Equal(t, "SomaFM Groove Salad", cur.Title)
 	assert.Equal(t, PlaybackStatePlaying, cur.State)
-	assert.Equal(t, "Radio", cur.AppName)
+	assert.Equal(t, "Sound", cur.AppName)
 
 	require.NoError(t, comp.ControlMedia(ctx, mediaControlPause))
 	cur, _ = comp.GetCurrentMedia(ctx)

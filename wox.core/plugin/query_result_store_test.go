@@ -206,7 +206,7 @@ func TestMRUQueriesAndRestoredRowsNeverPinProcesses(t *testing.T) {
 	m := newManager()
 	m.AttachUI(resultSessionUI{visible: true})
 
-	inst := &Instance{Metadata: Metadata{Id: "stock"}, process: &processLifecycle{}}
+	inst := &Instance{Metadata: Metadata{Id: "meter"}, process: &processLifecycle{}}
 	inst.setImplementation(lifecycleTestPlugin{})
 
 	homeQuery := Query{Id: "home", SessionId: "primary", Type: QueryTypeInput}
@@ -216,7 +216,7 @@ func TestMRUQueriesAndRestoredRowsNeverPinProcesses(t *testing.T) {
 	m.resultStore.storeResult(ctx, inst, homeQuery, QueryLayout{}, QueryResult{
 		Id:          "aapl",
 		producer:    inst.implementationSlot(),
-		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "stock"},
+		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "meter"},
 	}, "", aliasMatchNone)
 
 	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeFresh))
@@ -230,7 +230,7 @@ func TestMRUQueriesAndRestoredRowsNeverPinProcesses(t *testing.T) {
 	m.resultStore.storeResult(ctx, inst, globalQuery, QueryLayout{}, QueryResult{
 		Id:          "alias-aapl",
 		producer:    inst.implementationSlot(),
-		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "stock"},
+		restoreItem: &setting.HomepageItem{Hash: "aapl", PluginID: "meter"},
 	}, "", aliasMatchExact)
 
 	require.Empty(t, m.pinnedProcessOwners(ctx, setting.LaunchModeContinue))

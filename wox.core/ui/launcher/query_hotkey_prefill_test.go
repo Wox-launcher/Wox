@@ -8,10 +8,10 @@ import (
 )
 
 func TestQueryHotkeyPrefillFromParam(t *testing.T) {
-	p, ok := queryHotkeyPrefillFromParam(`queryHotkey:{"name":"DeepL Popup","query":"deepl show {wox:selected_text}","isSilentExecution":true}`)
+	p, ok := queryHotkeyPrefillFromParam(`queryHotkey:{"name":"Gloss Popup","query":"gloss show {wox:selected_text}","isSilentExecution":true}`)
 	require.True(t, ok)
-	assert.Equal(t, "DeepL Popup", p.Name)
-	assert.Equal(t, "deepl show {wox:selected_text}", p.Query)
+	assert.Equal(t, "Gloss Popup", p.Name)
+	assert.Equal(t, "gloss show {wox:selected_text}", p.Query)
 	assert.True(t, p.IsSilentExecution)
 
 	_, ok = queryHotkeyPrefillFromParam("ResultBindings")
@@ -43,22 +43,22 @@ func TestOpenPrefilledQueryHotkeyEditorNewAndExisting(t *testing.T) {
 		hotkeySettings: newHotkeySettingsController(deps),
 	})
 	form := newFormFieldsState([]formDefinition{definition}, map[string]string{
-		"QueryHotkeys": `[{"Name":"Existing","Hotkey":"alt+t","Query":"deepl show {wox:selected_text}","IsSilentExecution":false}]`,
+		"QueryHotkeys": `[{"Name":"Existing","Hotkey":"alt+t","Query":"gloss show {wox:selected_text}","IsSilentExecution":false}]`,
 	}, true)
 	app.hotkeySettings.SetForm(&form)
 
 	// New row prefill selects silent preset and focuses Hotkey.
 	app.openPrefilledQueryHotkeyEditor(queryHotkeyPrefill{
-		Name:              "DeepL Replace",
-		Query:             "deepl replace {wox:selected_text}",
+		Name:              "Gloss Replace",
+		Query:             "gloss replace {wox:selected_text}",
 		IsSilentExecution: true,
 	})
 	state := app.formTables.activeFormTableEditor()
 	require.NotNil(t, state)
 	require.NotNil(t, state.rowForm)
 	assert.Equal(t, -1, state.rowIndex)
-	assert.Equal(t, "DeepL Replace", state.rowForm.values["Name"])
-	assert.Equal(t, "deepl replace {wox:selected_text}", state.rowForm.values["Query"])
+	assert.Equal(t, "Gloss Replace", state.rowForm.values["Name"])
+	assert.Equal(t, "gloss replace {wox:selected_text}", state.rowForm.values["Query"])
 	assert.Equal(t, "true", state.rowForm.values["IsSilentExecution"])
 	assert.Equal(t, queryHotkeyPresetSilent, state.queryPreset)
 	assert.Equal(t, "Hotkey", state.rowForm.definitions[state.rowForm.focused].Value.Key)
@@ -66,8 +66,8 @@ func TestOpenPrefilledQueryHotkeyEditorNewAndExisting(t *testing.T) {
 	// Existing row opens that row for editing and focuses Hotkey.
 	app.formTables.closeFormTableEditor()
 	app.openPrefilledQueryHotkeyEditor(queryHotkeyPrefill{
-		Name:              "DeepL Popup",
-		Query:             "deepl show {wox:selected_text}",
+		Name:              "Gloss Popup",
+		Query:             "gloss show {wox:selected_text}",
 		IsSilentExecution: true,
 	})
 	state = app.formTables.activeFormTableEditor()

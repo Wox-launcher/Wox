@@ -12,7 +12,7 @@ import (
 )
 
 func TestFilesystemWritePermissionExcludedFromCloudSync(t *testing.T) {
-	key := setting.PluginFilesystemWritePermissionPrefix + "obsidian"
+	key := setting.PluginFilesystemWritePermissionPrefix + "notebook"
 	assert.False(t, allowsWoxUpload(map[string]bool{}, key))
 
 	applier := &LocalSettingApplier{}

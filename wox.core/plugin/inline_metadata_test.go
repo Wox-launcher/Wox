@@ -215,5 +215,5 @@ func TestShouldIgnoreSingleFileWatchName(t *testing.T) {
 	assert.True(t, shouldIgnoreSingleFileWatchName(".hidden.py"))
 	assert.True(t, shouldIgnoreSingleFileWatchName("foo.py~"))
 	assert.True(t, shouldIgnoreSingleFileWatchName("foo.py.tmp"))
-	assert.False(t, shouldIgnoreSingleFileWatchName("Wox.Plugin.Weather.py"))
+	assert.False(t, shouldIgnoreSingleFileWatchName("Wox.Plugin.Example.py"))
 }

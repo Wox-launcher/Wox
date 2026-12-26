@@ -158,8 +158,8 @@ func TestOfflineSkipsPluginDetailScreenshotsAndStopsSpinnerOnError(t *testing.T)
 		return nil
 	}
 	plugin := pluginSettingsPlugin{
-		ID:             "github",
-		Name:           "GitHub",
+		ID:             "tracker",
+		Name:           "Tracker",
 		Runtime:        "WASM",
 		IsInstalled:    true,
 		ScreenshotURLs: []string{"https://example.com/shot.png"},
@@ -237,8 +237,8 @@ func TestOfflineLauncherPreviewSkipsRemoteScreenshot(t *testing.T) {
 	}
 	// buildPluginDetailPreview should never touch imageStore for the remote URL when offline.
 	data := pluginDetailPreviewData{
-		ID:             "gh",
-		Name:           "GitHub",
+		ID:             "tr",
+		Name:           "Tracker",
 		Description:    "Desc",
 		Runtime:        "WASM",
 		ScreenshotURLs: []string{"https://example.com/shot.png"},

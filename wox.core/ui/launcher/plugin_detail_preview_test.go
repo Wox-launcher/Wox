@@ -76,13 +76,13 @@ func TestBuildPluginDetailPreviewAdapterBadges(t *testing.T) {
 	stars, downloads := 5, 2500
 
 	wasmView := app.buildPluginDetailPreview(pluginDetailPreviewData{
-		ID:            "obsidian",
-		Name:          "Obsidian",
+		ID:            "notebook",
+		Name:          "Notebook",
 		Description:   "Vault notes",
-		Author:        "qianlifeng",
+		Author:        "example-owner",
 		Version:       "1.1.0",
 		Runtime:       "WASM",
-		Website:       "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
+		Website:       "https://github.com/example-owner/sample-plugin",
 		StarCount:     &stars,
 		DownloadCount: &downloads,
 		HasWidgets:    true,
@@ -96,7 +96,7 @@ func TestBuildPluginDetailPreviewAdapterBadges(t *testing.T) {
 	require.True(t, ids["plugin-preview-sandboxed"])
 	require.True(t, ids["plugin-preview-website"])
 
-	label, _, _ := app.buildPluginDetailWebsiteBadge("https://github.com/qianlifeng/Wox.Plugin.Obsidian", defaultPalette(), 1)
+	label, _, _ := app.buildPluginDetailWebsiteBadge("https://github.com/example-owner/sample-plugin", defaultPalette(), 1)
 	require.Equal(t, "GitHub", label)
 
 	customLabel, _, _ := app.buildPluginDetailWebsiteBadge("https://example.com/docs", defaultPalette(), 1)

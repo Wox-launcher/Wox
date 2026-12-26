@@ -16,7 +16,7 @@
 
 ### Translation example
 
-A DeepL-style result offers two different clipboard actions. Keep the default copy simple. Put a short return arrow inside the source copy so the pair remains distinct even when filtering the panel to “Copy”.
+A translation result can offer two different clipboard actions. Keep the default copy simple. Put a short return arrow inside the source copy so the pair remains distinct even when filtering the panel to “Copy”.
 
 | Visible action | Bundled verb | Meaning |
 | --- | --- | --- |

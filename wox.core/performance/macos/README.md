@@ -117,7 +117,7 @@ so other plugins may have different work due as the comparison progresses.
 - The default input is `~/.wox` with a `wox-user` subdirectory. Override it
   with `--home`. Back up SQLite via read-only connections and clone the plugin
   files, settings, themes, caches and index. Give each process a fresh copy.
-  Set the stock chart timestamps in each copy to 39 seconds before launch
+  Set the timestamps of cached chart snapshots in each copy to 39 seconds before launch
   so the charts reach the same point in their refresh interval. Leave ordinary
   plugin networking and scheduling enabled. No search result is executed.
 - In the exported trees only, omit smoke fixtures, point cloud sync to a

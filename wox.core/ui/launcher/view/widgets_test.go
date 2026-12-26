@@ -307,7 +307,7 @@ func TestWidgetDragHintCentersContent(t *testing.T) {
 	for _, tc := range []struct {
 		label, glyph string
 		density      float32
-	}{{"Release to remove", icons.ActionDelete, 1}, {"松开以移除小组件", icons.ActionDelete, 0.9}, {"Stock chart", icons.ControlAdd, 1.2}} {
+	}{{"Release to remove", icons.ActionDelete, 1}, {"松开以移除小组件", icons.ActionDelete, 0.9}, {"Meter chart", icons.ControlAdd, 1.2}} {
 		t.Run(tc.label, func(t *testing.T) {
 			theme := component.ControlTheme{DensityScale: tc.density, Text: ui.Color{G: 255, A: 255}}
 			width, height := theme.Scaled(164), theme.Scaled(component.SettingsControlHeight)
@@ -346,7 +346,7 @@ func TestWidgetDragHintCentersContent(t *testing.T) {
 // The editor follows the preview page, including when a refresh removes the page being edited.
 func TestWidgetManagerSelectedHeading(t *testing.T) {
 	chart := widgetmodel.Chart{Type: widgetmodel.BarChart, Props: json.RawMessage(`{"values":[1]}`)}
-	snapshot := &widgetmodel.Snapshot{InstanceId: "stock", ChartPages: []widgetmodel.ChartPage{
+	snapshot := &widgetmodel.Snapshot{InstanceId: "meter", ChartPages: []widgetmodel.ChartPage{
 		{Title: "BTC", TitleIcon: "bitcoin", Chart: chart}, {Title: "TSLA", TitleIcon: "tesla", Chart: chart},
 	}}
 	artwork, err := ui.NewImage(image.NewRGBA(image.Rect(0, 0, 1, 1)))
@@ -356,13 +356,13 @@ func TestWidgetManagerSelectedHeading(t *testing.T) {
 		theme := component.ControlTheme{DensityScale: density}
 		var icon string
 		card := WidgetCardProps{Instance: instance, Theme: theme, Preview: true, PageLabel: "Page %d of %d",
-			Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts, Name: "Stock chart"},
+			Declaration: widgetmodel.Declaration{Template: widgetmodel.Charts, Name: "Meter chart"},
 			Image:       func(src string, _ float32) *ui.Image { icon = src; return artwork },
 		}
 		p := WidgetManagerProps{Width: 440, Height: 720, Theme: theme, SettingsLabel: "Widget Settings", Fields: []widget.Widget{widget.Container{Height: 56}},
 			Back: "Back", Remove: "Remove", SearchLabel: "Search", DesktopEnableLabel: "Enable",
 			Row:    widgetmodel.Layout{Instances: []widgetmodel.Instance{instance}},
-			Pinned: []WidgetManagerEntry{{ID: "slot-stock", InstanceID: instance.Id, Name: "Stock chart", Card: card}},
+			Pinned: []WidgetManagerEntry{{ID: "slot-meter", InstanceID: instance.Id, Name: "Meter chart", Card: card}},
 		}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
 		host.AttachServices(actionSearchHostServices{})
@@ -380,7 +380,7 @@ func TestWidgetManagerSelectedHeading(t *testing.T) {
 		}
 		check("BTC")
 		require.Equal(t, "bitcoin", icon)
-		dot, ok := host.BoundsForKey("widget-page-stock-2")
+		dot, ok := host.BoundsForKey("widget-page-meter-2")
 		require.True(t, ok)
 		point := ui.Point{X: dot.X + dot.Width/2, Y: dot.Y + dot.Height/2}
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: point})
@@ -391,10 +391,10 @@ func TestWidgetManagerSelectedHeading(t *testing.T) {
 		updated.ChartPages = updated.ChartPages[:1]
 		p.Pinned[0].Card.Instance.Snapshot = &updated
 		check("BTC")
-		p.Pinned[0].Card.Instance.Snapshot = &widgetmodel.Snapshot{InstanceId: instance.Id, Title: "Enter stock codes"}
-		check("Stock chart")
+		p.Pinned[0].Card.Instance.Snapshot = &widgetmodel.Snapshot{InstanceId: instance.Id, Title: "Enter meter codes"}
+		check("Meter chart")
 		p.Pinned[0].Card.Instance.Snapshot = nil
-		check("Stock chart")
+		check("Meter chart")
 		p.DesktopMode = true
 		p.DesktopItems = []WidgetManagerDesktopItem{{Name: "World clock", Selected: true, ID: "clock", DuplicateTip: "Duplicate", RemoveTip: "Remove"}}
 		check("World clock")
@@ -585,8 +585,8 @@ func TestWidgetCatalogThumbnailTemplates(t *testing.T) {
 func TestWidgetCatalogSearch(t *testing.T) {
 	p := WidgetManagerProps{Width: 800, Height: 720, Back: "Back", SearchLabel: "Search widgets", Add: "Add", Library: "Available widgets",
 		Available: []WidgetManagerEntry{
-			{ID: "chart", Name: "个股走势", NameEn: "Stock chart", Provider: "股票", ProviderEn: "Stock", Description: "Track market trend"},
-			{ID: "watch", Name: "自选股", NameEn: "Watchlist", Provider: "股票", ProviderEn: "Stock"},
+			{ID: "chart", Name: "仪表走势", NameEn: "Meter chart", Provider: "仪表", ProviderEn: "Meter", Description: "Track usage trend"},
+			{ID: "watch", Name: "自选组", NameEn: "Watchlist", Provider: "仪表", ProviderEn: "Meter"},
 			{ID: "clock", Name: "世界时钟", NameEn: "World clock", Provider: "转换器", ProviderEn: "Converter"},
 		}}
 	host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
@@ -613,16 +613,16 @@ func TestWidgetCatalogSearch(t *testing.T) {
 		pinyin  bool
 		visible []string
 	}{
-		{" sToCk ", false, []string{"chart", "watch"}},
-		{"stck", false, []string{"chart", "watch"}},
+		{" mEtEr ", false, []string{"chart", "watch"}},
+		{"mtr", false, []string{"chart", "watch"}},
 		{"wtlst", false, []string{"watch"}},
-		{"股票", false, []string{"chart", "watch"}},
+		{"仪表", false, []string{"chart", "watch"}},
 		{"世钟", false, []string{"clock"}},
-		{"market", false, []string{"chart"}},
-		{"gupiao", true, []string{"chart", "watch"}},
-		{"gupiao", false, nil},
-		{"zxg", true, []string{"watch"}},
-		{"zxg", false, nil},
+		{"usage", false, []string{"chart"}},
+		{"yibiao", true, []string{"chart", "watch"}},
+		{"yibiao", false, nil},
+		{"zxz", true, []string{"watch"}},
+		{"zxz", false, nil},
 		{"missing", false, nil},
 	} {
 		p.UsePinYin = test.pinyin
@@ -782,18 +782,18 @@ func TestListHeaderTitleAccessory(t *testing.T) {
 			name:      "narrow with tooltip and items",
 			width:     160,
 			scale:     1.5,
-			items:     []widgetmodel.Item{{Id: "p1", Title: "LocalSend"}},
+			items:     []widgetmodel.Item{{Id: "p1", Title: "Relaydemo"}},
 			accessory: []widgetmodel.TextSpan{{Text: "Running 2 · Standby 0 · Total 33.7 MB", Tooltip: "Running 2 · Standby 0 · Total 33.7 MB"}},
-			wantValue: "Running 2 · Standby 0 · Total 33.7 MB, LocalSend",
+			wantValue: "Running 2 · Standby 0 · Total 33.7 MB, Relaydemo",
 		},
 		{
 			name:      "wide selected rich spans",
 			width:     360,
 			scale:     2,
 			selected:  true,
-			items:     []widgetmodel.Item{{Id: "p1", Title: "LocalSend"}, {Id: "p2", Title: "Git"}},
+			items:     []widgetmodel.Item{{Id: "p1", Title: "Relaydemo"}, {Id: "p2", Title: "Git"}},
 			accessory: []widgetmodel.TextSpan{{Text: "2 running"}, {Text: "33.7 MB", Tone: widgetmodel.Positive}},
-			wantValue: "2 running 33.7 MB, LocalSend, Git",
+			wantValue: "2 running 33.7 MB, Relaydemo, Git",
 		},
 		{
 			name:      "empty list with header keeps summary",
@@ -2056,12 +2056,12 @@ func TestWidgetListItemSelectionVisualAndDoubleClick(t *testing.T) {
 		InstanceId:    "procs",
 		CardActionIds: []string{"open-all"},
 		Items: []widgetmodel.Item{
-			{Id: "local", Title: "LocalSend", ActionIds: []string{"open-local"}},
+			{Id: "local", Title: "Relaydemo", ActionIds: []string{"open-local"}},
 			{Id: "github", Title: "GitHub", ActionIds: []string{"open-github"}},
 		},
 		Actions: []widgetmodel.Action{
 			{Id: "open-all", Title: "Open processes"},
-			{Id: "open-local", Title: "LocalSend settings"},
+			{Id: "open-local", Title: "Relaydemo settings"},
 			{Id: "open-github", Title: "GitHub settings"},
 		},
 	}
@@ -2216,7 +2216,7 @@ func TestWidgetMultiItemMetricsAndChartsSelection(t *testing.T) {
 // A hidden description remains accessible without stealing clicks from its row.
 func TestWidgetLibraryDescription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		item := WidgetManagerEntry{ID: "stock", Name: "Stock chart", Provider: "Stock", Description: "View market data"}
+		item := WidgetManagerEntry{ID: "meter", Name: "Meter chart", Provider: "Meter", Description: "View usage data"}
 		p := WidgetManagerProps{Width: 720, Height: 640, Back: "Back", SearchLabel: "Search", Add: "Add", Available: []WidgetManagerEntry{item}}
 		host := widget.NewHost(func(ui.FrameInfo) widget.Widget { return WidgetManagerPage(p) })
 		defer host.Dispose()
@@ -2226,24 +2226,24 @@ func TestWidgetLibraryDescription(t *testing.T) {
 			require.Empty(t, host.Snapshot().Diagnostics)
 		}
 		draw()
-		row, ok := findAccessibilityNode(host.Snapshot().Tree, "stock/card")
+		row, ok := findAccessibilityNode(host.Snapshot().Tree, "meter/card")
 		require.True(t, ok)
 		require.Equal(t, item.Description, row.Description)
-		trigger, ok := host.BoundsForKey("stock-description/trigger")
+		trigger, ok := host.BoundsForKey("meter-description/trigger")
 		require.True(t, ok)
 		pos := ui.Point{X: trigger.X + trigger.Width/2, Y: trigger.Y + trigger.Height/2}
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerMove, Position: pos})
 		time.Sleep(component.HoverTooltipDelay)
 		draw()
 		draw()
-		hint, ok := findAccessibilityNode(host.Snapshot().Tree, "stock-description/hint")
+		hint, ok := findAccessibilityNode(host.Snapshot().Tree, "meter-description/hint")
 		require.True(t, ok)
 		require.Equal(t, item.Description, hint.Label)
 		require.False(t, host.HasInteractiveOverlay())
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary, Position: pos})
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: pos})
 		draw()
-		row, ok = findAccessibilityNode(host.Snapshot().Tree, "stock/card")
+		row, ok = findAccessibilityNode(host.Snapshot().Tree, "meter/card")
 		require.True(t, ok && row.Selected)
 	})
 }
@@ -2252,7 +2252,7 @@ func TestWidgetLibraryDescription(t *testing.T) {
 func TestWidgetLibraryDragStart(t *testing.T) {
 	var added, dropped int
 	p := WidgetManagerProps{Width: 720, Height: 640, Back: "Back", SearchLabel: "Search", Add: "Add", Available: []WidgetManagerEntry{{
-		ID: "stock", Name: "Stock chart", Provider: "Stock", Description: "View market data",
+		ID: "meter", Name: "Meter chart", Provider: "Meter", Description: "View usage data",
 		Activate: func() { added++ },
 		Place:    func(string, bool) { dropped++ },
 	}}}
@@ -2275,11 +2275,11 @@ func TestWidgetLibraryDragStart(t *testing.T) {
 		host.Pointer(ui.PointerEvent{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary, Position: to})
 		host.Frame(&ui.DisplayList{}, frame)
 	}
-	plus, preview := center("stock"), center(widgetPreviewRow)
+	plus, preview := center("meter"), center(widgetPreviewRow)
 	drag(plus, preview)
 	require.Zero(t, dropped)
 	require.Zero(t, added)
-	drag(center("stock-description/trigger"), preview)
+	drag(center("meter-description/trigger"), preview)
 	require.Equal(t, 1, dropped)
 	require.Zero(t, added)
 	drag(plus, ui.Point{X: plus.X + 6, Y: plus.Y})

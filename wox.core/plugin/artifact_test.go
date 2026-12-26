@@ -31,16 +31,16 @@ func TestClassifyPluginArtifact(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, PluginArtifactPackage, kind)
 
-	kind, err = ClassifyPluginArtifact(PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Timestamp.py")
+	kind, err = ClassifyPluginArtifact(PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Sample.py")
 	require.NoError(t, err)
 	assert.Equal(t, PluginArtifactScript, kind)
 
-	kind, err = ClassifyPluginArtifact(PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.UUID")
+	kind, err = ClassifyPluginArtifact(PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Mock")
 	require.NoError(t, err)
 	assert.Equal(t, PluginArtifactScript, kind)
 	require.NoError(t, ValidateStorePluginManifest(StorePluginManifest{
 		Runtime:     PLUGIN_RUNTIME_SCRIPT,
-		DownloadUrl: "https://example.com/Wox.Plugin.Script.UUID",
+		DownloadUrl: "https://example.com/Wox.Plugin.Script.Mock",
 	}))
 
 	_, err = ClassifyPluginArtifact(PLUGIN_RUNTIME_PYTHON, "https://example.com/plugin")
@@ -180,7 +180,7 @@ func TestMetadataPermissionsReviewGroups(t *testing.T) {
 		Network:               []string{"api.example.com", "cdn.example.com"},
 		AllowCustomNetwork:    true,
 		AllowCustomFilesystem: true,
-		URLSchemes:            []string{"obsidian"},
+		URLSchemes:            []string{"notebook"},
 	}
 
 	groups := perms.reviewGroups(t.Context())
@@ -193,7 +193,7 @@ func TestMetadataPermissionsReviewGroups(t *testing.T) {
 	require.Equal(t, PermissionGroupFilesystem, groups[2].Kind)
 	require.Len(t, groups[2].Entries, 3)
 	require.Equal(t, PermissionGroupURLSchemes, groups[3].Kind)
-	require.Equal(t, []string{"obsidian"}, groups[3].Entries)
+	require.Equal(t, []string{"notebook"}, groups[3].Entries)
 
 	customNetworkOnly := MetadataPermissions{AllowCustomNetwork: true}.reviewGroups(t.Context())
 	require.Len(t, customNetworkOnly, 1)
@@ -209,22 +209,22 @@ func TestUnifiedInstallReviewCombinesRequiredAndProcessPermissions(t *testing.T)
 	t.Cleanup(func() { managerInstance = previousManager })
 
 	manifest := StorePluginManifest{
-		Id:            "stock-plugin",
-		Name:          "Stock",
+		Id:            "meter-plugin",
+		Name:          "Meter",
 		Version:       "1.2.0",
 		MinWoxVersion: WasmPluginMinWoxVersion,
 		Runtime:       PLUGIN_RUNTIME_WASM,
 	}
 	metadata := Metadata{
 		Id:              manifest.Id,
-		Name:            "Stock",
+		Name:            "Meter",
 		Version:         manifest.Version,
 		Runtime:         string(PLUGIN_RUNTIME_WASM),
-		TriggerKeywords: []string{"stock"},
+		TriggerKeywords: []string{"meter"},
 		Lifecycle: &LifecycleDeclaration{
 			Mode:            LifecycleScheduled,
 			IntervalSeconds: 60,
-			Reason:          "Refresh watchlist stock quotes every minute.",
+			Reason:          "Refresh meter readings every minute.",
 			Handler:         "refresh",
 		},
 		Permissions: &MetadataPermissions{
@@ -245,7 +245,7 @@ func TestUnifiedInstallReviewCombinesRequiredAndProcessPermissions(t *testing.T)
 		require.Equal(t, ProcessReviewPermission, items[1].Kind)
 		require.Equal(t, PermissionScheduled, items[1].Permission)
 		require.Equal(t, 60, items[1].IntervalSeconds)
-		require.Equal(t, "Refresh watchlist stock quotes every minute.", items[1].Reason)
+		require.Equal(t, "Refresh meter readings every minute.", items[1].Reason)
 		require.True(t, items[1].Allowed)
 		return []bool{true, true}, nil
 	})
@@ -299,7 +299,7 @@ func TestInstallFromLocalWithProgressPromptsOnceForCombinedPermissions(t *testin
 	})
 	AllHosts = []Host{pool}
 
-	pkgPath := filepath.Join(t.TempDir(), "stock.wox")
+	pkgPath := filepath.Join(t.TempDir(), "meter.wox")
 	f, err := os.Create(pkgPath)
 	require.NoError(t, err)
 	zw := zip.NewWriter(f)
@@ -307,17 +307,17 @@ func TestInstallFromLocalWithProgressPromptsOnceForCombinedPermissions(t *testin
 	require.NoError(t, err)
 	metaJSON, err := json.Marshal(map[string]any{
 		"Id":              "local-combined-wasm",
-		"Name":            "Stock",
+		"Name":            "Meter",
 		"Version":         "1.0.0",
 		"MinWoxVersion":   WasmPluginMinWoxVersion,
 		"Runtime":         "WASM",
 		"Entry":           "plugin.wasm",
-		"TriggerKeywords": []string{"stock"},
+		"TriggerKeywords": []string{"meter"},
 		"SupportedOS":     []string{"windows", "darwin", "linux"},
 		"Lifecycle": map[string]any{
 			"Mode":            "scheduled",
 			"IntervalSeconds": 60,
-			"Reason":          "Refresh watchlist stock quotes every minute.",
+			"Reason":          "Refresh meter readings every minute.",
 			"Handler":         "refresh",
 		},
 		"Permissions": map[string]any{
@@ -398,17 +398,17 @@ func TestResolveInstallReviewIconFallsBackToOldPlugin(t *testing.T) {
 	pluginDir := t.TempDir()
 	imgDir := filepath.Join(pluginDir, "images")
 	require.NoError(t, os.MkdirAll(imgDir, 0755))
-	iconFile := filepath.Join(imgDir, "radio.png")
+	iconFile := filepath.Join(imgDir, "sound.png")
 	require.NoError(t, os.WriteFile(iconFile, []byte("PNGDATA"), 0644))
 
 	old := &Instance{
 		PluginDirectory: pluginDir,
 		Metadata: Metadata{
-			Id:   "radio-id",
-			Icon: "relative:images/radio.png",
+			Id:   "sound-id",
+			Icon: "relative:images/sound.png",
 		},
 	}
-	resolved := resolveInstallReviewIcon(t.Context(), StorePluginManifest{Id: "radio-id"}, old, common.WoxImage{})
+	resolved := resolveInstallReviewIcon(t.Context(), StorePluginManifest{Id: "sound-id"}, old, common.WoxImage{})
 	require.Equal(t, common.WoxImageTypeAbsolutePath, resolved.ImageType)
 	resolvedBytes, err := os.ReadFile(resolved.ImageData)
 	require.NoError(t, err)
@@ -581,7 +581,7 @@ func TestResetLegacyBackgroundAfterWasmMigration(t *testing.T) {
 	}
 
 	oldNode := &Instance{Metadata: Metadata{Id: "wasm-reset", Runtime: string(PLUGIN_RUNTIME_NODEJS)}}
-	onDemandWasm := register("wasm-reset", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleOnDemand}, []string{"radio"}, true)
+	onDemandWasm := register("wasm-reset", PLUGIN_RUNTIME_WASM, &LifecycleDeclaration{Mode: LifecycleOnDemand}, []string{"sound"}, true)
 	resetLegacyBackgroundAfterWasmMigration(t.Context(), manager, oldNode, onDemandWasm)
 	require.False(t, onDemandWasm.backgroundAllowed())
 

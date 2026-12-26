@@ -69,7 +69,7 @@ func TestDesktopVirtualWidth(t *testing.T) {
 func TestCloneForDesktopIsolatesState(t *testing.T) {
 	src := Instance{
 		Id:        "home-1",
-		PluginId:  "stocks",
+		PluginId:  "meters",
 		WidgetId:  "ticker",
 		Width:     12,
 		Settings:  map[string]string{"symbol": "AAPL"},

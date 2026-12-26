@@ -63,8 +63,8 @@ func TestPeriodicSharedRuntime(t *testing.T) {
 			require.NoError(t, inst.process.scheduledPermission.SetLocal(true))
 			now := time.Now()
 			inst.process.nextRun = now
-			home := widget.Instance{Id: "home", PluginId: "stocks", WidgetId: "ticker", Width: 6, Background: true, UpdatedAt: now.Add(-42 * time.Second)}
-			desk := widget.DesktopInstance{Instance: widget.Instance{Id: "desk", PluginId: "stocks", WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-31 * time.Second)}, AutoRefresh: true}
+			home := widget.Instance{Id: "home", PluginId: "meters", WidgetId: "ticker", Width: 6, Background: true, UpdatedAt: now.Add(-42 * time.Second)}
+			desk := widget.DesktopInstance{Instance: widget.Instance{Id: "desk", PluginId: "meters", WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-31 * time.Second)}, AutoRefresh: true}
 			require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{home}}))
 			require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{Enabled: true, Instances: []widget.DesktopInstance{desk}}))
 			m.Widgets.desktopChanged = func() {}

@@ -70,7 +70,7 @@ func TestHomepageRestoresSavedTailsAndActionsOfflineWhenStopped(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&database.HomepageRecord{}))
 
 	homepage := setting.NewHomepageManager(db)
-	item := setting.HomepageItem{Hash: "aapl", PluginID: "stock", IdentityKey: "AAPL", Title: "Apple Inc."}
+	item := setting.HomepageItem{Hash: "west", PluginID: "meter", IdentityKey: "WEST", Title: "West Meter"}
 	for range 3 {
 		require.NoError(t, homepage.RecordHomepageItem(ctx, item))
 	}
@@ -89,7 +89,7 @@ func TestHomepageRestoresSavedTailsAndActionsOfflineWhenStopped(t *testing.T) {
 	}
 	livePrice := price
 	livePrice.Id = "row-local-id"
-	livePrice.ContextData = map[string]string{"code": "AAPL"}
+	livePrice.ContextData = map[string]string{"code": "WEST"}
 	gain := NewQueryResultTailTextWithCategory("+0.33%", QueryResultTailTextCategorySuccess)
 	item.TailsJSON = encodeSnapshotTails(ctx, []QueryResultTail{livePrice, gain, pinnedInQueryTail(ctx)})
 	item.ActionsJSON = encodeSnapshotActions(ctx, []QueryResultAction{
@@ -106,7 +106,7 @@ func TestHomepageRestoresSavedTailsAndActionsOfflineWhenStopped(t *testing.T) {
 	require.False(t, items[0].SnapshotSavedAt.IsZero())
 
 	manager := &Manager{}
-	instance := &Instance{process: newProcessLifecycle("stock")}
+	instance := &Instance{process: newProcessLifecycle("meter")}
 	instance.process.manualStop.Store(true)
 	result := manager.restoreHomepageOrAliasItem(ctx, instance, items[0], QueryEnv{})
 	require.NotNil(t, result)
@@ -403,7 +403,7 @@ func TestPrepareCachedActionReRestoresOfflineSnapshotAction(t *testing.T) {
 	q := Query{Id: "q-rerestore", SessionId: "main", Type: QueryTypeInput}
 	q.Env.IsHomepage = true
 	manager.resultStore.startQuery(t.Context(), q)
-	item := setting.HomepageItem{Hash: "h-aapl", PluginID: "re-restore-home", IdentityKey: "AAPL", Title: "Apple Inc."}
+	item := setting.HomepageItem{Hash: "h-west", PluginID: "re-restore-home", IdentityKey: "WEST", Title: "West Meter"}
 	placeholder := manager.restoreHomepageOrAliasItem(t.Context(), inst, item, q.Env)
 	polished := manager.polishResultWithSource(t.Context(), inst, q, QueryLayout{}, *placeholder, item.Hash, aliasMatchNone)
 
@@ -484,9 +484,9 @@ func TestSaveHomepageSnapshotUpdatesTimestampActionsAndDynamic(t *testing.T) {
 	oldTime := time.Now().Add(-15 * time.Minute)
 	require.NoError(t, db.Create(&database.HomepageRecord{
 		Hash:      "home-unchanged-1",
-		PluginID:  "stock",
-		Title:     "Apple Inc.",
-		SubTitle:  "AAPL",
+		PluginID:  "meter",
+		Title:     "West Meter",
+		SubTitle:  "WEST",
 		Icon:      `{"ImageType":"emoji","ImageData":"🍎"}`,
 		UseCount:  3,
 		CreatedAt: oldTime,
@@ -498,24 +498,24 @@ func TestSaveHomepageSnapshotUpdatesTimestampActionsAndDynamic(t *testing.T) {
 
 	item := setting.HomepageItem{
 		Hash:     "home-unchanged-1",
-		PluginID: "stock",
-		Title:    "Apple Inc.",
-		SubTitle: "AAPL",
+		PluginID: "meter",
+		Title:    "West Meter",
+		SubTitle: "WEST",
 		Icon:     common.NewWoxImageEmoji("🍎"),
 	}
 	saveHomepageSnapshot(ctx, item, QueryResult{
-		IdentityKey: "stock-aapl",
+		IdentityKey: "meter-west",
 		Title:       item.Title,
 		SubTitle:    item.SubTitle,
 		Icon:        item.Icon,
-		Restore:     &QueryResultRestore{Data: map[string]string{"code": "AAPL"}, Dynamic: true},
+		Restore:     &QueryResultRestore{Data: map[string]string{"code": "WEST"}, Dynamic: true},
 		Actions:     []QueryResultAction{{Id: "open", Name: "Open Quote", IsDefault: true}},
 	})
 
 	var rec database.HomepageRecord
 	require.NoError(t, db.Where("hash = ?", "home-unchanged-1").First(&rec).Error)
 	require.True(t, rec.UpdatedAt.After(oldTime.Add(10*time.Minute)), "expected UpdatedAt to advance even when presentation fields are unchanged")
-	require.Equal(t, "stock-aapl", rec.IdentityKey)
+	require.Equal(t, "meter-west", rec.IdentityKey)
 	require.True(t, rec.IsDynamic)
 	require.Contains(t, rec.ActionsJSON, "Open Quote")
 }
@@ -564,9 +564,9 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 	require.NoError(t, db.AutoMigrate(&database.HomepageRecord{}))
 	staleAt := time.Now().Add(-5 * time.Minute)
 	records := []database.HomepageRecord{
-		{Hash: "bg-aapl", PluginID: "bg-stock", IdentityKey: "AAPL", Title: "Apple", SubTitle: "AAPL", Icon: `{"ImageType":"emoji","ImageData":"🍎"}`, ContextData: `{"code":"AAPL"}`, IsDynamic: true, UseCount: 5, LastUsed: 100, CreatedAt: staleAt, UpdatedAt: staleAt},
-		{Hash: "bg-msft", PluginID: "bg-stock", IdentityKey: "MSFT", Title: "Microsoft", SubTitle: "MSFT", Icon: `{"ImageType":"emoji","ImageData":"🪟"}`, ContextData: `{"code":"MSFT"}`, IsDynamic: true, UseCount: 4, LastUsed: 90, CreatedAt: staleAt, UpdatedAt: staleAt},
-		{Hash: "bg-del", PluginID: "bg-stock", IdentityKey: "DEL", Title: "Delisted", SubTitle: "DEL", Icon: `{"ImageType":"emoji","ImageData":"❌"}`, ContextData: `{"code":"DEL"}`, IsDynamic: true, UseCount: 3, LastUsed: 80, CreatedAt: staleAt, UpdatedAt: staleAt},
+		{Hash: "bg-west", PluginID: "bg-meter", IdentityKey: "WEST", Title: "West", SubTitle: "WEST", Icon: `{"ImageType":"emoji","ImageData":"🍎"}`, ContextData: `{"code":"WEST"}`, IsDynamic: true, UseCount: 5, LastUsed: 100, CreatedAt: staleAt, UpdatedAt: staleAt},
+		{Hash: "bg-east", PluginID: "bg-meter", IdentityKey: "EAST", Title: "East", SubTitle: "EAST", Icon: `{"ImageType":"emoji","ImageData":"🪟"}`, ContextData: `{"code":"EAST"}`, IsDynamic: true, UseCount: 4, LastUsed: 90, CreatedAt: staleAt, UpdatedAt: staleAt},
+		{Hash: "bg-del", PluginID: "bg-meter", IdentityKey: "DEL", Title: "Retired", SubTitle: "DEL", Icon: `{"ImageType":"emoji","ImageData":"❌"}`, ContextData: `{"code":"DEL"}`, IsDynamic: true, UseCount: 3, LastUsed: 80, CreatedAt: staleAt, UpdatedAt: staleAt},
 	}
 	for _, r := range records {
 		require.NoError(t, db.Create(&r).Error)
@@ -587,13 +587,13 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 
 	inst := &Instance{
 		Metadata: Metadata{
-			Id:      "bg-stock",
-			Name:    common.I18nString("BGStock"),
+			Id:      "bg-meter",
+			Name:    common.I18nString("BGMeter"),
 			Runtime: string(PLUGIN_RUNTIME_WASM),
 		},
-		Host:    &dedicatedHost{ProcessPool: pool, id: "bg-stock"},
-		Setting: &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(db, "bg-stock"), "disabled", false)},
-		process: newProcessLifecycle("bg-stock"),
+		Host:    &dedicatedHost{ProcessPool: pool, id: "bg-meter"},
+		Setting: &setting.PluginSetting{Disabled: setting.NewPluginSettingValue(setting.NewPluginSettingStore(db, "bg-meter"), "disabled", false)},
+		process: newProcessLifecycle("bg-meter"),
 	}
 	inst.API = NewAPI(inst)
 	require.True(t, manager.lifecycle.appendPluginInstance(inst))
@@ -609,7 +609,7 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 	items, err := setting.GetSettingManager().GetHomepageItems(t.Context(), 10)
 	require.NoError(t, err)
 	for _, item := range items {
-		if item.PluginID != "bg-stock" {
+		if item.PluginID != "bg-meter" {
 			continue
 		}
 		placeholder := staticSnapshotPlaceholder(t.Context(), item)
@@ -628,46 +628,46 @@ func TestOnOpenDynamicRefreshGroupsRetiresPluginAndRetainsOnError(t *testing.T) 
 	manager.scheduleDynamicSnapshotRefreshes(pending)
 
 	require.Eventually(t, func() bool {
-		var aapl database.HomepageRecord
-		if err := db.Where("hash = ?", "bg-aapl").First(&aapl).Error; err != nil {
+		var west database.HomepageRecord
+		if err := db.Where("hash = ?", "bg-west").First(&west).Error; err != nil {
 			return false
 		}
 		var delCount int64
 		_ = db.Model(&database.HomepageRecord{}).Where("hash = ?", "bg-del").Count(&delCount).Error
-		return aapl.Title == "Apple Live" && delCount == 0 && !inst.Host.IsStarted(t.Context())
+		return west.Title == "West Live" && delCount == 0 && !inst.Host.IsStarted(t.Context())
 	}, 5*time.Second, 20*time.Millisecond)
 	manager.waitDynamicSnapshotRefreshes()
 
 	require.Equal(t, int32(1), pluginImpl.initCount.Load(), "multiple dynamic items for one plugin should share a single process wake")
 	pluginImpl.mu.Lock()
-	require.ElementsMatch(t, []string{"AAPL", "MSFT", "DEL"}, pluginImpl.calls)
+	require.ElementsMatch(t, []string{"WEST", "EAST", "DEL"}, pluginImpl.calls)
 	pluginImpl.mu.Unlock()
 
-	var msft database.HomepageRecord
-	require.NoError(t, db.Where("hash = ?", "bg-msft").First(&msft).Error)
-	require.Equal(t, "Microsoft Live", msft.Title)
+	var east database.HomepageRecord
+	require.NoError(t, db.Where("hash = ?", "bg-east").First(&east).Error)
+	require.Equal(t, "East Live", east.Title)
 
 	// Restore failure must retain the homepage item and record failure state without deleting.
 	pluginImpl.mu.Lock()
 	pluginImpl.fail = true
 	pluginImpl.mu.Unlock()
-	manager.ensureSnapshotRefreshStates().Delete("bg-aapl")
+	manager.ensureSnapshotRefreshStates().Delete("bg-west")
 	manager.refreshDynamicSnapshotGroup(t.Context(), inst, []pendingSnapshotRefresh{{
 		resultID:       pending[0].resultID,
 		pluginInstance: inst,
 		query:          q,
 		item: setting.HomepageItem{
-			Hash: "bg-aapl", PluginID: "bg-stock", IdentityKey: "AAPL", Title: "Apple Live", IsDynamic: true,
-			ContextData: common.ContextData{"code": "AAPL"},
+			Hash: "bg-west", PluginID: "bg-meter", IdentityKey: "WEST", Title: "West Live", IsDynamic: true,
+			ContextData: common.ContextData{"code": "WEST"},
 		},
 	}})
-	state, ok := manager.ensureSnapshotRefreshStates().Load("bg-aapl")
+	state, ok := manager.ensureSnapshotRefreshStates().Load("bg-west")
 	require.True(t, ok)
 	require.Equal(t, 1, state.consecutiveFailures)
 	require.NotEmpty(t, state.lastError)
-	var aaplCount int64
-	require.NoError(t, db.Model(&database.HomepageRecord{}).Where("hash = ?", "bg-aapl").Count(&aaplCount).Error)
-	require.Equal(t, int64(1), aaplCount)
+	var westCount int64
+	require.NoError(t, db.Model(&database.HomepageRecord{}).Where("hash = ?", "bg-west").Count(&westCount).Error)
+	require.Equal(t, int64(1), westCount)
 }
 
 type inProcessQueryResultRestorerPlugin struct {
@@ -1240,21 +1240,21 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 	})
 
 	srcResult := QueryResult{
-		IdentityKey: "stock-nvda",
-		Title:       "NVDA",
+		IdentityKey: "meter-north",
+		Title:       "NORTH",
 		SubTitle:    "Quote",
 		Icon:        common.NewWoxImageEmoji("📈"),
-		Restore:     &QueryResultRestore{Data: map[string]string{"code": "NVDA"}, Dynamic: true},
+		Restore:     &QueryResultRestore{Data: map[string]string{"code": "NORTH"}, Dynamic: true},
 		Tails:       []QueryResultTail{NewQueryResultTailText("100.00")},
 		Actions:     []QueryResultAction{{Id: "open", Name: "Open Quote", IsDefault: true, Action: func(context.Context, ActionContext) {}}},
 	}
-	status, staged, err := manager.stageResultBinding(t.Context(), inst.Metadata.Id, Query{}, srcResult, "nvda", "alt+n")
+	status, staged, err := manager.stageResultBinding(t.Context(), inst.Metadata.Id, Query{}, srcResult, "north", "alt+n")
 	require.NoError(t, err)
 	require.Equal(t, "ready", status)
-	idx := slices.IndexFunc(staged, func(b setting.ResultBinding) bool { return b.Alias == "nvda" && b.PluginID == inst.Metadata.Id })
+	idx := slices.IndexFunc(staged, func(b setting.ResultBinding) bool { return b.Alias == "north" && b.PluginID == inst.Metadata.Id })
 	require.GreaterOrEqual(t, idx, 0)
-	require.Equal(t, "stock-nvda", staged[idx].IdentityKey)
-	require.Equal(t, "NVDA", staged[idx].ContextData["code"])
+	require.Equal(t, "meter-north", staged[idx].IdentityKey)
+	require.Equal(t, "NORTH", staged[idx].ContextData["code"])
 	require.True(t, staged[idx].IsDynamic)
 	require.Contains(t, staged[idx].ActionsJSON, "Open Quote")
 	require.Contains(t, staged[idx].TailsJSON, "100.00")
@@ -1266,7 +1266,7 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 	t.Cleanup(manager.waitDynamicSnapshotRefreshes)
 	require.NoError(t, db.Exec("DELETE FROM oplogs").Error)
 
-	aliasQuery := Query{Id: "q-alias-local", SessionId: "main", Type: QueryTypeInput, Search: "nvda", RawQuery: "nvda"}
+	aliasQuery := Query{Id: "q-alias-local", SessionId: "main", Type: QueryTypeInput, Search: "north", RawQuery: "north"}
 	manager.resultStore.startQuery(t.Context(), aliasQuery)
 	resp := manager.restoreResultAliases(t.Context(), aliasQuery)
 	require.Len(t, resp.Results, 1)
@@ -1274,14 +1274,14 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 	require.Eventually(t, func() bool {
 		updatedBindings := woxSetting.ResultBindings.Get()
 		bIdx := slices.IndexFunc(updatedBindings, func(b setting.ResultBinding) bool { return b.Hash == staged[idx].Hash })
-		return bIdx >= 0 && updatedBindings[bIdx].Title == "NVDA Live"
+		return bIdx >= 0 && updatedBindings[bIdx].Title == "NORTH Live"
 	}, 3*time.Second, 20*time.Millisecond)
 	manager.waitDynamicSnapshotRefreshes()
 
 	updatedBindings := woxSetting.ResultBindings.Get()
 	bIdx := slices.IndexFunc(updatedBindings, func(b setting.ResultBinding) bool { return b.Hash == staged[idx].Hash })
 	require.GreaterOrEqual(t, bIdx, 0)
-	require.Equal(t, "nvda", updatedBindings[bIdx].Alias)
+	require.Equal(t, "north", updatedBindings[bIdx].Alias)
 	require.Equal(t, "alt+n", updatedBindings[bIdx].Hotkey)
 
 	var oplogCount int64
@@ -1290,11 +1290,11 @@ func TestStageResultBindingPreservesRestoreSnapshotAndLocalDynamicRefresh(t *tes
 
 	// Deactivate the plugin and open the alias again; offline snapshot must reflect the refreshed title.
 	manager.lifecycle.deactivatePlugin(t.Context(), inst)
-	aliasQuery2 := Query{Id: "q-alias-local-2", SessionId: "main", Type: QueryTypeInput, Search: "nvda", RawQuery: "nvda"}
+	aliasQuery2 := Query{Id: "q-alias-local-2", SessionId: "main", Type: QueryTypeInput, Search: "north", RawQuery: "north"}
 	manager.resultStore.startQuery(t.Context(), aliasQuery2)
 	resp2 := manager.restoreResultAliases(t.Context(), aliasQuery2)
 	require.Len(t, resp2.Results, 1)
-	require.Equal(t, "NVDA Live", resp2.Results[0].Title)
+	require.Equal(t, "NORTH Live", resp2.Results[0].Title)
 }
 
 func TestLegacyDynamicMRUPluginRefreshesWithoutIsDynamicColumn(t *testing.T) {

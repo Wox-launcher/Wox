@@ -48,7 +48,7 @@ func newDesktopWidgetTestHarness(t *testing.T, provider *testDesktopWidgetProvid
 	m.Widgets.desktopStore = func() desktopWidgetLayoutStore { return settings.DesktopWidgetLayout }
 	inst := &Instance{
 		Metadata: Metadata{
-			Id: "stocks",
+			Id: "meters",
 			Widgets: []widget.Declaration{
 				{Id: "ticker", Name: "Ticker", Template: widget.Stats, RefreshIntervalSeconds: 30},
 			},
@@ -91,12 +91,12 @@ func TestDesktopWidgetHomepageHideDoesNotCancelDesktopRefresh(t *testing.T) {
 	m, settings, _ := newDesktopWidgetTestHarness(t, provider)
 	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{
 		Enabled:   true,
-		Instances: []widget.Instance{{Id: "home-1", PluginId: "stocks", WidgetId: "ticker", Width: 6}},
+		Instances: []widget.Instance{{Id: "home-1", PluginId: "meters", WidgetId: "ticker", Width: 6}},
 	}))
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: true,
@@ -153,7 +153,7 @@ func TestDesktopWidgetPresentationEditSkipsRefreshAndPresetTriggersResize(t *tes
 	require.NoError(t, m.Widgets.EditDesktop(func(l *widget.DesktopLayout) error {
 		l.Enabled = true
 		l.Instances = []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Snapshot: snap, UpdatedAt: time.Now()},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Snapshot: snap, UpdatedAt: time.Now()},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: false,
@@ -222,7 +222,7 @@ func TestDesktopWidgetRunActionWhenHomepageDisabled(t *testing.T) {
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: true,
@@ -259,9 +259,9 @@ func TestDesktopWidgetActionChangeQueryAutoShowsApp(t *testing.T) {
 			api := &APIImpl{pluginInstance: inst}
 			switch opt.ActionId {
 			case "open-details":
-				api.ChangeQuery(ctx, common.PlainQuery{QueryType: QueryTypeInput, QueryText: "stock AMD"})
+				api.ChangeQuery(ctx, common.PlainQuery{QueryType: QueryTypeInput, QueryText: "meter AMD"})
 			case "open-details-and-show":
-				api.ChangeQuery(ctx, common.PlainQuery{QueryType: QueryTypeInput, QueryText: "stock NVDA"})
+				api.ChangeQuery(ctx, common.PlainQuery{QueryType: QueryTypeInput, QueryText: "meter NVDA"})
 				api.ShowApp(ctx)
 			case "in-place":
 				// No ChangeQuery -> launcher stays hidden.
@@ -287,7 +287,7 @@ func TestDesktopWidgetActionChangeQueryAutoShowsApp(t *testing.T) {
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: true,
@@ -297,7 +297,7 @@ func TestDesktopWidgetActionChangeQueryAutoShowsApp(t *testing.T) {
 	// 1. Desktop action calling ChangeQuery auto-shows Wox with ShowSourceDesktopWidget and SelectAll: false.
 	require.NoError(t, m.Widgets.RunAction(context.Background(), "desk-1", "open-details"))
 	require.Len(t, testUI.changedQueries, 1)
-	require.Equal(t, "stock AMD", testUI.changedQueries[0].QueryText)
+	require.Equal(t, "meter AMD", testUI.changedQueries[0].QueryText)
 	require.Len(t, testUI.shownContexts, 1)
 	require.Equal(t, common.ShowSourceDesktopWidget, testUI.shownContexts[0].ShowSource)
 	require.False(t, testUI.shownContexts[0].SelectAll)
@@ -358,12 +358,12 @@ func TestDesktopWidgetDisableDoesNotCancelHomepageRefresh(t *testing.T) {
 	m, settings, _ := newDesktopWidgetTestHarness(t, provider)
 	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{
 		Enabled:   true,
-		Instances: []widget.Instance{{Id: "home-1", PluginId: "stocks", WidgetId: "ticker", Width: 6}},
+		Instances: []widget.Instance{{Id: "home-1", PluginId: "meters", WidgetId: "ticker", Width: 6}},
 	}))
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: true,
@@ -420,12 +420,12 @@ func TestDesktopWidgetRefreshDoesNotPiggybackHiddenHomepageWithoutBackground(t *
 	m, settings, _ := newDesktopWidgetTestHarness(t, provider)
 	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{
 		Enabled:   true,
-		Instances: []widget.Instance{{Id: "home-no-bg", PluginId: "stocks", WidgetId: "ticker", Width: 6, Background: false}},
+		Instances: []widget.Instance{{Id: "home-no-bg", PluginId: "meters", WidgetId: "ticker", Width: 6, Background: false}},
 	}))
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: true,
@@ -477,7 +477,7 @@ func TestDesktopWidgetSequentialAddRetainsFirstCardInitialFetch(t *testing.T) {
 	require.NoError(t, m.Widgets.EditDesktop(func(l *widget.DesktopLayout) error {
 		l.Enabled = true
 		l.Instances = []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-a", PluginId: "stocks", WidgetId: "ticker"},
+			Instance:    widget.Instance{Id: "desk-a", PluginId: "meters", WidgetId: "ticker"},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: false,
@@ -493,7 +493,7 @@ func TestDesktopWidgetSequentialAddRetainsFirstCardInitialFetch(t *testing.T) {
 	// Adding card B while card A is still in flight cancels A's first attempt; A must be re-scheduled.
 	require.NoError(t, m.Widgets.EditDesktop(func(l *widget.DesktopLayout) error {
 		l.Instances = append(l.Instances, widget.DesktopInstance{
-			Instance:    widget.Instance{Id: "desk-b", PluginId: "stocks", WidgetId: "ticker"},
+			Instance:    widget.Instance{Id: "desk-b", PluginId: "meters", WidgetId: "ticker"},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: false,
@@ -532,7 +532,7 @@ func TestHomepageOpenDoesNotWakeDesktopWidgets(t *testing.T) {
 	require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{
 		Enabled: true,
 		Instances: []widget.DesktopInstance{{
-			Instance:    widget.Instance{Id: "desk-1", PluginId: "stocks", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
+			Instance:    widget.Instance{Id: "desk-1", PluginId: "meters", WidgetId: "ticker", Width: 6, Snapshot: snap, UpdatedAt: time.Now()},
 			SizePreset:  widget.DesktopSizeMedium,
 			Layer:       widget.DesktopLayerDesktop,
 			AutoRefresh: false,
@@ -594,8 +594,8 @@ func TestHiddenWasmWidgetWakeups(t *testing.T) {
 			inst.API = NewAPI(inst)
 			inst.beginInitCycle()
 			now := time.Now()
-			home := widget.Instance{Id: "home", PluginId: "stocks", WidgetId: "ticker", Width: 6, Background: true, UpdatedAt: now.Add(-tc.age)}
-			desk := widget.DesktopInstance{Instance: widget.Instance{Id: "desk", PluginId: "stocks", WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-28 * time.Second)}, AutoRefresh: tc.auto}
+			home := widget.Instance{Id: "home", PluginId: "meters", WidgetId: "ticker", Width: 6, Background: true, UpdatedAt: now.Add(-tc.age)}
+			desk := widget.DesktopInstance{Instance: widget.Instance{Id: "desk", PluginId: "meters", WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-28 * time.Second)}, AutoRefresh: tc.auto}
 			require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{home}}))
 			require.NoError(t, settings.DesktopWidgetLayout.Set(widget.DesktopLayout{Enabled: true, Instances: []widget.DesktopInstance{desk}}))
 			m.Widgets.desktopChanged = func() {}

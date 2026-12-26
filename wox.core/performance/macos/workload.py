@@ -1,6 +1,6 @@
 """Measure the real launcher through its authenticated local automation socket."""
 
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 import ctypes
 from datetime import datetime, timedelta
 import http.client
@@ -57,15 +57,19 @@ def wait_for(predicate, timeout=10):
 
 
 def prepare_profile(seed, path):
-    """Refresh the age, never the contents, of the four test chart snapshots."""
+    """Refresh the age, never the contents, of cached chart snapshots."""
     clone(seed, path)
-    with sqlite3.connect(path / "user/wox.db") as db:
+    with closing(sqlite3.connect(path / "user/wox.db")) as db, db:
         key = "HomepageWidgetLayout"
         row = db.execute("SELECT value FROM wox_settings WHERE key=?", (key,)).fetchone()
         if not row:
             return 0
         layout = json.loads(row[0])
-        charts = [x for x in layout["Instances"] if x["WidgetId"] == "stock-chart"]
+        charts = []
+        for item in layout["Instances"]:
+            snapshot = item.get("Snapshot") or {}
+            if snapshot.get("Chart") is not None or snapshot.get("Charts") or snapshot.get("ChartPages"):
+                charts.append(item)
         updated = (datetime.now().astimezone() - timedelta(seconds=39)).isoformat()
         for item in charts:
             item["UpdatedAt"] = updated

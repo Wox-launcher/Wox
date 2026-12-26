@@ -13,22 +13,22 @@ func TestPendingOplogsUploadLatestState(t *testing.T) {
 	initCloudSyncTestDatabase(t)
 	ctx := context.Background()
 	rows := []database.Oplog{
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watchlist", Operation: OpUpsert, Timestamp: 10, Value: "old"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watchlist", Operation: OpUpsert, Timestamp: 20, Value: "new"},
-		{EntityType: EntityPluginSetting, EntityID: "other", Key: "watchlist", Operation: OpUpsert, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "deleted", Operation: OpUpsert, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "deleted", Operation: OpDelete, Timestamp: 20},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "recreated", Operation: OpDelete, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "recreated", Operation: OpUpsert, Timestamp: 20},
-		{EntityType: EntityWoxSetting, EntityID: "stock", Key: "watchlist", Operation: OpUpsert, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "delayed", Operation: OpUpsert, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "delayed", Operation: OpUpsert, Timestamp: 20, SyncAfter: util.GetSystemTimestamp() + 60000},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "tie", Operation: OpUpsert, Timestamp: 20, Value: "old"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "tie", Operation: OpUpsert, Timestamp: 20, Value: "new"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "clock", Operation: OpUpsert, Timestamp: 30},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "clock", Operation: OpUpsert, Timestamp: 20},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "discarded", Operation: OpUpsert, Timestamp: 10},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "discarded", Operation: OpUpsert, Timestamp: 20, CloudSyncDiscarded: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "sensors", Operation: OpUpsert, Timestamp: 10, Value: "old"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "sensors", Operation: OpUpsert, Timestamp: 20, Value: "new"},
+		{EntityType: EntityPluginSetting, EntityID: "other", Key: "sensors", Operation: OpUpsert, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "deleted", Operation: OpUpsert, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "deleted", Operation: OpDelete, Timestamp: 20},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "recreated", Operation: OpDelete, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "recreated", Operation: OpUpsert, Timestamp: 20},
+		{EntityType: EntityWoxSetting, EntityID: "meter", Key: "sensors", Operation: OpUpsert, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "delayed", Operation: OpUpsert, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "delayed", Operation: OpUpsert, Timestamp: 20, SyncAfter: util.GetSystemTimestamp() + 60000},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "tie", Operation: OpUpsert, Timestamp: 20, Value: "old"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "tie", Operation: OpUpsert, Timestamp: 20, Value: "new"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "clock", Operation: OpUpsert, Timestamp: 30},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "clock", Operation: OpUpsert, Timestamp: 20},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "discarded", Operation: OpUpsert, Timestamp: 10},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "discarded", Operation: OpUpsert, Timestamp: 20, CloudSyncDiscarded: true},
 	}
 	if err := database.GetDB().Create(&rows).Error; err != nil {
 		t.Fatal(err)

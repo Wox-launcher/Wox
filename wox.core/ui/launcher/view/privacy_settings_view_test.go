@@ -135,19 +135,19 @@ func TestPrivacyPluginPermissionsAndUnsandboxedSections(t *testing.T) {
 			},
 			{
 				ID:             "net-single",
-				PluginName:     "WoxStats",
+				PluginName:     "Metrics Demo",
 				RevokeAllLabel: "Revoke all",
 				OnRevokeAll:    func() {},
 				Entries: []PrivacyPermissionEntry{
-					{ID: "net-3", Target: "wox.qlf.io", RevokeLabel: "Revoke", OnRevoke: func() {}},
+					{ID: "net-3", Target: "metrics.example.org", RevokeLabel: "Revoke", OnRevoke: func() {}},
 				},
 			},
 		},
 		FilesystemGrantsTitle: "Custom file & folder access",
 		FilesystemGrants: []PrivacyPermissionPluginGroup{
 			{
-				ID:         "fs-obsidian",
-				PluginName: "Obsidian",
+				ID:         "fs-notebook",
+				PluginName: "Notebook",
 				Entries: []PrivacyPermissionEntry{
 					{ID: "fs-1", Target: "~/Documents/Vault", AccessTag: "Read & Write", AccessWarning: true, RevokeLabel: "Revoke", OnRevoke: func() {}},
 				},
@@ -157,7 +157,7 @@ func TestPrivacyPluginPermissionsAndUnsandboxedSections(t *testing.T) {
 		UnsandboxedSectionDescription: "Runs outside the Wox sandbox.",
 		UnsandboxedPlugins: []PrivacyUnsandboxedPluginRow{
 			{ID: "u-1", PluginName: "ASCII Art", BackgroundTag: "Background", RuntimeLabel: "Wox Node.js", ActionLabel: "Details", OnOpenPlugin: func() { opened++ }, UninstallLabel: "Uninstall", UninstallEnabled: true, OnUninstall: func() {}},
-			{ID: "u-2", PluginName: "Awake", RuntimeLabel: "Wox Node.js", ActionLabel: "Details", OnOpenPlugin: func() {}, UninstallLabel: "Confirm Uninstall", UninstallEnabled: false, UninstallArmed: true, OnUninstall: func() {}},
+			{ID: "u-2", PluginName: "Focus", RuntimeLabel: "Wox Node.js", ActionLabel: "Details", OnOpenPlugin: func() {}, UninstallLabel: "Confirm Uninstall", UninstallEnabled: false, UninstallArmed: true, OnUninstall: func() {}},
 		},
 		UnsandboxedToggleLabel:      "Show all (6)",
 		OnToggleUnsandboxedExpanded: func() { toggled++ },
@@ -202,7 +202,7 @@ func TestPrivacyPluginPermissionsAndUnsandboxedSections(t *testing.T) {
 	narrowTheme.DensityScale = 1.2
 	narrow := privacyPluginGrantBlock(PrivacyPermissionPluginGroup{
 		ID:         "fs-narrow",
-		PluginName: "Obsidian",
+		PluginName: "Notebook",
 		Entries: []PrivacyPermissionEntry{
 			{ID: "fs-1", Target: "~/very/long/path/to/vault", AccessTag: "Read & Write", AccessWarning: true, RevokeLabel: "Revoke", OnRevoke: func() {}},
 		},
@@ -277,7 +277,7 @@ func TestPrivacyActionLayout(t *testing.T) {
 		for _, scale := range []float32{1, 1.5, 2} {
 			for _, width := range []float32{876, 400, 300} {
 				row := PrivacyUnsandboxedPluginRow{
-					ID: "send", PluginName: "LocalSend", RuntimeLabel: "Wox Node.js", BackgroundTag: "Em segundo plano",
+					ID: "send", PluginName: "Relaydemo", RuntimeLabel: "Wox Node.js", BackgroundTag: "Em segundo plano",
 					ActionLabel: "Detalhes", OnOpenPlugin: func() {}, OnUninstall: func() {},
 				}
 				props := PrivacySettingsProps{Theme: theme, UnsandboxedSectionTitle: "Plugins", ConfirmUninstallLabel: "Confirmar Desinstalar"}
@@ -328,9 +328,9 @@ func TestPrivacyPageLayout(t *testing.T) {
 				PermissionsSectionTitle: "已授予的插件权限", PermissionsSectionDescription: "你在运行时允许沙盒插件访问的网络域名和文件夹。",
 				FilesystemGrantsTitle: "文件和文件夹访问权限",
 				FilesystemGrants: []PrivacyPermissionPluginGroup{{
-					ID: "notes", PluginName: "Obsidian", OnOpenPlugin: func() { opened = true },
+					ID: "notes", PluginName: "Notebook", OnOpenPlugin: func() { opened = true },
 					Entries: []PrivacyPermissionEntry{{
-						ID: "vault", Target: "/Users/example/Library/Mobile Documents/iCloud~md~obsidian/Documents/Notes/Work/Projects/Meetings",
+						ID: "vault", Target: "/Users/example/Library/Mobile Documents/iCloud~md~notebook/Documents/Notes/Work/Projects/Meetings",
 						AccessTag: "读写", AccessWarning: true, RevokeLabel: "撤销", OnRevoke: func() {},
 					}},
 				}},

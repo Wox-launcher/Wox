@@ -221,18 +221,18 @@ func TestUpdatePluginStorePublishesWasmPermissionsAtSameVersion(t *testing.T) {
 	metadata := storePluginManifest{
 		Id: "demo", Runtime: "WASM", Version: "1.0.0", MinWoxVersion: "2.5.2",
 		Permissions: &catalogPermissions{
-			Network:               []string{"radio.example"},
+			Network:               []string{"sound.example"},
 			AllowCustomFilesystem: true,
-			URLSchemes:            []string{"obsidian"},
+			URLSchemes:            []string{"notebook"},
 			WriteExtensions:       []string{".md"},
 		},
 	}
 	load := func(string) (storePluginManifest, error) { return metadata, nil }
 	updated, err := updatePluginStore(nil, []byte(catalog), load, nil)
 	if err != nil ||
-		!strings.Contains(string(updated), `"radio.example"`) ||
+		!strings.Contains(string(updated), `"sound.example"`) ||
 		!strings.Contains(string(updated), `"AllowCustomFilesystem":true`) ||
-		!strings.Contains(string(updated), `"obsidian"`) ||
+		!strings.Contains(string(updated), `"notebook"`) ||
 		!strings.Contains(string(updated), `"WriteExtensions":[".md"]`) ||
 		!strings.Contains(string(updated), `"Custom":true`) {
 		t.Fatalf("permission update: %s %v", updated, err)

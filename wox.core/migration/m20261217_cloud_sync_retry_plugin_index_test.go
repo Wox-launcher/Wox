@@ -16,7 +16,7 @@ func TestM20261217CloudSyncRetryPluginIndex(t *testing.T) {
 
 	require.NoError(t, db.Create(&database.CloudSyncRetry{
 		Digest: "d1",
-		Record: `{"entity_type":"plugin_setting","plugin_id":"E201DC19-34FB-4AD8-8829-BFB2B2EB25D0","key":"btc_addresses"}`,
+		Record: `{"entity_type":"plugin_setting","plugin_id":"AAAAAAAA-0000-4000-8AAA-000000000003","key":"saved_folders"}`,
 	}).Error)
 	require.NoError(t, db.Create(&database.CloudSyncRetry{
 		Digest: "d2",
@@ -33,7 +33,7 @@ func TestM20261217CloudSyncRetryPluginIndex(t *testing.T) {
 	var rows []database.CloudSyncRetry
 	require.NoError(t, db.Order("digest asc").Find(&rows).Error)
 	require.Len(t, rows, 2)
-	require.Equal(t, "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0", rows[0].PluginID)
+	require.Equal(t, "aaaaaaaa-0000-4000-8aaa-000000000003", rows[0].PluginID)
 	require.Equal(t, "", rows[1].PluginID)
 
 	// Re-running Up is idempotent.

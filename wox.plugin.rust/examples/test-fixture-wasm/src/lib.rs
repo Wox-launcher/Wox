@@ -43,6 +43,41 @@ impl WoxPlugin for TestFixturePlugin {
         api.refresh_glance(ctx, &[action.glance_id, action.action_id])
     }
 
+    // Each region represents one shared input. Candidates cannot request another region.
+    fn refresh(
+        &mut self,
+        _ctx: &Context,
+        _api: &WoxApi,
+        option: RefreshOption,
+    ) -> PluginResult<RefreshResult> {
+        let mut regions = std::collections::HashSet::new();
+        if option.scheduled {
+            regions.insert("default");
+        }
+        for item in &option.widgets {
+            if let Some(region) = item.request.settings.get("region") {
+                regions.insert(region.as_str());
+            }
+        }
+        let snapshots = option
+            .widgets
+            .iter()
+            .chain(&option.candidates)
+            .filter_map(|item| {
+                let region = item.request.settings.get("region")?;
+                regions.contains(region.as_str()).then(|| WidgetSnapshot {
+                    instance_id: item.request.instance_id.clone(),
+                    status: Some(WidgetStatus {
+                        title: region.clone(),
+                        description: Some(format!("{:?} {:?}", item.surface, item.reason)),
+                    }),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        Ok(RefreshResult { snapshots })
+    }
+
     fn get_widget_snapshots(
         &mut self,
         _ctx: &Context,

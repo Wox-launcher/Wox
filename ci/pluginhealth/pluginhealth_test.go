@@ -46,15 +46,15 @@ func TestLoadStoreManifestsNormalizesRuntime(t *testing.T) {
 
 func TestPluginDisplayNameUsesStoreEnglishI18n(t *testing.T) {
 	manifest := plugin.StorePluginManifest{
-		Id:   "9014abc5-7a57-46c4-8961-abf3d8f1b008",
+		Id:   "aaaaaaaa-0000-4000-8aaa-000000000010",
 		Name: "i18n:plugin_name",
 		I18n: map[string]map[string]string{
-			"en_US": {"plugin_name": "Color Picker"},
-			"zh_CN": {"plugin_name": "取色器"},
+			"en_US": {"plugin_name": "Sample Colors"},
+			"zh_CN": {"plugin_name": "示例配色"},
 		},
 	}
 
-	assert.Equal(t, "Color Picker", pluginDisplayName(manifest, nil))
+	assert.Equal(t, "Sample Colors", pluginDisplayName(manifest, nil))
 }
 
 func TestPluginDisplayNamePrefersInstalledPluginJSON(t *testing.T) {
@@ -69,12 +69,12 @@ func TestPluginDisplayNamePrefersInstalledPluginJSON(t *testing.T) {
 		Metadata: plugin.Metadata{
 			Name: "i18n:plugin_name",
 			I18n: map[string]map[string]string{
-				"en_US": {"plugin_name": "Unsplash"},
+				"en_US": {"plugin_name": "Gallery"},
 			},
 		},
 	}
 
-	assert.Equal(t, "Unsplash", pluginDisplayName(manifest, instance))
+	assert.Equal(t, "Gallery", pluginDisplayName(manifest, instance))
 }
 
 func TestSelectManifestsMatchesEnglishName(t *testing.T) {
@@ -84,12 +84,12 @@ func TestSelectManifestsMatchesEnglishName(t *testing.T) {
 			Id:   "bbb",
 			Name: "i18n:plugin_name",
 			I18n: map[string]map[string]string{
-				"en_US": {"plugin_name": "Kill Process"},
+				"en_US": {"plugin_name": "Task Demo"},
 			},
 		},
 	}
 
-	selected, missing := selectManifests(manifests, []string{"Kill Process", "missing"})
+	selected, missing := selectManifests(manifests, []string{"Task Demo", "missing"})
 
 	require.Len(t, selected, 1)
 	assert.Equal(t, "bbb", selected[0].Id)
@@ -99,9 +99,12 @@ func TestSelectManifestsMatchesEnglishName(t *testing.T) {
 }
 
 func TestSkipUnreliableHealthQuery(t *testing.T) {
+	previous := healthQuerySkips
+	healthQuerySkips = []healthQuerySkip{{id: "sample-network", reason: "Network unavailable on CI runners"}}
+	t.Cleanup(func() { healthQuerySkips = previous })
 	manifest := plugin.StorePluginManifest{
-		Id:      "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10",
-		Name:    "IP Geolocation",
+		Id:      "SAMPLE-NETWORK",
+		Name:    "Region Demo",
 		Version: "1.0.1",
 		Runtime: plugin.PLUGIN_RUNTIME_SCRIPT,
 	}
@@ -154,7 +157,7 @@ func TestSkipUnsupportedOS(t *testing.T) {
 
 func TestFormatHealthResultLineIncludesInitAndQueryDuration(t *testing.T) {
 	line := formatHealthResultLine(healthResult{
-		Name:       "Unsplash",
+		Name:       "Gallery",
 		Version:    "0.0.1",
 		Runtime:    "PYTHON",
 		Status:     healthStatusPassed,
@@ -163,7 +166,7 @@ func TestFormatHealthResultLineIncludesInitAndQueryDuration(t *testing.T) {
 		hasInitMs:  true,
 		hasQueryMs: true,
 	})
-	assert.Equal(t, "[PASS] Unsplash 0.0.1 (PYTHON) 10ms@init 8ms@query", line)
+	assert.Equal(t, "[PASS] Gallery 0.0.1 (PYTHON) 10ms@init 8ms@query", line)
 }
 
 func TestWriteHealthReportRoundTrip(t *testing.T) {

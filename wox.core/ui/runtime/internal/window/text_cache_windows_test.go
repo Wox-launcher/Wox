@@ -258,7 +258,7 @@ func TestWindowsTerminalGridFrameCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(r.destroy)
-	line := "d-----        2026/12/9     18:06            Wox.Plugin.Timer"
+	line := "d-----        2026/12/9     18:06            Wox.Plugin.Draft"
 	style := TextStyle{Size: 13, Family: FontFamilyMonospace}
 	perGlyph, perRun := &DisplayList{}, &DisplayList{}
 	for row := 0; row < rows; row++ {

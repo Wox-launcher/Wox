@@ -15,8 +15,8 @@ import (
 func TestGetCacheFolderCreatesPluginDirectory(t *testing.T) {
 	initSingleFileTestLocation(t)
 
-	pluginID := "a8c4e2b1-6d3f-4a19-9e7c-2b5f0d8a1c63"
-	api := NewAPI(&Instance{Metadata: Metadata{Id: pluginID, Name: "Gif Search"}})
+	pluginID := "aaaaaaaa-0000-4000-8aaa-000000000007"
+	api := NewAPI(&Instance{Metadata: Metadata{Id: pluginID, Name: "Media Demo"}})
 	folder := api.GetCacheFolder(context.Background())
 
 	expected, err := util.GetLocation().GetPluginCacheDirectory(pluginID)

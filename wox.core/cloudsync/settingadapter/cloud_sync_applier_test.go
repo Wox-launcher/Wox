@@ -372,7 +372,7 @@ func TestRestorePluginSettingsEnforcesGuardsAndWritesOplogs(t *testing.T) {
 	applied, skippedLocal, skippedSandbox, err := applier.RestorePluginSettings(ctx, "test-plugin", map[string]string{
 		"localSecret":   "overwrite-attempt",
 		"AllowedFolder": "/tmp/hack",
-		"btc_addresses": "bc1q-restored",
+		"saved_folders": "restored-folder",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -382,21 +382,21 @@ func TestRestorePluginSettingsEnforcesGuardsAndWritesOplogs(t *testing.T) {
 	}
 
 	var stored database.PluginSetting
-	if err := db.Where("plugin_id = ? AND key = ?", "test-plugin", "btc_addresses").First(&stored).Error; err != nil {
+	if err := db.Where("plugin_id = ? AND key = ?", "test-plugin", "saved_folders").First(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.Value != "bc1q-restored" || stored.IsLocal {
+	if stored.Value != "restored-folder" || stored.IsLocal {
 		t.Fatalf("unexpected stored setting: %+v", stored)
 	}
 
 	var oplogs []database.Oplog
-	if err := db.Where("entity_type = ? AND entity_id = ? AND key = ?", cloudsync.EntityPluginSetting, "test-plugin", "btc_addresses").Find(&oplogs).Error; err != nil {
+	if err := db.Where("entity_type = ? AND entity_id = ? AND key = ?", cloudsync.EntityPluginSetting, "test-plugin", "saved_folders").Find(&oplogs).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(oplogs) != 1 || oplogs[0].Operation != cloudsync.OpUpsert || oplogs[0].Value != "bc1q-restored" {
+	if len(oplogs) != 1 || oplogs[0].Operation != cloudsync.OpUpsert || oplogs[0].Value != "restored-folder" {
 		t.Fatalf("expected fresh upsert oplog, got %+v", oplogs)
 	}
-	if len(notified) != 1 || notified[0] != "test-plugin:btc_addresses=bc1q-restored" {
+	if len(notified) != 1 || notified[0] != "test-plugin:saved_folders=restored-folder" {
 		t.Fatalf("unexpected setting notifications: %v", notified)
 	}
 }

@@ -558,12 +558,12 @@ func TestIsolatedPluginMemoryOwners(t *testing.T) {
 
 func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
 	sleepingIcon := icons.Get(icons.BrandWox)
-	runningIcon := common.NewWoxImageAbsolutePath(filepath.Join(t.TempDir(), "projects.png"))
+	runningIcon := common.NewWoxImageAbsolutePath(filepath.Join(t.TempDir(), "workspace.png"))
 	results := embeddedPluginResults(context.Background(), memoryDiagnostics{
 		embeddedPlugins: []memoryEmbeddedPluginDiagnostics{
 			{
-				id:                "iconify",
-				name:              "Iconify",
+				id:                "glyphs",
+				name:              "Glyphs",
 				icon:              sleepingIcon,
 				running:           false,
 				peakBytes:         57 << 20,
@@ -571,8 +571,8 @@ func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
 				sqliteRowsWritten: 590805,
 			},
 			{
-				id:             "projects",
-				name:           "Git Projects",
+				id:             "workspace",
+				name:           "Workspace Demo",
 				icon:           runningIcon,
 				running:        true,
 				memoryBytes:    6 << 20,
@@ -584,13 +584,13 @@ func TestEmbeddedPluginResultsReportRunningAndSleepingWasm(t *testing.T) {
 	if len(results) != 2 {
 		t.Fatalf("embeddedPluginResults = %d, want 2", len(results))
 	}
-	if results[0].Id != "memory.wasm.iconify" || results[0].Score != 57<<20 {
+	if results[0].Id != "memory.wasm.glyphs" || results[0].Score != 57<<20 {
 		t.Fatalf("first result = %+v", results[0])
 	}
 	if !strings.Contains(results[0].SubTitle, "590805") {
 		t.Fatalf("sleeping wasm subtitle missing SQLite rows: %q", results[0].SubTitle)
 	}
-	if results[1].Id != "memory.wasm.projects" || !strings.Contains(results[1].SubTitle, "6.0 MB") {
+	if results[1].Id != "memory.wasm.workspace" || !strings.Contains(results[1].SubTitle, "6.0 MB") {
 		t.Fatalf("running wasm result = %+v", results[1])
 	}
 	if results[0].Icon != sleepingIcon || results[1].Icon != runningIcon {

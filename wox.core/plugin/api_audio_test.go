@@ -122,11 +122,11 @@ func TestAudioMediaLifecycleExclusiveAndControl(t *testing.T) {
 	defer audio.SetBackendForTest(backend)()
 
 	ctx := context.Background()
-	inst1 := sandboxedInstance("radio-1", nil, PluginCapabilityAudio)
+	inst1 := sandboxedInstance("sound-1", nil, PluginCapabilityAudio)
 	inst1.PluginDirectory = tmpDir
 	api1 := NewAPI(inst1)
 
-	inst2 := sandboxedInstance("radio-2", nil, PluginCapabilityAudio)
+	inst2 := sandboxedInstance("sound-2", nil, PluginCapabilityAudio)
 	inst2.PluginDirectory = tmpDir
 	api2 := NewAPI(inst2)
 
@@ -136,7 +136,7 @@ func TestAudioMediaLifecycleExclusiveAndControl(t *testing.T) {
 		Kind: AudioKindMedia,
 		Path: "sounds/track.mp3",
 		Metadata: &AudioMetadata{
-			Title:   "Radio One",
+			Title:   "Sound One",
 			Artist:  "FM 101",
 			CanNext: true,
 		},
@@ -151,7 +151,7 @@ func TestAudioMediaLifecycleExclusiveAndControl(t *testing.T) {
 
 	active := GetActiveMediaAudio(ctx)
 	require.NotNil(t, active)
-	assert.Equal(t, "Radio One", active.Metadata.Title)
+	assert.Equal(t, "Sound One", active.Metadata.Title)
 	assert.Equal(t, audio.StatePlaying, active.State)
 
 	// External pause + next command via mediaplayer bridge
@@ -169,11 +169,11 @@ func TestAudioMediaLifecycleExclusiveAndControl(t *testing.T) {
 		Kind: AudioKindMedia,
 		Path: "sounds/track.mp3",
 		Metadata: &AudioMetadata{
-			Title: "Radio Two",
+			Title: "Sound Two",
 		},
 	})
 	require.True(t, res2.Success, res2.ErrMsg)
-	assert.Equal(t, "Radio Two", GetActiveMediaAudio(ctx).Metadata.Title)
+	assert.Equal(t, "Sound Two", GetActiveMediaAudio(ctx).Metadata.Title)
 	assert.True(t, backend.handles[0].stopped)
 
 	// Unloading plugin stops its active media session
@@ -203,10 +203,10 @@ func TestAudioChecksNetworkAndOwnsArtwork(t *testing.T) {
 	inst.PluginDirectory = t.TempDir()
 	api := NewAPI(inst)
 	ctx := t.Context()
-	denied := api.PlayAudio(ctx, PlayAudioOption{URL: "https://radio.example/stream"})
+	denied := api.PlayAudio(ctx, PlayAudioOption{URL: "https://sound.example/stream"})
 	require.Contains(t, denied.ErrMsg, "permission denied")
 	network.Default.SetOffline(true)
-	offline := api.PlayAudio(ctx, PlayAudioOption{URL: "https://radio.example/stream"})
+	offline := api.PlayAudio(ctx, PlayAudioOption{URL: "https://sound.example/stream"})
 	network.Default.SetOffline(false)
 	require.Contains(t, offline.ErrMsg, network.ErrOffline.Error())
 
@@ -246,7 +246,7 @@ func TestAudioAmbientConcurrentLifecycleAndIsolation(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "sounds"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "rain.mp3"), []byte("ID3"), 0o644))
 	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "fire.mp3"), []byte("ID3"), 0o644))
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "radio.mp3"), []byte("ID3"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "sounds", "sound.mp3"), []byte("ID3"), 0o644))
 
 	backend := &fakeAudioBackend{}
 	defer audio.SetBackendForTest(backend)()
@@ -278,13 +278,13 @@ func TestAudioAmbientConcurrentLifecycleAndIsolation(t *testing.T) {
 	mediaAPI := NewAPI(mediaInst)
 	defer stopPluginAudio(mediaInst.Metadata.Id)
 
-	med := mediaAPI.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindMedia, Path: "sounds/radio.mp3", Metadata: &AudioMetadata{Title: "Radio"}})
+	med := mediaAPI.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindMedia, Path: "sounds/sound.mp3", Metadata: &AudioMetadata{Title: "Sound"}})
 	require.True(t, med.Success, med.ErrMsg)
 	assert.Equal(t, 0.0, backend.mediaStarts[2].CrossfadeSeconds)
 	assert.False(t, backend.handles[0].stopped)
 	assert.False(t, backend.handles[1].stopped)
 	require.NotNil(t, GetActiveMediaAudio(ctx))
-	assert.Equal(t, "Radio", GetActiveMediaAudio(ctx).Metadata.Title)
+	assert.Equal(t, "Sound", GetActiveMediaAudio(ctx).Metadata.Title)
 
 	amb3 := api.PlayAudio(ctx, PlayAudioOption{Kind: AudioKindAmbient, Path: "sounds/rain.mp3", Loop: true})
 	require.True(t, amb3.Success, amb3.ErrMsg)

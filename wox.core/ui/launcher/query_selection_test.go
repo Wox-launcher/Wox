@@ -25,7 +25,7 @@ func newQuerySelectionTestApp(t *testing.T) *App {
 // TestManualSelectionSurvivesLaterQuerySnapshots reproduces navigation while a query is still publishing results.
 func TestManualSelectionSurvivesLaterQuerySnapshots(t *testing.T) {
 	a := newQuerySelectionTestApp(t)
-	a.setQuery(newInputQuery("radio "))
+	a.setQuery(newInputQuery("sound "))
 	queryID := a.querySession.query.QueryID
 	first := queryResult{ID: "next"}
 	station := queryResult{ID: "station:selected"}
@@ -39,7 +39,7 @@ func TestManualSelectionSurvivesLaterQuerySnapshots(t *testing.T) {
 	if a.resultList.selected != 2 || a.resultList.pendingSelection != nil {
 		t.Fatalf("final batch selected row %d with pending selection %+v", a.resultList.selected, a.resultList.pendingSelection)
 	}
-	a.setQuery(newInputQuery("radio different"))
+	a.setQuery(newInputQuery("sound different"))
 	a.applyResults(a.querySession.query.QueryID, []queryResult{first, station}, nil, nil, nil, 0, true)
 	if a.resultList.selected != 0 {
 		t.Fatalf("new query selected row %d, want first result", a.resultList.selected)

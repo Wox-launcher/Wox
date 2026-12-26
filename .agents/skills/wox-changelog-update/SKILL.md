@@ -70,8 +70,8 @@ Update `CHANGELOG.md` and `CHANGELOG.zh_CN.md` from the latest released version 
   ```markdown
   - Store
     - Plugin
-      - [Color Picker](https://github.com/author/wox-plugin-color) Wox plugin to pick colors [@author](https://github.com/author)
-      - [Strava](https://github.com/author/wox-plugin-strava) A plugin to interact with Strava workouts [@author](https://github.com/author)
+      - [Palette Demo](https://github.com/author/palette-demo) Save colors in a palette [@author](https://github.com/author)
+      - [Activity Demo](https://github.com/author/activity-demo) Browse recent workouts [@author](https://github.com/author)
     - Theme
       - [Wox Dracula](https://github.com/author/wox-theme-dracula) Wox theme inspired by the Dracula color scheme [@author](https://github.com/author)
   ```

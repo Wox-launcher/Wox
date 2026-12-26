@@ -101,15 +101,15 @@ func TestAttentionActionMarksItemRead(t *testing.T) {
 	}
 
 	_, err = manager.Push(ctx, plugin.AttentionPluginSource{
-		PluginID:    "github",
+		PluginID:    "tracker",
 		DefaultIcon: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>`),
 	}, plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 		Action: &plugin.AttentionAction{
 			Type:  plugin.AttentionActionTypeChangeQuery,
-			Query: "gh notifications",
+			Query: "tr notifications",
 		},
 	})
 	if err != nil {
@@ -140,7 +140,7 @@ func TestAttentionActionMarksItemRead(t *testing.T) {
 	if len(items.Unread) != 0 || len(items.Read) != 1 {
 		t.Fatalf("expected action to mark item read, got unread=%d read=%d", len(items.Unread), len(items.Read))
 	}
-	if api.changedQuery != "gh notifications" {
+	if api.changedQuery != "tr notifications" {
 		t.Fatalf("expected action to change query, got %q", api.changedQuery)
 	}
 }
@@ -150,14 +150,14 @@ func TestAttentionActionMarksItemUnread(t *testing.T) {
 	manager := newSystemAttentionTestManager(t)
 
 	item, err := manager.Push(ctx, plugin.AttentionPluginSource{
-		PluginID:    "github",
+		PluginID:    "tracker",
 		DefaultIcon: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>`),
 	}, plugin.PushAttentionRequest{
 		Key:   "notifications",
 		Title: "1 unread notification",
 		Action: &plugin.AttentionAction{
 			Type:  plugin.AttentionActionTypeChangeQuery,
-			Query: "gh notifications",
+			Query: "tr notifications",
 		},
 	})
 	if err != nil {

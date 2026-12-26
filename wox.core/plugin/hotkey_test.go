@@ -161,16 +161,16 @@ func TestGlobalHotkeyTableIdentity(t *testing.T) {
 		Key: "actions", Title: "Actions", HotkeyDisabledField: "disabled",
 		Columns: []definition.PluginSettingValueTableColumn{{Key: "key", Label: "Shortcut", Type: definition.PluginSettingValueTableColumnTypeHotkey, Scope: definition.HotkeyScopeGlobal}},
 	}
-	a := NewAPI(&Instance{Plugin: p, Metadata: Metadata{Name: "Dictation", SettingDefinitions: []definition.PluginSettingDefinitionItem{{Value: &definition.PluginSettingValueHotkey{Key: "legacy"}}, {Value: table}}}}).(*APIImpl)
+	a := NewAPI(&Instance{Plugin: p, Metadata: Metadata{Name: "Input Demo", SettingDefinitions: []definition.PluginSettingDefinitionItem{{Value: &definition.PluginSettingValueHotkey{Key: "legacy"}}, {Value: table}}}}).(*APIImpl)
 	bindings, err := a.collectHotkeys(t.Context(), nil)
 	if err != nil || len(bindings) != 1 || bindings[0].event.ItemID != "a" || bindings[0].event.ColumnKey != "key" {
 		t.Fatalf("bindings=%+v err=%v", bindings, err)
 	}
-	if got := bindings[0].description; got != "Dictation — Transcribe" {
+	if got := bindings[0].description; got != "Input Demo — Transcribe" {
 		t.Fatalf("named row description = %q", got)
 	}
 	bindings, err = a.collectHotkeys(t.Context(), map[string]string{"actions": `[{"id":"a","key":"alt+o"}]`})
-	if err != nil || len(bindings) != 1 || bindings[0].description != "Dictation — Actions — Shortcut" {
+	if err != nil || len(bindings) != 1 || bindings[0].description != "Input Demo — Actions — Shortcut" {
 		t.Fatalf("unnamed row bindings=%+v err=%v", bindings, err)
 	}
 	for _, raw := range []string{`[{"key":"ctrl+d"}]`, `[{"id":"a","key":"ctrl+d"},{"id":"a","key":"ctrl+e"}]`, `[{"id":"a","key":42}]`} {
@@ -188,7 +188,7 @@ func TestGlobalHotkeyTableIdentity(t *testing.T) {
 func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
 	first := &definition.PluginSettingValueHotkey{Key: "first", Label: "Record", Scope: definition.HotkeyScopeGlobal}
 	p := &hotkeySettingsPlugin{values: map[string]string{"first": "hold:right_alt", "second": "ctrl+f10"}}
-	instance := &Instance{Plugin: p, Metadata: Metadata{Id: "two-hotkeys", Name: "Dictation", SettingDefinitions: []definition.PluginSettingDefinitionItem{
+	instance := &Instance{Plugin: p, Metadata: Metadata{Id: "two-hotkeys", Name: "Input Demo", SettingDefinitions: []definition.PluginSettingDefinitionItem{
 		{Value: first},
 		{Value: &definition.PluginSettingValueHotkey{Key: "second", Scope: definition.HotkeyScopeGlobal}},
 	}}}
@@ -214,7 +214,7 @@ func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := entries[0]
-	if held.Description != "Dictation — Record" {
+	if held.Description != "Input Demo — Record" {
 		t.Fatalf("initial description = %q", held.Description)
 	}
 	held.OnHoldTransition(utilhotkey.HoldTransition{Started: true})
@@ -223,7 +223,7 @@ func TestHotkeyChangeKeepsUnchangedBinding(t *testing.T) {
 	if err := a.applyHotkeys(t.Context(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if entries[0].ID != held.ID || entries[0].Description != "Dictation — Start recording" {
+	if entries[0].ID != held.ID || entries[0].Description != "Input Demo — Start recording" {
 		t.Fatalf("renamed entry = %+v", entries[0])
 	}
 	if err := a.applyHotkeys(t.Context(), map[string]string{"second": "ctrl+f11"}, nil); err != nil {

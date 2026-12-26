@@ -83,7 +83,7 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	s1.db = db
 	s1.now = func() time.Time { return now }
 
-	_, err := s1.Create("timer-plugin", CreateAlarmOption{
+	_, err := s1.Create("alarm-demo", CreateAlarmOption{
 		Name:       "timer:1",
 		WhenUnixMs: now.Add(5 * time.Second).UnixMilli(),
 		Data:       "tea",
@@ -91,7 +91,7 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	require.NoError(t, err)
 
 	var persisted database.PluginAlarm
-	require.NoError(t, db.Where("plugin_id = ? AND name = ?", "timer-plugin", "timer:1").First(&persisted).Error)
+	require.NoError(t, db.Where("plugin_id = ? AND name = ?", "alarm-demo", "timer:1").First(&persisted).Error)
 	assert.Equal(t, "tea", persisted.Data)
 
 	// Simulate Wox restart: new manager + new scheduler loads persisted alarm and wakes sleeping plugin.
@@ -108,15 +108,15 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 
 	inst := &Instance{
 		Metadata: Metadata{
-			Id:      "timer-plugin",
-			Name:    common.I18nString("Timer"),
+			Id:      "alarm-demo",
+			Name:    common.I18nString("Alarm Demo"),
 			Runtime: string(PLUGIN_RUNTIME_WASM),
 			Permissions: &MetadataPermissions{
 				Capabilities: []PluginCapability{PluginCapabilityAlarm},
 			},
 		},
-		Host:    &dedicatedHost{ProcessPool: pool, id: "timer-plugin"},
-		process: newProcessLifecycleWithDB("timer-plugin", db),
+		Host:    &dedicatedHost{ProcessPool: pool, id: "alarm-demo"},
+		process: newProcessLifecycleWithDB("alarm-demo", db),
 	}
 	inst.API = NewAPI(inst)
 
@@ -133,10 +133,10 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 	s2.fireDueAlarms(ctx)
 	_, runnable := s2.nextRunnableDeadline()
 	require.False(t, runnable)
-	_, pending, err := s2.Get("timer-plugin", "timer:1")
+	_, pending, err := s2.Get("alarm-demo", "timer:1")
 	require.NoError(t, err)
 	require.True(t, pending)
-	require.NoError(t, db.Where("plugin_id = ? AND name = ?", "timer-plugin", "timer:1").First(&persisted).Error)
+	require.NoError(t, db.Where("plugin_id = ? AND name = ?", "alarm-demo", "timer:1").First(&persisted).Error)
 	m.lifecycle.resumeProcessWakeups(inst.process)
 
 	select {
@@ -150,7 +150,7 @@ func TestAlarmPersistenceRestartWakesOnDemandPlugin(t *testing.T) {
 
 	// One-shot alarm is deleted from DB once dispatched.
 	var count int64
-	require.NoError(t, db.Model(&database.PluginAlarm{}).Where("plugin_id = ?", "timer-plugin").Count(&count).Error)
+	require.NoError(t, db.Model(&database.PluginAlarm{}).Where("plugin_id = ?", "alarm-demo").Count(&count).Error)
 	assert.Equal(t, int64(0), count)
 	require.Eventually(t, func() bool { return s2.dispatching.Len() == 0 }, time.Second, time.Millisecond)
 }
@@ -248,9 +248,9 @@ func TestAlarmOverlappingDispatchKeepsHostAlive(t *testing.T) {
 	pool := NewProcessPoolWithoutStandby(func() Host { return &lifecycleTestHost{implementation: implementation} })
 	defer pool.Stop(ctx)
 	inst := &Instance{
-		Metadata: Metadata{Id: "timer-plugin", Name: "Timer", Runtime: string(PLUGIN_RUNTIME_WASM)},
-		Host:     &dedicatedHost{ProcessPool: pool, id: "timer-plugin"},
-		process:  newProcessLifecycleWithDB("timer-plugin", db),
+		Metadata: Metadata{Id: "alarm-demo", Name: "Alarm Demo", Runtime: string(PLUGIN_RUNTIME_WASM)},
+		Host:     &dedicatedHost{ProcessPool: pool, id: "alarm-demo"},
+		process:  newProcessLifecycleWithDB("alarm-demo", db),
 	}
 	inst.API = NewAPI(inst)
 	m.lifecycle.appendPluginInstance(inst)
@@ -260,12 +260,12 @@ func TestAlarmOverlappingDispatchKeepsHostAlive(t *testing.T) {
 	now := time.Now()
 	s.now = func() time.Time { return now }
 	for _, name := range []string{"still-running", "short"} {
-		_, err := s.Create("timer-plugin", CreateAlarmOption{Name: name, WhenUnixMs: now.Add(time.Minute).UnixMilli()})
+		_, err := s.Create("alarm-demo", CreateAlarmOption{Name: name, WhenUnixMs: now.Add(time.Minute).UnixMilli()})
 		require.NoError(t, err)
 	}
 	now = now.Add(2 * time.Minute)
 	dispatch := func(name string) {
-		a, _ := s.alarms.Load(alarmMapKey("timer-plugin", name))
+		a, _ := s.alarms.Load(alarmMapKey("alarm-demo", name))
 		s.dispatchAlarm(ctx, &m.lifecycle, inst, a)
 	}
 	done := make(chan struct{})
@@ -293,9 +293,9 @@ func TestAlarmRetryAfterFailedWake(t *testing.T) {
 	pool := NewProcessPoolWithoutStandby(func() Host { return &lifecycleTestHost{implementation: implementation} })
 	defer pool.Stop(ctx)
 	inst := &Instance{
-		Metadata: Metadata{Id: "timer", Name: "Timer", Runtime: string(PLUGIN_RUNTIME_WASM)},
-		Host:     &dedicatedHost{ProcessPool: pool, id: "timer"},
-		process:  newProcessLifecycleWithDB("timer", db),
+		Metadata: Metadata{Id: "alarm-demo", Name: "Alarm Demo", Runtime: string(PLUGIN_RUNTIME_WASM)},
+		Host:     &dedicatedHost{ProcessPool: pool, id: "alarm-demo"},
+		process:  newProcessLifecycleWithDB("alarm-demo", db),
 	}
 	inst.API = NewAPI(inst)
 	require.True(t, m.lifecycle.appendPluginInstance(inst))
@@ -303,10 +303,10 @@ func TestAlarmRetryAfterFailedWake(t *testing.T) {
 	s.db, s.lifecycle = db, &m.lifecycle
 	now := time.Now()
 	s.now = func() time.Time { return now }
-	original, err := s.Create("timer", CreateAlarmOption{Name: "tea", DelayMs: 5000})
+	original, err := s.Create("alarm-demo", CreateAlarmOption{Name: "tea", DelayMs: 5000})
 	require.NoError(t, err)
 	now = now.Add(6 * time.Second)
-	key := alarmMapKey("timer", "tea")
+	key := alarmMapKey("alarm-demo", "tea")
 	entry, _ := s.alarms.Load(key)
 	s.dispatchAlarm(ctx, &m.lifecycle, inst, entry)
 	var stored database.PluginAlarm
@@ -315,9 +315,9 @@ func TestAlarmRetryAfterFailedWake(t *testing.T) {
 	retry, ok := s.nextRunnableDeadline()
 	require.True(t, ok)
 	require.Equal(t, now.Add(time.Minute).UnixMilli(), retry)
-	wakeups := map[string][]ProcessWakeup{"timer": nil}
+	wakeups := map[string][]ProcessWakeup{"alarm-demo": nil}
 	s.appendProcessWakeups(wakeups)
-	require.Equal(t, []ProcessWakeup{{Kind: ProcessWakeupAlarm, Name: "tea", At: time.UnixMilli(retry)}}, wakeups["timer"])
+	require.Equal(t, []ProcessWakeup{{Kind: ProcessWakeupAlarm, Name: "tea", At: time.UnixMilli(retry)}}, wakeups["alarm-demo"])
 
 	var fired []PluginAlarm
 	implementation = alarmTestPlugin{onAlarm: func(_ context.Context, a PluginAlarm) error {
@@ -331,5 +331,5 @@ func TestAlarmRetryAfterFailedWake(t *testing.T) {
 	require.Len(t, fired, 1)
 	require.True(t, fired[0].Missed)
 	require.Equal(t, original.ScheduledAt, fired[0].ScheduledAt)
-	require.Empty(t, s.List("timer"))
+	require.Empty(t, s.List("alarm-demo"))
 }

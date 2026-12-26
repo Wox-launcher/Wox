@@ -49,12 +49,12 @@ func TestBuildPrivacySettingsPageAggregatesGrantsAndUnsandboxedPlugins(t *testin
 	installed := []pluginSettingsPlugin{
 		{ID: "sys-app", Name: "Apps", Runtime: "Go", IsSystem: true},
 		{
-			ID: "rss", Name: "RSS Reader", Runtime: "WASM",
+			ID: "rss", Name: "Feed Demo", Runtime: "WASM",
 			GrantedNetworkHosts: []string{"news.example.org", "blog.example.com"},
 		},
 		{
-			ID: "obsidian", Name: "Obsidian", Runtime: "WASM",
-			GrantedFilesystemPaths:      []string{"/tmp/obsidian.json"},
+			ID: "notebook", Name: "Notebook", Runtime: "WASM",
+			GrantedFilesystemPaths:      []string{"/tmp/notebook.json"},
 			GrantedFilesystemWritePaths: []string{"/tmp/vault"},
 		},
 	}
@@ -89,7 +89,7 @@ func TestBuildPrivacySettingsPageAggregatesGrantsAndUnsandboxedPlugins(t *testin
 	fields := page.(woxwidget.Container).Child.(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps).Content.(woxwidget.Container).Child.(woxwidget.Flex)
 	require.Len(t, fields.Children, 6)
 
-	// Verify RSS Reader's 2 network hosts are grouped into 1 plugin block with a per-plugin Revoke all button.
+	// Verify Feed Demo's 2 network hosts are grouped into 1 plugin block with a per-plugin Revoke all button.
 	permSection := fields.Children[4].(woxwidget.Container).Child.(woxwidget.Flex)
 	lists := permSection.Children[1].(woxwidget.Flex)
 	require.Len(t, lists.Children, 2)
@@ -100,13 +100,13 @@ func TestBuildPrivacySettingsPageAggregatesGrantsAndUnsandboxedPlugins(t *testin
 	rssEntries := rssBlock.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
 	require.Len(t, rssEntries, 2)
 
-	// Verify Obsidian's read & write paths are grouped into 1 filesystem plugin block with 2 entries.
+	// Verify Notebook's read & write paths are grouped into 1 filesystem plugin block with 2 entries.
 	fsCard := lists.Children[1].(woxwidget.Flex).Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
 	require.Len(t, fsCard.Children, 1)
-	obsidianBlock := fsCard.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
-	require.Len(t, obsidianBlock.Children[0].(woxwidget.Flex).Children, 2)
-	obsidianEntries := obsidianBlock.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
-	require.Len(t, obsidianEntries, 2)
+	notebookBlock := fsCard.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	require.Len(t, notebookBlock.Children[0].(woxwidget.Flex).Children, 2)
+	notebookEntries := notebookBlock.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
+	require.Len(t, notebookEntries, 2)
 
 	// Verify all 6 unsandboxed plugins are listed directly without collapsing.
 	unsandboxedSection := fields.Children[5].(woxwidget.Container).Child.(woxwidget.Flex)
@@ -169,7 +169,7 @@ func TestPrivacyRevokeAllIncludesHiddenHosts(t *testing.T) {
 	}
 	snap := settingsSnapshot{palette: settingsPalette(), plugins: pluginSettingsSnapshot{
 		InstalledPlugins: []pluginSettingsPlugin{{
-			ID: "rss", Name: "RSS Reader", Runtime: "WASM",
+			ID: "rss", Name: "Feed Demo", Runtime: "WASM",
 			GrantedNetworkHosts: []string{"d.example", "a.example", "c.example", "b.example"},
 		}},
 	}}

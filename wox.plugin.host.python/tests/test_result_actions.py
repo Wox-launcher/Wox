@@ -449,9 +449,9 @@ class ResultActionsTest(unittest.IsolatedAsyncioTestCase):
             "a",
             "home",
             ResultId="mru-row",
-            Request=json.dumps({"IdentityKey": "stock:aapl", "Title": "Apple", "Data": {"code": "AAPL"}}),
+            Request=json.dumps({"IdentityKey": "meter:west", "Title": "West", "Data": {"code": "WEST"}}),
         )
         self.assertEqual(restored["Id"], "mru-row")
-        self.assertEqual(restored["Title"], "Restored:stock:aapl:Apple")
+        self.assertEqual(restored["Title"], "Restored:meter:west:West")
         await self.call("action", "a", "home", ResultId="mru-row", ActionId="open")
-        self.assertEqual(self.calls, ["exec:AAPL"])
+        self.assertEqual(self.calls, ["exec:WEST"])

@@ -180,7 +180,7 @@ For a `charts` snapshot, set `Title` to the label on the left. Optionally set `T
 
 ```json
 {
-  "InstanceId": "my-stock",
+  "InstanceId": "my-meter",
   "Title": "AAPL",
   "TitleIcon": "relative:images/apple.png",
   "TitleAccessory": [{"Text":"$341.43"}, {"Text":"-3.08%", "Tone":"negative"}],

@@ -130,7 +130,7 @@ func TestPluginSettingsFormDefinitionsUseInlineLayoutForTableOnlyPlugins(t *test
 
 func TestPluginSettingsFormDefinitionsKeepInlineTablesWithProcessControls(t *testing.T) {
 	definitions := pluginSettingsFormDefinitions(pluginSettingsPlugin{
-		SettingDefinitions: []formDefinition{{Type: "table", Value: formDefinitionValue{Key: "stocks"}}},
+		SettingDefinitions: []formDefinition{{Type: "table", Value: formDefinitionValue{Key: "meters"}}},
 		Process:            &woxplugin.ProcessSnapshot{Mode: woxplugin.LifecycleOnDemand},
 	})
 

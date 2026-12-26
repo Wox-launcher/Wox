@@ -59,7 +59,7 @@ type healthQuerySkip struct {
 
 var healthQuerySkips = []healthQuerySkip{
 	{
-		// IP Geolocation sequentially hits public-IP and ip-api.com endpoints.
+		// The legacy query probes two public geolocation endpoints in sequence.
 		// GitHub runners hang those lookups; urllib timeouts do not fire,
 		// so the script is SIGKILLed after 30s on every retry.
 		id:     "8b8a1b35-3d9e-4d7d-9f2e-3b1d0b7f9e10",

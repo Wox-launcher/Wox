@@ -11,12 +11,12 @@ func TestScriptInterpreterRuntime(t *testing.T) {
 		in   string
 		want Runtime
 	}{
-		{name: "python file", in: "Wox.Plugin.Script.Timestamp.py", want: PLUGIN_RUNTIME_PYTHON},
-		{name: "python gist url", in: "https://gist.githubusercontent.com/qianlifeng/31363d95905325e9969d93d999e94b07/raw/Wox.Plugin.Script.Timestamp.py", want: PLUGIN_RUNTIME_PYTHON},
+		{name: "python file", in: "Wox.Plugin.Script.Sample.py", want: PLUGIN_RUNTIME_PYTHON},
+		{name: "python gist url", in: "https://gist.githubusercontent.com/example-owner/abcdef/raw/Wox.Plugin.Script.Sample.py", want: PLUGIN_RUNTIME_PYTHON},
 		{name: "nodejs file", in: "Wox.Plugin.Script.Demo.js", want: PLUGIN_RUNTIME_NODEJS},
 		{name: "nodejs url with query", in: "https://example.com/plugin.js?token=1", want: PLUGIN_RUNTIME_NODEJS},
-		{name: "windows path", in: `C:\Users\me\.wox\plugins\scripts\Wox.Plugin.Script.Timestamp.py`, want: PLUGIN_RUNTIME_PYTHON},
-		{name: "extensionless gist", in: "https://gist.githubusercontent.com/qianlifeng/82a2f748177ce47a900b4c4da3abfd28/raw/Wox.Plugin.Script.UUID", want: ""},
+		{name: "windows path", in: `C:\Users\me\.wox\plugins\scripts\Wox.Plugin.Script.Sample.py`, want: PLUGIN_RUNTIME_PYTHON},
+		{name: "extensionless gist", in: "https://gist.githubusercontent.com/example-owner/abcdef/raw/Wox.Plugin.Script.Mock", want: ""},
 		{name: "empty", in: "", want: ""},
 	}
 
@@ -45,7 +45,7 @@ func TestEnsureScriptInterpreterReady(t *testing.T) {
 		},
 	}
 
-	err := EnsureScriptInterpreterReady(ctx, "https://example.com/Wox.Plugin.Script.Timestamp.py")
+	err := EnsureScriptInterpreterReady(ctx, "https://example.com/Wox.Plugin.Script.Sample.py")
 	if err == nil {
 		t.Fatal("expected unsupported Python to block install")
 	}
@@ -53,7 +53,7 @@ func TestEnsureScriptInterpreterReady(t *testing.T) {
 		t.Fatalf("error = %q", err)
 	}
 
-	if err := EnsureScriptInterpreterReady(ctx, "https://example.com/Wox.Plugin.Script.UUID"); err != nil {
+	if err := EnsureScriptInterpreterReady(ctx, "https://example.com/Wox.Plugin.Script.Mock"); err != nil {
 		t.Fatalf("extensionless script should skip interpreter check, got %v", err)
 	}
 

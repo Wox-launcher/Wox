@@ -24,7 +24,7 @@ func TestPluginHotkeysCannotReplaceOtherOwners(t *testing.T) {
 func TestShutdownKeepsHotkeyGroupUntilFinalUnregister(t *testing.T) {
 	service := NewService(Callbacks{})
 	main := Entry{Source: SourceMain, ID: "main", CombineKey: "alt+space", OnPress: func() {}}
-	plugin := Entry{Source: SourcePlugin, Owner: "dictation", ID: "action", CombineKey: "alt+o", OnPress: func() {}}
+	plugin := Entry{Source: SourcePlugin, Owner: "recorder", ID: "action", CombineKey: "alt+o", OnPress: func() {}}
 	service.collector.restore([]Entry{main, plugin})
 	service.registered = []Entry{main, plugin}
 	group := &utilhotkey.Group{}

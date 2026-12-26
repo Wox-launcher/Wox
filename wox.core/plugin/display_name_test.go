@@ -12,7 +12,7 @@ func TestResolvePluginDisplayNameEmptyID(t *testing.T) {
 }
 
 func TestResolvePluginDisplayNameUnknownID(t *testing.T) {
-	id := "ea521bb8-4414-44be-bf42-4b2851ae32ad"
+	id := "aaaaaaaa-0000-4000-8aaa-000000000001"
 	if got := ResolvePluginDisplayName(context.Background(), id); got != id {
 		t.Fatalf("unknown id = %q, want %q", got, id)
 	}
@@ -22,7 +22,7 @@ func TestResolvePluginDisplayNameUsesInstalledInstance(t *testing.T) {
 	id := "cloud-sync-progress-name-test"
 	manager := GetPluginManager()
 	if !manager.lifecycle.appendPluginInstance(&Instance{
-		Metadata: Metadata{Id: id, Name: "DeepL"},
+		Metadata: Metadata{Id: id, Name: "Gloss"},
 	}) {
 		t.Fatal("failed to register test plugin instance")
 	}
@@ -32,7 +32,7 @@ func TestResolvePluginDisplayNameUsesInstalledInstance(t *testing.T) {
 		})
 	})
 
-	if got := ResolvePluginDisplayName(context.Background(), id); got != "DeepL" {
-		t.Fatalf("installed name = %q, want DeepL", got)
+	if got := ResolvePluginDisplayName(context.Background(), id); got != "Gloss" {
+		t.Fatalf("installed name = %q, want Gloss", got)
 	}
 }

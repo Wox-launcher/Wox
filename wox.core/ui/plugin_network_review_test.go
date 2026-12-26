@@ -15,7 +15,7 @@ func TestNetworkPermissionReviewDialogDefaultsCheckedAndSubmits(t *testing.T) {
 	tr := func(key string) string { return strings.TrimPrefix(key, "ui_") }
 	req := plugin.NetworkPermissionReviewRequest{
 		PluginID: "rss",
-		Name:     "RSS Reader",
+		Name:     "Feed Demo",
 		Reason:   "Fetch subscribed RSS feeds",
 		Icon:     icons.Get(icons.SettingsPlugins),
 		Hosts:    []string{"blog.example.com", "news.example.org"},

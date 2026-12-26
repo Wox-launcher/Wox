@@ -1456,10 +1456,10 @@ func TestWidgetChartCacheReusedWhileVisibleAndClearedOnHide(t *testing.T) {
 	}
 	fixture := &multiTemplateWidgetFixture{
 		layout: widgetmodel.Layout{Enabled: true, Instances: []widgetmodel.Instance{
-			{Id: "chart-1", PluginId: "stocks", WidgetId: "stock-chart", Width: 12, Snapshot: snapshot},
+			{Id: "chart-1", PluginId: "meters", WidgetId: "meter-chart", Width: 12, Snapshot: snapshot},
 		}},
 		catalog: []plugin.WidgetCandidate{
-			{PluginId: "stocks", Declaration: widgetmodel.Declaration{Id: "stock-chart", Name: "Stock", Template: widgetmodel.Charts}},
+			{PluginId: "meters", Declaration: widgetmodel.Declaration{Id: "meter-chart", Name: "Meter", Template: widgetmodel.Charts}},
 		},
 	}
 	app := New(false, widgetPreviewTestServices{widgets: fixture})
@@ -1503,26 +1503,26 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 		InstanceId:    "procs",
 		CardActionIds: []string{"open-processes"},
 		Items: []widgetmodel.Item{
-			{Id: "local", Title: "LocalSend", ActionIds: []string{"settings-local", "stop-local"}},
-			{Id: "github", Title: "GitHub", ActionIds: []string{"settings-github", "stop-github"}},
-			{Id: "weather", Title: "Weather", ActionIds: []string{"settings-weather"}},
+			{Id: "local", Title: "Relaydemo", ActionIds: []string{"settings-local", "stop-local"}},
+			{Id: "tracker", Title: "Tracker", ActionIds: []string{"settings-tracker", "stop-tracker"}},
+			{Id: "climate", Title: "Climate", ActionIds: []string{"settings-climate"}},
 			{Id: "page2", Title: "Page 2 Item", ActionIds: []string{"settings-page2"}},
 		},
 		Actions: []widgetmodel.Action{
 			{Id: "open-processes", Title: "Open processes"},
-			{Id: "settings-local", Title: "LocalSend settings"},
-			{Id: "stop-local", Title: "Stop LocalSend"},
-			{Id: "settings-github", Title: "GitHub settings"},
-			{Id: "stop-github", Title: "Stop GitHub"},
-			{Id: "settings-weather", Title: "Weather settings"},
+			{Id: "settings-local", Title: "Relaydemo settings"},
+			{Id: "stop-local", Title: "Stop Relaydemo"},
+			{Id: "settings-tracker", Title: "Tracker settings"},
+			{Id: "stop-tracker", Title: "Stop Tracker"},
+			{Id: "settings-climate", Title: "Climate settings"},
 			{Id: "settings-page2", Title: "Page 2 settings"},
 		},
 	}
-	weatherSnap := &widgetmodel.Snapshot{
-		InstanceId:    "weather",
-		CardActionIds: []string{"open-weather"},
+	climateSnap := &widgetmodel.Snapshot{
+		InstanceId:    "climate",
+		CardActionIds: []string{"open-climate"},
 		Stats:         []widgetmodel.Metric{{Id: "soochow", Value: "11°C", Label: "Soochow"}},
-		Actions:       []widgetmodel.Action{{Id: "open-weather", Title: "Open weather"}},
+		Actions:       []widgetmodel.Action{{Id: "open-climate", Title: "Open climate"}},
 	}
 	fixture := &recordingWidgetFixture{
 		multiTemplateWidgetFixture: multiTemplateWidgetFixture{
@@ -1530,12 +1530,12 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 				Enabled: true,
 				Instances: []widgetmodel.Instance{
 					{Id: "procs", PluginId: "doctor", WidgetId: "processes", Width: 6, Snapshot: listSnap},
-					{Id: "weather", PluginId: "weather", WidgetId: "current", Width: 6, Snapshot: weatherSnap},
+					{Id: "climate", PluginId: "climate", WidgetId: "current", Width: 6, Snapshot: climateSnap},
 				},
 			},
 			catalog: []plugin.WidgetCandidate{
 				{PluginId: "doctor", Declaration: widgetmodel.Declaration{Id: "processes", Name: "Processes", Title: "Processes", Template: widgetmodel.List}},
-				{PluginId: "weather", Declaration: widgetmodel.Declaration{Id: "current", Name: "Soochow", Template: widgetmodel.Stats}},
+				{PluginId: "climate", Declaration: widgetmodel.Declaration{Id: "current", Name: "Soochow", Template: widgetmodel.Stats}},
 			},
 		},
 		actions: make(chan string, 8),
@@ -1571,35 +1571,35 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 	draw()
 
 	// 1. Single-clicking a card with CardActionIds selects without running; double-clicking executes.
-	weatherBounds, ok := host.BoundsForKey("widget-card-weather")
+	climateBounds, ok := host.BoundsForKey("widget-card-climate")
 	require.True(t, ok)
-	weatherPos := ui.Point{X: weatherBounds.X + weatherBounds.Width/2, Y: weatherBounds.Y + weatherBounds.Height/2}
-	click(weatherPos, ui.PointerButtonPrimary)
-	require.Equal(t, "weather", app.widgets.focused)
+	climatePos := ui.Point{X: climateBounds.X + climateBounds.Width/2, Y: climateBounds.Y + climateBounds.Height/2}
+	click(climatePos, ui.PointerButtonPrimary)
+	require.Equal(t, "climate", app.widgets.focused)
 	require.Empty(t, app.widgets.focusedItem)
 	require.Empty(t, fixture.actions)
-	click(weatherPos, ui.PointerButtonPrimary)
-	expectAction("weather:open-weather")
+	click(climatePos, ui.PointerButtonPrimary)
+	expectAction("climate:open-climate")
 
 	// 2. Single-clicking a list item selects that item and updates footer + Action Panel + Enter.
-	githubBounds, ok := host.BoundsForKey("widget-item-procs-github")
+	trackerBounds, ok := host.BoundsForKey("widget-item-procs-tracker")
 	require.True(t, ok)
-	githubPos := ui.Point{X: githubBounds.X + githubBounds.Width/2, Y: githubBounds.Y + githubBounds.Height/2}
-	click(githubPos, ui.PointerButtonPrimary)
+	trackerPos := ui.Point{X: trackerBounds.X + trackerBounds.Width/2, Y: trackerBounds.Y + trackerBounds.Height/2}
+	click(trackerPos, ui.PointerButtonPrimary)
 	require.Equal(t, "procs", app.widgets.focused)
-	require.Equal(t, "github", app.widgets.focusedItem)
+	require.Equal(t, "tracker", app.widgets.focusedItem)
 	require.Empty(t, fixture.actions)
 	entries := app.actions.currentActionPanelEntries()
-	require.Equal(t, "settings-github", entries[0].WidgetActionID)
-	require.Equal(t, "stop-github", entries[1].WidgetActionID)
+	require.Equal(t, "settings-tracker", entries[0].WidgetActionID)
+	require.Equal(t, "stop-tracker", entries[1].WidgetActionID)
 	require.True(t, entries[0].IsDefault)
 	footer := toolbarActionEntries(entries, false)
 	require.Len(t, footer, 1)
-	require.Equal(t, "settings-github", footer[0].WidgetActionID)
+	require.Equal(t, "settings-tracker", footer[0].WidgetActionID)
 
 	// Pressing Enter runs the selected item's primary action.
 	require.True(t, app.navigateWidgetCards(ui.KeyEnter))
-	expectAction("procs:settings-github")
+	expectAction("procs:settings-tracker")
 
 	// 3. Double-clicking another list item selects it and runs its primary action.
 	localBounds, ok := host.BoundsForKey("widget-item-procs-local")
@@ -1612,11 +1612,11 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 	expectAction("procs:settings-local")
 
 	// 4. Right-clicking an item selects it and opens the Action Panel with its actions first.
-	click(githubPos, ui.PointerButtonSecondary)
+	click(trackerPos, ui.PointerButtonSecondary)
 	require.True(t, app.actions.actionPanel)
 	require.Equal(t, actionPanelPurposeWidget, app.actions.actionPanelPurpose)
-	require.Equal(t, "github", app.widgets.focusedItem)
-	require.Equal(t, "settings-github", app.actions.currentActionPanelEntries()[0].WidgetActionID)
+	require.Equal(t, "tracker", app.widgets.focusedItem)
+	require.Equal(t, "settings-tracker", app.actions.currentActionPanelEntries()[0].WidgetActionID)
 
 	// 5. Clicking the card header dismisses the panel, clears focusedItem, and restores card primary action.
 	cardBounds, ok := host.BoundsForKey("widget-card-procs")
@@ -1628,7 +1628,7 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 	require.Equal(t, "open-processes", app.actions.currentActionPanelEntries()[0].WidgetActionID)
 
 	// 6. Snapshot refresh removing the selected item clears focusedItem while keeping card focus.
-	app.setFocusedWidgetItem("procs", "github")
+	app.setFocusedWidgetItem("procs", "tracker")
 	updated := *listSnap
 	updated.Items = []widgetmodel.Item{listSnap.Items[0]}
 	fixture.layout.Instances[0].Snapshot = &updated
@@ -1641,6 +1641,6 @@ func TestWidgetItemLevelSelectionAndDoubleClickFlow(t *testing.T) {
 	app.readWidgetCards(fixture)
 	app.setFocusedWidgetItem("procs", "local")
 	require.True(t, app.navigateWidgetCards(ui.KeyArrowRight))
-	require.Equal(t, "weather", app.widgets.focused)
+	require.Equal(t, "climate", app.widgets.focused)
 	require.Empty(t, app.widgets.focusedItem)
 }

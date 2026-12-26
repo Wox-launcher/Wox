@@ -22,36 +22,36 @@ func TestAPICacheReadWriteDeleteAndIsolation(t *testing.T) {
 	apiB := NewAPI(&Instance{Metadata: Metadata{Id: "cache-plugin-b"}})
 
 	// Missing entry returns Success=true, Found=false.
-	miss := apiA.ReadCache(ctx, ReadCacheOption{Key: "watchlist_quotes"})
+	miss := apiA.ReadCache(ctx, ReadCacheOption{Key: "meter_readings"})
 	assert.True(t, miss.Success)
 	assert.False(t, miss.Found)
 	assert.Empty(t, miss.Data)
 
 	// Write, read, and overwrite.
-	wr := apiA.WriteCache(ctx, WriteCacheOption{Key: "watchlist_quotes", Data: `{"AAPL":210}`})
+	wr := apiA.WriteCache(ctx, WriteCacheOption{Key: "meter_readings", Data: `{"WEST":210}`})
 	assert.True(t, wr.Success, wr.ErrMsg)
-	rd := apiA.ReadCache(ctx, ReadCacheOption{Key: "watchlist_quotes"})
+	rd := apiA.ReadCache(ctx, ReadCacheOption{Key: "meter_readings"})
 	assert.True(t, rd.Success)
 	assert.True(t, rd.Found)
-	assert.Equal(t, `{"AAPL":210}`, rd.Data)
+	assert.Equal(t, `{"WEST":210}`, rd.Data)
 
-	wr2 := apiA.WriteCache(ctx, WriteCacheOption{Key: "watchlist_quotes", Data: `{"AAPL":215}`})
+	wr2 := apiA.WriteCache(ctx, WriteCacheOption{Key: "meter_readings", Data: `{"WEST":215}`})
 	assert.True(t, wr2.Success)
-	rd2 := apiA.ReadCache(ctx, ReadCacheOption{Key: "watchlist_quotes"})
+	rd2 := apiA.ReadCache(ctx, ReadCacheOption{Key: "meter_readings"})
 	assert.True(t, rd2.Found)
-	assert.Equal(t, `{"AAPL":215}`, rd2.Data)
+	assert.Equal(t, `{"WEST":215}`, rd2.Data)
 
 	// Isolated per plugin ID.
-	other := apiB.ReadCache(ctx, ReadCacheOption{Key: "watchlist_quotes"})
+	other := apiB.ReadCache(ctx, ReadCacheOption{Key: "meter_readings"})
 	assert.True(t, other.Success)
 	assert.False(t, other.Found)
 
 	// Delete removes entry and is idempotent.
-	del := apiA.DeleteCache(ctx, DeleteCacheOption{Key: "watchlist_quotes"})
+	del := apiA.DeleteCache(ctx, DeleteCacheOption{Key: "meter_readings"})
 	assert.True(t, del.Success)
-	delAgain := apiA.DeleteCache(ctx, DeleteCacheOption{Key: "watchlist_quotes"})
+	delAgain := apiA.DeleteCache(ctx, DeleteCacheOption{Key: "meter_readings"})
 	assert.True(t, delAgain.Success)
-	afterDel := apiA.ReadCache(ctx, ReadCacheOption{Key: "watchlist_quotes"})
+	afterDel := apiA.ReadCache(ctx, ReadCacheOption{Key: "meter_readings"})
 	assert.True(t, afterDel.Success)
 	assert.False(t, afterDel.Found)
 }

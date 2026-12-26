@@ -95,10 +95,10 @@ func TestRequirementFormTabMovesOneHostFocusPerPress(t *testing.T) {
 }
 
 func TestRequirementPreviewRendersSettingTooltipAsMarkdown(t *testing.T) {
-	app, result := requirementTestPreview(t, "Create an app at [Spotify Dashboard](https://developer.spotify.com/dashboard).")
+	app, result := requirementTestPreview(t, "Create an app at [Mixdeck Dashboard](https://developer.mixdeck.example/dashboard).")
 	view := app.buildRequirementPreview(result, result.Preview, defaultPalette(), 420, 360)
 	link, ok := findSemantics(view, "requirement-form-field-0-description-link-1")
-	if !ok || link.Role != woxui.AccessibilityRoleLink || link.Label != "Spotify Dashboard" {
+	if !ok || link.Role != woxui.AccessibilityRoleLink || link.Label != "Mixdeck Dashboard" {
 		t.Fatal("requirement setting tooltip was not rendered as Markdown")
 	}
 }

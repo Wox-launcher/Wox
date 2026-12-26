@@ -568,8 +568,8 @@ func TestTrackProcessActivityWithReasonPinReasons(t *testing.T) {
 	db := openProcessPolicyTestDB(t, "policy.db", &database.WoxSetting{})
 
 	inst := &Instance{
-		Metadata: Metadata{Id: "radio"},
-		process:  newProcessLifecycleWithDB("radio", db),
+		Metadata: Metadata{Id: "sound"},
+		process:  newProcessLifecycleWithDB("sound", db),
 	}
 
 	releaseAudio := inst.TrackProcessActivityWithReason(ProcessPinPlayingAudio)

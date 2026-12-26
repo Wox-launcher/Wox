@@ -30,7 +30,7 @@ func newAttentionTestManager(t *testing.T) *plugin.AttentionManager {
 
 func testAttentionSource() plugin.AttentionPluginSource {
 	return plugin.AttentionPluginSource{
-		PluginID:    "github",
+		PluginID:    "tracker",
 		DefaultIcon: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>`),
 	}
 }
@@ -42,7 +42,7 @@ func TestAttentionPushLifecycle(t *testing.T) {
 	created, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 	})
 	if err != nil {
 		t.Fatalf("push new item: %v", err)
@@ -54,7 +54,7 @@ func TestAttentionPushLifecycle(t *testing.T) {
 	updated, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "5 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 	})
 	if err != nil {
 		t.Fatalf("push unread update: %v", err)
@@ -85,12 +85,12 @@ func TestAttentionReadItemStaysReadWhenContentFingerprintUnchanged(t *testing.T)
 	item, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 	})
 	if err != nil {
 		t.Fatalf("push item: %v", err)
 	}
-	if err := manager.MarkPluginRead(ctx, "github", " "); err == nil {
+	if err := manager.MarkPluginRead(ctx, "tracker", " "); err == nil {
 		t.Fatal("blank key should fail")
 	}
 	for _, key := range []string{item.Key, item.IdentityKey} {
@@ -102,7 +102,7 @@ func TestAttentionReadItemStaysReadWhenContentFingerprintUnchanged(t *testing.T)
 		t.Fatalf("foreign plugin changed unread items: count=%d err=%v", count, err)
 	}
 	for range 2 {
-		if err := manager.MarkPluginRead(ctx, "github", " notifications "); err != nil {
+		if err := manager.MarkPluginRead(ctx, "tracker", " notifications "); err != nil {
 			t.Fatalf("mark read: %v", err)
 		}
 	}
@@ -113,10 +113,10 @@ func TestAttentionReadItemStaysReadWhenContentFingerprintUnchanged(t *testing.T)
 	updated, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 		Action: &plugin.AttentionAction{
 			Type:  plugin.AttentionActionTypeChangeQuery,
-			Query: "gh notifications",
+			Query: "tr notifications",
 		},
 	})
 	if err != nil {
@@ -134,7 +134,7 @@ func TestAttentionReadItemBecomesUnreadWhenContentFingerprintChanges(t *testing.
 	item, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 unread notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 	})
 	if err != nil {
 		t.Fatalf("push item: %v", err)
@@ -146,7 +146,7 @@ func TestAttentionReadItemBecomesUnreadWhenContentFingerprintChanges(t *testing.
 	updated, err := manager.Push(ctx, testAttentionSource(), plugin.PushAttentionRequest{
 		Key:         "notifications",
 		Title:       "3 new notifications",
-		Description: "Review pending GitHub notifications",
+		Description: "Review pending Tracker notifications",
 	})
 	if err != nil {
 		t.Fatalf("push changed read item: %v", err)
@@ -191,17 +191,17 @@ func TestAttentionMarkUnreadRestoresInboxItem(t *testing.T) {
 }
 
 func TestPushAttentionRequestUnmarshalsObjectParameter(t *testing.T) {
-	raw := `{"key":"notifications","title":"3 unread","description":"Review GitHub","action":{"type":"change_query","query":"gh notifications"}}`
+	raw := `{"key":"notifications","title":"3 unread","description":"Review Tracker","action":{"type":"change_query","query":"tr notifications"}}`
 
 	var request plugin.PushAttentionRequest
 	if err := json.Unmarshal([]byte(raw), &request); err != nil {
 		t.Fatalf("unmarshal push attention request: %v", err)
 	}
 
-	if request.Key != "notifications" || request.Title != "3 unread" || request.Description != "Review GitHub" {
+	if request.Key != "notifications" || request.Title != "3 unread" || request.Description != "Review Tracker" {
 		t.Fatalf("unexpected request fields: %+v", request)
 	}
-	if request.Action == nil || request.Action.Type != plugin.AttentionActionTypeChangeQuery || request.Action.Query != "gh notifications" {
+	if request.Action == nil || request.Action.Type != plugin.AttentionActionTypeChangeQuery || request.Action.Query != "tr notifications" {
 		t.Fatalf("unexpected action: %+v", request.Action)
 	}
 }

@@ -18,13 +18,13 @@ func TestNormalizeFilesystemGrantPath(t *testing.T) {
 	t.Setenv("AppData", filepath.Join(home, "AppData", "Roaming"))
 	userCfgDir, err := os.UserConfigDir()
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Join(userCfgDir, "obsidian"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(userCfgDir, "notebook"), 0o755))
 
 	// $CONFIG_DIR expansion
-	cfgPath, exists, err := NormalizeFilesystemGrantPath("$CONFIG_DIR/obsidian/obsidian.json")
+	cfgPath, exists, err := NormalizeFilesystemGrantPath("$CONFIG_DIR/notebook/notebook.json")
 	require.NoError(t, err)
 	assert.False(t, exists)
-	assert.Equal(t, filepath.Join(userCfgDir, "obsidian", "obsidian.json"), cfgPath)
+	assert.Equal(t, filepath.Join(userCfgDir, "notebook", "notebook.json"), cfgPath)
 
 	// ~ expansion
 	tildePath, exists, err := NormalizeFilesystemGrantPath("~/Notes")
@@ -49,9 +49,9 @@ func TestRequestListRevokeFilesystemPermissions(t *testing.T) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	require.NoError(t, err)
 
-	cfgDir := filepath.Join(realRoot, "obsidian")
+	cfgDir := filepath.Join(realRoot, "notebook")
 	require.NoError(t, os.MkdirAll(cfgDir, 0o755))
-	cfgFile := filepath.Join(cfgDir, "obsidian.json")
+	cfgFile := filepath.Join(cfgDir, "notebook.json")
 	siblingFile := filepath.Join(cfgDir, "other.json")
 	require.NoError(t, os.WriteFile(cfgFile, []byte(`{"vaults":{}}`), 0o644))
 	require.NoError(t, os.WriteFile(siblingFile, []byte(`secret`), 0o644))
@@ -121,7 +121,7 @@ func TestRequestListRevokeFilesystemPermissions(t *testing.T) {
 
 	res := api.RequestFilesystemPermission(WithPermissionInteraction(t.Context(), true), FilesystemPermissionRequestOption{
 		Paths:  []string{cfgFile, missingPath, vaultDir},
-		Reason: "Read Obsidian config and vault",
+		Reason: "Read Notebook config and vault",
 	})
 	require.True(t, res.Success)
 	assert.Equal(t, 1, presenterCalls)
@@ -189,7 +189,7 @@ func TestNormalizeFilesystemWriteGrantPathAndSeparation(t *testing.T) {
 	// Broad roots, $CONFIG_DIR descendants, hidden ancestors, and Wox data dir must be rejected for write grants.
 	desktop := filepath.Join(realHome, "Desktop")
 	require.NoError(t, os.MkdirAll(desktop, 0o755))
-	cfgSub := filepath.Join(realHome, ".config", "obsidian")
+	cfgSub := filepath.Join(realHome, ".config", "notebook")
 	require.NoError(t, os.MkdirAll(cfgSub, 0o755))
 	hiddenParent := filepath.Join(realHome, ".hidden_vault", "sub")
 	require.NoError(t, os.MkdirAll(hiddenParent, 0o755))
@@ -210,7 +210,7 @@ func TestNormalizeFilesystemWriteGrantPathAndSeparation(t *testing.T) {
 	assert.Equal(t, FilesystemGrantDirectory, kind)
 	assert.Equal(t, vaultDir, canonicalVault)
 
-	icloudVault := filepath.Join(realHome, "Library", "Mobile Documents", "iCloud~md~obsidian", "Documents", "qlf")
+	icloudVault := filepath.Join(realHome, "Library", "Mobile Documents", "iCloud~md~notebook", "Documents", "qlf")
 	require.NoError(t, os.MkdirAll(icloudVault, 0o755))
 	_, kind, exists, err = NormalizeFilesystemWriteGrantPath(icloudVault)
 	require.NoError(t, err)

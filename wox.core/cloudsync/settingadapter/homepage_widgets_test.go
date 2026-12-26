@@ -27,7 +27,7 @@ func TestHomepageWidgetSyncRoundTrip(t *testing.T) {
 	})
 	applier := NewLocalSettingApplier()
 	key := live.HomepageWidgetLayout.Key()
-	const raw = `{"Enabled":true,"RowBreaks":[1],"Instances":[{"Id":"a","PluginId":"absent","WidgetId":"weather","Width":12,"Settings":{"city":"Shanghai"},"AutoPage":"10s","Background":true,"Snapshot":{"Title":"foreign"},"UpdatedAt":"2026-01-02T00:00:00Z"},{"Id":"b","PluginId":"excluded","WidgetId":"stock","Width":12,"Settings":{"ticker":"private"}}]}`
+	const raw = `{"Enabled":true,"RowBreaks":[1],"Instances":[{"Id":"a","PluginId":"absent","WidgetId":"weather","Width":12,"Settings":{"city":"Shanghai"},"AutoPage":"10s","Background":true,"Snapshot":{"Title":"foreign"},"UpdatedAt":"2026-01-02T00:00:00Z"},{"Id":"b","PluginId":"excluded","WidgetId":"meter","Width":12,"Settings":{"ticker":"private"}}]}`
 	desktop := widget.DesktopLayout{Enabled: true, Instances: []widget.DesktopInstance{{Instance: widget.Instance{Id: "desktop", PluginId: "absent", WidgetId: "weather"}, Locked: true}}}
 	require.NoError(t, live.DesktopWidgetLayout.Set(desktop))
 	require.NoError(t, live.CloudSyncDisabledPlugins.SetLocal([]string{"EXCLUDED"}))

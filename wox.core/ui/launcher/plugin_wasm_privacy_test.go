@@ -22,7 +22,7 @@ func seedSandboxedShieldImage(a *App, size int) *woxui.Image {
 }
 
 func TestPluginWasmRuntimeFilterAndLabel(t *testing.T) {
-	wasm := pluginSettingsPlugin{ID: "unsplash", Runtime: "WASM"}
+	wasm := pluginSettingsPlugin{ID: "gallery", Runtime: "WASM"}
 	py := pluginSettingsPlugin{ID: "calc", Runtime: "python"}
 	assert.True(t, pluginMatchesRuntimeFilter(wasm, pluginFilterRuntimeWasm))
 	assert.False(t, pluginMatchesRuntimeFilter(py, pluginFilterRuntimeWasm))
@@ -61,11 +61,11 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	}
 
 	wasmPlugin := pluginSettingsPlugin{
-		ID:      "unsplash-wasm",
-		Name:    "Unsplash",
+		ID:      "gallery-wasm",
+		Name:    "Gallery",
 		Runtime: "WASM",
 		Permissions: &plugin.MetadataPermissions{
-			Network: []string{"api.unsplash.com", "images.unsplash.com"},
+			Network: []string{"api.gallery.example", "images.gallery.example"},
 			Capabilities: []plugin.PluginCapability{
 				plugin.PluginCapabilityClipboardWrite,
 				plugin.PluginCapabilityAlarm,
@@ -85,7 +85,7 @@ func TestPluginWasmSandboxedBadgeAndPrivacyItems(t *testing.T) {
 	assert.Equal(t, "WebAssembly Sandbox", storeDetail.Metadata.Items[0].Title)
 	assert.Equal(t, "Network access", storeDetail.Metadata.Items[1].Title)
 	assert.Equal(t, "Allowed to send HTTP requests through Wox only to:", storeDetail.Metadata.Items[1].Description)
-	assert.Equal(t, []string{"api.unsplash.com", "images.unsplash.com"}, storeDetail.Metadata.Items[1].Entries)
+	assert.Equal(t, []string{"api.gallery.example", "images.gallery.example"}, storeDetail.Metadata.Items[1].Entries)
 	assert.Equal(t, "Write to clipboard", storeDetail.Metadata.Items[2].Title)
 	assert.Equal(t, "Alarms", storeDetail.Metadata.Items[3].Title)
 	assert.Equal(t, "Play audio", storeDetail.Metadata.Items[4].Title)
@@ -131,7 +131,7 @@ func TestPluginWasmCatalogShieldAndRuntimeFilterOrder(t *testing.T) {
 			plugins: pluginSettingsSnapshot{
 				PluginsStore: isStore,
 				Plugins: []pluginSettingsPlugin{
-					{ID: "stock", Name: "Stock", Runtime: "WASM"},
+					{ID: "meter", Name: "Meter", Runtime: "WASM"},
 					{ID: "calc", Name: "Calc", Runtime: "PYTHON"},
 				},
 			},
@@ -140,20 +140,20 @@ func TestPluginWasmCatalogShieldAndRuntimeFilterOrder(t *testing.T) {
 		assert.Equal(t, shieldImg, listProps.SandboxedIcon)
 		assert.NotNil(t, listProps.OnSandboxedHover)
 
-		var stockItem, calcItem *bool
+		var meterItem, calcItem *bool
 		for _, entry := range listProps.Entries {
-			if entry.Item.ID == "stock" {
+			if entry.Item.ID == "meter" {
 				v := entry.Item.ShowSandboxedIcon
-				stockItem = &v
+				meterItem = &v
 			}
 			if entry.Item.ID == "calc" {
 				v := entry.Item.ShowSandboxedIcon
 				calcItem = &v
 			}
 		}
-		require.NotNil(t, stockItem)
+		require.NotNil(t, meterItem)
 		require.NotNil(t, calcItem)
-		assert.True(t, *stockItem)
+		assert.True(t, *meterItem)
 		assert.False(t, *calcItem)
 	}
 }
@@ -183,16 +183,16 @@ func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
 	var revokedPath string
 	rss := pluginSettingsPlugin{
 		ID:      "rss",
-		Name:    "RSS Reader",
+		Name:    "Feed Demo",
 		Runtime: "WASM",
 		Permissions: &plugin.MetadataPermissions{
 			AllowCustomNetwork:    true,
 			AllowCustomFilesystem: true,
-			URLSchemes:            []string{"obsidian"},
+			URLSchemes:            []string{"notebook"},
 			Capabilities:          []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead},
 		},
 		GrantedNetworkHosts:    []string{"blog.example.com", "news.example.org"},
-		GrantedFilesystemPaths: []string{"/Users/demo/Library/Application Support/obsidian/obsidian.json"},
+		GrantedFilesystemPaths: []string{"/Users/demo/Library/Application Support/notebook/notebook.json"},
 		AuthorizedDirectories:  []string{"/Users/demo/Notes"},
 	}
 
@@ -212,13 +212,13 @@ func TestPluginPrivacyCustomNetworkAndAuthorizedDirs(t *testing.T) {
 	assert.Equal(t, "blog.example.com", revokedHost)
 
 	assert.Equal(t, "Custom URL schemes", items[2].Title)
-	assert.Equal(t, []string{"obsidian"}, items[2].Entries)
+	assert.Equal(t, []string{"notebook"}, items[2].Entries)
 
 	assert.Equal(t, "Custom file & folder access", items[3].Title)
 	require.Len(t, items[3].ActionEntries, 1)
-	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", items[3].ActionEntries[0].Label)
+	assert.Equal(t, "/Users/demo/Library/Application Support/notebook/notebook.json", items[3].ActionEntries[0].Label)
 	items[3].ActionEntries[0].OnAction()
-	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", revokedPath)
+	assert.Equal(t, "/Users/demo/Library/Application Support/notebook/notebook.json", revokedPath)
 
 	assert.Equal(t, "Read selected folders", items[4].Title)
 	assert.Equal(t, []string{"/Users/demo/Notes"}, items[4].Entries)
@@ -246,20 +246,20 @@ func TestPluginWasmPrivacySeparatesWritableFilesystemPaths(t *testing.T) {
 	}
 
 	var revokedRead, revokedWrite string
-	obsidian := pluginSettingsPlugin{
-		ID:      "obsidian",
-		Name:    "Obsidian",
+	notebook := pluginSettingsPlugin{
+		ID:      "notebook",
+		Name:    "Notebook",
 		Runtime: "WASM",
 		Permissions: &plugin.MetadataPermissions{
 			AllowCustomFilesystem: true,
 			WriteExtensions:       []string{".md", ".canvas"},
 			Capabilities:          []plugin.PluginCapability{plugin.PluginCapabilityFilesystemRead, plugin.PluginCapabilityFilesystemWrite},
 		},
-		GrantedFilesystemPaths:      []string{"/Users/demo/Library/Application Support/obsidian/obsidian.json"},
+		GrantedFilesystemPaths:      []string{"/Users/demo/Library/Application Support/notebook/notebook.json"},
 		GrantedFilesystemWritePaths: []string{"/Users/demo/Documents/MyVault"},
 	}
 
-	items := pluginPrivacyItemsWithAllActions(&a.language, obsidian, nil, func(p string) {
+	items := pluginPrivacyItemsWithAllActions(&a.language, notebook, nil, func(p string) {
 		revokedRead = p
 	}, func(p string) {
 		revokedWrite = p
@@ -267,7 +267,7 @@ func TestPluginWasmPrivacySeparatesWritableFilesystemPaths(t *testing.T) {
 	require.Len(t, items, 6)
 	assert.Equal(t, "Custom file & folder access", items[2].Title)
 	items[2].ActionEntries[0].OnAction()
-	assert.Equal(t, "/Users/demo/Library/Application Support/obsidian/obsidian.json", revokedRead)
+	assert.Equal(t, "/Users/demo/Library/Application Support/notebook/notebook.json", revokedRead)
 
 	assert.Equal(t, "Custom writable files & folders", items[3].Title)
 	require.Len(t, items[3].ActionEntries, 1)

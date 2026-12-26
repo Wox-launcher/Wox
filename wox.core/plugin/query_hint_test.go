@@ -83,12 +83,12 @@ func TestMatchQueryHint(t *testing.T) {
 	if hint, _ := MatchQueryHint("volume ", []*Instance{instance, instance}); hint != nil {
 		t.Fatal("ambiguous match selected an owner")
 	}
-	instance.Metadata.TriggerKeywords = []string{"gh"}
+	instance.Metadata.TriggerKeywords = []string{"tr"}
 	instance.Metadata.Commands[0].Command = "issues"
-	if hint, _ := MatchQueryHint("gh issues", []*Instance{instance}); hint != nil {
+	if hint, _ := MatchQueryHint("tr issues", []*Instance{instance}); hint != nil {
 		t.Fatal("scoped command received a hint before its context separator")
 	}
-	if hint, _ := MatchQueryHint("gh issues ", []*Instance{instance}); hint == nil {
+	if hint, _ := MatchQueryHint("tr issues ", []*Instance{instance}); hint == nil {
 		t.Fatal("plugin trigger was not matched")
 	}
 }
@@ -96,7 +96,7 @@ func TestMatchQueryHint(t *testing.T) {
 // TestQueryHintDoesNotCarryRoutingIdentity covers old persisted payloads as well as new hints.
 func TestQueryHintDoesNotCarryRoutingIdentity(t *testing.T) {
 	var hint common.QueryHint
-	if err := json.Unmarshal([]byte(`{"PluginId":"github","Elements":[{"Id":"command","Kind":"text","Text":"issues "},{"Id":"issue","Kind":"block","Value":"owner/repo#6"}]}`), &hint); err != nil {
+	if err := json.Unmarshal([]byte(`{"PluginId":"tracker","Elements":[{"Id":"command","Kind":"text","Text":"issues "},{"Id":"issue","Kind":"block","Value":"owner/repo#6"}]}`), &hint); err != nil {
 		t.Fatal(err)
 	}
 	encoded, err := json.Marshal(hint.Clone())
@@ -106,14 +106,14 @@ func TestQueryHintDoesNotCarryRoutingIdentity(t *testing.T) {
 	if strings.Contains(string(encoded), "PluginId") {
 		t.Fatal("hint retained a routing identity")
 	}
-	github := &Instance{Metadata: Metadata{Id: "github", TriggerKeywords: []string{"gh"}, Commands: []MetadataCommand{{Command: "issues"}}}}
-	query, owner := newQueryInputWithPlugins(hint.PlainText(), []*Instance{github})
+	tracker := &Instance{Metadata: Metadata{Id: "tracker", TriggerKeywords: []string{"tr"}, Commands: []MetadataCommand{{Command: "issues"}}}}
+	query, owner := newQueryInputWithPlugins(hint.PlainText(), []*Instance{tracker})
 	if owner != nil || !query.Scope.IsEmpty() {
 		t.Fatal("hint without a trigger acquired a plugin scope")
 	}
-	hint.Elements[0].Text = "gh issues "
-	query, owner = newQueryInputWithPlugins(hint.PlainText(), []*Instance{github})
-	if owner != github || query.Command != "issues" || !query.Scope.IsEmpty() {
+	hint.Elements[0].Text = "tr issues "
+	query, owner = newQueryInputWithPlugins(hint.PlainText(), []*Instance{tracker})
+	if owner != tracker || query.Command != "issues" || !query.Scope.IsEmpty() {
 		t.Fatal("explicit trigger did not retain ordinary routing")
 	}
 }

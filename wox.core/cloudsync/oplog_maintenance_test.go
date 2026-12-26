@@ -50,8 +50,8 @@ func TestStartOplogMaintenanceDefersCleanup(t *testing.T) {
 	initCloudSyncTestDatabase(t)
 	db := database.GetDB()
 	rows := []database.Oplog{
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watch", Timestamp: 10, SyncedToCloud: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watch", Timestamp: 20, SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "watch", Timestamp: 10, SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "watch", Timestamp: 20, SyncedToCloud: true},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -74,14 +74,14 @@ func TestPruneRetiredOplogsKeepsSyncWatermarks(t *testing.T) {
 	db := database.GetDB()
 
 	rows := []database.Oplog{
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watch", Operation: OpUpsert, Timestamp: 10, Value: "old-synced", SyncedToCloud: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watch", Operation: OpUpsert, Timestamp: 20, Value: "discarded-history", SyncedToCloud: true, CloudSyncDiscarded: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "watch", Operation: OpUpsert, Timestamp: 30, Value: "live", SyncedToCloud: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "blocked", Operation: OpUpsert, Timestamp: 10, Value: "older-pending"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "blocked", Operation: OpUpsert, Timestamp: 20, Value: "tombstone", CloudSyncDiscarded: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "watch", Operation: OpUpsert, Timestamp: 10, Value: "old-synced", SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "watch", Operation: OpUpsert, Timestamp: 20, Value: "discarded-history", SyncedToCloud: true, CloudSyncDiscarded: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "watch", Operation: OpUpsert, Timestamp: 30, Value: "live", SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "blocked", Operation: OpUpsert, Timestamp: 10, Value: "older-pending"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "blocked", Operation: OpUpsert, Timestamp: 20, Value: "tombstone", CloudSyncDiscarded: true},
 		{EntityType: EntityPluginSetting, EntityID: "other", Key: "watch", Operation: OpUpsert, Timestamp: 10, Value: "other-live"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "tie", Operation: OpUpsert, Timestamp: 40, Value: "tie-old", SyncedToCloud: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "tie", Operation: OpUpsert, Timestamp: 40, Value: "tie-new", SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "tie", Operation: OpUpsert, Timestamp: 40, Value: "tie-old", SyncedToCloud: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "tie", Operation: OpUpsert, Timestamp: 40, Value: "tie-new", SyncedToCloud: true},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -140,11 +140,11 @@ func TestPruneRetiredOplogsKeepsSyncWatermarks(t *testing.T) {
 	if len(pending) != 1 || pending[0].EntityID != "other" || pending[0].Value != "other-live" {
 		t.Fatalf("pending after prune = %+v, want only the other identity", pending)
 	}
-	localTs := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "stock", Key: "blocked"})
+	localTs := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "meter", Key: "blocked"})
 	if localTs != 10 {
 		t.Fatalf("local watermark = %d, want 10", localTs)
 	}
-	liveTs := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "stock", Key: "watch"})
+	liveTs := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "meter", Key: "watch"})
 	if liveTs != 30 {
 		t.Fatalf("synced watermark = %d, want 30", liveTs)
 	}
@@ -156,10 +156,10 @@ func TestPruneRetiredOplogsRemovesSupersededPending(t *testing.T) {
 	ctx := context.Background()
 	db := database.GetDB()
 	rows := []database.Oplog{
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "pending", Operation: OpUpsert, Timestamp: 10, Value: "obsolete"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "pending", Operation: OpUpsert, Timestamp: 20, Value: "latest", SyncAfter: time.Now().Add(time.Hour).UnixMilli()},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "synced", Operation: OpUpsert, Timestamp: 10, Value: "obsolete"},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "synced", Operation: OpUpsert, Timestamp: 20, Value: "latest"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "pending", Operation: OpUpsert, Timestamp: 10, Value: "obsolete"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "pending", Operation: OpUpsert, Timestamp: 20, Value: "latest", SyncAfter: time.Now().Add(time.Hour).UnixMilli()},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "synced", Operation: OpUpsert, Timestamp: 10, Value: "obsolete"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "synced", Operation: OpUpsert, Timestamp: 20, Value: "latest"},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -190,7 +190,7 @@ func TestPruneRetiredOplogsRemovesSupersededPending(t *testing.T) {
 		t.Fatalf("remaining = %+v, want the delayed and synced latest rows", remaining)
 	}
 	for _, key := range []string{"pending", "synced"} {
-		if got := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "stock", Key: key}); got != 20 {
+		if got := latestLocalChangeTimestamp(CloudSyncRecord{EntityType: EntityPluginSetting, PluginID: "meter", Key: key}); got != 20 {
 			t.Fatalf("local timestamp for %s = %d, want 20", key, got)
 		}
 	}
@@ -225,8 +225,8 @@ func TestVacuumOplogStorageShrinksFreedPages(t *testing.T) {
 
 	payload := strings.Repeat("x", 512*1024)
 	rows := []database.Oplog{
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "cache", Operation: OpUpsert, Timestamp: 10, Value: payload, SyncedToCloud: true, CloudSyncDiscarded: true},
-		{EntityType: EntityPluginSetting, EntityID: "stock", Key: "cache", Operation: OpUpsert, Timestamp: 20, Value: "current"},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "cache", Operation: OpUpsert, Timestamp: 10, Value: payload, SyncedToCloud: true, CloudSyncDiscarded: true},
+		{EntityType: EntityPluginSetting, EntityID: "meter", Key: "cache", Operation: OpUpsert, Timestamp: 20, Value: "current"},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)

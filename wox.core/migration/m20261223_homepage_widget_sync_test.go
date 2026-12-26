@@ -16,7 +16,7 @@ func TestHomepageWidgetSyncMigration(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}))
 	store := setting.NewWoxSettingStore(db)
-	const raw = `{"Enabled":true,"Instances":[{"Id":"one","PluginId":"stock","WidgetId":"watch","Width":12,"Snapshot":{"Title":"sensitive"},"UpdatedAt":"2026-12-10T10:00:00Z"}]}`
+	const raw = `{"Enabled":true,"Instances":[{"Id":"one","PluginId":"meter","WidgetId":"watch","Width":12,"Snapshot":{"Title":"sensitive"},"UpdatedAt":"2026-12-10T10:00:00Z"}]}`
 	require.NoError(t, store.Set("DesktopWidgetLayout", raw))
 	m := &homepageWidgetSyncMigration{}
 	require.NoError(t, m.Up(t.Context(), db))

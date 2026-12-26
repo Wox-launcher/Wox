@@ -30,7 +30,7 @@ func TestValidatePermissionsRejectsBroadPatterns(t *testing.T) {
 		metadata := Metadata{Permissions: &MetadataPermissions{Network: []string{pattern}}}
 		assert.Error(t, metadata.ValidatePermissions(), pattern)
 	}
-	for _, pattern := range []string{"api.unsplash.com", "*.unsplash.com", "localhost:8080", "*.example.co.uk:443", " API.Example.com "} {
+	for _, pattern := range []string{"api.gallery.example", "*.gallery.example", "localhost:8080", "*.example.co.uk:443", " API.Example.com "} {
 		metadata := Metadata{Permissions: &MetadataPermissions{Network: []string{pattern}}}
 		assert.NoError(t, metadata.ValidatePermissions(), pattern)
 	}
@@ -41,18 +41,18 @@ func TestValidatePermissionsRejectsBroadPatterns(t *testing.T) {
 }
 
 func TestCanAccessNetworkURLAllowlist(t *testing.T) {
-	instance := sandboxedInstance("p", []string{"api.unsplash.com", "*.images.example.com", "localhost:8080"})
+	instance := sandboxedInstance("p", []string{"api.gallery.example", "*.images.example.com", "localhost:8080"})
 	allowed := []string{
-		"https://api.unsplash.com/search", "https://API.unsplash.com./x", "https://a.images.example.com/x",
+		"https://api.gallery.example/search", "https://API.gallery.example./x", "https://a.images.example.com/x",
 		"https://a.b.images.example.com/x", "http://localhost:8080/x",
 	}
 	for _, target := range allowed {
 		assert.NoError(t, instance.CanAccessNetworkURL(target), target)
 	}
 	denied := []string{
-		"https://unsplash.com/", "https://evilapi.unsplash.com.evil.com/", "https://images.example.com/",
-		"https://evilimages.example.com/", "http://localhost:9090/", "ftp://api.unsplash.com/", "file:///etc/passwd",
-		"https://api.unsplash.com@evil.com/", "not a url", "",
+		"https://gallery.example/", "https://evilapi.gallery.example.evil.com/", "https://images.example.com/",
+		"https://evilimages.example.com/", "http://localhost:9090/", "ftp://api.gallery.example/", "file:///etc/passwd",
+		"https://api.gallery.example@evil.com/", "not a url", "",
 	}
 	for _, target := range denied {
 		assert.Error(t, instance.CanAccessNetworkURL(target), target)
@@ -252,31 +252,31 @@ func TestOpenURLCapability(t *testing.T) {
 
 	// Without capability -> denied
 	denied := NewAPI(sandboxedInstance("open-url-test", nil))
-	assert.Contains(t, denied.OpenURL(ctx, OpenURLOption{URL: "https://unsplash.com"}).ErrMsg, "permission denied")
+	assert.Contains(t, denied.OpenURL(ctx, OpenURLOption{URL: "https://gallery.example"}).ErrMsg, "permission denied")
 
 	// With open_url -> blocks non-http(s)/mailto schemes and empty mailto
 	openAPI := NewAPI(sandboxedInstance("open-url-test", nil, PluginCapabilityOpenURL))
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "file:///etc/passwd"}).ErrMsg, "invalid url")
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "javascript:alert(1)"}).ErrMsg, "invalid url")
 	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "mailto:"}).ErrMsg, "invalid url")
-	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "obsidian://open?vault=notes"}).ErrMsg, "permission denied")
+	assert.Contains(t, openAPI.OpenURL(ctx, OpenURLOption{URL: "notebook://open?vault=notes"}).ErrMsg, "permission denied")
 
-	// With URLSchemes: ["obsidian"] -> allows obsidian scheme check, still blocks dangerous or undeclared schemes
-	obsidianInst := sandboxedInstance("open-url-obsidian", nil, PluginCapabilityOpenURL)
-	obsidianInst.Metadata.Permissions.URLSchemes = []string{"obsidian"}
-	assert.True(t, obsidianInst.CanOpenCustomURLScheme("obsidian"))
-	assert.True(t, obsidianInst.CanOpenCustomURLScheme("OBSIDIAN"))
-	assert.False(t, obsidianInst.CanOpenCustomURLScheme("notion"))
-	assert.False(t, obsidianInst.CanOpenCustomURLScheme("file"))
-	obsidianAPI := NewAPI(obsidianInst)
-	assert.Contains(t, obsidianAPI.OpenURL(ctx, OpenURLOption{URL: "notion://page"}).ErrMsg, "permission denied")
-	assert.Contains(t, obsidianAPI.OpenURL(ctx, OpenURLOption{URL: "obsidian://"}).ErrMsg, "invalid url")
+	// With URLSchemes: ["notebook"] -> allows notebook scheme check, still blocks dangerous or undeclared schemes
+	notebookInst := sandboxedInstance("open-url-notebook", nil, PluginCapabilityOpenURL)
+	notebookInst.Metadata.Permissions.URLSchemes = []string{"notebook"}
+	assert.True(t, notebookInst.CanOpenCustomURLScheme("notebook"))
+	assert.True(t, notebookInst.CanOpenCustomURLScheme("NOTEBOOK"))
+	assert.False(t, notebookInst.CanOpenCustomURLScheme("notion"))
+	assert.False(t, notebookInst.CanOpenCustomURLScheme("file"))
+	notebookAPI := NewAPI(notebookInst)
+	assert.Contains(t, notebookAPI.OpenURL(ctx, OpenURLOption{URL: "notion://page"}).ErrMsg, "permission denied")
+	assert.Contains(t, notebookAPI.OpenURL(ctx, OpenURLOption{URL: "notebook://"}).ErrMsg, "invalid url")
 }
 
 func TestValidatePermissionsURLSchemes(t *testing.T) {
 	valid := Metadata{
 		Permissions: &MetadataPermissions{
-			URLSchemes:   []string{"obsidian", "x-callback-url"},
+			URLSchemes:   []string{"notebook", "x-callback-url"},
 			Capabilities: []PluginCapability{PluginCapabilityOpenURL},
 		},
 	}
@@ -289,10 +289,10 @@ func TestValidatePermissionsURLSchemes(t *testing.T) {
 }
 
 func TestAddedPermissionsTracksURLSchemesAndCustomFilesystem(t *testing.T) {
-	prev := MetadataPermissions{URLSchemes: []string{"obsidian"}}
+	prev := MetadataPermissions{URLSchemes: []string{"notebook"}}
 	next := MetadataPermissions{
 		AllowCustomFilesystem: true,
-		URLSchemes:            []string{"OBSIDIAN", "notion"},
+		URLSchemes:            []string{"NOTEBOOK", "notion"},
 	}
 	added := addedPermissions(prev, next)
 	assert.True(t, added.AllowCustomFilesystem)

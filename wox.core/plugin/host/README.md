@@ -1,5 +1,17 @@
 # Plugin host RPC
 
+## Testing WASM plugins
+
+Host contract tests use the in-tree Rust fixture. For a specific plugin, keep
+`tests/wasm_integration_test.go` in its own repository, use `package wasm`, and
+prefix tests with `TestExternalPlugin`. Read the checkout path from
+`WOX_TEST_PLUGIN_DIR`. Build the plugin first, then run
+`python3 scripts/run_wasm_plugin_tests.py /path/to/plugin` from the Wox root.
+The runner uses a temporary Go overlay and isolated data directories. Only
+run suites you trust, since Go tests execute as native code.
+
+## Transport
+
 Core creates a per-process Unix socket or current-user Windows named pipe before
 launching a Node.js or Python host. The child connects to that address and sends
 the one-time `WOX_HOST_SECRET` as its first frame. Core closes the listener after

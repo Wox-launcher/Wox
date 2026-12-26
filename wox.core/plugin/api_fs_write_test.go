@@ -78,9 +78,9 @@ func TestWriteFileSecurityGuardsAndSilentBackgroundWrite(t *testing.T) {
 	require.True(t, bgRes.Success)
 	assert.NotEmpty(t, bgRes.Version)
 
-	// Hidden segments (.obsidian, .git, .env) are blocked
+	// Hidden segments (.notebook, .git, .env) are blocked
 	for _, hidden := range []string{
-		filepath.Join(vault, ".obsidian", "plugins", "evil", "main.md"),
+		filepath.Join(vault, ".notebook", "plugins", "evil", "main.md"),
 		filepath.Join(vault, ".git", "hooks", "pre-commit.md"),
 		filepath.Join(vault, ".env"),
 		filepath.Join(vault, "sub", ".hidden.md"),

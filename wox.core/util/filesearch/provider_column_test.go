@@ -147,11 +147,11 @@ func TestColumnRecycleBinRanksBelowOrdinaryFiles(t *testing.T) {
 	}
 	view := recycleBinColumnFixture(t, true)
 	limited, err := searchColumnView(context.Background(), view, SearchQuery{Raw: ".wox", DisablePinyin: true}, 1)
-	if err != nil || len(limited) != 1 || limited[0].Name != "Wox.Plugin.Spotify.wox" {
+	if err != nil || len(limited) != 1 || limited[0].Name != "Wox.Plugin.Sample.wox" {
 		t.Fatalf("ordinary file lost the only slot: %+v %v", limited, err)
 	}
 	ranked, err := searchColumnView(context.Background(), view, SearchQuery{Raw: ".wox", DisablePinyin: true}, 8)
-	if err != nil || len(ranked) != 8 || ranked[0].Name != "Wox.Plugin.Spotify.wox" {
+	if err != nil || len(ranked) != 8 || ranked[0].Name != "Wox.Plugin.Sample.wox" {
 		t.Fatalf("ordinary file should lead: %+v %v", ranked, err)
 	}
 	for _, result := range ranked[1:] {
@@ -187,7 +187,7 @@ func recycleBinColumnFixture(t *testing.T, includePlugin bool) column.View {
 	}
 	if includePlugin {
 		add(column.Record{ID: 4, ParentID: 1, Name: "dev", Flags: column.Directory})
-		add(column.Record{ID: 5, ParentID: 4, Name: "Wox.Plugin.Spotify.wox"})
+		add(column.Record{ID: 5, ParentID: 4, Name: "Wox.Plugin.Sample.wox"})
 	} else {
 		add(column.Record{ID: 4, ParentID: 1, Name: "projects", Flags: column.Directory})
 		add(column.Record{ID: 5, ParentID: 4, Name: "$Recycle.Bin", Flags: column.Directory})

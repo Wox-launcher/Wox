@@ -63,42 +63,42 @@ func TestWidgetCatalogEnglishNames(t *testing.T) {
 	require.NoError(t, langs.UpdateLang(ctx, i18n.LangCodeZhCn))
 	t.Cleanup(func() { require.NoError(t, langs.UpdateLang(ctx, previous)) })
 	manager := newManager()
-	manager.lifecycle.appendPluginInstance(&Instance{PluginDirectory: "/plugins/stock", Metadata: Metadata{
-		Id: "stock", Name: "i18n:plugin_name", Icon: "relative:images/stock.png",
+	manager.lifecycle.appendPluginInstance(&Instance{PluginDirectory: "/plugins/meter", Metadata: Metadata{
+		Id: "meter", Name: "i18n:plugin_name", Icon: "relative:images/meter.png",
 		I18n: map[string]map[string]string{
-			"en_US": {"plugin_name": "Stock", "watchlist": "Watchlist"},
-			"zh_CN": {"plugin_name": "股票", "watchlist": "自选股"},
+			"en_US": {"plugin_name": "Meter", "sensors": "Sensors"},
+			"zh_CN": {"plugin_name": "仪表", "sensors": "自选组"},
 		},
-		Widgets: []widget.Declaration{{Id: "watch", Name: "i18n:watchlist", Template: widget.List,
-			Icon: "relative:images/watchlist.png", Title: "i18n:watchlist", TitleIcon: "relative:images/star.png",
-			PreviewMetrics: []widget.Metric{{Label: "i18n:plugin_name", Icon: "relative:images/stock.png"}}}},
+		Widgets: []widget.Declaration{{Id: "watch", Name: "i18n:sensors", Template: widget.List,
+			Icon: "relative:images/sensors.png", Title: "i18n:sensors", TitleIcon: "relative:images/star.png",
+			PreviewMetrics: []widget.Metric{{Label: "i18n:plugin_name", Icon: "relative:images/meter.png"}}}},
 	}})
 	catalog := manager.Widgets.Catalog(ctx)
 	require.Len(t, catalog, 1)
-	require.Equal(t, "股票", catalog[0].PluginName)
-	require.Equal(t, "Stock", catalog[0].PluginNameEn)
-	require.Equal(t, "自选股", string(catalog[0].Name))
-	require.Equal(t, "Watchlist", catalog[0].NameEn)
-	require.Equal(t, "absolute:/plugins/stock/images/stock.png", catalog[0].PluginIcon.String())
-	require.Equal(t, "absolute:/plugins/stock/images/watchlist.png", catalog[0].Icon)
-	require.Equal(t, "自选股", string(catalog[0].Title))
-	require.Equal(t, "absolute:/plugins/stock/images/star.png", catalog[0].TitleIcon)
-	require.Equal(t, "股票", catalog[0].PreviewMetrics[0].Label)
-	require.Equal(t, "absolute:/plugins/stock/images/stock.png", catalog[0].PreviewMetrics[0].Icon)
-	require.Equal(t, "i18n:plugin_name", manager.GetPluginInstanceById("stock").Metadata.Widgets[0].PreviewMetrics[0].Label)
-	prepared := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("stock"), widget.Snapshot{
+	require.Equal(t, "仪表", catalog[0].PluginName)
+	require.Equal(t, "Meter", catalog[0].PluginNameEn)
+	require.Equal(t, "自选组", string(catalog[0].Name))
+	require.Equal(t, "Sensors", catalog[0].NameEn)
+	require.Equal(t, "absolute:/plugins/meter/images/meter.png", catalog[0].PluginIcon.String())
+	require.Equal(t, "absolute:/plugins/meter/images/sensors.png", catalog[0].Icon)
+	require.Equal(t, "自选组", string(catalog[0].Title))
+	require.Equal(t, "absolute:/plugins/meter/images/star.png", catalog[0].TitleIcon)
+	require.Equal(t, "仪表", catalog[0].PreviewMetrics[0].Label)
+	require.Equal(t, "absolute:/plugins/meter/images/meter.png", catalog[0].PreviewMetrics[0].Icon)
+	require.Equal(t, "i18n:plugin_name", manager.GetPluginInstanceById("meter").Metadata.Widgets[0].PreviewMetrics[0].Label)
+	prepared := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("meter"), widget.Snapshot{
 		InstanceId: "watch-1",
-		EmptyState: &widget.EmptyState{Title: "i18n:watchlist", Icon: "relative:images/empty.svg", IconTint: widget.Color{Value: "$textSecondary"}},
+		EmptyState: &widget.EmptyState{Title: "i18n:sensors", Icon: "relative:images/empty.svg", IconTint: widget.Color{Value: "$textSecondary"}},
 	})
 	longList := widget.Snapshot{Items: make([]widget.Item, 27)}
-	longList.Items[26].Title = "i18n:watchlist"
-	full := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("stock"), longList)
+	longList.Items[26].Title = "i18n:sensors"
+	full := manager.prepareWidgetSnapshot(ctx, manager.GetPluginInstanceById("meter"), longList)
 	require.Len(t, full.Items, 27)
-	require.Equal(t, "自选股", full.Items[26].Title)
-	require.Equal(t, "i18n:watchlist", longList.Items[26].Title)
+	require.Equal(t, "自选组", full.Items[26].Title)
+	require.Equal(t, "i18n:sensors", longList.Items[26].Title)
 	require.NotNil(t, prepared.EmptyState)
-	require.Equal(t, "自选股", prepared.EmptyState.Title)
-	require.Equal(t, "absolute:/plugins/stock/images/empty.svg", prepared.EmptyState.Icon)
+	require.Equal(t, "自选组", prepared.EmptyState.Title)
+	require.Equal(t, "absolute:/plugins/meter/images/empty.svg", prepared.EmptyState.Icon)
 	require.Equal(t, widget.Color{Value: "$textSecondary"}, prepared.EmptyState.IconTint)
 }
 
@@ -417,10 +417,10 @@ func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
 		Plugin:         p,
 		IsSystemPlugin: true,
 		Metadata: Metadata{
-			Id:   "radio",
-			Name: "Radio",
+			Id:   "sound",
+			Name: "Sound",
 			Widgets: []widget.Declaration{
-				{Id: "now-playing", Name: "Player", Template: widget.Media},
+				{Id: "player", Name: "Player", Template: widget.Media},
 				{Id: "favorites", Name: "Favorites", Template: widget.List},
 			},
 		},
@@ -431,14 +431,14 @@ func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
 
 	require.NoError(t, service.Edit(func(l *widget.Layout) error {
 		l.Instances = []widget.Instance{
-			{Id: "player-card", PluginId: "radio", WidgetId: "now-playing", Width: 6},
-			{Id: "fav-card", PluginId: "radio", WidgetId: "favorites", Width: 6},
+			{Id: "player-card", PluginId: "sound", WidgetId: "player", Width: 6},
+			{Id: "fav-card", PluginId: "sound", WidgetId: "favorites", Width: 6},
 		}
 		return nil
 	}))
 
 	// Hidden homepage must ignore RefreshPluginVisible so async audio events never wake hidden plugins.
-	service.RefreshPluginVisible("radio")
+	service.RefreshPluginVisible("sound")
 	require.Empty(t, p.requests)
 
 	receive := func() widget.GetWidgetSnapshotsOption {
@@ -480,7 +480,7 @@ func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
 	waitIdle("fav-card")
 
 	// While visible, RefreshPluginVisible refreshes every pinned card of that plugin immediately.
-	service.RefreshPluginVisible("radio")
+	service.RefreshPluginVisible("sound")
 	o = receive()
 	require.Equal(t, widget.Manual, o.Reason)
 	require.Len(t, o.Instances, 2)

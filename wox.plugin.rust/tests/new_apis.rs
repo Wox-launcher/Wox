@@ -43,12 +43,12 @@ fn dynamic_setting_definition_serialization() {
     let sel = PluginSettingDefinitionItem::select(PluginSettingValueSelect {
         key: "engine".into(),
         label: "Engine".into(),
-        options: vec![PluginSettingValueSelectOption::new("DeepL", "deepl")],
+        options: vec![PluginSettingValueSelectOption::new("Gloss", "gloss")],
         ..Default::default()
     });
     let sel_val = serde_json::to_value(&sel).unwrap();
     assert_eq!(sel_val["Type"], "select");
-    assert_eq!(sel_val["Value"]["Options"][0]["Value"], "deepl");
+    assert_eq!(sel_val["Value"]["Options"][0]["Value"], "gloss");
 
     assert!(PluginSettingDefinitionItem::empty().is_empty());
     let raw = PluginSettingDefinitionItem::from_raw(json!({"Type": "custom", "Value": {"Key": "k"}}));

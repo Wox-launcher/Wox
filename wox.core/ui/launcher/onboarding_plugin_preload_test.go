@@ -17,7 +17,7 @@ type onboardingPluginStub struct {
 // The UI callback is held by the test to simulate navigation while metadata is in flight.
 func (s *onboardingPluginStub) OnboardingPlugins(_ context.Context, _ string, ids []string, fetchIfMissing bool) ([]contract.OnboardingPlugin, error) {
 	s.requests <- fetchIfMissing
-	return []contract.OnboardingPlugin{{ID: ids[0], Name: "Awake", IsInstalled: true}}, nil
+	return []contract.OnboardingPlugin{{ID: ids[0], Name: "Focus", IsInstalled: true}}, nil
 }
 
 // Navigation must reuse a pending request, and late replies must not replace a newer session.

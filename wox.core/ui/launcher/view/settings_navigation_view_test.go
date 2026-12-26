@@ -236,7 +236,7 @@ func TestSettingsSearchResultsShowFlutterLeadingIconLayout(t *testing.T) {
 	border := woxui.Color{R: 96, G: 102, B: 110, A: 255}
 	panel := SettingsSearchResults(SettingsSearchResultsProps{
 		Width: 240, AvailableHeight: 200, Selected: 0, Theme: woxcomponent.ControlTheme{Border: border},
-		Results: []SettingsSearchResult{{Title: "Dictation", Subtitle: "Plugin · Dictation", Icon: icon}},
+		Results: []SettingsSearchResult{{Title: "Speech Demo", Subtitle: "Plugin · Speech Demo", Icon: icon}},
 	}).(woxwidget.Container)
 	if panel.Radius != 6 || panel.BorderColor != border || panel.BorderWidth != 1 {
 		t.Fatalf("search panel geometry = radius %.0f border %#v/%.0f, want Flutter 6px radius with theme divider", panel.Radius, panel.BorderColor, panel.BorderWidth)

@@ -37,7 +37,7 @@ func shellTextDrawCount(runs ...string) int {
 
 func TestPaintShellGridCoalescesRows(t *testing.T) {
 	const rows = 25
-	line := "d-----        2026/12/9     18:06            Wox.Plugin.Timer"
+	line := "d-----        2026/12/9     18:06            Wox.Plugin.Draft"
 	lines := make([]string, rows)
 	for i := range lines {
 		lines[i] = line

@@ -31,8 +31,8 @@ import (
 
 func TestAppendPluginInstanceRejectsDuplicateID(t *testing.T) {
 	manager := &Manager{}
-	first := &Instance{Metadata: Metadata{Id: "9d7b4e96-a81d-44a3-a75a-bc828cf5668e", Name: "Linkding"}}
-	second := &Instance{Metadata: Metadata{Id: "9d7b4e96-a81d-44a3-a75a-bc828cf5668e", Name: "Linkding"}}
+	first := &Instance{Metadata: Metadata{Id: "aaaaaaaa-0000-4000-8aaa-000000000002", Name: "Bookmarks Demo"}}
+	second := &Instance{Metadata: Metadata{Id: "aaaaaaaa-0000-4000-8aaa-000000000002", Name: "Bookmarks Demo"}}
 
 	require.True(t, manager.lifecycle.appendPluginInstance(first))
 	require.False(t, manager.lifecycle.appendPluginInstance(second))
@@ -92,8 +92,8 @@ func TestConcurrentLoadHostPluginKeepsOneInstance(t *testing.T) {
 	host := &countingLoadHost{}
 	manager := &Manager{}
 	metadata := Metadata{
-		Id:      "9d7b4e96-a81d-44a3-a75a-bc828cf5668e",
-		Name:    "Linkding",
+		Id:      "aaaaaaaa-0000-4000-8aaa-000000000002",
+		Name:    "Bookmarks Demo",
 		Runtime: string(PLUGIN_RUNTIME_PYTHON),
 	}
 
@@ -496,7 +496,7 @@ func TestOpenPluginSettingActionIncludesEnglishAlias(t *testing.T) {
 
 func TestActionedScoreUsesRelatedQueries(t *testing.T) {
 	now := util.GetSystemTimestamp()
-	unrelated := []setting.ActionedResult{{Timestamp: now, Query: "dictation"}, {Timestamp: now, Query: ""}}
+	unrelated := []setting.ActionedResult{{Timestamp: now, Query: "recorder"}, {Timestamp: now, Query: ""}}
 	assert.Zero(t, calculateActionedResultScore(unrelated, "shot", true))
 	assert.Positive(t, calculateActionedResultScore([]setting.ActionedResult{{Timestamp: now, Query: "Screenshot"}}, "shot", true))
 	assert.Greater(t, calculateActionedResultScore([]setting.ActionedResult{{Timestamp: now, Query: "SHOT"}}, "shot", true), calculateActionedResultScore([]setting.ActionedResult{{Timestamp: now, Query: "screenshot"}}, "shot", true))
@@ -687,13 +687,13 @@ func TestRemoteResultIconUsesPluginIconAsFallback(t *testing.T) {
 	result := QueryResult{Id: "station", Icon: common.NewWoxImageUrl(server.URL + "/station.webp")}
 	manager, instance := newTestManagerWithCachedResult(query, result)
 	instance.PluginDirectory = t.TempDir()
-	instance.Metadata.Icon = "relative:images/radio.png"
+	instance.Metadata.Icon = "relative:images/sound.png"
 
 	icon := manager.convertResultIcon(ctx, instance, query, QueryLayout{}, result.Id, result.Icon)
 	payload, err := common.ParseWoxLazyLoadImagePayload(icon)
 	require.NoError(t, err)
 	require.Equal(t, common.WoxImageTypeAbsolutePath, payload.Placeholder.ImageType)
-	require.Equal(t, filepath.Join(instance.PluginDirectory, "images", "radio.png"), filepath.Clean(payload.Placeholder.ImageData))
+	require.Equal(t, filepath.Join(instance.PluginDirectory, "images", "sound.png"), filepath.Clean(payload.Placeholder.ImageData))
 	cached, ok := manager.resultStore.findInSession(query.SessionId, query.Id, result.Id)
 	require.True(t, ok)
 	cached.Result.Icon = icon
@@ -725,15 +725,15 @@ func TestShouldClearGroupForGlobalQueryKeepsFilePlugin(t *testing.T) {
 	assert.False(t, shouldClearGroupForGlobalQuery(Query{Type: QueryTypeInput, TriggerKeyword: "f"}, filePlugin))
 
 	groupedPlugin := &Instance{Metadata: Metadata{
-		Id:              "games",
-		TriggerKeywords: []string{"*", "game"},
+		Id:              "group-demo",
+		TriggerKeywords: []string{"*", "group"},
 	}}
 	assert.True(t, shouldClearGroupForGlobalQuery(globalQuery, groupedPlugin))
-	bareQuery, owner := newQueryInputWithPlugins("game", []*Instance{groupedPlugin})
+	bareQuery, owner := newQueryInputWithPlugins("group", []*Instance{groupedPlugin})
 	assert.True(t, bareQuery.IsGlobalQuery())
 	assert.Nil(t, owner)
 	assert.True(t, shouldClearGroupForGlobalQuery(bareQuery, groupedPlugin))
-	keywordQuery, owner := newQueryInputWithPlugins("game ", []*Instance{groupedPlugin})
+	keywordQuery, owner := newQueryInputWithPlugins("group ", []*Instance{groupedPlugin})
 	assert.False(t, shouldClearGroupForGlobalQuery(keywordQuery, owner))
 }
 
@@ -956,7 +956,7 @@ func TestBuildQueryResultsSnapshotPrefersShorterTitleAndSubtitleOnEqualScore(t *
 
 func TestRestoreHomepageItemUsesSnapshotOnTimeout(t *testing.T) {
 	manager := &Manager{}
-	pluginInstance := &Instance{Metadata: Metadata{Id: "stock", Name: "Stock"}}
+	pluginInstance := &Instance{Metadata: Metadata{Id: "meter", Name: "Meter"}}
 	var block atomic.Bool
 	block.Store(true)
 	pluginInstance.MRURestoreCallbacks = []func(context.Context, MRUData) (*QueryResult, error){
@@ -969,7 +969,7 @@ func TestRestoreHomepageItemUsesSnapshotOnTimeout(t *testing.T) {
 		},
 	}
 	item := setting.HomepageItem{
-		PluginID:    "stock",
+		PluginID:    "meter",
 		Title:       "Apple Inc.",
 		SubTitle:    "AAPL",
 		Icon:        common.NewWoxImageEmoji("🍎"),

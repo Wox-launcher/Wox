@@ -180,14 +180,14 @@ mod tests {
 
     #[test]
     fn http_fetch_types_preserve_unknown_error_codes_and_builders() {
-        let opt = HttpFetchOption::new("https://api.unsplash.com/search/photos")
+        let opt = HttpFetchOption::new("https://api.gallery.example/search/photos")
             .method("GET")
             .header("Authorization", "Client-ID abc")
             .timeout_ms(5000)
             .save_to_cache(true)
             .cache_key("photo-1");
         let json = serde_json::to_string(&opt).unwrap();
-        assert!(json.contains("api.unsplash.com"));
+        assert!(json.contains("api.gallery.example"));
 
         let resp_json = r#"{"Success":false,"ErrCode":"future_rate_limit","UnknownExtra":true}"#;
         let res: HttpFetchResult = serde_json::from_str(resp_json).unwrap();
@@ -254,14 +254,14 @@ mod tests {
         assert!(tail_json.contains("\"ImageHeight\":22.0"));
 
         let update = UpdatableResult::new("res-1")
-            .with_title("Apple")
+            .with_title("West")
             .with_tails(vec![tail]);
         let update_json = serde_json::to_string(&update).unwrap();
         assert!(update_json.contains("\"Id\":\"res-1\""));
         assert!(!update_json.contains("\"SubTitle\""));
 
-        let query = PlainQuery::input("stock detail AAPL");
-        assert!(serde_json::to_string(&query).unwrap().contains("stock detail AAPL"));
+        let query = PlainQuery::input("meter detail WEST");
+        assert!(serde_json::to_string(&query).unwrap().contains("meter detail WEST"));
 
         let preview = api.wox_view_preview("doc-1", r#"{"version":1}"#, |_, _, _, _, ev| {
             assert_eq!(ev.handler, "period");
@@ -296,20 +296,20 @@ mod tests {
             &api,
             &mru_id,
             MRUData {
-                title: "AAPL".to_string(),
+                title: "WEST".to_string(),
                 ..Default::default()
             },
         )
         .expect("mru result");
-        assert_eq!(restored.title, "AAPL");
+        assert_eq!(restored.title, "WEST");
         assert_eq!(restored.identity_key, "k1");
     }
 
     #[test]
     fn cache_types_round_trip_serde() {
-        let write_opt = WriteCacheOption::new("watchlist_quotes", r#"{"AAPL":210}"#);
+        let write_opt = WriteCacheOption::new("meter_readings", r#"{"WEST":210}"#);
         let json = serde_json::to_string(&write_opt).unwrap();
-        assert!(json.contains("\"Key\":\"watchlist_quotes\""));
+        assert!(json.contains("\"Key\":\"meter_readings\""));
         let decoded_read: ReadCacheResult =
             serde_json::from_str(r#"{"Success":true,"Found":true,"Data":"ok"}"#).unwrap();
         assert!(decoded_read.success && decoded_read.found);
@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn plugin_preview_and_refinement_metadata_roundtrip() {
-        let preview = WoxPreview::wox_view("radio-doc", r#"{"version":1}"#);
+        let preview = WoxPreview::wox_view("sound-doc", r#"{"version":1}"#);
         let resp = QueryResponse::from_results(vec![])
             .with_layout(QueryLayout::default().preview_width_ratio(0.42))
             .with_plugin_preview(preview.clone())
@@ -644,7 +644,7 @@ mod tests {
             )]);
         let resp_json = serde_json::to_string(&resp).unwrap();
         assert!(resp_json.contains("\"PluginPreview\""));
-        assert!(resp_json.contains("\"WoxViewID\":\"radio-doc\""));
+        assert!(resp_json.contains("\"WoxViewID\":\"sound-doc\""));
         assert!(resp_json.contains("\"Keywords\":[\"爵士\"]"));
         assert!(resp_json.contains("\"Count\":42"));
 
@@ -653,12 +653,12 @@ mod tests {
         assert!(update_json.contains("\"Preview\""));
 
         let data_opt = UpdatePluginPreviewDataOption::new(
-            "radio-doc",
+            "sound-doc",
             "signal",
             serde_json::json!({ "pointRadii": [1.0, 2.0] }),
         );
         let data_json = serde_json::to_string(&data_opt).unwrap();
-        assert!(data_json.contains("\"WoxViewID\":\"radio-doc\""));
+        assert!(data_json.contains("\"WoxViewID\":\"sound-doc\""));
         assert!(data_json.contains("\"WoxViewNodeKey\":\"signal\""));
         assert!(data_json.contains("\"WoxViewData\":{\"pointRadii\":[1.0,2.0]}"));
     }
@@ -726,12 +726,12 @@ mod tests {
         let mut plugin = RestorablePlugin;
 
         let restore_params = serde_json::json!({
-            "Request": { "IdentityKey": "stock:aapl", "Title": "AAPL" }
+            "Request": { "IdentityKey": "meter:west", "Title": "WEST" }
         });
         let restored = abi::dispatch_restore_query_result(&mut plugin, &ctx, &api, &restore_params)
             .expect("restore_query_result should succeed")
             .expect("restore_query_result should return QueryResult");
-        assert_eq!(restored.title, "restored:stock:aapl:AAPL");
+        assert_eq!(restored.title, "restored:meter:west:WEST");
 
         callback::register_mru_restore(
             "mru-cb-1".to_string(),
@@ -770,22 +770,22 @@ mod tests {
         assert_eq!(win_json["CloseOnBlur"], true);
 
         let list_res: ListQueryHotkeysResult = serde_json::from_str(
-            r#"{"Success":true,"Hotkeys":[{"Name":"Popup","Hotkey":"alt+t","Query":"deepl show {wox:selected_text}","IsSilentExecution":true,"Disabled":false}]}"#,
+            r#"{"Success":true,"Hotkeys":[{"Name":"Popup","Hotkey":"alt+t","Query":"gloss show {wox:selected_text}","IsSilentExecution":true,"Disabled":false}]}"#,
         )
         .unwrap();
         assert!(list_res.success);
         assert_eq!(list_res.hotkeys.len(), 1);
         assert!(list_res.hotkeys[0].is_silent_execution);
 
-        let prompt = PromptQueryHotkeyOption::new("Popup", "deepl show {wox:selected_text}").silent(true);
+        let prompt = PromptQueryHotkeyOption::new("Popup", "gloss show {wox:selected_text}").silent(true);
         let prompt_json = serde_json::to_value(&prompt).unwrap();
         assert_eq!(prompt_json["Name"], "Popup");
-        assert_eq!(prompt_json["Query"], "deepl show {wox:selected_text}");
+        assert_eq!(prompt_json["Query"], "gloss show {wox:selected_text}");
         assert_eq!(prompt_json["IsSilentExecution"], true);
 
         let kw_res: GetTriggerKeywordsResult =
-            serde_json::from_str(r#"{"TriggerKeywords":["deepl","fy"]}"#).unwrap();
-        assert_eq!(kw_res.trigger_keywords, vec!["deepl", "fy"]);
+            serde_json::from_str(r#"{"TriggerKeywords":["gloss","fy"]}"#).unwrap();
+        assert_eq!(kw_res.trigger_keywords, vec!["gloss", "fy"]);
 
         let kw_null: GetTriggerKeywordsResult =
             serde_json::from_str(r#"{"TriggerKeywords":null}"#).unwrap();

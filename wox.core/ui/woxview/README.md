@@ -97,7 +97,7 @@ A README editor can start with this tree:
 {"version":1,"root":{"type":"markdown-editor","key":"readme","props":{"value":"# README","sourceMode":true,"onChange":{"$handler":"save"}}}}
 ```
 
-To handle plugin-specific link schemes (such as `obsidian-wiki:`), declare `customLinkSchemes` alongside `onLinkPress`. Only explicitly allowlisted custom schemes are styled and dispatched to `onLinkPress`; unlisted schemes and dangerous schemes are rejected.
+To handle plugin-specific link schemes (such as `notebook-wiki:`), declare `customLinkSchemes` alongside `onLinkPress`. Only explicitly allowlisted custom schemes are styled and dispatched to `onLinkPress`; unlisted schemes and dangerous schemes are rejected.
 
 Both `markdown` and `markdown-editor` accept `linkStyles` to customize paint-only link appearance (`color`, `fontWeight`, `fontFamily`, `italic`, `underline`, `backgroundColor`, `borderColor`, `borderWidth`, `borderRadius`) and clickability (`interactive: false` renders a styled non-clickable span). Every custom scheme in `linkStyles` must still be listed in `customLinkSchemes`. Colors reuse WoxView `$token` and `{light, dark}` adaptive colors.
 
@@ -107,12 +107,12 @@ For example, a note plugin can style wikilinks, tags, and highlights:
 {
   "type": "markdown",
   "props": {
-    "content": "See [Architecture](obsidian-wiki:Arch), [#wasm](obsidian-tag:wasm), and [key point](obsidian-mark:key).",
-    "customLinkSchemes": ["obsidian-wiki", "obsidian-tag", "obsidian-mark"],
+    "content": "See [Architecture](notebook-wiki:Arch), [#wasm](notebook-tag:wasm), and [key point](notebook-mark:key).",
+    "customLinkSchemes": ["notebook-wiki", "notebook-tag", "notebook-mark"],
     "linkStyles": [
-      { "scheme": "obsidian-wiki", "style": { "color": "$accent", "underline": false } },
-      { "scheme": "obsidian-tag", "style": { "color": "$accent", "backgroundColor": { "light": "#3b82f61f", "dark": "#60a5fa2e" }, "borderColor": "$border", "borderWidth": 1, "borderRadius": "$radiusSm", "underline": false } },
-      { "scheme": "obsidian-mark", "interactive": false, "style": { "backgroundColor": { "light": "#facc1555", "dark": "#eab30840" }, "borderRadius": 3, "underline": false } }
+      { "scheme": "notebook-wiki", "style": { "color": "$accent", "underline": false } },
+      { "scheme": "notebook-tag", "style": { "color": "$accent", "backgroundColor": { "light": "#3b82f61f", "dark": "#60a5fa2e" }, "borderColor": "$border", "borderWidth": 1, "borderRadius": "$radiusSm", "underline": false } },
+      { "scheme": "notebook-mark", "interactive": false, "style": { "backgroundColor": { "light": "#facc1555", "dark": "#eab30840" }, "borderRadius": 3, "underline": false } }
     ],
     "onLinkPress": { "$handler": "openLink" }
   }

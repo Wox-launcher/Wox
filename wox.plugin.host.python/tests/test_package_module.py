@@ -102,7 +102,7 @@ class PackageModuleLoaderTests(unittest.TestCase):
                     "src/main.py": "class P:\n    pass\n\nplugin = P()\nplugin.origin = 'main'\n",
                 },
             )
-            module, module_name = self.load_package_module("iconify", directory, "src/main.py")
+            module, module_name = self.load_package_module("glyphs", directory, "src/main.py")
             try:
                 self.assertEqual(module.plugin.origin, "main")
             finally:

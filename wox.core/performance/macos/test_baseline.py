@@ -1,10 +1,16 @@
 """Guard the comparison boundaries without launching Wox or using a profile."""
 
+from contextlib import closing
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from report import cpu, memory, report, row_matches, timing, validate
-from workload import Client, prefixes
+from workload import Client, prefixes, prepare_profile
 
 
 def series():
@@ -29,6 +35,31 @@ def series():
 
 
 class BaselineTests(unittest.TestCase):
+    @patch("workload.clone", shutil.copytree)
+    def test_align_only_cached_charts_in_profile_copy(self):
+        instances = [
+            {"WidgetId": "first", "Snapshot": {"Chart": {"type": "line"}}},
+            {"WidgetId": "second", "Snapshot": {"Charts": [{"type": "bar"}]}},
+            {"WidgetId": "third", "Snapshot": {"ChartPages": [{"Title": "Page"}]}},
+            {"WidgetId": "first", "Snapshot": {"Title": "Text only"}},
+            {"WidgetId": "empty", "Snapshot": None},
+            {"WidgetId": "pending"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            seed, copy = Path(tmp) / "seed", Path(tmp) / "copy"
+            (seed / "user").mkdir(parents=True)
+            with closing(sqlite3.connect(seed / "user/wox.db")) as db, db:
+                db.execute("CREATE TABLE wox_settings (key TEXT, value TEXT)")
+                db.execute(
+                    "INSERT INTO wox_settings VALUES (?, ?)",
+                    ("HomepageWidgetLayout", json.dumps({"Instances": instances})),
+                )
+            self.assertEqual(prepare_profile(seed, copy), 3)
+            with closing(sqlite3.connect(copy / "user/wox.db")) as db:
+                updated = json.loads(db.execute("SELECT value FROM wox_settings").fetchone()[0])["Instances"]
+            self.assertEqual(len({item.pop("UpdatedAt") for item in updated[:3]}), 1)
+            self.assertEqual(updated, instances)
+
     def test_same_hardware_does_not_authorize_mixing_machines(self):
         data = series()
         validate(data)

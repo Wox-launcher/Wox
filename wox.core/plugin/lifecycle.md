@@ -70,7 +70,7 @@ Following Wox's `context + named option struct + named result struct` public plu
 
 Three capabilities require explicit `background` permission from the user:
 
-1. **Persistent background services**: Listeners, multicast/LAN servers (e.g., LocalSend), or continuous background workers declared with `background` and a human-readable `Reason`.
+1. **Persistent background services**: Listeners, multicast/LAN servers, or continuous background workers declared with `background` and a human-readable `Reason`.
 2. **Wildcard global trigger (`TriggerKeywords: ["*"]`)**: Because `*` invokes the plugin on every ordinary launcher query, plugins declaring `*` (or users adding `*` to a plugin's triggers) must prompt for `background` permission. If the user denies `background`, `*` is disabled and only named trigger keywords remain active.
 3. **On-open async refresh for `Restore.Dynamic` results (zero background polling when hidden)**: Opening Homepage or matching Result Aliases never blocks on external plugins and never pins their processes. All external plugins render their durable offline snapshot (title, subtitle, icon, display tails, and serialized action metadata) immediately without waking any process, and wake on demand only when a deferred snapshot action is executed. When a snapshot has `Restore.Dynamic == true`, Core wakes each affected plugin once on open (subject to a short cooldown), calls `RestoreQueryResult` (`restore_query_result` / `restoreQueryResult`), updates the saved snapshot and visible row in place, and retires idle `on_demand` processes immediately. When Wox is hidden, zero background refreshes run. An `Expired` badge with an explanatory tooltip appears only if live restore times out, the refresh fails, Wox is offline, or the plugin is stopped/suspended.
 
@@ -90,7 +90,7 @@ To ensure sleeping plugins remain discoverable and routable with zero process wa
 
 ### First-Party and Maintained Plugins (`qianlifeng` / `wox-launcher`)
 
-- Update maintained plugins to declare their lifecycle mode (`on_demand`, `scheduled`, or `background` with `Reason`), adopt `AcquireKeepAlive` / `ReleaseKeepAlive` where task-scoped residency is needed (e.g., Radio playback, Timer countdown, Awake, Video Downloader), migrate periodic polling plugins (e.g., Stock, RSS Reader, Crypto Portfolio, AI Quota) to `scheduled`, and declare `PluginTools` / `ResultActions` statically.
+- Update maintained plugins to declare their lifecycle mode (`on_demand`, `scheduled`, or `background` with `Reason`), adopt `AcquireKeepAlive` / `ReleaseKeepAlive` where task-scoped residency is needed (for example, during playback or a download), migrate periodic polling plugins to `scheduled`, and declare `PluginTools` / `ResultActions` statically.
 - Older Wox builds ignore unknown `plugin.json` fields, so manifest additions can be shipped cleanly ahead of Core enforcement.
 
 ### Third-Party Plugins Without Lifecycle Metadata

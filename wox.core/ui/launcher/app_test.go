@@ -1623,7 +1623,7 @@ func TestApplyLaunchModeOnShowLocked(t *testing.T) {
 
 // Continue mode must retain a slow query's final response even if it arrived while hidden.
 func TestApplyLaunchModeOnShowLockedContinuesPreviousQuery(t *testing.T) {
-	query := newInputQuery("stock ")
+	query := newInputQuery("meter ")
 	app := newSendQueryTestApp(&sendQueryRecorderServices{}, query, showAppParams{LaunchMode: "continue", ShowSource: "default"})
 	app.querySession.showQueryLoading(query.QueryID)
 	app.ApplyQueryResponse(context.Background(), contract.QueryResponse{

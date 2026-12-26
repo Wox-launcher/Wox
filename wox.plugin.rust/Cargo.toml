@@ -1,6 +1,6 @@
 [package]
 name = "wox-plugin"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2021"
 description = "Rust SDK for Wox WebAssembly (WASM) sandboxed plugins"
 license = "MIT"

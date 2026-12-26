@@ -163,7 +163,7 @@ func (p *smokeAutomationPlugin) Query(ctx context.Context, query plugin.Query) p
 				}
 				if query.Search == "long" {
 					title = "File received"
-					message = `Received file: C:\Users\Example\Downloads\LocalSend\2026-11-01_18-35-41 - Phone - ff1ffea7-f0cd-44cc-a9aa-5b194e435317\IMG_2829.jpeg`
+					message = `Received file: C:\Users\Example\Downloads\SampleDrop\2026-11-01_18-35-41 - Phone - ff1ffea7-f0cd-44cc-a9aa-5b194e435317\IMG_2829.jpeg`
 					actionLabel = "View receive history"
 				}
 				p.api.ShowToastMsg(actionCtx, plugin.ShowToastMsgOption{Message: message, Title: title, Action: &plugin.ToastMsgAction{

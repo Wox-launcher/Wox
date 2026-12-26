@@ -94,8 +94,8 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 			items: []doctorPluginProcessItem{
 				{
 					pluginID:  "git-projects",
-					name:      "Git Projects",
-					nameEn:    "Git Projects",
+					name:      "Workspace Demo",
+					nameEn:    "Workspace Demo",
 					icon:      icons.Get(icons.PluginFolder),
 					sandboxed: true,
 					snapshot: plugin.ProcessSnapshot{
@@ -111,9 +111,9 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 					},
 				},
 				{
-					pluginID: "localsend",
-					name:     "LocalSend",
-					nameEn:   "LocalSend",
+					pluginID: "relaydemo",
+					name:     "Relaydemo",
+					nameEn:   "Relaydemo",
 					icon:     icons.Get(icons.ActionCPUProfile),
 					snapshot: plugin.ProcessSnapshot{
 						State:       plugin.ProcessWarning,
@@ -166,7 +166,7 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 
 	// Default filter hides sleeping and transient starting plugins and sorts by memory descending.
 	require.Len(t, listSnap.Items, 2)
-	require.Equal(t, "localsend", listSnap.Items[0].Id)
+	require.Equal(t, "relaydemo", listSnap.Items[0].Id)
 	require.Equal(t, "High CPU", listSnap.Items[0].Subtitle)
 	require.Equal(t, widget.Color{Value: "$error"}, listSnap.Items[0].SubtitleColor)
 	require.Len(t, listSnap.Items[0].Accessories, 2)
@@ -177,10 +177,10 @@ func TestDoctorProcessWidgetsShareCollectionAndFormatSnapshots(t *testing.T) {
 	require.Contains(t, listSnap.Items[0].Accessories[0].Tooltip, "1 helpers")
 	require.Contains(t, listSnap.Items[0].Accessories[0].Tooltip, "LAN discovery")
 	require.Equal(t, []string{
-		"open-plugin-setting/localsend",
-		"stop/localsend",
-		"restart/localsend",
-		"on-demand/localsend",
+		"open-plugin-setting/relaydemo",
+		"stop/relaydemo",
+		"restart/relaydemo",
+		"on-demand/relaydemo",
 	}, listSnap.Items[0].ActionIds)
 
 	require.Equal(t, "git-projects", listSnap.Items[1].Id)

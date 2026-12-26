@@ -704,12 +704,12 @@ func TestWPMBuildPluginDetailPreviewIncludesStoreMetadata(t *testing.T) {
 
 	withWidget := plugin.StorePluginManifest{
 		Id:            "with-widget",
-		Name:          "Obsidian",
+		Name:          "Notebook",
 		Description:   "Vault notes",
-		Author:        "qianlifeng",
+		Author:        "example-owner",
 		Version:       "1.1.0",
 		Runtime:       plugin.PLUGIN_RUNTIME_WASM,
-		Website:       "https://github.com/qianlifeng/Wox.Plugin.Obsidian",
+		Website:       "https://github.com/example-owner/sample-plugin",
 		StarCount:     &stars,
 		DownloadCount: &downloads,
 		Widgets:       []plugin.StorePluginWidget{{Id: "w1", Name: "Notes"}},

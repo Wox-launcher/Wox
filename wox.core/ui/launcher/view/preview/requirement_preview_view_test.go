@@ -11,8 +11,8 @@ import (
 func TestRequirementPreviewMessageRendersMarkdownLinks(t *testing.T) {
 	opened := ""
 	view := QueryFormPreviewView(QueryFormPreviewProps{ID: "requirement-form",
-		Width: 420, Height: 280, Title: "Spotify needs configuration",
-		Message: "Create an app at [Spotify Dashboard](https://developer.spotify.com/dashboard).",
+		Width: 420, Height: 280, Title: "Mixdeck needs configuration",
+		Message: "Create an app at [Mixdeck Dashboard](https://developer.mixdeck.example/dashboard).",
 		Theme:   woxcomponent.Theme{}, OnOpenLink: func(target string) { opened = target },
 	})
 	link, ok := findSemanticsByAutomationID(view, "requirement-form-message-link-1")
@@ -20,7 +20,7 @@ func TestRequirementPreviewMessageRendersMarkdownLinks(t *testing.T) {
 		t.Fatal("missing setup link")
 	}
 	_ = link.OnAction(woxui.AccessibilityActionActivate, "")
-	if opened != "https://developer.spotify.com/dashboard" {
+	if opened != "https://developer.mixdeck.example/dashboard" {
 		t.Fatalf("opened link = %q, want the requirement message target", opened)
 	}
 }

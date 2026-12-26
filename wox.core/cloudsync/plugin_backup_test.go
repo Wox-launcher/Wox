@@ -90,9 +90,9 @@ func TestRetryPendingParksPluginNotReadyForeverAndReplaysOnInstall(t *testing.T)
 		DeviceProvider: testCloudSyncDeviceProvider{"dev-1"},
 	})
 
-	cOld, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "E201DC19-34FB-4AD8-8829-BFB2B2EB25D0", Key: "btc_addresses", Operation: OpUpsert, Timestamp: 100, Value: "old"}, RecordAuthenticated)
+	cOld, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "AAAAAAAA-0000-4000-8AAA-000000000003", Key: "saved_folders", Operation: OpUpsert, Timestamp: 100, Value: "old"}, RecordAuthenticated)
 	require.NoError(t, err)
-	cNew, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "E201DC19-34FB-4AD8-8829-BFB2B2EB25D0", Key: "btc_addresses", Operation: OpUpsert, Timestamp: 200, Value: "new"}, RecordAuthenticated)
+	cNew, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "AAAAAAAA-0000-4000-8AAA-000000000003", Key: "saved_folders", Operation: OpUpsert, Timestamp: 200, Value: "new"}, RecordAuthenticated)
 	require.NoError(t, err)
 
 	// Pull old then newer while plugin is not installed: deduplicates to 1 parked row and never retires.
@@ -110,7 +110,7 @@ func TestRetryPendingParksPluginNotReadyForeverAndReplaysOnInstall(t *testing.T)
 	var rows []database.CloudSyncRetry
 	require.NoError(t, database.GetDB().Find(&rows).Error)
 	require.Len(t, rows, 1)
-	require.Equal(t, "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0", rows[0].PluginID)
+	require.Equal(t, "aaaaaaaa-0000-4000-8aaa-000000000003", rows[0].PluginID)
 	require.Equal(t, string(CloudSyncRetryReasonPluginNotReady), rows[0].Reason)
 
 	// Even after 15 periodic retryPending runs, parked row is still preserved.
@@ -122,10 +122,10 @@ func TestRetryPendingParksPluginNotReadyForeverAndReplaysOnInstall(t *testing.T)
 
 	// Plugin gets installed: SyncInstalledPlugin replays immediately.
 	applier.err = nil
-	applied, err := manager.SyncInstalledPlugin(ctx, "e201dc19-34fb-4ad8-8829-bfb2b2eb25d0")
+	applied, err := manager.SyncInstalledPlugin(ctx, "aaaaaaaa-0000-4000-8aaa-000000000003")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied)
-	require.Equal(t, "new", applier.plugins["E201DC19-34FB-4AD8-8829-BFB2B2EB25D0:btc_addresses"])
+	require.Equal(t, "new", applier.plugins["AAAAAAAA-0000-4000-8AAA-000000000003:saved_folders"])
 
 	require.NoError(t, database.GetDB().Find(&rows).Error)
 	require.Empty(t, rows)
@@ -155,23 +155,23 @@ func TestSyncInstalledPluginCloudFallbackAnd404(t *testing.T) {
 
 	// Older server returning 404 degrades gracefully without error.
 	client.pluginSnapshotErr = &CloudSyncRequestError{StatusCode: http.StatusNotFound, Code: "not_found"}
-	applied, err := manager.SyncInstalledPlugin(ctx, "crypto-portfolio")
+	applied, err := manager.SyncInstalledPlugin(ctx, "sample-archive")
 	require.NoError(t, err)
 	require.Equal(t, 0, applied)
 
 	// Newer server returns targeted plugin snapshot.
-	change, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "crypto-portfolio", Key: "min_value", Operation: OpUpsert, Timestamp: 300, Value: "10"}, RecordAuthenticated)
+	change, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "sample-archive", Key: "row_limit", Operation: OpUpsert, Timestamp: 300, Value: "10"}, RecordAuthenticated)
 	require.NoError(t, err)
 	client.pluginSnapshotErr = nil
 	client.pluginSnapshotResp = &CloudSyncPullResponse{
 		Records: []CloudSyncRecord{
-			{EntityType: EntityPluginSetting, PluginID: "crypto-portfolio", Key: "min_value", Op: OpUpsert, ClientTs: 300, Value: change.Value},
+			{EntityType: EntityPluginSetting, PluginID: "sample-archive", Key: "row_limit", Op: OpUpsert, ClientTs: 300, Value: change.Value},
 		},
 	}
-	applied, err = manager.SyncInstalledPlugin(ctx, "crypto-portfolio")
+	applied, err = manager.SyncInstalledPlugin(ctx, "sample-archive")
 	require.NoError(t, err)
 	require.Equal(t, 1, applied)
-	require.Equal(t, "10", applier.plugins["crypto-portfolio:min_value"])
+	require.Equal(t, "10", applier.plugins["sample-archive:row_limit"])
 }
 
 func TestRestorePluginBackupAuthenticatesAndWritesFreshOplogs(t *testing.T) {
@@ -191,9 +191,9 @@ func TestRestorePluginBackupAuthenticatesAndWritesFreshOplogs(t *testing.T) {
 		DeviceProvider: testCloudSyncDeviceProvider{"dev-1"},
 	})
 
-	c1, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "crypto-portfolio", Key: "btc_addresses", Operation: OpUpsert, Timestamp: 100, Value: "bc1q..."}, RecordAuthenticated)
+	c1, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "sample-archive", Key: "saved_folders", Operation: OpUpsert, Timestamp: 100, Value: "example-folder"}, RecordAuthenticated)
 	require.NoError(t, err)
-	c2, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "crypto-portfolio", Key: "min_value", Operation: OpUpsert, Timestamp: 100, Value: "5"}, RecordAuthenticated)
+	c2, err := manager.oplogToChange(ctx, database.Oplog{EntityType: EntityPluginSetting, EntityID: "sample-archive", Key: "row_limit", Operation: OpUpsert, Timestamp: 100, Value: "5"}, RecordAuthenticated)
 	require.NoError(t, err)
 
 	// Rejects a response whose Backup.PluginID does not match the requested pluginID before decrypting.
@@ -205,28 +205,28 @@ func TestRestorePluginBackupAuthenticatesAndWritesFreshOplogs(t *testing.T) {
 			{EntityType: EntityPluginSetting, PluginID: "other-plugin", Key: "secret", Op: OpUpsert, ClientTs: 100, Value: otherPluginChange.Value},
 		},
 	}
-	_, err = manager.RestorePluginBackup(ctx, "crypto-portfolio")
+	_, err = manager.RestorePluginBackup(ctx, "sample-archive")
 	require.Error(t, err)
 	require.Empty(t, applier.restoredSettings)
 
 	// Tamper with c2's ClientTs so AES-GCM AAD verification must fail BEFORE any local write.
 	client.backupGetResp = &CloudSyncPluginBackupGetResponse{
-		Backup: CloudSyncPluginBackupSummary{PluginID: "crypto-portfolio", KeyVersion: 1, RecordFormat: RecordAuthenticated, RecordCount: 2, UpdatedAt: 999},
+		Backup: CloudSyncPluginBackupSummary{PluginID: "sample-archive", KeyVersion: 1, RecordFormat: RecordAuthenticated, RecordCount: 2, UpdatedAt: 999},
 		Records: []CloudSyncRecord{
-			{EntityType: EntityPluginSetting, PluginID: "crypto-portfolio", Key: "btc_addresses", Op: OpUpsert, ClientTs: 100, Value: c1.Value},
-			{EntityType: EntityPluginSetting, PluginID: "crypto-portfolio", Key: "min_value", Op: OpUpsert, ClientTs: 999, Value: c2.Value},
+			{EntityType: EntityPluginSetting, PluginID: "sample-archive", Key: "saved_folders", Op: OpUpsert, ClientTs: 100, Value: c1.Value},
+			{EntityType: EntityPluginSetting, PluginID: "sample-archive", Key: "row_limit", Op: OpUpsert, ClientTs: 999, Value: c2.Value},
 		},
 	}
-	_, err = manager.RestorePluginBackup(ctx, "crypto-portfolio")
+	_, err = manager.RestorePluginBackup(ctx, "sample-archive")
 	require.Error(t, err)
 	require.Empty(t, applier.restoredSettings)
 
 	// Fix ClientTs and verify clean restore + push.
 	client.backupGetResp.Records[1].ClientTs = 100
-	res, err := manager.RestorePluginBackup(ctx, "crypto-portfolio")
+	res, err := manager.RestorePluginBackup(ctx, "sample-archive")
 	require.NoError(t, err)
 	require.Equal(t, 2, res.Applied)
-	require.Equal(t, map[string]string{"btc_addresses": "bc1q...", "min_value": "5"}, applier.restoredSettings)
+	require.Equal(t, map[string]string{"saved_folders": "example-folder", "row_limit": "5"}, applier.restoredSettings)
 }
 
 type autoInstallApplier struct {

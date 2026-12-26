@@ -52,14 +52,14 @@ func TestCloudSyncPresentationShowsUnknownTotalProgress(t *testing.T) {
 					Active:     true,
 					Operation:  cloudsync.CloudSyncProgressOperationRestore,
 					EntityType: cloudsync.EntityInstalledPlugin,
-					PluginID:   "plugin-deepl",
+					PluginID:   "plugin-gloss",
 					Current:    17,
 				},
 			},
 		},
 	})
-	if detail != "Restoring plugin plugin-deepl (17 items processed)" {
-		t.Fatalf("restore detail = %q, want %q", detail, "Restoring plugin plugin-deepl (17 items processed)")
+	if detail != "Restoring plugin plugin-gloss (17 items processed)" {
+		t.Fatalf("restore detail = %q, want %q", detail, "Restoring plugin plugin-gloss (17 items processed)")
 	}
 
 	label, detail, _, _ := app.cloudSettings.cloudSyncPresentation(settingsSnapshot{cloud: cloudSettingsSnapshot{Busy: "sync"}})
@@ -126,17 +126,17 @@ func TestFormatCloudSyncProgressUsesCachedPluginName(t *testing.T) {
 		pluginSettings: newPluginSettingsController(CommonDeps{}),
 	})
 	app.pluginSettings.cachePlugins(false, []pluginSettingsPlugin{{
-		ID:   "ea521bb8-4414-44be-bf42-4b2851ae32ad",
-		Name: "DeepL",
+		ID:   "aaaaaaaa-0000-4000-8aaa-000000000001",
+		Name: "Gloss",
 	}})
 	detail := app.cloudSettings.formatCloudSyncProgress(&cloudSyncProgress{
 		Active:     true,
 		Operation:  cloudsync.CloudSyncProgressOperationRestore,
 		EntityType: cloudsync.EntityInstalledPlugin,
-		PluginID:   "ea521bb8-4414-44be-bf42-4b2851ae32ad",
+		PluginID:   "aaaaaaaa-0000-4000-8aaa-000000000001",
 		Current:    100,
 	}, false)
-	if detail != "Restoring plugin DeepL (100 items processed)" {
+	if detail != "Restoring plugin Gloss (100 items processed)" {
 		t.Fatalf("restore detail = %q, want plugin display name", detail)
 	}
 }

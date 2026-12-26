@@ -19,7 +19,7 @@ func TestPluginProcessWakeupsUseLiveHoverTooltip(t *testing.T) {
 		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
 			return pluginProcessTable(PluginProcessesProps{
 				Theme:     woxcomponent.ControlTheme{DensityScale: 1},
-				Processes: []PluginProcessRow{{ID: "stock", Name: "Stock", Tags: []PluginProcessTag{tag}}},
+				Processes: []PluginProcessRow{{ID: "meter", Name: "Meter", Tags: []PluginProcessTag{tag}}},
 			}, 900)
 		})
 		defer host.Dispose()
@@ -28,7 +28,7 @@ func TestPluginProcessWakeupsUseLiveHoverTooltip(t *testing.T) {
 			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 400}, Scale: 1})
 		}
 		frame()
-		const id = "runtime-process-tag-stock-next-run"
+		const id = "runtime-process-tag-meter-next-run"
 		bounds, ok := host.BoundsForKey(id + "/trigger")
 		if !ok {
 			t.Fatal("missing countdown hover target")
@@ -336,7 +336,7 @@ func TestPluginProcessTruncatedNameKeepsShieldBesideEllipsis(t *testing.T) {
 	}
 	render := func(name string) *woxui.DisplayList {
 		row := PluginProcessRow{
-			ID: "crypto", Name: name, SandboxedIcon: shield,
+			ID: "sample-archive", Name: name, SandboxedIcon: shield,
 			Tags: []PluginProcessTag{{ID: "idle", Label: "Idle"}},
 		}
 		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
@@ -352,7 +352,7 @@ func TestPluginProcessTruncatedNameKeepsShieldBesideEllipsis(t *testing.T) {
 		}
 		return draw
 	}
-	if err := render("Crypto PortfolioTracker").Compare(render("Crypto Portfolio…")); err != nil {
+	if err := render("Sample DirectoryTracker").Compare(render("Sample Directory…")); err != nil {
 		t.Fatalf("truncated name and shield should render like the already shortened name: %v", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
 		Width: 1000, Height: 700, Theme: woxcomponent.ControlTheme{DensityScale: 1},
 		Processes: []PluginProcessRow{
 			{
-				ID: "stock", Name: "Stock", SandboxedIcon: shield, SandboxedTooltip: "Runs in WASM sandbox",
+				ID: "meter", Name: "Meter", SandboxedIcon: shield, SandboxedTooltip: "Runs in WASM sandbox",
 				Tags: []PluginProcessTag{{ID: "next-run", Label: "Next run in 9s"}},
 			},
 		},
@@ -383,8 +383,8 @@ func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
 		t.Fatalf("nameChildren = %d, want icon, name, shield, tag", len(nameFlex.Children))
 	}
 	shieldGesture := nameFlex.Children[2].(woxwidget.Gesture)
-	if shieldGesture.ID != "runtime-process-sandboxed-stock" {
-		t.Fatalf("shield gesture ID = %q, want runtime-process-sandboxed-stock", shieldGesture.ID)
+	if shieldGesture.ID != "runtime-process-sandboxed-meter" {
+		t.Fatalf("shield gesture ID = %q, want runtime-process-sandboxed-meter", shieldGesture.ID)
 	}
 	shieldImg := shieldGesture.Child.(woxwidget.Image)
 	if shieldImg.Source != shield || shieldImg.Width != 16 || shieldImg.Height != 16 {
@@ -401,8 +401,8 @@ func TestPluginProcessTableRowRendersSandboxedShieldBeforeTags(t *testing.T) {
 	tableWithMem := pluginProcessTable(props, 900).(woxwidget.Stack)
 	rowWithMem := tableWithMem.Children[1].Child.(woxwidget.Flex).Children[1].(woxwidget.Flex).Children[0].(woxwidget.Flex)
 	memGesture := rowWithMem.Children[2].(woxwidget.Gesture)
-	if memGesture.ID != "runtime-process-memory-stock" {
-		t.Fatalf("memory gesture ID = %q, want runtime-process-memory-stock", memGesture.ID)
+	if memGesture.ID != "runtime-process-memory-meter" {
+		t.Fatalf("memory gesture ID = %q, want runtime-process-memory-meter", memGesture.ID)
 	}
 	memGesture.OnHoverAt(true, woxui.Rect{})
 	if hovered != "Peak 57.0 MB · Host alloc 1.5 GB" {
@@ -423,7 +423,7 @@ func TestPluginProcessLayoutAtDifferentDensities(t *testing.T) {
 			MemorySort: PluginProcessSortOption{ID: "memory", Selected: true, Descending: true, OnSelect: func() {}},
 			CPUSort:    PluginProcessSortOption{ID: "cpu", OnSelect: func() {}},
 			Processes: []PluginProcessRow{
-				{ID: "a", Name: "LocalSend", StatusCode: "background", StatusLabel: "Background", Memory: "61.3 MB", CPU: "0.0%", OnOpenSettings: func() {}},
+				{ID: "a", Name: "Relaydemo", StatusCode: "background", StatusLabel: "Background", Memory: "61.3 MB", CPU: "0.0%", OnOpenSettings: func() {}},
 				{ID: "b", Name: "Clipboard History", StatusCode: "warning", StatusLabel: "High CPU", Memory: "41.1 MB", CPU: "82.4%", OnOpenSettings: func() {}},
 			},
 		}

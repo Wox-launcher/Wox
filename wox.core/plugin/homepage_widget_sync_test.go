@@ -30,7 +30,7 @@ func TestHomepageWidgetSyncRevokesInFlightRequests(t *testing.T) {
 	}
 	h := m.Widgets
 	layout := func(symbol string) widget.Layout {
-		return widget.Layout{Enabled: true, Instances: []widget.Instance{{Id: "a", PluginId: "stocks", WidgetId: "ticker", Width: 12, Settings: map[string]string{"symbol": symbol}}}}
+		return widget.Layout{Enabled: true, Instances: []widget.Instance{{Id: "a", PluginId: "meters", WidgetId: "ticker", Width: 12, Settings: map[string]string{"symbol": symbol}}}}
 	}
 	require.NoError(t, s.HomepageWidgetLayout.SetLocal(layout("old")))
 	changed := make(chan struct{}, 4)
@@ -63,14 +63,14 @@ func TestHomepageWidgetSettingsPolicy(t *testing.T) {
 		{"Type":"textbox","Value":{"Key":"symbol"}},
 		{"Type":"textbox","Value":{"Key":"device"},"IsPlatformSpecific":true}
 	]`), &inst.Metadata.Widgets[0].SettingDefinitions))
-	const raw = `{"Enabled":true,"Instances":[{"Id":"a","PluginId":"stocks","WidgetId":"ticker","Width":12,"Settings":{"symbol":"AAPL","device":"host","unrecognized":"local"},"Snapshot":{"Title":"cached"}}]}`
+	const raw = `{"Enabled":true,"Instances":[{"Id":"a","PluginId":"meters","WidgetId":"ticker","Width":12,"Settings":{"symbol":"AAPL","device":"host","unrecognized":"local"},"Snapshot":{"Title":"cached"}}]}`
 	value, err := m.Widgets.HomepageUpload(raw, nil)
 	require.NoError(t, err)
 	require.Contains(t, value, "AAPL")
 	require.NotContains(t, value, "host")
 	require.NotContains(t, value, "unrecognized")
 	require.NotContains(t, value, "cached")
-	blocked, err := m.Widgets.HomepageUpload(raw, map[string]struct{}{"stocks": {}})
+	blocked, err := m.Widgets.HomepageUpload(raw, map[string]struct{}{"meters": {}})
 	require.NoError(t, err)
 	require.NotContains(t, blocked, "AAPL")
 	layout, err := widget.DecodeHomepageConfig(raw)

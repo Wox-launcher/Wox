@@ -57,8 +57,8 @@ renderers and isolates the periodic CPU peaks in the hidden launcher.
   and `-X wox/util.ProdEnv=true -H windowsgui`.
 - Each normal bootstrap, supervisor and launcher used a separate copy of one
   local snapshot. Both executables were preflighted. The profile contained
-  11 homepage and 2 desktop widgets with both surfaces enabled. Three stock
-  charts started 39 seconds old. All runs indexed 1,201 apps. The Windows
+  11 homepage and 2 desktop widgets with both surfaces enabled. Three chart
+  widgets started 39 seconds old. All runs indexed 1,201 apps. The Windows
   file index service was running. The two current NTFS base generations
   contained 699,161 and 2,567,611 rows in the seed and all four copies.
   Those counts exclude journal changes. The generic SQLite restore logged

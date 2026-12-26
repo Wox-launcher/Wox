@@ -713,7 +713,7 @@ func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
 	}
 	c.account = cloudAccountStatus{LoggedIn: true, Email: "alice@example.com", SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}
 	c.sync = cloudSyncStatus{Enabled: true, KeyStatus: cloudSyncKeyStatus{Available: true, Version: 1}, State: &cloudSyncState{Bootstrapped: true}}
-	c.plugins = []pluginSettingsPlugin{{ID: "crypto-portfolio", Name: "Crypto Portfolio"}}
+	c.plugins = []pluginSettingsPlugin{{ID: "sample-archive", Name: "Sample Directory"}}
 	var toasts []string
 	c.showToast = func(_ context.Context, message string) {
 		toasts = append(toasts, message)
@@ -721,10 +721,10 @@ func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
 
 	service := &cloudFakeService{
 		backups: []cloudsync.CloudSyncPluginBackupSummary{
-			{PluginID: "crypto-portfolio", KeyVersion: 1, RecordFormat: cloudsync.RecordAuthenticated, RecordCount: 9, UpdatedAt: 1797514292000},
+			{PluginID: "sample-archive", KeyVersion: 1, RecordFormat: cloudsync.RecordAuthenticated, RecordCount: 9, UpdatedAt: 1797514292000},
 			{PluginID: "private-missing", KeyVersion: 1, RecordFormat: cloudsync.RecordAuthenticated, RecordCount: 3, UpdatedAt: 1797514292000},
 		},
-		restoreResult: cloudsync.CloudSyncPluginBackupRestoreResult{PluginID: "crypto-portfolio", Applied: 9},
+		restoreResult: cloudsync.CloudSyncPluginBackupRestoreResult{PluginID: "sample-archive", Applied: 9},
 	}
 
 	c.SetBackupsDialogOpen(true)
@@ -739,19 +739,19 @@ func TestCloudControllerPluginBackupsLifecycle(t *testing.T) {
 		t.Fatalf("expected installed plugin restore enabled and uninstalled disabled, got %+v", props.Items)
 	}
 
-	c.RequestRestorePluginBackup("crypto-portfolio", "Crypto Portfolio")
-	c.ConfirmRestorePluginBackup(context.Background(), service, "s1", "crypto-portfolio", "Crypto Portfolio")
+	c.RequestRestorePluginBackup("sample-archive", "Sample Directory")
+	c.ConfirmRestorePluginBackup(context.Background(), service, "s1", "sample-archive", "Sample Directory")
 	snap = c.Snapshot()
 	if service.restoreCalls != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "" {
 		t.Fatalf("unexpected restore outcome calls=%d msg=%q err=%v", service.restoreCalls, snap.BackupsStatusMessage, snap.BackupsStatusIsError)
 	}
-	if len(toasts) != 1 || toasts[0] != "Restored 9 settings for Crypto Portfolio" {
+	if len(toasts) != 1 || toasts[0] != "Restored 9 settings for Sample Directory" {
 		t.Fatalf("unexpected restore toasts=%v", toasts)
 	}
 
 	service.backups = service.backups[1:]
-	c.RequestDeletePluginBackup("crypto-portfolio", "Crypto Portfolio")
-	c.ConfirmDeletePluginBackup(context.Background(), service, "s1", "crypto-portfolio")
+	c.RequestDeletePluginBackup("sample-archive", "Sample Directory")
+	c.ConfirmDeletePluginBackup(context.Background(), service, "s1", "sample-archive")
 	snap = c.Snapshot()
 	if service.deleteCalls != 1 || len(snap.Backups) != 1 || snap.BackupsStatusIsError || snap.BackupsStatusMessage != "" {
 		t.Fatalf("unexpected delete outcome calls=%d len=%d msg=%q err=%v", service.deleteCalls, len(snap.Backups), snap.BackupsStatusMessage, snap.BackupsStatusIsError)
@@ -875,18 +875,18 @@ func TestCloudPluginBackupsGroupsUninstalledBelowInstalled(t *testing.T) {
 		},
 	}
 	c.account = cloudAccountStatus{LoggedIn: true, SyncEligible: true, Plan: "pro", Entitlement: &cloudEntitlement{Status: account.EntitlementStatusActivePass}}
-	c.plugins = []pluginSettingsPlugin{{ID: "unsplash", Name: "Unsplash"}}
+	c.plugins = []pluginSettingsPlugin{{ID: "gallery", Name: "Gallery"}}
 	c.backupsLoaded = true
 	c.backups = []cloudsync.CloudSyncPluginBackupSummary{
 		{PluginID: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", RecordCount: 2, UpdatedAt: 1797514292000},
-		{PluginID: "unsplash", RecordCount: 4, UpdatedAt: 1797514292000},
+		{PluginID: "gallery", RecordCount: 4, UpdatedAt: 1797514292000},
 	}
 
 	props := c.cloudPluginBackupsViewProps(settingsSnapshot{cloud: c.Snapshot()}, 1)
 	if len(props.Items) != 2 {
 		t.Fatalf("expected 2 items, got %d", len(props.Items))
 	}
-	if props.Items[0].PluginID != "unsplash" || !props.Items[0].Installed {
+	if props.Items[0].PluginID != "gallery" || !props.Items[0].Installed {
 		t.Fatalf("expected installed plugin first, got %+v", props.Items[0])
 	}
 	if props.Items[1].PluginID != "07c69ebf-fac8-439b-b77a-55e3ccf4249e" || props.Items[1].Installed {

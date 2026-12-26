@@ -188,7 +188,7 @@ func TestOnboardingQueryHotkeysPreviewIndependently(t *testing.T) {
 	p := OnboardingProps{QueryHotkeys: []OnboardingQueryHotkey{
 		{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Ctrl", "V"}, Enabled: true},
 		{Kind: OnboardingEmoji, Name: "Emoji", Query: "emoji rocket", Keys: []string{"Alt", "E"}, Preview: true},
-		{Kind: OnboardingPlugins, Name: "Plugins", Query: "store install awake", Keys: []string{"Alt", "P"}},
+		{Kind: OnboardingPlugins, Name: "Plugins", Query: OnboardingAwakeQuery, Keys: []string{"Alt", "P"}},
 	}, OnPreviewQueryHotkey: func(i int) { selected = i }}
 	visual := onboardingQueryHotkeysVisual(p, 860, woxui.Color{}).(woxwidget.Flex)
 	split := visual.Children[0].(woxwidget.Flex)
@@ -232,8 +232,9 @@ func TestOnboardingQueryPreviewsMatchPluginLayouts(t *testing.T) {
 		t.Fatal("missing selected rocket or related grid")
 	}
 	cb := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingClipboard, Query: "cb"}, 420)
-	plugins := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingPlugins, Query: "store install awake"}, 420)
-	if len(cb.Results) != 3 || !cb.Results[0].Selected || plugins.Results[0].Title != "Awake" || plugins.PrimaryAction != "Install" || !cb.TransparentToolbar || !emoji.TransparentToolbar {
+	p.Plugins = []OnboardingPlugin{{ID: OnboardingAwakeID, Name: "Focus"}}
+	plugins := onboardingQueryDemo(p, OnboardingQueryHotkey{Kind: OnboardingPlugins, Query: OnboardingAwakeQuery}, 420)
+	if len(cb.Results) != 3 || !cb.Results[0].Selected || plugins.Results[0].Title != "Focus" || plugins.PrimaryAction != "Install" || !cb.TransparentToolbar || !emoji.TransparentToolbar {
 		t.Fatal("unexpected launcher results or actions")
 	}
 }
@@ -430,9 +431,9 @@ func TestOnboardingPluginsVisualUsesStoreMetadataAndInstallActions(t *testing.T)
 	clickedID := ""
 	props := OnboardingProps{
 		Plugins: []OnboardingPlugin{
-			{ID: "awake", Name: "Awake", Keyword: "awake", Description: "Keep your computer awake", Icon: icon},
-			{ID: "unsplash", Name: "Unsplash", Description: "Search images", Installed: true},
-			{ID: "ip", Name: "IP Geolocation", Keyword: "ip", Installing: true},
+			{ID: "focus", Name: "Focus", Keyword: "focus", Description: "Help you focus", Icon: icon},
+			{ID: "gallery", Name: "Gallery", Description: "Search images", Installed: true},
+			{ID: "ip", Name: "Region Demo", Keyword: "ip", Installing: true},
 		},
 		Labels: map[string]string{"plugins.install": "Install", "plugins.installing": "Installing", "plugins.installed": "Installed", "plugins.more": "More in Store"},
 		Theme:  woxcomponent.ControlTheme{Success: woxui.Color{G: 222, A: 255}}, OnInstallPlugin: func(id string) { clickedID = id },
@@ -446,11 +447,11 @@ func TestOnboardingPluginsVisualUsesStoreMetadataAndInstallActions(t *testing.T)
 	image := first[0].(woxwidget.Align).Child.(woxwidget.Image)
 	keyword := first[6].(woxwidget.Container).Child.(woxwidget.TextBlock)
 	button := first[len(first)-1].(woxwidget.Semantics)
-	if image.Source != icon || image.Width != OnboardingPluginIconSize || image.Height != image.Width || keyword.Value != "awake" || button.Label != "Install" {
+	if image.Source != icon || image.Width != OnboardingPluginIconSize || image.Height != image.Width || keyword.Value != "focus" || button.Label != "Install" {
 		t.Fatalf("plugin card = icon %#v keyword %q button %#v", image.Source, keyword.Value, button)
 	}
 	focusedControlGesture(button).OnTap()
-	if clickedID != "awake" {
+	if clickedID != "focus" {
 		t.Fatalf("install action id = %q", clickedID)
 	}
 	second := grid.Children[1].(woxwidget.Container).Child.(woxwidget.Flex).Children
@@ -480,9 +481,9 @@ func TestOnboardingPluginCardsLayout(t *testing.T) {
 		}
 		clicked := ""
 		props.OnInstallPlugin = func(id string) { clicked = id }
-		names := []string{"Awake", "Unsplash", "IP Geolocation", "Everything"}
+		names := []string{"Focus", "Gallery", "Region Demo", "Windows Demo"}
 		for _, name := range names[:tc.count] {
-			props.Plugins = append(props.Plugins, OnboardingPlugin{ID: name, Name: name, Description: "Keep your computer awake during long tasks."})
+			props.Plugins = append(props.Plugins, OnboardingPlugin{ID: name, Name: name, Description: "Help you focus during long tasks."})
 		}
 		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return OnboardingView(props) })
 		host.AttachServices(actionSearchHostServices{})
@@ -514,7 +515,7 @@ func TestOnboardingPluginCardsLayout(t *testing.T) {
 		frame()
 		props.Plugins[0].Installed = true
 		frame()
-		if _, ok := host.BoundsForKey("onboarding-plugin-install-Awake"); ok {
+		if _, ok := host.BoundsForKey("onboarding-plugin-install-Focus"); ok {
 			t.Fatal("installed card still exposes an install action")
 		}
 		host.Dispose()
@@ -661,7 +662,7 @@ func TestOnboardingFinishVisualShowsSettingQueryAndConfiguredSummary(t *testing.
 		PreviewTheme:     woxcomponent.Theme{Cursor: cursor},
 		MainHotkeyLabels: []string{"Alt", "Space"}, GlanceEnabled: true, GlanceLabel: "Current time",
 		QueryHotkeys: []OnboardingQueryHotkey{{Name: "Clipboard", Enabled: true, Keys: []string{"Ctrl", "Shift", "V"}}, {Name: "Emoji"}},
-		Plugins:      []OnboardingPlugin{{Name: "Awake", Installed: true}, {Name: "Everything", Installed: true}},
+		Plugins:      []OnboardingPlugin{{Name: "Focus", Installed: true}, {Name: "Windows Demo", Installed: true}},
 		Labels: map[string]string{
 			"finish.query": "setting", "finish.hotkey": "Open hotkey", "finish.glance": "Glance",
 			"finish.plugins": "Starter plugin", "finish.hint": "Change more in Settings",
@@ -1154,7 +1155,7 @@ func TestOnboardingDemoPreservesThemeTransparency(t *testing.T) {
 	window := onboardingDemoWindow(onboardingDemoWindowProps{
 		Width: 400, Height: 260, Backdrop: backdrop, Opacity: 1, ShowQuery: true,
 		Theme:   woxcomponent.Theme{Background: woxui.Color{R: 22, G: 22, B: 26, A: 133}, QueryBackground: transparent, SelectedBackground: woxui.Color{R: 255, G: 255, B: 255, A: 36}},
-		Results: []onboardingDemoResult{{Title: "Everything", Selected: true}},
+		Results: []onboardingDemoResult{{Title: "Windows Demo", Selected: true}},
 	})
 	stack := window.(woxwidget.Clip).Child.(woxwidget.Stack)
 	if image := stack.Children[0].Child.(woxwidget.Image); image.Source != backdrop || image.Fit != woxwidget.ImageFitCover {
@@ -1737,7 +1738,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 			"queryConcept.example.trigger.title": "Target a plugin",
 			"queryConcept.example.trigger.desc":  "Search for a rocket in the Emoji plugin.",
 			"queryConcept.example.command.title": "Run a plugin command",
-			"queryConcept.example.command.desc":  "Find Awake in the plugin store.",
+			"queryConcept.example.command.desc":  "Find Focus in the plugin store.",
 		},
 		Theme: woxcomponent.ControlTheme{
 			Text:            woxui.Color{R: 240, G: 240, B: 240, A: 255},
@@ -1781,7 +1782,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 	}{
 		{[]string{"", "", "1+1"}, "Global search", "Search apps and files directly."},
 		{[]string{"emoji", "", "rocket"}, "Target a plugin", "Search for a rocket in the Emoji plugin."},
-		{[]string{"store", "install", "awake"}, "Run a plugin command", "Find Awake in the plugin store."},
+		{[]string{"store", "install", onboardingStoreSearch}, "Run a plugin command", "Find Focus in the plugin store."},
 	}
 	for index, want := range wantRows {
 		row := examplesCard.Children[index].(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Flex)
@@ -1814,7 +1815,7 @@ func TestOnboardingQueryConceptVisualShowsAnatomyAndExamples(t *testing.T) {
 			t.Fatalf("row %d has no active example button", index)
 		}
 		focusedControlGesture(button).OnTap()
-		if expected := []string{"1+1", "emoji rocket", "store install awake"}[index]; tried != expected {
+		if expected := []string{"1+1", "emoji rocket", OnboardingAwakeQuery}[index]; tried != expected {
 			t.Fatalf("row %d tried %q, want %q", index, tried, expected)
 		}
 		textCol := row.Children[1].(woxwidget.Expanded).Child.(woxwidget.Flex)
@@ -1839,7 +1840,7 @@ func TestOnboardingQueryExampleRowCenters(t *testing.T) {
 				"queryConcept.example.trigger.title": "Target a plugin",
 				"queryConcept.example.trigger.desc":  "Search for a rocket\nin the Emoji plugin.",
 				"queryConcept.example.command.title": "Run a plugin command",
-				"queryConcept.example.command.desc":  "Find Awake in the plugin store.",
+				"queryConcept.example.command.desc":  "Find Focus in the plugin store.",
 			},
 			OnTryQuery: func(string) {},
 		}
@@ -1951,7 +1952,7 @@ func TestOnboardingQueryHotkeyPointerTargets(t *testing.T) {
 			QueryHotkeys: []OnboardingQueryHotkey{
 				{Kind: OnboardingClipboard, Name: "Clipboard history", Query: "cb", Keys: []string{"Caps Lock", "V"}, Preview: true},
 				{Kind: OnboardingEmoji, Name: "Find an emoji", Query: "emoji rocket", Keys: []string{"Alt", "Shift", "E"}},
-				{Kind: OnboardingPlugins, Name: "Search plugins", Query: "store install awake", Keys: []string{"Alt", "Shift", "P"}},
+				{Kind: OnboardingPlugins, Name: "Search plugins", Query: OnboardingAwakeQuery, Keys: []string{"Alt", "Shift", "P"}},
 			},
 			OnPreviewQueryHotkey: func(i int) { preview += i + 1 },
 			OnRecordQueryHotkey:  func(i int) { edit += i + 1 },

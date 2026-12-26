@@ -131,7 +131,7 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 			resp := JsonRpcResponse{Id: rpc.Id, Method: rpc.Method, Type: JsonRpcTypeResponse}
 			if rpc.Method == "restoreQueryResult" {
 				resp.Result = plugin.QueryResult{
-					IdentityKey: "stock-1",
+					IdentityKey: "meter-1",
 					Title:       "Live Quote",
 					Actions:     []plugin.QueryResultAction{{Id: "open", Name: "Open", IsDefault: true}},
 				}
@@ -168,7 +168,7 @@ func runRestoreQueryResultLifetimeFixture(t *testing.T) {
 	require.NoError(t, hp.AddHomepageItem(ctx, setting.HomepageItem{
 		Hash:        "ipc-restore-item",
 		PluginID:    meta.Id,
-		IdentityKey: "stock-1",
+		IdentityKey: "meter-1",
 		Title:       "Cached Quote",
 		IsDynamic:   true,
 	}))

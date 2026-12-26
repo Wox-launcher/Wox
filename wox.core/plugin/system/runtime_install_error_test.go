@@ -6,12 +6,12 @@ import (
 )
 
 func TestInstallErrorRuntimeUsesScriptInterpreter(t *testing.T) {
-	got := installErrorRuntime(plugin.PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Timestamp.py")
+	got := installErrorRuntime(plugin.PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Sample.py")
 	if got != plugin.PLUGIN_RUNTIME_PYTHON {
 		t.Fatalf("got %q, want PYTHON", got)
 	}
 
-	got = installErrorRuntime(plugin.PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.UUID")
+	got = installErrorRuntime(plugin.PLUGIN_RUNTIME_SCRIPT, "https://example.com/Wox.Plugin.Script.Mock")
 	if got != plugin.PLUGIN_RUNTIME_SCRIPT {
 		t.Fatalf("extensionless script should keep SCRIPT runtime, got %q", got)
 	}

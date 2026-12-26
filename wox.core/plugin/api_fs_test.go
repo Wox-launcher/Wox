@@ -76,7 +76,7 @@ func TestDirPathSettingsBlockPluginSelfWriteAndAllowTrustedUI(t *testing.T) {
 			Type:               definition.PluginSettingDefinitionTypeTable,
 			IsPlatformSpecific: true,
 			Value: &definition.PluginSettingValueTable{
-				Key:          "scanDirectories",
+				Key:          "sourceFolders",
 				DefaultValue: "[]",
 				Columns: []definition.PluginSettingValueTableColumn{
 					{Key: "dirPath", Type: definition.PluginSettingValueTableColumnTypeDirPath},
@@ -95,11 +95,11 @@ func TestDirPathSettingsBlockPluginSelfWriteAndAllowTrustedUI(t *testing.T) {
 	_, api := openFSTestPlugin(t, "dir-write-guard", defs, PluginCapabilityFilesystemRead)
 
 	// Untrusted plugin writes via SetSetting, platform-suffixed key, and SetSettings must be denied.
-	res := api.SetSetting(ctx, SetSettingOption{Key: "scanDirectories", Value: string(tableRows), PlatformSpecific: true})
+	res := api.SetSetting(ctx, SetSettingOption{Key: "sourceFolders", Value: string(tableRows), PlatformSpecific: true})
 	assert.False(t, res.Success)
 	assert.Contains(t, res.ErrMsg, "permission denied")
 
-	resPlatformBypass := api.SetSetting(ctx, SetSettingOption{Key: "scanDirectories@darwin", Value: string(tableRows)})
+	resPlatformBypass := api.SetSetting(ctx, SetSettingOption{Key: "sourceFolders@darwin", Value: string(tableRows)})
 	assert.False(t, resPlatformBypass.Success)
 	assert.Contains(t, resPlatformBypass.ErrMsg, "permission denied")
 
@@ -108,14 +108,14 @@ func TestDirPathSettingsBlockPluginSelfWriteAndAllowTrustedUI(t *testing.T) {
 	assert.Contains(t, resSingle.ErrMsg, "permission denied")
 
 	batchRes := api.SetSettings(ctx, SetSettingsOption{
-		Items: []setting.PluginSettingEdit{{Key: "scanDirectories", Value: string(tableRows), PlatformSpecific: true}},
+		Items: []setting.PluginSettingEdit{{Key: "sourceFolders", Value: string(tableRows), PlatformSpecific: true}},
 	})
 	assert.False(t, batchRes.Success)
 	assert.Contains(t, batchRes.ErrMsg, "permission denied")
 
 	// Trusted Settings UI write succeeds and authorizes the directory.
 	trustedRes := api.SetSetting(WithTrustedSettingWrite(ctx), SetSettingOption{
-		Key:              "scanDirectories",
+		Key:              "sourceFolders",
 		Value:            string(tableRows),
 		PlatformSpecific: true,
 	})
@@ -151,7 +151,7 @@ func TestFSPathConfinementDisabledRowsAndReadOptions(t *testing.T) {
 			Type:               definition.PluginSettingDefinitionTypeTable,
 			IsPlatformSpecific: true,
 			Value: &definition.PluginSettingValueTable{
-				Key: "scanDirectories",
+				Key: "sourceFolders",
 				Columns: []definition.PluginSettingValueTableColumn{
 					{Key: "dirPath", Type: definition.PluginSettingValueTableColumnTypeDirPath},
 					{Key: "disabled", Type: definition.PluginSettingValueTableColumnTypeCheckbox},
@@ -162,7 +162,7 @@ func TestFSPathConfinementDisabledRowsAndReadOptions(t *testing.T) {
 
 	_, api := openFSTestPlugin(t, "fs-confinement", defs, PluginCapabilityFilesystemRead, PluginCapabilityOpenFolder)
 	require.True(t, api.SetSetting(WithTrustedSettingWrite(ctx), SetSettingOption{
-		Key:              "scanDirectories",
+		Key:              "sourceFolders",
 		Value:            string(rowsJSON),
 		PlatformSpecific: true,
 	}).Success)
@@ -228,7 +228,7 @@ func TestReadFileOffsetPagination(t *testing.T) {
 			Type:               definition.PluginSettingDefinitionTypeTable,
 			IsPlatformSpecific: true,
 			Value: &definition.PluginSettingValueTable{
-				Key: "scanDirectories",
+				Key: "sourceFolders",
 				Columns: []definition.PluginSettingValueTableColumn{
 					{Key: "dirPath", Type: definition.PluginSettingValueTableColumnTypeDirPath},
 					{Key: "disabled", Type: definition.PluginSettingValueTableColumnTypeCheckbox},
@@ -239,7 +239,7 @@ func TestReadFileOffsetPagination(t *testing.T) {
 
 	_, api := openFSTestPlugin(t, "fs-offset", defs, PluginCapabilityFilesystemRead)
 	require.True(t, api.SetSetting(WithTrustedSettingWrite(ctx), SetSettingOption{
-		Key:              "scanDirectories",
+		Key:              "sourceFolders",
 		Value:            string(rowsJSON),
 		PlatformSpecific: true,
 	}).Success)

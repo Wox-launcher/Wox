@@ -10,7 +10,7 @@ import (
 )
 
 func TestParseUpdateReleaseNotes(t *testing.T) {
-	parsed := parseUpdateReleaseNotes("Intro paragraph\n![shot](https://example.com/shot.png)\n\n- Add\n  - [`Dictation`] Add offline dictation\n    Continued detail\n\n- Fix\n  - Fix updater state")
+	parsed := parseUpdateReleaseNotes("Intro paragraph\n![shot](https://example.com/shot.png)\n\n- Add\n  - [`Speech Demo`] Add offline transcription\n    Continued detail\n\n- Fix\n  - Fix updater state")
 	if parsed.intro != "Intro paragraph\n![shot](https://example.com/shot.png)" {
 		t.Fatalf("intro = %q", parsed.intro)
 	}
@@ -18,18 +18,18 @@ func TestParseUpdateReleaseNotes(t *testing.T) {
 		t.Fatalf("sections = %#v", parsed.sections)
 	}
 	item := parsed.sections[0].items[0]
-	if item.tag != "Dictation" || item.summary != "Add offline dictation" || item.continuation != "Continued detail" {
+	if item.tag != "Speech Demo" || item.summary != "Add offline transcription" || item.continuation != "Continued detail" {
 		t.Fatalf("item = %#v", item)
 	}
 }
 
 func TestParseUpdateReleaseNotesStoreGroups(t *testing.T) {
-	parsed := parseUpdateReleaseNotes("- Store\n  - Plugin\n    - [need](https://github.com/zzedbot/wox-plugin-need) Store notes [@zzedbot](https://github.com/zzedbot)\n    - [Timestamp](https://gist.github.com/qianlifeng/example) Convert timestamps\n  - Theme\n    - [Wox Dracula](https://github.com/wox-launcher/wox) Dracula colors")
+	parsed := parseUpdateReleaseNotes("- Store\n  - Plugin\n    - [Archive Demo](https://github.com/example-author/archive-demo) Store notes [@example-author](https://github.com/example-author)\n    - [Date Demo](https://gist.github.com/example-author/example) Convert timestamps\n  - Theme\n    - [Wox Dracula](https://github.com/wox-launcher/wox) Dracula colors")
 	if len(parsed.sections) != 1 || parsed.sections[0].title != "Store" || len(parsed.sections[0].groups) != 2 {
 		t.Fatalf("store section = %#v", parsed.sections)
 	}
 	pluginGroup := parsed.sections[0].groups[0]
-	if pluginGroup.title != "Plugin" || len(pluginGroup.items) != 2 || pluginGroup.items[0].tag != "" || pluginGroup.items[0].summary != "[need](https://github.com/zzedbot/wox-plugin-need) Store notes [@zzedbot](https://github.com/zzedbot)" {
+	if pluginGroup.title != "Plugin" || len(pluginGroup.items) != 2 || pluginGroup.items[0].tag != "" || pluginGroup.items[0].summary != "[Archive Demo](https://github.com/example-author/archive-demo) Store notes [@example-author](https://github.com/example-author)" {
 		t.Fatalf("plugin group = %#v", pluginGroup)
 	}
 	themeGroup := parsed.sections[0].groups[1]

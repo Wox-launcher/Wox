@@ -71,7 +71,7 @@ func TestRefinementDropdownHotkeysAndLocalSearch(t *testing.T) {
 		}},
 		{ID: "genre", Type: "multiSelect", Hotkey: "ctrl+g", Options: []queryRefinementOption{{Value: "jazz"}, {Value: "rock"}}},
 	}
-	app := bindTestApp(&App{querySession: queryController{query: newInputQuery("radio jazz")}})
+	app := bindTestApp(&App{querySession: queryController{query: newInputQuery("sound jazz")}})
 	app.applyRefinementsLocked(refinements)
 	if !app.toggleRefinementBar() {
 		t.Fatal("could not show refinements")
@@ -86,7 +86,7 @@ func TestRefinementDropdownHotkeysAndLocalSearch(t *testing.T) {
 	if !reflect.DeepEqual(picker.options, []int{2}) || picker.value != "JP" {
 		t.Fatalf("search by keyword = %#v, want JP", picker)
 	}
-	if app.querySession.query.QueryText != "radio jazz" || app.querySession.query.QueryRefinements["country"] != "all" {
+	if app.querySession.query.QueryText != "sound jazz" || app.querySession.query.QueryRefinements["country"] != "all" {
 		t.Fatal("opening or searching modified the query")
 	}
 	genreKey := woxui.KeyEvent{Key: "g", Modifiers: woxui.KeyModifierControl, Down: true}
@@ -101,7 +101,7 @@ func TestRefinementDropdownHotkeysAndLocalSearch(t *testing.T) {
 
 func TestRefinementSortDropdownCommitsOneChoice(t *testing.T) {
 	services := &sendQueryRecorderServices{Services: &queryFocusLifecycleTestServices{calls: make(chan struct{}, 4)}}
-	app := newSendQueryTestApp(services, newInputQuery("stock "), showAppParams{})
+	app := newSendQueryTestApp(services, newInputQuery("meter "), showAppParams{})
 	defer app.querySession.resetQueryLoadingLocked()
 	app.applyRefinementsLocked([]queryRefinement{{
 		ID: "order", Type: plugin.QueryRefinementTypeSort, Title: "Sort", Hotkey: primaryHotkey("s"),
@@ -133,7 +133,7 @@ func TestRefinementSortDropdownCommitsOneChoice(t *testing.T) {
 	checkFocus(launcherview.LauncherQueryInputKey)
 	click("query-refinements-toggle")
 	checkFocus(launcherview.LauncherQueryInputKey)
-	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "tsla"}) || app.querySession.query.QueryText != "stock tsla" {
+	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: "tsla"}) || app.querySession.query.QueryText != "meter tsla" {
 		t.Fatalf("typing after expanding filters did not edit the query: %q", app.querySession.query.QueryText)
 	}
 	checkFocus(launcherview.LauncherQueryInputKey)
@@ -187,7 +187,7 @@ func TestRefinementMultiSelectCanRemainEmptyWithDefaults(t *testing.T) {
 
 func TestClearRefinementSelectionsRequeriesWithPluginDefaults(t *testing.T) {
 	services := &sendQueryRecorderServices{}
-	query := newInputQuery("radio jazz")
+	query := newInputQuery("sound jazz")
 	query.QueryRefinements = map[string]string{"genre": "jazz", "language": "Chinese", "favorites": "true"}
 	app := newSendQueryTestApp(services, query, showAppParams{})
 	defer app.querySession.resetQueryLoadingLocked()
@@ -227,7 +227,7 @@ func (s refinementDefaultTestServices) SetRefinementDefault(_ context.Context, _
 func TestRefinementDefaultBookmarkMatchesAndReplacesCurrentCombination(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	query := newInputQuery("radio stations")
+	query := newInputQuery("sound stations")
 	query.QueryRefinements = map[string]string{"genre": "jazz", "language": "fr,en"}
 	app := bindTestApp(&App{lifecycleCtx: ctx, querySession: queryController{query: query}, resultList: resultController{refinementOpen: true}})
 	service := refinementDefaultTestServices{writes: make(chan map[string]string, 1)}
@@ -239,7 +239,7 @@ func TestRefinementDefaultBookmarkMatchesAndReplacesCurrentCombination(t *testin
 		{ID: "language", Type: "multiSelect"},
 	}
 	app.applyRefinementDefaults(query.QueryID, &queryContext{refinementDefaults: contract.RefinementDefaults{
-		Scope: contract.RefinementScope{PluginID: "radio"}, SavedValues: map[string]string{"genre": "jazz", "language": "en,fr"},
+		Scope: contract.RefinementScope{PluginID: "sound"}, SavedValues: map[string]string{"genre": "jazz", "language": "en,fr"},
 	}}, refinements, true)
 	app.applyRefinementsLocked(refinements)
 	values := app.querySession.query.QueryRefinements

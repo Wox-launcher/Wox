@@ -24,11 +24,11 @@ func TestUnloadSingleFilePluginByPathIgnoresIDChange(t *testing.T) {
 			Name:      "Old",
 			Runtime:   string(PLUGIN_RUNTIME_PYTHON),
 			Directory: singleFileDir,
-			Entry:     "Wox.Plugin.Weather.py",
+			Entry:     "Wox.Plugin.Example.py",
 		},
 	}}}}
 
-	manager.lifecycle.unloadSingleFilePluginByPath(context.Background(), filepath.Join(singleFileDir, "Wox.Plugin.Weather.py"))
+	manager.lifecycle.unloadSingleFilePluginByPath(context.Background(), filepath.Join(singleFileDir, "Wox.Plugin.Example.py"))
 	assert.Empty(t, manager.pluginInstancesSnapshot())
 }
 

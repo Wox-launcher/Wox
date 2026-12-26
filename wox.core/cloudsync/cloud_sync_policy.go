@@ -27,7 +27,7 @@ func ResolveOplogSyncPolicy(entityType string, entityID string, key string, op s
 		}
 	}
 
-	// Rss reader plugin
+	// Preserve delayed sync for legacy feed item caches.
 	if entityType == EntityPluginSetting && entityID == "9575a1fc-d81b-4947-bcce-bd075f118f3e" {
 		if strings.HasPrefix(key, "feedItems") {
 			return OplogSyncPolicy{Delay: 30 * time.Minute}

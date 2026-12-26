@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const iconTestID = "A7F3B2C1-9D4E-4F6A-8B2C-1E5D9A3F7B24"
+const iconTestID = "AAAAAAAA-0000-4000-8AAA-000000000009"
 const iconTestSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><defs><linearGradient id="bg"><stop stop-color="#fff"/></linearGradient></defs><rect width="48" height="48" rx="11" fill="url(#bg)"/></svg>`
 
 func TestReadPluginArtwork(t *testing.T) {

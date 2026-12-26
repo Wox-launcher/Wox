@@ -79,7 +79,7 @@ two halves. A single window cannot resolve small differences.
 - Pausing [periodic batches](../plugin/periodic.go) reduced tree CPU by
   0.55 percentage points. In the restored minute the process used 313 ms
   of CPU during nine batches. Eight [homepage refreshes](../plugin/widgets.go)
-  included one stock-chart group (109 ms of process CPU during the group),
+  included one chart widget group (109 ms of process CPU during the group),
   six now-playing groups (78 ms total) and one world clock. WASM loading
   and scheduled work can run outside the group callback.
 - Pausing [resource sampling](../plugin/process_resources.go) reduced

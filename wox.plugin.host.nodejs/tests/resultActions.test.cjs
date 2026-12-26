@@ -460,13 +460,13 @@ test("restoreQueryResult invokes Plugin.restoreQueryResult and caches result act
 
   const restored = await call("restoreQueryResult", "a", "home", {
     ResultId: "mru-row",
-    Request: JSON.stringify({ IdentityKey: "stock:aapl", Title: "Apple", Data: { code: "AAPL" } })
+    Request: JSON.stringify({ IdentityKey: "meter:west", Title: "West", Data: { code: "WEST" } })
   })
   assert.equal(restored.Id, "mru-row")
-  assert.equal(restored.Title, "Restored:stock:aapl:Apple")
+  assert.equal(restored.Title, "Restored:meter:west:West")
   assert.ok(callbacks.find("a", "home", "mru-row")?.results.has("mru-row"))
   await call("action", "a", "home", { ResultId: "mru-row", ActionId: "open" })
-  assert.deepEqual(calls, ["exec:AAPL"])
+  assert.deepEqual(calls, ["exec:WEST"])
 })
 
 test("empty state reaches Core without a selectable row", async () => {

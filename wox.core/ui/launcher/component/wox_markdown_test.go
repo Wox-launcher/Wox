@@ -164,7 +164,7 @@ func TestMarkdownListUsesCompactNestedGutters(t *testing.T) {
 }
 
 func TestParseMarkdownNestsUnderIndentedOrderedLists(t *testing.T) {
-	document := ParseMarkdown("Create an app:\n1. **App Name**: Wox\n2. **App description**: Wox spotify plugin\n3. **Website**: https://github.com/Wox-launcher/Wox\n4. **Redirect URIs**:\n  1. wox://plugin/aeb94d3d-9c39-4917-9cd0-a4cde95433a2?action=spotify-access-token\n  2. wox://plugin/aeb94d3d-9c39-4917-9cd0-a4cde95433a2?action=spotify-auth\n5. **Which API/SDKs are you planning to use**: Web API")
+	document := ParseMarkdown("Create an app:\n1. **App Name**: Wox\n2. **App description**: Wox mixdeck plugin\n3. **Website**: https://github.com/Wox-launcher/Wox\n4. **Redirect URIs**:\n  1. wox://plugin/aaaaaaaa-0000-4000-8aaa-000000000008?action=mixdeck-access-token\n  2. wox://plugin/aaaaaaaa-0000-4000-8aaa-000000000008?action=mixdeck-auth\n5. **Which API/SDKs are you planning to use**: Web API")
 	if len(document.blocks) != 2 || document.blocks[1].kind != markdownList {
 		t.Fatalf("blocks = %#v, want an intro paragraph and one list", document.blocks)
 	}
@@ -179,7 +179,7 @@ func TestParseMarkdownNestsUnderIndentedOrderedLists(t *testing.T) {
 	if nested == nil || len(nested.items) != 2 {
 		t.Fatalf("redirect children = %#v, want two nested URI items", items[3].blocks)
 	}
-	if !strings.Contains(nested.items[0].label, "spotify-access-token") || !strings.Contains(nested.items[1].label, "spotify-auth") {
+	if !strings.Contains(nested.items[0].label, "mixdeck-access-token") || !strings.Contains(nested.items[1].label, "mixdeck-auth") {
 		t.Fatalf("nested URIs = %#v", nested.items)
 	}
 	if nested.items[0].marker != "a." || nested.items[1].marker != "b." {
@@ -458,7 +458,7 @@ func TestMarkdownTableUsesCollapsedGridLines(t *testing.T) {
 }
 
 func TestMarkdownLinkUsesHandCursor(t *testing.T) {
-	_, _, links := markdownRunsContent(ParseMarkdown("[Dashboard](https://developer.spotify.com/dashboard)").blocks[0].runs, 12, ControlTheme{}, false)
+	_, _, links := markdownRunsContent(ParseMarkdown("[Dashboard](https://developer.mixdeck.example/dashboard)").blocks[0].runs, 12, ControlTheme{}, false)
 	if markdownCursorAt(links, 0) != woxui.PointerCursorHand {
 		t.Fatal("hovering a Markdown link should use the hand cursor")
 	}

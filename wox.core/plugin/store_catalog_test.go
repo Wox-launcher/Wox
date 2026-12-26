@@ -86,9 +86,9 @@ func TestPluginStoreIconChangesSignature(t *testing.T) {
 // Reordering aliases changes the primary keyword displayed in onboarding.
 func TestPluginStoreKeywordOrderChangesSignature(t *testing.T) {
 	store := &Store{}
-	entry := []StorePluginManifest{{Id: "a", TriggerKeywords: []string{"unsplash", "wallpaper"}}}
+	entry := []StorePluginManifest{{Id: "a", TriggerKeywords: []string{"gallery", "wallpaper"}}}
 	before := store.buildManifestSignature(entry)
-	entry[0].TriggerKeywords = []string{"wallpaper", "unsplash"}
+	entry[0].TriggerKeywords = []string{"wallpaper", "gallery"}
 	if store.buildManifestSignature(entry) == before {
 		t.Fatal("changing the primary keyword must refresh the store catalog")
 	}

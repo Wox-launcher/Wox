@@ -147,7 +147,7 @@ func TestInstalledPluginDetailsOmitProcessTelemetryAndKeepProcessControlsSeparat
 	})
 	plugin := pluginSettingsPlugin{
 		ID:          "ai-quota",
-		Name:        "AI Quota",
+		Name:        "Limits Demo",
 		Description: "Check quotas",
 		IsInstalled: true,
 		Process: &woxplugin.ProcessSnapshot{
@@ -302,7 +302,7 @@ func TestPluginGlobalTriggerInactiveNotice(t *testing.T) {
 	build := func(process *woxplugin.ProcessSnapshot, values map[string]string) *launcherview.PluginFormProps {
 		controller := newPluginSettingsController(CommonDeps{})
 		p := pluginSettingsPlugin{
-			ID: "projects", Name: "Projects", IsInstalled: true, TriggerKeywords: []string{"proj", "*"},
+			ID: "workspace", Name: "Workspace Demo", IsInstalled: true, TriggerKeywords: []string{"proj", "*"},
 			Setting: pluginSettingsData{TriggerKeywords: []string{"proj", "*"}}, Process: process,
 		}
 		controller.SetPlugins([]pluginSettingsPlugin{p})
@@ -366,12 +366,12 @@ func TestPluginKeepResidentTooltipMentionsGlobalTrigger(t *testing.T) {
 func TestPluginProcessSettingsShowsScheduleIntervalTag(t *testing.T) {
 	controller := newPluginSettingsController(CommonDeps{})
 	p := pluginSettingsPlugin{
-		ID:          "crypto",
-		Name:        "Crypto Portfolio",
+		ID:          "sample-archive",
+		Name:        "Sample Directory",
 		IsInstalled: true,
 		Process: &woxplugin.ProcessSnapshot{
 			Mode:            woxplugin.LifecycleScheduled,
-			Reason:          "Sync balances",
+			Reason:          "Sync folders",
 			IntervalSeconds: 60,
 		},
 	}

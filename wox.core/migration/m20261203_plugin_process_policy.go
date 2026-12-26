@@ -32,28 +32,28 @@ func (*pluginProcessPolicyMigration) Description() string {
 // that rely on background listeners, polling timers, or long-running child tasks.
 var legacyBackgroundStorePluginIDs = map[string]struct{}{
 	// Background listeners, polling timers, and filesystem watchers
-	"407fdbba-bdab-4bc1-aa09-b46e811155a6": {}, // LocalSend
-	"9575a1fc-d81b-4947-bcce-bd075f118f3e": {}, // RSS Reader
-	"e201dc19-34fb-4ad8-8829-bfb2b2eb25d0": {}, // Crypto Portfolio
-	"074ff6c9-50d1-4c26-9583-c6e48b3c48f2": {}, // Stock
-	"35e4296b-89e2-492e-977b-0120eccb5c95": {}, // GitHub
-	"c6f8712d-18a5-46f2-92e1-603964f4dd00": {}, // Strava
-	"0057ebd4-1a85-4653-8bfa-d51557c0c7a1": {}, // Unsplash
-	"a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d": {}, // Git Projects
-	"c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18": {}, // Games
-	"ad468a1d-fdb5-4fb0-88a9-d6778bb11d96": {}, // Wox.Plugin.Manasikara
-	// Long-running audio, awake, timers, hooks, downloads, vault sessions, and model warmup
-	"2bc0acfb-88c9-49d1-9acf-7d93ab315a53": {}, // Radio
-	"b5f1cd20-c38f-4c5f-8450-fdd066928e98": {}, // Moodist
-	"6dd42f91-009d-4d14-909c-97f25454eea7": {}, // Awake
-	"b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47": {}, // Lock Keyboard
-	"b18d674a-0ae0-4d20-bd11-c5268b069306": {}, // Timer
-	"1a1827d1-63ef-463b-8741-1cb2bf0ad10e": {}, // Stopwatch
-	"b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16": {}, // Video Downloader
-	"36fa2371-144c-4f53-98bb-874f77b21849": {}, // Mole
-	"c9a4e17b-5d23-4f88-a612-8b3f19e4d20c": {}, // 1Password
-	"ef529aa0-1288-4a8c-b061-b98389491b4e": {}, // TOTP Codes
-	"eaadbcea-c907-4efe-b09b-dfc56e1dc758": {}, // Dictation
+	"407fdbba-bdab-4bc1-aa09-b46e811155a6": {},
+	"9575a1fc-d81b-4947-bcce-bd075f118f3e": {},
+	"e201dc19-34fb-4ad8-8829-bfb2b2eb25d0": {},
+	"074ff6c9-50d1-4c26-9583-c6e48b3c48f2": {},
+	"35e4296b-89e2-492e-977b-0120eccb5c95": {},
+	"c6f8712d-18a5-46f2-92e1-603964f4dd00": {},
+	"0057ebd4-1a85-4653-8bfa-d51557c0c7a1": {},
+	"a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d": {},
+	"c3a91e47-8d2b-4f65-a1c0-6e9b4d7f2a18": {},
+	"ad468a1d-fdb5-4fb0-88a9-d6778bb11d96": {},
+	// Long-running audio, power management, timers, hooks, downloads, vault sessions, and model warmup
+	"2bc0acfb-88c9-49d1-9acf-7d93ab315a53": {},
+	"b5f1cd20-c38f-4c5f-8450-fdd066928e98": {},
+	"6dd42f91-009d-4d14-909c-97f25454eea7": {},
+	"b7e2c4a1-8f3d-4e91-9c6a-2d5b1a0e8f47": {},
+	"b18d674a-0ae0-4d20-bd11-c5268b069306": {},
+	"1a1827d1-63ef-463b-8741-1cb2bf0ad10e": {},
+	"b8e3d1a4-6c2f-4a9e-8d71-3f5c0a2e9b16": {},
+	"36fa2371-144c-4f53-98bb-874f77b21849": {},
+	"c9a4e17b-5d23-4f88-a612-8b3f19e4d20c": {},
+	"ef529aa0-1288-4a8c-b061-b98389491b4e": {},
+	"eaadbcea-c907-4efe-b09b-dfc56e1dc758": {},
 }
 
 // Up grants Background: true only for undeclared external plugins that need residency

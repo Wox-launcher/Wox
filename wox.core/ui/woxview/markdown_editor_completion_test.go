@@ -105,7 +105,7 @@ func TestMarkdownEditorTriggerCompletionRichAndSourceModes(t *testing.T) {
 				Subtitle: "Projects",
 				InsertLink: &MarkdownEditorCompletionLink{
 					Text: "阿尔法设计",
-					URL:  "obsidian-wiki:Projects/%E9%98%BF%E5%B0%94%E6%B3%95%E8%AE%BE%E8%AE%A1",
+					URL:  "notebook-wiki:Projects/%E9%98%BF%E5%B0%94%E6%B3%95%E8%AE%BE%E8%AE%A1",
 				},
 			},
 			{
@@ -124,12 +124,12 @@ func TestMarkdownEditorTriggerCompletionRichAndSourceModes(t *testing.T) {
 		require.True(t, editor.key(ui.KeyEvent{Down: true, Key: ui.KeyEnter}))
 
 		md := editor.markdown()
-		require.Contains(t, md, "[阿尔法设计](obsidian-wiki:Projects/%E9%98%BF%E5%B0%94%E6%B3%95%E8%AE%BE%E8%AE%A1)")
+		require.Contains(t, md, "[阿尔法设计](notebook-wiki:Projects/%E9%98%BF%E5%B0%94%E6%B3%95%E8%AE%BE%E8%AE%A1)")
 		require.False(t, editor.completionVisible())
 
 		// Undo restores the document prior to completion insertion.
 		require.True(t, editor.UndoDocument())
-		require.NotContains(t, editor.markdown(), "obsidian-wiki:")
+		require.NotContains(t, editor.markdown(), "notebook-wiki:")
 	})
 
 	t.Run("SourceModeInsertTextAndDedupClosingBrackets", func(t *testing.T) {
@@ -301,10 +301,10 @@ func TestCompletionPopoverPaletteOpaqueAndContrast(t *testing.T) {
 }
 
 func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
-	customURL := "obsidian-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92"
+	customURL := "notebook-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92"
 	require.Equal(t, "", component.MarkdownCustomLink(customURL))
-	require.Equal(t, customURL, component.MarkdownCustomLink(customURL, "obsidian-wiki"))
-	require.Equal(t, "", component.MarkdownCustomLink("other-scheme:abc", "obsidian-wiki"))
+	require.Equal(t, customURL, component.MarkdownCustomLink(customURL, "notebook-wiki"))
+	require.Equal(t, "", component.MarkdownCustomLink("other-scheme:abc", "notebook-wiki"))
 	require.Equal(t, "", component.MarkdownOpenableLink(customURL))
 
 	for _, bad := range []string{
@@ -315,7 +315,7 @@ func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
 		"not-a-url",
 		"http://",
 	} {
-		require.Equal(t, "", component.MarkdownCustomLink(bad, "obsidian-wiki"), "expected %q to be rejected", bad)
+		require.Equal(t, "", component.MarkdownCustomLink(bad, "notebook-wiki"), "expected %q to be rejected", bad)
 	}
 
 	for _, badSchemes := range [][]string{
@@ -323,7 +323,7 @@ func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
 		{"file"},
 		{"http"},
 		{"Bad_Scheme"},
-		{"obsidian-wiki", "obsidian-wiki"},
+		{"notebook-wiki", "notebook-wiki"},
 	} {
 		raw, err := json.Marshal(map[string]any{
 			"version": 1,
@@ -379,7 +379,7 @@ func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
 	}
 
 	t.Run("AllowlistedSchemeWithOnLinkPress", func(t *testing.T) {
-		v, host, events, opened := buildEditor("[葱烧大排](obsidian-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92)", []string{"obsidian-wiki"}, true)
+		v, host, events, opened := buildEditor("[葱烧大排](notebook-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92)", []string{"notebook-wiki"}, true)
 		defer host.Dispose()
 
 		editor := v.editors["woxview/k:doc/markdown-editor"]
@@ -413,7 +413,7 @@ func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
 	})
 
 	t.Run("UndeclaredSchemeIsIgnoredEvenWithOnLinkPress", func(t *testing.T) {
-		v, host, events, opened := buildEditor("[可疑链接](other-scheme:foo)", []string{"obsidian-wiki"}, true)
+		v, host, events, opened := buildEditor("[可疑链接](other-scheme:foo)", []string{"notebook-wiki"}, true)
 		defer host.Dispose()
 
 		editor := v.editors["woxview/k:doc/markdown-editor"]
@@ -431,7 +431,7 @@ func TestMarkdownEditorCustomPluginLinks(t *testing.T) {
 	})
 
 	t.Run("WithoutOnLinkPress", func(t *testing.T) {
-		v, host, _, opened := buildEditor("[葱烧大排](obsidian-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92)", []string{"obsidian-wiki"}, false)
+		v, host, _, opened := buildEditor("[葱烧大排](notebook-wiki:%E8%91%B1%E7%83%A7%E5%A4%A7%E6%8E%92)", []string{"notebook-wiki"}, false)
 		defer host.Dispose()
 
 		editor := v.editors["woxview/k:doc/markdown-editor"]

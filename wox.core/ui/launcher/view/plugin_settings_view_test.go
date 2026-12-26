@@ -229,7 +229,7 @@ func TestPluginStoreInstalledIconUsesSelectionColor(t *testing.T) {
 	list := PluginList(PluginListProps{
 		Width: 260, Height: 660, InstalledIcon: installedIcon, InstalledSelectedIcon: selectedInstalledIcon,
 		Entries: pluginListEntries(
-			PluginListItem{ID: "awake", Name: "Awake", ShowInstalledIcon: true, Selected: true},
+			PluginListItem{ID: "focus", Name: "Focus", ShowInstalledIcon: true, Selected: true},
 			PluginListItem{ID: "arc", Name: "Arc", ShowInstalledIcon: true},
 		),
 		Theme: woxcomponent.ControlTheme{},
@@ -1085,7 +1085,7 @@ func TestPluginStoreDescriptionFitsWrappedLinesAtLargeDensity(t *testing.T) {
 
 func TestPluginStoreDescriptionUsesLoadingPlaceholderWithoutBlankPanel(t *testing.T) {
 	body := pluginStoreDescriptionContent(PluginStoreDetailProps{
-		Name: "Strava", Description: "Workouts", Author: "Wox-launcher", Version: "0.0.1", Runtime: "Python",
+		Name: "Stride", Description: "Workouts", Author: "Wox-launcher", Version: "0.0.1", Runtime: "Python",
 		ScreenshotLoading: true,
 	}, 580, woxcomponent.ControlTheme{Focus: woxui.Color{A: 255}}).(woxwidget.Flex)
 	children := body.Children
@@ -1394,7 +1394,7 @@ func TestPluginMetadataRowRendersEntriesOnePerLine(t *testing.T) {
 	row := pluginMetadataRow(PluginMetadataItem{
 		Title:       "Network access",
 		Description: "Allowed to send HTTP requests through Wox only to:",
-		Entries:     []string{"api.unsplash.com", "images.unsplash.com"},
+		Entries:     []string{"api.gallery.example", "images.gallery.example"},
 	}, 360, woxcomponent.ControlTheme{}).(woxwidget.Container)
 	outerFlex := row.Child.(woxwidget.Flex)
 	content := outerFlex.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
@@ -1409,10 +1409,10 @@ func TestPluginMetadataRowRendersEntriesOnePerLine(t *testing.T) {
 	if len(entriesFlex.Children) != 2 {
 		t.Fatalf("entries count = %d, want 2", len(entriesFlex.Children))
 	}
-	if entriesFlex.Children[0].(woxwidget.TextBlock).Value != "api.unsplash.com" {
+	if entriesFlex.Children[0].(woxwidget.TextBlock).Value != "api.gallery.example" {
 		t.Fatalf("first entry = %q", entriesFlex.Children[0].(woxwidget.TextBlock).Value)
 	}
-	if entriesFlex.Children[1].(woxwidget.TextBlock).Value != "images.unsplash.com" {
+	if entriesFlex.Children[1].(woxwidget.TextBlock).Value != "images.gallery.example" {
 		t.Fatalf("second entry = %q", entriesFlex.Children[1].(woxwidget.TextBlock).Value)
 	}
 }
@@ -1424,7 +1424,7 @@ func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
 	list := PluginList(PluginListProps{
 		Width: 260, Height: 660, SandboxedIcon: shield, InstalledIcon: installed,
 		Entries: pluginListEntries(
-			PluginListItem{ID: "stock", Name: "Stock", ShowSandboxedIcon: true, ShowInstalledIcon: true},
+			PluginListItem{ID: "meter", Name: "Meter", ShowSandboxedIcon: true, ShowInstalledIcon: true},
 			PluginListItem{ID: "notes", Name: "Notes", ShowSandboxedIcon: true, ShowInstalledIcon: false},
 		),
 		Theme: woxcomponent.ControlTheme{},
@@ -1436,8 +1436,8 @@ func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
 		t.Fatalf("row with sandboxed+installed children = %d, want grouped indicators", len(rowWithInstalled.Children))
 	}
 	shieldGesture := rowWithInstalled.Children[2].(woxwidget.Flex).Children[0].(woxwidget.Gesture)
-	if shieldGesture.ID != "plugin-list-sandboxed-stock" {
-		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-stock", shieldGesture.ID)
+	if shieldGesture.ID != "plugin-list-sandboxed-meter" {
+		t.Fatalf("sandboxed gesture ID = %q, want plugin-list-sandboxed-meter", shieldGesture.ID)
 	}
 	shieldImg := shieldGesture.Child.(woxwidget.Align).Child.(woxwidget.Image)
 	if shieldImg.Source != shield || shieldImg.Width != 16 || shieldImg.Height != 16 {
@@ -1453,7 +1453,7 @@ func TestPluginWasmGreenShieldInListAndDetail(t *testing.T) {
 	}
 
 	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{
-		Description: "Stock quotes", Runtime: "Wox WASM", SandboxedLabel: "Sandboxed", SandboxedIcon: shield, WebsiteChipLabel: "GitHub",
+		Description: "Meter readings", Runtime: "Wox WASM", SandboxedLabel: "Sandboxed", SandboxedIcon: shield, WebsiteChipLabel: "GitHub",
 	}, 580, woxcomponent.ControlTheme{}).(woxwidget.Flex)
 	chips := pluginDetailChips(detail)
 	if len(chips) != 3 {

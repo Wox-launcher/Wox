@@ -12,9 +12,9 @@ import (
 	"wox/ui/woxview"
 )
 
-type stockRemotePreviewServices struct{ preview plugin.WoxPreview }
+type stubRemotePreviewServices struct{ preview plugin.WoxPreview }
 
-func (s stockRemotePreviewServices) ResultPreview(context.Context, string, string, string, string) (plugin.WoxPreview, error) {
+func (s stubRemotePreviewServices) ResultPreview(context.Context, string, string, string, string) (plugin.WoxPreview, error) {
 	return s.preview, nil
 }
 
@@ -22,7 +22,7 @@ func (s stockRemotePreviewServices) ResultPreview(context.Context, string, strin
 func TestRemotePreviewShowsSelectedFallbackUntilReady(t *testing.T) {
 	loaded := plugin.WoxPreview{PreviewType: "markdown", PreviewData: "first page"}
 	controller := remotePreviewController{
-		isDestroyed: func() bool { return false }, services: stockRemotePreviewServices{preview: loaded},
+		isDestroyed: func() bool { return false }, services: stubRemotePreviewServices{preview: loaded},
 		lifecycleCtx: context.Background(), runOnUI: func(_ string, apply func()) error { apply(); return nil },
 		onReady: func() {}, remotePreviews: map[string]queryPreview{}, previewRequests: map[string]bool{},
 	}
@@ -56,7 +56,7 @@ func TestRemoteWoxViewPreviewRetainsDocumentIdentity(t *testing.T) {
 	path := "/preview?sessionId=session&queryId=query&id=result"
 	controller := remotePreviewController{
 		isDestroyed:     func() bool { return false },
-		services:        stockRemotePreviewServices{preview: loaded},
+		services:        stubRemotePreviewServices{preview: loaded},
 		lifecycleCtx:    context.Background(),
 		runOnUI:         func(_ string, apply func()) error { apply(); return nil },
 		onReady:         func() {},
@@ -80,7 +80,7 @@ func TestRemoteWoxViewClick(t *testing.T) {
 	path := "/preview?sessionId=session&queryId=query&id=row"
 	controller := remotePreviewController{
 		isDestroyed:  func() bool { return false },
-		services:     stockRemotePreviewServices{preview: plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeWoxView, PreviewData: data, WoxViewID: "doc"}},
+		services:     stubRemotePreviewServices{preview: plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeWoxView, PreviewData: data, WoxViewID: "doc"}},
 		lifecycleCtx: context.Background(),
 		runOnUI:      func(_ string, apply func()) error { apply(); return nil },
 		onReady:      func() {}, remotePreviews: map[string]queryPreview{}, previewRequests: map[string]bool{},

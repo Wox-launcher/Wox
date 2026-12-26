@@ -1214,7 +1214,7 @@ func ValidateCustomLinkScheme(scheme string) error {
 }
 
 // MarkdownCustomLink accepts external openable links plus explicitly allowlisted custom
-// URI schemes handled by a plugin's onLinkPress callback (for example "obsidian-wiki:...").
+// URI schemes handled by a plugin's onLinkPress callback (for example "notebook-wiki:...").
 // Unlisted or dangerous schemes are rejected.
 func MarkdownCustomLink(target string, allowedSchemes ...string) string {
 	if link := MarkdownOpenableLink(target); link != "" {

@@ -1091,16 +1091,16 @@ func TestCloudPluginBackupsDialogRendersStatesAndConfirmation(t *testing.T) {
 		Visible: true, SectionLabel: "Plugin Config Backups", Tips: "Daily backup", ViewLabel: "View Backups", ViewEnabled: true,
 		CloseLabel: "Close", Loaded: true,
 		Items: []CloudPluginBackupItemProps{
-			{PluginID: "crypto", Name: "Crypto Portfolio", Detail: "9 settings · 3 hr ago", DetailTooltip: "2026-12-17 03:00", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
+			{PluginID: "sample-archive", Name: "Sample Directory", Detail: "9 settings · 3 hr ago", DetailTooltip: "2026-12-17 03:00", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
 		},
-		ConfirmTitle: "Restore?", ConfirmMessage: "Restore Crypto Portfolio?", ConfirmButtonLabel: "Restore", CancelButtonLabel: "Cancel",
+		ConfirmTitle: "Restore?", ConfirmMessage: "Restore Sample Directory?", ConfirmButtonLabel: "Restore", CancelButtonLabel: "Cancel",
 	}
 	dialog := CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: props, Theme: theme})
 	dHost := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return dialog })
 	dHost.AttachServices(translatedLabelHostServices{})
 	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
 	defer dHost.Dispose()
-	for _, id := range []string{"cloud-backup-restore-crypto", "cloud-backup-delete-crypto", "cloud-backups-close", "cloud-backups-confirm-dialog/confirm", "cloud-backups-confirm-dialog/cancel"} {
+	for _, id := range []string{"cloud-backup-restore-sample-archive", "cloud-backup-delete-sample-archive", "cloud-backups-close", "cloud-backups-confirm-dialog/confirm", "cloud-backups-confirm-dialog/cancel"} {
 		if _, ok := dHost.BoundsForKey(woxwidget.Key(id)); !ok {
 			t.Fatalf("expected %q in CloudPluginBackupsDialog", id)
 		}
@@ -1116,7 +1116,7 @@ func TestCloudPluginBackupsDialogGroupsUninstalledSection(t *testing.T) {
 		UninstalledSectionTips:  tips,
 		Items: []CloudPluginBackupItemProps{
 			{PluginID: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", Name: "07c69ebf-fac8-439b-b77a-55e3ccf4249e", Detail: "2 settings · 1 hr ago", Installed: false, RestoreLabel: "Restore", RestoreEnabled: false, DeleteLabel: "Delete", DeleteEnabled: true},
-			{PluginID: "unsplash", Name: "Unsplash", Detail: "4 settings · 1 hr ago", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
+			{PluginID: "gallery", Name: "Gallery", Detail: "4 settings · 1 hr ago", Installed: true, RestoreLabel: "Restore", RestoreEnabled: true, DeleteLabel: "Delete", DeleteEnabled: true},
 		},
 	}
 	dialog := CloudPluginBackupsDialog(CloudPluginBackupsDialogProps{Width: 900, Height: 700, Backups: props, Theme: theme})
@@ -1125,7 +1125,7 @@ func TestCloudPluginBackupsDialogGroupsUninstalledSection(t *testing.T) {
 	dHost.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 900, Height: 700}, PixelSize: woxui.PixelSize{Width: 900, Height: 700}, Scale: 1})
 	defer dHost.Dispose()
 
-	installedBounds, ok := dHost.BoundsForKey(woxwidget.Key("cloud-backup-restore-unsplash"))
+	installedBounds, ok := dHost.BoundsForKey(woxwidget.Key("cloud-backup-restore-gallery"))
 	if !ok {
 		t.Fatal("expected installed restore button")
 	}
