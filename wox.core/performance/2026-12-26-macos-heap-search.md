@@ -78,3 +78,5 @@ Keep Doctor and text changes constant. Measure from input to the native presenta
 List reuse reduced allocation and P95 in both comparisons. One process per combination leaves the original P50 regression unexplained.
 In the warmed series, all recorded drops (2 before, 5 after) occurred on the first 750 × 75 input-only frame with surface backpressure.
 Next, trace surface availability at window expansion separately from first-result delivery. The repeated-launch series recorded only total drops.
+
+[Follow-up on wake frames](2026-12-26-macos-wake-frames.md) moved the counter reset before show. The first recorded input-only frame in the warmed series could already be a later repaint.

@@ -3298,7 +3298,11 @@ static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
   } else if (wox_darwin_pending_focus_panel == window) {
     wox_darwin_pending_focus_panel = NULL;
   }
-  if (activate) {
+  // A nonactivating panel can become key synchronously. Activating the app
+  // first leaves a gap where workspace observers still see the previous app
+  // and AppKit has to bind the input context during a later window update.
+  bool activate_after_focus = activate && window->focus_without_activation && !NSApp.isActive && !confirming;
+  if (activate && !activate_after_focus) {
     [NSApp activateIgnoringOtherApps:YES];
   }
   if (activate_app && !window->closed && window->context != 0 && !IsSecureEventInputEnabled()) {
@@ -3308,6 +3312,9 @@ static void focus_darwin_window(WoxDarwinWindow *window, bool activate_app) {
   }
   [window->window makeKeyAndOrderFront:nil];
   [window->window makeFirstResponder:window->view];
+  if (activate_after_focus && !window->closed && window->visible) {
+    [NSApp activateIgnoringOtherApps:YES];
+  }
 }
 
 // arm_screenshot_focus_handoff opens a short, bounded window to recover non-activating key focus
@@ -4560,7 +4567,10 @@ int32_t wox_darwin_window_set_text_input_state(WoxDarwinWindow *window, int32_t 
     } else if (window->window.isKeyWindow && window->window.firstResponder != window->view) {
       [window->window makeFirstResponder:window->view];
     }
-    if (enabled_changed || (rect_changed && has_marked_text)) {
+    // The pre-show draw can toggle input before the window becomes key. Store
+    // the caret above, but only refresh AppKit for active input or composition.
+    bool active_input_changed = enabled_changed && window->visible && window->window.isKeyWindow;
+    if (active_input_changed || (has_marked_text && (enabled_changed || rect_changed))) {
       [[window->view inputContext] invalidateCharacterCoordinates];
     }
   });

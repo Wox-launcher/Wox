@@ -66,6 +66,10 @@ bool wox_darwin_blur_material(WoxDarwinBlurWorkspace *workspace, CGContextRef co
   // Tone-only materials need a full-resolution sample but no convolution buffer.
   bool convolve = kernel_width > 1 || kernel_height > 1;
   vImage_Flags flags = kvImageEdgeExtend;
+  // For small samples such as the toolbar, scheduling tiles for each pass
+  // costs more than the blur and can require megabytes of per-tile scratch.
+  // Use the same flags when sizing the workspace and running the passes.
+  if (size <= 128 * 1024) flags |= kvImageDoNotTile;
   bool resample = sample_width != region_width || sample_height != region_height;
   vImage_Error scale_bytes = resample ? vImageScale_ARGB8888(&backdrop, &input, NULL, kvImageGetTempBufferSize) : 0;
   vImage_Error box_bytes = convolve ? vImageBoxConvolve_ARGB8888(&input, &output, NULL, 0, 0, kernel_height, kernel_width, NULL, flags | kvImageGetTempBufferSize) : 0;

@@ -29,6 +29,7 @@ import (
 )
 
 const (
+	darwinSurfaceAcquireRetries        = 3
 	darwinSurfaceBusyRetryBaseDelay    = 16 * time.Millisecond
 	darwinSurfaceBusyFastRetryMaxDelay = 64 * time.Millisecond
 	darwinSurfaceBusyFastRetryCount    = 4
@@ -85,6 +86,7 @@ type darwinRenderFrame struct {
 	displayList           *DisplayList
 	fontFamily            string
 	buildCost             time.Duration
+	surfaceRetriesLeft    int
 	coalescedFrameCount   uint64
 	firstCoalescedFrameID uint64
 	lastCoalescedFrameID  uint64
@@ -1042,6 +1044,10 @@ func (w *platformWindow) logCoalescedFrames(frame *darwinRenderFrame) {
 		damage.Width,
 		damage.Height,
 	))
+	// A busy surface may put this same frame back in the queue.
+	frame.coalescedFrameCount = 0
+	frame.firstCoalescedFrameID = 0
+	frame.lastCoalescedFrameID = 0
 }
 
 // signalRenderWake coalesces renderer activity notifications.
@@ -1091,7 +1097,7 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 	w.mu.Lock()
 	fontFamily := w.fontFamily
 	w.mu.Unlock()
-	w.queueFrame(&darwinRenderFrame{frame: frame, displayList: displayList, fontFamily: fontFamily, buildCost: buildCost})
+	w.queueFrame(&darwinRenderFrame{frame: frame, displayList: displayList, fontFamily: fontFamily, buildCost: buildCost, surfaceRetriesLeft: darwinSurfaceAcquireRetries})
 }
 
 // drawFrameSync keeps resize and capture frames ordered with their native window operation.
@@ -1425,9 +1431,54 @@ func (w *platformWindow) encodePendingFrame() {
 	w.encodeFrameLocked(frame, false)
 }
 
+// A focus repaint and a small status update can occupy all three surfaces just
+// as the first edit arrives. Keep the unencoded list in the ordinary queue so
+// a newer edit or synchronous resize can replace it without waiting on AppKit.
+func (w *platformWindow) requeueBusyFrame(frame *darwinRenderFrame) bool {
+	if frame.surfaceRetriesLeft == 0 {
+		return false
+	}
+	w.mu.Lock()
+	if w.closed || w.closing || w.renderStopped {
+		w.mu.Unlock()
+		return false
+	}
+	if newer := w.pendingFrame; newer != nil {
+		newer.displayList.SetNativeDamage(mergeFrameDamage(newer.displayList.NativeDamage(), frame.displayList.NativeDamage()))
+		w.mu.Unlock()
+		if w.options.frameMetrics != nil {
+			w.options.frameMetrics.coalesceFrame(frame.displayList.frameID)
+		}
+		w.recycleDisplayList(frame.displayList)
+		return true
+	}
+	// Retry at 2, 4 and 8 ms intervals, then fall back to the normal redraw
+	// backoff. Synchronous frames never enter this path.
+	delay := darwinSurfaceBusyRetryBaseDelay >> frame.surfaceRetriesLeft
+	frame.surfaceRetriesLeft--
+	w.pendingFrame = frame
+	w.mu.Unlock()
+	if frame.surfaceRetriesLeft == darwinSurfaceAcquireRetries-1 {
+		w.logRenderDiagnostic(fmt.Sprintf("event=frame_deferred reason=surface_busy frameId=%d", frame.displayList.frameID))
+	}
+	time.AfterFunc(delay, func() {
+		w.mu.Lock()
+		if w.pendingFrame == frame {
+			signalRenderWake(w.renderWake)
+		}
+		w.mu.Unlock()
+	})
+	return true
+}
+
 // encodeFrameLocked records a frame for callers that already own the renderer transaction.
 func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, transactional bool) {
-	defer w.recycleDisplayList(renderFrame.displayList)
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			w.recycleDisplayList(renderFrame.displayList)
+		}
+	}()
 	nativeStart := time.Now()
 	native, err := w.openNative()
 	if err != nil {
@@ -1472,6 +1523,10 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	if result > 0 {
 		reason := darwinFrameStatusName(int32(result))
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
+			if w.requeueBusyFrame(renderFrame) {
+				handedOff = true
+				return
+			}
 			w.restoreFrameDamage(nativeDamage)
 			w.scheduleSurfaceBusyRetry()
 		}

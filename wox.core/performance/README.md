@@ -7,6 +7,9 @@ The numbers describe particular workloads. The [UI smoke baselines](../test/smok
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-26 | [macOS repeated searches and text input](2026-12-26-macos-search-input.md) | Time native typing separately from clearing and expanding results. Skip pre-focus candidate coordinate refreshes and run small backdrop convolutions without tiling. |
+| 2026-12-26 | [macOS activation and keyboard focus](2026-12-26-macos-launcher-focus.md) | Make the nonactivating launcher panel key before requesting normal app activation. This lets workspace observers recognize Wox and avoids a delayed input context update on the wake path. |
+| 2026-12-26 | [macOS launcher wake and first edit](2026-12-26-macos-wake-frames.md) | Reset counters before show. The initial submission succeeded. Later edits could find all three surfaces busy. Retry the unencoded list briefly and let newer updates supersede it. |
 | 2026-12-26 | [macOS heap release and search latency](2026-12-26-macos-heap-search.md) | Go released pages while physical footprint barely moved. Keep the existing GC schedule. Defer redundant permission probes and reuse short text layouts. Native frame times improved across four pairs. |
 | 2026-12-26 | [macOS Untagged memory and allocation churn](2026-12-26-macos-untagged.md) | Most sampled dirty pages traced to Go mappings. Keep direct icon resizing and bounded display list reuse for lower allocations. Switching to `posix_spawn` did not reduce Untagged in Wox. |
 

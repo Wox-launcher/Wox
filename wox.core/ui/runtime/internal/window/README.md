@@ -4,6 +4,8 @@ On macOS, ordinary frames allocate only the background IOSurface pool. A WebView
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.
 
+If all three matching macOS surfaces are busy before encoding starts, the worker puts the unencoded display list back in the single pending slot. It retries after 2, 4 and 8 ms without holding the renderer lock between attempts. A new edit or synchronous resize takes priority and inherits the damage. Hiding or closing retires the slot. Synchronous frames, exhausted retries and misses after encoding begins still use damage restoration and a fresh redraw. See the [wake measurements](../../../../performance/2026-12-26-macos-wake-frames.md).
+
 Each macOS window reuses at most 64 shaped Core Text lines of up to 128 UTF-16 code units each. The resolved font, exact text and foreground RGBA must match. The draw context still supplies positioning, clipping and scale. Explicit hide and AppKit hide on focus loss clear these lines, pending frames and the spare Go display list.
 
 When the first command fills the entire transparent frame, all three native encoders can use its color for the native clear and skip the redundant blend. This requires an untransformed, square-cornered fill covering whole device pixels. The clear still follows the surface's effective damage clip. The original display list and command indices remain intact for overlays and composite groups.
@@ -12,7 +14,7 @@ Windows keeps the original blend for partial Direct2D redraws. Linux also keeps 
 
 Windows and Linux trim blur storage and unused overlays after two seconds without frames. A large cached preview becomes eligible only when omitted from a full replay. Using it again during a partial repaint cancels retirement. Windows submits one transparent frame when the overlay disappears, then detaches its idle swap chain while preserving the visual. Linux retains the GTK widget, grows blur textures to fit the largest physical extents and limits sampling to the active rectangle. Hiding releases both retained framebuffers. The first frame after recreation reconstructs the entire surface.
 
-On macOS, floating materials reuse one anonymous mapping per window across consecutive draws. It holds the sampled pixels and one temporary area shared by scaling and all three box passes. Tone-only draws use just one pixel buffer. Idle trimming, hiding and closing release the mapping so large transient allocations do not accumulate in the malloc heap.
+On macOS, floating materials reuse one anonymous mapping per window across consecutive draws. It holds the sampled pixels and one temporary area shared by scaling and all three box passes. For sampled BGRA buffers up to 128 KiB, the box passes disable vImage tiling to [reduce scheduling and scratch storage](../../../../performance/2026-12-26-macos-search-input.md). Tone-only draws use just one pixel buffer. Idle trimming, hiding and closing release the mapping so large transient allocations do not accumulate in the malloc heap.
 
 Small CGImages share an 8 MiB per-window cache with 64 slots. Full images and larger tiles use two slots each. Packed atlas tiles of at most 4 KiB use one slot, so an animation can reuse more than 32 small sprites without evicting frequently drawn images every frame. The oversized preview slot uses an anonymous mapping owned by its CGDataProvider. A complete redraw that omits the preview makes the slot eligible for idle release. A partial redraw alone cannot prove the preview disappeared. Hiding or closing the window releases both caches.
 
@@ -126,6 +128,11 @@ transitions, display-coordinate conversion, rendering pipeline and native child
 surfaces. Window methods use the owning GUI thread for native work. Native
 renderers and embedded surfaces share the window's close and resource-release
 sequence, so their adapters and tests remain together here.
+
+On macOS, an inactive app's launcher panel can take key focus before the app activates.
+Set the input source and first responder before requesting app activation so workspace
+observers can identify the key panel. Secure Input and accessory transitions keep their
+existing activation guards. See the [focus measurements](../../../../performance/2026-12-26-macos-launcher-focus.md).
 
 The runtime facade aliases public types and forwards free functions. Input
 events/editing, immutable images, capture resources and WebView lifecycle are

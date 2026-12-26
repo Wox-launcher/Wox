@@ -4,8 +4,88 @@ package window
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"wox/util"
 )
+
+// A transient miss must keep the built list intact without blocking a newer frame.
+func TestDarwinSurfaceBusyRetriesSameFrameWithinBudget(t *testing.T) {
+	// Keep the process-wide logger's maintenance goroutine outside the fake clock.
+	util.GetLogger()
+	synctest.Test(t, func(t *testing.T) {
+		w := &platformWindow{renderWake: make(chan struct{}, 1)}
+		w.drawFrame(FrameInfo{})
+		<-w.renderWake
+		frame := w.pendingFrame
+		frame.displayList.frameID = 7
+		for _, delay := range []time.Duration{2 * time.Millisecond, 4 * time.Millisecond, 8 * time.Millisecond} {
+			w.pendingFrame = nil
+			start := time.Now()
+			if !w.requeueBusyFrame(frame) {
+				t.Fatal("dropped an unencoded frame before the retry budget expired")
+			}
+			<-w.renderWake
+			if time.Since(start) != delay || w.pendingFrame != frame || frame.displayList.frameID != 7 {
+				t.Fatalf("expected original frame after %v, got %+v after %v", delay, w.pendingFrame, time.Since(start))
+			}
+		}
+		w.pendingFrame = nil
+		if w.requeueBusyFrame(frame) || w.requeueBusyFrame(&darwinRenderFrame{}) || w.pendingFrame != nil {
+			t.Fatal("exhausted and synchronous frames must use the ordinary damage fallback")
+		}
+	})
+}
+
+// An edit may arrive while native acquisition is still checking the surfaces.
+func TestDarwinSurfaceBusyPreservesNewerEdit(t *testing.T) {
+	metrics := newFrameMetricsRecorder()
+	w := &platformWindow{options: WindowOptions{frameMetrics: metrics}}
+	w.drawFrame(FrameInfo{})
+	old := w.pendingFrame
+	w.pendingFrame = nil
+	old.displayList.SetNativeDamage(Rect{X: 10, Width: 10, Height: 20})
+	w.drawFrame(FrameInfo{})
+	newer := w.pendingFrame
+	newer.displayList.SetNativeDamage(Rect{X: 20, Width: 10, Height: 20})
+	if !w.requeueBusyFrame(old) || w.pendingFrame != newer {
+		t.Fatal("busy frame replaced a newer edit")
+	}
+	if got := newer.displayList.NativeDamage(); got != (Rect{X: 10, Width: 20, Height: 20}) {
+		t.Fatalf("lost damage from the busy frame: %+v", got)
+	}
+	if got := metrics.current(); got.CoalescedFrameCount != 1 || !got.Recent[0].Coalesced || got.BackpressuredFrameCount != 0 {
+		t.Fatal("superseded frame should be counted once as coalesced")
+	}
+	if w.spareDisplayList != old.displayList || old.displayList.frameID != 0 {
+		t.Fatal("superseded list was not recycled")
+	}
+}
+
+// A retry timer cannot resurrect a frame replaced by a resize or retired on hide.
+func TestDarwinSurfaceBusyRetiresQueuedRetry(t *testing.T) {
+	util.GetLogger()
+	synctest.Test(t, func(t *testing.T) {
+		for _, hide := range []bool{true, false} {
+			w := &platformWindow{renderWake: make(chan struct{}, 1)}
+			frame := &darwinRenderFrame{displayList: &DisplayList{}, surfaceRetriesLeft: 1}
+			if !w.requeueBusyFrame(frame) {
+				t.Fatal("missing retry")
+			}
+			if hide {
+				w.discardHiddenFrames()
+			} else {
+				w.drawFrameSync(FrameInfo{}, true)
+				<-w.renderWake
+			}
+			time.Sleep(darwinSurfaceBusyRetryBaseDelay)
+			if w.pendingFrame != nil || len(w.renderWake) != 0 {
+				t.Fatalf("stale retry woke renderer after retirement, hide=%t", hide)
+			}
+		}
+	})
+}
 
 func TestDarwinQueueFramePreservesReplacedNativeDamage(t *testing.T) {
 	window := &platformWindow{}
