@@ -1052,12 +1052,13 @@ func convertIconWithSize(ctx context.Context, image WoxImage, pluginDirectory st
 
 	cropStart := util.GetSystemTimestamp()
 	cropTimingStart := time.Now()
-	newImage, timing.CropTiming = cropPngTransparentPaddingsWithTiming(ctx, newImage)
+	source, cropped, cropTiming := prepareIconResize(ctx, newImage)
+	timing.CropTiming = cropTiming
 	timing.CropCost = util.GetSystemTimestamp() - cropStart
 	timing.CropCostUs = time.Since(cropTimingStart).Microseconds()
 	resizeStart := util.GetSystemTimestamp()
 	resizeTimingStart := time.Now()
-	newImage, timing.ResizeTiming = resizeImageWithTiming(ctx, newImage, size)
+	newImage, timing.ResizeTiming = resizeImageWithTiming(ctx, source, size, cropped)
 	timing.ResizeCost = util.GetSystemTimestamp() - resizeStart
 	timing.ResizeCostUs = time.Since(resizeTimingStart).Microseconds()
 	timing.TotalCost = util.GetSystemTimestamp() - convertStart
@@ -1099,8 +1100,8 @@ func convertIconWithSizeFast(ctx context.Context, image WoxImage, pluginDirector
 		return NewWoxImageLazyLoadCandidate(newImage, size)
 	}
 
-	newImage = cropPngTransparentPaddings(ctx, newImage)
-	newImage = resizeImage(ctx, newImage, size)
+	source, cropped, _ := prepareIconResize(ctx, newImage)
+	newImage, _ = resizeImageWithTiming(ctx, source, size, cropped)
 	return
 }
 
@@ -1191,10 +1192,8 @@ func cachedResizeImageDetailed(ctx context.Context, image WoxImage, size int) (W
 	return WoxImage{}, false, "miss"
 }
 
-// cachedCroppedResizeImageDetailed returns the final crop+resize cache entry
-// before the lazy-size probe opens the original image. Warm app icons commonly
-// have both derived files already, so this avoids repeated DecodeConfig and stat
-// work on the query polish path.
+// Older caches keyed the final icon by the intermediate crop path. Check them
+// before the lazy-size probe needs to open the original image.
 func cachedCroppedResizeImageDetailed(ctx context.Context, image WoxImage, size int) (WoxImage, bool, string) {
 	if image.ImageType == WoxImageTypeEmoji || image.IsAnimatedGif() {
 		return WoxImage{}, false, "skipped"
@@ -1221,12 +1220,9 @@ func cachedCroppedResizeImageDetailed(ctx context.Context, image WoxImage, size 
 	return WoxImage{}, false, fmt.Sprintf("cropped_%s_resize_miss", cropCacheSource)
 }
 
-func resizeImage(ctx context.Context, image WoxImage, size int) (newImage WoxImage) {
-	newImage, _ = resizeImageWithTiming(ctx, image, size)
-	return newImage
-}
-
-func resizeImageWithTiming(ctx context.Context, image WoxImage, size int) (newImage WoxImage, timing timetracking.IconResizeTiming) {
+// A fresh crop shares the decoded PNG until resizing finishes. Its final icon
+// uses the original source key, just like icons that never needed cropping.
+func resizeImageWithTiming(ctx context.Context, image WoxImage, size int, img image.Image) (newImage WoxImage, timing timetracking.IconResizeTiming) {
 	timing.CacheSource = "not_checked"
 	timing.Result = "unknown"
 
@@ -1269,11 +1265,14 @@ func resizeImageWithTiming(ctx context.Context, image WoxImage, size int) (newIm
 		}
 		source = local
 	}
-	img, imgErr := source.ToImageWithOptions(ctx, WoxImageRenderOptions{PixelWidth: size, PixelHeight: size})
-	timing.DecodeMs = util.GetSystemTimestamp() - decodeStart
-	if imgErr != nil {
-		timing.Result = "decode_error"
-		return image, timing
+	if img == nil {
+		var imgErr error
+		img, imgErr = source.ToImageWithOptions(ctx, WoxImageRenderOptions{PixelWidth: size, PixelHeight: size})
+		timing.DecodeMs = util.GetSystemTimestamp() - decodeStart
+		if imgErr != nil {
+			timing.Result = "decode_error"
+			return image, timing
+		}
 	}
 
 	// Respect the original ratio and never enlarge the source. Upscaling a small
@@ -1311,29 +1310,26 @@ func resizeImageWithTiming(ctx context.Context, image WoxImage, size int) (newIm
 	return NewWoxImageAbsolutePath(resizeImgPath), timing
 }
 
-func cropPngTransparentPaddings(ctx context.Context, woxImage WoxImage) (newImage WoxImage) {
-	newImage, _ = cropPngTransparentPaddingsWithTiming(ctx, woxImage)
-	return newImage
-}
-
-func cropPngTransparentPaddingsWithTiming(ctx context.Context, woxImage WoxImage) (newImage WoxImage, timing timetracking.IconCropTiming) {
+// prepareIconResize accepts existing crop files but keeps new crops in memory.
+// This avoids an extra PNG encode and decode before downsampling large app icons.
+func prepareIconResize(ctx context.Context, woxImage WoxImage) (source WoxImage, cropped image.Image, timing timetracking.IconCropTiming) {
 	timing.CacheSource = "not_checked"
 	timing.Result = "unknown"
 	// skip emoji images
 	if woxImage.ImageType == WoxImageTypeEmoji {
 		timing.Result = "skipped_emoji"
-		return woxImage, timing
+		return woxImage, nil, timing
 	}
 	if woxImage.IsAnimatedGif() {
 		timing.Result = "skipped_gif"
-		return woxImage, timing
+		return woxImage, nil, timing
 	}
 
 	imgHash := filepath.Join(imageCacheDirectory(ctx), woxImage.Hash())
 	if isKnownTransparentPaddingBypass(imgHash) {
 		timing.CacheSource = "bypass_memory"
 		timing.Result = "bypassed"
-		return woxImage, timing
+		return woxImage, nil, timing
 	}
 
 	//try load from cache first
@@ -1342,14 +1338,14 @@ func cropPngTransparentPaddingsWithTiming(ctx context.Context, woxImage WoxImage
 		imagecache.Touch(ctx, cropImgPath, nil)
 		timing.CacheSource = "memory"
 		timing.Result = "cache_hit"
-		return NewWoxImageAbsolutePath(cropImgPath), timing
+		return NewWoxImageAbsolutePath(cropImgPath), nil, timing
 	}
 	if info, err := os.Stat(cropImgPath); err == nil {
 		imagecache.RememberDerivedPathExists(cropImgPath)
 		imagecache.Touch(ctx, cropImgPath, info)
 		timing.CacheSource = "stat"
 		timing.Result = "cache_hit"
-		return NewWoxImageAbsolutePath(cropImgPath), timing
+		return NewWoxImageAbsolutePath(cropImgPath), nil, timing
 	}
 	timing.CacheSource = "miss"
 	metadataStart := util.GetSystemTimestamp()
@@ -1361,7 +1357,7 @@ func cropPngTransparentPaddingsWithTiming(ctx context.Context, woxImage WoxImage
 			// and let the resize cache own the bounded icon output.
 			rememberTransparentPaddingBypass(imgHash)
 			timing.Result = "metadata_large_bypass"
-			return woxImage, timing
+			return woxImage, nil, timing
 		}
 		if !metadata.mayContainTransparency {
 			// RGB screenshots cannot have transparent padding, so decoding, scanning every pixel,
@@ -1370,7 +1366,7 @@ func cropPngTransparentPaddingsWithTiming(ctx context.Context, woxImage WoxImage
 			// bypass cache avoids repeating this metadata read on the steady warm path.
 			rememberTransparentPaddingBypass(imgHash)
 			timing.Result = "metadata_no_alpha_bypass"
-			return woxImage, timing
+			return woxImage, nil, timing
 		}
 	} else {
 		timing.MetadataMs = util.GetSystemTimestamp() - metadataStart
@@ -1384,24 +1380,14 @@ func cropPngTransparentPaddingsWithTiming(ctx context.Context, woxImage WoxImage
 			util.GetLogger().Error(ctx, fmt.Sprintf("failed to convert image to png: %s", pngErr.Error()))
 		}
 		timing.Result = "not_png_or_decode_error"
-		return woxImage, timing
+		return woxImage, nil, timing
 	}
 
 	cropStart := util.GetSystemTimestamp()
 	cropImg := cropTransparentPaddings(pngImg)
 	timing.CropMs = util.GetSystemTimestamp() - cropStart
-	saveStart := util.GetSystemTimestamp()
-	saveErr := savePngFast(cropImg, cropImgPath)
-	timing.SaveMs = util.GetSystemTimestamp() - saveStart
-	if saveErr != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to save crop image: %s", saveErr.Error()))
-		timing.Result = "save_error"
-		return woxImage, timing
-	}
-
-	imagecache.RememberDerivedPathExists(cropImgPath)
-	timing.Result = "saved"
-	return NewWoxImageAbsolutePath(cropImgPath), timing
+	timing.Result = "cropped"
+	return woxImage, cropImg, timing
 }
 
 func cropPngTransparentPaddingCachePath(ctx context.Context, woxImage WoxImage) string {
@@ -1486,37 +1472,45 @@ func absolutePngCropMetadata(woxImage WoxImage) (pngCropMetadata, bool) {
 	}
 }
 
+// Only the first and last painted pixels of each row can expand the crop.
+// RGBA64At avoids boxing every pixel and preserves even the lowest 16-bit alpha.
 func cropTransparentPaddings(pngImg image.Image) image.Image {
 	bounds := pngImg.Bounds()
-	minX, minY, maxX, maxY := bounds.Max.X, bounds.Max.Y, bounds.Min.X, bounds.Min.Y
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			_, _, _, a := pngImg.At(x, y).RGBA()
-			if a != 0 {
-				// not transparent
-				if x < minX {
-					minX = x
-				}
-				if x+1 > maxX { // add 1 to maxX
-					maxX = x + 1
-				}
-				if y < minY {
-					minY = y
-				}
-				if y+1 > maxY { // add 1 to maxY
-					maxY = y + 1
-				}
-			}
+	typed, _ := pngImg.(image.RGBA64Image)
+	painted := func(x, y int) bool {
+		if typed != nil {
+			return typed.RGBA64At(x, y).A != 0
 		}
+		_, _, _, alpha := pngImg.At(x, y).RGBA()
+		return alpha != 0
 	}
-	if maxX > bounds.Max.X {
-		maxX = bounds.Max.X
+	crop := image.Rectangle{Min: bounds.Max, Max: bounds.Min}
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		left := bounds.Min.X
+		for left < bounds.Max.X && !painted(left, y) {
+			left++
+		}
+		if left == bounds.Max.X {
+			continue
+		}
+		right := bounds.Max.X
+		for right > left+1 && !painted(right-1, y) {
+			right--
+		}
+		crop.Min.X = min(crop.Min.X, left)
+		crop.Min.Y = min(crop.Min.Y, y)
+		crop.Max.X = max(crop.Max.X, right)
+		crop.Max.Y = y + 1
 	}
-	if maxY > bounds.Max.Y {
-		maxY = bounds.Max.Y
+	if crop.Empty() || crop == bounds {
+		return pngImg
 	}
-
-	return imaging.Crop(pngImg, image.Rect(minX, minY, maxX, maxY))
+	if src, ok := pngImg.(interface {
+		SubImage(image.Rectangle) image.Image
+	}); ok {
+		return src.SubImage(crop)
+	}
+	return imaging.Crop(pngImg, crop)
 }
 
 func ConvertRelativePathToAbsolutePath(ctx context.Context, image WoxImage, pluginDirectory string) (newImage WoxImage) {

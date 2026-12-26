@@ -29,6 +29,8 @@ sources are deferred at list and grid sizes. Per-file artwork and thumbnail
 sources retain their own identities. Native extraction, like remote downloads,
 runs outside the plugin artifact lock, with generation checks before and after
 resolution so stale work cannot publish into a new plugin cache generation.
+On a cold miss, transparent padding is cropped in memory and the resized PNG is
+cached under the original source key. Older intermediate crops remain readable.
 Type icons first probe the completed direct-resize and crop-then-resize artifacts
 using the versioned native PNG path without accessing that source. A surviving
 final file is reusable even after the source or intermediate crop is removed.

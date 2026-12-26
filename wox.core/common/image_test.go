@@ -488,6 +488,69 @@ func TestWoxImage_AbsolutePathSvg(t *testing.T) {
 	}
 }
 
+// Compare with the legacy PNG round trip, including a low byte of alpha that
+// affects the crop even though conversion to an 8-bit icon rounds it down.
+func TestIconResizeFromDecodedCrop(t *testing.T) {
+	initConvertIconTestLocation(t)
+	ctx := t.Context()
+	for _, bits := range []int{8, 16} {
+		t.Run(fmt.Sprint(bits), func(t *testing.T) {
+			src := image.NewNRGBA64(image.Rect(0, 0, 89, 70))
+			for y := 4; y < 57; y++ {
+				for x := 7; x < 80; x++ {
+					src.SetNRGBA64(x, y, color.NRGBA64{R: uint16(x * 719), G: uint16(y * 1033), B: 0xf7aa, A: uint16(1024 + x*y*12)})
+				}
+			}
+			src.SetNRGBA64(3, 7, color.NRGBA64{A: 1})
+			var input image.Image = src
+			left := 3
+			if bits == 8 {
+				input = imaging.Clone(src)
+				left = 7
+			}
+			file := filepath.Join(t.TempDir(), "icon.png")
+			if err := savePngFast(input, file); err != nil {
+				t.Fatal(err)
+			}
+			source := NewWoxImageAbsolutePath(file)
+			icon := ConvertIconWithSize(ctx, source, "", 32)
+			if icon.ImageData != resizeImageCachePath(ctx, source, 32) {
+				t.Fatalf("unexpected resized icon: %+v", icon)
+			}
+			got, err := imaging.Open(icon.ImageData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cropPath := cropPngTransparentPaddingCachePath(ctx, source)
+			if _, err := os.Stat(cropPath); !os.IsNotExist(err) {
+				t.Fatalf("unexpected intermediate crop: %v", err)
+			}
+			if err := savePngFast(imaging.Crop(input, image.Rect(left, 4, 80, 57)), cropPath); err != nil {
+				t.Fatal(err)
+			}
+			crop, err := imaging.Open(cropPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := imaging.Resize(crop, 32, 0, imaging.Lanczos)
+			if got.Bounds() != want.Bounds() || !bytes.Equal(imaging.Clone(got).Pix, want.Pix) {
+				t.Fatal("in-memory resize differs from the intermediate PNG")
+			}
+			if err := os.Remove(file); err != nil {
+				t.Fatal(err)
+			}
+			ClearConvertIconPathExistenceCache()
+			if reuse := ConvertIconWithSize(ctx, source, "", 32); reuse != icon {
+				t.Fatal("direct cache miss after clearing in-memory cache")
+			}
+			legacy := ConvertIconWithSize(ctx, source, "", 48)
+			if legacy.ImageData != resizeImageCachePath(ctx, NewWoxImageAbsolutePath(cropPath), 48) {
+				t.Fatal("legacy crop was not reused for another size")
+			}
+		})
+	}
+}
+
 func initConvertIconTestLocation(t *testing.T) {
 	t.Helper()
 
@@ -690,5 +753,17 @@ func TestWoxImageToImageSupportsICOSources(t *testing.T) {
 				t.Fatalf("pixel = %+v, want %+v", got, wantColor)
 			}
 		})
+	}
+}
+
+func TestCropTransparentPaddingsBounds(t *testing.T) {
+	src := image.NewNRGBA64(image.Rect(-3, 2, 18, 15))
+	if got := cropTransparentPaddings(src).Bounds().Size(); got != src.Bounds().Size() {
+		t.Fatalf("fully transparent icon changed size to %v", got)
+	}
+	src.SetNRGBA64(17, 14, color.NRGBA64{A: 1})
+	crop := cropTransparentPaddings(src)
+	if crop.Bounds().Size() != image.Pt(1, 1) {
+		t.Fatalf("lost single low-alpha edge pixel: %v", crop.Bounds())
 	}
 }
