@@ -80,6 +80,28 @@ func TestWindowsImageCacheBudget(t *testing.T) {
 	}
 }
 
+// Idle trimming may discard blur scratch without changing the presented image.
+func TestWindowsIdleBlurStorage(t *testing.T) {
+	r, draw := windowsTransformTarget(t, 960, 600)
+	var d DisplayList
+	d.Clear(Color{B: 255, A: 255})
+	d.FloatingMaterial(Rect{Width: 960, Height: 600}, 0, Color{}, Color{})
+	draw(&d, 1)
+	if !r.hasIdleResources() || r.residentBytes() != 960*600*4 {
+		t.Fatalf("missing scratch: %d", r.residentBytes())
+	}
+	if err := r.releaseIdleResources(); err != nil {
+		t.Fatal(err)
+	}
+	if r.hasIdleResources() || r.residentBytes() != 0 {
+		t.Fatalf("retained scratch: %d", r.residentBytes())
+	}
+	draw(&d, 1)
+	if !r.hasIdleResources() {
+		t.Fatal("failed to recreate blur bitmap")
+	}
+}
+
 // TestWindowsLargeImageCache retains up to two oversized screenshot bitmaps across frames without
 // evicting normal textures or re-uploading every frame.
 func TestWindowsLargeImageCache(t *testing.T) {
@@ -133,6 +155,38 @@ func TestWindowsLargeImageCache(t *testing.T) {
 		t.Fatalf("frame 2: %+v, want uploads=1 evictions=1 bytes=%d", stats, 2*largeBytes)
 	}
 
+	// The complete third frame retired only the second image. A partial frame
+	// cannot retire the third, and a partial hit protects the second again.
+	partial := &DisplayList{}
+	partial.SetNativeDamage(Rect{Width: 16, Height: 16})
+	partial.DrawImage(second, Rect{Width: 64, Height: 64})
+	if err := r.render(partial, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.releaseIdleResources(); err != nil {
+		t.Fatal(err)
+	}
+	if r.residentBytes() != 2*largeBytes {
+		t.Fatal("partial redraw retired a live preview")
+	}
+	if err := r.render(d2, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !r.hasIdleResources() {
+		t.Fatal("missing preview retirement")
+	}
+	if err := r.releaseIdleResources(); err != nil {
+		t.Fatal(err)
+	}
+	if r.residentBytes() != largeBytes || r.hasIdleResources() {
+		t.Fatal("idle trim should keep only the visible preview")
+	}
+	if err := r.render(d2, 1); err != nil {
+		t.Fatal(err)
+	}
+	if r.resourceStats().CacheHits != 1 {
+		t.Fatal("lost visible preview")
+	}
 	if err := r.clearImageCache(); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,54 @@ import (
 	"github.com/lxn/win"
 )
 
+// Exercise the real DirectComposition swap chain without showing or focusing the window.
+func TestWindowsOverlayRetirement(t *testing.T) {
+	if os.Getenv("WOX_WINDOW_NATIVE_TEST") != "1" {
+		t.Skip("set WOX_WINDOW_NATIVE_TEST=1 for native window integration")
+	}
+	defer ConfigureSoftwareRendering(SoftwareRenderingEnabled())
+	ConfigureSoftwareRendering(true)
+	err := Run(func() error {
+		window, err := Open(WindowOptions{Size: Size{Width: 320, Height: 180}})
+		if err != nil {
+			return err
+		}
+		defer window.Close()
+		r := window.native.renderer
+		var empty, panel DisplayList
+		rect := Rect{Width: 32, Height: 24}
+		for _, d := range []*DisplayList{&empty, &panel} {
+			d.BeginEmbeddedSurfaceOverlay(rect)
+			d.PushClipRect(rect)
+			d.PopClipRect()
+		}
+		panel.FillRect(rect, Color{A: 255})
+		for _, step := range []struct {
+			list  *DisplayList
+			count int
+		}{
+			{&empty, -1}, {&panel, 1}, {&empty, 2}, {&empty, 2}, {&panel, 3}, {&empty, 4},
+		} {
+			if err := r.render(step.list, 1); err != nil {
+				return err
+			}
+			if got := r.testOverlayPresents(); got != step.count {
+				return fmt.Errorf("overlay presents = %d, want %d", got, step.count)
+			}
+		}
+		if err := r.releaseIdleResources(); err != nil {
+			return err
+		}
+		if r.testOverlayPresents() != -1 {
+			return fmt.Errorf("idle overlay still attached")
+		}
+		return r.render(&panel, 1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // TestInitiallyHiddenRendererLifecycle exercises real delayed cleanup and the first presented
 // frame after recreation, including size/font changes made while GPU resources are absent.
 func TestInitiallyHiddenRendererLifecycle(t *testing.T) {

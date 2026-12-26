@@ -42,18 +42,29 @@ func (r *linuxOffscreenTarget) destroy() {
 	r.native = nil
 }
 
+func (r *linuxOffscreenTarget) trimStorage(hide bool) {
+	C.wox_linux_test_trim_target(r.native, C.int32_t(boolByte(hide)))
+}
+
+func (r *linuxOffscreenTarget) storageBytes() (cache, frame int64) {
+	var stats C.WoxRendererResourceStats
+	C.wox_linux_window_take_frame_resource_stats(r.native, &stats)
+	return int64(stats.resident_bytes), int64(C.wox_linux_test_frame_bytes(r.native))
+}
+
 // render reuses the production frame setup and encoder, including failure cleanup.
 func (r *linuxOffscreenTarget) render(d *DisplayList, scale float32) ([]byte, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	damage, clear := d.NativeDamage(), d.clearColor
+	damage := d.NativeDamage()
+	clear, folded := frameClear(d, Size{Width: float32(r.width) / scale, Height: float32(r.height) / scale}, scale)
 	if result := C.wox_linux_test_begin_frame(r.native, C.float(scale), C.float(damage.X), C.float(damage.Y), C.float(damage.Width), C.float(damage.Height), C.uint8_t(clear.R), C.uint8_t(clear.G), C.uint8_t(clear.B), C.uint8_t(clear.A)); result != 0 {
 		return nil, fmt.Errorf("begin Linux offscreen frame: %d", result)
 	}
 	family, monospace := C.CString("sans"), C.CString("monospace")
 	defer C.free(unsafe.Pointer(family))
 	defer C.free(unsafe.Pointer(monospace))
-	encoded := encodeLinuxCommands(r.native, d, family, monospace)
+	encoded := encodeLinuxCommands(r.native, d, folded, family, monospace)
 	pixels := make([]byte, r.width*r.height*4)
 	result := C.wox_linux_test_end_frame(r.native, (*C.uint8_t)(unsafe.Pointer(&pixels[0])), C.size_t(len(pixels)))
 	if encoded != 0 {

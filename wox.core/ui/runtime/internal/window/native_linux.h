@@ -73,6 +73,7 @@ int32_t wox_linux_accessibility_end(WoxLinuxWindow *window, int32_t commit);
 int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline);
 int32_t wox_linux_window_close(WoxLinuxWindow *window);
 
+int32_t wox_linux_window_per_pixel_alpha(WoxLinuxWindow *window);
 int32_t wox_linux_window_begin_frame(WoxLinuxWindow *window, uint64_t frame_id, float logical_width, float logical_height, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_linux_window_begin_embedded_surface_overlay(WoxLinuxWindow *window);
 int32_t wox_linux_window_fill_rounded_rect(WoxLinuxWindow *window, float x, float y, float width, float height, float radius, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
@@ -94,6 +95,8 @@ int32_t wox_linux_test_create_target(int32_t width, int32_t height, WoxLinuxWind
 int32_t wox_linux_test_begin_frame(WoxLinuxWindow *window, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_linux_test_end_frame(WoxLinuxWindow *window, uint8_t *pixels, size_t length);
 void wox_linux_test_destroy_target(WoxLinuxWindow *window);
+void wox_linux_test_trim_target(WoxLinuxWindow *window, int32_t hide);
+int64_t wox_linux_test_frame_bytes(WoxLinuxWindow *window);
 int32_t wox_linux_window_clear_clip(WoxLinuxWindow *window);
 void wox_linux_window_trace_encode(WoxLinuxWindow *window);
 int32_t wox_linux_window_end_frame(WoxLinuxWindow *window);

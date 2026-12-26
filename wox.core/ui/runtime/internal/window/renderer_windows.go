@@ -201,6 +201,18 @@ func (r *nativeRenderer) clearImageCache() error {
 	return nil
 }
 
+func (r *nativeRenderer) hasIdleResources() bool {
+	return r != nil && r.handle != nil && C.wox_renderer_has_idle_resources(r.handle) != 0
+}
+
+// releaseIdleResources runs between frames on the renderer's owning thread.
+func (r *nativeRenderer) releaseIdleResources() error {
+	if result := C.wox_renderer_release_idle_resources(r.handle); result < 0 {
+		return hresultError("release idle renderer resources", result)
+	}
+	return nil
+}
+
 func (r *nativeRenderer) residentBytes() int64 {
 	if r == nil || r.handle == nil {
 		return 0
@@ -266,7 +278,13 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 		logWindowsRenderTrace("event=frame_begin frame=%d frameId=%d commands=%d scale=%.2f damage=%+v clear=%+v", r.traceFrameCount, displayList.FrameMetricsID(), len(displayList.commands), scale, damage, displayList.clearColor)
 	}
 	traceNativeCall("renderer frame begin frameId=%d handle=%p commands=%d scale=%.2f damage=%+v", displayList.FrameMetricsID(), r.handle, len(displayList.commands), scale, damage)
-	result := C.wox_renderer_begin_frame(r.handle, C.float(scale), C.float(damage.X), C.float(damage.Y), C.float(damage.Width), C.float(damage.Height), C.uint8_t(displayList.clearColor.R), C.uint8_t(displayList.clearColor.G), C.uint8_t(displayList.clearColor.B), C.uint8_t(displayList.clearColor.A))
+	clear, folded := frameClear(displayList, Size{Width: float32(r.width) / scale, Height: float32(r.height) / scale}, scale)
+	// Partial clears are geometry fills in D2D. Fractional damage edges can
+	// change coverage, so preserve their original two-pass blending.
+	if damage.Width > 0 && damage.Height > 0 {
+		clear, folded = displayList.clearColor, false
+	}
+	result := C.wox_renderer_begin_frame(r.handle, C.float(scale), C.float(damage.X), C.float(damage.Y), C.float(damage.Width), C.float(damage.Height), C.uint8_t(clear.R), C.uint8_t(clear.G), C.uint8_t(clear.B), C.uint8_t(clear.A))
 	traceNativeCall("renderer begin_frame exit frameId=%d handle=%p result=%d", displayList.FrameMetricsID(), r.handle, result)
 	if result < 0 {
 		return hresultError("begin frame", result)
@@ -282,6 +300,9 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 	compositeDepth := 0
 	displayList.forEachCommand(func(command displayCommand) bool {
 		index++
+		if index == 0 && folded {
+			return true
+		}
 		// Retained back buffers only need the damaged region, so commands wholly outside it never
 		// cross cgo. Group, clip, transform, material and caret commands keep their ordering role.
 		switch command.kind {
@@ -412,7 +433,9 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 				C.float(region.X), C.float(region.Y), C.float(region.Width), C.float(region.Height),
 			)
 		case displayCommandBeginEmbeddedSurfaceOverlay:
-			commandResult = C.wox_renderer_begin_embedded_surface_overlay(r.handle)
+			if overlayHasContent(displayList.commands[index+1:]) {
+				commandResult = C.wox_renderer_begin_embedded_surface_overlay(r.handle)
+			}
 		case displayCommandFloatingMaterial:
 			commandResult = C.wox_renderer_floating_material(
 				r.handle,
@@ -539,6 +562,10 @@ func (r *nativeRenderer) setCornerRadius(radius *float32) error {
 	return nil
 }
 
+func (r *nativeRenderer) testOverlayPresents() int {
+	return int(C.wox_renderer_test_overlay_presents(r.handle))
+}
+
 // newWindowsOffscreenRenderer uses the production encoder on a retained WARP bitmap.
 func newWindowsOffscreenRenderer(width, height int) (*nativeRenderer, error) {
 	var handle *C.WoxRenderer
@@ -546,7 +573,7 @@ func newWindowsOffscreenRenderer(width, height int) (*nativeRenderer, error) {
 	if result < 0 {
 		return nil, hresultError("create offscreen renderer", result)
 	}
-	return &nativeRenderer{handle: handle, traceFrameCount: windowsRenderTraceFrameLimit}, nil
+	return &nativeRenderer{handle: handle, width: width, height: height, traceFrameCount: windowsRenderTraceFrameLimit}, nil
 }
 
 // readWindowsOffscreenPixels snapshots a completed production frame in RGBA order.

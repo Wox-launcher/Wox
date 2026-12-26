@@ -832,6 +832,11 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 	nativeMonospaceFontFamily := C.CString("monospace")
 	defer C.free(unsafe.Pointer(nativeMonospaceFontFamily))
 	nativeDamage := displayList.NativeDamage()
+	clear, folded := frameClear(displayList, frame.Size, frame.Scale)
+	// An opaque native clear changes how a translucent first fill blends.
+	if folded && clear.A != 255 && C.wox_linux_window_per_pixel_alpha(native) == 0 {
+		clear, folded = displayList.clearColor, false
+	}
 	result := C.wox_linux_window_begin_frame(
 		native,
 		C.uint64_t(displayList.frameID),
@@ -842,10 +847,10 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 		C.float(nativeDamage.Y),
 		C.float(nativeDamage.Width),
 		C.float(nativeDamage.Height),
-		C.uint8_t(displayList.clearColor.R),
-		C.uint8_t(displayList.clearColor.G),
-		C.uint8_t(displayList.clearColor.B),
-		C.uint8_t(displayList.clearColor.A),
+		C.uint8_t(clear.R),
+		C.uint8_t(clear.G),
+		C.uint8_t(clear.B),
+		C.uint8_t(clear.A),
 	)
 	if result > 0 {
 		if w.options.frameMetrics != nil {
@@ -862,7 +867,7 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 		return
 	}
 
-	result = encodeLinuxCommands(native, displayList, nativeFontFamily, nativeMonospaceFontFamily)
+	result = encodeLinuxCommands(native, displayList, folded, nativeFontFamily, nativeMonospaceFontFamily)
 
 	C.wox_linux_window_trace_encode(native)
 	presentStart := time.Now()
@@ -887,10 +892,15 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 }
 
 // encodeLinuxCommands shares production drawing, transform and clip handling with offscreen fixtures.
-func encodeLinuxCommands(native *C.WoxLinuxWindow, displayList *DisplayList, nativeFontFamily, nativeMonospaceFontFamily *C.char) C.int32_t {
+func encodeLinuxCommands(native *C.WoxLinuxWindow, displayList *DisplayList, folded bool, nativeFontFamily, nativeMonospaceFontFamily *C.char) C.int32_t {
 	var result C.int32_t
 	transform := IdentityTransform()
+	index := -1
 	displayList.forEachCommand(func(command displayCommand) bool {
+		index++
+		if index == 0 && folded {
+			return true
+		}
 		next := IdentityTransform()
 		if command.transformed {
 			next = command.transform
@@ -991,7 +1001,9 @@ func encodeLinuxCommands(native *C.WoxLinuxWindow, displayList *DisplayList, nat
 				C.float(region.X), C.float(region.Y), C.float(region.Width), C.float(region.Height),
 			)
 		case displayCommandBeginEmbeddedSurfaceOverlay:
-			result = C.wox_linux_window_begin_embedded_surface_overlay(native)
+			if overlayHasContent(displayList.commands[index+1:]) {
+				result = C.wox_linux_window_begin_embedded_surface_overlay(native)
+			}
 		case displayCommandFloatingMaterial:
 			result = C.wox_linux_window_floating_material(
 				native,

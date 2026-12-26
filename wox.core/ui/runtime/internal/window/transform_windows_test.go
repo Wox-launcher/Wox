@@ -7,7 +7,7 @@ import (
 )
 
 // windowsTransformTarget keeps the production native encoder alive across frame and DPI changes.
-func windowsTransformTarget(t *testing.T, width, height int) (*nativeRenderer, func(*DisplayList, float32) *image.RGBA) {
+func windowsTransformTarget(t testing.TB, width, height int) (*nativeRenderer, func(*DisplayList, float32) *image.RGBA) {
 	t.Helper()
 	r, err := newWindowsOffscreenRenderer(width, height)
 	if err != nil {
@@ -64,6 +64,6 @@ func TestWindowsBackdropResourcesBounded(t *testing.T) {
 }
 
 // nativeTransformTarget supplies the shared native pixel suite with the Windows production encoder.
-func nativeTransformTarget(t *testing.T, width, height int) (transformTestRenderer, func(*DisplayList, float32) *image.RGBA) {
+func nativeTransformTarget(t testing.TB, width, height int) (transformTestRenderer, func(*DisplayList, float32) *image.RGBA) {
 	return windowsTransformTarget(t, width, height)
 }

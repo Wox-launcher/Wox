@@ -13,7 +13,7 @@ func (r linuxTransformTestRenderer) render(d *DisplayList, scale float32) error 
 }
 
 // nativeTransformTarget replays shared pixel cases through the production Linux encoder.
-func nativeTransformTarget(t *testing.T, width, height int) (transformTestRenderer, func(*DisplayList, float32) *image.RGBA) {
+func nativeTransformTarget(t testing.TB, width, height int) (transformTestRenderer, func(*DisplayList, float32) *image.RGBA) {
 	t.Helper()
 	target, skip, err := newLinuxOffscreenTarget(width, height)
 	if skip {

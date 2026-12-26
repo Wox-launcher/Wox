@@ -114,6 +114,8 @@ struct WoxRenderer {
   std::vector<CachedImageBitmap> frame_image_bitmaps;
   uint64_t cached_image_bitmap_bytes = 0;
   uint64_t cached_image_use_serial = 0;
+  uint64_t frame_image_start = 0;
+  uint64_t last_full_image_start = 0;
   ID2D1SolidColorBrush *brush = nullptr;
   // Floating material blur resources (see wox_renderer_floating_material). The source
   // bitmap holds a copy of the back buffer under the surface and only grows, so a panel
@@ -135,6 +137,7 @@ struct WoxRenderer {
   float scale = 1.0f;
   bool frame_open = false;
   bool overlay_active = false;
+  bool overlay_visible = false;
   std::vector<CompositeLayer> composite_layers;
   std::vector<ID2D1Bitmap1 *> composite_cache;
   std::vector<ID2D1Bitmap1 *> retired_composite_bitmaps;
@@ -426,14 +429,19 @@ static void finish_composite_bitmaps(WoxRenderer *renderer, bool discard) {
   }
 }
 
-static void release_material_resources(WoxRenderer *renderer) {
-  release_com(&renderer->caret_backdrop);
-  renderer->caret_valid = false;
+static void release_blur_resources(WoxRenderer *renderer) {
   release_com(&renderer->material_tone_effect);
   release_com(&renderer->material_blur_effect);
   release_com(&renderer->material_crop_effect);
   release_com(&renderer->material_source_bitmap);
   renderer->material_source_size = {};
+}
+
+// Caret patches still need their backdrop after a visible idle trim.
+static void release_material_resources(WoxRenderer *renderer) {
+  release_com(&renderer->caret_backdrop);
+  renderer->caret_valid = false;
+  release_blur_resources(renderer);
 }
 
 // release_retired_image_bitmaps keeps evicted and frame-scoped resources alive until EndDraw has
@@ -1208,6 +1216,44 @@ extern "C" int32_t wox_renderer_trim(WoxRenderer *renderer) {
   return S_OK;
 }
 
+// Keep the visual in the WebView stacking order, but detach the idle swap chain.
+static HRESULT release_overlay_storage(WoxRenderer *renderer) {
+  if (renderer->overlay_swap_chain == nullptr) return S_OK;
+  HRESULT result = renderer->overlay_visual->SetContent(nullptr);
+  if (FAILED(result)) return result;
+  result = renderer->composition_device->Commit();
+  if (FAILED(result)) {
+    renderer->overlay_visual->SetContent(renderer->overlay_swap_chain);
+    return result;
+  }
+  renderer->d2d_context->SetTarget(nullptr);
+  release_com(&renderer->overlay_target_bitmap);
+  release_com(&renderer->overlay_swap_chain);
+  renderer->overlay_visible = false;
+  return S_OK;
+}
+
+extern "C" int32_t wox_renderer_has_idle_resources(WoxRenderer *renderer) {
+  if (renderer->material_source_bitmap != nullptr || (renderer->overlay_swap_chain != nullptr && !renderer->overlay_visible)) return 1;
+  for (const auto &entry : renderer->cached_large_image_bitmaps) {
+    if (entry.bitmap != nullptr && entry.last_used <= renderer->last_full_image_start) return 1;
+  }
+  return 0;
+}
+
+// Idle cleanup must leave presented pixels, text and ordinary image caches intact.
+extern "C" int32_t wox_renderer_release_idle_resources(WoxRenderer *renderer) {
+  if (renderer == nullptr || renderer->frame_open) return E_UNEXPECTED;
+  for (auto &entry : renderer->cached_large_image_bitmaps) {
+    if (entry.bitmap != nullptr && entry.last_used <= renderer->last_full_image_start) {
+      release_com(&entry.bitmap);
+      entry = {};
+    }
+  }
+  release_blur_resources(renderer);
+  return renderer->overlay_visible ? S_OK : release_overlay_storage(renderer);
+}
+
 extern "C" int32_t wox_renderer_clear_image_cache(WoxRenderer *renderer) {
   if (renderer == nullptr || renderer->d2d_device == nullptr || renderer->frame_open) {
     return E_UNEXPECTED;
@@ -1219,7 +1265,7 @@ extern "C" int32_t wox_renderer_clear_image_cache(WoxRenderer *renderer) {
   // Releasing our bitmap references is not enough: Direct2D keeps internal CPU-side resource
   // caches after upload. A hidden window has no useful warm resources, so release them eagerly.
   renderer->d2d_device->ClearResources(0);
-  return S_OK;
+  return release_overlay_storage(renderer);
 }
 
 extern "C" int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
@@ -1234,6 +1280,7 @@ extern "C" int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, 
   renderer->d2d_context->BeginDraw();
   renderer->resource_stats = {};
   renderer->frame_open = true;
+  renderer->frame_image_start = renderer->cached_image_use_serial;
   renderer->overlay_active = false;
   renderer->scale = scale;
   renderer->present_dirty = false;
@@ -2203,7 +2250,8 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer) {
     renderer->damage_clip_active = false;
   }
   HRESULT result = renderer->d2d_context->EndDraw();
-  if (SUCCEEDED(result) && renderer->overlay_target_bitmap != nullptr && !renderer->overlay_active) {
+  // Erase the last visible overlay once. Later background frames need no overlay draw or present.
+  if (SUCCEEDED(result) && renderer->overlay_visible && !renderer->overlay_active) {
     renderer->d2d_context->SetTarget(renderer->overlay_target_bitmap);
     renderer->d2d_context->BeginDraw();
     const D2D1_COLOR_F transparent = D2D1::ColorF(0, 0.0f);
@@ -2222,6 +2270,9 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer) {
   if (FAILED(result)) {
     return result;
   }
+  // Only a complete replay can prove an oversized preview disappeared.
+  // A hit in a later partial frame updates last_used and protects it again.
+  if (!renderer->present_dirty) renderer->last_full_image_start = renderer->frame_image_start;
   if (renderer->test_offscreen) return S_OK;
   DXGI_PRESENT_PARAMETERS parameters = {};
   if (renderer->present_dirty) {
@@ -2236,8 +2287,11 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer) {
   if (FAILED(result)) {
     return result;
   }
-  if (renderer->overlay_swap_chain != nullptr) {
-    result = renderer->overlay_swap_chain->Present1(0, 0, &parameters);
+  if (renderer->overlay_active || renderer->overlay_visible) {
+    // On transitions the old panel may extend beyond the main surface's dirty rectangle.
+    DXGI_PRESENT_PARAMETERS full = {};
+    result = renderer->overlay_swap_chain->Present1(0, 0, renderer->overlay_active && renderer->overlay_visible ? &parameters : &full);
+    if (SUCCEEDED(result)) renderer->overlay_visible = renderer->overlay_active;
     renderer->last_present_result = result;
     return result;
   }
@@ -2253,7 +2307,9 @@ extern "C" int64_t wox_renderer_resident_bytes(WoxRenderer *renderer) {
     large_bytes += entry.byte_size;
   }
   const auto caret_size = renderer->caret_backdrop == nullptr ? D2D1::SizeU(0, 0) : renderer->caret_backdrop->GetPixelSize();
-  return static_cast<int64_t>(renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
+  const auto material = renderer->material_source_size;
+  const uint64_t scratch_bytes = static_cast<uint64_t>(material.width) * material.height * 4;
+  return static_cast<int64_t>(scratch_bytes + renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
 }
 
 extern "C" int32_t wox_renderer_simulate_device_removed(WoxRenderer *renderer) {
@@ -2296,6 +2352,14 @@ extern "C" int32_t wox_renderer_set_corner_radius(WoxRenderer *renderer, float p
  }
  if (SUCCEEDED(result)) result = renderer->composition_device->Commit();
  return result;
+}
+
+// Read the swap chain's own counter so a test also detects redundant transparent presents.
+extern "C" int32_t wox_renderer_test_overlay_presents(WoxRenderer *renderer) {
+  if (renderer->overlay_swap_chain == nullptr) return -1;
+  UINT count = 0;
+  if (FAILED(renderer->overlay_swap_chain->GetLastPresentCount(&count))) return -2;
+  return static_cast<int32_t>(count);
 }
 
 // Offscreen targets replay the Go encoder and production frame lifecycle without a HWND or presentation.

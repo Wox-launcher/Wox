@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"runtime"
 	"runtime/cgo"
 	"strings"
@@ -1211,40 +1210,6 @@ type darwinCommandEncoding struct {
 	result                              C.int32_t
 }
 
-// The launcher records a boundary for every embedded preview, even without floating UI.
-// Trailing clip changes alone have no pixels to place above the native view.
-func darwinOverlayHasContent(commands []displayCommand) bool {
-	for _, command := range commands {
-		switch command.kind {
-		case displayCommandSetClipRect, displayCommandClearClip:
-			continue
-		default:
-			return true
-		}
-	}
-	return false
-}
-
-// A full background over transparent pixels can replace the native clear. This
-// avoids blending the entire surface again, including on synchronous resizes.
-func darwinFrameClear(d *DisplayList, size Size, scale float32) (Color, bool) {
-	if d.clearColor.A != 0 || len(d.commands) == 0 {
-		return d.clearColor, false
-	}
-	first := d.commands[0]
-	if first.kind != displayCommandFillRoundedRect || first.radius != 0 || first.caret || first.transformed ||
-		first.rect != (Rect{Width: size.Width, Height: size.Height}) {
-		return d.clearColor, false
-	}
-	// The clear uses copy blending. A fractional edge requires the original
-	// coverage mask, particularly when repainting a clipped damage region.
-	width, height := float64(size.Width)*float64(scale), float64(size.Height)*float64(scale)
-	if width != math.Trunc(width) || height != math.Trunc(height) {
-		return d.clearColor, false
-	}
-	return first.color, true
-}
-
 // encodeDarwinCommands is the single production path shared by IOSurface frames and bitmap fixtures.
 func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, backgroundCleared bool, nativeFontFamily, nativeMonospaceFontFamily *C.char) darwinCommandEncoding {
 	var result C.int32_t
@@ -1376,7 +1341,7 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, b
 			imageCost += time.Since(commandStart)
 			imageCount++
 		case displayCommandBeginEmbeddedSurfaceOverlay:
-			if darwinOverlayHasContent(displayList.commands[commandIndex+1:]) {
+			if overlayHasContent(displayList.commands[commandIndex+1:]) {
 				result = C.wox_darwin_window_begin_embedded_surface_overlay(native)
 			}
 		case displayCommandBeginOpacity:
@@ -1449,7 +1414,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	nativeMonospaceFontFamily := C.CString("Menlo")
 	defer C.free(unsafe.Pointer(nativeMonospaceFontFamily))
 	beginStart := time.Now()
-	clear, backgroundCleared := darwinFrameClear(displayList, frame.Size, frame.Scale)
+	clear, backgroundCleared := frameClear(displayList, frame.Size, frame.Scale)
 	result := C.wox_darwin_window_begin_frame(
 		native,
 		C.uint64_t(displayList.frameID),

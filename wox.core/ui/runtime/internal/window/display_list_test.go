@@ -3,7 +3,6 @@ package window
 import (
 	"image"
 	"math"
-	"runtime"
 	"testing"
 	"wox/ui/runtime/internal/graphics"
 )
@@ -120,7 +119,7 @@ func TestDisplayListDamageCullsNonIntersectingCommands(t *testing.T) {
 }
 
 func TestDeferredEmbeddedOverlayPreservesToolbarMaterial(t *testing.T) {
-	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+	if nativeFloatingMaterialMode() != floatingMaterialRendered {
 		t.Skip("renderer-backed platforms defer the embedded surface boundary")
 	}
 	for _, pageVisible := range []bool{false, true} {

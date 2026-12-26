@@ -10,6 +10,7 @@ extern "C" {
 
 typedef struct WoxRenderer WoxRenderer;
 int32_t wox_renderer_test_create_offscreen(uint32_t width, uint32_t height, WoxRenderer **renderer);
+int32_t wox_renderer_test_overlay_presents(WoxRenderer *renderer);
 int32_t wox_renderer_test_read_pixels(WoxRenderer *renderer, uint8_t *pixels, uint32_t length);
 int32_t wox_renderer_test_floating_material(uint8_t *pixels, int32_t size, float scale);
 int32_t wox_renderer_test_opacity(uint8_t *pixels, int32_t size, float scale, float opacity);
@@ -38,6 +39,8 @@ int32_t wox_renderer_resize(WoxRenderer *renderer, uint32_t width, uint32_t heig
 int32_t wox_renderer_set_font_family(WoxRenderer *renderer, const char *font_family);
 int32_t wox_renderer_clear_image_cache(WoxRenderer *renderer);
 int32_t wox_renderer_trim(WoxRenderer *renderer);
+int32_t wox_renderer_has_idle_resources(WoxRenderer *renderer);
+int32_t wox_renderer_release_idle_resources(WoxRenderer *renderer);
 int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 void wox_renderer_invalidate_caret(WoxRenderer *renderer);
 void wox_renderer_capture_caret(WoxRenderer *renderer, float x, float y, float width, float height);

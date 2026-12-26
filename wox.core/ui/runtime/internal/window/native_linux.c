@@ -196,7 +196,9 @@ typedef struct {
   int blur_ping_height;
   int blur_pong_width;
   int blur_pong_height;
-  GLint blur_texel;
+  GLint blur_size;
+  GLint blit_size;
+  GLint compose_blur_size;
   GLint blur_direction;
   GLint blur_sigma;
   GLint compose_viewport;
@@ -230,6 +232,8 @@ typedef struct {
   uint64_t cached_large_image_id;
   uint64_t cached_large_image_bytes;
   uint64_t cached_large_image_generation;
+  bool large_image_used;
+  bool large_image_retired;
   WoxLinuxTextCacheEntry *texts;
   int32_t text_count;
   uint64_t text_bytes;
@@ -339,6 +343,7 @@ struct WoxLinuxWindow {
   bool overlay_frame_pending;
   bool overlay_has_content;
   guint overlay_present_idle;
+  guint resource_trim;
   guint accessibility_idle;
   // accessibility_nodes keeps one GTK widget per accessibility id so scroll and
   // typing update the mirror in place instead of destroying it.
@@ -1123,7 +1128,7 @@ static const char *const blur_vertex_source =
 static const char *const blur_fragment_source =
     "#version 330 core\n"
     "uniform sampler2D u_texture;\n"
-    "uniform vec2 u_texel;\n"
+    "uniform ivec2 u_size;\n"
     "uniform vec2 u_direction;\n"
     "uniform float u_sigma;\n"
     "in vec2 v_uv;\n"
@@ -1131,13 +1136,15 @@ static const char *const blur_fragment_source =
     "void main() {\n"
     "  int radius = int(min(ceil(u_sigma * 3.0), 32.0));\n"
     "  float two_sigma_sq = 2.0 * u_sigma * u_sigma;\n"
-    "  if (two_sigma_sq < 0.0001) { fragment_color = texture(u_texture, v_uv); return; }\n"
+    "  ivec2 pixel = ivec2(gl_FragCoord.xy);\n"
+    "  if (two_sigma_sq < 0.0001) { fragment_color = texelFetch(u_texture, pixel, 0); return; }\n"
     "  vec4 color = vec4(0.0);\n"
     "  float weight_sum = 0.0;\n"
     "  for (int offset = -32; offset <= 32; offset++) {\n"
     "    if (offset < -radius || offset > radius) continue;\n"
     "    float weight = exp(-(float(offset) * float(offset)) / two_sigma_sq);\n"
-    "    color += texture(u_texture, v_uv + u_texel * u_direction * float(offset)) * weight;\n"
+    "    ivec2 sample_pixel = clamp(pixel + ivec2(u_direction) * offset, ivec2(0), u_size - 1);\n"
+    "    color += texelFetch(u_texture, sample_pixel, 0) * weight;\n"
     "    weight_sum += weight;\n"
     "  }\n"
     "  fragment_color = color / max(weight_sum, 0.0001);\n"
@@ -1148,13 +1155,15 @@ static const char *const blit_fragment_source =
     "uniform sampler2D u_texture;\n"
     "in vec2 v_uv;\n"
     "out vec4 fragment_color;\n"
-    "void main() { fragment_color = texture(u_texture, v_uv); }\n";
+    "uniform vec2 u_size;\n"
+    "void main() { fragment_color = texture(u_texture, v_uv * u_size / vec2(textureSize(u_texture, 0))); }\n";
 
 static const char *const compose_fragment_source =
     "#version 330 core\n"
     WOX_GL_CLIP_SOURCE
     "uniform sampler2D u_original;\n"
     "uniform sampler2D u_blurred;\n"
+    "uniform vec2 u_blur_size;\n"
     "uniform float u_brightness;\n"
     "uniform float u_saturation;\n"
     "uniform vec4 u_rect;\n"
@@ -1174,10 +1183,13 @@ static const char *const compose_fragment_source =
     "  float coverage = 1.0 - smoothstep(-antialias * 0.5, antialias * 0.5, distance_value);\n"
     "  vec2 pixel = v_target * u_scale;\n"
     "  vec2 uv = vec2((pixel.x - u_source.x) / u_source.z, 1.0 - (pixel.y - u_source.y) / u_source.w);\n"
-    "  vec4 blurred = texture(u_blurred, uv);\n"
+    // Clamp to the active subrect, not the storage edge of a larger previous panel.
+    "  vec2 sample_pixel = clamp(uv * u_blur_size, vec2(0.5), u_blur_size - 0.5);\n"
+    "  vec4 blurred = texture(u_blurred, sample_pixel / vec2(textureSize(u_blurred, 0)));\n"
     "  float luma = dot(blurred.rgb, vec3(0.2126, 0.7152, 0.0722));\n"
     "  blurred.rgb = clamp(mix(vec3(luma), blurred.rgb, u_saturation) * u_brightness, vec3(0.0), vec3(blurred.a));\n"
-    "  fragment_color = mix(texture(u_original, uv), blurred, coverage);\n"
+    "  ivec2 original = clamp(ivec2(uv * u_source.zw), ivec2(0), ivec2(u_source.zw) - 1);\n"
+    "  fragment_color = mix(texelFetch(u_original, original, 0), blurred, coverage);\n"
     "}\n";
 
 typedef void (*WoxMainFunction)(void *data);
@@ -1436,6 +1448,7 @@ static void clear_cached_large_image(WoxLinuxRenderer *renderer, bool delete_tex
   renderer->cached_large_image_id = 0;
   renderer->cached_large_image_bytes = 0;
   renderer->cached_large_image_generation = 0;
+  renderer->large_image_retired = false;
 }
 
 // reset_large_image_policy forgets the adaptive large-image candidate after hide.
@@ -1449,10 +1462,42 @@ static void reset_large_image_policy(WoxLinuxWindow *window) {
   window->cache_large_images = false;
 }
 
+// A full replay can retire an omitted preview. Partial damage cannot prove
+// absence, but a hit in any frame cancels a pending eviction.
+static void finish_large_image_frame(WoxLinuxRenderer *renderer) {
+  if (renderer->large_image_used) {
+    renderer->large_image_retired = false;
+  } else if (!renderer->damage_active && renderer->cached_large_image != 0) {
+    renderer->large_image_retired = true;
+  }
+}
+
+// Detach the last blur target before deleting its textures. Shader programs
+// stay warm until the GL context itself is destroyed.
+static void release_blur_storage(WoxLinuxRenderer *renderer, bool delete_gl) {
+  if (delete_gl && renderer->blur_framebuffer != 0) glDeleteFramebuffers(1, &renderer->blur_framebuffer);
+  renderer->blur_framebuffer = 0;
+  delete_gl_texture(&renderer->blur_source_texture, delete_gl);
+  delete_gl_texture(&renderer->blur_ping_texture, delete_gl);
+  delete_gl_texture(&renderer->blur_pong_texture, delete_gl);
+  renderer->blur_source_width = renderer->blur_source_height = 0;
+  renderer->blur_ping_width = renderer->blur_ping_height = 0;
+  renderer->blur_pong_width = renderer->blur_pong_height = 0;
+}
+
+// The next frame must reconstruct all pixels, even if it requests partial damage.
+static void release_frame_storage(WoxLinuxRenderer *renderer, bool delete_gl) {
+  if (delete_gl && renderer->frame_framebuffer != 0) glDeleteFramebuffers(1, &renderer->frame_framebuffer);
+  renderer->frame_framebuffer = 0;
+  delete_gl_texture(&renderer->frame_texture, delete_gl);
+  renderer->last_presented_generation = 0;
+}
+
 static void clear_linux_resource_caches(WoxLinuxRenderer *renderer, bool delete_textures) {
   if (renderer == NULL) {
     return;
   }
+  release_blur_storage(renderer, delete_textures);
   delete_gl_texture(&renderer->clip_texture, delete_textures);
   delete_gl_texture(&renderer->polygon_mask_texture, delete_textures);
   renderer->polygon_mask_width = 0;
@@ -1500,6 +1545,9 @@ static uint64_t linux_cache_resident_bytes(const WoxLinuxRenderer *renderer) {
   }
   uint64_t bytes = renderer->image_bytes + renderer->text_bytes + renderer->cached_large_image_bytes + renderer->clip_buffer_bytes +
                    (uint64_t)renderer->polygon_mask_width * (uint64_t)renderer->polygon_mask_height;
+  bytes += ((uint64_t)renderer->blur_source_width * renderer->blur_source_height +
+            (uint64_t)renderer->blur_ping_width * renderer->blur_ping_height +
+            (uint64_t)renderer->blur_pong_width * renderer->blur_pong_height) * 4;
   if (renderer->edge_fades != NULL) {
     for (unsigned i = 0; i < renderer->edge_fades->len; i++) {
       const WoxLinuxEdgeFade *fade = &g_array_index(renderer->edge_fades, WoxLinuxEdgeFade, i);
@@ -1865,6 +1913,58 @@ static bool ensure_frame_storage(WoxLinuxRenderer *renderer, int width, int heig
   return true;
 }
 
+// An unrealized area has no usable context; never delete its names in another area.
+static bool make_renderer_current(GtkWidget *area) {
+  if (!linux_gl_area_can_make_current(area)) return false;
+  gtk_gl_area_make_current(GTK_GL_AREA(area));
+  return gtk_gl_area_get_error(GTK_GL_AREA(area)) == NULL;
+}
+
+static void release_hidden_storage(WoxLinuxRenderer *renderer, GtkWidget *area) {
+  if (!renderer->ready) return;
+  bool current = make_renderer_current(area);
+  clear_linux_resource_caches(renderer, current);
+  release_frame_storage(renderer, current);
+}
+
+static bool has_idle_storage(WoxLinuxRenderer *renderer) {
+  return renderer->blur_source_texture != 0 || renderer->large_image_retired;
+}
+
+// Run outside both GtkGLArea render signals. A transparent overlay can lose
+// its retained FBO, but its widget still owns pointer and WebView routing.
+static gboolean trim_linux_resources(gpointer data) {
+  WoxLinuxWindow *window = data;
+  if (window->rendering) return G_SOURCE_CONTINUE;
+  window->resource_trim = 0;
+  if (window->closed || !window->visible) return G_SOURCE_REMOVE;
+  WoxLinuxRenderer *main = &window->renderer;
+  WoxLinuxRenderer *overlay = &window->overlay_renderer;
+  if (has_idle_storage(main) && make_renderer_current(window->gl_area)) {
+    release_blur_storage(main, true);
+    if (main->large_image_retired) clear_cached_large_image(main, true);
+  }
+  bool empty = !window->overlay_has_content && !window->overlay_frame_pending;
+  if ((has_idle_storage(overlay) || (empty && overlay->frame_texture != 0)) && make_renderer_current(window->overlay_gl_area)) {
+    release_blur_storage(overlay, true);
+    if (empty || overlay->large_image_retired) clear_cached_large_image(overlay, true);
+    if (empty) release_frame_storage(overlay, true);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+// Defer reclamation across animation bursts and one-second widget updates.
+static void schedule_linux_resource_trim(WoxLinuxWindow *window) {
+  const guint delay_ms = 2000;
+  if (window->resource_trim != 0) {
+    GSource *source = g_main_context_find_source_by_id(NULL, window->resource_trim);
+    if (source != NULL) g_source_set_ready_time(source, g_get_monotonic_time() + delay_ms * 1000);
+  } else if (has_idle_storage(&window->renderer) || has_idle_storage(&window->overlay_renderer) ||
+             (!window->embedded_surface_overlay_active && window->overlay_renderer.frame_texture != 0)) {
+    window->resource_trim = g_timeout_add(delay_ms, trim_linux_resources, window);
+  }
+}
+
 static void destroy_renderer(WoxLinuxRenderer *renderer, GtkWidget *gl_area) {
   if (!renderer->ready) {
     return;
@@ -1874,24 +1974,7 @@ static void destroy_renderer(WoxLinuxRenderer *renderer, GtkWidget *gl_area) {
     gtk_gl_area_make_current(GTK_GL_AREA(gl_area));
     if (gtk_gl_area_get_error(GTK_GL_AREA(gl_area)) == NULL) {
       clear_linux_resource_caches(renderer, true);
-      if (renderer->frame_framebuffer != 0) {
-        glDeleteFramebuffers(1, &renderer->frame_framebuffer);
-      }
-      if (renderer->frame_texture != 0) {
-        glDeleteTextures(1, &renderer->frame_texture);
-      }
-      if (renderer->blur_framebuffer != 0) {
-        glDeleteFramebuffers(1, &renderer->blur_framebuffer);
-      }
-      if (renderer->blur_source_texture != 0) {
-        glDeleteTextures(1, &renderer->blur_source_texture);
-      }
-      if (renderer->blur_ping_texture != 0) {
-        glDeleteTextures(1, &renderer->blur_ping_texture);
-      }
-      if (renderer->blur_pong_texture != 0) {
-        glDeleteTextures(1, &renderer->blur_pong_texture);
-      }
+      release_frame_storage(renderer, true);
       if (renderer->blur_program != 0) {
         glDeleteProgram(renderer->blur_program);
       }
@@ -3345,26 +3428,9 @@ static void hide_native(WoxLinuxWindow *window, bool restore_previous) {
       window->top_accessory->window != NULL && gtk_widget_get_visible(window->top_accessory->window)) {
     gtk_widget_hide(window->top_accessory->window);
   }
-  if (window->renderer.ready && linux_gl_area_can_make_current(window->gl_area)) {
-    gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
-    if (gtk_gl_area_get_error(GTK_GL_AREA(window->gl_area)) == NULL) {
-      clear_linux_resource_caches(&window->renderer, true);
-    } else {
-      clear_linux_resource_caches(&window->renderer, false);
-    }
-  } else if (window->renderer.ready) {
-    clear_linux_resource_caches(&window->renderer, false);
-  }
-  if (window->overlay_renderer.ready && linux_gl_area_can_make_current(window->overlay_gl_area)) {
-    gtk_gl_area_make_current(GTK_GL_AREA(window->overlay_gl_area));
-    if (gtk_gl_area_get_error(GTK_GL_AREA(window->overlay_gl_area)) == NULL) {
-      clear_linux_resource_caches(&window->overlay_renderer, true);
-    } else {
-      clear_linux_resource_caches(&window->overlay_renderer, false);
-    }
-  } else if (window->overlay_renderer.ready) {
-    clear_linux_resource_caches(&window->overlay_renderer, false);
-  }
+  g_clear_handle_id(&window->resource_trim, g_source_remove);
+  release_hidden_storage(&window->renderer, window->gl_area);
+  release_hidden_storage(&window->overlay_renderer, window->overlay_gl_area);
   reset_large_image_policy(window);
   destroy_linux_background_effect(window);
   if (window->window != NULL) {
@@ -3524,7 +3590,7 @@ static gboolean on_gl_render(GtkGLArea *area, GdkGLContext *context, gpointer da
   if (GTK_WIDGET(area) == window->overlay_gl_area) {
     // The background frame only sets overlay_frame_pending. Clearing here keeps
     // gtk_gl_area_make_current off the background render stack.
-    if (window->overlay_frame_pending || renderer->frame_framebuffer == 0) {
+    if (window->overlay_frame_pending || !window->overlay_has_content || renderer->frame_framebuffer == 0) {
       window->overlay_frame_pending = false;
       window->overlay_has_content = false;
       glDisable(GL_SCISSOR_TEST);
@@ -3647,6 +3713,7 @@ static void on_window_destroy(GtkWidget *widget, gpointer data) {
     g_source_remove(window->invalidate_idle);
     window->invalidate_idle = 0;
   }
+  g_clear_handle_id(&window->resource_trim, g_source_remove);
   if (window->overlay_present_idle != 0) {
     g_source_remove(window->overlay_present_idle);
     window->overlay_present_idle = 0;
@@ -6344,6 +6411,7 @@ static int32_t begin_linux_renderer_frame(WoxLinuxWindow *window, WoxLinuxRender
   glClear(GL_COLOR_BUFFER_BIT);
   glBindVertexArray(renderer->vertex_array);
   renderer->frame_open = true;
+  renderer->large_image_used = false;
   renderer->clip_active = false;
   reset_linux_drawing_state(renderer);
   if (wox_linux_render_trace_enabled) {
@@ -6377,6 +6445,10 @@ static int32_t begin_linux_renderer_frame(WoxLinuxWindow *window, WoxLinuxRender
         (unsigned int)gl_error);
   }
   return 0;
+}
+
+int32_t wox_linux_window_per_pixel_alpha(WoxLinuxWindow *window) {
+  return window->per_pixel_alpha;
 }
 
 int32_t wox_linux_window_begin_frame(WoxLinuxWindow *window, uint64_t frame_id, float logical_width, float logical_height, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
@@ -6734,7 +6806,8 @@ static bool ensure_blur_programs(WoxLinuxRenderer *renderer) {
     return false;
   }
   if (renderer->blur_program != 0 && renderer->blur_blit_program != 0 && renderer->blur_compose_program != 0) {
-    return true;
+    if (renderer->blur_framebuffer == 0) glGenFramebuffers(1, &renderer->blur_framebuffer);
+    return renderer->blur_framebuffer != 0;
   }
   renderer->blur_program = create_program(blur_vertex_source, blur_fragment_source);
   renderer->blur_blit_program = create_program(blur_vertex_source, blit_fragment_source);
@@ -6758,7 +6831,9 @@ static bool ensure_blur_programs(WoxLinuxRenderer *renderer) {
   if (renderer->blur_framebuffer == 0) {
     glGenFramebuffers(1, &renderer->blur_framebuffer);
   }
-  renderer->blur_texel = glGetUniformLocation(renderer->blur_program, "u_texel");
+  renderer->blur_size = glGetUniformLocation(renderer->blur_program, "u_size");
+  renderer->blit_size = glGetUniformLocation(renderer->blur_blit_program, "u_size");
+  renderer->compose_blur_size = glGetUniformLocation(renderer->blur_compose_program, "u_blur_size");
   renderer->blur_direction = glGetUniformLocation(renderer->blur_program, "u_direction");
   renderer->blur_sigma = glGetUniformLocation(renderer->blur_program, "u_sigma");
   renderer->compose_viewport = glGetUniformLocation(renderer->blur_compose_program, "u_viewport");
@@ -6795,6 +6870,12 @@ static void restore_frame_target(WoxLinuxRenderer *renderer, const GLint viewpor
   glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+// Grow physical storage independently from the active viewport. Shaders
+// restrict sampling to the current panel, including after a larger panel.
+static bool ensure_blur_texture(GLuint *texture, int *capacity_width, int *capacity_height, int width, int height) {
+  return ensure_owned_texture(texture, capacity_width, capacity_height, MAX(width, *capacity_width), MAX(height, *capacity_height), GL_LINEAR);
 }
 
 static bool bind_texture_as_blur_target(WoxLinuxRenderer *renderer, GLuint texture, int width, int height) {
@@ -6861,15 +6942,15 @@ static bool blur_floating_material_backdrop(WoxLinuxRenderer *renderer, float x,
   glGetIntegerv(GL_SCISSOR_BOX, scissor_box);
   const GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
 
-  if (!ensure_owned_texture(&renderer->blur_source_texture, &renderer->blur_source_width, &renderer->blur_source_height, copy_width, copy_height, GL_LINEAR)) {
+  if (!ensure_blur_texture(&renderer->blur_source_texture, &renderer->blur_source_width, &renderer->blur_source_height, copy_width, copy_height)) {
     return false;
   }
   glBindFramebuffer(GL_FRAMEBUFFER, renderer->frame_framebuffer);
   glBindTexture(GL_TEXTURE_2D, renderer->blur_source_texture);
   glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, left, gl_bottom, copy_width, copy_height);
 
-  if (!ensure_owned_texture(&renderer->blur_ping_texture, &renderer->blur_ping_width, &renderer->blur_ping_height, down_width, down_height, GL_LINEAR) ||
-      !ensure_owned_texture(&renderer->blur_pong_texture, &renderer->blur_pong_width, &renderer->blur_pong_height, down_width, down_height, GL_LINEAR)) {
+  if (!ensure_blur_texture(&renderer->blur_ping_texture, &renderer->blur_ping_width, &renderer->blur_ping_height, down_width, down_height) ||
+      !ensure_blur_texture(&renderer->blur_pong_texture, &renderer->blur_pong_width, &renderer->blur_pong_height, down_width, down_height)) {
     restore_frame_target(renderer, viewport, scissor_box, scissor_enabled);
     return false;
   }
@@ -6882,6 +6963,7 @@ static bool blur_floating_material_backdrop(WoxLinuxRenderer *renderer, float x,
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, renderer->blur_source_texture);
   glUseProgram(renderer->blur_blit_program);
+  glUniform2f(renderer->blit_size, copy_width, copy_height);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
   if (!bind_texture_as_blur_target(renderer, renderer->blur_pong_texture, down_width, down_height)) {
@@ -6890,7 +6972,7 @@ static bool blur_floating_material_backdrop(WoxLinuxRenderer *renderer, float x,
   }
   glBindTexture(GL_TEXTURE_2D, renderer->blur_ping_texture);
   glUseProgram(renderer->blur_program);
-  glUniform2f(renderer->blur_texel, 1.0f / (float)down_width, 1.0f / (float)down_height);
+  glUniform2i(renderer->blur_size, down_width, down_height);
   glUniform2f(renderer->blur_direction, 1.0f, 0.0f);
   glUniform1f(renderer->blur_sigma, pass_sigma);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -6916,6 +6998,7 @@ static bool blur_floating_material_backdrop(WoxLinuxRenderer *renderer, float x,
   glUniform2f(renderer->compose_viewport, renderer->logical_width, renderer->logical_height);
   glUniform4f(renderer->compose_rect, x, y, width, height);
   glUniform1f(renderer->compose_radius, radius);
+  glUniform2f(renderer->compose_blur_size, down_width, down_height);
   glUniform4f(renderer->compose_source, (float)left, (float)top, (float)copy_width, (float)copy_height);
   glUniform1f(renderer->compose_scale, scale);
   glUniform1f(renderer->compose_brightness, brightness);
@@ -7092,6 +7175,7 @@ int32_t wox_linux_window_draw_image(WoxLinuxWindow *window, uint64_t image_id, c
   if (large_image && renderer->cached_large_image_id == image_id &&
       renderer->cached_large_image != 0 && renderer->cached_large_image_generation == renderer->context_generation) {
     glActiveTexture(GL_TEXTURE0);
+    renderer->large_image_used = true;
     glBindTexture(GL_TEXTURE_2D, renderer->cached_large_image);
     draw_bound_texture_region(renderer, x, y, width, height, rotation_radians, corner_radius, color, source_x / image_width, source_y / image_height, source_width / image_width, source_height / image_height);
     window->frame_resource_stats.cache_hits++;
@@ -7117,6 +7201,7 @@ int32_t wox_linux_window_draw_image(WoxLinuxWindow *window, uint64_t image_id, c
     note_large_image_create(window, image_id, linux_monotonic_nanos() - create_start);
     if (window->cache_large_images && image_id != 0 && image_bytes <= wox_linux_large_image_max_bytes) {
       clear_cached_large_image(renderer, true);
+      renderer->large_image_used = true;
       renderer->cached_large_image = texture;
       renderer->cached_large_image_id = image_id;
       renderer->cached_large_image_bytes = image_bytes;
@@ -7262,6 +7347,7 @@ static int32_t finish_linux_renderer_frame(WoxLinuxWindow *window, WoxLinuxRende
   glFlush();
   renderer->edge_fade_depth = 0;
   renderer->frame_open = false;
+  finish_large_image_frame(renderer);
   renderer->last_presented_generation = renderer->context_generation;
   if (wox_linux_render_trace_enabled) {
     GLenum gl_error = glGetError();
@@ -7351,37 +7437,22 @@ int32_t wox_linux_window_end_frame(WoxLinuxWindow *window) {
   }
   bool switched_to_overlay = window->active_renderer != &window->renderer;
   int32_t result = finish_linux_renderer_frame(window, window->active_renderer);
-  if (window->rendering) {
-    if (result == 0 && window->overlay_gl_area != NULL &&
+  if (result == 0) {
+    schedule_linux_resource_trim(window);
+    if (window->overlay_gl_area != NULL &&
         should_schedule_linux_overlay_present(window->accessory_parent != NULL && window->accessory_embedded, window->embedded_surface_overlay_active, window->overlay_has_content)) {
+      // Clear a retired overlay in its own render signal without allocating another FBO.
       window->overlay_frame_pending = !window->embedded_surface_overlay_active;
-      schedule_linux_overlay_present(window);
-    }
-    window->embedded_surface_overlay_active = false;
-    window->active_renderer = NULL;
-    window->active_gl_area = NULL;
-    // Embedded drawing already made the overlay context current. GTK still
-    // composites the background drawable after this signal returns.
-    if (switched_to_overlay && linux_gl_area_can_make_current(window->gl_area)) {
-      wox_linux_note_stage("end-frame-make-current");
-      gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
-      wox_linux_note_stage("end-frame-make-current-done");
-    }
-    return result;
-  }
-  if (result == 0 && !window->embedded_surface_overlay_active) {
-    WoxLinuxRenderer *background = &window->renderer;
-    window->active_renderer = &window->overlay_renderer;
-    window->active_gl_area = window->overlay_gl_area;
-    result = begin_linux_renderer_frame(window, window->active_renderer, window->active_gl_area, false, background->logical_width, background->logical_height, background->scale, 0.0f, 0.0f, 0.0f, 0.0f, 0, 0, 0, 0);
-    if (result == 0) {
-      result = finish_linux_renderer_frame(window, window->active_renderer);
+      if (window->rendering) {
+        schedule_linux_overlay_present(window);
+      } else {
+        gtk_gl_area_queue_render(GTK_GL_AREA(window->overlay_gl_area));
+      }
     }
   }
-  if (result == 0 && window->overlay_gl_area != NULL) {
-    gtk_gl_area_queue_render(GTK_GL_AREA(window->overlay_gl_area));
-  }
-  if (linux_gl_area_can_make_current(window->gl_area)) {
+  window->embedded_surface_overlay_active = false;
+  // GTK still composites the background drawable after this signal returns.
+  if (switched_to_overlay && linux_gl_area_can_make_current(window->gl_area)) {
     wox_linux_note_stage("end-frame-make-current");
     gtk_gl_area_make_current(GTK_GL_AREA(window->gl_area));
     wox_linux_note_stage("end-frame-make-current-done");
@@ -7431,6 +7502,16 @@ int32_t wox_linux_test_resource_cache_generation(void) {
   renderer.cached_large_image_id = 12;
   renderer.cached_large_image_bytes = 2ULL * 1024ULL * 1024ULL;
   renderer.cached_large_image_generation = 1;
+  renderer.damage_active = true;
+  finish_large_image_frame(&renderer);
+  bool kept_partial = !renderer.large_image_retired;
+  renderer.damage_active = false;
+  finish_large_image_frame(&renderer);
+  bool retired_full = renderer.large_image_retired;
+  renderer.damage_active = true;
+  renderer.large_image_used = true;
+  finish_large_image_frame(&renderer);
+  bool protected_again = !renderer.large_image_retired;
   clear_linux_resource_caches(&renderer, false);
   WoxLinuxWindow window;
   memset(&window, 0, sizeof(window));
@@ -7443,7 +7524,7 @@ int32_t wox_linux_test_resource_cache_generation(void) {
   bool large_slot_requires_new_candidate = !window.cache_large_images;
   int32_t result = renderer.image_count == 0 && renderer.text_count == 0 && renderer.image_bytes == 0 &&
                            renderer.text_bytes == 0 && renderer.cached_large_image == 0 && renderer.cached_large_image_bytes == 0 &&
-                           renderer.context_generation == 2 && large_slot_admitted && large_slot_requires_new_candidate
+                           kept_partial && retired_full && protected_again && renderer.context_generation == 2 && large_slot_admitted && large_slot_requires_new_candidate
                        ? 0
                        : -1;
   free(renderer.texts);
@@ -7654,11 +7735,29 @@ int32_t wox_linux_test_end_frame(WoxLinuxWindow *window, uint8_t *pixels, size_t
   glBindFramebuffer(GL_FRAMEBUFFER, renderer->frame_framebuffer);
   for (int row = 0; row < height; row++) glReadPixels(0, height - row - 1, width, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels + (size_t)row * width * 4);
   renderer->frame_open = false;
+  finish_large_image_frame(renderer);
   renderer->last_presented_generation = renderer->context_generation;
   reset_linux_drawing_state(renderer);
   int32_t result = glGetError() == GL_NO_ERROR ? 0 : -1;
   gdk_gl_context_clear_current();
   return result;
+}
+
+// Exercise both resource lifetimes without mapping the test window.
+void wox_linux_test_trim_target(WoxLinuxWindow *window, int32_t hide) {
+  if (hide) {
+    release_hidden_storage(&window->renderer, window->gl_area);
+  } else {
+    window->visible = true;
+    trim_linux_resources(window);
+    window->visible = false;
+  }
+  gdk_gl_context_clear_current();
+}
+
+int64_t wox_linux_test_frame_bytes(WoxLinuxWindow *window) {
+  WoxLinuxRenderer *r = &window->renderer;
+  return r->frame_texture == 0 ? 0 : (int64_t)r->frame_width * r->frame_height * 4;
 }
 
 // Release the fixture's GL objects before destroying its unmapped context owner.

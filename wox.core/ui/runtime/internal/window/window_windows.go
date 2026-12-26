@@ -42,6 +42,8 @@ const (
 	windowBlurGuardDuration     = 300 * time.Millisecond
 	// Keep the renderer warm for quick launcher toggles before accepting the measured cold-show penalty.
 	windowsRendererTrimDelay = 30 * time.Second
+	// Leave scratch storage warm for one-second widgets and caret blinks.
+	windowsRendererIdleDelay = 2 * time.Second
 	// A quick hide/show toggle keeps icon textures, shaped text, and D2D's glyph caches warm. Matching the
 	// launcher's own 10s idle image trim keeps hidden memory unchanged once the window stays hidden.
 	windowsRendererCacheClearDelay   = 10 * time.Second
@@ -174,6 +176,7 @@ const (
 	windowCommandSetNativeFilePreviewOcclusion
 	windowCommandTrimRenderer
 	windowCommandClearRendererCache
+	windowCommandReleaseIdleResources
 	windowCommandRestoreForeground
 	windowCommandConfirmActivation
 	windowCommandClose
@@ -255,6 +258,8 @@ type platformWindow struct {
 	frameDisplayList        DisplayList
 	rendererTrimTimer       *time.Timer
 	rendererCacheClearTimer *time.Timer
+	rendererIdleTimer       *time.Timer
+	rendererIdleDeadline    time.Time
 	// a11ySyncedHash is the content hash of the last tree pushed to the native UIA mirror. The
 	// mirror is only filled while a client is attached or has asked for the root. Content is
 	// compared instead of Generation because some publishers (the screenshot editor) reuse a
@@ -2341,6 +2346,16 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 		}
 		w.frameDisplayList.release()
 		return windowCommandResult{err: w.renderer.trim()}
+	case windowCommandReleaseIdleResources:
+		// A timer already posted to the UI thread may predate the latest frame.
+		if w.rendererIdleTimer == nil || time.Now().Before(w.rendererIdleDeadline) {
+			return windowCommandResult{}
+		}
+		w.rendererIdleTimer = nil
+		if w.focus.visible && w.renderer.hasIdleResources() {
+			return windowCommandResult{err: w.renderer.releaseIdleResources()}
+		}
+		return windowCommandResult{}
 	case windowCommandClearRendererCache:
 		// Timer.Stop cannot revoke a callback that already fired, so a clear from an earlier hide
 		// may arrive after a show/hide cycle; only the hide that scheduled it may clear.
@@ -3013,6 +3028,18 @@ func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scal
 		w.options.frameMetrics.recordRendererResources(displayList.frameID, resources)
 		w.options.frameMetrics.finishNativeFrame(displayList.frameID, encodeCost, presentCost, err == nil)
 	}
+	if err == nil && w.renderer.hasIdleResources() {
+		w.rendererIdleDeadline = time.Now().Add(windowsRendererIdleDelay)
+		if w.rendererIdleTimer == nil {
+			w.rendererIdleTimer = time.AfterFunc(windowsRendererIdleDelay, func() {
+				if result := w.call(windowCommand{kind: windowCommandReleaseIdleResources}); result.err != nil {
+					util.GetLogger().Warn(context.Background(), result.err.Error())
+				}
+			})
+		} else {
+			w.rendererIdleTimer.Reset(windowsRendererIdleDelay)
+		}
+	}
 	return err
 }
 
@@ -3034,6 +3061,10 @@ func windowsUpdateRect(hwnd win.HWND) (win.RECT, bool) {
 func (w *platformWindow) destroyNativeResources() {
 	w.stopForegroundRestoreTimers()
 	w.stopRendererCacheClearTimer()
+	if w.rendererIdleTimer != nil {
+		w.rendererIdleTimer.Stop()
+		w.rendererIdleTimer = nil
+	}
 	w.a11yPayloadBuf = nil
 	w.a11ySynced = false
 	w.frameDisplayList.release()
