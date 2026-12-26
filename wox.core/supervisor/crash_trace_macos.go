@@ -72,7 +72,7 @@ func ParseMacOSIPSTrace(raw []byte) *CrashTrace {
 	}
 
 	signal := ""
-	if signalNamePattern.MatchString(body.Exception.Signal) {
+	if crashSanitizePatterns().signalNamePattern.MatchString(body.Exception.Signal) {
 		signal = body.Exception.Signal
 	}
 	reason := buildMacOSIPSReason(body.Exception.Type, signal, body.Exception.Subtype, body.Termination.Namespace, body.Termination.Code)
@@ -138,17 +138,18 @@ func ParseMacOSIPSTrace(raw []byte) *CrashTrace {
 }
 
 func buildMacOSIPSReason(excType, signal, subtype, termNamespace string, termCode int) string {
+	rx := crashSanitizePatterns()
 	var parts []string
-	if excTypePattern.MatchString(excType) {
+	if rx.excTypePattern.MatchString(excType) {
 		parts = append(parts, excType)
 	}
-	if signalNamePattern.MatchString(signal) {
+	if rx.signalNamePattern.MatchString(signal) {
 		parts = append(parts, signal)
 	}
-	if fields := strings.Fields(subtype); len(fields) > 0 && ipsSubtypeTokenPattern.MatchString(fields[0]) {
+	if fields := strings.Fields(subtype); len(fields) > 0 && rx.ipsSubtypeTokenPattern.MatchString(fields[0]) {
 		parts = append(parts, fields[0])
 	}
-	if len(parts) == 0 && ipsSubtypeTokenPattern.MatchString(termNamespace) {
+	if len(parts) == 0 && rx.ipsSubtypeTokenPattern.MatchString(termNamespace) {
 		parts = append(parts, fmt.Sprintf("%s (%d)", termNamespace, termCode))
 	}
 	return strings.Join(parts, " / ")

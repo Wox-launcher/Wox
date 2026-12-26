@@ -12,10 +12,12 @@ import (
 	"time"
 )
 
-var windowsDumpPathPattern = regexp.MustCompile(`\.m?dmp(?:-\d+)?$`)
+var windowsDumpPathPattern = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\.m?dmp(?:-\d+)?$`)
+})
 
 func isWindowsMinidumpPath(path string) bool {
-	return windowsDumpPathPattern.MatchString(strings.ToLower(path))
+	return windowsDumpPathPattern().MatchString(strings.ToLower(path))
 }
 
 const (

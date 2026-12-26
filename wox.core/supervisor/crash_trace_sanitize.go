@@ -5,25 +5,42 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"unicode"
 )
 
-var (
-	signalNamePattern      = regexp.MustCompile(`^SIG[A-Z0-9]{1,15}$`)
-	goVersionPattern       = regexp.MustCompile(`^go[0-9]{1,2}\.[0-9]{1,3}(\.[0-9]{1,3})?([a-z0-9.-]{0,20})?$`)
-	osVersionPattern       = regexp.MustCompile(`^[A-Za-z0-9 ._()-]{1,64}$`)
-	hexOffsetPattern       = regexp.MustCompile(`^\+0x[0-9a-fA-F]{1,16}$`)
-	excTypePattern         = regexp.MustCompile(`^EXC_[A-Z0-9_]{1,40}$`)
-	ipsSubtypeTokenPattern = regexp.MustCompile(`^[A-Z0-9_]{3,48}$`)
-	ntStatusReasonPattern  = regexp.MustCompile(`^(?:[A-Z0-9_]{3,48} \()?0x[0-9A-Fa-f]{8}\)?$`)
+type crashSanitizeRegexSet struct {
+	signalNamePattern               *regexp.Regexp
+	goVersionPattern                *regexp.Regexp
+	osVersionPattern                *regexp.Regexp
+	hexOffsetPattern                *regexp.Regexp
+	excTypePattern                  *regexp.Regexp
+	ipsSubtypeTokenPattern          *regexp.Regexp
+	ntStatusReasonPattern           *regexp.Regexp
+	releaseVersionPattern           *regexp.Regexp
+	runtimeIndexOutOfRangePattern   *regexp.Regexp
+	runtimeSliceBoundsPattern       *regexp.Regexp
+	runtimeSliceToArrayPattern      *regexp.Regexp
+	fatalGoroutineStackLimitPattern *regexp.Regexp
+}
 
-	releaseVersionPattern           = regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-(alpha|beta|rc)\.[0-9]{1,5})?$`)
-	runtimeIndexOutOfRangePattern   = regexp.MustCompile(`^index out of range \[-?\d+\] with length \d+$`)
-	runtimeSliceBoundsPattern       = regexp.MustCompile(`^slice bounds out of range \[\d*:\d*(?::\d*)?\](?: with (?:length|capacity) \d+)?$`)
-	runtimeSliceToArrayPattern      = regexp.MustCompile(`^cannot convert slice with length \d+ to array or pointer to array with length \d+$`)
-	fatalGoroutineStackLimitPattern = regexp.MustCompile(`^runtime: goroutine stack exceeds \d+-byte limit$`)
-)
+var crashSanitizePatterns = sync.OnceValue(func() crashSanitizeRegexSet {
+	return crashSanitizeRegexSet{
+		signalNamePattern:               regexp.MustCompile(`^SIG[A-Z0-9]{1,15}$`),
+		goVersionPattern:                regexp.MustCompile(`^go[0-9]{1,2}\.[0-9]{1,3}(\.[0-9]{1,3})?([a-z0-9.-]{0,20})?$`),
+		osVersionPattern:                regexp.MustCompile(`^[A-Za-z0-9 ._()-]{1,64}$`),
+		hexOffsetPattern:                regexp.MustCompile(`^\+0x[0-9a-fA-F]{1,16}$`),
+		excTypePattern:                  regexp.MustCompile(`^EXC_[A-Z0-9_]{1,40}$`),
+		ipsSubtypeTokenPattern:          regexp.MustCompile(`^[A-Z0-9_]{3,48}$`),
+		ntStatusReasonPattern:           regexp.MustCompile(`^(?:[A-Z0-9_]{3,48} \()?0x[0-9A-Fa-f]{8}\)?$`),
+		releaseVersionPattern:           regexp.MustCompile(`^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}(-(alpha|beta|rc)\.[0-9]{1,5})?$`),
+		runtimeIndexOutOfRangePattern:   regexp.MustCompile(`^index out of range \[-?\d+\] with length \d+$`),
+		runtimeSliceBoundsPattern:       regexp.MustCompile(`^slice bounds out of range \[\d*:\d*(?::\d*)?\](?: with (?:length|capacity) \d+)?$`),
+		runtimeSliceToArrayPattern:      regexp.MustCompile(`^cannot convert slice with length \d+ to array or pointer to array with length \d+$`),
+		fatalGoroutineStackLimitPattern: regexp.MustCompile(`^runtime: goroutine stack exceeds \d+-byte limit$`),
+	}
+})
 
 var allowedRuntimeExactErrors = map[string]struct{}{
 	"invalid memory address or nil pointer dereference": {},
@@ -116,9 +133,10 @@ func sanitizeRuntimeErrorMessage(msg string) (string, bool) {
 	if _, ok := allowedRuntimeExactErrors[msg]; ok {
 		return "runtime error: " + msg, true
 	}
-	if runtimeIndexOutOfRangePattern.MatchString(msg) ||
-		runtimeSliceBoundsPattern.MatchString(msg) ||
-		runtimeSliceToArrayPattern.MatchString(msg) {
+	rx := crashSanitizePatterns()
+	if rx.runtimeIndexOutOfRangePattern.MatchString(msg) ||
+		rx.runtimeSliceBoundsPattern.MatchString(msg) ||
+		rx.runtimeSliceToArrayPattern.MatchString(msg) {
 		return "runtime error: " + msg, true
 	}
 	// Strip dynamic type names so arbitrary panic("runtime error: ...") payloads cannot leak paths or symbols.
@@ -137,7 +155,7 @@ func sanitizeRuntimeErrorMessage(msg string) (string, bool) {
 
 // SanitizeCrashReleaseVersion returns version only when it matches Wox's release version format.
 func SanitizeCrashReleaseVersion(version string) string {
-	if releaseVersionPattern.MatchString(version) {
+	if crashSanitizePatterns().releaseVersionPattern.MatchString(version) {
 		return version
 	}
 	return ""
@@ -178,7 +196,7 @@ func sanitizeFatalErrorMessage(msg string) (string, bool) {
 	if strings.HasPrefix(msg, "runtime: out of memory") {
 		return "runtime: out of memory", true
 	}
-	if fatalGoroutineStackLimitPattern.MatchString(msg) {
+	if crashSanitizePatterns().fatalGoroutineStackLimitPattern.MatchString(msg) {
 		return "fatal error: stack overflow", true
 	}
 	return "", false
@@ -188,7 +206,7 @@ func canonicalSignalReason(sig string) string {
 	if desc, ok := canonicalSignalReasons[sig]; ok {
 		return desc
 	}
-	if signalNamePattern.MatchString(sig) {
+	if crashSanitizePatterns().signalNamePattern.MatchString(sig) {
 		return sig
 	}
 	return ""
@@ -212,10 +230,11 @@ func SanitizeCrashTrace(trace *CrashTrace) *CrashTrace {
 		Signal:         SanitizeCrashSignal(trace.Signal),
 		Truncated:      trace.Truncated,
 	}
-	if goVersionPattern.MatchString(trace.GoVersion) {
+	rx := crashSanitizePatterns()
+	if rx.goVersionPattern.MatchString(trace.GoVersion) {
 		out.GoVersion = trace.GoVersion
 	}
-	if osVersionPattern.MatchString(trace.OSVersion) {
+	if rx.osVersionPattern.MatchString(trace.OSVersion) {
 		out.OSVersion = trace.OSVersion
 	}
 
@@ -287,7 +306,7 @@ func sanitizeFrame(f CrashStackFrame, source CrashTraceSource) CrashStackFrame {
 		Image:    sanitizeImageName(f.Image),
 		Inferred: f.Inferred,
 	}
-	if hexOffsetPattern.MatchString(f.Offset) {
+	if crashSanitizePatterns().hexOffsetPattern.MatchString(f.Offset) {
 		out.Offset = f.Offset
 	}
 	return out
@@ -349,14 +368,15 @@ func sanitizeTraceReason(kind CrashTraceKind, reason string) (string, bool) {
 		}
 		return "", true
 	case CrashTraceKindNativeException:
-		if ntStatusReasonPattern.MatchString(reason) {
+		rx := crashSanitizePatterns()
+		if rx.ntStatusReasonPattern.MatchString(reason) {
 			return reason, false
 		}
 		parts := strings.Split(reason, " / ")
 		var safeParts []string
 		for _, p := range parts {
 			p = strings.TrimSpace(p)
-			if excTypePattern.MatchString(p) || signalNamePattern.MatchString(p) || ipsSubtypeTokenPattern.MatchString(p) || isMacOSTerminationReason(p) {
+			if rx.excTypePattern.MatchString(p) || rx.signalNamePattern.MatchString(p) || rx.ipsSubtypeTokenPattern.MatchString(p) || isMacOSTerminationReason(p) {
 				safeParts = append(safeParts, p)
 			}
 		}
@@ -377,7 +397,7 @@ func isMacOSTerminationReason(s string) bool {
 	}
 	ns := strings.TrimSpace(s[:open])
 	codeStr := strings.TrimSpace(s[open+1 : closeIdx])
-	if !ipsSubtypeTokenPattern.MatchString(ns) {
+	if !crashSanitizePatterns().ipsSubtypeTokenPattern.MatchString(ns) {
 		return false
 	}
 	_, err := strconv.Atoi(codeStr)

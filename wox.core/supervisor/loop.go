@@ -53,7 +53,7 @@ func (m *Manager) StartSupervisorDetached(ctx context.Context, waitParent bool, 
 	address := newControlAddress()
 	// The new supervisor and all its Wox children inherit their own endpoint;
 	// an older supervisor may still be serving while this process shuts down.
-	cmd.Env = append(os.Environ(), controlAddressEnv+"="+address)
+	cmd.Env = supervisorLaunchEnv(os.Environ(), address)
 	cmd.Dir = executableDirectory(executable)
 	hideWindow(cmd)
 	logFile, openErr := os.OpenFile(m.SupervisorLogPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
@@ -78,6 +78,7 @@ func (m *Manager) StartSupervisorDetached(ctx context.Context, waitParent bool, 
 // RunSupervisor watches Wox until it exits cleanly, restarting it after a crash
 // and running any task that was accepted for the gap between processes.
 func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
+	configureSupervisorRuntime()
 	if err := m.EnsureDirectories(); err != nil {
 		return 1
 	}
@@ -148,6 +149,7 @@ func (m *Manager) RunSupervisor(ctx context.Context, args []string) int {
 		if startErr != nil {
 			return 1
 		}
+		releaseSupervisorMemory()
 
 		stopWatch := m.watchUI(ctx, cmd.Process.Pid)
 		waitErr, shutdownRequested, shutdownTimedOut, preKillDumpPath := m.waitForSupervisedChild(ctx, shutdownCtx, &childNotifiedShutdown, cmd)

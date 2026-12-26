@@ -7,16 +7,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
-var (
-	signalHeaderLinePattern       = regexp.MustCompile(`^(SIG[A-Z0-9]{1,15}):\s*(.*)$`)
-	windowsExceptionHeaderPattern = regexp.MustCompile(`^Exception\s+0x([0-9a-fA-F]{8})(?:\s|$)`)
-	embeddedSignalPattern         = regexp.MustCompile(`\[signal\s+(SIG[A-Z0-9]{1,15})(?::|\s|\])`)
-	// Matches both default headers ("goroutine 1 [running]:") and GOTRACEBACK=system/wer headers
-	// ("goroutine 1 gp=0x15d06b37e1e0 m=0 mp=0x10280e380 [running]:") at column 0 only.
-	goroutineHeaderPattern = regexp.MustCompile(`^goroutine\s+(\d+)(?:\s+[^\[\]]*)?\s+\[([^\]]+)\]:$`)
-)
+type goCrashTraceRegexSet struct {
+	signalHeaderLinePattern       *regexp.Regexp
+	windowsExceptionHeaderPattern *regexp.Regexp
+	embeddedSignalPattern         *regexp.Regexp
+	goroutineHeaderPattern        *regexp.Regexp
+}
+
+var goCrashTracePatterns = sync.OnceValue(func() goCrashTraceRegexSet {
+	return goCrashTraceRegexSet{
+		signalHeaderLinePattern:       regexp.MustCompile(`^(SIG[A-Z0-9]{1,15}):\s*(.*)$`),
+		windowsExceptionHeaderPattern: regexp.MustCompile(`^Exception\s+0x([0-9a-fA-F]{8})(?:\s|$)`),
+		embeddedSignalPattern:         regexp.MustCompile(`\[signal\s+(SIG[A-Z0-9]{1,15})(?::|\s|\])`),
+		// Matches both default headers ("goroutine 1 [running]:") and GOTRACEBACK=system/wer headers
+		// ("goroutine 1 gp=0x15d06b37e1e0 m=0 mp=0x10280e380 [running]:") at column 0 only.
+		goroutineHeaderPattern: regexp.MustCompile(`^goroutine\s+(\d+)(?:\s+[^\[\]]*)?\s+\[([^\]]+)\]:$`),
+	}
+})
 
 // ParseGoCrashTrace extracts and sanitizes a Go panic, fatal error, or signal traceback.
 func ParseGoCrashTrace(raw []byte, source CrashTraceSource) *CrashTrace {
@@ -66,11 +76,11 @@ func ParseGoCrashTrace(raw []byte, source CrashTraceSource) *CrashTrace {
 			i++
 			continue
 		}
-		if sawBlankAfterPanic && (line == "runtime stack:" || goroutineHeaderPattern.MatchString(line)) {
+		if sawBlankAfterPanic && (line == "runtime stack:" || goCrashTracePatterns().goroutineHeaderPattern.MatchString(line)) {
 			break
 		}
 		if trace.Signal == "" {
-			if match := embeddedSignalPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
+			if match := goCrashTracePatterns().embeddedSignalPattern.FindStringSubmatch(strings.TrimSpace(line)); len(match) == 2 {
 				trace.Signal = SanitizeCrashSignal(match[1])
 			}
 		}
@@ -91,7 +101,7 @@ func ParseGoCrashTrace(raw []byte, source CrashTraceSource) *CrashTrace {
 			i = nextIdx
 			continue
 		}
-		if match := goroutineHeaderPattern.FindStringSubmatch(line); len(match) == 3 {
+		if match := goCrashTracePatterns().goroutineHeaderPattern.FindStringSubmatch(line); len(match) == 3 {
 			id, err := strconv.Atoi(match[1])
 			if err != nil {
 				i++
@@ -158,14 +168,14 @@ func parseGoCrashHeader(line string) (CrashTraceKind, string, bool, string, bool
 		}
 		return CrashTraceKindFatalError, "", true, "", true
 	}
-	if match := signalHeaderLinePattern.FindStringSubmatch(line); len(match) == 3 {
+	if match := goCrashTracePatterns().signalHeaderLinePattern.FindStringSubmatch(line); len(match) == 3 {
 		sig := SanitizeCrashSignal(match[1])
 		if sig == "" {
 			return "", "", false, "", false
 		}
 		return CrashTraceKindSignal, canonicalSignalReason(sig), false, sig, true
 	}
-	if match := windowsExceptionHeaderPattern.FindStringSubmatch(line); len(match) == 2 {
+	if match := goCrashTracePatterns().windowsExceptionHeaderPattern.FindStringSubmatch(line); len(match) == 2 {
 		code64, err := strconv.ParseUint(match[1], 16, 32)
 		if err == nil {
 			code := uint32(code64)
@@ -189,7 +199,7 @@ func parseGoStackSection(lines []string, start int, id int, state string) (Crash
 	for i < len(lines) {
 		rawLine := lines[i]
 		line := strings.TrimRight(rawLine, " \t")
-		if line == "" || line == "runtime stack:" || goroutineHeaderPattern.MatchString(line) {
+		if line == "" || line == "runtime stack:" || goCrashTracePatterns().goroutineHeaderPattern.MatchString(line) {
 			break
 		}
 		trimmed := strings.TrimSpace(line)
@@ -291,7 +301,7 @@ func parseGoLocationLine(line string) CrashStackFrame {
 		if spaceIdx := strings.IndexByte(candidateOffset, ' '); spaceIdx >= 0 {
 			candidateOffset = candidateOffset[:spaceIdx]
 		}
-		if hexOffsetPattern.MatchString(candidateOffset) {
+		if crashSanitizePatterns().hexOffsetPattern.MatchString(candidateOffset) {
 			offset = candidateOffset
 		}
 		trimmed = strings.TrimSpace(trimmed[:idx])

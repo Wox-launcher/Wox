@@ -96,6 +96,10 @@ func runSupervisorRestore(ctx context.Context, payload json.RawMessage) error {
 	if err := json.Unmarshal(payload, &request); err != nil {
 		return err
 	}
+	// Supervisor skips full Location.Init() on normal startup; initialize it lazily for restore.
+	if err := util.GetLocation().Init(); err != nil {
+		return err
+	}
 	if err := setting.RestoreUserDataDirectory(ctx, request.BackupPath, request.UserDataDir); err != nil {
 		return err
 	}
@@ -139,10 +143,11 @@ func main() {
 
 	if supervisor.GetManager().IsSupervisorArg(os.Args) {
 		ctx := util.NewTraceContext()
-		if locationErr := util.GetLocation().Init(); locationErr != nil {
+		woxDataDir, locationErr := util.ResolveWoxDataDirectory()
+		if locationErr != nil {
 			os.Exit(1)
 		}
-		supervisor.SetDataDirectory(util.GetLocation().GetWoxDataDirectory())
+		supervisor.SetDataDirectory(woxDataDir)
 		os.Exit(supervisor.GetManager().RunSupervisor(ctx, os.Args))
 	}
 	// Query workloads have a small live Go heap but high allocation churn.

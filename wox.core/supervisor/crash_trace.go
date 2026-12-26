@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // CrashTraceSource identifies which artifact produced a sanitized crash trace.
@@ -72,7 +73,9 @@ type CrashTrace struct {
 }
 
 var (
-	fingerprintIntPattern     = regexp.MustCompile(`-?\d+`)
+	fingerprintIntPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-?\d+`)
+	})
 	boilerplateCrashFunctions = map[string]struct{}{
 		"panic":                       {},
 		"runtime.gopanic":             {},
@@ -147,7 +150,7 @@ func ComputeCrashFingerprint(trace *CrashTrace) string {
 
 func canonicalFingerprintReason(reason string) string {
 	if strings.HasPrefix(reason, "runtime error: index out of range") || strings.HasPrefix(reason, "runtime error: slice bounds out of range") {
-		return fingerprintIntPattern.ReplaceAllString(reason, "N")
+		return fingerprintIntPattern().ReplaceAllString(reason, "N")
 	}
 	return reason
 }
