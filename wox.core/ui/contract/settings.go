@@ -12,6 +12,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/setting/definition"
+	"wox/util/autostart"
 )
 
 // PluginSettingUpdateError identifies the setting whose update failed.
@@ -144,7 +145,7 @@ type AppearanceSettingsServices interface {
 
 // GeneralSettings contains the shared launcher settings consumed by the embedded UI.
 type GeneralSettings struct {
-	EnableAutostart                       bool
+	Autostart                             autostart.Status
 	MainHotkey                            string
 	MainHotkeyRegistrationFailed          bool
 	MainHotkeyRegistrationError           string
@@ -236,6 +237,7 @@ type GeneralSettings struct {
 
 // GeneralSettingsServices exposes the shared settings snapshot and language catalog.
 type GeneralSettingsServices interface {
+	AutostartStatus(ctx context.Context, sessionID string) (autostart.Status, error)
 	GeneralSettings(ctx context.Context, sessionID string) (GeneralSettings, error)
 	AvailableLanguages(ctx context.Context, sessionID string) ([]i18n.Lang, error)
 	// LanguageBundle returns the parsed translation table for langCode. The map is shared

@@ -26,7 +26,7 @@ type settingsWindowController struct {
 	finishSettingsPointer             func(woxui.PointerEvent)
 	hotkeyRecordingUsesSettingsWindow func() bool
 	onSettingsWindowKey               func(woxui.KeyEvent) bool
-	onSettingsWindowBlur              func()
+	onSettingsWindowFocus             func(bool)
 	dispatchWindowKey                 func(woxui.KeyEvent, *woxwidget.Host, string, func(), func(woxui.KeyEvent) bool) bool
 	requestSettingsClose              func()
 	onSettingsWindowTextInput         func(woxui.TextInputEvent)
@@ -74,7 +74,13 @@ func (a *App) bindSettingsWindow() {
 	c.finishSettingsPointer = func(event woxui.PointerEvent) { a.generalSettings.finishSettingsPointer(event) }
 	c.hotkeyRecordingUsesSettingsWindow = a.hotkeyRecordingUsesSettingsWindow
 	c.onSettingsWindowKey = a.onSettingsWindowKey
-	c.onSettingsWindowBlur = func() { a.generalSettings.showDeveloperToken(false) }
+	c.onSettingsWindowFocus = func(active bool) {
+		if !active {
+			a.generalSettings.showDeveloperToken(false)
+		} else {
+			a.generalSettings.refreshAutostart(false)
+		}
+	}
 	c.dispatchWindowKey = a.dispatchWindowKey
 	c.requestSettingsClose = a.requestSettingsClose
 	c.onSettingsWindowTextInput = a.onSettingsWindowTextInput

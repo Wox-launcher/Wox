@@ -319,8 +319,9 @@ func run() {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize analytics: %s", err.Error()))
 	}
 
-	if err := migration.Run(ctx); err != nil {
-		util.GetLogger().Error(ctx, fmt.Sprintf("failed to run migration: %s", err.Error()))
+	migrationErr := migration.Run(ctx)
+	if migrationErr != nil {
+		util.GetLogger().Error(ctx, fmt.Sprintf("failed to run migration: %s", migrationErr.Error()))
 		// In some cases, we might want to exit if migration fails, but for now we just log it.
 	}
 
@@ -335,7 +336,11 @@ func run() {
 		return
 	}
 
-	settingErr := setting.GetSettingManager().Init(ctx)
+	manager := setting.GetSettingManager()
+	if migrationErr != nil {
+		manager.PreservePendingAutostart()
+	}
+	settingErr := manager.Init(ctx)
 	if settingErr != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to initialize settings: %s", settingErr.Error()))
 		return

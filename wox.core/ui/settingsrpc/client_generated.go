@@ -10,6 +10,7 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
+	"wox/util/autostart"
 )
 
 func (c *Client) AICommandTemplates(ctx context.Context, a1 string) (v0 []contract.AICommandTemplate, err error) {
@@ -38,6 +39,10 @@ func (c *Client) AddQueryShortcut(ctx context.Context, a1 plugin.QueryHotkeyReco
 }
 func (c *Client) AnswerAIQuestion(ctx context.Context, a1 string, a2 string, a3 string) (err error) {
 	err = c.call(ctx, "AnswerAIQuestion", []any{a1, a2, a3}, []any{})
+	return
+}
+func (c *Client) AutostartStatus(ctx context.Context, a1 string) (v0 autostart.Status, err error) {
+	err = c.call(ctx, "AutostartStatus", []any{a1}, []any{&v0})
 	return
 }
 func (c *Client) AvailableLanguages(ctx context.Context, a1 string) (v0 []i18n.Lang, err error) {

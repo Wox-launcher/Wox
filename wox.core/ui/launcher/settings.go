@@ -10,6 +10,7 @@ import (
 	"wox/network"
 	woxcomponent "wox/ui/launcher/component"
 	"wox/ui/launcher/decoration"
+	"wox/util/autostart"
 	"wox/util/diagnostic"
 
 	"wox/common"
@@ -45,7 +46,8 @@ type settingsInlineTooltipSnapshot struct {
 }
 
 type settingsData struct {
-	EnableAutostart                       bool
+	Autostart                             autostart.Status
+	AutostartFailed                       bool
 	LogLevel                              string
 	MainHotkey                            string
 	MainHotkeyRegistrationFailed          bool
@@ -697,7 +699,7 @@ func (a *App) reloadSettingsSnapshot() (uint64, error) {
 		previous := a.generalSettings.Data()
 		homepageChanged := previous.ShowHomepageResults != data.ShowHomepageResults ||
 			data.ShowHomepageResults && previous.HomepageMaxResultCount != data.HomepageMaxResultCount
-		a.generalSettings.ApplyData(data)
+		a.generalSettings.applyReload(data, revision)
 		if a.helper != nil {
 			if network.IsOffline() != data.EnableOfflineMode {
 				network.Default.SetOffline(data.EnableOfflineMode)
@@ -810,7 +812,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		queryAliases[index] = queryAliasSetting{Alias: item.Alias, Query: item.Query, Disabled: item.Disabled}
 	}
 	return settingsData{
-		EnableAutostart:                       loaded.EnableAutostart,
+		Autostart:                             loaded.Autostart,
 		LogLevel:                              loaded.LogLevel,
 		MainHotkey:                            loaded.MainHotkey,
 		MainHotkeyRegistrationFailed:          loaded.MainHotkeyRegistrationFailed,
@@ -1543,6 +1545,34 @@ func (c *generalSettingsController) saveSettingFailed(key string, err error) {
 	})
 }
 
+// Refresh only the login item after an external change. Rebuilding all forms
+// on focus would discard drafts in unrelated Settings pages.
+func (c *generalSettingsController) refreshAutostart(failed bool) {
+	if !c.settings.open || c.settings.saving {
+		return
+	}
+	revision := c.reloadRevision.Add(1)
+	util.Go(c.lifecycleCtx, "refresh login item", func() {
+		ctx, cancel := context.WithTimeout(c.lifecycleCtx, 5*time.Second)
+		defer cancel()
+		status, err := c.services.AutostartStatus(ctx, c.sessionID)
+		if err != nil {
+			status = autostart.Unavailable
+		}
+		_ = c.runOnUI("apply login item status", func() {
+			if !c.settings.open || c.settings.saving || revision <= c.autostartRevision {
+				return
+			}
+			c.autostartRevision = revision
+			c.Update(func(data *settingsData) {
+				data.Autostart = status
+				data.AutostartFailed = failed
+			})
+			c.settings.invalidateSettingsWindow()
+		})
+	})
+}
+
 func (a *App) saveSetting(item settingItem, choice settingChoice) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	err := a.services.UpdateGeneralSetting(ctx, a.sessionID, item.key, choice.value)
@@ -1574,6 +1604,9 @@ func (a *App) saveSetting(item settingItem, choice settingChoice) {
 	reloadGlanceCatalog := false
 	_ = a.runOnUI("apply general setting save", func() {
 		a.settingsWindow.saving = false
+		if item.key == "EnableAutostart" && err != nil {
+			a.generalSettings.refreshAutostart(true)
+		}
 		if strings.HasPrefix(item.key, "DeveloperAPI") || item.key == "EnablePrivacyMode" {
 			a.generalSettings.resetDeveloperTokenState()
 			if err != nil && item.key != "EnablePrivacyMode" {
@@ -1948,7 +1981,11 @@ func settingItems(tab string, data settingsData) []settingItem {
 		}
 	default:
 		items := []settingItem{
-			{key: "EnableAutostart", title: "Start at login", description: "Launch Wox when the desktop session starts", value: boolValue(data.EnableAutostart), choices: boolChoices},
+			{
+				key: "EnableAutostart", title: "i18n:ui_autostart", description: "i18n:ui_autostart_tips",
+				value: boolValue(data.Autostart == autostart.Enabled), choices: boolChoices,
+				disabled: data.Autostart == autostart.Unavailable || data.Autostart == autostart.RequiresApproval,
+			},
 			{key: "HideOnStart", title: "Start hidden", description: "Keep Wox hidden after startup", value: boolValue(data.HideOnStart), choices: boolChoices},
 			{key: "LaunchMode", title: "Launch mode", description: "Start fresh or continue the previous query", value: data.LaunchMode, choices: []settingChoice{{"fresh", "Fresh"}, {"continue", "Continue"}}},
 			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},

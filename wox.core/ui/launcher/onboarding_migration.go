@@ -18,6 +18,7 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/autostart"
 	"wox/util/diagnostic"
 	utilhotkey "wox/util/hotkey"
 	"wox/util/keyboard"
@@ -809,7 +810,10 @@ func (c *onboardingController) rememberOnboardingMigrationSetting(key, value str
 				case "SwitchInputMethodABC":
 					data.SwitchInputMethodABC, _ = strconv.ParseBool(value)
 				case "EnableAutostart":
-					data.EnableAutostart, _ = strconv.ParseBool(value)
+					data.Autostart = autostart.Disabled
+					if enabled, _ := strconv.ParseBool(value); enabled {
+						data.Autostart = autostart.Enabled
+					}
 				case "HideOnStart":
 					data.HideOnStart, _ = strconv.ParseBool(value)
 				case "HideOnLostFocus":

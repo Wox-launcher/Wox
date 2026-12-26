@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"wox/util/autostart"
 	"wox/util/diagnostic"
 
 	"wox/common/icons"
@@ -645,6 +646,18 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 	value := settingValueLabel(item)
 	state := woxui.TextEditingState{Text: item.value}
 	focused := snapshot.general.EditKey == item.key
+	if item.key == "EnableAutostart" {
+		switch {
+		case snapshot.general.Data.Autostart == autostart.RequiresApproval && util.IsWindows():
+			item.description = c.language.translate("i18n:ui_autostart_windows_approval")
+		case snapshot.general.Data.Autostart == autostart.RequiresApproval:
+			item.description = c.language.translate("i18n:ui_autostart_approval")
+		case snapshot.general.Data.Autostart == autostart.Unavailable || snapshot.general.Data.AutostartFailed:
+			item.description = c.language.translate("i18n:ui_autostart_failed")
+		case snapshot.general.Data.Autostart == autostart.Invalid || snapshot.general.Data.Autostart == autostart.Stale:
+			item.description = c.language.translate("i18n:ui_autostart_invalid")
+		}
+	}
 	if item.key == "DeveloperAPIPort" && (snapshot.general.DeveloperFeedback == "ui_dev_error" || snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.DeveloperAPIActive) {
 		item.description = c.language.translate("i18n:ui_dev_error")
 	}

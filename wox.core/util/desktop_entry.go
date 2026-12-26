@@ -39,6 +39,9 @@ func defaultLinuxDesktopEntryPath() (string, error) {
 // LinuxAutostartDesktopEntryPath returns the per-user autostart entry path with
 // the same desktop id used by the primary application entry.
 func LinuxAutostartDesktopEntryPath() (string, error) {
+	if configHome := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(configHome) {
+		return filepath.Join(configHome, "autostart", linuxDesktopFile), nil
+	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("failed to get user home directory: %w", err)
@@ -68,12 +71,16 @@ func LinuxIconThemePath() (string, error) {
 // BuildLinuxDesktopEntry builds Wox's Linux desktop entry using APPIMAGE when
 // available so distributed AppImage runs keep a stable executable target.
 func BuildLinuxDesktopEntry(includeURLField bool, autostart bool) (string, error) {
-	execPath, err := linuxDesktopExecPath()
+	execPath, err := LinuxDesktopExecPath()
 	if err != nil {
 		return "", err
 	}
 
-	execLine := fmt.Sprintf("Exec=%s", quoteDesktopExecArg(execPath))
+	command, err := LinuxDesktopExecCommand(execPath)
+	if err != nil {
+		return "", err
+	}
+	execLine := "Exec=" + command
 	if includeURLField {
 		// %U accepts both wox:// URLs and file:// / local .wox paths.
 		execLine += " %U"
@@ -126,7 +133,8 @@ func LinuxDesktopFileName() string {
 	return linuxDesktopFile
 }
 
-func linuxDesktopExecPath() (string, error) {
+// LinuxDesktopExecPath identifies the stable launch target outside an AppImage mount.
+func LinuxDesktopExecPath() (string, error) {
 	if appImagePath := os.Getenv("APPIMAGE"); appImagePath != "" {
 		return appImagePath, nil
 	}
@@ -193,12 +201,18 @@ func writeLinuxPluginPackageMimeType() error {
 	return nil
 }
 
-func quoteDesktopExecArg(value string) string {
+// LinuxDesktopExecCommand accounts for both desktop string decoding and
+// command-line unquoting. A literal percent must not become a field code.
+func LinuxDesktopExecCommand(value string) (string, error) {
+	if strings.ContainsAny(value, "=\r\n") {
+		return "", fmt.Errorf("invalid desktop entry executable path")
+	}
 	replacer := strings.NewReplacer(
 		"\\", "\\\\",
 		"\"", "\\\"",
 		"$", "\\$",
 		"`", "\\`",
 	)
-	return `"` + replacer.Replace(value) + `"`
+	escaped := strings.NewReplacer(`\`, `\\`, "%", "%%").Replace(replacer.Replace(value))
+	return `"` + escaped + `"`, nil
 }

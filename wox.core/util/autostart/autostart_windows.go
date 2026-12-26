@@ -1,182 +1,179 @@
 package autostart
 
 import (
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows/registry"
 )
 
-func setAutostart(enable bool) error {
-	// Set the main Run registry entry
-	runKey, _, err := registry.CreateKey(
-		registry.CURRENT_USER,
-		`Software\Microsoft\Windows\CurrentVersion\Run`,
-		registry.ALL_ACCESS,
-	)
+const (
+	runPath      = `Software\Microsoft\Windows\CurrentVersion\Run`
+	approvalPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+	valueName    = "WoxLauncher"
+)
+
+// The only value Wox owns is its Run command. Windows owns StartupApproved,
+// including the user's decision to disable a registered command.
+func inspect() (registration, error) {
+	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to access Run registry: %w", err)
+		return registration{}, err
 	}
-	defer runKey.Close()
-
-	valueName := "WoxLauncher"
-
-	if enable {
-		exePath, err := os.Executable()
-		if err != nil {
-			return fmt.Errorf("failed to get executable path: %w", err)
-		}
-
-		err = runKey.SetStringValue(valueName, exePath)
-		if err != nil {
-			return fmt.Errorf("failed to set Run registry value: %w", err)
-		}
-
-		// Verify the value was set correctly
-		verifyValue, _, verifyErr := runKey.GetStringValue(valueName)
-		if verifyErr != nil {
-			return fmt.Errorf("failed to verify Run registry value: %w", verifyErr)
-		}
-		if verifyValue != exePath {
-			return fmt.Errorf("Run registry value verification failed: expected %s, got %s", exePath, verifyValue)
-		}
-
-		// Set the StartupApproved entry to enable the startup app in Windows Settings
-		err = setStartupApproved(valueName, true)
-		if err != nil {
-			return fmt.Errorf("failed to set StartupApproved: %w", err)
-		}
-	} else {
-		err = runKey.DeleteValue(valueName)
-		if err != nil && err != registry.ErrNotExist {
-			return fmt.Errorf("failed to delete Run registry value: %w", err)
-		}
-
-		// Remove the StartupApproved entry
-		err = removeStartupApproved(valueName)
-		if err != nil {
-			return fmt.Errorf("failed to remove StartupApproved: %w", err)
-		}
-	}
-
-	return nil
+	return inspectWindows(registry.CURRENT_USER, runPath, approvalPath, exe)
 }
 
-func isAutostart() (bool, error) {
-	runKey, _, err := registry.CreateKey(
-		registry.CURRENT_USER,
-		`Software\Microsoft\Windows\CurrentVersion\Run`,
-		registry.QUERY_VALUE,
-	)
-	if err != nil {
-		return false, fmt.Errorf("failed to access Run registry: %w", err)
-	}
-	defer runKey.Close()
-
-	valueName := "WoxLauncher"
-	value, _, err := runKey.GetStringValue(valueName)
-	if err == registry.ErrNotExist {
-		return false, nil
+// Read-only lookups must not create either key, even on a new profile.
+func readRun(root registry.Key, path string) (string, error) {
+	key, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to get Run registry value: %w", err)
+		return "", err
 	}
-
-	// Check if the executable path still exists
-	if _, statErr := os.Stat(value); os.IsNotExist(statErr) {
-		// The registered executable doesn't exist, this means autostart is broken
-		// We should return false so the system can detect and fix this
-		return false, nil
+	defer key.Close()
+	command, kind, err := key.GetStringValue(valueName)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
 	}
-
-	// Check StartupApproved status - if it exists and is disabled, return false
-	approved, err := isStartupApproved(valueName)
 	if err != nil {
-		// If we can't read StartupApproved, assume it's enabled (backward compatibility)
-		return true, nil
+		return "", err
 	}
-
-	return approved, nil
+	if kind != registry.SZ {
+		return "", errors.New("unsupported Run command type")
+	}
+	return command, nil
 }
 
-// setStartupApproved sets the StartupApproved registry entry to enable/disable startup app in Windows Settings
-func setStartupApproved(valueName string, enabled bool) error {
-	approvedKey, _, err := registry.CreateKey(
-		registry.CURRENT_USER,
-		`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`,
-		registry.ALL_ACCESS,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to access StartupApproved registry: %w", err)
-	}
-	defer approvedKey.Close()
-
-	// The StartupApproved value is a binary value
-	// Enabled: starts with 0x02 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00
-	// Disabled: starts with 0x03 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00 0x00
-	var binaryValue []byte
-	if enabled {
-		// Enabled state - first byte is 0x02
-		binaryValue = []byte{0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
-	} else {
-		// Disabled state - first byte is 0x03
-		binaryValue = []byte{0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
-	}
-
-	err = approvedKey.SetBinaryValue(valueName, binaryValue)
-	if err != nil {
-		return fmt.Errorf("failed to set StartupApproved binary value: %w", err)
-	}
-
-	return nil
-}
-
-// removeStartupApproved removes the StartupApproved registry entry
-func removeStartupApproved(valueName string) error {
-	approvedKey, _, err := registry.CreateKey(
-		registry.CURRENT_USER,
-		`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`,
-		registry.ALL_ACCESS,
-	)
-	if err != nil {
-		return fmt.Errorf("failed to access StartupApproved registry: %w", err)
-	}
-	defer approvedKey.Close()
-
-	err = approvedKey.DeleteValue(valueName)
-	if err != nil && err != registry.ErrNotExist {
-		return fmt.Errorf("failed to delete StartupApproved value: %w", err)
-	}
-
-	return nil
-}
-
-// isStartupApproved checks if the startup app is approved (enabled) in Windows Settings
-func isStartupApproved(valueName string) (bool, error) {
-	approvedKey, _, err := registry.CreateKey(
-		registry.CURRENT_USER,
-		`Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`,
-		registry.QUERY_VALUE,
-	)
-	if err != nil {
-		return false, fmt.Errorf("failed to access StartupApproved registry: %w", err)
-	}
-	defer approvedKey.Close()
-
-	binaryValue, _, err := approvedKey.GetBinaryValue(valueName)
-	if err == registry.ErrNotExist {
-		// If StartupApproved entry doesn't exist, assume it's enabled
+// A missing approval record is normal. Unknown formats and access failures
+// must not be interpreted as permission to start or repair the entry.
+func readApproval(root registry.Key, path string) (bool, error) {
+	key, err := registry.OpenKey(root, path, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to get StartupApproved binary value: %w", err)
+		return false, err
 	}
-
-	// Check the first byte: 0x02 = enabled, 0x03 = disabled
-	if len(binaryValue) > 0 {
-		return binaryValue[0] == 0x02, nil
+	defer key.Close()
+	data, _, err := key.GetBinaryValue(valueName)
+	if errors.Is(err, registry.ErrNotExist) {
+		return true, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	if len(data) == 12 {
+		switch binary.LittleEndian.Uint32(data) {
+		case 0x02, 0x06:
+			return true, nil
+		case 0x03, 0x07:
+			return false, nil
+		}
+	}
+	return false, errors.New("unknown Windows startup approval state")
+}
 
-	// If binary value is empty, assume enabled
-	return true, nil
+// Accept the bare path written by older Wox releases and a single quoted
+// executable. Do not reinterpret an unrelated command with arguments.
+func runStatus(command, exe string) (Status, error) {
+	if command == "" {
+		return NotFound, nil
+	}
+	path := strings.TrimSpace(command)
+	quoted := len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"'
+	if quoted {
+		path = path[1 : len(path)-1]
+	} else if strings.Contains(strings.ToLower(path), ".exe ") || strings.ContainsAny(path, "\t\r\n") {
+		return Unavailable, errors.New("ambiguous Wox Run command")
+	}
+	if !filepath.IsAbs(path) || strings.Contains(path, `"`) || !strings.EqualFold(filepath.Ext(path), ".exe") {
+		return Unavailable, errors.New("unrecognized Wox Run command")
+	}
+	if !strings.EqualFold(filepath.Clean(path), filepath.Clean(exe)) {
+		switch strings.ToLower(filepath.Base(path)) {
+		case "wox.exe", "wox-windows-amd64.exe", "wox-windows-arm64.exe":
+			return movedTargetStatus(path, exe)
+		}
+		return Unavailable, errors.New("unrecognized Wox executable")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return Unavailable, err
+	}
+	if !info.Mode().IsRegular() {
+		return Invalid, nil
+	}
+	if !quoted {
+		return Stale, nil
+	}
+	return Enabled, nil
+}
+
+// Keep the prior command for rollback. Recheck before writing so an external
+// removal or veto between inspection and repair cannot be overwritten.
+func inspectWindows(root registry.Key, run, approval, exe string) (registration, error) {
+	command, err := readRun(root, run)
+	if err != nil {
+		return registration{}, err
+	}
+	status, err := runStatus(command, exe)
+	if err != nil {
+		return registration{}, err
+	}
+	if command != "" {
+		approved, err := readApproval(root, approval)
+		if err != nil {
+			return registration{}, err
+		}
+		if !approved {
+			status = RequiresApproval
+		}
+	}
+	return registration{status: status, write: func(enable bool) (func() error, error) {
+		next := ""
+		if enable {
+			next = `"` + exe + `"`
+			if len(utf16.Encode([]rune(next))) > 260 {
+				return nil, errors.New("Windows Run command exceeds 260 characters")
+			}
+		}
+		if err := replaceRun(root, run, approval, command, next); err != nil {
+			return nil, err
+		}
+		return func() error { return replaceRun(root, run, approval, next, command) }, nil
+	}}, nil
+}
+
+// replaceRun never changes the approval record or any other startup app.
+func replaceRun(root registry.Key, run, approval, before, after string) error {
+	current, err := readRun(root, run)
+	if err != nil {
+		return err
+	}
+	if current != before {
+		return errors.New("Run command changed during update")
+	}
+	approved, err := readApproval(root, approval)
+	if err != nil {
+		return err
+	}
+	if !approved && current != "" {
+		return ErrRequiresApproval
+	}
+	key, _, err := registry.CreateKey(root, run, registry.SET_VALUE)
+	if err != nil {
+		return fmt.Errorf("open Run for update: %w", err)
+	}
+	defer key.Close()
+	if after == "" {
+		return key.DeleteValue(valueName)
+	}
+	return key.SetStringValue(valueName, after)
 }

@@ -124,7 +124,7 @@ func buildSystemdScopeLaunchCommand(desktopFilePath string) []string {
 		return nil
 	}
 
-	execPath, err := linuxDesktopExecPath()
+	execPath, err := LinuxDesktopExecPath()
 	if err != nil {
 		return nil
 	}

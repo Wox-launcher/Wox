@@ -21,6 +21,7 @@ import (
 	"wox/ui/contract"
 	"wox/updater"
 	"wox/util"
+	"wox/util/autostart"
 	"wox/util/font"
 	"wox/util/keyboard"
 	"wox/util/permission"
@@ -28,6 +29,11 @@ import (
 	"wox/util/tray"
 	"wox/util/window"
 )
+
+// AutostartStatus refreshes just the login item when Settings regains focus.
+func (s *CoreServices) AutostartStatus(ctx context.Context, sessionID string) (autostart.Status, error) {
+	return setting.GetSettingManager().AutostartStatus(uiServiceContext(ctx, sessionID)), nil
+}
 
 // GeneralSettings returns the core-owned settings snapshot used across embedded settings pages.
 func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (contract.GeneralSettings, error) {
@@ -46,7 +52,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		}
 	}
 	return contract.GeneralSettings{
-		EnableAutostart:                       woxSetting.EnableAutostart.Get(),
+		Autostart:                             setting.GetSettingManager().AutostartStatus(ctx),
 		MainHotkey:                            woxSetting.MainHotkey.Get(),
 		MainHotkeyRegistrationFailed:          GetUIManager().hasMainHotkeyToolbarWarning(),
 		MainHotkeyRegistrationError:           GetUIManager().mainHotkeyRegistrationErrorKey(),
@@ -235,7 +241,14 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 			return err
 		}
 	case "EnableAutostart":
-		woxSetting.EnableAutostart.Set(boolValue)
+		enabled, err := strconv.ParseBool(value)
+		if err != nil {
+			return err
+		}
+		if err := setting.GetSettingManager().SetAutostart(ctx, enabled); err != nil {
+			return err
+		}
+		return privacy.RefreshPreservedSettings(woxSetting)
 	case "IgnoreHotkeysOnFullscreen":
 		ignored, err := strconv.ParseBool(value)
 		if err != nil {

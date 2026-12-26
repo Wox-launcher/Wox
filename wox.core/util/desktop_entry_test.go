@@ -56,3 +56,15 @@ func TestBuildLinuxPluginPackageMimeTypeDeclaresGlob(t *testing.T) {
 		t.Fatalf("MIME type missing .wox glob:\n%s", mime)
 	}
 }
+
+// Relative XDG paths are invalid, so the regular per-user default still applies.
+func TestLinuxAutostartConfigFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", "relative")
+	path, err := LinuxAutostartDesktopEntryPath()
+	if err != nil || path != filepath.Join(home, ".config", "autostart", linuxDesktopFile) {
+		t.Fatalf("autostart path = %q, %v", path, err)
+	}
+}

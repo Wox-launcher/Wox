@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"wox/common"
 	"wox/database"
@@ -22,8 +23,9 @@ var managerOnce sync.Once
 var logger *util.Log
 
 type Manager struct {
-	woxSetting      *WoxSetting
-	homepageManager *HomepageManager
+	woxSetting        *WoxSetting
+	homepageManager   *HomepageManager
+	preserveAutostart atomic.Bool
 	// autoBackupOnce keeps the daily backup loop from being scheduled twice.
 	autoBackupOnce sync.Once
 	// backupMu guards the single in-flight backup and its watchers.
@@ -78,40 +80,18 @@ func CurrentUiDensityScale() float32 {
 	return UiDensityScale(PeekUiDensity())
 }
 
+// Init repairs only a recognized stale target. Missing and disabled items
+// are system choices, even when the previous preference was enabled.
 func (m *Manager) Init(ctx context.Context) error {
-	if err := m.checkAutostart(ctx); err != nil {
-		logger.Error(ctx, fmt.Sprintf("failed to check autostart status: %v", err))
+	if !util.IsProd() || util.IsTestMode() || testing.Testing() {
+		return nil
 	}
-
-	return nil
-}
-
-func (m *Manager) checkAutostart(ctx context.Context) error {
-	actualAutostart, err := autostart.IsAutostart(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to check autostart status: %w", err)
-	}
-
-	configAutostart := m.woxSetting.EnableAutostart.Get()
-	if actualAutostart != configAutostart {
-		util.GetLogger().Warn(ctx, fmt.Sprintf("Autostart setting mismatch: config %v, actual %v", configAutostart, actualAutostart))
-
-		if configAutostart {
-			util.GetLogger().Info(ctx, "Attempting to fix autostart configuration...")
-			if err := autostart.SetAutostart(ctx, true); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Failed to fix autostart: %s", err.Error()))
-				m.woxSetting.EnableAutostart.Set(false)
-			} else {
-				util.GetLogger().Info(ctx, "Autostart configuration fixed successfully")
-			}
-		} else {
-			// This case is less common, but we can ensure it's disabled if config says so.
-			if err := autostart.SetAutostart(ctx, false); err != nil {
-				util.GetLogger().Error(ctx, fmt.Sprintf("Failed to disable autostart: %s", err.Error()))
-				m.woxSetting.EnableAutostart.Set(true) // Revert setting if action fails
-			}
+	if !m.preserveAutostart.Load() {
+		if err := autostart.RepairStale(); err != nil {
+			logger.Warn(ctx, fmt.Sprintf("failed to repair autostart: %v", err))
 		}
 	}
+	m.AutostartStatus(ctx)
 	return nil
 }
 

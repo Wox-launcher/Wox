@@ -38,7 +38,6 @@ import (
 	"wox/updater"
 	"wox/util"
 	"wox/util/appearance"
-	"wox/util/autostart"
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
 	"wox/util/fuzzymatch"
@@ -1629,11 +1628,8 @@ func (m *Manager) PostSettingUpdate(ctx context.Context, key string, value strin
 	case "LangCode":
 		reconcilePreferredLanguage(ctx)
 	case "EnableAutostart":
-		enabled := vb
-		err := autostart.SetAutostart(ctx, enabled)
-		if err != nil {
-			logger.Error(ctx, fmt.Sprintf("failed to set autostart: %s", err.Error()))
-		}
+		// A restored preference cannot override this device's login settings.
+		setting.GetSettingManager().AutostartStatus(ctx)
 	case "EnableAutoUpdate":
 		// Update checks are network-bound and must not block settings applied by cloud restore.
 		util.Go(ctx, "check for updates after setting change", func() {

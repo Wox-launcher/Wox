@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	woxui "wox/ui/runtime"
+	"wox/util/autostart"
 	"wox/util/clipboard"
 	"wox/util/screen"
 )
@@ -44,8 +45,9 @@ type generalSettingsSnapshot struct {
 // saved value and reacting to it across features stays with App's saveSetting callback.
 type generalSettingsController struct {
 	// Readers can start concurrently. Only the UI thread publishes snapshots.
-	reloadRevision  atomic.Uint64
-	appliedRevision uint64
+	reloadRevision    atomic.Uint64
+	appliedRevision   uint64
+	autostartRevision uint64
 
 	developerTokenVisible         bool
 	developerTokenRotationPending bool
@@ -54,7 +56,7 @@ type generalSettingsController struct {
 	deps   CommonDeps
 	shared *sharedEditState
 
-	services       generalSettingWriter
+	services       generalSettingServices
 	sessionID      string
 	lifecycleCtx   context.Context
 	runOnUI        func(string, func()) error
@@ -96,9 +98,10 @@ func newGeneralSettingsController(deps CommonDeps, shared *sharedEditState) *gen
 	}
 }
 
-// generalSettingWriter writes one general setting without reloading the settings snapshot.
-type generalSettingWriter interface {
+// These requests do not require reloading the full settings snapshot.
+type generalSettingServices interface {
 	UpdateGeneralSetting(ctx context.Context, sessionID string, key string, value string) error
+	AutostartStatus(ctx context.Context, sessionID string) (autostart.Status, error)
 }
 
 // Keep the token out of settings snapshots, including while the eye is held.
@@ -183,11 +186,20 @@ func (a *App) bindGeneralSettings() {
 	a.bindLanguagePicker()
 }
 
-// ApplyData replaces the full settingsData owned by the general controller. Called by
-// App.reloadSettings after the full settings payload is fetched from core, on both
-// initial load and after every saveSetting round-trip (which calls reloadSettings).
 func (c *generalSettingsController) ApplyData(data settingsData) {
+	c.applyReload(data, c.reloadRevision.Add(1))
+}
+
+// A focus refresh may finish while an older full reload is still fetching
+// languages. Only the login item needs to survive that older snapshot.
+func (c *generalSettingsController) applyReload(data settingsData, revision uint64) {
 	c.dataMu.Lock()
+	if revision < c.autostartRevision {
+		data.Autostart = c.data.Autostart
+		data.AutostartFailed = c.data.AutostartFailed
+	} else {
+		c.autostartRevision = revision
+	}
 	c.data = data
 	c.dataMu.Unlock()
 }

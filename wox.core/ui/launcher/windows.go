@@ -40,10 +40,7 @@ func (a *settingsWindowController) ensureSettingsWindow() (*woxui.ManagedWindow,
 			},
 			OnFocus: func(event woxui.FocusEvent) {
 				host.SetWindowFocused(event.Active)
-				// A held key can be released in another application.
-				if !event.Active {
-					a.onSettingsWindowBlur()
-				}
+				a.onSettingsWindowFocus(event.Active)
 			},
 			OnKey: a.onKey,
 			OnTextInput: func(event woxui.TextInputEvent) {

@@ -19,7 +19,7 @@ func EnsureDeepLinkProtocolHandler(ctx context.Context) bool {
 		return false
 	}
 
-	if execPath, execErr := linuxDesktopExecPath(); execErr == nil && isEphemeralDebugExecutable(execPath) {
+	if execPath, execErr := LinuxDesktopExecPath(); execErr == nil && isEphemeralDebugExecutable(execPath) {
 		GetLogger().Info(ctx, fmt.Sprintf("skipping Linux desktop entry update for debug executable: %s", diagnostic.PathKind(execPath)))
 		return IsFileExists(desktopFilePath)
 	}
