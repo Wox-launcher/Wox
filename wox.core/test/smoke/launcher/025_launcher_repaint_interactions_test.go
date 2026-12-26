@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -47,9 +48,13 @@ func Test025LauncherRepaintInteractions(t *testing.T) {
 			if err := client.SetRepaintDebugMode(ctx, mode); err != nil {
 				t.Fatal(err)
 			}
-			// The mode switch can repaint the whole window. Each assertion then
-			// waits for its own frames to settle, so later actions need only a reset.
-			if err := waitForInteractionFrames(ctx, client, interactionSettleBudget, false); err != nil {
+			// Windows carries setup damage into the next back buffer even after a
+			// quiet interval. Let the focused editor blink until a local repaint
+			// confirms that the first filter will no longer repair the setup frame.
+			if err := client.ResetFrameMetrics(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := waitForInteractionFrames(ctx, client, interactionSettleBudget, &panel); err != nil {
 				t.Fatal(err)
 			}
 			for cycle := 0; cycle < 2; cycle++ {
@@ -91,12 +96,11 @@ func Test025LauncherRepaintInteractions(t *testing.T) {
 // interactionFrameQuiet is how long completed frames must stop arriving before the
 // stream is settled. The next present carries retained-buffer repair, so this stays
 // wider than a vsync, and it stays under the 500ms caret blink so a focused editor
-// can still go quiet. The budgets are the old fixed sleeps: a burst that never rests
-// still waits that long, and an idle stream returns as soon as it is quiet.
+// can still go quiet.
 const interactionFrameQuiet = 200 * time.Millisecond
 
 const (
-	interactionSettleBudget  = 1200 * time.Millisecond
+	interactionSettleBudget  = 2 * time.Second
 	interactionObserveBudget = 900 * time.Millisecond
 )
 
@@ -109,7 +113,7 @@ func assertInteractionDamage(t *testing.T, ctx context.Context, client *automati
 	if err := action(); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitForInteractionFrames(ctx, client, interactionObserveBudget, true); err != nil {
+	if err := waitForInteractionFrames(ctx, client, interactionObserveBudget, nil); err != nil {
 		t.Fatal(err)
 	}
 	metrics, err := client.FrameMetrics(ctx)
@@ -122,8 +126,7 @@ func assertInteractionDamage(t *testing.T, ctx context.Context, client *automati
 			continue
 		}
 		damage := frame.LogicalDamage
-		// An idle completion can record an empty rect. That is not a repaint; a real
-		// full-window paint still carries a rect and is rejected below.
+		// Empty completions cannot establish the bounds of an interaction.
 		if damage.Width <= 0 || damage.Height <= 0 {
 			continue
 		}
@@ -139,29 +142,35 @@ func assertInteractionDamage(t *testing.T, ctx context.Context, client *automati
 	}
 }
 
-// waitForInteractionFrames polls until completed frames stop arriving.
-// requireFrame waits for the action to present at least one frame before accepting quiet.
-func waitForInteractionFrames(ctx context.Context, client *automationdriver.Client, budget time.Duration, requireFrame bool) error {
+// During setup the latest presented frame must be local. After an action the
+// caller checks every damaged frame, including any outside the panel.
+func waitForInteractionFrames(ctx context.Context, client *automationdriver.Client, budget time.Duration, setupPanel *woxui.Rect) error {
 	deadline := time.Now().Add(budget)
-	quietSince := time.Time{}
+	var quietSince time.Time
 	var lastID uint64
-	seen := false
+	var damage woxui.Rect
 	for {
 		metrics, err := client.FrameMetrics(ctx)
 		if err != nil {
 			return err
 		}
-		frameID := newestCompletedFrameID(metrics, requireFrame)
 		now := time.Now()
-		if !seen || frameID != lastID {
-			seen = true
-			lastID = frameID
+		for _, frame := range metrics.Recent {
+			if !frame.HostCompleted || !frame.Presented || frame.FrameID <= lastID {
+				continue
+			}
+			lastID = frame.FrameID
+			damage = frame.LogicalDamage
 			quietSince = now
 		}
-		if now.Sub(quietSince) >= interactionFrameQuiet && (!requireFrame || frameID > 0) {
+		ready := damage.Width > 0 && damage.Height > 0 && (setupPanel == nil || containsRect(*setupPanel, damage))
+		if ready && now.Sub(quietSince) >= interactionFrameQuiet {
 			return nil
 		}
 		if !now.Before(deadline) {
+			if setupPanel != nil {
+				return fmt.Errorf("action panel did not settle: frame %d damage=%+v allowed=%+v", lastID, damage, *setupPanel)
+			}
 			return nil
 		}
 		timer := time.NewTimer(25 * time.Millisecond)
@@ -172,20 +181,4 @@ func waitForInteractionFrames(ctx context.Context, client *automationdriver.Clie
 		case <-timer.C:
 		}
 	}
-}
-
-// newestCompletedFrameID returns the newest finished frame. When damaged is set, empty
-// idle completions do not count, so a caret tick cannot close the wait before the action paints.
-func newestCompletedFrameID(metrics woxui.FrameMetricsSnapshot, damaged bool) uint64 {
-	frameID := uint64(0)
-	for _, frame := range metrics.Recent {
-		if !frame.HostCompleted || frame.FrameID <= frameID {
-			continue
-		}
-		if damaged && (frame.LogicalDamage.Width <= 0 || frame.LogicalDamage.Height <= 0) {
-			continue
-		}
-		frameID = frame.FrameID
-	}
-	return frameID
 }
