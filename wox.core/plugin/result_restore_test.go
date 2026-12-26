@@ -841,9 +841,10 @@ func TestAddToAndRemoveFromHomepageSystemActions(t *testing.T) {
 		Actions: []QueryResultAction{{Id: "ok", Name: "OK", IsDefault: true, Action: func(context.Context, ActionContext) {}}},
 	}
 
+	homepage := &queryHomepageSnapshot{}
 	prepare := func(res QueryResult) QueryResult {
-		res.Actions = append(res.Actions, manager.getDefaultActions(t.Context(), inst, q, res, "")...)
-		return manager.PolishResult(t.Context(), inst, q, QueryLayout{}, res)
+		response := QueryResponse{Results: []QueryResult{res}}
+		return manager.finalizePluginQueryResponse(t.Context(), inst, q, response, QueryLayout{}, QueryContext{}, 1, homepage).Results[0]
 	}
 
 	polishedRestorable := prepare(restorable)
@@ -879,6 +880,10 @@ func TestAddToAndRemoveFromHomepageSystemActions(t *testing.T) {
 	}
 	require.NotNil(t, found)
 	require.Equal(t, setting.HomepageMinUseCount, found.UseCount)
+	// Initial batches agree even when a later action changes membership mid-search.
+	require.False(t, homepage.contains(t.Context(), expectedHash))
+	nextSearch := &queryHomepageSnapshot{}
+	require.True(t, nextSearch.contains(t.Context(), expectedHash))
 
 	scoreHash := resultIdentityHash(inst.Metadata.Id, polishedRestorable)
 	_, hasActioned := setting.GetSettingManager().GetWoxSetting(t.Context()).ActionedResults.Get().Load(scoreHash)

@@ -26,6 +26,20 @@ func (a *queryController) completionHintValidLocked(hint *queryCompletionHint) b
 	return state.Composition == "" && state.Selection.Collapsed() && state.Selection.Focus == len([]rune(state.Text)) && strings.HasPrefix(hint.CompletionText, state.Text)
 }
 
+// updateCompletionHintLocked returns whether the painted hint changed. An edit
+// may already have drawn a reused suffix, but acceptance needs fresh metadata.
+func (a *queryController) updateCompletionHintLocked(hint *queryCompletionHint) bool {
+	if !a.completionHintValidLocked(hint) {
+		hint = nil
+	}
+	previous := a.completionHint
+	a.completionHint = hint
+	if previous == nil || hint == nil {
+		return previous != hint
+	}
+	return previous.InputPrefix != hint.InputPrefix || previous.Suffix != hint.Suffix
+}
+
 // reuseCompletionHintLocked avoids blank frames while the next candidate is computed.
 func (a *queryController) reuseCompletionHintLocked(text string) {
 	if a.completionHint == nil {

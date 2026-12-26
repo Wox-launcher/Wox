@@ -408,7 +408,7 @@ func (m *Manager) GetHomepageItems(ctx context.Context, limit int) ([]HomepageIt
 	return homepage.GetHomepageItems(ctx, limit)
 }
 
-func (m *Manager) GetHomepageVisibleHashes(ctx context.Context) (map[string]struct{}, error) {
+func (m *Manager) GetHomepageVisibleHashes(ctx context.Context) (*util.HashMap[string, struct{}], error) {
 	homepage := m.activeHomepageManager()
 	if homepage == nil {
 		return nil, nil

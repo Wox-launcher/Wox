@@ -1,6 +1,10 @@
 package launcher
 
-import "testing"
+import (
+	"testing"
+
+	woxui "wox/ui/runtime"
+)
 
 // Deleting several characters before another backend response must keep the hint visible.
 func TestCompletionHintRapidDeletion(t *testing.T) {
@@ -20,6 +24,36 @@ func TestCompletionHintRapidDeletion(t *testing.T) {
 	a.querySession.reuseCompletionHintLocked("se")
 	if a.querySession.completionHint != nil {
 		t.Fatal("hint must disappear below the history minimum")
+	}
+}
+
+// Only changes to the visible suggestion should schedule another frame.
+func TestCompletionHintRepaint(t *testing.T) {
+	a := bindTestApp(&App{querySession: queryController{
+		query:  newInputQuery("set"),
+		editor: woxui.NewTextEditor("set"),
+	}})
+	q := &a.querySession
+	q.completionEnabled = func() bool { return true }
+	if q.updateCompletionHintLocked(nil) {
+		t.Fatal("empty reply repainted an empty hint")
+	}
+	if !q.updateCompletionHintLocked(&queryCompletionHint{InputPrefix: "set", CompletionText: "setting", Suffix: "ting"}) {
+		t.Fatal("new hint did not request a repaint")
+	}
+	updated := &queryCompletionHint{InputPrefix: "set", CompletionText: "setting", Suffix: "ting", Score: 42, DeletionReuseMinLength: 3}
+	if q.updateCompletionHintLocked(updated) || q.completionHint != updated {
+		t.Fatal("metadata change should update the hint without repainting")
+	}
+	a.ApplyQueryCompletionHint(t.Context(), "older", nil)
+	if q.completionHint != updated {
+		t.Fatal("late reply cleared the current hint")
+	}
+	if !q.updateCompletionHintLocked(&queryCompletionHint{InputPrefix: "set", CompletionText: "setup", Suffix: "up"}) {
+		t.Fatal("changed suffix did not request a repaint")
+	}
+	if !q.updateCompletionHintLocked(nil) || q.completionHint != nil {
+		t.Fatal("clearing a visible hint should request a repaint")
 	}
 }
 

@@ -250,19 +250,12 @@ func (a *App) ApplyQueryCompletionHint(ctx context.Context, queryID string, hint
 		}
 	}
 	if err := a.runOnUI("apply query completion hint", func() {
-		if ctx.Err() != nil || a.isDestroyed() {
+		if ctx.Err() != nil || a.isDestroyed() || queryID != a.querySession.query.QueryID {
 			return
 		}
-		if queryID != a.querySession.query.QueryID || !a.querySession.completionHintValidLocked(converted) {
-			if queryID == a.querySession.query.QueryID {
-				a.querySession.completionHint = nil
-				_ = a.window.Invalidate()
-			}
-			return
+		if a.querySession.updateCompletionHintLocked(converted) {
+			_ = a.window.Invalidate()
 		}
-		copy := *converted
-		a.querySession.completionHint = &copy
-		_ = a.window.Invalidate()
 	}); err != nil {
 		util.GetLogger().Warn(ctx, "dispatch query completion hint failed: "+diagnostic.ErrorKind(err))
 	}

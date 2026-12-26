@@ -323,7 +323,11 @@ func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
 	t.Cleanup(func() { GetPluginManager().AttachUI(previousSingletonUI) })
 
 	var saved []setting.ResultBinding
-	currentResultBindingsForTest = func() []setting.ResultBinding { return saved }
+	var bindingsRead bool
+	currentResultBindingsForTest = func() []setting.ResultBinding {
+		bindingsRead = true
+		return saved
+	}
 	t.Cleanup(func() { currentResultBindingsForTest = nil })
 	manager.applyResultBindings = func(_ context.Context, bindings []setting.ResultBinding) error {
 		saved = setting.CloneResultBindings(bindings)
@@ -344,6 +348,18 @@ func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
 
 	query := Query{Id: "q-shared", SessionId: "s-shared", Type: QueryTypeInput, RawQuery: "notes", Search: "notes"}
 	manager.resultStore.startQuery(ctx, query)
+	homepage := &queryHomepageSnapshot{}
+	layout := QueryLayout{WindowWidth: 640}
+	queryContext := BuildQueryContext(query, instance)
+	empty := QueryResponse{EmptyState: &QueryEmptyState{Title: "No notes"}}
+	got := manager.finalizePluginQueryResponse(ctx, instance, query, empty, layout, queryContext, 1, homepage)
+	if got.Layout.WindowWidth != layout.WindowWidth || got.Context != queryContext || got.EmptyState == nil || got.EmptyState.Title != "No notes" {
+		t.Fatal("empty response lost query metadata")
+	}
+	if bindingsRead || homepage.hashes != nil {
+		t.Fatal("empty response prepared result actions")
+	}
+
 	resp := QueryResponse{
 		Results: []QueryResult{
 			{
@@ -356,7 +372,7 @@ func TestSharedSystemActionHandlersResolveResultStore(t *testing.T) {
 			},
 		},
 	}
-	manager.finalizePluginQueryResponse(ctx, instance, query, resp, QueryLayout{}, QueryContext{}, 1)
+	manager.finalizePluginQueryResponse(ctx, instance, query, resp, layout, queryContext, 1, homepage)
 
 	if err := manager.ExecuteAction(ctx, query.SessionId, query.Id, "r-1", systemActionPinInQueryID); err != nil {
 		t.Fatalf("ExecuteAction pin: %v", err)

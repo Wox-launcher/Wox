@@ -62,7 +62,7 @@ func TestProcessWakeupsFollowSchedulerState(t *testing.T) {
 	require.Equal(t, []ProcessWakeup{schedule, refresh}, wakeups())
 	p.scheduled.Store(true)
 	require.Equal(t, []ProcessWakeup{refresh}, wakeups())
-	m.Widgets.attempts.Store("watch", widgetAttempt{running: true})
+	m.Widgets.attempts.Store("watch", widgetAttempt{inFlight: ctx})
 	require.Empty(t, wakeups())
 
 	// The Settings preview also refreshes foreground-only widgets while the homepage strip is disabled.

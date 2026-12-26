@@ -71,6 +71,15 @@ and idle expiry. Alarms keep their independent durable scheduler.
   or 5 seconds in the background. Desktop cards have 2 seconds. A stable
   per-owner offset spreads unrelated work. Recent queries can defer
   flexible work for 250 ms within that same window.
+- A clear shows cached homepage cards immediately. During the 250 ms after an
+  interactive query, defer automatic open requests and keep periodic work
+  subject to background grants. Leaving before the timer fires drops the open.
+  A normal open outside this window starts immediately.
+- When the last homepage view closes, an automatic batch can finish only if
+  every card has a positive refresh interval and background permission. Keep
+  its claims until the provider updates the cache or the retry deadline.
+  Cancel foreground batches and reject late replies even if the view reopens.
+  Revoking a grant or changing provider inputs invalidates both kinds of work.
 - Only one periodic batch per plugin can run. Admit up to two owners when
   hidden and one while visible. Busy slots can delay dispatch. Replan on
   completion, visibility, permission and layout changes, and system wake.
@@ -255,6 +264,14 @@ Query planning, fallback, result binding and UI smoke coverage continue to
 exercise the Manager entry point.
 
 ## Result processing
+
+An empty response still resolves the layout, query context and empty state.
+Only batches with rows prepare default actions. Each `Manager.Query` execution
+shares one lazy homepage membership snapshot across its initial plugin batches.
+The first eligible result loads it using the search context so a single plugin
+timing out cannot cancel the read for its peers. Keep this snapshot out of the
+result cache. Later action updates need current membership after a user adds
+or removes a homepage item.
 
 Result presentation is organized within the same package:
 

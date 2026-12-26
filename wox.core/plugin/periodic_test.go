@@ -167,7 +167,7 @@ func TestPeriodicAdmission(t *testing.T) {
 func TestPeriodicWidgetPolicyChanges(t *testing.T) {
 	m, settings, i := newDesktopWidgetTestHarness(t, nil)
 	now := time.Now().Truncate(time.Millisecond)
-	card := widget.Instance{Id: "home", PluginId: i.Metadata.Id, WidgetId: "ticker", Width: 6, UpdatedAt: now.Add(-30 * time.Second)}
+	card := widget.Instance{Id: "home", PluginId: i.Metadata.Id, WidgetId: "ticker", Width: 12, UpdatedAt: now.Add(-30 * time.Second)}
 	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{card}}))
 	require.Empty(t, m.periodicPlan(now, nil))
 	m.Widgets.visible = true
@@ -190,6 +190,39 @@ func TestPeriodicWidgetPolicyChanges(t *testing.T) {
 	require.Len(t, plan, 1)
 	require.Equal(t, retry, plan[0].window.Due)
 	require.Equal(t, retry, plan[0].window.Latest)
+
+	// A permitted request must keep its claim across a search, even when the
+	// periodic scheduler also finds the card overdue.
+	h := m.Widgets
+	h.attempts.Delete(card.Id)
+	h.visible = true
+	batches := h.claimRefreshes(true, false, widget.Open, nil, "", false, nil)
+	require.Len(t, batches, 1)
+	h.Observe(false, nil)
+	require.NoError(t, batches[0].parent.Err())
+	require.Empty(t, m.periodicPlan(time.Now(), nil))
+	require.Empty(t, h.claimRefreshes(true, false, widget.Interval, nil, "", false, nil))
+	require.NoError(t, h.Edit(func(l *widget.Layout) error {
+		l.Instances[0].Background = false
+		return nil
+	}))
+	require.ErrorIs(t, batches[0].parent.Err(), context.Canceled)
+
+	// A single provider request cannot keep a foreground-only sibling alive.
+	card.Width = 6
+	other := card
+	other.Id, other.Background = "visible", false
+	require.NoError(t, settings.HomepageWidgetLayout.Set(widget.Layout{Enabled: true, Instances: []widget.Instance{card, other}}))
+	h.visible = true
+	mixed := h.claimRefreshes(true, false, widget.Open, nil, "", false, nil)
+	require.Len(t, mixed, 1)
+	require.Len(t, mixed[0].jobs, 2)
+	h.Observe(false, nil)
+	require.ErrorIs(t, mixed[0].parent.Err(), context.Canceled)
+	reclaimed := h.claimRefreshes(true, false, widget.Interval, nil, "", false, nil)
+	require.Len(t, reclaimed, 1)
+	require.Len(t, reclaimed[0].jobs, 1)
+	require.Equal(t, card.Id, reclaimed[0].jobs[0].instance.Id)
 }
 
 // Home and desktop timers can be many seconds apart on restart. Inspection

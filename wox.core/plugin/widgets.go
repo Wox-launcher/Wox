@@ -74,7 +74,7 @@ type widgetAttempt struct {
 	pendingManual  bool
 	pendingResize  bool
 	manualInFlight bool
-	running        bool
+	inFlight       context.Context
 	next           time.Time
 	failures       int
 }
@@ -115,6 +115,9 @@ type Widgets struct {
 	revision             uint64
 	batchCtx             context.Context
 	cancelBatches        context.CancelFunc
+	visibleBatchCtx      context.Context
+	cancelVisibleBatches context.CancelFunc
+	pendingOpen          *time.Timer
 	desktopRevision      uint64
 	desktopBatchCtx      context.Context
 	cancelDesktopBatches context.CancelFunc
@@ -532,17 +535,26 @@ func (h *Widgets) EditDesktop(edit func(*widget.DesktopLayout) error) error {
 	return err
 }
 
-// invalidateRequestsLocked revokes previously claimed homepage work before a new layout or
-// visibility policy takes effect, leaving desktop requests and attempts untouched.
+// Layout and permission changes revoke even work that can run in the background.
 func (h *Widgets) invalidateRequestsLocked() {
 	if h.cancelBatches != nil {
 		h.cancelBatches()
 	}
 	h.batchCtx, h.cancelBatches = context.WithCancel(util.NewTraceContext())
 	h.revision++
+	h.cancelVisibleRequestsLocked()
+}
+
+// Leaving the homepage only revokes batches that require a visible surface.
+// Keep the other claims until their snapshots or failure deadlines are committed.
+func (h *Widgets) cancelVisibleRequestsLocked() {
+	if h.cancelVisibleBatches != nil {
+		h.cancelVisibleBatches()
+		h.visibleBatchCtx, h.cancelVisibleBatches = nil, nil
+	}
 	for _, c := range h.Layout().Instances {
-		if a, ok := h.attempts.Load(c.Id); ok {
-			a.running = false
+		if a, ok := h.attempts.Load(c.Id); ok && a.inFlight != nil && a.inFlight.Err() != nil {
+			a.inFlight = nil
 			// A visibility transition can interrupt an explicitly requested refresh.
 			a.pendingManual = a.pendingManual || a.manualInFlight
 			a.manualInFlight = false
@@ -560,7 +572,7 @@ func (h *Widgets) invalidateDesktopRequestsLocked() {
 	h.desktopRevision++
 	for _, c := range h.DesktopLayout().Instances {
 		if a, ok := h.attempts.Load(c.Id); ok {
-			a.running = false
+			a.inFlight = nil
 			a.pendingManual = a.pendingManual || a.manualInFlight
 			a.manualInFlight = false
 			h.attempts.Store(c.Id, a)
@@ -592,15 +604,47 @@ func (h *Widgets) Observe(visible bool, changed func()) {
 		defer h.manager.lifecycle.wakePeriodic()
 	}
 	opened := visible && !h.visible && h.previewChanged == nil
-	if !visible && h.visible && h.previewChanged == nil {
-		h.invalidateRequestsLocked()
+	if !visible && h.visible && h.previewChanged == nil && h.cancelVisibleBatches != nil {
+		h.cancelVisibleRequestsLocked()
 	}
 	h.visible = visible
 	h.changed = changed
+	if !visible && h.pendingOpen != nil {
+		h.pendingOpen.Stop()
+		h.pendingOpen = nil
+	}
+	if opened {
+		opened = !h.deferOpenAfterQueryLocked()
+	}
 	h.mu.Unlock()
 	if opened {
 		h.refreshSurface(widgetSurfaceHomepage, widget.Open, nil, "")
 	}
+}
+
+// A clear between keystrokes briefly exposes cached cards. Delay automatic open
+// work until the existing query quiet period ends, without delaying manual actions.
+func (h *Widgets) deferOpenAfterQueryLocked() bool {
+	lastQuery := time.UnixMilli(h.manager.lastInteractiveQuery.Load())
+	wait := time.Until(lastQuery.Add(queryQuietPeriod))
+	if wait <= 0 || wait > queryQuietPeriod {
+		return false
+	}
+
+	var timer *time.Timer
+	timer = time.AfterFunc(wait, func() {
+		h.mu.Lock()
+		if h.pendingOpen != timer {
+			h.mu.Unlock()
+			return
+		}
+		h.pendingOpen = nil
+		h.mu.Unlock()
+		h.refreshSurfaceFiltered(true, false, widget.Open, nil, "", true)
+		h.manager.lifecycle.wakePeriodic()
+	})
+	h.pendingOpen = timer
+	return true
 }
 
 // ObservePreview keeps pinned cards live while their Settings editor is visible,
@@ -611,8 +655,12 @@ func (h *Widgets) ObservePreview(changed func()) {
 		defer h.manager.lifecycle.wakePeriodic()
 	}
 	opened := changed != nil && h.previewChanged == nil && (!h.visible || !h.Layout().Enabled)
-	if changed == nil && h.previewChanged != nil && (!h.visible || !h.Layout().Enabled) {
-		h.invalidateRequestsLocked()
+	if changed == nil && h.previewChanged != nil {
+		if !h.Layout().Enabled {
+			h.invalidateRequestsLocked()
+		} else if !h.visible {
+			h.cancelVisibleRequestsLocked()
+		}
 	}
 	h.previewChanged = changed
 	h.mu.Unlock()
@@ -635,7 +683,7 @@ func (h *Widgets) notifyObserversLocked() func() {
 
 // Hidden widgets only run through the per-instance background grant.
 func (h *Widgets) refreshReasonLocked(reason widget.Reason) widget.Reason {
-	if !h.visible && h.previewChanged == nil {
+	if h.previewChanged == nil && (!h.visible || (reason == widget.Interval && h.pendingOpen != nil)) {
 		return widget.Background
 	}
 	return reason
@@ -680,7 +728,7 @@ func (h *Widgets) periodicCardsLocked(owner *Instance) map[*Instance][]periodicC
 		}
 		attempt, _ := h.attempts.Load(c.Id)
 		at, eligible := attempt.refreshDeadline(c, d.RefreshIntervalSeconds, reason)
-		if !eligible || attempt.running {
+		if !eligible || attempt.inFlight != nil {
 			return
 		}
 		if attempt.failures > 0 || c.UpdatedAt.IsZero() || attempt.pendingManual || attempt.pendingResize {
@@ -898,7 +946,7 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 			}
 			return
 		}
-		if attempt.running {
+		if attempt.inFlight != nil {
 			if manual {
 				attempt.pendingManual = true
 				h.attempts.Store(c.Id, attempt)
@@ -924,16 +972,15 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 				slot = deadline
 			}
 		}
-		attempt.manualInFlight = manual || attempt.pendingManual
-		attempt.pendingManual = false
-		attempt.pendingResize = false
-		attempt.running = true
-		h.attempts.Store(c.Id, attempt)
 		key := widgetBatchKey{inst: inst, surface: surface, reason: jobReason}
 		groups[key] = append(groups[key], widgetJob{instance: c, declaration: d, surface: surface, revision: rev, slot: slot})
 	}
 
 	if includeHome {
+		// A fired timer can race with another clear after releasing the observer lock.
+		if visibleOnly && reason == widget.Open && h.pendingOpen != nil {
+			return nil
+		}
 		l := h.Layout()
 		if (l.Enabled || h.previewChanged != nil) && len(l.Instances) > 0 && (!visibleOnly || h.visible || h.previewChanged != nil) {
 			homeReason := h.refreshReasonLocked(reason)
@@ -968,6 +1015,22 @@ func (h *Widgets) claimRefreshes(includeHome, includeDesktop bool, reason widget
 		parent := h.batchCtx
 		if key.surface == widgetSurfaceDesktop {
 			parent = h.desktopBatchCtx
+		} else if immediate || slices.ContainsFunc(jobs, func(j widgetJob) bool {
+			return !j.instance.Background || j.declaration.RefreshIntervalSeconds == 0
+		}) {
+			// A single provider call cannot outlive the strictest grant in the batch.
+			if h.visibleBatchCtx == nil {
+				h.visibleBatchCtx, h.cancelVisibleBatches = context.WithCancel(h.batchCtx)
+			}
+			parent = h.visibleBatchCtx
+		}
+		for _, job := range jobs {
+			attempt, _ := h.attempts.Load(job.instance.Id)
+			attempt.manualInFlight = manual || attempt.pendingManual
+			attempt.pendingManual = false
+			attempt.pendingResize = false
+			attempt.inFlight = parent
+			h.attempts.Store(job.instance.Id, attempt)
 		}
 		refreshes = append(refreshes, widgetRefresh{parent: parent, key: key, jobs: jobs})
 	}
@@ -1186,7 +1249,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 	if surface == widgetSurfaceDesktop {
 		expectedRev = h.desktopRevision
 	}
-	if jobs[0].revision != expectedRev {
+	if jobs[0].revision != expectedRev || parent.Err() != nil {
 		h.mu.Unlock()
 		return
 	}
@@ -1206,7 +1269,7 @@ func (h *Widgets) refreshGroup(parent context.Context, i *Instance, surface widg
 	now := time.Now()
 	for _, j := range jobs {
 		attempt, _ := h.attempts.Load(j.instance.Id)
-		attempt.running = false
+		attempt.inFlight = nil
 		attempt.manualInFlight = false
 		if attempt.pendingManual {
 			repeatManual = append(repeatManual, j.instance.Id)

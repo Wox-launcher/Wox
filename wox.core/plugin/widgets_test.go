@@ -282,8 +282,16 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 			return widget.GetWidgetSnapshotsOption{}
 		}
 	}
+	// A transient clear must not claim either foreground card. A stable
+	// reopen still needs to refresh both without another observer event.
+	manager.lastInteractiveQuery.Store(time.Now().UnixMilli())
+	service.Observe(true, nil)
+	require.Zero(t, service.attempts.Len())
+	require.Empty(t, manager.periodicPlan(time.Now(), nil))
+	service.Observe(false, nil)
 	service.Observe(true, nil)
 	o := receive()
+	manager.lastInteractiveQuery.Store(0)
 	require.Equal(t, widget.Open, o.Reason)
 	require.Len(t, o.Instances, 2)
 	require.Equal(t, "two", o.Instances[1].Settings["sensor"])
@@ -312,7 +320,7 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 			service.mu.Lock()
 			defer service.mu.Unlock()
 			a, ok := service.attempts.Load(id)
-			return ok && !a.running
+			return ok && a.inFlight == nil
 		}, time.Second, time.Millisecond)
 	}
 	p.replies <- result
@@ -344,6 +352,10 @@ func TestWidgetsRefreshAndPersist(t *testing.T) {
 	require.Equal(t, widget.Background, o.Reason)
 	require.Len(t, o.Instances, 1)
 	require.Equal(t, "one", o.Instances[0].InstanceId)
+	service.Observe(true, nil)
+	service.Observe(false, nil)
+	service.Refresh(widget.Interval, "one")
+	require.Empty(t, p.requests)
 	p.replies <- widget.GetWidgetSnapshotsResult{}
 	require.Eventually(t, func() bool { return service.Failed("one") }, 2*time.Second, time.Millisecond)
 	require.Equal(t, "one", service.Layout().Instances[0].Snapshot.Stats[0].Value)
@@ -445,7 +457,7 @@ func TestWidgetRefreshPluginVisibleAndSiblingActions(t *testing.T) {
 			service.mu.Lock()
 			defer service.mu.Unlock()
 			a, ok := service.attempts.Load(id)
-			return ok && !a.running
+			return ok && a.inFlight == nil
 		}, time.Second, time.Millisecond)
 	}
 	reply := widget.GetWidgetSnapshotsResult{
@@ -565,7 +577,7 @@ func TestWidgetResizeRefreshesWithUpdatedWidth(t *testing.T) {
 			service.mu.Lock()
 			defer service.mu.Unlock()
 			for _, id := range ids {
-				if a, ok := service.attempts.Load(id); ok && a.running {
+				if a, ok := service.attempts.Load(id); ok && a.inFlight != nil {
 					return false
 				}
 			}

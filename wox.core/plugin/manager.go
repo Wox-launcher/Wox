@@ -352,7 +352,7 @@ func (m *Manager) mergeQueryLayouts(metadataLayout QueryLayout, responseLayout Q
 	return merged
 }
 
-func (m *Manager) queryForPlugin(ctx context.Context, pluginInstance *Instance, query Query) (response QueryResponse, recovered bool) {
+func (m *Manager) queryForPlugin(ctx context.Context, pluginInstance *Instance, query Query, homepage *queryHomepageSnapshot) (response QueryResponse, recovered bool) {
 	query = m.applyScopeForPlugin(query, pluginInstance)
 	query.ContextData = query.contextDataForPlugin(pluginInstance.Metadata.Id)
 	pluginLabel := queryDiagnosticPluginLabel(pluginInstance)
@@ -435,7 +435,7 @@ func (m *Manager) queryForPlugin(ctx context.Context, pluginInstance *Instance, 
 
 	finalizeStart := util.GetSystemTimestamp()
 	finalizeTimingStart := time.Now()
-	response = m.finalizePluginQueryResponse(ctx, pluginInstance, input.query, response, input.metadataLayout, input.queryContext, pluginQueryCost)
+	response = m.finalizePluginQueryResponse(ctx, pluginInstance, input.query, response, input.metadataLayout, input.queryContext, pluginQueryCost, homepage)
 	if tracker := timetracking.New("query_for_plugin_finish"); tracker.Enabled() {
 		tracker.SetRawString("queryId", query.Id)
 		tracker.SetRawString("plugin", pluginLabel)
@@ -589,7 +589,7 @@ func (m *Manager) executePluginQuery(ctx context.Context, pluginInstance *Instan
 	return response, pluginQueryCost, false
 }
 
-func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstance *Instance, query Query, response QueryResponse, metadataLayout QueryLayout, queryContext QueryContext, pluginQueryCost int64) QueryResponse {
+func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstance *Instance, query Query, response QueryResponse, metadataLayout QueryLayout, queryContext QueryContext, pluginQueryCost int64, homepage *queryHomepageSnapshot) QueryResponse {
 	pluginLabel := queryDiagnosticPluginLabel(pluginInstance)
 	finalizeStart := util.GetSystemTimestamp()
 	finalizeTimingStart := time.Now()
@@ -616,9 +616,14 @@ func (m *Manager) finalizePluginQueryResponse(ctx context.Context, pluginInstanc
 	var maxResultId string
 	var resultsAggregate timetracking.ResultsPolishAggregate
 	collectResultTiming := util.IsDev()
-	openPluginSettingActionStart := time.Now()
-	defaultActionBatch := m.newDefaultActionBatchContext(ctx, pluginInstance, query)
-	openPluginSettingActionUs := time.Since(openPluginSettingActionStart).Microseconds()
+	// Empty replies still carry layout, context and empty-state metadata.
+	var defaultActionBatch defaultActionBatchContext
+	var openPluginSettingActionUs int64
+	if len(response.Results) > 0 {
+		openPluginSettingActionStart := time.Now()
+		defaultActionBatch = m.newDefaultActionBatchContext(ctx, pluginInstance, query, homepage)
+		openPluginSettingActionUs = time.Since(openPluginSettingActionStart).Microseconds()
+	}
 	// Default and plugin actions often repeat the same icons across every result.
 	actionIconCache := make(map[common.WoxImage]common.WoxImage)
 	resultIconCache := make(map[common.WoxImage]common.WoxImage)
@@ -767,6 +772,23 @@ func (m *Manager) GetResultForFailedQuery(ctx context.Context, pluginMetadata Me
 	}
 }
 
+// queryHomepageSnapshot belongs to one execution. Only a result eligible for
+// homepage actions needs the snapshot, and all initial batches share that read.
+type queryHomepageSnapshot struct {
+	once   sync.Once
+	hashes *util.HashMap[string, struct{}]
+}
+
+// Use the search lifetime so one plugin's timeout cannot cancel the shared read.
+func (s *queryHomepageSnapshot) contains(ctx context.Context, hash string) bool {
+	s.once.Do(func() {
+		if database.GetDB() != nil {
+			s.hashes, _ = setting.GetSettingManager().GetHomepageVisibleHashes(QuerySessionContext(ctx))
+		}
+	})
+	return s.hashes != nil && s.hashes.Exist(hash)
+}
+
 type defaultActionBatchContext struct {
 	openPluginSettingAction  QueryResultAction
 	pinAction                QueryResultAction
@@ -778,7 +800,7 @@ type defaultActionBatchContext struct {
 	addQueryAliasAction      QueryResultAction
 	supportsBindings         bool
 	bindings                 []setting.ResultBinding
-	homepageHashes           map[string]struct{}
+	homepage                 *queryHomepageSnapshot
 	setHotkeyAction          QueryResultAction
 	setAliasAction           QueryResultAction
 	emptyHotkeyForm          definition.PluginSettingDefinitions
@@ -940,9 +962,10 @@ func (m *Manager) translateSingleResultAction(ctx context.Context, pluginInstanc
 	}
 }
 
-func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstance *Instance, query Query) defaultActionBatchContext {
+func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstance *Instance, query Query, homepage *queryHomepageSnapshot) defaultActionBatchContext {
 	m.ensureSystemActionHandlers()
 	batch := defaultActionBatchContext{
+		homepage:                homepage,
 		openPluginSettingAction: m.newOpenPluginSettingAction(ctx, pluginInstance),
 		pinAction: QueryResultAction{
 			Id:                     systemActionPinInQueryID,
@@ -976,11 +999,6 @@ func (m *Manager) newDefaultActionBatchContext(ctx context.Context, pluginInstan
 	if pluginInstance.canRestoreQueryResult() {
 		batch.supportsBindings = true
 		batch.bindings = currentResultBindings()
-		if database.GetDB() != nil {
-			if hashes, err := setting.GetSettingManager().GetHomepageVisibleHashes(ctx); err == nil {
-				batch.homepageHashes = hashes
-			}
-		}
 		batch.emptyHotkeyForm = newResultHotkeyForm("")
 		batch.emptyAliasForm = newResultAliasForm("")
 		batch.addToHomepageAction = QueryResultAction{
@@ -1038,7 +1056,8 @@ func (m *Manager) getDefaultActions(ctx context.Context, pluginInstance *Instanc
 }
 
 func (m *Manager) getDefaultActionsWithOpenPluginSettingAction(ctx context.Context, pluginInstance *Instance, query Query, result QueryResult, sourceHash string, openPluginSettingAction QueryResultAction) (defaultActions []QueryResultAction) {
-	batch := m.newDefaultActionBatchContext(ctx, pluginInstance, query)
+	// An incremental update can follow a homepage edit after the original search.
+	batch := m.newDefaultActionBatchContext(ctx, pluginInstance, query, &queryHomepageSnapshot{})
 	batch.openPluginSettingAction = openPluginSettingAction
 	return m.getDefaultActionsWithBatchContext(ctx, pluginInstance, query, result, sourceHash, batch)
 }
@@ -1079,7 +1098,7 @@ func (m *Manager) getDefaultActionsWithBatchContext(ctx context.Context, pluginI
 	if canShowOnHomepage(pluginInstance, result) {
 		bindingHash := m.resultBindingHash(ctx, pluginInstance, query, result, sourceHash)
 		if bindingHash != "" {
-			if _, onHomepage := batch.homepageHashes[bindingHash]; onHomepage {
+			if batch.homepage.contains(ctx, bindingHash) {
 				defaultActions = append(defaultActions, batch.removeFromHomepageAction)
 			} else {
 				defaultActions = append(defaultActions, batch.addToHomepageAction)
@@ -1837,8 +1856,11 @@ func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 
 	jobs, immediateCount, debouncedCount := m.buildQueryPlan(ctx, query)
 	firstFlushDeadlineMs := m.queryScheduler.getQueryFirstFlushDeadlineMs(jobs, util.GetSystemTimestamp()-queryStart)
+	homepage := &queryHomepageSnapshot{}
 	execution := m.queryScheduler.start(ctx, query, jobs, firstFlushDeadlineMs, queryExecutionCallbacks{
-		queryPlugin:    m.queryForPlugin,
+		queryPlugin: func(ctx context.Context, instance *Instance, query Query) (QueryResponse, bool) {
+			return m.queryForPlugin(ctx, instance, query, homepage)
+		},
 		restoreAliases: m.restoreResultAliases,
 		timeoutPlugin: func(ctx context.Context, instance *Instance, query Query) QueryResponse {
 			if results, ok := m.resultStore.getQuery(query.SessionId, query.Id); ok {

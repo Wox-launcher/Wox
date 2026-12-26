@@ -8,6 +8,13 @@ If all three matching macOS surfaces are busy before encoding starts, the worker
 
 Each macOS window reuses at most 64 shaped Core Text lines of up to 128 UTF-16 code units each. The resolved font, exact text and foreground RGBA must match. The draw context still supplies positioning, clipping and scale. Explicit hide and AppKit hide on focus loss clear these lines, pending frames and the spare Go display list.
 
+On macOS a large rounded background can occupy the renderer while the next
+result frame waits. For opaque fills, use a rectangular center and draw the
+original Quartz path in two edge strips. For borders, draw the path in four
+disjoint strips. Use the unsplit path for fractional device edges, fractional
+stroke widths in pixels, nonintegral scales, transforms, clips, damage and
+composites. See the [input and submission measurements](../../../../performance/2026-12-26-macos-input-submission.md).
+
 When the first command fills the entire transparent frame, all three native encoders can use its color for the native clear and skip the redundant blend. This requires an untransformed, square-cornered fill covering whole device pixels. The clear still follows the surface's effective damage clip. The original display list and command indices remain intact for overlays and composite groups.
 
 Windows keeps the original blend for partial Direct2D redraws. Linux also keeps it for translucent fills on forced-opaque windows. The launcher records the WebView boundary after the toolbar so a page without floating UI needs no overlay draw.

@@ -7,6 +7,10 @@ The numbers describe particular workloads. The [UI smoke baselines](../test/smok
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-26 | [macOS input to first result frame](2026-12-26-macos-input-submission.md) | Time native submission separately from UI polling. Skip unchanged completion redraws and reduce the time large rounded paths hold the renderer. |
+| 2026-12-26 | [Repeated WASM starts on homepage return](2026-12-26-macos-widget-reentry.md) | A canceled refresh left the same cards overdue. Keep fully authorized batches alive and defer automatic opens during rapid input. |
+| 2026-12-26 | [macOS search response and homepage actions](2026-12-26-macos-search-actions.md) | Skip empty action batches and share homepage membership per execution. Continuous input used less CPU and allocated less. The homepage return workload also exposed repeated WASM starts. |
+| 2026-12-26 | [macOS built-in query audit](2026-12-26-macos-builtin-queries.md) | Compare live result appearances with per-job timings. File Search frequently finished last. Measure the cost of preparing actions and reading homepage hashes for empty jobs before changing plugin routing. |
 | 2026-12-26 | [macOS repeated searches and text input](2026-12-26-macos-search-input.md) | Time native typing separately from clearing and expanding results. Skip pre-focus candidate coordinate refreshes and run small backdrop convolutions without tiling. |
 | 2026-12-26 | [macOS activation and keyboard focus](2026-12-26-macos-launcher-focus.md) | Make the nonactivating launcher panel key before requesting normal app activation. This lets workspace observers recognize Wox and avoids a delayed input context update on the wake path. |
 | 2026-12-26 | [macOS launcher wake and first edit](2026-12-26-macos-wake-frames.md) | Reset counters before show. The initial submission succeeded. Later edits could find all three surfaces busy. Retry the unencoded list briefly and let newer updates supersede it. |

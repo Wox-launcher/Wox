@@ -145,3 +145,6 @@ Native numeric keys do not exercise a full Chinese input method candidate sessio
 **Next check** — Measure time from the first useful result to the last plugin completion for each
 query, including result reordering. This would show whether earlier delivery can improve response
 without making selections jump. Keep a separate same-height typing test for the first append tail.
+
+The [built-in plugin audit](2026-12-26-macos-builtin-queries.md) measured the empty tail,
+separated smoke fixtures from production plugins and traced shared work on zero-row replies.

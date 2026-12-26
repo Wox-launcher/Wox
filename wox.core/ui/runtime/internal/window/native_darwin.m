@@ -5138,6 +5138,48 @@ int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t 
   return overlay > overlay_target ? max_surfaces + 1 : MAX(background, overlay);
 }
 
+// Quartz rasterizes a rounded path across its bounding box, even for a thin border.
+// Keep the original curves at the edges and avoid holding the renderer for the
+// entire interior while the next frame is waiting to resize the window.
+static void draw_darwin_rounded_path(WoxDarwinRenderer *renderer, CGPathRef path, CGRect bounds, CGFloat radius, CGFloat stroke, uint8_t alpha) {
+  CGContextRef context = renderer->context;
+  CGPathDrawingMode mode = stroke > 0 ? kCGPathStroke : kCGPathFill;
+  CGFloat band = ceil(radius + stroke) + 1;
+  CGFloat width = bounds.size.width, height = bounds.size.height;
+  // Extra clips only pay off for large shapes with a substantial straight section.
+  // Preserve Quartz's original antialiasing for masks, transforms and fractional
+  // pixels. Splitting these can change coverage at the seams or at a clip edge.
+  CGFloat scale = renderer->scale;
+  CGRect pixels = CGRectMake(bounds.origin.x * scale, bounds.origin.y * scale, width * scale, height * scale);
+  if (width < 256 || height < 128 || fmin(width, height) < 4 * band || (stroke == 0 && alpha != 255) ||
+      renderer->clip_active || renderer->damage_clip_active || renderer->transform_active || renderer->composite != NULL ||
+      trunc(scale) != scale || trunc(stroke * scale) != stroke * scale || !CGRectEqualToRect(pixels, CGRectIntegral(pixels))) {
+    CGContextAddPath(context, path);
+    CGContextDrawPath(context, mode);
+    return;
+  }
+
+  CGRect middle = CGRectInset(bounds, 0, band);
+  CGRect edges[] = {
+      CGRectMake(bounds.origin.x, bounds.origin.y, width, band),
+      CGRectMake(bounds.origin.x, CGRectGetMaxY(middle), width, band),
+      CGRectMake(bounds.origin.x, middle.origin.y, band, middle.size.height),
+      CGRectMake(CGRectGetMaxX(bounds) - band, middle.origin.y, band, middle.size.height),
+  };
+  if (mode == kCGPathFill) {
+    CGContextFillRect(context, middle);
+  }
+  // A combined clip still makes Quartz rasterize the full bounding box.
+  int edge_count = mode == kCGPathFill ? 2 : 4;
+  for (int i = 0; i < edge_count; i++) {
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, edges[i]);
+    CGContextAddPath(context, path);
+    CGContextDrawPath(context, mode);
+    CGContextRestoreGState(context);
+  }
+}
+
 int32_t wox_darwin_window_fill_rounded_rect(WoxDarwinWindow *window, float x, float y, float width, float height, float radius, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open) {
     return -1;
@@ -5149,10 +5191,10 @@ int32_t wox_darwin_window_fill_rounded_rect(WoxDarwinWindow *window, float x, fl
   WoxDarwinRenderer *renderer = window->active_renderer;
   if (!darwin_transform_drawable(renderer)) return 0;
   CGFloat clamped_radius = fmaxf(0.0f, fminf(radius, fminf(width, height) / 2.0f));
-  CGPathRef path = CGPathCreateWithRoundedRect(CGRectMake(x, y, width, height), clamped_radius, clamped_radius, NULL);
+  CGRect bounds = CGRectMake(x, y, width, height);
+  CGPathRef path = CGPathCreateWithRoundedRect(bounds, clamped_radius, clamped_radius, NULL);
   CGContextSetRGBFillColor(renderer->context, red / 255.0, green / 255.0, blue / 255.0, alpha / 255.0);
-  CGContextAddPath(renderer->context, path);
-  CGContextFillPath(renderer->context);
+  draw_darwin_rounded_path(renderer, path, bounds, clamped_radius, 0, alpha);
   CGPathRelease(path);
   return 0;
 }
@@ -5227,13 +5269,13 @@ int32_t wox_darwin_window_stroke_rounded_rect(WoxDarwinWindow *window, float x, 
   if (width <= stroke_width || height <= stroke_width) {
     return 0;
   }
-  CGRect stroke_rect = CGRectInset(CGRectMake(x, y, width, height), inset, inset);
+  CGRect bounds = CGRectMake(x, y, width, height);
+  CGRect stroke_rect = CGRectInset(bounds, inset, inset);
   CGFloat stroke_radius = fmaxf(0.0f, fminf(radius - inset, fminf(stroke_rect.size.width, stroke_rect.size.height) / 2.0f));
   CGPathRef path = CGPathCreateWithRoundedRect(stroke_rect, stroke_radius, stroke_radius, NULL);
   CGContextSetRGBStrokeColor(renderer->context, red / 255.0, green / 255.0, blue / 255.0, alpha / 255.0);
   CGContextSetLineWidth(renderer->context, stroke_width);
-  CGContextAddPath(renderer->context, path);
-  CGContextStrokePath(renderer->context);
+  draw_darwin_rounded_path(renderer, path, bounds, stroke_radius, stroke_width, alpha);
   CGPathRelease(path);
   return 0;
 }

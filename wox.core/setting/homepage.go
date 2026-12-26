@@ -190,15 +190,15 @@ func (m *HomepageManager) GetHomepageItems(ctx context.Context, limit int) ([]Ho
 }
 
 // GetHomepageVisibleHashes returns the set of hashes currently eligible to appear on the homepage.
-func (m *HomepageManager) GetHomepageVisibleHashes(ctx context.Context) (map[string]struct{}, error) {
+func (m *HomepageManager) GetHomepageVisibleHashes(ctx context.Context) (*util.HashMap[string, struct{}], error) {
 	var hashes []string
 	if err := m.db.WithContext(ctx).Model(&database.HomepageRecord{}).Where("use_count >= ?", HomepageMinUseCount).Pluck("hash", &hashes).Error; err != nil {
 		return nil, fmt.Errorf("failed to query visible homepage hashes: %w", err)
 	}
-	visible := make(map[string]struct{}, len(hashes))
+	visible := util.NewHashMap[string, struct{}]()
 	for _, hash := range hashes {
 		if hash != "" {
-			visible[hash] = struct{}{}
+			visible.Store(hash, struct{}{})
 		}
 	}
 	return visible, nil
