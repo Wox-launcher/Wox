@@ -267,7 +267,7 @@ func resolveAppIdentityForPlatform(ctx context.Context, info appInfo) string {
 func (a *WindowsRetriever) parseShortcut(ctx context.Context, appPath string) (appInfo, error) {
 	targetPath, resolveErr := a.resolveShortcutWithAPI(ctx, appPath)
 	if resolveErr != nil {
-		return appInfo{}, fmt.Errorf("failed to resolve shortcut %s: %v", appPath, resolveErr)
+		return appInfo{}, fmt.Errorf("failed to resolve shortcut %s: %w", appPath, resolveErr)
 	}
 
 	icon := appIcon
@@ -412,7 +412,7 @@ func (a *WindowsRetriever) resolveShortcutWithAPI(ctx context.Context, shortcutP
 		return "", fmt.Errorf("failed to resolve shortcut: %w", nativeErr)
 	}
 	if strings.TrimSpace(targetPath) == "" {
-		return "", fmt.Errorf("failed to resolve shortcut: empty target path")
+		return "", fmt.Errorf("%w: empty shortcut target path", errSkipAppIndexing)
 	}
 	return targetPath, nil
 }

@@ -93,6 +93,10 @@ plugin=Fixture()`, &PythonHost{}},
 			require.NoError(t, err)
 			var pids []int
 			for _, m := range members {
+				if m.ProcessID == int(response.Output.Helper) {
+					require.Equal(t, w.ProcessID(), m.ParentProcessID)
+					require.True(t, strings.EqualFold(filepath.Base(exe), m.Name), "helper image: %s", m.Name)
+				}
 				// CREATE_NO_WINDOW spawns a headless conhost.exe inside the job for the host interpreter.
 				if strings.EqualFold(m.Name, "conhost.exe") {
 					continue
@@ -111,4 +115,13 @@ plugin=Fixture()`, &PythonHost{}},
 			require.EqualValues(t, windows.WAIT_TIMEOUT, state)
 		})
 	}
+}
+
+// Simulate a PID from a stale job snapshot now belonging to another process.
+func TestJobMemberRejectsUnrelatedProcess(t *testing.T) {
+	job, err := windows.CreateJobObject(nil, nil)
+	require.NoError(t, err)
+	defer windows.CloseHandle(job)
+	_, ok := jobMember(job, uint32(os.Getpid()))
+	require.False(t, ok)
 }

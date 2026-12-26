@@ -5,9 +5,68 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"wox/common"
 	"wox/util"
 )
+
+type notifyingExtraAppsRetriever struct {
+	Retriever
+	changes chan<- struct{}
+	scans   int
+	stopped bool
+}
+
+func (r *notifyingExtraAppsRetriever) WatchExtraApps(ctx context.Context, changed chan<- struct{}) error {
+	r.changes = changed
+	<-ctx.Done()
+	r.stopped = true
+	return nil
+}
+
+func (r *notifyingExtraAppsRetriever) ListExtraApps(context.Context, map[string]appInfo) ([]appInfo, error) {
+	r.scans++
+	return nil, nil
+}
+
+// TestExtraAppsRefresh checks the actual timer deadlines without waiting ten
+// minutes or relying on a directory feed to drive the virtual index.
+func TestExtraAppsRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r := &notifyingExtraAppsRetriever{}
+		a := &ApplicationPlugin{api: newRecordingAppAPI(), retriever: r}
+		go a.runAppChangeLoop(ctx, nil, nil, nil, nil)
+		synctest.Wait()
+
+		check := func(after time.Duration, want int) {
+			t.Helper()
+			time.Sleep(after)
+			synctest.Wait()
+			if r.scans != want {
+				t.Fatalf("after %v: got %d scans, want %d", after, r.scans, want)
+			}
+		}
+		check(9*time.Minute, 0)
+		r.changes <- struct{}{}
+		check(time.Second, 0)
+		r.changes <- struct{}{}
+		check(2*time.Second, 1)
+		check(10*time.Minute-time.Second, 1)
+		check(time.Second, 2)
+		check(10*time.Minute, 3)
+		r.changes <- struct{}{}
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if !r.stopped {
+			t.Fatal("watcher survived cancellation")
+		}
+		check(10*time.Minute, 3)
+	})
+}
 
 type preparingExtraAppsRetriever struct {
 	Retriever

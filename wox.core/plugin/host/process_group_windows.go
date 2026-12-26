@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"unsafe"
 	"wox/util/processmemory"
@@ -11,7 +12,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var resumeHostProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
+var (
+	resumeHostProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
+	isProcessInJob    = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+)
 
 // startHostGroup assigns the suspended interpreter before it can spawn any children.
 // Each job has its own non-inheritable handle, so closing one stops only that plugin.
@@ -84,21 +88,49 @@ func jobMembers(job windows.Handle) ([]processmemory.DescendantProcess, error) {
 		if int(count) > len(ids) {
 			continue
 		}
-		children, err := processmemory.ListProcesses()
-		if err != nil {
-			return nil, err
-		}
-		names := map[int]processmemory.DescendantProcess{}
-		for _, child := range children {
-			names[child.ProcessID] = child
-		}
 		members := make([]processmemory.DescendantProcess, 0, count)
 		for _, id := range ids[:count] {
-			child := names[int(id)]
-			child.ProcessID = int(id)
-			members = append(members, child)
+			if member, ok := jobMember(job, uint32(id)); ok {
+				members = append(members, member)
+			}
 		}
 		return members, nil
 	}
 	return nil, fmt.Errorf("job membership exceeds supported snapshot size")
+}
+
+// Resolve only the job's PIDs. A system-wide process snapshot on every watchdog
+// tick made sampling a single idle interpreter scale with the entire desktop.
+func jobMember(job windows.Handle, pid uint32) (processmemory.DescendantProcess, bool) {
+	member := processmemory.DescendantProcess{ProcessID: int(pid)}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		// Keep inaccessible members in the snapshot, but drop exited processes.
+		return member, err == windows.ERROR_ACCESS_DENIED
+	}
+	defer windows.CloseHandle(process)
+
+	// A short-lived helper's PID may have been recycled since the job query.
+	var inJob int32
+	ok, _, _ := isProcessInJob.Call(uintptr(process), uintptr(job), uintptr(unsafe.Pointer(&inJob)))
+	if ok == 0 || inJob == 0 {
+		return member, false
+	}
+
+	var info windows.PROCESS_BASIC_INFORMATION
+	if windows.NtQueryInformationProcess(process, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) == nil {
+		member.ParentProcessID = int(info.InheritedFromUniqueProcessId)
+	}
+	for _, capacity := range []int{windows.MAX_PATH, 32768} {
+		path := make([]uint16, capacity)
+		size := uint32(len(path))
+		err := windows.QueryFullProcessImageName(process, 0, &path[0], &size)
+		if err == nil {
+			member.Name = filepath.Base(windows.UTF16ToString(path[:size]))
+		}
+		if err != windows.ERROR_INSUFFICIENT_BUFFER {
+			break
+		}
+	}
+	return member, true
 }

@@ -10,6 +10,10 @@ Open New Window is always shown, including for MRU results. Support is resolved 
 
 Keep application policies in this package. The Shell package exposes only generic launch metadata and execution capabilities.
 
+Windows indexes virtual `shell:AppsFolder` entries during discovery. A message-only window subscribes to changes in that namespace. The first notification starts a three-second window that collects related events before the app watcher reconciles the snapshot. The same watcher refreshes after ten minutes without a scan, including when Shell registration fails or the directory feed is unavailable. Reindexing and plugin unload stop the listener before replacing the index. Ordinary directory monitoring runs on its own schedule.
+
+Initial indexing and later directory checks share in-memory parse failures by file fingerprint. Shortcuts with an empty filesystem target stay skipped until the file changes or the user explicitly rebuilds the index. For ordinary read errors the change loop retries after one second and then two seconds, leaving the loop free to handle other changes while waiting. After three failed attempts the next scan can try again after two minutes. The watcher uses one retry timer across paths and publishes recovered entries through the usual change handler.
+
 Windows shortcuts resolve their own Shell artwork before falling back to the executable. The index keeps the full-size resolved PNG separately from the preprocessed list icon, so Launchpad rendering and icon classification preserve custom resource indices. Cache freshness tracks both the shortcut and its icon resource; a missing resolved PNG also forces reparsing. Native file, file-type and Shell namespace icon caches share a rendering version, and changes to indexed artwork also require an app-cache version bump.
 
 Apps prepare list icons in the plugin's image cache during indexing, allowing query results to reuse the final image. The index also stores the original icon reference so it can recover after the plugin cache is cleared; older indexes are upgraded as entries are reused.

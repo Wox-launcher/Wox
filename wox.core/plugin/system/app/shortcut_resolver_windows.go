@@ -84,7 +84,9 @@ func resolveShortcutTargetUncached(ctx context.Context, shortcutPath string) (st
 		return "", err
 	}
 	if strings.TrimSpace(target) == "" {
-		return "", fmt.Errorf("shortcut target is empty")
+		// Shell namespace links can legitimately have no filesystem target.
+		// Revisit them when the shortcut changes instead of retrying each scan.
+		return "", fmt.Errorf("%w: shortcut target is empty", errSkipAppIndexing)
 	}
 	recordShortcutResolution(ctx, "native", shortcutPath)
 	return filepath.Clean(target), nil

@@ -35,6 +35,12 @@ type extraAppLister interface {
 	ListExtraApps(ctx context.Context, existingByPath map[string]appInfo) ([]appInfo, error)
 }
 
+// extraAppWatcher signals virtual app changes until cancellation. Only the
+// index owner reads the resulting snapshots and applies them.
+type extraAppWatcher interface {
+	WatchExtraApps(ctx context.Context, changed chan<- struct{}) error
+}
+
 // appModifiedUnixRetriever includes platform-specific metadata sources in cache freshness.
 type appModifiedUnixRetriever interface {
 	GetAppModifiedUnix(appPath string, fileInfo os.FileInfo) int64

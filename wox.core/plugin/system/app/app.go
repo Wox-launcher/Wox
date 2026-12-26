@@ -41,6 +41,7 @@ var appIcon = icons.Get(icons.PluginApp)
 var (
 	errSkipAppIndexing          = errors.New("skip app indexing")
 	errSkipAppIndexingTransient = errors.New("temporarily skip app indexing")
+	errCachedAppFailure         = errors.New("unchanged app parse failure")
 )
 
 var checkPendingPlatformIcon = hasPendingPlatformIcon
@@ -162,13 +163,15 @@ const (
 	appFallbackReconcileInterval     = 30 * time.Second
 	appPartialWatchReconcileInterval = 2 * time.Minute
 	appFullWatchReconcileInterval    = 10 * time.Minute
-	appExtraAppsReconcileInterval    = 15 * time.Second
+	appExtraAppsReconcileInterval    = 10 * time.Minute
 	appTransientUnparsableTTL        = 2 * time.Minute
 )
 
 type unparsableAppEntry struct {
 	fingerprint appFileFingerprint
 	expiresAt   time.Time // zero means permanent until fingerprint changes
+	retryPath   string    // only set while a delayed attempt is outstanding
+	attempts    int
 }
 
 type appUpsertOutcome uint8
@@ -345,11 +348,7 @@ type ApplicationPlugin struct {
 	trackedResults     *util.HashMap[string, trackedAppResult] // resultId -> trackedAppResult
 	latestTrackedQuery *util.HashMap[string, string]           // sessionID -> latest queryID
 
-	// unparsableApps remembers paths whose ParseAppInfo failed, keyed by path cache key
-	// with the file fingerprint seen at failure. Shell-namespace shortcuts such as "Run.lnk"
-	// never resolve to a file, so without this the change-feed reconciliation would
-	// retry them (with backoff sleeps) on every cycle. The entry is dropped once the
-	// file fingerprint changes so a repaired or upgraded file is parsed again.
+	// Full indexing and the change loop share failures for the same file version.
 	unparsableApps *util.HashMap[string, unparsableAppEntry]
 }
 
@@ -1168,6 +1167,9 @@ func (a *ApplicationPlugin) rebuildAppIndex(ctx context.Context, clearCache bool
 		// rebuild does not need to invalidate images used by the running UI.
 		a.apps = nil
 		a.hotkeyAppCandidates = nil
+		if a.unparsableApps != nil {
+			a.unparsableApps.Clear()
+		}
 	}
 
 	started := time.Now()
@@ -1296,19 +1298,14 @@ func (a *ApplicationPlugin) stopAppChangeWatcher() {
 	}
 }
 
-func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
-	directories := a.getAppDirectories(ctx)
-	appExtensions := a.retriever.GetAppExtensions(ctx)
-	a.watchRootOnlyAppChanges(ctx, directories, appExtensions)
-
-	roots := a.getAppChangeRoots(ctx)
+// Virtual applications can still change when no directory feed is available.
+func (a *ApplicationPlugin) startAppDirectoryFeed(ctx context.Context, roots []filesearch.RootRecord, directories []appDirectory, appExtensions []string) filesearch.ChangeFeed {
 	if len(roots) == 0 {
 		a.api.Log(ctx, plugin.LogLevelInfo, "app change feed skipped: no tracked app directories")
-		return
+		return nil
 	}
 
 	feed := filesearch.NewChangeFeed()
-	defer feed.Close()
 	if filtered, ok := feed.(filesearch.DirectoryWatchFilterSetter); ok {
 		filtered.SetDirectoryWatchFilter(func(_ filesearch.RootRecord, path string) bool {
 			return a.appWatchDirectoryAllowed(path, directories, appExtensions)
@@ -1316,12 +1313,38 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 	}
 	if refreshErr := feed.Refresh(ctx, roots); refreshErr != nil {
 		a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to start app change feed: %s", diagnostic.ErrorKind(refreshErr)))
-		return
+		feed.Close()
+		return nil
 	}
 	a.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("app change feed started: roots=%d mode=%s", len(roots), feed.Mode()))
-	// Coverage can change after startup when the service disconnects or catches up.
-	fallbackTicker := time.NewTicker(appFallbackReconcileInterval)
-	defer fallbackTicker.Stop()
+	return feed
+}
+
+// watchAppChanges serializes directory and virtual app updates to the same index.
+func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
+	directories := a.getAppDirectories(ctx)
+	appExtensions := a.retriever.GetAppExtensions(ctx)
+	roots := a.getAppChangeRoots(ctx)
+	feed := a.startAppDirectoryFeed(ctx, roots, directories, appExtensions)
+	if feed != nil {
+		defer feed.Close()
+	}
+	a.runAppChangeLoop(ctx, feed, roots, directories, appExtensions)
+}
+
+// runAppChangeLoop keeps the Shell fallback independent of directory coverage.
+func (a *ApplicationPlugin) runAppChangeLoop(ctx context.Context, feed filesearch.ChangeFeed, roots []filesearch.RootRecord, directories []appDirectory, appExtensions []string) {
+	rootChanges := a.watchRootOnlyAppChanges(ctx, directories, appExtensions)
+	retryC := a.nextAppParseRetry()
+	var signals <-chan filesearch.ChangeSignal
+	var fallbackTickerC <-chan time.Time
+	if feed != nil {
+		signals = feed.Signals()
+		// Coverage can change after startup when the service disconnects or catches up.
+		fallbackTicker := time.NewTicker(appFallbackReconcileInterval)
+		defer fallbackTicker.Stop()
+		fallbackTickerC = fallbackTicker.C
+	}
 	lastFallbackReconcileAt := make(map[string]time.Time, len(roots))
 	startedAt := time.Now()
 	rootPaths := map[string]string{}
@@ -1334,12 +1357,29 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 	var firstPendingAt time.Time
 	var timer *time.Timer
 	var timerC <-chan time.Time
-	var extraTickerC <-chan time.Time
+	var extraChanges chan struct{}
+	var extraTimer *time.Timer
+	var extraTimerC <-chan time.Time
+	extraPending := false
 	if _, ok := a.retriever.(extraAppLister); ok {
-		// ponytail: polling avoids a native message window; add shell notifications only if sub-15-second discovery is required.
-		extraTicker := time.NewTicker(appExtraAppsReconcileInterval)
-		defer extraTicker.Stop()
-		extraTickerC = extraTicker.C
+		extraTimer = time.NewTimer(appExtraAppsReconcileInterval)
+		defer extraTimer.Stop()
+		extraTimerC = extraTimer.C
+		if watcher, ok := a.retriever.(extraAppWatcher); ok {
+			extraChanges = make(chan struct{}, 1)
+			watchCtx, cancel := context.WithCancel(ctx)
+			done := make(chan struct{})
+			util.Go(watchCtx, "watch extra apps", func() {
+				defer close(done)
+				if err := watcher.WatchExtraApps(watchCtx, extraChanges); err != nil {
+					util.GetLogger().Warn(ctx, fmt.Sprintf("app notifications unavailable, keeping periodic refresh: %v", err))
+				}
+			})
+			defer func() {
+				cancel()
+				<-done
+			}()
+		}
 	}
 
 	stopTimer := func() {
@@ -1356,6 +1396,13 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 		timerC = nil
 	}
 
+	flush := func() {
+		stopTimer()
+		a.applyPendingAppChanges(ctx, pending)
+		retryC = a.nextAppParseRetry()
+		pending = map[string]appPendingChange{}
+		firstPendingAt = time.Time{}
+	}
 	scheduleFlush := func(now time.Time) {
 		if len(pending) == 0 {
 			stopTimer()
@@ -1372,10 +1419,7 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 			delay = remaining
 		}
 		if delay <= 0 {
-			stopTimer()
-			a.applyPendingAppChanges(ctx, pending)
-			pending = map[string]appPendingChange{}
-			firstPendingAt = time.Time{}
+			flush()
 			return
 		}
 		stopTimer()
@@ -1389,20 +1433,34 @@ func (a *ApplicationPlugin) watchAppChanges(ctx context.Context) {
 			stopTimer()
 			return
 		case <-timerC:
-			a.applyPendingAppChanges(ctx, pending)
-			pending = map[string]appPendingChange{}
-			firstPendingAt = time.Time{}
-			stopTimer()
-		case <-extraTickerC:
+			flush()
+		case change := <-rootChanges:
+			pending[a.appChangeTaskKey(change)] = change
+			scheduleFlush(time.Now())
+		case <-retryC:
+			a.retryDueAppParses(ctx)
+			retryC = a.nextAppParseRetry()
+		case <-extraChanges:
+			// Bound the delay from the first event so a burst from one install
+			// produces one scan and continuous events cannot starve refreshes.
+			if !extraPending {
+				extraPending = true
+				extraTimer.Reset(appChangeDebounceWindow)
+			}
+		case <-extraTimerC:
+			extraPending = false
 			a.reconcileExtraApps(ctx)
-		case <-fallbackTicker.C:
+			extraTimer.Reset(appExtraAppsReconcileInterval)
+		case <-fallbackTickerC:
 			if dueDirectories := a.getDueFallbackReconcileDirectories(ctx, feed, roots, directories, time.Now(), lastFallbackReconcileAt); len(dueDirectories) > 0 {
 				a.reconcileFallbackAppDirectories(ctx, dueDirectories)
+				retryC = a.nextAppParseRetry()
 			}
-		case signal, ok := <-feed.Signals():
+		case signal, ok := <-signals:
 			if !ok {
-				stopTimer()
-				return
+				signals = nil
+				fallbackTickerC = nil
+				continue
 			}
 
 			signal, inScope := a.scopedAppSignal(signal, directories, appExtensions)
@@ -1497,38 +1555,36 @@ func fallbackReconcileIntervalForRoot(feed filesearch.ChangeFeed, root filesearc
 	}
 }
 
-func (a *ApplicationPlugin) watchRootOnlyAppChanges(ctx context.Context, appDirectories []appDirectory, appExtensions []string) {
+// Legacy root-only watches share the change loop's debounce and retry timers.
+// Their callbacks must never sleep or mutate the index concurrently.
+func (a *ApplicationPlugin) watchRootOnlyAppChanges(ctx context.Context, appDirectories []appDirectory, appExtensions []string) <-chan appPendingChange {
+	changes := make(chan appPendingChange, 32)
 	for _, d := range appDirectories {
 		if d.trackChanges {
 			continue
 		}
 
-		directory := d
-		util.WatchDirectoryChanges(ctx, directory.Path, func(e fsnotify.Event) {
+		util.WatchDirectoryChanges(ctx, d.Path, func(e fsnotify.Event) {
 			appPath := filepath.Clean(e.Name)
 			if !a.isAppPathExtensionMatch(appPath, appExtensions) {
 				return
 			}
-
-			a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app %s changed (%s)", diagnostic.PathKind(appPath), e.Op))
-			changed := false
-			if e.Op&fsnotify.Remove == fsnotify.Remove || e.Op&fsnotify.Rename == fsnotify.Rename {
-				changed = a.removeIndexedAppByPath(ctx, appPath)
-			} else if e.Op&fsnotify.Create == fsnotify.Create || e.Op&fsnotify.Write == fsnotify.Write {
-				// Bug fix: keep the legacy root-only watcher as a compatibility path for
-				// untracked roots, but apply the same local update strategy as the precise
-				// change feed so root-level changes never trigger a full app index.
-				time.Sleep(appChangeDebounceWindow)
-				changed = a.upsertIndexedAppByPath(ctx, appPath)
+			change := appPendingChange{Path: appPath}
+			switch {
+			case e.Op&(fsnotify.Remove|fsnotify.Rename) != 0:
+				change.SemanticKind = filesearch.ChangeSemanticKindRemove
+			case e.Op&(fsnotify.Create|fsnotify.Write) != 0:
+				change.SemanticKind = filesearch.ChangeSemanticKindModify
+			default:
+				return
 			}
-
-			if changed {
-				a.rebuildHotkeyAppCandidates(ctx)
-				a.rebuildQueryEntries(ctx)
-				a.saveAppToCache(ctx)
+			select {
+			case changes <- change:
+			case <-ctx.Done():
 			}
 		})
 	}
+	return changes
 }
 
 func (a *ApplicationPlugin) getAppChangeRoots(ctx context.Context) []filesearch.RootRecord {
@@ -1667,7 +1723,7 @@ func (a *ApplicationPlugin) applyPendingAppChanges(ctx context.Context, pending 
 		case filesearch.ChangeSemanticKindRemove:
 			changed = a.removeIndexedAppByPath(ctx, change.Path) || changed
 		case filesearch.ChangeSemanticKindCreate, filesearch.ChangeSemanticKindModify, filesearch.ChangeSemanticKindRename:
-			if _, statErr := os.Stat(change.Path); statErr != nil {
+			if _, statErr := os.Stat(change.Path); os.IsNotExist(statErr) {
 				a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("app change feed stat failed, removing cached entry if present: pathKind=%s err=%s", diagnostic.PathKind(change.Path), diagnostic.ErrorKind(statErr)))
 				changed = a.removeIndexedAppByPath(ctx, change.Path) || changed
 				continue
@@ -1689,6 +1745,9 @@ func (a *ApplicationPlugin) applyPendingAppChanges(ctx context.Context, pending 
 }
 
 func (a *ApplicationPlugin) removeIndexedAppByPath(ctx context.Context, appPath string) bool {
+	if a.unparsableApps != nil {
+		a.unparsableApps.Delete(a.pathCacheKey(appPath))
+	}
 	for i, app := range a.apps {
 		if a.pathCacheKey(app.Path) != a.pathCacheKey(appPath) {
 			continue
@@ -1711,6 +1770,13 @@ func (a *ApplicationPlugin) hasIndexedAppsUnderDirectory(directoryPath string) b
 }
 
 func (a *ApplicationPlugin) removeIndexedAppsUnderDirectory(ctx context.Context, directoryPath string) bool {
+	if a.unparsableApps != nil {
+		for _, key := range a.unparsableApps.Keys() {
+			if a.isPathAtOrUnderDirectory(key, directoryPath) {
+				a.unparsableApps.Delete(key)
+			}
+		}
+	}
 	kept := make([]appInfo, 0, len(a.apps))
 	removed := 0
 	for _, app := range a.apps {
@@ -1867,61 +1933,121 @@ func (a *ApplicationPlugin) upsertIndexedAppByPath(ctx context.Context, appPath 
 	return outcome == appUpsertAdded || outcome == appUpsertUpdated
 }
 
-func (a *ApplicationPlugin) upsertIndexedAppByPathWithOutcome(ctx context.Context, appPath string) appUpsertOutcome {
-	// Feature change: precise change-feed paths let us refresh one app entry instead
-	// of calling indexApps(). This keeps installer bursts cheap while still reusing
-	// the existing platform parser and icon conversion behavior.
+// One timer covers all retries, including failures recorded by parallel initial
+// indexing before the watcher starts. Permanent skips never wake the loop.
+func (a *ApplicationPlugin) nextAppParseRetry() <-chan time.Time {
+	if a.unparsableApps == nil {
+		return nil
+	}
+	var next time.Time
+	a.unparsableApps.Range(func(_ string, entry unparsableAppEntry) bool {
+		if entry.retryPath != "" && (next.IsZero() || entry.expiresAt.Before(next)) {
+			next = entry.expiresAt
+		}
+		return true
+	})
+	if next.IsZero() {
+		return nil
+	}
+	return time.After(time.Until(next))
+}
+
+// Collect due paths under the cache lock, then do all I/O and publication
+// through the ordinary change handler after releasing it.
+func (a *ApplicationPlugin) retryDueAppParses(ctx context.Context) {
+	now := time.Now()
+	due := make(map[string]appPendingChange)
+	a.unparsableApps.Range(func(key string, entry unparsableAppEntry) bool {
+		if entry.retryPath != "" && !entry.expiresAt.After(now) {
+			due[key] = appPendingChange{Path: entry.retryPath, SemanticKind: filesearch.ChangeSemanticKindModify}
+		}
+		return true
+	})
+	a.applyPendingAppChanges(ctx, due)
+}
+
+// parseAppForIndex shares negative results between the initial scan and change
+// processing. A changed fingerprint bypasses even a pending retry immediately.
+func (a *ApplicationPlugin) parseAppForIndex(ctx context.Context, appPath string, fileInfo os.FileInfo, statErr error) (appInfo, error) {
+	if os.IsNotExist(statErr) {
+		return appInfo{}, statErr
+	}
+	if a.unparsableApps == nil {
+		if statErr != nil {
+			return appInfo{}, statErr
+		}
+		return a.retriever.ParseAppInfo(ctx, appPath)
+	}
 	key := a.pathCacheKey(appPath)
-	var currentFP *appFileFingerprint
-	if fileInfo, statErr := os.Stat(appPath); statErr == nil {
-		currentFP = buildAppFileFingerprint(appPath, a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
-		if a.unparsableApps != nil && currentFP != nil {
-			if entry, known := a.unparsableApps.Load(key); known && entry.fingerprint == *currentFP && (entry.expiresAt.IsZero() || time.Now().Before(entry.expiresAt)) {
-				return appUpsertSkippedCached
-			}
+	previous, known := a.unparsableApps.Load(key)
+	var fingerprint appFileFingerprint
+	if known {
+		if fileInfo != nil {
+			fingerprint = *buildAppFileFingerprint(appPath, a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
+		}
+		if previous.fingerprint != fingerprint {
+			previous = unparsableAppEntry{}
+		} else if previous.expiresAt.IsZero() || time.Now().Before(previous.expiresAt) {
+			return appInfo{}, errCachedAppFailure
 		}
 	}
 
 	var info appInfo
-	var getErr error
-	// Hidden, NoDisplay, and missing-TryExec launchers return skip errors.
-	// Sleeping on each one blocks the single change-feed goroutine; a few hundred
-	// such desktop files stalled new apps for many minutes.
-	for i := 0; i < 3; i++ {
-		info, getErr = a.retriever.ParseAppInfo(ctx, appPath)
-		if getErr == nil || errors.Is(getErr, errSkipAppIndexing) || errors.Is(getErr, errSkipAppIndexingTransient) {
-			break
-		}
-		time.Sleep(time.Second * time.Duration(i+1))
+	err := statErr
+	if err == nil {
+		info, err = a.retriever.ParseAppInfo(ctx, appPath)
 	}
-	if getErr != nil {
-		isPermanentSkip := errors.Is(getErr, errSkipAppIndexing)
-		isTransientSkip := errors.Is(getErr, errSkipAppIndexingTransient)
-		if !isPermanentSkip && !isTransientSkip {
-			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", getErr))
+	if err == nil {
+		if known {
+			a.unparsableApps.Delete(key)
 		}
-		if a.unparsableApps != nil && currentFP != nil {
-			expiresAt := time.Time{}
-			if !isPermanentSkip {
-				// Transient skips (e.g. TryExec target not yet installed) and temporary
-				// read errors expire so newly installed apps can recover without the
-				// .desktop file itself changing.
-				expiresAt = time.Now().Add(appTransientUnparsableTTL)
-			}
-			a.unparsableApps.Store(key, unparsableAppEntry{
-				fingerprint: *currentFP,
-				expiresAt:   expiresAt,
-			})
-		}
-		// If a path is still locked or otherwise unreadable after a short retry,
-		// skip the local update rather than falling back to the expensive full index.
-		return appUpsertUnchanged
+		return info, nil
 	}
-	if a.unparsableApps != nil {
-		a.unparsableApps.Delete(key)
+	if ctx.Err() != nil {
+		return appInfo{}, err
 	}
 
-	a.populateAppMetadata(ctx, appPath, &info, nil)
+	// Some platforms stat bundle resources for this fingerprint. Avoid doing
+	// that twice on the normal, successfully indexed path.
+	if !known && fileInfo != nil {
+		fingerprint = *buildAppFileFingerprint(appPath, a.getAppModifiedUnix(appPath, fileInfo), fileInfo)
+	}
+	entry := unparsableAppEntry{fingerprint: fingerprint}
+	switch {
+	case errors.Is(err, errSkipAppIndexing):
+		// Permanent for this file version only.
+	case errors.Is(err, errSkipAppIndexingTransient):
+		entry.expiresAt = time.Now().Add(appTransientUnparsableTTL)
+	default:
+		// Installers can hold a file open briefly. Keep the original three
+		// attempts, but let the index owner service other events between them.
+		entry.attempts = previous.attempts + 1
+		if entry.attempts < 3 {
+			entry.retryPath = appPath
+			entry.expiresAt = time.Now().Add(time.Duration(entry.attempts) * time.Second)
+		} else {
+			entry.attempts = 0
+			entry.expiresAt = time.Now().Add(appTransientUnparsableTTL)
+			a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", err))
+		}
+	}
+	a.unparsableApps.Store(key, entry)
+	return appInfo{}, err
+}
+
+// upsertIndexedAppByPathWithOutcome updates a single path without rebuilding the index.
+func (a *ApplicationPlugin) upsertIndexedAppByPathWithOutcome(ctx context.Context, appPath string) appUpsertOutcome {
+	fileInfo, statErr := os.Stat(appPath)
+	info, err := a.parseAppForIndex(ctx, appPath, fileInfo, statErr)
+	if err == errCachedAppFailure {
+		return appUpsertSkippedCached
+	}
+	if err != nil {
+		return appUpsertUnchanged
+	}
+
+	key := a.pathCacheKey(appPath)
+	a.populateAppMetadata(ctx, appPath, &info, fileInfo)
 	a.prepareIndexedIcon(ctx, &info)
 
 	for i, app := range a.apps {
@@ -2226,11 +2352,6 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 					}
 
 					fileInfo, statErr := os.Stat(appPath)
-					if statErr != nil {
-						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to stat application: %T", statErr))
-						return
-					}
-
 					if cachedInfo, ok := a.reuseAppFromCache(ctx, appPath, fileInfo, cacheByPath); ok {
 						atomic.AddInt64(&cacheHits, 1)
 						lock.Lock()
@@ -2239,13 +2360,11 @@ func (a *ApplicationPlugin) indexAppsByPaths(ctx context.Context, appPaths []str
 						return
 					}
 
-					info, getErr := a.retriever.ParseAppInfo(ctx, appPath)
+					info, getErr := a.parseAppForIndex(ctx, appPath, fileInfo, statErr)
 					if getErr != nil {
-						if errors.Is(getErr, errSkipAppIndexing) || errors.Is(getErr, errSkipAppIndexingTransient) {
-							a.api.Log(ctx, plugin.LogLevelDebug, fmt.Sprintf("skip indexing app %s: %s", diagnostic.PathKind(appPath), diagnostic.ErrorKind(getErr)))
-							return
+						if getErr == errCachedAppFailure {
+							atomic.AddInt64(&cacheHits, 1)
 						}
-						a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to read application metadata: %T", getErr))
 						return
 					}
 

@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"wox/common"
 	"wox/util"
@@ -29,6 +31,110 @@ func TestAppChangeHistoryLossRepairsSubscribedRoot(t *testing.T) {
 type skipParseRetriever struct {
 	Retriever
 	calls atomic.Int32
+}
+
+// Initial indexing and directory reconciliation must agree on the exact file
+// version that failed. A repaired shortcut should be eligible immediately.
+func TestAppIndexSharesPermanentSkipsWithReconciliation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shell.lnk")
+	if err := os.WriteFile(path, []byte("empty"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &skipParseRetriever{Retriever: appRetriever}
+	a := &ApplicationPlugin{api: emptyAPIImpl{}, retriever: r, unparsableApps: util.NewHashMap[string, unparsableAppEntry]()}
+	a.indexAppsByPaths(t.Context(), []string{path}, nil)
+	if outcome := a.upsertIndexedAppByPathWithOutcome(t.Context(), path); outcome != appUpsertSkippedCached {
+		t.Fatal("first reconciliation retried an unchanged skip")
+	}
+	a.indexAppsByPaths(t.Context(), []string{path}, nil)
+	if r.calls.Load() != 1 || a.nextAppParseRetry() != nil {
+		t.Fatal("unchanged permanent skip was retried or scheduled")
+	}
+	if err := os.WriteFile(path, []byte("different contents"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.upsertIndexedAppByPath(t.Context(), path)
+	if r.calls.Load() != 2 {
+		t.Fatal("changed file did not invalidate the cached skip")
+	}
+}
+
+type busyAppRetriever struct {
+	Retriever
+	calls atomic.Int32
+	ready bool
+}
+
+func (r *busyAppRetriever) ParseAppInfo(_ context.Context, path string) (appInfo, error) {
+	r.calls.Add(1)
+	if !r.ready {
+		return appInfo{}, errors.New("file in use")
+	}
+	return appInfo{Name: "Ready", Path: path, Identity: "ready", Type: AppTypeDesktop}, nil
+}
+
+// A failed initial read must schedule bounded retries without sleeping in the
+// index owner. Successful retries publish the app even without a new event.
+func TestDelayedAppParseRetries(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir("cache", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "busy.exe")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range []string{"recovers", "exhausted", "cancelled", "removed"} {
+		t.Run(scenario, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r := &busyAppRetriever{Retriever: appRetriever}
+				a := &ApplicationPlugin{
+					api: newRecordingAppAPI(), retriever: r, unparsableApps: util.NewHashMap[string, unparsableAppEntry](),
+					convertIcon: func(_ context.Context, icon common.WoxImage) common.WoxImage { return icon },
+				}
+				start := time.Now()
+				a.indexAppsByPaths(ctx, []string{path}, nil)
+				go a.runAppChangeLoop(ctx, nil, nil, nil, nil)
+				synctest.Wait()
+				if time.Since(start) != 0 || r.calls.Load() != 1 {
+					t.Fatal("initial failure slept or retried inline")
+				}
+				if scenario == "cancelled" || scenario == "removed" {
+					if scenario == "cancelled" {
+						cancel()
+					} else {
+						a.removeIndexedAppByPath(ctx, path)
+					}
+					time.Sleep(5 * time.Second)
+					synctest.Wait()
+					if r.calls.Load() != 1 {
+						t.Fatal("retried a removed app or a stopped watcher")
+					}
+					return
+				}
+				time.Sleep(time.Second)
+				synctest.Wait()
+				if r.calls.Load() != 2 || len(a.apps) != 0 {
+					t.Fatal("missing first delayed retry")
+				}
+				r.ready = scenario == "recovers"
+				time.Sleep(2 * time.Second)
+				synctest.Wait()
+				if r.calls.Load() != 3 || a.nextAppParseRetry() != nil {
+					t.Fatal("expected three attempts and no further timer")
+				}
+				if r.ready {
+					if len(a.apps) != 1 || a.apps[0].Path != path || a.unparsableApps.Len() != 0 {
+						t.Fatal("retry did not publish the recovered app")
+					}
+				} else if a.upsertIndexedAppByPathWithOutcome(ctx, path) != appUpsertSkippedCached {
+					t.Fatal("exhausted retries did not respect the failure TTL")
+				}
+			})
+		})
+	}
 }
 
 // ParseAppInfo reports a permanent indexing skip and counts how often reconciliation asks.

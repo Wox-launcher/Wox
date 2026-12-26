@@ -105,6 +105,9 @@ Each external host accepts one plugin load over its lifetime, including failed
 imports. Core binds inbound calls to the dedicated process and plugin ID.
 An empty standby receives no plugin privileges. Native process groups on Unix
 and Job Objects on Windows define helper cleanup and resource attribution.
+Windows samples only the PIDs in each host job and queries their image names
+and parent PIDs directly. This keeps the five-second resource check independent
+of the number of unrelated processes on the machine.
 The `scheduled`, `onInvokePluginTool`, `onExecuteResultAction` and
 `onSubmitResultActionForm` requests resolve the public manifest handler on the
 loaded plugin. Core validates declarative metadata before assigning a host.
