@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"time"
 	"unsafe"
@@ -24,8 +25,13 @@ var ErrFactsReset = errors.New("file fact history requires a new snapshot")
 type factRequestHandler func(context.Context, protocol.Kind, protocol.Boundary, FactSink) error
 
 // ServeFacts keeps privileged data transfer separate from the management endpoint.
-// Each connection owns one bounded replay or one enumeration, never an index.
+// Only the client delivery stream is cancelled when a connection closes.
 func ServeFacts(ctx context.Context, ownerSID string) error {
+	history, err := newFactHistory(ctx, ownerSID)
+	if err != nil {
+		return err
+	}
+	defer history.close()
 	return serveFactsPipe(ctx, factsPipeName, ownerSID, func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit FactSink) error {
 		root, err := validateFactVolume(boundary.Volume)
 		if err != nil {
@@ -35,22 +41,11 @@ func ServeFacts(ctx context.Context, ownerSID string) error {
 		if err != nil {
 			return err
 		}
-		allowed := false
-		for _, candidate := range roots {
-			allowed = allowed || candidate == root
-		}
-		if !allowed {
+		if !slices.Contains(roots, root) {
 			return errors.New("file fact volume is not a fixed NTFS drive")
 		}
 		boundary.Volume = root
-		switch kind {
-		case protocol.Enumerate:
-			return EnumerateFacts(ctx, root, emit)
-		case protocol.Subscribe:
-			return SubscribeFacts(ctx, boundary, emit)
-		default:
-			return ReadFacts(ctx, boundary, false, emit)
-		}
+		return history.serve(ctx, kind, boundary, emit)
 	})
 }
 
@@ -114,7 +109,7 @@ func handleFactsConnection(ctx context.Context, handle windows.Handle, handler f
 	requestCtx, stopRequest := context.WithTimeout(ctx, 5*time.Second)
 	request, err := protocol.NewReader(factPipe{requestCtx, handle}).Read()
 	stopRequest()
-	if err != nil || request.Sequence != 0 || request.Session == 0 || (request.Kind != protocol.Enumerate && request.Kind != protocol.Subscribe && request.Kind != protocol.Replay) {
+	if err != nil || request.Sequence != 0 || request.Session == 0 || !request.Kind.IsRequest() {
 		return
 	}
 	boundary, err := protocol.DecodeBoundary(request.Payload)
@@ -161,7 +156,7 @@ func StreamFacts(ctx context.Context, kind protocol.Kind, boundary protocol.Boun
 }
 
 func streamFactsPipe(ctx context.Context, name string, kind protocol.Kind, boundary protocol.Boundary, receive FactSink) error {
-	if kind != protocol.Enumerate && kind != protocol.Replay && kind != protocol.Subscribe {
+	if !kind.IsRequest() {
 		return errors.New("invalid file fact operation")
 	}
 	payload, err := protocol.EncodeBoundary(boundary)

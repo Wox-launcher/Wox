@@ -15,6 +15,7 @@ import (
 	"wox/util"
 	"wox/util/filesearch/column"
 	"wox/util/filesearchservice"
+	"wox/util/filesearchservice/protocol"
 )
 
 // defaultStartupDeferredLogBytes avoids replaying large accumulated NTFS journals into
@@ -100,7 +101,20 @@ func openNativeNameIndex(ctx context.Context, dir string, callbacks nativeIndexC
 			sharedNativeChanges.publish(signal)
 		}
 	}
-	return newNTFSNameIndex(ctx, dir, filesearchservice.IndexedVolumeRoots(), filesearchservice.StreamFacts, callbacks)
+	roots := filesearchservice.IndexedVolumeRoots()
+	if filesearchservice.SupportsHistory() && callbacks.ignore != nil {
+		for _, root := range roots {
+			if callbacks.ignore.IgnorePath(root, root) {
+				forgetCtx, cancel := context.WithTimeout(ctx, time.Second)
+				err := filesearchservice.StreamFacts(forgetCtx, protocol.Forget, protocol.Boundary{Volume: root}, nil)
+				cancel()
+				if err != nil {
+					util.GetLogger().Warn(ctx, fmt.Sprintf("filesearch failed to stop excluded volume history: %s", diagnostic.ErrorKind(err)))
+				}
+			}
+		}
+	}
+	return newNTFSNameIndex(ctx, dir, roots, filesearchservice.StreamFacts, callbacks)
 }
 
 // newNTFSNameIndex accepts the fact transport so lifecycle tests use real
@@ -159,9 +173,10 @@ func newNTFSNameIndex(ctx context.Context, dir string, roots []string, stream fa
 		}
 		go index.runVolume(workerCtx, id, &ntfsSource{
 			root: shard.root.Path, store: shard.store, stream: stream, notify: callbacks.content, wantsNotifications: callbacks.wantsContent, notificationScopes: scopeFn,
-			startedAt: time.Now(),
-			progress:  func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
-			changed:   index.queueStatusChange,
+			historyEnabled: filesearchservice.SupportsHistory(),
+			startedAt:      time.Now(),
+			progress:       func(progress nativeBuildProgress) { index.updateProgress(id, progress) },
+			changed:        index.queueStatusChange,
 		})
 	}
 	return index, nil

@@ -3,15 +3,15 @@
 ## Refactor target
 
 All platforms use the same filename column store, query grammar, fuzzy/pinyin
-matching, and recovery logic in the ordinary Wox process. Full builds and
-compaction run in-process on a bounded background worker. No additional build
-helper is shipped.
+matching, and recovery logic in the ordinary Wox process. On Windows full
+builds and compactions share a bounded work slot. Compaction normally runs in
+a short-lived helper.
 
-Windows' privileged service only enumerates NTFS MFT records and reads USN
-changes over a bounded binary named-pipe stream. It does not own the filename
-index or execute searches. Windows service mode attaches only fixed NTFS volumes
-whose root passes the configured ignore patterns. Excluded volumes have no build
-or USN subscription. On included volumes the store retains parent/child facts so
+The privileged Windows service enumerates NTFS MFT records, collects USN
+changes and retains bounded [offline history](#windows-offline-history).
+Wox owns the searchable index. Service mode attaches only fixed NTFS volumes
+whose root passes the configured ignore patterns. Excluding a volume stops
+collection and removes its history. On included volumes the store retains parent/child facts so
 a USN directory rename can restore all descendants without re-enumeration.
 Search uses a cached visibility mask per generation and rule set, applying
 incremental changes before ranking filenames or directory paths. Other modes
@@ -542,6 +542,32 @@ The source overlay and `before.exe` preserve the second-round control. Only
 `final-replay-*.json` and `final-live-*.json` feed the summary; `probe-*.json` records
 exploratory runs. The isolated processes do not include Wox UI or service memory.
 
+## Windows offline history
+
+Starting with service 2.8.5 the first enumeration, replay or subscription
+enrolls a fixed NTFS volume. The service remembers enrollment across its
+own restarts. Closing Wox cancels delivery to that client while the service
+continues reading the journal. One reader per enrolled volume feeds both
+live subscribers and offline replay. The service skips its own history files.
+
+History lives under the service's ProgramData directory, isolated by owner
+SID and accessible to SYSTEM and administrators. It contains file facts
+including names and parent IDs, with no file contents. Each volume retains
+up to 32 segments of 4 MiB each. Frames include a checksum, root reference,
+journal ID and an exclusive USN range. Recovery accepts only complete frames
+in a continuous range and resumes the native reader at the last valid end.
+Uninstall removes service data including enrollment and retained history.
+
+Wox requests replay from its saved cursor and then subscribes from the
+returned checkpoint. The subscription drains outstanding history before
+waiting for new records. A reconnect may repeat unacknowledged changes.
+The service never treats sending a checkpoint as proof of consumption.
+After syncing the index cursor Wox periodically acknowledges progress so
+the service can delete fully consumed, sealed segments. The capacity limit
+can also evict the oldest segments while Wox is offline. For an uncovered
+cursor, try NTFS directly. A gap in both histories or a changed journal
+identity requires a fresh enumeration.
+
 ## Transport
 
 `filesearchservice/protocol` is independent of the index and native APIs. Version
@@ -552,14 +578,18 @@ follow all records from their corresponding native read. A history gap is an
 explicit reset request. Slow consumers must apply backpressure, not create an
 unbounded service queue.
 
-The v3 management pipe only accepts health and update requests; it has 16
+The v3 management pipe advertises offline history in its health response.
+Only capable services receive the additional Acknowledge and Forget requests
+on the fact pipe. Older services continue to provide direct NTFS replay.
+The management pipe only accepts health and update requests. It has 16
 bounded client slots independent of the fact pipe's 32 streams and single
 enumeration slot. Protocol-incompatible installations use the existing elevated
 repair/update action. The service has no access to a user-supplied index path.
 Ordinary Wox restores its native mappings, serializes builds/compaction across
 volumes, retries transport failures, and retains the old generation until a
-complete catch-up. Metadata-only USN reads advance a volatile cursor without
-writing another journal checkpoint, preventing self-triggered writes.
+complete catch-up. Small metadata-only advances stay volatile to prevent
+self-triggered writes. With history enabled, a 4 MiB USN advance also
+persists the cursor so metadata-only traffic cannot pin old segments.
 
 Settings restores each native volume's last successful full-build duration from
 `metadata.db` metadata and sums the currently indexed volumes. Active builds
@@ -629,8 +659,8 @@ overlay and publication, binary frame/record codec, cancellable native MFT/USN
 fact readers, bounded named-pipe endpoint/client, and source adapter catch-up.
 The production engine and configured-root scanner now use common columns and
 the shared short-fuzzy/pinyin/AND/phrase/extension/path/wildcard provider. Windows
-service mode also searches those columns in ordinary Wox. Service-owned storage,
-search and JSON snapshot transfer have been removed. macOS bulk enumeration is
+service mode also searches those columns in ordinary Wox. Service-owned search
+indexes and JSON snapshot transfer have been removed. macOS bulk enumeration is
 wired into planning and scanning; Linux uses the portable directory reader.
 The registered migration retires the derived SQL filename cache. Content scope
 and ignore rules are checked independently for crawls and incremental upserts.

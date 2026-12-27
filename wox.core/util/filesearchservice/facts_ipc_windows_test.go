@@ -92,6 +92,7 @@ func TestFactsPipeStreamsBatches(t *testing.T) {
 }
 
 func TestFactsPipeCancelsIdleSubscriptionOnDisconnect(t *testing.T) {
+	t.Run("offline-history-survives-client", checkOfflineHistory)
 	started := make(chan struct{})
 	stopped := make(chan struct{})
 	name, _ := runFactTestServer(t, func(ctx context.Context, _ protocol.Kind, _ protocol.Boundary, _ FactSink) error {
@@ -121,6 +122,8 @@ func TestFactsPipeCancelsIdleSubscriptionOnDisconnect(t *testing.T) {
 }
 
 func TestFactsPipeCheckpointAndReset(t *testing.T) {
+	t.Run("restart-and-recovery", checkHistoryRecovery)
+	t.Run("retention-and-acknowledgement", checkHistoryRetention)
 	name, _ := runFactTestServer(t, func(ctx context.Context, _ protocol.Kind, boundary protocol.Boundary, emit FactSink) error {
 		if boundary.JournalID != 10 {
 			return emit(protocol.ResetRequired, nil)

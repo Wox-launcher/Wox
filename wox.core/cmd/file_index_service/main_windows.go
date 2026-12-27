@@ -108,18 +108,25 @@ type serviceHandler struct {
 
 func (service *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	var endpoints sync.WaitGroup
+	defer func() {
+		cancel()
+		endpoints.Wait()
+	}()
 	ownerSID, err := filesearchservice.LoadOwnerSID()
 	if err != nil {
 		return false, 1
 	}
-	// The elevated process owns only native reads and management. Searchable
+	// The elevated process owns native reads, offline history and management. Searchable
 	// columns, pinyin preparation and compaction belong to ordinary Wox.
 	endpointErrors := make(chan error, 2)
+	endpoints.Add(2)
 	go func() {
+		defer endpoints.Done()
 		endpointErrors <- filesearchservice.ServeFacts(ctx, ownerSID)
 	}()
 	go func() {
+		defer endpoints.Done()
 		endpointErrors <- filesearchservice.Serve(ctx, ownerSID, func(request filesearchservice.Request) (func(), error) {
 			switch request.Method {
 			case "update":

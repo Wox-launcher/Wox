@@ -183,7 +183,7 @@ func TestNTFSNoopReplayDoesNotWriteJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	changed := 0
-	source := ntfsSource{root: `C:\`, store: store, changed: func() { changed++ }}
+	source := ntfsSource{root: `C:\`, store: store, historyEnabled: true, changed: func() { changed++ }}
 	for iteration := 0; iteration < 3; iteration++ {
 		before := store.Revision()
 		source.stream = func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
@@ -206,7 +206,21 @@ func TestNTFSNoopReplayDoesNotWriteJournal(t *testing.T) {
 			t.Fatal("unchanged records emitted a status update")
 		}
 	}
+	var acknowledged int64
 	source.stream = func(ctx context.Context, kind protocol.Kind, boundary protocol.Boundary, emit filesearchservice.FactSink) error {
+		if kind == protocol.Acknowledge {
+			return store.Read(func(view column.View) error {
+				var persisted protocol.Boundary
+				if err := json.Unmarshal([]byte(view.Cursor), &persisted); err != nil {
+					return err
+				}
+				if persisted != boundary {
+					t.Fatalf("acknowledged before commit: %+v vs %+v", boundary, persisted)
+				}
+				acknowledged = boundary.NextUSN
+				return nil
+			})
+		}
 		if boundary.NextUSN != 130 {
 			t.Fatalf("volatile cursor=%d", boundary.NextUSN)
 		}
@@ -223,6 +237,9 @@ func TestNTFSNoopReplayDoesNotWriteJournal(t *testing.T) {
 	}
 	if err := source.replay(ctx, false); err != nil {
 		t.Fatal(err)
+	}
+	if acknowledged != 140 {
+		t.Fatalf("acknowledged cursor=%d, want 140", acknowledged)
 	}
 	if changed != 1 {
 		t.Fatalf("record batch emitted %d changes, want 1", changed)

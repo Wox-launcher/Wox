@@ -28,7 +28,13 @@ const (
 	End
 	ResetRequired
 	Failure
+	Acknowledge
+	Forget
 )
+
+func (k Kind) IsRequest() bool {
+	return k == Enumerate || k == Replay || k == Subscribe || k == Acknowledge || k == Forget
+}
 
 // Frame payload is borrowed until the next Reader.Read. Sequence is monotonically
 // increasing within a session; the connection owner validates the expected session.
@@ -57,7 +63,7 @@ func (r *Reader) Read() (Frame, error) {
 	}
 	kind := Kind(binary.LittleEndian.Uint16(header[6:]))
 	size := binary.LittleEndian.Uint32(header[8:])
-	if kind < Enumerate || kind > Failure || size > MaxPayload || binary.LittleEndian.Uint32(header[12:]) != 0 {
+	if kind < Enumerate || kind > Forget || size > MaxPayload || binary.LittleEndian.Uint32(header[12:]) != 0 {
 		return Frame{}, errors.New("invalid file fact frame")
 	}
 	if cap(r.buffer) < int(size) {
@@ -72,7 +78,7 @@ func (r *Reader) Read() (Frame, error) {
 
 // Write never assumes a pipe write accepts the whole batch, and does not buffer a stream.
 func Write(destination io.Writer, frame Frame) error {
-	if frame.Kind < Enumerate || frame.Kind > Failure || len(frame.Payload) > MaxPayload {
+	if frame.Kind < Enumerate || frame.Kind > Forget || len(frame.Payload) > MaxPayload {
 		return fmt.Errorf("invalid file fact frame")
 	}
 	var header [HeaderSize]byte

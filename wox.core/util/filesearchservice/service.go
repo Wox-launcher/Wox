@@ -15,7 +15,7 @@ const (
 	PipeName        = `\\.\pipe\WoxFileIndexService`
 )
 
-var EmbeddedVersion = "2.8.4"
+var EmbeddedVersion = "2.8.5"
 var running atomic.Bool
 
 var ErrProtocolMismatch = errors.New("file index service protocol requires an update")
@@ -79,6 +79,7 @@ type Response struct {
 	Error    string `json:"error,omitempty"`
 	Protocol int    `json:"protocol"`
 	Version  string `json:"version"`
+	History  bool   `json:"history,omitempty"`
 }
 
 // Status describes the installed service without starting or modifying it.

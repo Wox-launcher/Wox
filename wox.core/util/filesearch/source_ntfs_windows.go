@@ -27,6 +27,7 @@ const (
 	defaultNTFSCompactionQuietWindow  = 15 * time.Second
 	defaultNTFSCompactionMaxDefer     = 60 * time.Second
 	defaultNTFSCompactionStartupDelay = 2 * time.Minute
+	historyAckInterval                = 4 << 20
 )
 
 type nativeBuildProgress struct {
@@ -40,9 +41,10 @@ type ntfsSource struct {
 	root   string
 	store  *column.Store
 	stream factStream
-	// Idle metadata events advance only this volatile cursor. Persisting a
-	// checkpoint for our own journal write would create another USN event.
+	// Small metadata-only advances stay volatile to avoid a write feedback loop.
 	readCursor             protocol.Boundary
+	historyEnabled         bool
+	lastAcknowledged       protocol.Boundary
 	notify                 func(context.Context, []ContentHookNotification)
 	wantsNotifications     func() bool
 	notificationScopes     func() ([]string, bool)
@@ -267,8 +269,22 @@ func (s *ntfsSource) build(ctx context.Context) error {
 		return err
 	}
 	s.readCursor = boundary
+	s.acknowledge(ctx, boundary)
 	s.markCompacted()
 	return nil
+}
+
+// acknowledge retires only synced history. Rate-limit pipe handshakes during
+// live edits and large replays. Losing an acknowledgement only delays pruning.
+func (s *ntfsSource) acknowledge(ctx context.Context, cursor protocol.Boundary) {
+	if !s.historyEnabled || (s.lastAcknowledged.JournalID == cursor.JournalID && cursor.NextUSN-s.lastAcknowledged.NextUSN < historyAckInterval) {
+		return
+	}
+	ackCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if s.stream(ackCtx, protocol.Acknowledge, cursor, nil) == nil {
+		s.lastAcknowledged = cursor
+	}
 }
 
 // replay applies bounded record batches with the old cursor, then commits the
@@ -286,6 +302,7 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 	if !strings.EqualFold(boundary.Volume, s.root) || boundary.RootID == 0 {
 		return filesearchservice.ErrFactsReset
 	}
+	durableUSN := boundary.NextUSN
 	if s.readCursor.JournalID == boundary.JournalID && s.readCursor.RootID == boundary.RootID && s.readCursor.NextUSN >= boundary.NextUSN {
 		boundary = s.readCursor
 	}
@@ -380,7 +397,9 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 			}
 			gotCheckpoint = true
 			batchBytes = 0
-			if wrote {
+			// A long metadata-only stretch must not pin the offline history.
+			// A single journal write stays well below this threshold.
+			if wrote || (s.historyEnabled && next.NextUSN-durableUSN >= historyAckInterval) {
 				encoded, err := json.Marshal(next)
 				if err != nil {
 					return err
@@ -389,11 +408,13 @@ func (s *ntfsSource) replay(ctx context.Context, wait bool) error {
 					return err
 				}
 				cursor = string(encoded)
-				wrote = false
+				durableUSN = next.NextUSN
+				s.acknowledge(ctx, next)
 				s.markWritten()
-				if s.changed != nil {
+				if wrote && s.changed != nil {
 					s.changed()
 				}
+				wrote = false
 			}
 			boundary = next
 			s.readCursor = next

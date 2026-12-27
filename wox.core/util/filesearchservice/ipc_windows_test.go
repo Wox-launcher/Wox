@@ -42,7 +42,7 @@ func TestHealthHandshakeOverNamedPipe(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	response, err := healthPipe(ctx, name)
-	if err != nil || response.Protocol != ProtocolVersion || response.Version != EmbeddedVersion {
+	if err != nil || !response.History || response.Protocol != ProtocolVersion || response.Version != EmbeddedVersion {
 		t.Fatalf("health=%+v error=%v", response, err)
 	}
 	if _, err := callPipe(ctx, name, Request{Method: "search"}); err == nil {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -16,6 +17,10 @@ import (
 )
 
 const ipcMessageLimit = 64 * 1024
+
+var historySupported atomic.Bool
+
+func SupportsHistory() bool { return historySupported.Load() }
 
 // Serve runs the small management endpoint independently of binary fact streams.
 func Serve(ctx context.Context, ownerSID string, handler RequestHandler) error {
@@ -78,7 +83,7 @@ func servePipe(ctx context.Context, pipeName, ownerSID string, handler RequestHa
 // handleRequest returns one bounded response; no filename records or query
 // results are accepted on this endpoint.
 func handleRequest(pipe io.ReadWriter, handler RequestHandler) {
-	response := Response{OK: true, Protocol: ProtocolVersion, Version: EmbeddedVersion}
+	response := Response{OK: true, Protocol: ProtocolVersion, Version: EmbeddedVersion, History: true}
 	var request Request
 	var after func()
 	err := json.NewDecoder(io.LimitReader(pipe, ipcMessageLimit)).Decode(&request)
@@ -106,6 +111,7 @@ func handleRequest(pipe io.ReadWriter, handler RequestHandler) {
 // Health verifies that the installed service is responsive and protocol-compatible.
 func Health(ctx context.Context) (Response, error) {
 	response, err := healthPipe(ctx, PipeName)
+	historySupported.Store(err == nil && response.History)
 	if err != nil {
 		markStopped()
 	} else {
