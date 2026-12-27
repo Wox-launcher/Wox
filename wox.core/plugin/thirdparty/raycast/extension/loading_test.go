@@ -36,7 +36,7 @@ func TestLoadingWaitsForResults(t *testing.T) {
 		t.Fatal("loading requested a redundant refresh")
 	default:
 	}
-	if err := os.WriteFile(filepath.Join(api.cache, "ready"), []byte("yes"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(api.cache, "support", "ready"), []byte("yes"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -98,5 +98,35 @@ func TestBackgroundLoadingKeepsResults(t *testing.T) {
 	response := p.Query(ctx, plugin.Query{Id: "query", SessionId: "cached", TriggerKeyword: "example"})
 	if len(response.Results) != 1 || response.Results[0].Title != "Cached" {
 		t.Fatalf("background loading hid cached results: %+v", response)
+	}
+}
+
+// TestSlowLoadingRefreshesInPlace lets a command outlive its first query without replaying its effect.
+func TestSlowLoadingRefreshesInPlace(t *testing.T) {
+	p, api := testPlugin(t, `const R=require('react'),fs=require('node:fs'),path=require('node:path');
+	const {List,environment}=require('@raycast/api');const h=R.createElement;
+	exports.default=()=>{const [ready,setReady]=R.useState(false);R.useEffect(()=>{
+	const timer=setInterval(()=>{if(fs.existsSync(path.join(environment.supportPath,'ready'))){clearInterval(timer);setReady(true)}},10);
+	return ()=>clearInterval(timer)},[]);
+	return h(List,{isLoading:!ready},ready?h(List.Item,{title:'Ready'}):null)};`)
+	ctx, cancel := context.WithTimeout(queryContext("slow", "first"), 3*time.Second)
+	defer cancel()
+	q := plugin.Query{Id: "first", SessionId: "slow", TriggerKeyword: "example"}
+	if response := p.Query(ctx, q); response.EmptyState == nil || len(response.Results) != 0 || ctx.Err() != nil {
+		t.Fatal("expected a loading state before the query deadline")
+	}
+	s := p.sessions["slow"]
+	if err := os.WriteFile(filepath.Join(api.cache, "support", "ready"), []byte("yes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-api.refresh:
+	case <-ctx.Done():
+		t.Fatal("late commit did not refresh the launcher")
+	}
+	q.Id = "second"
+	next := p.Query(queryContext("slow", "second"), q)
+	if s != p.sessions["slow"] || len(next.Results) != 1 || next.Results[0].Title != "Ready" {
+		t.Fatal("session failed to deliver late results")
 	}
 }

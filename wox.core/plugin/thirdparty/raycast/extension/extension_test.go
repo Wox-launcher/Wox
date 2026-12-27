@@ -160,7 +160,7 @@ func TestArgumentRequiredFormats(t *testing.T) {
 	for _, tc := range []struct {
 		fields string
 		want   bool
-	}{{``, true}, {`,"optional":true`, false}, {`,"optional":false`, true}, {`,"required":false`, false}, {`,"required":true`, true}} {
+	}{{``, true}, {`,"placeholder":"Prompt"`, false}, {`,"placeholder":"Prompt","optional":false`, true}, {`,"optional":true`, false}, {`,"optional":false`, true}, {`,"required":false`, false}, {`,"required":true`, true}} {
 		raw := `{"name":"example","title":"Example","author":"wox","commands":[{"name":"list","mode":"view","arguments":[{"name":"text","type":"text"` + tc.fields + `}]}]}`
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(raw), 0600); err != nil {
 			t.Fatal(err)
@@ -263,6 +263,7 @@ type recordingAPI struct {
 	copied   chan string
 }
 
+func (*recordingAPI) OnDeepLink(context.Context, func(context.Context, map[string]string))    {}
 func (a *recordingAPI) OnLeavePluginQuery(_ context.Context, f func(context.Context))         { a.leave = f }
 func (a *recordingAPI) OnUnload(_ context.Context, f func(context.Context))                   { a.unload = f }
 func (*recordingAPI) OnSettingChanged(context.Context, func(context.Context, string, string)) {}
@@ -283,6 +284,10 @@ func (a *recordingAPI) SetSetting(_ context.Context, option plugin.SetSettingOpt
 	defer a.mu.Unlock()
 	a.settings[option.Key] = option.Value
 	return plugin.SetSettingResult{Success: true}
+}
+func (a *recordingAPI) CopyTextForHost(_ context.Context, text string, _, _ bool) error {
+	a.copied <- text
+	return nil
 }
 func (a *recordingAPI) Copy(_ context.Context, params plugin.CopyParams)       { a.copied <- params.Text }
 func (a *recordingAPI) ChangeQuery(_ context.Context, query common.PlainQuery) { a.changed <- query }
@@ -513,7 +518,7 @@ func TestCacheSubscriptionUsesWoxRefresh(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("returning to command discovery retained the process")
 	}
-	if _, err := os.Stat(filepath.Join(api.cache, "unmounted")); err != nil {
+	if _, err := os.Stat(filepath.Join(api.cache, "support", "unmounted")); err != nil {
 		t.Fatalf("React cleanup was skipped: %v", err)
 	}
 }
@@ -527,8 +532,8 @@ func TestOptionalSearchArgumentUsesQueryInput(t *testing.T) {
 	ctx := queryContext("search-window", "q1")
 	query := plugin.Query{Id: "q1", SessionId: "search-window", TriggerKeyword: "custom", Search: "first search"}
 	response := p.Query(ctx, query)
-	if len(response.Results) != 1 || response.Results[0].Title != "Search: first search" || response.Results[0].SubTitle != "Initial: first search" {
-		t.Fatalf("initial input was not passed as an argument: %+v", response.Results)
+	if len(response.Results) != 1 || response.Results[0].Title != "Search: first search" || response.Results[0].SubTitle != "Initial: " {
+		t.Fatalf("search text must reach the view without executing an optional argument: %+v", response.Results)
 	}
 	session := p.sessions[query.SessionId]
 	for index, search := range []string{"second search", "", "search again"} {
@@ -667,7 +672,7 @@ func TestLocalYouTubeSearchActivation(t *testing.T) {
 				continue
 			}
 			params, err := p.launchConfig(context.Background(), plugin.Query{Search: "Wox launcher"}, command)
-			if err != nil || params["arguments"].(map[string]string)["query"] != "Wox launcher" {
+			if err != nil || params["search"] != "Wox launcher" || params["arguments"].(map[string]string)["query"] != "" {
 				t.Fatalf("%s launch arguments: %v", name, err)
 			}
 		}
@@ -758,7 +763,7 @@ func TestLocalInstallRunAndUninstall(t *testing.T) {
 	}
 	metadata := descriptor.Metadata
 	preferences := map[string]json.RawMessage{"preference:first": json.RawMessage(`"first"`), "preference:second": json.RawMessage(`"fixture-secret"`)}
-	if err := database.GetDB().Exec(`CREATE TRIGGER reject_imported_preference BEFORE INSERT ON oplogs WHEN NEW.key = 'preference:second' BEGIN SELECT RAISE(ABORT, 'rejected'); END`).Error; err != nil {
+	if err := database.GetDB().Exec(`CREATE TRIGGER reject_imported_preference BEFORE INSERT ON plugin_settings WHEN NEW.key = 'preference:second' BEGIN SELECT RAISE(ABORT, 'rejected'); END`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := Import(ctx, source, preferences); err == nil {
@@ -798,12 +803,30 @@ func TestLocalInstallRunAndUninstall(t *testing.T) {
 	if value, exists := instance.Setting.Get("preference:second"); !exists || value != "fixture-secret" {
 		t.Fatal("successful import did not persist preferences")
 	}
+	if result := instance.API.SetSetting(ctx, plugin.SetSettingOption{Key: "preference:second", Value: "changed-fixture"}); !result.Success {
+		t.Fatal("second password write failed")
+	}
+	var synced int64
+	if err := database.GetDB().Model(&database.Oplog{}).Where("key = ?", "preference:second").Count(&synced).Error; err != nil || synced != 0 {
+		t.Fatal("editing a local setting created a sync record")
+	}
 	if instance.PluginDirectory == source {
 		t.Fatal("installation still references source")
 	}
 	response := instance.Plugin.Query(ctx, plugin.Query{Id: "installed-query", SessionId: "installed-window", Command: "list"})
 	if len(response.Results) != 1 || response.Results[0].Title != "Installed and running" {
 		t.Fatalf("installed command failed: %+v", response)
+	}
+	dataDir, err := util.GetLocation().GetPluginDataDirectory(metadata.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	durable := filepath.Join(dataDir, "support", "fixture.txt")
+	if err := os.WriteFile(durable, []byte("saved"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := util.GetLocation().RemovePluginCacheDirectory(metadata.Id); err != nil {
+		t.Fatal(err)
 	}
 	if result := instance.API.SetSetting(ctx, plugin.SetSettingOption{Key: "test-kept", Value: "kept", IsLocal: true}); !result.Success {
 		t.Fatalf("persist setting: %s", result.ErrMsg)
@@ -826,8 +849,14 @@ func TestLocalInstallRunAndUninstall(t *testing.T) {
 	if value, _ := instance.Setting.Get("preference:first"); value != "first" {
 		t.Fatal("replacement overwrote an existing preference")
 	}
+	if data, err := os.ReadFile(durable); err != nil || string(data) != "saved" {
+		t.Fatal("clearing cache or updating lost durable data")
+	}
 	if err := store.UninstallLocal(ctx, instance, false); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := os.Stat(durable); !os.IsNotExist(err) {
+		t.Fatal("uninstall retained support files")
 	}
 	if manager.GetPluginInstanceById(metadata.Id) != nil {
 		t.Fatal("uninstalled instance remains loaded")
@@ -837,5 +866,17 @@ func TestLocalInstallRunAndUninstall(t *testing.T) {
 	}
 	if _, err := Parse(source); err != nil {
 		t.Fatalf("uninstall altered original extension: %v", err)
+	}
+}
+
+// TestKeywordCollisionPreservesManifest checks the default and disambiguates successive imports.
+func TestKeywordCollisionPreservesManifest(t *testing.T) {
+	d := Descriptor{Manifest: Manifest{Name: "fixture-palette"}}
+	reserved := make(map[string]bool)
+	for _, want := range []string{"fixture-palette", "rc-fixture-palette", "rc-fixture-palette-2"} {
+		d.ResolveKeyword(reserved)
+		if got := d.Metadata.TriggerKeywords[0]; got != want || d.Manifest.Name != "fixture-palette" {
+			t.Fatalf("expected %q, got %q", want, got)
+		}
 	}
 }

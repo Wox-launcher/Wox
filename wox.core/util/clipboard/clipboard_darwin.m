@@ -367,12 +367,22 @@ unsigned char *DecodeClipboardSnapshot(const unsigned char *data, size_t length,
     }
 }
 
-void WriteClipboardText(const char *text) {
+_Bool WriteClipboardText(const char *text, _Bool concealed, _Bool transient) {
     @autoreleasepool {
-        NSPasteboard *pasteboard = [NSPasteboard generalPasteboard];
-        [pasteboard clearContents];
+        NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
         NSString *string = [NSString stringWithUTF8String:text];
-        [pasteboard setString:string forType:NSPasteboardTypeString];
+        BOOL ready = string && [item setString:string forType:NSPasteboardTypeString];
+        if (concealed) ready = ready && [item setData:[NSData data] forType:@"org.nspasteboard.ConcealedType"];
+        if (transient) ready = ready && [item setData:[NSData data] forType:@"org.nspasteboard.TransientType"];
+        if (ready) {
+            NSPasteboard *board = [NSPasteboard generalPasteboard];
+            [board clearContents];
+            ready = [board writeObjects:@[item]];
+        }
+#if !__has_feature(objc_arc)
+        [item release];
+#endif
+        return ready;
     }
 }
 

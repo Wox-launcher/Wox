@@ -186,10 +186,12 @@ func (i *installation) Catalog(ctx context.Context) ([]migrate.Category, error) 
 	categories := catalogFrom(*i.data)
 	if len(candidates) > 0 {
 		items := make([]migrate.Item, 0, len(candidates))
+		current := bindingSnapshot(ctx)
 		for _, candidate := range candidates {
 			items = append(items, migrate.Item{ID: "plugin:" + candidate.ID, Kind: migrate.ItemKindPlugin,
-				Title: candidate.Name, Icon: candidate.Icon, DetailKey: candidate.Detail,
+				Title: candidate.Name, Icon: candidate.Icon, DetailKey: candidate.Detail, Detail: candidate.preview,
 				Selectable: candidate.Selectable, Status: candidate.Status})
+			items = append(items, candidate.bindingItems(current)...)
 		}
 		categories = append(categories, migrate.Category{ID: migrate.CategoryPlugins, Items: items})
 	}
@@ -224,6 +226,9 @@ func (i *installation) Import(ctx context.Context, itemIDs []string) (migrate.Im
 	}
 	results, err := i.importExtensions(ctx, refs, itemIDs)
 	result.Plugins = results
+	if err == nil {
+		result.Settings = append(result.Settings, extensionBindingWrites(ctx, refs, itemIDs)...)
+	}
 	return result, err
 }
 

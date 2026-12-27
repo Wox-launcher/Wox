@@ -34,6 +34,7 @@ int getWindowIconByPid(int pid, unsigned char **iconData);
 char* getActiveWindowName();
 char* getWindowNameByPid(int pid);
 char* getProcessBundleIdentifier(int pid);
+char* getProcessBundlePath(int pid);
 int isProcessIdentityRunning(const char* identity);
 int getActiveWindowPid();
 char* getActiveWindowIdForManagement();
@@ -613,3 +614,13 @@ func SelectInFileExplorer(pid int, fullPath string, windowTitle string, windowId
 func SupportsActiveWindowFullscreen() bool { return false }
 
 func IsActiveWindowFullscreen() bool { return false }
+
+// GetProcessPath prefers the bundle URL so the result can be passed to Launch Services.
+func GetProcessPath(pid int) string {
+	path := C.getProcessBundlePath(C.int(pid))
+	if path == nil {
+		return ""
+	}
+	defer C.free(unsafe.Pointer(path))
+	return C.GoString(path)
+}

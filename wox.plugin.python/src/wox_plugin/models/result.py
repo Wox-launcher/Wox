@@ -343,6 +343,9 @@ class ResultTail:
     ResultAction.context_data instead.
     """
 
+    text_color: str = field(default="")
+    """Optional #RRGGBB or #RRGGBBAA accent for text tails. Overrides text_category."""
+
     def to_json(self) -> str:
         """
         Convert to JSON string with camelCase naming.
@@ -355,6 +358,7 @@ class ResultTail:
                 "Type": self.type,
                 "Text": self.text,
                 "TextCategory": self.text_category,
+                **({"TextColor": self.text_color} if self.text_color else {}),
                 "Image": json.loads(self.image.to_json()),
                 "ImageWidth": self.image_width,
                 "ImageHeight": self.image_height,
@@ -387,6 +391,7 @@ class ResultTail:
             type=ResultTailType(data.get("Type")),
             text=data.get("Text", ""),
             text_category=ResultTailTextCategory(data.get("TextCategory")),
+            text_color=data.get("TextColor") or "",
             image=WoxImage.from_json(json.dumps(data["Image"])),
             image_width=data.get("ImageWidth"),
             image_height=data.get("ImageHeight"),

@@ -9,7 +9,7 @@ const esbuild = require('esbuild');
 const net = require('node:net');
 
 // Exercise real React effects and the process protocol, including callbacks that await Go-side APIs.
-function runtime(t, source, mode = 'view') {
+function runtime(t, source, mode = 'view', respond) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wox-raycast-'));
   fs.writeFileSync(path.join(dir, 'command.js'), source);
   const child = spawn(process.execPath, [path.resolve(__dirname, '../../../../../../resource/hosts/raycast-host.js')], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -26,7 +26,7 @@ function runtime(t, source, mode = 'view') {
     if (message.type === 'api') {
       calls.push(message);
       const result = ['readClipboard', 'selectedText'].includes(message.method) ? 'clipboard value' : message.method === 'storageAll' ? {} : null;
-      child.stdin.write(JSON.stringify({ type: 'apiReply', id: message.id, result }) + '\n');
+      child.stdin.write(JSON.stringify({ type: 'apiReply', id: message.id, result, ...respond?.(message) }) + '\n');
     }
   });
   child.on('exit', code => { for (const resolve of pending.values()) resolve({ error: `exit ${code}: ${errors}` }); });
@@ -306,4 +306,293 @@ test('installed Port Manager subscribes, filters and updates cached view state',
   const stored = JSON.stringify(fs.readdirSync(r.dir).filter(name => /^cache-.*\.json$/.test(name)).map(name => JSON.parse(fs.readFileSync(path.join(r.dir, name), 'utf8'))));
   assert.match(stored, /loopback/);
   assert.equal((await r.call('stop')).error, undefined);
+});
+
+test('empty actions, panel precedence and successful system callbacks', async t => {
+  const r = runtime(t, `const R=require('react'),h=R.createElement;
+    const {List,Action,ActionPanel,Clipboard}=require('@raycast/api');
+    const panel=(...items)=>h(ActionPanel,null,...items);
+    exports.default=function(){
+      const [log,set]=R.useState('');
+      const done=value=>set(old=>old+String(value));
+      return h(List,{actions:panel(h(Action,{title:'Root'}))},!log?
+        h(List.EmptyView,{icon:'📝',actions:panel(h(Action.CopyToClipboard,{content:'A',concealed:true,onCopy:done}))}):
+        h(List.Item,{title:log,actions:panel(h(Action.Paste,{content:'B',onPaste:done}),
+          h(Action.Open,{target:'C',application:{name:'Example'},onOpen:done}),
+          h(Action.OpenWith,{target:'D',onOpen:done}),h(Action.Open,{target:'bad',onOpen:done}))}));
+    };`, 'view', m => m.params.target === 'bad' ? {error:'missing application'} : {});
+  let row = (await r.launch()).response.Results[0];
+  assert.equal(row.Icon.ImageData,'📝');
+  assert.equal(row.Actions.length,1);
+  const click = async index => r.call('action',{id:row.Actions[index].Id});
+  row = (await click(0)).response.Results[0];
+  assert.deepEqual(r.calls[0].params,{ text:'A', concealed:true });
+  assert.equal(row.Actions.length,4);
+  row = (await click(0)).response.Results[0];
+  assert.equal(row.Title,'AB');
+  row = (await click(1)).response.Results[0];
+  assert.deepEqual(r.calls.at(-1).params.application,{name:'Example'});
+  assert.equal(row.Title,'ABC');
+  assert.equal((await click(2)).response.Results[0].Title,'ABC');
+  assert.match((await click(3)).error,/missing application/);
+  assert.equal((await r.call('query')).response.Results[0].Title,'ABC');
+});
+
+test('selection, pagination, input generations and hidden pages',async t=>{
+  const r=runtime(t,`const R=require('react'),h=R.createElement;
+    const {List,Detail,Action,ActionPanel}=require('@raycast/api');
+    exports.default=function(){
+      const [n,set]=R.useState(0);
+      const [id,select]=R.useState('a');
+      return h(List,{filtering:false,selectedItemId:id,onSelectionChange:select,
+        pagination:{hasMore:true,onLoadMore:()=>set(i=>i+1)}},
+        h(List.Item,{id:'a',title:id+'-'+n,actions:h(ActionPanel,null,h(Action.Push,{title:'Next',target:h(Detail,{markdown:'detail'}),onPop:()=>set(i=>i+5)}))}),
+        h(List.Item,{id:'b',title:'B'}));
+    };`);
+  const a=await r.launch();
+  const event=(kind,id)=>r.call('event',{kind,id,page:a.controls.page,generation:a.controls.generation});
+  assert.equal((await event('selection','b')).controls.selected,'b');
+  await event('more',a.controls.more);
+  const b=await event('more',a.controls.more);
+  assert.equal(b.response.Results[0].Title,'b-1');
+  const detail=await r.call('action',{id:b.response.Results[0].Actions[0].Id});
+  assert.equal(detail.controls.back,true);
+  await event('selection','a');
+  const back=await r.call('event',{page:detail.controls.page,kind:'back'});
+  assert.equal(back.response.Results[0].Title,'b-6');
+  const changed=await r.call('query',{search:'new'});
+  assert.notEqual(changed.controls.generation,a.controls.generation);
+  assert.equal((await event('selection','a')).response.Results[0].Title,'b-6');
+});
+
+test('dynamic form retains values, runs blur validation and reports async submission',async t=>{
+  const r=runtime(t,`const R=require('react'),h=R.createElement;
+    const {Form,ActionPanel,Action}=require('@raycast/api');
+    exports.default=function(){
+      const [name,set]=R.useState('');
+      const [err,fail]=R.useState(''); const ref=R.useRef(null);
+      return h(Form,{actions:h(ActionPanel,null,h(Action.SubmitForm,{onSubmit:async values=>{
+        await Promise.resolve(); if(values.name==='x'){fail('invalid');ref.current.focus();}
+      }}))},h(Form.TextField,{id:'name',ref,value:name,error:err,onChange:v=>{set(v);fail('')}}),
+      name?h(Form.Checkbox,{id:'flag'}):null);
+    };`);
+  const initial=await r.launch();
+  const id=initial.response.Results[0].Actions[0].Id;
+  const event=(kind,version,name)=>r.call('event',{kind,id,version,page:initial.controls.page,values:{name,flag:'true'}});
+  assert.equal((await event('form',1,'x')).response.Results[0].Actions[0].Form.length,2);
+  const bad=await event('submit',2,'x');
+  assert.equal(bad.controls.form.errors.name,'invalid');
+  assert.equal(bad.controls.form.focus,'name');
+  assert.ok(bad.controls.form.focusRequest > 0);
+  assert.equal(bad.controls.form.submission.error,undefined);
+  await event('form',3,'valid');
+  const good=await event('submit',4,'valid');
+  assert.equal(good.controls.form.submission.ok,true);
+  assert.deepEqual(good.controls.form.errors,{});
+});
+
+test('legacy aliases, nested async components and public package resolution',async t=>{
+  const r=runtime(t,`const R=require('react');const {List,ListItem}=require('@raycast/api');
+    const title=require('fixture/');
+    let count=0;
+    async function Row() {await Promise.resolve();return _jsx(ListItem,{title:title+(++count)});}
+    exports.default=async()=>{await new Promise(r=>setTimeout(r,20));return _jsx(List,{children:_jsx(Row,{})},'stable')};`);
+  const root=path.join(r.dir,'node_modules','fixture');
+  fs.mkdirSync(root,{recursive:true});
+  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({exports:{'.':'./public.js'}}));
+  fs.writeFileSync(path.join(root,'public.js'),"module.exports='Async';");
+  const first=await r.launch();
+  assert.equal(first.error,undefined);
+  await new Promise(resolve=>setTimeout(resolve,70));
+  assert.equal(r.renders.at(-1).Results[0].Title,'Async1');
+});
+
+test('OAuth construction, token round trip and PKCE request',async t=>{
+  let token;
+  const r=runtime(t,`const {OAuth}=require('@raycast/api');
+    const client=new OAuth.PKCEClient({providerName:'Fixture',redirectMethod:OAuth.RedirectMethod.Loopback});
+    exports.default=async()=>{
+      if(await client.getTokens())throw Error('unexpected login');
+      await client.setTokens({access_token:'synthetic',expires_in:0});
+      if(!(await client.getTokens()).isExpired())throw Error('missing expiration');
+      const request=await client.authorizationRequest({endpoint:'https://example.invalid/auth',clientId:'fixture',scope:'read'});
+      if(!request.codeVerifier || !request.authorizationURL.includes('code_challenge_method=S256'))throw Error('missing PKCE');
+      await client.removeTokens();
+    };`,'no-view',m=>{
+      if(m.method==='oauthGet')return {result:token};
+      if(m.method==='oauthSet')token=m.params.token;
+      if(m.method==='oauthPrepare')return {result:'http://127.0.0.1:9876/callback'};
+      if(m.method==='oauthRemove')token=null;
+    });
+  assert.equal((await r.launch()).done,true);
+  assert.equal(token,null);
+  assert.equal(r.calls[0].method,'oauthGet');
+});
+
+test('late controlled search echoes and menu input stay separate', async t => {
+  const r=runtime(t,`const h=require('react').createElement,R=require('react');const {List}=require('@raycast/api');
+    exports.default=function(){
+      const [text,set]=R.useState('seed');
+      const [menu,filter]=R.useState('');
+      return h(List,{searchText:text,onSearchTextChange:async s=>{if(s==='older')await new Promise(r=>setTimeout(r,90));set(s)},
+        searchBarAccessory:h(List.Dropdown,{onSearchTextChange:filter},h(List.Dropdown.Section,{title:'Group'},
+          h(List.Dropdown.Item,{title:'Choice',value:'1'})))},h(List.Item,{title:menu||'row'}));
+    };`);
+  const start=await r.launch();
+  assert.equal(start.controls.search,'seed');
+  assert.equal(start.response.Refinements[0].Options[0].Title,'Group · Choice');
+  await r.call('query',{search:'older'});
+  const next=await r.call('query',{search:'latest'});
+  await new Promise(resolve=>setTimeout(resolve,140));
+  const menu=await r.call('event',{kind:'menu',page:next.controls.page,id:next.controls.menu,value:'menu'});
+  assert.equal(menu.response.Results[0].Title,'menu');
+  assert.equal(menu.controls.search,'latest');
+});
+
+test('unknown APIs and invalid fields fail locally, query errors recover',async t=>{
+  const r=runtime(t,`const h=require('react').createElement,R=require('react');
+    const {List,Action,ActionPanel,Unknown}=require('@raycast/api');const nested=Unknown.Nested.method;
+    exports.default=function(){
+      const [title,set]=R.useState('ok');
+      return h(List,{onSearchTextChange:v=>{if(v==='bad')throw new Error('invalid input');set(v)}},
+        h(List.Item,{title,actions:h(ActionPanel,null,h(Action.UnsupportedOptional,{title:'Optional'}),h(Action,{title:'Run',onAction:()=>set('done')}))}));
+    };`);
+  const first=await r.launch();
+  assert.equal(first.response.Results[0].Actions[0].Name,'Run');
+  assert.equal(first.response.Results[0].Actions[1].Tail,'i18n:plugin_raycast_unsupported_action');
+  assert.match((await r.call('action',{id:first.response.Results[0].Actions[1].Id})).error,/UnsupportedOptional/);
+  assert.match((await r.call('query',{search:'bad'})).error,/invalid input/);
+  const good=await r.call('query',{search:'good'});
+  assert.equal(good.response.Results[0].Title,'good');
+  const form=runtime(t,`const h=require('react').createElement;const {Form,Action,ActionPanel}=require('@raycast/api');
+    exports.default=()=>h(Form,{actions:h(ActionPanel,null,h(Action.SubmitForm,{}))},h(Form.UnsupportedInput,{id:'important'}));`);
+  assert.match((await form.launch()).error,/UnsupportedInput/);
+});
+
+test('missing supplied dependency and private exports keep distinct diagnostics',async t=>{
+  const r=runtime(t,`require('@raycast/utils');exports.default=()=>null;`);
+  assert.match((await r.launch()).error,/dependency.*@raycast\/utils/);
+  const privatePath=runtime(t,`require('fixture/internal/');exports.default=()=>null;`);
+  const root=path.join(privatePath.dir,'node_modules','fixture');
+  fs.mkdirSync(root,{recursive:true});
+  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({exports:{'.':'./public.js'}}));
+  fs.writeFileSync(path.join(root,'internal.js'),"throw Error('private entry executed');");
+  assert.match((await privatePath.launch()).error,/not defined by "exports"/);
+});
+
+test('a suspended first commit receives only the latest search and renders grid insets', async t => {
+  const r = runtime(t, `
+    const R=require('react'),{Grid}=require('@raycast/api'),h=R.createElement;
+    const ready=new Promise(resolve=>setTimeout(resolve,400));
+    exports.default=()=>{
+      R.use(ready);
+      const [text,setText]=R.useState('');
+      return h(Grid,{onSearchTextChange:setText},
+        h(Grid.Section,{columns:5,inset:Grid.Inset.Small},h(Grid.Item,{title:'Result '+text})));
+    };`);
+  const first = await r.launch({ search: 'old' });
+  assert.equal(first.loading, true);
+  await r.call('query', { revision: 2, search: 'new', refinements: {} });
+  const deadline = Date.now() + 2500;
+  while (!r.renders.some(page => page.Results[0]?.Title === 'Result new') && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(r.renders.at(-1).Results[0].Title, 'Result new');
+  assert.equal(r.renders.at(-1).Layout.GridLayout.ItemPadding, 2);
+  assert.ok(!r.renders.some(page => page.Results[0]?.Title === 'Result old'));
+});
+
+test('installed app lookup uses the catalog and never substitutes it for file handlers', async t => {
+  const r = runtime(t, `const {getApplications,environment}=require('@raycast/api');
+    exports.default=async()=>{
+      if(!environment.canAccess(getApplications))throw Error('missing capability');
+      const [apps, other]=await Promise.all([getApplications(),getApplications()]);
+      other[0].bundleId='mutated';
+      await getApplications();
+      if(!apps.some(app=>app.bundleId==='invalid.example.fixture'))throw Error('missing identity');
+      await getApplications('/example/document.txt').then(()=>{throw Error('unexpected full catalog')},()=>{});
+    };`, 'no-view', m => m.method === 'applications' ? {result:[{name:'Fixture',bundleId:'invalid.example.fixture'}]} : {});
+  assert.equal((await r.launch()).done,true);
+  assert.deepEqual(r.calls.map(c=>c.method),['applications','applications']);
+});
+
+test('default application lookup rejects asynchronously and never opens the target', async t => {
+  const r = runtime(t, `const {getDefaultApplication}=require('@raycast/api');
+    exports.default=async()=>{
+      const result=await getDefaultApplication('/example/file.txt');
+      if(result.name!=='Fixture')throw Error('missing app');
+      await getDefaultApplication('').then(()=>{throw Error('accepted empty input')},()=>{});
+    };`, 'no-view', m => ({result:{name:'Fixture'}}));
+  assert.equal((await r.launch()).done,true);
+  assert.deepEqual(r.calls.map(c=>c.method),['defaultApplication']);
+});
+
+test('non-loopback clients offer only manual login without forwarding URLs or client ids', async () => {
+  const { createOAuth } = require('../src/oauth.cjs');
+  const calls = [];
+  const api = createOAuth({command:{mode:'view'}}, async (method, params) => {
+    calls.push([method, params]);
+    throw new Error('view closed');
+  });
+  for (const method of ['Web', 'App', 'AppURI', 'ClientIdMetadataDocument']) {
+    const client = new api.PKCEClient({providerName:'Fixture', redirectMethod:api.RedirectMethod[method]});
+    await assert.rejects(client.authorizationRequest({endpoint:'https://example.invalid',clientId:'fixture'}), /view closed/);
+    await assert.rejects(client.authorize({url:'https://example.invalid'}), /view closed/);
+  }
+  assert.deepEqual(calls, Array(8).fill(['oauthConnect', {provider:'Fixture',name:'Fixture'}]));
+});
+
+test('only foreground loopback requests can launch authorization and cannot change the redirect', async () => {
+  const { createOAuth } = require('../src/oauth.cjs');
+  const redirect = 'http://127.0.0.1:9000/callback';
+  const calls = [];
+  const api = createOAuth({command:{mode:'view'}}, async (method, params) => {
+    calls.push(method);
+    if (method === 'oauthPrepare') return redirect;
+    assert.equal(method, 'oauthAuthorize');
+    const url = new URL(params.url);
+    assert.equal(url.searchParams.get('state'), params.state);
+    assert.equal(url.searchParams.get('redirect_uri'), redirect);
+    assert.equal(url.searchParams.get('client_id'), 'fixture');
+    return {authorizationCode:'synthetic'};
+  });
+  const options = {endpoint:'https://example.invalid/authorize',clientId:'fixture',extraParameters:{redirect_uri:'https://other.invalid'}};
+  const client = new api.PKCEClient({providerName:'Fixture',redirectMethod:api.RedirectMethod.Loopback});
+  const request = await client.authorizationRequest(options);
+  await assert.rejects(client.authorize({url:'https://other.invalid'}), /original loopback/);
+  assert.deepEqual(await client.authorize(request), {authorizationCode:'synthetic'});
+  await assert.rejects(client.authorize(request), /original loopback/);
+  assert.deepEqual(calls, ['oauthPrepare','oauthAuthorize']);
+  const background = createOAuth({launchType:'background'}, () => assert.fail('must not prompt'));
+  for (const redirectMethod of Object.values(background.RedirectMethod)) {
+    await assert.rejects(new background.PKCEClient({providerName:'Fixture',redirectMethod}).authorize(options), /foreground/);
+  }
+});
+
+test('colored list icons and accessories survive a live query change', async t => {
+  const r = runtime(t, `
+    const {List, Icon} = require('@raycast/api');
+    const {createElement: h, useState} = require('react');
+    exports.default = function Command() {
+      const [query, setQuery] = useState('');
+      const color = {light:'#123', dark: query ? '#f00' : '#0f0', adjustContrast:false};
+      const icon = {source: Icon.CircleFilled, tintColor:color};
+      return h(List, {onSearchTextChange:setQuery}, h(List.Item, {title:'Sample', icon,
+        accessories:[{icon}, {tag:{value:'Status', color}}, {tag:'Plain'}, null,
+          {text:{value:'Label', color}}, {date:{value:new Date(2025, 5, 10), color}}]}));
+    };`);
+  const first = await r.launch({dark:true});
+  const next = await r.call('query', {search:'changed'});
+  for (const [reply, color] of [[first, '#00ff00'], [next, '#ff0000']]) {
+    const row = reply.response.Results[0];
+    assert.equal(row.Icon.ImageData, 'symbol.circle-filled' + color);
+    assert.deepEqual(row.Tails[0].Image, row.Icon);
+    assert.equal(row.Tails[1].TextColor, color);
+    assert.equal(row.Tails[2].Text, 'Plain');
+    assert.equal(row.Tails[2].TextColor, undefined);
+    assert.equal(row.Tails[3].Text, 'Label');
+    assert.equal(row.Tails[3].TextColor, color);
+    assert.equal(row.Tails[4].Text, new Date(2025, 5, 10).toLocaleDateString());
+    assert.equal(row.Tails[4].TextColor, color);
+  }
 });

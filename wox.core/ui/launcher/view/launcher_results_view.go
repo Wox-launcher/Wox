@@ -62,6 +62,7 @@ type LauncherResultTitleTag struct {
 type LauncherResultTail struct {
 	Text           string
 	TextCategory   string
+	TextColor      woxui.Color
 	Tooltip        string
 	Image          *woxui.Image
 	ImageText      string
@@ -883,6 +884,11 @@ func launcherResultTailsWithDensity(props launcherResultTailsProps, scrollKey wo
 			}
 		} else {
 			textColor, background := launcherResultTextTailStyle(item.TextCategory, props.Foreground, props.Background)
+			if item.TextColor.A != 0 {
+				textColor = item.TextColor
+				background = textColor
+				background.A /= 6
+			}
 			fontSize := scaledLauncherSize(woxcomponent.TailFontSize, props.DensityScale)
 			if item.Width > props.Width-itemLeftPadding || strings.ContainsAny(item.Text, "\r\n") {
 				item.Width = min(item.Width, props.Width-itemLeftPadding)

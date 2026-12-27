@@ -552,7 +552,7 @@ int clipboardReadImageSnapshot(const wchar_t *stagePath, int spillThreshold, uns
     return rc;
 }
 
-static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL checkSeq, DWORD expectedSeq) {
+static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL checkSeq, DWORD expectedSeq, BOOL marked) {
     HWND owner;
     int prepareResult = prepareClipboardWriteIfSequence(&owner, checkSeq, expectedSeq);
     if (prepareResult != 0) {
@@ -582,6 +582,18 @@ static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL che
     pMem[textLen] = 0;
     GlobalUnlock(hMem);
 
+    // Register the exclusion before publishing text. Failure must never leave plaintext behind.
+    if (marked) {
+        UINT format = getExcludeMonitorFormat();
+        HGLOBAL marker = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, sizeof(DWORD));
+        if (!format || !marker || !SetClipboardData(format, marker)) {
+            if (marker) GlobalFree(marker);
+            GlobalFree(hMem);
+            closeClipboardWrite(owner);
+            return -6;
+        }
+    }
+
     if (SetClipboardData(CF_UNICODETEXT, hMem) == NULL) {
         GlobalFree(hMem);
         closeClipboardWrite(owner);
@@ -596,13 +608,17 @@ static int clipboardWriteTextInternal(const wchar_t *text, int textLen, BOOL che
 // text must be a null-terminated wide string, textLen is the number of characters (not including null).
 // Returns 0 on success, negative on error.
 int clipboardWriteText(const wchar_t *text, int textLen) {
-    return clipboardWriteTextInternal(text, textLen, FALSE, 0);
+    return clipboardWriteTextInternal(text, textLen, FALSE, 0, FALSE);
+}
+
+int clipboardWriteMarkedText(const wchar_t *text, int textLen) {
+    return clipboardWriteTextInternal(text, textLen, FALSE, 0, TRUE);
 }
 
 // clipboardWriteTextIfSequence writes CF_UNICODETEXT only if the clipboard sequence
 // still matches expectedSeq after OpenClipboard succeeds.
 int clipboardWriteTextIfSequence(const wchar_t *text, int textLen, DWORD expectedSeq) {
-    return clipboardWriteTextInternal(text, textLen, TRUE, expectedSeq);
+    return clipboardWriteTextInternal(text, textLen, TRUE, expectedSeq, FALSE);
 }
 
 static int clipboardWriteFilePathsInternal(const wchar_t *paths, int totalLen, BOOL checkSeq, DWORD expectedSeq) {

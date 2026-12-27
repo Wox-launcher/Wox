@@ -1,13 +1,23 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 
+extern AXError _AXUIElementGetWindow(AXUIElementRef element, CGWindowID *identifier);
+
+// Never read another window's selection if the app changed focus after invocation.
+static bool matchesSelectionWindow(AXUIElementRef window, unsigned int expected) {
+    CGWindowID actual = 0;
+    return expected == 0 || (_AXUIElementGetWindow(window, &actual) == kAXErrorSuccess && actual == expected);
+}
+
 // Get the selected text using Accessibility API
-char* getSelectedTextA11y() {
+char* getSelectedTextA11y(int pid, unsigned int windowId) {
     @autoreleasepool {
         // Get the current focused application
         AXUIElementRef systemWideElement = AXUIElementCreateSystemWide();
         AXUIElementRef focusedApp = NULL;
-        AXError error = AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, (CFTypeRef *)&focusedApp);
+        AXError error = kAXErrorSuccess;
+        if (pid > 0) focusedApp = AXUIElementCreateApplication(pid);
+        else error = AXUIElementCopyAttributeValue(systemWideElement, kAXFocusedApplicationAttribute, (CFTypeRef *)&focusedApp);
         
         if (error != kAXErrorSuccess || focusedApp == NULL) {
             if (systemWideElement) CFRelease(systemWideElement);
@@ -18,7 +28,8 @@ char* getSelectedTextA11y() {
         AXUIElementRef focusedWindow = NULL;
         error = AXUIElementCopyAttributeValue(focusedApp, kAXFocusedWindowAttribute, (CFTypeRef *)&focusedWindow);
         
-        if (error != kAXErrorSuccess || focusedWindow == NULL) {
+        if (error != kAXErrorSuccess || focusedWindow == NULL || !matchesSelectionWindow(focusedWindow, windowId)) {
+            if (focusedWindow) CFRelease(focusedWindow);
             if (focusedApp) CFRelease(focusedApp);
             if (systemWideElement) CFRelease(systemWideElement);
             return NULL;
@@ -27,6 +38,18 @@ char* getSelectedTextA11y() {
         // Get the focused element
         AXUIElementRef focusedElement = NULL;
         error = AXUIElementCopyAttributeValue(focusedWindow, kAXFocusedUIElementAttribute, (CFTypeRef *)&focusedElement);
+        if (pid > 0 && !focusedElement) {
+            error = AXUIElementCopyAttributeValue(focusedApp, kAXFocusedUIElementAttribute, (CFTypeRef *)&focusedElement);
+            AXUIElementRef ownerWindow = NULL;
+            if (focusedElement) {
+                AXUIElementCopyAttributeValue(focusedElement, kAXWindowAttribute, (CFTypeRef *)&ownerWindow);
+                if (!ownerWindow || !matchesSelectionWindow(ownerWindow, windowId)) {
+                    CFRelease(focusedElement);
+                    focusedElement = NULL;
+                }
+                if (ownerWindow) CFRelease(ownerWindow);
+            }
+        }
         
         if (error != kAXErrorSuccess || focusedElement == NULL) {
             if (focusedWindow) CFRelease(focusedWindow);
@@ -49,10 +72,12 @@ char* getSelectedTextA11y() {
                 error = AXUIElementCopyAttributeValue(focusedElement, kAXValueAttribute, (CFTypeRef *)&stringValue);
                 
                 if (error == kAXErrorSuccess && stringValue != NULL) {
-                    CFRange range;
-                    AXValueGetValue(selectedTextRangeRef, kAXValueCFRangeType, &range);
+                    CFRange range = CFRangeMake(0, 0);
+                    if (CFGetTypeID(selectedTextRangeRef) == AXValueGetTypeID()) {
+                        AXValueGetValue(selectedTextRangeRef, kAXValueCFRangeType, &range);
+                    }
                     
-                    if (range.length > 0) {
+                    if (CFGetTypeID(stringValue) == CFStringGetTypeID() && range.location >= 0 && range.length > 0 && range.location <= CFStringGetLength(stringValue) - range.length) {
                         CFStringRef selectedText = CFStringCreateWithSubstring(kCFAllocatorDefault, stringValue, range);
                         if (selectedText) {
                             const char* cStr = CFStringGetCStringPtr(selectedText, kCFStringEncodingUTF8);
@@ -93,6 +118,14 @@ char* getSelectedTextA11y() {
                 if (selectedTextRangeRef) CFRelease(selectedTextRangeRef);
             }
         } else {
+            if (CFGetTypeID(selectedTextRef) != CFStringGetTypeID()) {
+                CFRelease(selectedTextRef);
+                CFRelease(focusedElement);
+                CFRelease(focusedWindow);
+                CFRelease(focusedApp);
+                CFRelease(systemWideElement);
+                return NULL;
+            }
             // We got the selected text directly
             const char* cStr = CFStringGetCStringPtr((CFStringRef)selectedTextRef, kCFStringEncodingUTF8);
             if (cStr == NULL) {
@@ -134,7 +167,7 @@ char* getSelectedTextA11y() {
 }
 
 // Get selected files from Finder
-char* getSelectedFilesA11y() {
+char* getSelectedFilesA11y(int pid, unsigned int windowId) {
     @autoreleasepool {
         // Get the Finder process
         pid_t finderPID = 0;
@@ -146,7 +179,7 @@ char* getSelectedFilesA11y() {
             }
         }
         
-        if (finderPID == 0) {
+        if (finderPID == 0 || (pid > 0 && pid != finderPID)) {
             return NULL;
         }
         
@@ -160,7 +193,8 @@ char* getSelectedFilesA11y() {
         AXUIElementRef focusedWindow = NULL;
         AXError error = AXUIElementCopyAttributeValue(finderApp, kAXFocusedWindowAttribute, (CFTypeRef *)&focusedWindow);
         
-        if (error != kAXErrorSuccess || focusedWindow == NULL) {
+        if (error != kAXErrorSuccess || focusedWindow == NULL || !matchesSelectionWindow(focusedWindow, windowId)) {
+            if (focusedWindow) CFRelease(focusedWindow);
             if (finderApp) CFRelease(finderApp);
             return NULL;
         }
@@ -181,6 +215,20 @@ char* getSelectedFilesA11y() {
         
         for (CFIndex i = 0; i < count; i++) {
             AXUIElementRef item = (AXUIElementRef)CFArrayGetValueAtIndex(selectedItems, i);
+            // Finder can expose just a basename. A targeted request must return a full file URL.
+            if (pid > 0) {
+                CFTypeRef value = NULL;
+                if (AXUIElementCopyAttributeValue(item, kAXURLAttribute, &value) == kAXErrorSuccess && value) {
+                    if (CFGetTypeID(value) == CFURLGetTypeID()) {
+                        NSURL *url = (__bridge NSURL *)value;
+                        if (url.isFileURL && url.path.isAbsolutePath && ![url.path containsString:@"\n"]) {
+                            [paths appendFormat:@"%@\n", url.path];
+                        }
+                    }
+                    CFRelease(value);
+                }
+                continue;
+            }
             CFStringRef filename = NULL;
             error = AXUIElementCopyAttributeValue(item, kAXFilenameAttribute, (CFTypeRef *)&filename);
             

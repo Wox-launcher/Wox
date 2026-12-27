@@ -159,13 +159,14 @@ type queryContext struct {
 }
 
 type queryLayout struct {
-	Icon                    woxImage    `json:"Icon"`
-	ScopeIcons              []woxImage  `json:"ScopeIcons,omitempty"`
-	ResultPreviewWidthRatio *float64    `json:"ResultPreviewWidthRatio"`
-	GridLayout              *gridLayout `json:"GridLayout"`
-	ChatMode                bool        `json:"ChatMode"`
-	WindowWidth             int         `json:"-"`
-	WindowHeight            int         `json:"-"`
+	Interactions            *plugin.QueryInteractions `json:"-"`
+	Icon                    woxImage                  `json:"Icon"`
+	ScopeIcons              []woxImage                `json:"ScopeIcons,omitempty"`
+	ResultPreviewWidthRatio *float64                  `json:"ResultPreviewWidthRatio"`
+	GridLayout              *gridLayout               `json:"GridLayout"`
+	ChatMode                bool                      `json:"ChatMode"`
+	WindowWidth             int                       `json:"-"`
+	WindowHeight            int                       `json:"-"`
 }
 
 type gridLayout struct {
@@ -237,6 +238,7 @@ type resultTail struct {
 	Type         string            `json:"Type"`
 	Text         string            `json:"Text"`
 	TextCategory string            `json:"TextCategory"`
+	TextColor    string            `json:"TextColor,omitempty"`
 	Image        woxImage          `json:"Image"`
 	ImageWidth   *float64          `json:"ImageWidth"`
 	ImageHeight  *float64          `json:"ImageHeight"`
@@ -1508,6 +1510,7 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 	if a.visible && common.ShowSource(a.show.ShowSource) == common.ShowSourceMainHotkey {
 		a.noteTutorialResults(a.querySession.query.QueryText, results)
 	}
+	previousPage := a.resultList.layout.Interactions
 	a.querySession.queryComplete = complete
 	enterChatMode := layout != nil && layout.ChatMode
 	if layout != nil {
@@ -1528,6 +1531,26 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 		a.glance.stopGlanceLocked(true)
 	}
 	a.resultList.restoreSelection(queryID, complete)
+	if callbacks := a.resultList.layout.Interactions; callbacks != nil {
+		if previousPage == nil || previousPage.PageID != callbacks.PageID {
+			a.resultList.resultScroll.offset = callbacks.ScrollOffset
+			a.resultList.resultScrollDetached = callbacks.ScrollOffset > 0
+		}
+		if index := resultIndexByID(results, callbacks.SelectedResultID); callbacks.SelectedResultID != "" && index >= 0 {
+			a.resultList.selected = index
+		}
+	}
+	a.forms.reconcileForm(queryID, results, a.resultList.layout.Interactions)
+	// A live form is the page itself. Only enter it once, so edits and dismissal survive refreshes.
+	if page := a.resultList.layout.Interactions; page != nil && page.Form != nil && a.forms.form == nil &&
+		(previousPage == nil || previousPage.PageID != page.PageID || previousPage.Form == nil) && len(results) == 1 {
+		for _, action := range results[0].Actions {
+			if action.Type == "form" && len(action.Form) > 0 {
+				a.forms.openFormAction(results[0], action)
+				break
+			}
+		}
+	}
 	a.notifySelectedResult()
 	closedActionPanel := false
 	if a.actions.shouldSyncActionPanelWithResults() && len(a.actions.currentActionPanelEntries()) == 0 {
@@ -2328,6 +2351,12 @@ func (a *App) onKey(event woxui.KeyEvent) bool {
 			a.host.ClearOverlay(launcherview.LauncherQueryInputKey, 0)
 			return true
 		}
+		if callbacks := a.resultList.layout.Interactions; callbacks != nil && callbacks.Back != nil && a.resultList.resultsQueryID == a.querySession.query.QueryID {
+			if !event.Repeat {
+				callbacks.Back()
+			}
+			return true
+		}
 		if a.woxViewPreviewFocused() && a.queryCanFocus() {
 			a.host.RequestFocus(launcherview.LauncherQueryInputKey)
 			a.restoreQueryTextInput()
@@ -2817,14 +2846,20 @@ func (a *App) retainManualResultSelection(index int) {
 	}
 }
 
-// notifySelectedResult keeps ownerless-query ownership aligned with the selected row.
+// notifySelectedResult also delivers selection to queries that explicitly request it.
 func (a *App) notifySelectedResult() {
-	if a.services == nil || !a.querySession.queryContextKnown || (!a.querySession.queryContext.IsGlobalQuery && a.querySession.queryContext.PluginID != "") || a.resultList.resultsQueryID != a.querySession.query.QueryID {
+	if a.resultList.resultsQueryID != a.querySession.query.QueryID {
 		return
 	}
 	id := ""
 	if a.resultList.selected >= 0 && a.resultList.selected < len(a.resultList.results) && !a.resultList.results[a.resultList.selected].IsGroup {
 		id = a.resultList.results[a.resultList.selected].ID
+	}
+	if callbacks := a.resultList.layout.Interactions; callbacks != nil && callbacks.Select != nil {
+		callbacks.Select(id)
+	}
+	if a.services == nil || !a.querySession.queryContextKnown || (!a.querySession.queryContext.IsGlobalQuery && a.querySession.queryContext.PluginID != "") {
+		return
 	}
 	if services, ok := a.services.(contract.QuerySelectionServices); ok {
 		services.SelectedResultChanged(a.lifecycleCtx, a.sessionID, a.querySession.query.QueryID, id)

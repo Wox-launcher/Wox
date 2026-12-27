@@ -428,6 +428,9 @@ pub struct QueryResultTail {
     pub tail_type: QueryResultTailType,
     pub text: String,
     pub text_category: String,
+    /// Optional #RRGGBB or #RRGGBBAA accent for text tails. Overrides text_category.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text_color: String,
     pub image: WoxImage,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_width: Option<f64>,

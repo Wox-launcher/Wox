@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"gorm.io/gorm"
@@ -15,57 +14,73 @@ import (
 	"wox/setting"
 )
 
-// importedPreferences accepts only declared preferences, never runtime metadata or Wox control settings.
-func importedPreferences(d Descriptor, raw map[string]json.RawMessage) (map[string]string, error) {
+// ImportPreferences restricts the backup to declared fields and reports incompatible keys without values.
+func (d Descriptor) ImportPreferences(raw map[string]json.RawMessage) (map[string]string, []string) {
 	values := map[string]string{}
-	read := func(preferences []Preference, prefix string) error {
-		for _, preference := range preferences {
-			key := prefix + preference.Name
+	var skipped []string
+	read := func(prefs []Preference, prefix string) {
+		for _, pref := range prefs {
+			key := prefix + pref.Name
 			value, present := raw[key]
 			if !present || strings.TrimSpace(string(value)) == "null" {
 				continue
 			}
-			var text string
-			switch preference.Type {
-			case "checkbox":
-				var checked bool
-				if err := json.Unmarshal(value, &checked); err != nil {
-					return fmt.Errorf("invalid Raycast preference %q: expected a boolean", key)
-				}
-				text = strconv.FormatBool(checked)
-			case "text", "textfield", "password", "dropdown":
-				if err := json.Unmarshal(value, &text); err != nil {
-					return fmt.Errorf("invalid Raycast preference %q: expected text", key)
-				}
-				if preference.Type == "dropdown" {
-					found := false
-					for _, option := range preference.Data {
-						found = found || option.Value == text
+			var decoded any
+			if json.Unmarshal(value, &decoded) == nil {
+				if text, ok := pref.settingText(decoded); ok {
+					// A backup path that no longer exists must not replace a valid local default.
+					if pref.pathType() && text != "" && text != "[]" {
+						check := pref
+						required := true
+						check.Required = &required
+						if _, valid := check.runtimeValue(text); !valid {
+							skipped = append(skipped, key)
+							continue
+						}
 					}
-					if !found {
-						return fmt.Errorf("invalid Raycast preference %q: option is unavailable", key)
-					}
+					values[key] = text
+					continue
 				}
-			default:
-				continue
 			}
-			values[key] = text
-		}
-		return nil
-	}
-	if err := read(d.Manifest.Preferences, "preference:"); err != nil {
-		return nil, err
-	}
-	for _, command := range d.Commands {
-		if err := read(command.Preferences, "command:"+command.Name+":"); err != nil {
-			return nil, err
+			skipped = append(skipped, key)
 		}
 	}
-	return values, nil
+	read(d.Manifest.Preferences, "preference:")
+	for _, c := range d.Commands {
+		read(c.Preferences, "command:"+c.Name+":")
+	}
+	return values, skipped
+}
+
+// LocalSetting uses the same policy as the native setting definitions, including skipped commands.
+func (d Descriptor) LocalSetting(key string) bool {
+	key, _, _ = strings.Cut(key, "@")
+	prefs := d.Manifest.Preferences
+	name, ok := strings.CutPrefix(key, "preference:")
+	if !ok {
+		command, field, exists := strings.Cut(strings.TrimPrefix(key, "command:"), ":")
+		if !exists || !strings.HasPrefix(key, "command:") {
+			return false
+		}
+		name = field
+		prefs = nil
+		for _, c := range d.Manifest.Commands {
+			if c.Name == command {
+				prefs = c.Preferences
+				break
+			}
+		}
+	}
+	for _, p := range prefs {
+		if p.Name == name {
+			return p.Type == prefPassword || p.pathType()
+		}
+	}
+	return false
 }
 
 // saveImportedPreferences commits values and sync records together. Existing Wox overrides win on replacement.
-func saveImportedPreferences(ctx context.Context, pluginID string, values map[string]string) error {
+func (d Descriptor) saveImportedPreferences(ctx context.Context, values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -77,7 +92,7 @@ func saveImportedPreferences(ctx context.Context, pluginID string, values map[st
 	// Acquire the sync lock before opening the transaction, as ordinary setting writes do.
 	return cloudsync.WithLocalSyncMutation(func() error {
 		return database.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			store := setting.NewPluginSettingStore(tx, pluginID)
+			store := setting.NewPluginSettingStore(tx, d.Metadata.Id)
 			for _, key := range keys {
 				var existing string
 				if err := store.Get(key, &existing); err == nil {
@@ -85,7 +100,7 @@ func saveImportedPreferences(ctx context.Context, pluginID string, values map[st
 				} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 					return fmt.Errorf("cannot read Raycast preference %q", key)
 				}
-				if err := store.SetWithSync(key, values[key], true); err != nil {
+				if err := store.SetWithSync(key, values[key], !d.LocalSetting(key)); err != nil {
 					return fmt.Errorf("cannot save Raycast preference %q", key)
 				}
 			}

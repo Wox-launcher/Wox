@@ -1334,6 +1334,9 @@ func (a *App) resultTailViewProps(tails []resultTail, rowWidth float32, densityM
 		item := launcherview.LauncherResultTail{Text: tail.Text, TextCategory: tail.TextCategory, Tooltip: tail.Tooltip}
 		switch tail.Type {
 		case "text":
+			if strings.HasPrefix(tail.TextColor, "#") {
+				item.TextColor = parseThemeColor(tail.TextColor, woxui.Color{})
+			}
 			if maximumTextWidth <= 0 {
 				continue
 			}
@@ -1508,6 +1511,9 @@ func resolveResultScroll(results []queryResult, layout *gridLayout, selected int
 
 // rememberResolvedResultScroll makes consecutive key moves start from the viewport that was actually rendered.
 func (a *resultController) rememberResolvedResultScroll(snapshot viewSnapshot, scroll scrollController) {
+	if a.resultsQueryID == snapshot.resultsQueryID && a.layout.Interactions == snapshot.layout.Interactions {
+		a.observeResultScroll(scroll)
+	}
 	if scroll == snapshot.resultScroll {
 		return
 	}
@@ -1523,8 +1529,20 @@ func (a *resultController) scrollResultsFrom(snapshotDetached bool, rendered scr
 		base = rendered
 	}
 	base.scrollBy(delta)
+	a.observeResultScroll(base)
 	a.resultScroll = base
 	a.resultScrollDetached = true
+}
+
+// Use measured logical extents for both lists and grids, including a short first page.
+func (a *resultController) observeResultScroll(scroll scrollController) {
+	callbacks := a.layout.Interactions
+	if callbacks != nil && callbacks.OnScroll != nil && scroll.offset != a.resultScroll.offset {
+		callbacks.OnScroll(scroll.offset)
+	}
+	if callbacks != nil && callbacks.NearEnd != nil && scroll.viewport > 0 && scroll.maxOffset()-scroll.offset <= scroll.viewport/3 {
+		callbacks.NearEnd()
+	}
 }
 
 func (a *App) buildFooter(snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {

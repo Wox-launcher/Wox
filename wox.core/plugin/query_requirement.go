@@ -125,7 +125,17 @@ func (m *Manager) validateQueryRequirements(ctx context.Context, pluginInstance 
 		validators := m.getEffectiveQueryRequirementValidators(requirement, settingDefinition)
 
 		value := pluginInstance.API.GetSetting(ctx, requirement.SettingKey)
-		if validationMessage := validateQueryRequirementValue(value, validators); validationMessage != "" {
+		validationMessage := validateQueryRequirementValue(value, validators)
+		if validationMessage == "" && requirement.ConfirmDefault {
+			_, saved := pluginInstance.Setting.GetStored(requirement.SettingKey)
+			if !saved {
+				_, saved = pluginInstance.Setting.GetStored(requirement.SettingKey + "@" + util.GetCurrentPlatform())
+			}
+			if !saved {
+				failures = append(failures, queryRequirementFailure{Requirement: requirement, SettingDefinition: settingDefinition, Value: value})
+			}
+		}
+		if validationMessage != "" {
 			message := m.translateQueryRequirementMessage(ctx, pluginInstance, requirement.Message, validationMessage)
 			failures = append(failures, queryRequirementFailure{
 				Requirement:       requirement,

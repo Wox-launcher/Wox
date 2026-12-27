@@ -21,12 +21,16 @@ type localExtension struct {
 	migrate.Plugin
 	directory   string
 	preferences map[string]json.RawMessage
+	descriptor  *extension.Descriptor
+	bindings    []commandBinding
+	preview     string
 }
 
 // mapExtensionPreferences joins explicit values by export identity; the installer filters them against the local manifest.
 func mapExtensionPreferences(payload Payload) []ExportExtension {
 	refs := append([]ExportExtension(nil), payload.NodeExtensions.Extensions...)
 	values := map[string]map[string]json.RawMessage{}
+	bindings := map[string][]commandBinding{}
 	for _, ref := range refs {
 		values["e:n:"+strings.ToLower(ref.UUID)] = map[string]json.RawMessage{}
 	}
@@ -37,7 +41,7 @@ func mapExtensionPreferences(payload Payload) []ExportExtension {
 			}
 		}
 	}
-	for _, command := range payload.Settings.Commands {
+	for index, command := range payload.Settings.Commands {
 		id := strings.ToLower(command.ExtensionID)
 		target := values[id]
 		prefix := "c:n:" + strings.TrimPrefix(id, "e:n:") + "::-::"
@@ -45,11 +49,13 @@ func mapExtensionPreferences(payload Payload) []ExportExtension {
 			continue
 		}
 		name := strings.TrimPrefix(command.ID, prefix)
+		bindings[id] = append(bindings[id], commandBindings(index, name, command)...)
 		for key, value := range command.Meta {
 			target["command:"+name+":"+key] = value
 		}
 	}
 	for index := range refs {
+		refs[index].bindings = bindings["e:n:"+strings.ToLower(refs[index].UUID)]
 		refs[index].Preferences = values["e:n:"+strings.ToLower(refs[index].UUID)]
 	}
 	return refs
@@ -88,7 +94,7 @@ func (i *installation) localExtensions(ctx context.Context, refs []ExportExtensi
 		if statErr == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
 			candidate.Detail = "raycast_extension_unsupported"
 			d, parseErr := extension.Parse(directory)
-			if parseErr == nil {
+			if parseErr == nil || len(d.Issues) > 0 && d.Metadata.Id != "" {
 				candidate.Name = d.Metadata.GetName(ctx)
 				candidate.Icon = d.Metadata.GetIconOrDefault(directory, brand.Image())
 				owner, localOwner := ref.Owner, d.Manifest.Owner
@@ -102,14 +108,34 @@ func (i *installation) localExtensions(ctx context.Context, refs []ExportExtensi
 				supported := len(d.Metadata.SupportedOS) == 0 || plugin.IsAnySupportedInCurrentOS(d.Metadata.SupportedOS)
 				if !matches {
 					candidate.Detail = "raycast_extension_mismatch"
-				} else if supported {
+				} else if !supported {
+					candidate.Detail = "raycast_extension_platform"
+				} else if parseErr != nil {
+					candidate.preview = d.Preview(ctx, ref.Preferences)
+				} else {
 					candidate.directory = directory
+					candidate.descriptor = &d
+					candidate.bindings = ref.bindings
+					candidate.preview = d.Preview(ctx, ref.Preferences)
 					candidate.preferences = ref.Preferences
 					candidate.Description = d.Metadata.GetDescription(ctx)
+					if pluginsQueryable() {
+						d.ResolveKeyword(nil)
+					}
 					candidate.Keywords = d.Metadata.TriggerKeywords
 					candidate.Status, candidate.Selectable, candidate.Detail = migrate.PluginReady, true, "raycast_extension_local"
 					if _, err := os.Stat(filepath.Join(extension.CollectionDirectory(), d.Metadata.Id)); err == nil {
 						candidate.Status, candidate.Selectable, candidate.Detail = migrate.PluginImported, false, ""
+						candidate.preview = ""
+						candidate.descriptor = nil
+						if installed, e := extension.Parse(filepath.Join(extension.CollectionDirectory(), d.Metadata.Id)); e == nil && installed.Metadata.Id == d.Metadata.Id {
+							candidate.descriptor = &installed
+							if pluginsQueryable() {
+								if instance := plugin.GetPluginManager().GetPluginInstanceById(d.Metadata.Id); instance != nil {
+									candidate.Keywords = instance.GetTriggerKeywords()
+								}
+							}
+						}
 					}
 				}
 			} else {

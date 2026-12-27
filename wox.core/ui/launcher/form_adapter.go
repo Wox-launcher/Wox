@@ -85,7 +85,7 @@ func (a *App) buildFormPanel(snapshot viewSnapshot, windowWidth float32) (woxwid
 }
 
 func (a *App) buildFormDefinition(snapshot viewSnapshot, index int, definition formDefinition, width, labelWidth, height float32) woxwidget.Widget {
-	callbacks := formFieldCallbacks{idPrefix: "action-form", labelWidth: labelWidth, focus: a.forms.focusFormField, change: a.forms.changeFormChoice, setText: a.forms.setFormText, onKey: a.forms.onFormKey, openTable: a.openActionFormTable, pickPath: a.forms.pickFormActionPath, recordKey: a.forms.recordActionFormHotkey}
+	callbacks := formFieldCallbacks{idPrefix: "action-form", fieldErrors: snapshot.form.errors, labelWidth: labelWidth, focus: a.forms.focusFormField, change: a.forms.changeFormChoice, setText: a.forms.setFormText, onKey: a.forms.onFormKey, openTable: a.openActionFormTable, pickPath: a.forms.pickFormActionPath, recordKey: a.forms.recordActionFormHotkey}
 	return a.buildFormField(snapshot.form.formFieldsSnapshot, callbacks, a.formControlTheme(snapshot), index, definition, width, height)
 }
 

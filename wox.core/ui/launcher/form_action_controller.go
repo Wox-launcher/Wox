@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"wox/plugin"
 
 	woxui "wox/ui/runtime"
 )
@@ -26,6 +27,7 @@ type formActionController struct {
 	commitHotkeyRecordingValue func()
 	hotkeyRecordingBlocksSave  func(target *formFieldsState, allowChecking bool) bool
 	formFieldNativeWindow      func(string) *woxui.Window
+	interactions               func() *plugin.QueryInteractions
 	form                       *formState
 }
 
@@ -33,6 +35,7 @@ type formActionController struct {
 func (a *App) bindForms() {
 	c := &a.forms
 	c.services = a.services
+	c.interactions = func() *plugin.QueryInteractions { return a.resultList.layout.Interactions }
 	c.sessionID = a.sessionID
 	c.window = func() *woxui.Window { return a.window }
 	c.actions = &a.actions

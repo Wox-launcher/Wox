@@ -30,6 +30,7 @@ int clipboardReadImage(unsigned char **outData, int *outLen, int *outIsPNG, Bitm
 int clipboardReadImageSnapshot(const wchar_t *stagePath, int spillThreshold, unsigned char **outData, int *outLen, int *outIsPNG, int *outStaged, BitmapInfo *outInfo);
 void clipboardReleaseDataCache();
 int clipboardWriteText(const wchar_t *text, int textLen);
+int clipboardWriteMarkedText(const wchar_t *text, int textLen);
 int clipboardWriteTextIfSequence(const wchar_t *text, int textLen, DWORD expectedSeq);
 int clipboardWriteFilePaths(const wchar_t *paths, int totalLen);
 int clipboardWriteFilePathsIfSequence(const wchar_t *paths, int totalLen, DWORD expectedSeq);

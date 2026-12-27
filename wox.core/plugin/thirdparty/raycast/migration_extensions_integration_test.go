@@ -80,7 +80,7 @@ func TestExtensionWizardImport(t *testing.T) {
 		payload.Settings.NodeExtensions = []ExtensionSettings{{ID: "e:n:" + ref.UUID, Meta: map[string]json.RawMessage{
 			"label": json.RawMessage(`""`), "checked": json.RawMessage(`false`), "secret": json.RawMessage(`"fixture-secret"`), "choice": json.RawMessage(`"one"`), "TriggerKeywords": json.RawMessage(`"untrusted"`),
 		}}}
-		payload.Settings.Commands = []Command{{ID: "c:n:" + ref.UUID + "::-::list", ExtensionID: "e:n:" + ref.UUID, Meta: map[string]json.RawMessage{"limit": json.RawMessage(`"20"`), "ranAt": json.RawMessage(`123`)}}}
+		payload.Settings.Commands = []Command{{ID: "c:n:" + ref.UUID + "::-::list", Alias: "samplealias", Hotkey: json.RawMessage(`{"kind":{"shortcut":{"key":{"type":"LayoutIndependent","code":` + spaceKeyCode() + `},"modifiers":[{"modifier":"Ctrl"},{"modifier":"Alt"}]}}}`), ExtensionID: "e:n:" + ref.UUID, Meta: map[string]json.RawMessage{"limit": json.RawMessage(`"20"`), "ranAt": json.RawMessage(`123`)}}}
 		raw, _ := json.Marshal(payload)
 		password = "fixture-password"
 		blob, err := Seal(raw, password)
@@ -101,11 +101,17 @@ func TestExtensionWizardImport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var selected []string
+	var selected, bindings []string
 	for _, category := range catalog {
 		if category.ID == migrate.CategoryPlugins {
 			for _, item := range category.Items {
 				t.Logf("catalog %s status=%s selectable=%t reason=%s", item.Title, item.Status, item.Selectable, item.DetailKey)
+				if item.Kind == migrate.ItemKindPluginBinding {
+					if item.Selectable {
+						bindings = append(bindings, item.ID)
+					}
+					continue
+				}
 				if item.Selectable {
 					selected = append(selected, item.ID)
 				}
@@ -114,6 +120,15 @@ func TestExtensionWizardImport(t *testing.T) {
 	}
 	if len(selected) == 0 {
 		t.Fatal("no importable local plugins")
+	}
+	if os.Getenv("WOX_RAYCAST_VERIFY_BACKUP") == "" {
+		if len(bindings) != 2 {
+			t.Fatalf("missing command bindings %v", bindings)
+		}
+		before, err := i.Import(ctx, bindings)
+		if err != nil || len(before.Settings) != 0 {
+			t.Fatalf("wrote a binding before activation %v %v", before.Settings, err)
+		}
 	}
 	result, err := i.Import(ctx, selected)
 	if err != nil {
@@ -213,6 +228,31 @@ func TestExtensionWizardImport(t *testing.T) {
 	// Run a deterministic fixture view through the installed runtime during ordinary CI.
 	if os.Getenv("WOX_RAYCAST_VERIFY_BACKUP") == "" {
 		instance := instances[0]
+		if err := instance.Setting.TriggerKeywords.Set([]string{"custom"}); err != nil {
+			t.Fatal(err)
+		}
+		bound, err := i.Import(ctx, bindings)
+		if err != nil || len(bound.Settings) != 2 {
+			t.Fatalf("missing bindings after activation: %+v %v", bound.Settings, err)
+		}
+		for _, write := range bound.Settings {
+			if !strings.Contains(write.Value, `"Query":"custom "`) {
+				t.Fatalf("wrong sole command route: %s", write.Value)
+			}
+		}
+		snapshotForTest.QueryAliases = []queryRow{{Alias: "samplealias", Query: "other "}}
+		again, err := i.Import(ctx, bindings)
+		if err != nil || len(again.Settings) != 1 || again.Settings[0].Key != "QueryHotkeys" {
+			t.Fatalf("alias conflict not respected: %v %v", again.Settings, err)
+		}
+		var local database.PluginSetting
+		if err := database.GetDB().Where("plugin_id=? AND key=?", instance.Metadata.Id, "preference:secret").First(&local).Error; err != nil || !local.IsLocal {
+			t.Fatalf("sensitive preference not local: %v", err)
+		}
+		var count int64
+		if err := database.GetDB().Model(&database.Oplog{}).Where("key=?", "preference:secret").Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("unexpected sync operation: %v", err)
+		}
 		response := instance.Plugin.Query(ctx, plugin.Query{Id: "query", SessionId: "wizard-test", Command: "list"})
 		if len(response.Results) != 1 || response.Results[0].Title != "Local result" {
 			t.Fatalf("runtime: %+v", response)

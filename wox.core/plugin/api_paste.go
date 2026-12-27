@@ -19,11 +19,26 @@ type PasteOption struct {
 
 	prepareClipboard      func(context.Context) error
 	hideBeforePreparation bool
+	manualFallback        bool
+	expectedWindow        string
+	expectedPID           int
 }
 
 // WithClipboardPreparation lets built-in actions publish formats such as files and cached images.
 func (option PasteOption) WithClipboardPreparation(prepareClipboard func(context.Context) error) PasteOption {
 	option.prepareClipboard = prepareClipboard
+	return option
+}
+
+// WithManualFallback offers manual paste only after publishing the requested content.
+func (option PasteOption) WithManualFallback() PasteOption {
+	option.manualFallback = true
+	return option
+}
+
+// WithExpectedWindow prevents a delayed action from pasting into a later invocation's window.
+func (option PasteOption) WithExpectedWindow(id string, pid int) PasteOption {
+	option.expectedWindow, option.expectedPID = id, pid
 	return option
 }
 
@@ -58,6 +73,9 @@ func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
 		return PasteResult{ErrMsg: "the launcher is unavailable"}
 	}
 	target := ui.GetActiveWindowSnapshot(ctx)
+	if (option.expectedPID > 0 && option.expectedPID != target.Pid) || (option.expectedWindow != "" && option.expectedWindow != target.WindowId) {
+		return PasteResult{ErrMsg: "the recorded paste target changed"}
+	}
 	// History actions can still publish their content for manual paste when no window was recorded.
 	if target.WindowId == "" && target.Pid <= 0 && option.prepareClipboard == nil {
 		return PasteResult{ErrMsg: "there is no recorded window to paste into"}
@@ -88,7 +106,7 @@ func (a *APIImpl) Paste(ctx context.Context, option PasteOption) PasteResult {
 	}
 	if err := paste.ToWindow(ctx, target.WindowId, target.Pid, ui.IsVisible); err != nil {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("automatic paste failed: %s", diagnostic.ErrorKind(err)))
-		if option.prepareClipboard != nil {
+		if option.prepareClipboard != nil || option.manualFallback {
 			return PasteResult{ErrMsg: i18n.GetI18nManager().TranslateWox(ctx, "plugin_paste_manually")}
 		}
 		return PasteResult{ErrMsg: fmt.Sprintf("automatic paste failed: %v", err)}

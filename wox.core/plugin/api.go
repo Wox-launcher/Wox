@@ -832,6 +832,15 @@ func (a *APIImpl) SaveSetting(ctx context.Context, key string, value string, isP
 
 // SetSetting persists a plugin setting according to the request's platform and local-only options.
 func (a *APIImpl) SetSetting(ctx context.Context, option SetSettingOption) SetSettingResult {
+	// Apply metadata policy to both the query setup form and the full settings window.
+	if !option.IsLocal && a.pluginInstance != nil {
+		for _, item := range a.pluginInstance.Metadata.SettingDefinitions {
+			if item.LocalOnly && item.Value != nil && item.Value.GetKey() == option.Key {
+				option.IsLocal = true
+				break
+			}
+		}
+	}
 	return a.setHotkeySetting(ctx, option)
 }
 

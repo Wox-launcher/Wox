@@ -1,89 +1,76 @@
 # Local Raycast extensions
 
-This compatibility layer runs a subset of Raycast commands through existing Wox capabilities. It does not add a Raycast store, OAuth, background schedules, menu bar, or a separate UI toolkit.
+Wox runs locally built CommonJS commands through its existing Node resolver, plugin manager, native forms and launcher results. The compatibility layer has no store, menu bar or interval scheduler. A local extension runs with the user's Node permissions. Import only trusted code.
+
+`getApplications()` uses Wox's indexed desktop applications, including macOS bundle identifiers. Concurrent lookups share an in-flight request. On macOS, `getDefaultApplication(target)` resolves a file or URL through Launch Services without opening it. Enumerating all handlers for a specific file is unavailable.
 
 ## Import and run
 
-1. Build Wox's hosts with `make host`. Development changes to this runtime can be rebuilt with `make -C wox.core/plugin/thirdparty/raycast/extension/runtime build`. Restart Wox to extract the new embedded bundle.
-2. Keep the Raycast extensions installed locally, including `package.json`, `<command-name>.js` CommonJS entry points, assets, and any external dependencies the commands need. Import does not download packages, build extensions, or run package scripts.
-3. Open the onboarding migration wizard, choose Raycast, unlock the `.rayconfig` backup, and select the available local plugins. This is the supported import entry point; pasting paths or selecting files does not offer Raycast installation.
-4. Enter `<extension-name> ` to open a plugin with one available command and search directly with `triggerkeyword search`, such as `kill-process chrome`. Plugins with multiple available commands show command discovery; selecting one fills `triggerkeyword command search`, such as `port-manager open-ports `. The only default trigger keyword is the manifest name, without an added prefix or global `*` keyword. Raycast does not enter QueryScope. For multi-command plugins, delete the command to return to discovery; clear the input to return to global search. Clearing search preserves the trigger and, for multi-command plugins, the command. Extension and command preferences appear in Wox's plugin settings.
-5. Disable/uninstall through Wox's existing plugin management. The migration wizard skips plugins that have already been imported.
+1. Build the hosts with `make host`. For runtime development use `make -C wox.core/plugin/thirdparty/raycast/extension/runtime build` and restart Wox to extract the updated bundle.
+2. Keep the local extension directory, its manifest, compiled command files, assets and dependencies available. The backup contains references to those files. Wox never runs an npm installer or build script during import.
+3. In the onboarding migration wizard, select Raycast and unlock the backup. The preview joins the backup UUID to the local manifest, verifies identity and platform, and lists commands that need setup or were skipped. It also flags potentially missing external packages. Static checks cannot prove runtime compatibility.
+4. Choose extensions and optionally their aliases and shortcuts. A binding depends on successful activation. Wox looks up the current command and trigger again before writing and preserves conflicting user assignments.
+5. With one command, enter `example search text`. With multiple commands, enter `example list search text`. When the default is already taken, Wox tries `rc-example` and then `rc-example-2`, keeping the extension identity and any user-defined triggers intact. The plugin's current trigger replaces `example` if the user changed it. Delete the command to return to discovery. Clear the input to leave the plugin.
+6. Confirm required preferences in Save and Continue. Imported values skip this step. Required dropdowns without a valid default suggest the first choice for confirmation. Edit remaining preferences in plugin settings.
+7. Single text arguments use the search box. Optional text in a view goes to live search without submitting a launch argument. A view with optional text and an optional dropdown also opens directly. Other structured arguments use the existing action form. Selecting a headless command in discovery fills the query before the user runs it.
 
-Commands marked `disabledByDefault` are excluded from command discovery and Wox command hints. Commands without their own icon inherit the extension icon.
+An unavailable entry, disabled command, interval, unsupported command mode or invalid local field excludes that command. Invalid identities, duplicate commands, unsafe files and unsupported extension-wide preferences can prevent installation. An extension with no usable commands is shown as unavailable. The installer validates the staged directory, rejects links and special files, and limits copies to 20,000 files and 256 MiB. It can roll back the code and preference transaction together.
 
-Raycast `fileIcon` objects use Wox's existing system file-icon loader. Emoji strings use Wox's emoji loader; asset paths containing emoji remain file paths.
+## Icon mapping
 
-Enter on a command discovery result completes the query prefix first. Single-command plugins omit the command from both that prefix and Wox command hints, so its internal name remains valid search text. A single text argument uses the query input instead of a form, whether optional or required; required text waits for nonblank input. For view commands, the initial search text seeds the argument and subsequent edits use the view's search callback. Headless commands run only after Enter on the execution result. Multiple and non-text arguments use the existing form flow at the command's query entry.
+`runtime/src/icons.json` maps the Icon keys of @raycast/api 2.18.1 to pairs of serialized SDK values and Wox catalog names. Keep deprecated aliases on the same mapping. Add reusable geometry to `common/icons` and run the host and extension tests when updating the table. The catalog uses Wox artwork and adapted Lucide symbols (see `cmd/licensecatalog/notices/lucide.txt`), so related glyphs can share a visual equivalent. Unknown row symbols use the extension icon.
 
-The onboarding migration wizard reads `nodeExtensions.extensions`, matches each UUID under `~/.config/raycast/extensions`, and checks the local manifest name, author, owner and platform. The backup contains references, not executable bundles. Missing, mismatched and unsupported extensions remain visible with an explanation. Selected extensions use the internal local installer; already imported extensions are shown as imported and are not overwritten on retry. Resetting the migration session cancels unfinished copies.
+The host resolves the nine built-in colors and CSS values for the current appearance. Use a dynamic color with `adjustContrast: false` for exact swatches. Wox uses its own foreground palette and tail styling. Explicit tints use the alpha of static bitmaps and opt-in theme paints in SVG. Animated rasters and fixed SVG artwork retain their original colors. Detail metadata uses the existing Markdown preview.
 
-Explicit preferences from `settings.nodeExtensions[].meta` and `settings.commands[].meta` are joined by extension/command identity and filtered against the local manifest. Text, password, checkbox and dropdown values use Wox's existing plugin setting storage and sync path. Missing/null values keep defaults; empty strings and false remain explicit values. Passwords/API keys are restored only when included in the backup. Existing Wox overrides are preserved, and setting values are never included in import diagnostics. Runtime metadata, local storage, stored dropdown state and OAuth sessions are not imported. Settings and sync records commit in one transaction; a settings failure rolls back the installation through the existing file/host rollback path.
+## Interaction
 
-`testdata/example` is a self-contained, prebuilt local extension for development through the internal installer. It exercises asynchronous results, refinement, preview, grid, form submission, and a manually invoked no-view command without external services.
-
-Installed files live under the reserved `plugins/raycast/<plugin-id>` collection. Import stages and validates files before replacement; activation failure restores the previous copy. Symlinks/special files, overlapping source/collection directories, more than 20,000 files, or more than 256 MiB are rejected. Declared platform restrictions are respected. Extensions execute with the same user-level Node access as other local Wox Node plugins; this adapter is not a sandbox.
-
-## Capability mapping
-
-| Raycast | Existing Wox capability |
+| Raycast feature | Wox behavior |
 | --- | --- |
-| List and sections | Query results and groups |
-| List.Item accessories | Ordered image/text result tails, with tooltips preserved |
-| List/Grid search dropdown | Single-select Refinement |
-| Grid | QueryResponse GridLayout |
-| Detail / List.Item.Detail | Markdown Preview |
-| Action / ActionPanel | Result actions and hotkeys |
-| confirmAlert in a result action | Update the invoking result; Enter confirms, Ctrl+Enter cancels |
-| Form + Action.SubmitForm | Form action, text/password/select/checkbox fields |
-| React effects and asynchronous updates | UpdateResult for stable rows; RefreshQuery for membership/order/layout/refinement changes |
-| Empty List/Grid with isLoading | Keep the query pending for Wox's existing loading animation; no placeholder row |
-| Copy, open, reveal, notification, hide | Existing Wox/OS operations |
-| Preferences / LocalStorage | Plugin settings; LocalStorage is local-only |
-| Cache / supportPath | Per-plugin cache directory |
-| Cache.subscribe | Namespace notifications update React; the existing UpdateResult / RefreshQuery bridge publishes changes |
-| view / no-view | Explicit command activation; no scheduler |
+| List and Grid | Results, sections, grid layout, ordered accessories, selection callbacks and Wox fuzzy matching for local filtering |
+| Icons and colors | Built-in symbols, light/dark image sources, local and remote images, emoji, file icons, CSS colors, dynamic contrast and colored accessories |
+| Dropdown | Single-choice refinement with a conflict-checked shortcut, section labels, option search, defaults and optional persistence |
+| Pagination | Load near the measured end of a list or grid, once per input generation and item count. A manual action retries failed or stalled pages |
+| Detail | Markdown preview and metadata |
+| EmptyView | Empty-state icon and actions with root panel fallback. Slow views show a loading state and refresh the same session when rows arrive |
+| ActionPanel | Row actions take precedence over page actions. Sections and submenus share Wox's flat panel |
+| Form | Enter the native action form on arrival. Edit text, passwords, multiline text, checkboxes or dropdowns. Validation can return focus to an invalid field |
+| Navigation | Keyed React pages retain component state. Back, Escape and pop restore the prior page. Only the top page supplies handlers |
+| Copy and paste | Text, numbers and text-bearing objects. Completion callbacks follow host success. Paste checks the recorded window before using Wox's focus restoration |
+| Open and reveal | Default application, explicit application or native file picker. An invalid explicit application fails without opening the default |
+| Selection | Prefer the query snapshot. Targeted reads require a matching window. Finder paths and macOS text lookup require Accessibility access |
+| macOS permissions | Recognized access errors provide a shortcut to Privacy & Security. A missing database can also reflect absent data, so retry remains available |
+| Alerts | The invoking row shows confirmation and cancellation actions. Leaving, changing the query, or unloading cancels the prompt. Remembered choices are unsupported |
 
-The form is opened by its submit action in Wox's existing form UI. Live field callbacks, selection callbacks, and pagination are rejected because this first adapter does not map those interactions. Action sections/submenus flatten into the existing Action Panel. Navigation uses an in-process React stack and a Back action; returning remounts the previous page. Search matching is a simple case-insensitive word filter, not Raycast's fuzzy ranker. Symbolic icons use a small Wox catalog mapping with a fallback; icon tint/mask and some decorative props are not reproduced. Unsupported APIs report an error when invoked. Optional Paste/CreateQuicklink actions can render alongside usable actions, but invoking them reports unsupported. Frontmost-application queries, directory/app-picker preferences and OAuth are not implemented. `@raycast/utils` must be bundled or supplied with the extension and can only use the implemented API subset.
+macOS supports concealed and transient text. Windows uses the clipboard monitor exclusion marker. Unsupported privacy modes and history offsets fail explicitly. Desktop capabilities vary with permissions and active window support. A missing selection never falls back to the launcher's editor.
 
-Cache instances share data and subscriptions by namespace within a command process. Set, remove and clear notify subscribers after persistence succeeds; `clear({notifySubscribers:false})` suppresses notification, and the returned unsubscribe function is safe to call repeatedly. The method can be passed unbound to React's `useSyncExternalStore`. Files persist across command runs; currently separate running command processes do not receive live cache notifications from each other. No polling task or new Wox UI capability is added.
+## Runtime and data
 
-Empty loading views wait on runtime render notifications in Go, so cancellation releases the query and a new search can still reach the same React process. Views that already have results remain usable during background loading. When loading completes with no results, the existing empty-view mapping applies.
+The Go host owns installation, preferences, lifecycle and one view process per launcher window. The runtime owns React and emits Wox result snapshots and optional control metadata over the existing JSON Lines connection. Wox attaches internal callbacks to the query layout. They never enter the public SDK wire format. Go publishes stable row updates through `UpdateResult` and structural changes through `RefreshQuery`. New input invalidates late renders. Unload closes pending callbacks, OAuth listeners and command processes.
 
-`confirmAlert` replaces the invoking result's title, description and actions while its Promise waits. Cancellation restores the latest row; changing the query or leaving/unloading the command cancels the pending decision. Async refreshes do not overwrite the confirmation. Primary/dismiss labels and callbacks are honored; `rememberUserChoice` is not persisted, so each call still asks. Calls without an active result action return false. Confirmation waiting pauses the action timeout without changing other runtime timeouts.
+The runtime handles common legacy aliases, classic and automatic JSX, async functions and bundled utilities. Supply `@raycast/utils` with the extension. Only implemented underlying capabilities are available. Unsupported optional actions report errors at invocation. Unsupported input fields prevent incomplete submissions. Restarting a failed view starts a new command without replaying its last action.
 
-## Ownership and lifecycle
+`launchCommand` resolves installed commands by owner and extension. It carries arguments, launch context, type and fallback text. Background launches require a no-view command. Explicit launches get fresh identities and recursive chains are rejected. A command opening a matching `raycast://extensions/…` link must obtain confirmation. Unknown routes retain their OS handler. The Wox plugin deep link accepts a command name for discovery. Wox does not take ownership of the Raycast URL scheme.
 
-The Go host owns imports, manifests, settings, processes and query sessions. A command gets a dedicated Node process per Wox window. The runtime owns React reconciliation and callbacks, then emits Wox query DTOs over JSON Lines; Go and the UI never receive a React tree. API requests and command replies use separate correlation IDs, so an action awaiting a host API does not deadlock its own reply.
+| Data | Lifetime and migration |
+| --- | --- |
+| Preferences | Explicit backed-up fields and supported platform defaults are validated against the local manifest. Existing overrides win. Password fields and device paths use local-only Wox settings. The local database still holds these values in plaintext |
+| LocalStorage | Local-only Wox settings, serialized across commands in an extension, limited to 2 MiB of encoded JSON |
+| Cache | Per-extension and per-namespace cache files. Writers lock and reread before atomic replacement. Capacity defaults to 10 MiB with least-recently-used eviction. The host signals other commands of the extension to reread the namespace. Subscribers deduplicate by commit version. Rapid remote changes may coalesce |
+| supportPath | Durable `plugin-data/<id>/support`. An ordered migration copies ordinary files from the former cache location, skips recognized cache files, preserves existing edits and retains originals for rollback. Uninstall with settings retained keeps support files |
+| OAuth | Provider-scoped tokens use the OS credential store. Login state, Raycast LocalStorage and private application databases are not imported |
 
-Search/refinement changes reuse React state. Leaving the extension, returning to command discovery, changing commands, destroying the Wox window, disabling, or unloading closes the session. Hiding Wox retains the current command until its query is left. Closing allows a short React cleanup grace period before killing an unresponsive process. Unload waits for Node to exit before Windows can remove the working directory. Late actions are bound to the original process and cannot target a replacement session. This does not promise termination of arbitrary child processes spawned by extension code.
+Constructing a PKCE client does not start login. Reading absent tokens returns `undefined`. Wox supports an explicit `OAuth.RedirectMethod.Loopback` for clients registered to accept a dynamic `http://127.0.0.1:<port>/callback` redirect. The authorization endpoint must use HTTPS. The listener checks the callback path and state, accepts a single response and expires after three minutes. The extension exchanges the returned code and refreshes its tokens.
 
-Runtime compatibility code, sources and tests stay in this feature directory. The parent Raycast migration package owns backup discovery and wizard orchestration and calls `extension.Import` directly, following the same feature-owned import structure as Flow Launcher. Raycast owns validation, staged copying, replacement rollback and runtime loading, plus serialization with its uninstall path. Successful imports refresh the existing plugin settings list. Store does not recognize or dispatch Raycast imports. Core delivers the existing leave-query event when a window is destroyed.
+Other redirect methods are recognized for compatibility only. Foreground views offer a masked action for a provider-issued access token. Saving restarts the command so it can read the token. Supply tokens only to trusted extensions. Wox does not import sessions, register third-party URL schemes, substitute client IDs, or route authorization through Raycast. A manual token must match the extension's format and scopes. Wox cannot renew it automatically. Removing tokens clears local credentials only.
+
+See the Raycast [manifest](https://developers.raycast.com/information/manifest), [command](https://developers.raycast.com/api-reference/command), [OAuth](https://developers.raycast.com/api-reference/oauth) and [cache](https://developers.raycast.com/api-reference/cache) contracts and [RFC 8252 §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3).
 
 ## Verification
-
-From the repository root:
 
 ```sh
 make -C wox.core/plugin/thirdparty/raycast/extension/runtime test
 cd wox.core
-go test -tags sqlite_fts5 ./plugin/thirdparty/raycast/... ./plugin
+go test -tags sqlite_fts5 ./plugin/thirdparty/raycast/... ./plugin/thirdparty/migrate ./migration ./ui/launcher
 ```
 
-Runtime tests exercise real React/Node processes, initial search/refinement delivery, async updates, awaited host calls, grid filtering, typed form submission, unsupported APIs, navigation and effect cleanup. A TSX fixture uses the classic JSX factory configuration verified in the published `@raycast/api@2.8.2` CLI; automatic JSX-runtime imports are supported separately. Go tests cover import validation/rollback, command routing, UpdateResult versus RefreshQuery, multi-window isolation, stale callbacks and process release. The direct-import integration test imports, executes, replaces a running extension while retaining settings, and uses normal plugin management to uninstall using a temporary Wox database and host directory in an isolated process. Process tests require Node and the built host bundle; otherwise they explicitly skip. The symlink test may skip on Windows without link-creation privileges.
-
-`TestExtensionWizardImport` exercises Unlock, Catalog, Import, command discovery and repeat-import behavior with a temporary Wox database. To repeat verification against an actual backup, provide `WOX_RAYCAST_VERIFY_BACKUP`, `WOX_RAYCAST_VERIFY_PASSWORD` and `WOX_RAYCAST_VERIFY_EXTENSIONS` in the process environment and run that test. Only extension rows are selected. The backup and installed Raycast directories are read-only inputs; decrypted private data is not saved as a fixture.
-
-The runtime tests optionally use `WOX_RAYCAST_VERIFY_EXTENSIONS` to execute installed Lorem Ipsum (`words`), Random (`index`) and Change Case (`convert-upper-case`) bundles copied into temporary directories. Clipboard and other host calls use synthetic data, so these tests do not alter the desktop. Verification with the supplied October 17, 2026 backup found 11 local extensions: 10 imported and exposed commands; GitHub was unavailable because its directory/app-picker preferences are unsupported. The three commands above rendered/generated text and invoked copy successfully. Change Case's interactive view still requires `getFrontmostApplication`; successful import does not imply every command or API is supported.
-
-API behavior references: [Raycast List](https://developers.raycast.com/api-reference/user-interface/list) and [extension manifest](https://developers.raycast.com/information/manifest). This adapter is implemented locally and does not include Tinycast or Vicinae runtime code.
-
-With the same optional extension-root environment variable, the Port Manager test runs its installed `open-ports.js` against a temporary loopback listener. It verifies real port enumeration, cached detail toggling and exposure filtering through Wox refinements. It never invokes kill actions. A Go process test separately verifies cache subscriptions trigger UpdateResult for changed rows and RefreshQuery for membership changes, and deleting the command releases the React process.
-
-Set `WOX_RAYCAST_VERIFY_TOOTHPICK` to a local Toothpick extension directory to run `TestLocalToothpickCommandDiscovery`. It copies the actual bundle to a temporary directory, verifies only the enabled Bluetooth management entry and its inherited icon are exposed, and checks activation produces a trigger-only Wox query. It does not invoke Bluetooth operations.
-
-Set `WOX_RAYCAST_VERIFY_YOUTUBE` to a local YouTube extension directory to run `TestLocalYouTubeSearchActivation`. It checks the real video/channel/live search manifests, query completion and initial argument mapping without making YouTube requests. A React process test covers subsequent search edits and clearing without restarting the command.
-
-Set `WOX_RAYCAST_VERIFY_KILL_PROCESS` to a local Kill Process extension directory to run `TestLocalKillProcessSingleCommand`. It copies the actual bundle to a temporary directory, opens the process list using only the trigger, searches process names, verifies empty matches and clearing reuse the view, and checks leaving releases the runtime. On Windows it also loads an ordinary process's emoji through Wox and, when Chrome is running, extracts and decodes Chrome's executable icon. Icon caches are isolated in a temporary directory; the emoji loader may download its existing Twemoji asset. It never invokes kill actions.
-
-With that same variable on Windows, `TestLocalKillProcessConfirmation` starts uniquely named test-owned processes and requires an exact name/PID match in the real plugin before invoking Force Kill. It verifies confirmation terminates only the owned target, cancellation and leaving preserve it, and stale confirmation callbacks cannot accept a canceled operation. Cleanup terminates the remaining owned targets.
+The repository-owned `testdata/example` and synthetic fixtures exercise Node processes, query events, asynchronous views, forms, credential storage contracts and loopback callbacks. The isolated installation test runs an import, checks rollback on a failed preference write, replaces a running command and uninstalls it. Process tests require Node and the built host bundle. Tests for desktop operations use synthetic inputs and do not establish live provider or cross-platform compatibility.

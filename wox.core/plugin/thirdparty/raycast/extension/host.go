@@ -79,6 +79,32 @@ func (h *Host) RuntimeStatus(context.Context) plugin.RuntimeHostStatus {
 	return plugin.RuntimeHostStatus{StatusCode: status, ExecutablePath: h.node, CanRestart: true}
 }
 
+// ResolveKeyword assigns a free manifest default without overriding user aliases.
+// During discovery, earlier entries in the same collection aren't loaded yet.
+func (d *Descriptor) ResolveKeyword(reserved map[string]bool) {
+	if reserved == nil {
+		reserved = make(map[string]bool)
+	}
+	for _, instance := range plugin.GetPluginManager().GetPluginInstances() {
+		if instance.Metadata.Id == d.Metadata.Id {
+			continue
+		}
+		for _, key := range instance.GetTriggerKeywords() {
+			reserved[strings.ToLower(key)] = true
+		}
+	}
+	key := d.Manifest.Name
+	if reserved[strings.ToLower(key)] {
+		base := "rc-" + key
+		key = base
+		for i := 2; reserved[strings.ToLower(key)]; i++ {
+			key = fmt.Sprintf("%s-%d", base, i)
+		}
+	}
+	d.Metadata.TriggerKeywords = []string{key}
+	reserved[strings.ToLower(key)] = true
+}
+
 // DiscoverMetadata uses the same reserved collection scan as other compatibility hosts.
 func (*Host) DiscoverMetadata(ctx context.Context) ([]plugin.Metadata, error) {
 	entries, err := os.ReadDir(CollectionDirectory())
@@ -89,6 +115,7 @@ func (*Host) DiscoverMetadata(ctx context.Context) ([]plugin.Metadata, error) {
 		return nil, err
 	}
 	var metadata []plugin.Metadata
+	reserved := make(map[string]bool)
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
@@ -98,6 +125,7 @@ func (*Host) DiscoverMetadata(ctx context.Context) ([]plugin.Metadata, error) {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("Raycast extension discovery failed: %s", diagnostic.ErrorKind(err)))
 			continue
 		}
+		d.ResolveKeyword(reserved)
 		metadata = append(metadata, d.Metadata)
 	}
 	return metadata, nil
@@ -116,7 +144,12 @@ func (h *Host) LoadPlugin(ctx context.Context, metadata plugin.Metadata, directo
 	if old := h.plugins[metadata.Id]; old != nil {
 		old.closeAll()
 	}
-	p := &extensionPlugin{descriptor: d, node: h.node, bundle: h.bundle, sessions: map[string]*commandSession{}}
+	data, err := util.GetLocation().GetPluginDataDirectory(metadata.Id)
+	if err != nil {
+		return nil, err
+	}
+	d.Metadata.TriggerKeywords = metadata.TriggerKeywords
+	p := &extensionPlugin{descriptor: d, supportPath: filepath.Join(data, "support"), node: h.node, bundle: h.bundle, sessions: map[string]*commandSession{}}
 	h.plugins[metadata.Id] = p
 	return p, nil
 }

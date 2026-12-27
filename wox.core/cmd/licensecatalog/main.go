@@ -39,6 +39,11 @@ func generate(tags string, release bool) error {
 	if err != nil {
 		return err
 	}
+	symbols, err := upstream.ReadFile("notices/lucide.txt")
+	if err != nil {
+		return err
+	}
+	entries = append(entries, licenses.Entry{Name: "Lucide Icons", Version: "1.96.0", Text: string(symbols)})
 	if slices.Contains(strings.FieldsFunc(tags, func(r rune) bool { return r == ' ' || r == ',' }), "wox_ghostty") {
 		output, err := exec.Command("go", "run", "./cmd/ghosttybuild", "-notices-path").Output()
 		if err != nil {

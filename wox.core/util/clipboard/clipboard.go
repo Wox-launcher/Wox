@@ -671,6 +671,21 @@ func watchChange() {
 
 var privateTextDigest atomic.Pointer[[sha256.Size]byte]
 
+// WriteMarkedText requires native privacy markers as well as local watcher suppression.
+func WriteMarkedText(text string, concealed, transient bool) error {
+	if !concealed && !transient {
+		return WriteText(text)
+	}
+	digest := sha256.Sum256([]byte(text))
+	privateTextDigest.Store(&digest)
+	beginSelfWrite()
+	if err := writeMarkedText(text, concealed, transient); err != nil {
+		return err
+	}
+	endSelfWrite()
+	return nil
+}
+
 // WritePrivateText avoids publishing a copied secret to Wox history and plugin watchers.
 func WritePrivateText(text string) error {
 	digest := sha256.Sum256([]byte(text))

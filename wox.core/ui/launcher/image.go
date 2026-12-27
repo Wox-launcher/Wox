@@ -13,6 +13,7 @@ import (
 	"hash"
 	"image"
 	"image/color"
+	"io"
 	"math"
 	"os"
 	"sort"
@@ -36,8 +37,9 @@ import (
 )
 
 type woxImage struct {
-	ImageType string `json:"ImageType"`
-	ImageData string `json:"ImageData"`
+	ImageType     string `json:"ImageType"`
+	ImageData     string `json:"ImageData"`
+	TemplateColor string `json:"-"`
 }
 
 var appIconImageSource = woxImage{ImageType: "appicon", ImageData: "embedded"}
@@ -494,7 +496,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 			a.storeImageError(key, err)
 			return
 		}
-		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
+		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData, TemplateColor: source.TemplateColor}
 		image, err := decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
 		if err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode resolved lazy result image failed: %s", diagnostic.ErrorKind(err)))
@@ -515,7 +517,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 			a.storeImageError(key, err)
 			return
 		}
-		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
+		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData, TemplateColor: source.TemplateColor}
 		image, err := decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
 		if err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode resolved %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
@@ -533,7 +535,7 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 		loaded, resolveErr := a.services.ResolveImage(ctx, a.sessionID, common.WoxImage{ImageType: source.ImageType, ImageData: source.ImageData}, max(svgWidth, svgHeight))
 		cancel()
 		if resolveErr == nil {
-			resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData}
+			resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData, TemplateColor: source.TemplateColor}
 			image, err = decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
 		} else if !errors.Is(resolveErr, os.ErrNotExist) {
 			err = resolveErr
@@ -793,6 +795,13 @@ func decodeWoxImageWithTint(source woxImage, tint *woxui.Color, svgSize int) (*w
 
 // decodeWoxImageWithTintDimensions decodes vector sources at their requested width and height.
 func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWidth, svgHeight int, dark bool, themeIconColor *woxui.Color) (*woxui.Image, error) {
+	if source.TemplateColor != "" {
+		if paint, ok := decodeThemeColor(source.TemplateColor); ok {
+			// Explicit template paint wins over action-row tint. SVG artwork
+			// retains fixed colors and only resolves opt-in theme paint.
+			themeIconColor, tint = &paint, nil
+		}
+	}
 	switch source.ImageType {
 	case "absolute":
 		local := common.NewWoxImageAbsolutePath(source.ImageData)
@@ -808,7 +817,7 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 			return nil, err
 		}
 		defer file.Close()
-		return woxui.DecodeImageMax(file, max(svgWidth, svgHeight))
+		return decodeRasterIcon(file, max(svgWidth, svgHeight), source.TemplateColor)
 	case "base64":
 		encoded := source.ImageData
 		if comma := strings.IndexByte(encoded, ','); comma >= 0 {
@@ -821,7 +830,7 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 		if common.IsSVGDataURI(source.ImageData) || common.IsSVGBytes(pixels) {
 			return decodeSVGImage(string(pixels), svgWidth, svgHeight, tint, dark, themeIconColor)
 		}
-		return woxui.DecodeImageMax(bytes.NewReader(pixels), max(svgWidth, svgHeight))
+		return decodeRasterIcon(bytes.NewReader(pixels), max(svgWidth, svgHeight), source.TemplateColor)
 	case "svg":
 		return decodeSVGImage(source.ImageData, svgWidth, svgHeight, tint, dark, themeIconColor)
 	case "theme":
@@ -831,6 +840,23 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 	default:
 		return nil, fmt.Errorf("unsupported Wox image type %q", source.ImageType)
 	}
+}
+
+// decodeRasterIcon paints an explicitly requested template through its alpha
+// mask after resizing. Never mutate a decoded image or flatten animations.
+func decodeRasterIcon(reader io.Reader, size int, template string) (*woxui.Image, error) {
+	decoded, err := woxui.DecodeImageMax(reader, size)
+	if err != nil || template == "" || decoded.IsAnimated() {
+		return decoded, err
+	}
+	tint, ok := decodeThemeColor(template)
+	if !ok {
+		return decoded, nil
+	}
+	frame := image.NewRGBA(image.Rect(0, 0, decoded.Width, decoded.Height))
+	copy(frame.Pix, decoded.NativePixels())
+	tintPixels(frame.Pix, tint)
+	return woxui.NewImageFromPackedRGBA(frame)
 }
 
 // decodeEmbeddedAppIcon keeps the caption-sized mark antialiased.
@@ -851,6 +877,17 @@ func decodeEmbeddedAppIcon(maxDimension int) (*woxui.Image, error) {
 	return woxui.NewImage(decoded)
 }
 
+// tintPixels keeps antialiased edges in premultiplied RGBA.
+func tintPixels(pixels []byte, tint woxui.Color) {
+	for index := 0; index < len(pixels); index += 4 {
+		alpha := uint8((uint16(pixels[index+3])*uint16(tint.A) + 127) / 255)
+		pixels[index] = uint8((uint16(tint.R)*uint16(alpha) + 127) / 255)
+		pixels[index+1] = uint8((uint16(tint.G)*uint16(alpha) + 127) / 255)
+		pixels[index+2] = uint8((uint16(tint.B)*uint16(alpha) + 127) / 255)
+		pixels[index+3] = alpha
+	}
+}
+
 func decodeSVGImage(data string, width, height int, tint *woxui.Color, dark bool, themeIconColor *woxui.Color) (*woxui.Image, error) {
 	// Resolve Wox's opt-in icon color without changing standard SVG currentColor semantics.
 	iconColor := ""
@@ -868,13 +905,7 @@ func decodeSVGImage(data string, width, height int, tint *woxui.Color, dark bool
 	}
 	if tint != nil {
 		for _, frame := range frames {
-			for index := 0; index < len(frame.Pix); index += 4 {
-				alpha := uint8((uint16(frame.Pix[index+3])*uint16(tint.A) + 127) / 255)
-				frame.Pix[index] = uint8((uint16(tint.R)*uint16(alpha) + 127) / 255)
-				frame.Pix[index+1] = uint8((uint16(tint.G)*uint16(alpha) + 127) / 255)
-				frame.Pix[index+2] = uint8((uint16(tint.B)*uint16(alpha) + 127) / 255)
-				frame.Pix[index+3] = alpha
-			}
+			tintPixels(frame.Pix, *tint)
 		}
 	}
 	if len(frames) <= 1 {
@@ -927,6 +958,9 @@ func imageAppearanceCacheKeyWithBase(source woxImage, baseKey string, tint *woxu
 	}
 	if baseKey == "" {
 		baseKey = imageKey(source)
+	}
+	if source.TemplateColor != "" {
+		baseKey += "-template-" + source.TemplateColor
 	}
 	variantKey := imageVariantKeyForBase(baseKey, tint)
 	key := baseKey

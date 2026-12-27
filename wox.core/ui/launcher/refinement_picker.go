@@ -104,6 +104,9 @@ func (a *App) reconcileRefinementPicker() {
 func (a *App) filterRefinementPicker(refinement *queryRefinement, retain string) {
 	picker := &a.resultList.refinementPicker
 	term := strings.TrimSpace(picker.search)
+	if callbacks := a.resultList.layout.Interactions; callbacks != nil && callbacks.RemoteOptionsID == refinement.ID {
+		term = ""
+	}
 	type match struct {
 		index int
 		score int64
@@ -263,6 +266,9 @@ func (a *App) buildRefinementPicker(snapshot viewSnapshot, contentBounds woxui.R
 			}
 			if refinement := a.refinementByID(live.id); refinement != nil {
 				live.search = text
+				if callbacks := a.resultList.layout.Interactions; callbacks != nil && callbacks.SearchOptions != nil {
+					callbacks.SearchOptions(live.id, text)
+				}
 				a.filterRefinementPicker(refinement, "")
 				_ = a.window.Invalidate()
 			}

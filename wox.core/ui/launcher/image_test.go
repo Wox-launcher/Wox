@@ -1257,3 +1257,34 @@ func TestImageKeyMatchesSHA256HexDigest(t *testing.T) {
 		t.Fatalf("precomputed key mismatch: (%q,%q,%v) vs (%q,%q,%v)", keyA, varA, darkA, keyB, varB, darkB)
 	}
 }
+
+// TestTemplatePaintKeepsAlphaAndCacheIsolation exercises two rows sharing
+// one asset, including the precomputed cache key used by lazy images.
+func TestTemplatePaintKeepsAlphaAndCacheIsolation(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{B: 255, A: 128})
+	var data bytes.Buffer
+	if err := png.Encode(&data, src); err != nil {
+		t.Fatal(err)
+	}
+	source := fromCoreImage(common.WoxImage{ImageType: "base64", ImageData: base64.StdEncoding.EncodeToString(data.Bytes())})
+	keys := map[string]bool{}
+	variants := map[string]bool{}
+	for paint, want := range map[string]color.RGBA{
+		"": {B: 128, A: 128}, "#00ff00": {G: 128, A: 128}, "#ff000080": {R: 64, A: 64},
+	} {
+		source.TemplateColor = paint
+		key, variant, _ := imageAppearanceCacheKeyWithBase(source, "shared", nil, 24, 24, true, nil)
+		if keys[key] || variants[variant] {
+			t.Fatalf("shared paint cache for %q", paint)
+		}
+		keys[key], variants[variant] = true, true
+		img, err := decodeWoxImageWithTintDimensions(source, nil, 24, 24, true, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := img.RGBAAt(0, 0); got != want || img.RGBAAt(1, 0).A != 0 {
+			t.Errorf("paint %q got %v want %v", paint, got, want)
+		}
+	}
+}

@@ -1814,3 +1814,8 @@ func SelectInFileExplorer(pid int, fullPath string, windowTitle string, windowId
 	return err == nil
 
 }
+
+func GetProcessPath(pid int) string {
+	path, _ := getProcessImageName(uint32(pid))
+	return path
+}

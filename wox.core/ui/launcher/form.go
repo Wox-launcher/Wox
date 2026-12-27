@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"wox/plugin"
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -36,6 +37,14 @@ type formFieldsSnapshot struct {
 }
 
 type formState struct {
+	live         *plugin.QueryFormInteractions
+	focusRequest uint64
+	pageID       string
+	version      uint64
+	focus        string
+	previous     map[string]string
+	errors       map[string]string
+	submitting   bool
 	formFieldsState
 	resultID string
 	queryID  string
@@ -43,6 +52,7 @@ type formState struct {
 }
 
 type formSnapshot struct {
+	errors map[string]string
 	formFieldsSnapshot
 	resultID string
 	queryID  string
@@ -131,7 +141,7 @@ func snapshotFormLocked(state *formState) *formSnapshot {
 	if state == nil {
 		return nil
 	}
-	return &formSnapshot{formFieldsSnapshot: snapshotFormFieldsLocked(&state.formFieldsState), resultID: state.resultID, queryID: state.queryID, action: state.action}
+	return &formSnapshot{errors: state.errors, formFieldsSnapshot: snapshotFormFieldsLocked(&state.formFieldsState), resultID: state.resultID, queryID: state.queryID, action: state.action}
 }
 
 type formTextLine struct {
@@ -315,6 +325,17 @@ func changeFormFieldsChoiceLocked(fields *formFieldsState, index, delta int) {
 func (a *formActionController) openFormAction(result queryResult, action resultAction) {
 	state := &formState{formFieldsState: newFormFieldsState(action.Form, nil, true), resultID: result.ID, queryID: result.QueryID, action: action}
 	a.form = state
+	if a.interactions != nil {
+		if callbacks := a.interactions(); callbacks != nil && callbacks.Form != nil {
+			state.pageID, state.live = callbacks.PageID, callbacks.Form
+			state.version, state.errors = state.live.Version, state.live.Errors
+			if prior := state.live.Submission; prior != nil {
+				state.version = max(state.version, prior.Version)
+			}
+			state.applyRequestedFocus()
+			state.sendEdit(false)
+		}
+	}
 	a.actions.clearActionPanelStateLocked()
 	a.updateFormTextInput(state.editor != nil)
 	// A hotkey-only form should start recording immediately so the first
@@ -344,6 +365,9 @@ func (a *formActionController) submitFormAction() {
 	if a.form == nil {
 		return
 	}
+	if a.form.submitting {
+		return
+	}
 	a.syncFormEditorLocked()
 	// Keep the form open while the recorder shows a rejected shortcut; an in-flight probe still submits.
 	if a.hotkeyRecordingBlocksSave != nil && a.hotkeyRecordingBlocksSave(&a.form.formFieldsState, true) {
@@ -352,6 +376,10 @@ func (a *formActionController) submitFormAction() {
 	}
 	a.commitHotkeyRecordingValue()
 	state := a.form
+	if state.live != nil {
+		state.sendEdit(true)
+		return
+	}
 	values := make(map[string]string, len(state.values))
 	for key, value := range state.values {
 		values[key] = value
@@ -383,6 +411,9 @@ func (a *formActionController) onFormKey(event woxui.KeyEvent) bool {
 	}
 	if !active {
 		return false
+	}
+	if a.form != nil && a.form.submitting && event.Key != woxui.KeyEscape {
+		return true
 	}
 	if event.Key == woxui.KeyEscape && event.Modifiers == 0 {
 		a.closeFormAction()
@@ -471,8 +502,9 @@ func (a *formActionController) onFormKey(event woxui.KeyEvent) bool {
 }
 
 func (a *formActionController) setFormText(index int, value string) {
-	changed := a.form != nil && setFormFieldsTextLocked(&a.form.formFieldsState, index, value)
+	changed := a.form != nil && !a.form.submitting && setFormFieldsTextLocked(&a.form.formFieldsState, index, value)
 	if changed {
+		a.form.sendEdit(false)
 		_ = a.applyWindowBounds()
 		_ = a.window().Invalidate()
 	}
@@ -562,17 +594,20 @@ func (a *formActionController) changeFormChoice(index, delta int) {
 		return
 	}
 	changeFormFieldsChoiceLocked(&a.form.formFieldsState, index, delta)
+	a.form.sendEdit(false)
 	a.updateFormTextInput(false)
 	_ = a.window().Invalidate()
 }
 
 func (a *formActionController) setFormFocusLocked(index int) {
 	setFormFieldsFocusLocked(&a.form.formFieldsState, index)
+	a.form.sendEdit(false)
 }
 
 func (a *formActionController) syncFormEditorLocked() {
 	if a.form != nil {
 		syncFormFieldsEditorLocked(&a.form.formFieldsState)
+		a.form.sendEdit(false)
 	}
 }
 

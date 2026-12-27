@@ -207,6 +207,7 @@ func NewQueryResponse(results []QueryResult) QueryResponse {
 // area. The old metadata side request could return that value explicitly; the
 // QueryResponse path must keep the same distinction between unset and zero.
 type QueryLayout struct {
+	Interactions            *QueryInteractions               `json:"-"`
 	Icon                    *common.WoxImage                 `json:"Icon,omitempty"`
 	ResultPreviewWidthRatio *float64                         `json:"ResultPreviewWidthRatio,omitempty"`
 	GridLayout              *MetadataFeatureParamsGridLayout `json:"GridLayout,omitempty"`
@@ -388,6 +389,7 @@ type QueryResultTail struct {
 	Type         QueryResultTailType
 	Text         string                      // only available when type is QueryResultTailTypeText
 	TextCategory QueryResultTailTextCategory // optional semantic category when type is QueryResultTailTypeText
+	TextColor    string                      `json:",omitempty"` // Optional #RRGGBB or #RRGGBBAA accent for text tails.
 	Image        common.WoxImage             // only available when type is QueryResultTailTypeImage
 	ImageWidth   *float64                    // optional width for image tails
 	ImageHeight  *float64                    // optional height for image tails

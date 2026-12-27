@@ -328,6 +328,7 @@ func (m *Manager) buildMetadataBackedQueryLayout(ctx context.Context, pluginInst
 
 func (m *Manager) mergeQueryLayouts(metadataLayout QueryLayout, responseLayout QueryLayout) QueryLayout {
 	merged := metadataLayout
+	merged.Interactions = responseLayout.Interactions
 
 	if responseLayout.Icon != nil && !responseLayout.Icon.IsEmpty() {
 		merged.Icon = responseLayout.Icon

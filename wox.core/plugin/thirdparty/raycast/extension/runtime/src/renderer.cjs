@@ -7,7 +7,7 @@ function createRenderer(onCommit, onError) {
   const container = { children: [] };
   const context = {};
   let priority = DefaultEventPriority;
-  let nextId = 0;
+  let nextId = 0, focusRequest = 0;
   const remove = (parent, child) => {
     const index = parent.children.indexOf(child);
     if (index >= 0) parent.children.splice(index, 1);
@@ -19,7 +19,18 @@ function createRenderer(onCommit, onError) {
     isPrimaryRenderer: true,
     getRootHostContext: () => context, getChildHostContext: () => context,
     getPublicInstance: instance => instance,
-    createInstance: (type, props) => ({ type, props, children: [], id: String(++nextId) }),
+    createInstance(type, props) {
+      const node = { type, props, children: [], id: String(++nextId) };
+      // Form libraries focus the first invalid input through its React ref.
+      if (type.startsWith('Form.')) {
+        node.focus = () => {
+          node.focusRequest = ++focusRequest;
+          onCommit(container);
+        };
+        if (props.autoFocus) node.focusRequest = ++focusRequest;
+      }
+      return node;
+    },
     createTextInstance: text => ({ type: '#text', text, children: [] }),
     appendInitialChild: append, appendChild: append, appendChildToContainer: append,
     insertBefore: insert, insertInContainerBefore: insert,

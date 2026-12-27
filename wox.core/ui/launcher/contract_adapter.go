@@ -1067,7 +1067,7 @@ func fromCoreTails(tails []plugin.QueryResultTail) []resultTail {
 	converted := make([]resultTail, len(tails))
 	for index, tail := range tails {
 		converted[index] = resultTail{
-			Type: tail.Type, Text: tail.Text, TextCategory: tail.TextCategory, Image: fromCoreImage(tail.Image),
+			Type: tail.Type, Text: tail.Text, TextCategory: tail.TextCategory, TextColor: tail.TextColor, Image: fromCoreImage(tail.Image),
 			ImageWidth: tail.ImageWidth, ImageHeight: tail.ImageHeight, Tooltip: tail.Tooltip, ContextData: cloneStringMap(tail.ContextData),
 		}
 	}

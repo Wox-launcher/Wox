@@ -26,6 +26,13 @@ func (a *ApplicationPlugin) DesktopApps() []plugin.DesktopApp {
 		if info.Type != "" && info.Type != AppTypeDesktop {
 			continue
 		}
+		// Bundles and desktop entries are launch targets themselves. Keep the
+		// Windows executable and shortcut arguments separate for import matching.
+		switch strings.ToLower(filepath.Ext(info.Path)) {
+		case ".app", ".desktop":
+			rows = append(rows, plugin.DesktopApp{Name: info.Name, Path: info.Path, Identity: info.Identity})
+			continue
+		}
 		executable, args, ok := desktopLaunchTarget(info)
 		if !ok {
 			continue

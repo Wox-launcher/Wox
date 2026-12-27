@@ -43,9 +43,6 @@ func Import(ctx context.Context, source string, preferences map[string]json.RawM
 	if err != nil {
 		return err
 	}
-	if _, err := importedPreferences(d, preferences); err != nil {
-		return err
-	}
 	if !plugin.IsAnySupportedInCurrentOS(d.Metadata.SupportedOS) && len(d.Metadata.SupportedOS) != 0 {
 		return fmt.Errorf("Raycast extension does not support this platform")
 	}
@@ -96,15 +93,13 @@ func Import(ctx context.Context, source string, preferences map[string]json.RawM
 		if err != nil {
 			return err
 		}
-		values, err := importedPreferences(installed, preferences)
-		if err != nil {
-			return err
-		}
+		values, _ := installed.ImportPreferences(preferences)
 		manager := plugin.GetPluginManager()
+		installed.ResolveKeyword(nil)
 		if err := manager.LoadRuntimePlugin(ctx, installed.Metadata); err != nil {
 			return err
 		}
-		if err := saveImportedPreferences(ctx, installed.Metadata.Id, values); err != nil {
+		if err := installed.saveImportedPreferences(ctx, values); err != nil {
 			if instance := manager.GetPluginInstanceById(installed.Metadata.Id); instance != nil {
 				manager.UnloadPlugin(ctx, instance)
 			}
@@ -266,6 +261,15 @@ func (Layer) Uninstall(ctx context.Context, instance *plugin.Instance, skipSetti
 	}
 	if !skipSettings && database.GetDB() != nil {
 		if err := setting.NewPluginSettingStore(database.GetDB(), instance.Metadata.Id).DeleteAll(); err != nil {
+			return true, err
+		}
+	}
+	if !skipSettings {
+		data, err := util.GetLocation().GetPluginDataDirectory(instance.Metadata.Id)
+		if err != nil {
+			return true, err
+		}
+		if err := os.RemoveAll(filepath.Join(data, "support")); err != nil {
 			return true, err
 		}
 	}

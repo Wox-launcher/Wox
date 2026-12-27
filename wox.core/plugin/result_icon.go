@@ -51,9 +51,11 @@ func (m *Manager) convertResultIconWithRecorder(ctx context.Context, pluginInsta
 	// the result store owns registration together with the cached result lifetime.
 	registeredIcon := m.resultStore.registerLazyIcon(ctx, pluginInstance, query, resultId, *payload.Source, pluginDirectory, targetSize, payload.CacheScope)
 	if !registeredIcon.IsEmpty() {
+		registeredIcon.TemplateColor = icon.TemplateColor
 		return registeredIcon
 	}
 
+	payload.Source.TemplateColor = icon.TemplateColor
 	// If a result cannot be tokenized, keep old behavior instead of leaking an
 	// unregistered lazy marker to UI.
 	if recorder != nil {

@@ -44,6 +44,17 @@ type CopyIfUnchangedResult struct {
 	ErrMsg      string                `json:"ErrMsg,omitempty"`
 }
 
+// CopyTextForHost lets in-process adapters confirm clipboard publication without changing the SDK's Copy signature.
+func (a *APIImpl) CopyTextForHost(ctx context.Context, text string, concealed, transient bool) error {
+	if a.pluginInstance == nil || !a.pluginInstance.HasCapability(PluginCapabilityClipboardWrite) {
+		return fmt.Errorf("permission denied: clipboard_write capability not declared")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return clipboard.WriteMarkedText(text, concealed, transient)
+}
+
 // GetClipboardRevision returns an opaque revision token representing the current clipboard generation.
 func (a *APIImpl) GetClipboardRevision(_ context.Context, _ GetClipboardRevisionOption) GetClipboardRevisionResult {
 	if a.pluginInstance == nil || !a.pluginInstance.HasCapability(PluginCapabilityClipboardWrite) {

@@ -12,7 +12,7 @@ unsigned char *GetClipboardImageSnapshot(size_t *length, int *tiff);
 int CaptureClipboardImageSnapshot(const char *stagePath, size_t spillThreshold, unsigned char **outData, size_t *outLength, int *outTIFF, int *outStaged, int *outWidth, int *outHeight);
 int GetClipboardSnapshotDimensions(const unsigned char *data, size_t length, int *width, int *height);
 unsigned char *DecodeClipboardSnapshot(const unsigned char *data, size_t length, size_t *outputLength);
-void WriteClipboardText(const char *text);
+_Bool WriteClipboardText(const char *text, _Bool concealed, _Bool transient);
 void WriteClipboardFiles(const char **filePaths, int count);
 void WriteClipboardImage(const char *imageData, int length);
 void WriteClipboardAnimatedGIF(const char *filePath, const unsigned char *gifData, int gifLen);
@@ -223,8 +223,25 @@ func writeTextDataIfSequence(text string, expectedSeq uint64) error {
 	if !clipboardSequenceMatchesLocked(expectedSeq) {
 		return errClipboardChanged
 	}
-	C.WriteClipboardText(cText)
+	if !bool(C.WriteClipboardText(cText, false, false)) {
+		return errors.New("clipboard: failed to publish text")
+	}
 
+	return nil
+}
+
+// writeMarkedText publishes all flavors in the same pasteboard item.
+func writeMarkedText(text string, concealed, transient bool) error {
+	if strings.ContainsRune(text, 0) {
+		return errors.New("clipboard: invalid text")
+	}
+	cText := C.CString(text)
+	defer C.free(unsafe.Pointer(cText))
+	darwinPasteboardMu.Lock()
+	defer darwinPasteboardMu.Unlock()
+	if !bool(C.WriteClipboardText(cText, C._Bool(concealed), C._Bool(transient))) {
+		return errors.New("clipboard: failed to publish private text")
+	}
 	return nil
 }
 

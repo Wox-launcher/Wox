@@ -389,6 +389,15 @@ func writeTextData(text string) error {
 // writeTextDataIfSequence writes text to the clipboard. expectedSeq == 0 performs an unconditional write;
 // otherwise Windows re-checks the sequence number after OpenClipboard and before EmptyClipboard.
 func writeTextDataIfSequence(text string, expectedSeq uint64) error {
+	return writeWindowsText(text, expectedSeq, false)
+}
+
+func writeMarkedText(text string, _, _ bool) error {
+	return writeWindowsText(text, 0, true)
+}
+
+// writeWindowsText applies privacy markers while still owning the clipboard.
+func writeWindowsText(text string, expectedSeq uint64, marked bool) error {
 	start := time.Now()
 
 	var emptyBuf [1]uint16
@@ -402,7 +411,9 @@ func writeTextDataIfSequence(text string, expectedSeq uint64) error {
 	}
 
 	var ret C.int
-	if expectedSeq != 0 {
+	if marked {
+		ret = C.clipboardWriteMarkedText(cText, textLen)
+	} else if expectedSeq != 0 {
 		ret = C.clipboardWriteTextIfSequence(cText, textLen, C.DWORD(expectedSeq))
 	} else {
 		ret = C.clipboardWriteText(cText, textLen)

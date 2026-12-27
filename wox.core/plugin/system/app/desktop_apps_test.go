@@ -45,3 +45,16 @@ func TestSettingsAppsListsControlPanelItems(t *testing.T) {
 		t.Fatalf("settings = %+v", got)
 	}
 }
+
+// TestDesktopAppsIncludesNativeEntries covers non-executable launch targets without resolving files on disk.
+func TestDesktopAppsIncludesNativeEntries(t *testing.T) {
+	application := &ApplicationPlugin{apps: []appInfo{
+		{Name: "Viewer", Path: "/Applications/Fixture.app", Identity: "invalid.example.viewer"},
+		{Name: "Editor", Path: "/example/editor.desktop", Type: AppTypeDesktop},
+		{Name: "Other", Path: "/example/file.txt"},
+	}}
+	got := application.DesktopApps()
+	if len(got) != 2 || got[0].Identity != "invalid.example.viewer" || got[0].Executable != "" || got[1].Name != "Editor" {
+		t.Fatalf("native entries = %+v", got)
+	}
+}

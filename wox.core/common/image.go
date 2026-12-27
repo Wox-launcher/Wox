@@ -132,6 +132,9 @@ const (
 type WoxImage struct {
 	ImageType WoxImageType
 	ImageData string
+	// TemplateColor is presentation-only. Keep disk thumbnails and lazy
+	// source identities shared between differently tinted instances.
+	TemplateColor string `json:"-"`
 }
 
 // WoxLazyLoadImagePayload is an internal payload created by core after a plugin

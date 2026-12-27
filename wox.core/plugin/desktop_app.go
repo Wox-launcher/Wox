@@ -4,6 +4,7 @@ package plugin
 type DesktopApp struct {
 	Name       string
 	Path       string
+	Identity   string
 	Executable string
 	Arguments  string
 }

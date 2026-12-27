@@ -132,6 +132,14 @@ char* getWindowNameByPid(int pid) {
     }
 }
 
+char* getProcessBundlePath(int pid) {
+    @autoreleasepool {
+        NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        NSString *path = app.bundleURL.path ?: app.executableURL.path;
+        return path.length ? strdup(path.UTF8String) : NULL;
+    }
+}
+
 char* getProcessBundleIdentifier(int pid) {
     @autoreleasepool {
         if (pid <= 0) {

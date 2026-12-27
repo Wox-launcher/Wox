@@ -426,7 +426,7 @@ func fromCoreResultActionWithCache(action plugin.QueryResultActionUI, formCache 
 func fromCoreQueryLayout(layout plugin.QueryLayout) queryLayout {
 	converted := queryLayout{
 		ResultPreviewWidthRatio: layout.ResultPreviewWidthRatio, ChatMode: layout.ChatMode,
-		WindowWidth: layout.WindowWidth, WindowHeight: layout.WindowHeight,
+		WindowWidth: layout.WindowWidth, WindowHeight: layout.WindowHeight, Interactions: layout.Interactions,
 	}
 	if layout.Icon != nil {
 		converted.Icon = fromCoreImage(*layout.Icon)
@@ -462,7 +462,7 @@ func fromCoreQueryRefinements(refinements []plugin.QueryRefinement) []queryRefin
 }
 
 func fromCoreImage(image common.WoxImage) woxImage {
-	return woxImage{ImageType: image.ImageType, ImageData: image.ImageData}
+	return woxImage{ImageType: image.ImageType, ImageData: image.ImageData, TemplateColor: image.TemplateColor}
 }
 
 func fromCoreFormDefinition(item definition.PluginSettingDefinitionItem) (formDefinition, bool) {
@@ -550,7 +550,7 @@ func fromCoreSelectOptions(options []definition.PluginSettingValueSelectOption) 
 	for index, option := range options {
 		converted[index] = formOption{
 			Label: option.Label, Value: option.Value, IsSelectAll: option.IsSelectAll,
-			Icon: woxImage{ImageType: option.Icon.ImageType, ImageData: option.Icon.ImageData},
+			Icon: fromCoreImage(option.Icon),
 		}
 	}
 	return converted

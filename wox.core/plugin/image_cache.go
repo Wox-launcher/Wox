@@ -18,6 +18,7 @@ func (i *Instance) ConvertIcon(ctx context.Context, image common.WoxImage) commo
 func (i *Instance) convertIcon(ctx context.Context, image common.WoxImage, config common.IconConversion) common.WoxImage {
 	if i == nil {
 		converted, _ := common.ConvertPluginIcon(ctx, image, "", "", config)
+		converted.TemplateColor = image.TemplateColor
 		return converted
 	}
 	i.imageMu.RLock()
@@ -28,6 +29,8 @@ func (i *Instance) convertIcon(ctx context.Context, image common.WoxImage, confi
 	converted, err := common.ConvertPluginIcon(ctx, image, i.Metadata.Id, i.PluginDirectory, config)
 	if err != nil {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("failed to convert plugin image: plugin=%s err=%s", queryDiagnosticPluginLabel(i), diagnostic.ErrorKind(err)))
+	} else {
+		converted.TemplateColor = image.TemplateColor
 	}
 	return converted
 }

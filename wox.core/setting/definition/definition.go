@@ -46,6 +46,8 @@ type PluginSettingDefinitionValue interface {
 }
 
 type PluginSettingDefinitionItem struct {
+	// LocalOnly is an in-process persistence policy, independent of the editor or runtime being active.
+	LocalOnly           bool `json:"-"`
 	Type                PluginSettingDefinitionType
 	Value               PluginSettingDefinitionValue
 	SearchAliases       []string // Additional stable terms indexed by the settings search.

@@ -42,8 +42,10 @@ const (
 	// CategoryPrepare is the locked first group. It quits the source launcher before hotkeys are registered.
 	CategoryPrepare = "prepare"
 
-	ItemKindSetting       = "setting"
-	ItemKindPlugin        = "plugin"
+	ItemKindSetting = "setting"
+	ItemKindPlugin  = "plugin"
+	// Plugin bindings resolve after the plugin is installed and its actual keyword is known.
+	ItemKindPluginBinding = "plugin_binding"
 	ItemKindQuicklink     = "quicklink"
 	ItemKindFavorite      = "favorite"
 	ItemKindNote          = "note"
@@ -150,6 +152,8 @@ type Item struct {
 	Kind string
 	// Required stays selected. The user cannot clear it, because the import depends on it.
 	Required bool
+	// RequiresItemID links an optional row to a prerequisite in the same catalog.
+	RequiresItemID string
 	// OptionKey is an extra checkbox, such as keeping a snippet keyword in the note body.
 	OptionKey string
 	OptionOn  bool

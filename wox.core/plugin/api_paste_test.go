@@ -94,3 +94,17 @@ func TestClipboardContentRejectsMissingImage(t *testing.T) {
 		t.Fatal("image paste accepted an empty image")
 	}
 }
+
+// TestPasteRejectsReplacedTarget guards both PID and window identity before any clipboard mutation.
+func TestPasteRejectsReplacedTarget(t *testing.T) {
+	manager := GetPluginManager()
+	previous := manager.GetUI()
+	t.Cleanup(func() { manager.AttachUI(previous) })
+	manager.AttachUI(pasteTestUI{snapshot: common.ActiveWindowSnapshot{WindowId: "current", Pid: 42}, hide: func() { t.Fatal("launcher hidden") }})
+	option := PasteOption{}.WithClipboardPreparation(func(context.Context) error { t.Fatal("clipboard modified"); return nil })
+	for _, test := range []PasteOption{option.WithExpectedWindow("old", 42), option.WithExpectedWindow("current", 41)} {
+		if result := (&APIImpl{}).Paste(t.Context(), test); result.Success || result.ErrMsg == "" {
+			t.Fatal("paste accepted a different window")
+		}
+	}
+}

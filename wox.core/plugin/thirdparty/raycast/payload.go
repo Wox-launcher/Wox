@@ -44,6 +44,7 @@ type ExportExtension struct {
 	Owner       string                     `json:"owner"`
 	Version     string                     `json:"version"`
 	Preferences map[string]json.RawMessage `json:"-"`
+	bindings    []commandBinding
 }
 
 // ExtensionSettings holds explicit preference values, separate from type descriptions and runtime storage.

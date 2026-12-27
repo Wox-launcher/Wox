@@ -196,6 +196,16 @@ func (c *onboardingController) toggleOnboardingMigrationItem(id string, selected
 			item := &items[index]
 			if item.item.ID == id && item.item.Selectable && !item.item.Required {
 				item.selected = selected
+				if selected && item.item.RequiresItemID != "" {
+					for k := range items {
+						if items[k].item.ID == item.item.RequiresItemID && items[k].item.Selectable {
+							items[k].selected = true
+						}
+					}
+				}
+			}
+			if !selected && item.item.RequiresItemID == id {
+				item.selected = false
 			}
 		}
 	}
@@ -354,6 +364,19 @@ func (c *onboardingController) prepareOnboardingMigrationSettings(ctx context.Co
 // importVisibleOnboardingMigrationItem writes one catalog row after its status icon is showing.
 func (c *onboardingController) importVisibleOnboardingMigrationItem(ctx context.Context, installation migrate.Installation, id, kind string, groups map[string]*migrationWriteGroup, failures map[string]string) (string, string) {
 	switch kind {
+	case migrate.ItemKindPluginBinding:
+		// Plugin bindings must be resolved after activation, outside the initial settings batch.
+		result, err := installation.Import(ctx, []string{id})
+		if err != nil {
+			return err.Error(), "failed"
+		}
+		if len(result.Settings) != 1 {
+			return "", "conflict"
+		}
+		if err := c.applyOnboardingMigrationSetting(ctx, result.Settings[0]); err != nil {
+			return migrationApplyError(err), "failed"
+		}
+		return "", "imported"
 	case migrate.ItemKindPlugin:
 		return c.importOnboardingMigrationPlugin(ctx, installation, id), ""
 	case migrate.ItemKindCloseLauncher:
@@ -917,6 +940,9 @@ func (c *onboardingController) onboardingMigrationItemView(item onboardingMigrat
 		} else {
 			detail = translated
 		}
+	}
+	if item.item.Kind == migrate.ItemKindPlugin && item.item.Detail != "" {
+		detailLines = min(10, 2+strings.Count(detail, "\n"))
 	}
 	if item.item.Kind == migrate.ItemKindCloseLauncher {
 		detailLines = 2

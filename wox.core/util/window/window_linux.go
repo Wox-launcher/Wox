@@ -4,6 +4,8 @@ package window
 
 import (
 	"image"
+	"os"
+	"strconv"
 )
 
 // GetActiveWindowIcon returns the focused application's icon.
@@ -192,4 +194,9 @@ func IsFileExplorer(pid int) (bool, error) {
 // SelectInFileExplorer is not supported on this platform.
 func SelectInFileExplorer(pid int, fullPath string, windowTitle string, windowId string) bool {
 	return false
+}
+
+func GetProcessPath(pid int) string {
+	path, _ := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+	return path
 }

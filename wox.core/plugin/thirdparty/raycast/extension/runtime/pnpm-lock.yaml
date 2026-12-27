@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      colord:
+        specifier: 2.9.3
+        version: 2.9.3
       react:
         specifier: 19.1.1
         version: 19.1.1
@@ -177,6 +180,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  colord@2.9.3:
+    resolution: {integrity: sha512-jeC1axXpnb0/2nn/Y1LPuLdgXBLH7aDcHu4KEKfqw3CUhX7ZpfBSlPKyqXE6btIgEzfWtrX3/tyBCaCvXvMkOw==}
+
   esbuild@0.25.12:
     resolution: {integrity: sha512-bbPBYYrtZbkt6Os6FiTLCTFxvq4tt3JKall1vRwshA3fdVztsLAatFaZobhkBC8/BrPetoa0oksYoKXoG4ryJg==}
     engines: {node: '>=18'}
@@ -274,6 +280,8 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  colord@2.9.3: {}
 
   esbuild@0.25.12:
     optionalDependencies:

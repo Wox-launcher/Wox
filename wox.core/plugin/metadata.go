@@ -549,9 +549,11 @@ func (m *Metadata) HasGlance(id string) bool {
 // because normal setting validators describe form validity, while query
 // requirements describe runtime readiness for a specific query scope.
 type MetadataQueryRequirement struct {
-	SettingKey string
-	Validators []validator.PluginSettingValidator
-	Message    common.I18nString
+	// ConfirmDefault keeps a suggested value editable until the user saves it.
+	ConfirmDefault bool `json:"-"`
+	SettingKey     string
+	Validators     []validator.PluginSettingValidator
+	Message        common.I18nString
 }
 
 // MetadataQueryRequirements groups query prerequisites by the exact query scope

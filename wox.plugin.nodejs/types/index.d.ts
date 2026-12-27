@@ -971,6 +971,9 @@ export interface ResultTail {
    */
   TextCategory?: ResultTailTextCategory
 
+  /** Optional #RRGGBB or #RRGGBBAA accent for text tails. Overrides TextCategory. */
+  TextColor?: string
+
   /**
    * Image content for image tails.
    *
