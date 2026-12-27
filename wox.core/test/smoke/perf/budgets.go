@@ -4,11 +4,14 @@ package perf
 
 import (
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
 	"wox/test/smokeperf"
 )
+
+const ciTimingMultiplier = 5
 
 // requireNativePerf opts the scheduled native matrix into the existing local perf cases.
 func requireNativePerf(t *testing.T) {
@@ -18,9 +21,20 @@ func requireNativePerf(t *testing.T) {
 	}
 }
 
-func perfTimingBudgetMultiplier() int64 {
+// frameBudgetMultiplier allows more scheduling jitter on small CPU allocations.
+// Keep the interaction P95 and deterministic work limits independent of this tier.
+func frameBudgetMultiplier() int64 {
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
-		return 5
+		return ciTimingMultiplier
+	}
+	switch os.Getenv("WOX_PERF_LOW_CPU") {
+	case "0":
+		return 1
+	case "1":
+		return 2
+	}
+	if runtime.GOMAXPROCS(0) <= 4 {
+		return 2
 	}
 	return 1
 }
@@ -65,5 +79,8 @@ func latencyBudget(scenario smokeperf.Scenario, platform string) time.Duration {
 			budget = 200 * time.Millisecond
 		}
 	}
-	return budget * time.Duration(perfTimingBudgetMultiplier())
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		return budget * ciTimingMultiplier
+	}
+	return budget
 }

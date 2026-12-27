@@ -2,6 +2,8 @@
 
 `baselines.json` stores the median of historical per-run `p95_ms` values for each OS and scenario, in milliseconds rounded to three decimal places. The scheduled workflow compares new samples against these fixed references.
 
+Local smoke runs double the maximum frame phase timings when Go reports a `GOMAXPROCS` value of four or less. This approximates available CPU capacity, including container quotas on Linux. Set `WOX_PERF_LOW_CPU=0` to force strict timings or `WOX_PERF_LOW_CPU=1` to select the doubled limits on a slower machine. GitHub Actions keeps its existing 5× timing limits regardless of this setting. Local interaction P95 limits, work counters, dropped-frame checks and raw measurements stay unchanged.
+
 The December 2026 calibration used the `ui-perf-*` artifacts from scheduled runs on `master`. Each included platform passed the native smoke step and produced all 13 scenario measurements. The subsequent soak step measures different resources.
 
 | Platform | GitHub-hosted runner image | Calibration runs |

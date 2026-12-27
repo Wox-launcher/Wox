@@ -271,7 +271,7 @@ func perfPhaseBudgets(budget frameBudget) []phaseBudget {
 func checkPhaseBudgets(scenario smokeperf.Scenario, os string, steady []woxui.FrameMetricsSample) error {
 	budget := frameBudgetFor(scenario, os)
 	var totalMax int64
-	multiplier := perfTimingBudgetMultiplier()
+	multiplier := frameBudgetMultiplier()
 	for _, phase := range perfPhaseBudgets(budget) {
 		limit := phase.limit * multiplier
 		observed := maxInt64(phaseValues(steady, phase.value))
@@ -357,7 +357,7 @@ func writePerfArtifact(t *testing.T, scenario smokeperf.Scenario, samples []woxu
 		smokeperf.PerformanceArtifact
 		Samples                []woxui.FrameMetricsSample `json:"samples"`
 		TimingBudgetMultiplier int64                      `json:"timingBudgetMultiplier"`
-	}{perfArtifactHeader(t, scenario, smokeperf.LatencyMetricFrameWork, values), samples, perfTimingBudgetMultiplier()})
+	}{perfArtifactHeader(t, scenario, smokeperf.LatencyMetricFrameWork, values), samples, frameBudgetMultiplier()})
 }
 
 // perfArtifactHeader uses the common latency fields consumed by Nightly.

@@ -20,6 +20,7 @@ import (
 // TestPhaseBudgetsRejectSingleOutlier keeps strict runs subject to the original ceiling.
 func TestPhaseBudgetsRejectSingleOutlier(t *testing.T) {
 	t.Setenv("GITHUB_ACTIONS", "false")
+	t.Setenv("WOX_PERF_LOW_CPU", "0")
 	samples := make([]woxui.FrameMetricsSample, perfSampleCount-perfWarmupSamples)
 	budget := frameBudgetFor(smokeperf.ScenarioHover, "darwin")
 	if err := checkPhaseBudgets(smokeperf.ScenarioHover, "darwin", samples); err != nil {
@@ -28,6 +29,15 @@ func TestPhaseBudgetsRejectSingleOutlier(t *testing.T) {
 	samples[len(samples)-1].AccessibilityMicroseconds = budget.a11y + 1
 	if err := checkPhaseBudgets(smokeperf.ScenarioHover, "darwin", samples); err == nil {
 		t.Fatal("one slow frame must still exceed the strict budget")
+	}
+	t.Setenv("WOX_PERF_LOW_CPU", "1")
+	samples[len(samples)-1].AccessibilityMicroseconds = 2 * budget.a11y
+	if err := checkPhaseBudgets(smokeperf.ScenarioHover, "darwin", samples); err != nil {
+		t.Fatalf("low CPU budget should accept its exact ceiling: %v", err)
+	}
+	samples[len(samples)-1].AccessibilityMicroseconds++
+	if err := checkPhaseBudgets(smokeperf.ScenarioHover, "darwin", samples); err == nil {
+		t.Fatal("low CPU budget must reject a frame above twice the local ceiling")
 	}
 	t.Setenv("GITHUB_ACTIONS", "true")
 	if err := checkPhaseBudgets(smokeperf.ScenarioPluginCatalog, "darwin", samples); err != nil {
