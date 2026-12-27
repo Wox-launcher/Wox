@@ -4332,5 +4332,47 @@
     "TriggerKeywords": [
       "mf"
     ]
+  },
+    {
+    "Id": "d4e8a91c-7b3f-4c26-9a51-2f8b0c6e7d42",
+    "Name": "i18n:plugin_name",
+    "Author": "fredystar200",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.0",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_desc",
+    "IconUrl": "https://raw.githubusercontent.com/fredystar200/Wox.Plugin.TOTPAuth/main/images/app.svg",
+    "Website": "https://github.com/fredystar200/Wox.Plugin.TOTPAuth",
+    "DownloadUrl": "https://github.com/fredystar200/Wox.Plugin.TOTPAuth/releases/download/v1.0.0/Wox.Plugin.TOTPAuth.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/fredystar200/Wox.Plugin.TOTPAuth/main/images/screenshot1.png",
+      "https://raw.githubusercontent.com/fredystar200/Wox.Plugin.TOTPAuth/main/images/screenshot2.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-26 19:48:00",
+    "DateUpdated": "2026-12-26 19:48:00",
+    "I18n": {
+      "en_US": {
+        "plugin_name": "TOTP Authenticator",
+        "plugin_desc": "Offline TOTP/HOTP/Steam Guard 2FA authenticator with live countdowns, encrypted vault, QR scanning/export, and imports from Aegis, 2FAS, Google Auth, Bitwarden, Proton, Ente, andOTP, FreeOTP+, Raivo, and CSV."
+      },
+      "fr_FR": {
+        "plugin_name": "Authentificateur TOTP",
+        "plugin_desc": "Authentificateur 2FA hors ligne (TOTP/HOTP/Steam Guard) avec coffre chiffré, minuteur en direct, scan/export QR et import depuis Aegis, 2FAS, Google Auth, Bitwarden, Proton, Ente, andOTP, FreeOTP+, Raivo et CSV."
+      },
+      "zh_CN": {
+        "plugin_name": "TOTP 验证器",
+        "plugin_desc": "离线 TOTP/HOTP/Steam Guard 二次验证插件，支持实时倒计时、加密保险库、二维码扫描与导出，以及从 Aegis、2FAS、Google 验证器、Bitwarden、Proton、Ente、andOTP、FreeOTP+、Raivo 和 CSV 导入。"
+      }
+    },
+    "TriggerKeywords": [
+      "totp",
+      "2fa",
+      "otp"
+    ]
   }
 ]
