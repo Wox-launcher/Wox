@@ -13,6 +13,34 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// Both catalogs count visible plugins, excluding section headings and filtered rows.
+func TestPluginSearchPlaceholderUsesFilteredCount(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	app.language.translations = map[string]string{
+		"ui_search_plugins":     "Search %d plugins",
+		"ui_search_plugins_one": "Search %d plugin",
+	}
+	for _, store := range []bool{false, true} {
+		snapshot := settingsSnapshot{plugins: pluginSettingsSnapshot{
+			PluginsStore: store,
+			Plugins: []pluginSettingsPlugin{
+				{ID: "a", Name: "First", Runtime: "nodejs"},
+				{ID: "b", Name: "Second", Runtime: "python"},
+			},
+		}}
+		for _, tc := range []struct{ runtime, want string }{
+			{pluginFilterAll, "Search 2 plugins"},
+			{pluginFilterRuntimePython, "Search 1 plugin"},
+			{pluginFilterRuntimeWasm, "Search 0 plugins"},
+		} {
+			snapshot.plugins.PluginFilters.runtime = tc.runtime
+			props := app.pluginSettings.pluginListProps(snapshot, 260, 600, 1)
+			assert.Equal(t, tc.want, props.Placeholder, "store=%t runtime=%s", store, tc.runtime)
+		}
+	}
+}
+
 func TestPluginListEntriesGroupInstalledAndStoreCatalogs(t *testing.T) {
 	app := bindTestApp(&App{
 		language: languageCatalog{
@@ -508,5 +536,89 @@ func TestPluginSettingsExposesWidgetsFilterAndStorePreview(t *testing.T) {
 	}
 	if detail.WidgetsIcon == nil || detail.OnWidgetsHover == nil {
 		t.Fatal("store detail must attach widget icon and tooltip hover handler when widgets exist")
+	}
+}
+
+// The source filter follows the full installed catalog, not the current
+// search, enabled state, number of hosts, or registered integrations.
+func TestPluginSourceFilterFollowsInstalledCatalog(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	c := app.pluginSettings
+	one := woxplugin.CompatibilitySource{ID: "alpha", Name: "Alpha"}
+	two := woxplugin.CompatibilitySource{ID: "beta", Name: "Beta"}
+	first := pluginSettingsPlugin{ID: "one", Runtime: "example-script", IsInstalled: true, source: one}
+	second := pluginSettingsPlugin{ID: "two", Runtime: "example-native", IsInstalled: true, IsDisable: true, source: one}
+	other := pluginSettingsPlugin{ID: "three", Runtime: "other", IsInstalled: true, source: two}
+	native := pluginSettingsPlugin{ID: "four", Runtime: "nodejs", IsInstalled: true}
+	sources := func() []string {
+		var names []string
+		for _, option := range c.pluginFilterChoices("runtime") {
+			if strings.HasPrefix(option.value, pluginFilterSourcePrefix) {
+				names = append(names, option.label)
+			}
+		}
+		return names
+	}
+	c.SetPlugins([]pluginSettingsPlugin{native})
+	assert.Empty(t, sources())
+	c.SetPlugins([]pluginSettingsPlugin{other, first, second, native})
+	c.SetSearchEditor(woxui.NewTextEditor("not-a-match"))
+	assert.Equal(t, []string{"Alpha", "Beta"}, sources())
+	c.SetSearchEditor(nil)
+	c.SetFilters(pluginFilterState{runtime: "source:alpha"})
+	assert.Len(t, c.filteredPluginCatalog(), 2)
+	assert.Equal(t, "Alpha", c.pluginFilterChoiceLabel("runtime", c.Filters().runtime))
+	c.SetFilters(pluginFilterState{runtime: "source:alpha", enabledStatus: pluginFilterDisabled})
+	c.SetPlugins([]pluginSettingsPlugin{other, second, native})
+	assert.Equal(t, []string{"Alpha", "Beta"}, sources())
+	filtered := c.filteredPluginCatalog()
+	if len(filtered) != 1 || filtered[0].plugin.ID != second.ID {
+		t.Fatal("disabled imported plugin not matched")
+	}
+	c.applyInstalledRuntimeStateLocked([]pluginSettingsPlugin{other, native})
+	assert.Equal(t, []string{"Beta"}, sources())
+	assert.Equal(t, pluginFilterState{enabledStatus: pluginFilterDisabled}, c.Filters())
+	c.SetPluginsStore(true)
+	assert.Empty(t, sources())
+}
+
+// A layer mark is independent of the plugin's artwork and shared by its rows.
+func TestPluginSourceBadgeAndTooltip(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	app.language.translations = map[string]string{"ui_plugin_source_badge_tooltip": "%s plugin"}
+	c := app.pluginSettings
+	source := woxplugin.CompatibilitySource{ID: "example", Name: "Example", Icon: icons.Get(icons.ActionSearch)}
+	icon := &woxui.Image{Width: 32, Height: 32}
+	loads := 0
+	c.imageForSurface = func(image woxImage, size int, _ woxui.Color) *woxui.Image {
+		assert.Equal(t, fromCoreImage(source.Icon), image)
+		assert.Equal(t, 32, size)
+		loads++
+		return icon
+	}
+	var hint string
+	c.setSettingChoiceTooltip = func(_ bool, label string, _ woxui.Rect) { hint = label }
+	items := []pluginSettingsPlugin{
+		{ID: "a", Name: "A", IsInstalled: true, source: source},
+		{ID: "b", Name: "B", IsInstalled: true, source: source},
+		{ID: "c", Name: "C", IsInstalled: true, IsSystem: true},
+	}
+	rows := c.pluginListEntries(settingsSnapshot{}, filterPlugins(items, "", pluginFilterState{}, false, false), 2)
+	assert.Equal(t, 1, loads)
+	for _, row := range rows {
+		switch row.ID {
+		case "a", "b":
+			assert.Same(t, icon, row.Item.SourceIcon)
+			if row.Item.OnSourceHover == nil {
+				t.Fatal("missing source hover")
+			}
+			row.Item.OnSourceHover(true, woxui.Rect{})
+			assert.Equal(t, "Example plugin", hint)
+		case "c":
+			assert.Nil(t, row.Item.SourceIcon)
+			assert.Nil(t, row.Item.OnSourceHover)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 
 	"wox/database"
 	"wox/plugin"
+	"wox/plugin/thirdparty/raycast/brand"
 	"wox/setting"
 	"wox/util"
 	"wox/util/diagnostic"
@@ -25,6 +26,7 @@ type Layer struct{}
 var installationMu sync.Mutex
 
 func (Layer) Name() string          { return "raycast" }
+func (Layer) DisplayName() string   { return brand.Name }
 func (Layer) Directory() string     { return DirectoryName }
 func (Layer) SupportedOS() []string { return nil }
 func (Layer) Hosts() []plugin.Host  { return []plugin.Host{&Host{}} }

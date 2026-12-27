@@ -28,6 +28,7 @@ type pluginTriggerKeywordMeta struct {
 }
 
 type pluginSettingsPlugin struct {
+	source                      plugin.CompatibilitySource
 	Process                     *plugin.ProcessSnapshot
 	HasDynamicSettings          bool
 	ID                          string                              `json:"Id"`
@@ -101,6 +102,7 @@ const (
 	pluginFilterInstalled   = "installed"
 	pluginFilterUninstalled = "uninstalled"
 
+	pluginFilterSourcePrefix  = "source:"
 	pluginFilterRuntimeNodeJS = "nodejs"
 	pluginFilterRuntimePython = "python"
 	pluginFilterRuntimeScript = "script"
@@ -326,6 +328,9 @@ func pluginMatchesRuntimeFilter(plugin pluginSettingsPlugin, runtime string) boo
 	if pluginFilterIsAll(runtime) {
 		return true
 	}
+	if source, ok := strings.CutPrefix(runtime, pluginFilterSourcePrefix); ok {
+		return source != "" && plugin.source.ID == source
+	}
 	switch runtime {
 	case pluginFilterRuntimeNodeJS:
 		return strings.EqualFold(plugin.Runtime, "nodejs")
@@ -341,7 +346,7 @@ func pluginMatchesRuntimeFilter(plugin pluginSettingsPlugin, runtime string) boo
 }
 
 // thirdPartyRuntimeFilterValues lists host runtimes that are not the built-in Node.js, Python, script, or Go hosts.
-// Compatibility hosts stay out of this list. Imported plugins still appear in the installed catalog.
+// Installed compatibility sources are grouped separately, one option per launcher.
 func thirdPartyRuntimeFilterValues() []string {
 	seen := map[string]struct{}{}
 	values := make([]string, 0)
@@ -2626,6 +2631,8 @@ func (c *pluginSettingsController) applyInstalledRuntimeStateWithRevisionsLocked
 			if activeInstalled && c.Form() != nil && c.Form().pluginID == existing.ID {
 				selectedRoutesChanged = !slices.Equal(existing.TriggerKeywords, updated.TriggerKeywords) || !slices.Equal(existing.Commands, updated.Commands)
 			}
+			existing.Runtime = updated.Runtime
+			existing.source = updated.source
 			existing.TriggerKeywords = updated.TriggerKeywords
 			existing.RuntimeTriggerKeywords = updated.RuntimeTriggerKeywords
 			existing.TriggerKeywordMetadata = updated.TriggerKeywordMetadata

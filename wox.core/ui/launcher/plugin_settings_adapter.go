@@ -37,12 +37,17 @@ func (c *pluginSettingsController) buildPluginSettingsPage(snapshot settingsSnap
 // pluginListProps resolves localized catalog labels, images, selection, and callbacks.
 func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, width, height, imageScale float32) launcherview.PluginListProps {
 	plugins := snapshot.plugins
+	filtered := filterPlugins(plugins.Plugins, plugins.PluginSearch.Text, plugins.PluginFilters, plugins.PluginsStore, snapshot.general.Data.UsePinYin)
+	placeholderKey := "i18n:ui_search_plugins"
+	if len(filtered) == 1 {
+		placeholderKey = "i18n:ui_search_plugins_one"
+	}
 	iconTint := snapshot.palette.Text
 	selectedIconTint := snapshot.palette.SelectionText
 	installedTint := woxui.Color{R: 56, G: 176, B: 92, A: 255}
 	props := launcherview.PluginListProps{
 		Width: width, Height: height,
-		Placeholder:           fmt.Sprintf(c.language.translate("i18n:ui_search_plugins"), len(plugins.Plugins)),
+		Placeholder:           fmt.Sprintf(c.language.translate(placeholderKey), len(filtered)),
 		Search:                plugins.PluginSearch,
 		Focused:               plugins.PluginSearchFocused,
 		Window:                c.settings.settingsNativeWindow(),
@@ -77,8 +82,6 @@ func (c *pluginSettingsController) pluginListProps(snapshot settingsSnapshot, wi
 		return props
 	}
 
-	filtered := filterPlugins(plugins.Plugins, plugins.PluginSearch.Text, plugins.PluginFilters, plugins.PluginsStore, snapshot.general.Data.UsePinYin)
-	props.Placeholder = fmt.Sprintf(c.language.translate("i18n:ui_search_plugins"), len(filtered))
 	c.applyPluginCatalogEmptyState(&props, plugins, filtered, iconTint, imageScale)
 	props.Entries = c.pluginListEntries(snapshot, filtered, imageScale)
 	props.ResolveIcon = c.pluginListIconResolver(filtered, imageScale)
@@ -126,6 +129,7 @@ func pluginSuspendedOffline(plugin pluginSettingsPlugin) bool {
 func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, filtered []filteredPlugin, imageScale float32) []launcherview.PluginListEntry {
 	plugins := snapshot.plugins
 	visibleIndex := 0
+	sourceIcons := make(map[string]*woxui.Image)
 	appendItem := func(entries []launcherview.PluginListEntry, entry filteredPlugin) []launcherview.PluginListEntry {
 		index := entry.index
 		plugin := entry.plugin
@@ -142,12 +146,27 @@ func (c *pluginSettingsController) pluginListEntries(snapshot settingsSnapshot, 
 		if pluginSuspendedOffline(plugin) {
 			badge = c.language.translate("i18n:ui_plugin_offline_paused")
 		}
+		var sourceIcon *woxui.Image
+		var onSourceHover func(bool, woxui.Rect)
+		if source := plugin.source; !plugins.PluginsStore && source.ID != "" && !source.Icon.IsEmpty() {
+			// Resolve each launcher mark once per list, including pending image loads.
+			var found bool
+			sourceIcon, found = sourceIcons[source.ID]
+			if !found {
+				sourceIcon = c.imageForSurface(fromCoreImage(source.Icon), physicalImageSize(16, imageScale), settingsPalette().Background)
+				sourceIcons[source.ID] = sourceIcon
+			}
+			onSourceHover = func(inside bool, anchor woxui.Rect) {
+				c.setSettingChoiceTooltip(inside, fmt.Sprintf(c.language.translate("i18n:ui_plugin_source_badge_tooltip"), source.Name), anchor)
+			}
+		}
 		itemIndex := visibleIndex
 		visibleIndex++
 		return append(entries, launcherview.PluginListEntry{
 			ID: plugin.ID,
 			Item: launcherview.PluginListItem{
 				ID: plugin.ID, Name: plugin.Name, Status: status, SortMetric: sortMetric, Badge: badge,
+				SourceIcon: sourceIcon, OnSourceHover: onSourceHover,
 				ShowSandboxedIcon: strings.EqualFold(plugin.Runtime, "wasm"), ShowSystemIcon: plugin.IsSystem, ShowWidgetsIcon: len(plugin.Widgets) > 0, ShowInstalledIcon: plugins.PluginsStore && plugin.IsInstalled,
 				FallbackColor: resultColors[itemIndex%len(resultColors)], Selected: index == plugins.PluginSelected,
 				Highlighted: snapshot.highlight == "plugin:"+plugin.ID, Disabled: plugin.IsDisable,
@@ -1392,6 +1411,21 @@ func (c *pluginSettingsController) pluginFilterChoices(id string) []settingChoic
 		for _, runtime := range thirdPartyRuntimeFilterValues() {
 			choices = append(choices, settingChoice{value: runtime, label: c.localizedRuntimeDisplayName(runtime)})
 		}
+		// Use the complete installed catalog, independent of search and the
+		// enabled/disabled filter. Hosts alone do not imply an import.
+		if !c.PluginsStore() {
+			start := len(choices)
+			seen := make(map[string]bool)
+			for i := range c.plugins {
+				source := c.plugins[i].source
+				if source.ID == "" || seen[source.ID] {
+					continue
+				}
+				seen[source.ID] = true
+				choices = append(choices, settingChoice{value: pluginFilterSourcePrefix + source.ID, label: source.Name})
+			}
+			slices.SortFunc(choices[start:], func(a, b settingChoice) int { return strings.Compare(a.label, b.label) })
+		}
 		return choices
 	default:
 		return nil
@@ -1418,6 +1452,9 @@ func pluginRuntimeLabel(runtime string) string {
 	case "go":
 		return ""
 	default:
+		if source := woxplugin.CompatibilitySourceForRuntime(runtime); source.Name != "" {
+			return source.Name
+		}
 		return runtime
 	}
 }

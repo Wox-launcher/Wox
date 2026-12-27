@@ -59,6 +59,8 @@ type PluginListItem struct {
 	Status            string
 	SortMetric        string
 	Badge             string
+	SourceIcon        *woxui.Image
+	OnSourceHover     func(bool, woxui.Rect)
 	ShowSandboxedIcon bool
 	ShowSystemIcon    bool
 	ShowWidgetsIcon   bool
@@ -330,6 +332,9 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 	var indicators []woxwidget.Widget
 	if item.ShowWidgetsIcon && props.WidgetsIcon != nil {
 		indicators = append(indicators, catalogStatusHint("plugin-list-widgets-"+item.ID, props.WidgetsIcon, props.OnWidgetsHover))
+	}
+	if item.SourceIcon != nil {
+		indicators = append(indicators, catalogStatusHint("plugin-list-source-"+item.ID, item.SourceIcon, item.OnSourceHover))
 	}
 	if item.ShowSandboxedIcon && props.SandboxedIcon != nil {
 		indicators = append(indicators, catalogStatusHint("plugin-list-sandboxed-"+item.ID, props.SandboxedIcon, props.OnSandboxedHover))

@@ -7,8 +7,20 @@ import (
 	"path/filepath"
 	"testing"
 
+	"wox/plugin"
 	"wox/plugin/thirdparty/migrate"
+	"wox/plugin/thirdparty/raycast/brand"
+	"wox/plugin/thirdparty/raycast/extension"
 )
+
+// The settings badge and detail chip share the migration source's artwork.
+func TestExtensionRuntimePresentation(t *testing.T) {
+	source := plugin.CompatibilitySourceForRuntime("  raycast ")
+	mark, ok := plugin.HostRuntimeIcon(context.Background(), string(extension.Runtime))
+	if source.ID != (migrationSource{}).ID() || source.Name != brand.Name || !ok || source.Icon != mark || mark != brand.Image() {
+		t.Fatalf("extension source = %q / %q, host mark = %t", source.ID, source.Name, ok)
+	}
+}
 
 // writeLocalExtension creates a minimal built extension independently of the import implementation.
 func writeLocalExtension(t *testing.T, root, id, name string) ExportExtension {

@@ -33,12 +33,16 @@ func TestFlowLayerRegistration(t *testing.T) {
 			t.Fatalf("flow runtime icons script=%+v dotnet=%+v", scriptIcon, dotnetIcon)
 		}
 		for _, runtime := range []plugin.Runtime{manifest.RuntimeJSONRPC, manifest.RuntimeDotNet} {
+			source := plugin.CompatibilitySourceForRuntime(string(runtime))
+			if source.ID != (flowLayer{}).Name() || source.Name != brand.Name || source.Icon != mark {
+				t.Fatalf("unexpected source for %s: %q / %q", runtime, source.ID, source.Name)
+			}
 			host := registeredHost(runtime)
 			if host == nil || plugin.RuntimeSettingsVisible(host) {
 				t.Fatalf("%s must stay off the runtime settings page", runtime)
 			}
 		}
-	} else if scriptOK || dotnetOK {
+	} else if scriptOK || dotnetOK || plugin.CompatibilitySourceForRuntime(string(manifest.RuntimeJSONRPC)).ID != "" || plugin.CompatibilitySourceForRuntime(string(manifest.RuntimeDotNet)).ID != "" {
 		t.Fatal("flow hosts must stay unregistered outside Windows")
 	}
 }

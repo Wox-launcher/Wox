@@ -50,7 +50,7 @@ type installation struct {
 }
 
 func (i *installation) ID() string   { return "raycast" }
-func (i *installation) Name() string { return "Raycast" }
+func (i *installation) Name() string { return brand.Name }
 func (i *installation) Version() string {
 	return i.version
 }

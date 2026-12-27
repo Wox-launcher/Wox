@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
+	"wox/plugin"
 	"wox/ui/contract"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -204,7 +206,8 @@ func (c *pluginSettingsController) Plugins() []pluginSettingsPlugin {
 }
 
 func (c *pluginSettingsController) SetPlugins(plugins []pluginSettingsPlugin) {
-	c.plugins = append([]pluginSettingsPlugin(nil), plugins...)
+	c.plugins = slices.Clone(plugins)
+	c.clearMissingSourceFilter()
 }
 
 func (c *pluginSettingsController) catalogCache(store bool) *pluginCatalogCache {
@@ -294,6 +297,22 @@ func (c *pluginSettingsController) Filters() pluginFilterState {
 
 func (c *pluginSettingsController) SetFilters(filters pluginFilterState) {
 	c.pluginFilters = filters
+	c.clearMissingSourceFilter()
+}
+
+// A refresh can remove the last plugin from a source while its filter is
+// selected. Keep all other filters, including the user's enabled-state choice.
+func (c *pluginSettingsController) clearMissingSourceFilter() {
+	id, ok := strings.CutPrefix(c.pluginFilters.runtime, pluginFilterSourcePrefix)
+	if !ok {
+		return
+	}
+	for i := range c.plugins {
+		if c.plugins[i].source.ID == id {
+			return
+		}
+	}
+	c.pluginFilters.runtime = ""
 }
 
 func (c *pluginSettingsController) FilterOpen() bool {
@@ -439,6 +458,7 @@ func (c *pluginSettingsController) ReloadPlugins(ctx context.Context, service co
 			preferredID = c.plugins[c.pluginSelected].ID
 		}
 		c.plugins = plugins
+		c.clearMissingSourceFilter()
 		c.cachePlugins(store, plugins)
 		c.pluginsLoading = false
 		c.pluginsLoaded = true
@@ -557,8 +577,13 @@ func pluginSettingsPluginsFromContract(items []contract.PluginCatalogItem) ([]pl
 				}
 			}
 		}
+		var source plugin.CompatibilitySource
+		if item.IsInstalled && !item.IsSystem {
+			source = plugin.CompatibilitySourceForRuntime(item.Runtime)
+		}
 		plugins[index] = pluginSettingsPlugin{
-			ID: item.ID, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
+			source: source,
+			ID:     item.ID, Name: item.Name, NameEn: item.NameEn, Description: item.Description, DescriptionEn: item.DescriptionEn,
 			Author: item.Author, Website: item.Website, Version: item.Version,
 			Runtime: item.Runtime, Entry: item.Entry, PluginDirectory: item.PluginDirectory, Store: item.Store, StarCount: item.StarCount, DownloadCount: item.DownloadCount, DateUpdated: item.DateUpdated,
 			Icon:           woxImage{ImageType: item.Icon.ImageType, ImageData: item.Icon.ImageData},

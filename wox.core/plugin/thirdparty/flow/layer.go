@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"wox/plugin"
+	"wox/plugin/thirdparty/flow/brand"
 	"wox/plugin/thirdparty/flow/dotnet"
 	"wox/plugin/thirdparty/flow/manifest"
 	"wox/plugin/thirdparty/flow/script"
@@ -22,6 +23,8 @@ func init() {
 type flowLayer struct{}
 
 func (flowLayer) Name() string { return "flow" }
+
+func (flowLayer) DisplayName() string { return brand.Name }
 
 func (flowLayer) Directory() string { return manifest.DirectoryName }
 

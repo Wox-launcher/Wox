@@ -1566,7 +1566,7 @@ func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
 		Width: 280, Height: 400, Placeholder: "Search",
 		WidgetsIcon: widgetIcon,
 		Entries: []PluginListEntry{
-			{ID: "clock", Item: PluginListItem{ID: "clock", Name: "Clock", ShowWidgetsIcon: true}},
+			{ID: "clock", Item: PluginListItem{ID: "clock", Name: "Clock", ShowWidgetsIcon: true, SourceIcon: widgetIcon}},
 		},
 		Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}, TextSecondary: woxui.Color{A: 180}},
 	})
@@ -1577,6 +1577,11 @@ func TestPluginListAndStoreDetailRenderWidgetsBadgeAndSection(t *testing.T) {
 	}
 	if row.Children[2].(woxwidget.Flex).Children[0].(woxwidget.Gesture).ID != "plugin-list-widgets-clock" {
 		t.Fatalf("widgets gesture ID = %q, want plugin-list-widgets-clock", row.Children[2].(woxwidget.Flex).Children[0].(woxwidget.Gesture).ID)
+	}
+
+	indicators := row.Children[2].(woxwidget.Flex).Children
+	if len(indicators) != 2 || indicators[1].(woxwidget.Gesture).ID != "plugin-list-source-clock" {
+		t.Fatal("the source mark should appear alongside the widget badge")
 	}
 
 	detail := pluginStoreDescriptionContent(PluginStoreDetailProps{

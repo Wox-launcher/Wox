@@ -12,7 +12,9 @@ import (
 // The package registers itself from init. Wox discovers it through the blank
 // imports in plugin/thirdparty/imports.go.
 type Layer interface {
+	// Name is the stable source identifier shared by all hosts of this layer.
 	Name() string
+	DisplayName() string
 	// Directory is the reserved child of the user plugins directory.
 	// An empty name means this layer does not own a collection directory.
 	Directory() string
@@ -31,12 +33,20 @@ type PluginRemover interface {
 	Uninstall(ctx context.Context, instance *Instance, skipCleanSetting bool, preserveCache bool, progress UninstallProgressCallback) (bool, error)
 }
 
+// CompatibilitySource groups imported plugins by their original launcher,
+// even when that launcher has several execution hosts.
+type CompatibilitySource struct {
+	ID   string
+	Name string
+	Icon common.WoxImage
+}
+
 var (
 	pluginRemovers []PluginRemover
 
 	// compatibilityHosts are runnable, but they stay off the runtime settings page.
 	// A compatibility layer is not a first-class runtime the user configures there.
-	compatibilityHosts = map[Host]struct{}{}
+	compatibilityHosts = map[Host]CompatibilitySource{}
 
 	// ResolvePythonPath and ResolveNodePath are filled by the built-in interpreter
 	// hosts. Compatibility layers read them when a host starts, after init has finished.
@@ -65,13 +75,28 @@ func RegisterThirdParty(layer Layer) {
 			continue
 		}
 		AllHosts = append(AllHosts, host)
-		compatibilityHosts[host] = struct{}{}
+		source := CompatibilitySource{ID: layer.Name(), Name: layer.DisplayName()}
+		if provider, ok := host.(RuntimeIcon); ok {
+			source.Icon = provider.Icon(context.Background())
+		}
+		compatibilityHosts[host] = source
 	}
 }
 
+// CompatibilitySourceForRuntime uses registered hosts, never a plugin's
+// chosen name, ID prefix or installation path, to identify the launcher.
+func CompatibilitySourceForRuntime(runtime string) CompatibilitySource {
+	runtime = strings.TrimSpace(runtime)
+	for _, host := range AllHosts {
+		if source, ok := compatibilityHosts[host]; ok && strings.EqualFold(string(host.GetRuntime(context.Background())), runtime) {
+			return source
+		}
+	}
+	return CompatibilitySource{}
+}
+
 // RuntimeSettingsVisible reports whether a host belongs on the runtime settings page.
-// Compatibility hosts still load imported plugins. They are omitted from that page
-// and from the plugin runtime filter so they are not presented as Wox runtimes.
+// The plugin catalog exposes installed sources separately from configurable hosts.
 func RuntimeSettingsVisible(host Host) bool {
 	if host == nil {
 		return false

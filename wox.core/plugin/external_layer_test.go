@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ type osLayer struct {
 }
 
 func (l osLayer) Name() string          { return l.name }
+func (l osLayer) DisplayName() string   { return l.name }
 func (l osLayer) Directory() string     { return l.name }
 func (l osLayer) Hosts() []Host         { return []Host{l.host} }
 func (l osLayer) SupportedOS() []string { return l.os }
@@ -22,10 +24,7 @@ func (l osLayer) SupportedOS() []string { return l.os }
 func TestRegisterThirdPartySkipsHostsOutsideSupportedOS(t *testing.T) {
 	previousHosts := AllHosts
 	previousRemovers := append([]PluginRemover(nil), pluginRemovers...)
-	previousCompatibility := make(map[Host]struct{}, len(compatibilityHosts))
-	for host := range compatibilityHosts {
-		previousCompatibility[host] = struct{}{}
-	}
+	previousCompatibility := maps.Clone(compatibilityHosts)
 	t.Cleanup(func() {
 		AllHosts = previousHosts
 		pluginRemovers = previousRemovers

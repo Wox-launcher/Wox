@@ -1,7 +1,9 @@
-// Package brand is the Raycast mark shown on the migration source row.
+// Package brand shares the Raycast name and mark across migration and plugin settings.
 package brand
 
 import "wox/common"
+
+const Name = "Raycast"
 
 // Image is the Raycast mark from raycast.com. The brand red stays fixed so theme tinting does not recolor it.
 func Image() common.WoxImage {

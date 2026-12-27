@@ -57,7 +57,7 @@ type flowInstallation struct {
 }
 
 func (f flowInstallation) ID() string            { return flowMigrationID }
-func (f flowInstallation) Name() string          { return "Flow Launcher" }
+func (f flowInstallation) Name() string          { return brand.Name }
 func (f flowInstallation) Version() string       { return f.version }
 func (f flowInstallation) Location() string      { return f.root }
 func (f flowInstallation) Icon() common.WoxImage { return brand.Image() }

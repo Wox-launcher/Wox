@@ -2,6 +2,10 @@
 
 Each launcher under this folder registers one `migrate.Source`. Onboarding discovers installations through that API and does not name a product.
 
+## Imported plugin sources
+
+Installed plugin settings group compatibility hosts by `Layer.Name()` and present the launcher using `Layer.DisplayName()`. Supply the shared brand mark through each host's `plugin.RuntimeIcon`. Multiple hosts in the same layer share one source filter. A source appears only while at least one of its plugins is installed, including disabled plugins. Registration alone never adds a migration option to the plugin store or runtime settings.
+
 ## Main hotkey
 
 When the source launcher has a main shortcut that can be written as a Wox chord, the catalog always includes it and import always stages it.

@@ -9,7 +9,9 @@ import (
 	"sync"
 	"wox/util/diagnostic"
 
+	"wox/common"
 	"wox/plugin"
+	"wox/plugin/thirdparty/raycast/brand"
 	"wox/util"
 )
 
@@ -23,6 +25,8 @@ type Host struct {
 }
 
 func (*Host) GetRuntime(context.Context) plugin.Runtime { return Runtime }
+
+func (*Host) Icon(context.Context) common.WoxImage { return brand.Image() }
 
 // Start reuses Wox's Node resolver and the host bundle built with the rest of Wox.
 func (h *Host) Start(ctx context.Context) error {
