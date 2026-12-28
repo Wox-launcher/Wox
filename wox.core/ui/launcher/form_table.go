@@ -44,6 +44,7 @@ type formTableEditorState struct {
 	deleteDirect      bool
 	appPicker         *formTableAppPickerState
 	choicePicker      *formTableChoicePickerState
+	suggestions       *queryHotkeySuggestions
 	queryVariable     *formTableQueryVariablePickerState
 	favicon           *formTableFaviconState
 	emojiPicker       *formTableEmojiPickerState
@@ -74,6 +75,7 @@ type formTableEditorSnapshot struct {
 	deleteDirect      bool
 	appPicker         *formTableAppPickerSnapshot
 	choicePicker      *formTableChoicePickerSnapshot
+	suggestions       *queryHotkeyMenu
 	queryVariable     *formTableQueryVariablePickerSnapshot
 	favicon           *formTableFaviconState
 	emojiPicker       *formTableEmojiPickerSnapshot
@@ -293,6 +295,11 @@ func snapshotFormTableEditorLocked(state *formTableEditorState) *formTableEditor
 			choicePicker.filterable = state.choicePicker.filterable
 		}
 	}
+	var menu *queryHotkeyMenu
+	if s := state.suggestions; s != nil && s.menu != nil && rowForm != nil && rowForm.active && rowForm.focused == s.index && rowForm.editing.Composition == "" && state.queryVariable == nil && !state.saving {
+		snapshot := *s.menu
+		menu = &snapshot
+	}
 	var queryVariable *formTableQueryVariablePickerSnapshot
 	if picker := state.queryVariable; picker != nil && state.rowForm != nil && picker.fieldIndex >= 0 && picker.fieldIndex < len(state.rowForm.definitions) {
 		query := ""
@@ -355,6 +362,7 @@ func snapshotFormTableEditorLocked(state *formTableEditorState) *formTableEditor
 		appPicker:         appPicker,
 		choicePicker:      choicePicker,
 		queryVariable:     queryVariable,
+		suggestions:       menu,
 		favicon:           favicon,
 		emojiPicker:       emojiPicker,
 		skillAdd:          skillAdd,
@@ -787,6 +795,8 @@ func (c *formTableController) beginFormTableRowEditWithPrefill(index int, rowEdi
 		}
 	}
 	state.rowForm = &fields
+	state.suggestions = nil
+	c.loadQueryHotkeySuggestions(state)
 	c.refreshAICommandFields(state, "")
 	state.appPicker = nil
 	state.queryVariable = nil
@@ -882,6 +892,7 @@ func (c *formTableController) applyQueryHotkeyPreset(preset string) {
 		return
 	}
 	state.queryPreset = selected
+	c.closeHotkeySuggestions()
 	state.queryVariable = nil
 	state.status = ""
 	c.updateFormTableTextInput(false)
@@ -1413,6 +1424,7 @@ func (c *formTableController) focusFormTableRowField(index int) {
 	if state.rowForm.focused != index || state.rowForm.editor == nil {
 		setFormFieldsFocusLocked(state.rowForm, index)
 	}
+	c.updateQueryHotkeySuggestions(state, index)
 	textInput := state.rowForm.editor != nil
 	c.updateFormTableTextInput(textInput)
 	c.invalidateFormTableWindow()
@@ -1626,6 +1638,7 @@ func (c *formTableController) finishFormTableQueryVariableEditorChange() {
 	syncFormFieldsEditorLocked(state.rowForm)
 	clearFormTableRowValidationLocked(state)
 	c.updateFormTableQueryVariableTrigger(state.rowForm.focused)
+	c.updateQueryHotkeySuggestions(state, state.rowForm.focused)
 	c.updateFormTableTextInput(true)
 	c.invalidateFormTableWindow()
 }
@@ -1660,6 +1673,7 @@ func (c *formTableController) setFormTableRowText(index int, value string) {
 		clearFormTableRowValidationLocked(state)
 		if formTableQueryVariableKindForField(state, index) != "" {
 			c.updateFormTableQueryVariableTrigger(index)
+			c.updateQueryHotkeySuggestions(state, index)
 		}
 		if state.patternPreview != nil && index >= 0 && index < len(state.rowForm.definitions) && state.rowForm.definitions[index].Value.Key == "Pattern" {
 			c.refreshFormTablePatternPreview(state)
@@ -1979,6 +1993,7 @@ func (c *formTableController) openFormTableQueryVariablePicker(index int, anchor
 		}
 		host.RequestFocus(woxwidget.Key(fmt.Sprintf("form-table-row-field-%d", index)))
 	}
+	c.closeHotkeySuggestions()
 	state.queryVariable = &formTableQueryVariablePickerState{fieldIndex: index, anchor: anchor, triggerStart: -1}
 	c.updateFormTableTextInput(true)
 	c.invalidateFormTableWindow()
@@ -2172,6 +2187,9 @@ func (c *formTableController) onFormTableKey(event woxui.KeyEvent) bool {
 	}
 	if event.Composing {
 		return false
+	}
+	if c.hotkeySuggestionKey(state, event) {
+		return true
 	}
 	if state.favicon != nil {
 		if event.Key == woxui.KeyEscape {

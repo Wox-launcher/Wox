@@ -135,3 +135,41 @@ func pluginHotkeySaveError(err error) error {
 	}
 	return err
 }
+
+// QueryHotkeyPlugins resolves the catalog once per editor, without running a
+// query or sending the user's partially typed text to any plugin.
+func (*CoreServices) QueryHotkeyPlugins(ctx context.Context) ([]contract.QueryHotkeyPlugin, error) {
+	m := plugin.GetPluginManager()
+	s := setting.GetSettingManager().GetWoxSetting(ctx)
+	aliases, bindings := s.QueryAliases.Get(), s.QueryHotkeys.Get()
+	var catalog []contract.QueryHotkeyPlugin
+	for _, instance := range m.GetPluginInstances() {
+		if instance.IsOfflineSuspended() || instance.Setting.Disabled.Get() {
+			continue
+		}
+		targets := m.PluginHotkeyTargets(ctx, instance, aliases, bindings)
+		if len(targets) == 0 {
+			continue
+		}
+		item := contract.QueryHotkeyPlugin{Name: instance.GetName(ctx), NameEn: instance.Metadata.GetNameEn(ctx), Icon: resolvePluginInstanceIcon(ctx, instance)}
+		if instance.IsSystemPlugin {
+			item.SystemNameKey = string(instance.Metadata.Name)
+		}
+		descriptions := make(map[string]string)
+		for _, cmd := range instance.GetQueryCommands() {
+			descriptions[cmd.Command] = string(cmd.Description)
+		}
+		for _, target := range targets {
+			entry := contract.QueryHotkeyEntry{Query: target.Query, Command: target.Command, Description: descriptions[target.Command]}
+			for _, binding := range target.Bindings {
+				if !binding.Value.Disabled && binding.Value.Hotkey != "" {
+					entry.Hotkey = binding.Value.Hotkey
+					break
+				}
+			}
+			item.Entries = append(item.Entries, entry)
+		}
+		catalog = append(catalog, item)
+	}
+	return catalog, nil
+}

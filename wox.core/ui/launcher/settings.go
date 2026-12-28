@@ -401,7 +401,11 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		} else {
 			a.pluginSettings.SetSearchFocused(false)
 		}
-		a.hotkeySettings.SetFocused(false)
+		if tab == "hotkey" {
+			a.hotkeySettings.resetPage()
+		} else {
+			a.hotkeySettings.SetFocused(false)
+		}
 		a.pluginSettings.abandonModelManager()
 		a.cloudSettings.SetForm(nil)
 		a.cloudSettings.SetActionMenu("")
@@ -1137,11 +1141,11 @@ func (a *App) selectSettingTab(tab string) {
 			setFormFieldsFocusLocked(form, 0)
 		}
 	}
+	if tab == "hotkey" {
+		a.hotkeySettings.resetPage()
+	}
 	if hotkeyForm := a.hotkeySettings.Form(); hotkeyForm != nil {
 		hotkeyForm.active = tab == "hotkey"
-		if tab == "hotkey" {
-			setFormFieldsFocusLocked(hotkeyForm, max(0, hotkeyForm.focused))
-		}
 	}
 	if generalForm := a.generalSettings.Form(); generalForm != nil {
 		generalForm.active = tab == "general"

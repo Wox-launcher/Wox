@@ -1432,11 +1432,14 @@ func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	control := formTableRowControl(props, controlWidth, controlHeight)
 	rightChildren := []woxwidget.Widget{control}
 	if props.Description != "" {
-		var description woxwidget.Widget = FormTableRowDescription(props.Description, controlWidth, props.Theme)
+		plain := FormTableRowDescription(props.Description, controlWidth, props.Theme)
+		var description woxwidget.Widget = plain
 		if props.DescriptionMarkdown {
+			helpTheme := props.Theme
+			helpTheme.BodyText = plain.Color
 			description = woxcomponent.WoxMarkdown(woxcomponent.MarkdownProps{
 				ID: props.ID + "-description", Document: woxcomponent.ParseMarkdown(props.Description), Width: controlWidth,
-				FontSize: 12, BlockGap: formTableMarkdownDescriptionGap, ExcludeLinkFocus: true, Theme: props.Theme, Window: props.Window, OnOpenLink: props.OnOpenLink,
+				FontSize: 12, BlockGap: formTableMarkdownDescriptionGap, ExcludeLinkFocus: true, Theme: helpTheme, Window: props.Window, OnOpenLink: props.OnOpenLink,
 			})
 			description = woxwidget.Container{Width: controlWidth, Child: description}
 		}
@@ -1579,7 +1582,7 @@ func formTableRowTextControl(props FormTableRowFieldProps, width, height float32
 		padding.Right = 38
 	}
 	input := woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
-		ID: props.ID, Label: props.Label, Width: inputWidth, Height: height, Radius: 4,
+		ID: props.ID, Label: props.Label, Hint: props.Placeholder, Width: inputWidth, Height: height, Radius: 4,
 		Padding: padding, Transparent: true,
 		BorderColor: formTableRowOutline(props.Theme, props.Focused), BorderWidth: 1,
 		Style: woxui.TextStyle{Size: 13}, Value: props.State.Text, Controller: props.Controller, Protected: props.Protected,

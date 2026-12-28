@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"wox/common"
 	"wox/plugin"
 	"wox/setting"
 )
@@ -27,4 +28,20 @@ type PluginQueryHotkeyServices interface {
 	ListPluginQueryHotkeys(context.Context, string) ([]plugin.PluginHotkeyTarget, error)
 	SavePluginQueryHotkey(context.Context, PluginQueryHotkeyEdit) ([]setting.QueryHotkey, error)
 	RenamePluginTriggerKeyword(context.Context, PluginKeywordRename) ([]setting.QueryHotkey, error)
+}
+
+// QueryHotkeyPlugin keeps each icon and localized name once in the settings
+// response. Only direct routes and active chords cross the process boundary.
+type QueryHotkeyPlugin struct {
+	Name, NameEn, SystemNameKey string
+	Icon                        common.WoxImage
+	Entries                     []QueryHotkeyEntry
+}
+
+type QueryHotkeyEntry struct {
+	Query, Command, Description, Hotkey string
+}
+
+type QueryHotkeySuggestionServices interface {
+	QueryHotkeyPlugins(context.Context) ([]QueryHotkeyPlugin, error)
 }

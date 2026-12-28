@@ -490,6 +490,29 @@ func TestFormTableRowMarkdownDescriptionReservesWrappedHeight(t *testing.T) {
 	}
 }
 
+// The selectable Markdown path must keep the field help color without dimming links.
+func TestFormTableRowMarkdownHelpColor(t *testing.T) {
+	text := woxui.Color{R: 245, G: 245, B: 245, A: 255}
+	theme := woxcomponent.ControlTheme{Text: text, BodyText: text}
+	var opened string
+	row := FormTableRowField(FormTableRowFieldProps{
+		Kind: "textbox", Description: "Read [help](https://example.com/help)", DescriptionMarkdown: true,
+		Width: 580, Height: 100, LabelWidth: 80, MaxLines: 1, Theme: theme, Window: &woxui.Window{},
+		OnOpenLink: func(url string) { opened = url },
+	}).(woxwidget.Container)
+	right := row.Child.(woxwidget.Flex).Children[1].(woxwidget.Flex)
+	help := right.Children[1].(woxwidget.Container).Child.(woxwidget.Flex)
+	field := help.Children[0].(woxwidget.Stateful).Widget.(woxcomponent.TextFieldProps)
+	want := FormTableRowDescription("Read", 490, theme).Color
+	if field.TextColor != want || field.RichRuns[0].Color != want {
+		t.Fatalf("Markdown help should match plain help %v, got %v", want, field.RichRuns)
+	}
+	link := field.RichRuns[1]
+	if link.Color != woxcomponent.DocumentListMarkerColor || field.OnTapOffset == nil || !field.OnTapOffset(link.Start) || opened != "https://example.com/help" {
+		t.Fatalf("expected an actionable accent-colored link, got %+v, opened %q", link, opened)
+	}
+}
+
 func TestFormTableRowGroupHeaderUsesDisclosureChevron(t *testing.T) {
 	collapsed := FormTableRowGroupHeader(FormTableRowGroupHeaderProps{
 		Width: 500, Title: "WebView", Collapsed: true, Theme: woxcomponent.ControlTheme{Text: woxui.Color{A: 255}},

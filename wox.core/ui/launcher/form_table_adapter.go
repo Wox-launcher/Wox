@@ -640,6 +640,11 @@ func (c *formTableController) buildFormTableOverlay(snapshot *formTableEditorSna
 	if snapshot.emojiPicker != nil {
 		layers = append(layers, woxwidget.StackChild{Child: c.buildFormTableEmojiPicker(snapshot.emojiPicker, palette, width, height, imageScale)})
 	}
+	if snapshot.suggestions != nil {
+		if menu := c.buildHotkeySuggestions(snapshot.suggestions, palette, width, height, imageScale); menu != nil {
+			layers = append(layers, woxwidget.StackChild{Child: menu})
+		}
+	}
 	if snapshot.queryVariable != nil {
 		layers = append(layers, woxwidget.StackChild{Child: c.buildFormTableQueryVariablePicker(snapshot.queryVariable, palette, width, height, imageScale)})
 	}
@@ -972,6 +977,7 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 				return
 			}
 			syncFormFieldsEditorLocked(state.rowForm)
+			c.closeHotkeySuggestions()
 			state.rowForm.active = false
 			c.updateFormTableTextInput(false)
 			c.invalidateFormTableWindow()
@@ -1024,6 +1030,9 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 	}
 	if markdown {
 		props.OnOpenLink = c.openAboutLink
+	}
+	if state := c.activeFormTableEditor(); state != nil && state.suggestions != nil && state.suggestions.index == index {
+		props.Placeholder = c.language.translate("i18n:ui_query_hotkeys_suggest_hint")
 	}
 	if value.QueryTest {
 		actionTint := palette.TextSecondary

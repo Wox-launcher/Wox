@@ -385,6 +385,10 @@ func (c *Client) QueryBoxFocused(ctx context.Context, a1 string) (err error) {
 	err = c.call(ctx, "QueryBoxFocused", []any{a1}, []any{})
 	return
 }
+func (c *Client) QueryHotkeyPlugins(ctx context.Context) (v0 []contract.QueryHotkeyPlugin, err error) {
+	err = c.call(ctx, "QueryHotkeyPlugins", []any{}, []any{&v0})
+	return
+}
 func (c *Client) QueryShortcuts(ctx context.Context) (v0 []plugin.QueryHotkeyRecommendation) {
 	if err := c.call(ctx, "QueryShortcuts", []any{}, []any{&v0}); err != nil {
 		c.report("QueryShortcuts", err)

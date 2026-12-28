@@ -16,6 +16,7 @@ import (
 type hotkeySettingsSnapshot struct {
 	Form          *formFieldsSnapshot
 	Focused       bool
+	PageScroll    *woxwidget.ScrollController
 	AppCandidates []ignoredHotkeyApp
 	AppsLoading   bool
 	AppsLoaded    bool
@@ -46,7 +47,8 @@ type hotkeySettingsController struct {
 	form *formFieldsState
 
 	// Focus flag for the hotkey form fields, toggled by the general-tab key handler.
-	focused bool
+	focused    bool
+	pageScroll *woxwidget.ScrollController
 
 	// Ignored-app picker candidates loaded once from core; feeds the app picker used by
 	// the IgnoredHotkeyApps table and any app-type form fields.
@@ -101,6 +103,14 @@ func (c *hotkeySettingsController) Focused() bool {
 // key handler and selectSettingTab when entering/leaving the general tab.
 func (c *hotkeySettingsController) SetFocused(focused bool) {
 	c.focused = focused
+}
+
+// Built-in row zero is NavigationBindings, rendered below the global hotkey form.
+// Start without a scroll target, even when reselecting the already mounted page.
+func (c *hotkeySettingsController) resetPage() {
+	c.settings.row = -1
+	c.focused = false
+	c.pageScroll = woxwidget.NewScrollController(0)
 }
 
 // AppCandidates returns a copy of the cached ignored-app candidates. The app picker uses
@@ -224,6 +234,7 @@ func (c *hotkeySettingsController) Snapshot() hotkeySettingsSnapshot {
 	return hotkeySettingsSnapshot{
 		Form:          form,
 		Focused:       c.focused,
+		PageScroll:    c.pageScroll,
 		AppCandidates: append([]ignoredHotkeyApp(nil), c.appCandidates...),
 		AppsLoading:   c.appsLoading,
 		AppsLoaded:    c.appsLoaded,

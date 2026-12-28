@@ -346,6 +346,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		snapshot.palette,
 	))
 	var keepVisibleKey woxwidget.Key
+	var pageScroll *woxwidget.ScrollController
 	var navigationHotkeyRow woxwidget.Widget
 	var fullscreenHotkeyRow woxwidget.Widget
 	generalTablesAt := -1
@@ -403,6 +404,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		}
 	}
 	if snapshot.tab == "hotkey" && snapshot.hotkey.Form != nil {
+		pageScroll = snapshot.hotkey.PageScroll
 		children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_global_hotkeys"), contentWidth, snapshot.palette))
 		hotkeyForm := *snapshot.hotkey.Form
 		hotkeyForm.active = snapshot.hotkey.Focused
@@ -478,7 +480,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		children = slices.Insert(children, generalTablesAt, tableRows...)
 	}
 	return launcherview.SettingsPage(launcherview.SettingsPageProps{Theme: snapshot.palette,
-		ID: "settings-page-" + snapshot.tab, Width: width, Height: height, Children: children, KeepVisibleKey: keepVisibleKey,
+		ID: "settings-page-" + snapshot.tab, Width: width, Height: height, Children: children, KeepVisibleKey: keepVisibleKey, ScrollController: pageScroll,
 	})
 }
 

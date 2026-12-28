@@ -71,11 +71,15 @@ func (a *App) bindSettingsWindow() {
 	c.window = func() *woxui.Window { return a.window }
 	c.buildSettings = a.buildSettings
 	c.settingsWindowTitle = a.settingsWindowTitle
-	c.finishSettingsPointer = func(event woxui.PointerEvent) { a.generalSettings.finishSettingsPointer(event) }
+	c.finishSettingsPointer = func(event woxui.PointerEvent) {
+		a.formTables.hotkeySuggestionPointer(event)
+		a.generalSettings.finishSettingsPointer(event)
+	}
 	c.hotkeyRecordingUsesSettingsWindow = a.hotkeyRecordingUsesSettingsWindow
 	c.onSettingsWindowKey = a.onSettingsWindowKey
 	c.onSettingsWindowFocus = func(active bool) {
 		if !active {
+			a.formTables.closeHotkeySuggestions()
 			a.generalSettings.showDeveloperToken(false)
 		} else {
 			a.generalSettings.refreshAutostart(false)

@@ -314,6 +314,66 @@ func TestQueryHotkeysScrollWithSettingsPage(t *testing.T) {
 	}
 }
 
+// Exercise the retained page so a second rail click must also clear a previous scroll offset.
+func TestHotkeyTabStartsAtTopAndRevealsExplicitTargets(t *testing.T) {
+	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
+	defer app.cancel()
+	defer app.settingsWindow.clearFlashLocked()
+	app.settingsWindow.open = true
+	app.settingsWindow.tab = "general"
+	form := newHotkeySettingsForm(settingsData{})
+	app.hotkeySettings.SetForm(&form)
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+		snapshot := app.settingsSnapshot()
+		return app.buildSettingsPage(snapshot, settingItemsForSnapshot(snapshot), frame.Size.Width, frame.Size.Height, frame.Scale)
+	})
+	defer host.Dispose()
+	host.AttachServices(formTableHostServices{})
+	frame := func() {
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 850, Height: 360}, PixelSize: woxui.PixelSize{Width: 1700, Height: 720}, Scale: 2})
+	}
+	visible := func(key woxwidget.Key) {
+		t.Helper()
+		// The first layout measures the target, the next frame applies its scroll offset.
+		frame()
+		frame()
+		b, ok := host.BoundsForKey(key)
+		if !ok || b.Y < woxcomponent.SettingsPageTopInset || b.Y+b.Height > 360-woxcomponent.SettingsPageBottomInset {
+			t.Fatalf("expected %s in viewport, got %+v (found %v)", key, b, ok)
+		}
+	}
+	tab := settingNavSpec{id: "hotkey", tab: "hotkey"}
+	openAtTop := func() {
+		t.Helper()
+		app.selectSettingsNavItem(tab)
+		visible(formFieldRowKey("settings-hotkey", 0))
+		if offset := app.hotkeySettings.pageScroll.Offset(); offset != 0 {
+			t.Fatalf("hotkey page opened at offset %v", offset)
+		}
+	}
+	openAtTop()
+	if !app.hotkeySettings.pageScroll.ScrollBy(160) {
+		t.Fatal("expected a scrollable page")
+	}
+	frame()
+	openAtTop()
+	if !app.hotkeySettings.onHotkeySettingsKey(woxui.KeyEvent{Down: true, Key: woxui.KeyArrowDown}) || form.focused != 0 {
+		t.Fatal("keyboard navigation should start at the first hotkey")
+	}
+	app.settingsSearch.activateSettingsSearchResult(settingsSearchResult{kind: settingsSearchSetting, tab: "hotkey", settingKey: "NavigationBindings"})
+	visible("setting-row-NavigationBindings")
+	openAtTop()
+	if !app.hotkeySettings.onHotkeySettingsKey(woxui.KeyEvent{Down: true, Key: woxui.KeyArrowUp}) || form.focused != len(form.definitions)-1 {
+		t.Fatal("up should wrap to the last hotkey")
+	}
+	visible(formFieldRowKey("settings-hotkey", form.focused))
+	app.settingsSearch.activateSettingsSearchResult(settingsSearchResult{kind: settingsSearchSetting, tab: "hotkey", settingKey: "ActionPanelHotkey"})
+	visible(formFieldRowKey("settings-hotkey", form.focused))
+	app.selectSettingTab("general")
+	frame()
+	openAtTop()
+}
+
 func TestHotkeyNavigationSettingFollowsActionHotkey(t *testing.T) {
 	app := newApp(false, nil, woxui.NewWindowManager(), newAppInstanceRegistry(), nil, true, "", launcherWindowID)
 	defer app.cancel()

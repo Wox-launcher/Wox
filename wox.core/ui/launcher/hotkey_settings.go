@@ -225,8 +225,8 @@ func optionalIntegerValidators(hasRange bool, min, max int, errorKey string) []f
 
 // onHotkeySettingsKey moves between shared fields without stealing keys from an active recorder.
 func (c *hotkeySettingsController) onHotkeySettingsKey(event woxui.KeyEvent) bool {
-	active := c.settings.open && c.settings.tab == "hotkey" && c.Focused() && c.Form() != nil && c.formTables.settingsEditor == nil
-	if !active {
+	active := c.settings.open && c.settings.tab == "hotkey" && c.Form() != nil && c.formTables.settingsEditor == nil
+	if !active || (!c.Focused() && c.settings.row >= 0) {
 		return false
 	}
 	switch event.Key {
@@ -235,6 +235,9 @@ func (c *hotkeySettingsController) onHotkeySettingsKey(event woxui.KeyEvent) boo
 	case woxui.KeyArrowDown:
 		c.moveHotkeySettingsFocus(1)
 	case woxui.KeyEnter, woxui.KeySpace, woxui.KeyArrowRight:
+		if !c.Focused() {
+			return false
+		}
 		c.activateHotkeySettingsField()
 	default:
 		return false
@@ -248,16 +251,20 @@ func (c *hotkeySettingsController) moveHotkeySettingsFocus(delta int) {
 		return
 	}
 	index := fields.focused
+	// With no selection, Down starts at the top and Up wraps to the bottom.
+	if !c.Focused() {
+		index = 0
+		if delta > 0 {
+			index = -1
+		}
+	}
 	for step := 0; step < len(fields.definitions); step++ {
 		index = (index + delta + len(fields.definitions)) % len(fields.definitions)
 		if formDefinitionFocusable(fields.definitions[index]) {
-			setFormFieldsFocusLocked(fields, index)
-			c.settings.row = index
-			break
+			c.focusHotkeySettingsField(index)
+			return
 		}
 	}
-	c.hotkeyRecording.stopHotkeyRecordingForDifferentField(fields, index)
-	c.settings.invalidateSettingsWindow()
 }
 
 func (c *hotkeySettingsController) focusHotkeySettingsField(index int) {
