@@ -42,9 +42,24 @@ For example, a moonlit coast can share one light source across the sky, water
 and submerged panels. Align the reflection and underwater rays as the window
 resizes. A quiet toolbar reef can complete the scene without covering actions.
 
-Give each surface a purpose. The top can hold the focal point, the window
-background can suggest depth, and the Action Panel can reveal a detail when
-opened. Leave surfaces plain where decoration would compete with content.
+### Keep search prominent in illustrated themes
+
+Make the query box the first thing users notice, even when empty above a busy
+homepage. Keep texture away from text and the caret. Increase the query fill
+opacity or add a subtle outline if the field blends into the background.
+Keep toolbar accents small and clear of controls.
+
+- **Top decoration.** Aim for a `TopDecoration.Height` of 1–1.5 times the query box height.
+  Start around 64–72 logical units for a 52-unit rendered box. Treat this as a design
+  default within the schema range.
+- **Action Panel.** Give `ActionContainer` a detail specific to the theme, such
+  as a stamp on a letter or a crystal cart on a rail. Use the frame or free
+  header space. Keep artwork clear of localized titles, rows, keycaps and the
+  search field. Style the selection with `ActionItemActiveBackgroundColor`,
+  `ActionItemActiveFontColor` and active keycap colors so it follows the row.
+  Let any opening animation settle quickly and keep the still version
+  recognizable with reduced motion.
+
 By default, keep ambient motion continuous through typing and clearing. Selection changes
 restart row playback, so favor a steady highlight or a subtle, brief fade.
 Keep the launcher usable from the first frame.
@@ -432,7 +447,11 @@ For local debugging, use the user's requested path or the normal user theme dire
 
 Validate JSON and use Wox's actual parser/resolver to check fields, colors, platform nodes, and version compatibility. Existing checks live in `wox.core/common/theme_v2_test.go` and `theme_document_test.go`; for changes to parsing run `go test -tags 'sqlite_fts5,wox_automation' ./common` from `wox.core`. That suite validates the implementation, not an arbitrary new file: load the authored file through Wox or a focused parser check as well.
 
-When a running preview is available, inspect selected/hovered results, the Action Panel, keycaps, toolbar, preview/tags, and Glance. For transparency, compare against light and dark desktop content. Report which platforms were actually observed; do not claim native material behavior from a static JSON check.
+When a running preview is available, compare the empty query above widgets with
+a long query at narrow, default and wide widths. Check that the input still draws
+the eye. Open the Action Panel with short and scrolling lists, move selection and
+filter to no matches. Check for overlap during motion and with reduced motion.
+Inspect selected/hovered results, keycaps, toolbar, preview/tags and Glance. Compare transparency on light and dark desktops. Report native material behavior only on platforms you observed.
 
 Resource-backed themes are local-only for now: Cloud Sync skips their install, update, deletion, and snapshot payloads. Ordinary JSON themes continue to sync. Share image themes using the `.wox-theme` file.
 
