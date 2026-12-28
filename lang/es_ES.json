@@ -2396,7 +2396,7 @@
   "plugin_clipboard_keep_image_history": "Mantener el historial de imágenes para",
   "plugin_clipboard_enable_image_history": "Activar el historial de imágenes",
   "plugin_clipboard_link_preview": "Vistas previas de páginas web",
-  "plugin_clipboard_link_preview_tooltip": "Carga el título, la descripción, la imagen de vista previa y el icono del sitio cuando se muestra un enlace copiado en el panel de vista previa. Desactiva esta opción para ver solo el texto copiado",
+  "plugin_clipboard_link_preview_tooltip": "Carga el título, la descripción, la imagen de vista previa y el icono del sitio al mostrar un enlace copiado que empieza por http:// o https:// en el panel de vista previa. Desactiva esta opción para ver solo el texto copiado",
   "plugin_clipboard_image_text_recognition": "Reconocimiento de texto de imagen",
   "plugin_clipboard_image_text_recognition_tooltip": "Reconocer el texto en las imágenes del portapapeles localmente para que las búsquedas del portapapeles puedan coincidir con el texto dentro de ellos",
   "plugin_clipboard_ocr_model": "Modelo OCR",

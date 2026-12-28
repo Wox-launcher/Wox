@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"wox/common"
 	"wox/common/icons"
@@ -78,10 +77,6 @@ func (r *UrlPlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 			}
 		})
 	}
-}
-
-func (r *UrlPlugin) getReg() *regexp.Regexp {
-	return util.UrlPattern()
 }
 
 func (r *UrlPlugin) loadRecentUrls(ctx context.Context) []UrlHistory {

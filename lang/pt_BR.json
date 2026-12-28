@@ -3495,7 +3495,7 @@
   "plugin_clipboard_keep_image_history": "Manter histórico de imagens por",
   "plugin_clipboard_enable_image_history": "Ativar histórico de imagens",
   "plugin_clipboard_link_preview": "Pré-visualização de páginas da web",
-  "plugin_clipboard_link_preview_tooltip": "Carrega o título, a descrição, a imagem de pré-visualização e o ícone do site quando um link copiado aparece no painel de pré-visualização. Desative para mostrar apenas o texto copiado",
+  "plugin_clipboard_link_preview_tooltip": "Ao exibir no painel de pré-visualização um link copiado que começa com http:// ou https://, carrega o título, a descrição, a imagem de pré-visualização e o ícone do site. Desative para mostrar apenas o texto copiado",
   "plugin_clipboard_image_text_recognition": "Reconhecimento de texto em imagens",
   "plugin_clipboard_image_text_recognition_tooltip": "Reconhece localmente texto em imagens da área de transferência para que buscas no histórico encontrem o texto dentro delas",
   "plugin_clipboard_ocr_model": "Modelo de OCR",

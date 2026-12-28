@@ -13,6 +13,7 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-28 | [URL matching allocations in the clipboard link filter](2026-12-28-url-matching.md) | Matching the whole string and slicing the host removed two allocations per regexp match. A short bare domain went from 393 to 283 ns per call. Long bare suffixes still require a public suffix lookup. |
 | 2026-12-28 | [CPU bursts during illustrated theme animations](2026-12-28-woxview-scene-tiles.md) | On MBP-M3Max-01, retaining a clipped repeat avoided repainting a moving strip. Playing a timed effect in its own native layer reduced Wox CPU during five warmed effects from 9.98–11.58% to 0.91–1.67% of a core. |
 | 2026-12-28 | [Retained drawing memory and fitted selection](2026-12-27-woxview-themes.md#retained-drawing-memory-and-fitted-selection) | On MBP-M3Max-01 the paper and pixel drawings used 119.3 and 126.1 MiB after navigation versus 109.8 for Moonwake. Fit pinned drawings once per size and share large immutable layers on macOS. |
 | 2026-12-27 | [Animated pixel art and background redraws](2026-12-27-woxview-themes.md#animated-pixel-art-and-background-redraws) | On MBP-M3Max-01 a packed drawing variant cut median selection encode from 10.35 ms to 0.65–1.21 ms. Its process footprint after selection increased by 7.6–10.6 MiB. Prefer an eligible underlay before a toolbar overlay. |

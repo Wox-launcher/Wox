@@ -2398,7 +2398,7 @@
   "plugin_clipboard_keep_image_history": "이미지 기록 보관 기간",
   "plugin_clipboard_enable_image_history": "이미지 기록 활성화",
   "plugin_clipboard_link_preview": "웹페이지 미리보기",
-  "plugin_clipboard_link_preview_tooltip": "복사한 링크가 미리보기 창에 표시되면 페이지 제목, 설명, 미리보기 이미지와 사이트 아이콘을 불러옵니다. 끄면 복사한 텍스트만 표시합니다",
+  "plugin_clipboard_link_preview_tooltip": "http:// 또는 https://로 시작하는 링크가 미리보기 창에 표시되면 페이지 제목, 설명, 미리보기 이미지와 사이트 아이콘을 불러옵니다. 끄면 복사한 텍스트만 표시합니다",
   "plugin_clipboard_image_text_recognition": "이미지 텍스트 인식",
   "plugin_clipboard_image_text_recognition_tooltip": "클립보드 이미지의 텍스트를 로컬에서 인식하여 이미지 안의 텍스트도 클립보드 검색과 일치시킬 수 있습니다",
   "plugin_clipboard_ocr_model": "OCR 모델",

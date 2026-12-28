@@ -408,7 +408,7 @@ func clipboardLinkImagePath(normalized string) string {
 
 // fetchClipboardLinkPreviewLive requests the copied URL with bounded redirects and timeouts.
 func fetchClipboardLinkPreviewLive(ctx context.Context, rawURL string) (clipboardLinkPreview, error) {
-	normalized := util.NormalizeUrl(strings.TrimSpace(rawURL))
+	normalized := strings.TrimSpace(rawURL)
 	if err := validateClipboardLinkURL(normalized); err != nil {
 		return clipboardLinkPreview{}, err
 	}

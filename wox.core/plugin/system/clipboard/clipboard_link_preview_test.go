@@ -22,6 +22,8 @@ import (
 
 func TestClipboardLinkURLRejectsUnsupportedTargets(t *testing.T) {
 	blocked := []string{
+		"example.social",
+		"sample.properties",
 		"https://user:pass@8.8.8.8/private",
 		"file:///C:/Windows/win.ini",
 		"javascript:alert(1)",
@@ -198,6 +200,37 @@ func TestClipboardLinkPreviewTitle(t *testing.T) {
 		want := "**[" + tc.label + "](" + destination + ")**\n\nDetails"
 		if shown.Data != want || shown.Title != tc.title {
 			t.Fatalf("preview = %+v, want %q with original title %q", shown, want, tc.title)
+		}
+	}
+}
+
+// A bare host may be a filename. Only an explicit web URL can schedule page and icon requests.
+func TestClipboardLinkPreviewRequiresExplicitScheme(t *testing.T) {
+	initClipboardFaviconCache(t)
+	c := &ClipboardPlugin{api: &clipboardFavoritesTestAPI{}}
+	kind := string(clipboard.ClipboardTypeText)
+	for _, tc := range []struct {
+		text    string
+		link    bool
+		preview bool
+	}{
+		{"sample.properties", true, false},
+		{"example.social", true, false},
+		{"example.com:8080/path", true, false},
+		{"192.0.2.1", true, false},
+		{"report.markdown", false, false},
+		{" https://example.social/docs ", true, true},
+		{"http://example.corporate/wiki", true, true},
+	} {
+		if matches := clipboardRecordMatchesType(kind, tc.text, clipboardTypeRefinementLink); matches != tc.link {
+			t.Errorf("%q: link filter = %v, want %v", tc.text, matches, tc.link)
+		}
+		row := c.convertTextRecord(context.Background(), ClipboardRecord{ID: "sample", Type: kind, Content: tc.text}, plugin.Query{})
+		if open := clipboardActionsContain(row.Actions, clipboardOpenLinkActionID); open != tc.link {
+			t.Errorf("%q: open link action = %v, want %v", tc.text, open, tc.link)
+		}
+		if load := row.Preview.Load != nil; load != tc.preview {
+			t.Errorf("%q: preview loader = %v, want %v", tc.text, load, tc.preview)
 		}
 	}
 }

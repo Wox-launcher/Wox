@@ -2416,7 +2416,7 @@
   "plugin_clipboard_keep_image_history": "保留图片历史记录",
   "plugin_clipboard_enable_image_history": "启用图片历史记录",
   "plugin_clipboard_link_preview": "网页预览",
-  "plugin_clipboard_link_preview_tooltip": "在预览面板显示复制的网址时，获取网页标题、描述、预览图和网站图标。关闭后只显示复制的文字",
+  "plugin_clipboard_link_preview_tooltip": "预览以 http:// 或 https:// 开头的链接时，获取网页标题、描述、预览图和网站图标。关闭后只显示复制的文字",
   "plugin_clipboard_image_text_recognition": "图片文字识别",
   "plugin_clipboard_image_text_recognition_tooltip": "本地识别剪贴板图片中的文字，让剪贴板搜索可以匹配图片里的文本",
   "plugin_clipboard_ocr_model": "OCR 模型",

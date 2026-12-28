@@ -2415,7 +2415,7 @@
   "plugin_clipboard_keep_image_history": "Keep image history for",
   "plugin_clipboard_enable_image_history": "Enable image history",
   "plugin_clipboard_link_preview": "Website previews",
-  "plugin_clipboard_link_preview_tooltip": "Load the page title, description, preview image, and site icon when a copied link is shown in the preview pane. Turn this off to show only the copied text",
+  "plugin_clipboard_link_preview_tooltip": "When the preview pane shows a copied link starting with http:// or https://, load the page title, description, image, and site icon. Turn this off to show only the copied text",
   "plugin_clipboard_image_text_recognition": "Image text recognition",
   "plugin_clipboard_image_text_recognition_tooltip": "Recognize text in clipboard images locally so clipboard searches can match the text inside them",
   "plugin_clipboard_ocr_model": "OCR model",

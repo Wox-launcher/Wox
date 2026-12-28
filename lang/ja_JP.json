@@ -2398,7 +2398,7 @@
   "plugin_clipboard_keep_image_history": "画像履歴を保持",
   "plugin_clipboard_enable_image_history": "画像履歴を有効にする",
   "plugin_clipboard_link_preview": "ウェブページのプレビュー",
-  "plugin_clipboard_link_preview_tooltip": "コピーしたリンクをプレビューパネルに表示すると、ページのタイトル、説明、プレビュー画像、サイトアイコンを取得します。オフにすると、コピーしたテキストのみを表示します",
+  "plugin_clipboard_link_preview_tooltip": "http:// または https:// で始まるリンクをプレビューパネルに表示すると、ページのタイトル、説明、プレビュー画像、サイトアイコンを取得します。オフにすると、コピーしたテキストのみを表示します",
   "plugin_clipboard_image_text_recognition": "画像テキスト認識",
   "plugin_clipboard_image_text_recognition_tooltip": "クリップボード画像内のテキストをローカルで認識し、画像検索で内部テキストに一致させられるようにします",
   "plugin_clipboard_ocr_model": "OCR モデル",

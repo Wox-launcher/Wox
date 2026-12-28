@@ -1617,8 +1617,10 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 	openDirectoryPath := resolveClipboardDirectoryPath(record.Content)
 	filesystemPath, filesystemIsDir := resolveClipboardFilesystemPath(record.Content)
 	payloads := []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: record.Content}}
+	hasExplicitURL := false
 	if raw := strings.TrimSpace(record.Content); raw != "" && !strings.ContainsAny(raw, " \t\r\n") {
 		if u, err := url.Parse(raw); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" {
+			hasExplicitURL = true
 			payloads = append([]plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: raw}}, payloads...)
 		}
 	}
@@ -1648,7 +1650,9 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 
 	var linkPreview clipboardLinkPreview
 	var linkPreviewOK bool
-	linkPreviewEnabled := normalizedLink != "" && c.isLinkPreviewEnabled(ctx)
+	// A bare domain can also be a filename. Inferring HTTPS is fine for an
+	// explicit Open action, but must not trigger page or favicon requests.
+	linkPreviewEnabled := hasExplicitURL && normalizedLink != "" && c.isLinkPreviewEnabled(ctx)
 	if linkPreviewEnabled {
 		linkPreview, linkPreviewOK = loadClipboardLinkPreview(ctx, normalizedLink)
 	}

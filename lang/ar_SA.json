@@ -2415,7 +2415,7 @@
   "plugin_clipboard_keep_image_history": "الاحتفاظ بسجل الصور لمدة",
   "plugin_clipboard_enable_image_history": "تفعيل سجل الصور",
   "plugin_clipboard_link_preview": "معاينات صفحات الويب",
-  "plugin_clipboard_link_preview_tooltip": "عند عرض رابط منسوخ في جزء المعاينة، يجلب Wox عنوان الصفحة ووصفها وصورة المعاينة وأيقونة الموقع. عطّل هذا الخيار لعرض النص المنسوخ فقط",
+  "plugin_clipboard_link_preview_tooltip": "عند عرض رابط منسوخ يبدأ بـ http:// أو https:// في جزء المعاينة، يجلب Wox عنوان الصفحة ووصفها وصورة المعاينة وأيقونة الموقع. عطّل هذا الخيار لعرض النص المنسوخ فقط",
   "plugin_clipboard_image_text_recognition": "التعرف على النص في الصور",
   "plugin_clipboard_image_text_recognition_tooltip": "التعرف على النص في صور الحافظة محليًا، حتى تتمكن عمليات البحث في الحافظة من مطابقة النص الموجود داخلها",
   "plugin_clipboard_ocr_model": "نموذج OCR",

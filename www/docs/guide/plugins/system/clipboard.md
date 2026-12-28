@@ -22,7 +22,9 @@ cb fav invoice
 
 Press `Enter` to run the configured primary action: copy the item back to the clipboard or paste it into the active app, including images and emoji.
 
-When you select a copied link with the preview pane open, Wox shows the copied text while it loads the page title, description, and image. Click the title to open the page. If the page has no title, click the domain name instead.
+Open the preview pane and select a link starting with `http://` or `https://`. Wox shows the copied text while it loads the page title, description, and image. Click the title to open the page. If the page has no title, click the domain name instead.
+
+You can still filter for and open links such as `example.social`. Without an explicit scheme, Wox skips automatic page and site icon requests because the text could also be a filename.
 
 Turn off **Website previews** in the Clipboard plugin settings to keep the original text and skip page and site icon requests.
 

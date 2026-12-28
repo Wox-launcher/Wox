@@ -20,25 +20,35 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Exercise the actual query so suffix validation and the browser target are both covered.
 func TestUrlPlugin_Query(t *testing.T) {
-	urlPlugin := &UrlPlugin{}
-	reg := urlPlugin.getReg()
-
-	assert.Greater(t, len(reg.FindStringIndex("https://www.google.com")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("bilibili.com")), 0)
-
-	// IP address URLs
-	assert.Greater(t, len(reg.FindStringIndex("192.168.1.10")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("http://192.168.1.10")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("https://192.168.1.10")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("http://192.168.1.10:8080")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("http://192.168.1.10:8080/path")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("10.0.0.1")), 0)
-	assert.Greater(t, len(reg.FindStringIndex("255.255.255.255")), 0)
-
-	// some invalid urls
-	assert.Equal(t, 0, len(reg.FindStringIndex("http://google")))
-	assert.Equal(t, 0, len(reg.FindStringIndex("http://.google.com")))
+	p := &UrlPlugin{}
+	for input, target := range map[string]string{
+		"https://www.example.com":        "https://www.example.com",
+		"example.com":                    "https://example.com",
+		" example.technology:8080/docs ": "https://example.technology:8080/docs",
+		"http://example.corporate/wiki":  "http://example.corporate/wiki",
+		"192.168.1.10":                   "https://192.168.1.10",
+		"http://192.168.1.10":            "http://192.168.1.10",
+		"https://192.168.1.10":           "https://192.168.1.10",
+		"http://192.168.1.10:8080":       "http://192.168.1.10:8080",
+		"http://192.168.1.10:8080/path":  "http://192.168.1.10:8080/path",
+		"10.0.0.1":                       "https://10.0.0.1",
+		"255.255.255.255":                "https://255.255.255.255",
+		"http://example":                 "",
+		"http://.example.com":            "",
+		"report.markdown":                "",
+	} {
+		results := p.Query(context.Background(), plugin.Query{Search: input}).Results
+		if target == "" {
+			assert.Empty(t, results, input)
+			continue
+		}
+		require.Len(t, results, 1, input)
+		assert.Equal(t, target, results[0].IdentityKey, input)
+		require.NotEmpty(t, results[0].Actions, input)
+		assert.Equal(t, "i18n:plugin_url_open", results[0].Actions[0].Name, input)
+	}
 }
 
 func TestUrlPlugin_GetRecentUrlIconUsesDefaultForMissingCache(t *testing.T) {
