@@ -121,9 +121,18 @@ func newHotkeySettingsForm(data settingsData) formFieldsState {
 	return newFormFieldsState(definitions, values, true)
 }
 
+// Only built-in General tables opt into query assistance. Plugins can reuse their column names.
+type generalQueryEditor uint8
+
+const (
+	noGeneralQueryEditor generalQueryEditor = iota
+	aliasQueryEditor
+	trayQueryEditor
+)
+
 // newGeneralQuerySettingsForm maps query aliases and tray launchers onto General.
 func newGeneralQuerySettingsForm(data settingsData) formFieldsState {
-	definitions := []formDefinition{{Type: "table", Value: formDefinitionValue{
+	definitions := []formDefinition{{Type: "table", queryEditor: aliasQueryEditor, Value: formDefinitionValue{
 		Key: "QueryAliases", Title: "i18n:ui_query_shortcuts", Tooltip: "i18n:ui_query_shortcuts_tips", SortColumnKey: "Query", InlineTable: true,
 		Columns: []formTableColumn{
 			{Key: "Shortcut", Label: "i18n:ui_query_shortcuts_shortcut", Tooltip: "i18n:ui_query_shortcuts_shortcut_tooltip", Width: 120, Type: "text", Validators: []formValidator{{Type: "not_empty"}}},
@@ -132,16 +141,17 @@ func newGeneralQuerySettingsForm(data settingsData) formFieldsState {
 		},
 	}}}
 	if !data.IsLinuxWaylandSession || data.TrayQuerySupported {
-		definitions = append(definitions, formDefinition{Type: "table", Value: formDefinitionValue{
+		definitions = append(definitions, formDefinition{Type: "table", queryEditor: trayQueryEditor, Value: formDefinitionValue{
 			Key: "TrayQueries", Title: "i18n:ui_tray_queries", Tooltip: "i18n:ui_tray_queries_tips", InlineTable: true,
+			Groups: []formTableGroup{{Key: "advanced", Title: "i18n:ui_query_hotkeys_advanced", CollapsedByDefault: true}},
 			Columns: []formTableColumn{
 				{Key: "Icon", Label: "i18n:ui_tray_queries_icon", Tooltip: "i18n:ui_tray_queries_icon_tooltip", Width: 40, Type: "woxImage", Validators: []formValidator{{Type: "not_empty"}}},
 				{Key: "Query", Label: "i18n:ui_tray_queries_query", Tooltip: "i18n:ui_tray_queries_query_tooltip", Type: "text", QueryTest: true, Validators: []formValidator{{Type: "not_empty"}}},
-				{Key: "HideQueryBox", Label: "i18n:ui_tray_queries_hide_query_box", Tooltip: "i18n:ui_tray_queries_hide_query_box_tooltip", Width: 80, Type: "checkbox", HideInTable: true},
-				{Key: "HideToolbar", Label: "i18n:ui_tray_queries_hide_toolbar", Tooltip: "i18n:ui_tray_queries_hide_toolbar_tooltip", Width: 80, Type: "checkbox", HideInTable: true},
-				{Key: "Width", Label: "i18n:ui_tray_queries_width", Tooltip: "i18n:ui_tray_queries_width_tooltip", Width: 40, Type: "text", HideInTable: true, EmptyAsZero: true, Validators: optionalIntegerValidators(false, 0, 0, "")},
-				{Key: "MaxResultCount", Label: "i18n:ui_tray_queries_max_result_count", Tooltip: "i18n:ui_tray_queries_max_result_count_tooltip", Width: 90, Type: "text", HideInTable: true, EmptyAsZero: true, Validators: optionalIntegerValidators(true, 5, 15, "i18n:ui_query_hotkeys_max_result_count_range_error")},
-				{Key: "Disabled", Label: "i18n:ui_disabled", Tooltip: "i18n:ui_disabled_tooltip", Width: 50, Type: "checkbox"},
+				{Key: "HideQueryBox", Group: "advanced", Label: "i18n:ui_tray_queries_hide_query_box", Tooltip: "i18n:ui_tray_queries_hide_query_box_tooltip", Width: 80, Type: "checkbox", HideInTable: true},
+				{Key: "HideToolbar", Group: "advanced", Label: "i18n:ui_tray_queries_hide_toolbar", Tooltip: "i18n:ui_tray_queries_hide_toolbar_tooltip", Width: 80, Type: "checkbox", HideInTable: true},
+				{Key: "Width", Group: "advanced", Label: "i18n:ui_tray_queries_width", Tooltip: "i18n:ui_tray_queries_width_tooltip", Width: 40, Type: "text", HideInTable: true, EmptyAsZero: true, Validators: optionalIntegerValidators(false, 0, 0, "")},
+				{Key: "MaxResultCount", Group: "advanced", Label: "i18n:ui_tray_queries_max_result_count", Tooltip: "i18n:ui_tray_queries_max_result_count_tooltip", Width: 90, Type: "text", HideInTable: true, EmptyAsZero: true, Validators: optionalIntegerValidators(true, 5, 15, "i18n:ui_query_hotkeys_max_result_count_range_error")},
+				{Key: "Disabled", Group: "advanced", Label: "i18n:ui_disabled", Tooltip: "i18n:ui_disabled_tooltip", Width: 50, Type: "checkbox"},
 			},
 		}})
 	}
@@ -150,6 +160,45 @@ func newGeneralQuerySettingsForm(data settingsData) formFieldsState {
 		"TrayQueries":  settingsJSONArray(data.TrayQueries),
 	}
 	return newFormFieldsState(definitions, values, true)
+}
+
+// Show the draft without submitting a query or resolving live variables.
+func queryAliasExample(alias, query string) (string, string) {
+	if alias == "" && query == "" {
+		alias, query = "si", "store install"
+	}
+	if alias == "" {
+		alias = "…"
+	}
+	if query == "" {
+		query = "…"
+	}
+	sample := "Wox"
+	switch strings.TrimSpace(query) {
+	case "store install", "wpm install":
+		sample = "awake"
+	case "emoji":
+		sample = "rocket"
+	}
+	draft := setting.QueryAlias{Alias: alias, Query: query}
+	if !draft.HasPlaceholder() {
+		return alias + " " + sample, query + " " + sample
+	}
+	// Positional aliases consume the sample arguments instead of appending them.
+	input := alias
+	for i := range min(draft.PlaceholderCount(), 10) {
+		token := fmt.Sprintf("{%d}", i)
+		if !strings.Contains(query, token) {
+			break
+		}
+		arg := sample
+		if i > 0 {
+			arg = strconv.Itoa(i + 1)
+		}
+		input += " " + arg
+		query = strings.ReplaceAll(query, token, arg)
+	}
+	return input, query
 }
 
 func settingsIgnoredHotkeyAppRowsJSON(raw json.RawMessage) string {

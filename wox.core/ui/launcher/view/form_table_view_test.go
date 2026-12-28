@@ -1243,3 +1243,32 @@ func TestFormTableWrappedRowsKeepActionsAligned(t *testing.T) {
 		}
 	}
 }
+
+// Both lines must fit the reserved height without losing the full accessible query.
+func TestQueryAliasPreviewLayout(t *testing.T) {
+	const expanded = "find a long example with several words that cannot fit a compact editor"
+	for _, density := range []float32{.9, 1, 1.2} {
+		theme := woxcomponent.ControlTheme{DensityScale: density}
+		size := woxui.Size{Width: 320, Height: theme.Scaled(QueryAliasPreviewHeight)}
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return QueryAliasPreview(size.Width, theme, "输入示例", "f Wox", "Equivale a", expanded)
+		})
+		host.AttachServices(catalogTallFontServices{})
+		for _, scale := range []float32{1, 1.5, 2} {
+			host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: size, PixelSize: woxui.PixelSize{Width: int(size.Width * scale), Height: int(size.Height * scale)}, Scale: scale})
+			var input, result woxui.AccessibilityNode
+			for _, node := range host.Snapshot().Tree.Nodes {
+				switch node.AutomationID {
+				case "query-alias-example-input":
+					input = node
+				case "query-alias-example-expanded":
+					result = node
+				}
+			}
+			if input.Value != "f Wox" || result.Value != expanded || input.Bounds.Y+input.Bounds.Height > result.Bounds.Y || result.Bounds.Y+result.Bounds.Height > size.Height || result.Bounds.X+result.Bounds.Width > size.Width {
+				t.Errorf("density %g, scale %g: input %+v, result %+v outside %+v", density, scale, input.Bounds, result.Bounds, size)
+			}
+		}
+		host.Dispose()
+	}
+}

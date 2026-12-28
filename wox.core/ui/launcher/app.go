@@ -309,6 +309,7 @@ type formDefinition struct {
 	hidden        bool
 	readOnly      bool
 	demoKind      string
+	queryEditor   generalQueryEditor
 	Type          string              `json:"Type"`
 	Value         formDefinitionValue `json:"Value"`
 	SearchAliases []string            `json:"SearchAliases"`

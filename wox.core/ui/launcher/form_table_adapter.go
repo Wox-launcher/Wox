@@ -591,6 +591,9 @@ func (c *formTableController) buildFormTableOverlay(snapshot *formTableEditorSna
 		innerWidth = max(float32(0), panelWidth-48)
 		fieldWidth := max(float32(0), innerWidth-20)
 		contentHeight := c.formTableRowEditorContentHeight(snapshot, fieldWidth, labelWidth)
+		if snapshot.definition.queryEditor == aliasQueryEditor {
+			contentHeight += 10 + palette.Scaled(launcherview.QueryAliasPreviewHeight)
+		}
 		if rowHint != nil {
 			var queryHeight float32
 			queryRow, queryHeight = c.pluginHotkeyQueryRow(palette, snapshot.pluginHotkeyQuery, fieldWidth, labelWidth)
@@ -737,14 +740,22 @@ func (c *formTableController) formTableRowEditorSections(snapshot *formTableEdit
 	if snapshot == nil || snapshot.rowForm == nil {
 		return nil
 	}
-	return formTableRowEditorSections(snapshot.definition, snapshot.rowForm.definitions, snapshot.collapsedGroups, c.formTableRowEditorVisible(snapshot))
+	sections := formTableRowEditorSections(snapshot.definition, snapshot.rowForm.definitions, snapshot.collapsedGroups, c.formTableRowEditorVisible(snapshot))
+	// Display the query first without changing the table's icon column or the image picker's field index.
+	if snapshot.definition.queryEditor == trayQueryEditor && len(sections) > 0 {
+		fields := sections[0].Fields
+		if len(fields) == 2 && fields[0].Definition.Value.Key == "Icon" {
+			fields[0], fields[1] = fields[1], fields[0]
+		}
+	}
+	return sections
 }
 
 // formTableRowEditorContentHeight sizes headers and visible fields, including collapsed groups.
 func (c *formTableController) formTableRowEditorContentHeight(snapshot *formTableEditorSnapshot, fieldWidth, labelWidth float32) float32 {
 	controlWidth := max(float32(0), fieldWidth-labelWidth-10)
 	height := float32(0)
-	if snapshot.pluginHotkeyQuery != "" {
+	if snapshot.pluginHotkeyQuery != "" || snapshot.definition.queryEditor != noGeneralQueryEditor {
 		height += 32
 	}
 	visible := 0
@@ -869,6 +880,12 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 			rows = append(rows, woxwidget.Keyed{Key: key, Child: c.buildFormTableRowField(*rowForm, callbacks, palette, index, definition, fieldWidth, labelWidth, fieldError)})
 		}
 	}
+	if snapshot.definition.queryEditor == aliasQueryEditor {
+		input, expanded := queryAliasExample(rowForm.values["Shortcut"], rowForm.values["Query"])
+		rows = append(rows, launcherview.QueryAliasPreview(fieldWidth, palette,
+			c.language.translate("i18n:ui_query_shortcuts_example_input"), input,
+			c.language.translate("i18n:ui_query_shortcuts_example_expanded"), expanded))
+	}
 	if snapshot.definition.Value.Key == "AIProviders" {
 		label := c.language.translate("i18n:ui_ai_provider_test")
 		description := c.aiProviderTestDescription(snapshot)
@@ -914,6 +931,13 @@ func (c *formTableController) buildFormTableRowEditor(snapshot *formTableEditorS
 	title := ""
 	if snapshot.pluginHotkeyQuery != "" {
 		title = snapshot.definition.Value.Title
+	}
+	if snapshot.definition.queryEditor != noGeneralQueryEditor {
+		suffix := "_dialog_create_title"
+		if snapshot.rowIndex >= 0 {
+			suffix = "_dialog_edit_title"
+		}
+		title = c.language.translate(snapshot.definition.Value.Title + suffix)
 	}
 	if snapshot.definition.Value.Key == "QueryHotkeys" {
 		title = c.language.translate("i18n:ui_query_hotkeys_dialog_create_title")

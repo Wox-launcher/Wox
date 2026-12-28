@@ -19,16 +19,18 @@ import (
 // The catalog lives for one row edit. The menu is absent after dismissal,
 // while composing, or when the text has no useful completions.
 type queryHotkeySuggestions struct {
-	index   int
-	plugins []contract.QueryHotkeyPlugin
-	pending bool
-	menu    *queryHotkeyMenu
+	index    int
+	plugins  []contract.QueryHotkeyPlugin
+	pending  bool
+	menu     *queryHotkeyMenu
+	autoIcon string
 }
 
 type queryHotkeyMenu struct {
-	field    int
-	items    []queryHotkeyChoice
-	selected int
+	field       int
+	items       []queryHotkeyChoice
+	selected    int
+	showHotkeys bool
 }
 
 type queryHotkeyChoice struct {
@@ -52,7 +54,7 @@ var commonQueryHotkeys = []commonQueryHotkey{
 // menu or populate another row after a cancel, clone or preset change.
 func (c *formTableController) loadQueryHotkeySuggestions(state *formTableEditorState) {
 	service, ok := c.services.(contract.QueryHotkeySuggestionServices)
-	if !ok || state != c.settingsEditor || state.definition.Value.Key != "QueryHotkeys" {
+	if !ok || state != c.settingsEditor || (state.definition.Value.Key != "QueryHotkeys" && state.definition.queryEditor == noGeneralQueryEditor) {
 		return
 	}
 	index := slices.IndexFunc(state.rowForm.definitions, func(d formDefinition) bool { return d.Value.Key == "Query" })
@@ -230,7 +232,7 @@ func (c *formTableController) updateQueryHotkeySuggestions(state *formTableEdito
 		if input.Text != "" {
 			selected = 0
 		}
-		s.menu = &queryHotkeyMenu{field: index, items: items, selected: selected}
+		s.menu = &queryHotkeyMenu{field: index, items: items, selected: selected, showHotkeys: state.definition.queryEditor == noGeneralQueryEditor}
 	}
 }
 
@@ -288,8 +290,21 @@ func (c *formTableController) chooseHotkeySuggestion(index int) {
 	}
 	item := s.menu.items[index]
 	if item.more {
-		s.menu = &queryHotkeyMenu{field: s.index, items: queryHotkeyChoices(s.plugins, "", true, c.language.translate), selected: -1}
+		s.menu = &queryHotkeyMenu{field: s.index, items: queryHotkeyChoices(s.plugins, "", true, c.language.translate), selected: -1, showHotkeys: s.menu.showHotkeys}
 	} else {
+		switch state.definition.queryEditor {
+		case aliasQueryEditor:
+			// The user's space after the alias survives expansion.
+			item.query = strings.TrimSuffix(item.query, " ")
+		case trayQueryEditor:
+			// Only replace an icon supplied by this edit, never a saved or hand-picked one.
+			if row.values["Icon"] == s.autoIcon {
+				if icon := formTableWoxImageValue(item.icon); icon != "" {
+					s.autoIcon = icon
+					row.values["Icon"] = icon
+				}
+			}
+		}
 		row.editor.SelectAll()
 		row.editor.InsertTextSeparate(item.query)
 		syncFormFieldsEditorLocked(row)
@@ -353,7 +368,7 @@ func (c *formTableController) buildHotkeySuggestions(menu *queryHotkeyMenu, them
 		Item: func(index int) v.HotkeySuggestion {
 			item := menu.items[index]
 			result := v.HotkeySuggestion{Label: item.label, Query: strings.TrimSpace(item.query), More: item.more}
-			if item.hotkey != "" {
+			if item.hotkey != "" && menu.showHotkeys {
 				result.Keys = formatHotkeyLabels(item.hotkey)
 			}
 			if !item.more {

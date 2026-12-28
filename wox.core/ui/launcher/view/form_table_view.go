@@ -1869,6 +1869,25 @@ func FormTableRowGroupHeader(props FormTableRowGroupHeaderProps) woxwidget.Widge
 	}
 }
 
+const QueryAliasPreviewHeight = 72
+
+// Keep both examples aligned and the dialog stable while the user types.
+func QueryAliasPreview(width float32, theme woxcomponent.ControlTheme, inputLabel, input, expandedLabel, expanded string) woxwidget.Widget {
+	line := func(id, label, value string) woxwidget.Widget {
+		content := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: theme.Scaled(8), CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
+			woxwidget.TextBlock{Value: label, Width: min(theme.Scaled(124), width*.36), MaxLines: 1, HardEllipsis: true, Color: theme.TextSecondary, Style: woxui.TextStyle{Size: theme.Scaled(12)}},
+			woxwidget.Expanded{Child: woxwidget.TextBlock{Value: value, MaxLines: 1, HardEllipsis: true, Color: theme.Text, Style: woxui.TextStyle{Size: theme.Scaled(13)}}},
+		}}
+		return woxwidget.Semantics{AutomationID: id, Role: woxui.AccessibilityRoleText, Label: label, Value: value, Child: content}
+	}
+	content := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(6), Children: []woxwidget.Widget{
+		line("query-alias-example-input", inputLabel, input), line("query-alias-example-expanded", expandedLabel, expanded),
+	}}
+	padding := theme.Scaled(12)
+	return woxwidget.Container{Width: width, Height: theme.Scaled(QueryAliasPreviewHeight), Radius: 6, Color: theme.InputBackground,
+		Padding: woxwidget.Insets{Left: padding, Right: padding}, Child: woxwidget.Align{Vertical: .5, Child: content}}
+}
+
 // FormTableRowEditor builds the add, edit, or clone row form.
 func FormTableRowEditor(props FormTableRowEditorProps) woxwidget.Widget {
 	titleHeight := float32(0)

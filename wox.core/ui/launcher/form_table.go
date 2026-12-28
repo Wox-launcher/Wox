@@ -1424,7 +1424,10 @@ func (c *formTableController) focusFormTableRowField(index int) {
 	if state.rowForm.focused != index || state.rowForm.editor == nil {
 		setFormFieldsFocusLocked(state.rowForm, index)
 	}
-	c.updateQueryHotkeySuggestions(state, index)
+	// The tray editor focuses Query on open. Wait for a click or text edit before covering the icon controls.
+	if state.definition.queryEditor != trayQueryEditor {
+		c.updateQueryHotkeySuggestions(state, index)
+	}
 	textInput := state.rowForm.editor != nil
 	c.updateFormTableTextInput(textInput)
 	c.invalidateFormTableWindow()
@@ -1673,8 +1676,8 @@ func (c *formTableController) setFormTableRowText(index int, value string) {
 		clearFormTableRowValidationLocked(state)
 		if formTableQueryVariableKindForField(state, index) != "" {
 			c.updateFormTableQueryVariableTrigger(index)
-			c.updateQueryHotkeySuggestions(state, index)
 		}
+		c.updateQueryHotkeySuggestions(state, index)
 		if state.patternPreview != nil && index >= 0 && index < len(state.rowForm.definitions) && state.rowForm.definitions[index].Value.Key == "Pattern" {
 			c.refreshFormTablePatternPreview(state)
 		}
