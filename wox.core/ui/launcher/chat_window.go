@@ -159,15 +159,17 @@ func (a *App) openDedicatedChatWindowLocked() error {
 
 // hideLauncherAfterChatPopOut leaves the conversation in the dedicated window.
 func (a *App) hideLauncherAfterChatPopOut() {
-	a.setLauncherVisible(false)
+	// Keep attached decorations in the native hide transaction. Suppress
+	// synchronous focus loss before retiring their playback and attachment.
+	a.visible = false
 	a.chat.chatFullscreen = false
-	if a.launcher == nil {
-		return
+	if a.launcher != nil {
+		if err := a.launcher.Hide(); err != nil {
+			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("hide launcher after chat pop-out: %v", err))
+		}
 	}
-	if err := a.launcher.Hide(); err != nil {
-		util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("hide launcher after chat pop-out: %v", err))
-	}
-	if a.isPrimary {
+	a.setLauncherVisible(false)
+	if a.launcher != nil && a.isPrimary {
 		util.Go(a.lifecycleCtx, "notify hidden after chat pop-out", func() {
 			if err := a.notifyHidden(); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("notify hidden after chat pop-out: %v", err))

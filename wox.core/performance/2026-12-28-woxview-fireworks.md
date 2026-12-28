@@ -317,3 +317,31 @@ render at 1×, 1.5× and 2×, including a missed update. The [queue tests](../ui
 exercise close, replacement, retry and hide under the race detector.
 Reviewed list and action panel captures separately. Native checks cover
 macOS only.
+
+## Synchronized hide on macOS
+
+On the same MBP-M3Max-01 setup, compare `4394aff09` with the local
+window visibility change using the same build flags and Victoria Harbour
+1.2.2. Alternate explicit hide and Escape over 24 shows per build. On
+each show, request the 500-result list, wait 320 ms, check completion,
+dismiss, wait 150 ms and verify that the launcher is hidden.
+
+Sample WindowServer's on-screen window list from a separate process,
+filtering by the test PID, window bounds and positive alpha. Sleep 300 µs
+between calls. On the original build, the top panel alone remained visible
+in 24 of 24 hides for a median of 43.3 ms (31.8–59.6 ms). The owner
+cleared its alpha and flushed its backing surfaces while the attached
+panel still had its own nonzero alpha.
+
+Conceal both in the same Core Animation transaction before that flush.
+Restore each alpha after AppKit orders the group out. All 24 hides and
+six additional hides triggered by another test window taking focus went
+directly from both windows visible to both hidden in the sampled states.
+Sampling cannot resolve sub-poll differences. Keep the 50 ms wake grace
+period. The median observed lead of the main window was 49.2 ms over 23
+complete openings before and 49.5 ms over 24 after. The first baseline
+opening was already visible at the first sample.
+
+The [native regression test](../ui/runtime/internal/window/window_visibility_darwin_test.go)
+checks the state during the cleanup flush, alpha restoration on reuse
+and independence after detachment without requiring an installed theme.

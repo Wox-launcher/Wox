@@ -703,19 +703,6 @@ static void apply_window_chrome(WoxDarwinWindow *window) {
 }
 @end
 
-@interface WoxNonactivatingPanel : NSPanel
-@end
-
-@implementation WoxNonactivatingPanel
-- (BOOL)canBecomeKeyWindow {
-  return NO;
-}
-
-- (BOOL)canBecomeMainWindow {
-  return NO;
-}
-@end
-
 // Position AppKit-owned buttons in content points, retaining their system size,
 // title-bar hierarchy, hover tracking, accessibility, and OS-specific material.
 static void update_title_bar_controls(WoxDarwinWindow *window) {
@@ -1382,12 +1369,6 @@ static void draw_cached_cgimage(WoxDarwinRenderer *renderer, CGImageRef image, f
   CGContextRestoreGState(renderer->context);
 }
 
-CGFloat wox_darwin_conceal_window(NSWindow *window) {
-  CGFloat alpha = window.alphaValue;
-  window.alphaValue = 0.0;
-  return alpha;
-}
-
 static void release_short_line(WoxShortLine *slot) {
   if (slot->line == NULL) return;
   [slot->text release];
@@ -1440,10 +1421,11 @@ void wox_darwin_window_hide_and_release_surfaces(WoxDarwinWindow *window) {
   [window->primary_mouse_down_event release];
   window->primary_mouse_down_event = nil;
   atomic_fetch_add_explicit(&window->presentation_generation, 1, memory_order_relaxed);
-  CGFloat alpha = wox_darwin_conceal_window(window->window);
-  release_presented_surfaces(window);
-  [window->window orderOut:nil];
-  window->window.alphaValue = alpha;
+  @autoreleasepool {
+    wox_darwin_order_out_window(window->window, ^{
+      release_presented_surfaces(window);
+    });
+  }
 }
 
 // acquire_render_surface returns a retained backing store no longer owned by Core Animation.

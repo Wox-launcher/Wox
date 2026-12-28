@@ -356,6 +356,9 @@ first successful native presentation starts a 50 ms grace period for focus,
 input and results before the launcher attaches WoxView layers and draws the
 top accessory. Linux can reserve the embedded accessory geometry before
 mapping the launcher. Hidden or replaced sessions ignore late activations.
+On macOS, keep the top accessory attached through the native launcher hide.
+The two windows [disappear together](../performance/2026-12-28-woxview-fireworks.md#synchronized-hide-on-macos)
+before each renderer releases its resources.
 See the [launcher wake measurements](../performance/2026-12-27-woxview-themes.md#launcher-wake).
 
 When the launcher stays hidden for ten seconds, its image trim also drops the

@@ -213,6 +213,17 @@ Set the input source and first responder before requesting app activation so wor
 observers can identify the key panel. Secure Input and accessory transitions keep their
 existing activation guards. See the [focus measurements](../../../../performance/2026-12-26-macos-launcher-focus.md).
 
+On macOS, attached passive panels can appear after their owner. On hide,
+the owner and its attached Wox panels become transparent in one transaction
+before the owner flushes its cleared surfaces. AppKit then orders the group
+out and the runtime restores each window's alpha for reuse. The child still
+releases its renderer independently. From `wox.core`, check the cleanup
+flush and a second show with real AppKit panels.
+
+```sh
+WOX_TEST_NATIVE_PANELS=1 go test -tags=sqlite_fts5 ./ui/runtime/internal/window -run TestDarwinHideAttachedPanels -count=1
+```
+
 The runtime facade aliases public types and forwards free functions. Input
 events/editing, immutable images, capture resources and WebView lifecycle are
 owned by sibling packages. Local `api_*` files adapt those contracts without
