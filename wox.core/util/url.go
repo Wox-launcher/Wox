@@ -10,10 +10,11 @@ import (
 // Keep the historical behavior for short suffixes, including private ones.
 const maxUncheckedBareTLDLength = 5
 
-var urlPattern = regexp.MustCompile(`^(http://www\.|https://www\.|http://|https://)?([a-z0-9]+([\-\.][a-z0-9]+)*\.[a-z]{2,63}|((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))(:[0-9]{1,5})?(/.*)?$`)
+var urlPattern = regexp.MustCompile(`^(?i:http://www\.|https://www\.|http://|https://)?([a-zA-Z0-9]+([\-\.][a-zA-Z0-9]+)*\.[a-zA-Z]{2,63}|((25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?))(:[0-9]{1,5})?([/?#].*)?$`)
 
 func hasHTTPScheme(value string) bool {
-	return strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://")
+	scheme, _, found := strings.Cut(value, "://")
+	return found && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
 }
 
 // IsUrl keeps Wox's URL recognition rule in one place so direct URL queries
@@ -34,8 +35,12 @@ func IsUrl(raw string) bool {
 	// Only the host matters for suffix checks. Avoid allocating regexp captures
 	// for every match when filtering clipboard history.
 	host := value
-	if end := strings.IndexAny(host, ":/"); end >= 0 {
+	if end := strings.IndexAny(host, ":/?#"); end >= 0 {
 		host = host[:end]
+	}
+	// Mixed-case text without a scheme is more likely a file or type name.
+	if host != strings.ToLower(host) {
+		return false
 	}
 	tld := host[strings.LastIndexByte(host, '.')+1:]
 	if len(tld) <= maxUncheckedBareTLDLength {
