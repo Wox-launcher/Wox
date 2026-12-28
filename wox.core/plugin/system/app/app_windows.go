@@ -345,28 +345,49 @@ func (a *WindowsRetriever) parseExe(ctx context.Context, appPath string) (appInf
 	}, nil
 }
 
-// parseUrlShortcut parses a .url (Internet Shortcut) file, commonly created by Steam for game shortcuts.
-// The .url file is an INI-format text file containing fields like URL, IconFile, and IconIndex.
-func (a *WindowsRetriever) parseUrlShortcut(ctx context.Context, appPath string) (appInfo, error) {
+// readURLShortcut reads the URL and IconFile fields of a .url (Internet Shortcut) file.
+// Keys match case-insensitively with surrounding spaces ignored, values are trimmed,
+// and the last occurrence of a key wins, matching how the file is launched. It is
+// shared by indexing and duplicate detection so both agree on the effective target.
+func readURLShortcut(appPath string) (targetURL, iconFile string, err error) {
 	f, openErr := os.Open(appPath)
 	if openErr != nil {
-		return appInfo{}, fmt.Errorf("failed to open url shortcut %s: %w", appPath, openErr)
+		return "", "", openErr
 	}
 	defer f.Close()
 
-	var targetURL string
-	var iconFile string
 	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	urlFound := false
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(strings.ToLower(line), "url=") {
-			targetURL = line[4:]
-		} else if strings.HasPrefix(strings.ToLower(line), "iconfile=") {
-			iconFile = line[9:]
+		key, value, found := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
+		if !found {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "url":
+			// Windows returns the first URL= value (IUniformResourceLocator::GetURL),
+			// so later duplicates in the same file do not change the effective target.
+			if !urlFound {
+				urlFound = true
+				targetURL = strings.TrimSpace(value)
+			}
+		case "iconfile":
+			iconFile = strings.TrimSpace(value)
 		}
 	}
 	if scanErr := scanner.Err(); scanErr != nil {
-		return appInfo{}, fmt.Errorf("failed to read url shortcut %s: %w", appPath, scanErr)
+		return "", "", scanErr
+	}
+	return targetURL, iconFile, nil
+}
+
+// parseUrlShortcut parses a .url (Internet Shortcut) file, commonly created by Steam for game shortcuts.
+// The .url file is an INI-format text file containing fields like URL, IconFile, and IconIndex.
+func (a *WindowsRetriever) parseUrlShortcut(ctx context.Context, appPath string) (appInfo, error) {
+	targetURL, iconFile, readErr := readURLShortcut(appPath)
+	if readErr != nil {
+		return appInfo{}, fmt.Errorf("failed to read url shortcut %s: %w", appPath, readErr)
 	}
 	if targetURL == "" {
 		return appInfo{}, fmt.Errorf("url shortcut %s has no URL field", appPath)
