@@ -36,7 +36,7 @@ I wanted a launcher I could use across my own computers, with enough built-in to
 
 I did not expect that to take three years. For much of that time, I felt it was not quite ready for another proper introduction. As the features filled out and daily use became more reliable, I finally felt ready to invite people to try Wox again.
 
-![The Wox v2 launcher with its dark glass theme](/images/hero-glass-dark.png)
+![The Wox v2 launcher with its dark glass theme](/images/hero-glass-dark.webp)
 
 ## Native UI and memory use
 

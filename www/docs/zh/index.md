@@ -19,7 +19,7 @@ socialImage: https://repository-images.githubusercontent.com/15315789/d33f10a3-f
       <HomeHeroNote />
     </div>
     <figure class="wox-hero-poster">
-      <img src="/images/hero-glass-dark.png" alt="Wox 深色玻璃主题，展示项目搜索和键盘操作" fetchpriority="high" />
+      <img src="/images/hero-glass-dark.webp" alt="Wox 深色玻璃主题，展示项目搜索和键盘操作" width="1300" height="927" fetchpriority="high" />
     </figure>
   </section>
 

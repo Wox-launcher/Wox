@@ -17,7 +17,7 @@ const features = computed(() => [
     text: zh.value
       ? "截取一块区域，标出操作步骤，再把截图置顶，边看边做。"
       : "Capture an area, number the steps, and pin the image above your work.",
-    image: withBase("/images/home/screenshot-editor.png"),
+    image: withBase("/images/home/screenshot-editor.webp"),
     href: "/features/screenshot.html",
   },
   {
@@ -26,7 +26,7 @@ const features = computed(() => [
     text: zh.value
       ? "刚复制的链接被覆盖了？搜几个关键词，找回之前复制的文字和图片。"
       : "Copied over a link? Search your clipboard to bring back earlier text and images.",
-    image: withBase("/images/home/clipboard-history.png"),
+    image: withBase("/images/home/clipboard-history.webp"),
     href: "/features/clipboard-history.html",
   },
   {
@@ -44,7 +44,7 @@ const features = computed(() => [
     text: zh.value
       ? "输入 emoji，在表情网格里选一个笑脸，按回车粘贴到对话里。"
       : "Type emoji, pick a face from the grid, and press Enter to paste it into your chat.",
-    image: withBase("/images/home/emoji-search.png"),
+    image: withBase("/images/home/emoji-search.webp"),
     href: "/guide/plugins/system/emoji.html",
   },
 ]);
