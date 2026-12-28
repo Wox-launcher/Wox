@@ -148,6 +148,7 @@ func (p *DecorationPainter) Close() {
 	p.view.images.prepared = nil
 	p.view.images.releaseAll()
 	clear(p.layouts)
+	p.assets = nil
 	p.view.tree = nil
 }
 

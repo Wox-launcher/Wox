@@ -35,6 +35,7 @@ uint64_t wox_darwin_window_show(WoxDarwinWindow *window);
 void *wox_darwin_window_render_view(WoxDarwinWindow *window);
 int32_t wox_darwin_window_hide(WoxDarwinWindow *window);
 void wox_darwin_window_hide_and_release_surfaces(WoxDarwinWindow *window);
+void wox_darwin_window_clear_cached_images(WoxDarwinWindow *window);
 int32_t wox_darwin_window_is_focused(WoxDarwinWindow *window);
 int32_t wox_darwin_window_set_bounds(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_get_bounds(WoxDarwinWindow *window, float *x, float *y, float *width, float *height);

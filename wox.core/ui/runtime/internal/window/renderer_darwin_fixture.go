@@ -48,6 +48,10 @@ func (r *darwinOffscreenTarget) destroy() {
 	r.native = nil
 }
 
+func (r *darwinOffscreenTarget) clearImageCache() {
+	C.wox_darwin_window_clear_cached_images(r.native)
+}
+
 func (r *darwinOffscreenTarget) resourceStats() FrameRendererResourceMetrics {
 	var stats C.WoxRendererResourceStats
 	C.wox_darwin_window_take_frame_resource_stats(r.native, &stats)

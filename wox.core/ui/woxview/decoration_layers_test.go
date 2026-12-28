@@ -142,6 +142,12 @@ func TestDecorationLayerVectorStack(t *testing.T) {
 				t.Fatal("scale change failed to replace the scene within the budget")
 			}
 			next.Close()
+			if next.assets != nil || len(next.backdrops) != 0 {
+				t.Fatal("close retained assets or backdrop entries")
+			}
+		}
+		if p.assets != nil || len(p.backdrops) != 0 {
+			t.Fatal("close retained assets or backdrop entries")
 		}
 		if budget.Used() != 0 {
 			t.Fatal("retained a batched texture after close")

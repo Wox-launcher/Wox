@@ -3,9 +3,11 @@
 package window
 
 import (
+	"runtime"
 	"testing"
 	"testing/synctest"
 	"time"
+	"weak"
 
 	"wox/util"
 )
@@ -414,5 +416,34 @@ func TestDarwinHiddenFramesDiscarded(t *testing.T) {
 	w.recycleDisplayList(next)
 	if w.spareDisplayList != next {
 		t.Fatal("renderer did not resume recycling on redraw")
+	}
+}
+
+func TestDarwinMarkClosedRemovesWindowAndClearsCallbacks(t *testing.T) {
+	run := &darwinRunState{accepting: true}
+	retained := new([1024]byte)
+	weakRetained := weak.Make(retained)
+	w := &platformWindow{
+		run: run,
+		options: WindowOptions{
+			OnPointer: func(PointerEvent) {
+				_ = retained[0]
+			},
+		},
+	}
+	run.windows = []*platformWindow{w}
+	retained = nil
+
+	w.markClosed()
+	if len(run.windows) != 0 {
+		t.Fatalf("closed window still registered in run.windows: %d", len(run.windows))
+	}
+	if w.options.OnPointer != nil {
+		t.Fatal("closed window retained OnPointer callback")
+	}
+	runtime.GC()
+	runtime.GC()
+	if weakRetained.Value() != nil {
+		t.Fatal("object captured by closed window callback was not collected")
 	}
 }

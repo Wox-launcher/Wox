@@ -15,9 +15,11 @@ import (
 // The render thread uploads a large immutable texture once. Small icons
 // and sprite sheets keep their existing tightly packed representation.
 type layerTexture struct {
-	once    sync.Once
+	mu      sync.Mutex
+	closed  bool
 	image   *Image
 	surface unsafe.Pointer
+	cleanup runtime.Cleanup
 }
 
 // Share repeated references inside a scene. The original image may be used
@@ -44,13 +46,48 @@ func (s *LayerScene) prepareTextures() {
 
 // Never retain Go pointers in Core Animation. If the native allocation fails,
 // use the regular CGImage path for the remaining life of this scene.
-func (t *layerTexture) upload() {
-	img := t.image
-	t.surface = C.wox_layer_surface_create((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(img.NativePixels()))), C.int(img.Width), C.int(img.Height))
-	runtime.KeepAlive(img)
+// acquire returns a +1 retained IOSurface (released via the returned func) so
+// an eager Close on the UI thread cannot free the surface mid-append.
+func (t *layerTexture) acquire() (*Image, unsafe.Pointer, func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return nil, nil, nil
+	}
+	if t.surface == nil && t.image != nil {
+		img := t.image
+		t.surface = C.wox_layer_surface_create((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(img.NativePixels()))), C.int(img.Width), C.int(img.Height))
+		runtime.KeepAlive(img)
+		if t.surface != nil {
+			t.image = nil
+			t.cleanup = runtime.AddCleanup(t, releaseLayerSurface, t.surface)
+		}
+	}
 	if t.surface != nil {
-		t.image = nil
-		runtime.AddCleanup(t, releaseLayerSurface, t.surface)
+		surface := t.surface
+		C.wox_layer_surface_retain(surface)
+		return nil, surface, func() { C.wox_layer_surface_release(surface) }
+	}
+	return t.image, nil, nil
+}
+
+// close releases the IOSurface immediately instead of waiting for GC.
+func (t *layerTexture) close() {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return
+	}
+	t.closed = true
+	t.image = nil
+	surface := t.surface
+	t.surface = nil
+	cleanup := t.cleanup
+	t.cleanup = runtime.Cleanup{}
+	t.mu.Unlock()
+	cleanup.Stop()
+	if surface != nil {
+		C.wox_layer_surface_release(surface)
 	}
 }
 
@@ -126,10 +163,10 @@ func (c *darwinLayerSlot) encode(window *C.WoxDarwinWindow, p layerPresentation)
 			}
 			var pixels *C.uint8_t
 			var width, height C.int
+			var releaseSurface func()
 			img := item.image
 			if t := item.texture; t != nil {
-				t.once.Do(t.upload)
-				img, part.surface = t.image, t.surface
+				img, part.surface, releaseSurface = t.acquire()
 			}
 			if img != nil {
 				pixels = (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(img.NativePixels())))
@@ -153,7 +190,10 @@ func (c *darwinLayerSlot) encode(window *C.WoxDarwinWindow, p layerPresentation)
 				}
 			}
 			C.wox_layers_append(c.batch, part, unsafe.SliceData(keys), C.int(len(keys)), pixels, width, height, unsafe.SliceData(path), C.int(len(path)), unsafe.SliceData(cells), C.int(len(cells)))
-			runtime.KeepAlive(item.texture)
+			if releaseSurface != nil {
+				releaseSurface()
+			}
+			runtime.KeepAlive(img)
 		}
 	}
 	if c.batch != nil {

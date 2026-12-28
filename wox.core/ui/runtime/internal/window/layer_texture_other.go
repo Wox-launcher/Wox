@@ -6,3 +6,4 @@ package window
 type layerTexture struct{}
 
 func (*LayerScene) prepareTextures() {}
+func (*layerTexture) close()         {}

@@ -25,6 +25,20 @@ type LayerScene struct {
 	items []layerItem
 }
 
+// Close eagerly releases native backing textures and drops image references held by this scene.
+func (s *LayerScene) Close() {
+	if s == nil {
+		return
+	}
+	for i := range s.items {
+		if s.items[i].texture != nil {
+			s.items[i].texture.close()
+			s.items[i].texture = nil
+		}
+		s.items[i].image = nil
+	}
+}
+
 type layerItem struct {
 	parent         int
 	rect           Rect

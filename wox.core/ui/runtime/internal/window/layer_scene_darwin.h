@@ -25,6 +25,7 @@ typedef struct {
 } WoxLayerPathElement;
 
 void *wox_layer_surface_create(const uint8_t *pixels, int width, int height);
+void wox_layer_surface_retain(void *surface);
 void wox_layer_surface_release(void *surface);
 void *wox_layers_create(float x, float y, float width, float height, double age, float opacity, float radius, int32_t front, WoxLayerItem base);
 void wox_layers_release(void *ptr);

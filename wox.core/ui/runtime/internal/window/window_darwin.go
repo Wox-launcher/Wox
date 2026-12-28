@@ -53,6 +53,7 @@ type platformWindow struct {
 	mu                    sync.Mutex
 	renderMu              sync.Mutex
 	mainOwnsRenderer      bool // AppKit thread only, including nested window delegate callbacks.
+	run                   *darwinRunState
 	native                *C.WoxDarwinWindow
 	options               WindowOptions
 	handle                cgo.Handle
@@ -203,6 +204,21 @@ func platformCursorPosition() (Point, bool) {
 	return Point{X: float32(x), Y: float32(y)}, true
 }
 
+func (r *darwinRunState) removeWindow(target *platformWindow) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, w := range r.windows {
+		if w != target {
+			continue
+		}
+		last := len(r.windows) - 1
+		r.windows[i] = r.windows[last]
+		r.windows[last] = nil
+		r.windows = r.windows[:last]
+		return
+	}
+}
+
 func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	darwinRuntime.Lock()
 	run := darwinRuntime.current
@@ -272,6 +288,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	}
 	window.webView = webviewruntime.New(&darwinWebViewDriver{window: window}, Call)
 	window.startRenderWorker()
+	window.run = run
 	run.mu.Lock()
 	run.windows = append(run.windows, window)
 	run.mu.Unlock()
@@ -851,21 +868,41 @@ func (w *platformWindow) close() error {
 	return nil
 }
 
+// clearImageCache drops retained native CGImages while keeping the window live.
+func (w *platformWindow) clearImageCache() {
+	w.renderMu.Lock()
+	defer w.renderMu.Unlock()
+	native, err := w.openNative()
+	if err != nil {
+		return
+	}
+	C.wox_darwin_window_clear_cached_images(native)
+}
+
 func (w *platformWindow) markClosed() {
 	w.mu.Lock()
 	if w.closed {
 		w.mu.Unlock()
 		return
 	}
+	run := w.run
+	w.run = nil
 	w.native = nil
 	webView := w.webView
 	w.webView = nil
 	w.closing = false
 	w.closed = true
+	w.pendingFrame = nil
+	w.spareDisplayList = nil
+	w.animationFrame = nil
 	handle := w.handle
 	w.handle = 0
 	onClosed := w.options.OnClosed
+	w.options = WindowOptions{}
 	w.mu.Unlock()
+	if run != nil {
+		run.removeWindow(w)
+	}
 	if webView != nil {
 		webView.Close()
 	}

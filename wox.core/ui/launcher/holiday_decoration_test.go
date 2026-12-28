@@ -2,8 +2,10 @@ package launcher
 
 import (
 	"math"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"wox/common"
 	"wox/ui/launcher/component"
@@ -105,6 +107,21 @@ func TestThemeTopWindowDrag(t *testing.T) {
 	if drags != 1 {
 		t.Fatal("hidden or replaced decoration started a drag")
 	}
+}
+
+func TestThemeTopPointerDoesNotPinMotion(t *testing.T) {
+	motion := &themeMotion{}
+	weakMotion := weak.Make(motion)
+	s := holidayDecorationWindow{active: true, motion: motion}
+	pointer := s.themeTopPointer(func() {})
+	s.motion = nil
+	motion = nil
+	runtime.GC()
+	runtime.GC()
+	if weakMotion.Value() != nil {
+		t.Fatal("themeTopPointer callback pinned replaced themeMotion")
+	}
+	pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary})
 }
 
 // TestHolidayDecorationDragPlacement keeps native motion and explicit positioning

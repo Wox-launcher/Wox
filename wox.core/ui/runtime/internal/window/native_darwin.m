@@ -1303,8 +1303,12 @@ void *wox_layer_surface_create(const uint8_t *pixels, int width, int height) {
   }
 }
 
+void wox_layer_surface_retain(void *surface) {
+  if (surface != NULL) CFRetain(surface);
+}
+
 void wox_layer_surface_release(void *surface) {
-  CFRelease(surface);
+  if (surface != NULL) CFRelease(surface);
 }
 
 static CGImageRef create_cgimage_from_pixels(const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, bool copy_pixels) {
@@ -1419,6 +1423,12 @@ static void release_presented_surfaces(WoxDarwinWindow *window) {
   clear_short_lines(window);
   [CATransaction commit];
   [CATransaction flush];
+}
+
+void wox_darwin_window_clear_cached_images(WoxDarwinWindow *window) {
+  if (window != NULL && !window->closed) {
+    clear_cached_images(window);
+  }
 }
 
 // Hidden windows keep their AppKit state but release every IOSurface so the launcher has no

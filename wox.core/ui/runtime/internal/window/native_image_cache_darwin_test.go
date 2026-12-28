@@ -187,6 +187,41 @@ func TestDarwinPreviewRetirement(t *testing.T) {
 	}
 }
 
+func TestDarwinClearCachedImagesEmptiesCaches(t *testing.T) {
+	target, err := newDarwinOffscreenTarget(64, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+
+	small, err := NewImage(image.NewRGBA(image.Rect(0, 0, 32, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	large, err := NewImage(image.NewRGBA(image.Rect(0, 0, 600, 600)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d DisplayList
+	d.DrawImage(small, Rect{Width: 32, Height: 32})
+	d.DrawImage(large, Rect{Width: 64, Height: 64})
+	for range 3 {
+		if _, err := target.render(&d, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := target.resourceStats().ResidentBytes; got <= 0 {
+		t.Fatalf("expected cached resident bytes > 0 before clear, got %d", got)
+	}
+	target.clearImageCache()
+	if _, err := target.render(&DisplayList{}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got := target.resourceStats().ResidentBytes; got != 0 {
+		t.Fatalf("expected cached resident bytes == 0 after clear, got %d", got)
+	}
+}
+
 func TestCachedCGImageOwnsNativePixels(t *testing.T) {
 	if result := testCachedCGImageOwnsNativePixels(); result != 0 {
 		t.Fatalf("cached CGImage still depended on the source buffer, status=%d", result)

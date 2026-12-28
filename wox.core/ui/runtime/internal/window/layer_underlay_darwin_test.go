@@ -5,7 +5,6 @@ package window
 import (
 	"bytes"
 	"image"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -26,15 +25,32 @@ func TestDarwinLayerTexture(t *testing.T) {
 	if tex == nil || scene.items[1].texture != tex || scene.items[0].image != nil || scene.items[2].image != img {
 		t.Fatal("texture ownership")
 	}
-	tex.once.Do(tex.upload)
-	tex.once.Do(func() { t.Fatal("uploaded twice") })
+	fallback, surface, release := tex.acquire()
+	if fallback != nil || surface == nil || release == nil {
+		t.Fatal("expected IOSurface upload")
+	}
 	if tex.image != nil || img.NativePixels()[0] != 1 {
 		t.Fatal("retained or changed source")
 	}
-	if step := testDarwinLayerSurface(tex.surface); step != 0 {
+	if step := testDarwinLayerSurface(surface); step != 0 {
+		release()
 		t.Fatalf("native texture check %d", step)
 	}
-	runtime.KeepAlive(tex)
+	// Closing the scene releases the texture idempotently while an active acquire keeps its retain alive.
+	release()
+	_, surface2, release2 := tex.acquire()
+	if surface2 != surface || release2 == nil {
+		t.Fatal("expected reused IOSurface")
+	}
+	scene.Close()
+	scene.Close()
+	release2()
+	if fb, s, rel := tex.acquire(); fb != nil || s != nil || rel != nil {
+		t.Fatal("closed texture must not upload or return a surface")
+	}
+	if scene.items[0].texture != nil || scene.items[2].image != nil {
+		t.Fatal("scene.Close retained item references")
+	}
 }
 
 // Replay the identical packet across display changes, without a new Go scene.

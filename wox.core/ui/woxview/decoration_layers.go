@@ -121,8 +121,13 @@ func (p *DecorationPainter) DetachBatchedArtwork(d *Decoration) *DecorationPaint
 // ReleaseBackdrop returns a finished scene's reservation without disturbing
 // other timelines sharing the same painter.
 func (p *DecorationPainter) ReleaseBackdrop(d *Decoration) {
-	p.view.images.budget.Resize(p.backdrops[d].bytes, 0)
+	entry, ok := p.backdrops[d]
+	if !ok {
+		return
+	}
+	p.view.images.budget.Resize(entry.bytes, 0)
 	delete(p.backdrops, d)
+	entry.scene.Close()
 }
 
 // An isolated window can stack scenes with independent playback clocks.

@@ -16,6 +16,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/util"
 	"wox/util/overlay"
+	"wox/util/processmemory"
 )
 
 type themeData struct {
@@ -552,8 +553,19 @@ func (a *App) applyTheme(theme themeData) {
 	palette := paletteForTheme(theme)
 	isDark := palette.isDark()
 	woxui.SetDefaultAppearance(isDark)
+	previousSurfaces := a.appearance.palette.Surfaces
 	a.appearance.palette = palette
 	a.resetThemeMotion(false)
+	if previousSurfaces != nil && previousSurfaces != a.appearance.palette.Surfaces && (previousSurfaces.UsesWoxView() || previousSurfaces.UsesImages()) {
+		if a.window != nil {
+			a.window.ClearImageCache()
+		}
+		if a.lifecycleCtx != nil {
+			util.Go(a.lifecycleCtx, "release replaced theme native heap", func() {
+				_ = processmemory.ReleaseIdleNativeHeap()
+			})
+		}
+	}
 	settingsView := a.settingsWindow.view
 	onboardingView := a.onboarding.view
 	if a.window != nil {

@@ -815,8 +815,20 @@ func (w *Window) finishClosed() {
 // mark the wrapper closed even when Close() was never called.
 func (w *Window) handleNativeClosed() {
 	w.finishClosed()
-	if w.userOnClosed != nil {
-		w.userOnClosed()
+	onClosed := w.userOnClosed
+	w.userOnClosed = nil
+	if onClosed != nil {
+		onClosed()
+	}
+}
+
+// ClearImageCache releases retained native raster entries on platforms that cache them.
+func (w *Window) ClearImageCache() {
+	if w == nil || w.native == nil || !w.isOpen() {
+		return
+	}
+	if native, ok := any(w.native).(interface{ clearImageCache() }); ok {
+		native.clearImageCache()
 	}
 }
 

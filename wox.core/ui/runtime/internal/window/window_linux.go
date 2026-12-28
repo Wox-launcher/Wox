@@ -61,6 +61,7 @@ var linuxRuntime struct {
 
 type platformWindow struct {
 	mu                  sync.Mutex
+	run                 *linuxRunState
 	native              *C.WoxLinuxWindow
 	options             WindowOptions
 	handle              cgo.Handle
@@ -213,6 +214,21 @@ func platformPost(fn func()) error {
 	return nil
 }
 
+func (r *linuxRunState) removeWindow(target *platformWindow) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i, w := range r.windows {
+		if w != target {
+			continue
+		}
+		last := len(r.windows) - 1
+		r.windows[i] = r.windows[last]
+		r.windows[last] = nil
+		r.windows = r.windows[:last]
+		return
+	}
+}
+
 func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	linuxRuntime.Lock()
 	run := linuxRuntime.current
@@ -276,6 +292,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	}
 	window.applyWindowIcon()
 	window.webView = webviewruntime.New(&linuxWebViewDriver{window: window}, Call)
+	window.run = run
 	run.mu.Lock()
 	run.windows = append(run.windows, window)
 	run.mu.Unlock()
@@ -784,6 +801,8 @@ func (w *platformWindow) markClosed() {
 		w.mu.Unlock()
 		return
 	}
+	run := w.run
+	w.run = nil
 	w.native = nil
 	webView := w.webView
 	w.webView = nil
@@ -794,7 +813,11 @@ func (w *platformWindow) markClosed() {
 	handle := w.handle
 	w.handle = 0
 	onClosed := w.options.OnClosed
+	w.options = WindowOptions{}
 	w.mu.Unlock()
+	if run != nil {
+		run.removeWindow(w)
+	}
 	if webView != nil {
 		webView.Close()
 	}

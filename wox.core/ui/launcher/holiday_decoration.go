@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"runtime"
 	"time"
+	"weak"
 
 	"wox/ui/launcher/decoration"
 	ui "wox/ui/runtime"
@@ -266,12 +267,13 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 // The whole theme strip is a drag handle. Hand the original press to the
 // window manager while it is current, even though it belongs to the child.
 func (s *holidayDecorationWindow) themeTopPointer(startDrag func()) func(ui.PointerEvent) {
-	motion := s.motion
-	if motion == nil {
+	if s.motion == nil {
 		return nil
 	}
+	// Weakly reference the active playback so a retained pointer callback never pins old theme surfaces.
+	motion := weak.Make(s.motion)
 	return func(event ui.PointerEvent) {
-		if s.active && s.motion == motion && event.Kind == ui.PointerDown && event.Button == ui.PointerButtonPrimary {
+		if s.active && s.motion != nil && s.motion == motion.Value() && event.Kind == ui.PointerDown && event.Button == ui.PointerButtonPrimary {
 			startDrag()
 		}
 	}
