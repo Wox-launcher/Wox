@@ -691,10 +691,14 @@ func (c *formTableController) formTableRowLabelWidth(definitions []formDefinitio
 			continue
 		}
 		if metrics, err := window.MeasureText(label, style); err == nil {
-			width = max(width, metrics.Size.Width+8)
+			labelWidth := min(metrics.Size.Width+8, float32(180))
+			if definition.demoKind != "" {
+				labelWidth += launcherview.FormTableLabelIconSize + launcherview.FormTableLabelIconGap
+			}
+			width = max(width, labelWidth)
 		}
 	}
-	return min(width, float32(180))
+	return width
 }
 
 // formTableRowEditorContentWidth preserves the table override while keeping Flutter's adaptive default.
@@ -1033,6 +1037,13 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 	switch definition.Type {
 	case "checkbox":
 		props.Checked = fieldValue == "true"
+		if definition.demoKind != "" {
+			props.ActionIcon = c.imageForTint(settingControlIconSource("demo"), &palette.Text, physicalImageSize(launcherview.FormTableLabelIconSize, callbacks.imageScale))
+			props.ActionLabel = c.language.translate("i18n:ui_demo_preview")
+			props.OnActionHover = func(inside bool, anchor woxui.Rect) {
+				c.setSettingsDemoHover(definition.demoKind, inside, anchor)
+			}
+		}
 		props.OnTap = func() {
 			callbacks.focus(index)
 			callbacks.change(index, 1)

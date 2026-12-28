@@ -308,6 +308,7 @@ type formDefinition struct {
 	// Dynamic row fields keep their indices while an asynchronous catalog changes visibility.
 	hidden        bool
 	readOnly      bool
+	demoKind      string
 	Type          string              `json:"Type"`
 	Value         formDefinitionValue `json:"Value"`
 	SearchAliases []string            `json:"SearchAliases"`

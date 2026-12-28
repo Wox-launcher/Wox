@@ -228,3 +228,48 @@ func TestSettingsQueryDemoScenarios(t *testing.T) {
 		})
 	}
 }
+
+// Keep the query identical on both sides of the comparison and give the user
+// time to read the recommendation before the simulated search starts.
+func TestSettingsWebSearchFallbackDemo(t *testing.T) {
+	var window woxcomponent.LauncherDemoProps
+	white := woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	props := OnboardingProps{Labels: map[string]string{
+		"demo.off": "Disabled", "demo.on": "Enabled", "demo.query": "京都攻略", "demo.result": "Google · 京都攻略",
+		"demo.empty": "Nothing found", "demo.search": "Search",
+	}, PreviewTheme: woxcomponent.Theme{ResultTitle: white, ResultSubtitle: white, Surfaces: &woxcomponent.ThemeSurfaceSet{
+		Preview: func(p woxcomponent.LauncherDemoProps) woxwidget.Clip {
+			window = p
+			return woxwidget.Clip{Width: p.Width, Height: p.Height}
+		},
+	}}}
+	demo := DemoPreview(props, OnboardingStep{ID: DemoWebSearchFallback}, settingsDemoWidth, settingsDemoHeight).(woxwidget.LoopAnimation)
+	frame := func(ms int64) []string {
+		window = woxcomponent.LauncherDemoProps{}
+		return settingsDemoText(demo.Builder(float32(ms) / float32(demo.Duration.Milliseconds())))
+	}
+	frame(900)
+	if window.Query != "京都" || window.HomepageRow != nil || len(window.Results) != 0 {
+		t.Fatal("expected a partially typed query without results")
+	}
+	for ms := int64(1400); ms <= 4900; ms += 100 {
+		if !slices.Contains(frame(ms), "Disabled") || window.Query != "京都攻略" || len(window.Results) != 0 || window.HomepageRow == nil ||
+			!slices.Contains(settingsDemoText(window.HomepageRow(400)), "Nothing found") {
+			t.Fatalf("missing empty state at %d ms", ms)
+		}
+	}
+	for ms := int64(5000); ms < 9000; ms += 100 {
+		if !slices.Contains(frame(ms), "Enabled") || window.Query != "京都攻略" || window.HomepageRow != nil ||
+			len(window.Results) != 1 || !window.Results[0].Selected || window.Results[0].Title != "Google · 京都攻略" ||
+			!window.ShowToolbar || window.PrimaryAction != "Search" || window.HighlightTarget != woxcomponent.LauncherDemoHighlightNone {
+			t.Fatalf("missing selectable search result at %d ms", ms)
+		}
+	}
+	frame(9200)
+	if window.HighlightTarget != woxcomponent.LauncherDemoHighlightToolbarPrimaryHotkey {
+		t.Fatal("expected Enter before showing the website")
+	}
+	if labels := frame(10500); window.Width != 0 || !slices.Contains(labels, "京都攻略") {
+		t.Fatalf("expected the website to show the same query, got %q", labels)
+	}
+}

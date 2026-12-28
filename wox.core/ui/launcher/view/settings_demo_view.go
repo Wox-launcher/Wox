@@ -16,11 +16,12 @@ const (
 
 // Settings-only scenes share the desktop chrome with onboarding.
 const (
-	DemoAliases      OnboardingStepID = "queryAliases"
-	DemoTray         OnboardingStepID = "trayQueries"
-	DemoNormal       OnboardingStepID = "queryHotkeysNormal"
-	DemoPreviewPanel OnboardingStepID = "queryHotkeysWebPanel"
-	DemoSilent       OnboardingStepID = "queryHotkeysSilent"
+	DemoAliases           OnboardingStepID = "queryAliases"
+	DemoTray              OnboardingStepID = "trayQueries"
+	DemoNormal            OnboardingStepID = "queryHotkeysNormal"
+	DemoPreviewPanel      OnboardingStepID = "queryHotkeysWebPanel"
+	DemoSilent            OnboardingStepID = "queryHotkeysSilent"
+	DemoWebSearchFallback OnboardingStepID = "webSearchFallback"
 )
 
 // DemoPreview keeps the timeline in milliseconds so longer reading pauses never slow typing.
@@ -28,6 +29,8 @@ func DemoPreview(props OnboardingProps, step OnboardingStep, width, height float
 	var scene func(OnboardingProps, OnboardingStep, float32, float32, float32) woxwidget.Widget
 	var duration time.Duration
 	switch step.ID {
+	case DemoWebSearchFallback:
+		scene, duration = settingsWebSearchDemo, 12*time.Second
 	case StepQueryHotkeys:
 		scene, duration = settingsQueryHotkeysDemo, 10*time.Second
 	case DemoAliases, DemoTray:

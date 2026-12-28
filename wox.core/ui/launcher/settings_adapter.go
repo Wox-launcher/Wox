@@ -89,10 +89,10 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	} else if snapshot.tab == "theme" && snapshot.theme.AutoEditor != nil {
 		overlay = a.themeSettings.buildAutoThemeEditorOverlay(snapshot, width, height, frame.Scale)
 	} else if a.settingsWindow.demo != nil {
-		overlay, overlayLeft, overlayTop = a.buildSettingsDemoOverlay(snapshot, width, height)
+		overlay, overlayLeft, overlayTop = a.buildSettingsDemoOverlay(snapshot, width, height, frame.Scale)
 	}
 	if snapshot.tableEditor != nil && a.settingsWindow.demo != nil {
-		demo, left, top := a.buildSettingsDemoOverlay(snapshot, width, height)
+		demo, left, top := a.buildSettingsDemoOverlay(snapshot, width, height, frame.Scale)
 		overlay = woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{
 			{Child: overlay},
 			{Left: left, Top: top, Child: demo},

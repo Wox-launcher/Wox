@@ -1,13 +1,17 @@
 package launcher
 
 import (
+	"strings"
 	"time"
 
+	"wox/common/icons"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
 )
+
+const webSearchFallbackDemo = "websearch-fallback"
 
 type settingsDemoState struct {
 	kind   string
@@ -74,7 +78,7 @@ func (a *App) keepSettingsDemoHover(kind string, inside bool) {
 }
 
 // buildSettingsDemoOverlay maps each title affordance to the shared onboarding demo component.
-func (a *App) buildSettingsDemoOverlay(snapshot settingsSnapshot, width, height float32) (woxwidget.Widget, float32, float32) {
+func (a *App) buildSettingsDemoOverlay(snapshot settingsSnapshot, width, height, scale float32) (woxwidget.Widget, float32, float32) {
 	if a.settingsWindow.demo == nil {
 		return nil, 0, 0
 	}
@@ -86,6 +90,15 @@ func (a *App) buildSettingsDemoOverlay(snapshot settingsSnapshot, width, height 
 	props.ThemePreviewMore = props.Labels["preview.more"]
 	kind := a.settingsWindow.demo.kind
 	switch kind {
+	case webSearchFallbackDemo:
+		props.WebSearchIcon = a.imageForSurface(fromCoreImage(icons.Get(icons.BrandGoogle)), physicalImageSize(26, scale), props.PreviewTheme.Background)
+		step = launcherview.OnboardingStep{ID: launcherview.DemoWebSearchFallback, Title: a.language.translate("i18n:plugin_websearch_is_fallback"), Accent: woxui.Color{R: 59, G: 130, B: 246, A: 255}}
+		props.Labels["demo.query"] = a.language.translate("i18n:ui_query_demo_websearch_query")
+		props.Labels["demo.off"] = a.language.translate("i18n:ui_query_demo_websearch_off")
+		props.Labels["demo.on"] = a.language.translate("i18n:ui_query_demo_websearch_on")
+		props.Labels["demo.result"] = strings.ReplaceAll(a.language.translate("i18n:ui_query_demo_websearch_result"), "{query}", props.Labels["demo.query"])
+		props.Labels["demo.empty"] = a.language.translate("i18n:ui_no_matches")
+		props.Labels["demo.search"] = a.language.translate("i18n:plugin_websearch_search")
 	case "query-hotkey-preset-normal":
 		step = launcherview.OnboardingStep{ID: launcherview.DemoNormal, Title: a.language.translate("i18n:ui_query_hotkeys_preset_normal"), Accent: woxui.Color{R: 59, G: 130, B: 246, A: 255}}
 		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_normal_tip")

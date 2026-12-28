@@ -114,6 +114,7 @@ type OnboardingProps struct {
 	AppIcon                 *woxui.Image
 	WelcomeAppIcon          *woxui.Image
 	CalculatorIcon          *woxui.Image
+	WebSearchIcon           *woxui.Image
 	Wallpaper               *woxui.Image
 	WallpaperBlurred        *woxui.Image
 	Steps                   []OnboardingStep

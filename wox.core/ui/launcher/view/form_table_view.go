@@ -1419,6 +1419,11 @@ func FormTableRowDescription(text string, width float32, theme woxcomponent.Cont
 	}
 }
 
+const (
+	FormTableLabelIconSize = 18
+	FormTableLabelIconGap  = 6
+)
+
 // FormTableRowField renders labels, controls, and help text with the same split layout as Flutter.
 func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	labelWidth := min(max(float32(60), props.LabelWidth), max(float32(60), props.Width-120))
@@ -1457,9 +1462,23 @@ func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	} else if props.Kind == "woxImage" {
 		labelTop = 31
 	}
-	label := woxwidget.Container{Width: labelWidth, Height: props.Height, Padding: woxwidget.Insets{Top: labelTop}, Child: woxwidget.TextBlock{
+	labelText := woxwidget.TextBlock{
 		Value: props.Label, Width: labelWidth, MinLineHeight: props.Theme.Scaled(22), MaxLines: 1, Style: woxui.TextStyle{Size: props.Theme.Scaled(14), Weight: woxui.FontWeightSemibold}, Color: formTableAlpha(props.Theme.Text, 235),
-	}}
+	}
+	var labelContent woxwidget.Widget = labelText
+	if props.Kind == "checkbox" && props.ActionIcon != nil {
+		labelText.Width -= FormTableLabelIconSize + FormTableLabelIconGap
+		labelText.ShrinkWrap = true
+		labelText.HardEllipsis = true
+		id := props.ID + "-action"
+		action := woxwidget.Semantics{
+			AutomationID: id, Role: woxui.AccessibilityRoleButton, Label: props.ActionLabel,
+			Child: woxwidget.Gesture{ID: id, OnHoverAt: props.OnActionHover, OnTap: props.OnActionTap,
+				Child: woxwidget.Image{Source: props.ActionIcon, Width: FormTableLabelIconSize, Height: FormTableLabelIconSize}},
+		}
+		labelContent = woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: FormTableLabelIconGap, Children: []woxwidget.Widget{labelText, action}}
+	}
+	label := woxwidget.Container{Width: labelWidth, Height: props.Height, Padding: woxwidget.Insets{Top: labelTop}, Child: labelContent}
 	height := props.Height
 	if props.Description != "" || props.Error != "" {
 		height = 0

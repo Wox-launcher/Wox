@@ -1937,3 +1937,39 @@ func formTableWidgetHasGestureID(widget woxwidget.Widget, target string) bool {
 	}
 	return false
 }
+
+func TestFormTableWebSearchFallbackDemoHover(t *testing.T) {
+	app := bindTestApp(&App{})
+	app.formTables.imageForTint = func(woxImage, *woxui.Color, int) *woxui.Image { return &woxui.Image{} }
+	var hovered string
+	app.formTables.setSettingsDemoHover = func(kind string, inside bool, anchor woxui.Rect) {
+		if inside && anchor.X == 42 {
+			hovered = kind
+		}
+	}
+	table := formDefinition{Value: formDefinitionValue{Key: "webSearches", Columns: []formTableColumn{
+		{Type: "checkbox", Key: "IsFallback", Label: "无结果时推荐此网站", Tooltip: "Translated help"},
+	}}}
+	build := func() woxwidget.Widget {
+		fields, _ := formTableRowFields(table, nil)
+		return app.formTables.buildFormTableRowField(snapshotFormFieldsLocked(&fields), formFieldCallbacks{}, settingsPalette(), 0, fields.definitions[0], 600, 170, "")
+	}
+	columns := build().(woxwidget.Container).Child.(woxwidget.Flex)
+	heading := columns.Children[0].(woxwidget.Container).Child.(woxwidget.Flex)
+	label := heading.Children[0].(woxwidget.TextBlock)
+	trigger := heading.Children[1].(woxwidget.Semantics).Child.(woxwidget.Gesture)
+	if !label.ShrinkWrap || label.Width+heading.Gap+trigger.Child.(woxwidget.Image).Width > 170 {
+		t.Fatal("demo must follow the title without overlapping the checkbox column")
+	}
+	if formTableWidgetHasGestureID(columns.Children[1], trigger.ID) {
+		t.Fatal("the checkbox column must not contain a second demo")
+	}
+	trigger.OnHoverAt(true, woxui.Rect{X: 42})
+	if hovered != webSearchFallbackDemo || trigger.OnTap != nil {
+		t.Fatal("preview should forward hover independently of the checkbox")
+	}
+	table.Value.Key = "otherTable"
+	if formTableWidgetHasGestureID(build(), "form-table-row-field-0-action") {
+		t.Fatal("unrelated checkboxes should not acquire a demo")
+	}
+}

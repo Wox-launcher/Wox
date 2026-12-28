@@ -625,6 +625,10 @@ func formTableVisibleRowDefinitions(definition formDefinition, values map[string
 			continue
 		}
 		field, _ := formTableColumnDefinition(column, nil)
+		// Plugin tooltips can already be translated when the editor receives them.
+		if definition.Value.Key == "webSearches" && column.Key == "IsFallback" {
+			field.demoKind = webSearchFallbackDemo
+		}
 		fields = append(fields, field)
 	}
 	return fields
