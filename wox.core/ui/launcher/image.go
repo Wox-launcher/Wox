@@ -13,6 +13,7 @@ import (
 	"hash"
 	"image"
 	"image/color"
+	"image/draw"
 	"io"
 	"math"
 	"os"
@@ -517,8 +518,13 @@ func (a *imageStore) loadImage(key string, source woxImage, tint *woxui.Color, s
 			a.storeImageError(key, err)
 			return
 		}
-		resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData, TemplateColor: source.TemplateColor}
-		image, err := decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
+		var image *woxui.Image
+		if source.ImageType == "url" && loaded.ImageType == common.WoxImageTypeAbsolutePath && !loaded.IsSVG() && !loaded.IsAnimatedGif() {
+			image, err = decodeRemoteRaster(a.lifecycleCtx, loaded, max(svgWidth, svgHeight), source.TemplateColor)
+		} else {
+			resolved := woxImage{ImageType: loaded.ImageType, ImageData: loaded.ImageData, TemplateColor: source.TemplateColor}
+			image, err = decodeWoxImageWithTintDimensions(resolved, tint, svgWidth, svgHeight, dark, themeIconColor)
+		}
 		if err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, fmt.Sprintf("decode resolved %s result image failed: %s", source.ImageType, diagnostic.ErrorKind(err)))
 			a.storeImageError(key, err)
@@ -845,12 +851,43 @@ func decodeWoxImageWithTintDimensions(source woxImage, tint *woxui.Color, svgWid
 	}
 }
 
-// decodeRasterIcon paints an explicitly requested template through its alpha
-// mask after resizing. Never mutate a decoded image or flatten animations.
+// decodeRemoteRaster preserves Lanczos filtering for store artwork without
+// encoding the resized pixels as PNG and sending them back over RPC.
+func decodeRemoteRaster(ctx context.Context, cached common.WoxImage, size int, template string) (*woxui.Image, error) {
+	src, err := cached.ToImageWithContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	size = min(max(1, size), 2048)
+	var decoded *woxui.Image
+	if src.Bounds().Dx() > size || src.Bounds().Dy() > size {
+		// Fit owns a packed NRGBA buffer. Premultiply in place before handing it
+		// to the renderer so a large screenshot needs no second resized copy.
+		fitted := imaging.Fit(src, size, size, imaging.Lanczos)
+		rgba := &image.RGBA{Pix: fitted.Pix, Stride: fitted.Stride, Rect: fitted.Rect}
+		draw.Draw(rgba, rgba.Bounds(), fitted, fitted.Rect.Min, draw.Src)
+		decoded, err = woxui.NewImageFromPackedRGBA(rgba)
+	} else {
+		decoded, err = woxui.NewImage(src)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return applyRasterTemplate(decoded, template)
+}
+
 func decodeRasterIcon(reader io.Reader, size int, template string) (*woxui.Image, error) {
 	decoded, err := woxui.DecodeImageMax(reader, size)
-	if err != nil || template == "" || decoded.IsAnimated() {
-		return decoded, err
+	if err != nil {
+		return nil, err
+	}
+	return applyRasterTemplate(decoded, template)
+}
+
+// Paint through the alpha mask after resizing. Never mutate shared pixels or flatten animations.
+func applyRasterTemplate(decoded *woxui.Image, template string) (*woxui.Image, error) {
+	if template == "" || decoded.IsAnimated() {
+		return decoded, nil
 	}
 	tint, ok := decodeThemeColor(template)
 	if !ok {

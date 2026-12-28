@@ -203,6 +203,8 @@ type Options struct {
 	// Decoded is an already-composited raster. When set, Show skips file/URL
 	// loading so screenshot pin can reuse the pixels the editor just exported.
 	Decoded image.Image
+	// ResolveURL lets a separate cache owner supply the original file for local display.
+	ResolveURL func(context.Context, common.WoxImage) (common.WoxImage, error)
 }
 
 // Show prepares the image source and displays it as a runtime overlay. It keeps
@@ -226,7 +228,7 @@ func Show(ctx context.Context, opts Options) error {
 		overlayImage = newImageOverlaySource(opts.Decoded)
 		sourceWidth, sourceHeight = float64(bounds.Dx()), float64(bounds.Dy())
 	} else {
-		overlayImage, sourceWidth, sourceHeight, err = prepareImageOverlay(ctx, opts.Image)
+		overlayImage, sourceWidth, sourceHeight, err = prepareImageOverlay(ctx, opts)
 		if err != nil {
 			if showLoading {
 				showImageOverlayErrorOverlay(ctx, opts)
@@ -567,13 +569,18 @@ func showImageOverlayErrorOverlay(ctx context.Context, opts Options) {
 }
 
 // prepareImageOverlay returns an image source plus intrinsic dimensions without showing a window.
-func prepareImageOverlay(ctx context.Context, woxImage common.WoxImage) (overlayImage, float64, float64, error) {
+func prepareImageOverlay(ctx context.Context, opts Options) (overlayImage, float64, float64, error) {
+	woxImage := opts.Image
 	if woxImage.ImageType == common.WoxImageTypeUrl {
 		parsed, err := url.Parse(woxImage.ImageData)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
 			return overlayImage{}, 0, 0, fmt.Errorf("image overlay only supports http/https image urls")
 		}
-		woxImage, err = woxImage.MaterializeURLImage(ctx)
+		if opts.ResolveURL != nil {
+			woxImage, err = opts.ResolveURL(ctx, woxImage)
+		} else {
+			woxImage, err = woxImage.MaterializeURLImage(ctx)
+		}
 		if err != nil {
 			return overlayImage{}, 0, 0, fmt.Errorf("failed to download image overlay url: %w", err)
 		}

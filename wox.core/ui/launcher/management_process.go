@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"wox/common"
 	"wox/i18n"
 	"wox/internal/rpc"
 	"wox/internal/rpcprocess"
@@ -19,6 +20,7 @@ import (
 	"wox/util"
 	"wox/util/mainthread"
 	"wox/util/overlay"
+	"wox/util/overlay/imageoverlay"
 )
 
 // Settings and Onboarding replace each other, sharing a single management slot.
@@ -32,6 +34,14 @@ type managementBootstrap struct {
 	Session, Proxy string
 	Dev, Offline   bool
 	Draft          *settingsThemeDraft
+	OverlayTheme   *managementOverlayTheme
+}
+
+// Send resolved colors directly. common.Theme serializes the authored schema,
+// which can omit inherited values or include large launcher artwork.
+type managementOverlayTheme struct {
+	AppBackgroundColor, OverlayBackgroundColor, OverlayFontColor string
+	ActionItemFontColor, ToolbarFontColor, PreviewSplitLineColor string
 }
 
 type managementChild struct {
@@ -75,6 +85,12 @@ func (a *App) startManagementWindow(task selfexec.Task, route settingWindowConte
 	init := managementBootstrap{Dev: a.isDev, Session: a.sessionID, Proxy: util.CurrentHTTPProxyURL(), Offline: network.IsOffline()}
 	if task == SettingsHelperTask {
 		init.Draft = m.draft.Load()
+		theme := overlay.CurrentTheme()
+		init.OverlayTheme = &managementOverlayTheme{
+			AppBackgroundColor: theme.AppBackgroundColor, OverlayBackgroundColor: theme.OverlayBackgroundColor,
+			ActionItemFontColor: theme.ActionItemFontColor, ToolbarFontColor: theme.ToolbarFontColor,
+			PreviewSplitLineColor: theme.PreviewSplitLineColor, OverlayFontColor: theme.OverlayFontColor,
+		}
 	}
 	var boundPeer *rpc.Peer
 	p, started, err := m.process.Open(a.lifecycleCtx, rpcprocess.Spec{
@@ -174,6 +190,16 @@ func runManagementHelper(task selfexec.Task) int {
 		app.helper = &managementChild{task: task, peer: p, closed: make(chan struct{})}
 		overlay.SetWindowManager(app.windows)
 		defer overlay.SetWindowManager(nil)
+		if colors := boot.OverlayTheme; colors != nil {
+			imageoverlay.SetThemeProvider(func() common.Theme {
+				return common.Theme{
+					AppBackgroundColor: colors.AppBackgroundColor, OverlayBackgroundColor: colors.OverlayBackgroundColor,
+					ActionItemFontColor: colors.ActionItemFontColor, ToolbarFontColor: colors.ToolbarFontColor,
+					PreviewSplitLineColor: colors.PreviewSplitLineColor, OverlayFontColor: colors.OverlayFontColor,
+				}
+			})
+			defer imageoverlay.SetThemeProvider(nil)
+		}
 		app.bindManagementChild(p)
 		if task == SettingsHelperTask {
 			app.bindSettingsChild(p, boot.Draft)

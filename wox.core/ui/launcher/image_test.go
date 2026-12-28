@@ -489,7 +489,8 @@ func TestImageCacheCountsAnimatedFrames(t *testing.T) {
 	}
 }
 
-func decodeLauncherTestGIF(t *testing.T) *woxui.Image {
+// Generate two distinct frames for both file and in-memory decoder tests.
+func launcherTestGIFBytes(t *testing.T) []byte {
 	t.Helper()
 	red := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.RGBA{}, color.RGBA{R: 255, A: 255}})
 	blue := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.RGBA{}, color.RGBA{B: 255, A: 255}})
@@ -508,7 +509,12 @@ func decodeLauncherTestGIF(t *testing.T) *woxui.Image {
 	}); err != nil {
 		t.Fatalf("encode gif: %v", err)
 	}
-	decoded, err := woxui.DecodeImage(bytes.NewReader(encoded.Bytes()))
+	return encoded.Bytes()
+}
+
+func decodeLauncherTestGIF(t *testing.T) *woxui.Image {
+	t.Helper()
+	decoded, err := woxui.DecodeImage(bytes.NewReader(launcherTestGIFBytes(t)))
 	if err != nil || !decoded.IsAnimated() {
 		t.Fatalf("decode gif: animated=%t err=%v", decoded != nil && decoded.IsAnimated(), err)
 	}
@@ -1080,6 +1086,77 @@ func (m *mockAbsoluteImageResolver) ResolveImage(ctx context.Context, _ string, 
 	return m.resolveFn(ctx, source)
 }
 
+// Run image loading synchronously while exercising the production cache and error paths.
+func newResolverTestStore(resolver imageResolver) imageStore {
+	return imageStore{
+		isDestroyed:          func() bool { return false },
+		services:             resolver,
+		lifecycleCtx:         context.Background(),
+		runOnUI:              func(_ string, fn func()) error { fn(); return nil },
+		invalidateAllWindows: func() {},
+		images:               map[string]*woxui.Image{},
+		imageRequested:       map[string]string{},
+		imageLastUsed:        map[string]uint64{},
+		imageErrors:          map[string]string{},
+	}
+}
+
+// URL sources are decoded and resized from the original file in the requesting process.
+func TestRemoteImageUsesLocalRasterAtRequestedSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cached.png")
+	src := image.NewNRGBA(image.Rect(0, 0, 180, 90))
+	for i := 0; i < len(src.Pix); i += 4 {
+		src.Pix[i], src.Pix[i+3] = 255, 128
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := newResolverTestStore(&mockAbsoluteImageResolver{resolveFn: func(context.Context, common.WoxImage) (common.WoxImage, error) {
+		return common.NewWoxImageAbsolutePath(path), nil
+	}})
+	for _, tc := range []struct {
+		size, width, height int
+		template            string
+		pixel               color.RGBA
+	}{
+		{60, 60, 30, "", color.RGBA{R: 128, A: 128}},
+		{120, 120, 60, "#00ff00", color.RGBA{G: 128, A: 128}},
+		{360, 180, 90, "", color.RGBA{R: 128, A: 128}},
+	} {
+		source := woxImage{ImageType: "url", ImageData: "https://example.invalid/preview.png", TemplateColor: tc.template}
+		key, _, _ := imageAppearanceCacheKey(source, nil, tc.size, tc.size, false, nil)
+		store.loadImage(key, source, nil, tc.size, tc.size, false, nil)
+		img := store.images[key]
+		if img == nil {
+			t.Fatalf("load at %d: %s", tc.size, store.imageErrors[key])
+		}
+		if img.Width != tc.width || img.Height != tc.height || img.RGBAAt(0, 0) != tc.pixel {
+			t.Fatalf("size %d: got %dx%d pixel %+v", tc.size, img.Width, img.Height, img.RGBAAt(0, 0))
+		}
+	}
+}
+
+// A cache filename may not identify a GIF. Keep both frames when sizing URL artwork.
+func TestRemoteImagePreservesAnimationFromCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cached.png")
+	if err := os.WriteFile(path, launcherTestGIFBytes(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := newResolverTestStore(&mockAbsoluteImageResolver{resolveFn: func(context.Context, common.WoxImage) (common.WoxImage, error) {
+		return common.NewWoxImageAbsolutePath(path), nil
+	}})
+	source := woxImage{ImageType: "url", ImageData: "https://example.invalid/preview"}
+	key, _, _ := imageAppearanceCacheKey(source, nil, 4, 4, false, nil)
+	store.loadImage(key, source, nil, 4, 4, false, nil)
+	if img := store.images[key]; img == nil || !img.IsAnimated() {
+		t.Fatalf("lost animated GIF on cache load: %s", store.imageErrors[key])
+	}
+}
+
 func TestAbsoluteImageMaterializesViaResolveImageOnNotExist(t *testing.T) {
 	var pngBuf bytes.Buffer
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
@@ -1088,23 +1165,9 @@ func TestAbsoluteImageMaterializesViaResolveImageOnNotExist(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	newStore := func(resolver imageResolver) imageStore {
-		return imageStore{
-			isDestroyed:          func() bool { return false },
-			services:             resolver,
-			lifecycleCtx:         context.Background(),
-			runOnUI:              func(_ string, fn func()) error { fn(); return nil },
-			invalidateAllWindows: func() {},
-			images:               map[string]*woxui.Image{},
-			imageRequested:       map[string]string{},
-			imageLastUsed:        map[string]uint64{},
-			imageErrors:          map[string]string{},
-		}
-	}
-
 	// 1. Missing absolute image materialized via ResolveImage decodes and caches cleanly.
 	materializedPath := filepath.Join(t.TempDir(), "cloud.png")
-	store := newStore(&mockAbsoluteImageResolver{
+	store := newResolverTestStore(&mockAbsoluteImageResolver{
 		resolveFn: func(_ context.Context, source common.WoxImage) (common.WoxImage, error) {
 			if err := os.WriteFile(materializedPath, pngBuf.Bytes(), 0o600); err != nil {
 				return common.WoxImage{}, err
@@ -1122,7 +1185,7 @@ func TestAbsoluteImageMaterializesViaResolveImageOnNotExist(t *testing.T) {
 	// 2. Missing absolute image where ResolveImage returns os.ErrNotExist stores error cleanly.
 	missingSrc := woxImage{ImageType: "absolute", ImageData: filepath.Join(t.TempDir(), "missing.png")}
 	missingKey, _, _ := imageAppearanceCacheKey(missingSrc, nil, 256, 256, false, nil)
-	storeNotExist := newStore(&mockAbsoluteImageResolver{
+	storeNotExist := newResolverTestStore(&mockAbsoluteImageResolver{
 		resolveFn: func(context.Context, common.WoxImage) (common.WoxImage, error) {
 			return common.WoxImage{}, os.ErrNotExist
 		},
@@ -1137,7 +1200,7 @@ func TestAbsoluteImageMaterializesViaResolveImageOnNotExist(t *testing.T) {
 	transientPath := filepath.Join(t.TempDir(), "retry.png")
 	transientSrc := woxImage{ImageType: "absolute", ImageData: transientPath}
 	transientKey, _, _ := imageAppearanceCacheKey(transientSrc, nil, 256, 256, false, nil)
-	storeRetry := newStore(&mockAbsoluteImageResolver{
+	storeRetry := newResolverTestStore(&mockAbsoluteImageResolver{
 		resolveFn: func(_ context.Context, source common.WoxImage) (common.WoxImage, error) {
 			attempts++
 			if attempts == 1 {

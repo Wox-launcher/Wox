@@ -6,12 +6,15 @@ import (
 	"errors"
 	"image"
 	"image/png"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"wox/common"
+	"wox/internal/rpc"
+	"wox/ui/settingsrpc"
 	"wox/util"
 )
 
@@ -47,6 +50,52 @@ func TestResolveImagePreservesRemoteSVGAcrossSizes(t *testing.T) {
 		if size == 32 {
 			server.Close()
 		}
+	}
+}
+
+// Both thumbnail and enlarged previews must receive the same original file across Settings RPC.
+func TestSettingsResolveImageReturnsOriginalRasterPath(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv(util.TestWoxDataDirEnv, root)
+	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))
+	if err := util.GetLocation().Init(); err != nil {
+		t.Fatal(err)
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, image.NewNRGBA(image.Rect(0, 0, 320, 180))); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(original.Bytes())
+	}))
+	defer server.Close()
+	left, right := net.Pipe()
+	parent, child := rpc.New(left), rpc.New(right)
+	t.Cleanup(parent.Close)
+	t.Cleanup(child.Close)
+	settingsrpc.ServeCore(parent, NewCoreServices())
+	client := settingsrpc.NewClient(child)
+	go parent.Serve()
+	go child.Serve()
+
+	var path string
+	for _, size := range []int{32, 128, 0} {
+		got, err := client.ResolveImage(t.Context(), "primary", common.NewWoxImageUrl(server.URL+"/preview.png"), size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.ImageType != common.WoxImageTypeAbsolutePath || !filepath.IsAbs(got.ImageData) {
+			t.Fatalf("size %d returned %q instead of a cache path", size, got.ImageType)
+		}
+		if path != "" && got.ImageData != path {
+			t.Fatal("image size changed the cached source")
+		}
+		path = got.ImageData
+		if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, original.Bytes()) {
+			t.Fatalf("size %d lost original image: %v", size, err)
+		}
+		server.Close()
 	}
 }
 

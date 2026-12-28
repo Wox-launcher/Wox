@@ -1,8 +1,11 @@
 package imageoverlay
 
 import (
+	"context"
 	"image"
 	"image/color"
+	"image/png"
+	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -216,10 +219,39 @@ func TestFitImageOverlaySizeToScreenCapsToPointerDisplay(t *testing.T) {
 	}
 }
 
+// Enlarging a remote screenshot should decode the full cached file in the overlay owner.
+func TestOverlayUsesRemoteCacheOwner(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "*.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(file, image.NewRGBA(image.Rect(0, 0, 300, 100))); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source := common.NewWoxImageUrl("https://example.invalid/full.png")
+	opts := Options{Image: source, ResolveURL: func(_ context.Context, img common.WoxImage) (common.WoxImage, error) {
+		if img.ImageData != source.ImageData {
+			t.Fatal("wrong preview URL")
+		}
+		return common.NewWoxImageAbsolutePath(file.Name()), nil
+	}}
+	prepared, width, height, err := prepareImageOverlay(t.Context(), opts)
+	if err != nil || prepared.filePath != file.Name() || width != 300 || height != 100 {
+		t.Fatalf("prepared overlay: %+v %vx%v %v", prepared, width, height, err)
+	}
+	pixels, err := decodeOverlayImage(prepared)
+	if err != nil || pixels.Bounds() != image.Rect(0, 0, 300, 100) {
+		t.Fatalf("full size decode failed: %v", err)
+	}
+}
+
 // An overlay can move displays, resize or switch appearance without reloading the document.
 func TestPrepareSVGOverlayIsScalable(t *testing.T) {
 	source := common.NewWoxImageSvg(`<svg viewBox="0 0 20 10"><rect width="20" height="10" fill="var(--wox-theme-icon-color)"/></svg>`)
-	prepared, width, height, err := prepareImageOverlay(t.Context(), source)
+	prepared, width, height, err := prepareImageOverlay(t.Context(), Options{Image: source})
 	if err != nil || width != 20 || height != 10 || prepared.vector == nil || prepared.image != nil {
 		t.Fatalf("bad vector overlay: %+v %v", prepared, err)
 	}

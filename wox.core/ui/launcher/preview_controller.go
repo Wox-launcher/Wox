@@ -12,9 +12,9 @@ import (
 	"wox/util"
 )
 
-// previewImageServices opens a preview picture in core's full-size image overlay.
+// previewImageServices obtains a local source for the window-owned preview.
 type previewImageServices interface {
-	ShowPreviewImage(ctx context.Context, sessionID string, image common.WoxImage) error
+	ResolveImage(ctx context.Context, sessionID string, image common.WoxImage, size int) (common.WoxImage, error)
 }
 
 // previewController coordinates preview resources for the currently published selection

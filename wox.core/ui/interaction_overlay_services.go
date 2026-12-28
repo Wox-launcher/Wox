@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
 	"os"
 	"strings"
 
@@ -15,8 +14,6 @@ import (
 	"wox/plugin"
 	"wox/ui/contract"
 	"wox/util/emojiimage"
-	"wox/util/overlay"
-	"wox/util/overlay/imageoverlay"
 	"wox/util/tooltip"
 	"wox/util/websiteicon"
 
@@ -84,11 +81,15 @@ func (s *CoreServices) LoadLazyResultImage(ctx context.Context, sessionID string
 	return plugin.GetPluginManager().LoadLazyResultIcon(uiServiceContext(ctx, sessionID), token)
 }
 
-// ResolveImage supplies local files or sized raster payloads to the UI decoder.
+// ResolveImage keeps downloads and cache writes in Core. The requesting window
+// decodes URL images locally so its temporary pixel buffers die with the helper.
 func (s *CoreServices) ResolveImage(ctx context.Context, sessionID string, source common.WoxImage, size int) (common.WoxImage, error) {
 	ctx = uiServiceContext(ctx, sessionID)
 	if source.IsEmpty() {
 		return common.WoxImage{}, errors.New("image is empty")
+	}
+	if source.ImageType == common.WoxImageTypeUrl {
+		return source.MaterializeURLImage(ctx)
 	}
 	if size <= 0 {
 		size = 128
@@ -111,26 +112,11 @@ func (s *CoreServices) ResolveImage(ctx context.Context, sessionID string, sourc
 		}
 		return common.WoxImage{ImageType: common.WoxImageTypeAbsolutePath, ImageData: materializedPath}, nil
 	}
-	if source.ImageType != common.WoxImageTypeUrl && source.ImageType != common.WoxImageTypeEmoji {
+	if source.ImageType != common.WoxImageTypeEmoji {
 		return common.WoxImage{}, fmt.Errorf("image type %s does not require core resolution", source.ImageType)
 	}
-	if source.ImageType == common.WoxImageTypeUrl {
-		cached, err := source.MaterializeURLImage(ctx)
-		if err != nil {
-			return common.WoxImage{}, err
-		}
-		// Preserve scalable artwork and animation until the UI knows the output dimensions.
-		if cached.IsSVG() || cached.IsAnimatedGif() {
-			return cached, nil
-		}
-		source = cached
-	}
-	var decoded image.Image
-	var err error
-	if source.ImageType == common.WoxImageTypeEmoji {
-		// Flutter renders emoji with the platform color font. Reuse that font here so glyph coverage and visual metrics match without a network fetch.
-		decoded, err = emojiimage.Render(source.ImageData, size)
-	}
+	// Prefer the platform color font before trying the remote emoji fallback.
+	decoded, err := emojiimage.Render(source.ImageData, size)
 	if decoded == nil {
 		decoded, err = source.ToImageWithContext(ctx)
 	}
@@ -149,16 +135,6 @@ func (s *CoreServices) ResultPreview(ctx context.Context, sessionID string, quer
 		return plugin.WoxPreview{}, errors.New("sessionId, queryId and id are required")
 	}
 	return plugin.GetPluginManager().GetResultPreview(uiServiceContext(ctx, sessionID), querySessionID, queryID, resultID)
-}
-
-// ShowPreviewImage opens one full-size image in the native overlay.
-func (s *CoreServices) ShowPreviewImage(ctx context.Context, sessionID string, image common.WoxImage) error {
-	if image.IsEmpty() {
-		return errors.New("preview image is empty")
-	}
-	return imageoverlay.Show(uiServiceContext(ctx, sessionID), imageoverlay.Options{
-		Image: image, FitToScreen: true, Topmost: true, Movable: true, CloseOnEscape: true, Anchor: overlay.AnchorCenter,
-	})
 }
 
 // CompactChat asks the chat owner to summarize the saved history without sending the composer draft.

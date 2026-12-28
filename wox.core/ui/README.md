@@ -303,6 +303,8 @@ The RPC process layer launches children through `internal/selfexec`, passes a pr
 
 The parent owns database access, plugins, global hotkey recording and the automation listener. Each child owns its native window, controllers and renderer. The guide asks the parent to run example searches and return to the launcher on completion. The parent reports tutorial hotkey attempts and acknowledges a successful calculation without sending result rows. On macOS, large wallpaper previews use ImageIO thumbnails to avoid decoding the entire desktop image when possible.
 
+Core downloads URL images and returns the original cache file path over Settings RPC. The requesting window's process decodes and resizes the image at the requested physical pixel size. Settings also owns the full-size image overlay, so closing Settings releases its preview windows, pixels and temporary buffers together. Native file icons and emoji still use the Core size hint.
+
 After saving and closing the guide, the helper gives up its management slot before the parent shows the launcher. Finish plays a click-through confetti animation in the guide process and exits when the animation closes. Skip exits immediately. The parent continues to supervise the outgoing process while a new Settings or onboarding window can open independently.
 
 The guide starts loading recommended plugin cards as soon as the welcome window appears. Core returns only the requested IDs, using installed metadata and the platform-filtered store cache. The guide requests icons at the active display scale on the next frame. Store updates and language changes refresh cards in place. An explicit visit with no cards can retry a missing catalog over the network.

@@ -25,6 +25,8 @@ import (
 	"wox/ui/woxview"
 	"wox/util"
 	"wox/util/diagnostic"
+	"wox/util/overlay"
+	"wox/util/overlay/imageoverlay"
 )
 
 // buildPreview resolves controller-owned preview state into a pure preview view.
@@ -751,9 +753,17 @@ func previewImageOverlayAllowed(show showAppParams) bool {
 
 func (a *previewController) openPreviewImageOverlay(image woxImage) {
 	util.Go(a.lifecycleCtx, "open preview image overlay", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(a.lifecycleCtx, 10*time.Second)
 		defer cancel()
-		if err := a.services.ShowPreviewImage(ctx, a.sessionID, common.WoxImage{ImageType: image.ImageType, ImageData: image.ImageData}); err != nil {
+		// Keep full-size previews in the process that owns the originating window.
+		err := imageoverlay.Show(util.WithSessionContext(ctx, a.sessionID), imageoverlay.Options{
+			Image:       common.WoxImage{ImageType: image.ImageType, ImageData: image.ImageData},
+			FitToScreen: true, Topmost: true, Movable: true, CloseOnEscape: true, Anchor: overlay.AnchorCenter,
+			ResolveURL: func(ctx context.Context, source common.WoxImage) (common.WoxImage, error) {
+				return a.services.ResolveImage(ctx, a.sessionID, source, 0)
+			},
+		})
+		if err != nil {
 			util.GetLogger().Warn(a.lifecycleCtx, "open preview image overlay failed: "+diagnostic.ErrorKind(err))
 		}
 	})

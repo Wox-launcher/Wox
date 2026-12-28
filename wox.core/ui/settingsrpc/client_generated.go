@@ -491,10 +491,6 @@ func (c *Client) SettingViewChanged(ctx context.Context, a1 string, a2 bool) (er
 	err = c.call(ctx, "SettingViewChanged", []any{a1, a2}, []any{})
 	return
 }
-func (c *Client) ShowPreviewImage(ctx context.Context, a1 string, a2 common.WoxImage) (err error) {
-	err = c.call(ctx, "ShowPreviewImage", []any{a1, a2}, []any{})
-	return
-}
 func (c *Client) ShowTooltip(ctx context.Context, a1 string, a2 contract.TooltipOptions) (err error) {
 	err = c.call(ctx, "ShowTooltip", []any{a1, a2}, []any{})
 	return
