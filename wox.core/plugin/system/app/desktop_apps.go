@@ -78,7 +78,7 @@ func (a *ApplicationPlugin) SettingsApps() []plugin.DesktopApp {
 }
 
 // desktopLaunchTarget returns the executable and arguments used for a default open.
-// The launch key is the JSON form of the shell request written while indexing.
+// Only strict Shell keys contain a launch request. Display-only keys carry no arguments.
 func desktopLaunchTarget(info appInfo) (executable, args string, ok bool) {
 	if file, params, found := launchKeyTarget(info.launchKey); found {
 		return file, params, true

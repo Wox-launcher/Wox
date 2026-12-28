@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -345,58 +344,21 @@ func (a *WindowsRetriever) parseExe(ctx context.Context, appPath string) (appInf
 	}, nil
 }
 
-// readURLShortcut reads the URL and IconFile fields of a .url (Internet Shortcut) file.
-// Keys match case-insensitively with surrounding spaces ignored, values are trimmed,
-// and the last occurrence of a key wins, matching how the file is launched. It is
-// shared by indexing and duplicate detection so both agree on the effective target.
-func readURLShortcut(appPath string) (targetURL, iconFile string, err error) {
-	f, openErr := os.Open(appPath)
-	if openErr != nil {
-		return "", "", openErr
-	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
-	urlFound := false
-	for scanner.Scan() {
-		key, value, found := strings.Cut(strings.TrimSpace(scanner.Text()), "=")
-		if !found {
-			continue
-		}
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "url":
-			// Windows returns the first URL= value (IUniformResourceLocator::GetURL),
-			// so later duplicates in the same file do not change the effective target.
-			if !urlFound {
-				urlFound = true
-				targetURL = strings.TrimSpace(value)
-			}
-		case "iconfile":
-			iconFile = strings.TrimSpace(value)
-		}
-	}
-	if scanErr := scanner.Err(); scanErr != nil {
-		return "", "", scanErr
-	}
-	return targetURL, iconFile, nil
-}
-
 // parseUrlShortcut parses a .url (Internet Shortcut) file, commonly created by Steam for game shortcuts.
 // The .url file is an INI-format text file containing fields like URL, IconFile, and IconIndex.
 func (a *WindowsRetriever) parseUrlShortcut(ctx context.Context, appPath string) (appInfo, error) {
-	targetURL, iconFile, readErr := readURLShortcut(appPath)
+	shortcut, readErr := readURLShortcut(appPath)
 	if readErr != nil {
 		return appInfo{}, fmt.Errorf("failed to read url shortcut %s: %w", appPath, readErr)
 	}
-	if targetURL == "" {
+	if !shortcut.hasURL {
 		return appInfo{}, fmt.Errorf("url shortcut %s has no URL field", appPath)
 	}
 
 	// Resolve icon: prefer IconFile from the .url, fall back to file association icon
 	icon := appIcon
 	iconSourcePath := appPath
-	if iconFile != "" {
+	if iconFile := shortcut.iconFile; iconFile != "" {
 		if iconPath, iconErr := fileicon.GetFileIconByPath(ctx, iconFile); iconErr != nil {
 			util.GetLogger().Debug(ctx, fmt.Sprintf("Failed to get icon from IconFile %s: %s", diagnostic.PathKind(iconFile), diagnostic.ErrorKind(iconErr)))
 		} else {

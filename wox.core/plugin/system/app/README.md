@@ -20,6 +20,8 @@ Apps prepare list icons in the plugin's image cache during indexing, allowing qu
 
 Windows shortcut validation returns a specific rejection reason. Explicit launch attempts log that reason at debug level before falling back to Open; background indexing and deduplication do not log rejected shortcuts. Wire-format constants live in `util/shell/shortcut_format_windows.go`, and the default-activation and explicit-executable policies retain separate metadata allowlists.
 
+Windows search keeps every source in the index and merges aliases only in the result snapshot. Strict Shell launch keys take precedence. When the Shell reader rejects a link, only byte-identical copies up to 1 MiB with the same resolved absolute target share a key. Internet shortcuts need exactly one URL in a single `[InternetShortcut]` section. Ambiguous files stay separate, and opening a result still uses the selected shortcut path.
+
 Parameter references:
 
 - [Firefox command line](https://firefox-source-docs.mozilla.org/browser/CommandLineParameters.html)
