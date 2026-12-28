@@ -159,23 +159,60 @@ func Test007SettingPluginCommandHotkey(t *testing.T) {
 		}
 		hideLauncher(t, ctx, client)
 		smoke.OpenInstalledPluginSettings(t, ctx, client, fixtureID)
-		var edit string
-		if _, err := client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
-			for _, n := range s.Tree.Nodes {
-				if strings.HasPrefix(n.AutomationID, "plugin-commands-hotkey-") && !strings.HasSuffix(n.AutomationID, "-add") {
-					edit = n.AutomationID
-					return true
-				}
-			}
-			return false
-		}); err != nil {
-			t.Fatalf("find command shortcut: %v", err)
-		}
-		if _, err := client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
+		// Check the header first, before scrolling can move it offscreen.
+		snapshot, err := client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
 			header, found := automationdriver.Find(s, "plugin-commands-header-2")
 			return found && strings.Contains(header.Description, " → ")
-		}); err != nil {
+		})
+		if err != nil {
 			t.Fatalf("missing command hotkey column hint: %v", err)
+		}
+		findCommandShortcut := func(s woxwidget.AutomationSnapshot) (string, bool) {
+			for _, n := range s.Tree.Nodes {
+				if strings.HasPrefix(n.AutomationID, "plugin-commands-hotkey-") && !strings.HasSuffix(n.AutomationID, "-add") {
+					return n.AutomationID, true
+				}
+			}
+			return "", false
+		}
+		var edit string
+		// Expanded plugin tables virtualize offscreen rows via LazyList; scroll in steps until the bound command row materializes.
+		for range 20 {
+			if id, ok := findCommandShortcut(snapshot); ok {
+				edit = id
+				break
+			}
+			rows, found := automationdriver.Find(snapshot, "plugin-commands-data-rows")
+			window, winFound := automationdriver.Find(snapshot, "settings.window")
+			if !found || !winFound {
+				t.Fatalf("find command shortcut: missing plugin-commands table or settings window")
+			}
+			var start, end, total int
+			if n, scanErr := fmt.Sscanf(rows.Value, "%d-%d/%d", &start, &end, &total); scanErr != nil || n != 3 {
+				t.Fatalf("find command shortcut: invalid plugin-commands range %q", rows.Value)
+			}
+			if end >= total {
+				t.Fatalf("find command shortcut: reached end of plugin-commands (%s) without finding bound hotkey", rows.Value)
+			}
+			prevValue, prevY := rows.Value, rows.Bounds.Y
+			center := woxui.Point{X: rows.Bounds.X + rows.Bounds.Width/2, Y: window.Bounds.Y + window.Bounds.Height/2}
+			step := max(float32(120), window.Bounds.Height*0.4)
+			if err := client.Pointer(ctx, woxui.PointerEvent{Kind: woxui.PointerScroll, Position: center, Scroll: woxui.Point{Y: -step}}); err != nil {
+				t.Fatalf("scroll plugin-commands table: %v", err)
+			}
+			snapshot, err = client.WaitFor(ctx, func(s woxwidget.AutomationSnapshot) bool {
+				if _, ok := findCommandShortcut(s); ok {
+					return true
+				}
+				r, ok := automationdriver.Find(s, "plugin-commands-data-rows")
+				return ok && (r.Value != prevValue || r.Bounds.Y != prevY)
+			})
+			if err != nil {
+				t.Fatalf("find command shortcut after scroll: %v", err)
+			}
+		}
+		if edit == "" {
+			t.Fatalf("find command shortcut: bound hotkey not found after scrolling")
 		}
 		if err := client.Perform(ctx, edit, woxui.AccessibilityActionActivate, ""); err != nil {
 			t.Fatal(err)

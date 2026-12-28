@@ -102,9 +102,15 @@ func addQueryHotkey(t *testing.T, ctx context.Context, client *automationdriver.
 	}); err != nil {
 		t.Fatalf("wait for query hotkey editor: %v", err)
 	}
+	logPath := queryHotkeyLogPath(t)
+	logOffset := queryHotkeyLogSize(t, logPath)
 	if err := client.Perform(ctx, "form-table-row-field-1", woxui.AccessibilityActionActivate, ""); err != nil {
 		t.Fatalf("start query hotkey recording: %v", err)
 	}
+	// Recording starts asynchronously; keys sent before the recorder is ready are dropped.
+	smoke.WaitForFile(t, ctx, logPath, func(data []byte) bool {
+		return int64(len(data)) >= logOffset && strings.Contains(string(data[logOffset:]), "hotkey UI capability: current=true")
+	})
 	if err := smoke.SendNativeKeyChord("ctrl", "alt", "f12"); err != nil {
 		t.Fatalf("record query hotkey: %v", err)
 	}
