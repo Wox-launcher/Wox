@@ -4,9 +4,151 @@ package window
 
 import (
 	"testing"
+	"time"
 
 	"github.com/lxn/win"
 )
+
+// A detached queue can keep its local active HWND even after the desktop
+// foreground changes. The launcher must receive one ordinary blur in that case.
+func TestWindowsAttachedForegroundRecoversMissedBlur(t *testing.T) {
+	const self, external = win.HWND(0x1001), win.HWND(0x2001)
+	var events []FocusEvent
+	w := &platformWindow{
+		hwnd:    self,
+		options: WindowOptions{OnFocus: func(e FocusEvent) { events = append(events, e) }},
+		focus: focusRuntime{
+			epoch: 3, visible: true, active: true, activationConfirmed: true,
+			foregroundHook: 1, previousForeground: external, restorePreviousOnHide: true,
+		},
+	}
+
+	w.checkAttachedForeground(3, external, external, self)
+	w.checkAttachedForeground(3, external, external, self)
+	w.handleBlur(external)
+	if len(events) != 1 || events[0].Epoch != 3 || events[0].Active {
+		t.Fatalf("expected one blur for the attached show, got %+v", events)
+	}
+	if w.focus.active || w.focus.restorePreviousOnHide || w.focus.previousForeground != 0 {
+		t.Fatalf("missed blur left focus or restore state behind: %+v", w.focus)
+	}
+}
+
+// A queued foreground check can outlive its show or race native focus handling.
+func TestWindowsAttachedForegroundRejectsStaleOrProtectedChanges(t *testing.T) {
+	const self, external = win.HWND(0x1001), win.HWND(0x2001)
+	for _, tc := range []struct {
+		name                            string
+		setup                           func(*platformWindow)
+		event, foreground, threadActive win.HWND
+	}{
+		{"direct activation", func(w *platformWindow) { w.focus.foregroundHook = 0 }, external, external, self},
+		{"next show", func(w *platformWindow) { w.focus.epoch++ }, external, external, self},
+		{"hidden", func(w *platformWindow) { w.focus.visible = false }, external, external, self},
+		{"unconfirmed", func(w *platformWindow) { w.focus.activationConfirmed = false }, external, external, self},
+		{"guard", func(w *platformWindow) { w.focus.blurGuardUntil = time.Now().Add(time.Second) }, external, external, self},
+		{"dialog", func(w *platformWindow) { w.nativeDialogActive = true }, external, external, self},
+		{"file drag", func(w *platformWindow) { w.fileDragActive = true }, external, external, self},
+		{"focus returned", nil, external, self, self},
+		{"foreground changed again", nil, external, 0x3001, self},
+		{"no foreground", nil, 0, 0, self},
+		{"own window", nil, self, self, self},
+		{"thread already deactivated", nil, external, external, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &platformWindow{
+				hwnd:  self,
+				focus: focusRuntime{epoch: 3, visible: true, active: true, activationConfirmed: true, foregroundHook: 1},
+			}
+			if tc.setup != nil {
+				tc.setup(w)
+			}
+			w.checkAttachedForeground(3, tc.event, tc.foreground, tc.threadActive)
+			if w.focus.blurGuardTimer != nil {
+				w.focus.blurGuardTimer.Stop()
+			}
+			if !w.focus.active {
+				t.Fatal("unexpected blur from foreground check")
+			}
+		})
+	}
+}
+
+// A single click can deliver several native messages, some without a target.
+func TestWindowsGuardedBlurRechecksForegroundOnce(t *testing.T) {
+	const self, external = win.HWND(0x1001), win.HWND(0x2001)
+	var events []FocusEvent
+	w := &platformWindow{
+		hwnd:    self,
+		options: WindowOptions{OnFocus: func(e FocusEvent) { events = append(events, e) }},
+		focus: focusRuntime{
+			epoch: 3, visible: true, active: true, activationConfirmed: true,
+			blurGuardUntil: time.Now().Add(time.Minute), restorePreviousOnHide: true,
+		},
+	}
+	t.Cleanup(w.stopBlurChecks)
+	w.handleBlur(0)
+	timer := w.focus.blurGuardTimer
+	w.handleBlur(external)
+	w.handleBlur(0)
+	if timer == nil || timer != w.focus.blurGuardTimer || !w.focus.active || len(events) != 0 {
+		t.Fatal("expected one pending check and no blur during the guard")
+	}
+
+	// Deliver the timer command deterministically without waiting on Win32.
+	timer.Stop()
+	w.focus.blurGuardUntil = time.Time{}
+	w.checkGuardedBlur(2, external)
+	if w.focus.blurGuardTimer != timer || !w.focus.active {
+		t.Fatal("a previous show consumed the current check")
+	}
+	w.checkGuardedBlur(3, external)
+	w.checkGuardedBlur(3, external)
+	if len(events) != 1 || events[0].Epoch != 3 || events[0].Active || w.focus.restorePreviousOnHide || w.focus.blurGuardTimer != nil {
+		t.Fatalf("expected one ordinary blur after the guard, got %+v, focus %+v", events, w.focus)
+	}
+}
+
+// A queued check must respect focus and window state at delivery time.
+func TestWindowsGuardedBlurRejectsTransientLoss(t *testing.T) {
+	const self, external = win.HWND(0x1001), win.HWND(0x2001)
+	for _, tc := range []struct {
+		name       string
+		foreground win.HWND
+		setup      func(*platformWindow)
+	}{
+		{"focus returned", self, nil},
+		{"no foreground", 0, nil},
+		{"dialog", external, func(w *platformWindow) { w.nativeDialogActive = true }},
+		{"file drag", external, func(w *platformWindow) { w.fileDragActive = true }},
+		{"hidden", external, func(w *platformWindow) { w.focus.visible = false }},
+		{"cancelled", external, func(w *platformWindow) { w.stopBlurChecks() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &platformWindow{
+				hwnd: self,
+				focus: focusRuntime{
+					epoch: 3, visible: true, active: true, activationConfirmed: true,
+					blurGuardUntil: time.Now().Add(time.Minute),
+				},
+			}
+			t.Cleanup(w.stopBlurChecks)
+			w.handleBlur(0)
+			if w.focus.blurGuardTimer == nil {
+				t.Fatal("missing guard check")
+			}
+			w.focus.blurGuardTimer.Stop()
+			w.focus.blurGuardUntil = time.Time{}
+			if tc.setup != nil {
+				tc.setup(w)
+			}
+			w.checkGuardedBlur(3, tc.foreground)
+			if !w.focus.active || w.focus.blurGuardTimer != nil {
+				t.Fatalf("unexpected focus state after transient blur: %+v", w.focus)
+			}
+		})
+	}
+}
 
 func TestWindowsTopmostShowFlagsKeepNonactivatingTooltipsPassive(t *testing.T) {
 	activating := windowsTopmostShowFlags(false)

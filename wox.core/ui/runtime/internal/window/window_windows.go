@@ -178,6 +178,8 @@ const (
 	windowCommandClearRendererCache
 	windowCommandReleaseIdleResources
 	windowCommandRestoreForeground
+	windowCommandCheckForeground
+	windowCommandCheckGuardedBlur
 	windowCommandConfirmActivation
 	windowCommandClose
 )
@@ -208,7 +210,7 @@ type windowCommand struct {
 	nativeFileBounds            Rect
 	nativeFileCornerRadius      float32
 	nativeFilePreviewGeneration uint64
-	restoreForeground           win.HWND
+	foreground                  win.HWND
 	reply                       chan windowCommandResult
 }
 
@@ -226,6 +228,8 @@ type focusRuntime struct {
 	active                bool
 	activationConfirmed   bool
 	blurGuardUntil        time.Time
+	blurGuardTimer        *time.Timer
+	foregroundHook        win.HWINEVENTHOOK
 	previousForeground    win.HWND
 	restorePreviousOnHide bool
 }
@@ -2367,7 +2371,7 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 		}
 		return windowCommandResult{err: w.renderer.clearImageCache()}
 	case windowCommandRestoreForeground:
-		if w.focus.visible || !isRestorableForegroundWindow(command.restoreForeground) {
+		if w.focus.visible || !isRestorableForegroundWindow(command.foreground) {
 			return windowCommandResult{}
 		}
 		foreground := win.GetForegroundWindow()
@@ -2376,10 +2380,16 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 		if foreground != 0 && !w.isWithinFocusDomain(foreground) {
 			return windowCommandResult{}
 		}
-		if normalizeRootWindow(foreground) == normalizeRootWindow(command.restoreForeground) {
+		if normalizeRootWindow(foreground) == normalizeRootWindow(command.foreground) {
 			return windowCommandResult{}
 		}
-		activateWindow(command.restoreForeground)
+		w.activateWindow(command.foreground)
+		return windowCommandResult{}
+	case windowCommandCheckForeground:
+		w.checkAttachedForeground(command.epoch, command.foreground, win.GetForegroundWindow(), win.GetActiveWindow())
+		return windowCommandResult{}
+	case windowCommandCheckGuardedBlur:
+		w.checkGuardedBlur(command.epoch, win.GetForegroundWindow())
 		return windowCommandResult{}
 	case windowCommandConfirmActivation:
 		w.confirmActivation()
@@ -2576,6 +2586,7 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		// Starting a new focus epoch is not a real focus loss.
 		w.focus.active = false
 	}
+	w.stopBlurChecks()
 	w.focus.epoch++
 	w.mu.Lock()
 	w.focus.visible = true
@@ -2614,7 +2625,7 @@ func (w *platformWindow) showNative() (FocusEpoch, error) {
 		win.ShowWindow(w.hwnd, win.SW_SHOWNOACTIVATE)
 	} else {
 		win.ShowWindow(w.hwnd, showCommand)
-		if activateWindow(w.hwnd) {
+		if w.activateWindow(w.hwnd) {
 			w.confirmActivation()
 		}
 	}
@@ -2673,6 +2684,7 @@ func (w *platformWindow) hideNative() {
 		return
 	}
 
+	w.stopBlurChecks()
 	shouldRestore := w.focus.restorePreviousOnHide && w.isWithinFocusDomain(win.GetForegroundWindow())
 	previous := w.focus.previousForeground
 	w.stopForegroundRestoreTimers()
@@ -2691,7 +2703,7 @@ func (w *platformWindow) hideNative() {
 	w.scheduleRendererTrim()
 
 	if shouldRestore && isRestorableForegroundWindow(previous) {
-		activateWindow(previous)
+		w.activateWindow(previous)
 		w.scheduleForegroundRestore(previous)
 	}
 }
@@ -2759,9 +2771,65 @@ func (w *platformWindow) scheduleForegroundRestore(hwnd win.HWND) {
 	delays := [...]time.Duration{windowsForegroundRestoreDelay1, windowsForegroundRestoreDelay2}
 	for index, delay := range delays {
 		w.foregroundRestoreTimers[index] = time.AfterFunc(delay, func() {
-			_ = w.call(windowCommand{kind: windowCommandRestoreForeground, restoreForeground: hwnd})
+			_ = w.call(windowCommand{kind: windowCommandRestoreForeground, foreground: hwnd})
 		})
 	}
+}
+
+// Detaching input queues can leave the UI thread active without a subsequent
+// WM_ACTIVATE or WM_KILLFOCUS. Watch only the show that needed the attachment.
+func (w *platformWindow) watchAttachedForeground() {
+	hook, err := win.SetWinEventHook(win.EVENT_SYSTEM_FOREGROUND, win.EVENT_SYSTEM_FOREGROUND, 0, onWindowsForegroundEvent, 0, 0, win.WINEVENT_OUTOFCONTEXT)
+	if err != nil {
+		util.GetLogger().Warn(context.Background(), fmt.Sprintf("windows focus: cannot watch foreground changes: %v", err))
+		return
+	}
+	w.focus.foregroundHook = hook
+}
+
+// Each show owns its foreground hook and any deferred native blur.
+func (w *platformWindow) stopBlurChecks() {
+	if w.focus.blurGuardTimer != nil {
+		w.focus.blurGuardTimer.Stop()
+		w.focus.blurGuardTimer = nil
+	}
+	if w.focus.foregroundHook != 0 {
+		win.UnhookWinEvent(w.focus.foregroundHook)
+		w.focus.foregroundHook = 0
+	}
+}
+
+// An out-of-context hook runs on our UI thread. Let ordinary focus messages and
+// the show guard settle before checking whether Windows missed the deactivation.
+func onWindowsForegroundEvent(hook win.HWINEVENTHOOK, _ uint32, hwnd win.HWND, _, _ int32, _, _ uint32) uintptr {
+	if hwnd == 0 {
+		return 0
+	}
+	nativeWindows.Range(func(_, value any) bool {
+		w := value.(*platformWindow)
+		if w.focus.foregroundHook != hook {
+			return true
+		}
+		if w.focus.active && !w.isWithinFocusDomain(hwnd) && !w.nativeDialogActive && !w.fileDragActive {
+			epoch := w.focus.epoch
+			time.AfterFunc(time.Until(w.focus.blurGuardUntil), func() {
+				_ = w.call(windowCommand{kind: windowCommandCheckForeground, epoch: epoch, foreground: hwnd})
+			})
+		}
+		return false
+	})
+	return 0
+}
+
+// Ignore delayed events after a re-show, a focus return, or a normal deactivation.
+func (w *platformWindow) checkAttachedForeground(epoch FocusEpoch, event, foreground, threadActive win.HWND) {
+	if w.focus.foregroundHook == 0 || w.focus.epoch != epoch || !w.focus.active {
+		return
+	}
+	if foreground == 0 || event != foreground || !w.isWithinFocusDomain(threadActive) {
+		return
+	}
+	w.handleBlur(foreground)
 }
 
 // confirmActivation only accepts focus after Windows reports this focus domain as foreground.
@@ -2773,14 +2841,35 @@ func (w *platformWindow) confirmActivation() {
 	w.setActive(true)
 }
 
-// handleBlur ignores internal native surfaces, Wox-owned file pickers,
-// nonactivating overlays such as tooltips, and transient messages from the
-// current show transaction.
+// The original target may be unknown or focus may have returned during the guard.
+// Use the current foreground and leave a newer show's timer untouched.
+func (w *platformWindow) checkGuardedBlur(epoch FocusEpoch, foreground win.HWND) {
+	if w.focus.epoch != epoch || w.focus.blurGuardTimer == nil {
+		return
+	}
+	w.focus.blurGuardTimer = nil
+	if w.focus.active && foreground != 0 {
+		w.handleBlur(foreground)
+	}
+}
+
+// handleBlur filters internal focus transfers and transient activation changes.
 func (w *platformWindow) handleBlur(nextWindow win.HWND) {
 	if !w.focus.visible || w.nativeDialogActive || w.fileDragActive || w.isWithinFocusDomain(nextWindow) || isNonactivatingNativeWindow(nextWindow) {
 		return
 	}
-	if !w.focus.activationConfirmed || time.Now().Before(w.focus.blurGuardUntil) {
+	if !w.focus.activationConfirmed {
+		return
+	}
+	if time.Now().Before(w.focus.blurGuardUntil) {
+		// Windows can send several deactivation messages for one click and
+		// none after the guard expires. Recheck once on the UI thread.
+		if w.focus.active && w.focus.blurGuardTimer == nil {
+			epoch := w.focus.epoch
+			w.focus.blurGuardTimer = time.AfterFunc(time.Until(w.focus.blurGuardUntil), func() {
+				_ = w.call(windowCommand{kind: windowCommandCheckGuardedBlur, epoch: epoch})
+			})
+		}
 		return
 	}
 
@@ -2908,7 +2997,7 @@ func isRestorableForegroundWindow(hwnd win.HWND) bool {
 }
 
 // activateWindow mirrors the old Flutter focus handoff with direct, thread-input, and permission fallbacks.
-func activateWindow(hwnd win.HWND) bool {
+func (w *platformWindow) activateWindow(hwnd win.HWND) bool {
 	if hwnd == 0 {
 		return false
 	}
@@ -2924,12 +3013,16 @@ func activateWindow(hwnd win.HWND) bool {
 	// Preserve the owned-window fallback's foreground-to-current attachment order.
 	// The target already belongs to this UI thread after Settings close or a smoke Show.
 	attachment := utilwindow.AttachThreadInput(0, utilwindow.QueuesToCurrentThread)
+	attached := attachment.ForegroundAttached()
 	win.SetForegroundWindow(hwnd)
 	if _, owned := nativeWindows.Load(uintptr(hwnd)); owned {
 		win.SetFocus(hwnd)
 	}
 	win.BringWindowToTop(hwnd)
 	attachment.Close()
+	if attached && hwnd == w.hwnd && w.options.Role == WindowRoleUtility {
+		w.watchAttachedForeground()
+	}
 	if normalizeRootWindow(win.GetForegroundWindow()) == normalizeRootWindow(hwnd) {
 		return true
 	}
@@ -3097,6 +3190,7 @@ func windowsUpdateRect(hwnd win.HWND) (win.RECT, bool) {
 
 // destroyNativeResources releases GPU state before invalidating the HWND-backed command queue.
 func (w *platformWindow) destroyNativeResources() {
+	w.stopBlurChecks()
 	w.stopForegroundRestoreTimers()
 	w.stopRendererCacheClearTimer()
 	if w.rendererIdleTimer != nil {

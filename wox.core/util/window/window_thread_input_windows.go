@@ -27,6 +27,11 @@ func AttachThreadInput(target uintptr, direction ThreadInputDirection) *ThreadIn
 	return &ThreadInputAttachment{native: C.wox_window_attach_thread_input(C.uintptr_t(target), C.WoxWindowThreadInputDirection(direction))}
 }
 
+// ForegroundAttached reports whether Windows actually joined the foreground queue.
+func (attachment *ThreadInputAttachment) ForegroundAttached() bool {
+	return attachment != nil && attachment.native.foreground_attached != 0
+}
+
 // Close detaches successful links once on the same thread that created them.
 func (attachment *ThreadInputAttachment) Close() {
 	if attachment != nil {
