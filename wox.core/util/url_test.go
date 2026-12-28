@@ -18,3 +18,21 @@ func TestIsUrlPreservesRegexpSemantics(t *testing.T) {
 		}
 	}
 }
+
+// TestIsUrlLongTopLevelDomains covers endings longer than five letters.
+func TestIsUrlLongTopLevelDomains(t *testing.T) {
+	for value, want := range map[string]bool{
+		"https://mastodon.social/@wox":    true,
+		"http://example.online:8080":      true,
+		"https://www.nic.photography":     true,
+		"https://intranet.corporate/wiki": true,
+		"mastodon.social":                 true,
+		"example.technology/docs":         true,
+		"report.markdown":                 false,
+		"config.template":                 false,
+	} {
+		if got := IsUrl(value); got != want {
+			t.Errorf("IsUrl(%q) = %v, want %v", value, got, want)
+		}
+	}
+}
