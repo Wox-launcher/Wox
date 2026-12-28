@@ -20,7 +20,8 @@
       "https://gist.github.com/user-attachments/assets/8e6b4029-5da8-4501-9317-89770902f1d8"
     ],
     "DateCreated": "2026-09-22 00:00:00",
-    "DateUpdated": "2026-09-22 00:00:00"
+    "DateUpdated": "2026-09-22 00:00:00",
+    "WoxViewTheme": false
   },
   {
     "Id": "c243084d-25c7-4d36-a063-8be78abb2d0e",
@@ -41,7 +42,8 @@
       "https://gist.github.com/user-attachments/assets/5339f316-ba57-4780-bc4f-751a865286ee"
     ],
     "DateCreated": "2026-09-22 00:00:00",
-    "DateUpdated": "2026-09-22 00:00:00"
+    "DateUpdated": "2026-09-22 00:00:00",
+    "WoxViewTheme": false
   },
   {
     "Id": "5fe10860-36d5-41dc-b5d9-fca8ad89c9f9",
@@ -65,7 +67,8 @@
       "https://gist.github.com/user-attachments/assets/780193ae-da2d-4ddf-a933-ed8703f0a619"
     ],
     "DateCreated": "2026-09-22 00:00:00",
-    "DateUpdated": "2026-10-12 15:08:17"
+    "DateUpdated": "2026-10-12 15:08:17",
+    "WoxViewTheme": false
   },
   {
     "Id": "807b4689-606f-4e92-8eac-35e58c5d4f87",
@@ -116,7 +119,8 @@
         "theme_name": "Knit",
         "theme_description": "Un marco tejido en gris azulado y crema para un espacio de trabajo más tranquilo."
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "42da2201-34e9-41b1-933d-ff6517896c57",
@@ -140,7 +144,8 @@
       "https://gist.github.com/user-attachments/assets/85518183-361d-4310-b677-c7fe44bfea41"
     ],
     "DateCreated": "2026-10-16 23:20:41",
-    "DateUpdated": "2026-11-12 15:03:05"
+    "DateUpdated": "2026-11-12 15:03:05",
+    "WoxViewTheme": false
   },
   {
     "Id": "be0403fc-0fd7-443d-a257-962b769bf771",
@@ -175,7 +180,8 @@
         "theme_name": "墨分五色",
         "theme_description": "宣纸背景，配以五种墨色——焦墨、浓墨、重墨、淡墨和清墨——并以一枚朱砂印章作为点缀。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "8ccbac74-e56d-406e-8030-ed08c1dfd3cc",
@@ -210,7 +216,8 @@
         "theme_name": "黛",
         "theme_description": "深邃的蓝黑色黛底，月白色的文字，矿物淡石青的点缀，以及一道朱砂印章笔触。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "9eb51a7c-0538-40b7-b05c-aedf88af534f",
@@ -241,7 +248,8 @@
         "theme_name": "西方油画",
         "theme_description": "鼠尾草绿、赭金与天青笔触的油画外框，配暖白画布内容区、粉色搜索框、金色工具栏与深焦茶选中。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "25506f7f-e0d9-4bc0-87ad-9e489cb83af6",
@@ -295,7 +303,8 @@
         "theme_name": "8-Bit Night",
         "theme_description": "Un lanzador azul marino de estilo pixel art, con marcos escalonados y detalles en azul hielo, menta y dorado."
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "ba312577-3c55-4557-8d98-f64d9bfbd5e3",
@@ -326,7 +335,8 @@
         "theme_name": "粉色浪漫",
         "theme_description": "梦幻粉色浪漫，玫瑰花瓣与柔光环绕，配粉白内容区、玫瑰工具栏与深玫红选中。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "ecbd0343-616c-4d95-b7d0-1e49a6cbb5d4",
@@ -357,7 +367,8 @@
         "theme_name": "复古终端",
         "theme_description": "复古终端绿配黑：等宽字体、青色链接，阶梯像素边框配 >█ 标签。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "623556b9-b278-4a94-acb9-21cfcef7e0bb",
@@ -388,7 +399,8 @@
         "theme_name": "东京之夜",
         "theme_description": "Tokyo Night 配色的 Wox 移植：深蓝黑底、柔和蓝白文字，蓝灰选中配紫色指示条。非官方移植，与原作者无关。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "b43c062b-9527-4f52-82a0-ce4f96676dd0",
@@ -419,7 +431,8 @@
         "theme_name": "东京之夜浅色",
         "theme_description": "Tokyo Night Light 配色的 Wox 移植：浅灰底、深蓝灰文字，浅灰选中配紫色指示条。非官方移植，与原作者无关。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "d31033d8-a15d-4974-a47d-b7c7b958e0b1",
@@ -448,7 +461,8 @@
       "zh_CN": {
         "theme_description": "炭黑平板框架，左侧为霓虹蓝色，右侧为霓虹红色：白色文本、黄绿色链接与选中状态。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "5da04821-84a1-494c-8391-c31c92eee1e5",
@@ -478,7 +492,8 @@
       "zh_CN": {
         "theme_description": "DualSense 白底：四个彩色按键符号落在蓝线内侧的四个角，细蓝线点缀，选中行黑底白字。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "44ab0514-b088-450e-b4af-5fdd5d62eeb0",
@@ -508,7 +523,8 @@
       "zh_CN": {
         "theme_description": "Xbox Series 风格：黑底、白色正文、Xbox 绿点缀，接近直角的外框配一条绿色顶边。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "61628fbc-8ae7-43cf-8184-56b51d2d79bd",
@@ -540,7 +556,8 @@
         "theme_name": "夜空中最亮的星",
         "theme_description": "深蓝夜色，左上角一颗星形的凸出边框，顶部是天空、底部是大海，操作菜单是一扇金色的门。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "744b34b1-d922-4fef-b473-f831f2c1fe43",
@@ -572,7 +589,8 @@
         "theme_name": "小雨天气",
         "theme_description": "阴雨天空，左上角一颗雨滴状的凸出边框，雨丝与水洼涟漪，选中行是一把暖黄的伞，操作菜单是一扇沾着雨滴的窗。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "a4e6af6c-df08-5981-ada5-83a61cc9f6f0",
@@ -593,7 +611,8 @@
       "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-dark.png"
     ],
     "DateCreated": "2026-12-05 12:39:18",
-    "DateUpdated": "2026-12-05 12:39:18"
+    "DateUpdated": "2026-12-05 12:39:18",
+    "WoxViewTheme": false
   },
   {
     "Id": "6918ad4f-eb88-5cdf-850f-8ccbee1e6751",
@@ -614,7 +633,8 @@
       "https://raw.githubusercontent.com/aroum/wox-theme-gruvbox/main/gruvbox-light.png"
     ],
     "DateCreated": "2026-12-05 12:39:18",
-    "DateUpdated": "2026-12-05 12:39:18"
+    "DateUpdated": "2026-12-05 12:39:18",
+    "WoxViewTheme": false
   },
   {
     "Id": "339257da-2756-4ba2-89c7-e3840479fd99",
@@ -646,7 +666,8 @@
         "theme_name": "立体盒子",
         "theme_description": "整个 Wox 窗口就是一只立在桌面上的等距盒子：深色正面板装全部内容，上面是一块浅色顶面，右边是一块深蓝侧面，下面有一道软阴影。"
       }
-    }
+    },
+    "WoxViewTheme": false
   },
   {
     "Id": "ebdcd554-a3ef-42a7-9892-0bd1c396d212",
@@ -678,6 +699,7 @@
         "theme_name": "外星飞船",
         "theme_description": "深空之夜，星紫：左上角一艘飞碟悬停在窗口上方，下方框沿上落着一团光晕；操作菜单右下角站着一只小外星人。"
       }
-    }
+    },
+    "WoxViewTheme": false
   }
 ]
