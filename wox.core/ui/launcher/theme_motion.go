@@ -286,6 +286,12 @@ func (p *themeMotionPlan) mount(opening, reduced bool, invalidate func(ui.Rect))
 			// A new selection reuses the recorded scene with a fresh start
 			// time. The renderer keeps partially clipped rows on the host.
 			layer.underlay = region == common.ThemeRegionApp || region == common.ThemeRegionQueryBox || region == common.ThemeRegionResultItemActive || region == common.ThemeRegionToolbar
+			// Moving a static window fill can block a toolbar overlay. Only
+			// do it when it can also free an animated selection from host paint.
+			if region == common.ThemeRegionApp && !layer.steady.CanCompose() {
+				row := set.Views["ResultItemActive"]
+				layer.underlay = row != nil && row.WoxView != nil && p.layers[row.WoxView.Background].steady.CanCompose()
+			}
 			local.Underlay = layer.paint
 			if region == common.ThemeRegionResultItemActive {
 				inactive.Underlay = layer.inactivePaint(false)
@@ -494,20 +500,27 @@ func (l *motionLayer) spritePlane() (ui.SpritePlane, bool) {
 }
 
 // Only the outside edges of the window paint order can move independently.
-func (l *motionLayer) translate(now time.Time, props woxview.BuildProps, list *ui.DisplayList, r ui.Rect, radius float32) bool {
+func (l *motionLayer) drawSprites(now time.Time, props woxview.BuildProps, list *ui.DisplayList, r ui.Rect, radius float32, frozen bool) bool {
 	m := l.owner
-	if l.paused || m.reduced || l.opacity == 0 || l.fade != 0 || l.event != nil || !list.SupportsSpritePlane(r) {
+	if l.opacity == 0 || l.event != nil || !list.SupportsSpritePlane(r) || l.fade != 0 && !list.SupportsStationarySprites() {
 		return false
 	}
 	plane, ok := l.spritePlane()
 	if !ok {
 		return false
 	}
-	segment := ui.SpriteTranslation{Plane: plane, Radius: radius, SampledAt: now, Duration: 750 * time.Millisecond}
+	segment := ui.SpriteTranslation{Plane: plane, Radius: radius, SampledAt: now}
+	elapsed := l.elapsed
+	// Paused is the target state. Translation continues until the fade
+	// actually reaches that state, including when it is interrupted.
+	if !frozen {
+		segment.Duration = 750 * time.Millisecond
+		elapsed = now.Sub(l.start)
+	}
 	if plane == ui.SpriteAboveContent {
 		segment.Inset = m.borders.outline
 	}
-	return m.painter.TryTranslate(l.steady, props, list, r, now.Sub(l.start), l.opacity, segment)
+	return m.painter.TrySpritePlane(l.steady, props, list, r, elapsed, l.opacity, segment)
 }
 
 // A blurred toolbar samples its backdrop in the raster plane. The measured
@@ -586,8 +599,9 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 	defer list.PopClipRect()
 	props := m.drawingProps(l, list.RasterScale)
 	if l.steady != nil {
-		frozen := m.reduced || l.paused && l.fade == 0
-		translated := l.translate(now, props, list, r, radius)
+		static := l.steady.StationaryParticles()
+		frozen := m.reduced || static || l.paused && (l.fade == 0 || !l.pausedAt.IsZero())
+		translated := !frozen && l.drawSprites(now, props, list, r, radius, false)
 		if l.translated != translated {
 			l.next = time.Time{}
 			if translated {
@@ -609,8 +623,13 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 				l.pausedAt = now
 			}
 		}
-		if m.reduced {
+		if m.reduced || static {
 			l.elapsed = 0
+		}
+		// Freeze only after the fade has sampled its last frame. The retained
+		// field has no active translation and never arms the renewal timer.
+		if frozen && l.drawSprites(now, props, list, r, radius, true) {
+			return
 		}
 		// A native backdrop advances independently of any event above it.
 		l.composed = false

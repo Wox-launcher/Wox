@@ -39,6 +39,7 @@ type movingSprites struct {
 	atlas   *Image
 	sprites []AtlasSprite
 	fill    Color
+	opacity float32
 }
 
 // Track plane transitions across partial paints. Changing where a field is
@@ -81,13 +82,16 @@ func (d *DisplayList) SupportsSpritePlane(bounds Rect) bool {
 		d.snapshotDepth == 0 && d.paintTransform() == IdentityTransform() && !d.overlayBegun
 }
 
+// Only layer compositors can retain a frozen batch with group opacity.
+func (d *DisplayList) SupportsStationarySprites() bool { return d.layerCompositor }
+
 // Validate before removing the base. Native transforms divide by the source
 // dimensions and a malformed placement would invalidate the entire plane.
 func validSpriteBatch(atlas *Image, sprites []AtlasSprite, motion SpriteTranslation) bool {
 	if atlas == nil || atlas.IsScalable() || atlas.NativeFormat() != 0 || len(atlas.NativePixels()) == 0 || len(sprites) > MaxAtlasSprites {
 		return false
 	}
-	if motion.Duration <= 0 || motion.SampledAt.IsZero() || motion.Radius < 0 || motion.Inset < 0 || (motion.Inset > 0 && motion.Plane != SpriteAboveContent) {
+	if motion.Radius < 0 || motion.Inset < 0 || (motion.Inset > 0 && motion.Plane != SpriteAboveContent) {
 		return false
 	}
 	for _, v := range [...]float32{motion.Delta.X, motion.Delta.Y, motion.Radius, motion.Inset} {
@@ -117,10 +121,28 @@ func validSpriteBatch(atlas *Image, sprites []AtlasSprite, motion SpriteTranslat
 // the front plane has no floating content above it. The back plane can replace
 // only a matching base fill, never an image, material or nested painted group.
 func (d *DisplayList) DrawMovingSprites(bounds Rect, atlas *Image, sprites []AtlasSprite, motion SpriteTranslation) bool {
+	return d.DrawMovingSpritesWithOpacity(bounds, atlas, sprites, motion, 1)
+}
+
+// Fade the translated group as a unit so overlapping sprites do not darken.
+func (d *DisplayList) DrawMovingSpritesWithOpacity(bounds Rect, atlas *Image, sprites []AtlasSprite, motion SpriteTranslation, opacity float32) bool {
+	return motion.Duration > 0 && !motion.SampledAt.IsZero() && (opacity == 1 || d.layerCompositor && opacity > 0 && opacity < 1) &&
+		d.drawSprites(bounds, atlas, sprites, motion, opacity)
+}
+
+// DrawStationarySprites keeps a paused field on a compositor that can apply
+// opacity to all overlapping sprites together, independently of the fill.
+func (d *DisplayList) DrawStationarySprites(bounds Rect, atlas *Image, sprites []AtlasSprite, plane SpritePlane, radius, inset, opacity float32) bool {
+	return d.SupportsStationarySprites() && opacity > 0 && opacity <= 1 &&
+		d.drawSprites(bounds, atlas, sprites, SpriteTranslation{Plane: plane, Radius: radius, Inset: inset}, opacity)
+}
+
+// Validate the complete batch before replacing any raster content.
+func (d *DisplayList) drawSprites(bounds Rect, atlas *Image, sprites []AtlasSprite, motion SpriteTranslation, opacity float32) bool {
 	if !d.SupportsSpritePlane(bounds) || 2*motion.Inset >= min(bounds.Width, bounds.Height) || !validSpriteBatch(atlas, sprites, motion) {
 		return false
 	}
-	batch := &movingSprites{SpriteTranslation: motion, atlas: atlas, sprites: sprites}
+	batch := &movingSprites{SpriteTranslation: motion, atlas: atlas, sprites: sprites, opacity: opacity}
 	switch motion.Plane {
 	case SpriteBehindContent:
 		if d.backSprites != nil || len(d.layers) != 0 || d.clearColor.A != 0 {

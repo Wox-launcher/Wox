@@ -3,6 +3,7 @@ package window
 import (
 	"math"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -22,14 +23,51 @@ type LayerAnimation struct {
 // LayerScene preserves paint order, including static siblings between
 // independently animated and nested groups. Parent zero denotes the root.
 type LayerScene struct {
-	items []layerItem
+	items   []layerItem
+	mu      sync.Mutex
+	pending int
+	closed  bool
 }
 
-// Close eagerly releases native backing textures and drops image references held by this scene.
+// Close retires the scene on the UI thread. A queued frame may still need
+// the original items for its first upload, even after a resize or fallback.
 func (s *LayerScene) Close() {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		if s.pending == 0 {
+			s.releaseImages()
+		}
+	}
+}
+
+// Retain before handing a display list to the render worker.
+func (s *LayerScene) retain() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.pending++
+	return true
+}
+
+// The final reader releases a retired scene without waiting for GC.
+func (s *LayerScene) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pending--
+	if s.pending == 0 && s.closed {
+		s.releaseImages()
+	}
+}
+
+// Only called after both the producer and every encoder have finished.
+func (s *LayerScene) releaseImages() {
 	for i := range s.items {
 		if s.items[i].texture != nil {
 			s.items[i].texture.close()
@@ -214,13 +252,21 @@ func (r *LayerRecorder) Paint(scale float32, draw func(*DisplayList)) *LayerScen
 	list := &DisplayList{RasterScale: scale}
 	draw(list)
 	r.flush(list)
-	tile := len(r.scene.items) > 0 && r.scene.items[0].tile
-	if r.failed || r.parent != 0 || (!tile && r.keys == 0) || (tile && len(r.scene.items) != 1) {
+	if r.failed || r.parent != 0 || len(r.scene.items) == 0 {
 		return nil
 	}
-	scene := r.scene
+	// A single static texture can carry the window fill below a second,
+	// animated surface. It does not need a synthetic animation clock.
+	first := r.scene.items[0]
+	if r.keys == 0 && (len(r.scene.items) != 1 || first.image == nil) {
+		return nil
+	}
+	if first.tile && len(r.scene.items) != 1 {
+		return nil
+	}
+	scene := &LayerScene{items: r.scene.items}
 	scene.prepareTextures()
-	return &scene
+	return scene
 }
 
 // Reject cancels the entire recording when a producer cannot encode a

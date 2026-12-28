@@ -3,6 +3,7 @@ package woxview
 import (
 	"bytes"
 	"image"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,75 @@ import (
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 )
+
+// Reuse frozen placements only while their sampling inputs are identical.
+// Advancing the field must leave an older, queued slice untouched.
+func TestParticlePoseReuse(t *testing.T) {
+	painter := NewDecorationPainter(nil, nil)
+	field := &ParticlesProps{Seed: 5, Velocity: ParticleVelocity{X: 12, Y: -40}}
+	r := ui.Rect{Width: 420, Height: 250}
+	ink := particleInk{color: ui.Color{A: 255}, radius: 1, scale: 2}
+	atlas := ink.texture(&painter.view.images)
+	sample := func(p *particlePose, at time.Duration) []ui.AtlasSprite {
+		items, ok := p.sample(field, r, at, atlas, ink, 4, 128, ui.Point{})
+		if !ok || len(items) == 0 {
+			t.Fatal("incomplete particle field")
+		}
+		return items
+	}
+	first := sample(&painter.frozenBack, 0)
+	want := slices.Clone(first)
+	if &sample(&painter.frozenBack, 0)[0] != &first[0] || &sample(&painter.frozenFront, 0)[0] == &first[0] {
+		t.Fatal("expected independent front and back slots")
+	}
+	prev := first
+	checkChange := func() {
+		t.Helper()
+		next := sample(&painter.frozenBack, time.Second)
+		if &prev[0] == &next[0] || !slices.Equal(next, sample(nil, time.Second)) || !slices.Equal(first, want) {
+			t.Fatal("stale or mutated placements")
+		}
+		prev = next
+	}
+	checkChange()
+	r.Width += 20
+	checkChange()
+	ink.scale = 1.5
+	atlas = ink.texture(&painter.view.images)
+	checkChange()
+	field = &ParticlesProps{Seed: 17, Velocity: field.Velocity}
+	checkChange()
+	painter.Close()
+	if painter.frozenBack.sprites != nil || painter.frozenFront.sprites != nil {
+		t.Fatal("painter retained placements after close")
+	}
+}
+
+// Compare generation with an unchanged, fully populated stationary plane.
+func BenchmarkParticlePose(b *testing.B) {
+	for _, cached := range []bool{false, true} {
+		var pose *particlePose
+		label := "resample"
+		if cached {
+			pose = &particlePose{}
+			label = "reuse"
+		}
+		b.Run(label, func(b *testing.B) {
+			p := NewDecorationPainter(nil, nil)
+			defer p.Close()
+			field := &ParticlesProps{Seed: 5, Velocity: ParticleVelocity{X: 8, Y: 15}}
+			ink := particleInk{color: ui.Color{A: 255}, radius: 1, scale: 2}
+			atlas := ink.texture(&p.view.images)
+			b.ReportAllocs()
+			for b.Loop() {
+				items, ok := pose.sample(field, ui.Rect{Width: 800, Height: 640}, time.Second, atlas, ink, 5, 128, ui.Point{})
+				if !ok || len(items) != 128 {
+					b.Fatal("unexpected sample")
+				}
+			}
+		})
+	}
+}
 
 // TestParticleFieldResize covers moving back through negative world cells.
 func TestParticleFieldResize(t *testing.T) {

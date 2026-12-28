@@ -68,6 +68,7 @@ type platformWindow struct {
 	renderErrLogged       bool
 	pendingFrame          *darwinRenderFrame
 	layerCache            darwinLayerCache   // Guarded by renderMu.
+	backCache, frontCache darwinSpriteSlot   // Guarded by renderMu.
 	spritePlanes          SpritePlane        // Last submitted IOSurface, guarded by renderMu.
 	animationFrame        *darwinRenderFrame // Also guarded by renderMu.
 	spareDisplayList      *DisplayList
@@ -91,9 +92,31 @@ type darwinRenderFrame struct {
 	fontFamily            string
 	buildCost             time.Duration
 	surfaceRetriesLeft    int
+	retainedScenes        int
 	coalescedFrameCount   uint64
 	firstCoalescedFrameID uint64
 	lastCoalescedFrameID  uint64
+}
+
+// A busy surface can put the same frame back in the queue. Keep its
+// references across retries, but never pin scenes for damage history.
+func (f *darwinRenderFrame) retainScenes() bool {
+	for _, layer := range f.displayList.layers {
+		if layer.scene == nil || !layer.scene.retain() {
+			f.releaseScenes()
+			return false
+		}
+		f.retainedScenes++
+	}
+	return true
+}
+
+// Drop frame ownership before recycling the list or forgetting a queued frame.
+func (f *darwinRenderFrame) releaseScenes() {
+	for f != nil && f.retainedScenes > 0 {
+		f.retainedScenes--
+		f.displayList.layers[f.retainedScenes].scene.release()
+	}
 }
 
 // AppKit requires the package's main goroutine to remain on the process main thread.
@@ -371,6 +394,8 @@ func (w *platformWindow) discardHiddenFrames() {
 	w.spritePlanes = 0
 	w.animationFrame = nil
 	w.layerCache.clear()
+	w.backCache.clear()
+	w.frontCache.clear()
 	w.mu.Lock()
 	dropped := w.pendingFrame
 	w.pendingFrame = nil
@@ -379,6 +404,7 @@ func (w *platformWindow) discardHiddenFrames() {
 	w.cancelSurfaceBusyRetryLocked(true)
 	w.mu.Unlock()
 	if dropped != nil {
+		dropped.releaseScenes()
 		w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=window_hidden frameId=%d", dropped.displayList.frameID))
 		if w.options.frameMetrics != nil {
 			w.options.frameMetrics.dropFrame(dropped.displayList.frameID)
@@ -863,6 +889,8 @@ func (w *platformWindow) close() error {
 	w.renderMu.Lock()
 	w.animationFrame = nil
 	w.layerCache.clear()
+	w.backCache.clear()
+	w.frontCache.clear()
 	w.renderMu.Unlock()
 	w.markClosed()
 	return nil
@@ -892,6 +920,7 @@ func (w *platformWindow) markClosed() {
 	w.webView = nil
 	w.closing = false
 	w.closed = true
+	w.pendingFrame.releaseScenes()
 	w.pendingFrame = nil
 	w.spareDisplayList = nil
 	w.animationFrame = nil
@@ -980,6 +1009,7 @@ func (w *platformWindow) stopRenderWorkerLocked() {
 	dropped := w.pendingFrame
 	w.pendingFrame = nil
 	if dropped != nil {
+		dropped.releaseScenes()
 		w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=renderer_stopped frameId=%d", dropped.displayList.frameID))
 		if w.options.frameMetrics != nil {
 			w.options.frameMetrics.dropFrame(dropped.displayList.frameID)
@@ -1055,6 +1085,13 @@ func (w *platformWindow) queueFrame(frame *darwinRenderFrame) {
 		}
 		return
 	}
+	if !frame.retainScenes() {
+		w.mu.Unlock()
+		if w.options.frameMetrics != nil {
+			w.options.frameMetrics.dropFrame(frame.displayList.frameID)
+		}
+		return
+	}
 	replaced := w.pendingFrame
 	if replaced != nil {
 		frame.displayList.SetNativeDamage(mergeFrameDamage(frame.displayList.NativeDamage(), replaced.displayList.NativeDamage()))
@@ -1068,6 +1105,7 @@ func (w *platformWindow) queueFrame(frame *darwinRenderFrame) {
 	w.pendingFrame = frame
 	wake := w.renderWake
 	w.mu.Unlock()
+	replaced.releaseScenes()
 	if replaced != nil && w.options.frameMetrics != nil {
 		w.options.frameMetrics.coalesceFrame(replaced.displayList.frameID)
 	}
@@ -1171,6 +1209,7 @@ func (w *platformWindow) drawFrameSync(frame FrameInfo, transactional bool) {
 	wake := w.renderWake
 	w.mu.Unlock()
 	if replaced != nil {
+		replaced.releaseScenes()
 		displayList.SetNativeDamage(mergeFrameDamage(displayList.NativeDamage(), replaced.displayList.NativeDamage()))
 		w.logRenderDiagnostic(fmt.Sprintf("event=frame_dropped reason=synchronous_frame_replaced frameId=%d replacementFrameId=%d", replaced.displayList.frameID, displayList.frameID))
 	}
@@ -1304,22 +1343,59 @@ type darwinCommandEncoding struct {
 	result                              C.int32_t
 }
 
+// A stationary batch owns one native copy per plane. Keeping the immutable
+// Go slice alive also makes backing-array identity safe across queued frames.
+type darwinSpriteSlot struct {
+	current *movingSprites
+	batch   unsafe.Pointer
+}
+
+func (s *darwinSpriteSlot) clear() {
+	if s.batch != nil {
+		C.wox_darwin_release_sprites(s.batch)
+		*s = darwinSpriteSlot{}
+	}
+}
+
+// Placements alone do not identify a plane: opacity, inset and the base
+// color can all change independently during a theme transition.
+func (s *darwinSpriteSlot) matches(group *movingSprites) bool {
+	prev := s.current
+	return prev != nil && group.Duration == 0 && prev.SpriteTranslation == group.SpriteTranslation &&
+		prev.atlas == group.atlas && prev.fill == group.fill && prev.opacity == group.opacity &&
+		len(prev.sprites) == len(group.sprites) && unsafe.SliceData(prev.sprites) == unsafe.SliceData(group.sprites)
+}
+
 // Encode one shared image and a compact array of placements across the bridge.
-func encodeMovingSprites(native *C.WoxDarwinWindow, group *movingSprites) {
+func (s *darwinSpriteSlot) encode(native *C.WoxDarwinWindow, group *movingSprites) {
 	if group == nil {
+		s.clear()
 		return
 	}
+	front := C.int32_t(boolByte(group.Plane == SpriteAboveContent))
+	if s.matches(group) {
+		C.wox_darwin_window_set_sprites(native, front, s.batch)
+		return
+	}
+	s.clear()
 	items := make([]C.WoxAtlasSprite, len(group.sprites))
 	for i, sprite := range group.sprites {
 		s, r := sprite.Source, sprite.Destination
 		items[i] = C.WoxAtlasSprite{sx: C.float(s.X), sy: C.float(s.Y), sw: C.float(s.Width), sh: C.float(s.Height), x: C.float(r.X), y: C.float(r.Y), w: C.float(r.Width), h: C.float(r.Height)}
 	}
 	atlas, fill := group.atlas, group.fill
-	C.wox_darwin_window_move_sprites(native, C.int32_t(boolByte(group.Plane == SpriteAboveContent)),
+	var age time.Duration
+	if group.Duration > 0 {
+		age = time.Since(group.SampledAt)
+	}
+	s.batch = C.wox_darwin_window_move_sprites(native, front,
 		C.uint64_t(atlas.ID()), (*C.uint8_t)(unsafe.Pointer(&atlas.NativePixels()[0])), C.int32_t(atlas.Width), C.int32_t(atlas.Height),
 		unsafe.SliceData(items), C.int32_t(len(items)), C.float(group.Radius), C.float(group.Inset), C.float(group.Delta.X), C.float(group.Delta.Y),
-		C.double(time.Since(group.SampledAt).Seconds()), C.double(group.Duration.Seconds()),
+		C.double(age.Seconds()), C.double(group.Duration.Seconds()), C.float(group.opacity),
 		C.uint8_t(fill.R), C.uint8_t(fill.G), C.uint8_t(fill.B), C.uint8_t(fill.A))
+	if s.batch != nil {
+		s.current = group
+	}
 }
 
 // Skip only leaf paints. Clip, transform and group state still have to be
@@ -1341,6 +1417,9 @@ func outsideDarwinDamage(command *displayCommand, regions *C.WoxDarwinRegions) b
 
 // encodeDarwinCommands is the single production path shared by IOSurface frames and bitmap fixtures.
 func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, backgroundCleared bool, nativeFontFamily, nativeMonospaceFontFamily *C.char, regions *C.WoxDarwinRegions) darwinCommandEncoding {
+	if regions != nil && regions.unchanged != 0 {
+		return darwinCommandEncoding{commandIndex: -1}
+	}
 	var result C.int32_t
 	var textCost time.Duration
 	var imageCost time.Duration
@@ -1540,6 +1619,7 @@ func (w *platformWindow) requeueBusyFrame(frame *darwinRenderFrame) bool {
 		if w.options.frameMetrics != nil {
 			w.options.frameMetrics.coalesceFrame(frame.displayList.frameID)
 		}
+		frame.releaseScenes()
 		w.recycleDisplayList(frame.displayList)
 		return true
 	}
@@ -1570,6 +1650,11 @@ func (f *darwinRenderFrame) damageRegions(previous *darwinRenderFrame) *C.WoxDar
 	var rects [C.WOX_DARWIN_MAX_REGIONS]Rect
 	damage := f.displayList.animationDamage(previous.displayList, f.frame.Scale, rects[:0])
 	if len(damage) == 0 {
+		// A successful empty diff can still require repairs on a lagging
+		// surface. Let the pool decide before skipping the raster pass.
+		if damage != nil && f.displayList.trackDrawing && previous.displayList.trackDrawing && f.displayList.spritePlanes()&layerBackdrop != 0 {
+			return &C.WoxDarwinRegions{unchanged: 1}
+		}
 		return nil
 	}
 	regions := &C.WoxDarwinRegions{count: C.int32_t(len(damage))}
@@ -1584,6 +1669,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	handedOff := false
 	defer func() {
 		if !handedOff {
+			renderFrame.releaseScenes()
 			w.recycleDisplayList(renderFrame.displayList)
 		}
 	}()
@@ -1685,8 +1771,9 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 
 	encodeStart := time.Now()
 	w.layerCache.encode(native, displayList.layers)
-	encodeMovingSprites(native, displayList.backSprites)
-	encodeMovingSprites(native, displayList.frontSprites)
+	renderFrame.releaseScenes()
+	w.backCache.encode(native, displayList.backSprites)
+	w.frontCache.encode(native, displayList.frontSprites)
 	encoded := encodeDarwinCommands(native, displayList, backgroundCleared, nativeFontFamily, nativeMonospaceFontFamily, regions)
 	textCost, imageCost := encoded.textCost, encoded.imageCost
 	textCount, imageCount := encoded.textCount, encoded.imageCount

@@ -214,7 +214,8 @@ struct WoxDarwinWindow {
 
 typedef struct {
   uint64_t sequence;
-  int count; // Zero requires a full repaint.
+  int count;
+  bool unchanged; // Distinguish a layer-only update from a full repaint.
   CGRect rects[WOX_DARWIN_MAX_REGIONS];
 } WoxDarwinDamageRecord;
 
@@ -5075,7 +5076,9 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
                                float logical_width, float logical_height, float damage_x, float damage_y, float damage_width, float damage_height,
                                uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha, WoxDarwinRegions *regions) {
   WoxDarwinDamageRecord requested = {.sequence = frame_sequence};
-  if (regions != NULL && regions->count > 0 && regions->count <= WOX_DARWIN_MAX_REGIONS) {
+  if (regions != NULL && regions->unchanged) {
+    requested.unchanged = true;
+  } else if (regions != NULL && regions->count > 0 && regions->count <= WOX_DARWIN_MAX_REGIONS) {
     for (int i = 0; i < regions->count; i++) {
       WoxDarwinRegion r = regions->rects[i];
       requested.rects[requested.count++] = CGRectMake(r.x, r.y, r.width, r.height);
@@ -5086,11 +5089,13 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
   WoxDarwinDamageRecord effective = requested;
   if (content_sequence == 0 || content_sequence >= frame_sequence || frame_sequence - content_sequence > 64) {
     effective.count = 0;
-  } else if (effective.count > 0) {
+    effective.unchanged = false;
+  } else if (effective.count > 0 || effective.unchanged) {
     for (uint64_t sequence = content_sequence + 1; sequence < frame_sequence; sequence++) {
       const WoxDarwinDamageRecord *record = &renderer->damage_history[sequence % 64];
-      if (record->sequence != sequence || record->count == 0) {
+      if (record->sequence != sequence || (record->count == 0 && !record->unchanged)) {
         effective.count = 0;
+        effective.unchanged = false;
         break;
       }
       for (int i = 0; i < record->count; i++) {
@@ -5099,10 +5104,17 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
       }
     }
   }
-  bool effective_full = effective.count == 0;
+  effective.unchanged = effective.unchanged && effective.count == 0;
+  bool effective_full = effective.count == 0 && !effective.unchanged;
   // Align in physical pixels before clipping. Also report the actual repair
   // area to the encoder, including damage missed by this particular surface.
-  if (regions != NULL) regions->count = effective.count;
+  if (regions != NULL) {
+    regions->count = effective.count;
+    regions->unchanged = effective.unchanged;
+  }
+  renderer->frame_damage = requested;
+  renderer->damage_clip_active = false;
+  if (effective.unchanged) return;
   for (int i = 0; i < effective.count; i++) {
     CGRect device = CGRectIntegral(CGContextConvertRectToDeviceSpace(context, effective.rects[i]));
     CGRect r = CGContextConvertRectToUserSpace(context, device);
@@ -5129,7 +5141,6 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
   CGContextSetShouldAntialias(context, true);
   CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
 
-  renderer->frame_damage = requested;
   renderer->damage_clip_active = !effective_full;
 }
 
@@ -5220,7 +5231,7 @@ int32_t wox_darwin_window_begin_frame(WoxDarwinWindow *window, uint64_t frame_id
   memset(&window->frame_resource_stats, 0, sizeof(window->frame_resource_stats));
   int32_t result = begin_darwin_renderer_frame(window, window->renderer, frame_id, logical_width, logical_height, scale, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha, regions);
   // A partial repaint can omit the preview even when it is still on screen.
-  if (result == 0 && window->renderer->frame_damage.count == 0 && window->cached_large_image != NULL) {
+  if (result == 0 && window->renderer->frame_damage.count == 0 && !window->renderer->frame_damage.unchanged && window->cached_large_image != NULL) {
     window->large_image_unused = true;
   }
   return result;
@@ -5522,15 +5533,25 @@ void wox_darwin_window_set_layers(WoxDarwinWindow *window, void *batch) {
   [renderer->pending_scene addObject:(WoxLayerBatch *)batch];
 }
 
-void wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uint64_t image_id, const uint8_t *pixels, int32_t width, int32_t height, const WoxAtlasSprite *items, int32_t count, float radius, float inset, float dx, float dy, double age, double duration, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
-  WoxDarwinRenderer *renderer = window->renderer;
+// Each submission must describe both planes even if an earlier presentation was dropped.
+void wox_darwin_window_set_sprites(WoxDarwinWindow *window, int32_t front, void *batch) {
+  if (front) window->renderer->pending_front = (WoxSpriteBatch *)batch;
+  else window->renderer->pending_back = (WoxSpriteBatch *)batch;
+}
+
+void wox_darwin_release_sprites(void *batch) {
+  [(WoxSpriteBatch *)batch release];
+}
+
+// Only stationary batches escape the frame's autorelease pool for reuse.
+void *wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uint64_t image_id, const uint8_t *pixels, int32_t width, int32_t height, const WoxAtlasSprite *items, int32_t count, float radius, float inset, float dx, float dy, double age, double duration, float opacity, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
   CGImageRef image = find_cached_cgimage(window, image_id, CGRectZero);
   if (image != NULL) {
     CGImageRetain(image);
     window->frame_resource_stats.cache_hits++;
   } else {
     image = create_cgimage_from_pixels(pixels, width, height, width * 4, true);
-    if (image == NULL) return;
+    if (image == NULL) return NULL;
     uint64_t bytes = (uint64_t)width * height * 4;
     if (cache_cgimage(window, image_id, CGRectZero, bytes, image)) CGImageRetain(image);
     window->frame_resource_stats.image_creates++;
@@ -5542,11 +5563,12 @@ void wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uint
   batch->sprites = [[NSData alloc] initWithBytes:items length:count * sizeof(*items)];
   batch->radius = radius;
   batch->inset = inset;
+  batch->opacity = opacity;
   batch->delta = CGPointMake(dx, dy);
   batch->start = CACurrentMediaTime() - age;
   batch->duration = duration;
-  if (front) renderer->pending_front = batch;
-  else renderer->pending_back = batch;
+  wox_darwin_window_set_sprites(window, front, batch);
+  return duration == 0 ? [batch retain] : NULL;
 }
 
 int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
@@ -5826,6 +5848,7 @@ int32_t wox_darwin_test_begin_frame(WoxDarwinWindow *window, float scale, float 
     WoxDarwinDamageRecord *prior = &renderer->damage_history[2];
     prior->sequence = 2;
     prior->count = missed->count;
+    prior->unchanged = missed->unchanged;
     for (int i = 0; i < missed->count; i++) {
       WoxDarwinRegion r = missed->rects[i];
       prior->rects[i] = CGRectMake(r.x, r.y, r.width, r.height);

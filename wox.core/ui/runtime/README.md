@@ -49,9 +49,12 @@ then overlapping regions are merged in logical space. The native renderer
 adds changes missed by the acquired IOSurface before aligning the clip to
 physical pixels. Only leaf draws outside the resulting clip can be skipped.
 An uninitialized surface or missing history requires a full repaint.
-Changed clips, text, plane transitions, backdrop materials and incomplete
-command streams keep their existing invalidation rules. Hiding or closing
-the window releases the retained submission.
+With `TrackDrawingDamage`, a complete raster stream can also compare
+clipped text and selection fills across underlay moves. An unchanged
+raster still submits new layers and repairs any missed surface damage.
+Plane transitions, backdrop materials and incomplete command streams keep
+their existing invalidation rules. Hiding or closing the window releases
+the retained submission.
 
 ## Keyframed backdrops
 
@@ -74,6 +77,16 @@ moving the particle origins. Each batch holds up to 256 placements, including
 particles that will enter during the segment.
 The window backend accounts for elapsed time since sampling. The caller must
 renew the segment before it ends and paint normally if the list rejects it.
+
+On macOS, `DisplayList.DrawMovingSpritesWithOpacity` can apply a sampled
+group opacity while a field is moving. `DisplayList.DrawStationarySprites` accepts a fixed set of
+placements with group opacity. The adapter removes any unfinished
+translation on the reused layer. Overlapping sprites blend together before
+opacity applies, and the underlying fill stays independent. A stationary
+batch needs no renewal. Reuse the immutable placement slice to reuse its
+native packet. The renderer retains at most one stationary packet per
+plane and releases it on replacement, hide or close. Other backends decline
+stationary and translucent batches before consuming the fill.
 
 The back plane takes over a matching base fill. The caller must keep floating
 controls above the front plane by falling back to ordinary paint when needed.

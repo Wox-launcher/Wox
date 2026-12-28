@@ -1,6 +1,7 @@
 package woxview
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/color"
@@ -13,6 +14,88 @@ import (
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
 )
+
+// Compare the compact representation with independently expanded cubics.
+// Include partially clipped, overlapping, fractional and offscreen fills.
+func TestDrawingCircleFills(t *testing.T) {
+	const doc = `{"version":1,"root":{"type":"drawing","props":{"width":16,"height":12,
+		"clipPath":[{"op":"M","values":[0,0]},{"op":"L","values":[16,0]},{"op":"L","values":[0,12]},{"op":"Z"}],
+		"items":[{"kind":"circle","x":-1,"y":2,"radius":4.25,"fill":"#ee557785"},
+			{"kind":"circle","x":4.3,"y":4.5,"radius":3.89,"fill":"#66ccff8a"},
+			{"kind":"circle","x":8,"y":4,"radius":3,"fill":"#ffaa3355"},
+			{"kind":"circle","x":31,"y":4,"radius":2}]}}}`
+	dec, err := ParseDecoration([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed := dec.tree.Root.Props.(*DrawingProps)
+	full := mustParse(t, doc).Root.Props.(*DrawingProps)
+	if len(packed.circles) != 4 || packed.Items != nil || full.Items[0].outline != nil || packed.digest != full.digest {
+		t.Fatal("circle representation or image identity changed")
+	}
+	ref := mustParse(t, doc).Root.Props.(*DrawingProps)
+	for i := range ref.Items {
+		a := &ref.Items[i]
+		a.Kind = DrawingEllipse
+		a.RadiusX, a.RadiusY, a.Radius = a.Radius, a.Radius, 0
+	}
+	if err := ref.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	if packed.work != ref.work || packed.cost != ref.cost {
+		t.Fatal("circle fills bypassed the work budget")
+	}
+	for _, density := range []float64{1, 1.25, 1.5, 2, 2.625} {
+		d := drawingPainter{density: density}
+		want := d.render(ref)
+		for _, p := range []*DrawingProps{packed, full} {
+			if !bytes.Equal(d.render(p).Pix, want.Pix) {
+				t.Fatalf("circle pixels changed at %g", density)
+			}
+		}
+	}
+	stroked, err := ParseDecoration([]byte(strings.Replace(doc, `"radius":2`, `"radius":2,"stroke":{"width":1}`, 1)))
+	if err != nil || len(stroked.tree.Root.Props.(*DrawingProps).Items) != 4 {
+		t.Fatal("stroked circle lost its outline", err)
+	}
+}
+
+// A static header follows its window width. Resizing and moving between
+// displays must each replace the scene and release its previous reservation.
+func TestDrawingStaticBackground(t *testing.T) {
+	const doc = `{"version":1,"root":{"type":"stack","children":[{"type":"drawing","props":{
+		"width":80,"height":20,"style":{"left":0,"right":0,"top":0,"height":20},
+		"items":[{"kind":"circle","x":32,"y":10,"radius":5}]}}]}}`
+	d, err := ParseDecoration([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.staticDrawing || d.tile || d.CanCompose() {
+		t.Fatal("static header should only compose as a window background")
+	}
+	budget := &widget.ImageBudget{Limit: 80 * 20 * 4 * 4}
+	p := NewDecorationPainter(nil, budget)
+	r := ui.Rect{Width: 100, Height: 80}
+	props := BuildProps{DisplayScale: 1.25}
+	first := p.backdropFor(d, props, r)
+	charge := budget.Used()
+	if first == nil || charge == 0 || p.backdropFor(d, props, r) != first {
+		t.Fatal("static recording not reused")
+	}
+	r.Width += 40
+	second := p.backdropFor(d, props, r)
+	if second == nil || second == first || budget.Used() != charge {
+		t.Fatal("static scene did not follow the resized window")
+	}
+	props.DisplayScale = 2
+	if next := p.backdropFor(d, props, r); next == nil || next == second || budget.Used() != budget.Limit {
+		t.Fatal("static scene retained a previous display's pixels")
+	}
+	p.Close()
+	if budget.Used() != 0 {
+		t.Fatal("closed background retained its reservation")
+	}
+}
 
 const drawingExample = `{"version":1,"root":{"type":"drawing","props":{
  "width":64,"height":32,
@@ -136,6 +219,36 @@ func TestDrawingCache(t *testing.T) {
 	if budget.Used() != 0 {
 		t.Fatal("leaked drawing reservation")
 	}
+}
+
+// Measure both phases so reducing retained paths cannot hide a new
+// per-circle allocation when a display change forces a fresh raster.
+func BenchmarkDrawingCircleFills(b *testing.B) {
+	items := make([]string, 512)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"kind":"circle","x":%d,"y":%d,"radius":1.75,"fill":"#94b1ee88"}`, i%32*8+4, i/32*8+4)
+	}
+	data := []byte(`{"version":1,"root":{"type":"drawing","props":{"width":256,"height":128,"items":[` + strings.Join(items, ",") + `]}}}`)
+	b.Run("parse", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := ParseDecoration(data); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	d, err := ParseDecoration(data)
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := d.tree.Root.Props.(*DrawingProps)
+	b.Run("raster", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			painter := drawingPainter{density: 2}
+			painter.render(p)
+		}
+	})
 }
 
 // Measure a dense field of reused symbols separately from warm playback.

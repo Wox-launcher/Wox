@@ -5,7 +5,68 @@ package window
 import (
 	"bytes"
 	"testing"
+	"time"
 )
+
+// Moving a selection between distant rows changes two independent raster
+// footprints. A subsequent restart only needs to repair lagging surfaces.
+func TestDarwinUnderlayRowDamage(t *testing.T) {
+	for _, scale := range []float32{1, 1.5, 2} {
+		size := Size{Width: 320, Height: 400}
+		target, err := newDarwinOffscreenTarget(int(size.Width*scale), int(size.Height*scale))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(target.destroy)
+		layer := &LayerScene{}
+		frame := func(row int, start time.Time) *darwinRenderFrame {
+			d := &DisplayList{compositorSize: size, RasterScale: scale}
+			d.TrackDrawingDamage()
+			for i := range 11 {
+				r := Rect{X: 8, Y: float32(6 + 35*i), Width: 300, Height: 32}
+				if i == row {
+					d.layers = append(d.layers, layerPresentation{scene: layer, rect: r, start: start})
+					d.commands = append(d.commands, displayCommand{kind: displayCommandFillRoundedRect})
+					d.FillRoundedRect(r, 4, Color{R: 190, A: 150})
+				}
+				d.PushClipRect(r)
+				d.FillRect(Rect{X: 12, Y: r.Y + 8, Width: 58, Height: 8}, Color{B: 255, A: 220})
+				d.PopClipRect()
+			}
+			return &darwinRenderFrame{frame: FrameInfo{Size: size, Scale: scale}, displayList: d}
+		}
+		now := time.Now()
+		first, next, restart := frame(0, now), frame(10, now), frame(10, now.Add(time.Second))
+		missed, same := next.damageRegions(first), restart.damageRegions(next)
+		if missed == nil || missed.count != 2 || same == nil || same.unchanged == 0 {
+			t.Fatal("expected two row updates and a layer-only restart")
+		}
+		if _, err := target.render(first.displayList, scale); err != nil {
+			t.Fatal(err)
+		}
+		got, err := target.renderDamage(restart.displayList, scale, same, missed)
+		if err != nil || same.count != 2 || same.unchanged != 0 {
+			t.Fatalf("missed rows were not repaired: %v", err)
+		}
+		same = restart.damageRegions(next)
+		stable, err := target.renderDamage(restart.displayList, scale, same, nil)
+		if err != nil || same.unchanged == 0 {
+			t.Fatalf("unexpected raster repaint: %v", err)
+		}
+		want, err := target.render(restart.displayList, scale)
+		if err != nil || !bytes.Equal(got, want) || !bytes.Equal(stable, want) {
+			t.Fatalf("partial row repaint differs from full render at %g: %v", scale, err)
+		}
+		reverse := first.damageRegions(restart)
+		if _, err := target.renderDamage(first.displayList, scale, reverse, same); err != nil || reverse.count != 2 {
+			t.Fatalf("missed layer-only update forced a full raster repaint: %v", err)
+		}
+		restart.displayList.layers = nil
+		if restart.damageRegions(next) != nil {
+			t.Fatal("plane change must invalidate the raster")
+		}
+	}
+}
 
 // TestDarwinFractionalDamagePreservesPixels catches dark outlines left by subpixel cleanup clips.
 func TestDarwinFractionalDamagePreservesPixels(t *testing.T) {

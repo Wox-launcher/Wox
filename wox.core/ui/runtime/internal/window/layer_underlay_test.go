@@ -72,6 +72,41 @@ func TestLayerUnderlayPaintOrder(t *testing.T) {
 	}
 }
 
+// A static image near the header can share the base plane with an animated
+// translucent row while retaining the original placement at fractional DPI.
+func TestLayerStaticBackground(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		img, err := NewImageFromPackedRGBA(image.NewRGBA(image.Rect(0, 0, int(128*scale), int(32*scale))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var recorder LayerRecorder
+		header := Rect{X: 5, Width: 310, Height: 32}
+		scene := recorder.Paint(scale, func(d *DisplayList) { d.DrawImage(img, header) })
+		if scene == nil || scene.items[0].rect != header || recorder.keys != 0 {
+			t.Fatalf("static drawing lost at %g", scale)
+		}
+		defer scene.Close()
+		list := &DisplayList{compositorSize: Size{Width: 320, Height: 160}, layerCompositor: true, RasterScale: scale}
+		base := Rect{Width: 320, Height: 160}
+		list.FillRoundedRect(base, 10, Color{A: 255})
+		list.PushClipRoundedRect(base, 10)
+		if !list.DrawLayerUnderlay(base, 10, 1, time.Now(), func() *LayerScene { return scene }) || !list.trackDrawing {
+			t.Fatal("static drawing blocked retained updates")
+		}
+		list.PopClipRect()
+		row := Rect{X: 8, Y: 40, Width: 304, Height: 44}
+		list.FillRoundedRect(row, 6, Color{A: 128})
+		list.PushClipRoundedRect(row, 6)
+		if !list.DrawLayerUnderlay(row, 6, 1, time.Now(), func() *LayerScene { return scene }) || list.layers[1].fill.A != 128 {
+			t.Fatal("translucent row could not move with its fill")
+		}
+		if recorder.Paint(scale, func(d *DisplayList) { d.DrawImage(img, header); d.DrawImage(img, row) }) != nil {
+			t.Fatal("promoted multiple static images")
+		}
+	}
+}
+
 // No layer, fill or clip can move across a conflicting command. Rejection
 // before recording is important for frames rendered on the ordinary path.
 func TestLayerUnderlayFallback(t *testing.T) {

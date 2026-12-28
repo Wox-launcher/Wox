@@ -196,6 +196,12 @@ decorations even if all its layers are static. The saved preference is preserved
   Additional outlines use the host's cubic interpolation. A meter with an
   animated fill or a dial with a moving needle can run without periodic
   host updates. No opt-in or theme format change is required.
+- A static `App` background can also move below the raster plane on macOS
+  when the selected row has a compositable background. This allows a
+  translucent selection to animate over the window artwork without
+  redrawing the entire list. Use one non-repeating `drawing` in a plain
+  `stack`. Its placement follows the window size. An eligible repeating
+  background can use its own plane even without an animated selection.
 - Each eligible surface retains its own layout, playback start and image
   reservation. A query or toolbar decoration still follows its measured
   free space. Text, controls and in-window triggers paint above it. Pauses,
@@ -245,6 +251,10 @@ decorations even if all its layers are static. The saved preference is preserved
   with a one-millisecond change at the next integral key time allow the
   host to sleep through the hold. A simultaneous fade or translation
   still uses its earlier sampling deadline.
+- A canvas made entirely of solid `circle` fills stores the centers, radii,
+  colors and bounds together. The rasterizer scales one shared unit
+  circle for each dot. Overlaps keep their paint order and the same drawing
+  limits apply. Patterns and strokes retain their own paths.
 - A large non-repeating drawing pinned to all four edges can reuse a
   filtered image at the destination pixel size, for example when a
   selection moves between rows. Each node keeps just its last fitted
@@ -274,9 +284,15 @@ decorations even if all its layers are static. The saved preference is preserved
   or hardware OpenGL on Linux. Wox samples the same seeded positions and
   velocities, including particles about to enter the window. The background
   needs a matching base fill. The foreground stays on the normal paint path
-  while a panel or dialog is above it. Clipped previews, paused layers,
-  layer opacity below 1, transitions and unavailable acceleration use
-  ordinary painting. If the atlas does not fit the image budget, direct
+  while a panel or dialog is above it. On macOS, the host can sample
+  opacity during a fade while translation continues in Core Animation.
+  The combined field fades independently of its base fill. A pause freezes
+  the last pose at the end of the fade. Reduced motion, a paused node or
+  zero velocity uses the initial pose. Each plane can reuse one frozen set
+  of positions without a renewal timer. On other platforms, translucent
+  fields, transitions and paused poses use ordinary painting. Clipped
+  previews and unavailable acceleration also use ordinary painting.
+  If the atlas does not fit the image budget, direct
   drawing preserves each particle's size and alpha variation. Near
   the visible limit, seeded slots wrap past the ink bounds. A resize can
   redistribute the dense field. Sparse fields use world coordinates. Each native batch can hold up

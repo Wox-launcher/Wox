@@ -130,7 +130,7 @@ func runDrawingJobs(ctx context.Context, jobs <-chan *drawingJob) {
 // Mixed paint order, clips and symbol definitions use the general renderer.
 func (s drawingPlan) compileGrain(ctx context.Context) *ui.Image {
 	p := s.props
-	if len(p.packed) > 0 || !p.Repeat || len(p.ClipPath) > 0 || s.size != s.block {
+	if len(p.Items) == 0 || !p.Repeat || len(p.ClipPath) > 0 || s.size != s.block {
 		return nil
 	}
 	tile := grain.Tile{Width: s.size.X, Height: s.size.Y, LogicalWidth: p.Width, LogicalHeight: p.Height}

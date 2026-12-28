@@ -140,7 +140,12 @@ func (p *DecorationPainter) TryCompose(d *Decoration, props BuildProps, list *ui
 
 // The display list decides whether the surface can move below raster content.
 func (p *DecorationPainter) TryComposeUnderlay(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, radius, opacity float32, start time.Time) bool {
-	return d.composable && list.DrawLayerUnderlay(bounds, radius, opacity, start, func() *ui.LayerScene {
+	// Keeping a static full-window background in the raster plane would
+	// force translucent animated rows above it to repaint on every tick.
+	if !d.composable && !(d.staticDrawing && list.SupportsSpritePlane(bounds)) {
+		return false
+	}
+	return list.DrawLayerUnderlay(bounds, radius, opacity, start, func() *ui.LayerScene {
 		return p.backdropFor(d, props, bounds)
 	})
 }

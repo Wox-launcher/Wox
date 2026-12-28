@@ -45,10 +45,16 @@ func (c *displayCommand) paintBounds() Rect {
 // commands, and a changed command count invalidates positional correspondence.
 // In either case keep the caller's original damage.
 func (d *DisplayList) animationDamage(previous *DisplayList, scale float32, regions []Rect) []Rect {
-	if d.trackDrawing && previous.trackDrawing && d.compositorSize == previous.compositorSize && scale > 0 && d.canTrackAnimation() && previous.canTrackAnimation() && slices.Equal(d.layers, previous.layers) && d.spritePlanes() == previous.spritePlanes() && d.clearColor == previous.clearColor {
+	// Underlays are submitted independently. Their raster holes and any
+	// restored fills are already represented in the complete command streams.
+	sameLayers := slices.Equal(d.layers, previous.layers)
+	planes := d.spritePlanes()
+	if d.trackDrawing && previous.trackDrawing && d.compositorSize == previous.compositorSize && scale > 0 &&
+		d.canTrackAnimation() && previous.canTrackAnimation() && (sameLayers || planes&layerBackdrop != 0) &&
+		planes == previous.spritePlanes() && d.clearColor == previous.clearColor {
 		return d.drawingDamage(previous, scale, regions)
 	}
-	if !slices.Equal(d.layers, previous.layers) || d.spritePlanes() != previous.spritePlanes() || d.clearColor != previous.clearColor || len(d.commands) != len(previous.commands) || scale <= 0 {
+	if !sameLayers || planes != previous.spritePlanes() || d.clearColor != previous.clearColor || len(d.commands) != len(previous.commands) || scale <= 0 {
 		return nil
 	}
 	viewport := Rect{Width: d.compositorSize.Width, Height: d.compositorSize.Height}

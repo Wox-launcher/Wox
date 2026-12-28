@@ -131,8 +131,6 @@ type ActionsProps struct {
 	Theme             woxcomponent.Theme
 	ActionHeader      woxui.Color
 	ActionQueryText   woxui.Color
-	ResultTail        woxui.Color
-	SelectedTail      woxui.Color
 	ActionQueryRadius float32
 	ActionPadding     woxwidget.Insets
 	BottomOffset      float32
@@ -150,7 +148,7 @@ type ActionsProps struct {
 
 // Equal compares every render dependency for the floating action panel.
 func (p ActionsProps) Equal(other ActionsProps) bool {
-	if p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryText != other.ActionQueryText || p.ResultTail != other.ResultTail || p.SelectedTail != other.SelectedTail || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.FilterHint != other.FilterHint || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
+	if p.Revision != other.Revision || p.ResultsRevision != other.ResultsRevision || p.ToolbarRevision != other.ToolbarRevision || p.Window != other.Window || p.WindowWidth != other.WindowWidth || p.WindowHeight != other.WindowHeight || p.QueryHeight != other.QueryHeight || p.ToolbarHeight != other.ToolbarHeight || p.DensityScale != other.DensityScale || p.Theme != other.Theme || p.ActionHeader != other.ActionHeader || p.ActionQueryText != other.ActionQueryText || p.ActionQueryRadius != other.ActionQueryRadius || p.ActionPadding != other.ActionPadding || p.BottomOffset != other.BottomOffset || p.HeaderLabel != other.HeaderLabel || p.NoMatchesLabel != other.NoMatchesLabel || p.FilterHint != other.FilterHint || p.Selected != other.Selected || p.Filter != other.Filter || len(p.Items) != len(other.Items) {
 		return false
 	}
 	for index := range p.Items {
@@ -271,10 +269,13 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 		selected := item.Index == props.Selected
 		background := woxui.Color{}
 		foreground := props.Theme.ActionText
+		tailColor := props.Theme.ResultTail
 		if selected {
 			keepVisible = &woxwidget.ScrollRange{Start: offset, End: offset + ActionRowHeight}
 			background = props.Theme.ActionSelected
 			foreground = props.Theme.ActionSelectedText
+			// Action highlights can have a different background from selected search results.
+			tailColor = foreground
 		}
 		iconSource := item.Icon
 		if selected && item.SelectedIcon != nil {
@@ -295,10 +296,6 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			textWidth := actionPanelTailTextWidth(props.Window, item.Tail, fontSize)
 			slotWidth := textWidth + 15
 			trailingWidth += slotWidth
-			tailColor := props.ResultTail
-			if selected {
-				tailColor = props.SelectedTail
-			}
 			trailing = append(trailing, woxwidget.Align{Width: slotWidth, Height: ActionRowHeight, Vertical: 0.5, Child: woxwidget.Container{
 				Width: slotWidth, Padding: woxwidget.Insets{Left: 10, Right: 5}, Child: woxwidget.Text{
 					Value: item.Tail, Style: woxui.TextStyle{Size: fontSize}, Color: tailColor,
@@ -314,10 +311,8 @@ func buildActionsView(context woxwidget.StateContext, props ActionsProps, scroll
 			}})
 		}
 		if len(item.HotkeyLabels) > 0 {
-			tailColor := props.ResultTail
 			chipBackground := props.Theme.ActionBackground
 			if selected {
-				tailColor = props.Theme.ActionSelectedText
 				chipBackground = props.Theme.ActionSelected
 			}
 			chip, chipWidth := woxcomponent.WoxHotkey(woxcomponent.HotkeyProps{

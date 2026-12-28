@@ -9,7 +9,7 @@
   CGImageRef atlas;
   CGColorRef fill;
   NSData *sprites;
-  CGFloat radius, inset;
+  CGFloat radius, inset, opacity;
   CGPoint delta;
   CFTimeInterval start, duration;
 }

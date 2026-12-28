@@ -161,11 +161,11 @@ func (d *drawingPainter) render(p *DrawingProps) *image.RGBA {
 		for i := range p.Symbols {
 			s := &p.Symbols[i]
 			if _, ok := d.symbols[s.Name]; ok {
-				d.symbols[s.Name] = d.canvas(&s.DrawingCanvas, nil)
+				d.symbols[s.Name] = d.canvas(&s.DrawingCanvas, nil, nil)
 			}
 		}
 	}
-	return d.canvas(&p.DrawingCanvas, p.packed)
+	return d.canvas(&p.DrawingCanvas, p.packed, p.circles)
 }
 
 func (d *drawingPainter) paint(c Color) color.NRGBA {
@@ -186,17 +186,47 @@ func paintRects[T float64 | int16](dst *image.RGBA, fill color.NRGBA, coords []T
 	}
 }
 
+// Transform one unit-circle cubic at a time. Round to physical pixels in
+// the same order as traceOutline, including the cropped raster origin.
+func (d *drawingPainter) paintCircle(dst *image.RGBA, a circleFill, sx, sy float64) {
+	b := a.bounds
+	if b.Empty() {
+		return
+	}
+	r := drawingBounds(float64(b.Min.X)*sx, float64(b.Min.Y)*sy, float64(b.Max.X)*sx, float64(b.Max.Y)*sy).Intersect(dst.Rect)
+	if r.Empty() {
+		return
+	}
+	d.raster.Reset(r.Dx(), r.Dy())
+	x := func(u float64) float32 { return float32((a.x+a.radius*u)*sx) - float32(r.Min.X) }
+	y := func(v float64) float32 { return float32((a.y+a.radius*v)*sy) - float32(r.Min.Y) }
+	d.raster.MoveTo(x(1), y(0))
+	for _, cmd := range unitCircle[1 : len(unitCircle)-1] {
+		v := cmd.Values
+		d.raster.CubeTo(x(v[0]), y(v[1]), x(v[2]), y(v[3]), x(v[4]), y(v[5]))
+	}
+	d.raster.ClosePath()
+	d.raster.Draw(dst, r, image.NewUniform(d.paint(a.fill)), image.Point{})
+}
+
 // Render into tight local rectangles. Filling a tiny leaf or stroking a
 // short segment should cost only the pixels it can touch.
-func (d *drawingPainter) canvas(c *DrawingCanvas, packed []rectFill) *image.RGBA {
+func (d *drawingPainter) canvas(c *DrawingCanvas, packed []rectFill, circles []circleFill) *image.RGBA {
 	size := drawingSize(c, d.density)
 	dst := image.NewRGBA(image.Rectangle{Max: size})
 	sx, sy := float64(size.X)/float64(c.Width), float64(size.Y)/float64(c.Height)
 	for _, batch := range packed {
 		paintRects(dst, d.paint(batch.fill), batch.coords, sx*.5, sy*.5)
 	}
+	for _, dot := range circles {
+		d.paintCircle(dst, dot, sx, sy)
+	}
 	for i := range c.Items {
 		a := &c.Items[i]
+		if a.isCircleFill() {
+			d.paintCircle(dst, a.circleFill(), sx, sy)
+			continue
+		}
 		if a.Kind == DrawingRects {
 			paintRects(dst, d.paint(a.Fill), a.Rects, sx, sy)
 			continue

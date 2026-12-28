@@ -33,6 +33,7 @@ type DrawingProps struct {
 	work    int64
 	maxSide int
 	packed  []rectFill
+	circles []circleFill
 }
 
 // A private decoration never needs to re-encode its validated wire items.
@@ -40,6 +41,46 @@ type DrawingProps struct {
 type rectFill struct {
 	fill   Color
 	coords []int16
+}
+
+// Dense dot fields only need the original geometry and ink between rasters.
+// Preserve the validated control hull so clipping and work accounting agree.
+type circleFill struct {
+	x, y, radius float64
+	fill         Color
+	bounds       image.Rectangle
+}
+
+var unitCircle = ellipseOutline(0, 0, 1, 1, 0, 360)
+
+func (a *DrawingItem) isCircleFill() bool {
+	return a.Kind == DrawingCircle && a.Stroke == nil && a.Pattern == ""
+}
+
+func (a *DrawingItem) circleFill() circleFill {
+	return circleFill{a.X, a.Y, a.Radius, a.Fill, a.bounds}
+}
+
+// Compact only homogeneous fills after validation and digest calculation.
+// Mixed, patterned and stroked items keep their original paint order.
+func (p *DrawingProps) packFills() {
+	if p.Items[0].Kind == DrawingRects {
+		p.packRectangles()
+		return
+	}
+	for i := range p.Items {
+		a := &p.Items[i]
+		if !a.isCircleFill() {
+			return
+		}
+	}
+	p.circles = make([]circleFill, len(p.Items))
+	for i := range p.Items {
+		a := &p.Items[i]
+		p.circles[i] = a.circleFill()
+	}
+	p.Items = nil
+	p.Symbols = nil
 }
 
 // Retain the ordinary representation for mixed canvases and coordinates
@@ -257,7 +298,11 @@ func (p *DrawingProps) prepareCanvas(c *DrawingCanvas, symbols map[string]*Drawi
 			passes++
 		}
 		p.work += int64(item.bounds.Dx() * item.bounds.Dy() * passes)
-		commands += len(item.outline)
+		if item.isCircleFill() {
+			commands += len(unitCircle)
+		} else {
+			commands += len(item.outline)
+		}
 	}
 	p.cost += len(c.Items) + commands/32
 	return nil
@@ -362,6 +407,11 @@ func (a *DrawingItem) prepare(symbols map[string]*DrawingCanvas) error {
 		}
 		if min(rx, ry) <= 0 || max(rx, ry) > 2048 || sweep == 0 || math.Abs(sweep) > 360 || math.Abs(start) > 36000 {
 			return fmt.Errorf("invalid radius or arc angles")
+		}
+		if a.isCircleFill() {
+			// The four quarter-circle cubics have the same hull as the disk.
+			a.bounds = drawingBounds(a.X-rx, a.Y-ry, a.X+rx, a.Y+ry)
+			return nil
 		}
 		a.outline = ellipseOutline(a.X, a.Y, rx, ry, start, sweep)
 	default:

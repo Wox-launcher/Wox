@@ -19,6 +19,7 @@ type Decoration struct {
 	dynamicContent  bool
 	samplesBackdrop bool
 	tile            bool
+	staticDrawing   bool
 	drawings        []*Node
 	composable      bool
 	Duration        time.Duration
@@ -45,7 +46,7 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 		}
 		switch props := n.Props.(type) {
 		case *DrawingProps:
-			props.packRectangles()
+			props.packFills()
 			d.drawings = append(d.drawings, n)
 		case *ParticlesProps:
 			d.dynamicContent = true
@@ -96,12 +97,14 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 	if t := tree.Root.Props.(interface{ commonProps() CommonProps }).commonProps().Timeline; t != nil {
 		d.Duration = time.Duration(t.Duration) * time.Millisecond
 	}
-	// Only a single edge-pinned drawing is invariant under viewport resizing.
+	// A static drawing can occupy its own plane. Only an edge-pinned tile
+	// can reuse the same placement after a viewport resize.
 	if root := tree.Root; root.Type == NodeStack && len(root.Children) == 1 && reflect.ValueOf(root.Props).Elem().IsZero() {
-		if tile, ok := root.Children[0].Props.(*DrawingProps); ok && tile.Repeat && !hasTimeline {
+		if drawing, ok := root.Children[0].Props.(*DrawingProps); ok && !hasTimeline && !unsupported {
 			// Color is part of the raster cache key and does not affect coverage.
-			s := tile.Style
-			d.tile = fillsStack(s) && s == (Style{Top: s.Top, Bottom: s.Bottom, Left: s.Left, Right: s.Right, Color: s.Color})
+			s := drawing.Style
+			d.tile = drawing.Repeat && fillsStack(s) && s == (Style{Top: s.Top, Bottom: s.Bottom, Left: s.Left, Right: s.Right, Color: s.Color})
+			d.staticDrawing = !drawing.Repeat
 		}
 	}
 	d.composable = d.tile || hasTimeline && !unsupported
@@ -113,14 +116,25 @@ func (d *Decoration) SamplesBackdrop() bool {
 	return d != nil && d.samplesBackdrop
 }
 
+// CanCompose reports whether a decoration benefits from independent playback.
+// The renderer checks actual bounds, paint order and capacity at draw time.
+func (d *Decoration) CanCompose() bool { return d != nil && d.composable }
+
+// StationaryParticles uses the same initial pose as the raster builder.
+func (d *Decoration) StationaryParticles() bool {
+	field, ok := d.tree.Root.Props.(*ParticlesProps)
+	return ok && (field.Paused || field.Velocity == (ParticleVelocity{}))
+}
+
 // DecorationPainter shares rasterized content across every layer in one theme.
 // Assets are immutable and already decoded by the embedding surface.
 type DecorationPainter struct {
-	view      *View
-	assets    map[string]*ui.Image
-	nextSweep time.Time
-	layouts   map[*Decoration]*decorationLayout
-	backdrops map[*Decoration]backdropCache
+	view                    *View
+	assets                  map[string]*ui.Image
+	nextSweep               time.Time
+	layouts                 map[*Decoration]*decorationLayout
+	backdrops               map[*Decoration]backdropCache
+	frozenBack, frozenFront particlePose
 }
 
 // A layout only owns geometry and clock inputs. Its images stay charged to
@@ -147,6 +161,7 @@ func (p *DecorationPainter) Close() {
 	p.view.images.prepared.close()
 	p.view.images.prepared = nil
 	p.view.images.releaseAll()
+	p.frozenBack, p.frozenFront = particlePose{}, particlePose{}
 	clear(p.layouts)
 	p.assets = nil
 	p.view.tree = nil
@@ -227,13 +242,41 @@ func (k TimelineKeyframe) holds(next TimelineKeyframe) bool {
 	return same(k.Progress, next.Progress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
 }
 
-// TryTranslate promotes only a standalone field. Styled and timed roots need
-// normal paint ordering. A bounded lookahead covers a late host frame without
-// leaving a repeating animation behind when a window stops drawing.
-func (p *DecorationPainter) TryTranslate(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed time.Duration, opacity float32, segment ui.SpriteTranslation) bool {
+// Each plane keeps one immutable set of placements. The field owns the seed
+// and density, and the atlas ID changes with ink, display scale or eviction.
+// Do not keep the atlas alive outside the shared image budget.
+type particlePose struct {
+	field   *ParticlesProps
+	bounds  ui.Rect
+	elapsed time.Duration
+	atlasID uint64
+	sprites []ui.AtlasSprite
+}
+
+// A queued frame may still read the previous slice after the pose changes.
+func (pose *particlePose) sample(field *ParticlesProps, bounds ui.Rect, elapsed time.Duration, atlas *ui.Image, ink particleInk, density float64, limit int, travel ui.Point) ([]ui.AtlasSprite, bool) {
+	if pose != nil && pose.field == field && pose.bounds == bounds && pose.elapsed == elapsed && pose.atlasID == atlas.ID() {
+		return pose.sprites, true
+	}
+	sprites := make([]ui.AtlasSprite, 0, limit)
+	complete := field.each(bounds, elapsed, density, limit, ink, travel, func(x, y float32, variant int) {
+		sprites = append(sprites, ink.sprite(atlas, x, y, variant))
+	})
+	if pose != nil && complete {
+		*pose = particlePose{field: field, bounds: bounds, elapsed: elapsed, atlasID: atlas.ID(), sprites: sprites}
+	}
+	return sprites, complete
+}
+
+// TrySpritePlane samples only standalone fields. A zero-duration segment
+// holds the exact pause pose, without overscan or a renewal timer.
+func (p *DecorationPainter) TrySpritePlane(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed time.Duration, opacity float32, segment ui.SpriteTranslation) bool {
 	field, ok := d.tree.Root.Props.(*ParticlesProps)
-	// A sprite plane cannot fade the combined pixels of overlapping particles.
-	if !ok || opacity != 1 || field.Paused || field.Velocity == (ParticleVelocity{}) || !reflect.ValueOf(field.Styled).IsZero() || !list.SupportsSpritePlane(bounds) {
+	if !ok || !reflect.ValueOf(field.Styled).IsZero() || !list.SupportsSpritePlane(bounds) {
+		return false
+	}
+	stationary := segment.Duration == 0
+	if (stationary || opacity != 1) && !list.SupportsStationarySprites() {
 		return false
 	}
 	ink, density, limit := field.field(props)
@@ -245,11 +288,18 @@ func (p *DecorationPainter) TryTranslate(d *Decoration, props BuildProps, list *
 		return false
 	}
 	segment.Delta = ui.Point{X: float32(field.Velocity.X * segment.Duration.Seconds()), Y: float32(field.Velocity.Y * segment.Duration.Seconds())}
-	sprites := make([]ui.AtlasSprite, 0, limit)
-	complete := field.each(bounds, elapsed, density, limit, ink, segment.Delta, func(x, y float32, variant int) {
-		sprites = append(sprites, ink.sprite(atlas, x, y, variant))
-	})
-	return complete && list.DrawMovingSprites(bounds, atlas, sprites, segment)
+	var pose *particlePose
+	if stationary {
+		pose = &p.frozenBack
+		if segment.Plane == ui.SpriteAboveContent {
+			pose = &p.frozenFront
+		}
+	}
+	sprites, complete := pose.sample(field, bounds, elapsed, atlas, ink, density, limit, segment.Delta)
+	if stationary {
+		return complete && list.DrawStationarySprites(bounds, atlas, sprites, segment.Plane, segment.Radius, segment.Inset, opacity)
+	}
+	return complete && list.DrawMovingSpritesWithOpacity(bounds, atlas, sprites, segment, opacity)
 }
 
 // Paint reuses normal layout and style builders, sampling timelines directly

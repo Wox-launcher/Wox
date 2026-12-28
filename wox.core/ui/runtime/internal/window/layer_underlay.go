@@ -46,7 +46,7 @@ func (d *DisplayList) DrawLayerUnderlay(bounds Rect, radius, opacity float32, st
 		math.Round(float64(bounds.X*d.RasterScale)) != float64(bounds.X*d.RasterScale) || math.Round(float64(bounds.Y*d.RasterScale)) != float64(bounds.Y*d.RasterScale)) {
 		return false
 	}
-	if scene.items[0].tile {
+	if len(scene.items) == 1 && (scene.items[0].image != nil || scene.items[0].texture != nil) {
 		d.TrackDrawingDamage()
 	}
 	d.layers = append(d.layers, layerPresentation{

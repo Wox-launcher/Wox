@@ -448,9 +448,11 @@ func TestActionRowUsesSelectedIconWithLabelColor(t *testing.T) {
 func TestActionRowShowsScoreTextAsTail(t *testing.T) {
 	tailColor := woxui.Color{R: 180, G: 180, B: 190, A: 255}
 	selectedTail := woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	selectedActionText := woxui.Color{R: 24, G: 18, B: 42, A: 255}
 	view := buildActionsView(woxwidget.StateContext{}, ActionsProps{
 		WindowWidth: 600, WindowHeight: 600, DensityScale: 1, ActionPadding: woxwidget.UniformInsets(10),
-		Theme: woxcomponent.Theme{}, ResultTail: tailColor, SelectedTail: selectedTail, Selected: 0,
+		Theme:    woxcomponent.Theme{ResultTail: tailColor, SelectedTail: selectedTail, ActionSelectedText: selectedActionText},
+		Selected: 0,
 		Items: []ActionItem{
 			{Index: 0, ID: "reset", Label: "Reset ranking", Icon: &woxui.Image{}, Tail: "+55"},
 			{Index: 1, ID: "pin", Label: "Pin", Icon: &woxui.Image{}, Tail: "+8"},
@@ -471,8 +473,8 @@ func TestActionRowShowsScoreTextAsTail(t *testing.T) {
 		t.Fatalf("selected score tail inset = %#v, want the same 10/5 gutter as hotkeys", selectedContainer.Padding)
 	}
 	selectedText, ok := selectedContainer.Child.(woxwidget.Text)
-	if !ok || selectedText.Value != "+55" || selectedText.Style.Size != woxcomponent.TailFontSize || selectedText.Color != selectedTail {
-		t.Fatalf("selected score tail = %#v, want +55 in SelectedTail at TailFontSize", selectedContainer.Child)
+	if !ok || selectedText.Value != "+55" || selectedText.Style.Size != woxcomponent.TailFontSize || selectedText.Color != selectedActionText {
+		t.Fatalf("selected score tail = %#v, want +55 in ActionSelectedText at TailFontSize", selectedContainer.Child)
 	}
 	idleText := rows[1].(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.Flex).Children[2].(woxwidget.Align).Child.(woxwidget.Container).Child.(woxwidget.Text)
 	if idleText.Value != "+8" || idleText.Color != tailColor {

@@ -25,11 +25,25 @@ func (c *paintCursor) next() *displayCommand {
 			c.clip = a
 		case displayCommandClearClip:
 			c.clip = nil
+		case displayCommandFillRoundedRect:
+			// A fill moved to an underlay leaves a no-op in the list.
+			// ClearRect, in contrast, still cuts a real hole in the raster.
+			if a.rect == (Rect{}) && a.color.A == 0 && !a.caret {
+				continue
+			}
+			return a
 		default:
 			return a
 		}
 	}
 	return nil
+}
+
+// Peek through clip changes without advancing the real cursor. The next
+// iteration still checks the active clips before accepting a match.
+func (c paintCursor) nextMatches(other *displayCommand) bool {
+	next := c.next()
+	return next != nil && next.samePaint(other)
 }
 
 // Only independent leaf commands may be inserted or removed. Retain group
@@ -50,9 +64,9 @@ func (d *DisplayList) drawingDamage(old *DisplayList, scale float32, regions []R
 		// A one-command lookahead recovers correspondence in linear time.
 		left, right := x, y
 		if x != nil && y != nil {
-			if len(a.commands) > 0 && a.commands[0].samePaint(y) {
+			if a.nextMatches(y) {
 				right = nil
-			} else if len(b.commands) > 0 && b.commands[0].samePaint(x) {
+			} else if b.nextMatches(x) {
 				left = nil
 			}
 		}

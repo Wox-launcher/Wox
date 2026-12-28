@@ -29,6 +29,10 @@ func testDarwinLayerAtlas() int32 {
 	return int32(C.wox_layers_test_atlas())
 }
 
+func testDarwinStationarySprites() int32 {
+	return int32(C.wox_darwin_test_stationary_sprites())
+}
+
 type darwinOffscreenTarget struct {
 	native        *C.WoxDarwinWindow
 	width, height int

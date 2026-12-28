@@ -29,6 +29,18 @@ partial command recording, snapshots and enclosing effects use normal paint.
 Callers must keep decorations in the raster stream when a later material
 needs to sample them. A foreground sprite plane can coexist with underlays.
 
+A scene with no animation keys can carry one static image. This keeps a
+background and its base fill underneath a second, translucent animated
+surface. A single image underlay enables retained drawing damage for the
+raster content, including when the image uses an IOSurface. On a complete
+submission with the same planes, a changed underlay can reuse pixels
+outside the old and new raster footprints. The comparison skips empty fill
+placeholders and follows clip changes through single-leaf insertions and
+removals. Clears still count as paint. The surface history distinguishes
+a layer-only submission from a full repaint so a returning surface always
+repairs missed rows. Only full tiles can reuse their placement across
+viewport changes.
+
 An exclusive overlay can instead occupy a caller-reserved rectangle above
 the raster plane. The caller must rule out later overlapping text, surfaces
 or material sampling. The recorder checks the clip and rejects transformed
@@ -36,12 +48,15 @@ or grouped content, snapshots and conflicting planes. An inset visible
 rectangle keeps border pixels clear without shifting the scene's origin.
 
 The macOS render worker owns up to four immutable packets per window, keyed
-by scene, playback start and placement. Each queued presentation retains
-its packets. Only an accepted sequence in the active window generation
+by scene, playback start and placement. The ordinary frame queue retains
+its source scenes through surface retries. Closing a scene prevents new
+readers and releases images after the last frame encodes or is discarded.
+Each queued native presentation retains its packets. Only an accepted sequence in the active window generation
 updates the layer tree. A display scale change reinstalls shape layers at
 the new backing scale even for a reused packet, preserving its playback
-start. A changed surface invalidates retained pixels while other surfaces
-keep their clocks. Hide and close release all packets and remove the
+start. A changed surface invalidates the full raster when a complete
+comparison is unavailable. Other surfaces keep their clocks. Hide and
+close release all packets and remove the
 layers. Renderers without this capability use normal paint.
 
 On macOS 12 and later, long keyframe loops and one-shot opacity-only

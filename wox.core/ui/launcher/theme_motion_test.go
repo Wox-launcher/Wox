@@ -743,6 +743,52 @@ func TestThemeTopPauseBetweenPresentations(t *testing.T) {
 	}
 }
 
+// A static background needs a separate plane only if it enables a second
+// animated underlay. Otherwise the toolbar can still use its foreground gap.
+func TestThemeStaticBackgroundWithSelection(t *testing.T) {
+	const art = `{"version":1,"root":{"type":"stack","children":[{"type":"drawing","props":{
+		"width":24,"height":24,"items":[{"kind":"circle","x":10,"y":12,"radius":5}]}}]}}`
+	const pulse = `{"version":1,"root":{"type":"view","props":{"timeline":{"duration":200,"keyframes":[{"at":0,"opacity":0},{"at":200,"opacity":1}]}}}}`
+	for _, row := range []string{"", art, pulse} {
+		defs := common.ThemeSurfaces{
+			"App": {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{View: json.RawMessage(art)}}},
+		}
+		if row != "" {
+			defs["ResultItemActive"] = &common.ThemeSurface{WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{View: json.RawMessage(row)}}}
+		}
+		m := newThemeMotion(loadThemeSurfaces(defs, nil), true, false, nil)
+		if m.layers[0].underlay != (row == pulse) {
+			t.Errorf("unexpected background promotion for %q", row)
+		}
+		m.stop()
+	}
+}
+
+// A static field uses the initial pose even when a surrounding state
+// transition has elapsed. Neither clock should keep the host awake.
+func TestThemeStaticParticleClock(t *testing.T) {
+	for _, raw := range []string{
+		`{"version":1,"root":{"type":"particles","props":{"density":3,"color":"#ff8020"}}}`,
+		`{"version":1,"root":{"type":"particles","props":{"paused":true,"velocity":{"x":12},"density":3,"color":"#ff8020"}}}`,
+	} {
+		defs := common.ThemeSurfaces{"App": {WoxView: &common.ThemeViewLayers{Foreground: &common.ThemeViewLayer{View: json.RawMessage(raw)}}}}
+		if err := defs.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		m := newThemeMotion(loadThemeSurfaces(defs, nil), true, false, nil)
+		l := m.layers[0]
+		now := time.Unix(100, 0)
+		for _, at := range []time.Time{now, now.Add(time.Second)} {
+			list := &ui.DisplayList{RasterScale: 1.5}
+			l.paintAt(at, list, ui.Rect{Width: 480, Height: 320}, 12)
+			if list.ImageDrawCount() == 0 || l.elapsed != 0 || !l.next.IsZero() || l.translated || m.renewal.timer != nil {
+				t.Fatal("static particle field advanced or scheduled a renewal")
+			}
+		}
+		m.stop()
+	}
+}
+
 // Background sprites take the base fill out of the raster, so even a
 // tone-only material needs the host to keep painting the background.
 func TestThemePlaneSampling(t *testing.T) {
