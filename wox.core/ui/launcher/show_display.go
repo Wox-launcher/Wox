@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"wox/setting"
-	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -107,17 +106,6 @@ func (a *App) retryShowDisplays() {
 	a.generalSettings.ClearShowDisplaysLoading()
 	a.settingsWindow.invalidateSettingsWindow()
 	a.refreshShowDisplays()
-}
-
-func (a *App) buildShowDisplayRow(snapshot settingsSnapshot, width float32) woxwidget.Widget {
-	label := showDisplayButtonLabel(snapshot.general.Data.ShowDisplay, snapshot.general.ShowDisplays, snapshot.general.ShowDisplaysLoaded, !util.IsLinux(), a.language.translate)
-	row := launcherview.SettingRow(launcherview.SettingRowProps{
-		ID: "ShowDisplay", Title: a.language.translate("i18n:ui_show_position_screen"), Description: a.language.translate("i18n:ui_show_position_screen_tips"),
-		Value: label, Width: width, Kind: "button", Theme: snapshot.palette, OnTap: a.openShowDisplayPicker,
-	})
-	return woxwidget.Keyed{Key: "setting-row-ShowDisplay", Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
-		Width: width, Child: row, Theme: snapshot.palette,
-	})}
 }
 
 func (a *App) buildShowDisplayPickerOverlay(snapshot settingsSnapshot, width, height float32) woxwidget.Widget {

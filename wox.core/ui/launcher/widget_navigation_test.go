@@ -300,7 +300,8 @@ func TestWidgetAutomaticRows(t *testing.T) {
 	app.appearance.palette.resultContainerPadding.Top = 9
 	app.appearance.palette.resultContainerPadding.Bottom = 13
 	frame := ui.FrameInfo{Size: ui.Size{Width: 800, Height: 640}, PixelSize: ui.PixelSize{Width: 1200, Height: 960}, Scale: 1.5}
-	settings := settingsSnapshot{tab: "general", palette: settingsPalette()}
+	settings := app.settingsSnapshot()
+	settings.tab = "general"
 	settingsItems := settingItemsForSnapshot(settings)
 	editor := widget.NewHost(func(ui.FrameInfo) widget.Widget {
 		return app.buildSettingsPage(settings, settingsItems, frame.Size.Width, frame.Size.Height, frame.Scale)

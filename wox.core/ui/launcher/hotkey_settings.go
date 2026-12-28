@@ -12,6 +12,7 @@ import (
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
 )
 
 type ignoredHotkeyApp struct {
@@ -38,6 +39,33 @@ func (c *hotkeySettingsController) buildHotkeySettingsPage(snapshot settingsSnap
 		Width: width, Height: height, Theme: snapshot.palette, Available: true,
 		Rows: rows, KeepVisibleKey: formFieldsKeepVisibleKey("hotkey-settings", *snapshot.hotkey.Form),
 	})
+}
+
+// The mode uses a built-in choice picker and the directions use form recorders.
+// Resolve their shared visibility before splitting the rows between those owners.
+func navigationSettings(data settingsData) (settingItem, []settingItem) {
+	custom := settingEquals("NavigationBindings", string(setting.NavigationBindingModeCustom))
+	modifier := "Alt"
+	if util.IsMacOS() {
+		modifier = "Ctrl"
+	}
+	rows := []settingItem{
+		{key: "NavigationBindings", value: string(data.NavigationBindings), choices: []settingChoice{
+			{string(setting.NavigationBindingModeOff), "Disabled"},
+			{string(setting.NavigationBindingModeEmacs), "Emacs"},
+			{string(setting.NavigationBindingModeVim), "Vim"},
+			{string(setting.NavigationBindingModeCustom), "Custom"},
+		}, choiceDescriptions: map[string]string{
+			string(setting.NavigationBindingModeEmacs): fmt.Sprintf("%s + B/F/P/N", modifier),
+			string(setting.NavigationBindingModeVim):   fmt.Sprintf("%s + H/J/K/L", modifier),
+		}},
+		{key: "NavigationUpHotkey", visibleWhen: custom, title: "i18n:ui_navigation_up_hotkey", description: "i18n:ui_navigation_up_hotkey_tips"},
+		{key: "NavigationDownHotkey", visibleWhen: custom, title: "i18n:ui_navigation_down_hotkey", description: "i18n:ui_navigation_down_hotkey_tips"},
+		{key: "NavigationLeftHotkey", visibleWhen: custom, title: "i18n:ui_navigation_left_hotkey", description: "i18n:ui_navigation_left_hotkey_tips"},
+		{key: "NavigationRightHotkey", visibleWhen: custom, title: "i18n:ui_navigation_right_hotkey", description: "i18n:ui_navigation_right_hotkey_tips"},
+	}
+	visible := visibleSettingItems(rows)
+	return visible[0], visible[1:]
 }
 
 // newHotkeySettingsForm maps global bindings and query hotkeys onto the shared form/table engine.
@@ -88,13 +116,12 @@ func newHotkeySettingsForm(data settingsData) formFieldsState {
 	definitions = append(definitions,
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "ActionPanelHotkey", Label: "i18n:ui_action_panel_hotkey", Tooltip: "i18n:ui_action_panel_hotkey_tips"}},
 	)
-	if data.NavigationBindings == setting.NavigationBindingModeCustom {
-		definitions = append(definitions,
-			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationUpHotkey", Label: "i18n:ui_navigation_up_hotkey", Tooltip: "i18n:ui_navigation_up_hotkey_tips"}},
-			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationDownHotkey", Label: "i18n:ui_navigation_down_hotkey", Tooltip: "i18n:ui_navigation_down_hotkey_tips"}},
-			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationLeftHotkey", Label: "i18n:ui_navigation_left_hotkey", Tooltip: "i18n:ui_navigation_left_hotkey_tips"}},
-			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "NavigationRightHotkey", Label: "i18n:ui_navigation_right_hotkey", Tooltip: "i18n:ui_navigation_right_hotkey_tips"}},
-		)
+	_, directions := navigationSettings(data)
+	for _, row := range directions {
+		definitions = append(definitions, formDefinition{
+			Type: "hotkey", nested: row.sectionRoot != "",
+			Value: formDefinitionValue{Key: row.key, Label: row.title, Tooltip: row.description},
+		})
 	}
 	definitions = append(definitions,
 		formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "RefinementHotkey", Label: "i18n:ui_refinement_hotkey", Tooltip: "i18n:ui_refinement_hotkey_tips"}},

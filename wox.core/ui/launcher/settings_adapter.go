@@ -352,6 +352,11 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 	generalTablesAt := -1
 	currentSection := ""
 	nestedSettingIndent := snapshot.palette.Scaled(woxcomponent.SettingsNestedIndent)
+	nestedWidth := max(float32(0), contentWidth-nestedSettingIndent)
+	// Indent dependent labels while keeping controls on the shared right edge.
+	indentSetting := func(row woxwidget.Widget) woxwidget.Widget {
+		return woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: row}
+	}
 	for index, item := range items {
 		item = a.generalSettings.localizedSettingItem(item)
 		if item.key == "HolidayDecorations" {
@@ -361,16 +366,23 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			keepVisibleKey = woxwidget.Key("setting-row-" + item.key)
 		}
 		rowWidth := contentWidth
-		if item.nested {
-			rowWidth = max(float32(0), contentWidth-nestedSettingIndent)
+		if item.sectionRoot != "" {
+			rowWidth = nestedWidth
 		}
-		row := a.generalSettings.buildSettingRow(snapshot, item, index, rowWidth, woxui.Color{}, imageScale)
+		if item.key == "ShowDisplay" {
+			a.ensureShowDisplays()
+		}
+		var row woxwidget.Widget
+		if item.key == "HomepageWidgets" {
+			row = a.homepageWidgetSettingRow(snapshot, rowWidth)
+		} else {
+			row = a.generalSettings.buildSettingRow(snapshot, item, index, rowWidth, woxui.Color{}, imageScale)
+		}
 		target := woxwidget.Widget(woxwidget.Keyed{Key: woxwidget.Key("setting-row-" + item.key), Child: woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 			Width: rowWidth, Highlighted: snapshot.highlight == "built-in:"+item.key, Child: row, Theme: snapshot.palette,
 		})})
-		if item.nested {
-			// Indent dependent labels while keeping controls on the shared right edge.
-			target = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: target}
+		if item.sectionRoot != "" {
+			target = indentSetting(target)
 		}
 		// Keep the built-in rows' save/search callbacks inside the hotkey group.
 		if snapshot.tab == "hotkey" && snapshot.hotkey.Form != nil {
@@ -387,21 +399,12 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 		if snapshot.tab == "general" && item.key == "HttpProxyEnabled" {
 			generalTablesAt = len(children)
 		}
-		section := a.settingsSectionLabel(snapshot.tab, item.key)
+		section := a.settingsSectionLabel(snapshot.tab, item.sectionKey())
 		if section != currentSection {
 			currentSection = section
 			children = append(children, a.buildSettingsSectionHeader(section, contentWidth, snapshot.palette))
 		}
 		children = append(children, target)
-		if snapshot.tab == "general" && item.key == "StartPage" && setting.NormalizeStartPage(setting.StartPage(item.value)) == setting.StartPageHomepage {
-			if widgetRow := a.homepageWidgetSettingRow(snapshot, max(float32(0), contentWidth-nestedSettingIndent)); widgetRow != nil {
-				children = append(children, woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: widgetRow})
-			}
-		}
-		if snapshot.tab == "appearance" && item.key == "ShowPosition" && item.value == string(setting.PositionTypeSpecificScreen) {
-			a.ensureShowDisplays()
-			children = append(children, a.buildShowDisplayRow(snapshot, contentWidth))
-		}
 	}
 	if snapshot.tab == "hotkey" && snapshot.hotkey.Form != nil {
 		pageScroll = snapshot.hotkey.PageScroll
@@ -426,14 +429,12 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 				keepVisibleKey = formFieldRowKey("settings-hotkey", index)
 			}
 			fieldWidth := contentWidth
-			nestedNavigation := isCustomNavigationHotkeyKey(definition.Value.Key)
-			if nestedNavigation {
-				fieldWidth = max(float32(0), contentWidth-nestedSettingIndent)
+			if definition.nested {
+				fieldWidth = nestedWidth
 			}
 			field := a.buildFormField(hotkeyForm, callbacks, snapshot.palette, index, definition, fieldWidth, 0)
-			if nestedNavigation {
-				// Indent custom direction rows under Navigation bindings while keeping right-aligned recorders on the same edge.
-				field = woxwidget.Container{Width: contentWidth, Padding: woxwidget.Insets{Left: nestedSettingIndent}, Child: field}
+			if definition.nested {
+				field = indentSetting(field)
 			}
 			target := woxcomponent.WoxSettingTarget(woxcomponent.SettingTargetProps{
 				Width: contentWidth, Highlighted: snapshot.highlight == "built-in:"+definition.Value.Key, Child: field, Theme: snapshot.palette,
@@ -519,9 +520,9 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 			return a.language.translate("i18n:ui_general_section_startup")
 		case "UsePinYin", "SwitchInputMethodABC":
 			return a.language.translate("i18n:ui_general_section_input_search")
-		case "DeveloperAPIEnabled", "DeveloperAPIPort", "DeveloperAPIToken":
+		case "DeveloperAPIEnabled":
 			return a.language.translate("i18n:ui_general_section_developer")
-		case "HttpProxyEnabled", "HttpProxyUrl":
+		case "HttpProxyEnabled":
 			return a.language.translate("i18n:ui_network")
 		default:
 			return a.language.translate("i18n:ui_general_section_launch")
@@ -533,7 +534,7 @@ func (a *App) settingsSectionLabel(tab, key string) string {
 			return a.language.translate("i18n:ui_general_section_language")
 		case "MaxResultCount":
 			return a.language.translate("i18n:ui_ui_section_results")
-		case "EnableGlance", "HideGlanceIcon", "PrimaryGlance":
+		case "EnableGlance":
 			return a.language.translate("i18n:ui_ui_section_glance")
 		default:
 			return a.language.translate("i18n:ui_ui_section_launcher")
@@ -554,9 +555,11 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"NavigationBindings":        {"ui_navigation_bindings", "ui_navigation_bindings_tips"},
 		"HideOnLostFocus":           {"ui_hide_on_lost_focus", "ui_hide_on_lost_focus_tips"}, "UsePinYin": {"ui_use_pinyin", "ui_use_pinyin_tips"},
 		"SwitchInputMethodABC": {"ui_switch_input_method_abc", "ui_switch_input_method_abc_tips"}, "LangCode": {"ui_lang", "ui_lang_tips"},
+		"ShowDisplay":  {"ui_show_position_screen", "ui_show_position_screen_tips"},
 		"ShowPosition": {"ui_show_position", "ui_show_position_tips"}, "ShowTray": {"ui_show_tray", "ui_show_tray_tips"},
 		"AppWidth": {"ui_app_width", "ui_app_width_tips"}, "UiDensity": {"ui_interface_size", "ui_interface_size_tips"},
 		"AppFontFamily": {"ui_app_font_family", "ui_app_font_family_tips"}, "EnableQueryCompletionHint": {"ui_query_completion_hint", "ui_query_completion_hint_tips"},
+		"HomepageWidgets":        {"ui_widget_enable", "ui_widget_enable_tips"},
 		"ShowHomepageResults":    {"ui_homepage_results", "ui_homepage_results_tips"},
 		"HomepageMaxResultCount": {"ui_homepage_max_result_count", "ui_homepage_max_result_count_tips"},
 		"MaxResultCount":         {"ui_max_result_count", "ui_max_result_count_tips"}, "EnableGlance": {"ui_glance_enable", "ui_glance_enable_tips"},
@@ -729,7 +732,10 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 			OnReveal: c.showDeveloperToken, OnCopy: c.copyDeveloperToken, OnRotate: c.requestDeveloperTokenRotation,
 		})
 	}
-	if item.text {
+	if item.key == "ShowDisplay" {
+		kind = "button"
+		value = showDisplayButtonLabel(snapshot.general.Data.ShowDisplay, snapshot.general.ShowDisplays, snapshot.general.ShowDisplaysLoaded, !util.IsLinux(), c.language.translate)
+	} else if item.text {
 		kind = "text"
 		if focused {
 			state = snapshot.general.Editing

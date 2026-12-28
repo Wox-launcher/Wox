@@ -17,6 +17,11 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+// Build the same visible rows as the live page without transient editor state.
+func settingItems(tab string, data settingsData) []settingItem {
+	return settingItemsForSnapshot(settingsSnapshot{tab: tab, general: generalSettingsSnapshot{Data: data}})
+}
+
 func TestSettingsRailKeepsCachedIconWhileSelectedTintLoads(t *testing.T) {
 	windows := woxui.NewWindowManager()
 	app := newApp(false, nil, windows, newAppInstanceRegistry(), nil, true, "", launcherWindowID)
@@ -155,7 +160,8 @@ func TestUISettingsStartWithLanguage(t *testing.T) {
 func TestHomepageResultCountPicker(t *testing.T) {
 	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
 	t.Cleanup(app.cancel)
-	snapshot := settingsSnapshot{tab: "general", palette: settingsPalette()}
+	snapshot := app.settingsSnapshot()
+	snapshot.tab = "general"
 	snapshot.general.Data.StartPage = "homepage"
 	snapshot.general.Data.MaxResultCount = 15
 	snapshot.general.Data.HomepageMaxResultCount = 1
@@ -501,11 +507,116 @@ func TestGeneralSettingsTablesPrecedeNetwork(t *testing.T) {
 	}
 	want := []woxwidget.Key{
 		formFieldRowKey("settings-general", 0), formFieldRowKey("settings-general", 1),
-		"setting-row-HttpProxyEnabled", "setting-row-HttpProxyUrl",
+		"setting-row-HttpProxyEnabled",
 		"setting-row-DeveloperAPIEnabled",
 	}
 	if len(keys) < len(want) || !slices.Equal(keys[len(keys)-len(want):], want) {
 		t.Fatalf("general page rows = %v, want query tables followed by Network and Developer", keys)
+	}
+}
+
+// A new parent and its dependents need no page-specific search or section registrations.
+func TestSettingConditionResolvesRows(t *testing.T) {
+	rows := visibleSettingItems([]settingItem{
+		{key: "Mode", value: "manual"},
+		{key: "Interval", visibleWhen: settingEquals("Mode", "auto")},
+		{key: "Target", visibleWhen: settingEquals("Mode", "manual")},
+		{key: "Other"},
+	})
+	if len(rows) != 3 || rows[0].key != "Mode" || rows[1].key != "Target" || rows[2].key != "Other" {
+		t.Fatalf("unexpected rows: %+v", rows)
+	}
+	if len(rows[0].hiddenChildren) != 1 || rows[0].hiddenChildren[0].key != "Interval" || rows[1].sectionKey() != "Mode" || rows[2].sectionRoot != "" {
+		t.Fatal("condition did not assign search, indentation and section to the correct rows")
+	}
+}
+
+// The display button participates in the same keyboard sequence as other visible rows.
+func TestDependentDisplayKeyboardNavigation(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	app.settingsWindow.tab = "appearance"
+	opened := false
+	app.generalSettings.openShowDisplayPicker = func() { opened = true }
+	for _, position := range []string{"mouse_screen", "specific_screen"} {
+		app.generalSettings.ApplyData(settingsData{ShowPosition: position})
+		items := settingItemsForSnapshot(app.settingsSnapshot())
+		app.settingsWindow.row = slices.IndexFunc(items, func(row settingItem) bool { return row.key == "ShowPosition" })
+		app.generalSettings.moveSettingRow(1)
+		if position == "specific_screen" {
+			if items[app.settingsWindow.row].key != "ShowDisplay" {
+				t.Fatal("navigation skipped the visible screen selector")
+			}
+			app.generalSettings.openOrActivateSetting()
+			if !opened {
+				t.Fatal("keyboard activation did not open the screen selector")
+			}
+			app.generalSettings.moveSettingRow(1)
+		}
+		if items[app.settingsWindow.row].key != "ShowTray" {
+			t.Fatalf("unexpected row following display options for %s", position)
+		}
+	}
+}
+
+// Reopening a group must restore its saved choices and keep controls on the parent's right edge.
+func TestGeneralAndAppearanceDependentRows(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	app.generalSettings.ApplyShowDisplays(nil, nil)
+	ref := glanceRef{PluginID: "sample", GlanceID: "status"}
+	saved := map[string]string{
+		"HttpProxyUrl": "http://localhost:7890", "DeveloperAPIPort": "34989",
+		"PrimaryGlance": glanceRefJSON(ref), "HideGlanceIcon": "true",
+	}
+	for _, tab := range []string{"general", "appearance"} {
+		snapshot := settingsSnapshot{tab: tab, palette: settingsPalette()}
+		data := &snapshot.general.Data
+		data.HttpProxyURL, data.DeveloperAPIPort = "http://localhost:7890", 34989
+		data.PrimaryGlance, data.HideGlanceIcon = ref, true
+		snapshot.general.ShowDisplaysLoaded = true
+		host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+			return app.buildSettingsPage(snapshot, settingItemsForSnapshot(snapshot), frame.Size.Width, frame.Size.Height, frame.Scale)
+		})
+		host.AttachServices(formTableHostServices{})
+		t.Cleanup(host.Dispose)
+		for _, density := range []float32{1, 1.2} {
+			snapshot.palette.DensityScale = density
+			for _, enabled := range []bool{false, true, false, true} {
+				data.HttpProxyEnabled, data.EnableGlance = enabled, enabled
+				data.DeveloperAPIEnabled, data.DeveloperAPIActive = enabled, enabled
+				data.ShowPosition = "mouse_screen"
+				if enabled {
+					data.ShowPosition = "specific_screen"
+				}
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 1400}, PixelSize: woxui.PixelSize{Width: 1200, Height: 2100}, Scale: 1.5})
+				check := func(parentKey, childKey string) {
+					t.Helper()
+					parent, found := host.BoundsForKey(woxwidget.Key("setting-row-" + parentKey))
+					child, visible := host.BoundsForKey(woxwidget.Key("setting-row-" + childKey))
+					if !found || visible != enabled {
+						t.Fatalf("%s visible=%v, %s visible=%v with parent enabled=%v", parentKey, found, childKey, visible, enabled)
+					}
+					if visible && (child.Y <= parent.Y || child.X != parent.X+snapshot.palette.Scaled(woxcomponent.SettingsNestedIndent) || child.X+child.Width != parent.X+parent.Width) {
+						t.Fatalf("%s misplaced: parent=%v child=%v", childKey, parent, child)
+					}
+				}
+				if tab == "general" {
+					check("HttpProxyEnabled", "HttpProxyUrl")
+					check("DeveloperAPIEnabled", "DeveloperAPIPort")
+					check("DeveloperAPIEnabled", "DeveloperAPIToken")
+				} else {
+					check("ShowPosition", "ShowDisplay")
+					check("EnableGlance", "PrimaryGlance")
+					check("EnableGlance", "HideGlanceIcon")
+				}
+				for _, item := range settingItemsForSnapshot(snapshot) {
+					if value, ok := saved[item.key]; ok && (!enabled || item.value != value || item.disabled) {
+						t.Fatalf("unexpected %s state with parent enabled=%v: %+v", item.key, enabled, item)
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -538,13 +649,15 @@ func TestGeneralDeveloperSettings(t *testing.T) {
 		{data: settingsData{DeveloperAPIEnabled: true}, wantPort: true},
 		{data: settingsData{DeveloperAPIEnabled: true, DeveloperAPIActive: true}, wantPort: true, wantToken: true},
 		{data: settingsData{EnablePrivacyMode: true}, feedback: "ui_dev_error"},
+		{data: settingsData{EnablePrivacyMode: true, DeveloperAPIEnabled: true, DeveloperAPIActive: true}},
+		{data: settingsData{DeveloperAPIActive: true}},
 	} {
 		tc.data.DeveloperAPIPort = 34989
 		snapshot := settingsSnapshot{tab: "general", general: generalSettingsSnapshot{Data: tc.data, DeveloperFeedback: tc.feedback}}
 		found := map[string]settingItem{}
 		for _, item := range settingItemsForSnapshot(snapshot) {
 			if strings.HasPrefix(item.key, "DeveloperAPI") {
-				if app.settingsSectionLabel("general", item.key) != "Developer" {
+				if app.settingsSectionLabel("general", item.sectionKey()) != "Developer" {
 					t.Fatalf("incorrect group: %s", item.key)
 				}
 				found[item.key] = item
@@ -714,11 +827,12 @@ func TestDebugPerformanceTailSearch(t *testing.T) {
 	for _, enabled := range []bool{false, true, false} {
 		snapshot.general.Data.ShowPerformanceTail = enabled
 		results := app.settingsSearch.settingsSearchResults(snapshot)
-		found := slices.ContainsFunc(results, func(result settingsSearchResult) bool {
-			return result.tab == "debug" && result.settingKey == "ShowPerformanceTailBatch"
-		})
-		if found != enabled {
-			t.Fatalf("batch search visibility = %v with performance tails enabled = %v", found, enabled)
+		want := "ShowPerformanceTail"
+		if enabled {
+			want = "ShowPerformanceTailBatch"
+		}
+		if len(results) == 0 || results[0].tab != "debug" || results[0].settingKey != want {
+			t.Fatalf("performance tails enabled=%v: expected %s, got %v", enabled, want, results)
 		}
 	}
 }
@@ -774,6 +888,35 @@ func TestDebugPerformanceTailSettings(t *testing.T) {
 	}
 }
 
+// The result limit depends on two settings but aligns with the other homepage rows.
+func TestHomepageSettingsUseSingleIndent(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	snapshot := app.settingsSnapshot()
+	snapshot.tab = "general"
+	snapshot.general.Data.StartPage = "homepage"
+	snapshot.general.Data.ShowHomepageResults = true
+	for _, density := range []float32{.9, 1, 1.2} {
+		snapshot.palette.DensityScale = density
+		host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+			return app.buildSettingsPage(snapshot, settingItemsForSnapshot(snapshot), frame.Size.Width, frame.Size.Height, frame.Scale)
+		})
+		t.Cleanup(host.Dispose)
+		host.AttachServices(formTableHostServices{})
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 1200}, PixelSize: woxui.PixelSize{Width: 1200, Height: 1800}, Scale: 1.5})
+		parent, ok := host.BoundsForKey("setting-row-StartPage")
+		if !ok {
+			t.Fatal("missing Start Page")
+		}
+		for _, key := range []woxwidget.Key{"HomepageWidgets", "ShowHomepageResults", "HomepageMaxResultCount"} {
+			child, found := host.BoundsForKey("setting-row-" + key)
+			if !found || child.X != parent.X+snapshot.palette.Scaled(woxcomponent.SettingsNestedIndent) || child.X+child.Width != parent.X+parent.Width {
+				t.Fatalf("density %g: %s must have one indent and share the right edge: parent=%+v child=%+v", density, key, parent, child)
+			}
+		}
+	}
+}
+
 // The default General viewport should include both homepage controls without scrolling.
 func TestGeneralHomepageSettingsFitDefaultViewport(t *testing.T) {
 	for _, lang := range []string{"en_US", "zh_CN"} {
@@ -787,7 +930,8 @@ func TestGeneralHomepageSettingsFitDefaultViewport(t *testing.T) {
 			if err := json.Unmarshal(raw, &app.language.translations); err != nil {
 				t.Fatal(err)
 			}
-			snapshot := settingsSnapshot{tab: "general", palette: settingsPalette()}
+			snapshot := app.settingsSnapshot()
+			snapshot.tab = "general"
 			snapshot.general.Data.StartPage = "homepage"
 			snapshot.general.Data.LaunchMode = "continue"
 			width := settingsWindowWidth - woxcomponent.SettingsRailWidth(settingsWindowWidth)

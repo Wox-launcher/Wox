@@ -6,7 +6,6 @@ import (
 	"time"
 	"unicode"
 
-	"wox/ui/contract"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -52,7 +51,8 @@ var builtInSettingSearchAliases = map[string][]string{
 	"NavigationRightHotkey":     {"navigation", "right", "shortcut"},
 	"UsePinYin":                 {"pinyin"},
 	"LangCode":                  {"language"},
-	"ShowPosition":              {"position", "screen", "monitor", "display"},
+	"ShowPosition":              {"position", "monitor", "display"},
+	"ShowDisplay":               {"screen"},
 	"ShowTray":                  {"tray"},
 	"AppWidth":                  {"width"},
 	"AppFontFamily":             {"font"},
@@ -80,7 +80,7 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 	candidates := make([]settingsSearchResult, 0, 96)
 	navSpecs := settingNavSpecs(snapshot.isDev)
 	// The widget manager is reached from General, so it has no sidebar row of its own.
-	if provider, ok := c.services.(contract.WidgetServices); ok && provider.Widgets() != nil {
+	if snapshot.widgetsAvailable {
 		navSpecs = append(navSpecs, settingNavSpec{
 			id: "general.widgets", tab: "general", mode: widgetSettingsPath, depth: 1,
 			labelKey: "ui_widget_title", fallback: "Widgets",
@@ -109,6 +109,10 @@ func (c *settingsSearchController) settingsSearchResults(snapshot settingsSnapsh
 		for _, item := range settingItemsForSnapshot(tabSnapshot) {
 			item = c.localizedSettingItem(item)
 			texts := []string{item.key, item.title, tabLabel}
+			for _, child := range item.hiddenChildren {
+				texts = append(texts, child.key, c.language.translate(c.localizedSettingItem(child).title))
+				texts = append(texts, builtInSettingSearchAliases[child.key]...)
+			}
 			if item.key == "DeveloperAPIToken" {
 				texts = append(texts, c.language.translate("i18n:ui_dev_copy_token"), c.language.translate("i18n:ui_dev_rotate_token"))
 			}

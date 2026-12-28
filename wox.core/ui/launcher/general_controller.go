@@ -64,13 +64,14 @@ type generalSettingsController struct {
 	settings       *settingsWindowController
 	languagePicker *languagePickerController
 
-	settingsSearch     func() *settingsSearchController
-	hotkeySettings     func() *hotkeySettingsController
-	settingsSnapshot   func() settingsSnapshot
-	updateSettingsText func(active bool)
-	imageForTint       func(woxImage, *woxui.Color, int) *woxui.Image
-	imageForSurface    func(woxImage, int, woxui.Color) *woxui.Image
-	reloadUsageStats   func(period string)
+	settingsSearch        func() *settingsSearchController
+	hotkeySettings        func() *hotkeySettingsController
+	settingsSnapshot      func() settingsSnapshot
+	updateSettingsText    func(active bool)
+	imageForTint          func(woxImage, *woxui.Color, int) *woxui.Image
+	imageForSurface       func(woxImage, int, woxui.Color) *woxui.Image
+	reloadUsageStats      func(period string)
+	openShowDisplayPicker func()
 	// saveSetting persists one built-in value and applies its cross-feature effects.
 	saveSetting func(item settingItem, choice settingChoice)
 	// Background query, glance, and cloud work read the immutable settings snapshot.
@@ -182,6 +183,7 @@ func (a *App) bindGeneralSettings() {
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
 	c.reloadUsageStats = a.reloadUsageStats
+	c.openShowDisplayPicker = a.openShowDisplayPicker
 	c.saveSetting = a.saveSetting
 	a.bindLanguagePicker()
 }

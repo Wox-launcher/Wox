@@ -166,6 +166,17 @@ type settingChoice struct {
 	label string
 }
 
+// A dependent row follows its parent in declaration order. Use settingEquals
+// for ordinary switches and choices, or matches for runtime-dependent states.
+type settingCondition struct {
+	key     string
+	matches func(parent settingItem) bool
+}
+
+func settingEquals(key, value string) settingCondition {
+	return settingCondition{key: key, matches: func(parent settingItem) bool { return parent.value == value }}
+}
+
 type settingItem struct {
 	key                string
 	title              string
@@ -180,8 +191,18 @@ type settingItem struct {
 	text               bool
 	controlWidth       float32
 	browseFile         bool
-	nested             bool
+	visibleWhen        settingCondition
+	hiddenChildren     []settingItem
+	sectionRoot        string
 	disabled           bool
+}
+
+// Dependent rows inherit the parent's section without a separate key registration.
+func (item settingItem) sectionKey() string {
+	if item.sectionRoot != "" {
+		return item.sectionRoot
+	}
+	return item.key
 }
 
 type settingsSnapshot struct {
@@ -208,6 +229,8 @@ type settingsSnapshot struct {
 	runtime     runtimeSettingsSnapshot
 	cloud       cloudSettingsSnapshot
 	general     generalSettingsSnapshot
+
+	widgetsAvailable bool
 }
 
 type settingTab struct {
@@ -1074,11 +1097,18 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 		runtime:     runtime,
 		cloud:       cloud,
 		general:     general,
+
+		widgetsAvailable: a.widgetService() != nil,
 	}
 }
 
 func (a *App) selectSettingTab(tab string) {
+	// Searching within General reselects the tab. Keep the failed bind's port row available for correction.
+	keepPortError := tab == "general" && a.settingsWindow.tab == "general" && a.generalSettings.developerFeedback == "ui_dev_error"
 	a.generalSettings.resetDeveloperTokenState()
+	if keepPortError {
+		a.generalSettings.developerFeedback = "ui_dev_error"
+	}
 	if tab == "debug" && !a.isDev {
 		return
 	}
@@ -1751,6 +1781,32 @@ func settingTabForPath(path string) string {
 	}
 }
 
+// Resolve parents in declaration order. A hidden row points to the closest
+// visible ancestor so searches for deeper descendants still have a target.
+func visibleSettingItems(items []settingItem) []settingItem {
+	visible := items[:0]
+	targets := make(map[string]int, len(items))
+	for _, item := range items {
+		if condition := item.visibleWhen; condition.key != "" {
+			index, found := targets[condition.key]
+			if !found {
+				continue
+			}
+			parent := &visible[index]
+			if parent.key != condition.key || !condition.matches(*parent) {
+				targets[item.key] = index
+				parent.hiddenChildren = append(parent.hiddenChildren, settingItem{key: item.key, title: item.title})
+				continue
+			}
+			// Multi-level dependencies share one visual indent and one section.
+			item.sectionRoot = parent.sectionKey()
+		}
+		targets[item.key] = len(visible)
+		visible = append(visible, item)
+	}
+	return visible
+}
+
 // settingItemsForSnapshot adds page-local controls without storing them in the core settings snapshot.
 func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 	if snapshot.tab == "usage" {
@@ -1762,11 +1818,7 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 	if snapshot.tab == "ai" || snapshot.tab == "data" || snapshot.tab == "cloud" || snapshot.tab == "plugins" || snapshot.tab == "theme" || snapshot.tab == "about" {
 		return nil
 	}
-	items := settingItems(snapshot.tab, snapshot.general.Data)
-	// A failed first bind leaves the switch off. Let the user fix the port before retrying.
-	if snapshot.tab == "general" && snapshot.general.DeveloperFeedback == "ui_dev_error" && !snapshot.general.Data.DeveloperAPIEnabled && !snapshot.general.Data.EnablePrivacyMode {
-		items = append(items, developerPortItem(snapshot.general.Data.DeveloperAPIPort))
-	}
+	items := visibleSettingItems(settingDefinitions(snapshot))
 	if snapshot.tab == "updates" {
 		for index := range items {
 			if items[index].key == "ReleaseChannel" {
@@ -1787,9 +1839,6 @@ func settingItemsForSnapshot(snapshot settingsSnapshot) []settingItem {
 		font := systemFontSettingItem(snapshot)
 		insertAt := appearanceFontInsertIndex(items)
 		items = append(items[:insertAt], append([]settingItem{font}, items[insertAt:]...)...)
-		// Keep the compatibility option last, after the dynamic Glance control.
-		insertAt = len(items) - 1
-		items = append(items[:insertAt], append([]settingItem{primaryGlanceSettingItem(snapshot)}, items[insertAt:]...)...)
 	}
 	return items
 }
@@ -1878,7 +1927,7 @@ func primaryGlanceSettingItem(snapshot settingsSnapshot) settingItem {
 	if appearance.GlanceCatalogError != "" {
 		description = "Could not load Glance providers: " + appearance.GlanceCatalogError
 	}
-	return settingItem{key: "PrimaryGlance", title: "Primary glance", description: description, value: currentValue, choices: choices, trailers: trailers, icons: icons}
+	return settingItem{key: "PrimaryGlance", visibleWhen: settingEquals("EnableGlance", "true"), title: "Primary glance", description: description, value: currentValue, choices: choices, trailers: trailers, icons: icons}
 }
 
 func glanceRefJSON(ref glanceRef) string {
@@ -1900,7 +1949,9 @@ func developerPortItem(port int) settingItem {
 	return settingItem{key: "DeveloperAPIPort", title: "Port", value: strconv.Itoa(port), text: true, controlWidth: 140}
 }
 
-func settingItems(tab string, data settingsData) []settingItem {
+// settingDefinitions declares rows before resolving their visibility.
+func settingDefinitions(snapshot settingsSnapshot) []settingItem {
+	tab, data := snapshot.tab, snapshot.general.Data
 	boolValue := func(value bool) string {
 		if value {
 			return "true"
@@ -1916,6 +1967,7 @@ func settingItems(tab string, data settingsData) []settingItem {
 		return []settingItem{
 			{key: "LangCode", title: "Language", description: "Language used by Wox", value: data.LangCode, choices: []settingChoice{{data.LangCode, data.LangCode}}},
 			{key: "ShowPosition", title: "Window position", description: "Display used when Wox opens", value: data.ShowPosition, choices: []settingChoice{{"mouse_screen", "Mouse display"}, {"active_screen", "Active display"}, {"last_location", "Last location"}, {"specific_screen", "Specific screen"}}},
+			{key: "ShowDisplay", title: "Screen", visibleWhen: settingEquals("ShowPosition", string(setting.PositionTypeSpecificScreen))},
 			{key: "ShowTray", title: "Tray icon", description: "Show Wox in the system tray or menu bar", value: boolValue(data.ShowTray), choices: boolChoices},
 			{key: "AppWidth", title: "Launcher width", description: "Logical width of the query and result window", value: fmt.Sprintf("%d", data.AppWidth), choices: widthChoices},
 			{key: "UiDensity", title: "UI density", description: "Spacing and row size across the launcher", value: data.UIDensity, choices: []settingChoice{{"compact", "Compact"}, {"normal", "Normal"}, {"comfortable", "Comfortable"}, {"large", "Large"}}},
@@ -1923,22 +1975,12 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "HolidayDecorations", title: "i18n:ui_holiday_decorations", description: "i18n:ui_holiday_decorations_tips", value: boolValue(data.HolidayDecorations), choices: boolChoices},
 			{key: "MaxResultCount", title: "Maximum results", description: "Number of result rows visible before scrolling", value: fmt.Sprintf("%d", data.MaxResultCount), choices: resultCountChoices(setting.MinDisplayResultCount, setting.MaxDisplayResultCount)},
 			{key: "EnableGlance", title: "Glance", description: "Show glance content beside the query", value: boolValue(data.EnableGlance), choices: boolChoices},
-			{key: "HideGlanceIcon", title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
+			primaryGlanceSettingItem(snapshot),
+			{key: "HideGlanceIcon", visibleWhen: settingEquals("EnableGlance", "true"), title: "Hide glance icon", description: "Keep the query box visually minimal", value: boolValue(data.HideGlanceIcon), choices: boolChoices},
 		}
 	case "hotkey":
-		modifier := "Alt"
-		if util.IsMacOS() {
-			modifier = "Ctrl"
-		}
-		items := []settingItem{{key: "NavigationBindings", value: string(data.NavigationBindings), choices: []settingChoice{
-			{string(setting.NavigationBindingModeOff), "Disabled"},
-			{string(setting.NavigationBindingModeEmacs), "Emacs"},
-			{string(setting.NavigationBindingModeVim), "Vim"},
-			{string(setting.NavigationBindingModeCustom), "Custom"},
-		}, choiceDescriptions: map[string]string{
-			string(setting.NavigationBindingModeEmacs): fmt.Sprintf("%s + B/F/P/N", modifier),
-			string(setting.NavigationBindingModeVim):   fmt.Sprintf("%s + H/J/K/L", modifier),
-		}}}
+		navigation, _ := navigationSettings(data)
+		items := []settingItem{navigation}
 		// Native fullscreen on macOS also covers everyday work, so this restriction is unsupported.
 		if !util.IsMacOS() {
 			items = append(items, settingItem{key: "IgnoreHotkeysOnFullscreen", value: boolValue(data.IgnoreHotkeysOnFullscreen), choices: boolChoices, disabled: !data.FullscreenDetectionSupported})
@@ -1959,24 +2001,19 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "EnablePluginStandby", value: boolValue(data.EnablePluginStandby), choices: boolChoices},
 		}
 	case "debug":
-		items := []settingItem{
+		timing := settingEquals("ShowPerformanceTail", "true")
+		return []settingItem{
 			{key: "CloudSyncServerUrl", title: "Cloud Sync server", description: "Switching endpoints logs out the current cloud account", value: normalizedCloudSyncServerURL(data.CloudSyncServerURL), choices: []settingChoice{{"https://sync.woxlauncher.com", "Production"}, {"http://127.0.0.1:8787", "Local"}}},
 			{key: "ShowScoreTail", title: "Score tails", description: "Show ranking scores on query results", value: boolValue(data.ShowScoreTail), choices: boolChoices},
 			{key: "ShowPerformanceTail", title: "Performance tails", description: "Show query timing diagnostics on results", value: boolValue(data.ShowPerformanceTail), choices: boolChoices},
-		}
-		if data.ShowPerformanceTail {
-			items = append(items,
-				settingItem{key: "ShowPerformanceTailBatch", title: "Batch timing", description: "Show the result batch and queue timing", value: boolValue(data.ShowPerformanceTailBatch), choices: boolChoices, nested: true},
-				settingItem{key: "ShowPerformanceTailPluginQuery", title: "Plugin query timing", description: "Show time spent querying each plugin", value: boolValue(data.ShowPerformanceTailPluginQuery), choices: boolChoices, nested: true},
-				settingItem{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, nested: true},
-				settingItem{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, nested: true},
-			)
-		}
-		return append(items,
+			{key: "ShowPerformanceTailBatch", title: "Batch timing", description: "Show the result batch and queue timing", value: boolValue(data.ShowPerformanceTailBatch), choices: boolChoices, visibleWhen: timing},
+			{key: "ShowPerformanceTailPluginQuery", title: "Plugin query timing", description: "Show time spent querying each plugin", value: boolValue(data.ShowPerformanceTailPluginQuery), choices: boolChoices, visibleWhen: timing},
+			{key: "ShowPerformanceTailBackendPrepared", title: "Backend prepared timing", description: "Show time until core prepared the response", value: boolValue(data.ShowPerformanceTailBackendPrepared), choices: boolChoices, visibleWhen: timing},
+			{key: "ShowPerformanceTailUiReceived", title: "UI received timing", description: "Show time until the Go UI received the result", value: boolValue(data.ShowPerformanceTailUIReceived), choices: boolChoices, visibleWhen: timing},
 			debugHolidayDecorationSettingItem(data.DebugHolidayDecoration),
 			debugFeatureTipSettingItem(data.DebugHomepageHighlight),
-			settingItem{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
-		)
+			{key: "DebugQueryShortcuts", value: boolValue(data.DebugQueryShortcuts), choices: boolChoices},
+		}
 	case "updates":
 		if data.ManagedUpdateCommand != "" {
 			return nil
@@ -2002,28 +2039,35 @@ func settingItems(tab string, data settingsData) []settingItem {
 			{key: "LaunchMode", title: "Launch mode", description: "Start fresh or continue the previous query", value: data.LaunchMode, choices: []settingChoice{{"fresh", "Fresh"}, {"continue", "Continue"}}},
 			{key: "StartPage", title: "Start page", description: "Content shown for an empty query", value: data.StartPage, choices: []settingChoice{{"blank", "Blank"}, {"homepage", "Homepage"}}},
 		}
-		if setting.NormalizeStartPage(setting.StartPage(data.StartPage)) == setting.StartPageHomepage {
-			items = append(items, settingItem{key: "ShowHomepageResults", nested: true, title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices})
-			if data.ShowHomepageResults {
-				items = append(items, settingItem{key: "HomepageMaxResultCount", nested: true, value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)})
-			}
+		homepage := settingCondition{key: "StartPage", matches: func(parent settingItem) bool {
+			return setting.NormalizeStartPage(setting.StartPage(parent.value)) == setting.StartPageHomepage
+		}}
+		if snapshot.widgetsAvailable {
+			items = append(items, settingItem{key: "HomepageWidgets", visibleWhen: homepage})
 		}
-		items = append(items,
+		// A failed first bind leaves the switch off. Keep the port editable for
+		// recovery, but never expose credentials until the API is running.
+		bindFailed := snapshot.general.DeveloperFeedback == "ui_dev_error"
+		apiActive := data.DeveloperAPIActive
+		port := developerPortItem(data.DeveloperAPIPort)
+		port.visibleWhen = settingCondition{key: "DeveloperAPIEnabled", matches: func(parent settingItem) bool {
+			return !parent.disabled && (parent.value == "true" || bindFailed)
+		}}
+		token := settingItem{key: "DeveloperAPIToken", title: "Access token"}
+		token.visibleWhen = settingCondition{key: "DeveloperAPIEnabled", matches: func(parent settingItem) bool {
+			return !parent.disabled && parent.value == "true" && apiActive
+		}}
+		return append(items,
+			settingItem{key: "ShowHomepageResults", visibleWhen: homepage, title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices},
+			settingItem{key: "HomepageMaxResultCount", visibleWhen: settingEquals("ShowHomepageResults", "true"), value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)},
 			settingItem{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
 			settingItem{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
 			settingItem{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
 			settingItem{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},
-			settingItem{key: "HttpProxyUrl", title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300, disabled: !data.HttpProxyEnabled},
+			settingItem{key: "HttpProxyUrl", visibleWhen: settingEquals("HttpProxyEnabled", "true"), title: "Proxy URL", value: data.HttpProxyURL, text: true, controlWidth: 300},
 			settingItem{key: "DeveloperAPIEnabled", title: "Local HTTP API", value: boolValue(data.DeveloperAPIEnabled), choices: boolChoices, disabled: data.EnablePrivacyMode},
+			port, token,
 		)
-		if !data.DeveloperAPIEnabled || data.EnablePrivacyMode {
-			return items
-		}
-		items = append(items, developerPortItem(data.DeveloperAPIPort))
-		if data.DeveloperAPIActive {
-			items = append(items, settingItem{key: "DeveloperAPIToken", title: "Access token"})
-		}
-		return items
 	}
 }
 

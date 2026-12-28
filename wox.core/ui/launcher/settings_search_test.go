@@ -4,6 +4,7 @@ import (
 	"runtime"
 	"testing"
 
+	"wox/setting"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
@@ -158,6 +159,140 @@ func TestSettingsSearchHomepageResults(t *testing.T) {
 		if app.widgets.managerVisible(app.settingsWindow.tab) || items[app.settingsWindow.row].key != "ShowHomepageResults" {
 			t.Fatal("search did not select the homepage results switch")
 		}
+	}
+}
+
+// Hidden grandchildren lead to the nearest visible control, even with a saved
+// child value that would normally show the grandchild.
+func TestHomepageSearchFollowsVisibleAncestors(t *testing.T) {
+	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
+	t.Cleanup(app.cancel)
+	t.Cleanup(app.settingsWindow.clearFlashLocked)
+	app.language.translations = map[string]string{"ui_homepage_max_result_count": "常用结果上限", "ui_widget_enable": "启用小组件"}
+	for _, tc := range []struct {
+		page        string
+		show        bool
+		query, want string
+	}{
+		{"blank", true, "常用结果上限", "StartPage"},
+		{"homepage", false, "常用结果上限", "ShowHomepageResults"},
+		{"homepage", true, "常用结果上限", "HomepageMaxResultCount"},
+		{"mru", true, "常用结果上限", "HomepageMaxResultCount"},
+		{"blank", false, "启用小组件", "StartPage"},
+		{"homepage", false, "启用小组件", "HomepageWidgets"},
+	} {
+		app.generalSettings.ApplyData(settingsData{StartPage: tc.page, ShowHomepageResults: tc.show, HomepageMaxResultCount: 7})
+		app.settingsSearch.SetEditor(woxwidget.NewTextEditingController(tc.query))
+		app.settingsSearch.activateSelectedSettingsSearchResult()
+		snapshot := app.settingsSnapshot()
+		items := settingItemsForSnapshot(snapshot)
+		if snapshot.tab != "general" || snapshot.row < 0 || snapshot.row >= len(items) || items[snapshot.row].key != tc.want || snapshot.highlight != "built-in:"+tc.want {
+			t.Fatalf("%+v: wrong destination %s", tc, snapshot.highlight)
+		}
+		data := snapshot.general.Data
+		if data.StartPage != tc.page || data.ShowHomepageResults != tc.show || data.HomepageMaxResultCount != 7 {
+			t.Fatal("search changed homepage settings")
+		}
+	}
+}
+
+// Only Custom mode exposes direction recorders. Other modes send searches to the mode picker.
+func TestCustomNavigationSearchAndValues(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	t.Cleanup(app.settingsWindow.clearFlashLocked)
+	app.language.translations = map[string]string{"ui_navigation_up_hotkey": "向上导航"}
+	data := settingsData{NavigationUpHotkey: "alt+i"}
+	for _, mode := range []setting.NavigationBindingMode{
+		setting.NavigationBindingModeOff, setting.NavigationBindingModeCustom,
+		setting.NavigationBindingModeVim, setting.NavigationBindingModeEmacs, setting.NavigationBindingModeCustom,
+	} {
+		data.NavigationBindings = mode
+		app.generalSettings.ApplyData(data)
+		form := newHotkeySettingsForm(data)
+		app.hotkeySettings.SetForm(&form)
+		app.settingsSearch.SetEditor(woxwidget.NewTextEditingController("向上导航"))
+		app.settingsSearch.activateSelectedSettingsSearchResult()
+		snapshot := app.settingsSnapshot()
+		if snapshot.tab != "hotkey" {
+			t.Fatalf("mode %s: wrong tab %q", mode, snapshot.tab)
+		}
+		if mode == setting.NavigationBindingModeCustom {
+			if !snapshot.hotkey.Focused || form.definitions[form.focused].Value.Key != "NavigationUpHotkey" || form.values["NavigationUpHotkey"] != "alt+i" {
+				t.Fatal("search did not reach the saved custom binding")
+			}
+		} else if snapshot.hotkey.Focused || snapshot.highlight != "built-in:NavigationBindings" {
+			t.Fatalf("mode %s: hidden direction did not lead to navigation mode", mode)
+		}
+	}
+}
+
+// A search can reveal the right switch without implicitly enabling a feature.
+func TestSettingsSearchDependentRows(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	t.Cleanup(app.settingsWindow.clearFlashLocked)
+	app.appearanceSettings.fontsLoaded = true
+	app.appearanceSettings.glanceCatalogLoaded = true
+	app.language.translations = map[string]string{
+		"ui_proxy_url": "代理地址", "ui_dev_port": "端口", "ui_dev_token": "访问令牌",
+		"ui_glance_primary": "速览项", "ui_glance_hide_icon": "隐藏图标", "ui_show_position_screen": "屏幕",
+	}
+	for _, enabled := range []bool{false, true} {
+		position := "mouse_screen"
+		if enabled {
+			position = "specific_screen"
+		}
+		app.generalSettings.ApplyData(settingsData{
+			ShowPosition: position, EnableGlance: enabled, HttpProxyEnabled: enabled,
+			DeveloperAPIEnabled: enabled, DeveloperAPIActive: enabled,
+		})
+		for _, tc := range []struct{ query, parent, child string }{
+			{"代理地址", "HttpProxyEnabled", "HttpProxyUrl"},
+			{"proxy url", "HttpProxyEnabled", "HttpProxyUrl"},
+			{"端口", "DeveloperAPIEnabled", "DeveloperAPIPort"},
+			{"访问令牌", "DeveloperAPIEnabled", "DeveloperAPIToken"},
+			{"速览项", "EnableGlance", "PrimaryGlance"},
+			{"隐藏图标", "EnableGlance", "HideGlanceIcon"},
+			{"屏幕", "ShowPosition", "ShowDisplay"},
+			{"screen", "ShowPosition", "ShowDisplay"},
+		} {
+			want := tc.parent
+			if enabled {
+				want = tc.child
+			}
+			app.settingsSearch.SetEditor(woxwidget.NewTextEditingController(tc.query))
+			results := app.settingsSearch.settingsSearchResults(app.settingsSnapshot())
+			if len(results) == 0 || results[0].settingKey != want {
+				t.Fatalf("search %q: want %s, got %v", tc.query, want, results)
+			}
+			app.settingsSearch.activateSettingsSearchResult(results[0])
+			snapshot := app.settingsSnapshot()
+			items := settingItemsForSnapshot(snapshot)
+			if items[snapshot.row].key != want || snapshot.highlight != "built-in:"+want {
+				t.Fatalf("search %q did not focus and highlight %s", tc.query, want)
+			}
+			data := snapshot.general.Data
+			if data.HttpProxyEnabled != enabled || data.DeveloperAPIEnabled != enabled || data.EnableGlance != enabled || data.ShowPosition != position {
+				t.Fatal("search changed a parent switch")
+			}
+		}
+	}
+}
+
+// Searching for the recovery port after a failed bind must not collapse it.
+func TestSettingsSearchDeveloperPortAfterBindFailure(t *testing.T) {
+	app := New(false, nil)
+	t.Cleanup(app.cancel)
+	t.Cleanup(app.settingsWindow.clearFlashLocked)
+	app.settingsWindow.tab = "general"
+	app.generalSettings.developerFeedback = "ui_dev_error"
+	app.settingsSearch.SetEditor(woxwidget.NewTextEditingController("DeveloperAPIPort"))
+	app.settingsSearch.activateSelectedSettingsSearchResult()
+	snapshot := app.settingsSnapshot()
+	items := settingItemsForSnapshot(snapshot)
+	if items[snapshot.row].key != "DeveloperAPIPort" || snapshot.general.DeveloperFeedback != "ui_dev_error" {
+		t.Fatal("search lost the editable port or its error message")
 	}
 }
 

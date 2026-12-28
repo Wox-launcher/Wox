@@ -95,6 +95,16 @@ func (c *generalSettingsController) openOrActivateSetting() {
 	if item.disabled {
 		return
 	}
+	if item.key == "ShowDisplay" {
+		c.openShowDisplayPicker()
+		return
+	}
+	if item.key == "HomepageWidgets" {
+		if host := c.settings.host; host != nil {
+			host.RequestFocus("widget-enable")
+		}
+		return
+	}
 	if item.key == "StartPage" {
 		if host := c.settings.host; host != nil {
 			host.RequestFocus(launcherview.StartPageOptionKey(string(setting.NormalizeStartPage(setting.StartPage(item.value)))))
