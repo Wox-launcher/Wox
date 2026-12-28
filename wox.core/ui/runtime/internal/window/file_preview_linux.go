@@ -2,11 +2,11 @@
 
 package window
 
-// setNativeFilePreviewOcclusion succeeds as a no-op instead of reporting ErrPlatformUnsupported.
-// The launcher re-sends the overlay whenever its layout changes, so a platform without a native
-// preview would otherwise turn ordinary layout changes into a recurring error.
+// setNativeFilePreviewOcclusion records the Wox-drawn floating overlay for the Linux WebView.
+// Native file preview is unsupported here, but the same launcher geometry clips the embedded
+// WebView child window on X11 so main-surface panels stay visible and receive pointer input.
 func (w *platformWindow) setNativeFilePreviewOcclusion(bounds Rect) error {
-	return nil
+	return w.setOverlayOcclusion(bounds)
 }
 
 func (w *platformWindow) showNativeFilePreview(path string, bounds Rect, cornerRadius float32, generation uint64) error {

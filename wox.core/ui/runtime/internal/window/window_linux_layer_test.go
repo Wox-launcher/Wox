@@ -73,6 +73,23 @@ func TestLinuxOverlayPresentScheduling(t *testing.T) {
 	}
 }
 
+// TestLinuxOverlayPresentSchedulingPath verifies the production helper only
+// queues idle work when required and sets the matching pending clear state.
+func TestLinuxOverlayPresentSchedulingPath(t *testing.T) {
+	if scheduled, _ := testLinuxScheduleOverlayPresent(false, false, false); scheduled {
+		t.Fatal("ordinary frame must not queue an overlay idle")
+	}
+	if scheduled, pending := testLinuxScheduleOverlayPresent(false, true, false); !scheduled || pending {
+		t.Fatalf("active embedded overlay = scheduled:%v pending:%v, want scheduled and no clear", scheduled, pending)
+	}
+	if scheduled, pending := testLinuxScheduleOverlayPresent(false, false, true); !scheduled || !pending {
+		t.Fatalf("closing embedded overlay = scheduled:%v pending:%v, want scheduled clearing pass", scheduled, pending)
+	}
+	if scheduled, _ := testLinuxScheduleOverlayPresent(true, true, true); scheduled {
+		t.Fatal("embedded top-accessory child must not queue an overlay idle")
+	}
+}
+
 // TestLinuxTopAccessorySeparateSurfacePolicy isolates layer-shell accessories on
 // their own wl_surface while preserving embedded attachment for GNOME Wayland and X11.
 func TestLinuxTopAccessorySeparateSurfacePolicy(t *testing.T) {

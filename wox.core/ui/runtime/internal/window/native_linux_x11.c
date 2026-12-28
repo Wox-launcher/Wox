@@ -186,6 +186,17 @@ void wox_linux_desktop_restore_focus(GtkWidget *widget) {
   XFlush(display);
   gdk_x11_display_error_trap_pop_ignored(gdk_display);
 }
+
+// X11 compositors do not blend the transparent regions of child GtkGLArea
+// windows, so the overlay must share the main GL surface on every X11 backend,
+// including XWayland.
+bool wox_linux_desktop_uses_single_overlay_surface(GtkWidget *widget) {
+  if (widget == NULL) {
+    return false;
+  }
+  GdkDisplay *display = gtk_widget_get_display(widget);
+  return display != NULL && GDK_IS_X11_DISPLAY(display);
+}
 #else
 unsigned long wox_linux_desktop_window_id(GtkWidget *widget) {
   (void)widget;
@@ -202,6 +213,10 @@ void wox_linux_desktop_activate(GtkWidget *widget) {
 }
 void wox_linux_desktop_restore_focus(GtkWidget *widget) {
   (void)widget;
+}
+bool wox_linux_desktop_uses_single_overlay_surface(GtkWidget *widget) {
+  (void)widget;
+  return false;
 }
 #endif
 
