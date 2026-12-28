@@ -34,10 +34,10 @@ func parseThemeMotionExample(t testing.TB, data []byte) common.Theme {
 	return theme
 }
 
-// Exercise the exact built-in document, including sparse v2 color inheritance.
+// Exercise the rain test fixture, including sparse v2 color inheritance.
 func rainMotion(t testing.TB, reduced bool) *themeMotion {
 	t.Helper()
-	data, err := os.ReadFile("../../resource/themes/rain.json")
+	data, err := os.ReadFile("testdata/rain.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func TestThemeMotionDocument(t *testing.T) {
 
 // TestRainPreviewLifecycle exercises real widget mounting and preview disposal.
 func TestRainPreviewLifecycle(t *testing.T) {
-	data, err := os.ReadFile("../../resource/themes/rain.json")
+	data, err := os.ReadFile("testdata/rain.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,7 +847,7 @@ func TestThemeToolbarGapClip(t *testing.T) {
 // Replay the same artwork under unrelated catalog identities. The three
 // samples cover opening, searching and clearing before any random interval.
 func TestThemeMotionIgnoresIdentity(t *testing.T) {
-	for _, path := range []string{"../../resource/themes/rain.json", "testdata/moonwake.json", "testdata/signal-theme.json"} {
+	for _, path := range []string{"testdata/rain.json", "testdata/moonwake.json", "testdata/signal-theme.json"} {
 		t.Run(path, func(t *testing.T) {
 			data, err := os.ReadFile(path)
 			if err != nil {

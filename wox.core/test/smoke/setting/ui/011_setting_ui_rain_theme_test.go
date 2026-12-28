@@ -14,22 +14,48 @@ import (
 )
 
 // Test011SettingUIRainTheme verifies that rain draws over a usable launcher.
-// Flow: apply Wox Rain -> search -> open actions -> clear -> hide and reopen.
+// Flow: install Wox Rain fixture -> apply -> search -> open actions -> clear -> hide and reopen.
 // Evidence: the live launcher presents both rain fields, accepts actions and completes a second query.
 func Test011SettingUIRainTheme(t *testing.T) {
 	smoke.Case(t, func(ctx context.Context, client *automationdriver.Client) {
 		const rainID = "247d9305-6548-41cf-b387-229bcbb110c1"
 		previous := persistedThemeID(t)
-		openInstalledThemes(t, ctx, client)
+		// Rain is a test fixture, not a bundled theme. Drop it into the user theme
+		// directory and let the theme watcher install it.
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "ui", "launcher", "testdata", "rain.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		themePath := autoThemeDocumentPath(t, rainID)
+		if err := os.MkdirAll(filepath.Dir(themePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(themePath, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Fallback if the test fails before the UI uninstall cleanup is registered.
+		t.Cleanup(func() { _ = os.Remove(themePath) })
+		installWait, installCancel := context.WithTimeout(ctx, automationdriver.ActionTimeout)
+		defer installCancel()
+		for {
+			openInstalledThemes(t, ctx, client)
+			snapshot, err := client.Snapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, found := automationdriver.Find(snapshot, "theme-list-"+rainID); found {
+				break
+			}
+			select {
+			case <-installWait.Done():
+				t.Fatal("Wox Rain fixture was not installed by the theme watcher")
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		t.Cleanup(func() {
+			cleanupCreatedAutoTheme(t, client, "Wox Rain", rainID, previous)
+		})
 		if previous != rainID {
-			t.Cleanup(func() {
-				cleanup, cancel := context.WithTimeout(context.Background(), smoke.CaseTimeout)
-				defer cancel()
-				openInstalledThemes(t, cleanup, client)
-				if persistedThemeID(t) != previous {
-					restorePreviousTheme(t, cleanup, client, previous)
-				}
-			})
 			restorePreviousTheme(t, ctx, client, rainID)
 		}
 		if err := client.Hide(ctx); err != nil {

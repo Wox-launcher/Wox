@@ -76,7 +76,7 @@ rules and `wox.core/ui/woxview/README.md` for drawing commands. The portable exa
 can combine a static outline and a changing trace. The test fixture
 `wox.core/ui/launcher/testdata/moonwake.json` draws an entire harbor and
 underwater scene with WoxView, without any image files.
-The built-in Rain theme demonstrates uniform particle fields.
+The test fixture `wox.core/ui/launcher/testdata/rain.json` demonstrates uniform particle fields.
 
 Add a `WoxView` object inside any of the six `Surfaces` regions (`App`,
 `QueryBox`, `ResultItemActive`, `ActionContainer`, `Preview`, `Toolbar`). Independent

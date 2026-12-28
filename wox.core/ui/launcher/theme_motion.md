@@ -40,7 +40,7 @@ silhouettes use `path`. All artwork uses WoxView nodes, with no packaged assets.
 accent and a pulsing waveform. It also shows independent focus behavior for
 the selected row's two layers.
 
-[Wox Rain](../../resource/themes/rain.json) is a smaller example.
+[Wox Rain](testdata/rain.json) is a smaller test-only example.
 It uses no external images. Its near streaks fade and pause while the user types.
 Clearing the query resumes the same field and plays a single toolbar ripple if
 the toolbar is mounted.
