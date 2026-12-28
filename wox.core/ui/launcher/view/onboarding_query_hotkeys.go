@@ -192,7 +192,12 @@ func onboardingQueryDemo(p OnboardingProps, item OnboardingQueryHotkey, width fl
 		}
 	case OnboardingEmoji:
 		demo.HomepageRowHeight = scale(148)
-		demo.HomepageRow = func(width float32) w.Widget { return onboardingEmojiGrid(p, width) }
+		demo.HomepageRow = func(width float32) w.Widget {
+			return demoEmojiGrid(p, width,
+				demoEmojiGroup{p.Labels["queryHotkeys.travel"], []string{"🚀"}},
+				demoEmojiGroup{p.Labels["queryHotkeys.ai"], []string{"🔥", "⭐", "💫", "🧑‍🚀", "💥", "🌕", "🛰️", "🛸"}},
+			)
+		}
 	case OnboardingPlugins:
 		group = p.Labels["queryHotkeys.notInstalled"]
 		demo.PrimaryAction = p.Labels["plugins.install"]
@@ -221,13 +226,18 @@ func onboardingQueryDemo(p OnboardingProps, item OnboardingQueryHotkey, width fl
 	return demo
 }
 
+type demoEmojiGroup struct {
+	title  string
+	emojis []string
+}
+
 // Render passive emoji tiles with the live grid's selected fill, indicator and radius.
-func onboardingEmojiGrid(p OnboardingProps, width float32) w.Widget {
+func demoEmojiGrid(p OnboardingProps, width float32, first, second demoEmojiGroup) w.Widget {
 	scale := p.Theme.Scaled
 	grid := LauncherGridProps{Theme: p.PreviewTheme, VisualWidth: scale(28), VisualHeight: scale(28), ItemPadding: scale(7), FrameWidth: scale(2), DensityScale: p.Theme.DensityScale}
-	group := func(title string, emojis []string, selected bool) w.Widget {
+	group := func(items demoEmojiGroup, selected bool) w.Widget {
 		cells := []w.Widget{}
-		for i, glyph := range emojis {
+		for i, glyph := range items.emojis {
 			if float32(i+1)*scale(46) > width-scale(12) {
 				break
 			}
@@ -237,12 +247,12 @@ func onboardingEmojiGrid(p OnboardingProps, width float32) w.Widget {
 			})
 		}
 		return w.Flex{Axis: w.Vertical, Gap: scale(4), Children: []w.Widget{
-			w.Align{Height: scale(20), Vertical: .5, Child: w.Text{Value: title, Style: ui.TextStyle{Size: scale(c.ResultGroupFontSize), Weight: ui.FontWeightSemibold}, Color: p.PreviewTheme.ResultSubtitle}},
+			w.Align{Height: scale(20), Vertical: .5, Child: w.Text{Value: items.title, Style: ui.TextStyle{Size: scale(c.ResultGroupFontSize), Weight: ui.FontWeightSemibold}, Color: p.PreviewTheme.ResultSubtitle}},
 			w.Flex{Axis: w.Horizontal, Gap: scale(4), Children: cells},
 		}}
 	}
 	return w.Container{Width: width, Padding: w.Insets{Left: scale(8)}, Child: w.Flex{Axis: w.Vertical, Gap: scale(8), Children: []w.Widget{
-		group(p.Labels["queryHotkeys.travel"], []string{"🚀"}, true),
-		group(p.Labels["queryHotkeys.ai"], []string{"🔥", "⭐", "💫", "🧑‍🚀", "💥", "🌕", "🛰️", "🛸"}, false),
+		group(first, true),
+		group(second, false),
 	}}}
 }

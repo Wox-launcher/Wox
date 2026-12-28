@@ -78,24 +78,44 @@ func (a *App) buildSettingsDemoOverlay(snapshot settingsSnapshot, width, height 
 	if a.settingsWindow.demo == nil {
 		return nil, 0, 0
 	}
-	step := launcherview.OnboardingStep{ID: "queryHotkeys", Title: a.language.translate("i18n:ui_query_hotkeys"), Accent: woxui.Color{R: 244, G: 63, B: 94, A: 255}}
-	switch a.settingsWindow.demo.kind {
-	case "query-hotkey-preset-normal":
-		step = launcherview.OnboardingStep{ID: "queryHotkeysNormal", Title: a.language.translate("i18n:ui_query_hotkeys_preset_normal"), Accent: woxui.Color{R: 59, G: 130, B: 246, A: 255}}
-	case "query-hotkey-preset-web-panel":
-		step = launcherview.OnboardingStep{ID: "queryHotkeysWebPanel", Title: a.language.translate("i18n:ui_query_hotkeys_preset_web_panel"), Accent: woxui.Color{R: 244, G: 63, B: 94, A: 255}}
-	case "query-hotkey-preset-silent":
-		step = launcherview.OnboardingStep{ID: "queryHotkeysSilent", Title: a.language.translate("i18n:ui_query_hotkeys_preset_silent"), Accent: woxui.Color{R: 34, G: 197, B: 94, A: 255}}
-	case "query-aliases":
-		step = launcherview.OnboardingStep{ID: "queryAliases", Title: a.language.translate("i18n:ui_query_shortcuts"), Accent: woxui.Color{R: 167, G: 139, B: 250, A: 255}}
-	case "tray-queries":
-		step = launcherview.OnboardingStep{ID: "trayQueries", Title: a.language.translate("i18n:ui_tray_queries"), Accent: woxui.Color{R: 34, G: 197, B: 94, A: 255}}
-	}
+	step := launcherview.OnboardingStep{ID: launcherview.StepQueryHotkeys, Title: a.language.translate("i18n:ui_query_hotkeys"), Accent: woxui.Color{R: 244, G: 63, B: 94, A: 255}}
 	props := launcherview.OnboardingProps{
 		Wallpaper: snapshot.theme.ThemeWallpaperImage, WallpaperBlurred: snapshot.theme.ThemeWallpaperBlurred,
 		Labels: a.onboarding.onboardingLabels(), Theme: snapshot.palette, PreviewTheme: glassPreviewTheme(),
 	}
+	props.ThemePreviewMore = props.Labels["preview.more"]
 	kind := a.settingsWindow.demo.kind
+	switch kind {
+	case "query-hotkey-preset-normal":
+		step = launcherview.OnboardingStep{ID: launcherview.DemoNormal, Title: a.language.translate("i18n:ui_query_hotkeys_preset_normal"), Accent: woxui.Color{R: 59, G: 130, B: 246, A: 255}}
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_normal_tip")
+	case "query-hotkey-preset-web-panel":
+		step = launcherview.OnboardingStep{ID: launcherview.DemoPreviewPanel, Title: a.language.translate("i18n:ui_query_hotkeys_preset_web_panel"), Accent: woxui.Color{R: 244, G: 63, B: 94, A: 255}}
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_preview_tip")
+		props.Labels["demo.status"] = a.language.translate("i18n:ui_query_demo_status")
+	case "query-hotkey-preset-silent":
+		step = launcherview.OnboardingStep{ID: launcherview.DemoSilent, Title: a.language.translate("i18n:ui_query_hotkeys_preset_silent"), Accent: woxui.Color{R: 34, G: 197, B: 94, A: 255}}
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_silent_tip")
+		props.Labels["demo.translating"] = a.language.translate("i18n:ui_query_demo_translating")
+		props.Labels["demo.source"] = a.language.translate("i18n:ui_query_demo_source")
+		props.Labels["demo.translation"] = a.language.translate("i18n:ui_query_demo_translation")
+	case "query-aliases":
+		step = launcherview.OnboardingStep{ID: launcherview.DemoAliases, Title: a.language.translate("i18n:ui_query_shortcuts"), Accent: woxui.Color{R: 167, G: 139, B: 250, A: 255}}
+		props.Labels["demo.question"] = a.language.translate("i18n:ui_query_demo_alias_question")
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_alias_tip")
+	case "tray-queries":
+		step = launcherview.OnboardingStep{ID: launcherview.DemoTray, Title: a.language.translate("i18n:ui_tray_queries"), Accent: woxui.Color{R: 34, G: 197, B: 94, A: 255}}
+		props.Labels["demo.question"] = a.language.translate("i18n:ui_query_demo_tray_question")
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_demo_tray_tip")
+		props.ThemePreviewOpen = a.language.translate("i18n:ui_theme_preview_open")
+		props.Labels["demo.weather"] = a.language.translate("i18n:ui_query_demo_weather")
+	case "query-hotkeys":
+		props.MainHotkeyLabels = formatHotkeyLabels(snapshot.general.Data.MainHotkey)
+		props.Labels["demo.question"] = a.language.translate("i18n:ui_query_hotkeys_demo_question")
+		props.Labels["demo.tip"] = a.language.translate("i18n:ui_query_hotkeys_demo_tip")
+		props.Labels["queryHotkeys.faces"] = a.language.translate("i18n:ui_select_emoji_group_faces")
+		props.Labels["queryHotkeys.animals"] = a.language.translate("i18n:ui_select_emoji_group_animals")
+	}
 	return launcherview.SettingsDemoOverlay(props, step, a.settingsWindow.demo.anchor, width, height, snapshot.palette, func(inside bool) {
 		a.keepSettingsDemoHover(kind, inside)
 	})

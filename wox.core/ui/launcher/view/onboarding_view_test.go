@@ -848,14 +848,6 @@ func TestOnboardingHeaderStartsWindowDragging(t *testing.T) {
 }
 
 func TestOnboardingDemoTimelinesMatchFlutterPhases(t *testing.T) {
-	if got := onboardingDemoDuration("queryHotkeys"); got != 9200*time.Millisecond {
-		t.Fatalf("query hotkey duration = %v, want 9.2s Flutter showcase", got)
-	}
-	for _, mode := range []string{"queryHotkeysNormal", "queryHotkeysWebPanel", "queryHotkeysSilent"} {
-		if got := onboardingDemoDuration(mode); got != 4600*time.Millisecond {
-			t.Fatalf("%s duration = %v, want 4.6s Flutter preset demo", mode, got)
-		}
-	}
 	if got := onboardingSelectionWindowProgress(.96); got >= 1 || got <= 0 {
 		t.Fatalf("selection window exit progress = %v, want in-flight exit", got)
 	}
@@ -871,15 +863,6 @@ func TestOnboardingHotkeyDemosDoNotOverlapWindows(t *testing.T) {
 		}
 		if onboardingSelectionCursorOpacity(progress) > .01 && onboardingSelectionWindowProgress(progress) > .01 {
 			t.Fatalf("selection cursor and launcher both visible at %.2f", progress)
-		}
-		if onboardingQueryHotkeyExample1Shortcut(progress) > .01 && onboardingQueryHotkeyExample1Window(progress) > .01 {
-			t.Fatalf("query hotkey example 1 shortcut and launcher both visible at %.2f", progress)
-		}
-		if onboardingQueryHotkeyExample2Shortcut(progress) > .01 && onboardingQueryHotkeyExample2Window(progress) > .01 {
-			t.Fatalf("query hotkey example 2 shortcut and window both visible at %.2f", progress)
-		}
-		if onboardingQueryHotkeySilentShortcut(progress) > .01 && onboardingQueryHotkeySilentToast(progress) > .01 {
-			t.Fatalf("silent query hotkey and toast both visible at %.2f", progress)
 		}
 	}
 }
@@ -941,9 +924,6 @@ func TestOnboardingTypedQueryDemosShowResultsAfterQuery(t *testing.T) {
 	}{
 		{"welcome", "store install everything", .28, onboardingDemoDuration("welcome"), func(progress float32) woxwidget.Clip {
 			return onboardingWelcomeDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{ID: "welcome"}, 640, 360, progress).(woxwidget.Clip)
-		}},
-		{"queryAliases", "gh repo", .18, onboardingDemoDuration("queryAliases"), func(progress float32) woxwidget.Clip {
-			return onboardingQueryAliasesDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}, Labels: labels}, OnboardingStep{ID: "queryAliases"}, 640, 360, progress).(woxwidget.Clip)
 		}},
 		{"wpmInstall", "store install", .50, onboardingDemoDuration("wpmInstall"), func(progress float32) woxwidget.Clip {
 			return onboardingPluginStoreDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{ID: "wpmInstall"}, 640, 360, progress).(woxwidget.Clip)
@@ -1068,13 +1048,24 @@ func TestOnboardingWindowsTaskbarUsesCenteredAppsAndSystemTray(t *testing.T) {
 }
 
 func TestOnboardingTrayQueriesWindowSitsAgainstTrayChrome(t *testing.T) {
-	demo := onboardingTrayQueriesDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 640, 360, .80).(woxwidget.Clip)
+	demo := settingsQueryComparison(OnboardingProps{}, OnboardingStep{ID: DemoTray}, 640, 360, 10000).(woxwidget.Clip)
 	desktop := demo.Child.(woxwidget.Stack)
-	slot := desktop.Children[len(desktop.Children)-1]
+	slot := desktop.Children[len(desktop.Children)-2]
 	window := slot.Child.(woxwidget.Clip)
+	var result woxwidget.StackChild
+	for _, row := range window.Child.(woxwidget.Stack).Children {
+		if row.StretchWidth {
+			result = row
+			break
+		}
+	}
+	card, ok := result.Child.(woxwidget.Container)
+	if !ok || result.Top != 8 || window.Height-result.Top-card.Height != result.Top {
+		t.Fatalf("expected equal tray insets: window %v, card %v, top %v", window.Height, card.Height, result.Top)
+	}
 	trayX := float32(640 - 88)
 	if runtime.GOOS != "darwin" {
-		trayX = 640 - 120
+		trayX = 640 - 184
 	}
 	left, top := onboardingTrayWindowOrigin(640, 360, window.Width, window.Height, trayX)
 	if slot.Left != left || slot.Top != top {
@@ -1131,7 +1122,6 @@ func TestOnboardingLauncherDemosShareCenteredDownwardSlot(t *testing.T) {
 	demos := []woxwidget.Clip{
 		onboardingPermissionsDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}}, OnboardingStep{}, 640, 360).(woxwidget.Clip),
 		onboardingFinishDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}, Labels: map[string]string{}}, OnboardingStep{}, 640, 360, 1).(woxwidget.Clip),
-		onboardingQueryAliasesDemo(OnboardingProps{Theme: woxcomponent.ControlTheme{}, Labels: map[string]string{}}, OnboardingStep{}, 640, 360, 1).(woxwidget.Clip),
 	}
 	for _, demo := range demos {
 		slot, frame, window := onboardingPlacedLauncherSlot(demo)
