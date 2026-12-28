@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // ThemeSchemaV2 is the complete v2 document. Nil styles inherit; zero and transparent are explicit overrides.
@@ -709,6 +710,8 @@ type themeV2Source struct {
 	definition      ThemeSchemaV2
 	colors          map[string]string
 	appWindowChrome bool
+	imageAssetsOnce sync.Once
+	hasImageAssets  bool
 }
 
 func themeV2Colors(t Theme) map[string]string {

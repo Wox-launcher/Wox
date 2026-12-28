@@ -469,7 +469,7 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true, WoxViewTheme: true}}
 	snapshot.theme.ThemeSelected = 1
 	props := c.themeCatalogProps(snapshot, 920, 720, 1.5)
-	if props.MemoryHint != "This theme may use more memory" || !props.Detail.ImageTheme || !props.Detail.WoxViewTheme {
+	if props.MemoryHint != "May use more memory" || props.MemoryTooltip != "Because this theme uses images and WoxView, it may use more memory than a standard theme." || !props.Detail.ImageTheme || !props.Detail.WoxViewTheme {
 		t.Fatal("the mixed theme preview must include both badges and a localized memory hint")
 	}
 	if !props.Items[0].Active || props.Items[0].Selected || props.Detail.Active || !props.Detail.Selected || props.SystemIcon == nil || props.InstalledIcon == nil {

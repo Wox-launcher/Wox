@@ -837,7 +837,7 @@ func TestThemeImageIndicatorsAndMetadata(t *testing.T) {
 // A theme without a website still gets one warning, even when it uses both kinds of artwork.
 func TestThemeDetailMemoryHint(t *testing.T) {
 	image, view := &woxui.Image{}, &woxui.Image{}
-	props := ThemeSettingsProps{ImageThemeIcon: image, WoxViewThemeIcon: view, MemoryHint: "This theme may use more memory"}
+	props := ThemeSettingsProps{ImageThemeIcon: image, WoxViewThemeIcon: view, MemoryHint: "May use more memory"}
 	if themeDetailMeta(props, ThemeCatalogItem{}, 400) != nil {
 		t.Fatal("a plain theme should not reserve space for a warning")
 	}
@@ -854,39 +854,49 @@ func TestThemeDetailMemoryHint(t *testing.T) {
 			t.Fatalf("expected %d icons and one warning, got %d parts", len(tc.icons), len(hint.Children))
 		}
 		for i, icon := range tc.icons {
-			if hint.Children[i].(woxwidget.Image).Source != icon {
+			if hint.Children[i].(woxwidget.Gesture).Child.(woxwidget.Image).Source != icon {
 				t.Fatalf("unexpected theme icon at %d", i)
 			}
 		}
-		if text := hint.Children[len(tc.icons)].(woxwidget.Expanded).Child.(woxwidget.TextBlock); text.Value != props.MemoryHint {
+		if text := hint.Children[len(tc.icons)].(woxwidget.Flexible).Child.(woxwidget.Gesture).Child.(woxwidget.Container).Child.(woxwidget.TextBlock); text.Value != props.MemoryHint {
 			t.Fatalf("memory warning = %q", text.Value)
 		}
 	}
 }
 
-// Leave room for both badges and a wrapping hint when the website competes for space.
+// Leave room for both badges and a memory tag when the website competes for space.
 func TestThemeDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
 	item := ThemeCatalogItem{ID: "mixed", Name: "Night Sky", Author: "Artist", Version: "1.0.1", ImageTheme: true, WoxViewTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
 		Screenshot: &woxui.Image{Width: 400, Height: 240}, OnScreenshot: func() {}}
 	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{280, 600} {
 			props := ThemeSettingsProps{Width: width, Height: 700, Mode: "store", Theme: woxcomponent.ControlTheme{DensityScale: density, Warning: woxui.Color{R: 245, A: 255}},
-				Detail: &item, ImageThemeIcon: &woxui.Image{}, WoxViewThemeIcon: &woxui.Image{}, MemoryHint: "This theme may use more memory",
+				Detail: &item, ImageThemeIcon: &woxui.Image{}, WoxViewThemeIcon: &woxui.Image{}, MemoryHint: "May use more memory",
 				OnOpenWebsite: func() {}, WebsiteLabel: "Website", UninstallArmed: item.ID, ConfirmUninstallLabel: "Confirm Uninstall", UpdateLabel: "Update", ApplyLabel: "Apply"}
-			meta := themeDetailMeta(props, item, width-32).(woxwidget.Flex)
-			hint := meta.Children[0]
-			if meta.Axis == woxwidget.Horizontal {
-				hint = hint.(woxwidget.Expanded).Child
-			}
-			parts := hint.(woxwidget.Flex).Children
-			text := parts[2].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
-			if text.Value != props.MemoryHint || text.Color != props.Theme.Warning || text.MaxLines != 0 {
-				t.Fatal("the memory warning must wrap beside the theme icons")
+			var hovered string
+			props.ImageMemoryLabel, props.WoxViewThemeLabel, props.MemoryTooltip = "Image", "WoxView", "Both use memory"
+			props.OnTooltip = func(inside bool, text string, _ woxui.Rect) {
+				if inside {
+					hovered = text
+				}
 			}
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeDetail(props, width, 700) })
 			host.AttachServices(translatedLabelHostServices{})
 			for _, scale := range []float32{1, 1.5, 2} {
 				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 700}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(width * scale), Height: int(700 * scale)}})
+				var right float32
+				for i, key := range []woxwidget.Key{"theme-detail-image", "theme-detail-woxview", "theme-detail-memory"} {
+					b, ok := host.BoundsForKey(key)
+					if !ok || b.X < right || b.Width <= 0 || b.X+b.Width > width-15.99 {
+						t.Fatalf("invalid %s bounds %+v at width %g", key, b, width)
+					}
+					right = b.X + b.Width
+					hovered = ""
+					host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}})
+					if want := []string{props.ImageMemoryLabel, props.WoxViewThemeLabel, props.MemoryTooltip}[i]; hovered != want {
+						t.Fatalf("%s hover = %q, want %q", key, hovered, want)
+					}
+				}
 				var bottom float32
 				for _, key := range []woxwidget.Key{"theme-upgrade", "theme-apply", "theme-uninstall", "theme-website", "theme-store-screenshot"} {
 					b, ok := host.BoundsForKey(key)

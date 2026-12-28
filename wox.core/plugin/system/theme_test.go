@@ -1,20 +1,50 @@
 package system
 
 import (
+	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"wox/common"
+	"wox/common/icons"
+	"wox/plugin"
 )
 
-func TestThemeStoreSubtitleAddsImageMemoryHint(t *testing.T) {
-	if got := themeStoreSubtitle("Cozy frame", false, "Image themes use more memory"); got != "Cozy frame" {
-		t.Fatalf("color theme subtitle = %q", got)
-	}
-	if got := themeStoreSubtitle("Cozy frame", true, "Image themes use more memory"); got != "Cozy frame · Image themes use more memory" {
-		t.Fatalf("image theme subtitle = %q", got)
-	}
-	if got := themeStoreSubtitle("", true, "Image themes use more memory"); got != "Image themes use more memory" {
-		t.Fatalf("hint-only subtitle = %q", got)
+// Local results must work without a store manifest or loaded image bytes.
+func TestInstalledThemeArtworkBadges(t *testing.T) {
+	const document = `{"SchemaVersion":2,"ThemeId":"sample","ThemeName":"Sample","MinWoxVersion":"2.5.5","BaseBackgroundColor":"#123456","BaseTextColor":"#FFFFFF","BaseAccentColor":"#AAFFEE","Surfaces":`
+	const view = `{"Toolbar":{"WoxView":{"Foreground":{"View":{"version":1,"root":`
+	const path = `{"type":"path","props":{"path":[{"op":"M","values":[0,0]},{"op":"L","values":[1,0]},{"op":"L","values":[1,1]},{"op":"Z"}]}}`
+	const tile = `{"type":"image","props":{"source":{"imageType":"asset","imageData":"tile.png"}}}`
+	ctx := context.Background()
+	imageBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.ThemeImage), Tooltip: "i18n:ui_setting_theme_image_memory"}
+	viewBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.ThemeWoxView), Tooltip: "i18n:plugin_theme_woxview_memory_hint"}
+	systemBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.PluginSystem), Tooltip: "i18n:ui_setting_theme_system_tooltip"}
+	for _, tc := range []struct {
+		name, surfaces, description string
+		system                      bool
+		tails                       []plugin.QueryResultTail
+	}{
+		{"plain", `{}`, "Simple", false, nil},
+		{"system", `{}`, "Built in", true, []plugin.QueryResultTail{systemBadge}},
+		{"image", `{"App":{"Background":{"Source":"tile.png","Mode":"stretch"}}}`, "", false, []plugin.QueryResultTail{imageBadge}},
+		{"system view", view + path + `}}}}}`, "Vector", true, []plugin.QueryResultTail{viewBadge, systemBadge}},
+		{"mixed", view + tile + `}}}}}`, "Both", false, []plugin.QueryResultTail{imageBadge, viewBadge}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			theme, err := common.ParseThemeDocument([]byte(document+tc.surfaces+"}"), "2.5.5")
+			if err != nil {
+				t.Fatal(err)
+			}
+			theme.IsSystem, theme.Description = tc.system, tc.description
+			result := installedThemeResult(ctx, nil, theme, nil)
+			if result.SubTitle != tc.description {
+				t.Errorf("subtitle = %q, want original description %q", result.SubTitle, tc.description)
+			}
+			if !reflect.DeepEqual(result.Tails, tc.tails) {
+				t.Errorf("unexpected theme icons or tooltips: got %d tails, want %d", len(result.Tails), len(tc.tails))
+			}
+		})
 	}
 }
 

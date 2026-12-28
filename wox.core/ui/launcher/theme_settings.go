@@ -162,6 +162,16 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		OnAutoNameChanged: func(value string) { _ = c.setAutoThemeName(value) }, OnSetAutoName: c.setAutoThemeName, OnAutoNameFocusChange: c.setAutoThemeNameFocused,
 		OnAutoEditSlot: c.openAutoThemePicker, OnAutoPickTheme: c.pickAutoThemeEndpoint, OnCancelAutoPicker: c.closeAutoThemePicker,
 	}
+	if detail != nil {
+		switch {
+		case detail.ImageTheme && detail.WoxViewTheme:
+			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_mixed")
+		case detail.ImageTheme:
+			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_image")
+		case detail.WoxViewTheme:
+			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_woxview")
+		}
+	}
 	if themeSnap.ThemesMode == "installed" {
 		props.SystemIcon = c.imageForSurface(fromCoreImage(icons.Get(icons.PluginSystem)), physicalImageSize(16, imageScale), snapshot.palette.Background)
 		if detail != nil || themeSnap.AutoEditor != nil {

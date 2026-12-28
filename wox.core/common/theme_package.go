@@ -92,6 +92,23 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 	return theme, nil
 }
 
+// HasImageAssets classifies catalog entries even when their image bytes are unloaded.
+// Cache the scan per authored document so typing in theme search never rescans large views.
+func (t Theme) HasImageAssets() bool {
+	if source, ok := t.source.(*themeV2Source); ok && source != nil {
+		source.imageAssetsOnce.Do(func() {
+			sources, err := t.ThemeAssetSources()
+			source.hasImageAssets = err == nil && len(sources) > 0
+		})
+		return source.hasImageAssets
+	}
+	if len(t.Surfaces) == 0 {
+		return false
+	}
+	sources, err := t.Surfaces.AssetSources()
+	return err == nil && len(sources) > 0
+}
+
 // ThemeAssetSources includes inactive platform variants so packages remain portable.
 func (t Theme) ThemeAssetSources() ([]string, error) {
 	// Read the already validated authored surfaces, not a resolved platform

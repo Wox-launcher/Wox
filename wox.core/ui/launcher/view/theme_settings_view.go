@@ -108,6 +108,7 @@ type ThemeSettingsProps struct {
 	ConfirmUninstallLabel string
 	ImageMemoryLabel      string
 	MemoryHint            string
+	MemoryTooltip         string
 	PreviewTitle          string
 	PreviewAccessory      func(woxui.Color) woxwidget.Widget
 	PreviewResults        []woxcomponent.LauncherDemoResult
@@ -482,22 +483,31 @@ func themeDetailHeader(props ThemeSettingsProps, item ThemeCatalogItem, width fl
 	}}
 }
 
-// themeDetailMeta places the website at the trailing edge and lets the memory hint wrap beside it.
+// themeDetailMeta keeps each artwork icon and the memory tag independently hoverable.
 func themeDetailMeta(props ThemeSettingsProps, item ThemeCatalogItem, width float32) woxwidget.Widget {
 	s := props.Theme.Scaled
 	gap := s(woxcomponent.SettingsContentGap)
 	var hint woxwidget.Widget = woxwidget.Container{}
 	showHint := (item.ImageTheme || item.WoxViewTheme) && props.MemoryHint != ""
 	if showHint {
-		parts := []woxwidget.Widget{}
+		var parts []woxwidget.Widget
 		if item.ImageTheme && props.ImageThemeIcon != nil {
-			parts = append(parts, woxwidget.Image{Source: props.ImageThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain})
+			parts = append(parts, woxwidget.Gesture{
+				ID: "theme-detail-image", OnHoverAt: themeCatalogTooltip(props, props.ImageMemoryLabel),
+				Child: woxwidget.Image{Source: props.ImageThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			})
 		}
 		if item.WoxViewTheme && props.WoxViewThemeIcon != nil {
-			parts = append(parts, woxwidget.Image{Source: props.WoxViewThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain})
+			parts = append(parts, woxwidget.Gesture{
+				ID: "theme-detail-woxview", OnHoverAt: themeCatalogTooltip(props, props.WoxViewThemeLabel),
+				Child: woxwidget.Image{Source: props.WoxViewThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+			})
 		}
-		parts = append(parts, woxwidget.Expanded{Child: woxwidget.TextBlock{
-			Value: props.MemoryHint, MinLineHeight: s(18), Style: woxui.TextStyle{Size: s(woxcomponent.SettingsSecondaryFontSize)}, Color: props.Theme.Warning,
+		tagTheme := props.Theme
+		tagTheme.Text = tagTheme.Warning
+		parts = append(parts, woxwidget.Flexible{Child: woxwidget.Gesture{
+			ID: "theme-detail-memory", OnHoverAt: themeCatalogTooltip(props, props.MemoryTooltip),
+			Child: woxcomponent.WoxTag(props.MemoryHint, tagTheme.Warning, tagTheme),
 		}})
 		hint = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: parts}
 	}
@@ -512,7 +522,7 @@ func themeDetailMeta(props ThemeSettingsProps, item ThemeCatalogItem, width floa
 		FontSize: woxcomponent.SettingsSecondaryFontSize, Padding: woxwidget.Insets{Left: 6, Right: 4}, Height: s(woxcomponent.SettingsControlHeight),
 		Variant: woxcomponent.ButtonText, OnTap: props.OnOpenWebsite, Theme: props.Theme,
 	})
-	if showHint && width < s(250) {
+	if showHint && width < s(320) {
 		return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: []woxwidget.Widget{hint, website}}
 	}
 	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{woxwidget.Expanded{Child: hint}, website}}

@@ -70,60 +70,37 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 	uiManager := plugin.GetPluginManager().GetUI()
 	installedThemes := uiManager.GetAllThemes(ctx)
 	var storeManifests []common.StoreThemeManifest
-	if !network.IsOffline() {
+	online := !network.IsOffline()
+	if online {
 		storeManifests = ui.GetStoreManager().GetThemeManifests()
 	}
-	iconCatalog := append([]common.Theme{}, installedThemes...)
-	changeThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_change_theme")
+	filter := newThemeQueryFilter(query.Refinements, online)
+	var availableVersions map[string]string
+	if filter.status == themeUpgradable {
+		availableVersions = make(map[string]string, len(storeManifests))
+		for _, manifest := range storeManifests {
+			availableVersions[manifest.Id] = manifest.Version
+		}
+	}
 	uninstallThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_uninstall_theme")
 	currentGroup := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_group_current")
 	systemGroup := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_group_system")
 	availableGroup := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_group_available")
 	storeGroup := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_group_store")
 	installThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_install_theme")
-	systemTagText := i18n.GetI18nManager().TranslateWox(ctx, "ui_setting_theme_system_tag")
 	openThemeFolderText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_open_containing_folder")
-	imageThemeHint := ""
-	imageThemeIDs := map[string]bool{}
-	for _, manifest := range storeManifests {
-		if manifest.ImageTheme {
-			imageThemeIDs[manifest.Id] = true
-		}
-	}
-	if len(imageThemeIDs) > 0 {
-		imageThemeHint = i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_image_memory_hint")
-	}
 
 	results := lo.FilterMap(installedThemes, func(theme common.Theme, _ int) (plugin.QueryResult, bool) {
 		match := plugin.IsStringMatch(ctx, theme.GetName(ctx), query.Search) || plugin.IsStringMatch(ctx, theme.GetNameEnUs(), query.Search)
-		if match {
-			themeID := theme.ThemeId
-			themePath := filepath.Join(util.GetLocation().GetThemeDirectory(), fmt.Sprintf("%s.json", theme.ThemeId))
-			packageManifest := filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json")
-			if util.IsFileExists(packageManifest) {
-				themePath = packageManifest
-			}
-			result := plugin.QueryResult{
-				Title:       theme.GetName(ctx),
-				SubTitle:    themeStoreSubtitle(theme.GetDescription(ctx), imageThemeIDs[theme.ThemeId], imageThemeHint),
-				Icon:        themeResultIcon(theme, iconCatalog),
-				IdentityKey: theme.ThemeId,
-				Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": theme.ThemeId}},
-				Actions: []plugin.QueryResultAction{
-					{
-						Name:                   changeThemeText,
-						Icon:                   icons.Get(icons.ActionCorrect),
-						PreventHideAfterAction: true,
-						Action:                 changeThemeByID(uiManager, theme.ThemeId),
-					},
-				},
-			}
-			if theme.IsSystem {
-				result.Tails = append(result.Tails, plugin.QueryResultTail{
-					Type: plugin.QueryResultTailTypeText,
-					Text: systemTagText,
-				})
-			} else {
+		if match && filter.matchesInstalled(theme, availableVersions[theme.ThemeId]) {
+			result := installedThemeResult(ctx, uiManager, theme, installedThemes)
+			if !theme.IsSystem {
+				themeID := theme.ThemeId
+				themePath := filepath.Join(util.GetLocation().GetThemeDirectory(), fmt.Sprintf("%s.json", theme.ThemeId))
+				packageManifest := filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json")
+				if util.IsFileExists(packageManifest) {
+					themePath = packageManifest
+				}
 				result.Actions = append(result.Actions, plugin.QueryResultAction{
 					Name: openThemeFolderText,
 					Icon: icons.Get(icons.ActionOpenContainingFolder),
@@ -157,10 +134,11 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		}
 	})
 
-	installedThemeIds := lo.Map(installedThemes, func(t common.Theme, _ int) string { return t.ThemeId })
+	// A filtered-out local theme must not reappear as an installable store result.
+	installedIDs := lo.SliceToMap(installedThemes, func(t common.Theme) (string, bool) { return t.ThemeId, true })
 
 	storeResults := lo.FilterMap(storeManifests, func(manifest common.StoreThemeManifest, _ int) (plugin.QueryResult, bool) {
-		if lo.Contains(installedThemeIds, manifest.Id) {
+		if installedIDs[manifest.Id] || !filter.matchesStore(manifest) {
 			return plugin.QueryResult{}, false
 		}
 
@@ -174,7 +152,8 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		}
 		return plugin.QueryResult{
 			Title:       manifest.GetName(ctx),
-			SubTitle:    themeStoreSubtitle(manifest.GetDescription(ctx), manifest.ImageTheme, imageThemeHint),
+			SubTitle:    manifest.GetDescription(ctx),
+			Tails:       themeResultTails(manifest.ImageTheme, manifest.WoxViewTheme, false),
 			IdentityKey: manifest.Id,
 			Icon:        icon,
 			Group:       storeGroup,
@@ -198,18 +177,36 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		}, true
 	})
 
-	return plugin.NewQueryResponse(append(results, storeResults...))
+	response := plugin.NewQueryResponse(append(results, storeResults...))
+	response.Refinements = themeQueryRefinements(online)
+	return response
 }
 
-// themeStoreSubtitle keeps the theme description and adds the image-theme memory note.
-func themeStoreSubtitle(description string, imageTheme bool, hint string) string {
-	if !imageTheme || hint == "" {
-		return description
+// Match the Settings badge order and keep memory hints off the description line.
+func themeResultTails(imageTheme, woxViewTheme, system bool) []plugin.QueryResultTail {
+	var tails []plugin.QueryResultTail
+	if imageTheme {
+		tails = append(tails, plugin.QueryResultTail{
+			Type:    plugin.QueryResultTailTypeImage,
+			Image:   icons.Get(icons.ThemeImage),
+			Tooltip: "i18n:ui_setting_theme_image_memory",
+		})
 	}
-	if description == "" {
-		return hint
+	if woxViewTheme {
+		tails = append(tails, plugin.QueryResultTail{
+			Type:    plugin.QueryResultTailTypeImage,
+			Image:   icons.Get(icons.ThemeWoxView),
+			Tooltip: "i18n:plugin_theme_woxview_memory_hint",
+		})
 	}
-	return description + " · " + hint
+	if system {
+		tails = append(tails, plugin.QueryResultTail{
+			Type:    plugin.QueryResultTailTypeImage,
+			Image:   icons.Get(icons.PluginSystem),
+			Tooltip: "i18n:ui_setting_theme_system_tooltip",
+		})
+	}
+	return tails
 }
 
 // RestoreQueryResult rebuilds an installed theme result; uninstalled themes are skipped.
@@ -229,23 +226,29 @@ func (c *ThemePlugin) RestoreQueryResult(ctx context.Context, request plugin.Res
 		return nil, fmt.Errorf("theme is no longer installed: %s", themeID)
 	}
 
+	result := installedThemeResult(ctx, uiManager, found, installedThemes)
+	return &result, nil
+}
+
+// Search and history use the installed document, which can differ from the store version.
+func installedThemeResult(ctx context.Context, uiManager common.UI, theme common.Theme, installedThemes []common.Theme) plugin.QueryResult {
 	changeThemeText := i18n.GetI18nManager().TranslateWox(ctx, "plugin_theme_change_theme")
-	result := plugin.QueryResult{
-		Title:       found.GetName(ctx),
-		SubTitle:    found.GetDescription(ctx),
-		Icon:        themeResultIcon(found, installedThemes),
-		IdentityKey: found.ThemeId,
-		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": found.ThemeId}},
+	return plugin.QueryResult{
+		Title:       theme.GetName(ctx),
+		SubTitle:    theme.GetDescription(ctx),
+		Tails:       themeResultTails(theme.HasImageAssets(), theme.Surfaces.HasViews(), theme.IsSystem),
+		Icon:        themeResultIcon(theme, installedThemes),
+		IdentityKey: theme.ThemeId,
+		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": theme.ThemeId}},
 		Actions: []plugin.QueryResultAction{
 			{
 				Name:                   changeThemeText,
 				Icon:                   icons.Get(icons.ActionCorrect),
 				PreventHideAfterAction: true,
-				Action:                 changeThemeByID(uiManager, themeID),
+				Action:                 changeThemeByID(uiManager, theme.ThemeId),
 			},
 		},
 	}
-	return &result, nil
 }
 
 // findInstalledTheme returns the theme value for id so callers do not hold pointers into the catalog slice.

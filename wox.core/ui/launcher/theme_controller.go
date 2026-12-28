@@ -627,16 +627,16 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		source := item.Theme
 		// Installed themes lack store flags. Detect both before dropping the swatch artwork.
 		hasViews := source.Surfaces.HasViews()
-		sources, sourceErr := source.ThemeAssetSources()
+		hasImages := source.HasImageAssets()
 		// Swatches use colors only. Skip even the image header reads until selection.
-		if len(sources) > 0 {
+		if hasImages {
 			source.Surfaces = nil
 			source.AssetFiles = nil
 		}
 		themes = append(themes, themeSettingsTheme{
 			ID: source.ThemeId, Name: source.GetName(ctx), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx),
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,
-			ImageTheme: sourceErr == nil && len(sources) > 0, WoxViewTheme: hasViews,
+			ImageTheme: hasImages, WoxViewTheme: hasViews,
 			DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
 			previewTheme: fromCoreTheme(source),
 		})

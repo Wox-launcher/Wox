@@ -58,8 +58,8 @@ These links point to existing measurements or implementation decisions. The comm
 ## Recording a result
 
 1. Before measuring, check the relevant entry and its open question. Use the [memory](../../.agents/skills/wox-memory-debug/SKILL.md) or [CPU](../../.agents/skills/wox-cpu-debug/SKILL.md) workflow as appropriate.
-2. When measurements inform a Wox performance decision, add a short `YYYY-MM-DD-topic.md` here and one row above. Keep external plugin investigations and benchmarks in the plugin's own repository. Include reverted attempts and inconclusive comparisons worth remembering. Routine test passes need no entry.
-3. Group retries of the same experiment together. For a changed workload or a later conclusion, label the new series and link both ways. Preserve the earlier evidence. Link existing module documentation when it already contains the measurements.
+2. Keep one `YYYY-MM-DD-topic.md` and one index row per topic per day. Append related measurements to that report and update its summary. Keep external plugin investigations and benchmarks in the plugin's own repository. Routine test passes need no entry.
+3. Lead with the current result. Group retries together and label changes in workload, platform or approach in separate sections. Preserve earlier evidence, including reverted attempts and inconclusive comparisons. Link related reports across dates and reuse existing module documentation where it already contains the measurements.
 4. Keep the note with the change. Use relative links and sanitized summaries. Leave profiles, raw logs, local paths, user data, tokens and binaries out of Git.
 
 Copy the sections that apply. A small experiment can fit in a few lines.
