@@ -329,14 +329,12 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		footer = a.buildFooter(snapshot, width, toolbarHeight, frame.Scale)
 	}
 	var floating *launcherview.LauncherFloatingView
-	// Overlays drawn by Wox sit above the native file preview child window, which the compositor
-	// cannot blend into. Report their rectangles so the handler is clipped out from underneath.
-	// The bottom-anchored form panel is left out on purpose: buildFormPanel reports its maximum
-	// height rather than the shrink-wrapped one, so its exact rectangle is unknown during build.
+	// Native child windows must leave room for floating launcher content.
+	const formPanelKey woxwidget.Key = "launcher-form-section"
 	nativePreviewOcclusion := woxui.Rect{}
 	if snapshot.form != nil {
 		panel, panelWidth, _ := a.buildFormPanel(snapshot, width)
-		panel = launcherPreparedSection("launcher-form-section", "form", launcherPreparedSectionProps{Signature: a.launcherFormSectionSignature(snapshot, panelWidth), Width: panelWidth, Height: height, Child: panel})
+		panel = launcherPreparedSection(formPanelKey, "form", launcherPreparedSectionProps{Signature: a.launcherFormSectionSignature(snapshot, panelWidth), Width: panelWidth, Height: height, Child: panel})
 		floating = &launcherview.LauncherFloatingView{Child: panel, Left: max(float32(14), width-panelWidth-14), Bottom: toolbarHeight + 12, AnchorBottom: true}
 	} else if snapshot.actionPanel {
 		queryChromeHeight := queryHeight + refinementHeight
@@ -374,7 +372,12 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		nativePreviewOcclusion.X += contentBounds.X
 		nativePreviewOcclusion.Y += contentBounds.Y
 	}
-	a.nativeFile.requestNativeFilePreviewOcclusion(nativePreviewOcclusion)
+	// The form shrinks to its rows and is anchored from the bottom. Wait for its
+	// window bounds without first clearing the outgoing action panel's cutout.
+	measureForm := snapshot.form != nil && overlay == nil && a.host != nil
+	if !measureForm {
+		a.nativeFile.requestNativeFilePreviewOcclusion(nativePreviewOcclusion)
+	}
 	// Floating UI can cover the foreground and sample the backdrop.
 	if m := a.motion; m != nil {
 		obstructed := floating != nil || overlay != nil || a.widgets.drag.SourceKey != "" || a.host != nil && a.host.HasOverlay()
@@ -392,8 +395,12 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	})
 	pickerID, pendingFocus := a.resultList.refinementPicker.id, a.resultList.refinementFocusPending
 	var afterLayout func()
-	if a.host != nil && (pickerID != "" || pendingFocus != "") {
+	if a.host != nil && (measureForm || pickerID != "" || pendingFocus != "") {
 		afterLayout = func() {
+			if measureForm {
+				bounds, _ := a.host.BoundsForKey(formPanelKey)
+				a.nativeFile.requestNativeFilePreviewOcclusion(bounds)
+			}
 			if pendingFocus != "" && a.resultList.refinementFocusPending == pendingFocus {
 				a.resultList.refinementFocusPending = ""
 				a.host.RequestFocus(pendingFocus)
@@ -406,7 +413,7 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		}
 	}
 	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.scale
-	return launcherview.ObserveRefinementLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout)
+	return launcherview.ObserveLauncherLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout)
 }
 
 // buildPreviewTitleBar selects browser chrome for direct WebView previews and native title chrome for other full previews.

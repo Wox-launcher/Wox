@@ -12,6 +12,8 @@ import tempfile
 source = (Path(__file__).resolve().parents[1] / "native_linux.c").read_text()
 dispatch = source[source.index("typedef void (*WoxMainFunction)"):source.index("static void premultiplied_color")]
 startup = source[source.index("typedef struct {\n  uintptr_t context;\n  int32_t result;"):source.index("static void apply_linux_rgba_visual")]
+request_start = source.index("static void request_host_render(WoxLinuxWindow *window) {")
+request_end = source.index("\n}", request_start) + 2
 redraw_start = source.index("static gboolean linux_invalidate_idle")
 redraw_end = source.index("\n}", source.index("int32_t wox_linux_window_invalidate(")) + 2
 harness = r"""
@@ -50,7 +52,7 @@ typedef struct {
 typedef struct {
   GdkWindow *window, *gl_area;
   float preferred_width, preferred_height;
-  bool visible, closed, presenting, rendering;
+  bool visible, closed, presenting, rendering, host_render_pending;
   guint invalidate_idle, interactive_idle;
 } WoxLinuxWindow;
 
@@ -71,7 +73,7 @@ static void process_linux_window_updates(GdkWindow *window) {
   assert(window->mapped);
   processed++;
 }
-""" + source[redraw_start:redraw_end] + r"""
+""" + source[request_start:request_end] + "\n" + source[redraw_start:redraw_end] + r"""
 
 // Use the real GLib queue to check that edits never force a nested or stale-size paint.
 static void check_interactive_redraw(void) {
@@ -79,7 +81,7 @@ static void check_interactive_redraw(void) {
   WoxLinuxWindow w = {.window = &area, .gl_area = &area, .visible = true,
                       .preferred_width = 749.5f, .preferred_height = 177};
   assert(wox_linux_window_invalidate(&w, 0) == 0);
-  assert(queued == 1 && !w.interactive_idle);
+  assert(w.host_render_pending && queued == 1 && !w.interactive_idle);
   assert(wox_linux_window_invalidate(&w, 1) == 0);
   guint pending = w.interactive_idle;
   assert(wox_linux_window_invalidate(&w, 1) == 0);

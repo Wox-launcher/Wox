@@ -234,3 +234,29 @@ func LauncherView(props LauncherViewProps) woxwidget.Widget {
 		Child: window,
 	}
 }
+
+type launcherLayoutObserver struct{}
+
+func (*launcherLayoutObserver) InitState(woxwidget.StateContext, any)            {}
+func (*launcherLayoutObserver) DidUpdateWidget(woxwidget.StateContext, any, any) {}
+func (*launcherLayoutObserver) Dispose()                                         {}
+
+func (*launcherLayoutObserver) Build(ctx woxwidget.StateContext, widget any) woxwidget.Widget {
+	props := widget.(launcherLayoutProps)
+	if props.afterLayout != nil {
+		ctx.PostFrame(props.afterLayout)
+	}
+	return props.child
+}
+
+type launcherLayoutProps struct {
+	child       woxwidget.Widget
+	afterLayout func()
+}
+
+// ObserveLauncherLayout reports panel geometry and restores focus after layout.
+func ObserveLauncherLayout(child woxwidget.Widget, afterLayout func()) woxwidget.Widget {
+	return woxwidget.Stateful{Key: "launcher-layout", Type: (*launcherLayoutObserver)(nil),
+		Widget:      launcherLayoutProps{child: child, afterLayout: afterLayout},
+		CreateState: func() woxwidget.State { return &launcherLayoutObserver{} }}
+}

@@ -262,13 +262,8 @@ struct WoxLinuxWindow {
   char *active_web_view_key;
   char *active_web_view_signature;
   char *active_web_view_content_key;
-  // WebView bounds and launcher-reported Wox overlay rect use logical client coordinates.
-  float web_view_x;
-  float web_view_y;
-  float overlay_occlusion_x;
-  float overlay_occlusion_y;
-  float overlay_occlusion_width;
-  float overlay_occlusion_height;
+  GtkWidget *web_view_host;
+  GdkRectangle overlay_occlusion;
   GtkIMContext *im_context;
   GHashTable *pressed_keys;
   WoxLinuxRenderer renderer;
@@ -277,8 +272,6 @@ struct WoxLinuxWindow {
   GtkWidget *active_gl_area;
   GdkEvent *dispatching_pointer_event;
   bool embedded_surface_overlay_active;
-  // single_overlay_surface draws embedded overlays on the main GL surface and
-  // omits the second GtkGLArea on X11 backends.
   bool single_overlay_surface;
   bool forwarding_embedded_pointer;
   uintptr_t context;
@@ -489,7 +482,6 @@ typedef void (*WoxWebKitViewSetBackgroundColor)(gpointer web_view, const GdkRGBA
 typedef gpointer (*WoxWebKitViewGetSettings)(gpointer web_view);
 typedef gpointer (*WoxWebKitViewGetUserContentManager)(gpointer web_view);
 typedef void (*WoxWebKitSettingsSetUserAgent)(gpointer settings, const gchar *user_agent);
-typedef void (*WoxWebKitSettingsSetHardwareAccelerationPolicy)(gpointer settings, int policy);
 typedef gpointer (*WoxWebKitJavascriptResultGetJSValue)(gpointer javascript_result);
 typedef gchar *(*WoxJSCValueToString)(gpointer value);
 typedef void (*WoxWebKitViewRunJavaScript)(gpointer web_view, const gchar *script, gpointer cancellable, gpointer callback, gpointer user_data);
@@ -512,7 +504,6 @@ typedef struct {
   WoxWebKitViewGetSettings get_settings;
   WoxWebKitViewGetUserContentManager get_user_content_manager;
   WoxWebKitSettingsSetUserAgent set_user_agent;
-  WoxWebKitSettingsSetHardwareAccelerationPolicy set_hardware_acceleration_policy;
   WoxWebKitJavascriptResultGetJSValue javascript_result_get_js_value;
   WoxJSCValueToString jsc_value_to_string;
   WoxWebKitViewRunJavaScript run_javascript;
@@ -557,7 +548,6 @@ static bool ensure_webkit(void) {
   wox_webkit.get_settings = (WoxWebKitViewGetSettings)load_webkit_symbol("webkit_web_view_get_settings");
   wox_webkit.get_user_content_manager = (WoxWebKitViewGetUserContentManager)load_webkit_symbol("webkit_web_view_get_user_content_manager");
   wox_webkit.set_user_agent = (WoxWebKitSettingsSetUserAgent)load_webkit_symbol("webkit_settings_set_user_agent");
-  wox_webkit.set_hardware_acceleration_policy = (WoxWebKitSettingsSetHardwareAccelerationPolicy)load_webkit_symbol("webkit_settings_set_hardware_acceleration_policy");
   wox_webkit.javascript_result_get_js_value = (WoxWebKitJavascriptResultGetJSValue)load_webkit_symbol("webkit_javascript_result_get_js_value");
   wox_webkit.jsc_value_to_string = (WoxJSCValueToString)load_webkit_symbol("jsc_value_to_string");
   wox_webkit.run_javascript = (WoxWebKitViewRunJavaScript)load_webkit_symbol("webkit_web_view_run_javascript");
@@ -840,36 +830,9 @@ static void apply_web_view_shape(WoxLinuxWindow *window, GtkWidget *web_view) {
   if (gdk_window == NULL) {
     return;
   }
-  int scale = gtk_widget_get_scale_factor(web_view);
-  if (scale < 1) {
-    scale = 1;
-  }
-  int width = gdk_window_get_width(gdk_window);
-  int height = gdk_window_get_height(gdk_window);
-  cairo_region_t *region = rounded_rect_region(width, height, radius * (float)scale);
-  if (window != NULL && window->single_overlay_surface &&
-      window->overlay_occlusion_width > 0.0f && window->overlay_occlusion_height > 0.0f) {
-    // Cut the Wox floating panel out of the WebView child window on both its
-    // visual and input shapes so main-surface pixels and Wox pointer routing win.
-    cairo_rectangle_int_t cut = {
-        (int)floorf((window->overlay_occlusion_x - window->web_view_x) * scale),
-        (int)floorf((window->overlay_occlusion_y - window->web_view_y) * scale),
-        (int)ceilf(window->overlay_occlusion_width * scale),
-        (int)ceilf(window->overlay_occlusion_height * scale)};
-    if (cut.width > 0 && cut.height > 0) {
-      cairo_region_subtract_rectangle(region, &cut);
-    }
-  }
-  if (window != NULL && window->single_overlay_surface) {
-    // GtkOverlay wraps the no-window WebView in a child GdkWindow that may still
-    // be non-native. Ensure its X window exists before shaping its visual and
-    // input regions, otherwise WebKit maps a surface that ignores the cutout.
-    if (gdk_window_ensure_native(gdk_window)) {
-      gdk_window_shape_combine_region(gdk_window, region, 0, 0);
-      gdk_window_input_shape_combine_region(gdk_window, region, 0, 0);
-    } else {
-      gtk_widget_shape_combine_region(web_view, region);
-    }
+  cairo_region_t *region = rounded_rect_region(gdk_window_get_width(gdk_window), gdk_window_get_height(gdk_window), radius);
+  if (window->single_overlay_surface) {
+    wox_linux_desktop_shape_webview_host(web_view, region, window->overlay_occlusion);
   } else {
     gtk_widget_shape_combine_region(web_view, region);
   }
@@ -983,27 +946,22 @@ static GtkWidget *create_web_view(WoxLinuxWindow *window, const char *inject_css
       const GdkRGBA transparent = {0, 0, 0, 0};
       wox_webkit.set_background_color(web_view, &transparent);
     }
-    gpointer settings = wox_webkit.get_settings(web_view);
-    if (settings == NULL) {
-      gtk_widget_destroy(web_view);
-      return NULL;
-    }
     if (user_agent[0] != '\0') {
+      gpointer settings = wox_webkit.get_settings(web_view);
+      if (settings == NULL) {
+        gtk_widget_destroy(web_view);
+        return NULL;
+      }
       wox_webkit.set_user_agent(settings, user_agent);
-    }
-    // WebKitGTK's accelerated compositing paints above the X11 child-window
-    // shape, so the Wox floating panel cutout cannot reveal main-surface UI.
-    // Keep WebKit on its Cairo path for single-overlay X11 sessions.
-    enum { WOX_WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER = 2 };
-    if (window->single_overlay_surface && wox_webkit.set_hardware_acceleration_policy != NULL) {
-      wox_webkit.set_hardware_acceleration_policy(settings, WOX_WEBKIT_HARDWARE_ACCELERATION_POLICY_NEVER);
     }
     g_object_ref_sink(web_view);
     gtk_widget_set_no_show_all(web_view, TRUE);
-    gtk_widget_set_halign(web_view, GTK_ALIGN_START);
-    gtk_widget_set_valign(web_view, GTK_ALIGN_START);
-    g_signal_connect(web_view, "realize", G_CALLBACK(on_web_view_realize), window);
-    g_signal_connect(web_view, "size-allocate", G_CALLBACK(on_web_view_size_allocate), window);
+    if (!window->single_overlay_surface) {
+      gtk_widget_set_halign(web_view, GTK_ALIGN_START);
+      gtk_widget_set_valign(web_view, GTK_ALIGN_START);
+      g_signal_connect(web_view, "realize", G_CALLBACK(on_web_view_realize), window);
+      g_signal_connect(web_view, "size-allocate", G_CALLBACK(on_web_view_size_allocate), window);
+    }
     g_signal_connect(web_view, "load-changed", G_CALLBACK(on_web_view_load_changed), window);
   }
   return web_view;
@@ -1012,7 +970,8 @@ static GtkWidget *create_web_view(WoxLinuxWindow *window, const char *inject_css
 static void clear_active_web_view(WoxLinuxWindow *window, bool remove_from_parent) {
   if (window->active_web_view != NULL) {
     if (remove_from_parent && gtk_widget_get_parent(window->active_web_view) != NULL) {
-      gtk_container_remove(GTK_CONTAINER(window->overlay), window->active_web_view);
+      gtk_container_remove(GTK_CONTAINER(gtk_widget_get_parent(window->active_web_view)), window->active_web_view);
+      if (window->web_view_host != NULL) gtk_widget_hide(window->web_view_host);
     }
     if (window->active_web_view_transient) {
       g_object_unref(window->active_web_view);
@@ -3054,7 +3013,7 @@ static void trace_linux_window_environment(WoxLinuxWindow *window) {
   GdkVisual *window_visual = gtk_widget_get_visual(window->window);
   unsigned long xid = wox_linux_desktop_window_id(window->window);
   trace_linux_render(
-      "event=window_environment displayType=%s xid=%#lx x11Compositor=%d rgbaVisualAvailable=%d usingRgbaVisual=%d perPixelAlpha=%d backgroundBlur=%d layerShell=%d applicationWindow=%d",
+      "event=window_environment displayType=%s xid=%#lx x11Compositor=%d rgbaVisualAvailable=%d usingRgbaVisual=%d perPixelAlpha=%d backgroundBlur=%d layerShell=%d applicationWindow=%d singleOverlaySurface=%d",
       display != NULL ? G_OBJECT_TYPE_NAME(display) : "unknown",
       xid,
       wox_linux_desktop_compositor_present(window->window),
@@ -3063,7 +3022,8 @@ static void trace_linux_window_environment(WoxLinuxWindow *window) {
       window->per_pixel_alpha,
       window->background_effect != NULL,
       window->layer_shell_enabled,
-      window->application_window);
+      window->application_window,
+      window->single_overlay_surface);
 }
 
 // trace_linux_window_geometry compares requested, GTK, GDK, and GL-area sizes at one lifecycle point.
@@ -5100,19 +5060,12 @@ static void show_webview_main(void *data) {
       should_load = g_strcmp0(g_hash_table_lookup(window->web_view_content_keys, call->cache_key), content_key) != 0;
     } else {
       GtkWidget *stale = g_hash_table_lookup(window->web_view_cache, call->cache_key);
-      if (stale != NULL && gtk_widget_get_parent(stale) != NULL) {
-        gtk_container_remove(GTK_CONTAINER(window->overlay), stale);
+      if (stale != NULL && stale == window->active_web_view) {
+        clear_active_web_view(window, true);
       }
       g_hash_table_remove(window->web_view_cache, call->cache_key);
       g_hash_table_remove(window->web_view_signatures, call->cache_key);
       g_hash_table_remove(window->web_view_content_keys, call->cache_key);
-      if (stale == window->active_web_view) {
-        window->active_web_view = NULL;
-        window->active_web_view_transient = false;
-        g_clear_pointer(&window->active_web_view_key, g_free);
-        g_clear_pointer(&window->active_web_view_signature, g_free);
-        g_clear_pointer(&window->active_web_view_content_key, g_free);
-      }
     }
     if (web_view == NULL) {
       web_view = create_web_view(window, call->inject_css, call->user_agent);
@@ -5147,21 +5100,33 @@ static void show_webview_main(void *data) {
     window->active_web_view_signature = g_strdup(signature);
     window->active_web_view_content_key = g_strdup(content_key);
   }
+  // Keep one clipping window across page swaps. Cache ownership and focus
+  // stay with the actual WebKit widget, which is detached when hidden.
+  if (window->single_overlay_surface && window->web_view_host == NULL) {
+    window->web_view_host = wox_linux_desktop_create_webview_host();
+    g_signal_connect(window->web_view_host, "realize", G_CALLBACK(on_web_view_realize), window);
+    g_signal_connect(window->web_view_host, "size-allocate", G_CALLBACK(on_web_view_size_allocate), window);
+    gtk_overlay_add_overlay(GTK_OVERLAY(window->overlay), window->web_view_host);
+  }
+  GtkWidget *surface = window->web_view_host != NULL ? window->web_view_host : web_view;
   if (gtk_widget_get_parent(web_view) == NULL) {
-    gtk_overlay_add_overlay(GTK_OVERLAY(window->overlay), web_view);
-    gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(window->overlay), web_view, FALSE);
+    if (window->web_view_host != NULL) {
+      gtk_container_add(GTK_CONTAINER(window->web_view_host), web_view);
+    } else {
+      gtk_overlay_add_overlay(GTK_OVERLAY(window->overlay), web_view);
+      gtk_overlay_set_overlay_pass_through(GTK_OVERLAY(window->overlay), web_view, FALSE);
+    }
   }
   if (window->overlay_gl_area != NULL) {
     gtk_overlay_reorder_overlay(GTK_OVERLAY(window->overlay), window->overlay_gl_area, -1);
   }
-  window->web_view_x = call->x;
-  window->web_view_y = call->y;
-  gtk_widget_set_margin_start(web_view, (int)floorf(call->x));
-  gtk_widget_set_margin_top(web_view, (int)floorf(call->y));
-  gtk_widget_set_size_request(web_view, (int)ceilf(call->width), (int)ceilf(call->height));
-  store_web_view_corner_radius(web_view, fmaxf(0.0f, fminf(call->corner_radius, fminf(call->width, call->height) * 0.5f)));
-  apply_web_view_shape(window, web_view);
+  gtk_widget_set_margin_start(surface, (int)floorf(call->x));
+  gtk_widget_set_margin_top(surface, (int)floorf(call->y));
+  gtk_widget_set_size_request(surface, (int)ceilf(call->width), (int)ceilf(call->height));
+  store_web_view_corner_radius(surface, fmaxf(0.0f, fminf(call->corner_radius, fminf(call->width, call->height) * 0.5f)));
+  apply_web_view_shape(window, surface);
   gtk_widget_show(web_view);
+  if (window->web_view_host != NULL) gtk_widget_show(window->web_view_host);
 
   if (should_load) {
     if (call->html[0] != '\0') {
@@ -5231,14 +5196,20 @@ static void set_overlay_occlusion_main(void *data) {
     call->result = -1;
     return;
   }
-  window->overlay_occlusion_x = call->x;
-  window->overlay_occlusion_y = call->y;
-  window->overlay_occlusion_width = call->width > 0.0f ? call->width : 0.0f;
-  window->overlay_occlusion_height = call->height > 0.0f ? call->height : 0.0f;
-  if (window->active_web_view != NULL) {
-    apply_web_view_shape(window, window->active_web_view);
+  if (!window->single_overlay_surface) return;
+
+  // Round the two edges independently so fractional placement never leaves
+  // an uncovered strip along the bottom or right side of the panel.
+  GdkRectangle cut = {0};
+  if (call->width > 0 && call->height > 0) {
+    cut.x = (int)floorf(call->x);
+    cut.y = (int)floorf(call->y);
+    cut.width = (int)ceilf(call->x + call->width) - cut.x;
+    cut.height = (int)ceilf(call->y + call->height) - cut.y;
   }
-  if (window->single_overlay_surface && window->gl_area != NULL) {
+  window->overlay_occlusion = cut;
+  if (window->active_web_view != NULL && window->web_view_host != NULL) {
+    apply_web_view_shape(window, window->web_view_host);
     gtk_widget_queue_draw(window->gl_area);
   }
 }
@@ -7827,11 +7798,12 @@ int32_t wox_linux_test_should_schedule_overlay_present(int32_t accessory_child, 
 
 // wox_linux_test_schedule_overlay_present exercises the production scheduling
 // path without GL, reporting whether an idle was queued and the pending state.
-int32_t wox_linux_test_schedule_overlay_present(int32_t accessory_child, int32_t embedded_overlay_active, int32_t overlay_has_content, int32_t *pending_out) {
+int32_t wox_linux_test_schedule_overlay_present(int32_t single_surface, int32_t accessory_child, int32_t embedded_overlay_active, int32_t overlay_has_content, int32_t *pending_out) {
   WoxLinuxWindow window;
   memset(&window, 0, sizeof(window));
   window.rendering = true;
-  window.overlay_gl_area = (GtkWidget *)(uintptr_t)1;
+  window.single_overlay_surface = single_surface != 0;
+  window.overlay_gl_area = window.single_overlay_surface ? NULL : (GtkWidget *)(uintptr_t)1;
   if (accessory_child != 0) {
     window.accessory_parent = &window;
     window.accessory_embedded = true;

@@ -1252,7 +1252,7 @@ func testLinuxShouldScheduleOverlayPresent(accessoryChild, embeddedOverlayActive
 	return C.wox_linux_test_should_schedule_overlay_present(boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent)) != 0
 }
 
-func testLinuxScheduleOverlayPresent(accessoryChild, embeddedOverlayActive, overlayHasContent bool) (scheduled, pending bool) {
+func testLinuxScheduleOverlayPresent(singleSurface, accessoryChild, embeddedOverlayActive, overlayHasContent bool) (scheduled, pending bool) {
 	boolInt := func(v bool) C.int32_t {
 		if v {
 			return 1
@@ -1260,7 +1260,7 @@ func testLinuxScheduleOverlayPresent(accessoryChild, embeddedOverlayActive, over
 		return 0
 	}
 	var pendingOut C.int32_t
-	scheduled = C.wox_linux_test_schedule_overlay_present(boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent), &pendingOut) != 0
+	scheduled = C.wox_linux_test_schedule_overlay_present(boolInt(singleSurface), boolInt(accessoryChild), boolInt(embeddedOverlayActive), boolInt(overlayHasContent), &pendingOut) != 0
 	return scheduled, pendingOut != 0
 }
 

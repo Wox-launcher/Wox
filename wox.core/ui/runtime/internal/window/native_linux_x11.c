@@ -187,16 +187,6 @@ void wox_linux_desktop_restore_focus(GtkWidget *widget) {
   gdk_x11_display_error_trap_pop_ignored(gdk_display);
 }
 
-// X11 compositors do not blend the transparent regions of child GtkGLArea
-// windows, so the overlay must share the main GL surface on every X11 backend,
-// including XWayland.
-bool wox_linux_desktop_uses_single_overlay_surface(GtkWidget *widget) {
-  if (widget == NULL) {
-    return false;
-  }
-  GdkDisplay *display = gtk_widget_get_display(widget);
-  return display != NULL && GDK_IS_X11_DISPLAY(display);
-}
 #else
 unsigned long wox_linux_desktop_window_id(GtkWidget *widget) {
   (void)widget;
@@ -214,11 +204,35 @@ void wox_linux_desktop_activate(GtkWidget *widget) {
 void wox_linux_desktop_restore_focus(GtkWidget *widget) {
   (void)widget;
 }
-bool wox_linux_desktop_uses_single_overlay_surface(GtkWidget *widget) {
-  (void)widget;
-  return false;
-}
 #endif
+
+// WebKit can repaint over a shaped GtkOverlay child. Give its parent a
+// dedicated native window so the compositor clips the entire WebKit subtree.
+GtkWidget *wox_linux_desktop_create_webview_host(void) {
+  GtkWidget *host = gtk_event_box_new();
+  gtk_widget_set_app_paintable(host, TRUE);
+  gtk_widget_set_no_show_all(host, TRUE);
+  gtk_widget_set_halign(host, GTK_ALIGN_START);
+  gtk_widget_set_valign(host, GTK_ALIGN_START);
+  return host;
+}
+
+// Both GDK shapes use logical coordinates. GDK scales them on the way to XShape.
+void wox_linux_desktop_shape_webview_host(GtkWidget *host, cairo_region_t *region, GdkRectangle occlusion) {
+  GdkWindow *surface = gtk_widget_get_window(host);
+  if (occlusion.width > 0 && occlusion.height > 0) {
+    occlusion.x -= gtk_widget_get_margin_start(host);
+    occlusion.y -= gtk_widget_get_margin_top(host);
+    cairo_region_subtract_rectangle(region, &occlusion);
+  }
+  if (gdk_window_ensure_native(surface)) {
+    gdk_window_shape_combine_region(surface, region, 0, 0);
+    gdk_window_input_shape_combine_region(surface, region, 0, 0);
+  } else {
+    gtk_widget_shape_combine_region(host, region);
+    gtk_widget_input_shape_combine_region(host, region);
+  }
+}
 
 // Ordinary Wayland toplevels cannot report a global origin, including on GNOME.
 bool wox_linux_desktop_get_position(GtkWidget *widget, int *x, int *y) {

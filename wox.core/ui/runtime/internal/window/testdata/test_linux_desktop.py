@@ -9,12 +9,13 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 flags = shlex.split(subprocess.check_output(
-    ["pkg-config", "--cflags", "--libs", "gtk+-3.0", "x11"], text=True))
+    ["pkg-config", "--cflags", "--libs", "gtk+-3.0", "x11", "xext"], text=True))
 with tempfile.TemporaryDirectory(prefix="wox-linux-desktop-") as temp:
     binary = Path(temp) / "test-linux-x11"
     subprocess.run([
         "cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(root),
-        str(root / "native_linux_x11.c"), str(root / "testdata/test_linux_x11.c"),
+        str(root / "native_linux_x11.c"), str(root / "native_linux_deepin.c"),
+        str(root / "testdata/test_linux_x11.c"),
         "-o", str(binary), *flags,
     ], check=True)
     for scale in ("1", "2"):

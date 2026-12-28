@@ -240,29 +240,3 @@ func refinementPickerRow(id string, option RefinementOption, cursor bool, width,
 		}),
 	}
 }
-
-type refinementLayoutObserver struct{}
-
-func (*refinementLayoutObserver) InitState(woxwidget.StateContext, any)            {}
-func (*refinementLayoutObserver) DidUpdateWidget(woxwidget.StateContext, any, any) {}
-func (*refinementLayoutObserver) Dispose()                                         {}
-
-func (*refinementLayoutObserver) Build(ctx woxwidget.StateContext, widget any) woxwidget.Widget {
-	props := widget.(refinementLayoutProps)
-	if props.afterLayout != nil {
-		ctx.PostFrame(props.afterLayout)
-	}
-	return props.child
-}
-
-type refinementLayoutProps struct {
-	child       woxwidget.Widget
-	afterLayout func()
-}
-
-// ObserveRefinementLayout resolves focus and popup geometry after the retained bar has been laid out.
-func ObserveRefinementLayout(child woxwidget.Widget, afterLayout func()) woxwidget.Widget {
-	return woxwidget.Stateful{Key: "refinement-layout", Type: (*refinementLayoutObserver)(nil),
-		Widget:      refinementLayoutProps{child: child, afterLayout: afterLayout},
-		CreateState: func() woxwidget.State { return &refinementLayoutObserver{} }}
-}

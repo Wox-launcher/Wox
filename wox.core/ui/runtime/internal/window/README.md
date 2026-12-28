@@ -234,6 +234,14 @@ GTK object and is cleared on blur, hide and destruction. The adapter borrows a G
 widget, never the renderer's `WoxLinuxWindow` state. X11 root-image capture remains
 a generic capture primitive in the shared backend, separate from window policy.
 
+Deepin X11 can present an empty second GtkGLArea as opaque black. The
+`native_linux_deepin.c` policy selects a single GL surface for this session.
+The X11 adapter gives the WebView a dedicated GtkEventBox and clips its visual
+and input regions to expose Wox panels without changing WebKit acceleration.
+GTK takes logical rectangles and converts to XShape pixels. The launcher
+reports bottom-anchored forms after layout. Other desktops keep the second
+GL surface. The render trace records the choice as `singleOverlaySurface`.
+
 Linux UI-call diagnostics track the current native stage, continuous synchronous
 call backlog, and completed calls per watchdog sample. Stage changes alone do not
 prove calls are being serviced: GTK rendering can keep idle-priority callbacks

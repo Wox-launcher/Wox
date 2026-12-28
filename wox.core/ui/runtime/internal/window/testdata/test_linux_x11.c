@@ -1,6 +1,7 @@
 #include "native_linux_desktop.h"
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
+#include <X11/extensions/shape.h>
 #include <assert.h>
 #include <stdio.h>
 
@@ -40,11 +41,77 @@ static void discard_mapping_messages(Display *display) {
   while (XCheckTypedEvent(display, ClientMessage, &event)) {}
 }
 
+// Check the server's actual pixel regions, including the input shape.
+static void check_host_shape(GtkWidget *host, int kind, bool clipped) {
+  Display *display = GDK_DISPLAY_XDISPLAY(gtk_widget_get_display(host));
+  int count, ordering;
+  XRectangle *rects = XShapeGetRectangles(display, wox_linux_desktop_window_id(host), kind, &count, &ordering);
+  int scale = gtk_widget_get_scale_factor(host);
+  cairo_region_t *actual = cairo_region_create();
+  for (int i = 0; i < count; i++) {
+    cairo_rectangle_int_t rect = {rects[i].x, rects[i].y, rects[i].width, rects[i].height};
+    cairo_region_union_rectangle(actual, &rect);
+  }
+  XFree(rects);
+  cairo_rectangle_int_t full = {0, 0, 360 * scale, 220 * scale};
+  cairo_region_t *expected = cairo_region_create_rectangle(&full);
+  if (clipped) {
+    cairo_rectangle_int_t cut = {100 * scale, 50 * scale, 80 * scale, 40 * scale};
+    cairo_region_subtract_rectangle(expected, &cut);
+  }
+  assert(cairo_region_equal(actual, expected));
+  cairo_region_destroy(actual);
+  cairo_region_destroy(expected);
+}
+
+// Use a real overlay child to catch scaling twice and stale shapes after close.
+static void test_webview_host(void) {
+  GtkWidget *window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  GtkWidget *overlay = gtk_overlay_new();
+  GtkWidget *host = wox_linux_desktop_create_webview_host();
+  gtk_window_set_default_size(GTK_WINDOW(window), 480, 280);
+  gtk_container_add(GTK_CONTAINER(window), overlay);
+  gtk_container_add(GTK_CONTAINER(overlay), gtk_drawing_area_new());
+  gtk_overlay_add_overlay(GTK_OVERLAY(overlay), host);
+  gtk_widget_set_margin_start(host, 50);
+  gtk_widget_set_margin_top(host, 20);
+  gtk_widget_set_size_request(host, 360, 220);
+  gtk_widget_show(host);
+  gtk_widget_show_all(window);
+  for (int open = 1; open >= 0; open--) {
+    GdkRectangle panel = {150, 70, open * 80, open * 40};
+    cairo_rectangle_int_t full = {0, 0, 360, 220};
+    cairo_region_t *region = cairo_region_create_rectangle(&full);
+    wox_linux_desktop_shape_webview_host(host, region, panel);
+    cairo_region_destroy(region);
+    // GDK applies bounding shape changes during the next frame.
+    GdkFrameClock *clock = gtk_widget_get_frame_clock(host);
+    gint64 before = gdk_frame_clock_get_frame_counter(clock);
+    gdk_frame_clock_request_phase(clock, GDK_FRAME_CLOCK_PHASE_PAINT);
+    while (gdk_frame_clock_get_frame_counter(clock) == before) g_main_context_iteration(NULL, TRUE);
+    gdk_display_sync(gtk_widget_get_display(host));
+    check_host_shape(host, ShapeBounding, open);
+    check_host_shape(host, ShapeInput, open);
+  }
+  gtk_widget_destroy(window);
+}
+
 // Exercise native focus lifetime, mapping hints, activation and resize on Xvfb.
 int main(int argc, char **argv) {
   assert(wox_linux_desktop_init_threads());
   assert(gtk_init_check(&argc, &argv));
   Display *display = GDK_DISPLAY_XDISPLAY(gdk_display_get_default());
+  g_setenv("XDG_SESSION_TYPE", "x11", TRUE);
+  g_setenv("XDG_CURRENT_DESKTOP", "KDE", TRUE);
+  GtkWidget *probe = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  assert(!wox_linux_desktop_uses_single_overlay_surface(probe));
+  g_setenv("XDG_CURRENT_DESKTOP", "Deepin:DDE", TRUE);
+  assert(wox_linux_desktop_uses_single_overlay_surface(probe));
+  g_setenv("XDG_SESSION_TYPE", "wayland", TRUE);
+  assert(!wox_linux_desktop_uses_single_overlay_surface(probe));
+  gtk_widget_destroy(probe);
+  test_webview_host();
+
   Window root = DefaultRootWindow(display);
   XSelectInput(display, root, SubstructureNotifyMask);
 

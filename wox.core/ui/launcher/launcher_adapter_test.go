@@ -313,3 +313,32 @@ func TestPluginInstallFeedback(t *testing.T) {
 		}
 	}
 }
+
+// A bottom-anchored form must replace the action panel cutout with its actual
+// window bounds, including after a resize, and release it on close.
+func TestFormPreviewOcclusionFollowsLayout(t *testing.T) {
+	app := newQuerySelectionTestApp(t)
+	app.host = woxwidget.NewHost(app.buildLauncher)
+	app.host.AttachServices(&chatEditorHostServices{})
+	defer app.host.Dispose()
+	// Keep the deferred native call off the test goroutine. Inspect the requested bounds.
+	app.nativeFile.runOnUI = func(string, func()) error { return nil }
+	defer app.nativeFile.stopNativeFilePreviewTimers()
+	app.nativeFile.nativeFilePreviewOcclusion = woxui.Rect{Width: 200, Height: 300}
+	app.forms.form = &formState{formFieldsState: newFormFieldsState(nil, nil, true)}
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 800, Height: 500}, PixelSize: woxui.PixelSize{Width: 1600, Height: 1000}, Scale: 2}
+	for _, height := range []float32{500, 600} {
+		frame.Size.Height = height
+		frame.PixelSize.Height = int(height * frame.Scale)
+		app.host.Frame(&woxui.DisplayList{}, frame)
+		bounds, ok := app.host.BoundsForKey("launcher-form-section")
+		if !ok || bounds.Y <= 0 || bounds.Height <= 0 || bounds.Height >= 200 || bounds != app.nativeFile.nativeFilePreviewOcclusion {
+			t.Fatalf("form bounds %+v, requested occlusion %+v", bounds, app.nativeFile.nativeFilePreviewOcclusion)
+		}
+	}
+	app.forms.form = nil
+	app.host.Frame(&woxui.DisplayList{}, frame)
+	if got := app.nativeFile.nativeFilePreviewOcclusion; got != (woxui.Rect{}) {
+		t.Fatalf("closed form still occludes %+v", got)
+	}
+}
