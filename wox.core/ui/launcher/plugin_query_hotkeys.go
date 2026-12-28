@@ -62,6 +62,9 @@ func (c *pluginSettingsController) addPluginHotkeyColumn(table *launcherview.For
 	}
 	theme := table.Theme
 	width := max(theme.Scaled(158), min(theme.Scaled(310), table.Width*0.32))
+	if commands {
+		table.Columns[0].Width, width = pluginCommandColumnWidths(table, names, targets)
+	}
 	hint := c.language.translate("i18n:ui_plugin_hotkey_column_hint")
 	if strings.Count(hint, "%s") == 2 {
 		hint = fmt.Sprintf(hint, c.language.translate("i18n:ui_hotkeys"), c.language.translate("i18n:ui_query_hotkeys"))
@@ -107,6 +110,29 @@ func (c *pluginSettingsController) addPluginHotkeyColumn(table *launcherview.For
 	}
 }
 
+// Fit Name and Hotkey to their contents so Description receives the remaining space.
+func pluginCommandColumnWidths(table *launcherview.FormTableFieldProps, names []string, targets map[string]plugin.PluginHotkeyTarget) (float32, float32) {
+	column := table.Columns[0]
+	padding := column.Width - column.ContentWidth()
+	nameWidth := table.Theme.Scaled(72)
+	hotkeyWidth := table.Theme.Scaled(96)
+	style := woxui.TextStyle{Size: table.Theme.Scaled(woxcomponent.TableBodyFontSize)}
+	for _, name := range names {
+		if len(targets[name].Bindings) > 0 {
+			hotkeyWidth = table.Theme.Scaled(144)
+		}
+		if table.Window != nil && nameWidth < column.Width {
+			metrics, err := table.Window.MeasureText(name, style)
+			if err != nil {
+				nameWidth = column.Width
+				continue
+			}
+			nameWidth = max(nameWidth, metrics.Size.Width+padding)
+		}
+	}
+	return min(column.Width, nameWidth), hotkeyWidth
+}
+
 // pluginHotkeyButton makes each chord a separate keyboard and pointer target.
 func pluginHotkeyButton(id, label string, child woxwidget.Widget, theme woxcomponent.ControlTheme, tap func()) woxwidget.Widget {
 	return woxwidget.Semantics{AutomationID: id, Role: woxui.AccessibilityRoleButton, Label: label, Actions: []woxui.AccessibilityAction{woxui.AccessibilityActionActivate},
@@ -118,10 +144,16 @@ func pluginHotkeyButton(id, label string, child woxwidget.Widget, theme woxcompo
 		},
 		Child: woxwidget.Focusable{
 			Key: woxwidget.Key(id), FocusRingColor: theme.Focus, FocusRingRadius: 4,
-			Child: woxwidget.Gesture{
-				ID: id, Cursor: woxui.PointerCursorHand, OnTap: tap,
-				Child: woxwidget.Container{Padding: woxwidget.Insets{Top: 2, Bottom: 2}, Child: child},
-			},
+			Child: woxcomponent.Hoverable(woxwidget.Key(id+"-hover"), false, func(hovered bool, onHoverAt func(bool, woxui.Rect)) woxwidget.Widget {
+				background := woxui.Color{}
+				if hovered {
+					background = theme.Hover
+				}
+				return woxwidget.Gesture{
+					ID: id, Cursor: woxui.PointerCursorHand, OnTap: tap, OnHoverAt: onHoverAt,
+					Child: woxwidget.Container{Color: background, Radius: 4, Padding: woxwidget.Insets{Top: 2, Bottom: 2}, Child: child},
+				}
+			}),
 		},
 	}
 }

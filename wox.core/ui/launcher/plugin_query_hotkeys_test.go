@@ -83,8 +83,9 @@ func TestPluginHotkeyDialog(t *testing.T) {
 	a.formTables.recordFormTableRowHotkey = func(i int) { recording = i }
 	var group woxwidget.Wrap
 	for _, scale := range []float32{0.9, 1, 1.1, 1.5} {
-		table := launcherview.FormTableFieldProps{ID: "test", Width: 340, Theme: woxcomponent.ControlTheme{DensityScale: scale}, Rows: []launcherview.FormTableRow{{Index: 0}, {Index: 1}}}
+		table := launcherview.FormTableFieldProps{ID: "test", Width: 340, Columns: []launcherview.FormTableColumn{{Width: 120}, {}}, Theme: woxcomponent.ControlTheme{DensityScale: scale}, Rows: []launcherview.FormTableRow{{Index: 0}, {Index: 1}}}
 		c.addPluginHotkeyColumn(&table, c.Snapshot().PluginForm, []string{"close", "open"}, true)
+		require.Equal(t, table.Theme.Scaled(144), table.Columns[2].Width)
 		require.Nil(t, table.Rows[0].Cells[0].Child)
 		group = table.Rows[1].Cells[0].Child.(woxwidget.Wrap)
 		require.Len(t, group.Children, 5)
@@ -172,4 +173,43 @@ func TestPluginHotkeyManagementLink(t *testing.T) {
 	require.Equal(t, "QueryHotkeys", form.definitions[form.focused].Value.Key)
 	require.Equal(t, before, form.values["QueryHotkeys"])
 	require.Empty(t, service.edit)
+}
+
+// Check the hover surface through the retained widget tree without opening the editor.
+func TestPluginHotkeyButtonHover(t *testing.T) {
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+		return pluginHotkeyButton("hotkey", "Set hotkey", woxwidget.Container{Width: 70, Height: 18}, settingsPalette(), func() { t.Fatal("hover activated button") })
+	})
+	host.AttachServices(formTableHostServices{})
+	render := func() *woxui.DisplayList {
+		list := &woxui.DisplayList{}
+		host.Frame(list, woxui.FrameInfo{Size: woxui.Size{Width: 160, Height: 60}, Scale: 1})
+		return list
+	}
+	idle := render()
+	bounds, ok := host.BoundsForKey("hotkey")
+	require.True(t, ok)
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: 5, Y: 5}})
+	require.Greater(t, render().CommandCount(), idle.CommandCount())
+	hovered, ok := host.BoundsForKey("hotkey")
+	require.True(t, ok)
+	require.Equal(t, bounds, hovered)
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: 150, Y: 50}})
+	require.NoError(t, idle.Compare(render()))
+}
+
+// Short unbound commands should leave most of the data area for their descriptions.
+func TestPluginCommandDescriptionWidth(t *testing.T) {
+	a, _ := pluginHotkeyTestApp(t, &pluginHotkeyTestService{})
+	c := a.pluginSettings
+	form := &pluginSettingsFormSnapshot{hotkeyTargets: []plugin.PluginHotkeyTarget{{Command: "open"}}}
+	table := launcherview.FormTableFieldProps{
+		Width: 542, Theme: settingsPalette(), Columns: []launcherview.FormTableColumn{{Width: 120}, {}},
+		Rows: []launcherview.FormTableRow{{Index: 0}},
+	}
+	c.addPluginHotkeyColumn(&table, form, []string{"open"}, true)
+	require.Len(t, table.Columns, 3)
+	require.Equal(t, float32(72), table.Columns[0].Width)
+	require.Zero(t, table.Columns[1].Width)
+	require.Equal(t, float32(96), table.Columns[2].Width)
 }
