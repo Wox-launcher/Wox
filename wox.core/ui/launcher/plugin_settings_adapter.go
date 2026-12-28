@@ -1236,6 +1236,11 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 		Error:    plugins.PluginOperationError, OnWebsite: onWebsite,
 	}
 	c.applyPluginScreenshot(props, plugin.ScreenshotURLs, width, plugins.PluginsStore)
+	if plugins.PluginsStore && plugins.PluginOperation == "" && plugin.IsInstalled && plugin.ID != "" && plugins.InstallGuideID == plugin.ID {
+		props.InstallGuide = c.pluginInstallGuide(plugin)
+		// Installation can finish while the user is reading below the screenshot.
+		props.ScrollID = "plugin-install-guide-" + plugin.ID
+	}
 	if len(plugin.Widgets) > 0 {
 		tipKey := "i18n:ui_plugin_widgets_tip"
 		if plugins.PluginsStore && !plugin.IsInstalled {
@@ -1253,6 +1258,53 @@ func (c *pluginSettingsController) pluginStoreDetailProps(snapshot settingsSnaps
 		props.DisabledLabel = c.language.translate("i18n:ui_plugin_filter_disabled")
 	}
 	return props
+}
+
+// pluginInstallGuide uses the refreshed plugin's configured routes, including any
+// customized keyword retained from an earlier installation.
+func (c *pluginSettingsController) pluginInstallGuide(plugin pluginSettingsPlugin) *launcherview.PluginInstallGuideProps {
+	tr := c.language.translate
+	guide := &launcherview.PluginInstallGuideProps{
+		Title: tr("i18n:ui_plugin_install_success"), CloseLabel: tr("i18n:ui_close"),
+		ActionLabel: tr("i18n:ui_plugin_native_settings_open"),
+		OnAction:    func() { c.openPluginSettings(plugin.ID) },
+		OnClose: func() {
+			c.installGuideID = ""
+			c.settings.invalidateSettingsWindow()
+		},
+	}
+	if plugin.IsDisable || plugin.Setting.Disabled || pluginSuspendedOffline(plugin) {
+		return guide
+	}
+	keyword := primaryPluginTriggerKeyword(plugin.TriggerKeywords)
+	switch {
+	case keyword != "":
+		guide.Keyword = keyword
+		guide.Space = tr("i18n:ui_plugin_install_space")
+		guide.Hint = tr("i18n:ui_plugin_install_keyword_hint")
+		guide.HotkeyLabel = tr("i18n:ui_plugin_set_hotkey")
+		guide.OnHotkey = func() {
+			c.selectSettingTab("hotkey")
+			c.openQueryHotkey(queryHotkeyPrefill{Name: plugin.Name, Query: pluginKeywordQueryText(keyword)})
+		}
+	case slices.Contains(plugin.TriggerKeywords, "*"):
+		if reason := pluginGlobalTriggerInactiveReason(c.language, plugin, plugin.Setting.Settings); reason != "" {
+			guide.Hint = reason
+			return guide
+		}
+		keyword = "*"
+		guide.Hint = tr("i18n:ui_plugin_install_global_hint")
+	case len(plugin.Widgets) > 0:
+		guide.Hint = tr("i18n:ui_plugin_widgets_tip")
+		guide.ActionLabel = tr("i18n:ui_widget_manage")
+		guide.OnAction = c.openWidgetManager
+		return guide
+	default:
+		return guide
+	}
+	guide.ActionLabel = tr("i18n:ui_plugin_install_try")
+	guide.OnAction = func() { c.runPluginKeywordQueryTest(plugin.ID, keyword) }
+	return guide
 }
 
 // applyPluginScreenshot keeps unavailable previews out of the installed settings form.

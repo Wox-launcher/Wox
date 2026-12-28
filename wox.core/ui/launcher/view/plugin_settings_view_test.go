@@ -1647,3 +1647,39 @@ func TestPluginListShowsSystemIconWithHover(t *testing.T) {
 		t.Fatalf("system row has %d children, want icon, text and system icon only", len(content.Children))
 	}
 }
+
+// Narrow detail panes should move the secondary action below the primary one.
+func TestPluginInstallGuideLayout(t *testing.T) {
+	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
+		for _, width := range []float32{240, 540} {
+			theme := woxcomponent.ControlTheme{DensityScale: density}
+			props := PluginStoreDetailProps{Description: "Sample", ScreenshotLoading: true, InstallGuide: &PluginInstallGuideProps{
+				Title: "Plugin installed", Hint: "In Wox, type {keyword} and press {space} to use this plugin.", Keyword: "sample", Space: "Space",
+				ActionLabel: "Try now", HotkeyLabel: "Set a keyboard shortcut", OnHotkey: func() {},
+			}}
+			body := pluginStoreDescriptionContent(props, width, theme).(woxwidget.Flex)
+			if len(body.Children) != 3 {
+				t.Fatal("missing installation guide")
+			}
+			body.Children[1] = woxwidget.Keyed{Key: "card", Child: body.Children[1]}
+			body.Children[2] = woxwidget.Keyed{Key: "preview", Child: body.Children[2]}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return body })
+			defer host.Dispose()
+			host.AttachServices(catalogTallFontServices{})
+			for _, dpi := range []float32{1, 1.5, 2} {
+				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 600}, PixelSize: woxui.PixelSize{Width: int(width * dpi), Height: int(600 * dpi)}, Scale: dpi})
+				card, _ := host.BoundsForKey("card")
+				preview, _ := host.BoundsForKey("preview")
+				if preview.Y <= card.Y+card.Height || card.Width != width {
+					t.Fatalf("guide %+v must fit above preview %+v", card, preview)
+				}
+				for _, id := range []woxwidget.Key{"plugin-install-close", "plugin-install-action", "plugin-install-hotkey"} {
+					b, ok := host.BoundsForKey(id)
+					if !ok || b.Width <= 0 || b.X < card.X || b.X+b.Width > card.X+card.Width || b.Y+b.Height > card.Y+card.Height {
+						t.Fatalf("%s bounds %+v outside %+v", id, b, card)
+					}
+				}
+			}
+		}
+	}
+}

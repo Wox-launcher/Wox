@@ -643,6 +643,14 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 	c.SetOperationError("")
 	c.SetOperation(kind + ":" + plugin.ID)
 	store := c.PluginsStore()
+	c.installGuideID = ""
+	preferredID := plugin.ID
+	if store && kind == "install" {
+		// Reserve the guide for this selection. Browsing away during installation
+		// cancels it, and the refresh must not pull the user back.
+		c.installGuideID = plugin.ID
+		preferredID = ""
+	}
 	c.settings.invalidateSettingsWindow()
 
 	util.Go(c.lifecycleCtx, kind+" plugin", func() {
@@ -654,7 +662,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 		err := c.services.OperatePlugin(ctx, c.sessionID, plugin.ID, operation)
 		cancel()
 		if err == nil {
-			err = c.reloadPlugins(store, plugin.ID)
+			err = c.reloadPlugins(store, preferredID)
 		}
 		if err == nil {
 			_ = c.runOnUI("refresh related plugin catalog", func() {
@@ -667,6 +675,7 @@ func (c *pluginSettingsController) runPluginOperation(kind string) {
 		_ = c.runOnUI("apply plugin operation", func() {
 			c.SetOperation("")
 			if err != nil {
+				c.installGuideID = ""
 				c.SetOperationError(err.Error())
 			} else {
 				c.SetOperationError("")

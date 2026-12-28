@@ -76,4 +76,14 @@ func TestOpenPrefilledQueryHotkeyEditorNewAndExisting(t *testing.T) {
 	assert.Equal(t, 0, state.rowIndex)
 	assert.Equal(t, "alt+t", state.rowForm.values["Hotkey"])
 	assert.Equal(t, "Hotkey", state.rowForm.definitions[state.rowForm.focused].Value.Key)
+
+	// Reopening a plugin shortcut preserves its binding and skips a bare search.
+	app.formTables.closeFormTableEditor()
+	form.values["QueryHotkeys"] = `[{"Query":"sample","Hotkey":"alt+z"},{"Query":"sample ","Hotkey":"alt+b"}]`
+	app.openPrefilledQueryHotkeyEditor(queryHotkeyPrefill{Query: "sample "})
+	state = app.formTables.activeFormTableEditor()
+	require.NotNil(t, state)
+	require.Equal(t, 1, state.rowIndex)
+	assert.Equal(t, "alt+b", state.rowForm.values["Hotkey"])
+	assert.Equal(t, "sample ", state.rowForm.values["Query"])
 }

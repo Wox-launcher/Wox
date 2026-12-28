@@ -1,6 +1,8 @@
 package view
 
 import (
+	"strings"
+
 	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -401,8 +403,16 @@ type PluginEditorProps struct {
 	Widgets           *PluginFormProps
 }
 
+// PluginInstallGuideProps describes the next step for a newly installed plugin.
+type PluginInstallGuideProps struct {
+	Title, Hint, Keyword, Space          string
+	ActionLabel, HotkeyLabel, CloseLabel string
+	OnAction, OnHotkey, OnClose          func()
+}
+
 // PluginStoreDetailProps contains the store-only plugin detail page.
 type PluginStoreDetailProps struct {
+	InstallGuide          *PluginInstallGuideProps
 	Name                  string
 	Version               string
 	Author                string
@@ -719,10 +729,79 @@ func pluginStoreDescriptionContent(props PluginStoreDetailProps, width float32, 
 		intro.Children = append(intro.Children, metadata)
 	}
 	children := []woxwidget.Widget{intro}
+	if props.InstallGuide != nil {
+		children = append(children, pluginInstallGuide(*props.InstallGuide, width, theme))
+	}
 	if shot := pluginStoreScreenshot(props, width, theme); shot != nil {
 		children = append(children, shot)
 	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: theme.Scaled(12), Children: children}
+}
+
+// pluginInstallGuide keeps the first action visible before the store screenshot.
+func pluginInstallGuide(p PluginInstallGuideProps, width float32, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	scale := theme.Scaled
+	gap := scale(woxcomponent.SettingsContentGap)
+	header := woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisCenter, Gap: gap, Children: []woxwidget.Widget{
+		woxcomponent.IconGlyph(icons.ControlCheckCircle, scale(20), theme.Success),
+		woxwidget.Expanded{Child: woxwidget.TextBlock{
+			Value: p.Title, Color: theme.Text, MinLineHeight: scale(20),
+			Style: woxui.TextStyle{Size: scale(woxcomponent.SettingsCatalogTitleFontSize), Weight: woxui.FontWeightSemibold},
+		}},
+		woxcomponent.WoxIconButton(woxcomponent.IconButtonProps{
+			ID: "plugin-install-close", Label: p.CloseLabel, Width: scale(28), Height: scale(28), Radius: scale(4),
+			Icon:            woxcomponent.IconGlyph(icons.ControlClose, scale(16), theme.TextSecondary),
+			HoverBackground: theme.Hover, FocusRingColor: theme.Focus, OnTap: p.OnClose,
+		}),
+	}}
+	children := []woxwidget.Widget{header}
+	if p.Hint != "" {
+		children = append(children, pluginInstallHint(p, theme))
+	}
+	actions := woxwidget.Wrap{Gap: gap, RunGap: gap, Children: []woxwidget.Widget{
+		woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "plugin-install-action", Label: p.ActionLabel, Variant: woxcomponent.ButtonPrimary,
+			Height: scale(woxcomponent.SettingsControlHeight), Theme: theme, OnTap: p.OnAction,
+		}),
+	}}
+	if p.OnHotkey != nil {
+		actions.Children = append(actions.Children, woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "plugin-install-hotkey", Label: p.HotkeyLabel, Height: scale(woxcomponent.SettingsControlHeight),
+			Icon: woxcomponent.IconImage(icons.ControlKeyboard, scale(16), theme.ControlText), IconSize: scale(16),
+			Theme: theme, OnTap: p.OnHotkey,
+		}))
+	}
+	return woxwidget.Container{
+		Width: width, Padding: woxwidget.UniformInsets(scale(12)), Radius: scale(8),
+		Color: theme.InputBackground, BorderColor: theme.Border, BorderWidth: 1,
+		Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: gap, Children: append(children, actions)},
+	}
+}
+
+// Keep both keycaps inline so the translated sentence can wrap in either order.
+func pluginInstallHint(p PluginInstallGuideProps, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	var runs []woxcomponent.RichTextRun
+	for _, part := range strings.Split(p.Hint, "{") {
+		token, tail, found := strings.Cut(part, "}")
+		if !found {
+			tail = part
+		} else {
+			label := p.Keyword
+			if token == "space" {
+				label = p.Space
+			}
+			runs = append(runs, woxcomponent.RichTextRun{
+				Text: "\u2002" + label + "\u2002", Color: theme.Text, Style: woxui.TextStyle{Weight: woxui.FontWeightMedium},
+				Decorate: func(child woxwidget.Widget) woxwidget.Widget {
+					return woxwidget.Container{Radius: theme.Scaled(4), Color: theme.InputBackground, BorderColor: theme.Border, BorderWidth: 1, Child: child}
+				},
+			})
+		}
+		if tail != "" {
+			runs = append(runs, woxcomponent.RichTextRun{Text: tail, Color: theme.TextSecondary})
+		}
+	}
+	return woxcomponent.WoxRichText(woxcomponent.RichTextProps{Runs: runs, Theme: theme, LineHeight: 22, TextAlignmentY: .5})
 }
 
 // pluginStoreScreenshot sizes the manifest preview to the description width so URL images keep their aspect ratio.

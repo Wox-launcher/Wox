@@ -39,6 +39,7 @@ type pluginSettingsSnapshot struct {
 	PluginsStore         bool
 	PluginOperation      string
 	PluginOperationError string
+	InstallGuideID       string
 	PluginUninstallArmed string
 	PluginSettingAction  pluginSettingActionState
 	ModelManager         *modelManagerSnapshot
@@ -110,6 +111,9 @@ type pluginSettingsController struct {
 	selectSettingTab            func(tab string)
 	openPreviewImage            func(image woxImage)
 	runQueryTest                func(query plainQuery)
+	openQueryHotkey             func(queryHotkeyPrefill)
+	openPluginSettings          func(string)
+	openWidgetManager           func()
 
 	stopHotkeyRecording                  func()
 	stopHotkeyRecordingForDifferentField func(target *formFieldsState, index int)
@@ -142,6 +146,7 @@ type pluginSettingsController struct {
 	pluginsStore         bool
 	pluginOperation      string
 	pluginOperationError string
+	installGuideID       string
 	pluginUninstallArmed string
 	settingAction        pluginSettingActionState
 	memoryRevision       uint64
@@ -190,6 +195,9 @@ func (a *App) bindPluginSettings() {
 	c.selectSettingTab = a.selectSettingTab
 	c.openPreviewImage = a.previews.openPreviewImageOverlay
 	c.runQueryTest = a.runLauncherQueryTest
+	c.openQueryHotkey = a.openPrefilledQueryHotkeyEditor
+	c.openPluginSettings = a.openInstalledPluginSettings
+	c.openWidgetManager = func() { a.selectSettingsNavItem(settingNavSpec{tab: "general", mode: widgetSettingsPath}) }
 
 	c.stopHotkeyRecording = a.hotkeyRecording.stopHotkeyRecording
 	c.stopHotkeyRecordingForDifferentField = a.hotkeyRecording.stopHotkeyRecordingForDifferentField
@@ -272,6 +280,9 @@ func (c *pluginSettingsController) Selected() int {
 }
 
 func (c *pluginSettingsController) SetSelected(index int) {
+	if index < 0 || index >= len(c.plugins) || c.plugins[index].ID != c.installGuideID {
+		c.installGuideID = ""
+	}
 	c.pluginSelected = index
 }
 
@@ -408,6 +419,7 @@ func (c *pluginSettingsController) ReleaseWindowMemory() {
 	c.pluginDetailTab = "settings"
 	c.pluginForm = nil
 	c.pluginOperationError = ""
+	c.installGuideID = ""
 	c.pluginUninstallArmed = ""
 }
 
@@ -478,10 +490,10 @@ func (c *pluginSettingsController) ReloadPlugins(ctx context.Context, service co
 			}
 		}
 		if len(plugins) == 0 {
-			c.pluginSelected = -1
+			c.SetSelected(-1)
 			c.pluginForm = nil
 		} else {
-			c.pluginSelected = selected
+			c.SetSelected(selected)
 		}
 		c.deps.Invalidate()
 	})
@@ -647,6 +659,7 @@ func (c *pluginSettingsController) Snapshot() pluginSettingsSnapshot {
 		PluginsStore:         c.pluginsStore,
 		PluginOperation:      c.pluginOperation,
 		PluginOperationError: c.pluginOperationError,
+		InstallGuideID:       c.installGuideID,
 		PluginUninstallArmed: c.pluginUninstallArmed,
 		PluginSettingAction:  c.settingAction,
 		ModelManager:         snapshotModelManagerLocked(c.modelManager),

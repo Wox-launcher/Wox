@@ -637,7 +637,9 @@ func (a *App) openPrefilledQueryHotkeyEditor(prefill queryHotkeyPrefill) {
 	existing := -1
 	for i, row := range state.rows {
 		q, _ := row["Query"].(string)
-		if strings.EqualFold(strings.TrimSpace(q), prefill.Query) {
+		// A plugin shortcut includes the activating space. A bare keyword may
+		// already be bound to a different, ordinary search.
+		if q == prefill.Query || strings.EqualFold(strings.TrimSpace(q), prefill.Query) {
 			existing = i
 			break
 		}
@@ -1156,6 +1158,7 @@ func (a *App) selectSettingTab(tab string) {
 		a.cloudSettings.SetStorageDialogOpen(false)
 		a.cloudSettings.SetBackupsDialogOpen(false)
 		if tab != "plugins" {
+			a.pluginSettings.installGuideID = ""
 			a.pluginSettings.abandonModelManager()
 		}
 		if themeEditor := a.themeSettings.ThemeEditor(); themeEditor != nil {
