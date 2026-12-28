@@ -4374,5 +4374,31 @@
       "2fa",
       "otp"
     ]
+  },
+  {
+    "Id": "851106ac-def8-42ef-bfbb-ec9c66673d20",
+    "Name": "Grades.com Reviews",
+    "Author": "Grades.com",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.0",
+    "Runtime": "nodejs",
+    "Description": "See the star rating, review count and reviews that need a reply for each of your businesses on Grades.com. Search reviews and draft replies with AI. Nothing is ever posted.",
+    "IconUrl": "https://raw.githubusercontent.com/smart-sites/Wox.Plugin.GradesReviews/main/images/app.svg",
+    "Website": "https://github.com/smart-sites/Wox.Plugin.GradesReviews",
+    "DownloadUrl": "https://github.com/smart-sites/Wox.Plugin.GradesReviews/releases/download/v1.0.0/wox.plugin.grades.reviews.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/smart-sites/Wox.Plugin.GradesReviews/main/images/sample-businesses.png",
+      "https://raw.githubusercontent.com/smart-sites/Wox.Plugin.GradesReviews/main/images/sample-reply.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-28 10:48:14",
+    "DateUpdated": "2026-12-28 15:47:23",
+    "TriggerKeywords": [
+      "gr"
+    ]
   }
 ]
