@@ -4400,5 +4400,39 @@
     "TriggerKeywords": [
       "gr"
     ]
+  },
+  {
+    "Id": "0b53b51c-76fe-48c8-97db-c6f745cbbae7",
+    "Name": "SupaBird",
+    "Author": "SupaBird",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "Save what you type as a SupaBird draft, schedule it, and see your next scheduled posts. Needs a SupaBird account with a Pro or trial plan.",
+    "IconUrl": "https://raw.githubusercontent.com/Farid18baku/Wox.Plugin.SupaBird/main/images/app.svg",
+    "Website": "https://github.com/Farid18baku/Wox.Plugin.SupaBird",
+    "DownloadUrl": "https://github.com/Farid18baku/Wox.Plugin.SupaBird/releases/download/v1.0.0/wox-plugin-supabird.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/Farid18baku/Wox.Plugin.SupaBird/main/images/screenshot-queue.png",
+      "https://raw.githubusercontent.com/Farid18baku/Wox.Plugin.SupaBird/main/images/screenshot-actions.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-28 23:09:47",
+    "DateUpdated": "2026-12-28 22:06:21",
+    "Permissions": {
+      "Network": [
+        "api.supabird.io"
+      ],
+      "Capabilities": [
+        "open_url"
+      ]
+    },
+    "TriggerKeywords": [
+      "sb"
+    ]
   }
 ]
