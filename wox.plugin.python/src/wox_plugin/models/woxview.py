@@ -18,6 +18,100 @@ class WoxViewColorVariant3(TypedDict):
     light: str
 
 
+class WoxViewDrawingItemVariant1Required(TypedDict):
+    kind: Literal["path"]
+    path: list[WoxViewDrawingItemVariant1PathItem]
+
+
+class WoxViewDrawingItemVariant1(WoxViewDrawingItemVariant1Required, total=False):
+    fill: WoxViewColor
+    pattern: str
+    stroke: WoxViewDrawingStroke
+
+
+class WoxViewDrawingItemVariant2Required(TypedDict):
+    kind: Literal["circle"]
+    radius: float
+
+
+class WoxViewDrawingItemVariant2(WoxViewDrawingItemVariant2Required, total=False):
+    fill: WoxViewColor
+    pattern: str
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingItemVariant3Required(TypedDict):
+    kind: Literal["ellipse"]
+    radiusX: float
+    radiusY: float
+
+
+class WoxViewDrawingItemVariant3(WoxViewDrawingItemVariant3Required, total=False):
+    fill: WoxViewColor
+    pattern: str
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingItemVariant4Required(TypedDict):
+    kind: Literal["arc"]
+    radius: float
+    sweep: float
+
+
+class WoxViewDrawingItemVariant4(WoxViewDrawingItemVariant4Required, total=False):
+    fill: WoxViewColor
+    pattern: str
+    start: float
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingItemVariant5Required(TypedDict):
+    kind: Literal["use"]
+    symbol: str
+
+
+class WoxViewDrawingItemVariant5(WoxViewDrawingItemVariant5Required, total=False):
+    rotate: float
+    scale: Literal[0] | float
+    tint: WoxViewColor
+    x: float
+    y: float
+
+
+class WoxViewDrawingItemVariant6Required(TypedDict):
+    grain: WoxViewDrawingItemVariant6Grain
+    kind: Literal["grain"]
+
+
+class WoxViewDrawingItemVariant6(WoxViewDrawingItemVariant6Required, total=False):
+    fill: WoxViewColor
+
+
+class WoxViewDrawingItemVariant7Required(TypedDict):
+    kind: Literal["rects"]
+    rects: list[float]
+
+
+class WoxViewDrawingItemVariant7(WoxViewDrawingItemVariant7Required, total=False):
+    fill: WoxViewColor
+
+
+class WoxViewDrawingStrokeRequired(TypedDict):
+    width: float
+
+
+class WoxViewDrawingStroke(WoxViewDrawingStrokeRequired, total=False):
+    cap: Literal["butt", "round", "square"]
+    color: WoxViewColor
+    join: Literal["miter", "round", "bevel"]
+
+
 class WoxViewDropRuleRequired(TypedDict):
     type: str
 
@@ -73,6 +167,18 @@ class WoxViewMarkdownLinkStyleRequired(TypedDict):
 class WoxViewMarkdownLinkStyle(WoxViewMarkdownLinkStyleRequired, total=False):
     interactive: bool | None
     style: WoxViewMarkdownInlineStyle
+
+
+class WoxViewMorphTimelineRequired(TypedDict):
+    duration: int
+    keyframes: list[WoxViewMorphTimelineKeyframesItem]
+
+
+class WoxViewMorphTimeline(WoxViewMorphTimelineRequired, total=False):
+    elapsed: int
+    loop: bool
+    paused: bool
+    playbackId: str
 
 
 class WoxViewPresenceAnimationVariant2Required(TypedDict):
@@ -389,6 +495,39 @@ class WoxViewDividerProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     vertical: bool
+
+
+class WoxViewDrawingPropsRequired(TypedDict):
+    height: int
+    items: list[WoxViewDrawingItem]
+    width: int
+
+
+class WoxViewDrawingProps(WoxViewDrawingPropsRequired, total=False):
+    animation: WoxViewAnimation | None
+    clipPath: list[WoxViewDrawingPropsClipPathItem]
+    contextMenu: list[WoxViewDrawingPropsContextMenuItem]
+    disabledStyle: WoxViewStateStyle | None
+    dragType: str
+    dropTarget: WoxViewDropTarget | None
+    enter: WoxViewPresenceAnimation | None
+    exit: WoxViewPresenceAnimation | None
+    focusStyle: WoxViewStateStyle | None
+    hoverStyle: WoxViewStateStyle | None
+    inputRegion: bool
+    onContextMenu: WoxViewHandler | None
+    onDoubleTap: WoxViewHandler | None
+    onFocusChange: WoxViewHandler | None
+    onHoverChange: WoxViewHandler | None
+    pressedStyle: WoxViewStateStyle | None
+    repeat: bool
+    shortcuts: list[WoxViewDrawingPropsShortcutsItem]
+    style: WoxViewStyle
+    symbols: list[WoxViewDrawingPropsSymbolsItem]
+    timeline: WoxViewTimeline | None
+    tooltip: str
+    tooltipOnlyWhenTruncated: bool
+    transition: WoxViewTransition | None
 
 
 class WoxViewFormProps(TypedDict, total=False):
@@ -833,7 +972,7 @@ class WoxViewMorphPathProps(WoxViewMorphPathPropsRequired, total=False):
     progress: float
     shortcuts: list[WoxViewMorphPathPropsShortcutsItem]
     style: WoxViewStyle
-    timeline: WoxViewTimeline | None
+    timeline: WoxViewMorphTimeline | None
     tooltip: str
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
@@ -950,6 +1089,16 @@ class WoxViewDividerNode(WoxViewDividerNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewDividerProps | None
+
+
+class WoxViewDrawingNodeRequired(TypedDict):
+    props: WoxViewDrawingProps
+    type: Literal["drawing"]
+
+
+class WoxViewDrawingNode(WoxViewDrawingNodeRequired, total=False):
+    children: list[NoReturn]
+    key: str
 
 
 class WoxViewFormNodeRequired(TypedDict):
@@ -1100,6 +1249,26 @@ class WoxViewNumberFieldNode(WoxViewNumberFieldNodeRequired, total=False):
     children: list[NoReturn]
     key: str
     props: WoxViewNumberFieldProps | None
+
+
+class WoxViewParticlesNodeRequired(TypedDict):
+    type: Literal["particles"]
+
+
+class WoxViewParticlesNode(WoxViewParticlesNodeRequired, total=False):
+    children: list[NoReturn]
+    key: str
+    props: WoxViewParticlesProps | None
+
+
+class WoxViewPathNodeRequired(TypedDict):
+    props: WoxViewPathProps
+    type: Literal["path"]
+
+
+class WoxViewPathNode(WoxViewPathNodeRequired, total=False):
+    children: list[NoReturn]
+    key: str
 
 
 class WoxViewPieChartNodeRequired(TypedDict):
@@ -1358,6 +1527,68 @@ class WoxViewNumberFieldProps(TypedDict, total=False):
     tooltipOnlyWhenTruncated: bool
     transition: WoxViewTransition | None
     value: float
+
+
+class WoxViewParticlesProps(TypedDict, total=False):
+    animation: WoxViewAnimation | None
+    color: WoxViewColor
+    contextMenu: list[WoxViewParticlesPropsContextMenuItem]
+    density: float
+    disabledStyle: WoxViewStateStyle | None
+    dragType: str
+    dropTarget: WoxViewDropTarget | None
+    enter: WoxViewPresenceAnimation | None
+    exit: WoxViewPresenceAnimation | None
+    focusStyle: WoxViewStateStyle | None
+    hoverStyle: WoxViewStateStyle | None
+    inputRegion: bool
+    length: float
+    maxCount: int
+    onContextMenu: WoxViewHandler | None
+    onDoubleTap: WoxViewHandler | None
+    onFocusChange: WoxViewHandler | None
+    onHoverChange: WoxViewHandler | None
+    paused: bool
+    pressedStyle: WoxViewStateStyle | None
+    seed: int
+    shape: Literal["point", "line"]
+    shortcuts: list[WoxViewParticlesPropsShortcutsItem]
+    style: WoxViewStyle
+    thickness: float
+    timeline: WoxViewTimeline | None
+    tooltip: str
+    tooltipOnlyWhenTruncated: bool
+    transition: WoxViewTransition | None
+    variation: float
+    velocity: WoxViewParticlesPropsVelocity
+
+
+class WoxViewPathPropsRequired(TypedDict):
+    path: list[WoxViewPathPropsPathItem]
+
+
+class WoxViewPathProps(WoxViewPathPropsRequired, total=False):
+    animation: WoxViewAnimation | None
+    contextMenu: list[WoxViewPathPropsContextMenuItem]
+    disabledStyle: WoxViewStateStyle | None
+    dragType: str
+    dropTarget: WoxViewDropTarget | None
+    enter: WoxViewPresenceAnimation | None
+    exit: WoxViewPresenceAnimation | None
+    focusStyle: WoxViewStateStyle | None
+    hoverStyle: WoxViewStateStyle | None
+    inputRegion: bool
+    onContextMenu: WoxViewHandler | None
+    onDoubleTap: WoxViewHandler | None
+    onFocusChange: WoxViewHandler | None
+    onHoverChange: WoxViewHandler | None
+    pressedStyle: WoxViewStateStyle | None
+    shortcuts: list[WoxViewPathPropsShortcutsItem]
+    style: WoxViewStyle
+    timeline: WoxViewTimeline | None
+    tooltip: str
+    tooltipOnlyWhenTruncated: bool
+    transition: WoxViewTransition | None
 
 
 class WoxViewPieChartPropsRequired(TypedDict):
@@ -2069,6 +2300,39 @@ class WoxViewTree(TypedDict):
     version: Literal[1]
 
 
+class WoxViewDrawingItemVariant1PathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewDrawingItemVariant1PathItem(WoxViewDrawingItemVariant1PathItemRequired, total=False):
+    values: list[float]
+
+
+class WoxViewDrawingItemVariant6GrainRequired(TypedDict):
+    count: int
+    width: float
+
+
+class WoxViewDrawingItemVariant6Grain(WoxViewDrawingItemVariant6GrainRequired, total=False):
+    angle: float
+    length: float
+    seed: int
+    spread: float
+
+
+class WoxViewMorphTimelineKeyframesItemRequired(TypedDict):
+    at: int
+
+
+class WoxViewMorphTimelineKeyframesItem(WoxViewMorphTimelineKeyframesItemRequired, total=False):
+    opacity: float | None
+    progress: float
+    rotate: float | None
+    scale: float | None
+    translateX: float | None
+    translateY: float | None
+
+
 class WoxViewTimelineKeyframesItemRequired(TypedDict):
     at: int
 
@@ -2228,6 +2492,48 @@ class WoxViewDividerPropsContextMenuItem(WoxViewDividerPropsContextMenuItemRequi
 class WoxViewDividerPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
+
+
+class WoxViewDrawingPropsClipPathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewDrawingPropsClipPathItem(WoxViewDrawingPropsClipPathItemRequired, total=False):
+    values: list[float]
+
+
+class WoxViewDrawingPropsContextMenuItemRequired(TypedDict):
+    label: str
+    onPress: WoxViewHandler
+
+
+class WoxViewDrawingPropsContextMenuItem(WoxViewDrawingPropsContextMenuItemRequired, total=False):
+    disabled: bool
+    icon: str
+    iconColor: WoxViewColor | None
+
+
+class WoxViewDrawingPropsShortcutsItem(TypedDict):
+    key: str
+    onPress: WoxViewHandler
+
+
+class WoxViewDrawingPropsSymbolsItemRequired(TypedDict):
+    height: int
+    items: list[
+        WoxViewDrawingPropsSymbolsItemItemsItemVariant1
+        | WoxViewDrawingPropsSymbolsItemItemsItemVariant2
+        | WoxViewDrawingPropsSymbolsItemItemsItemVariant3
+        | WoxViewDrawingPropsSymbolsItemItemsItemVariant4
+        | WoxViewDrawingPropsSymbolsItemItemsItemVariant5
+        | WoxViewDrawingPropsSymbolsItemItemsItemVariant6
+    ]
+    name: str
+    width: int
+
+
+class WoxViewDrawingPropsSymbolsItem(WoxViewDrawingPropsSymbolsItemRequired, total=False):
+    clipPath: list[WoxViewDrawingPropsSymbolsItemClipPathItem]
 
 
 class WoxViewFormPropsContextMenuItemRequired(TypedDict):
@@ -2554,6 +2860,51 @@ class WoxViewNumberFieldPropsContextMenuItem(WoxViewNumberFieldPropsContextMenuI
 
 
 class WoxViewNumberFieldPropsShortcutsItem(TypedDict):
+    key: str
+    onPress: WoxViewHandler
+
+
+class WoxViewParticlesPropsContextMenuItemRequired(TypedDict):
+    label: str
+    onPress: WoxViewHandler
+
+
+class WoxViewParticlesPropsContextMenuItem(WoxViewParticlesPropsContextMenuItemRequired, total=False):
+    disabled: bool
+    icon: str
+    iconColor: WoxViewColor | None
+
+
+class WoxViewParticlesPropsShortcutsItem(TypedDict):
+    key: str
+    onPress: WoxViewHandler
+
+
+class WoxViewParticlesPropsVelocity(TypedDict, total=False):
+    x: float
+    y: float
+
+
+class WoxViewPathPropsContextMenuItemRequired(TypedDict):
+    label: str
+    onPress: WoxViewHandler
+
+
+class WoxViewPathPropsContextMenuItem(WoxViewPathPropsContextMenuItemRequired, total=False):
+    disabled: bool
+    icon: str
+    iconColor: WoxViewColor | None
+
+
+class WoxViewPathPropsPathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewPathPropsPathItem(WoxViewPathPropsPathItemRequired, total=False):
+    values: list[float]
+
+
+class WoxViewPathPropsShortcutsItem(TypedDict):
     key: str
     onPress: WoxViewHandler
 
@@ -3048,6 +3399,81 @@ class WoxViewWindowTitlebarPropsShortcutsItem(TypedDict):
     onPress: WoxViewHandler
 
 
+class WoxViewDrawingPropsSymbolsItemClipPathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewDrawingPropsSymbolsItemClipPathItem(WoxViewDrawingPropsSymbolsItemClipPathItemRequired, total=False):
+    values: list[float]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant1Required(TypedDict):
+    kind: Literal["path"]
+    path: list[WoxViewDrawingPropsSymbolsItemItemsItemVariant1PathItem]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant1(WoxViewDrawingPropsSymbolsItemItemsItemVariant1Required, total=False):
+    fill: WoxViewColor
+    stroke: WoxViewDrawingStroke
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant2Required(TypedDict):
+    kind: Literal["circle"]
+    radius: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant2(WoxViewDrawingPropsSymbolsItemItemsItemVariant2Required, total=False):
+    fill: WoxViewColor
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant3Required(TypedDict):
+    kind: Literal["ellipse"]
+    radiusX: float
+    radiusY: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant3(WoxViewDrawingPropsSymbolsItemItemsItemVariant3Required, total=False):
+    fill: WoxViewColor
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant4Required(TypedDict):
+    kind: Literal["arc"]
+    radius: float
+    sweep: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant4(WoxViewDrawingPropsSymbolsItemItemsItemVariant4Required, total=False):
+    fill: WoxViewColor
+    start: float
+    stroke: WoxViewDrawingStroke
+    x: float
+    y: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant5Required(TypedDict):
+    grain: WoxViewDrawingPropsSymbolsItemItemsItemVariant5Grain
+    kind: Literal["grain"]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant5(WoxViewDrawingPropsSymbolsItemItemsItemVariant5Required, total=False):
+    fill: WoxViewColor
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant6Required(TypedDict):
+    kind: Literal["rects"]
+    rects: list[float]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant6(WoxViewDrawingPropsSymbolsItemItemsItemVariant6Required, total=False):
+    fill: WoxViewColor
+
+
 class WoxViewMarkdownEditorPropsCompletionsItemInsertLinkVariant1(TypedDict):
     text: str
     url: str
@@ -3083,6 +3509,26 @@ class WoxViewTablePropsRowsItemActionsItemRequired(TypedDict):
 class WoxViewTablePropsRowsItemActionsItem(WoxViewTablePropsRowsItemActionsItemRequired, total=False):
     disabled: bool
     icon: str
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant1PathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant1PathItem(WoxViewDrawingPropsSymbolsItemItemsItemVariant1PathItemRequired, total=False):
+    values: list[float]
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant5GrainRequired(TypedDict):
+    count: int
+    width: float
+
+
+class WoxViewDrawingPropsSymbolsItemItemsItemVariant5Grain(WoxViewDrawingPropsSymbolsItemItemsItemVariant5GrainRequired, total=False):
+    angle: float
+    length: float
+    seed: int
+    spread: float
 
 
 class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemCustomVariant1(TypedDict, total=False):
@@ -3138,6 +3584,15 @@ class WoxViewMarkdownEditorPropsDocumentVariant1BlocksItemTableVariant1RowsItemI
 
 
 WoxViewColor: TypeAlias = str | None | WoxViewColorVariant3
+WoxViewDrawingItem: TypeAlias = (
+    WoxViewDrawingItemVariant1
+    | WoxViewDrawingItemVariant2
+    | WoxViewDrawingItemVariant3
+    | WoxViewDrawingItemVariant4
+    | WoxViewDrawingItemVariant5
+    | WoxViewDrawingItemVariant6
+    | WoxViewDrawingItemVariant7
+)
 WoxViewOffset: TypeAlias = (
     float
     | Literal["$radiusSm", "$radiusMd", "$space1", "$space2", "$space3", "$space4", "$fontSm", "$fontMd", "$fontLg", "$fontTitle"]
@@ -3159,6 +3614,7 @@ WoxViewNode: TypeAlias = (
     | WoxViewColumnNode
     | WoxViewConfirmDialogNode
     | WoxViewDividerNode
+    | WoxViewDrawingNode
     | WoxViewFormNode
     | WoxViewGridNode
     | WoxViewHotkeyNode
@@ -3174,6 +3630,8 @@ WoxViewNode: TypeAlias = (
     | WoxViewMorphPathNode
     | WoxViewMultiSelectNode
     | WoxViewNumberFieldNode
+    | WoxViewParticlesNode
+    | WoxViewPathNode
     | WoxViewPieChartNode
     | WoxViewProgressNode
     | WoxViewRadioGroupNode

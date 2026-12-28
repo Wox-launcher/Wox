@@ -17,6 +17,9 @@ const (
 
 // Keep short queries pointer-editable before the trailing window-drag region begins.
 const launcherQueryMinimumEditableWidth = float32(300)
+const launcherQueryScrollbarWidth = float32(14)
+const launcherQueryCaretWidth = float32(2)
+const launcherQueryCaretShake = float32(3)
 
 // LauncherQueryProps contains the prepared text and callbacks for the launcher query editor.
 // LauncherQueryMark is a measured semantic range under ordinary query text.
@@ -178,7 +181,6 @@ type LauncherHeaderProps struct {
 	QueryRadius       float32
 	AppPadding        woxwidget.Insets
 	Theme             woxcomponent.Theme
-	QueryHint         woxwidget.Widget
 	Query             LauncherQueryProps
 	Refinement        woxwidget.Widget
 	RefinementWidth   float32
@@ -242,6 +244,23 @@ func LauncherQuerySummary(measurer woxwidget.TextMeasurer, label string, theme w
 	}, metrics.Size.Width
 }
 
+// The editor has already measured its widest line, including composition,
+// completion hints and Tab. Keep the entire caret shake and scrollbar clear
+// without changing the text viewport or its pointer targets.
+func queryDecorationInsets(props LauncherHeaderProps, leftPadding float32) woxwidget.Insets {
+	q := props.Query
+	end := q.TextWidth
+	if q.Focused {
+		end = max(end, q.CaretWidth+launcherQueryCaretWidth+launcherQueryCaretShake, q.CompositionX+q.CompositionWidth)
+	}
+	boxWidth := props.Width - props.AppPadding.Left - props.AppPadding.Right
+	right := max(0, boxWidth-leftPadding-props.QueryWidth)
+	if _, _, contentHeight := launcherQueryLineMetrics(q); contentHeight > q.Height {
+		right += launcherQueryScrollbarWidth
+	}
+	return woxwidget.Insets{Left: leftPadding + min(props.QueryWidth, max(0, end-launcherQueryHorizontalOffset(q))), Right: right}
+}
+
 // LauncherHeaderView builds the query box and prepared accessory views.
 func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 	queryLeftPadding := scaledLauncherSize(8, props.DensityScale)
@@ -249,10 +268,7 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 		queryLeftPadding = float32(max(0, *props.Theme.QueryBoxPaddingLeft))
 	}
 	accessoryGap := scaledLauncherSize(12, props.DensityScale)
-	query := props.QueryHint
-	if query == nil {
-		query = LauncherQueryBoundary(props.Query)
-	}
+	query := LauncherQueryBoundary(props.Query)
 	children := make([]woxwidget.Widget, 0, 6)
 	children = append(children, woxwidget.Expanded{Child: woxwidget.Align{
 		Width: props.QueryWidth, Height: props.QueryBoxHeight, Vertical: 0.5,
@@ -358,7 +374,7 @@ func LauncherHeaderView(props LauncherHeaderProps) woxwidget.Widget {
 		// theme inset as empty space above the query pill.
 		Padding: woxwidget.Insets{Left: props.AppPadding.Left, Top: props.AppPadding.Top, Right: props.AppPadding.Right, Bottom: props.AppPadding.Bottom},
 		Child: woxwidget.Constrained{FillWidth: true, Child: woxwidget.Container{
-			Height: props.QueryBoxHeight, Radius: props.QueryRadius, Color: props.Theme.QueryBackground, Surface: props.Theme.Surfaces.Get("QueryBox"),
+			Height: props.QueryBoxHeight, Radius: props.QueryRadius, Color: props.Theme.QueryBackground, Surface: props.Theme.Surfaces.SurfaceWithFreeSpace("QueryBox", queryDecorationInsets(props, queryLeftPadding)),
 			Padding: woxwidget.Insets{Left: queryLeftPadding, Right: scaledLauncherSize(6, props.DensityScale)},
 			Child:   woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: accessoryGap, Children: children},
 		}},
@@ -521,7 +537,7 @@ func launcherQueryFeedback(props LauncherQueryProps) woxwidget.Widget {
 		remaining := min(float32(1), max(float32(0), float32(props.TabFeedback)-value))
 		if props.Focused && props.State.Composition == "" {
 			props.CaretShaking = remaining > 0
-			props.CaretShake = 3 * remaining * float32(math.Sin(float64(remaining)*4*math.Pi))
+			props.CaretShake = launcherQueryCaretShake * remaining * float32(math.Sin(float64(remaining)*4*math.Pi))
 		}
 		painter := launcherQueryPainter(props)
 		if !launcherQueryTabHintVisible(props) {
@@ -571,7 +587,7 @@ func launcherQueryCaretRect(props LauncherQueryProps, bounds woxui.Rect, lineHei
 	caret := woxui.Rect{
 		X:     bounds.X + props.CaretWidth - launcherQueryHorizontalOffset(props),
 		Y:     bounds.Y + textTop + float32(props.CaretLine)*lineHeight,
-		Width: 2, Height: min(props.CaretHeight, lineHeight),
+		Width: launcherQueryCaretWidth, Height: min(props.CaretHeight, lineHeight),
 	}
 	// Fallback fonts can expand the shared ascent. Keep at most one em above
 	// the measured baseline and retain the space below it for descenders.
@@ -725,7 +741,7 @@ func launcherQueryScrollSurface(props LauncherQueryProps, editor woxwidget.Widge
 	dragLeft := min(props.Width, launcherQueryMinimumEditableWidth+props.TextWidth)
 	dragRight := float32(0)
 	if contentHeight > props.Height {
-		dragRight = 14
+		dragRight = launcherQueryScrollbarWidth
 	}
 	if dragLeft >= props.Width-dragRight {
 		return editor

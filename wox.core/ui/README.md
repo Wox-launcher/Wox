@@ -11,6 +11,11 @@ routing, and painting. Saved and streamed command output uses the same Shell
 grid. The output subscription is separate from PTY input, so opening history
 can display the previous command and transcript while retaining the live session.
 
+Theme v2 surfaces can mount [passive WoxView layers](launcher/theme_motion.md).
+The launcher owns selection, query state, frame budgets and native accessory
+placement. WoxView samples a document at a supplied time. Widget surfaces only
+receive drawing callbacks and shared image storage.
+
 Shared controls consume `component.ControlTheme` directly; launcher-only appearance stays in `component.Theme`. Settings defines the control colors directly without an adapter to launcher tokens.
 
 Plugin widgets use the declarations and snapshots in `wox/common/widget`. The `ui/widgetview` package prepares charts and pagination for the widget cards shared by the launcher and Settings. The launcher owns their placement and visibility on the homepage.
@@ -183,7 +188,7 @@ contract merely to reach another feature.
 | `settingsWindowController` | Settings window lifecycle and session state shared by all pages: route, saving and restart status, hover overlays and the search highlight. Session begin, tab switch and close go through its methods; settings-domain controllers retain page editing and persistence policies |
 | `pluginSettingsController` | The Plugins settings page: installed and store catalogs, search and filters, selection and detail tabs, install/upgrade/enable operations, the plugin settings form with its auto-save, and the page's view props. It reaches the Settings window, the shared choice picker, settings search and the AI model catalog through injected collaborators; it also owns the OCR model manager overlay those fields open. The table editor and hotkey recorder it opens stay with their owners |
 | `cloudSettingsController` | The Cloud settings page: account, sync status and progress, billing plan, devices, plugin exclusions, the account form, action menu and bootstrap flow, and the page's view props. The plan tooltip stays with `settingsWindowController` with the other hover overlays |
-| `themeSettingsController` | The Theme settings page and theme editor: catalog, search and selection, install/apply operations, auto-theme editing, demo wallpaper, the editor draft with its color dialog and AI assistant, and their view props. Applying a theme to every window stays with `App` through `applyTheme` |
+| `themeSettingsController` | The Theme settings page and theme editor: grouped installed themes, catalog search, filters and selection, install/apply operations, auto-theme editing, demo wallpaper, the editor draft with its color dialog and AI assistant, and their view props. Applying a theme to every window stays with `App` through `applyTheme` |
 | `settingsSearchController` | The Settings search panel: query editor, results built from every page's snapshot, keyboard selection, and opening the chosen page, plugin or field |
 | `aiSettingsController` | The AI page: the provider/MCP/skill/built-in tool form and its table persistence, the provider catalog, and the shared AI model, skill and plugin-mention catalogs used by chat and plugin forms. Tables open in the shared form table editor; the generic settings-table save hook stays on `App` because it dispatches across the AI, hotkey and query forms |
 | `hotkeySettingsController` | The Hotkey page and the general tab's query hotkey fields: the hotkey form, focus movement, ignored-app candidates, and opening its tables. Field recording goes through `hotkeyRecordingController` |
@@ -339,6 +344,17 @@ The memory reduction depends on four decisions:
 - [Process startup](../main.go) uses `GOGC=50` when the environment does not provide `GOGC`; this heap-growth policy is shared across platforms, while the reference measurements in this section are macOS-only. The override remains available for diagnosis. In the final interleaved macOS release comparison, the default settled at 90.9 MB versus 96.8 MB with `GOGC=100`; query p95 was 6 ms versus 7 ms, and GC pause p95 remained approximately 0.5 ms.
 
 Do not replace the idle trim with a hard two-surface allocation cap. Both existing surfaces can still be owned by Core Animation while the next frame is encoded; refusing a third surface can drop the final frame. For the interactive launcher, trimming to one visible surface also saves only about 7 MB at the cost of allocating another full-size surface on the next refresh, which turns a stable footprint into allocation churn and input-visible stalls.
+
+Window positioning reads resolved theme geometry without opening the theme
+package. The launcher prepares WoxView documents when applying the theme and
+retains only the current plan across hides. The plan can keep up to 4 MiB of
+batched artwork within the theme image budget. Each show gets fresh clocks,
+callbacks and layout state. Its first frame uses the regular theme palette and content. The
+first successful native presentation starts a 50 ms grace period for focus,
+input and results before the launcher attaches WoxView layers and draws the
+top accessory. Linux can reserve the embedded accessory geometry before
+mapping the launcher. Hidden or replaced sessions ignore late activations.
+See the [launcher wake measurements](../performance/2026-12-27-woxview-themes.md#launcher-wake).
 
 When the launcher stays hidden for ten seconds, its image trim also drops the
 holiday accessory's raster caches and the launcher-side edge image. The effect

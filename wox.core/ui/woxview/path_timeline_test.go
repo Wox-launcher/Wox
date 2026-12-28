@@ -1,0 +1,117 @@
+package woxview
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	ui "wox/ui/runtime"
+	"wox/ui/widget"
+)
+
+// A standalone level meter uses a changing outline with a hold and a return.
+func meterDocument() string {
+	return fmt.Sprintf(`{"version":1,"root":{"type":"morph-path","props":{"style":{"width":100,"height":100,"color":"#ff0000"},"keyframes":[{"at":0,"path":%s},{"at":1,"path":%s}],"timeline":{"duration":1000,"loop":true,"keyframes":[{"at":0,"progress":0},{"at":400,"progress":1},{"at":600,"opacity":1},{"at":1000,"progress":0}]}}}}`, morphFrom, morphTo)
+}
+
+// Both the retained plugin and passive renderer must sample the same outline,
+// without a second interpolation from the default 200 ms transition.
+func TestPathTimelineParity(t *testing.T) {
+	wire := meterDocument()
+	v := NewView()
+	// A plugin root fills its host. Give the meter the same local bounds as the theme.
+	root := strings.TrimSuffix(strings.TrimPrefix(wire, `{"version":1,"root":`), "}")
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"column","children":[`+root+`]}}`))
+	var events []recordedEvent
+	host := layoutHost(v, &events)
+	defer host.Dispose()
+	start := time.Unix(123, 0)
+	now := start
+	host.SetAnimationClock(func() time.Time { return now })
+	shape, err := ParseDecoration([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := &widget.ImageBudget{Limit: 200 * 200 * 4}
+	painter := NewDecorationPainter(nil, budget)
+	defer painter.Close()
+	for _, tc := range []struct {
+		ms    int
+		width int
+	}{{0, 20}, {200, 50}, {400, 80}, {550, 80}, {800, 50}, {1000, 20}} {
+		elapsed := time.Duration(tc.ms) * time.Millisecond
+		now = start.Add(elapsed)
+		list := &ui.DisplayList{RasterScale: 1}
+		painter.Paint(shape, BuildProps{DisplayScale: 1}, list, ui.Rect{Width: 100, Height: 100}, elapsed, time.Second/60, 1)
+		renderer, err := ui.NewSoftwareRenderer(100, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []int{tc.width - 3, tc.width + 3} {
+			a := statePixel(t, host, 1.5, float32(x), 50)
+			b := renderer.RGBA().RGBAAt(x, 50)
+			if (a.R > 200) != (x < tc.width) || (b.R > 200) != (x < tc.width) {
+				t.Fatalf("at %dms x=%d plugin=%v theme=%v", tc.ms, x, a, b)
+			}
+		}
+		if budget.Used() != budget.Limit {
+			t.Fatal("expected one cached frame per path")
+		}
+	}
+	if shape.tree.Root.Props.(*MorphPathProps).Progress != 0 {
+		t.Fatal("mutated source document")
+	}
+}
+
+// Static paths need no duplicate keyframes or animation deadline.
+func TestStaticPathAndSchema(t *testing.T) {
+	wire := `{"version":1,"root":{"type":"path","props":{"path":` + morphTo + `,"style":{"width":100,"height":100,"color":"#ff0000"}}}}`
+	d, err := ParseDecoration([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewDecorationPainter(nil, nil)
+	defer p.Close()
+	list := &ui.DisplayList{RasterScale: 1}
+	if next := p.Paint(d, BuildProps{}, list, ui.Rect{Width: 100, Height: 100}, 0, time.Second/60, 1); next != 0 || list.ImageDrawCount() != 1 {
+		t.Fatalf("static path %v %d", next, list.ImageDrawCount())
+	}
+	v := NewView()
+	v.SetTree(mustParse(t, wire))
+	var events []recordedEvent
+	host := layoutHost(v, &events)
+	defer host.Dispose()
+	if c := statePixel(t, host, 1, 50, 50); c.R != 255 {
+		t.Fatal(c)
+	}
+	var schema jsonschema.Schema
+	if err := json.Unmarshal(JSONSchema(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range []string{wire, meterDocument(), strings.Replace(wire, morphTo, "[]", 1), strings.Replace(meterDocument(), `"progress":1`, `"progress":2`, 1), `{"version":1,"root":{"type":"view","props":{"timeline":{"duration":10,"keyframes":[{"at":0,"progress":0},{"at":10}]}}}}`, `{"version":1,"root":{"type":"path"}}`} {
+		var raw any
+		if err := json.Unmarshal([]byte(s), &raw); err != nil {
+			t.Fatal(err)
+		}
+		_, parseErr := Parse([]byte(s))
+		schemaErr := resolved.Validate(raw)
+		if (parseErr == nil) != (i < 2) || (schemaErr == nil) != (i < 2) {
+			t.Errorf("case %d: parser=%v schema=%v", i, parseErr, schemaErr)
+		}
+	}
+	for _, bad := range []string{`[{"op":"L","values":[0,0]}]`, `[{"op":"M","values":[5,0]}]`, `[{"op":"M","values":[1]}]`} {
+		if _, err := Parse([]byte(strings.Replace(wire, morphTo, bad, 1))); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

@@ -317,6 +317,7 @@ type platformWindow struct {
 	pointerScreen         Point
 	pointerScreenKnown    bool
 	damageHistory         bufferDamageHistory
+	drawings              drawingHistory
 	zeroSized             bool
 	animationFramePending bool
 	animationVsyncRunning bool
@@ -2247,6 +2248,7 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 		if w.renderer == nil {
 			return windowCommandResult{err: errors.New("window is closed")}
 		}
+		w.drawings.reset()
 		err := w.renderer.setFontFamily(command.fontFamily)
 		if err == nil {
 			win.InvalidateRect(w.hwnd, nil, false)
@@ -2345,6 +2347,7 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 			w.webView = nil
 		}
 		w.frameDisplayList.release()
+		w.drawings.reset()
 		return windowCommandResult{err: w.renderer.trim()}
 	case windowCommandReleaseIdleResources:
 		// A timer already posted to the UI thread may predate the latest frame.
@@ -2683,6 +2686,7 @@ func (w *platformWindow) hideNative() {
 	w.setActive(false)
 	_ = w.stopAnimationFrames()
 	win.ShowWindow(w.hwnd, win.SW_HIDE)
+	w.renderer.clearSprites()
 	w.scheduleRendererCacheClear()
 	w.scheduleRendererTrim()
 
@@ -2956,12 +2960,21 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 		scale = 1
 	}
 	currentDamage, currentFull := windowsPaintDamage(paint, client, scale)
+	previous := w.damageHistory
 	damage := w.damageHistory.accumulate(currentDamage, currentFull)
 	if w.options.PassThroughTransparent {
 		// A changing native region can reduce the paint rectangle; keep the alpha mask complete.
 		damage = Rect{}
 	}
 	displayList := w.buildWindowsDisplayList(pixelSize, scale, damage)
+	// Diff the current submission before accumulating the previous buffer's
+	// missed damage. A history reset invalidates both retained back buffers.
+	if previous.valid && currentFull && !w.options.PassThroughTransparent {
+		if changed := w.drawings.diff(displayList, scale, ""); changed.Width > 0 {
+			displayList.SetNativeDamage(previous.accumulate(changed, false))
+			w.damageHistory = previous
+		}
+	}
 	err := w.renderWindowsDisplayList(displayList, scale)
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
@@ -2977,6 +2990,11 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 		if err := w.updateTransparentInputRegion(displayList, pixelSize, scale); err != nil {
 			util.GetLogger().Warn(context.Background(), fmt.Sprintf("update transparent input region: %v", err))
 		}
+	}
+	if !w.options.PassThroughTransparent && w.damageHistory.valid {
+		w.drawings.remember(displayList, scale, "")
+	} else {
+		w.drawings.reset()
 	}
 	return displayList.frameID
 }
@@ -3001,6 +3019,9 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 	displayList := &w.frameDisplayList
 	displayList.reset()
 	size := Size{Width: float32(pixelSize.Width) / scale, Height: float32(pixelSize.Height) / scale}
+	if w.renderer != nil && !w.renderer.spritesDisabled && !w.options.PassThroughTransparent {
+		displayList.compositorSize = size
+	}
 	if w.options.frameMetrics != nil {
 		displayList.frameID = w.options.frameMetrics.beginFrame(size)
 	}
@@ -3012,12 +3033,29 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 			Damage:    damage,
 		})
 	}
+	// A partial command stream may have culled the rest of the old field.
+	if w.renderer != nil && displayList.spritePlanes() != w.renderer.spritePlanes && damage.Width > 0 && damage.Height > 0 {
+		if w.options.frameMetrics != nil {
+			w.options.frameMetrics.dropFrame(displayList.frameID)
+		}
+		w.damageHistory.reset()
+		return w.buildWindowsDisplayList(pixelSize, scale, Rect{})
+	}
 	return displayList
 }
 
+// Retry the same frame without promotion if the system rejects a plane.
 func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scale float32) error {
 	nativeStart := time.Now()
 	err := w.renderer.render(displayList, scale)
+	if errors.Is(err, errWindowsSpriteFallback) {
+		if w.options.frameMetrics != nil {
+			w.options.frameMetrics.dropFrame(displayList.frameID)
+		}
+		w.damageHistory.reset()
+		displayList = w.buildWindowsDisplayList(PixelSize{Width: w.renderer.width, Height: w.renderer.height}, scale, Rect{})
+		err = w.renderer.render(displayList, scale)
+	}
 	presentCost := w.renderer.lastPresentCost
 	encodeCost := time.Since(nativeStart)
 	if presentCost >= 0 {
@@ -3068,6 +3106,7 @@ func (w *platformWindow) destroyNativeResources() {
 	w.a11yPayloadBuf = nil
 	w.a11ySynced = false
 	w.frameDisplayList.release()
+	w.drawings.reset()
 	if w.rendererTrimTimer != nil {
 		w.rendererTrimTimer.Stop()
 		w.rendererTrimTimer = nil

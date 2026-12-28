@@ -35,12 +35,13 @@ func (PathOp) enumValues() []string { return []string{"M", "L", "Q", "C", "Z"} }
 // MorphPathProps interpolates compatible vector outlines using the shared animation clock.
 type MorphPathProps struct {
 	Styled
-	Keyframes []MorphPathKeyframe `json:"keyframes"`
-	Progress  float32             `json:"progress,omitempty"`
-	Duration  *int                `json:"duration,omitempty"`
-	Curve     TransitionCurve     `json:"curve,omitempty"`
-	digest    [32]byte
-	segments  []morphSegment
+	Keyframes        []MorphPathKeyframe `json:"keyframes"`
+	Progress         float32             `json:"progress,omitempty"`
+	Duration         *int                `json:"duration,omitempty"`
+	Curve            TransitionCurve     `json:"curve,omitempty"`
+	digest           [32]byte
+	segments         []morphSegment
+	timelineProgress bool
 }
 
 // MorphPathKeyframe is an outline at a normalized point on the shared timeline.
@@ -54,16 +55,34 @@ type morphSegment struct {
 	coefficients [][6][4]float64
 }
 
-func (p *MorphPathProps) prepare() error {
+// PathProps is a single filled outline with no interpolation state.
+type PathProps struct {
+	Styled
+	Path   []PathCommand `json:"path"`
+	digest [32]byte
+}
+
+func (p *PathProps) prepare() error {
 	if err := p.Style.validate(); err != nil {
 		return err
 	}
-	if len(p.Keyframes) < 2 || len(p.Keyframes) > 18 || p.Keyframes[0].At != 0 || p.Keyframes[len(p.Keyframes)-1].At != 1 {
-		return fmt.Errorf("morph-path requires 2 to 18 keyframes spanning 0 to 1")
+	if err := validateOutline(p.Path); err != nil {
+		return err
 	}
-	first := p.Keyframes[0].Path
-	if len(first) == 0 || len(first) > 128 || first[0].Op != PathMove {
-		return fmt.Errorf("morph-path requires paths of 1 to 128 commands starting with M")
+	encoded, _ := json.Marshal(p.Path)
+	p.digest = sha256.Sum256(encoded)
+	return nil
+}
+
+// Static and interpolated outlines use the same command grammar.
+func validateOutline(first []PathCommand) error {
+	return validateCommands(first, 128, 4)
+}
+
+// Drawing coordinates use logical units while standalone paths use a normalized box.
+func validateCommands(first []PathCommand, limit int, extent float64) error {
+	if len(first) == 0 || len(first) > limit || first[0].Op != PathMove {
+		return fmt.Errorf("path requires outlines of 1 to %d commands starting with M", limit)
 	}
 	open := false
 	for i, a := range first {
@@ -81,15 +100,34 @@ func (p *MorphPathProps) prepare() error {
 			ok = false
 		}
 		if !ok || len(a.Values) != count {
-			return fmt.Errorf("morph-path command %d has invalid operation or coordinates", i)
+			return fmt.Errorf("path command %d has invalid operation or coordinates", i)
+		}
+		for _, value := range a.Values {
+			if math.IsNaN(value) || math.Abs(value) > extent {
+				return fmt.Errorf("path coordinates must be between -%g and %g", extent, extent)
+			}
 		}
 		if a.Op == PathMove {
 			open = true
 		} else if !open {
-			return fmt.Errorf("morph-path command %d requires an open subpath", i)
+			return fmt.Errorf("path command %d requires an open subpath", i)
 		} else if a.Op == PathClose {
 			open = false
 		}
+	}
+	return nil
+}
+
+func (p *MorphPathProps) prepare() error {
+	if err := p.Style.validate(); err != nil {
+		return err
+	}
+	if len(p.Keyframes) < 2 || len(p.Keyframes) > 18 || p.Keyframes[0].At != 0 || p.Keyframes[len(p.Keyframes)-1].At != 1 {
+		return fmt.Errorf("morph-path requires 2 to 18 keyframes spanning 0 to 1")
+	}
+	first := p.Keyframes[0].Path
+	if err := validateOutline(first); err != nil {
+		return err
 	}
 	previous := -1.0
 	for i, frame := range p.Keyframes {
@@ -120,6 +158,15 @@ func (p *MorphPathProps) prepare() error {
 	}
 	encoded, _ := json.Marshal(p.Keyframes)
 	p.digest = sha256.Sum256(encoded)
+	p.timelineProgress = false
+	if p.Timeline != nil {
+		for _, frame := range p.Timeline.Keyframes {
+			if frame.Progress != nil {
+				p.timelineProgress = true
+				break
+			}
+		}
+	}
 	p.prepareSegments()
 	return nil
 }
@@ -173,10 +220,29 @@ func (s *morphSegment) coordinate(command, coordinate int, t float64) float64 {
 	return ((c[0]*t+c[1])*t+c[2])*t + c[3]
 }
 
-// buildMorphPath rasterizes paths directly, avoiding per-frame SVG generation and parsing.
+func buildPath(b *builder, node *Node, _ string) widget.Widget {
+	p := node.Props.(*PathProps)
+	return b.filledPath(p.Style, p.Path, p.digest, nil, 0)
+}
+
+// The timeline has already interpolated progress. Only producer-driven
+// target changes need the retained widget's transition.
 func buildMorphPath(b *builder, node *Node, id string) widget.Widget {
 	p := node.Props.(*MorphPathProps)
-	style := p.Style.resolve(b.theme())
+	draw := func(value float32) widget.Widget {
+		value = max(float32(0), min(float32(1), value))
+		return b.filledPath(p.Style, p.Keyframes[0].Path, p.digest, p, value)
+	}
+	if b.sampling != nil || p.timelineProgress {
+		return draw(p.Progress)
+	}
+	duration, curve := (Transition{Duration: p.Duration, Curve: p.Curve}).timing()
+	return widget.AnimatedFloat{Key: widget.Key(fmt.Sprintf("%p/%s/morph-path", b.view, id)), Target: p.Progress, Duration: duration, Curve: curve, Builder: draw}
+}
+
+// Resolve the same layout and color for retained outlines and raster playback.
+func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, morph *MorphPathProps, value float32) widget.Widget {
+	style := source.resolve(b.theme())
 	width, height := style.Width, style.Height
 	if width <= 0 {
 		width = 24
@@ -184,55 +250,136 @@ func buildMorphPath(b *builder, node *Node, id string) widget.Widget {
 	if height <= 0 {
 		height = width
 	}
-	duration, curve := (Transition{Duration: p.Duration, Curve: p.Curve}).timing()
-	return widget.AnimatedFloat{Key: widget.Key(fmt.Sprintf("%p/%s/morph-path", b.view, id)), Target: p.Progress, Duration: duration, Curve: curve, Builder: func(value float32) widget.Widget {
-		value = max(float32(0), min(float32(1), value))
-		paint := style.Color.resolve(b.theme(), b.theme().Text)
-		size := max(32, int(math.Ceil(float64(max(min(width, 512), min(height, 512))*2))))
-		var keyData [40]byte
-		copy(keyData[:32], p.digest[:])
-		binary.LittleEndian.PutUint32(keyData[32:36], math.Float32bits(value))
-		keyData[36], keyData[37], keyData[38], keyData[39] = paint.R, paint.G, paint.B, paint.A
-		key := imageCacheKey{digest: sha256.Sum256(keyData[:]), rasterSize: size}
-		entry := b.view.images.entries[key]
-		if entry == nil {
-			raster := vector.NewRasterizer(size, size)
-			open := false
-			segment, t := p.segmentAt(float64(value))
-			for i, command := range p.Keyframes[0].Path {
-				var v [6]float32
-				for j := range command.Values {
-					v[j] = float32(segment.coordinate(i, j, t)) * float32(size)
-				}
-				switch command.Op {
-				case PathMove:
-					if open {
-						raster.ClosePath()
-					}
-					raster.MoveTo(v[0], v[1])
-					open = true
-				case PathLine:
-					raster.LineTo(v[0], v[1])
-				case PathQuad:
-					raster.QuadTo(v[0], v[1], v[2], v[3])
-				case PathCubic:
-					raster.CubeTo(v[0], v[1], v[2], v[3], v[4], v[5])
-				case PathClose:
-					raster.ClosePath()
-					open = false
+	paint := style.Color.resolve(b.theme(), b.theme().Text)
+	animated := morph != nil && morph.timelineProgress
+	if b.sampling != nil && b.sampling.layers != nil && (animated || morph == nil && b.sampling.vectorPaths) {
+		// Record normalized outlines at the measured size. Only a morph
+		// consumes progress from the enclosing animation.
+		record := b.sampling.layers.FillPath
+		if morph != nil {
+			// Recording a single raster pose would also freeze a cubic
+			// morph. Fall back to sampling the entire scene instead.
+			if len(morph.Keyframes) != 2 {
+				b.sampling.layers.Reject()
+				return widget.Container{Width: width, Height: height}
+			}
+			record = b.sampling.layers.Morph
+		}
+		elements := make([]ui.LayerPathElement, len(path))
+		for i, c := range path {
+			e := &elements[i]
+			e.Op = ui.LayerPathOp(c.Op[0])
+			for j, v := range c.Values {
+				e.From[j] = float32(v)
+				if morph != nil {
+					e.To[j] = float32(morph.Keyframes[1].Path[i].Values[j])
 				}
 			}
+		}
+		return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+			record(list, rect, paint, elements)
+		}})
+	}
+	// Long, shallow outlines otherwise reserve a square the size of their
+	// longest edge. Keep the sampling bounds on each axis independently.
+	pixelWidth := max(32, int(math.Ceil(float64(min(width, 512)*2))))
+	pixelHeight := max(32, int(math.Ceil(float64(min(height, 512)*2))))
+	var keyData [44]byte
+	copy(keyData[:32], digest[:])
+	var key imageCacheKey
+	// A passive timeline can produce a new geometry every frame. Keep just
+	// its latest raster during the shared cache's one-second sweep interval.
+	if animated && b.sampling != nil {
+		key.morph = &morph.segments[0]
+	} else {
+		binary.LittleEndian.PutUint32(keyData[32:36], math.Float32bits(value))
+	}
+	keyData[36], keyData[37], keyData[38], keyData[39] = paint.R, paint.G, paint.B, paint.A
+	binary.LittleEndian.PutUint16(keyData[40:42], uint16(pixelWidth))
+	binary.LittleEndian.PutUint16(keyData[42:44], uint16(pixelHeight))
+	key.digest = sha256.Sum256(keyData[:])
+	cache := &b.view.images
+	entry := cache.entries[key]
+	if entry != nil && key.morph != nil && entry.progress != value {
+		cache.discard(key, entry)
+		entry = nil
+	}
+	if entry == nil {
+		bytes := pixelWidth * pixelHeight * 4
+		if !cache.reserve(bytes) {
+			return widget.Container{Width: width, Height: height}
+		}
+		pixels := image.NewRGBA(image.Rect(0, 0, pixelWidth, pixelHeight))
+		var raster vector.Rasterizer
+		rasterizeOutline(&raster, pixels, pixels.Bounds(), paint, path, morph, value)
+		resource, _ := ui.NewImageFromPackedRGBA(pixels)
+		entry = &imageCacheEntry{image: resource, bytes: bytes, used: true, progress: value}
+		cache.entries[key] = entry
+	}
+	if !cache.markUsed(entry) {
+		return widget.Container{Width: width, Height: height}
+	}
+	resource := entry.image
+	return style.wrapOuter(b.theme(), widget.Image{Source: resource, Width: width, Height: height, Fit: widget.ImageFitFill})
+}
+
+// Rasterize one normalized outline into its destination. A static stack can
+// share both the scratch buffer and the destination across several paths.
+func rasterizeOutline(raster *vector.Rasterizer, pixels *image.RGBA, dst image.Rectangle, paint ui.Color, path []PathCommand, morph *MorphPathProps, value float32) {
+	size := dst.Size()
+	region := image.Rectangle{Max: size}
+	if morph == nil && size.X*size.Y > 4096 {
+		// Stretched stacks can have hundreds of tiny details sharing the same
+		// large view box. Keep the original coordinate grid but scan only the
+		// control hull of this path, plus one pixel for raster rounding.
+		region = outlineBounds(path, float64(size.X), float64(size.Y), 1).Intersect(region)
+		if region.Empty() {
+			return
+		}
+	}
+	traceOutline(raster, region, float64(size.X), float64(size.Y), path, morph, value)
+	raster.Draw(pixels, region.Add(dst.Min), image.NewUniform(color.NRGBA{R: paint.R, G: paint.G, B: paint.B, A: paint.A}), image.Point{})
+}
+
+// The destination is local to the authored grid. Fills and masks close
+// each contour independently, including contours without an explicit Z.
+func traceOutline(raster *vector.Rasterizer, region image.Rectangle, sx, sy float64, path []PathCommand, morph *MorphPathProps, value float32) {
+	raster.Reset(region.Dx(), region.Dy())
+	open := false
+	var segment *morphSegment
+	var t float64
+	if morph != nil {
+		segment, t = morph.segmentAt(float64(value))
+	}
+	for i, command := range path {
+		var v [6]float32
+		for j := 0; j < len(command.Values); j += 2 {
+			x, y := command.Values[j], command.Values[j+1]
+			if segment != nil {
+				x, y = segment.coordinate(i, j, t), segment.coordinate(i, j+1, t)
+			}
+			v[j] = float32(x*sx) - float32(region.Min.X)
+			v[j+1] = float32(y*sy) - float32(region.Min.Y)
+		}
+		switch command.Op {
+		case PathMove:
 			if open {
 				raster.ClosePath()
 			}
-			pixels := image.NewRGBA(image.Rect(0, 0, size, size))
-			raster.Draw(pixels, pixels.Bounds(), image.NewUniform(color.NRGBA{R: paint.R, G: paint.G, B: paint.B, A: paint.A}), image.Point{})
-			resource, _ := ui.NewImageFromPackedRGBA(pixels)
-			entry = &imageCacheEntry{image: resource}
-			b.view.images.entries[key] = entry
+			raster.MoveTo(v[0], v[1])
+			open = true
+		case PathLine:
+			raster.LineTo(v[0], v[1])
+		case PathQuad:
+			raster.QuadTo(v[0], v[1], v[2], v[3])
+		case PathCubic:
+			raster.CubeTo(v[0], v[1], v[2], v[3], v[4], v[5])
+		case PathClose:
+			raster.ClosePath()
+			open = false
 		}
-		entry.used = true
-		resource := entry.image
-		return style.wrapOuter(b.theme(), widget.Image{Source: resource, Width: width, Height: height, Fit: widget.ImageFitFill})
-	}}
+	}
+	if open {
+		raster.ClosePath()
+	}
 }

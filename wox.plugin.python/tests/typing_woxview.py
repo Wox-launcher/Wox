@@ -1,18 +1,19 @@
 """Static typing examples for the shared WoxView wire contract."""
 
 from wox_plugin import WoxViewEventData, WoxViewTree
-from wox_plugin.models.woxview import WoxViewImageProps
+from wox_plugin.models.woxview import WoxViewButtonNode, WoxViewColumnNode, WoxViewImageProps, WoxViewNode, WoxViewTextNode
 
-counter: WoxViewTree = {
-    "version": 1,
-    "root": {
-        "type": "column",
-        "children": [
-            {"type": "text", "props": {"text": "Count: 0"}},
-            {"type": "button", "key": "increment", "props": {"label": "Add", "onPress": {"$handler": "increment"}}},
-        ],
-    },
+label: WoxViewTextNode = {"type": "text", "props": {"text": "Count: 0"}}
+increment: WoxViewButtonNode = {
+    "type": "button",
+    "key": "increment",
+    "props": {"label": "Add", "onPress": {"$handler": "increment"}},
 }
+counter_children: list[WoxViewNode] = []
+counter_children.append(label)
+counter_children.append(increment)
+counter_root: WoxViewColumnNode = {"type": "column", "children": counter_children}
+counter: WoxViewTree = {"version": 1, "root": counter_root}
 event: WoxViewEventData = {"Handler": "increment", "Args": [], "Key": "increment"}
 
 bar: WoxViewTree = {"version": 1, "root": {"type": "bar-chart", "props": {"values": [-5, 10], "pointLabels": ["loss", "profit"], "chart": {"barWidth": 0.7, "showGrid": True}}}}
@@ -38,6 +39,52 @@ countdown: WoxViewTree = {
             "paused": False,
             "playbackId": "focus-1",
             "onComplete": {"$handler": "done"},
+        },
+    },
+}
+
+marker: WoxViewTree = {
+    "version": 1,
+    "root": {
+        "type": "path",
+        "props": {"path": [{"op": "M", "values": [0, 0]}, {"op": "L", "values": [1, 0]}, {"op": "L", "values": [0, 1]}, {"op": "Z"}]},
+    },
+}
+pulse: WoxViewTree = {
+    "version": 1,
+    "root": {
+        "type": "morph-path",
+        "props": {
+            "keyframes": [
+                {"at": 0, "path": [{"op": "M", "values": [0, 0]}, {"op": "L", "values": [1, 0]}, {"op": "L", "values": [0, 1]}]},
+                {"at": 1, "path": [{"op": "M", "values": [0, 0]}, {"op": "L", "values": [1, 0]}, {"op": "L", "values": [1, 1]}]},
+            ],
+            "timeline": {"duration": 500, "keyframes": [{"at": 0, "progress": 0}, {"at": 500, "progress": 1}]},
+        },
+    },
+}
+
+textured_badge: WoxViewTree = {
+    "version": 1,
+    "root": {
+        "type": "drawing",
+        "props": {
+            "width": 80,
+            "height": 40,
+            "symbols": [{"name": "dot", "width": 8, "height": 8, "items": [{"kind": "circle", "x": 4, "y": 4, "radius": 2}]}],
+            "items": [
+                {"kind": "rects", "rects": [0, 0, 1, 1, 1, 1, 1, 1]},
+                {"kind": "grain", "grain": {"count": 120, "width": 0.8, "seed": 7}, "fill": "#FFFFFF40"},
+                {
+                    "kind": "ellipse",
+                    "x": 40,
+                    "y": 20,
+                    "radiusX": 34,
+                    "radiusY": 16,
+                    "pattern": "dot",
+                    "stroke": {"width": 1, "color": "$accent"},
+                }
+            ],
         },
     },
 }

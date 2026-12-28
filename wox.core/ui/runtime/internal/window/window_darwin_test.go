@@ -12,8 +12,9 @@ import (
 
 // A transient miss must keep the built list intact without blocking a newer frame.
 func TestDarwinSurfaceBusyRetriesSameFrameWithinBudget(t *testing.T) {
-	// Keep the process-wide logger's maintenance goroutine outside the fake clock.
-	util.GetLogger()
+	// The first debug write lazily starts log rotation. Both its channel
+	// and the maintenance goroutine must belong to the real clock.
+	util.GetLogger().Debug(t.Context(), "starting renderer retry test")
 	synctest.Test(t, func(t *testing.T) {
 		w := &platformWindow{renderWake: make(chan struct{}, 1)}
 		w.drawFrame(FrameInfo{})
@@ -65,7 +66,7 @@ func TestDarwinSurfaceBusyPreservesNewerEdit(t *testing.T) {
 
 // A retry timer cannot resurrect a frame replaced by a resize or retired on hide.
 func TestDarwinSurfaceBusyRetiresQueuedRetry(t *testing.T) {
-	util.GetLogger()
+	util.GetLogger().Debug(t.Context(), "starting queued retry retirement test")
 	synctest.Test(t, func(t *testing.T) {
 		for _, hide := range []bool{true, false} {
 			w := &platformWindow{renderWake: make(chan struct{}, 1)}
@@ -85,6 +86,15 @@ func TestDarwinSurfaceBusyRetiresQueuedRetry(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A hidden window has no native presentation to compare with its next frame.
+func TestDarwinHideClearsPresentationHistory(t *testing.T) {
+	w := &platformWindow{spritePlanes: SpriteBehindContent | SpriteAboveContent, animationFrame: &darwinRenderFrame{}}
+	w.discardHiddenFrames()
+	if w.spritePlanes != 0 || w.animationFrame != nil {
+		t.Fatal("retained damage history for a retired surface")
+	}
 }
 
 func TestDarwinQueueFramePreservesReplacedNativeDamage(t *testing.T) {
@@ -391,13 +401,13 @@ func TestDarwinDisplayListRetentionLimit(t *testing.T) {
 }
 
 func TestDarwinHiddenFramesDiscarded(t *testing.T) {
-	w := &platformWindow{}
+	w := &platformWindow{animationFrame: &darwinRenderFrame{displayList: &DisplayList{frameID: 8}}}
 	late := w.acquireDisplayList()
 	w.recycleDisplayList(w.acquireDisplayList())
 	w.queueFrame(&darwinRenderFrame{displayList: &DisplayList{frameID: 9}})
 	w.discardHiddenFrames()
 	w.recycleDisplayList(late)
-	if w.pendingFrame != nil || w.spareDisplayList != nil || w.acceptDisplayList {
+	if w.pendingFrame != nil || w.spareDisplayList != nil || w.acceptDisplayList || w.animationFrame != nil {
 		t.Fatal("hidden renderer retained frame storage")
 	}
 	next := w.acquireDisplayList()

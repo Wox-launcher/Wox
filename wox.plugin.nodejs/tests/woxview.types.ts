@@ -26,6 +26,12 @@ export const scatter: WoxViewTree = { version: 1, root: { type: "scatter-chart",
 const badScatter: WoxViewTree = { version: 1, root: { type: "scatter-chart", props: { points: [{ x: 2 }] } } }
 // @ts-expect-error A line chart requires values.
 const badChart: WoxViewTree = { version: 1, root: { type: "line-chart", props: {} } }
+export const marker: WoxViewTree = {
+  version: 1,
+  root: { type: "path", props: { path: [{ op: "M", values: [0, 0] }, { op: "L", values: [1, 0] }, { op: "L", values: [0, 1] }, { op: "Z" }] } }
+}
+// @ts-expect-error Static paths require an outline.
+const badPath: WoxViewTree = { version: 1, root: { type: "path", props: {} } }
 export const morph: WoxViewTree = {
   version: 1,
   root: { type: "morph-path", key: "shape", props: {
@@ -33,6 +39,7 @@ export const morph: WoxViewTree = {
       { at: 0, path: [{ op: "M", values: [0, 0] }, { op: "C", values: [0, 1, 1, 1, 1, 0] }, { op: "Z" }] },
       { at: 1, path: [{ op: "M", values: [0, 0] }, { op: "C", values: [0, .5, 1, .5, 1, 0] }, { op: "Z" }] }
     ],
+    timeline: { duration: 500, keyframes: [{ at: 0, progress: 0 }, { at: 500, progress: 1 }] },
     progress: 1, duration: 200, curve: "easeInOut", style: { width: 40, height: 20, color: "$accent" }
   } }
 }
@@ -47,3 +54,22 @@ const badChildren: WoxViewTree = { version: 1, root: { type: "button", children:
 // @ts-expect-error Image nodes need either an icon or a source.
 const badImage: WoxViewTree = { version: 1, root: { type: "image", props: {} } }
 void [badHandler, badGrid, badChildren, badImage, badMorph, badChart]
+
+export const gauge: WoxViewTree = {
+  version: 1,
+  root: {
+    type: "drawing",
+    props: {
+      width: 100, height: 60,
+      symbols: [{ name: "tick", width: 6, height: 6, items: [{ kind: "circle", x: 3, y: 3, radius: 2 }] }],
+      items: [
+        { kind: "rects", fill: "#3678ad", rects: [0, 4, 2, 4, 3, 1, 2, 7] },
+        { kind: "grain", fill: "#66331122", grain: { count: 96, width: 0.5, seed: 21, angle: 42, spread: 12, length: 2 } },
+        { kind: "arc", x: 50, y: 50, radius: 40, start: 180, sweep: 135, stroke: { color: "$accent", width: 6, cap: "round" } },
+        { kind: "use", symbol: "tick", x: 47, y: 47, tint: "#ffffff" }
+      ]
+    }
+  }
+}
+// @ts-expect-error A circular arc requires a sweep angle.
+const invalidArc: WoxViewTree = { version: 1, root: { type: "drawing", props: { width: 8, height: 8, items: [{ kind: "arc", radius: 4 }] } } }

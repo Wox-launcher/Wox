@@ -8,12 +8,14 @@ import (
 	screenshotplugin "wox/plugin/system/screenshot"
 	"wox/ui/launcher"
 	"wox/ui/screenshot"
+	"wox/ui/woxview/grain"
 	"wox/util/filesearch"
 	"wox/util/ocr"
 )
 
 func Dispatch(args []string) (int, bool) {
 	handlers := map[selfexec.Task]func() int{
+		grain.Task:                                      func() int { return grain.Run(os.Stdin, os.Stdout) },
 		launcher.OnboardingHelperTask:                   launcher.RunOnboardingHelper,
 		launcher.SettingsHelperTask:                     launcher.RunSettingsHelper,
 		screenshot.CaptureHelperTask:                    func() int { return screenshot.RunCaptureHelper(screenshotplugin.PrepareScreenshotHistoryThumbnails) },

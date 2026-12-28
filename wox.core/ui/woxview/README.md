@@ -626,6 +626,9 @@ font features the runtime cannot consistently measure and render.
 | `bar-chart` | `values` and optional `pointLabels` describe categories. Supports positive and negative bars, a zero baseline, configurable axes, colors and local hover. |
 | `scatter-chart` | `points`: numeric `{x, y, label?}` observations in any order; supports configurable axes, colors and local nearest-point hover. |
 | `pie-chart` | Nonnegative `values` and optional `pointLabels` describe parts of a whole. Supports per-slice colors, a donut hole and local slice hover. |
+| `particles` | `shape`, `density`, `maxCount`, `seed`, `velocity`, `length`, `thickness`, `variation`, `color`, `paused` |
+| [`drawing`](#vector-drawings) | `width`, `height`, `items`, `symbols`, `clipPath`, `repeat` |
+| `path` | `path` (one array of normalized commands for a filled outline) |
 | `morph-path` | `keyframes`, `progress`, `duration`, `curve`; filled vector outlines interpolated by Core |
 | `spacer` | `size` |
 | `button` | `label`, optional catalog `icon` and `iconColorMode`, `variant` (`secondary`, `primary`, `outline`, `text`, `surface`), `disabled`, `onPress` |
@@ -779,7 +782,133 @@ for presentation. Multiple snapshots accepted before paint leave the latest data
 in the retained chart. Plugins can use the same `UpdatePluginPreview` fallback
 when running on a host without the data API.
 
-### Morphing vector paths
+### Vector drawings
+
+Use a `drawing` leaf for a static illustration, icon or patterned surface.
+A document can combine drawings in a stack and animate each layer with
+its own timeline. The canvas is rasterized at display density. The
+compositor can move, rotate or fade the resulting image as a unit.
+
+This example draws a gauge with an open stroke and two instances of the
+same marker. The partial arc uses positive clockwise degrees from +X.
+
+```json
+{"type":"drawing","props":{
+  "width":100,"height":60,
+  "symbols":[{"name":"tick","width":6,"height":6,"items":[
+    {"kind":"circle","x":3,"y":3,"radius":2}
+  ]}],
+  "items":[
+    {"kind":"arc","x":50,"y":50,"radius":40,"start":180,"sweep":135,
+     "stroke":{"color":"$accent","width":6,"cap":"round"}},
+    {"kind":"use","symbol":"tick","x":47,"y":47,"scale":1.5,"tint":"$accent"},
+    {"kind":"use","symbol":"tick","x":47,"y":7}
+  ]
+}}
+```
+
+This badge tiles a vector motif inside an ellipse. Its curved clip applies
+to the final group including strokes. A symbol may also have its own clip.
+
+```json
+{"type":"drawing","props":{
+  "width":80,"height":40,
+  "clipPath":[{"op":"M","values":[0,0]},{"op":"L","values":[80,0]},
+              {"op":"L","values":[80,40]},{"op":"Q","values":[40,27,0,40]}],
+  "symbols":[{"name":"grain","width":8,"height":8,"items":[
+    {"kind":"path","path":[{"op":"M","values":[1,6]},{"op":"L","values":[7,2]}],
+     "stroke":{"width":1,"color":"#89583155","cap":"round"}}
+  ]}],
+  "items":[{"kind":"ellipse","x":40,"y":20,"radiusX":38,"radiusY":18,
+            "fill":"#fff3df","pattern":"grain","stroke":{"width":1,"color":"#895831"}}]
+}}
+```
+
+- Use integer canvas `width` and `height` from 1 to 2048. Coordinates are
+  **absolute logical units** in that box, with +Y down. `style.width` and
+  `style.height` set the outer size. The drawing stretches to fit by default.
+  Use `repeat: true` for a fixed-size motif repeated across a changing layout.
+  The bottom and right tiles are cropped. Extremely small motifs spanning
+  over 4096 tiles fall back to a single stretched image.
+- Supply 1–2048 ordered `items` per canvas. A `path` item and `clipPath`
+  accept 1–4096 commands using the M/L/Q/C/Z grammar below, with coordinates
+  in −4096…4096. A fill or clip closes open contours and uses nonzero winding.
+  Only an explicit Z closes a stroked path. Begin a new contour with M.
+- The center of a `circle`, `ellipse` or `arc` is (`x`, `y`), defaulting to
+  (0, 0). Supply a positive `radius`, or `radiusX` and `radiusY` for an ellipse,
+  up to 2048. Arcs start at `start` (default 0) and take a nonzero signed
+  `sweep` up to one turn (±360). A partial filled arc closes along the chord.
+- Paint order is `fill`, `pattern`, then `stroke`. With no paint, the fill
+  uses `style.color` or the theme text color. A stroke alone leaves the
+  interior clear. Stroke `width` must be positive and at most 256. Its
+  optional `color` defaults to the same ink. Use `cap` of `butt` (default),
+  `round` or `square` and `join` of `miter` (default), `round` or `bevel`.
+- Define up to 64 uniquely named `symbols` with their own size and items.
+  Symbols only contain geometry. No nested references or external resources
+  are permitted. A `pattern` repeats a named symbol from the canvas origin.
+  A `use` item places its `symbol` at top-left (`x`, `y`). Uniform `scale`
+  accepts 1/64–16 (omitted or zero means 1). `rotate` turns clockwise around
+  the scaled center. `tint` replaces RGB while preserving coverage.
+- Batch axis-aligned marks of one color with `{"kind":"rects","rects":[0,4,2,4,3,1,2,7],"fill":"#3678ad"}`
+  for two bars, or `{"kind":"rects","rects":[0,0,1,1,1,1,1,1]}` for a checker
+  motif. Supply 1–4096 groups of four numbers in x, y, width, height order.
+  Coordinates range from −4096 to 4096. Extents must be positive and at
+  most 4096. Only `fill` is supported. Edges snap to shared raster pixels,
+  including at fractional scale. Overlaps composite in order and count
+  separately toward the work budget.
+- Use `{"kind":"grain","fill":"#85431021","grain":{"count":900,"width":0.6,"length":3,"angle":-25,"spread":15,"seed":7}}`
+  for a repeatable field of fibers. Use length zero for stippling, for
+  example `{"kind":"grain","grain":{"count":72,"width":1.3}}`. Marks wrap
+  around the local canvas, including inside symbols. `count` is 1–65536,
+  `width` is greater than zero and at most 16. Optional `length` (0–32)
+  varies from 30% to 100% of the specified value. `angle` is clockwise
+  (−360…360 degrees) and `spread` is the maximum deviation (0–180).
+  `seed` is an unsigned 32-bit integer. Optional numbers default to zero.
+  Only `fill` is accepted as paint. The raster budget includes all marks.
+- Each definition is rendered at most once per drawing raster. Instance
+  transforms sample the shared image. Give detailed symbols sufficient
+  source size. The completed canvas shares the image cache and its budget.
+  Sampling is capped at 4×, 2048 pixels per side and a bounded work estimate.
+  Items, path complexity and covered area count toward the tree work limit.
+  Split independently animated content into separate nodes.
+
+### Static and morphing vector paths
+
+Use `path` for a fixed silhouette, including shapes moved or faded by a
+timeline. The command format, fill color and logical dimensions are shared
+with `morph-path`. A fixed outline needs no keyframes or animation clock.
+
+```json
+{"type":"path","props":{
+  "path":[{"op":"M","values":[0,0]},{"op":"L","values":[1,0.5]},{"op":"L","values":[0,1]},{"op":"Z"}],
+  "style":{"width":16,"height":16,"color":"$accent"}
+}}
+```
+
+Only `morph-path` supports a `progress` channel in `timeline.keyframes`.
+This lets plugins and passive theme layers animate outlines using a single
+clock. The following trace moves between two curves and returns to its start.
+
+```json
+{"type":"morph-path","props":{
+  "style":{"width":96,"height":30,"color":"$accent"},
+  "keyframes":[
+    {"at":0,"path":[{"op":"M","values":[0,1]},{"op":"Q","values":[0.5,0.6,1,1]},{"op":"Z"}]},
+    {"at":1,"path":[{"op":"M","values":[0,1]},{"op":"Q","values":[0.5,-0.6,1,1]},{"op":"Z"}]}
+  ],
+  "timeline":{"duration":2000,"loop":true,"keyframes":[
+    {"at":0,"progress":0},{"at":1000,"progress":1},{"at":2000,"progress":0}
+  ]}
+}}
+```
+
+Outline `at` values are normalized positions. Timeline `at` values are
+milliseconds. The timeline linearly interpolates `progress` in [0, 1].
+An omitted channel holds its previous value, initially `props.progress`.
+If any timeline keyframe sets progress, the timeline drives the shape directly
+and bypasses the implicit `duration` and `curve` transition.
+Without this channel a plugin can still update `props.progress` as described below.
+
 
 `morph-path` is a decorative, filled outline that interpolates matching path
 commands as `progress` changes. Coordinates use a normalized 1×1 view box:
@@ -1001,7 +1130,10 @@ Regenerate SDK declarations after changing the Go catalog or props with
 `python wox.core/ui/woxview/generate_sdk_types.py` from the repository root;
 pass `--check` to verify checked-in output. The script runs
 `go run ./ui/woxview/cmd/schema` from `wox.core`, so Go and the dependencies
-required to build WoxView must be installed. It reads `JSONSchema()` directly,
+required to build WoxView must be installed. Both generation and checking
+use Ruff from the Python SDK's virtual environment or PATH. Run
+`uv sync --extra dev` in `wox.plugin.python` to use its locked version.
+The script reads `JSONSchema()` directly,
 without reading the checked-in test fixture. Static types do not express every
 schema or cross-node constraint: for example, Python cannot express the lazy-list
 child-key intersection. Core validates all trees, including limits, identities,
@@ -1240,6 +1372,54 @@ failures for new, nonmergeable events still report an error. These internal hint
 are not serialized into the public event payload.
 
 
+## Particles
+
+Use one `particles` node per field. A bounded parent supplies its size. Set
+`style.width` and `style.height` for a smaller field or an unbounded layout.
+Coordinates start at the top left. Positive x moves right and positive y moves
+down. The field clips to its box and ignores pointer input by default.
+
+Floating dots inside a status card can move up and to the right.
+
+```json
+{"type":"particles","key":"dots","props":{
+  "style":{"width":320,"height":100},"shape":"point","density":2.5,
+  "seed":23,"velocity":{"x":5,"y":-12},"thickness":3,"variation":0.4,
+  "color":{"light":"#406482","dark":"$accent"}
+}}
+```
+
+For diagonal streaks, give the field a line length and a downward velocity.
+
+```json
+{"type":"particles","props":{
+  "shape":"line","density":2,"maxCount":144,"seed":7,
+  "velocity":{"x":-18,"y":165},"length":8,"thickness":1,
+  "variation":0.25,"color":"#B9DFFF42"
+}}
+```
+
+| Property | Default | Meaning |
+| --- | --- | --- |
+| `shape` | `point` | `point` or `line`. Lines follow velocity and stand upright at rest. |
+| `thickness` | 1 | Point diameter or line width in logical units, positive through 32. |
+| `length` | 8 | Line length in logical units, positive through 128. |
+| `velocity` | zero | Logical units per second. Each axis accepts −2048 through 2048. |
+| `density` | 1 | Expected count per 100 × 100 logical units, 0–64 including fractions. |
+| `maxCount` | 64 | Maximum simultaneously visible particles, 1–256. Crowded fields thin out across the whole viewport. |
+| `seed` | 0 | Integer in 0–4294967295. Position and variation are deterministic. |
+| `variation` | 0 | 0–1. Quantized size and opacity factors range from 1 − variation to 1. |
+| `color` | `$accent` | WoxView color, theme token or light/dark pair. |
+| `paused` | false | Hold the field at its current phase until resumed. |
+
+Keep a stable key across updates to pause and resume a field. Resizing a sparse
+field reveals new world cells. Near `maxCount`, fixed slots wrap outside the
+visible edges so that raster and native playback agree between updates. This
+dense pattern adapts to the viewport and may redistribute on resize.
+Zero velocity and zero density
+request no animation frames. [Theme surfaces](../launcher/theme_motion.md)
+also support this node with a shared draw cap and a host-supplied clock.
+
 ## Sprite, timeline and timer
 
 `sprite` samples row-major cells from one static `source` image. `columns` and
@@ -1257,7 +1437,8 @@ Every block node accepts a native `timeline` with `duration` in milliseconds,
 `keyframes`, optional `loop`, `paused`, `playbackId`, and `elapsed`. Keyframes
 start at `at: 0`, end at `at: duration`, and have strictly increasing times.
 They interpolate `translateX`, `translateY`, `scale`, `rotate`, and `opacity`
-linearly; omitted channels hold their previous value, initially the node style.
+linearly. Omitted channels hold their previous value, initially the node style.
+[Morphing paths](#static-and-morphing-vector-paths) also accept `progress`.
 They affect paint, not layout or hit testing. Timelines have at most 256
 keyframes and last at most 600,000ms. Existing implicit transitions apply first,
 then the timeline, then any pulse/spin preset. Inline `span` does not support

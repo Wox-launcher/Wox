@@ -6,6 +6,7 @@ import argparse
 import json
 import keyword
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -261,6 +262,27 @@ class Generator:
         return header + "\n\n".join(objects + ["\n".join(ordered)]) + "\n"
 
 
+def format_python(source: str) -> str:
+    """Apply the SDK's own formatting before both writing and checking generated types."""
+    sdk = ROOT / "wox.plugin.python"
+    venv = sdk / ".venv"
+    ruff = (
+        shutil.which("ruff", path=str(venv / "bin"))
+        or shutil.which("ruff", path=str(venv / "Scripts"))
+        or shutil.which("ruff")
+    )
+    if not ruff:
+        raise SystemExit("Install the Python SDK tools with 'uv sync --extra dev' in wox.plugin.python.")
+    return subprocess.run(
+        [ruff, "format", "--stdin-filename", str(PY_OUTPUT), "-"],
+        cwd=sdk,
+        input=source,
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
@@ -268,7 +290,7 @@ def main() -> None:
     generator = Generator(load_schema())
     for path, content in (
         (TS_OUTPUT, generator.typescript()),
-        (PY_OUTPUT, generator.python()),
+        (PY_OUTPUT, format_python(generator.python())),
     ):
         if args.check:
             if not path.is_file() or path.read_text(encoding="utf-8") != content:

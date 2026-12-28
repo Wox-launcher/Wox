@@ -26,22 +26,23 @@ type LauncherFloatingView struct {
 
 // LauncherViewProps contains the prepared launcher sections and overlays.
 type LauncherViewProps struct {
-	Width         float32
-	Height        float32
-	Radius        float32
-	TitleBar      woxwidget.Widget
-	Header        woxwidget.Widget
-	Refinements   woxwidget.Widget
-	Content       woxwidget.Widget
-	Footer        woxwidget.Widget
-	FooterOverlay bool
-	QueryAtBottom bool
-	Floating      *LauncherFloatingView
-	Overlay       woxwidget.Widget
-	Theme         woxcomponent.Theme
-	PreviewOnly   bool
-	BorderWidth   float32
-	OnDragStart   func()
+	Width             float32
+	Height            float32
+	Radius            float32
+	TitleBar          woxwidget.Widget
+	Header            woxwidget.Widget
+	Refinements       woxwidget.Widget
+	Content           woxwidget.Widget
+	Footer            woxwidget.Widget
+	FooterOverlay     bool
+	QueryAtBottom     bool
+	Floating          *LauncherFloatingView
+	Overlay           woxwidget.Widget
+	Theme             woxcomponent.Theme
+	PreviewOnly       bool
+	HideAppForeground bool
+	BorderWidth       float32
+	OnDragStart       func()
 }
 
 // BorderDragMoveArea exposes only the reserved outer chrome as logical drag regions.
@@ -171,8 +172,6 @@ func LauncherView(props LauncherViewProps) woxwidget.Widget {
 	if props.Overlay != nil {
 		layers = append(layers, woxwidget.StackChild{Child: props.Overlay})
 	}
-	body = woxwidget.Stack{Width: props.Width, Height: props.Height, Children: layers}
-	body = woxcomponent.WoxLauncherContent(windowWidth, windowHeight, props.Theme, body)
 	props.Width, props.Height = windowWidth, windowHeight
 	radius := props.Radius
 	if props.Theme.AppWindowChrome && props.Theme.AppBorderRadius == nil && radius == 0 {
@@ -187,6 +186,26 @@ func LauncherView(props LauncherViewProps) woxwidget.Widget {
 		}
 	}
 	radius = min(max(float32(0), radius), min(props.Width, props.Height)/2)
+	surface := props.Theme.Surfaces.Get("App")
+	if props.HideAppForeground && surface != nil && surface.Overlay != nil {
+		// Suppress only the theme animation. The surface still owns its inset shadow.
+		base := *surface
+		base.Overlay = nil
+		surface = &base
+	}
+	surface, front := surface.SplitOverlay(windowWidth, windowHeight, radius)
+	if front == nil {
+		body = woxwidget.Stack{Width: contentBounds.Width, Height: contentBounds.Height, Children: layers}
+		body = woxcomponent.WoxLauncherContent(windowWidth, windowHeight, props.Theme, body)
+	} else {
+		// Keep the native overlay boundary above the decoration. Only the floating
+		// stack inherits the original content offset; the foreground spans the frame.
+		inner := woxcomponent.WoxLauncherContent(windowWidth, windowHeight, props.Theme, body)
+		floating := woxwidget.Stack{Width: contentBounds.Width, Height: contentBounds.Height, Children: layers[1:]}
+		body = woxwidget.Stack{Width: windowWidth, Height: windowHeight, Children: []woxwidget.StackChild{
+			{Child: inner}, {Child: front}, {Left: contentBounds.X, Top: contentBounds.Y, Child: woxwidget.Clip{Width: contentBounds.Width, Height: contentBounds.Height, Child: floating}},
+		}}
+	}
 	borderColor, borderWidth := woxui.Color{}, float32(0)
 	if props.Theme.AppBorderWidth != nil {
 		borderWidth = min(float32(*props.Theme.AppBorderWidth), min(props.Width, props.Height)/2)
@@ -200,7 +219,7 @@ func LauncherView(props LauncherViewProps) woxwidget.Widget {
 			{Child: body}, {Child: woxwidget.Container{Width: props.Width, Height: props.Height, Radius: radius, BorderColor: borderColor, BorderWidth: borderWidth}},
 		}}
 	}
-	window := woxwidget.Widget(woxwidget.Container{Width: props.Width, Height: props.Height, Color: props.Theme.Background, Surface: props.Theme.Surfaces.Get("App"), Radius: radius, Child: body})
+	window := woxwidget.Widget(woxwidget.Container{Width: props.Width, Height: props.Height, Color: props.Theme.Background, Surface: surface, Radius: radius, Child: body})
 	dragInsets := woxwidget.Insets{Top: contentBounds.Y, Left: contentBounds.X, Right: max(0, windowWidth-contentBounds.X-contentBounds.Width), Bottom: max(0, windowHeight-contentBounds.Y-contentBounds.Height)}
 	if props.PreviewOnly {
 		border := min(max(0, props.BorderWidth), min(windowWidth, windowHeight)/2)

@@ -34,6 +34,8 @@ type nativeRenderer struct {
 	fontFamily                   string
 	traceFrameCount              uint64
 	lastPresentCost              time.Duration
+	spritePlanes                 SpritePlane
+	spritesDisabled              bool
 }
 
 const (
@@ -251,7 +253,60 @@ func measureDefaultUITextForTest(text string, size float32, weight uint8) (TextM
 }
 
 // render replays one logical display list into the physical DirectComposition surface.
+// Commit a new segment even when the only ordinary draw is a caret patch.
 func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
+	active := displayList.spritePlanes()
+	if active == 0 && r.spritePlanes == 0 {
+		return r.renderContent(displayList, scale)
+	}
+	for _, plane := range []SpritePlane{SpriteBehindContent, SpriteAboveContent} {
+		if (active|r.spritePlanes)&plane == 0 {
+			continue
+		}
+		group := displayList.backSprites
+		if plane == SpriteAboveContent {
+			group = displayList.frontSprites
+		}
+		segment, pixels, items := nativeSpriteBatch(group)
+		if result := C.wox_renderer_move_sprites(r.handle, C.int32_t(boolByte(plane == SpriteAboveContent)), C.float(scale), segment, pixels, items); result < 0 {
+			return r.spriteFailure(result)
+		}
+	}
+	if err := r.renderContent(displayList, scale); err != nil {
+		return err
+	}
+	if result := C.wox_renderer_commit_sprites(r.handle); result < 0 {
+		return r.spriteFailure(result)
+	}
+	r.spritePlanes = active
+	return nil
+}
+
+var errWindowsSpriteFallback = errors.New("moving sprites unavailable")
+
+// Optional composition failures must not close the launcher. Device loss still
+// goes through normal recovery with a fresh DirectComposition device.
+func (r *nativeRenderer) spriteFailure(result C.int32_t) error {
+	err := hresultError("compose moving sprites", result)
+	if isRecoverableRendererError(err) {
+		return err
+	}
+	C.wox_renderer_clear_sprites(r.handle)
+	r.spritePlanes = 0
+	r.spritesDisabled = true
+	util.GetLogger().Warn(context.Background(), "falling back to raster sprites: "+err.Error())
+	return errWindowsSpriteFallback
+}
+
+func (r *nativeRenderer) clearSprites() {
+	if r != nil && r.handle != nil && r.spritePlanes != 0 {
+		C.wox_renderer_clear_sprites(r.handle)
+		r.spritePlanes = 0
+	}
+}
+
+// Encode the retained swap-chain content independently of compositor planes.
+func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) error {
 	r.traceFrameCount++
 	r.lastPresentCost = -1
 	damage := displayList.NativeDamage()

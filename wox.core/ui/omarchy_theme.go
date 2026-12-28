@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"wox/common"
-	"wox/setting"
+
 	"wox/ui/omarchytheme"
 	"wox/updater"
 	"wox/util"
@@ -204,17 +204,4 @@ func omarchyAutoThemeForDisplay(themeID string) bool {
 // showOmarchyAutoTheme is true for every theme except Omarchy Auto on a machine that is not Omarchy.
 func showOmarchyAutoTheme(themeID string, omarchyAvailable bool) bool {
 	return themeID != omarchytheme.ThemeID || omarchyAvailable
-}
-
-// defaultThemeWhenOmarchyAutoUnavailable keeps a synced Omarchy Auto choice from
-// leaving the launcher without a palette. The saved theme id is left unchanged.
-func (m *Manager) defaultThemeWhenOmarchyAutoUnavailable(ctx context.Context, themeID string) (common.Theme, bool) {
-	if themeID != omarchytheme.ThemeID || omarchytheme.Available() {
-		return common.Theme{}, false
-	}
-	theme, ok := m.themes.Load(setting.DefaultThemeId)
-	if !ok {
-		return common.Theme{}, false
-	}
-	return m.resolvePlatformTheme(ctx, m.ThemeWithAssets(ctx, theme)), true
 }

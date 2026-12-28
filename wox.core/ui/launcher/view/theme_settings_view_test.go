@@ -11,14 +11,15 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
-// Exercise the narrowest catalog with all three toolbar actions visible and no matching rows.
+// Exercise the narrowest catalog with all four toolbar actions visible and no matching rows.
 func TestThemeListCreateAutoBesideSearch(t *testing.T) {
 	const width = woxcomponent.SettingsCatalogListMinWidth
 	var hint, tapped string
 	props := ThemeSettingsProps{
 		Mode: "installed", SearchPlaceholder: "Search themes", Search: woxui.TextEditingState{Text: "no matches"},
 		CreateAutoLabel: "New Auto theme", CreateAutoIcon: &woxui.Image{}, LocateLabel: "Locate current theme", LocateIcon: &woxui.Image{},
-		OnClear:         func() { tapped = "theme-search-clear" },
+		OnClear:     func() { tapped = "theme-search-clear" },
+		FilterLabel: "Filter...", FilterIcon: &woxui.Image{}, OnFilter: func() { tapped = "theme-filter" },
 		OnLocateCurrent: func() { tapped = "theme-locate-current" },
 		OnCreateAuto:    func() { tapped = "theme-create-auto" },
 		OnTooltip: func(inside bool, label string, _ woxui.Rect) {
@@ -39,7 +40,7 @@ func TestThemeListCreateAutoBesideSearch(t *testing.T) {
 	if !found || !ok || create.Width != 40 || create.Height != search.Height || create.Y != search.Y || create.X != search.X+search.Width+8 || create.X+create.Width != width {
 		t.Fatalf("search = %+v, create = %+v", search, create)
 	}
-	for _, id := range []woxwidget.Key{"theme-search-clear", "theme-locate-current", "theme-create-auto"} {
+	for _, id := range []woxwidget.Key{"theme-search-clear", "theme-locate-current", "theme-filter", "theme-create-auto"} {
 		bounds, ok := host.BoundsForKey(id)
 		if !ok {
 			t.Fatalf("missing %s", id)
@@ -633,6 +634,53 @@ func TestThemeSwatchShowsEnabledSeparatorAndIndicator(t *testing.T) {
 	}
 }
 
+// A narrow row must keep artwork hints separate from the system and selection markers.
+func TestThemeListWoxViewBadge(t *testing.T) {
+	const width = woxcomponent.SettingsCatalogListMinWidth
+	for _, mode := range []string{"installed", "store"} {
+		t.Run(mode, func(t *testing.T) {
+			var hint string
+			chosen := -1
+			props := ThemeSettingsProps{
+				Mode: mode, SystemIcon: &woxui.Image{}, InstalledIcon: &woxui.Image{}, ImageThemeIcon: &woxui.Image{},
+				WoxViewThemeIcon: &woxui.Image{}, WoxViewThemeLabel: "WoxView theme",
+				Items: []ThemeCatalogItem{
+					{ID: "plain", Name: "Plain"},
+					{ID: "mixed", Name: "Evening in the valley with a long name", SourceIndex: 1, ImageTheme: true, WoxViewTheme: true, Selected: true, IsSystem: true, Active: true, IsInstalled: true},
+				},
+				OnSelect:  func(index int) { chosen = index },
+				OnTooltip: func(_ bool, label string, _ woxui.Rect) { hint = label },
+			}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeList(props, width, 400) })
+			defer host.Dispose()
+			host.AttachServices(translatedLabelHostServices{})
+			frame := woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 600}}
+			host.Frame(&woxui.DisplayList{}, frame)
+			if _, ok := host.BoundsForKey("theme-list-woxview-plain"); ok {
+				t.Fatal("plain theme received a WoxView badge")
+			}
+			keys := []woxwidget.Key{"theme-list-image-mixed", "theme-list-woxview-mixed"}
+			if mode == "installed" {
+				keys = append(keys, "theme-list-system-mixed", "theme-list-active-mixed")
+			}
+			var right float32
+			for _, key := range keys {
+				b, ok := host.BoundsForKey(key)
+				if !ok || b.Width <= 0 || b.X < right || b.X+b.Width > width {
+					t.Fatalf("missing, clipped or overlapping %s at %v", key, b)
+				}
+				right = b.X + b.Width
+			}
+			b, _ := host.BoundsForKey("theme-list-woxview-mixed")
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}})
+			tapThemeEditor(t, host, frame, "theme-list-woxview-mixed")
+			if hint != props.WoxViewThemeLabel || chosen != 1 {
+				t.Fatalf("hover = %q, selected row = %d", hint, chosen)
+			}
+		})
+	}
+}
+
 // Preview selection must not move or recolor the applied marker.
 func TestInstalledThemeIndicators(t *testing.T) {
 	system, image, check := &woxui.Image{}, &woxui.Image{}, &woxui.Image{}
@@ -749,7 +797,7 @@ func TestThemeImageIndicatorsAndMetadata(t *testing.T) {
 	for _, mode := range []string{"store", "installed"} {
 		for _, selected := range []bool{false, true} {
 			tooltip := ""
-			props := ThemeSettingsProps{Mode: mode, ImageThemeIcon: image, InstalledIcon: check, InstalledSelectedIcon: selectedCheck, ImageMemoryLabel: "Image theme · Uses more memory",
+			props := ThemeSettingsProps{Mode: mode, ImageThemeIcon: image, InstalledIcon: check, InstalledSelectedIcon: selectedCheck, ImageMemoryLabel: "Image theme · May use more memory",
 				OnTooltip: func(inside bool, text string, _ woxui.Rect) {
 					if inside {
 						tooltip = text
@@ -786,13 +834,44 @@ func TestThemeImageIndicatorsAndMetadata(t *testing.T) {
 	}
 }
 
-func TestThemeImageDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
-	item := ThemeCatalogItem{ID: "image", Name: "Brightest Star in the Night Sky", Author: "dragonish", Version: "1.0.1", ImageTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
+// A theme without a website still gets one warning, even when it uses both kinds of artwork.
+func TestThemeDetailMemoryHint(t *testing.T) {
+	image, view := &woxui.Image{}, &woxui.Image{}
+	props := ThemeSettingsProps{ImageThemeIcon: image, WoxViewThemeIcon: view, MemoryHint: "This theme may use more memory"}
+	if themeDetailMeta(props, ThemeCatalogItem{}, 400) != nil {
+		t.Fatal("a plain theme should not reserve space for a warning")
+	}
+	for _, tc := range []struct {
+		item  ThemeCatalogItem
+		icons []*woxui.Image
+	}{
+		{ThemeCatalogItem{ImageTheme: true}, []*woxui.Image{image}},
+		{ThemeCatalogItem{WoxViewTheme: true}, []*woxui.Image{view}},
+		{ThemeCatalogItem{ImageTheme: true, WoxViewTheme: true}, []*woxui.Image{image, view}},
+	} {
+		hint, ok := themeDetailMeta(props, tc.item, 400).(woxwidget.Flex)
+		if !ok || len(hint.Children) != len(tc.icons)+1 {
+			t.Fatalf("expected %d icons and one warning, got %d parts", len(tc.icons), len(hint.Children))
+		}
+		for i, icon := range tc.icons {
+			if hint.Children[i].(woxwidget.Image).Source != icon {
+				t.Fatalf("unexpected theme icon at %d", i)
+			}
+		}
+		if text := hint.Children[len(tc.icons)].(woxwidget.Expanded).Child.(woxwidget.TextBlock); text.Value != props.MemoryHint {
+			t.Fatalf("memory warning = %q", text.Value)
+		}
+	}
+}
+
+// Leave room for both badges and a wrapping hint when the website competes for space.
+func TestThemeDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
+	item := ThemeCatalogItem{ID: "mixed", Name: "Night Sky", Author: "Artist", Version: "1.0.1", ImageTheme: true, WoxViewTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
 		Screenshot: &woxui.Image{Width: 400, Height: 240}, OnScreenshot: func() {}}
 	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{280, 600} {
 			props := ThemeSettingsProps{Width: width, Height: 700, Mode: "store", Theme: woxcomponent.ControlTheme{DensityScale: density, Warning: woxui.Color{R: 245, A: 255}},
-				Detail: &item, ImageThemeIcon: &woxui.Image{}, ImageMemoryLabel: "Image theme · Uses more memory",
+				Detail: &item, ImageThemeIcon: &woxui.Image{}, WoxViewThemeIcon: &woxui.Image{}, MemoryHint: "This theme may use more memory",
 				OnOpenWebsite: func() {}, WebsiteLabel: "Website", UninstallArmed: item.ID, ConfirmUninstallLabel: "Confirm Uninstall", UpdateLabel: "Update", ApplyLabel: "Apply"}
 			meta := themeDetailMeta(props, item, width-32).(woxwidget.Flex)
 			hint := meta.Children[0]
@@ -800,9 +879,9 @@ func TestThemeImageDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
 				hint = hint.(woxwidget.Expanded).Child
 			}
 			parts := hint.(woxwidget.Flex).Children
-			text := parts[1].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
-			if parts[0].(woxwidget.Image).Source != props.ImageThemeIcon || text.Value != props.ImageMemoryLabel || text.Color != props.Theme.Warning || text.MaxLines != 0 {
-				t.Fatal("detail must reuse the image icon beside a wrapping warning")
+			text := parts[2].(woxwidget.Expanded).Child.(woxwidget.TextBlock)
+			if text.Value != props.MemoryHint || text.Color != props.Theme.Warning || text.MaxLines != 0 {
+				t.Fatal("the memory warning must wrap beside the theme icons")
 			}
 			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return themeDetail(props, width, 700) })
 			host.AttachServices(translatedLabelHostServices{})
@@ -855,7 +934,7 @@ func TestThemeDetailShowsDescriptionAndPreviewTogether(t *testing.T) {
 func TestThemeImageHoverAndSelection(t *testing.T) {
 	selected := -1
 	var hint string
-	props := ThemeSettingsProps{Mode: "store", ImageThemeIcon: &woxui.Image{}, ImageMemoryLabel: "Image theme · Uses more memory",
+	props := ThemeSettingsProps{Mode: "store", ImageThemeIcon: &woxui.Image{}, ImageMemoryLabel: "Image theme · May use more memory",
 		SearchPlaceholder: "Search themes",
 		Items:             []ThemeCatalogItem{{SourceIndex: 3, ID: "landscape", Name: "A very long theme name that should truncate", Author: "Artist", ImageTheme: true}},
 		OnTooltip: func(inside bool, text string, _ woxui.Rect) {
@@ -888,5 +967,76 @@ func TestThemeImageHoverAndSelection(t *testing.T) {
 	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: 30, Y: pos.Y}})
 	if hint != "" {
 		t.Fatal("hover hint did not clear")
+	}
+}
+
+// Light and dark may intentionally resolve to the same packaged surface.
+func TestThemeAutoPreviewSlotKeys(t *testing.T) {
+	var keys []woxwidget.Key
+	theme := woxcomponent.Theme{Surfaces: &woxcomponent.ThemeSurfaceSet{Preview: func(p woxcomponent.LauncherDemoProps) woxwidget.Clip {
+		keys = append(keys, p.PreviewKey)
+		return woxwidget.Clip{Width: p.Width, Height: p.Height}
+	}}}
+	for _, id := range []string{"auto", ""} {
+		themePreviewStage(ThemeSettingsProps{}, ThemeCatalogItem{ID: id, IsAuto: true, LightPreviewTheme: theme, DarkPreviewTheme: theme}, 480, 300)
+	}
+	if len(keys) != 4 {
+		t.Fatalf("missing slots %v", keys)
+	}
+	for i, key := range keys {
+		for _, other := range keys[:i] {
+			if key == other {
+				t.Fatalf("shared slot keys %v", keys)
+			}
+		}
+	}
+}
+
+// Headings contribute to scroll offsets but never replace a selectable theme.
+func TestThemeListSectionGeometry(t *testing.T) {
+	props := ThemeSettingsProps{Mode: "installed", SystemSection: "System", ThirdPartySection: "Third-party", Items: []ThemeCatalogItem{
+		{ID: "sky", IsSystem: true}, {ID: "water", SourceIndex: 5, Selected: true},
+	}}
+	scroll := themeList(props, 300, 360).(woxwidget.Flex).Children[1].(woxwidget.Stateful).Widget.(woxcomponent.ScrollViewProps)
+	rows := scroll.Content.(woxwidget.LazyList)
+	if rows.ItemCount != 4 || rows.ItemExtentAt == nil || rows.ItemKey(1) != "theme-list-sky" || rows.ItemKey(3) != "theme-list-water" {
+		t.Fatal("installed catalog must group rows with stable keys")
+	}
+	for i, want := range []string{"System", "Third-party"} {
+		header := rows.ItemBuilder(2 * i).(woxwidget.Semantics)
+		if header.Label != want || header.Role != woxui.AccessibilityRoleGroup || rows.ItemExtentAt(2*i) != catalogSectionHeight(i > 0) {
+			t.Fatalf("wrong section heading %s", want)
+		}
+	}
+	start := catalogSectionHeight(false) + ThemeListRowHeight + catalogSectionHeight(true)
+	if scroll.KeepVisible == nil || scroll.KeepVisible.Start != start || scroll.KeepVisible.End != start+ThemeListRowHeight {
+		t.Fatalf("wrong selected range %+v", scroll.KeepVisible)
+	}
+	props.Items = props.Items[1:]
+	entries, visible := themeListEntries(props)
+	if len(entries) != 2 || entries[0].key != "theme-list-section-third-party" || visible.Start != catalogSectionHeight(false) {
+		t.Fatal("empty system group left behind a heading or gap")
+	}
+	props.Mode = "store"
+	entries, visible = themeListEntries(props)
+	if len(entries) != 1 || entries[0].item == nil || visible.Start != 0 {
+		t.Fatal("store must stay ungrouped")
+	}
+}
+
+// The Auto button consumes part of the installed search width, including at high density.
+func TestThemeFilterPanelAnchor(t *testing.T) {
+	for _, mode := range []string{"store", "installed"} {
+		props := ThemeSettingsProps{Width: 960, Height: 620, Mode: mode, Theme: woxcomponent.ControlTheme{DensityScale: 1.2}, OnCreateAuto: func() {}, OnFilter: func() {},
+			FilterPanel: &CatalogFilterPanelProps{Width: 360, Fields: []CatalogFilterField{{ID: "type", Label: "Theme Type", Value: "All"}}}}
+		page := ThemeSettingsView(props).(woxwidget.Stack)
+		panel := page.Children[2]
+		want := woxcomponent.SettingsCatalogListWidth(props.Width) - 34
+		if mode == "installed" {
+			want -= woxcomponent.SettingsSearchHeight + props.Theme.Scaled(woxcomponent.SettingsContentGap)
+		}
+		if panel.Left != want || panel.Top != woxcomponent.SettingsSearchHeight+4 || panel.Child.(woxwidget.FocusScope).Key != "theme-filter-panel" {
+			t.Fatalf("%s filter at %.0f,%.0f, want x %.0f", mode, panel.Left, panel.Top, want)
+		}
 	}
 }

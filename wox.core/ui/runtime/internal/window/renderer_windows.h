@@ -3,12 +3,16 @@
 
 #include <stdint.h>
 #include "native_renderer_stats.h"
+#include "moving_sprites.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 typedef struct WoxRenderer WoxRenderer;
+int32_t wox_renderer_move_sprites(WoxRenderer *renderer, int32_t front, float scale, WoxSpriteSegment segment, const uint8_t *pixels, const WoxAtlasSprite *items);
+int32_t wox_renderer_commit_sprites(WoxRenderer *renderer);
+void wox_renderer_clear_sprites(WoxRenderer *renderer);
 int32_t wox_renderer_test_create_offscreen(uint32_t width, uint32_t height, WoxRenderer **renderer);
 int32_t wox_renderer_test_overlay_presents(WoxRenderer *renderer);
 int32_t wox_renderer_test_read_pixels(WoxRenderer *renderer, uint8_t *pixels, uint32_t length);

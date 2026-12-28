@@ -637,6 +637,30 @@ func TestPluginSystemIconRendersAtListSize(t *testing.T) {
 	}
 }
 
+// The two tiers remain distinct at normal, fractional and Retina scales.
+func TestThemeWoxViewIcon(t *testing.T) {
+	for _, size := range []int{16, 20, 24, 32} {
+		img, err := woxsvg.Render(Get(ThemeWoxView).ImageData, size, size)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bands, filled := 0, false
+		for y := range size {
+			pixel := img.RGBAAt(size/2, y)
+			if pixel.A == 255 && (pixel.R != 0x48 || pixel.G != 0xB5 || pixel.B != 0xA3) {
+				t.Fatalf("%d px: unexpected color %v", size, pixel)
+			}
+			if pixel.A >= 128 && !filled {
+				bands++
+			}
+			filled = pixel.A >= 128
+		}
+		if bands != 2 {
+			t.Errorf("%d px: got %d layers", size, bands)
+		}
+	}
+}
+
 // The catalog glyph has fixed colors, even in a selected row or a light theme.
 func TestThemeImageIconRetainsCatalogBlues(t *testing.T) {
 	icon := Get(ThemeImage)

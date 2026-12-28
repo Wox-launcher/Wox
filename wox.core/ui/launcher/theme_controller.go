@@ -27,6 +27,8 @@ type themeSettingsSnapshot struct {
 	ThemeSelected         int
 	ThemeSearch           woxui.TextEditingState
 	ThemeSearchFocused    bool
+	ThemeFilters          themeFilterState
+	ThemeFilterOpen       bool
 	ThemeDetailTab        string
 	ThemeOperation        string
 	ThemeUninstallArmed   string
@@ -105,6 +107,8 @@ type themeSettingsController struct {
 	themeSelected         int
 	themeSearchEditor     *woxui.TextEditor
 	themeSearchFocused    bool
+	themeFilters          themeFilterState
+	themeFilterOpen       bool
 	themeDetailTab        string
 	themeOperation        string
 	themeUninstallArmed   string
@@ -337,6 +341,13 @@ func (c *themeSettingsController) catalogCache(catalog contract.ThemeCatalog) *t
 	return &c.installedCatalog
 }
 
+// Preserve the query and filters across Settings tabs without reopening a modal.
+func (c *themeSettingsController) leaveThemePage() {
+	c.themeSearchFocused = false
+	c.themeFilterOpen = false
+	c.SetAutoEditor(nil)
+}
+
 // resetThemeCatalog clears navigation state while keeping both catalogs available.
 func (c *themeSettingsController) resetThemeCatalog(mode string) {
 	// A late response must not replace the list restored by a newer navigation.
@@ -351,6 +362,8 @@ func (c *themeSettingsController) resetThemeCatalog(mode string) {
 	c.themeSelected = -1
 	c.themeSearchEditor = nil
 	c.themeSearchFocused = false
+	c.themeFilters = themeFilterState{}
+	c.themeFilterOpen = false
 	c.themeDetailTab = "preview"
 	c.themeUninstallArmed = ""
 	c.autoEditor = nil
@@ -384,7 +397,7 @@ func (c *themeSettingsController) prepareThemeCatalog() bool {
 // Restore against the current theme, which may have changed since preloading began.
 func (c *themeSettingsController) restoreThemeCatalog(cache *themeCatalogCache) {
 	c.themes = cache.themes
-	c.themeSelected = themeCatalogSelection(c.themes, "", c.currentThemeID())
+	c.themeSelected = c.visibleThemeSelection(themeCatalogSelection(c.themes, "", c.currentThemeID()))
 	c.themesLoaded = true
 	c.themesError = ""
 }
@@ -576,7 +589,7 @@ func (c *themeSettingsController) ReloadThemes(ctx context.Context, service cont
 		if c.themeDetailTab == "" {
 			c.themeDetailTab = "preview"
 		}
-		c.SetThemeSelected(themeCatalogSelection(themes, preferredID, fallbackID))
+		c.SetThemeSelected(c.visibleThemeSelection(themeCatalogSelection(themes, preferredID, fallbackID)))
 		c.deps.Invalidate()
 	})
 	return nil
@@ -600,7 +613,8 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 			entry := themeSettingsTheme{
 				ID: manifest.Id, Name: manifest.GetName(ctx), Author: manifest.Author, URL: manifest.Website,
 				Version: manifest.Version, Description: manifest.GetDescription(ctx),
-				IsInstalled: item.Theme.IsInstalled, IsUpgradable: item.IsUpgradable, ImageTheme: manifest.ImageTheme,
+				IsInstalled: item.Theme.IsInstalled, IsUpgradable: item.IsUpgradable,
+				ImageTheme: manifest.ImageTheme, WoxViewTheme: manifest.WoxViewTheme,
 				ScreenshotURLs: append([]string(nil), manifest.ScreenshotUrls...),
 			}
 			if manifest.IconColors.HasColors() {
@@ -611,7 +625,8 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 			continue
 		}
 		source := item.Theme
-		// Installed documents do not carry the store ImageTheme flag. Packaged surface images are the same memory cost.
+		// Installed themes lack store flags. Detect both before dropping the swatch artwork.
+		hasViews := source.Surfaces.HasViews()
 		sources, sourceErr := source.ThemeAssetSources()
 		// Swatches use colors only. Skip even the image header reads until selection.
 		if len(sources) > 0 {
@@ -621,7 +636,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		themes = append(themes, themeSettingsTheme{
 			ID: source.ThemeId, Name: source.GetName(ctx), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx),
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,
-			ImageTheme:  sourceErr == nil && len(sources) > 0,
+			ImageTheme: sourceErr == nil && len(sources) > 0, WoxViewTheme: hasViews,
 			DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
 			previewTheme: fromCoreTheme(source),
 		})
@@ -721,6 +736,8 @@ func (c *themeSettingsController) Snapshot() themeSettingsSnapshot {
 		ThemeSelected:         c.themeSelected,
 		ThemeSearch:           themeSearch,
 		ThemeSearchFocused:    c.themeSearchFocused,
+		ThemeFilters:          c.themeFilters,
+		ThemeFilterOpen:       c.themeFilterOpen,
 		ThemeDetailTab:        c.themeDetailTab,
 		ThemeOperation:        c.themeOperation,
 		ThemeUninstallArmed:   c.themeUninstallArmed,

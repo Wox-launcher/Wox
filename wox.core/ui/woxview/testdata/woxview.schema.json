@@ -72,6 +72,365 @@
         }
       ]
     },
+    "DrawingItem": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "path"
+            },
+            "path": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "op": {
+                    "enum": [
+                      "M",
+                      "L",
+                      "Q",
+                      "C",
+                      "Z"
+                    ],
+                    "type": "string"
+                  },
+                  "values": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "maxItems": 6,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "type": "object"
+              },
+              "maxItems": 4096,
+              "minItems": 1,
+              "type": "array"
+            },
+            "pattern": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "stroke": {
+              "$ref": "#/$defs/DrawingStroke"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "circle"
+            },
+            "pattern": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "radius": {
+              "exclusiveMinimum": 0,
+              "maximum": 2048,
+              "type": "number"
+            },
+            "stroke": {
+              "$ref": "#/$defs/DrawingStroke"
+            },
+            "x": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "ellipse"
+            },
+            "pattern": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "radiusX": {
+              "exclusiveMinimum": 0,
+              "maximum": 2048,
+              "type": "number"
+            },
+            "radiusY": {
+              "exclusiveMinimum": 0,
+              "maximum": 2048,
+              "type": "number"
+            },
+            "stroke": {
+              "$ref": "#/$defs/DrawingStroke"
+            },
+            "x": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radiusX",
+            "radiusY"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "arc"
+            },
+            "pattern": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "radius": {
+              "exclusiveMinimum": 0,
+              "maximum": 2048,
+              "type": "number"
+            },
+            "start": {
+              "maximum": 36000,
+              "minimum": -36000,
+              "type": "number"
+            },
+            "stroke": {
+              "$ref": "#/$defs/DrawingStroke"
+            },
+            "sweep": {
+              "maximum": 360,
+              "minimum": -360,
+              "not": {
+                "const": 0
+              },
+              "type": "number"
+            },
+            "x": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radius",
+            "sweep"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "use"
+            },
+            "rotate": {
+              "maximum": 36000,
+              "minimum": -36000,
+              "type": "number"
+            },
+            "scale": {
+              "anyOf": [
+                {
+                  "const": 0
+                },
+                {
+                  "maximum": 16,
+                  "minimum": 0.015625,
+                  "type": "number"
+                }
+              ]
+            },
+            "symbol": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            "tint": {
+              "$ref": "#/$defs/Color"
+            },
+            "x": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 4096,
+              "minimum": -4096,
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "symbol"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "grain": {
+              "additionalProperties": false,
+              "properties": {
+                "angle": {
+                  "maximum": 360,
+                  "minimum": -360,
+                  "type": "number"
+                },
+                "count": {
+                  "maximum": 65536,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "length": {
+                  "maximum": 32,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "seed": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "spread": {
+                  "maximum": 180,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "width": {
+                  "exclusiveMinimum": 0,
+                  "maximum": 16,
+                  "type": "number"
+                }
+              },
+              "required": [
+                "count",
+                "width"
+              ],
+              "type": "object"
+            },
+            "kind": {
+              "const": "grain"
+            }
+          },
+          "required": [
+            "kind",
+            "grain"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/Color"
+            },
+            "kind": {
+              "const": "rects"
+            },
+            "rects": {
+              "items": {
+                "maximum": 4096,
+                "minimum": -4096,
+                "type": "number"
+              },
+              "maxItems": 16384,
+              "minItems": 4,
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "rects"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "DrawingStroke": {
+      "additionalProperties": false,
+      "properties": {
+        "cap": {
+          "enum": [
+            "butt",
+            "round",
+            "square"
+          ],
+          "type": "string"
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "join": {
+          "enum": [
+            "miter",
+            "round",
+            "bevel"
+          ],
+          "type": "string"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "maximum": 256,
+          "type": "number"
+        }
+      },
+      "required": [
+        "width"
+      ],
+      "type": "object"
+    },
     "DropRule": {
       "additionalProperties": false,
       "properties": {
@@ -280,6 +639,120 @@
       },
       "required": [
         "scheme"
+      ],
+      "type": "object"
+    },
+    "MorphTimeline": {
+      "additionalProperties": false,
+      "properties": {
+        "duration": {
+          "maximum": 600000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "elapsed": {
+          "maximum": 86400000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "keyframes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "maximum": 600000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "opacity": {
+                "anyOf": [
+                  {
+                    "maximum": 1,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "progress": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "rotate": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scale": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "translateX": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "translateY": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "minItems": 2,
+          "type": "array"
+        },
+        "loop": {
+          "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "playbackId": {
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "duration",
+        "keyframes"
       ],
       "type": "object"
     },
@@ -3003,6 +3476,608 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "drawingProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clipPath": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "M",
+                  "L",
+                  "Q",
+                  "C",
+                  "Z"
+                ],
+                "type": "string"
+              },
+              "values": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 6,
+                "type": "array"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "type": "object"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "type": "array"
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "height": {
+          "maximum": 2048,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DrawingItem"
+          },
+          "maxItems": 2048,
+          "minItems": 1,
+          "type": "array"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "repeat": {
+          "type": "boolean"
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "symbols": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "clipPath": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "op": {
+                      "enum": [
+                        "M",
+                        "L",
+                        "Q",
+                        "C",
+                        "Z"
+                      ],
+                      "type": "string"
+                    },
+                    "values": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 6,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "op"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 4096,
+                "minItems": 1,
+                "type": "array"
+              },
+              "height": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "items": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "kind": {
+                          "const": "path"
+                        },
+                        "path": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "op": {
+                                "enum": [
+                                  "M",
+                                  "L",
+                                  "Q",
+                                  "C",
+                                  "Z"
+                                ],
+                                "type": "string"
+                              },
+                              "values": {
+                                "items": {
+                                  "type": "number"
+                                },
+                                "maxItems": 6,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "op"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 4096,
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "stroke": {
+                          "$ref": "#/$defs/DrawingStroke"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "path"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "kind": {
+                          "const": "circle"
+                        },
+                        "radius": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 2048,
+                          "type": "number"
+                        },
+                        "stroke": {
+                          "$ref": "#/$defs/DrawingStroke"
+                        },
+                        "x": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        },
+                        "y": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "radius"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "kind": {
+                          "const": "ellipse"
+                        },
+                        "radiusX": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 2048,
+                          "type": "number"
+                        },
+                        "radiusY": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 2048,
+                          "type": "number"
+                        },
+                        "stroke": {
+                          "$ref": "#/$defs/DrawingStroke"
+                        },
+                        "x": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        },
+                        "y": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "radiusX",
+                        "radiusY"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "kind": {
+                          "const": "arc"
+                        },
+                        "radius": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 2048,
+                          "type": "number"
+                        },
+                        "start": {
+                          "maximum": 36000,
+                          "minimum": -36000,
+                          "type": "number"
+                        },
+                        "stroke": {
+                          "$ref": "#/$defs/DrawingStroke"
+                        },
+                        "sweep": {
+                          "maximum": 360,
+                          "minimum": -360,
+                          "not": {
+                            "const": 0
+                          },
+                          "type": "number"
+                        },
+                        "x": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        },
+                        "y": {
+                          "maximum": 4096,
+                          "minimum": -4096,
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "radius",
+                        "sweep"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "grain": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "angle": {
+                              "maximum": 360,
+                              "minimum": -360,
+                              "type": "number"
+                            },
+                            "count": {
+                              "maximum": 65536,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "length": {
+                              "maximum": 32,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "seed": {
+                              "maximum": 4294967295,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "spread": {
+                              "maximum": 180,
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "width": {
+                              "exclusiveMinimum": 0,
+                              "maximum": 16,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "width"
+                          ],
+                          "type": "object"
+                        },
+                        "kind": {
+                          "const": "grain"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "grain"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "fill": {
+                          "$ref": "#/$defs/Color"
+                        },
+                        "kind": {
+                          "const": "rects"
+                        },
+                        "rects": {
+                          "items": {
+                            "maximum": 4096,
+                            "minimum": -4096,
+                            "type": "number"
+                          },
+                          "maxItems": 16384,
+                          "minItems": 4,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "rects"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "maxItems": 2048,
+                "minItems": 1,
+                "type": "array"
+              },
+              "name": {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "width": {
+                "maximum": 2048,
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "width",
+              "height",
+              "items"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "width": {
+          "maximum": 2048,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height",
+        "items"
+      ],
       "type": "object"
     },
     "formProps": {
@@ -6907,7 +7982,7 @@
         "timeline": {
           "anyOf": [
             {
-              "$ref": "#/$defs/Timeline"
+              "$ref": "#/$defs/MorphTimeline"
             },
             {
               "type": "null"
@@ -7477,6 +8552,33 @@
               "items": {
                 "$ref": "#/$defs/node"
               },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "$ref": "#/$defs/drawingProps"
+            },
+            "type": {
+              "const": "drawing"
+            }
+          },
+          "required": [
+            "type",
+            "props"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
               "type": "array"
             },
             "key": {
@@ -7960,6 +9062,66 @@
           },
           "required": [
             "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/particlesProps"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "particles"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
+              "$ref": "#/$defs/pathProps"
+            },
+            "type": {
+              "const": "path"
+            }
+          },
+          "required": [
+            "type",
+            "props"
           ],
           "type": "object"
         },
@@ -8952,6 +10114,537 @@
           "type": "number"
         }
       },
+      "type": "object"
+    },
+    "particlesProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "density": {
+          "maximum": 64,
+          "minimum": 0,
+          "type": "number"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "maximum": 128,
+          "type": "number"
+        },
+        "maxCount": {
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seed": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shape": {
+          "enum": [
+            "point",
+            "line"
+          ],
+          "type": "string"
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "thickness": {
+          "exclusiveMinimum": 0,
+          "maximum": 32,
+          "type": "number"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "variation": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "velocity": {
+          "additionalProperties": false,
+          "properties": {
+            "x": {
+              "maximum": 2048,
+              "minimum": -2048,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 2048,
+              "minimum": -2048,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "pathProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "path": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "op": {
+                "enum": [
+                  "M",
+                  "L",
+                  "Q",
+                  "C",
+                  "Z"
+                ],
+                "type": "string"
+              },
+              "values": {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 6,
+                "type": "array"
+              }
+            },
+            "required": [
+              "op"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "type": "array"
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ],
       "type": "object"
     },
     "pie-chartProps": {

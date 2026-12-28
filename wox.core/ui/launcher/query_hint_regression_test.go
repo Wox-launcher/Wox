@@ -8,9 +8,7 @@ import (
 	"wox/common"
 	"wox/plugin"
 	"wox/setting"
-	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
-	woxwidget "wox/ui/widget"
 )
 
 type queryHintRegressionServices struct {
@@ -378,9 +376,7 @@ func TestQueryHintRegressionFlows(t *testing.T) {
 					if a.querySession.query.QueryText != text || a.querySession.editor.State().Text != text || a.querySession.query.QueryHint == nil || a.querySession.query.QueryHint.PlainText() != text {
 						t.Fatalf("inconsistent document: want=%q query=%q editor=%q hint=%+v", text, a.querySession.query.QueryText, a.querySession.editor.State().Text, a.querySession.query.QueryHint)
 					}
-					widget := a.queryHintView(viewSnapshot{hint: a.querySession.query.QueryHint, editing: a.querySession.editor.State()}, 200, 40, 34)
-					scroll := widget.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-					props := scroll.Child.(woxwidget.Boundary[launcherview.LauncherQueryProps]).Props
+					props := a.queryViewProps(viewSnapshot{hint: a.querySession.query.QueryHint, editing: a.querySession.editor.State()}, 200, 40, 34)
 					if props.CompletionSuffix != ghost {
 						t.Fatalf("text=%q ghost=%q, want %q", text, props.CompletionSuffix, ghost)
 					}

@@ -473,6 +473,9 @@ type App struct {
 	attention       attentionController
 	resultDrag      resultDragController
 	decoration      holidayDecorationWindow
+	motion          *themeMotion
+	motionPlan      *themeMotionPlan
+	pendingMotion   atomic.Pointer[themeMotion]
 	decorationTimer *time.Timer
 	appearance      appearanceController
 	requirements    requirementController
@@ -728,11 +731,12 @@ func (a *App) start() error {
 	}
 
 	host := woxwidget.NewHost(a.buildLauncher)
-	var onPresented func(uint64, time.Time)
+	onPresented := a.onThemeFramePresented
 	var onEnvironmentChanged func()
 	if a.isPrimary {
 		onPresented = func(id uint64, at time.Time) {
 			a.wakeMetrics.presented(id, at)
+			a.onThemeFramePresented(id, at)
 			a.onFeatureTipPresented(id)
 		}
 		// Every top-level window receives the broadcast. Refresh once on the primary launcher.
@@ -753,6 +757,7 @@ func (a *App) start() error {
 		Topmost: launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame: func(list *woxui.DisplayList, frame woxui.FrameInfo) {
 			host.Frame(list, frame)
+			a.motion.finishOpening()
 			a.trackFeatureTipFrame(host, list.FrameMetricsID(), frame.Size.Height)
 			if a.shellPreview.focusPending && host.RequestFocus(shellPreviewFocusKey) {
 				a.shellPreview.focusPending = false
@@ -905,7 +910,11 @@ func (a *App) setLauncherVisible(visible bool) {
 			a.featureTip.showID = newID()
 		}
 	}
+	opening := visible && !a.visible
 	a.visible = visible
+	if opening || !visible {
+		a.resetThemeMotion(opening)
+	}
 	a.syncHomepageWidgetRow()
 	if !visible {
 		a.clearFeatureTip()
@@ -999,8 +1008,15 @@ func (a *App) showWindow(params showAppParams) error {
 				return
 			}
 		}
-		if a.isPrimary && !wasVisible {
-			a.wakeMetrics.begin(started, launcher.Window().FrameSequence())
+		if !wasVisible {
+			after := launcher.Window().FrameSequence()
+			if a.isPrimary {
+				a.wakeMetrics.begin(started, after)
+			}
+			if m := a.motion; m != nil && m.waitingForWake {
+				m.afterFrame = after
+				a.pendingMotion.Store(m)
+			}
 		}
 		a.prepareEmbeddedHolidayDecorationBeforeShow()
 		epoch, err := launcher.Show()

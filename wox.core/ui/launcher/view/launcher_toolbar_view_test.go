@@ -3,6 +3,8 @@ package view
 import (
 	"testing"
 
+	"wox/common"
+
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -423,6 +425,49 @@ func TestLauncherToolbarUsesThemeTintedMaterial(t *testing.T) {
 		body := built.Children[1].Child.(woxwidget.Container)
 		if !body.Floating || body.Color != tint {
 			t.Fatalf("toolbar material = floating %v tint %+v, want %+v", body.Floating, body.Color, tint)
+		}
+	}
+}
+
+// A fitted foreground uses exactly the existing drag area. The background
+// and the menu, progress and shortcut targets keep their original geometry.
+func TestToolbarDecorationFollowsAvailableSpace(t *testing.T) {
+	for _, radius := range []float32{0, 16} {
+		for _, scale := range []float32{.9, 1.5} {
+			var back, front woxui.Rect
+			surface := &woxwidget.ImageSurface{
+				Underlay: func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { back = r },
+				Overlay:  func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { front = r },
+			}
+			set := &woxcomponent.ThemeSurfaceSet{
+				Views: common.ThemeSurfaces{"Toolbar": {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{}, Foreground: &common.ThemeViewLayer{MinFreeWidth: 80}}}},
+				Items: map[string]*woxwidget.ImageSurface{"Toolbar": surface},
+			}
+			props := LauncherToolbarProps{Width: 660, Height: 40 * scale, DensityScale: scale, Window: &woxui.Window{}, Padding: woxwidget.Insets{Left: 11, Right: 17},
+				Label: "Status", HasProgress: true, StatusInteractive: true, StatusHotkeyLabels: []string{"Ctrl", "T"},
+				Actions: []LauncherToolbarAction{{ID: "confirm", Label: "Open", HotkeyLabels: []string{"Enter"}, Pinned: true}},
+				Theme:   woxcomponent.Theme{AppContentBorderRadius: radius},
+			}
+			layout := launcherToolbarLayoutFor(props)
+			props.Theme.Surfaces = set
+			bounds := woxui.Rect{X: -212, Y: 33, Width: props.Width, Height: props.Height}
+			list := &woxui.DisplayList{RasterScale: 1.5}
+			tree := LauncherToolbarView(props).(woxwidget.Stack)
+			body := tree.Children[1].Child
+			if radius > 0 {
+				layers := body.(woxwidget.Clip).Child.(woxwidget.Stack)
+				base := layers.Children[0].Child.(woxwidget.Container)
+				base.Surface.Paint(list, woxui.Rect{X: bounds.X, Y: bounds.Y - radius, Width: bounds.Width, Height: bounds.Height + radius}, radius)
+				body = layers.Children[1].Child
+			}
+			row := body.(woxwidget.Container)
+			row.Surface.Paint(list, bounds, 0)
+			row.Surface.Overlay(list, bounds, 0)
+			drag := row.Child.(woxwidget.Align).Child.(woxwidget.Flex).Children[1].(woxwidget.Gesture).Child.(woxwidget.Container)
+			want := woxui.Rect{X: bounds.X + props.Padding.Left + layout.leftWidth, Y: bounds.Y, Width: layout.contentWidth - layout.leftWidth - layout.rightWidth, Height: bounds.Height}
+			if back != bounds || front != want || drag.Width != want.Width {
+				t.Fatalf("radius %v scale %v: background %v foreground %v drag %v, want %v and %v", radius, scale, back, front, drag.Width, bounds, want)
+			}
 		}
 	}
 }

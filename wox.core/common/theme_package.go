@@ -94,9 +94,32 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 
 // ThemeAssetSources includes inactive platform variants so packages remain portable.
 func (t Theme) ThemeAssetSources() ([]string, error) {
-	data, err := json.Marshal(t)
+	// Read the already validated authored surfaces, not a resolved platform
+	// subset. Marshaling Theme here would validate and compile every drawing
+	// again just to discover whether the package needs any image files.
+	if source, ok := t.source.(*themeV2Source); ok && source != nil {
+		return themeAssetSources(struct {
+			Surfaces              ThemeSurfaces
+			Windows, MacOS, Linux *ThemePlatformOverride
+		}{source.definition.Surfaces, t.Windows, t.MacOS, t.Linux})
+	}
+	return themeAssetSources(t)
+}
+
+// AssetSources limits the working set to surfaces selected for this display.
+func (s ThemeSurfaces) AssetSources() ([]string, error) {
+	return themeAssetSources(s)
+}
+
+func themeAssetSources(value any) ([]string, error) {
+	data, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
+	}
+	// RawMessage can preserve escaped keys. Fall back to the full walk
+	// whenever a spelling of Source could be hidden by JSON escapes.
+	if !bytes.Contains(data, []byte(`"Source"`)) && !bytes.Contains(data, []byte(`"source"`)) && !bytes.Contains(data, []byte(`\u`)) {
+		return nil, nil
 	}
 	var root any
 	if err := json.Unmarshal(data, &root); err != nil {
@@ -109,7 +132,14 @@ func (t Theme) ThemeAssetSources() ([]string, error) {
 		switch v := value.(type) {
 		case map[string]any:
 			for key, child := range v {
-				if key == "Source" {
+				if key == "source" {
+					if src, ok := child.(map[string]any); ok && src["imageType"] == "asset" {
+						if source, ok := src["imageData"].(string); ok && !seen[source] {
+							seen[source] = true
+							sources = append(sources, source)
+						}
+					}
+				} else if key == "Source" {
 					if source, ok := child.(string); ok && !seen[source] {
 						seen[source] = true
 						sources = append(sources, source)
@@ -175,7 +205,7 @@ func (t Theme) ValidateAssets() error {
 	}
 	for _, source := range sources {
 		if _, ok := t.AssetFiles[source]; !ok {
-			return fmt.Errorf("missing theme asset %q", source)
+			return fmt.Errorf("missing theme asset %q (include it alongside theme.json in the theme package)", source)
 		}
 	}
 	data, err := json.Marshal(t)
@@ -193,6 +223,17 @@ func (t Theme) ValidateAssets() error {
 func validateThemeSlices(value any, assets map[string][]byte) error {
 	switch node := value.(type) {
 	case map[string]any:
+		if node["type"] == "sprite" {
+			props, _ := node["props"].(map[string]any)
+			src, _ := props["source"].(map[string]any)
+			path, _ := src["imageData"].(string)
+			cols, _ := props["columns"].(float64)
+			rows, _ := props["rows"].(float64)
+			config, _, err := image.DecodeConfig(bytes.NewReader(assets[path]))
+			if err != nil || cols < 1 || cols > 64 || rows < 1 || rows > 64 || config.Width%int(cols) != 0 || config.Height%int(rows) != 0 {
+				return fmt.Errorf("invalid sprite grid for theme asset %q", path)
+			}
+		}
 		if node["Mode"] == "nineSlice" {
 			data, _ := json.Marshal(node)
 			var layer ThemeSurfaceImage

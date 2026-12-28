@@ -72,6 +72,7 @@ type platformWindow struct {
 	damagePending       bool
 	fullDamage          bool
 	frameDisplayList    DisplayList
+	drawings            drawingHistory
 	webView             *webviewruntime.Controller
 	webViewActionHotkey string
 }
@@ -777,6 +778,7 @@ func (w *platformWindow) markClosed() {
 	w.closing = false
 	w.closed = true
 	w.frameDisplayList.release()
+	w.drawings.reset()
 	handle := w.handle
 	w.handle = 0
 	onClosed := w.options.OnClosed
@@ -805,10 +807,21 @@ func (w *platformWindow) recordRenderError(operation string, result C.int32_t) {
 	}
 }
 
-func (w *platformWindow) drawFrame(frame FrameInfo) {
+func (w *platformWindow) drawFrame(frame FrameInfo, supportsSprites bool) {
+	// Failed or dropped submissions must not become the next comparison base.
+	accepted := false
+	defer func() {
+		if !accepted {
+			w.drawings.reset()
+		}
+	}()
 	frame.Damage = w.consumePendingDamage()
 	displayList := &w.frameDisplayList
+	previous := displayList.spritePlanes()
 	displayList.reset()
+	if supportsSprites {
+		displayList.compositorSize = frame.Size
+	}
 	if w.options.frameMetrics != nil {
 		displayList.frameID = w.options.frameMetrics.beginFrame(frame.Size)
 	}
@@ -824,6 +837,30 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 		}
 		return
 	}
+	// Linux records the entire scene even with partial presentation damage.
+	// Changing planes must also erase all previous raster positions.
+	active := displayList.resolveSpriteDamage(previous)
+	for _, plane := range []SpritePlane{SpriteBehindContent, SpriteAboveContent} {
+		if (previous|active)&plane == 0 {
+			continue
+		}
+		group := displayList.backSprites
+		if plane == SpriteAboveContent {
+			group = displayList.frontSprites
+		}
+		segment, pixels, items := nativeSpriteBatch(group)
+		if C.wox_linux_window_move_sprites(native, C.int32_t(boolByte(plane == SpriteAboveContent)), segment, pixels, items) != 0 {
+			// A failed shader or upload disables promotion until GL context recreation.
+			// Regenerate the base fill and both planes with normal paint commands.
+			displayList.backSprites, displayList.frontSprites = nil, nil
+			if w.options.frameMetrics != nil {
+				w.options.frameMetrics.dropFrame(displayList.frameID)
+			}
+			util.GetLogger().Warn(context.Background(), "OpenGL sprite upload unavailable, using raster playback")
+			_ = w.invalidate()
+			return
+		}
+	}
 	w.mu.Lock()
 	fontFamily := w.fontFamily
 	w.mu.Unlock()
@@ -831,6 +868,9 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 	defer C.free(unsafe.Pointer(nativeFontFamily))
 	nativeMonospaceFontFamily := C.CString("monospace")
 	defer C.free(unsafe.Pointer(nativeMonospaceFontFamily))
+	if damage := w.drawings.diff(displayList, frame.Scale, fontFamily); damage.Width > 0 {
+		displayList.SetNativeDamage(damage)
+	}
 	nativeDamage := displayList.NativeDamage()
 	clear, folded := frameClear(displayList, frame.Size, frame.Scale)
 	// An opaque native clear changes how a translucent first fill blends.
@@ -888,7 +928,10 @@ func (w *platformWindow) drawFrame(frame FrameInfo) {
 	}
 	if result != 0 {
 		w.recordRenderError("finish OpenGL frame", result)
+		return
 	}
+	w.drawings.remember(displayList, frame.Scale, fontFamily)
+	accepted = true
 }
 
 // encodeLinuxCommands shares production drawing, transform and clip handling with offscreen fixtures.
@@ -1301,13 +1344,13 @@ func woxGoLinuxBoundsChanged(context C.uintptr_t) {
 }
 
 //export woxGoLinuxFrame
-func woxGoLinuxFrame(context C.uintptr_t, width C.float, height C.float, pixelWidth C.int32_t, pixelHeight C.int32_t, scale C.float) {
+func woxGoLinuxFrame(context C.uintptr_t, width C.float, height C.float, pixelWidth C.int32_t, pixelHeight C.int32_t, scale C.float, supportsSprites C.int32_t) {
 	window := cgo.Handle(context).Value().(*platformWindow)
 	window.drawFrame(FrameInfo{
 		Size:      Size{Width: float32(width), Height: float32(height)},
 		PixelSize: PixelSize{Width: int(pixelWidth), Height: int(pixelHeight)},
 		Scale:     float32(scale),
-	})
+	}, supportsSprites != 0)
 }
 
 //export woxGoLinuxFocus

@@ -436,7 +436,7 @@ func (w Container) layout(ctx context, available constraints) *node {
 	if child != nil {
 		result.children = []*node{child}
 	}
-	if w.Surface != nil && w.Surface.InnerShadow != nil || w.EdgeBordersOnTop && containerHasEdgeBorder(w) {
+	if w.Surface != nil && (w.Surface.InnerShadow != nil || w.Surface.Overlay != nil) || w.EdgeBordersOnTop && containerHasEdgeBorder(w) {
 		result.children = append(result.children, &node{bounds: result.bounds, paint: w.PaintForeground})
 	}
 	return result
@@ -634,6 +634,8 @@ type Clip struct {
 	SizeToChild bool
 	// OverflowX lets children lay out wider than the clip bounds for side-by-side split previews.
 	OverflowX bool
+	// OverflowY preserves a full-height scene when a transform scales it into the clip.
+	OverflowY bool
 	Child     Widget
 }
 
@@ -651,11 +653,14 @@ func (w Clip) layout(ctx context, available constraints) *node {
 	height := available.constrainHeight(min(w.Height, available.height))
 	result := &node{bounds: woxui.Rect{Width: width, Height: height}, clip: true}
 	if w.Child != nil {
-		childWidth := width
+		childWidth, childHeight := width, height
+		if w.OverflowY {
+			childHeight = math.MaxFloat32
+		}
 		if w.OverflowX {
 			childWidth = math.MaxFloat32
 		}
-		result.children = []*node{w.Child.layout(ctx, constraints{width: childWidth, height: height})}
+		result.children = []*node{w.Child.layout(ctx, constraints{width: childWidth, height: childHeight})}
 	}
 	return result
 }

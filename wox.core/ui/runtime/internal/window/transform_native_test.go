@@ -16,6 +16,26 @@ type transformTestRenderer interface {
 	render(*DisplayList, float32) error
 }
 
+// TestNativeRoundedClip checks the encoder's convex clip and restoration across scales.
+func TestNativeRoundedClip(t *testing.T) {
+	_, draw := nativeTransformTarget(t, 128, 128)
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		d := &DisplayList{RasterScale: scale}
+		d.Clear(Color{B: 255, A: 255})
+		d.PushClipRoundedRect(Rect{Width: 60, Height: 60}, 20)
+		d.PushClipRect(Rect{Width: 32, Height: 60})
+		d.FillRect(Rect{Width: 60, Height: 60}, Color{R: 255, A: 255})
+		d.PopClipRect()
+		d.PopClipRect()
+		d.FillRect(Rect{X: 48, Y: 48, Width: 12, Height: 12}, Color{G: 255, A: 255})
+		pixels := draw(d, scale)
+		checkNativeTransformPixel(t, pixels, scale, 2, 2, color.RGBA{B: 255, A: 255})
+		checkNativeTransformPixel(t, pixels, scale, 24, 2, color.RGBA{R: 255, A: 255})
+		checkNativeTransformPixel(t, pixels, scale, 36, 24, color.RGBA{B: 255, A: 255})
+		checkNativeTransformPixel(t, pixels, scale, 58, 58, color.RGBA{G: 255, A: 255})
+	}
+}
+
 // TestNativeRecordedTransforms exercises the public transform/clip stacks through native encoders.
 func TestNativeRecordedTransforms(t *testing.T) {
 	_, draw := nativeTransformTarget(t, 160, 120)

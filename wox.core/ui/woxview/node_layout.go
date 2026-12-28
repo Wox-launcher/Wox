@@ -54,8 +54,36 @@ func buildFlexBox(b *builder, node *Node, id string, props *BoxProps, axis widge
 // setting both opposite sides stretches it. A stack needs a bounded height from its style or parent.
 func buildStack(b *builder, node *Node, id string) widget.Widget {
 	props := node.Props.(*BoxProps)
+	var content widget.Widget
+	// Bitmap batching would defeat native outline retention.
+	if b.sampling != nil && !b.sampling.vectorPaths && b.hasPathRun(node.Children) {
+		content = widget.LayoutBuilder{Build: func(size woxui.Size) widget.Widget {
+			return b.positionedChildren(node, id, &size)
+		}}
+	} else {
+		content = b.positionedChildren(node, id, nil)
+	}
+	return pressable(b, id, props, props.Style.decorate(b.theme(), content))
+}
+
+// Keep the ordinary positional layout for sparse or constrained drawings.
+func (b *builder) positionedChildren(node *Node, id string, size *woxui.Size) widget.Stack {
 	children := make([]widget.StackChild, 0, len(node.Children))
-	for index, child := range node.Children {
+	// Visit each run once, even when its bounds are too sparse to combine.
+	var nextRun int
+	for index := 0; index < len(node.Children); index++ {
+		if size != nil && index >= nextRun {
+			count := b.staticPathPrefix(node.Children[index:])
+			nextRun = index + max(1, count)
+			if count >= 2 {
+				if layer, ok := b.pathStack(node.Children[index:index+count], *size); ok {
+					children = append(children, layer)
+					index += count - 1
+					continue
+				}
+			}
+		}
+		child := node.Children[index]
 		style := styleOf(child).resolve(b.theme())
 		value := func(position *float32) float32 {
 			if position == nil {
@@ -70,7 +98,7 @@ func buildStack(b *builder, node *Node, id string) widget.Widget {
 			Child: b.node(child, nodeID(id, child, index)),
 		})
 	}
-	return pressable(b, id, props, props.Style.decorate(b.theme(), widget.Stack{Children: children}))
+	return widget.Stack{Children: children}
 }
 
 func buildSpacer(b *builder, node *Node, id string) widget.Widget {

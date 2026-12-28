@@ -70,7 +70,7 @@ func TestSettingsSearchSelectedBuiltInIconUsesSelectedTextColor(t *testing.T) {
 	}
 	palette := settingsPalette()
 	palette.SelectionText = woxui.Color{R: 241, G: 242, B: 243, A: 255}
-	source := settingsSearchResultIconSource(settingsSearchSetting)
+	source := settingControlIconSource("tune")
 	key := fmt.Sprintf("%s-svg-%d-tint-%02x%02x%02x%02x", imageKey(source), 24, palette.SelectionText.R, palette.SelectionText.G, palette.SelectionText.B, palette.SelectionText.A)
 	selectedIcon := &woxui.Image{}
 	app.imageStore.images[key] = selectedIcon

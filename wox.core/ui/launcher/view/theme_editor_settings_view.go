@@ -730,34 +730,34 @@ func themeEditorPreviewWindow(props ThemeEditorSettingsProps, width, height floa
 	parts = append(parts, woxcomponent.LauncherDemoQueryPart{Color: props.DraftTheme.Cursor, Caret: true})
 	results := props.PreviewResults
 	results[1].Hovered = props.FlashToken == "ResultItemHoverBackgroundColor"
-	var preview woxwidget.Widget
+	var preview func(woxcomponent.Theme, float32, float32) woxwidget.Widget
 	resultWidth := float32(0)
 	if props.ActiveGroup == 3 {
 		for i := range results {
 			results[i].Tail = ""
 		}
 		resultWidth = width * .4
-		// Match the demo's 77-unit preview top and 50-unit footer clearance.
-		previewHeight := height - 127
-		previewWidth := width - resultWidth - 16
 		if props.Geometry != nil {
 			bounds := woxcomponent.LauncherContentBounds(width, height, props.DraftTheme.AppContentInset, props.DraftTheme.Surfaces)
 			resultWidth = bounds.Width * .4
-			previewWidth = bounds.Width - resultWidth - 16
-			previewHeight = bounds.Height - props.Geometry.AppPadding.Top - 55 - props.Geometry.ResultPadding.Top - 4 - 40 - props.Geometry.AppPadding.Bottom
 		}
-		preview = themeEditorTextPreviewPanel(props, max(float32(0), previewWidth), max(float32(0), previewHeight))
+		preview = func(theme woxcomponent.Theme, w, h float32) woxwidget.Widget {
+			local := props
+			local.DraftTheme = theme
+			return themeEditorTextPreviewPanel(local, w, h)
+		}
 	}
 	backdrop := props.WallpaperBlurred
 	if props.DraftTheme.AppWindowChrome {
 		backdrop = props.Wallpaper
 	}
 	demo := woxcomponent.LauncherDemoProps{
-		Width: width, Height: height, Backdrop: backdrop, Background: props.DraftTheme.Background, Theme: props.DraftTheme, Opacity: 1,
+		PreviewKey: "theme-editor",
+		Width:      width, Height: height, Backdrop: backdrop, Background: props.DraftTheme.Background, Theme: props.DraftTheme, Opacity: 1,
 		Geometry: props.Geometry, Window: props.Window,
 		Query: props.PreviewQuery, QueryParts: parts,
 		QueryAccessory: themeEditorQueryAccessories(props),
-		Results:        results[:], ResultWidth: resultWidth, Preview: preview, ShowQuery: true, ShowToolbar: true,
+		Results:        results[:], ResultWidth: resultWidth, BuildPreview: preview, ShowQuery: true, ShowToolbar: true,
 		PrimaryAction: props.ToolbarOpenLabel, ActionCopy: props.ToolbarCopyLabel, ActionMore: props.ToolbarMoreLabel, PanelLabels: props.PanelLabels,
 		ActionProgress: themeBoolFloat(props.ActiveGroup == 4), HighlightColor: themeEditorFlashColor(),
 		HighlightTarget:  themeEditorDemoHighlightTarget(props.FlashToken),

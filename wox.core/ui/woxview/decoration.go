@@ -1,0 +1,299 @@
+package woxview
+
+import (
+	"fmt"
+	"reflect"
+	"time"
+
+	"wox/ui/launcher/component"
+	ui "wox/ui/runtime"
+	"wox/ui/widget"
+)
+
+// Decoration is a prevalidated paint-only tree for a host-owned time source.
+// It never enters the host's focus, pointer or accessibility tree.
+type Decoration struct {
+	tree *Tree
+	// Sprite frames, particle fields and interpolated outlines change the
+	// underlying paint commands, beyond the transform and opacity channels.
+	dynamicContent  bool
+	samplesBackdrop bool
+	tile            bool
+	drawings        []*Node
+	composable      bool
+	Duration        time.Duration
+}
+
+// ParseDecoration enables packaged images without granting the file access
+// available to regular producer documents.
+func ParseDecoration(data []byte) (*Decoration, error) {
+	tree, err := parseDocument(data, true)
+	if err != nil {
+		return nil, err
+	}
+	if tree.HasHandlers() {
+		return nil, fmt.Errorf("decoration contains handlers")
+	}
+	d := &Decoration{tree: tree}
+	hasTimeline, unsupported := false, false
+	var check func(*Node) error
+	check = func(n *Node) error {
+		if styleOf(n).Floating {
+			// The material reads earlier paint commands, including other layers.
+			d.samplesBackdrop = true
+			unsupported = true
+		}
+		switch props := n.Props.(type) {
+		case *DrawingProps:
+			props.packRectangles()
+			d.drawings = append(d.drawings, n)
+		case *ParticlesProps:
+			d.dynamicContent = true
+			unsupported = true
+		case *SpriteProps:
+			d.dynamicContent = true
+			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
+			hasTimeline = hasTimeline || props.selected != nil
+		case *MorphPathProps:
+			d.dynamicContent = d.dynamicContent || props.timelineProgress
+			// More than two outlines use monotone cubic interpolation.
+			unsupported = unsupported || props.timelineProgress && len(props.Keyframes) != 2
+		}
+		switch n.Type {
+		case NodeView, NodeRow, NodeColumn, NodeStack, NodeGrid, NodeSpacer, NodeDrawing, NodePath, NodeMorphPath, NodeParticles:
+		case NodeImage, NodeSprite:
+			var src *ImageSource
+			if p, ok := n.Props.(*ImageProps); ok {
+				src = p.Source
+			} else {
+				src = n.Props.(*SpriteProps).Source
+			}
+			if src == nil || src.ImageType != "asset" {
+				return fmt.Errorf("decoration requires a packaged asset")
+			}
+		default:
+			return fmt.Errorf("invalid decoration node %q", n.Type)
+		}
+		props := n.Props.(interface{ commonProps() CommonProps }).commonProps()
+		hasTimeline = hasTimeline || props.Timeline != nil
+		props.Timeline = nil
+		if !reflect.ValueOf(props).IsZero() {
+			return fmt.Errorf("only timelines are allowed from common decoration props")
+		}
+		if states, ok := n.Props.(interface{ interactionStyles() InteractionStyles }); ok && !states.interactionStyles().empty() {
+			return fmt.Errorf("interaction styles cannot be used in decorations")
+		}
+		for _, child := range n.Children {
+			if err := check(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := check(tree.Root); err != nil {
+		return nil, err
+	}
+	if t := tree.Root.Props.(interface{ commonProps() CommonProps }).commonProps().Timeline; t != nil {
+		d.Duration = time.Duration(t.Duration) * time.Millisecond
+	}
+	// Only a single edge-pinned drawing is invariant under viewport resizing.
+	if root := tree.Root; root.Type == NodeStack && len(root.Children) == 1 && reflect.ValueOf(root.Props).Elem().IsZero() {
+		if tile, ok := root.Children[0].Props.(*DrawingProps); ok && tile.Repeat && !hasTimeline {
+			// Color is part of the raster cache key and does not affect coverage.
+			s := tile.Style
+			d.tile = fillsStack(s) && s == (Style{Top: s.Top, Bottom: s.Bottom, Left: s.Left, Right: s.Right, Color: s.Color})
+		}
+	}
+	d.composable = d.tile || hasTimeline && !unsupported
+	return d, nil
+}
+
+// SamplesBackdrop tells the host to keep earlier layers in the same render pass.
+func (d *Decoration) SamplesBackdrop() bool {
+	return d != nil && d.samplesBackdrop
+}
+
+// DecorationPainter shares rasterized content across every layer in one theme.
+// Assets are immutable and already decoded by the embedding surface.
+type DecorationPainter struct {
+	view      *View
+	assets    map[string]*ui.Image
+	nextSweep time.Time
+	layouts   map[*Decoration]*decorationLayout
+	backdrops map[*Decoration]backdropCache
+}
+
+// A layout only owns geometry and clock inputs. Its images stay charged to
+// the painter's shared raster cache and must not outlive that cache's sweep.
+type decorationLayout struct {
+	size   ui.Size
+	scale  float32
+	theme  component.ControlTheme
+	sample frameSample
+	scene  widget.StatelessScene
+}
+
+func NewDecorationPainter(assets map[string]*ui.Image, budget *widget.ImageBudget) *DecorationPainter {
+	v := NewView()
+	v.images.budget = budget
+	return &DecorationPainter{view: v, assets: assets, layouts: make(map[*Decoration]*decorationLayout)}
+}
+
+// Close returns the animation cache's reservations to the shared surface set.
+func (p *DecorationPainter) Close() {
+	for d := range p.backdrops {
+		p.ReleaseBackdrop(d)
+	}
+	p.view.images.prepared.close()
+	p.view.images.prepared = nil
+	p.view.images.releaseAll()
+	clear(p.layouts)
+	p.view.tree = nil
+}
+
+type frameSample struct {
+	layers                  *ui.LayerRecorder
+	tile                    bool
+	vectorPaths             bool
+	scene                   *widget.StatelessScene
+	assets                  map[string]*ui.Image
+	elapsed, next, interval time.Duration
+}
+
+// sample computes the first useful wakeup. A slow sprite must not keep an
+// otherwise stationary window repainting at the host's maximum frame rate.
+func (s *frameSample) sample(duration, offset time.Duration, loop, paused bool, step time.Duration) time.Duration {
+	at := offset
+	if !paused {
+		at += s.elapsed
+	}
+	if duration > 0 {
+		if loop {
+			at %= duration
+		} else if at >= duration {
+			return duration
+		}
+	}
+	if !paused {
+		next := s.interval
+		if step > 0 {
+			next = max(next, step-at%step)
+		}
+		if duration > 0 && !loop {
+			next = min(next, duration-at)
+		}
+		if s.next == 0 || next < s.next {
+			s.next = next
+		}
+	}
+	return at
+}
+
+// Skip held poses on software playback. A one-millisecond transition
+// between integral key times has no intermediate sample in this clock.
+func (s *frameSample) timeline(t *Timeline) time.Duration {
+	previous := s.next
+	at := s.sample(time.Duration(t.Duration)*time.Millisecond, time.Duration(t.Elapsed)*time.Millisecond, t.Loop, t.Paused, 0)
+	if t.Paused || s.interval <= 0 || at >= time.Duration(t.Duration)*time.Millisecond || previous > 0 && previous <= s.interval {
+		return at
+	}
+	ms := int(at / time.Millisecond)
+	for i := 1; i < len(t.Keyframes); i++ {
+		a, b := t.Keyframes[i-1], t.Keyframes[i]
+		if b.At <= ms {
+			continue
+		}
+		if b.At-a.At > 1 && !a.holds(b) {
+			return at
+		}
+		wait := time.Duration(b.At)*time.Millisecond - at
+		if i+1 < len(t.Keyframes) && t.Keyframes[i+1].At == b.At+1 {
+			wait += time.Millisecond
+		}
+		s.next = max(s.interval, wait)
+		if previous > 0 {
+			s.next = min(previous, s.next)
+		}
+		return at
+	}
+	return at
+}
+
+// An omitted next channel inherits its value. An omitted previous channel
+// might depend on an earlier pose, so keep sampling in that case.
+func (k TimelineKeyframe) holds(next TimelineKeyframe) bool {
+	same := func(a, b *float32) bool { return b == nil || a != nil && *a == *b }
+	return same(k.Progress, next.Progress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
+}
+
+// TryTranslate promotes only a standalone field. Styled and timed roots need
+// normal paint ordering. A bounded lookahead covers a late host frame without
+// leaving a repeating animation behind when a window stops drawing.
+func (p *DecorationPainter) TryTranslate(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed time.Duration, opacity float32, segment ui.SpriteTranslation) bool {
+	field, ok := d.tree.Root.Props.(*ParticlesProps)
+	// A sprite plane cannot fade the combined pixels of overlapping particles.
+	if !ok || opacity != 1 || field.Paused || field.Velocity == (ParticleVelocity{}) || !reflect.ValueOf(field.Styled).IsZero() || !list.SupportsSpritePlane(bounds) {
+		return false
+	}
+	ink, density, limit := field.field(props)
+	if density == 0 || ink.color.A == 0 {
+		return false
+	}
+	atlas := ink.texture(&p.view.images)
+	if atlas == nil {
+		return false
+	}
+	segment.Delta = ui.Point{X: float32(field.Velocity.X * segment.Duration.Seconds()), Y: float32(field.Velocity.Y * segment.Duration.Seconds())}
+	sprites := make([]ui.AtlasSprite, 0, limit)
+	complete := field.each(bounds, elapsed, density, limit, ink, segment.Delta, func(x, y float32, variant int) {
+		sprites = append(sprites, ink.sprite(atlas, x, y, variant))
+	})
+	return complete && list.DrawMovingSprites(bounds, atlas, sprites, segment)
+}
+
+// Paint reuses normal layout and style builders, sampling timelines directly
+// instead of installing autonomous widget clocks in the parent window.
+func (p *DecorationPainter) Paint(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed, interval time.Duration, opacity float32) time.Duration {
+	if p.backdrops[d].scene != nil {
+		p.ReleaseBackdrop(d)
+	}
+	// A pass spans multiple independent layers and native windows. Sweeping
+	// per tree would evict each other's textures on every frame.
+	if now := time.Now(); !now.Before(p.nextSweep) {
+		clear(p.layouts)
+		p.view.images.endBuild()
+		p.view.images.beginBuild()
+		p.nextSweep = now.Add(time.Second)
+	}
+	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval}
+	if opacity < 1 {
+		list.BeginOpacity(bounds, opacity)
+		defer list.EndOpacity(bounds, opacity)
+	}
+	props.Width, props.Height = bounds.Width, bounds.Height
+	p.view.tree = d.tree
+	if !d.dynamicContent {
+		size := ui.Size{Width: bounds.Width, Height: bounds.Height}
+		layout := p.layouts[d]
+		if layout == nil || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme {
+			layout = &decorationLayout{size: size, scale: props.DisplayScale, theme: props.Theme}
+			layout.sample = frameSample{scene: &layout.scene, assets: p.assets}
+			b := builder{view: p.view, props: props, sampling: &layout.sample}
+			layout.scene.Layout(b.node(d.tree.Root, "drawing"), size)
+			p.layouts[d] = layout
+		}
+		layout.sample.elapsed, layout.sample.interval, layout.sample.next = elapsed, interval, 0
+		layout.scene.Paint(list, ui.Point{X: bounds.X, Y: bounds.Y})
+		if layout.sample.next > 0 {
+			list.TrackAnimationDamage()
+		}
+		return layout.sample.next
+	}
+	b := builder{view: p.view, props: props, sampling: &sample}
+	root := b.node(d.tree.Root, "drawing")
+	widget.PaintStateless(nil, root, list, bounds)
+	if sample.next > 0 {
+		list.TrackAnimationDamage()
+	}
+	return sample.next
+}

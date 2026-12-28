@@ -173,8 +173,9 @@ func LauncherToolbarView(props LauncherToolbarProps) woxwidget.Widget {
 	if props.MenuVisible && rightWidth > 0 {
 		actions = woxwidget.Keyed{Key: LauncherToolbarActionsKey, Child: actions}
 	}
+	occupied := woxwidget.Insets{Left: props.Padding.Left + leftWidth, Right: props.Padding.Right + rightWidth}
 	body := woxwidget.Container{
-		Width: props.Width, Height: props.Height, Color: props.Theme.ToolbarBackground, Floating: true, Material: props.Theme.ToolbarMaterial, Surface: props.Theme.Surfaces.Get("Toolbar"),
+		Width: props.Width, Height: props.Height, Color: props.Theme.ToolbarBackground, Floating: true, Material: props.Theme.ToolbarMaterial, Surface: props.Theme.Surfaces.SurfaceWithFreeSpace("Toolbar", occupied),
 		Padding: woxwidget.Insets{Left: props.Padding.Left, Right: props.Padding.Right},
 		Child: woxwidget.Align{Height: props.Height, Vertical: 0.5, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{
 			woxwidget.Container{Width: leftWidth, Height: contentHeight, Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: scaledLauncherSize(8, props.DensityScale), Children: leftWidgets}},
@@ -187,9 +188,10 @@ func LauncherToolbarView(props LauncherToolbarProps) woxwidget.Widget {
 	var surface woxwidget.Widget = body
 	if radius := min(max(0, props.Theme.AppContentBorderRadius), min(props.Width/2, props.Height)); radius > 0 {
 		// Keep both material and texture on the rounded layer; a texture on body would cover the bottom corners.
-		body.Color, body.Floating, body.Surface = woxui.Color{}, false, nil
+		back, front := woxcomponent.RoundedToolbarLayers(body.Surface, props.Width, props.Height, radius)
+		body.Color, body.Floating, body.Surface = woxui.Color{}, false, front
 		surface = woxwidget.Clip{Width: props.Width, Height: props.Height, Child: woxwidget.Stack{Width: props.Width, Height: props.Height, Children: []woxwidget.StackChild{
-			{Top: -radius, Child: woxwidget.Container{Width: props.Width, Height: props.Height + radius, Radius: radius, Color: props.Theme.ToolbarBackground, Floating: true, Material: props.Theme.ToolbarMaterial, Surface: props.Theme.Surfaces.Get("Toolbar")}},
+			{Top: -radius, Child: woxwidget.Container{Width: props.Width, Height: props.Height + radius, Radius: radius, Color: props.Theme.ToolbarBackground, Floating: true, Material: props.Theme.ToolbarMaterial, Surface: back}},
 			{Child: body},
 		}}}
 	}

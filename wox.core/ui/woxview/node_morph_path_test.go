@@ -165,6 +165,38 @@ func TestMorphPathResolvesThemeAndDPI(t *testing.T) {
 	}
 }
 
+// One outline at two aspect ratios needs independent textures. Repainting
+// either orientation must reuse its allocation within the decoration budget.
+func TestMorphPathRectangularRasters(t *testing.T) {
+	budget := &widget.ImageBudget{Limit: 2 * 400 * 32 * 4}
+	p := NewDecorationPainter(nil, budget)
+	defer p.Close()
+	for _, dims := range [][2]int{{200, 12}, {12, 200}, {200, 12}} {
+		w, h := dims[0], dims[1]
+		doc := strings.Replace(morphDocument(1), `"width":100,"height":100`, fmt.Sprintf(`"width":%d,"height":%d`, w, h), 1)
+		tree, err := ParseDecoration([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := &ui.DisplayList{}
+		p.Paint(tree, BuildProps{}, list, ui.Rect{Width: float32(w), Height: float32(h)}, 0, time.Second, 1)
+		renderer, err := ui.NewSoftwareRenderer(w, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		frame := renderer.RGBA()
+		if frame.RGBAAt(w/2, h-2).R < 240 || frame.RGBAAt(w-1, h/2).A != 0 {
+			t.Fatalf("distorted outline at %d x %d", w, h)
+		}
+	}
+	if len(p.view.images.entries) != 2 || budget.Used() != budget.Limit {
+		t.Fatalf("raster cache has %d entries using %d bytes", len(p.view.images.entries), budget.Used())
+	}
+}
+
 // TestMorphPathCurvedNeck exercises a non-convex, continuously narrowing outline.
 func TestMorphPathCurvedNeck(t *testing.T) {
 	path := func(top, bottom float64) string {

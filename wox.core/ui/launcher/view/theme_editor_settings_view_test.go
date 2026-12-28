@@ -543,3 +543,26 @@ func TestThemeEditorValueColumnsAtEachDensity(t *testing.T) {
 		host.Dispose()
 	}
 }
+
+// The editor must construct the preview body after the demo installs its
+// playback callbacks, even when the source set contains no static images.
+func TestThemeEditorPreviewUsesBoundLayers(t *testing.T) {
+	var back, front int
+	source := &woxcomponent.ThemeSurfaceSet{}
+	source.Preview = func(p woxcomponent.LauncherDemoProps) woxwidget.Clip {
+		p.Theme.Surfaces = &woxcomponent.ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{
+			"Preview": {Underlay: func(_ *woxui.DisplayList, _ woxui.Rect, _ float32) { back++ }, Overlay: func(_ *woxui.DisplayList, _ woxui.Rect, _ float32) { front++ }},
+		}}
+		return woxcomponent.LauncherDemoWindow(p)
+	}
+	props := ThemeEditorSettingsProps{ActiveGroup: 3, DraftTheme: woxcomponent.Theme{Surfaces: source}, PreviewQuery: "sample"}
+	host := woxwidget.NewHost(func(frame woxui.FrameInfo) woxwidget.Widget {
+		return themeEditorPreviewWindow(props, frame.Size.Width, frame.Size.Height)
+	})
+	host.AttachServices(settingsWindowHostServices{})
+	defer host.Dispose()
+	host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: 750, Height: 460}, Scale: 1.25})
+	if back != 1 || front != 1 {
+		t.Fatalf("preview layers painted %d/%d times", back, front)
+	}
+}

@@ -11,6 +11,7 @@ import "C"
 import (
 	"fmt"
 	"runtime"
+	"time"
 	"unsafe"
 )
 
@@ -50,6 +51,25 @@ func (r *linuxOffscreenTarget) storageBytes() (cache, frame int64) {
 	var stats C.WoxRendererResourceStats
 	C.wox_linux_window_take_frame_resource_stats(r.native, &stats)
 	return int64(stats.resident_bytes), int64(C.wox_linux_test_frame_bytes(r.native))
+}
+
+// Stage fresh samples once, then read multiple independent compositor frames.
+func (r *linuxOffscreenTarget) sampleSprites(d *DisplayList, elapsed time.Duration) ([]byte, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if d != nil {
+		for index, group := range []*movingSprites{d.backSprites, d.frontSprites} {
+			segment, pixels, items := nativeSpriteBatch(group)
+			if C.wox_linux_window_move_sprites(r.native, C.int32_t(index), segment, pixels, items) != 0 {
+				return nil, fmt.Errorf("upload plane %d", index)
+			}
+		}
+	}
+	pixels := make([]byte, r.width*r.height*4)
+	if C.wox_linux_test_composite_sprites(r.native, C.int64_t(elapsed.Microseconds()), (*C.uint8_t)(unsafe.Pointer(&pixels[0])), C.size_t(len(pixels))) != 0 {
+		return nil, fmt.Errorf("sample sprite scene")
+	}
+	return pixels, nil
 }
 
 // render reuses the production frame setup and encoder, including failure cleanup.

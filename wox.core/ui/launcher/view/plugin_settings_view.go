@@ -13,7 +13,7 @@ type PluginSettingsPageProps struct {
 	Height      float32
 	List        PluginListProps
 	Detail      PluginDetailProps
-	FilterPanel *PluginFilterPanelProps
+	FilterPanel *CatalogFilterPanelProps
 	Theme       woxcomponent.ControlTheme
 }
 
@@ -23,33 +23,7 @@ func PluginSettingsPage(props PluginSettingsPageProps) woxwidget.Widget {
 	list := woxwidget.Container{Width: props.List.Width, Height: innerHeight, Child: PluginList(props.List)}
 	detail := woxwidget.Container{Width: props.Detail.Width, Height: innerHeight, Child: PluginDetail(props.Detail)}
 	content := woxwidget.Container{Width: props.Width, Height: props.Height, Padding: woxwidget.UniformInsets(woxcomponent.SettingsCatalogInset), Child: settingsCatalogSplit(list, detail, innerHeight, props.Theme)}
-	if props.FilterPanel == nil {
-		return content
-	}
-	children := []woxwidget.StackChild{{Child: content}}
-	// The filter button is the trailing 30px action plus the 4px search inset.
-	// Keep the historical 360px floor so a wider measured panel can clip instead of jumping.
-	panelLeft, panelWidth := pluginCatalogPopoverFrame(props.Width, props.List.Width, 34, props.FilterPanel.Width, 360)
-	panelProps := *props.FilterPanel
-	panelProps.Width = panelWidth
-	children = append(children,
-		woxwidget.StackChild{Child: woxwidget.Gesture{ID: "plugin-filter-dismiss", OnTap: props.FilterPanel.OnDismiss, Child: woxwidget.Container{Width: props.Width, Height: props.Height}}},
-		woxwidget.StackChild{Left: panelLeft, Top: woxcomponent.SettingsCatalogInset + woxcomponent.SettingsSearchHeight + 4, Child: PluginFilterPanel(panelProps)},
-	)
-	return woxwidget.Stack{Width: props.Width, Height: props.Height, Children: children}
-}
-
-// pluginCatalogPopoverFrame anchors a catalog popover to a trailing search action, 4px below the 40px field.
-// anchorFromRight is the action's left edge measured from the list's right edge. The panel shifts left when
-// the fitted width falls below minimumWidth.
-func pluginCatalogPopoverFrame(pageWidth, listWidth, anchorFromRight, requestedWidth, minimumWidth float32) (left, width float32) {
-	left = woxcomponent.SettingsCatalogInset + max(float32(0), listWidth-anchorFromRight)
-	width = min(requestedWidth, max(float32(0), pageWidth-left-12))
-	if width < minimumWidth {
-		width = min(requestedWidth, max(float32(0), pageWidth-24))
-		left = min(max(float32(12), left), max(float32(12), pageWidth-width-12))
-	}
-	return left, width
+	return catalogFilterOverlay(content, "plugin-filter", props.Width, props.Height, props.List.Width, woxcomponent.SettingsCatalogInset, props.FilterPanel)
 }
 
 // PluginListItem contains one rendered plugin catalog entry.
@@ -183,9 +157,6 @@ func PluginList(props PluginListProps) woxwidget.Widget {
 
 const pluginListRowHeight = woxcomponent.SettingsCatalogRowHeight
 
-// pluginListSectionTrail is the space under a catalog group title before its first plugin.
-const pluginListSectionTrail = float32(12)
-
 // PluginListIconSize is the logical edge of the icon drawn in a catalog row.
 const PluginListIconSize = 32
 
@@ -220,11 +191,7 @@ func pluginListEntryExtent(entries []PluginListEntry, index int) float32 {
 	if index < 0 || index >= len(entries) || entries[index].Header == "" {
 		return pluginListRowHeight
 	}
-	height := woxcomponent.SettingsNavGroupHeight + pluginListSectionTrail
-	if pluginListSectionHasLead(entries, index) {
-		height += woxcomponent.SettingsNavGroupLead
-	}
-	return height
+	return catalogSectionHeight(pluginListSectionHasLead(entries, index))
 }
 
 // pluginListSelectedRange accounts for mixed header and row heights when revealing the selection.
@@ -247,33 +214,16 @@ func pluginListEntry(entry PluginListEntry, lead bool, props PluginListProps) wo
 	return pluginListRow(entry.Item, props, pluginListRowHeight)
 }
 
-// pluginListSectionHeader uses the compact Settings rail group chrome, not the wide page divider.
+// Store sections reserve a mark even before the image is decoded.
 func pluginListSectionHeader(entry PluginListEntry, lead bool, props PluginListProps) woxwidget.Widget {
-	label, size := woxcomponent.SettingsChromeLabel(entry.Header)
-	text := woxwidget.Text{
-		Value: label, Style: woxui.TextStyle{Size: size, Weight: woxui.FontWeightSemibold}, Color: props.Theme.TextSecondary,
-	}
-	var content woxwidget.Widget = text
+	var mark woxwidget.Widget
 	if entry.HasHeaderIcon {
-		var mark woxwidget.Widget = woxwidget.Container{Width: PluginListSectionIconSize, Height: PluginListSectionIconSize}
+		mark = woxwidget.Container{Width: PluginListSectionIconSize, Height: PluginListSectionIconSize}
 		if entry.HeaderIcon != nil {
 			mark = woxwidget.Image{Source: entry.HeaderIcon, Width: PluginListSectionIconSize, Height: PluginListSectionIconSize, Fit: woxwidget.ImageFitContain}
 		}
-		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{mark, text}}
 	}
-	row := woxwidget.Container{
-		Width: props.Width, Height: woxcomponent.SettingsNavGroupHeight, Padding: woxwidget.Insets{Left: 6, Right: 6},
-		Child: woxwidget.Align{Height: woxcomponent.SettingsNavGroupHeight, Vertical: 0.5, Child: content},
-	}
-	padding := woxwidget.Insets{Bottom: pluginListSectionTrail}
-	if lead {
-		padding.Top = woxcomponent.SettingsNavGroupLead
-	}
-	row = woxwidget.Container{Width: props.Width, Padding: padding, Child: row}
-	return woxwidget.Semantics{
-		Key: pluginListEntryKey(entry), AutomationID: string(pluginListEntryKey(entry)),
-		Role: woxui.AccessibilityRoleGroup, Label: entry.Header, Child: row,
-	}
+	return catalogSectionHeader(pluginListEntryKey(entry), entry.Header, props.Width, lead, mark, props.Theme)
 }
 
 // pluginListRowTextColors keeps disabled names on secondary text so the inactive
@@ -354,69 +304,6 @@ func pluginListRow(item PluginListItem, props PluginListProps, rowHeight float32
 		ID: "plugin-list-" + item.ID, Label: item.Name, Width: props.Width, Height: rowHeight,
 		Background: &background, BorderColor: border, BorderWidth: 1, Selected: item.Selected, OnTap: item.OnSelect, Theme: props.Theme,
 	}, icon, titleColor, metadata, badge, indicators)
-}
-
-// PluginFilterField describes one exclusive catalog filter dropdown.
-type PluginFilterField struct {
-	ID    string
-	Label string
-	Value string
-}
-
-// PluginFilterPanelProps contains the anchored advanced-filter surface.
-type PluginFilterPanelProps struct {
-	Width        float32
-	LabelWidth   float32
-	Fields       []PluginFilterField
-	ResetLabel   string
-	ResetEnabled bool
-	Theme        woxcomponent.ControlTheme
-	OnOpen       func(string, woxui.Rect)
-	OnReset      func()
-	OnDismiss    func()
-}
-
-// PluginFilterPanel builds the catalog filter popover above the split view.
-func PluginFilterPanel(props PluginFilterPanelProps) woxwidget.Widget {
-	const rowGap = float32(12)
-	const horizontalPadding = float32(16)
-	rowHeight := woxcomponent.SettingsControlHeight
-	innerWidth := max(float32(0), props.Width-horizontalPadding*2)
-	labelWidth := min(max(float32(50), props.LabelWidth), innerWidth-woxcomponent.SettingsChoiceControlWidth-12)
-	controlWidth := max(float32(120), innerWidth-labelWidth-12)
-	rows := make([]woxwidget.Widget, 0, len(props.Fields))
-	for _, field := range props.Fields {
-		rows = append(rows, pluginFilterSelectRow(field, labelWidth, controlWidth, rowHeight, props))
-	}
-	if props.ResetLabel != "" || props.OnReset != nil {
-		rows = append(rows, woxwidget.Align{Width: innerWidth, Height: rowHeight, Horizontal: 1, Vertical: 0.5, Child: woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "plugin-filter-reset", Label: props.ResetLabel, Disabled: !props.ResetEnabled, Variant: woxcomponent.ButtonSecondary,
-			OnTap: props.OnReset, Theme: props.Theme,
-		})})
-	}
-	height := horizontalPadding*2 + float32(len(rows))*rowHeight + float32(max(0, len(rows)-1))*rowGap
-	return woxwidget.FocusScope{Key: "plugin-filter-panel", Modal: true, Child: woxwidget.Container{
-		Width: props.Width, Height: height, Radius: 8, Floating: true, Color: props.Theme.Surface, BorderColor: props.Theme.Border, BorderWidth: 1,
-		Padding: woxwidget.UniformInsets(horizontalPadding), Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: rowGap, Children: rows},
-	}}
-}
-
-func pluginFilterSelectRow(field PluginFilterField, labelWidth, controlWidth, height float32, props PluginFilterPanelProps) woxwidget.Widget {
-	id := field.ID
-	onOpen := func(anchor woxui.Rect) {
-		if props.OnOpen != nil {
-			props.OnOpen(id, anchor)
-		}
-	}
-	return woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{
-		woxwidget.Container{Width: labelWidth, Height: height, Child: woxwidget.Align{Height: height, Vertical: 0.5, Child: woxwidget.Text{
-			Value: field.Label, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsLabelFontSize)}, Color: props.Theme.Text,
-		}}},
-		woxwidget.Keyed{Key: SettingChoiceAnchorKey("plugin-filter-" + field.ID), Child: woxcomponent.WoxDropdown(woxcomponent.DropdownProps{
-			ID: "plugin-filter-" + field.ID, Label: field.Label, Value: field.Value, Width: controlWidth, Height: height,
-			Foreground: props.Theme.Text, Secondary: props.Theme.TextSecondary, Theme: props.Theme, OnTapBounds: onOpen,
-		})},
-	}}
 }
 
 // PluginAction describes one plugin management or metadata action.

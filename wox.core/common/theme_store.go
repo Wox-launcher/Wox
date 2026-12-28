@@ -29,6 +29,7 @@ type StoreThemeManifest struct {
 	MinWoxVersion  string
 	Description    string
 	ImageTheme     bool
+	WoxViewTheme   bool
 	Website        string
 	DownloadUrl    string
 	ScreenshotUrls []string

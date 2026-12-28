@@ -6,7 +6,6 @@ import (
 	"unicode/utf8"
 	"wox/common"
 	launcherview "wox/ui/launcher/view"
-	woxwidget "wox/ui/widget"
 )
 
 // Separate argument hints without treating spaces inside a label as boundaries.
@@ -33,15 +32,9 @@ func queryHintSuggestionsLabel(suggestions []string, shortestFirst bool, width f
 	return ""
 }
 
-// queryHintView decorates the ordinary editor without introducing separate
-// hit targets, padding, or text layout. Selection and IME retain one coordinate space.
-func (a *App) queryHintView(snapshot viewSnapshot, width, height, lineHeight float32) woxwidget.Widget {
-	snapshot.completionHint = nil
-	props := a.queryViewProps(snapshot, width, height, lineHeight)
-	measure := func(text string) float32 {
-		metrics, _ := a.window.MeasureText(text, props.Style)
-		return metrics.Size.Width
-	}
+// withQueryHints shares the measured spans with both the editor and its
+// surrounding decoration so placeholder chips and Tab hints stay unobscured.
+func (a *App) withQueryHints(snapshot viewSnapshot, props launcherview.LauncherQueryProps, measure func(string) float32) launcherview.LauncherQueryProps {
 	valueSlots := 0
 	for _, element := range snapshot.hint.Elements {
 		if element.Kind == common.QueryElementArgument || element.Kind == common.QueryElementBlock {
@@ -154,7 +147,7 @@ func (a *App) queryHintView(snapshot viewSnapshot, width, height, lineHeight flo
 	} else {
 		a.applyQueryTabHint(&props, snapshot, measure)
 	}
-	return launcherview.LauncherQueryBoundary(props)
+	return props
 }
 
 // applyQueryTabHint attaches one keycap after the next successful Tab target.

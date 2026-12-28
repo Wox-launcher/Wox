@@ -713,7 +713,7 @@ func fromCoreTheme(theme common.Theme) themeData {
 		ErrorColor:                                 theme.ErrorColor,
 		WarningColor:                               theme.WarningColor,
 		WarningTextColor:                           theme.WarningTextColor,
-		Surfaces:                                   woxcomponent.LoadThemeSurfaces(theme.Surfaces, theme.AssetFiles),
+		Surfaces:                                   loadThemeSurfaces(theme.Surfaces, theme.AssetFiles),
 		ActionContainerDividerColor:                colors["ActionContainerDividerColor"],
 		PreviewBackgroundColor:                     colors["PreviewBackgroundColor"],
 		PreviewBorderColor:                         colors["PreviewBorderColor"],

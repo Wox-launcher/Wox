@@ -651,33 +651,6 @@ func mergeWidgetI18n(existing, incoming map[string]map[string]string, widgets []
 	return merged, changed
 }
 
-func getLatestGistVersion(downloadUrl string) (string, error) {
-	if downloadUrl == "" {
-		return "", fmt.Errorf("downloadUrl is empty")
-	}
-
-	// Fetch the latest gist content
-	result, err := req.Get(downloadUrl)
-	if err != nil {
-		return "", err
-	}
-
-	content := result.String()
-	// Only read the first 20 lines and match "Version": "x.y.z"
-	lines := strings.Split(content, "\n")
-	if len(lines) > 20 {
-		lines = lines[:20]
-	}
-	head := strings.Join(lines, "\n")
-
-	groups := findRegexGroups(`(?m)"Version"\s*:\s*"(?P<version>\d+\.\d+\.\d+)"`, head)
-	if len(groups) > 0 {
-		return strings.TrimSpace(groups[0]["version"]), nil
-	}
-
-	return "", fmt.Errorf("can not find Version in gist content head")
-}
-
 func getLatestReleaseVersion(website string) (string, error) {
 	latestReleaseUrl := fmt.Sprintf("%s/releases/latest", website)
 	req.SetRedirectPolicy(req.MaxRedirectPolicy(3))

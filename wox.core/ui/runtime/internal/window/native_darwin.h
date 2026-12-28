@@ -4,9 +4,12 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "moving_sprites.h"
+#include "layer_scene_darwin.h"
 #include "native_renderer_stats.h"
 
 typedef struct WoxDarwinWindow WoxDarwinWindow;
+void wox_darwin_window_set_layers(WoxDarwinWindow *window, void *batch);
 int32_t wox_darwin_webview_evaluate(WoxDarwinWindow *target, const char *script, uint64_t callback);
 
 enum {
@@ -79,18 +82,27 @@ void *wox_darwin_autorelease_pool_push(void);
 void wox_darwin_autorelease_pool_pop(void *pool);
 
 int32_t wox_darwin_test_create_target(int32_t width, int32_t height, WoxDarwinWindow **window);
-int32_t wox_darwin_test_begin_frame(WoxDarwinWindow *window, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
+enum { WOX_DARWIN_MAX_REGIONS = 16 };
+typedef struct { float x, y, width, height; } WoxDarwinRegion;
+typedef struct {
+  int32_t count;
+  WoxDarwinRegion rects[WOX_DARWIN_MAX_REGIONS];
+} WoxDarwinRegions;
+
+int32_t wox_darwin_test_begin_frame(WoxDarwinWindow *window, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha, WoxDarwinRegions *regions, const WoxDarwinRegions *missed);
 int32_t wox_darwin_test_end_frame(WoxDarwinWindow *window, uint8_t *pixels, size_t length);
 void wox_darwin_test_destroy_target(WoxDarwinWindow *window);
-int32_t wox_darwin_window_begin_frame(WoxDarwinWindow *window, uint64_t frame_id, float logical_width, float logical_height, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
+int32_t wox_darwin_window_begin_frame(WoxDarwinWindow *window, uint64_t frame_id, float logical_width, float logical_height, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha, WoxDarwinRegions *regions);
 int32_t wox_darwin_window_begin_embedded_surface_overlay(WoxDarwinWindow *window);
 int32_t wox_darwin_window_trim_render_surfaces(WoxDarwinWindow *window, int32_t max_surfaces);
+int32_t wox_darwin_window_clear_rect(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_fill_rounded_rect(WoxDarwinWindow *window, float x, float y, float width, float height, float radius, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_darwin_window_fill_convex_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_darwin_window_fill_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_darwin_window_stroke_rounded_rect(WoxDarwinWindow *window, float x, float y, float width, float height, float radius, float stroke_width, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_darwin_window_floating_material(WoxDarwinWindow *window, float x, float y, float width, float height, float radius, float blur_sigma, float blur_margin, float brightness, float saturation, uint8_t tint_red, uint8_t tint_green, uint8_t tint_blue, uint8_t tint_alpha, uint8_t edge_red, uint8_t edge_green, uint8_t edge_blue, uint8_t edge_alpha);
 int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, const char *font_family, float x, float y, float width, float height, float font_size, uint8_t font_weight, uint8_t italic, uint8_t center_ink, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
+void wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uint64_t image_id, const uint8_t *pixels, int32_t width, int32_t height, const WoxAtlasSprite *items, int32_t count, float radius, float inset, float dx, float dy, double age, double duration, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height);
 int32_t wox_darwin_window_set_clip_rect(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_set_clip_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count);

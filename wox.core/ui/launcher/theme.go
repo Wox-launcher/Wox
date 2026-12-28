@@ -553,6 +553,7 @@ func (a *App) applyTheme(theme themeData) {
 	isDark := palette.isDark()
 	woxui.SetDefaultAppearance(isDark)
 	a.appearance.palette = palette
+	a.resetThemeMotion(false)
 	settingsView := a.settingsWindow.view
 	onboardingView := a.onboarding.view
 	if a.window != nil {

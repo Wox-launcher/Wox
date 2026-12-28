@@ -34,6 +34,7 @@ type themeSettingsTheme struct {
 	ScreenshotURLs []string `json:"ScreenshotUrls"`
 	HasSwatch      bool
 	ImageTheme     bool
+	WoxViewTheme   bool
 	previewTheme   themeData
 }
 
@@ -47,6 +48,7 @@ type themePickerCatalog struct {
 	source          *themeSettingsTheme
 	count, selected int
 	active, query   string
+	filters         themeFilterState
 	items, choices  []launcherview.ThemeCatalogItem
 	detail          *launcherview.ThemeCatalogItem
 }
@@ -57,7 +59,7 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 	query := strings.ToLower(strings.TrimSpace(tab.ThemeSearch.Text))
 	editing := tab.ThemesMode == "installed" && tab.AutoEditor != nil && len(tab.Themes) > 0
 	if cached := c.pickerCatalog; editing && cached != nil && cached.source == &tab.Themes[0] &&
-		cached.count == len(tab.Themes) && cached.selected == tab.ThemeSelected && cached.active == snapshot.general.Data.ThemeID && cached.query == query {
+		cached.count == len(tab.Themes) && cached.selected == tab.ThemeSelected && cached.active == snapshot.general.Data.ThemeID && cached.query == query && cached.filters == tab.ThemeFilters {
 		return cached.items, cached.choices, cached.detail
 	}
 	c.pickerCatalog = nil
@@ -69,9 +71,9 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 	var detail *launcherview.ThemeCatalogItem
 	for i := range tab.Themes {
 		theme := &tab.Themes[i]
-		match := query == "" || strings.Contains(strings.ToLower(theme.Name), query)
+		match := tab.ThemeFilters.matches(theme, query)
 		eligible := editing && !theme.IsAuto
-		if !match && !eligible && i != tab.ThemeSelected {
+		if !match && !eligible {
 			continue
 		}
 		item := themeCatalogItem(*theme, i, snapshot)
@@ -81,7 +83,7 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 		if eligible {
 			choices = append(choices, item)
 		}
-		if i == tab.ThemeSelected {
+		if match && i == tab.ThemeSelected {
 			selected := item
 			detail = &selected
 			if tab.ThemesMode == "store" {
@@ -92,10 +94,19 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 	if editing {
 		c.pickerCatalog = &themePickerCatalog{
 			source: &tab.Themes[0], count: len(tab.Themes), selected: tab.ThemeSelected, active: snapshot.general.Data.ThemeID, query: query,
-			items: items, choices: choices, detail: detail,
+			filters: tab.ThemeFilters, items: items, choices: choices, detail: detail,
 		}
 	}
 	return items, choices, detail
+}
+
+// Count matching themes only, excluding group headings.
+func (c *themeSettingsController) themeSearchPlaceholder(count int) string {
+	key := "i18n:ui_setting_theme_search_placeholder"
+	if count == 1 {
+		key = "i18n:ui_setting_theme_search_placeholder_one"
+	}
+	return fmt.Sprintf(c.language.translate(key), count)
 }
 
 // themeCatalogProps maps the current theme snapshot into the catalog view model.
@@ -109,14 +120,24 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 	props := launcherview.ThemeSettingsProps{
 		Width: width, Height: height, Theme: snapshot.palette, Mode: themeSnap.ThemesMode,
 		Error: themeSnap.ThemesError, Operation: themeSnap.ThemeOperation, UninstallArmed: themeSnap.ThemeUninstallArmed, Items: items, Detail: detail,
-		Search: themeSnap.ThemeSearch, SearchFocused: themeSnap.ThemeSearchFocused, SearchPlaceholder: fmt.Sprintf(c.language.translate("i18n:ui_setting_theme_search_placeholder"), len(items)),
+		Search: themeSnap.ThemeSearch, SearchFocused: themeSnap.ThemeSearchFocused, SearchPlaceholder: c.themeSearchPlaceholder(len(items)),
 		LocateLabel: c.language.translate("i18n:ui_setting_theme_locate_current"),
 		EmptyLabel:  c.language.translate("i18n:ui_setting_theme_empty_data"), WebsiteLabel: c.language.translate("i18n:ui_setting_theme_website"), InstallLabel: c.language.translate("i18n:ui_setting_theme_install"),
 		ApplyLabel: c.language.translate("i18n:ui_setting_theme_apply"), AppliedLabel: c.language.translate("i18n:ui_setting_theme_applied"), UninstallLabel: c.language.translate("i18n:ui_setting_theme_uninstall"), UpdateLabel: c.language.translate("i18n:ui_update"),
 		PreviewLabel: c.language.translate("i18n:ui_setting_theme_preview"), DescriptionLabel: c.language.translate("i18n:ui_setting_theme_description"), SystemLabel: c.language.translate("i18n:ui_setting_theme_system_tooltip"),
+		SystemSection:         c.language.translate("i18n:ui_setting_theme_section_system"),
+		ThirdPartySection:     c.language.translate("i18n:ui_setting_theme_section_third_party"),
+		FilterIcon:            c.imageForTint(settingControlIconSource("filter"), &snapshot.palette.TextSecondary, physicalImageSize(16, imageScale)),
+		FilterLabel:           c.language.translate("i18n:ui_filter_placeholder"),
+		FilterActive:          themeSnap.ThemeFilters != (themeFilterState{}),
+		FilterPanel:           c.themeFilterPanelProps(snapshot),
+		OnFilter:              c.openThemeFilterPanel,
 		ImageThemeIcon:        c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeImage)), physicalImageSize(16, imageScale), snapshot.palette.Background),
+		WoxViewThemeIcon:      c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeWoxView)), physicalImageSize(16, imageScale), snapshot.palette.Background),
+		WoxViewThemeLabel:     c.language.translate("i18n:ui_setting_theme_woxview_tooltip"),
 		ConfirmUninstallLabel: c.language.translate("i18n:ui_setting_theme_confirm_uninstall"),
 		ImageMemoryLabel:      c.language.translate("i18n:ui_setting_theme_image_memory"),
+		MemoryHint:            c.language.translate("i18n:ui_setting_theme_memory_hint"),
 		PreviewTitle:          c.language.translate("i18n:ui_theme_preview_title"),
 		PreviewOpenLabel:      c.language.translate("i18n:ui_theme_preview_open"),
 		PreviewMoreLabel:      c.language.translate("i18n:toolbar_more_actions"), ActiveDetailTab: themeSnap.ThemeDetailTab, Window: c.settings.settingsNativeWindow(),
@@ -148,7 +169,7 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		}
 	}
 	if editor := themeSnap.AutoEditor; editor != nil {
-		props.PickerSearchHint = fmt.Sprintf(c.language.translate("i18n:ui_setting_theme_search_placeholder"), len(choices))
+		props.PickerSearchHint = c.themeSearchPlaceholder(len(choices))
 		props.PickerEmptyLabel = c.language.translate("i18n:ui_no_matches")
 		switch editor.PickerSlot {
 		case "light":
@@ -211,22 +232,6 @@ func (c *themeSettingsController) applyThemeCatalogEmptyState(props *launchervie
 	props.EmptyDescription = c.language.translate("i18n:ui_setting_theme_empty_subtitle")
 }
 
-type filteredTheme struct {
-	index int
-	theme themeSettingsTheme
-}
-
-func filterThemes(themes []themeSettingsTheme, query string) []filteredTheme {
-	query = strings.ToLower(strings.TrimSpace(query))
-	filtered := make([]filteredTheme, 0, len(themes))
-	for index, theme := range themes {
-		if query == "" || strings.Contains(strings.ToLower(theme.Name), query) {
-			filtered = append(filtered, filteredTheme{index: index, theme: theme})
-		}
-	}
-	return filtered
-}
-
 // themeCatalogItem resolves controller state into one immutable view item.
 func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settingsSnapshot) launcherview.ThemeCatalogItem {
 	previewTheme := paletteForTheme(theme.previewTheme).componentTheme()
@@ -239,7 +244,7 @@ func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settin
 	return launcherview.ThemeCatalogItem{
 		SourceIndex: sourceIndex, ID: theme.ID, Name: theme.Name, Author: theme.Author, URL: theme.URL, Version: theme.Version, Description: theme.Description,
 		IsSystem: theme.IsSystem, IsInstalled: theme.IsInstalled, IsUpgradable: theme.IsUpgradable, IsAuto: theme.IsAuto,
-		HasSwatch: theme.HasSwatch, ImageTheme: theme.ImageTheme,
+		HasSwatch: theme.HasSwatch, ImageTheme: theme.ImageTheme, WoxViewTheme: theme.WoxViewTheme,
 		Active: theme.ID == snapshot.general.Data.ThemeID, Selected: sourceIndex == snapshot.theme.ThemeSelected,
 		PreviewTheme: previewTheme, LightPreviewTheme: lightTheme, DarkPreviewTheme: darkTheme,
 	}
@@ -454,8 +459,7 @@ func (c *themeSettingsController) openSelectedThemeWebsite() {
 }
 
 func (c *themeSettingsController) selectTheme(index int) {
-	themes := c.Themes()
-	if c.ThemeOperation() != "" || index < 0 || index >= len(themes) {
+	if c.ThemeOperation() != "" || index < 0 || index >= len(c.themes) {
 		return
 	}
 	c.autoEditor = nil
@@ -470,7 +474,7 @@ func (c *themeSettingsController) themeSearchQueryLocked() string {
 	if editor == nil {
 		return ""
 	}
-	return editor.State().Text
+	return strings.ToLower(strings.TrimSpace(editor.State().Text))
 }
 
 func (c *themeSettingsController) setThemeSearchFocused(focused bool) {
@@ -493,13 +497,26 @@ func (c *themeSettingsController) setThemeSearchValue(value string) error {
 	} else {
 		editor.SetText(value, false)
 	}
-	c.settings.invalidateSettingsWindow()
+	c.applyThemeFilters(c.themeFilters)
 	return nil
 }
 
+// Arrow keys stay within the filtered catalog even while search has focus.
 func (c *themeSettingsController) onThemeSearchKey(event woxui.KeyEvent) bool {
-	return event.Down && !event.Composing && event.Key == woxui.KeyEnter &&
-		c.settings.open && c.settings.tab == "theme" && c.ThemesMode() != "editor" && c.ThemeSearchFocused() && c.ThemeSearchEditor() != nil
+	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" || c.ThemesMode() == "editor" || !c.ThemeSearchFocused() || c.themeFilterOpen {
+		return false
+	}
+	switch event.Key {
+	case woxui.KeyArrowUp:
+		c.moveFilteredThemeSelection(-1)
+	case woxui.KeyArrowDown:
+		c.moveFilteredThemeSelection(1)
+	case woxui.KeyEnter:
+		return true
+	default:
+		return false
+	}
+	return true
 }
 
 func (c *themeSettingsController) onThemeSearchTextInput(_ woxui.TextInputEvent) bool {
@@ -511,19 +528,14 @@ func (c *themeSettingsController) locateCurrentTheme() {
 	if c.ThemesMode() != "installed" || c.generalSettings().Data().ThemeID == "" {
 		return
 	}
-	editor := c.ThemeSearchEditor()
-	if editor == nil {
-		c.SetThemeSearchEditor(woxui.NewTextEditor(""))
+	c.themeFilters = themeFilterState{}
+	c.themeUninstallArmed = ""
+	if c.themeSearchEditor == nil {
+		c.themeSearchEditor = woxui.NewTextEditor("")
 	} else {
-		editor.SetText("", false)
+		c.themeSearchEditor.SetText("", false)
 	}
-	themes := c.Themes()
-	for index, theme := range themes {
-		if theme.ID == c.generalSettings().Data().ThemeID {
-			c.SetThemeSelected(index)
-			break
-		}
-	}
+	c.SetThemeSelected(c.visibleThemeSelection(indexOfThemeID(c.themes, c.currentThemeID())))
 	c.settings.invalidateSettingsWindow()
 }
 
@@ -535,38 +547,38 @@ func (c *themeSettingsController) selectThemeDetailTab(tab string) {
 	c.settings.invalidateSettingsWindow()
 }
 
+// Walk the source order so section headings never become keyboard targets.
 func (c *themeSettingsController) moveFilteredThemeSelection(delta int) {
-	themes := c.Themes()
-	filtered := filterThemes(themes, c.themeSearchQueryLocked())
-	selected := c.ThemeSelected()
-	if len(filtered) == 0 {
-		return
+	query := c.themeSearchQueryLocked()
+	index := c.themeSelected
+	if index < 0 && delta < 0 {
+		index = 0
 	}
-	position := -1
-	for index, entry := range filtered {
-		if entry.index == selected {
-			position = index
-			break
+	for range c.themes {
+		index = (index + delta + len(c.themes)) % len(c.themes)
+		if c.themeFilters.matches(&c.themes[index], query) {
+			c.selectTheme(index)
+			return
 		}
 	}
-	if position < 0 {
-		position = 0
-	} else {
-		position = (position + delta + len(filtered)) % len(filtered)
-	}
-	c.selectTheme(filtered[position].index)
 }
 
-// onThemeSettingsKey gives catalog selection the same basic keyboard access as plugin settings.
+// The dropdown owns Escape first. While its parent panel is open no keys may activate a theme.
 func (c *themeSettingsController) onThemeSettingsKey(event woxui.KeyEvent) bool {
+	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" || c.ThemesMode() == "editor" {
+		return false
+	}
+	if c.themeFilterOpen {
+		if event.Key == woxui.KeyEscape {
+			c.closeThemeFilterPanel()
+		}
+		return true
+	}
 	if editor := c.AutoEditor(); editor != nil && editor.active {
 		return false
 	}
-	active := c.settings.open && c.settings.tab == "theme" && c.ThemesMode() != "editor" && !c.ThemeSearchFocused()
-	themes := c.Themes()
-	filtered := filterThemes(themes, c.themeSearchQueryLocked())
-	if !active || len(filtered) == 0 {
-		return false
+	if c.ThemeSearchFocused() {
+		return c.onThemeSearchKey(event)
 	}
 	switch event.Key {
 	case woxui.KeyArrowUp:
@@ -575,11 +587,10 @@ func (c *themeSettingsController) onThemeSettingsKey(event woxui.KeyEvent) bool 
 		c.moveFilteredThemeSelection(1)
 	case woxui.KeyEnter, woxui.KeySpace:
 		selected := c.ThemeSelected()
-		themes := c.Themes()
-		if selected < 0 || selected >= len(themes) {
-			return false
+		if selected < 0 || selected >= len(c.themes) || !c.themeFilters.matches(&c.themes[selected], c.themeSearchQueryLocked()) {
+			return true
 		}
-		theme := themes[selected]
+		theme := c.themes[selected]
 		current := c.currentThemeID()
 		if !theme.IsInstalled {
 			c.runThemeOperation("install")

@@ -78,6 +78,7 @@ type LauncherDemoPanelLabels struct {
 
 // LauncherDemoProps contains the complete simulated launcher state shared by previews.
 type LauncherDemoProps struct {
+	PreviewKey woxwidget.Key // Stable slot for multiple previews of the same theme.
 	// Geometry supplies resolved editor spacing; nil retains compact catalog/onboarding layout.
 	Geometry               *LauncherDemoGeometry
 	Width, Height          float32
@@ -101,6 +102,8 @@ type LauncherDemoProps struct {
 	Background             woxui.Color
 	ResultWidth            float32
 	Preview                woxwidget.Widget
+	// BuildPreview receives the bound playback surfaces and final pane size.
+	BuildPreview           func(Theme, float32, float32) woxwidget.Widget
 	PrimaryAction          string
 	Window                 *woxui.Window
 	QueryAccessory         woxwidget.Widget
@@ -133,6 +136,9 @@ func WoxLauncherDemo(props LauncherDemoProps) woxwidget.Widget {
 
 // LauncherDemoWindow exposes the rendered bounds for split previews that draw shared chrome.
 func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
+	if set := props.Theme.Surfaces; set != nil && set.Preview != nil {
+		return set.Preview(props)
+	}
 	opacity := min(max(float32(0), props.Opacity), float32(1))
 	alpha := demoAlpha(opacity)
 	background := props.Background
@@ -186,8 +192,9 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	if props.Geometry != nil {
 		compactHeight += resultInsets.Bottom + appInsets.Bottom
 	}
+	hasPreview := props.Preview != nil || props.BuildPreview != nil
 	if props.ShowToolbar || !props.ShowQuery {
-		if props.Preview == nil {
+		if !hasPreview {
 			renderHeight = min(renderHeight, compactHeight)
 		} else if props.FadeResults {
 			// Preview would otherwise pin the window to the full slot while the
@@ -198,7 +205,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		}
 	}
 	resultWidth := props.Width
-	if props.Preview != nil && props.ResultWidth > 0 {
+	if hasPreview && props.ResultWidth > 0 {
 		resultWidth = min(props.ResultWidth, props.Width-120)
 	}
 	windowHeight := renderHeight + outerHeight - contentBounds.Height
@@ -235,10 +242,6 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		if rowTop+rowHeight > props.Height-footerHeight {
 			break
 		}
-		// The panel owns the active highlight. Only soften the demo's local copy.
-		if showActionPanel && result.Selected {
-			result.Selected, result.Hovered = false, true
-		}
 		resultAlpha := alpha
 		if props.FadeResults {
 			resultAlpha = demoScaledAlpha(opacity*props.ResultsOpacity, 255)
@@ -254,14 +257,18 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 			Child: row,
 		})
 	}
-	if props.Preview != nil && (!props.FadeResults || props.ResultsOpacity > .01) {
+	if hasPreview && (!props.FadeResults || props.ResultsOpacity > .01) {
 		previewTop := resultTop + 4
 		// Live results keep AppPaddingBottom above the toolbar; the preview pane should too.
 		previewBottom := footerHeight + appInsets.Bottom
+		width, height := max(float32(0), props.Width-resultWidth-16), max(float32(0), renderHeight-previewBottom-previewTop)
+		if props.BuildPreview != nil {
+			props.Preview = props.BuildPreview(props.Theme, width, height)
+		}
 		children = append(children, woxwidget.StackChild{
 			Left: resultWidth + 2, Top: previewTop,
 			Child: woxwidget.Clip{
-				Width: max(float32(0), props.Width-resultWidth-16), Height: max(float32(0), renderHeight-previewBottom-previewTop),
+				Width: width, Height: height,
 				Child: props.Preview,
 			},
 		})
@@ -290,12 +297,24 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 			Child: demoActionPanel(props, panelWidth, panelHeight, demoAlpha(props.ActionProgress)),
 		})
 	}
+	surface, front := props.Theme.Surfaces.Get("App").SplitOverlay(windowWidth, windowHeight, windowRadius)
+	var panel woxwidget.StackChild
+	if front != nil && showActionPanel {
+		panel = children[len(children)-1]
+		children = children[:len(children)-1]
+	}
 	if props.Theme.Surfaces != nil || props.Theme.AppContentInset != 0 || props.Theme.AppContentBackground.A != 0 || props.Theme.AppContentBorderRadius != 0 || props.HighlightTarget == LauncherDemoHighlightContent {
 		inner := demoHighlight(woxwidget.Stack{Width: props.Width, Height: renderHeight, Children: children}, props.Width, renderHeight, props.Theme.AppContentBorderRadius, props.HighlightTarget == LauncherDemoHighlightContent, props.HighlightColor, props.HighlightCorners)
 		content := WoxLauncherContent(windowWidth, windowHeight, props.Theme, inner)
 		children = []woxwidget.StackChild{{Child: content}}
 	}
-	if surface := props.Theme.Surfaces.Get("App"); surface != nil {
+	if front != nil {
+		children = append(children, woxwidget.StackChild{Child: front})
+		if showActionPanel {
+			children = append(children, woxwidget.StackChild{Left: contentBounds.X, Top: contentBounds.Y, Child: woxwidget.Clip{Width: props.Width, Height: renderHeight, Child: woxwidget.Stack{Width: props.Width, Height: renderHeight, Children: []woxwidget.StackChild{panel}}}})
+		}
+	}
+	if surface != nil {
 		children = append([]woxwidget.StackChild{{Child: woxwidget.Container{Width: windowWidth, Height: windowHeight, Radius: windowRadius, Surface: surface}}}, children...)
 	}
 	children = append([]woxwidget.StackChild{{Child: underlay}, {Child: mica}}, children...)
@@ -360,13 +379,39 @@ func demoQuery(props LauncherDemoProps, height float32, alpha uint8) woxwidget.W
 	if props.QueryAccessory != nil {
 		children = append(children, props.QueryAccessory)
 	}
-	// Live query chrome uses 8px left / 6px right so glance sits on the same edge.
-	return woxwidget.Container{Height: height, Radius: demoQueryRadius(props.Theme), Color: demoColorOpacity(props.Theme.QueryBackground, props.Opacity), Surface: props.Theme.Surfaces.Get("QueryBox"), Padding: woxwidget.Insets{Left: 8, Right: 6}, Child: woxwidget.Flex{
-		Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children,
+	row := woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 12, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: children}
+	box := woxwidget.Container{Height: height, Radius: demoQueryRadius(props.Theme), Color: demoColorOpacity(props.Theme.QueryBackground, props.Opacity), Surface: props.Theme.Surfaces.Get("QueryBox"), Padding: woxwidget.Insets{Left: 8, Right: 6}, Child: row}
+	if props.Theme.Surfaces.gapLayers("QueryBox") == nil {
+		return box
+	}
+	// Preview text can include a selection, caret and placeholder. Measure
+	// their actual widgets without the Expanded wrapper that fills the row.
+	return woxwidget.TextLayoutBuilder{Build: func(size woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		occupied := box.Padding
+		if measurer == nil {
+			occupied.Left = size.Width
+		} else {
+			occupied.Left += woxwidget.MeasureStateless(measurer, query, size.Width).Width
+			if props.QueryAccessory != nil {
+				occupied.Right += row.Gap + woxwidget.MeasureStateless(measurer, props.QueryAccessory, size.Width).Width
+			}
+		}
+		local := box
+		local.Surface = props.Theme.Surfaces.SurfaceWithFreeSpace("QueryBox", occupied)
+		return local
 	}}
 }
 
 func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, height float32, alpha uint8) woxwidget.Widget {
+	var surface *woxwidget.ImageSurface
+	if result.Selected {
+		active := props.ActionProgress <= .01
+		surface = props.Theme.Surfaces.SelectedResult(active)
+		// Only soften the local copy while the panel owns the selection.
+		if !active {
+			result.Selected, result.Hovered = false, true
+		}
+	}
 	metrics := props.Theme.ResultTailMetrics(1)
 	padding := woxwidget.Insets{Left: 13, Right: 13, Top: 3, Bottom: 3}
 	if props.Geometry != nil {
@@ -443,11 +488,17 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 			if props.HighlightTarget == LauncherDemoHighlightIndicator {
 				contentWidget = woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{{Child: content}, {Left: indicator.Left, Top: indicator.Top, Child: CornerRadiusHighlight(min(width, indicator.Width), max(float32(0), height-indicator.Top-indicator.Bottom), indicator.Radius, props.HighlightColor)}}}
 			}
-			return demoHighlight(woxwidget.Stack{Width: width, Height: height, Children: []woxwidget.StackChild{{Child: ResultIndicatorBackground(width, height, row.Radius, background, indicator, props.Theme.Surfaces.Get("ResultItemActive"))}, {Child: contentWidget}}}, width, height, row.Radius, props.HighlightTarget == LauncherDemoHighlightSelectedBackground, props.HighlightColor, props.HighlightCorners)
+			base, front := surface.SplitOverlay(width, height, row.Radius)
+			layers := []woxwidget.StackChild{{Child: ResultIndicatorBackground(width, height, row.Radius, background, indicator, base)}, {Child: contentWidget}}
+			if front != nil {
+				layers = append(layers, woxwidget.StackChild{Child: front})
+			}
+			return demoHighlight(woxwidget.Stack{Width: width, Height: height, Children: layers}, width, height, row.Radius, props.HighlightTarget == LauncherDemoHighlightSelectedBackground, props.HighlightColor, props.HighlightCorners)
 		}
 		row.LeftBorderWidth = max(float32(0), props.Theme.SelectedBorderLeftWidth)
 		row.LeftBorderColor = demoColorOpacity(props.Theme.SelectedBorderLeftColor, float32(alpha)/255)
 	}
+	row.Surface = surface
 	return demoHighlight(row, width, height, demoResultRadius(props.Theme), props.HighlightTarget == LauncherDemoHighlightSelectedBackground && result.Selected || props.HighlightTarget == LauncherDemoHighlightResultHover && result.Hovered && !result.Selected, props.HighlightColor, props.HighlightCorners)
 }
 
@@ -502,7 +553,7 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 		modifier = "Cmd"
 	}
 	highlight := props.HighlightTarget == LauncherDemoHighlightHotkey
-	enter, _ := demoHotkey(props, HotkeyProps{
+	enter, enterWidth := demoHotkey(props, HotkeyProps{
 		Toolbar: true, Primary: true, Labels: []string{"Enter"}, Foreground: props.Theme.ToolbarText, Background: props.Theme.ToolbarBackground,
 	}, alpha, highlight || props.HighlightTarget == LauncherDemoHighlightToolbarPrimaryHotkey)
 	moreKeys := HotkeyProps{
@@ -515,7 +566,7 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 		moreKeys.Border = withAlpha(props.Accent, 200)
 		moreKeys.Background = withAlpha(props.Accent, 28)
 	}
-	shortcut, _ := demoHotkey(props, moreKeys, alpha, highlight)
+	shortcut, shortcutWidth := demoHotkey(props, moreKeys, alpha, highlight)
 	primaryColor := props.Theme.ToolbarText
 	if props.Theme.ToolbarPrimaryFontColor != nil {
 		primaryColor = *props.Theme.ToolbarPrimaryFontColor
@@ -543,14 +594,42 @@ func demoToolbar(props LauncherDemoProps, height, windowRadius float32, alpha ui
 	if props.TransparentToolbar {
 		return actions
 	}
+	if props.Theme.Surfaces.gapLayers("Toolbar") != nil {
+		// The demo has no status. Use the same labels, keycaps and four
+		// gaps as the right-aligned action row, including localized text.
+		return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+			occupied := padding
+			occupied.Right += enterWidth + shortcutWidth + 4*gap
+			for _, text := range []string{primary, more} {
+				if measurer == nil {
+					occupied.Right = props.Width
+					break
+				}
+				metrics, err := measurer.MeasureText(text, woxui.TextStyle{Size: scale(ToolbarFontSize)})
+				if err != nil {
+					occupied.Right = props.Width
+					break
+				}
+				occupied.Right += metrics.Size.Width
+			}
+			return demoToolbarSurface(props, height, windowRadius, actions, occupied)
+		}}
+	}
+	return demoToolbarSurface(props, height, windowRadius, actions, padding)
+}
+
+// demoToolbarSurface paints decoration in the visible footer coordinates.
+func demoToolbarSurface(props LauncherDemoProps, height, windowRadius float32, actions woxwidget.Container, occupied woxwidget.Insets) woxwidget.Widget {
 	// The demo has already composited the blurred wallpaper into the window.
 	// Sampling it again pushes even a near-clear toolbar toward its tint color.
 	// Keep explicit material settings and custom window chrome on the live path.
 	blendWithWindow := !props.Theme.AppWindowChrome && props.Theme.Background.A > 0 && props.Theme.Background.A < demoOpaqueAlpha &&
 		props.Theme.ToolbarBackground.A <= 255-demoOpaqueAlpha && props.Theme.ToolbarMaterial == nil
+	back, front := RoundedToolbarLayers(props.Theme.Surfaces.SurfaceWithFreeSpace("Toolbar", occupied), props.Width, height, windowRadius)
+	actions.Surface = front
 	fill := woxwidget.Container{
 		Width: props.Width, Height: height + windowRadius, Radius: windowRadius,
-		Color: demoColorOpacity(props.Theme.ToolbarBackground, props.Opacity), Surface: props.Theme.Surfaces.Get("Toolbar"),
+		Color: demoColorOpacity(props.Theme.ToolbarBackground, props.Opacity), Surface: back,
 		Floating: !blendWithWindow, Material: props.Theme.ToolbarMaterial,
 	}
 	toolbar := woxwidget.Container{Width: props.Width, Height: height, Child: woxwidget.Clip{

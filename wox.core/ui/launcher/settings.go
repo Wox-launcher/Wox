@@ -716,6 +716,9 @@ func (a *App) reloadSettingsSnapshot() (uint64, error) {
 				util.UpdateHTTPProxy(ctx, proxy)
 			}
 		}
+		if a.motion != nil && a.motion.reduced != woxui.PrefersReducedMotion() {
+			a.resetThemeMotion(false)
+		}
 		a.syncHolidayDecoration()
 		a.generalSettings.SetLanguages(languageChoices)
 		a.generalSettings.languagePicker.setCatalog(languages)
@@ -1125,8 +1128,7 @@ func (a *App) selectSettingTab(tab string) {
 			themeEditor.active = false
 		}
 		if tab != "theme" {
-			a.themeSettings.SetThemeSearchFocused(false)
-			a.themeSettings.SetAutoEditor(nil)
+			a.themeSettings.leaveThemePage()
 		}
 	}
 	if form := a.aiSettings.Form(); form != nil {

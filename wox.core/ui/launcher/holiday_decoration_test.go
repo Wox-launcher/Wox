@@ -61,6 +61,50 @@ func TestHolidayDecorationDescription(t *testing.T) {
 	if got := app.holidayDecorationDescription(december); got != "Seasonal decorations" {
 		t.Fatalf("image theme description = %q", got)
 	}
+	app.appearance.palette.Surfaces = rainMotion(t, true).source
+	if app.holidayDecorationsEnabled() || !app.generalSettings.Data().HolidayDecorations {
+		t.Fatal("a static WoxView theme must suppress holidays without changing preferences")
+	}
+	app.appearance.palette.Surfaces = nil
+	if !app.holidayDecorationsEnabled() {
+		t.Fatal("holiday preference was not restored")
+	}
+}
+
+// Only the live theme accessory can hand a primary press to the launcher.
+func TestThemeTopWindowDrag(t *testing.T) {
+	s := holidayDecorationWindow{active: true}
+	drags := 0
+	start := func() { drags++ }
+	if s.themeTopPointer(start) != nil {
+		t.Fatal("seasonal decorations must remain click-through")
+	}
+
+	s.motion = &themeMotion{}
+	pointer := s.themeTopPointer(start)
+	press := ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary}
+	for _, event := range []ui.PointerEvent{
+		{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary},
+		{Kind: ui.PointerDown, Button: ui.PointerButtonMiddle},
+		{Kind: ui.PointerMove}, {Kind: ui.PointerScroll},
+		{Kind: ui.PointerUp, Button: ui.PointerButtonPrimary},
+	} {
+		pointer(event)
+	}
+	if drags != 0 {
+		t.Fatalf("unexpected drags without a primary press: %d", drags)
+	}
+	pointer(press)
+	if drags != 1 {
+		t.Fatalf("primary press started %d drags, want 1", drags)
+	}
+	s.active = false
+	pointer(press)
+	s.active, s.motion = true, &themeMotion{}
+	pointer(press)
+	if drags != 1 {
+		t.Fatal("hidden or replaced decoration started a drag")
+	}
 }
 
 // TestHolidayDecorationDragPlacement keeps native motion and explicit positioning
@@ -469,5 +513,18 @@ func TestHolidayDecorationPrimaryLauncherOnly(t *testing.T) {
 	if app.decorationTimer != nil || app.decoration.active || app.decoration.definition != nil {
 		t.Fatalf("secondary launcher must not activate holiday decorations, got timer=%v active=%v def=%v",
 			app.decorationTimer != nil, app.decoration.active, app.decoration.definition)
+	}
+}
+
+// Clipping a theme accessory must never shift its waterline below the owner.
+func TestClippedThemeAccessoryAlignment(t *testing.T) {
+	a := &App{}
+	a.decoration.motion = &themeMotion{}
+	owner := ui.Rect{X: -900, Y: -26, Width: 720, Height: 300}
+	for _, scale := range []float32{1, 1.5, 2} {
+		target := decorationBounds(owner, screen.Rect{X: -1000, Y: -78, Width: 1000, Height: 700}, 80*scale, a.holidayDecorationOverlap())
+		if target.Height != 52 || target.Y+target.Height != owner.Y {
+			t.Fatalf("scale %v: %+v", scale, target)
+		}
 	}
 }

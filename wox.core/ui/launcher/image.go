@@ -674,6 +674,9 @@ func (a *App) trimIdleImageCache() {
 	if a.settingsWindow.open || a.onboarding.isOpen() {
 		return
 	}
+	if !a.visible {
+		a.motionPlan.releaseWarmPainter()
+	}
 	if !a.visible && !a.decoration.active && a.decoration.effect != nil {
 		// The launcher edge also owns references to the accessory's textures.
 		// The next show paints a full frame, so no hidden invalidation is needed.

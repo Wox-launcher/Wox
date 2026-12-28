@@ -73,7 +73,9 @@ func (s *nodeVisualState) buildVisual(ctx widget.StateContext, c nodeVisualConfi
 	common := node.Props.(interface{ commonProps() CommonProps }).commonProps()
 	content := b.transitionStyle(style, common.Transition, c.id, func(style Style) widget.Widget {
 		return s.enterStyle(ctx, &b, c.id, style, func(sample Style) widget.Widget {
-			return b.timelineStyle(sample, common.Timeline, c.id, func(current Style) widget.Widget { return b.buildAnimatedNode(node, c.id, current, common.Animation) })
+			return b.timelineStyle(node, sample, common.Timeline, c.id, func(node *Node, current Style) widget.Widget {
+				return b.buildAnimatedNode(node, c.id, current, common.Animation)
+			})
 		})
 	})
 	if p.empty() {

@@ -254,6 +254,7 @@ func (*viewFrameState) Build(ctx widget.StateContext, value any) widget.Widget {
 
 // builder holds per-Build context. Callbacks capture only immutable props and the stable emit path.
 type builder struct {
+	sampling   *frameSample
 	view       *View
 	props      BuildProps
 	form       *formContext
@@ -281,6 +282,38 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 	}
 	local := *b
 	local.nodeKey = node.Key
+	if b.sampling != nil {
+		local.isRoot = node == b.view.tree.Root
+		common := node.Props.(interface{ commonProps() CommonProps }).commonProps()
+		if recorder := b.sampling.layers; recorder != nil {
+			return local.recordLayer(node, common.Timeline, spec.build(&local, node, id), recorder)
+		}
+		if t := common.Timeline; t != nil {
+			style := styleOf(node)
+			style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
+			style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
+			sample := b.sampling
+			at := func() int {
+				value := sample.timeline(t)
+				return int(value / time.Millisecond)
+			}
+			if sample.scene != nil {
+				theme := b.theme()
+				return sample.scene.Animate(spec.build(&local, node, id), func() (woxui.AffineTransform, float32) {
+					current, _ := t.interpolate(style, 0, at())
+					alpha := float32(1)
+					if current.Opacity != nil {
+						alpha = *current.Opacity
+					}
+					return current.boxTransform(theme), alpha
+				})
+			}
+			node = t.sample(node, style, at())
+		}
+		// A passive host never installs interaction regions or keyed targets.
+		content := spec.build(&local, node, id)
+		return local.decoratePaint(node, content)
+	}
 	local.nodeOwner = b.view.nodes[id]
 	local.eventOwner = local.nodeOwner
 	local.isRoot = node == b.view.tree.Root
@@ -314,6 +347,10 @@ func (b *builder) decorateNode(node *Node, id string, content widget.Widget) wid
 	if node.Key != "" {
 		content = widget.Target{Key: widget.Key(id + "/target"), Child: content}
 	}
+	return b.decoratePaint(node, content)
+}
+
+func (b *builder) decoratePaint(node *Node, content widget.Widget) widget.Widget {
 	if opacity := styleOf(node).Opacity; opacity != nil {
 		content = widget.Opacity{Value: *opacity, Child: content}
 	}

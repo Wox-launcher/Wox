@@ -147,6 +147,15 @@ func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
 		t.Fatal("expected StoreTheme to invalidate resolved theme cache")
 	}
 
+	// Finish an old read after the file was replaced. It cannot publish
+	// the earlier document for the next hotkey press or settings preview.
+	manager.resolvedCatalogTheme(context.Background(), parsed, revision, "linux", "", nil)
+	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
+		t.Fatal("a stale resolver repopulated the cache")
+	}
+	if layout := manager.selectedTheme(context.Background(), parsed.ThemeId, false); layout.ThemeName != "Watch Updated" {
+		t.Fatal("window positioning used the stale document")
+	}
 	themes = manager.GetAllThemes(context.Background())
 	if len(themes) != 1 || themes[0].ThemeName != "Watch Updated" {
 		t.Fatalf("unexpected updated themes: %+v", themes)
@@ -159,5 +168,35 @@ func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
 	}
 	if _, ok := manager.resolvedThemes.Load(parsed.ThemeId); ok {
 		t.Fatal("expected RemoveTheme to invalidate resolved theme cache")
+	}
+}
+
+// Auto appearance must not reuse the previous concrete theme's padding
+// just because the user's selected ID stayed the same.
+func TestThemeLayoutTracksAppearance(t *testing.T) {
+	manager := &Manager{}
+	manager.ensureThemeWatchMaps()
+	light, err := manager.parseTheme(testThemeJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dark, err := manager.parseTheme(`{"SchemaVersion":2,"ThemeId":"layout-dark","ThemeName":"Dark","BaseBackgroundColor":"#000000","BaseTextColor":"#FFFFFF","BaseAccentColor":"#81C7C7","AppPaddingTop":3,"macos":{"AppPaddingTop":17},"windows":{"AppPaddingTop":17},"linux":{"AppPaddingTop":17}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.StoreTheme(light)
+	manager.StoreTheme(dark)
+	auto := common.Theme{ThemeId: "layout-auto", IsAutoAppearance: true, LightThemeId: light.ThemeId, DarkThemeId: dark.ThemeId}
+	manager.StoreTheme(auto)
+	for _, useDark := range []bool{false, true, false} {
+		manager.isSystemDark = useDark
+		expected := light.AppPaddingTop
+		if useDark {
+			expected = 17
+		}
+		got := manager.selectedTheme(context.Background(), auto.ThemeId, false)
+		if got.AppPaddingTop != expected || got.ThemeId != auto.ThemeId || !got.IsAutoAppearance {
+			t.Fatalf("dark=%v: automatic layout %q has padding %d, want %d", useDark, got.ThemeId, got.AppPaddingTop, expected)
+		}
 	}
 }

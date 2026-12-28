@@ -38,11 +38,14 @@ const (
 	NodeSpan           NodeType = "span"
 	NodeImage          NodeType = "image"
 	NodeSprite         NodeType = "sprite"
+	NodeParticles      NodeType = "particles"
 	NodeTimer          NodeType = "timer"
 	NodeLineChart      NodeType = "line-chart"
 	NodeBarChart       NodeType = "bar-chart"
 	NodePieChart       NodeType = "pie-chart"
 	NodeScatterChart   NodeType = "scatter-chart"
+	NodeDrawing        NodeType = "drawing"
+	NodePath           NodeType = "path"
 	NodeMorphPath      NodeType = "morph-path"
 	NodeSpacer         NodeType = "spacer"
 	NodeMarkdown       NodeType = "markdown"
@@ -108,7 +111,10 @@ type rawNode struct {
 
 // Parse decodes and validates a tree. It fails closed: unknown node types, unknown props,
 // invalid enum values, and oversized trees are rejected so callers can keep their previous tree.
-func Parse(data []byte) (*Tree, error) {
+func Parse(data []byte) (*Tree, error) { return parseDocument(data, false) }
+
+// parseDocument enables asset references only for a host with a confined resource set.
+func parseDocument(data []byte, assets bool) (*Tree, error) {
 	if len(data) > MaxBytes {
 		return nil, invalid("$", "woxview tree exceeds 4 MiB")
 	}
@@ -126,7 +132,7 @@ func Parse(data []byte) (*Tree, error) {
 		return nil, invalid("root", "woxview tree has no root")
 	}
 	count := 0
-	root, err := decodeNode(raw.Root, 1, &count, "root")
+	root, err := decodeNode(raw.Root, 1, &count, "root", assets)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +141,7 @@ func Parse(data []byte) (*Tree, error) {
 
 // decodeNode only decodes shape; NewTree applies the shared validation. Depth and count are
 // still checked here so a hostile document cannot force deep recursion before validation.
-func decodeNode(data json.RawMessage, depth int, count *int, path string) (*Node, error) {
+func decodeNode(data json.RawMessage, depth int, count *int, path string, assets bool) (*Node, error) {
 	if depth > MaxDepth {
 		return nil, invalid(path, "%s: woxview tree deeper than %d", path, MaxDepth)
 	}
@@ -158,9 +164,17 @@ func decodeNode(data json.RawMessage, depth int, count *int, path string) (*Node
 			return nil, invalid(path+".props", "%s props: %w", path, err)
 		}
 	}
+	if assets {
+		switch p := props.(type) {
+		case *ImageProps:
+			p.assetAllowed = true
+		case *SpriteProps:
+			p.assetAllowed = true
+		}
+	}
 	node := &Node{Type: raw.Type, Key: raw.Key, Props: props}
 	for index, child := range raw.Children {
-		parsed, err := decodeNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index))
+		parsed, err := decodeNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), assets)
 		if err != nil {
 			return nil, err
 		}

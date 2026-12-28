@@ -1171,21 +1171,7 @@ func (c *pluginSettingsController) closePluginFilterPanel() {
 // openPluginFilterChoice opens the shared settings dropdown for one catalog filter field.
 func (c *pluginSettingsController) openPluginFilterChoice(id string, anchor woxui.Rect) {
 	item := c.pluginFilterChoiceItem(id)
-	if len(item.choices) == 0 {
-		return
-	}
-	if anchor.Width <= 0 || anchor.Height <= 0 {
-		if host := c.settings.host; host != nil {
-			anchor, _ = host.BoundsForKey(woxwidget.Key("setting-choice-anchor-plugin-filter-" + id))
-		}
-	}
-	c.generalSettings().EndEdit()
-	c.generalSettings().SetChoicePicker(&settingChoicePickerState{
-		item: item, anchor: anchor,
-		onChoose: func(choice settingChoice) { c.setPluginFilter(id, choice.value) },
-	})
-	c.updateSettingsText(false)
-	c.settings.invalidateSettingsWindow()
+	c.generalSettings().openCatalogFilterChoice(item, anchor, func(choice settingChoice) { c.setPluginFilter(id, choice.value) })
 }
 
 // setPluginFilter writes one exclusive dropdown value and keeps the current detail selected when it still matches.

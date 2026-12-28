@@ -5,12 +5,14 @@
 #include <stddef.h>
 
 #include "native_renderer_stats.h"
+#include "moving_sprites.h"
 
 typedef struct WoxLinuxWindow WoxLinuxWindow;
 int32_t wox_linux_webview_evaluate(WoxLinuxWindow *target, const char *script, uint64_t callback);
 uintptr_t wox_linux_window_display(WoxLinuxWindow *window);
 uintptr_t wox_linux_window_handle(WoxLinuxWindow *window);
 int32_t wox_linux_window_software_rendering(WoxLinuxWindow *window);
+int32_t wox_linux_window_move_sprites(WoxLinuxWindow *window, int32_t front, WoxSpriteSegment segment, const uint8_t *pixels, const WoxAtlasSprite *items);
 
 int32_t wox_linux_enable_software_rendering(void);
 int32_t wox_linux_run(uintptr_t context, int32_t task_owned);
@@ -93,6 +95,7 @@ int32_t wox_linux_window_set_clip_polygon(WoxLinuxWindow *window, const float *p
 int32_t wox_linux_window_set_transform(WoxLinuxWindow *window, float a, float b, float c, float d, float tx, float ty);
 int32_t wox_linux_test_create_target(int32_t width, int32_t height, WoxLinuxWindow **out);
 int32_t wox_linux_test_begin_frame(WoxLinuxWindow *window, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
+int32_t wox_linux_test_composite_sprites(WoxLinuxWindow *window, int64_t elapsed_us, uint8_t *pixels, size_t length);
 int32_t wox_linux_test_end_frame(WoxLinuxWindow *window, uint8_t *pixels, size_t length);
 void wox_linux_test_destroy_target(WoxLinuxWindow *window);
 void wox_linux_test_trim_target(WoxLinuxWindow *window, int32_t hide);

@@ -19,6 +19,7 @@ type SpriteClip struct {
 
 // SpriteProps changes source rectangles without decoding, copying, or uploading frames.
 type SpriteProps struct {
+	assetAllowed bool
 	Styled
 	Source     *ImageSource `json:"source"`
 	Columns    int          `json:"columns"`
@@ -39,7 +40,7 @@ func (p *SpriteProps) prepare() error {
 	if p.Source == nil {
 		return fmt.Errorf("sprite.source is required")
 	}
-	p.image = ImageProps{Source: p.Source}
+	p.image = ImageProps{Source: p.Source, assetAllowed: p.assetAllowed}
 	if err := p.image.prepare(); err != nil {
 		return err
 	}
@@ -86,7 +87,7 @@ func buildSprite(b *builder, node *Node, id string) widget.Widget {
 	if height <= 0 {
 		height = width
 	}
-	image := b.view.images.get(&p.image, !b.theme().Dark, width, height)
+	image := b.resolveImage(&p.image, width, height)
 	build := func(index int) widget.Widget {
 		var content widget.Widget = widget.Container{Width: width, Height: height}
 		if image != nil && !image.IsAnimated() {
@@ -107,6 +108,16 @@ func buildSprite(b *builder, node *Node, id string) widget.Widget {
 	}
 	clip := p.selected
 	step := time.Duration(float64(time.Second) / float64(clip.FPS))
+	if b.sampling != nil {
+		if recorder := b.sampling.layers; recorder != nil {
+			atlas := ui.LayerAtlas{Columns: p.Columns, Rows: p.Rows, Frames: clip.Frames, Step: step, Offset: time.Duration(p.Elapsed) * time.Millisecond, Loop: clip.Loop}
+			return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+				recorder.Atlas(list, rect, image, atlas)
+			}})
+		}
+		elapsed := b.sampling.sample(step*time.Duration(len(clip.Frames)), time.Duration(p.Elapsed)*time.Millisecond, clip.Loop, p.Paused, step)
+		return build(clip.Frames[min(int(elapsed/step), len(clip.Frames)-1)])
+	}
 	return widget.TimelineAnimation{Key: widget.Key(fmt.Sprintf("%p/%s/sprite", b.view, id)), PlaybackID: fmt.Sprintf("%d:%s%s", len(p.PlaybackID), p.PlaybackID, p.Clip), Duration: step * time.Duration(len(clip.Frames)), Elapsed: time.Duration(p.Elapsed) * time.Millisecond, Step: step, Loop: clip.Loop, Paused: p.Paused,
 		Builder: func(elapsed time.Duration) widget.Widget {
 			return build(clip.Frames[min(int(elapsed/step), len(clip.Frames)-1)])

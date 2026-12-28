@@ -87,6 +87,21 @@ func TestActionPanelKeepsResultSelectionInactive(t *testing.T) {
 					t.Fatalf("panel %v: closing did not restore selection and hover: %v", purpose, err)
 				}
 			}
+			// The panel keeps only the chosen item's WoxView underlay. An
+			// unrelated hover must not pick up a second copy of that art.
+			var painted []woxui.Rect
+			snapshot.palette.Surfaces = &woxcomponent.ThemeSurfaceSet{InactiveResult: &woxwidget.ImageSurface{
+				Underlay: func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { painted = append(painted, r) },
+			}}
+			snapshot.actionPanel, snapshot.actionPanelPurpose = true, actionPanelPurposeResult
+			render()
+			if len(painted) != 1 {
+				t.Fatalf("expected one muted background, got %v", painted)
+			}
+			x, y := painted[0].X+painted[0].Width/2, painted[0].Y+painted[0].Height/2
+			if row := bounds[0]; x < row.X || x > row.X+row.Width || y < row.Y || y > row.Y+row.Height {
+				t.Fatalf("inactive background %v, selected result %v", painted, bounds[0])
+			}
 		})
 	}
 }

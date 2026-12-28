@@ -47,3 +47,59 @@ func TestDarwinIdleSurfaceTrim(t *testing.T) {
 		t.Fatalf("idle surface trim failed at native checkpoint %d", result)
 	}
 }
+
+// A stale buffer must erase a moved marker, replay stationary content under it,
+// and catch up a separate pulsing group without redrawing the gap.
+func TestDarwinAnimationDamageMatchesFull(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2, 2.5} {
+		size := Size{Width: 240, Height: 160}
+		target, err := newDarwinOffscreenTarget(int(size.Width*scale), int(size.Height*scale))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(target.destroy)
+		scene := func(x, alpha float32) *darwinRenderFrame {
+			d := &DisplayList{compositorSize: size, RasterScale: scale}
+			d.TrackAnimationDamage()
+			d.Clear(Color{B: 34, A: 172})
+			d.FillRoundedRect(Rect{X: 2, Y: 2, Width: 236, Height: 156}, 8, Color{B: 60, G: 65, A: 222})
+			d.PushClipRect(Rect{X: 1, Y: 10, Width: 112, Height: 32})
+			d.PushTransform(TranslationTransform(x, 15.5))
+			d.StrokeRoundedRect(Rect{Width: 21, Height: 18}, 7, 2, Color{R: 255, A: 221})
+			d.PopTransform()
+			d.PopClipRect()
+			d.FillRect(Rect{X: 101, Y: 75, Width: 34, Height: 5}, Color{R: 200, A: 220})
+			r := Rect{X: 173.3, Y: 119.4, Width: 30, Height: 21}
+			d.BeginOpacity(r, alpha)
+			d.FillRoundedRect(r, 4, Color{R: 192, G: 140, A: 255})
+			d.EndOpacity(r, alpha)
+			return &darwinRenderFrame{frame: FrameInfo{Size: size, Scale: scale}, displayList: d}
+		}
+		first, middle, last := scene(3.2, 0.2), scene(67.6, 0.2), scene(69.2, 0.8)
+		missed, regions := middle.damageRegions(first), last.damageRegions(middle)
+		if missed == nil || missed.count != 2 || regions == nil || regions.count != 2 {
+			t.Fatal("expected two isolated updates per submission")
+		}
+		if _, err := target.render(first.displayList, scale); err != nil {
+			t.Fatal(err)
+		}
+		got, err := target.renderDamage(last.displayList, scale, regions, missed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if regions.count != 3 {
+			t.Fatalf("expected old location, new location and opacity group, got %d", regions.count)
+		}
+		want, err := target.render(last.displayList, scale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("partial replay differs from full at scale %v", scale)
+		}
+		last.frame.Scale += 0.5
+		if last.damageRegions(middle) != nil {
+			t.Fatal("reused history across displays")
+		}
+	}
+}

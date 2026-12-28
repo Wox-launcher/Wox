@@ -15,9 +15,15 @@ type enumOwner interface{ enumValues() []string }
 // remain enforced by Parse; JSON Schema cannot express those recursive constraints.
 func JSONSchema() []byte {
 	definitions := schemaObject{}
-	for _, t := range []reflect.Type{reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
+	// Only morph-path can drive the geometry channel. Keep the ordinary
+	// timeline unchanged for all other nodes and generated SDK callers.
+	morphTimeline := schemaFor(reflect.TypeFor[Timeline]())
+	frames := morphTimeline["properties"].(schemaObject)["keyframes"].(schemaObject)
+	frames["items"].(schemaObject)["properties"].(schemaObject)["progress"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
+	definitions["MorphTimeline"] = morphTimeline
 	definitions["EventData"] = schemaFor(reflect.TypeFor[Event]())
 	types := make([]NodeType, 0, len(catalog))
 	for kind := range catalog {
@@ -54,7 +60,7 @@ func JSONSchema() []byte {
 				"children": children,
 			},
 		}
-		if kind == NodeConfirmDialog || kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeMorphPath || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
+		if kind == NodeConfirmDialog || kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeDrawing || kind == NodePath || kind == NodeMorphPath || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
 			node["required"] = []string{"type", "props"}
 			node["properties"].(schemaObject)["props"] = schemaObject{"$ref": "#/$defs/" + string(kind) + "Props"}
 		}
@@ -82,7 +88,7 @@ func JSONSchema() []byte {
 // schemaType references shared definitions to keep the generated contract compact.
 func schemaType(t reflect.Type) schemaObject {
 	switch t {
-	case reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
+	case reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
 		return schemaObject{"$ref": "#/$defs/" + t.Name()}
 	default:
 		return schemaFor(t)
@@ -131,7 +137,7 @@ func schemaFor(t reflect.Type) schemaObject {
 		return schemaObject{"type": "boolean"}
 	case reflect.Int, reflect.Int64:
 		return schemaObject{"type": "integer"}
-	case reflect.Uint64:
+	case reflect.Uint32, reflect.Uint64:
 		return schemaObject{"type": "integer", "minimum": 0, "maximum": uint64(1<<64 - 1)}
 	case reflect.Float32, reflect.Float64:
 		return schemaObject{"type": "number"}
@@ -189,6 +195,20 @@ func schemaFor(t reflect.Type) schemaObject {
 		if t == reflect.TypeFor[Animation]() {
 			result["required"] = []string{"type"}
 			props["duration"] = schemaObject{"anyOf": []any{schemaObject{"type": "integer", "minimum": 1, "maximum": 60000}, schemaObject{"type": "null"}}}
+		}
+		if t == reflect.TypeFor[ParticlesProps]() {
+			for name, limit := range map[string]float64{"thickness": 32, "length": 128} {
+				props[name] = schemaObject{"type": "number", "exclusiveMinimum": 0, "maximum": limit}
+			}
+			props["density"] = schemaObject{"type": "number", "minimum": 0, "maximum": 64}
+			props["variation"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
+			props["maxCount"] = schemaObject{"type": "integer", "minimum": 1, "maximum": 256}
+			props["seed"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 4294967295}
+		}
+		if t == reflect.TypeFor[ParticleVelocity]() {
+			for _, name := range []string{"x", "y"} {
+				props[name] = schemaObject{"type": "number", "minimum": -2048, "maximum": 2048}
+			}
 		}
 		if t == reflect.TypeFor[SpriteProps]() {
 			result["required"] = []string{"source", "columns", "rows"}
@@ -301,7 +321,49 @@ func schemaFor(t reflect.Type) schemaObject {
 			props["xValuePrefix"].(schemaObject)["maxLength"] = 32
 			props["xValueSuffix"].(schemaObject)["maxLength"] = 32
 		}
+		if t == reflect.TypeFor[DrawingProps]() || t == reflect.TypeFor[DrawingSymbol]() {
+			result["required"] = []string{"width", "height", "items"}
+			for _, k := range []string{"width", "height"} {
+				props[k] = schemaObject{"type": "integer", "minimum": 1, "maximum": maxDrawingSide}
+			}
+			items := props["items"].(schemaObject)
+			items["minItems"], items["maxItems"] = 1, maxDrawingItems
+			clip := props["clipPath"].(schemaObject)
+			clip["minItems"], clip["maxItems"] = 1, maxDrawingCommands
+			if t == reflect.TypeFor[DrawingSymbol]() {
+				result["required"] = []string{"name", "width", "height", "items"}
+				props["name"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128, "pattern": `\S`}
+				items["items"] = drawingItemSchema(false)
+			} else {
+				props["symbols"].(schemaObject)["maxItems"] = maxDrawingSymbols
+			}
+		}
+		if t == reflect.TypeFor[DrawingItem]() {
+			return drawingItemSchema(true)
+		}
+		if t == reflect.TypeFor[Grain]() {
+			result["required"] = []string{"count", "width"}
+			props["count"] = schemaObject{"type": "integer", "minimum": 1, "maximum": maxGrains}
+			props["seed"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 4294967295}
+			props["width"] = schemaObject{"type": "number", "exclusiveMinimum": 0, "maximum": 16}
+			props["length"] = schemaObject{"type": "number", "minimum": 0, "maximum": 32}
+			props["angle"] = schemaObject{"type": "number", "minimum": -360, "maximum": 360}
+			props["spread"] = schemaObject{"type": "number", "minimum": 0, "maximum": 180}
+		}
+		if t == reflect.TypeFor[DrawingStroke]() {
+			result["required"] = []string{"width"}
+			props["width"] = schemaObject{"type": "number", "exclusiveMinimum": 0, "maximum": 256}
+		}
+		if t == reflect.TypeFor[PathProps]() {
+			result["required"] = []string{"path"}
+			props["path"].(schemaObject)["minItems"] = 1
+			props["path"].(schemaObject)["maxItems"] = 128
+		}
+		if t == reflect.TypeFor[TimelineKeyframe]() {
+			delete(props, "progress")
+		}
 		if t == reflect.TypeFor[MorphPathProps]() {
+			props["timeline"] = schemaObject{"anyOf": []any{schemaObject{"$ref": "#/$defs/MorphTimeline"}, schemaObject{"type": "null"}}}
 			result["required"] = []string{"keyframes"}
 			props["progress"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
 			props["keyframes"].(schemaObject)["minItems"] = 2
@@ -502,4 +564,62 @@ func schemaFor(t reflect.Type) schemaObject {
 	default:
 		panic("unsupported schema type: " + t.String())
 	}
+}
+
+// Discriminated variants keep the SDKs from suggesting path coordinates for
+// instances or allowing recursive references inside a symbol definition.
+func drawingItemSchema(references bool) schemaObject {
+	var variants []any
+	for _, kind := range []DrawingKind{DrawingPath, DrawingCircle, DrawingEllipse, DrawingArc, DrawingUse, DrawingGrain, DrawingRects} {
+		if kind == DrawingUse && !references {
+			continue
+		}
+		required := []string{"kind"}
+		fields := schemaObject{"kind": schemaObject{"const": kind}}
+		if kind != DrawingUse {
+			fields["fill"] = schemaType(reflect.TypeFor[Color]())
+		}
+		if kind != DrawingUse && kind != DrawingGrain && kind != DrawingRects {
+			fields["stroke"] = schemaType(reflect.TypeFor[DrawingStroke]())
+			if references {
+				fields["pattern"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128}
+			}
+		}
+		if kind != DrawingPath && kind != DrawingGrain && kind != DrawingRects {
+			fields["x"] = schemaObject{"type": "number", "minimum": -4096, "maximum": 4096}
+			fields["y"] = fields["x"]
+		}
+		radius := schemaObject{"type": "number", "exclusiveMinimum": 0, "maximum": 2048}
+		angle := schemaObject{"type": "number", "minimum": -36000, "maximum": 36000}
+		switch kind {
+		case DrawingRects:
+			required = append(required, "rects")
+			fields["rects"] = schemaObject{"type": "array", "minItems": 4, "maxItems": 4 * maxDrawingRects, "items": schemaObject{"type": "number", "minimum": -4096, "maximum": 4096}}
+		case DrawingGrain:
+			required = append(required, "grain")
+			fields["grain"] = schemaType(reflect.TypeFor[Grain]())
+		case DrawingPath:
+			required = append(required, "path")
+			fields["path"] = schemaObject{"type": "array", "minItems": 1, "maxItems": maxDrawingCommands, "items": schemaType(reflect.TypeFor[PathCommand]())}
+		case DrawingCircle, DrawingArc:
+			required = append(required, "radius")
+			fields["radius"] = radius
+			if kind == DrawingArc {
+				required = append(required, "sweep")
+				fields["start"] = angle
+				fields["sweep"] = schemaObject{"type": "number", "minimum": -360, "maximum": 360, "not": schemaObject{"const": 0}}
+			}
+		case DrawingEllipse:
+			required = append(required, "radiusX", "radiusY")
+			fields["radiusX"], fields["radiusY"] = radius, radius
+		case DrawingUse:
+			required = append(required, "symbol")
+			fields["symbol"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128}
+			fields["scale"] = schemaObject{"anyOf": []any{schemaObject{"const": 0}, schemaObject{"type": "number", "minimum": 1.0 / 64, "maximum": 16}}}
+			fields["rotate"] = angle
+			fields["tint"] = schemaType(reflect.TypeFor[Color]())
+		}
+		variants = append(variants, schemaObject{"type": "object", "properties": fields, "required": required, "additionalProperties": false})
+	}
+	return schemaObject{"oneOf": variants}
 }

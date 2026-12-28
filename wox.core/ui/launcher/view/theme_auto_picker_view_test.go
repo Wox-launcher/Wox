@@ -174,9 +174,10 @@ func TestThemeAutoPickerStatusHints(t *testing.T) {
 	var anchor woxui.Rect
 	props := ThemeSettingsProps{
 		AutoEditor:       &AutoThemeEditorState{Active: true, PickerSlot: "light", LightThemeID: "glass"},
-		AutoPickerThemes: []ThemeCatalogItem{{ID: "glass", Name: "Glass", IsSystem: true}, {ID: "sky", Name: "Sky", ImageTheme: true, Active: true}},
-		SystemIcon:       &woxui.Image{}, ImageThemeIcon: &woxui.Image{}, InstalledIcon: &woxui.Image{},
-		SystemLabel: "System theme", ImageMemoryLabel: "Image theme · Uses more memory", PickerCurrentLabel: "Current light theme", AppliedLabel: "Applied",
+		AutoPickerThemes: []ThemeCatalogItem{{ID: "glass", Name: "Glass", IsSystem: true}, {ID: "sky", Name: "Sky", ImageTheme: true, WoxViewTheme: true, Active: true}},
+		WoxViewThemeIcon: &woxui.Image{}, WoxViewThemeLabel: "WoxView theme",
+		SystemIcon: &woxui.Image{}, ImageThemeIcon: &woxui.Image{}, InstalledIcon: &woxui.Image{},
+		SystemLabel: "System theme", ImageMemoryLabel: "Image theme · May use more memory", PickerCurrentLabel: "Current light theme", AppliedLabel: "Applied",
 		PickLightTitle: "Choose light theme", PickerSearchHint: "Search 2 themes", CancelAutoLabel: "Cancel",
 		OnTooltip: func(inside bool, text string, bounds woxui.Rect) {
 			if inside {
@@ -199,6 +200,7 @@ func TestThemeAutoPickerStatusHints(t *testing.T) {
 		{"theme-auto-pick-system-glass", props.SystemLabel, "glass"},
 		{"theme-auto-pick-current-glass", props.PickerCurrentLabel, "glass"},
 		{"theme-auto-pick-image-sky", props.ImageMemoryLabel, "sky"},
+		{"theme-auto-pick-woxview-sky", props.WoxViewThemeLabel, "sky"},
 	} {
 		bounds, ok := host.BoundsForKey(tc.id)
 		if !ok {

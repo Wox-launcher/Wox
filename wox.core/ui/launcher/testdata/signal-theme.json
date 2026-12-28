@@ -1,0 +1,48 @@
+{
+  "SchemaVersion": 2,
+  "MinWoxVersion": "2.5.5",
+  "ThemeId": "example.signal",
+  "ThemeName": "Signal",
+  "BaseBackgroundColor": "#141524",
+  "BaseTextColor": "#F4F2FF",
+  "BaseAccentColor": "#B5A4FF",
+  "Surfaces": {
+    "ResultItemActive": {
+      "WoxView": {
+        "Background": {
+          "States": {"Inactive": {"Opacity": 0, "TransitionMs": 100}},
+          "View": {"version": 1, "root": {"type": "path", "props": {
+            "style": {"width": 80, "height": 4, "color": "#8579EF"},
+            "path": [{"op":"M","values":[0,0]}, {"op":"L","values":[1,0]}, {"op":"L","values":[0,1]}, {"op":"Z"}]
+          }}}
+        },
+        "Foreground": {
+          "States": {
+            "Searching": {"Opacity": 0.8},
+            "Inactive": {"Paused": true, "Opacity": 0.35}
+          },
+          "View": {"version": 1, "root": {"type": "morph-path", "props": {
+            "style": {"width": 56, "height": 6, "color": "#79EACF"},
+            "keyframes": [
+              {"at": 0, "path": [
+                {"op":"M","values":[0,0.4]}, {"op":"L","values":[0.25,0.4]}, {"op":"L","values":[0.5,0.4]},
+                {"op":"L","values":[0.75,0.4]}, {"op":"L","values":[1,0.4]}, {"op":"L","values":[1,0.6]},
+                {"op":"L","values":[0.75,0.6]}, {"op":"L","values":[0.5,0.6]}, {"op":"L","values":[0.25,0.6]},
+                {"op":"L","values":[0,0.6]}, {"op":"Z"}
+              ]},
+              {"at": 1, "path": [
+                {"op":"M","values":[0,0.4]}, {"op":"L","values":[0.25,0]}, {"op":"L","values":[0.5,0.8]},
+                {"op":"L","values":[0.75,0.15]}, {"op":"L","values":[1,0.4]}, {"op":"L","values":[1,0.6]},
+                {"op":"L","values":[0.75,0.35]}, {"op":"L","values":[0.5,1]}, {"op":"L","values":[0.25,0.2]},
+                {"op":"L","values":[0,0.6]}, {"op":"Z"}
+              ]}
+            ],
+            "timeline": {"duration": 1600, "loop": true, "keyframes": [
+              {"at": 0, "progress": 0}, {"at": 800, "progress": 1}, {"at": 1600, "progress": 0}
+            ]}
+          }}}
+        }
+      }
+    }
+  }
+}

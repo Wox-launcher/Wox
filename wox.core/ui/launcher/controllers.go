@@ -61,6 +61,10 @@ func (a *App) disposeControllers() {
 	}
 	a.stopIdleImageTrim()
 	a.stopDecorationTimer()
+	a.pendingMotion.Store(nil)
+	a.motion.stop()
+	a.motionPlan.releaseWarmPainter()
+	a.motionPlan = nil
 	a.decoration.close()
 	a.stopMediaIndicator()
 	a.dismissOfflineIndicatorTooltip()

@@ -182,14 +182,17 @@ func launcherGridFrame(result LauncherGridResult, props LauncherGridProps) launc
 	if props.FullBleed {
 		frame.Radius += props.ItemPadding
 	}
-	if result.ActiveSelection() {
+	active := result.ActiveSelection()
+	if result.Selected && !props.FullBleed {
+		frame.Surface = props.Theme.Surfaces.SelectedResult(active)
+	}
+	if active {
 		frame.BorderColor = props.Theme.SelectedBackground
 		if indicator := props.Theme.ResultIndicator(); indicator.Width > 0 && indicator.Color.A != 0 {
 			frame.BorderColor = indicator.Color
 		}
 		frame.BorderColor.A = 255
 		if !props.FullBleed {
-			frame.Surface = props.Theme.Surfaces.Get("ResultItemActive")
 			frame.Fill = props.Theme.SelectedBackground
 			frame.Fill.A = min(frame.Fill.A, 56)
 		}
@@ -236,7 +239,8 @@ func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) 
 		},
 	}
 	visualWidth, visualHeight := frameProps.Width, frameProps.Height
-	// Keep all state decoration, including theme surface shadows, behind the bitmap.
+	var front woxwidget.Widget
+	frameProps.Surface, front = frameProps.Surface.SplitOverlay(visualWidth, visualHeight, frameProps.Radius)
 	visualChildren := []woxwidget.StackChild{
 		{Child: woxwidget.Boundary[launcherGridFrameProps]{
 			Key: LauncherResultBackgroundBoundaryKey(result.ID), Label: "grid-frame:" + result.ID, Props: frameProps,
@@ -245,6 +249,9 @@ func launcherGridResultView(result LauncherGridResult, props LauncherGridProps) 
 			},
 		}},
 		{Left: props.ItemPadding, Top: props.ItemPadding, Child: icon},
+	}
+	if front != nil {
+		visualChildren = append(visualChildren, woxwidget.StackChild{Child: front})
 	}
 	if result.QuickSelectNumber != "" {
 		fill := props.TailColor

@@ -130,3 +130,33 @@ func TestThemeChromeDragLeavesContentInteractive(t *testing.T) {
 		}
 	}
 }
+
+// Fullscreen previews suppress the animated foreground but still shade the
+// inner rim. The same immutable surface must work again in the normal view.
+func TestHiddenAppForegroundPreservesShadow(t *testing.T) {
+	draws := 0
+	surface := &woxwidget.ImageSurface{
+		Overlay:     func(*woxui.DisplayList, woxui.Rect, float32) { draws++ },
+		InnerShadow: &woxwidget.SurfaceInnerShadow{Width: 6, Color: woxui.Color{R: 255, A: 255}},
+	}
+	theme := woxcomponent.Theme{Background: woxui.Color{B: 255, A: 255}, Surfaces: &woxcomponent.ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{"App": surface}}}
+	for _, hide := range []bool{true, false} {
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return LauncherView(LauncherViewProps{Width: 120, Height: 80, Theme: theme, HideAppForeground: hide, Content: woxwidget.Container{Width: 120, Height: 80}})
+		})
+		host.AttachServices(actionSearchHostServices{})
+		list := &woxui.DisplayList{RasterScale: 1}
+		host.Frame(list, woxui.FrameInfo{Size: woxui.Size{Width: 120, Height: 80}, Scale: 1})
+		host.Dispose()
+		renderer, err := woxui.NewSoftwareRenderer(120, 80)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		if renderer.RGBA().RGBAAt(1, 40).R == 0 || hide && draws != 0 || !hide && draws != 1 {
+			t.Fatalf("hide %v: rim %v overlay draws %d", hide, renderer.RGBA().RGBAAt(1, 40), draws)
+		}
+	}
+}

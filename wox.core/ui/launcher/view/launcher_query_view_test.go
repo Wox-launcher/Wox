@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 
+	"wox/common"
+
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
@@ -512,6 +514,54 @@ func TestLauncherQueryExposesTabHintSemantics(t *testing.T) {
 	}
 }
 
+// A fitted layer stays between the rendered query and the accessory slot.
+// Changing its bounds must not constrain the editor or the other layer.
+func TestQueryDecorationFreeSpace(t *testing.T) {
+	var back, front woxui.Rect
+	surface := &woxwidget.ImageSurface{
+		Underlay: func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { back = r },
+		Overlay:  func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { front = r },
+	}
+	set := &woxcomponent.ThemeSurfaceSet{
+		Views: common.ThemeSurfaces{"QueryBox": {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{}, Foreground: &common.ThemeViewLayer{MinFreeWidth: 60}}}},
+		Items: map[string]*woxwidget.ImageSurface{"QueryBox": surface},
+	}
+	for _, tc := range []struct {
+		name       string
+		query      LauncherQueryProps
+		left, free float32
+	}{
+		{"empty caret", LauncherQueryProps{}, 5, 395},
+		{"IME", LauncherQueryProps{State: woxui.TextEditingState{Composition: "海"}, CompositionX: 120, CompositionWidth: 25, CaretWidth: 145}, 150, 250},
+		{"inline hint", LauncherQueryProps{TextWidth: 213.5, CaretWidth: 62}, 213.5, 186.5},
+		{"scrolled", LauncherQueryProps{TextWidth: 528, CaretWidth: 528}, 400, 0},
+		{"long selection", LauncherQueryProps{TextWidth: 528, CaretWidth: 20}, 400, 0},
+		{"multiline scrollbar", LauncherQueryProps{TextWidth: 258, Lines: make([]LauncherQueryLine, 3)}, 258, 128},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := tc.query
+			q.Width, q.Height, q.LineHeight, q.Focused = 400, 40, 30, true
+			p := LauncherHeaderProps{
+				Width: 550, Height: 60, QueryBoxHeight: 60, QueryWidth: 400, DensityScale: 1.5,
+				AppPadding: woxwidget.Insets{Left: 12, Right: 14}, Query: q, Theme: woxcomponent.Theme{Surfaces: set},
+				Glance: woxwidget.Container{Width: 85}, GlanceWidth: 85,
+			}
+			header := LauncherHeaderView(p).(woxwidget.Container)
+			box := header.Child.(woxwidget.Constrained).Child.(woxwidget.Container)
+			row := box.Child.(woxwidget.Flex)
+			slot := row.Children[0].(woxwidget.Expanded).Child.(woxwidget.Align)
+			bounds := woxui.Rect{X: -300, Y: 40, Width: 524, Height: 60}
+			list := &woxui.DisplayList{RasterScale: 1.25}
+			box.Surface.Paint(list, bounds, 12)
+			box.Surface.Overlay(list, bounds, 12)
+			want := woxui.Rect{X: bounds.X + 12 + tc.left, Y: 40, Width: tc.free, Height: 60}
+			if front != want || back != bounds || slot.Width != 400 {
+				t.Fatalf("foreground %v, want %v, background %v, editor width %v", front, want, back, slot.Width)
+			}
+		})
+	}
+}
+
 func TestLauncherHeaderExposesQueryLoadingProgress(t *testing.T) {
 	header := LauncherHeaderView(LauncherHeaderProps{
 		Width: 500, Height: 50, QueryBoxHeight: 50, QueryEditorHeight: 34, QueryWidth: 400,
@@ -927,7 +977,7 @@ func TestLauncherQuerySummary(t *testing.T) {
 		if hidden, used := LauncherQuerySummary(services, label, theme, density, width-1); hidden != nil || used != 0 {
 			t.Fatalf("narrow summary = %+v, width %v", hidden, used)
 		}
-		header := LauncherHeaderView(LauncherHeaderProps{Width: 600, Height: 60, QueryBoxHeight: 60, QueryWidth: 300, QueryHint: woxwidget.Container{}, Summary: summary, Icon: &woxui.Image{}, DensityScale: density})
+		header := LauncherHeaderView(LauncherHeaderProps{Width: 600, Height: 60, QueryBoxHeight: 60, QueryWidth: 300, Query: LauncherQueryProps{Width: 300, Height: 32, LineHeight: 32}, Summary: summary, Icon: &woxui.Image{}, DensityScale: density})
 		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return header })
 		t.Cleanup(host.Dispose)
 		host.AttachServices(services)

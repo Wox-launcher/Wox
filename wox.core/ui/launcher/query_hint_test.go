@@ -8,7 +8,6 @@ import (
 	"wox/ui/contract"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
-	woxwidget "wox/ui/widget"
 )
 
 type queryHintResolverTestServices struct {
@@ -68,9 +67,7 @@ func TestQueryHintBackgroundOnlyForBlocks(t *testing.T) {
 			{Kind: common.QueryElementText, Text: "set volume "},
 			{Kind: tc.kind, Value: tc.value, Placeholder: common.I18nString(tc.placeholder)},
 		}}
-		widget := a.queryHintView(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: hint.PlainText()}}, 200, 40, 34)
-		scroll := widget.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-		props := scroll.Child.(woxwidget.Boundary[launcherview.LauncherQueryProps]).Props
+		props := a.queryViewProps(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: hint.PlainText()}}, 200, 40, 34)
 		if len(props.Marks) != tc.marks || props.CompletionSuffix != tc.placeholder || len(props.CompletionChips) != tc.chips {
 			t.Fatalf("kind %s value %q: marks=%d placeholder=%q chips=%d", tc.kind, tc.value, len(props.Marks), props.CompletionSuffix, len(props.CompletionChips))
 		}
@@ -97,9 +94,7 @@ func TestQueryHintDeferredSeparatorSpacing(t *testing.T) {
 			{Id: "time", Kind: "argument", Placeholder: "time"},
 		}}
 		text := hint.PlainText()
-		widget := a.queryHintView(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: text}}, 200, 40, 34)
-		scroll := widget.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-		props := scroll.Child.(woxwidget.Boundary[launcherview.LauncherQueryProps]).Props
+		props := a.queryViewProps(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: text}}, 200, 40, 34)
 		if props.CompletionSuffix != tc.suffix || props.State.Text != text || hint.PlainText() != text {
 			t.Fatalf("value=%q separator=%q: suffix=%q text=%q", tc.value, tc.separator, props.CompletionSuffix, props.State.Text)
 		}
@@ -122,21 +117,14 @@ func TestQueryHintMultipleArgumentsUseDecoration(t *testing.T) {
 		{Id: "separator", Kind: "text", Text: " "},
 		{Id: "time", Kind: "argument", Placeholder: "time range"},
 	}}
-	widget := a.queryHintView(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: hint.PlainText()}}, 200, 40, 34)
-	scroll := widget.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	props := scroll.Child.(woxwidget.Boundary[launcherview.LauncherQueryProps]).Props
+	props := a.queryViewProps(viewSnapshot{hint: hint, editing: woxui.TextEditingState{Text: hint.PlainText()}}, 200, 40, 34)
 	if len(props.Marks) != 1 || props.CompletionSuffix != "time range" || len(props.CompletionChips) != 1 || props.CompletionChips[0].Text != "time range" {
 		t.Fatalf("mixed slots = marks=%d suffix=%q chips=%#v", len(props.Marks), props.CompletionSuffix, props.CompletionChips)
 	}
 }
 
 func queryHintViewProps(a *App, snapshot viewSnapshot) launcherview.LauncherQueryProps {
-	widget := a.queryHintView(snapshot, 200, 40, 34)
-	if stack, ok := widget.(woxwidget.Stack); ok {
-		widget = stack.Children[0].Child
-	}
-	scroll := widget.(woxwidget.Semantics).Child.(woxwidget.Gesture).Child.(woxwidget.Stack).Children[0].Child.(woxwidget.ScrollView)
-	return scroll.Child.(woxwidget.Boundary[launcherview.LauncherQueryProps]).Props
+	return a.queryViewProps(snapshot, 200, 40, 34)
 }
 
 func queryHintCaretAt(hint *common.QueryHint, index int) woxui.TextEditingState {

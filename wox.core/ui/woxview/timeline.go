@@ -11,6 +11,7 @@ import (
 // TimelineKeyframe contains paint-only channels; omitted channels hold their previous value.
 type TimelineKeyframe struct {
 	At         int      `json:"at"`
+	Progress   *float32 `json:"progress,omitempty"`
 	TranslateX *float32 `json:"translateX,omitempty"`
 	TranslateY *float32 `json:"translateY,omitempty"`
 	Scale      *float32 `json:"scale,omitempty"`
@@ -46,10 +47,13 @@ func (t *Timeline) validate(kind NodeType) error {
 		if i > 0 && k.At <= t.Keyframes[i-1].At {
 			return fmt.Errorf("timeline keyframes must be strictly ordered")
 		}
-		for _, v := range []*float32{k.TranslateX, k.TranslateY, k.Scale, k.Rotate, k.Opacity} {
+		for _, v := range []*float32{k.TranslateX, k.TranslateY, k.Scale, k.Rotate, k.Opacity, k.Progress} {
 			if v != nil && (math.IsNaN(float64(*v)) || math.IsInf(float64(*v), 0) || *v < -16384 || *v > 16384) {
 				return fmt.Errorf("invalid timeline channel")
 			}
+		}
+		if k.Progress != nil && (kind != NodeMorphPath || *k.Progress < 0 || *k.Progress > 1) {
+			return fmt.Errorf("timeline progress requires morph-path and a value between 0 and 1")
 		}
 		if k.Scale != nil && (*k.Scale < 0 || *k.Scale > 100) || k.Opacity != nil && (*k.Opacity < 0 || *k.Opacity > 1) {
 			return fmt.Errorf("invalid timeline scale or opacity")
@@ -79,7 +83,26 @@ func (k TimelineKeyframe) apply(s Style) Style {
 }
 
 // sample interpolates a path without modifying the immutable document.
-func (t *Timeline) sample(base Style, elapsed int) Style {
+func (t *Timeline) sample(node *Node, base Style, elapsed int) *Node {
+	morph, isMorph := node.Props.(*MorphPathProps)
+	var shape float32
+	if isMorph {
+		shape = morph.Progress
+	}
+	style, shape := t.interpolate(base, shape, elapsed)
+	result := nodeWithStyle(node, style)
+	if isMorph {
+		result.Props.(*MorphPathProps).Progress = shape
+	}
+	return result
+}
+
+// Paint-only scenes can consume the interpolated channels without cloning
+// node props, children or path geometry on each frame.
+func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, float32) {
+	if first := t.Keyframes[0].Progress; first != nil {
+		shape = *first
+	}
 	previous := t.Keyframes[0].apply(base)
 	for i := 1; i < len(t.Keyframes); i++ {
 		a, z := t.Keyframes[i-1], t.Keyframes[i]
@@ -112,23 +135,30 @@ func (t *Timeline) sample(base Style, elapsed int) Style {
 				value := mix(from, to)
 				previous.Opacity = &value
 			}
-			return previous
+			if z.Progress != nil {
+				shape = mix(shape, *z.Progress)
+			}
+			break
+		}
+		if z.Progress != nil {
+			shape = *z.Progress
 		}
 		previous = next
 	}
-	return previous
+	return previous, shape
 }
 
 // timelineStyle shares one host clock with sprite clips, transitions and presence.
-func (b *builder) timelineStyle(style Style, t *Timeline, id string, build func(Style) widget.Widget) widget.Widget {
+func (b *builder) timelineStyle(node *Node, style Style, t *Timeline, id string, build func(*Node, Style) widget.Widget) widget.Widget {
 	if t == nil {
-		return build(style)
+		return build(node, style)
 	}
 	style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
 	style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
 	return widget.TimelineAnimation{Key: widget.Key(fmt.Sprintf("%p/%s/timeline", b.view, id)), PlaybackID: t.PlaybackID, Duration: time.Duration(t.Duration) * time.Millisecond, Elapsed: time.Duration(t.Elapsed) * time.Millisecond, Loop: t.Loop, Paused: t.Paused,
 		Builder: func(elapsed time.Duration) widget.Widget {
-			return build(t.sample(style, int(elapsed/time.Millisecond)))
+			current := t.sample(node, style, int(elapsed/time.Millisecond))
+			return build(current, styleOf(current))
 		},
 	}
 }

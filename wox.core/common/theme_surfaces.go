@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ type ThemeOffset struct{ X, Y int }
 
 // ThemeSurface decorates an existing launcher region without replacing its controls.
 type ThemeSurface struct {
+	WoxView       *ThemeViewLayers   `json:",omitempty"`
 	InnerShadow   *ThemeInnerShadow  `json:",omitempty"`
 	Background    *ThemeSurfaceImage `json:",omitempty"`
 	Frame         *ThemeSurfaceImage `json:",omitempty"`
@@ -53,6 +55,22 @@ type ThemeDecoration struct {
 	Size   ThemeSize
 }
 
+type ThemeRegion string
+
+const (
+	ThemeRegionApp              ThemeRegion = "App"
+	ThemeRegionQueryBox         ThemeRegion = "QueryBox"
+	ThemeRegionResultItemActive ThemeRegion = "ResultItemActive"
+	ThemeRegionToolbar          ThemeRegion = "Toolbar"
+	ThemeRegionPreview          ThemeRegion = "Preview"
+	ThemeRegionActionContainer  ThemeRegion = "ActionContainer"
+)
+
+// ThemeRegions lists the supported surfaces in launcher preparation order.
+func ThemeRegions() []ThemeRegion {
+	return []ThemeRegion{ThemeRegionApp, ThemeRegionQueryBox, ThemeRegionResultItemActive, ThemeRegionToolbar, ThemeRegionPreview, ThemeRegionActionContainer}
+}
+
 // ThemeSurfaces uses fixed names; a nil surface explicitly clears an inherited region.
 type ThemeSurfaces map[string]*ThemeSurface
 
@@ -86,37 +104,48 @@ func (s *ThemeSurface) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+func validThemeImagePath(source string) bool {
+	ext := strings.ToLower(path.Ext(source))
+	return ValidThemeAssetPath(source) && (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
+}
+
 // Validate checks all geometry before it reaches layout or image allocation.
 func (s ThemeSurfaces) Validate() error {
 	validInsets := func(v *ThemeInsets) bool {
 		return v == nil || (v.Top >= 0 && v.Right >= 0 && v.Bottom >= 0 && v.Left >= 0 && v.Top <= 4096 && v.Right <= 4096 && v.Bottom <= 4096 && v.Left <= 4096)
 	}
-	validSource := func(source string) bool {
-		ext := strings.ToLower(path.Ext(source))
-		return ValidThemeAssetPath(source) && (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
-	}
+	particles := 0
 	for name, surface := range s {
-		switch name {
-		case "App", "QueryBox", "ResultItemActive", "ActionContainer", "Preview", "Toolbar":
-		default:
+		region := ThemeRegion(name)
+		if !slices.Contains(ThemeRegions(), region) {
 			return fmt.Errorf("unknown theme surface %q", name)
 		}
 		if surface == nil {
 			continue
+		}
+		if v := surface.WoxView; v != nil {
+			p, err := v.validate(region)
+			if err != nil {
+				return err
+			}
+			particles += p
+			if particles > ThemeViewMaxParticles {
+				return fmt.Errorf("Surfaces.%s.WoxView: total particle capacity exceeds %d", name, ThemeViewMaxParticles)
+			}
 		}
 		if shadow := surface.InnerShadow; shadow != nil {
 			if _, ok := ParseThemeColor(shadow.Color); !ok || shadow.Width < 0 || shadow.Width > 64 || shadow.Radius < 0 || shadow.Radius > 4096 || !validInsets(&shadow.Insets) {
 				return fmt.Errorf("%s: invalid InnerShadow color, width (0..64), radius or insets", name)
 			}
 		}
-		if !validInsets(surface.ContentInsets) || (surface.ContentInsets != nil && name != "App") {
+		if !validInsets(surface.ContentInsets) || (surface.ContentInsets != nil && region != ThemeRegionApp) {
 			return fmt.Errorf("%s: ContentInsets is only supported on App and must be 0..4096", name)
 		}
 		for _, layer := range []*ThemeSurfaceImage{surface.Background, surface.Frame} {
 			if layer == nil {
 				continue
 			}
-			if !validSource(layer.Source) || !validInsets(layer.Slice) || !validInsets(layer.Insets) {
+			if !validThemeImagePath(layer.Source) || !validInsets(layer.Slice) || !validInsets(layer.Insets) {
 				return fmt.Errorf("%s: invalid image path or insets", name)
 			}
 			if layer.Repeat != nil {
@@ -149,7 +178,7 @@ func (s ThemeSurfaces) Validate() error {
 			return fmt.Errorf("%s: too many decorations", name)
 		}
 		for _, d := range surface.Decorations {
-			if !validSource(d.Source) || !validThemeSize(d.Size) || d.Offset.X < -4096 || d.Offset.X > 4096 || d.Offset.Y < -4096 || d.Offset.Y > 4096 {
+			if !validThemeImagePath(d.Source) || !validThemeSize(d.Size) || d.Offset.X < -4096 || d.Offset.X > 4096 || d.Offset.Y < -4096 || d.Offset.Y > 4096 {
 				return fmt.Errorf("%s: invalid decoration", name)
 			}
 			switch d.Anchor {

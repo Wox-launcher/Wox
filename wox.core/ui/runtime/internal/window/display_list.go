@@ -73,19 +73,25 @@ type TextMetrics struct {
 type DisplayList struct {
 	// RasterScale is the active display's physical pixels per logical unit.
 	// Zero means 1 for offscreen callers without a native frame.
-	RasterScale    float32
-	clearColor     Color
-	commands       []displayCommand
-	clipStack      []displayClip
-	transformStack []AffineTransform
-	groups         []snapshotGroup
-	snapshotScopes []snapshotScope
-	snapshotDepth  int
-	frameID        uint64
-	damage         Rect
-	nativeDamage   Rect
-	textDraws      int
-	imageDraws     int
+	RasterScale               float32
+	compositorSize            Size
+	layerCompositor           bool
+	layers                    []layerPresentation
+	backSprites, frontSprites *movingSprites
+	clearColor                Color
+	commands                  []displayCommand
+	clipStack                 []displayClip
+	transformStack            []AffineTransform
+	groups                    []snapshotGroup
+	snapshotScopes            []snapshotScope
+	snapshotDepth             int
+	frameID                   uint64
+	damage                    Rect
+	nativeDamage              Rect
+	trackAnimation            bool
+	trackDrawing              bool
+	textDraws                 int
+	imageDraws                int
 	// overlayBegun records that later commands already target the overlay
 	// surface; a second split would fail at the native renderer.
 	overlayBegun bool
@@ -130,6 +136,7 @@ func (d *DisplayList) reset() {
 	if d == nil {
 		return
 	}
+	clear(d.layers)
 	commands := d.commands
 	clear(commands)
 	if cap(commands) > maxRetainedDisplayListCommands {
@@ -153,6 +160,7 @@ func (d *DisplayList) reset() {
 	inputRegions = inputRegions[:0]
 
 	*d = DisplayList{
+		layers:            d.layers[:0],
 		commands:          commands,
 		clipStack:         clipStack,
 		transformStack:    transformStack,
@@ -377,6 +385,7 @@ const (
 	displayCommandEndEdgeFade
 	displayCommandBeginOpacity
 	displayCommandEndOpacity
+	displayCommandClearRect
 )
 
 type displayCommand struct {

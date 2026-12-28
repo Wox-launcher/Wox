@@ -669,8 +669,12 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	if active {
 		// Paint on the background layer so selection never changes content geometry.
 		backgroundProps.Indicator = props.Theme.ResultIndicator()
-		backgroundProps.Surface = props.Theme.Surfaces.Get("ResultItemActive")
 	}
+	if item.Selected {
+		backgroundProps.Surface = props.Theme.Surfaces.SelectedResult(active)
+	}
+	var front woxwidget.Widget
+	backgroundProps.Surface, front = backgroundProps.Surface.SplitOverlay(props.RowWidth, props.RowHeight, props.ItemRadius)
 	backgroundLayer := woxwidget.Boundary[launcherResultBackgroundProps]{
 		Key: LauncherResultBackgroundBoundaryKey(item.ID), Label: "result-background:" + item.ID, Props: backgroundProps,
 		Build: func(props launcherResultBackgroundProps) woxwidget.Widget {
@@ -692,6 +696,10 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: props.IconGap, Children: rowChildren},
 	}
 	onPointer, onHover := hoverEnterOnPointerMove(item.OnHover)
+	layers := []woxwidget.StackChild{{Child: backgroundLayer}, {Child: contentLayer}}
+	if front != nil {
+		layers = append(layers, woxwidget.StackChild{Child: front})
+	}
 	resultControl := woxwidget.Gesture{
 		ID:         fmt.Sprintf("result-gesture-%s", item.ID),
 		CoverHover: true,
@@ -712,7 +720,7 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 				item.OnActivate()
 			}
 		},
-		Child: woxwidget.Stack{Width: props.RowWidth, Height: props.RowHeight, Children: []woxwidget.StackChild{{Child: backgroundLayer}, {Child: contentLayer}}},
+		Child: woxwidget.Stack{Width: props.RowWidth, Height: props.RowHeight, Children: layers},
 	}
 	return woxwidget.Semantics{
 		Key: woxwidget.Key(fmt.Sprintf("launcher-result-key-%s", item.ID)), AutomationID: "launcher.result." + item.ID, Role: woxui.AccessibilityRoleListItem,

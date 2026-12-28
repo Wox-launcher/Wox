@@ -74,6 +74,7 @@ type ImageSource struct {
 
 // ImageProps shows either a catalog icon (Icon) or an image (Source).
 type ImageProps struct {
+	assetAllowed bool
 	Styled
 	Source *ImageSource `json:"source,omitempty"`
 	// Icon is a catalog name from wox/common/icons.
@@ -101,6 +102,10 @@ func (p *ImageProps) prepare() error {
 	}
 	if p.Source != nil {
 		switch p.Source.ImageType {
+		case "asset":
+			if !p.assetAllowed || !common.ValidThemeAssetPath(p.Source.ImageData) {
+				return errors.New("invalid packaged asset")
+			}
 		case common.WoxImageTypeBase64, common.WoxImageTypeSvg, common.WoxImageTypeAbsolutePath:
 		default:
 			return fmt.Errorf("unsupported image type %q; use base64, svg, or absolute", p.Source.ImageType)
@@ -147,7 +152,7 @@ func buildImage(b *builder, node *Node, id string) widget.Widget {
 		content = widget.Image{Source: b.originalIcon(props.Icon, max(width, height)), Width: width, Height: height, Fit: fit, Radius: style.BorderRadius}
 	} else if props.Icon != "" {
 		content = component.IconGlyph(props.Icon, min(width, height), style.Color.resolve(b.theme(), b.theme().Text))
-	} else if image := b.view.images.get(props, !b.theme().Dark, width, height); image != nil {
+	} else if image := b.resolveImage(props, width, height); image != nil {
 		fit := widget.ImageFitContain
 		switch props.Fit {
 		case ImageFitCover:
@@ -173,30 +178,62 @@ func (b *builder) originalIcon(name string, size float32) *woxui.Image {
 	return b.view.images.get(props, !b.theme().Dark, size, size)
 }
 
+// resolveImage never turns a package reference into a filesystem path.
+func (b *builder) resolveImage(props *ImageProps, width, height float32) *woxui.Image {
+	if b.sampling != nil {
+		return b.sampling.assets[props.Source.ImageData]
+	}
+	return b.view.images.get(props, !b.theme().Dark, width, height)
+}
+
 type imageCacheKey struct {
+	ink        woxui.Color
+	particle   particleInk
+	morph      *morphSegment
+	stack      *Node
 	digest     [32]byte
 	rasterSize int
 	lightTheme bool
 }
 
 type imageCacheEntry struct {
-	image *woxui.Image
-	used  bool
-	bytes int
+	drawing  *drawingPalette
+	image    *woxui.Image
+	stack    *pathStackLayout
+	progress float32
+	used     bool
+	bytes    int
 }
 
 // imageCache keeps decoded images across tree updates; entries not referenced by the latest
 // Build are dropped so replaced images do not accumulate. Failed decodes are cached as nil
 // so a broken source is not retried every frame.
 type imageCache struct {
+	prepared     *drawingPreparation
+	budget       *widget.ImageBudget
 	displayScale float32
 	entries      map[imageCacheKey]*imageCacheEntry
 	bytes        int
 	frameBytes   int
+	limited      bool // Never promote a pass that skipped an image under budget pressure.
+}
+
+// releaseAll returns the entire reservation, including entries marked
+// as used by a recording that never reached the compositor.
+func (c *imageCache) releaseAll() {
+	c.budget.Resize(c.bytes, 0)
+	clear(c.entries)
+	c.bytes, c.frameBytes = 0, 0
+	c.limited = false
 }
 
 func (c *imageCache) beginBuild() {
+	if c.prepared != nil && c.prepared.ctx.Err() != nil {
+		c.prepared.close()
+		c.prepared = nil
+	}
 	c.frameBytes = 0
+	c.limited = false
 	for _, entry := range c.entries {
 		entry.used = false
 	}
@@ -205,10 +242,62 @@ func (c *imageCache) beginBuild() {
 func (c *imageCache) endBuild() {
 	for key, entry := range c.entries {
 		if !entry.used {
+			c.budget.Resize(entry.bytes, 0)
 			c.bytes -= entry.bytes
 			delete(c.entries, key)
 		}
 	}
+}
+
+// A changing raster has a single slot even if it changes several times
+// between sweeps. Release both its ownership and its current-pass charge.
+func (c *imageCache) discard(key imageCacheKey, entry *imageCacheEntry) {
+	c.budget.Resize(entry.bytes, 0)
+	c.bytes -= entry.bytes
+	if entry.used {
+		c.frameBytes -= entry.bytes
+	}
+	delete(c.entries, key)
+}
+
+// markUsed charges a shared raster once per frame, regardless of its source.
+func (c *imageCache) markUsed(entry *imageCacheEntry) bool {
+	if !entry.used {
+		if c.frameBytes+entry.bytes > maxImageCacheBytes {
+			c.limited = true
+			return false
+		}
+		c.frameBytes += entry.bytes
+		entry.used = true
+	}
+	return true
+}
+
+// reserve evicts previous-frame rasters before growing the live working set.
+func (c *imageCache) reserve(size int) bool {
+	if c.frameBytes+size > maxImageCacheBytes {
+		c.limited = true
+		return false
+	}
+	if c.bytes+size > maxImageCacheBytes {
+		for k, e := range c.entries {
+			if !e.used {
+				c.budget.Resize(e.bytes, 0)
+				c.bytes -= e.bytes
+				delete(c.entries, k)
+				if c.bytes+size <= maxImageCacheBytes {
+					break
+				}
+			}
+		}
+	}
+	if c.bytes+size > maxImageCacheBytes || !c.budget.Resize(0, size) {
+		c.limited = true
+		return false
+	}
+	c.bytes += size
+	c.frameBytes += size
+	return true
 }
 
 // get keys SVGs by destination pixels while reusing raster images across scales.
@@ -229,13 +318,9 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 		key = bitmapKey
 	}
 	if entry, ok := c.entries[key]; ok {
-		if !entry.used {
-			if c.frameBytes+entry.bytes > maxImageCacheBytes {
-				return nil
-			}
-			c.frameBytes += entry.bytes
+		if !c.markUsed(entry) {
+			return nil
 		}
-		entry.used = true
 		return entry.image
 	}
 	decoded, vector, err := decodeImage(source, key.rasterSize, maxImageCacheBytes-c.frameBytes, lightTheme)
@@ -253,18 +338,10 @@ func (c *imageCache) get(props *ImageProps, lightTheme bool, width, height float
 	if decoded != nil {
 		size = decoded.Width * decoded.Height * 4
 	}
-	for oldKey, entry := range c.entries {
-		if c.bytes+size <= maxImageCacheBytes {
-			break
-		}
-		if !entry.used {
-			c.bytes -= entry.bytes
-			delete(c.entries, oldKey)
-		}
+	if !c.reserve(size) {
+		return nil
 	}
 	c.entries[key] = &imageCacheEntry{image: decoded, used: true, bytes: size}
-	c.bytes += size
-	c.frameBytes += size
 	return decoded
 }
 

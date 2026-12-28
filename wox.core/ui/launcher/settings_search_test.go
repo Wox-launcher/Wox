@@ -219,10 +219,31 @@ func TestSettingsSearchMatchesLocalizedBuiltInSetting(t *testing.T) {
 	t.Fatalf("localized language setting missing from results: %#v", results)
 }
 
+func TestSettingsSearchThemeSectionsUseSidebarIcons(t *testing.T) {
+	app := bindTestApp(&App{})
+	results := app.settingsSearch.settingsSearchResults(settingsSnapshot{
+		search: settingsSearchSnapshot{Query: woxui.TextEditingState{Text: "theme"}},
+	})
+	sectionIcons := make(map[string]woxImage)
+	for _, result := range results {
+		if result.kind == settingsSearchSection {
+			sectionIcons[result.navID] = settingsSearchResultIconSource(result)
+		}
+	}
+	for _, id := range []string{"themes.installed", "themes.store", "themes.edit"} {
+		if want := settingNavIconSource(id); want.ImageData == "" || sectionIcons[id] != want {
+			t.Errorf("search icon for %s does not match its sidebar icon", id)
+		}
+	}
+}
+
 func TestSettingsSearchResultIconSourcesMatchFlutterKinds(t *testing.T) {
-	settingIcon := settingsSearchResultIconSource(settingsSearchSetting)
-	pluginIcon := settingsSearchResultIconSource(settingsSearchPlugin)
-	pluginSettingIcon := settingsSearchResultIconSource(settingsSearchPluginSetting)
+	settingIcon := settingsSearchResultIconSource(settingsSearchResult{kind: settingsSearchSetting})
+	pluginIcon := settingsSearchResultIconSource(settingsSearchResult{kind: settingsSearchPlugin})
+	pluginSettingIcon := settingsSearchResultIconSource(settingsSearchResult{kind: settingsSearchPluginSetting})
+	if settingsSearchResultIconSource(settingsSearchResult{kind: settingsSearchSection, navID: "missing"}) != settingIcon {
+		t.Fatal("section without a sidebar icon should use the generic setting icon")
+	}
 
 	if settingIcon.ImageData == "" || pluginIcon.ImageData == "" || pluginSettingIcon.ImageData == "" {
 		t.Fatalf("search result fallback icons = setting:%v plugin:%v plugin setting:%v", settingIcon.ImageData != "", pluginIcon.ImageData != "", pluginSettingIcon.ImageData != "")

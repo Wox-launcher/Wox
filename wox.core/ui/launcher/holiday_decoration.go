@@ -35,9 +35,10 @@ func (a *App) activeHolidayDecoration(now time.Time) (*decoration.Definition, de
 	return decoration.Active(now, a.holidayDecorationContext())
 }
 
-// holidayDecorationWindow owns a passive surface above one launcher. All state and
+// holidayDecorationWindow owns a nonactivating surface above one launcher. All state and
 // frame callbacks live on the UI thread, independently of launcher repainting.
 type holidayDecorationWindow struct {
+	motion                   *themeMotion
 	window                   *ui.ManagedWindow
 	bounds                   ui.Rect
 	display                  screen.Display
@@ -71,13 +72,17 @@ func (s *holidayDecorationWindow) cancelPendingShow() {
 // scheduleHolidayDecorationOnShow defers decoration attachment and GPU work past the
 // launcher wake critical path so focus, IME switching, input, and initial results land first.
 func (a *App) scheduleHolidayDecorationOnShow() {
+	// WoxView starts both windows from the owner's first native present.
+	if a.motion != nil && a.motion.waitingForWake {
+		return
+	}
 	a.scheduleHolidayDecorationOnShowAt(time.Now(), holidayDecorationShowDelay)
 }
 
 func (a *App) scheduleHolidayDecorationOnShowAt(now time.Time, delay time.Duration) {
 	s := &a.decoration
 	activeDecoration, _ := a.activeHolidayDecoration(now)
-	if !a.holidayDecorationsEnabled() || s.active || activeDecoration == nil {
+	if s.active || (!a.hasThemeTop() && (!a.holidayDecorationsEnabled() || activeDecoration == nil)) {
 		a.syncHolidayDecoration()
 		return
 	}
@@ -138,7 +143,7 @@ func (a *App) scheduleDecorationPlacement() {
 // Holiday decorations apply only to the primary launcher window, not secondary sessions
 // such as QuickJump, tray queries, or quick-look previews.
 func (a *App) holidayDecorationsEnabled() bool {
-	return a.isPrimary && a.generalSettings != nil && (a.generalSettings.Data().HolidayDecorations || a.debugHolidayDecoration() != nil) && !a.appearance.palette.Surfaces.UsesImages()
+	return a.isPrimary && a.generalSettings != nil && (a.generalSettings.Data().HolidayDecorations || a.debugHolidayDecoration() != nil) && !a.appearance.palette.Surfaces.UsesImages() && !a.appearance.palette.Surfaces.UsesWoxView()
 }
 
 // Settings can be open while the launcher is hidden, so resolve the calendar
@@ -164,6 +169,19 @@ func (a *App) prepareEmbeddedHolidayDecorationBeforeShow() {
 	a.syncHolidayDecorationWithVisibility(true)
 }
 
+func (a *App) hasThemeTop() bool {
+	m := a.motion
+	if !a.isPrimary || m == nil || !m.top.hasContent() {
+		return false
+	}
+	// Only the embedded Linux accessory needs geometry before the first
+	// present. Query or layout changes can request a sync during wake.
+	if m.waitingForWake && runtime.GOOS != "linux" {
+		return false
+	}
+	return !launcherPreviewOnly(viewSnapshot{show: a.show, results: a.resultList.results, selected: a.resultList.selected, layout: a.previews.selectedPreviewLayout()})
+}
+
 // syncHolidayDecoration applies the live preference and shares the local-date
 // rollover between the accessory and its status in Settings.
 func (a *App) syncHolidayDecoration() {
@@ -174,6 +192,28 @@ func (a *App) syncHolidayDecoration() {
 func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	s := &a.decoration
 	s.cancelPendingShow()
+	if s.motion != nil && (s.motion != a.motion || !a.hasThemeTop()) {
+		s.close()
+	}
+	if a.hasThemeTop() {
+		a.stopDecorationTimer()
+		if !launcherVisible {
+			s.hide()
+			return
+		}
+		if s.motion != a.motion {
+			if s.window != nil {
+				s.close()
+			}
+			s.definition, s.effect = nil, nil
+			s.motion = a.motion
+		}
+		if err := a.placeHolidayDecoration(); err != nil {
+			s.close()
+			util.GetLogger().Warn(a.lifecycleCtx, "place theme decoration: "+err.Error())
+		}
+		return
+	}
 	if !a.holidayDecorationsEnabled() {
 		a.stopDecorationTimer()
 		s.close()
@@ -223,7 +263,21 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	}
 }
 
-// placeHolidayDecoration anchors the passive window to its owner's current native monitor.
+// The whole theme strip is a drag handle. Hand the original press to the
+// window manager while it is current, even though it belongs to the child.
+func (s *holidayDecorationWindow) themeTopPointer(startDrag func()) func(ui.PointerEvent) {
+	motion := s.motion
+	if motion == nil {
+		return nil
+	}
+	return func(event ui.PointerEvent) {
+		if s.active && s.motion == motion && event.Kind == ui.PointerDown && event.Button == ui.PointerButtonPrimary {
+			startDrag()
+		}
+	}
+}
+
+// placeHolidayDecoration anchors the accessory to its owner's current native monitor.
 func (a *App) placeHolidayDecoration() error {
 	s := &a.decoration
 	owner, err := a.window.Bounds()
@@ -231,7 +285,17 @@ func (a *App) placeHolidayDecoration() error {
 		return err
 	}
 	density := a.appearance.densityMetrics.normalized().scale
-	height := s.definition.Height * density
+	var height float32
+	if m := s.motion; m != nil {
+		height = m.height * density
+		m.accessory.invalidate = func(ui.Rect) {
+			if s.motion == m && s.active && s.window != nil {
+				_ = s.window.Window().Invalidate()
+			}
+		}
+	} else {
+		height = s.definition.Height * density
+	}
 	radius := ui.DefaultWindowCornerRadius
 	if authored := a.appearance.palette.AppBorderRadius; authored != nil {
 		radius = max(0, float32(*authored))
@@ -241,9 +305,10 @@ func (a *App) placeHolidayDecoration() error {
 	repaint := s.active && (s.radius != radius || s.density != density)
 	s.radius, s.density = radius, density
 	if s.window == nil {
+		onPointer := s.themeTopPointer(a.startLauncherDrag)
 		win, _, err := a.windows.Open(a.windowID+".holiday-decoration", ui.WindowOptions{
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
-			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw,
+			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw, OnPointer: onPointer,
 			OnClosed: func() {
 				s.cancelPendingShow()
 				generation := s.showGeneration
@@ -260,7 +325,7 @@ func (a *App) placeHolidayDecoration() error {
 		s.isDarkTheme = func() bool { return a.appearance.palette.isDark() }
 		s.translate = a.language.translate
 		s.measureText = win.Window().MeasureText
-		if err := win.Window().SetPointerPassthrough(true); err != nil {
+		if err := win.Window().SetPointerPassthrough(onPointer == nil); err != nil {
 			return err
 		}
 	}
@@ -298,7 +363,7 @@ func (a *App) placeHolidayDecoration() error {
 		workArea, _ = launcherWorkAreaAt(owner.X+owner.Width/2, owner.Y, displays)
 	}
 	target := decorationBounds(owner, workArea, height, a.holidayDecorationOverlap())
-	if owner.Y-target.Y < 2 {
+	if owner.Y-target.Y <= 0 || s.motion == nil && owner.Y-target.Y < 2 {
 		s.hide()
 		s.setLauncherEdge(decoration.LauncherEdge{})
 		return nil
@@ -340,7 +405,9 @@ func (s *holidayDecorationWindow) needsPlacement(target ui.Rect, ownerHeight flo
 // Extending the child snow window down by 1pt lets the snow bank cover that
 // rim seamlessly while keeping the transparent rounded corners intact.
 func (a *App) holidayDecorationOverlap() float32 {
-	if runtime.GOOS == "darwin" && !a.appearance.palette.AppWindowChrome {
+	// Only built-in holiday effects cover the native rim. A theme's bottom
+	// edge stays at the owner even when the work area clips its top.
+	if runtime.GOOS == "darwin" && a.decoration.motion == nil && !a.appearance.palette.AppWindowChrome {
 		return 1
 	}
 	return 0
@@ -368,6 +435,9 @@ func (s *holidayDecorationWindow) hide() {
 	// Keep s.started across hide/show cycles so snow continues accumulating while
 	// hidden without running animation frames in the background.
 	s.active = false
+	if s.motion != nil {
+		s.motion.accessory.stop()
+	}
 	s.lastFrame = time.Time{}
 	if s.followsParent {
 		_ = s.window.Window().SetMoveParent(nil)
@@ -384,6 +454,10 @@ func (s *holidayDecorationWindow) hide() {
 }
 
 func (s *holidayDecorationWindow) close() {
+	if s.motion != nil {
+		s.motion.accessory.stop()
+		s.motion = nil
+	}
 	s.cancelPendingShow()
 	s.started = time.Time{}
 	if s.window == nil {
@@ -404,6 +478,10 @@ func (a *App) stopDecorationTimer() {
 // Each effect owns its paint state. Static decorations can stop after one frame.
 func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo) {
 	list.Clear(ui.Color{})
+	if s.active && s.window != nil && s.motion != nil {
+		s.drawThemeTop(list, frame)
+		return
+	}
 	if !s.active || s.effect == nil || s.window == nil {
 		return
 	}
@@ -425,6 +503,30 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 	s.setLauncherEdge(result.Edge)
 	if result.Animate {
 		_ = s.window.Window().RequestAnimationFrame()
+	}
+}
+
+// Paint at the requested logical height even when only the bottom strip fits.
+// The accessory's first visible frame starts the event, after native attachment.
+func (s *holidayDecorationWindow) drawThemeTop(list *ui.DisplayList, frame ui.FrameInfo) {
+	m := s.motion
+	scale := s.density
+	if m.waitingForWake || scale <= 0 || frame.Size.Height <= 0 {
+		return
+	}
+	list.RasterScale = frame.Scale
+	list.PushClipRect(ui.Rect{Width: frame.Size.Width, Height: frame.Size.Height})
+	top := min(0, frame.Size.Height-m.height*scale)
+	list.PushTransform(ui.ScaleTransform(scale, scale).Then(ui.TranslationTransform(0, top)))
+	m.top.paint(list, ui.Rect{Width: frame.Size.Width / scale, Height: m.height}, 0)
+	list.PopTransform()
+	list.PopClipRect()
+	if !m.top.hasContent() {
+		_ = ui.Post(func() {
+			if s.motion == m && !m.top.hasContent() {
+				s.close()
+			}
+		})
 	}
 }
 

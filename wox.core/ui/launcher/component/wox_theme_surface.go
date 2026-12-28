@@ -15,10 +15,17 @@ import (
 
 // ThemeSurfaceSet is prepared once when the palette changes, never inside a Boundary build.
 type ThemeSurfaceSet struct {
-	Items         map[string]*woxwidget.ImageSurface
-	ContentInsets woxwidget.Insets
-	hasImages     bool
+	Views          common.ThemeSurfaces
+	Assets         map[string]*woxui.Image
+	Budget         *woxwidget.ImageBudget
+	Preview        func(LauncherDemoProps) woxwidget.Clip
+	Items          map[string]*woxwidget.ImageSurface
+	InactiveResult *woxwidget.ImageSurface
+	ContentInsets  woxwidget.Insets
+	hasImages      bool
 }
+
+func (s *ThemeSurfaceSet) UsesWoxView() bool { return s != nil && s.Views != nil }
 
 // UsesImages also recognizes packaged images from inactive platform variants.
 func (s *ThemeSurfaceSet) UsesImages() bool { return s != nil && s.hasImages }
@@ -28,6 +35,91 @@ func (s *ThemeSurfaceSet) Get(name string) *woxwidget.ImageSurface {
 		return nil
 	}
 	return s.Items[name]
+}
+
+// SelectedResult keeps the source row recognizable while the action panel
+// owns the focus indicator and active colors. Hovered rows never call this.
+func (s *ThemeSurfaceSet) SelectedResult(active bool) *woxwidget.ImageSurface {
+	if s == nil {
+		return nil
+	}
+	if !active {
+		return s.InactiveResult
+	}
+	return s.Get("ResultItemActive")
+}
+
+// Only opted-in WoxView layers follow the space left by controls.
+// Packaged textures, borders and full-width layers keep the original bounds.
+func (s *ThemeSurfaceSet) gapLayers(region string) *common.ThemeViewLayers {
+	if s == nil || s.Views[region] == nil {
+		return nil
+	}
+	v := s.Views[region].WoxView
+	if v != nil && (v.Background != nil && v.Background.MinFreeWidth > 0 || v.Foreground != nil && v.Foreground.MinFreeWidth > 0) {
+		return v
+	}
+	return nil
+}
+
+// SurfaceWithFreeSpace binds the measured insets to this layout only. The shared
+// theme can be visible at another width in a preview at the same time.
+func (s *ThemeSurfaceSet) SurfaceWithFreeSpace(region string, occupied woxwidget.Insets) *woxwidget.ImageSurface {
+	surface := s.Get(region)
+	layers := s.gapLayers(region)
+	if surface == nil || layers == nil {
+		return surface
+	}
+	fit := func(layer *common.ThemeViewLayer, paint woxwidget.SurfacePaint) woxwidget.SurfacePaint {
+		if layer == nil || layer.MinFreeWidth == 0 || paint == nil {
+			return paint
+		}
+		return func(list *woxui.DisplayList, r woxui.Rect, _ float32) {
+			free := max(0, r.Width-occupied.Left-occupied.Right)
+			if width := float32(layer.MinFreeWidth); layer.PreferCenter && free >= width {
+				// Anchor to the whole surface so unrelated label changes cannot
+				// move the decoration. Keep triggers on the same canvas.
+				centered := (r.Width - width) / 2
+				r.X += max(occupied.Left, min(centered, r.Width-occupied.Right-width))
+				r.Width = width
+			} else {
+				r.X += occupied.Left
+				r.Width = free
+			}
+			paint(list, r, 0)
+		}
+	}
+	local := *surface
+	local.Underlay = fit(layers.Background, local.Underlay)
+	local.Overlay = fit(layers.Foreground, local.Overlay)
+	return &local
+}
+
+// RoundedToolbarLayers keeps WoxView coordinates relative to the visible toolbar.
+// Only the rounded material extends above it to hide the top corners.
+func RoundedToolbarLayers(surface *woxwidget.ImageSurface, width, height, radius float32) (*woxwidget.ImageSurface, *woxwidget.ImageSurface) {
+	back, front := surface.SplitOverlay(width, height, 0)
+	if back != nil && back.Underlay != nil {
+		local := *back
+		underlay := back.Underlay
+		local.Underlay = func(list *woxui.DisplayList, r woxui.Rect, corner float32) {
+			list.PushClipRoundedRect(r, corner)
+			r.Y += radius
+			r.Height -= radius
+			underlay(list, r, 0)
+			list.PopClipRect()
+		}
+		back = &local
+	}
+	var foreground *woxwidget.ImageSurface
+	if front != nil {
+		foreground = &woxwidget.ImageSurface{Overlay: func(list *woxui.DisplayList, r woxui.Rect, _ float32) {
+			list.PushClipRoundedRect(woxui.Rect{X: r.X, Y: r.Y - radius, Width: r.Width, Height: r.Height + radius}, radius)
+			woxwidget.PaintStateless(nil, front, list, r)
+			list.PopClipRect()
+		}}
+	}
+	return back, foreground
 }
 
 // LoadThemeSurfaces decodes shared resources once and keeps invalid assets on the color fallback.
@@ -48,8 +140,14 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 			decoded[source] = nil
 			return nil
 		}
+		size := config.Width * config.Height * 4
+		if !set.Budget.Resize(0, size) {
+			decoded[source] = nil
+			return nil
+		}
 		img, _, err := image.Decode(bytes.NewReader(data))
 		if err != nil {
+			set.Budget.Resize(size, 0)
 			util.GetLogger().Warn(context.Background(), "decode theme image failed: "+diagnostic.ErrorKind(err))
 			decoded[source] = nil
 			return nil
@@ -72,7 +170,7 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 		if img == nil {
 			return nil
 		}
-		result := &woxwidget.SurfaceImage{}
+		result := &woxwidget.SurfaceImage{Budget: set.Budget}
 		switch def.Mode {
 		case "stretch":
 			result.Image = images[def.Source]
@@ -112,6 +210,21 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 			}
 		}
 		return result
+	}
+	if definitions.HasViews() {
+		set.Views = definitions
+		set.Budget = &woxwidget.ImageBudget{Limit: common.ThemeImageCacheBytes}
+		set.Assets = images
+		// The loader owns the packed image for all consumers, including sprite cells.
+		if len(assets) > 0 {
+			sources, err := definitions.AssetSources()
+			if err != nil {
+				util.GetLogger().Warn(context.Background(), "read theme sources: "+diagnostic.ErrorKind(err))
+			}
+			for _, name := range sources {
+				load(name)
+			}
+		}
 	}
 	for name, def := range definitions {
 		if def == nil {

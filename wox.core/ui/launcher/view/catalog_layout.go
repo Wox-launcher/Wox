@@ -54,3 +54,39 @@ func catalogDetailHeader(width, height float32, theme woxcomponent.ControlTheme,
 		icon, woxwidget.Expanded{Child: identity}, actions,
 	}}}
 }
+
+const catalogSectionTrail = float32(12)
+
+// The first group fits flush under search. Later groups have space above the title.
+func catalogSectionHeight(lead bool) float32 {
+	height := woxcomponent.SettingsNavGroupHeight + catalogSectionTrail
+	if lead {
+		height += woxcomponent.SettingsNavGroupLead
+	}
+	return height
+}
+
+// catalogSectionHeader uses the same compact heading as the Settings rail.
+func catalogSectionHeader(key woxwidget.Key, title string, width float32, lead bool, mark woxwidget.Widget, theme woxcomponent.ControlTheme) woxwidget.Widget {
+	label, size := woxcomponent.SettingsChromeLabel(title)
+	text := woxwidget.Text{
+		Value: label, Style: woxui.TextStyle{Size: size, Weight: woxui.FontWeightSemibold}, Color: theme.TextSecondary,
+	}
+	var content woxwidget.Widget = text
+	if mark != nil {
+		content = woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: 6, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{mark, text}}
+	}
+	row := woxwidget.Container{
+		Width: width, Height: woxcomponent.SettingsNavGroupHeight, Padding: woxwidget.Insets{Left: 6, Right: 6},
+		Child: woxwidget.Align{Height: woxcomponent.SettingsNavGroupHeight, Vertical: 0.5, Child: content},
+	}
+	padding := woxwidget.Insets{Bottom: catalogSectionTrail}
+	if lead {
+		padding.Top = woxcomponent.SettingsNavGroupLead
+	}
+	row = woxwidget.Container{Width: width, Padding: padding, Child: row}
+	return woxwidget.Semantics{
+		Key: key, AutomationID: string(key),
+		Role: woxui.AccessibilityRoleGroup, Label: title, Child: row,
+	}
+}

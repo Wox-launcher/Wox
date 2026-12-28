@@ -1,11 +1,103 @@
 package widget
 
 import (
+	"bytes"
+	"golang.org/x/image/draw"
 	"image"
 	"image/color"
 	"testing"
 	woxui "wox/ui/runtime"
 )
+
+// Resizing in either direction must preserve the phase of partial tiles and
+// never modify pixels already submitted to a previous frame.
+func TestTiledResizeMatchesIndependentTiles(t *testing.T) {
+	tile := image.NewRGBA(image.Rect(0, 0, 13, 11))
+	for y := 0; y < 11; y++ {
+		for x := 0; x < 13; x++ {
+			tile.SetRGBA(x, y, color.RGBA{R: uint8(x * 11), G: uint8(y * 13), A: 160})
+		}
+	}
+	budget := &ImageBudget{Limit: 1 << 20}
+	s := &SurfaceImage{Tile: tile, TileSize: woxui.Size{Width: 5, Height: 4}, Budget: budget}
+	for _, scale := range []float32{1, 1.25, 1.5, 2, 3, 1} {
+		var prev *woxui.Image
+		var saved []byte
+		for _, size := range []image.Point{{31, 25}, {31, 5}, {31, 14}, {31, 2}, {31, 15}, {9, 5}, {4, 3}, {4, 32}} {
+			r := woxui.Rect{X: -1400, Y: 22, Width: float32(size.X), Height: float32(size.Y)}
+			got := s.tiled(r, scale)
+			if prev != nil && !bytes.Equal(prev.NativePixels(), saved) {
+				t.Fatal("mutated a submitted texture")
+			}
+			ref := image.NewRGBA(image.Rect(0, 0, got.Width, got.Height))
+			step := s.cachedTileSize
+			for y := 0; y < got.Height; y += step.Y {
+				for x := 0; x < got.Width; x += step.X {
+					draw.BiLinear.Scale(ref, image.Rect(x, y, x+step.X, y+step.Y), tile, tile.Bounds(), draw.Src, nil)
+				}
+			}
+			if !bytes.Equal(ref.Pix, got.NativePixels()) || budget.Used() != len(ref.Pix) {
+				t.Fatalf("scale %g size %v changed pixels or budget", scale, size)
+			}
+			prev, saved = got, ref.Pix
+		}
+	}
+}
+
+// Aligned full and partial tiles must match the continuous texture. Changing
+// only the height should not replace the source or increase its reservation.
+func TestSurfaceTileGrid(t *testing.T) {
+	tile := image.NewRGBA(image.Rect(0, 0, 256, 256))
+	for y := 0; y < 256; y++ {
+		for x := 0; x < 256; x++ {
+			tile.SetRGBA(x, y, color.RGBA{R: uint8(x), G: uint8(y), B: uint8(x ^ y), A: 255})
+		}
+	}
+	budget := &ImageBudget{Limit: 256 * 256 * 4}
+	s := &SurfaceImage{Tile: tile, TileSize: woxui.Size{Width: 128, Height: 128}, Budget: budget}
+	for _, scale := range []float32{1, 1.25, 1.5, 2, 1} {
+		r := woxui.Rect{X: -1600, Y: 0, Width: 764, Height: 380}
+		var list woxui.DisplayList
+		list.RasterScale = scale
+		s.paint(&list, r, 12)
+		first := s.cached
+		if first == nil || list.ImageDrawCount() != 18 || budget.Used() != int(128*scale)*int(128*scale)*4 {
+			t.Fatalf("scale %g: draws %d bytes %d", scale, list.ImageDrawCount(), budget.Used())
+		}
+		r.X, r.Height = 0, 512
+		list = woxui.DisplayList{RasterScale: scale}
+		s.paint(&list, r, 0)
+		if s.cached != first || list.ImageDrawCount() != 24 {
+			t.Fatal("resize replaced the tile")
+		}
+		if scale == 1 {
+			renderer, _ := woxui.NewSoftwareRenderer(764, 512)
+			if err := renderer.Render(&list); err != nil {
+				t.Fatal(err)
+			}
+			ref := (&SurfaceImage{Tile: tile, TileSize: s.TileSize}).tiled(r, scale)
+			if !bytes.Equal(renderer.RGBA().Pix, ref.NativePixels()) {
+				t.Fatal("tiled paint differs from continuous texture")
+			}
+		}
+	}
+}
+
+// A fractional seam cannot be rounded independently on both sides. Tiny
+// textures should also keep the single-command path.
+func TestSurfaceTileGridFallback(t *testing.T) {
+	s := &SurfaceImage{Tile: image.NewRGBA(image.Rect(0, 0, 256, 256)), TileSize: woxui.Size{Width: 128, Height: 128}}
+	r := woxui.Rect{Width: 800, Height: 400}
+	for _, tc := range []struct{ x, period, scale float32 }{{0.5, 128, 1}, {0, 127, 1.5}, {0, 8, 2}, {0, 128, 3}} {
+		s.TileSize.Width = tc.period
+		r.X = tc.x
+		list := woxui.DisplayList{RasterScale: tc.scale}
+		s.paint(&list, r, 8)
+		if list.ImageDrawCount() != 1 {
+			t.Fatalf("%+v: unexpected tile grid", tc)
+		}
+	}
+}
 
 // TestSurfaceInnerShadow stays above child fills and fades without shading the exterior.
 func TestSurfaceInnerShadow(t *testing.T) {

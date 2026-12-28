@@ -180,6 +180,7 @@ func TestThemeControllerReloadStoreManifest(t *testing.T) {
 			ScreenshotUrls: []string{"https://example.com/shot.png"},
 			IconColors:     common.StoreThemeIconColors{Background: "#2D343A", Query: "transparent", Selected: "#394144", Outline: "#C7C2B3", OutlineWidth: 2},
 			ImageTheme:     true,
+			WoxViewTheme:   true,
 		},
 	}}
 	service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{contract.ThemeCatalogStore: items}}
@@ -187,7 +188,7 @@ func TestThemeControllerReloadStoreManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	theme := controller.Snapshot().Themes[0]
-	if theme.ID != "s1" || theme.Name != "Omarchy" || theme.URL != "https://example.com/omarchy" || !theme.IsInstalled || !theme.ImageTheme {
+	if theme.ID != "s1" || theme.Name != "Omarchy" || theme.URL != "https://example.com/omarchy" || !theme.IsInstalled || !theme.ImageTheme || !theme.WoxViewTheme {
 		t.Fatalf("store theme = %#v", theme)
 	}
 	if len(theme.ScreenshotURLs) != 1 {
@@ -221,6 +222,37 @@ func TestThemeControllerReloadInstalledImageTheme(t *testing.T) {
 	themes := controller.Snapshot().Themes
 	if len(themes) != 2 || themes[0].ID != "knit" || !themes[0].ImageTheme || themes[1].ID != "plain" || themes[1].ImageTheme {
 		t.Fatalf("installed image marker = %#v", themes)
+	}
+}
+
+// Even a static decoration earns the badge. A packaged image can also require
+// the memory hint while its preview is still unloaded.
+func TestThemeCatalogWoxViewArtwork(t *testing.T) {
+	const leaf = `{"type":"path","props":{"path":[{"op":"M","values":[0,0]},{"op":"L","values":[1,0]},{"op":"L","values":[1,1]},{"op":"Z"}]}}`
+	const tile = `{"type":"image","props":{"source":{"imageType":"asset","imageData":"tile.png"}}}`
+	for _, tc := range []struct {
+		name, node string
+		image      bool
+	}{
+		{"static", leaf, false},
+		{"mixed", tile, true},
+	} {
+		data := `{"SchemaVersion":2,"ThemeId":"test","ThemeName":"Test","MinWoxVersion":"2.5.5","BaseBackgroundColor":"#123456","BaseTextColor":"#FFFFFF","BaseAccentColor":"#AAFFEE","Surfaces":{"Toolbar":{"WoxView":{"Foreground":{"View":{"version":1,"root":` + tc.node + `}}}}}}`
+		theme, err := common.ParseThemeDocument([]byte(data), themeMotionMinVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+			contract.ThemeCatalogInstalled: {{Theme: theme}},
+		}}
+		themes, err := loadThemeCatalog(context.Background(), service, "session", contract.ThemeCatalogInstalled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		item := themeCatalogItem(themes[0], 0, settingsSnapshot{})
+		if !item.WoxViewTheme || item.ImageTheme != tc.image {
+			t.Fatalf("%s: WoxView=%v image=%v", tc.name, item.WoxViewTheme, item.ImageTheme)
+		}
 	}
 }
 
@@ -434,9 +466,12 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	snapshot := settingsSnapshot{palette: settingsPalette()}
 	snapshot.general.Data.ThemeID = "glass"
 	snapshot.theme.ThemesMode = "installed"
-	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true}}
+	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true, WoxViewTheme: true}}
 	snapshot.theme.ThemeSelected = 1
 	props := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+	if props.MemoryHint != "This theme may use more memory" || !props.Detail.ImageTheme || !props.Detail.WoxViewTheme {
+		t.Fatal("the mixed theme preview must include both badges and a localized memory hint")
+	}
 	if !props.Items[0].Active || props.Items[0].Selected || props.Detail.Active || !props.Detail.Selected || props.SystemIcon == nil || props.InstalledIcon == nil {
 		t.Fatal("applied theme and preview selection must remain independent")
 	}
@@ -453,6 +488,9 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	snapshot.theme.ThemeSearch.Text = "auto"
 	snapshot.theme.AutoEditor = &autoThemeEditorSnapshot{Active: true, PickerSlot: "dark"}
 	picker := c.themeCatalogProps(snapshot, 920, 720, 1.5)
+	if picker.AutoPickerThemes[0].WoxViewTheme || !picker.AutoPickerThemes[1].WoxViewTheme || picker.WoxViewThemeIcon == nil || picker.WoxViewThemeIcon.Width != 24 || picker.WoxViewThemeLabel != "WoxView theme · Supports vector graphics and animation" {
+		t.Fatal("picker lost the WoxView badge, physical icon size or localized tooltip")
+	}
 	if picker.PickerSearchHint != "Search 2 themes" || picker.PickerEmptyLabel == "" {
 		t.Fatalf("unexpected picker labels %q, %q", picker.PickerSearchHint, picker.PickerEmptyLabel)
 	}

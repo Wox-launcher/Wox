@@ -39,7 +39,7 @@ func TestPluginSettingsFilterPanelAlignsWithFilterButton(t *testing.T) {
 		Width: 1000, Height: 700,
 		List:        PluginListProps{Width: 250, Height: 660, Theme: woxcomponent.ControlTheme{}},
 		Detail:      PluginDetailProps{Width: 689, Height: 660, Theme: woxcomponent.ControlTheme{}},
-		FilterPanel: &PluginFilterPanelProps{Width: 360, Theme: woxcomponent.ControlTheme{}},
+		FilterPanel: &CatalogFilterPanelProps{Width: 360, Theme: woxcomponent.ControlTheme{}},
 		Theme:       woxcomponent.ControlTheme{},
 	}).(woxwidget.Stack)
 
@@ -54,7 +54,7 @@ func TestPluginSettingsFilterPanelUsesAvailableWidth(t *testing.T) {
 		Width: 600, Height: 700,
 		List:        PluginListProps{Width: 250, Height: 660, Theme: woxcomponent.ControlTheme{}},
 		Detail:      PluginDetailProps{Width: 289, Height: 660, Theme: woxcomponent.ControlTheme{}},
-		FilterPanel: &PluginFilterPanelProps{Width: 360, Theme: woxcomponent.ControlTheme{}},
+		FilterPanel: &CatalogFilterPanelProps{Width: 360, Theme: woxcomponent.ControlTheme{}},
 		Theme:       woxcomponent.ControlTheme{},
 	}).(woxwidget.Stack)
 
@@ -99,9 +99,9 @@ func TestPluginDetailUsesCatalogEmptyState(t *testing.T) {
 }
 
 func TestPluginFilterPanelUsesLabeledDropdowns(t *testing.T) {
-	panel := PluginFilterPanel(PluginFilterPanelProps{
+	panel := catalogFilterPanel("plugin-filter", CatalogFilterPanelProps{
 		Width: 360, LabelWidth: 80,
-		Fields: []PluginFilterField{
+		Fields: []CatalogFilterField{
 			{ID: "enabled", Label: "Enabled Status", Value: "All"},
 			{ID: "upgrade", Label: "Upgrade Status", Value: "All"},
 			{ID: "type", Label: "Plugin Type", Value: "All"},
@@ -1171,13 +1171,13 @@ func TestPluginListSectionsUseCompactHeadersAndVariableExtent(t *testing.T) {
 	if rows.ItemCount != 4 || rows.ItemExtentAt == nil {
 		t.Fatalf("grouped list = count %d extentAt %v", rows.ItemCount, rows.ItemExtentAt != nil)
 	}
-	if got := rows.ItemExtentAt(0); got != woxcomponent.SettingsNavGroupHeight+pluginListSectionTrail {
-		t.Fatalf("first header extent = %v, want %v", got, woxcomponent.SettingsNavGroupHeight+pluginListSectionTrail)
+	if got := rows.ItemExtentAt(0); got != woxcomponent.SettingsNavGroupHeight+catalogSectionTrail {
+		t.Fatalf("first header extent = %v, want %v", got, woxcomponent.SettingsNavGroupHeight+catalogSectionTrail)
 	}
 	if got := rows.ItemExtentAt(1); got != pluginListRowHeight {
 		t.Fatalf("plugin row extent = %v, want %v", got, pluginListRowHeight)
 	}
-	wantDisabled := woxcomponent.SettingsNavGroupHeight + woxcomponent.SettingsNavGroupLead + pluginListSectionTrail
+	wantDisabled := woxcomponent.SettingsNavGroupHeight + woxcomponent.SettingsNavGroupLead + catalogSectionTrail
 	if got := rows.ItemExtentAt(2); got != wantDisabled {
 		t.Fatalf("following header extent = %v, want %v", got, wantDisabled)
 	}
@@ -1187,15 +1187,15 @@ func TestPluginListSectionsUseCompactHeadersAndVariableExtent(t *testing.T) {
 		t.Fatalf("enabled header = %#v", header)
 	}
 	headerFrame := header.Child.(woxwidget.Container)
-	if headerFrame.Padding.Bottom != pluginListSectionTrail {
-		t.Fatalf("header trail = %v, want %v", headerFrame.Padding.Bottom, pluginListSectionTrail)
+	if headerFrame.Padding.Bottom != catalogSectionTrail {
+		t.Fatalf("header trail = %v, want %v", headerFrame.Padding.Bottom, catalogSectionTrail)
 	}
 	label := headerFrame.Child.(woxwidget.Container).Child.(woxwidget.Align).Child.(woxwidget.Text)
 	if label.Value != "ENABLED" || label.Style.Size != woxcomponent.SettingsSectionTitleFontSize || label.Style.Weight != woxui.FontWeightSemibold || label.Color != secondary {
 		t.Fatalf("enabled header label = %#v", label)
 	}
 	follow := rows.ItemBuilder(2).(woxwidget.Semantics).Child.(woxwidget.Container)
-	if follow.Padding.Top != woxcomponent.SettingsNavGroupLead || follow.Padding.Bottom != pluginListSectionTrail {
+	if follow.Padding.Top != woxcomponent.SettingsNavGroupLead || follow.Padding.Bottom != catalogSectionTrail {
 		t.Fatalf("disabled header padding = %#v", follow.Padding)
 	}
 }
@@ -1241,7 +1241,7 @@ func TestPluginListKeepVisibleAccountsForSectionHeaders(t *testing.T) {
 		Theme: woxcomponent.ControlTheme{},
 	})
 	scroll := pluginListScroll(list)
-	start := woxcomponent.SettingsNavGroupHeight + pluginListSectionTrail + pluginListRowHeight + woxcomponent.SettingsNavGroupHeight + woxcomponent.SettingsNavGroupLead + pluginListSectionTrail
+	start := woxcomponent.SettingsNavGroupHeight + catalogSectionTrail + pluginListRowHeight + woxcomponent.SettingsNavGroupHeight + woxcomponent.SettingsNavGroupLead + catalogSectionTrail
 	if scroll.KeepVisible == nil || scroll.KeepVisible.Start != start || scroll.KeepVisible.End != start+pluginListRowHeight {
 		t.Fatalf("keep visible = %#v, want [%v, %v]", scroll.KeepVisible, start, start+pluginListRowHeight)
 	}

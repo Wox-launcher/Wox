@@ -154,12 +154,25 @@ func copyStringMap(source map[string]string) map[string]string {
 func copyThemeMap(source map[string]any) map[string]any {
 	copy := make(map[string]any, len(source))
 	for key, value := range source {
-		if nested, ok := value.(map[string]any); ok {
-			value = copyThemeMap(nested)
-		}
-		copy[key] = value
+		copy[key] = copyThemeValue(value)
 	}
 	return copy
+}
+
+// copyThemeValue also isolates keyframe and child arrays in embedded documents.
+func copyThemeValue(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		return copyThemeMap(v)
+	case []any:
+		items := make([]any, len(v))
+		for i, item := range v {
+			items[i] = copyThemeValue(item)
+		}
+		return items
+	default:
+		return value
+	}
 }
 
 // newThemeEditorState builds one portable draft from the current Settings theme.
@@ -210,7 +223,7 @@ func (c *themeSettingsController) loadSettingsThemeEditor() error {
 	if err := json.Unmarshal(encoded, &raw); err != nil {
 		return fmt.Errorf("decode active theme: %w", err)
 	}
-	if strings.TrimSpace(themeMapString(raw, "AppBackgroundColor")) == "" {
+	if strings.TrimSpace(theme.AppBackgroundColor) == "" {
 		return fmt.Errorf("active theme has no color data")
 	}
 	encoded, _ = json.Marshal(raw)

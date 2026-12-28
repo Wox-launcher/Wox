@@ -1,0 +1,366 @@
+{
+  "SchemaVersion": 2,
+  "MinWoxVersion": "2.5.5",
+  "ThemeId": "247d9305-6548-41cf-b387-229bcbb110c1",
+  "ThemeName": "Wox Rain",
+  "ThemeAuthor": "Wox launcher",
+  "Version": "1.0.0",
+  "Description": "Fine rain drifts across midnight blue. The near drops fade while you search.",
+  "BaseBackgroundColor": "#102130",
+  "BaseTextColor": "#EAF5FF",
+  "BaseAccentColor": "#8EDCEC",
+  "AppBorderWidth": 1,
+  "AppBorderRadius": 20,
+  "AppBorderColor": "#5A93A9",
+  "AppPaddingLeft": 12,
+  "AppPaddingRight": 12,
+  "AppPaddingTop": 10,
+  "AppPaddingBottom": 10,
+  "QueryBoxBorderRadius": 12,
+  "QueryBoxBackgroundColor": "#27445991",
+  "QueryBoxCursorColor": "#A0F3F5",
+  "QuerySeparatorColor": "transparent",
+  "ResultContainerPaddingTop": 8,
+  "ResultItemPaddingLeft": 12,
+  "ResultItemPaddingRight": 12,
+  "ResultItemBorderRadius": 10,
+  "ResultItemActiveIndicatorWidth": 3,
+  "ResultItemActiveIndicatorInsetTop": 10,
+  "ResultItemActiveIndicatorInsetBottom": 10,
+  "ResultItemActiveIndicatorBorderRadius": 2,
+  "ResultItemActiveBackgroundColor": "#2D536BEC",
+  "ResultItemActiveTitleColor": "#F6FCFF",
+  "ResultItemActiveSubTitleColor": "#C2ECF8",
+  "ActionContainerBackgroundColor": "#152F41",
+  "ActionContainerBorderColor": "#4D778B",
+  "PreviewBackgroundColor": "#102437DC",
+  "ToolbarBackgroundColor": "#152D40",
+  "ToolbarBorderColor": "#335166",
+  "Surfaces": {
+    "App": {
+      "WoxView": {
+        "Background": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "particles",
+              "props": {
+                "shape": "line",
+                "seed": 7,
+                "density": 2,
+                "maxCount": 144,
+                "velocity": {
+                  "x": -18,
+                  "y": 165
+                },
+                "length": 8,
+                "thickness": 1,
+                "variation": 0.25,
+                "color": "#9FCEEA54"
+              }
+            }
+          }
+        },
+        "Foreground": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "particles",
+              "props": {
+                "shape": "line",
+                "seed": 19,
+                "density": 0.6,
+                "maxCount": 72,
+                "velocity": {
+                  "x": -36,
+                  "y": 310
+                },
+                "length": 15,
+                "thickness": 1.5,
+                "variation": 0.3,
+                "color": "#B7E9FA64"
+              }
+            }
+          },
+          "States": {
+            "Idle": {
+              "Opacity": 1,
+              "Paused": false,
+              "TransitionMs": 180
+            },
+            "Searching": {
+              "Opacity": 0.2,
+              "Paused": true,
+              "TransitionMs": 120
+            }
+          }
+        },
+        "TopDecoration": {
+          "Height": 48,
+          "Triggers": {
+            "OnShow": {
+              "version": 1,
+              "root": {
+                "type": "view",
+                "props": {
+                  "style": {
+                    "width": 4,
+                    "height": 8,
+                    "borderRadius": 2,
+                    "backgroundColor": "$accent"
+                  },
+                  "timeline": {
+                    "duration": 480,
+                    "loop": false,
+                    "keyframes": [
+                      {
+                        "at": 0,
+                        "translateX": 72,
+                        "translateY": 0,
+                        "opacity": 0
+                      },
+                      {
+                        "at": 150,
+                        "translateX": 72,
+                        "translateY": 5,
+                        "opacity": 1
+                      },
+                      {
+                        "at": 420,
+                        "translateX": 72,
+                        "translateY": 40,
+                        "opacity": 1
+                      },
+                      {
+                        "at": 480,
+                        "translateX": 72,
+                        "translateY": 40,
+                        "opacity": 0
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "stack",
+              "children": [
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "left": 41,
+                      "bottom": 0,
+                      "width": 6,
+                      "height": 3,
+                      "borderRadius": 3,
+                      "backgroundColor": "#72C5DDCB",
+                      "borderWidth": 1,
+                      "borderColor": "#CEF5FFAE"
+                    }
+                  }
+                },
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "left": 56,
+                      "bottom": 0,
+                      "width": 4,
+                      "height": 3,
+                      "borderRadius": 3,
+                      "backgroundColor": "#72C5DDCB",
+                      "borderWidth": 1,
+                      "borderColor": "#CEF5FFAE"
+                    }
+                  }
+                },
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "left": 65,
+                      "bottom": 0,
+                      "width": 17,
+                      "height": 5,
+                      "borderRadius": 5,
+                      "backgroundColor": "#72C5DDCB",
+                      "borderWidth": 1,
+                      "borderColor": "#CEF5FFAE"
+                    }
+                  }
+                },
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "left": 104,
+                      "bottom": 0,
+                      "width": 7,
+                      "height": 2,
+                      "borderRadius": 2,
+                      "backgroundColor": "#72C5DDCB",
+                      "borderWidth": 1,
+                      "borderColor": "#CEF5FFAE"
+                    }
+                  }
+                },
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "left": 190,
+                      "bottom": 0,
+                      "width": 10,
+                      "height": 3,
+                      "borderRadius": 3,
+                      "backgroundColor": "#72C5DDCB",
+                      "borderWidth": 1,
+                      "borderColor": "#CEF5FFAE"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "Toolbar": {
+      "WoxView": {
+        "Foreground": {
+          "Triggers": {
+            "OnClear": {
+              "version": 1,
+              "root": {
+                "type": "view",
+                "props": {
+                  "style": {
+                    "width": 12,
+                    "height": 12,
+                    "borderRadius": 6,
+                    "borderWidth": 1,
+                    "borderColor": "$accent"
+                  },
+                  "timeline": {
+                    "duration": 360,
+                    "loop": false,
+                    "keyframes": [
+                      {
+                        "at": 0,
+                        "translateX": 66,
+                        "translateY": 9,
+                        "scale": 0.3,
+                        "opacity": 1
+                      },
+                      {
+                        "at": 360,
+                        "translateX": 66,
+                        "translateY": 9,
+                        "scale": 2,
+                        "opacity": 0
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "QueryBox": {
+      "WoxView": {
+        "Foreground": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "stack",
+              "children": [
+                {
+                  "type": "view",
+                  "props": {
+                    "style": {
+                      "right": 16,
+                      "top": 0,
+                      "width": 22,
+                      "height": 1,
+                      "backgroundColor": "#C7F5FF80"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "ResultItemActive": {
+      "WoxView": {
+        "Background": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "particles",
+              "props": {
+                "shape": "point",
+                "seed": 38,
+                "density": 3,
+                "thickness": 3,
+                "color": "#B8E8FF3B",
+                "variation": 0.5,
+                "maxCount": 24
+              }
+            }
+          }
+        }
+      }
+    },
+    "Preview": {
+      "WoxView": {
+        "Background": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "particles",
+              "props": {
+                "shape": "point",
+                "seed": 13,
+                "density": 0.18,
+                "thickness": 13,
+                "color": "#82D5ED10",
+                "variation": 0.55,
+                "maxCount": 8
+              }
+            }
+          }
+        }
+      }
+    },
+    "ActionContainer": {
+      "WoxView": {
+        "Background": {
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "particles",
+              "props": {
+                "shape": "line",
+                "seed": 30,
+                "density": 1.2,
+                "length": 8,
+                "thickness": 1,
+                "color": "#8AC6DB3A",
+                "variation": 0.42,
+                "maxCount": 8
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

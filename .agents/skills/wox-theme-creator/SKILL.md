@@ -1,6 +1,6 @@
 ---
 name: wox-theme-creator
-description: Design, create, and refine Wox theme JSON files, including schema v2 base colors, optional styles, transparency, platform overrides, and local debugging. Use for authoring themes or converting an existing theme while preserving its appearance.
+description: Design, create, refine, convert, and debug Wox launcher themes. Use schema v2 styles for the interface and prefer WoxView for detailed illustrations, textures, and static or animated scenes. Also supports platform overrides and existing image themes.
 ---
 
 # Wox Theme Creator
@@ -9,25 +9,138 @@ Create a deliberately designed theme with a coherent palette, readable states, a
 
 ## Embedded theme editor
 
-When invoked by Wox's theme editor, work on the supplied current draft and editable property list. These are the authoritative available fields. Apply the design guidance below; return only the requested JSON patch of changed properties, preserving unrelated values and theme identity. Do not require repository access, filesystem tools, or a new theme file. The editor validates the patch and handles preview, undo, and saving. A normal AI Chat or repository authoring session continues to use the document workflow below.
+When invoked by Wox's theme editor, work on the supplied current draft and editable property list. Follow the editor's response format and patch only requested, editable properties. If a design needs WoxView or assets outside that list, explain what requires editing the full theme document. Preserve existing layers and theme identity. The editor handles preview, undo, and saving. Do not require repository access, filesystem tools, or a new theme file.
+
+## Choose how to draw the theme
+
+Default to a self-contained theme JSON. Use ordinary theme properties for
+the interface and [WoxView](#woxview-artwork-and-motion) for artwork, even
+when the user wants a detailed, static illustration. Treat a reference image
+as guidance for composition, color and lighting unless the user wants that
+image embedded. Respect requests for still artwork or a specific technique.
+Preserve existing assets and motion during focused edits and format conversions
+unless the user asks to change them.
+
+| Design goal | Preferred approach |
+| --- | --- |
+| Minimal or Glass-style themes, palette, spacing or selection colors | Use [theme properties](#author-the-document). Preserve native materials for Glass. |
+| Ornate frames, line art or detailed illustrations | Layer WoxView paths for silhouettes, shading and highlights. |
+| Wood grain, woven fabric or engraved metal | Suggest the material with a few curved bands, interlocking shapes or paired light and dark edges. |
+| A landscape, holiday scene, star field, rain or a futuristic dashboard | Use WoxView layers for depth, timelines for coordinated movement and particles for dots or streaks. |
+| Detailed illustration with local motion | Keep the scene in static paths and animate only the moving groups, such as a lantern flame or a dial needle. |
+
+Recommend [image assets](#image-backed-themes) only when the user requests
+them, the design must preserve specific pixels such as an original photograph,
+or a simpler vector treatment cannot meet the required fidelity within WoxView's
+limits. If cost is the reason to switch, compare memory and rendering time
+before recommending a bitmap. Keep the exception local to the affected detail.
+The same guidance applies to WoxView `image` and `sprite` nodes.
+
+For a scene, consider subtle ambient motion even if the request names only a
+setting. Design a complete still first so reduced motion preserves the scene.
+For example, a moonlit coast can share one light source across the sky, water
+and submerged panels. Align the reflection and underwater rays as the window
+resizes. A quiet toolbar reef can complete the scene without covering actions.
+
+Give each surface a purpose. The top can hold the focal point, the window
+background can suggest depth, and the Action Panel can reveal a detail when
+opened. Leave surfaces plain where decoration would compete with content.
+By default, keep ambient motion continuous through typing and clearing. Selection changes
+restart row playback, so favor a steady highlight or a subtle, brief fade.
+Keep the launcher usable from the first frame.
 
 ## Source of truth
 
-Paths below are relative to the Wox repository root. Read the current implementation before choosing fields; do not invent theme tokens or copy resolved runtime values into a new theme.
+Paths below are relative to the Wox repository root. When working in the repository, check the relevant implementation before choosing fields. Do not invent theme tokens or copy resolved runtime values into a new theme.
 
 - `wox.core/common/theme_schema_v2.go`: complete v2 document, accepted fields, color/geometry defaults, validation, and platform resolution.
 - `wox.core/resource/themes/`: built-in themes as working examples.
 - `wox.core/common/theme_surfaces.go` and `theme_package.go`: image surface declarations, resource validation, and package parsing.
+- `wox.core/common/theme_view.go`: allowed WoxView decoration nodes, properties, states, triggers and limits.
 - `wox.core/common/theme_schema_v1.go`: legacy wire format and behavior, needed when converting an old theme.
 - `wox.core/common/theme_runtime.go` and `theme.go`: independent runtime representation, schema dispatch, and Wox version checks. These are not the authored JSON schema.
 
 Each schema owns its complete document and parser. Missing `SchemaVersion` or historical zero means v1. Loading must not rewrite old files. Changing v2 default semantics would change sparse themes; a new format belongs in a separately registered schema, not a retrofit of v1 or v2.
 
+## WoxView artwork and motion
+
+For any theme that declares `Surfaces.<region>.WoxView`, use schema 2 and
+set the root `"MinWoxVersion": "2.5.5"` or keep a higher minimum. This
+includes static artwork, packaged assets and layers in platform or variant
+overrides. A development build can load a theme before its release, so check
+the declared minimum even when the local preview works.
+
+In the repository, see `wox.core/ui/launcher/theme_motion.md` for playback
+rules and `wox.core/ui/woxview/README.md` for drawing commands. The portable example
+`wox.core/ui/launcher/testdata/signal-theme.json` shows how a selected row
+can combine a static outline and a changing trace. The test fixture
+`wox.core/ui/launcher/testdata/moonwake.json` draws an entire harbor and
+underwater scene with WoxView, without any image files.
+The built-in Rain theme demonstrates uniform particle fields.
+
+Add a `WoxView` object inside any of the six `Surfaces` regions (`App`,
+`QueryBox`, `ResultItemActive`, `ActionContainer`, `Preview`, `Toolbar`). Independent
+`Background` and `Foreground` layers accept `View` (a version 1 document),
+`States` and `Triggers`. Only `App.WoxView.TopDecoration` extends outside
+the launcher. Give it an integer `Height` of 1–256 logical units. Even static
+WoxView layers suspend holiday decorations. Keep text, focus and actions in the host.
+
+- Use `path` for fixed silhouettes. Animate a group with translation, scale,
+  rotation or opacity so Wox can reuse layout and composite eligible layers
+  natively. Reserve `morph-path` for actual shape changes with matching
+  commands. Animate `progress` from 0 to 1 and back for a seamless loop.
+- Use `particles` for dots and streaks. A standalone unstyled full-window
+  field can use native motion. Budget at most 256 simultaneous particles
+  across all layers. Keep documents within 4 MiB, 5000 nodes and depth 64.
+- Use `States.Idle` and `States.Searching` to change opacity or pause a
+  persistent layer. On `ResultItemActive`, opt into `States.Inactive` to
+  override the dimmed background or retain the foreground during actions.
+  Use finite `OnShow` or `OnClear` timelines for explicit feedback. For
+  independent events such as a shooting star, use `OnInterval` with optional
+  `RandomPosition`. Keep continuous motion in the persistent `View`.
+- For QueryBox and Toolbar decorations use `MinFreeWidth` to avoid controls.
+  Add `PreferCenter` for fixed-width artwork that should stay centered.
+  Check long text, IME, narrow widths, action-panel focus, reduced motion
+  and preview behavior. Keep information legible when animation is paused.
+
+### Drawing detail with paths
+
+Build the silhouette first, then layer shadows, highlights and small accents
+in a `stack`. A `path` fills a normalized outline. Use thin closed shapes for
+fine lines. Combine disconnected marks of the same color with separate
+`M`…`Z` subpaths when they move together. Keep only the details visible at
+launcher size. For example, this WoxView node draws a leaf and a tapered vein.
+Animate the parent to sway both parts together, or leave it static.
+
+```json
+{
+  "type": "stack",
+  "props": {"style": {"width": 32, "height": 20}},
+  "children": [
+    {"type": "path", "props": {
+      "style": {"width": 32, "height": 20, "color": "#419A83"},
+      "path": [{"op":"M","values":[0,1]}, {"op":"Q","values":[0.14,0.02,1,0]},
+               {"op":"Q","values":[0.82,1.03,0,1]}, {"op":"Z"}]
+    }},
+    {"type": "path", "props": {
+      "style": {"width": 32, "height": 20, "color": "#A7E2BC"},
+      "path": [{"op":"M","values":[0,1]}, {"op":"Q","values":[0.29,0.50,0.83,0.16]},
+               {"op":"Q","values":[0.33,0.58,0,1]}, {"op":"Z"}]
+    }}
+  ]
+}
+```
+
 ## Image-backed themes
+
+Use this section for existing packages or artwork that needs an image file.
+Reuse the smallest suitable asset and avoid full-window raster layers for
+details that occupy only a small area.
 
 Wox 2.4.4 adds optional image surfaces to schema 2. Existing v1/v2 JSON files,
 color defaults, window materials, and Action Panel placement are unchanged.
-Use `MinWoxVersion: "2.4.4"` when publishing a theme using these fields.
+Image surfaces alone require Wox 2.4.4. Use the highest minimum required by
+all features in the theme, including [WoxView](#woxview-artwork-and-motion).
 
 ### Package layout
 
@@ -56,7 +169,7 @@ entries, 32 MiB uncompressed data, and 16 megapixels across all images. Nine-sli
 source cuts must leave a nonempty center. Assets for inactive platforms must also
 be included. No network image URLs or executable theme code are supported.
 
-### Example theme.json
+### Example package with supplied image assets
 
 ```json
 {
@@ -117,8 +230,10 @@ The supported regions are `App`, `QueryBox`, `ResultItemActive`,
 is supported; embedded web/native content and specialized previews still own
 their inner rendering.
 
-Layers draw in this order: existing color/material, Background, Frame,
-Decorations, existing borders, interactive contents. Images do not introduce
+The surface fill or material draws first, followed by the image `Background`,
+WoxView background, image `Frame` and `Decorations`, borders, interactive
+contents and WoxView foreground. Keep motion behind text unless the effect
+needs to pass in front of it. Images do not introduce
 hit targets. Transparent image pixels reveal the underlying fill; they do not
 erase it. Author a transparent App background and custom chrome explicitly when
 needed. AppBorder fields still disable the OS material as before. Native
@@ -155,7 +270,7 @@ Decorations require `Source`, `Anchor`, and a positive logical `Size`; `Offset`
 defaults to zero. Anchors are `topLeft`, `topCenter`, `topRight`, `centerLeft`,
 `center`, `centerRight`, `bottomLeft`, `bottomCenter`, and `bottomRight`.
 Offsets are in logical units and decorations stay clipped to their owner.
-Decorations are static and do not change control layout.
+Image `Decorations` are static and do not change control layout. For animation, use [WoxView](#woxview-artwork-and-motion).
 
 Only `App` accepts `ContentInsets`. These add to the existing uniform
 `AppContentInset`, outside the inner content panel and existing `AppPadding`.
@@ -313,7 +428,7 @@ Preserve authored values and platform nodes when editing or saving. Never flatte
 
 ## Deliver and check
 
-For local debugging, use the user's requested path; the normal user theme directory is `~/.wox/wox-user/themes/`. Use `<ThemeId>.json` for a plain color theme. For image-backed themes, deliver a `.wox-theme` package containing root `theme.json` and its assets; installed packages live under `<ThemeId>/`. Do not overwrite an unrelated theme or publish to the store as part of local authoring.
+For local debugging, use the user's requested path or the normal user theme directory `~/.wox/wox-user/themes/`. Deliver `<ThemeId>.json` for any self-contained theme, including WoxView scenes without image files. If any layer uses image files, including WoxView `image` or `sprite` nodes, deliver a `.wox-theme` package containing root `theme.json` and its assets. Installed packages live under `<ThemeId>/`. Do not overwrite an unrelated theme or publish to the store as part of local authoring.
 
 Validate JSON and use Wox's actual parser/resolver to check fields, colors, platform nodes, and version compatibility. Existing checks live in `wox.core/common/theme_v2_test.go` and `theme_document_test.go`; for changes to parsing run `go test -tags 'sqlite_fts5,wox_automation' ./common` from `wox.core`. That suite validates the implementation, not an arbitrary new file: load the authored file through Wox or a focused parser check as well.
 
@@ -339,8 +454,8 @@ Very small windows shrink opposing borders proportionally. A pathological slice 
 would require more than 4096 tile draws falls back to stretching that slice; avoid tiny
 repeat units and verify the maximum supported window size.
 
-Use stretching for flat fills and simple straight rules, tiling for roof tiles, woven
-patterns, rivets or bamboo, and fixed-size Decorations for crests, lettering and figures.
+When adapting an existing raster frame, stretch uniform strips, tile repeated
+motifs and keep isolated emblems in fixed-size `Decorations`.
 Nine-slice does not turn an arbitrary illustration into a seamless material. The full
 middle strip is the repeat unit: its two ends must match in height, color, lighting,
 alpha and motif phase. Do not include isolated statues in it. Keep curved-to-straight
@@ -350,7 +465,7 @@ matching scale as well as matching pixels. Inspect the join at both ends, not on
 repeat-to-repeat seams. A clipped final motif can meet the far corner at a different
 phase; prefer a neutral join or a fixed decorative cap where this would be visible.
 
-For an irregular Action/About panel, set ActionContainerBackgroundColor and its border
+For an irregular Action/About panel with a supplied image frame, set ActionContainerBackgroundColor and its border
 color to transparent, remove the separate rectangular Background image, and provide
 an opaque interior inside a transparent-exterior Frame. This also skips the rectangular
 floating material. Leave padding for the ornaments. App ContentInsets reserve draggable

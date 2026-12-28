@@ -35,12 +35,15 @@ func init() {
 		NodeSpan:           {newProps: func() any { return &SpanProps{} }},
 		NodeMarkdown:       {newProps: func() any { return &MarkdownProps{} }, children: true, build: buildMarkdown},
 		NodeTimer:          {newProps: func() any { return &TimerProps{} }, build: buildTimer},
+		NodeParticles:      {newProps: func() any { return &ParticlesProps{} }, build: buildParticles},
 		NodeSprite:         {newProps: func() any { return &SpriteProps{} }, build: buildSprite},
 		NodeImage:          {newProps: func() any { return &ImageProps{} }, build: buildImage},
 		NodeLineChart:      {newProps: func() any { return &LineChartProps{} }, build: buildLineChart},
 		NodeBarChart:       {newProps: func() any { return &BarChartProps{} }, build: buildBarChart},
 		NodePieChart:       {newProps: func() any { return &PieChartProps{} }, build: buildPieChart},
 		NodeScatterChart:   {newProps: func() any { return &ScatterChartProps{} }, build: buildScatterChart},
+		NodeDrawing:        {newProps: func() any { return &DrawingProps{} }, build: buildDrawing},
+		NodePath:           {newProps: func() any { return &PathProps{} }, build: buildPath},
 		NodeMorphPath:      {newProps: func() any { return &MorphPathProps{} }, build: buildMorphPath},
 		NodeButton:         {newProps: func() any { return &ButtonProps{} }, build: buildButton},
 		NodeIconButton:     {newProps: func() any { return &IconButtonProps{} }, build: buildIconButton},
@@ -257,6 +260,12 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 	if p, ok := node.Props.(preparer); ok {
 		if err := p.prepare(); err != nil {
 			return invalid(path+".props", "%s props: %w", path, err)
+		}
+	}
+	if p, ok := node.Props.(*DrawingProps); ok {
+		*count += p.cost
+		if *count > MaxNodes {
+			return invalid(path, "drawing exceeds tree work budget")
 		}
 	}
 	if p, ok := node.Props.(interface{ interactionStyles() InteractionStyles }); ok {

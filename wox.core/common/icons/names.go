@@ -42,6 +42,7 @@ const (
 	PluginGlance        = "plugin.glance"
 	PluginUpdate        = "plugin.update"
 	ThemeImage          = "theme.image"
+	ThemeWoxView        = "theme.woxview"
 	PluginSandboxed     = "plugin.sandboxed"
 	PluginSystem        = "plugin.system"
 

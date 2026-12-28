@@ -35,3 +35,76 @@ platform headers under `internal/window`, which do not include screenshot code.
 Pure input and graphics tests can run independently. Run window/backend tests
 on their native platform, then build the core to validate the facade and all
 consumers.
+
+## Animation damage
+
+`DisplayList.TrackAnimationDamage` opts a complete frame into comparison
+with the last submission. The caller still supplies the ordinary damage
+rectangle. Only the macOS retaining renderer currently refines it. Other
+backends keep their existing damage handling.
+
+A tracked window retains one submitted list of up to 4,096 commands.
+Both footprints of a changed draw are expanded by two physical pixels,
+then overlapping regions are merged in logical space. The native renderer
+adds changes missed by the acquired IOSurface before aligning the clip to
+physical pixels. Only leaf draws outside the resulting clip can be skipped.
+An uninitialized surface or missing history requires a full repaint.
+Changed clips, text, plane transitions, backdrop materials and incomplete
+command streams keep their existing invalidation rules. Hiding or closing
+the window releases the retained submission.
+
+## Keyframed backdrops
+
+Use `DisplayList.DrawLayerScene` for an isolated passive backdrop or
+`DisplayList.DrawLayerUnderlay` for a decoration above a solid surface.
+The latter checks earlier commands before requesting the recorded tree.
+Both retain playback time across foreground redraws. Keep a normal paint
+path for unsupported scenes and later effects that sample the background.
+Only macOS currently advertises this capability.
+See [eligibility and ownership](internal/window/README.md#composited-backdrops).
+
+## Moving sprite planes
+
+`DisplayList.DrawMovingSprites` accepts up to one plane behind the window
+content and one above it. The caller supplies an immutable RGBA atlas,
+placements and a bounded linear translation. Atlas rectangles are in physical
+pixels. Destinations, corner radius, foreground clip inset and displacement
+are in logical units. A foreground inset protects the window outline without
+moving the particle origins. Each batch holds up to 256 placements, including
+particles that will enter during the segment.
+The window backend accounts for elapsed time since sampling. The caller must
+renew the segment before it ends and paint normally if the list rejects it.
+
+The back plane takes over a matching base fill. The caller must keep floating
+controls above the front plane by falling back to ordinary paint when needed.
+A change in active planes requires a full repaint on the switching frame.
+macOS compares the encoded list to the last submitted plane mask after
+coalescing, so a discarded list cannot advance the IOSurface damage history.
+Hiding a window releases the animation resources.
+
+- macOS uses Core Animation layers.
+- Windows stages a DirectComposition visual tree around the retained swap
+  chain. Each plane shares one atlas surface across its children and animates
+  the parent. The existing renderer and its device recovery policy stay in
+  charge of the swap chain.
+- Linux uses a GTK frame clock callback capped at 60 Hz. A sprite refresh
+  composites instanced quads and the retained UI texture into the drawable.
+  Pending host damage, size changes and GL context changes take precedence.
+  Software GL keeps the ordinary paint path.
+
+Run the tests from `wox.core` on each target. Windows requires a desktop
+session. The Linux offscreen test also runs with Mesa under Xvfb.
+
+```powershell
+$env:WOX_WINDOW_NATIVE_TEST = "1"
+go test -tags sqlite_fts5 ./ui/runtime/internal/window -run 'TestWindowsMovingSpriteLifecycle' -count=1 -v
+```
+
+```sh
+xvfb-run -a go test -tags sqlite_fts5 ./ui/runtime/internal/window -run 'TestLinuxRetainedSpritePlanes' -count=1 -v
+```
+
+For smoothness and CPU measurements, use a visible launcher on real hardware.
+Compare the same scene with and without promotion at the same size and scale.
+Track presentation intervals, host redraws, Wox CPU, compositor CPU and GPU use
+while idle, typing, opening a panel and hiding the launcher.

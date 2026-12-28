@@ -291,6 +291,12 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	if height < queryHeight+refinementHeight+titleBarHeight+toolbarHeight {
 		toolbarHeight = 0
 	}
+	if a.motion != nil {
+		a.bindThemeMotion(&snapshot, motionLayout{
+			query: queryHeight > 0, toolbar: toolbarHeight > 0, fullscreen: previewFullscreen || previewOnly,
+			top: a.isPrimary && !previewOnly, width: width, scale: frame.Scale,
+		})
+	}
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)
 	// Only results extend behind the footer; previews and bottom query chrome
 	// retain their usable height so native children never cover the toolbar.
@@ -369,11 +375,16 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		nativePreviewOcclusion.Y += contentBounds.Y
 	}
 	a.nativeFile.requestNativeFilePreviewOcclusion(nativePreviewOcclusion)
+	// Floating UI can cover the foreground and sample the backdrop.
+	if m := a.motion; m != nil {
+		obstructed := floating != nil || overlay != nil || a.widgets.drag.SourceKey != "" || a.host != nil && a.host.HasOverlay()
+		m.configurePlanes(frame.Size, &snapshot.palette, obstructed)
+	}
 	launcherTheme := snapshot.palette.componentTheme()
 	launcher := launcherview.LauncherView(launcherview.LauncherViewProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, TitleBar: titleBar, Header: header, Refinements: refinements, Content: content, Footer: footer, FooterOverlay: footerOverlay,
 		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: launcherTheme,
-		PreviewOnly: previewOnly, BorderWidth: snapshot.palette.appPadding.Top, OnDragStart: func() {
+		PreviewOnly: previewOnly, HideAppForeground: previewFullscreen || previewOnly, BorderWidth: snapshot.palette.appPadding.Top, OnDragStart: func() {
 			if err := a.window.StartDragging(); err != nil {
 				util.GetLogger().Warn(a.lifecycleCtx, "start preview-only window drag failed: "+diagnostic.ErrorKind(err))
 			}
@@ -676,21 +687,17 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 			queryWidth -= summaryWidth + accessoryGap
 		}
 	}
-	queryWidth = max(minQueryWidth, queryWidth)
+	// Decoration must use the actual slot even when the editor has a larger minimum width.
+	queryWidth = max(0, queryWidth)
 	_, headerPadding := launcherQueryChromeMetrics(queryBoxHeight, snapshot.palette.appPadding, snapshot.show.QueryBoxAtBottom)
 	if snapshot.hint == nil && a.querySession.queryHintEditorState.candidate != nil {
 		snapshot.hint = a.querySession.queryHintEditorState.candidate.Clone()
 		snapshot.queryHintCandidate = true
 	}
-	var hintView woxwidget.Widget
-	if snapshot.hint != nil {
-		hintView = a.queryHintView(snapshot, queryWidth, queryEditorHeight, queryLineHeight)
-	}
 	return launcherview.LauncherHeaderView(launcherview.LauncherHeaderProps{
-		QueryHint: hintView,
-		Width:     width, Height: height, QueryBoxHeight: queryBoxHeight, QueryEditorHeight: queryEditorHeight, DensityScale: snapshot.densityMetrics.scale,
+		Width: width, Height: height, QueryBoxHeight: queryBoxHeight, QueryEditorHeight: queryEditorHeight, DensityScale: snapshot.densityMetrics.scale,
 		QueryWidth: queryWidth, QueryRadius: snapshot.palette.queryRadius, AppPadding: headerPadding, Theme: snapshot.palette.componentTheme(),
-		Query: a.queryViewProps(snapshot, queryWidth, queryEditorHeight, queryLineHeight), Refinement: refinement, RefinementWidth: refinementWidth,
+		Query: a.queryViewProps(snapshot, max(minQueryWidth, queryWidth), queryEditorHeight, queryLineHeight), Refinement: refinement, RefinementWidth: refinementWidth,
 		Attention: attention, AttentionWidth: attentionWidth, Glance: glance, GlanceWidth: glanceWidth, Icon: queryIcon, Icons: queryIcons,
 		OfflineIndicator: offlineIndicator,
 		MediaIndicator:   media,
@@ -698,12 +705,14 @@ func (a *App) buildHeader(snapshot viewSnapshot, width, height, queryLineHeight,
 		StatusTags:       statusTags,
 		Loading:          loading, LoadingWidth: loadingWidth, LoadingSize: loadingSize, LoadingColor: snapshot.palette.cursor,
 		ShowQuerySeparator: len(snapshot.results) > 0,
-		OnDragStart: func() {
-			if err := a.window.StartDragging(); err != nil {
-				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
-			}
-		},
+		OnDragStart:        a.startLauncherDrag,
 	})
+}
+
+func (a *App) startLauncherDrag() {
+	if err := a.window.StartDragging(); err != nil {
+		util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
+	}
 }
 
 // launcherQueryChromeMetrics assigns theme app padding to the query chrome the
@@ -744,7 +753,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		return metrics.Size.Width
 	}
 	completionSuffix := ""
-	if queryFocused && state.Composition == "" && state.Selection.Collapsed() && state.Selection.Focus == len(runes) && snapshot.completionHint != nil && snapshot.completionHint.InputPrefix == state.Text {
+	if snapshot.hint == nil && queryFocused && state.Composition == "" && state.Selection.Collapsed() && state.Selection.Focus == len(runes) && snapshot.completionHint != nil && snapshot.completionHint.InputPrefix == state.Text {
 		completionSuffix = snapshot.completionHint.Suffix
 	}
 	focusQuery := func() {
@@ -786,9 +795,7 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		},
 		OnDoubleTapAt: func(point woxui.Point) { selectQueryAt(point, false) }, OnTripleTapAt: func(point woxui.Point) { selectQueryAt(point, true) },
 		OnTapEnd: focusQuery, OnDragStart: func() {
-			if err := a.window.StartDragging(); err != nil {
-				util.GetLogger().Warn(a.lifecycleCtx, "start launcher window drag failed: "+diagnostic.ErrorKind(err))
-			}
+			a.startLauncherDrag()
 			focusQuery()
 		},
 		OnSelectionStart: func(point woxui.Point, modifiers woxui.KeyModifiers) {
@@ -842,6 +849,9 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		},
 		OnCut:   a.queryViewClipboardCut,
 		OnPaste: a.queryViewClipboardPaste,
+	}
+	if snapshot.hint != nil {
+		return a.withQueryHints(snapshot, props, measure)
 	}
 	if completionSuffix != "" {
 		a.applyCompletionTabHint(&props, snapshot.densityMetrics, measure)

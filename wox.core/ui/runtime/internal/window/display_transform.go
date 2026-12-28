@@ -1,10 +1,14 @@
 package window
 
-import "wox/ui/runtime/internal/graphics"
+import (
+	"math"
+	"wox/ui/runtime/internal/graphics"
+)
 
 // displayClip keeps exact target geometry beside its cheap culling envelope.
 // A nil polygon denotes an axis-aligned rectangle, including an empty clip.
 type displayClip struct {
+	radius float32 // Nonzero only for a complete, axis-aligned rounded rectangle.
 	rect   Rect
 	points []Point
 }
@@ -48,6 +52,49 @@ func (d *DisplayList) transformedClip(rect Rect) displayClip {
 			clip.points = transform.RectPolygon(rect)
 		}
 	}
+	return d.intersectClip(clip)
+}
+
+// PushClipRoundedRect clips all commands, including transformed images, to the
+// same convex outline. Use PopClipRect to restore the previous clip.
+func (d *DisplayList) PushClipRoundedRect(rect Rect, radius float32) {
+	r := min(radius, rect.Width/2, rect.Height/2)
+	if r <= 0 {
+		d.PushClipRect(rect)
+		return
+	}
+	transform := d.paintTransform()
+	scale := max(1, math.Hypot(float64(transform.A), float64(transform.B)), math.Hypot(float64(transform.C), float64(transform.D))) * max(1, float64(d.RasterScale))
+	// Limit radial error to half a physical pixel for ordinary window radii.
+	steps := min(64, max(2, int(math.Ceil(math.Pi/4/math.Acos(1-min(1, 0.5/(float64(r)*scale)))))))
+	points := make([]Point, 0, 4*(steps+1))
+	for i, center := range [...]Point{{X: rect.X + rect.Width - r, Y: rect.Y + r}, {X: rect.X + rect.Width - r, Y: rect.Y + rect.Height - r}, {X: rect.X + r, Y: rect.Y + rect.Height - r}, {X: rect.X + r, Y: rect.Y + r}} {
+		for j := 0; j <= steps; j++ {
+			sin, cos := math.Sincos((float64(i-1) + float64(j)/float64(steps)) * math.Pi / 2)
+			p := transform.Point(Point{X: center.X + r*float32(cos), Y: center.Y + r*float32(sin)})
+			if len(points) == 0 || points[len(points)-1] != p {
+				points = append(points, p)
+			}
+		}
+	}
+	if len(points) > 1 && points[0] == points[len(points)-1] {
+		points = points[:len(points)-1]
+	}
+	clip := d.intersectClip(displayClip{rect: graphics.PolygonBounds(points), points: points})
+	complete := len(d.clipStack) == 0
+	if !complete {
+		parent := d.clipStack[len(d.clipStack)-1]
+		complete = len(parent.points) == 0 && displayListRectsEqual(intersectRects(parent.rect, rect), rect)
+	}
+	if transform == IdentityTransform() && complete {
+		clip.radius = r
+	}
+	d.clipStack = append(d.clipStack, clip)
+	d.appendClip(clip)
+}
+
+// intersectClip keeps the rectangular fast path for untransformed surfaces.
+func (d *DisplayList) intersectClip(clip displayClip) displayClip {
 	if len(d.clipStack) == 0 {
 		return clip
 	}

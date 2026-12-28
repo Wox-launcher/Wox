@@ -228,19 +228,26 @@ func parseThemeV2(data []byte) (Theme, error) {
 }
 
 func decodeThemeV2(data []byte, t *Theme) error {
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	for _, platform := range []string{"windows", "macos", "linux"} {
-		if err := validateThemePlatformOverride(raw, platform, themeV2StyleFields); err != nil {
-			return err
-		}
-	}
 	// Fields this build does not know are left unread. A theme from another
 	// Wox version can carry them without failing to load.
 	var definition ThemeSchemaV2
 	if err := json.Unmarshal(data, &definition); err != nil {
+		return err
+	}
+	// The override merger needs the raw base only when a platform layer
+	// exists. Otherwise this would copy every decoration for no consumer.
+	var raw map[string]json.RawMessage
+	if definition.Windows != nil || definition.MacOS != nil || definition.Linux != nil {
+		if err := json.Unmarshal(data, &raw); err != nil {
+			return err
+		}
+		for _, platform := range []string{"windows", "macos", "linux"} {
+			if err := validateThemePlatformOverride(raw, platform, themeV2StyleFields); err != nil {
+				return err
+			}
+		}
+	}
+	if err := checkThemeViewDocument(data, &definition); err != nil {
 		return err
 	}
 	if definition.ThemeId == "" || definition.ThemeName == "" {
@@ -558,6 +565,10 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 		"PreviewFontColor": d.BaseTextColor, "PreviewSplitLineColor": divider, "PreviewPropertyTitleColor": secondary, "PreviewPropertyContentColor": d.BaseTextColor, "PreviewTextSelectionColor": selection,
 		"ToolbarFontColor": secondary, "ToolbarBackgroundColor": d.BaseBackgroundColor, "ToolbarBorderColor": divider, "ToolbarBorderWidth": 1, "ToolbarPaddingLeft": 10, "ToolbarPaddingRight": 10,
 	}
+	// The style pass only needs scalar overrides. Large decoration trees are
+	// already validated above and are copied once into the resolved theme.
+	surfaces := d.Surfaces
+	d.Surfaces, d.Windows, d.MacOS, d.Linux = nil, nil, nil, nil
 	encoded, err := json.Marshal(d)
 	if err != nil {
 		return nil, err
@@ -568,10 +579,6 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 	}
 	for key, value := range overrides {
 		if !themeV2StyleFields[key] || strings.HasPrefix(key, "Base") {
-			continue
-		}
-		if key == "Surfaces" {
-			values[key] = d.Surfaces
 			continue
 		}
 		if limit, ok := ThemeMaterialFieldLimit(key); ok {
@@ -634,6 +641,9 @@ func (d ThemeSchemaV2) resolve() ([]byte, error) {
 			parsed, _ := ParseThemeColor(css)
 			values[key] = themeColorOpacity(parsed, 1)
 		}
+	}
+	if len(surfaces) != 0 {
+		values["Surfaces"] = surfaces
 	}
 	return json.Marshal(values)
 }

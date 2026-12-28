@@ -30,6 +30,9 @@ func (w Container) PaintBackground(list *ui.DisplayList, bounds ui.Rect) {
 
 // PaintForeground draws the decorations that must remain above opaque content.
 func (w Container) PaintForeground(list *ui.DisplayList, bounds ui.Rect) {
+	if w.Surface != nil && w.Surface.Overlay != nil {
+		w.Surface.Overlay(list, bounds, w.Radius)
+	}
 	if w.Surface != nil && w.Surface.InnerShadow != nil {
 		w.Surface.PaintOverlay(list, bounds)
 	}

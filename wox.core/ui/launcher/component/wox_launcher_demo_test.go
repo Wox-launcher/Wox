@@ -3,9 +3,34 @@ package component
 import (
 	"testing"
 
+	"wox/common"
+
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 )
+
+// A preview uses the same free span as the text and accessory it displays.
+func TestDemoQueryFreeSpace(t *testing.T) {
+	var got woxui.Rect
+	set := &ThemeSurfaceSet{
+		Views: common.ThemeSurfaces{"QueryBox": {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{MinFreeWidth: 80}}}},
+		Items: map[string]*woxwidget.ImageSurface{"QueryBox": {Underlay: func(_ *woxui.DisplayList, r woxui.Rect, _ float32) { got = r }}},
+	}
+	p := LauncherDemoProps{Theme: Theme{Surfaces: set}, Opacity: 1,
+		QueryParts:     []LauncherDemoQueryPart{{Text: "海湾", Selected: true}, {Caret: true}, {Text: " maps"}},
+		QueryAccessory: woxwidget.Container{Width: 40, Height: 20}}
+	builder := demoQuery(p, 55, 255).(woxwidget.TextLayoutBuilder)
+	for _, width := range []float32{500, 120, 420} {
+		box := builder.Build(woxui.Size{Width: width, Height: 55}, fixedWidthMeasurer{charWidth: 10}).(woxwidget.Container)
+		box.Surface.Paint(&woxui.DisplayList{}, woxui.Rect{Width: width, Height: 55}, 0)
+		// Left padding, seven characters and caret use 80. The accessory,
+		// its gap and the right padding use 58.
+		want := woxui.Rect{X: 80, Width: max(0, width-138), Height: 55}
+		if got != want {
+			t.Fatalf("preview %v: got %v, want %v", width, got, want)
+		}
+	}
+}
 
 // The panel preview only mutes the selection for the frames in which it is visible.
 func TestDemoActionPanelInactiveSelection(t *testing.T) {

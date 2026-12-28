@@ -276,7 +276,7 @@ func (a *App) buildSettingsSearchResultPanel(snapshot settingsSnapshot, width, a
 		if index == snapshot.search.Selected {
 			iconTint = snapshot.palette.SelectionText
 		}
-		icon := a.imageForTint(settingsSearchResultIconSource(result.kind), &iconTint, physicalImageSize(24, imageScale))
+		icon := a.imageForTint(settingsSearchResultIconSource(result), &iconTint, physicalImageSize(24, imageScale))
 		if (result.kind == settingsSearchPlugin || result.kind == settingsSearchPluginSetting) && result.icon.ImageData != "" {
 			if pluginIcon := a.imageForSurface(result.icon, physicalImageSize(24, imageScale), settingsPalette().Background); pluginIcon != nil {
 				icon = pluginIcon
@@ -301,15 +301,19 @@ func (a *App) buildSettingsSearchResultPanel(snapshot settingsSnapshot, width, a
 	})
 }
 
-func settingsSearchResultIconSource(kind settingsSearchResultKind) woxImage {
-	switch kind {
+// Section matches share the sidebar icon when the destination has one.
+func settingsSearchResultIconSource(result settingsSearchResult) woxImage {
+	switch result.kind {
+	case settingsSearchSection:
+		if icon := settingNavIconSource(result.navID); icon.ImageData != "" {
+			return icon
+		}
 	case settingsSearchPlugin:
 		return settingNavIconSource("plugins")
 	case settingsSearchPluginSetting:
 		return settingControlIconSource("settings-suggest")
-	default:
-		return settingControlIconSource("tune")
 	}
+	return settingControlIconSource("tune")
 }
 
 func (a *App) settingsSearchResultTypeLabel(kind settingsSearchResultKind) string {

@@ -5,16 +5,47 @@ import (
 	"image"
 	"math"
 	"sync"
+	"sync/atomic"
 	woxui "wox/ui/runtime"
 )
+
+// ImageBudget accounts for immutable pixels shared by surface and animation caches.
+// A nil budget preserves the existing per-image limits of standalone surfaces.
+type ImageBudget struct {
+	Limit int
+	used  atomic.Int64
+}
+
+func (b *ImageBudget) Used() int { return int(b.used.Load()) }
+
+// Resize atomically trades an old raster for a replacement without double-counting.
+func (b *ImageBudget) Resize(oldSize, newSize int) bool {
+	if b == nil {
+		return true
+	}
+	for {
+		used := b.used.Load()
+		next := used + int64(newSize) - int64(oldSize)
+		if next > int64(b.Limit) || next < 0 {
+			return false
+		}
+		if b.used.CompareAndSwap(used, next) {
+			return true
+		}
+	}
+}
+
+// SurfacePaint draws a passive layer in the owner's coordinate space.
+type SurfacePaint func(*woxui.DisplayList, woxui.Rect, float32)
 
 // ImageSurface is immutable decoration shared by cached widget descriptions.
 // Layers paint inside the existing surface and never introduce input targets.
 type ImageSurface struct {
-	InnerShadow *SurfaceInnerShadow
-	Background  *SurfaceImage
-	Frame       *SurfaceImage
-	Decorations []SurfaceDecoration
+	Underlay, Overlay SurfacePaint
+	InnerShadow       *SurfaceInnerShadow
+	Background        *SurfaceImage
+	Frame             *SurfaceImage
+	Decorations       []SurfaceDecoration
 }
 
 type SurfaceInnerShadow struct {
@@ -61,6 +92,8 @@ type SurfaceDecoration struct {
 // more GPU staging memory than the theme's file size suggested. Only the latest display scale
 // is cached, matching the repeated tile texture.
 type SurfaceImage struct {
+	Budget           *ImageBudget
+	cacheBytes       int
 	RepeatX, RepeatY bool
 	// PixelScale is the logical size of one center source pixel, derived from the border density.
 	PixelScale float32
@@ -88,11 +121,29 @@ func (s *ImageSurface) Paint(list *woxui.DisplayList, bounds woxui.Rect, radius 
 	list.PushClipRect(bounds)
 	defer list.PopClipRect()
 	s.Background.paint(list, bounds, radius)
+	if s.Underlay != nil {
+		s.Underlay(list, bounds, radius)
+	}
 	s.Frame.paint(list, bounds, 0)
 	for _, d := range s.Decorations {
 		r := woxui.Rect{X: bounds.X + (bounds.Width-d.Size.Width)*d.Horizontal + d.Offset.X, Y: bounds.Y + (bounds.Height-d.Size.Height)*d.Vertical + d.Offset.Y, Width: d.Size.Width, Height: d.Size.Height}
 		list.DrawImage(d.Image, r)
 	}
+}
+
+// SplitOverlay lets composite controls paint their foreground after a separate
+// content subtree, while keeping the surface description immutable.
+func (s *ImageSurface) SplitOverlay(width, height, radius float32) (*ImageSurface, Widget) {
+	if s == nil || s.Overlay == nil {
+		return s, nil
+	}
+	base := *s
+	base.Overlay = nil
+	base.InnerShadow = nil
+	return &base, Painter{Width: width, Height: height, Paint: func(list *woxui.DisplayList, r woxui.Rect) {
+		s.Overlay(list, r, radius)
+		s.PaintOverlay(list, r)
+	}}
 }
 
 // paint keeps slice destinations in logical units, independent of desktop origin and DPI.
@@ -101,6 +152,9 @@ func (s *SurfaceImage) paint(list *woxui.DisplayList, bounds woxui.Rect, radius 
 		return
 	}
 	if s.Tile != nil {
+		if s.paintTileGrid(list, bounds, radius) {
+			return
+		}
 		if img := s.tiled(bounds, list.RasterScale); img != nil {
 			list.DrawRotatedRoundedImage(img, bounds, 0, radius)
 		}
@@ -220,6 +274,12 @@ func (s *SurfaceImage) sliceTextures(scale float32) [9]*woxui.Image {
 	insetWidths := [3]float32{s.Insets.Left, 0, s.Insets.Right}
 	insetHeights := [3]float32{s.Insets.Top, 0, s.Insets.Bottom}
 	var slices [9]*woxui.Image
+	// Drop the previous density before reserving any new slices. A partial
+	// frame is worse than the underlying color when the full set cannot fit.
+	if s.Budget != nil {
+		s.Budget.Resize(s.cacheBytes, 0)
+		s.cacheBytes, s.slices, s.slicesScale = 0, slices, 0
+	}
 	for y := 0; y < 3; y++ {
 		for x := 0; x < 3; x++ {
 			source := image.Rect(s.SliceColumns[x], s.SliceRows[y], s.SliceColumns[x+1], s.SliceRows[y+1])
@@ -239,6 +299,15 @@ func (s *SurfaceImage) sliceTextures(scale float32) [9]*woxui.Image {
 			}
 			if y != 1 || s.RepeatY {
 				height = min(height, max(1, int(math.Ceil(float64(targetHeight*scale)))))
+			}
+			if s.Budget != nil {
+				size := width * height * 4
+				if !s.Budget.Resize(0, size) {
+					s.Budget.Resize(s.cacheBytes, 0)
+					s.cacheBytes = 0
+					return s.slices
+				}
+				s.cacheBytes += size
 			}
 			raster := image.NewRGBA(image.Rect(0, 0, width, height))
 			source = source.Add(s.Source.Bounds().Min)
@@ -265,6 +334,39 @@ func surfaceEdges(origin, length, before, after float32) [4]float32 {
 	return [4]float32{origin, origin + before, origin + length - after, origin + length}
 }
 
+// paintTileGrid keeps a single display-density tile instead of allocating a
+// large texture for every window height. Fractional edges need the continuous
+// sampling of the full raster. Tiny patterns would generate too many draws.
+func (s *SurfaceImage) paintTileGrid(list *woxui.DisplayList, bounds woxui.Rect, radius float32) bool {
+	scale := rasterScale(list.RasterScale)
+	tw, th := s.TileSize.Width, s.TileSize.Height
+	if tw <= 0 || th <= 0 || bounds.Width <= 0 || bounds.Height <= 0 {
+		return false
+	}
+	pw, ph := tw*scale, th*scale
+	if pw > float32(s.Tile.Bounds().Dx()) || ph > float32(s.Tile.Bounds().Dy()) {
+		return false
+	}
+	area := bounds.Width * scale * bounds.Height * scale
+	if area < 256*1024 || area < 2*pw*ph || area > 16<<20 ||
+		math.Ceil(float64(bounds.Width/tw))*math.Ceil(float64(bounds.Height/th)) > 64 {
+		return false
+	}
+	for _, v := range [...]float32{bounds.X, bounds.Y, bounds.Width, bounds.Height, tw, th} {
+		if snapRaster(v, scale) != v {
+			return false
+		}
+	}
+	tile := s.tiled(woxui.Rect{Width: tw, Height: th}, scale)
+	if tile == nil {
+		return false
+	}
+	list.PushClipRoundedRect(bounds, radius)
+	PaintImageTiles(list, tile, bounds, s.TileSize)
+	list.PopClipRect()
+	return true
+}
+
 // tiled retains only the latest size at display density, capped by source resolution.
 // Native rounded-image sampling clips the whole tiled background, including its corners.
 func (s *SurfaceImage) tiled(bounds woxui.Rect, scale float32) *woxui.Image {
@@ -286,16 +388,51 @@ func (s *SurfaceImage) tiled(bounds woxui.Rect, scale float32) *woxui.Image {
 	if s.cached != nil && s.cachedSize == image.Pt(w, h) && s.cachedTileSize == image.Pt(tw, th) {
 		return s.cached
 	}
+	if !s.Budget.Resize(s.cacheBytes, w*h*4) {
+		return nil
+	}
+	s.cacheBytes = w * h * 4
 	raster := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y += th {
-		for x := 0; x < w; x += tw {
-			draw.BiLinear.Scale(raster, image.Rect(x, y, x+tw, y+th), s.Tile, s.Tile.Bounds(), draw.Src, nil)
+	// A change in result count usually changes only the height. Reuse the
+	// already scaled rows, including their partial tile at the right edge.
+	rows := 0
+	if s.cached != nil && s.cachedTileSize == image.Pt(tw, th) && s.cachedSize.X == w {
+		rows = min(h, s.cachedSize.Y)
+		copy(raster.Pix, s.cached.NativePixels()[:rows*raster.Stride])
+	}
+	if rows < min(th, h) {
+		draw.BiLinear.Scale(raster, image.Rect(0, 0, tw, th), s.Tile, s.Tile.Bounds(), draw.Src, nil)
+		rows = min(th, h)
+		for y := 0; y < rows; y++ {
+			row := raster.Pix[y*raster.Stride : (y+1)*raster.Stride]
+			for x := tw * 4; x < len(row); x *= 2 {
+				copy(row[x:], row[:x])
+			}
+		}
+	}
+	// Repeat whole periods only, so a cropped last tile never shifts phase.
+	if rows < h {
+		for n := (rows / th) * th * raster.Stride; n < len(raster.Pix); n *= 2 {
+			copy(raster.Pix[n:], raster.Pix[:n])
 		}
 	}
 	s.cached, _ = woxui.NewImageFromPackedRGBA(raster)
 	s.cachedSize = image.Pt(w, h)
 	s.cachedTileSize = image.Pt(tw, th)
 	return s.cached
+}
+
+// PaintImageTiles repeats a pre-rasterized motif in logical units. Small
+// viewports may crop both axes without reaching a second row or column.
+func PaintImageTiles(list *woxui.DisplayList, img *woxui.Image, rect woxui.Rect, tile woxui.Size) {
+	if tile.Width <= 0 || tile.Height <= 0 || rect.Width <= 0 || rect.Height <= 0 || img == nil {
+		return
+	}
+	if rect.Width <= tile.Width && rect.Height <= tile.Height {
+		list.PushClipRect(rect)
+		defer list.PopClipRect()
+	}
+	paintRepeatedSlice(list, img, rect, true, true, tile.Width, tile.Height, list.RasterScale, 0, 0, 0, 0)
 }
 
 // paintRepeatedSlice draws one nine-slice cell. A repeated axis keeps the authored tile

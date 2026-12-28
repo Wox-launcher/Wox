@@ -1,8 +1,12 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -14,13 +18,14 @@ import (
 )
 
 type storeThemeManifest struct {
-	Id          string
-	Name        string
-	Version     string
-	Website     string
-	DownloadUrl string
-	DateUpdated string
-	I18n        map[string]map[string]string
+	Id           string
+	Name         string
+	Version      string
+	Website      string
+	DownloadUrl  string
+	DateUpdated  string
+	WoxViewTheme *bool
+	I18n         map[string]map[string]string
 }
 
 func runTheme() {
@@ -41,11 +46,12 @@ func checkThemeNewVersion() error {
 		return fmt.Errorf("unmarshal theme store json err: %s", err.Error())
 	}
 
+	client := &http.Client{Timeout: time.Minute}
 	hasUpdate := false
 	for index, theme := range themes {
-		newVersion, versionErr := themeRemoteVersion(theme)
+		newVersion, hasViews, versionErr := themeRemoteMetadata(client, theme)
 		if versionErr != nil {
-			fmt.Printf("[%s] Get latest theme version err: %s\n", themeLogName(theme), versionErr.Error())
+			fmt.Printf("[%s] Get theme metadata err: %s\n", themeLogName(theme), versionErr.Error())
 			continue
 		}
 
@@ -59,8 +65,20 @@ func checkThemeNewVersion() error {
 			fmt.Printf("[%s] Parse new version err: %s\n", themeLogName(theme), currentVersionErr.Error())
 			continue
 		}
-		if !currentVersion.GreaterThan(existVersion) {
+		sameVersion := currentVersion.Equal(existVersion)
+		sameBadge := theme.WoxViewTheme != nil && *theme.WoxViewTheme == hasViews
+		if currentVersion.LessThan(existVersion) || (sameVersion && sameBadge) {
 			fmt.Printf("[%s] Exist version: %s, New version: %s\n", themeLogName(theme), existVersion, currentVersion)
+			continue
+		}
+
+		fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.WoxViewTheme", index), hasViews)
+		if err != nil {
+			return fmt.Errorf("set WoxViewTheme: %w", err)
+		}
+		hasUpdate = true
+		// Backfilling a badge must preserve the theme's release date.
+		if sameVersion {
 			continue
 		}
 
@@ -76,14 +94,115 @@ func checkThemeNewVersion() error {
 		fileStr = updatedBytes
 		themes[index].Version = currentVersion.String()
 		themes[index].DateUpdated = updatedAt
-		hasUpdate = true
 		fmt.Printf("[%s] Exist version: %s, New version: %s, update found\n", themeLogName(theme), existVersion, currentVersion)
 	}
 
 	if hasUpdate {
-		return os.WriteFile("../store-theme.json", fileStr, 0644)
+		formatted, err := formatStoreJSON(fileStr)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile("../store-theme.json", formatted, 0644)
 	}
 	return nil
+}
+
+// Read a single JSON snapshot for both fields. Packages use the release tag
+// for versioning and only need downloading on first inspection or an update.
+func themeRemoteMetadata(client *http.Client, theme storeThemeManifest) (string, bool, error) {
+	ext := themeDownloadExtension(theme.DownloadUrl)
+	var version string
+	switch ext {
+	case ".wox-theme":
+		if theme.Website == "" {
+			return "", false, fmt.Errorf("package theme website is empty")
+		}
+		latest, err := getLatestReleaseVersion(theme.Website)
+		if err != nil {
+			return "", false, err
+		}
+		version = strings.TrimPrefix(latest, "v")
+		if theme.WoxViewTheme != nil && theme.Version == version {
+			return version, *theme.WoxViewTheme, nil
+		}
+	case ".json":
+	default:
+		return "", false, fmt.Errorf("unsupported theme download URL")
+	}
+
+	response, err := client.Get(theme.DownloadUrl)
+	if err != nil {
+		return "", false, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", false, fmt.Errorf("theme download returned %s", response.Status)
+	}
+	data, err := readThemeData(response.Body)
+	if err != nil {
+		return "", false, err
+	}
+	if ext == ".wox-theme" {
+		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+		if err != nil {
+			return "", false, err
+		}
+		document, err := archive.Open("theme.json")
+		if err != nil {
+			return "", false, err
+		}
+		defer document.Close()
+		data, err = readThemeData(document)
+		if err != nil {
+			return "", false, err
+		}
+	}
+	var document struct {
+		Version string
+		themeArtwork
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		return "", false, err
+	}
+	if ext == ".json" {
+		version = document.Version
+	}
+	return version, document.hasViews(), nil
+}
+
+// Match the application limit for both the archive and its uncompressed document.
+func readThemeData(r io.Reader) ([]byte, error) {
+	const maxBytes = 32 << 20
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if len(data) > maxBytes {
+		return nil, fmt.Errorf("theme exceeds 32 MiB")
+	}
+	return data, err
+}
+
+// Only retain the fields needed to detect WoxView without decoding the node trees.
+type themeArtwork struct {
+	Surfaces                              map[string]struct{ WoxView *struct{} }
+	Windows, MacOS, Linux, BackgroundBlur *themeArtwork
+	Variants                              map[string]*themeArtwork
+}
+
+// The store describes the whole document, including styles for other platforms.
+func (art *themeArtwork) hasViews() bool {
+	if art == nil {
+		return false
+	}
+	for _, surface := range art.Surfaces {
+		if surface.WoxView != nil {
+			return true
+		}
+	}
+	for _, variant := range art.Variants {
+		if variant.hasViews() {
+			return true
+		}
+	}
+	return art.Windows.hasViews() || art.MacOS.hasViews() || art.Linux.hasViews() || art.BackgroundBlur.hasViews()
 }
 
 // themeLogName prints the English catalog name when Name is an i18n key.
@@ -102,21 +221,6 @@ func themeLogName(theme storeThemeManifest) string {
 		return name
 	}
 	return strings.TrimSpace(theme.Id)
-}
-
-// themeRemoteVersion reads Version from a single-file JSON theme, or the GitHub release for a package.
-func themeRemoteVersion(theme storeThemeManifest) (string, error) {
-	switch themeDownloadExtension(theme.DownloadUrl) {
-	case ".json":
-		return getLatestGistVersion(theme.DownloadUrl)
-	case ".wox-theme":
-		if theme.Website == "" {
-			return "", fmt.Errorf("package theme website is empty")
-		}
-		return getLatestReleaseVersion(theme.Website)
-	default:
-		return "", fmt.Errorf("unsupported theme download URL")
-	}
 }
 
 func themeDownloadExtension(downloadURL string) string {

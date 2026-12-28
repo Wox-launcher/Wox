@@ -234,3 +234,37 @@ func BenchmarkDarwinAtlas(b *testing.B) {
 		})
 	}
 }
+
+// A large image starts as borrowed RGBA and becomes owned BGRA on the third
+// draw. A small atlas tile is owned immediately, even at the last source row.
+func TestDarwinCachedPremultipliedChannels(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 768, 512))
+	want := []byte{117, 77, 19, 135}
+	for i := 0; i < len(src.Pix); i += 4 {
+		copy(src.Pix[i:], want)
+	}
+	img, err := NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := newDarwinOffscreenTarget(48, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	var d DisplayList
+	d.DrawImage(img, Rect{Width: 24, Height: 24})
+	d.DrawImageRegion(img, Rect{X: 744, Y: 488, Width: 24, Height: 24}, Rect{X: 24, Width: 24, Height: 24})
+	for i := range 4 {
+		pixels, err := target.render(&d, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []int{12, 36} {
+			pos := (12*48 + x) * 4
+			if got := pixels[pos : pos+4]; !bytes.Equal(got, want) {
+				t.Fatalf("draw %d x=%d: got RGBA %v, want %v", i, x, got, want)
+			}
+		}
+	}
+}

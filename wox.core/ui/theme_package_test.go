@@ -193,6 +193,20 @@ func TestStoredThemeReloadsAssetsOnDemand(t *testing.T) {
 	if !bytes.Equal(withAssets.AssetFiles["assets/bg.png"], data.Bytes()) {
 		t.Fatal("ThemeWithAssets did not reload the package image")
 	}
+	// An automatic choice must resolve layout against the same package it
+	// displays, while leaving image reads out of window positioning.
+	auto := common.Theme{ThemeId: "auto-layout", IsAutoAppearance: true, DarkThemeId: theme.ThemeId, LightThemeId: theme.ThemeId}
+	manager.StoreTheme(auto)
+	for _, id := range []string{theme.ThemeId, auto.ThemeId} {
+		applied := manager.selectedTheme(context.Background(), id, true)
+		layout := manager.selectedTheme(context.Background(), id, false)
+		if applied.ThemeId != id || layout.ThemeId != id || layout.ThemeName != theme.ThemeName || layout.IsAutoAppearance != (id == auto.ThemeId) {
+			t.Fatalf("wrong theme identity or selected package for %q", id)
+		}
+		if !bytes.Equal(applied.AssetFiles["assets/bg.png"], data.Bytes()) || layout.AssetFiles != nil {
+			t.Fatalf("only a full application of %q should read the package image", id)
+		}
+	}
 	if again, _ := manager.themes.Load(theme.ThemeId); again.AssetFiles != nil {
 		t.Fatal("on-demand load must not write bytes back into the stored theme")
 	}

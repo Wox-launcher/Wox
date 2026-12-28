@@ -1,5 +1,60 @@
 # Native window backend
 
+## Composited backdrops
+
+The [layer recorder](layer_scene.go) preserves paint order for fills, inset
+strokes, full images, integral atlas cells, [compatible outlines](layer_path.go) and nested groups
+with keyframed transform and opacity. Pivots use logical scene coordinates.
+The adapter maps geometry through uniform density and translation. Source
+images keep their physical pixel dimensions. Each scene is limited to 256
+items, 2,048 group keys, 8,192 expanded path segments and 16 MiB of source
+pixels. A fixed path costs one set of segments and has no animation keys
+of its own. A morph costs one set per keyframe. Both use normalized control
+points in the measured local box, clipped at its edges. A collapsed child
+consumes no path capacity, whether its outline is fixed or interpolated.
+Unsupported commands reject the scene as a unit.
+
+Atlas clips retain one texture. A discrete `contentsRect` animation selects
+cells at the original step interval, independently of parent transforms.
+Cell indices count toward the key limit. A fractional source grid falls
+back to the normal renderer.
+
+An isolated backdrop uses an empty transparent window. A [local underlay](layer_underlay.go)
+moves a solid surface and its decoration below the raster plane together.
+The surface keeps its own tint and corner radius, independent of the local
+animation clip and opacity. Earlier overlapping pixels can only be replaced
+by an opaque rectangle aligned to physical pixels. Its original fill becomes
+a clear at the same position in the raster stream. Translucent overlap,
+partial command recording, snapshots and enclosing effects use normal paint.
+Callers must keep decorations in the raster stream when a later material
+needs to sample them. A foreground sprite plane can coexist with underlays.
+
+An exclusive overlay can instead occupy a caller-reserved rectangle above
+the raster plane. The caller must rule out later overlapping text, surfaces
+or material sampling. The recorder checks the clip and rejects transformed
+or grouped content, snapshots and conflicting planes. An inset visible
+rectangle keeps border pixels clear without shifting the scene's origin.
+
+The macOS render worker owns up to four immutable packets per window, keyed
+by scene, playback start and placement. Each queued presentation retains
+its packets. Only an accepted sequence in the active window generation
+updates the layer tree. A display scale change reinstalls shape layers at
+the new backing scale even for a reused packet, preserving its playback
+start. A changed surface invalidates retained pixels while other surfaces
+keep their clocks. Hide and close release all packets and remove the
+layers. Renderers without this capability use normal paint.
+
+On macOS 12 and later, long keyframe loops and one-shot opacity-only
+fades suggest 60 Hz to Core Animation with a 60–120 Hz range. This leaves
+the system free to align refreshes with other animations. A loop shorter than a second, a translation over
+one logical point per 60 Hz frame on any keyframe segment, or a one-shot
+change of geometry keeps the system default. This test uses keyframe translations,
+without estimating the speed of rotated or scaled edges. Moving sprites
+keep their own scheduling. The preference is set on installation, outside
+the launcher wake path. See the [WindowServer measurements](../../../../performance/2026-12-27-woxview-themes.md#windowserver-cpu).
+
+## Frame surfaces
+
 On macOS, ordinary frames allocate only the background IOSurface pool. A WebView boundary followed only by clip commands does not allocate an overlay. When floating content disappears, the background submission records the last overlay sequence it supersedes. AppKit clears the old layer in the same transaction as the accepted background. Earlier queued overlays cannot restore stale content, and a later overlay survives an out-of-order clear.
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.

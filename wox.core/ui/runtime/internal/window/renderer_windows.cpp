@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "renderer_windows.h"
+#include "moving_sprites_windows.h"
 #include "native_font_weight.h"
 #include "floating_material_windows_tone.h"
 
@@ -90,7 +91,8 @@ struct WoxRenderer {
   IDCompositionDevice *composition_device = nullptr;
   IDCompositionTarget *composition_target = nullptr;
   IDCompositionVisual *composition_root = nullptr;
- IDCompositionRectangleClip *window_clip = nullptr;
+  IDCompositionRectangleClip *window_clip = nullptr;
+  WoxSpritePlane behind, ahead;
   IDCompositionVisual *composition_visual = nullptr;
   IDCompositionVisual *overlay_visual = nullptr;
   ID2D1Factory1 *d2d_factory = nullptr;
@@ -1002,6 +1004,8 @@ static void destroy_renderer(WoxRenderer *renderer) {
   release_com(&renderer->d2d_device);
   release_com(&renderer->d2d_factory);
   release_com(&renderer->dwrite_factory);
+  renderer->behind.clear(renderer->composition_root);
+  renderer->ahead.clear(renderer->composition_root);
   release_com(&renderer->overlay_visual);
   release_com(&renderer->composition_visual);
   release_com(&renderer->window_clip);
@@ -2309,7 +2313,7 @@ extern "C" int64_t wox_renderer_resident_bytes(WoxRenderer *renderer) {
   const auto caret_size = renderer->caret_backdrop == nullptr ? D2D1::SizeU(0, 0) : renderer->caret_backdrop->GetPixelSize();
   const auto material = renderer->material_source_size;
   const uint64_t scratch_bytes = static_cast<uint64_t>(material.width) * material.height * 4;
-  return static_cast<int64_t>(scratch_bytes + renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
+  return static_cast<int64_t>(scratch_bytes + renderer->behind.bytes + renderer->ahead.bytes + renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
 }
 
 extern "C" int32_t wox_renderer_simulate_device_removed(WoxRenderer *renderer) {
@@ -2325,21 +2329,49 @@ extern "C" void wox_renderer_destroy(WoxRenderer *renderer) {
   destroy_renderer(renderer);
 }
 
+// Stage both sprite planes in the same device transaction as the content.
+extern "C" int32_t wox_renderer_move_sprites(WoxRenderer *renderer, int32_t front, float scale, WoxSpriteSegment segment, const uint8_t *pixels, const WoxAtlasSprite *items) {
+  if (renderer == nullptr || renderer->composition_device == nullptr) return E_INVALIDARG;
+  auto &plane = front ? renderer->ahead : renderer->behind;
+  return plane.update(renderer->composition_device, renderer->composition_root, renderer->composition_visual,
+                      front != 0, renderer->width, renderer->height, scale, segment, pixels, items);
+}
+
+extern "C" int32_t wox_renderer_commit_sprites(WoxRenderer *renderer) {
+  renderer->last_composition_commit_result = renderer->composition_device->Commit();
+  return renderer->last_composition_commit_result;
+}
+
+// Hide and failed uploads must remove both subtrees, even if the swap chain stays warm.
+extern "C" void wox_renderer_clear_sprites(WoxRenderer *renderer) {
+  if (!renderer || (!renderer->behind.clip && !renderer->ahead.clip)) return;
+  renderer->behind.clear(renderer->composition_root);
+  renderer->ahead.clear(renderer->composition_root);
+  wox_renderer_commit_sprites(renderer);
+}
+
 // The HWND region does not replace clipping the DirectComposition visual tree (including embedded overlays).
 extern "C" int32_t wox_renderer_set_corner_radius(WoxRenderer *renderer, float physical_radius) {
- if (renderer == nullptr || renderer->composition_root == nullptr) return E_INVALIDARG;
- HRESULT result = S_OK;
- if (physical_radius < 0) {
-  result = renderer->composition_root->SetClip(static_cast<IDCompositionClip *>(nullptr));
- } else {
-  if (renderer->window_clip == nullptr) result = renderer->composition_device->CreateRectangleClip(&renderer->window_clip);
-  if (FAILED(result)) return result;
-  float radius = std::min(physical_radius, std::min(renderer->width, renderer->height) * 0.5f);
-  auto clip = renderer->window_clip;
-  result = clip->SetLeft(0.0f);
-  if (SUCCEEDED(result)) result = clip->SetTop(0.0f);
-  if (SUCCEEDED(result)) result = clip->SetRight(static_cast<float>(renderer->width));
-  if (SUCCEEDED(result)) result = clip->SetBottom(static_cast<float>(renderer->height));
+  if (renderer == nullptr || renderer->composition_root == nullptr) return E_INVALIDARG;
+  HRESULT result = S_OK;
+  if (physical_radius < 0) {
+    result = renderer->composition_root->SetClip(static_cast<IDCompositionClip *>(nullptr));
+  } else {
+    if (renderer->window_clip == nullptr) result = renderer->composition_device->CreateRectangleClip(&renderer->window_clip);
+    if (FAILED(result)) return result;
+    result = wox_set_visual_clip(renderer->composition_root, renderer->window_clip, renderer->width, renderer->height, physical_radius);
+  }
+  if (SUCCEEDED(result)) result = renderer->composition_device->Commit();
+  return result;
+}
+
+// Root and sprite masks use the same physical corner geometry.
+HRESULT wox_set_visual_clip(IDCompositionVisual *visual, IDCompositionRectangleClip *clip, UINT width, UINT height, float requested, float inset) {
+  float radius = std::max(0.0f, std::min(requested, std::min(width, height) * 0.5f) - inset);
+  HRESULT result = clip->SetLeft(inset);
+  if (SUCCEEDED(result)) result = clip->SetTop(inset);
+  if (SUCCEEDED(result)) result = clip->SetRight(static_cast<float>(width) - inset);
+  if (SUCCEEDED(result)) result = clip->SetBottom(static_cast<float>(height) - inset);
   if (SUCCEEDED(result)) result = clip->SetTopLeftRadiusX(radius);
   if (SUCCEEDED(result)) result = clip->SetTopLeftRadiusY(radius);
   if (SUCCEEDED(result)) result = clip->SetTopRightRadiusX(radius);
@@ -2348,10 +2380,8 @@ extern "C" int32_t wox_renderer_set_corner_radius(WoxRenderer *renderer, float p
   if (SUCCEEDED(result)) result = clip->SetBottomLeftRadiusY(radius);
   if (SUCCEEDED(result)) result = clip->SetBottomRightRadiusX(radius);
   if (SUCCEEDED(result)) result = clip->SetBottomRightRadiusY(radius);
-  if (SUCCEEDED(result)) result = renderer->composition_root->SetClip(clip);
- }
- if (SUCCEEDED(result)) result = renderer->composition_device->Commit();
- return result;
+  if (SUCCEEDED(result)) result = visual->SetClip(clip);
+  return result;
 }
 
 // Read the swap chain's own counter so a test also detects redundant transparent presents.

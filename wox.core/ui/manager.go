@@ -1059,33 +1059,56 @@ func isHotkeyModifierToken(token string) bool {
 }
 
 func (m *Manager) GetCurrentTheme(ctx context.Context) common.Theme {
-	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
-	themeID := woxSetting.ThemeId.Get()
-	if v, ok := m.themes.Load(themeID); ok && omarchyAutoThemeForDisplay(themeID) {
-		// If it's an auto appearance theme, return the actual applied theme (light or dark)
-		if v.IsAutoAppearance {
-			return m.getActualTheme(ctx, v)
-		}
-		return m.resolvePlatformTheme(ctx, m.ThemeWithAssets(ctx, v))
-	}
-	// Cloud sync can restore Omarchy Auto on a machine that does not run Omarchy.
-	// Render the default theme and leave the saved id alone.
-	if fallback, ok := m.defaultThemeWhenOmarchyAutoUnavailable(ctx, themeID); ok {
-		return fallback
-	}
+	return m.currentTheme(ctx, true)
+}
 
-	return common.Theme{}
+// Sizing uses the catalog's resolved fields. Scanning WoxView documents and
+// reading packaged images on every hotkey press can delay the first frame.
+func (m *Manager) currentTheme(ctx context.Context, includeAssets bool) common.Theme {
+	id := setting.GetSettingManager().GetWoxSetting(ctx).ThemeId.Get()
+	return m.selectedTheme(ctx, id, includeAssets)
+}
+
+// Select the concrete theme before loading assets so an auto theme uses
+// its light/dark package while retaining the selected identity.
+func (m *Manager) selectedTheme(ctx context.Context, id string, includeAssets bool) common.Theme {
+	if !omarchyAutoThemeForDisplay(id) {
+		// A synced Omarchy choice remains saved even on a different desktop.
+		id = setting.DefaultThemeId
+	}
+	revision := m.themeRevision.Load()
+	selected, ok := m.themes.Load(id)
+	if !ok {
+		return common.Theme{}
+	}
+	theme := selected
+	if selected.IsAutoAppearance {
+		targetID := selected.LightThemeId
+		if m.isSystemDark {
+			targetID = selected.DarkThemeId
+		}
+		if target, found := m.themes.Load(targetID); found {
+			theme = target
+		}
+	}
+	theme = m.resolvedCatalogTheme(ctx, theme, revision, util.GetCurrentPlatform(), osvariant.GetCurrentPlatformVariant(), woxui.ThemeCapabilities())
+	if includeAssets {
+		theme = m.ThemeWithAssets(ctx, theme)
+	}
+	if selected.IsAutoAppearance {
+		theme.ThemeId = selected.ThemeId
+		theme.IsAutoAppearance = true
+		theme.DarkThemeId = selected.DarkThemeId
+		theme.LightThemeId = selected.LightThemeId
+	}
+	return theme
 }
 
 // ThemeWithAssets reloads packaged asset bytes for a stored theme that needs them. Stored
 // themes drop AssetFiles after validation so only the theme being applied or previewed pays
 // for its wallpapers; themes without asset sources are returned unchanged.
 func (m *Manager) ThemeWithAssets(ctx context.Context, theme common.Theme) common.Theme {
-	if len(theme.AssetFiles) > 0 {
-		return theme
-	}
-	sources, err := theme.ThemeAssetSources()
-	if err != nil || len(sources) == 0 {
+	if len(theme.AssetFiles) > 0 || m.themePackageDirs == nil {
 		return theme
 	}
 	directory, ok := m.themePackageDirs.Load(theme.ThemeId)
@@ -1104,64 +1127,54 @@ func stripThemeAssets(theme common.Theme) common.Theme {
 	return theme
 }
 
-// getActualTheme returns the actual theme to apply based on system appearance
-// It copies the auto theme's ID and flags but uses the light/dark theme's properties
-func (m *Manager) getActualTheme(ctx context.Context, autoTheme common.Theme) common.Theme {
-	var targetThemeId string
-	if m.isSystemDark {
-		targetThemeId = autoTheme.DarkThemeId
-	} else {
-		targetThemeId = autoTheme.LightThemeId
-	}
-
-	if targetTheme, ok := m.themes.Load(targetThemeId); ok {
-		// Copy the target theme's properties but keep auto theme's identity
-		result := m.ThemeWithAssets(ctx, targetTheme)
-		result.ThemeId = autoTheme.ThemeId
-		result.IsAutoAppearance = autoTheme.IsAutoAppearance
-		result.DarkThemeId = autoTheme.DarkThemeId
-		result.LightThemeId = autoTheme.LightThemeId
-		return m.resolvePlatformTheme(ctx, result)
-	}
-
-	// Fallback to auto theme if target not found
-	return m.resolvePlatformTheme(ctx, autoTheme)
-}
-
 func resolvedThemeTargetKey(platformName, variantName string, capabilities []string) string {
 	return platformName + "|" + variantName + "|" + strings.Join(capabilities, ",")
 }
 
 func (m *Manager) invalidateResolvedTheme(themeID string) {
-	if m.resolvedThemes != nil {
-		m.resolvedThemes.Delete(themeID)
+	if m.resolvedThemes == nil {
+		m.themeRevision.Add(1)
+		return
 	}
-	// Publish after invalidation so the next catalog read sees the new preview.
-	m.themeRevision.Add(1)
+	// Invalidate and advance together so an in-flight resolver cannot
+	// republish the old version between eviction and the revision change.
+	m.resolvedThemes.Compute(themeID, func(resolvedThemeCacheEntry, bool) (resolvedThemeCacheEntry, bool) {
+		m.themeRevision.Add(1)
+		return resolvedThemeCacheEntry{}, false
+	})
+}
+
+// A file reload can replace a theme while its overrides are being resolved.
+// Only publish results from the same catalog revision that supplied the input.
+func (m *Manager) resolvedCatalogTheme(ctx context.Context, theme common.Theme, revision uint64, platformName, variantName string, capabilities []string) common.Theme {
+	key := resolvedThemeTargetKey(platformName, variantName, capabilities)
+	if m.resolvedThemes != nil {
+		if cached, ok := m.resolvedThemes.Load(theme.ThemeId); ok && cached.targetKey == key {
+			return cached.theme
+		}
+	}
+	resolved := resolvePlatformThemeForTarget(ctx, theme, platformName, variantName, capabilities...)
+	if m.resolvedThemes != nil {
+		m.resolvedThemes.Compute(theme.ThemeId, func(previous resolvedThemeCacheEntry, exists bool) (resolvedThemeCacheEntry, bool) {
+			if m.themeRevision.Load() != revision {
+				return previous, exists
+			}
+			return resolvedThemeCacheEntry{targetKey: key, theme: resolved}, true
+		})
+	}
+	return resolved
 }
 
 func (m *Manager) GetAllThemes(ctx context.Context) []common.Theme {
 	platformName := util.GetCurrentPlatform()
 	variantName := osvariant.GetCurrentPlatformVariant()
 	capabilities := woxui.ThemeCapabilities()
-	targetKey := resolvedThemeTargetKey(platformName, variantName, capabilities)
-
+	revision := m.themeRevision.Load()
 	var themes []common.Theme
 	m.themes.Range(func(key string, value common.Theme) bool {
-		if !omarchyAutoThemeForDisplay(key) {
-			return true
+		if omarchyAutoThemeForDisplay(key) {
+			themes = append(themes, m.resolvedCatalogTheme(ctx, value, revision, platformName, variantName, capabilities))
 		}
-		if m.resolvedThemes != nil {
-			if cached, ok := m.resolvedThemes.Load(key); ok && cached.targetKey == targetKey {
-				themes = append(themes, cached.theme)
-				return true
-			}
-		}
-		resolved := resolvePlatformThemeForTarget(ctx, value, platformName, variantName, capabilities...)
-		if m.resolvedThemes != nil {
-			m.resolvedThemes.Store(key, resolvedThemeCacheEntry{targetKey: targetKey, theme: resolved})
-		}
-		themes = append(themes, resolved)
 		return true
 	})
 	return themes
@@ -1836,7 +1849,7 @@ func (m *Manager) getTrayQueryWindowAnchorBottom(rect tray.ClickRect, screenRect
 }
 
 func (m *Manager) getTrayQueryInitialWindowHeight(ctx context.Context, trayQuery setting.TrayQuery) int {
-	theme := m.GetCurrentTheme(ctx)
+	theme := m.currentTheme(ctx, false)
 	// Tray query popups start before UI has measured content, so backend
 	// positioning must use the same density-scaled base heights as the launcher
 	// render path while leaving theme padding untouched.

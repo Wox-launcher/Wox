@@ -1,0 +1,99 @@
+//go:build darwin
+
+package window
+
+import (
+	"bytes"
+	"image"
+	"runtime"
+	"testing"
+	"time"
+)
+
+// A scene shares its upload across identical siblings. Other display
+// lists can still use the untouched RGBA buffer.
+func TestDarwinLayerTexture(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 130, 128))
+	copy(pixels.Pix, []byte{1, 2, 3, 4})
+	copy(pixels.Pix[len(pixels.Pix)-4:], []byte{11, 12, 13, 255})
+	img, err := NewImageFromPackedRGBA(pixels)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := &LayerScene{items: []layerItem{{image: img}, {image: img}, {image: img, atlas: &LayerAtlas{}}}}
+	scene.prepareTextures()
+	tex := scene.items[0].texture
+	if tex == nil || scene.items[1].texture != tex || scene.items[0].image != nil || scene.items[2].image != img {
+		t.Fatal("texture ownership")
+	}
+	tex.once.Do(tex.upload)
+	tex.once.Do(func() { t.Fatal("uploaded twice") })
+	if tex.image != nil || img.NativePixels()[0] != 1 {
+		t.Fatal("retained or changed source")
+	}
+	if step := testDarwinLayerSurface(tex.surface); step != 0 {
+		t.Fatalf("native texture check %d", step)
+	}
+	runtime.KeepAlive(tex)
+}
+
+// Replay the identical packet across display changes, without a new Go scene.
+func TestDarwinLayerDisplayScale(t *testing.T) {
+	if step := testDarwinLayerDisplayScale(); step != 0 {
+		t.Fatalf("native outline scale or reuse mismatch at step %d", step)
+	}
+}
+
+// Inspect the installed animation, including its original timing and repeat mode.
+func TestDarwinLayerCadence(t *testing.T) {
+	if step := testDarwinLayerCadence(); step != 0 {
+		t.Fatalf("unexpected native animation timing or frame rate preference at step %d", step)
+	}
+}
+
+func TestDarwinLayerAtlas(t *testing.T) {
+	if step := testDarwinLayerAtlas(); step != 0 {
+		t.Fatalf("native atlas or plane mismatch at step %d", step)
+	}
+}
+
+// Compare the transparent hole that exposes a native footer with an
+// equivalent frame drawn without the occluded part of the scrolling row.
+func TestDarwinLayerUnderlayClear(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2, 2.5} {
+		size := Size{Width: 160, Height: 120}
+		target, err := newDarwinOffscreenTarget(int(size.Width*scale), int(size.Height*scale))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(target.destroy)
+		footer := Rect{Y: 80, Width: 160, Height: 40}
+		row := Rect{X: 16, Y: 64, Width: 100, Height: 48}
+		icon := Rect{X: 20, Y: 88, Width: 16, Height: 16}
+		ink := Color{R: 111, A: 255}
+		d := &DisplayList{layerCompositor: true, compositorSize: size, RasterScale: scale}
+		d.FillRect(row, ink)
+		d.FillRect(footer, Color{B: 120, A: 255})
+		d.PushClipRect(footer)
+		if !d.DrawLayerUnderlay(footer, 0, 1, time.Now(), func() *LayerScene { return &LayerScene{items: []layerItem{{rect: footer}}} }) {
+			t.Fatal("footer was not promoted")
+		}
+		d.PopClipRect()
+		d.FillRect(icon, ink)
+		got, err := target.render(d, scale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Height = footer.Y - row.Y
+		normal := &DisplayList{}
+		normal.FillRect(row, ink)
+		normal.FillRect(icon, ink)
+		want, err := target.render(normal, scale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("footer or icon changed at scale %v", scale)
+		}
+	}
+}

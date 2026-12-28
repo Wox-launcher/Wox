@@ -154,7 +154,7 @@ func getCenterLocation(ctx context.Context, size screen.Size, windowWidth int, m
 }
 
 func CalculateMaxWindowHeight(ctx context.Context, maxResultCount int, showQueryBox bool, showToolbar bool) int {
-	theme := GetUIManager().GetCurrentTheme(ctx)
+	theme := GetUIManager().currentTheme(ctx, false)
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
 
 	if maxResultCount <= 0 {

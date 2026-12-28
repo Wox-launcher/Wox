@@ -377,8 +377,9 @@ func (w *Window) Bounds() (Rect, error) {
 	return w.native.bounds()
 }
 
-// SetTopAccessory attaches a passive window above the parent's content. The
-// backend owns its width and position during moves. Height is in logical units.
+// SetTopAccessory attaches a nonactivating window above the parent's content.
+// It can receive presses to start a parent drag or use SetPointerPassthrough.
+// The backend owns its width and position during moves. Height is in logical units.
 // Passing nil releases the attachment after hiding the accessory.
 func (w *Window) SetTopAccessory(parent *Window, height float32) error {
 	if w == nil || w.native == nil || (parent != nil && parent.native == nil) {

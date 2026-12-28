@@ -1293,51 +1293,37 @@ func (c *pluginSettingsController) applyPluginScreenshot(props *launcherview.Plu
 	}
 }
 
-func (c *pluginSettingsController) pluginFilterPanelProps(snapshot settingsSnapshot) *launcherview.PluginFilterPanelProps {
+func (c *pluginSettingsController) pluginFilterPanelProps(snapshot settingsSnapshot) *launcherview.CatalogFilterPanelProps {
 	plugins := snapshot.plugins
 	if !plugins.PluginFilterOpen {
 		return nil
 	}
 	fields := c.pluginFilterFields(plugins.PluginFilters, plugins.PluginsStore)
-	labelWidth := float32(80)
-	if window := c.settings.settingsNativeWindow(); window != nil {
-		for _, field := range fields {
-			if metrics, err := window.MeasureText(field.Label, woxui.TextStyle{Size: snapshot.palette.Scaled(woxcomponent.SettingsLabelFontSize)}); err == nil {
-				labelWidth = max(labelWidth, metrics.Size.Width)
-			}
-		}
-	}
-	labelWidth = min(labelWidth, float32(160))
-	width := float32(32) + labelWidth + 12 + woxcomponent.SettingsChoiceControlWidth
-	if width < 360 {
-		width = 360
-	}
-	return &launcherview.PluginFilterPanelProps{
-		Width: width, LabelWidth: labelWidth, Fields: fields,
-		ResetLabel: c.language.translate("i18n:ui_plugin_filter_reset"), ResetEnabled: plugins.PluginFilters.applied(plugins.PluginsStore),
+	return catalogFilterPanelProps(c.settings.settingsNativeWindow(), launcherview.CatalogFilterPanelProps{
+		Fields: fields, ResetLabel: c.language.translate("i18n:ui_plugin_filter_reset"), ResetEnabled: plugins.PluginFilters.applied(plugins.PluginsStore),
 		Theme: snapshot.palette, OnOpen: c.openPluginFilterChoice, OnReset: c.resetPluginFilters, OnDismiss: c.closePluginFilterPanel,
-	}
+	})
 }
 
 // pluginFilterFields builds the exclusive dropdown rows for the current catalog.
-func (c *pluginSettingsController) pluginFilterFields(filters pluginFilterState, store bool) []launcherview.PluginFilterField {
-	fields := make([]launcherview.PluginFilterField, 0, 5)
+func (c *pluginSettingsController) pluginFilterFields(filters pluginFilterState, store bool) []launcherview.CatalogFilterField {
+	fields := make([]launcherview.CatalogFilterField, 0, 5)
 	if store {
-		fields = append(fields, launcherview.PluginFilterField{
+		fields = append(fields, launcherview.CatalogFilterField{
 			ID: "sort", Label: c.language.translate("i18n:ui_plugin_store_sort"), Value: c.pluginFilterChoiceLabel("sort", string(filters.storeSort)),
-		}, launcherview.PluginFilterField{
+		}, launcherview.CatalogFilterField{
 			ID: "install", Label: c.language.translate("i18n:ui_plugin_filter_install_status"), Value: c.pluginFilterChoiceLabel("install", filters.installStatus),
 		})
 	} else {
 		fields = append(fields,
-			launcherview.PluginFilterField{ID: "enabled", Label: c.language.translate("i18n:ui_plugin_filter_enabled_status"), Value: c.pluginFilterChoiceLabel("enabled", filters.enabledStatus)},
-			launcherview.PluginFilterField{ID: "upgrade", Label: c.language.translate("i18n:ui_plugin_filter_upgrade_status"), Value: c.pluginFilterChoiceLabel("upgrade", filters.upgradeStatus)},
+			launcherview.CatalogFilterField{ID: "enabled", Label: c.language.translate("i18n:ui_plugin_filter_enabled_status"), Value: c.pluginFilterChoiceLabel("enabled", filters.enabledStatus)},
+			launcherview.CatalogFilterField{ID: "upgrade", Label: c.language.translate("i18n:ui_plugin_filter_upgrade_status"), Value: c.pluginFilterChoiceLabel("upgrade", filters.upgradeStatus)},
 		)
 	}
 	fields = append(fields,
-		launcherview.PluginFilterField{ID: "type", Label: c.language.translate("i18n:ui_plugin_filter_plugin_type"), Value: c.pluginFilterChoiceLabel("type", filters.pluginType)},
-		launcherview.PluginFilterField{ID: "runtime", Label: c.language.translate("i18n:ui_plugin_filter_runtime"), Value: c.pluginFilterChoiceLabel("runtime", filters.runtime)},
-		launcherview.PluginFilterField{ID: "widgets", Label: c.language.translate("i18n:ui_plugin_filter_widgets"), Value: c.pluginFilterChoiceLabel("widgets", filters.widgets)},
+		launcherview.CatalogFilterField{ID: "type", Label: c.language.translate("i18n:ui_plugin_filter_plugin_type"), Value: c.pluginFilterChoiceLabel("type", filters.pluginType)},
+		launcherview.CatalogFilterField{ID: "runtime", Label: c.language.translate("i18n:ui_plugin_filter_runtime"), Value: c.pluginFilterChoiceLabel("runtime", filters.runtime)},
+		launcherview.CatalogFilterField{ID: "widgets", Label: c.language.translate("i18n:ui_plugin_filter_widgets"), Value: c.pluginFilterChoiceLabel("widgets", filters.widgets)},
 	)
 	return fields
 }

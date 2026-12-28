@@ -33,6 +33,34 @@ type TextMetrics = window.TextMetrics
 // DisplayList records the drawing commands for one frame.
 type DisplayList = window.DisplayList
 
+type LayerScene = window.LayerScene
+type LayerRecorder = window.LayerRecorder
+type LayerAnimation = window.LayerAnimation
+type LayerAtlas = window.LayerAtlas
+type LayerKeyframe = window.LayerKeyframe
+type LayerPathElement = window.LayerPathElement
+type LayerPathOp = window.LayerPathOp
+
+const (
+	LayerMove  = window.LayerMove
+	LayerLine  = window.LayerLine
+	LayerQuad  = window.LayerQuad
+	LayerCubic = window.LayerCubic
+	LayerClose = window.LayerClose
+)
+
+type SpritePlane = window.SpritePlane
+
+const MaxAtlasSprites = window.MaxAtlasSprites
+
+type AtlasSprite = window.AtlasSprite
+type SpriteTranslation = window.SpriteTranslation
+
+const (
+	SpriteBehindContent = window.SpriteBehindContent
+	SpriteAboveContent  = window.SpriteAboveContent
+)
+
 // PaintSnapshot is immutable portable drawing data without widget callbacks.
 type PaintSnapshot = window.PaintSnapshot
 

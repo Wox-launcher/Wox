@@ -1,0 +1,145 @@
+package window
+
+import "math"
+
+// TrackDrawingDamage opts a complete textured surface into clip-aware
+// comparisons. A regular animation still uses the stricter positional diff.
+func (d *DisplayList) TrackDrawingDamage() {
+	d.trackAnimation = true
+	d.trackDrawing = true
+}
+
+// Clip commands replace the complete clip. A changed clip therefore
+// affects every leaf up to the next clip, even if its own paint is identical.
+type paintCursor struct {
+	commands []displayCommand
+	clip     *displayCommand
+}
+
+func (c *paintCursor) next() *displayCommand {
+	for len(c.commands) > 0 {
+		a := &c.commands[0]
+		c.commands = c.commands[1:]
+		switch a.kind {
+		case displayCommandSetClipRect:
+			c.clip = a
+		case displayCommandClearClip:
+			c.clip = nil
+		default:
+			return a
+		}
+	}
+	return nil
+}
+
+// Only independent leaf commands may be inserted or removed. Retain group
+// boundaries in lockstep so unmatched opacity, masks and filters fall back.
+func (d *DisplayList) drawingDamage(old *DisplayList, scale float32, regions []Rect) []Rect {
+	viewport := Rect{Width: d.compositorSize.Width, Height: d.compositorSize.Height}
+	if viewport.Width <= 0 || viewport.Height <= 0 {
+		return nil
+	}
+	a, b := paintCursor{commands: old.commands}, paintCursor{commands: d.commands}
+	for x, y := a.next(), b.next(); x != nil || y != nil; {
+		sameClip := a.clip == b.clip || a.clip != nil && b.clip != nil && a.clip.samePaint(b.clip)
+		if sameClip && x != nil && y != nil && x.samePaint(y) {
+			x, y = a.next(), b.next()
+			continue
+		}
+		// A selection often introduces a background before unchanged text.
+		// A one-command lookahead recovers correspondence in linear time.
+		left, right := x, y
+		if x != nil && y != nil {
+			if len(a.commands) > 0 && a.commands[0].samePaint(y) {
+				right = nil
+			} else if len(b.commands) > 0 && b.commands[0].samePaint(x) {
+				left = nil
+			}
+		}
+		for _, cmd := range [...]*displayCommand{left, right} {
+			if cmd == nil {
+				continue
+			}
+			switch cmd.kind {
+			case displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandFillConvexPolygon, displayCommandFillPolygon, displayCommandDrawImage, displayCommandDrawText, displayCommandClearRect:
+			default:
+				return nil
+			}
+			r := cmd.paintBounds()
+			if !finiteLayerValues(r.X, r.Y, r.Width, r.Height) || r.Width < 0 || r.Height < 0 {
+				return nil
+			}
+			pad := 2 / scale
+			r = intersectRects(viewport, Rect{X: r.X - pad, Y: r.Y - pad, Width: r.Width + 2*pad, Height: r.Height + 2*pad})
+			if r.Width <= 0 || r.Height <= 0 {
+				continue
+			}
+			regions = appendDamage(regions, r, viewport)
+			if len(regions) == 0 {
+				return nil
+			}
+		}
+		if left != nil {
+			x = a.next()
+		}
+		if right != nil {
+			y = b.next()
+		}
+	}
+	return regions
+}
+
+// Merge overlapping footprints without joining disjoint rows or exceeding
+// the retaining compositor's bounded list of repaint regions.
+func appendDamage(regions []Rect, r, viewport Rect) []Rect {
+	for j := 0; j < len(regions); {
+		if !rectsOverlap(r, regions[j]) {
+			j++
+			continue
+		}
+		r = unionRects(r, regions[j])
+		regions[j] = regions[len(regions)-1]
+		regions = regions[:len(regions)-1]
+		j = 0
+	}
+	if len(regions) == cap(regions) || r.Width*r.Height > viewport.Width*viewport.Height*.65 || math.IsNaN(float64(r.Width*r.Height)) {
+		return nil
+	}
+	return append(regions, r)
+}
+
+// Retaining backends with a single native scissor need the union of
+// changed rows. Keep just one bounded command snapshot after a good frame.
+type drawingHistory struct {
+	last  DisplayList
+	scale float32
+	font  string
+}
+
+func (h *drawingHistory) reset() { *h = drawingHistory{} }
+
+// No references to clip stacks, caret caches or native resources escape
+// the submission. Point arrays on paint commands are immutable.
+func (h *drawingHistory) remember(d *DisplayList, scale float32, font string) {
+	if !d.trackDrawing || !d.canTrackAnimation() || d.spritePlanes() != 0 || len(d.layers) > 0 {
+		h.reset()
+		return
+	}
+	commands := h.last.commands
+	clear(commands)
+	h.last = DisplayList{commands: append(commands[:0], d.commands...), trackDrawing: true, trackAnimation: true, compositorSize: d.compositorSize, clearColor: d.clearColor}
+	h.scale, h.font = scale, font
+}
+
+// Resize, font and plane transitions all require a complete redraw.
+func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
+	if !d.trackDrawing || !h.last.trackDrawing || !d.canTrackAnimation() || d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font || d.caretPatch.Width > 0 || d.NativeDamage() != (Rect{}) || d.spritePlanes() != 0 || len(d.layers) > 0 {
+		return Rect{}
+	}
+	var parts [16]Rect
+	var damage Rect
+	for _, r := range d.animationDamage(&h.last, scale, parts[:0]) {
+		damage = unionRects(damage, r)
+	}
+	return damage
+}
