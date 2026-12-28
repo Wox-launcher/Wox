@@ -12,21 +12,23 @@ package grain
 import "C"
 
 import (
-	_ "embed"
+	"embed"
 	"unsafe"
+
+	"wox/internal/assetfs"
 )
 
-//go:embed vertex.glsl
-var vertex string
+//go:embed vertex.glsl fragment.glsl
+var rawShaderFS embed.FS
 
-//go:embed fragment.glsl
-var fragment string
+var shaderFS = assetfs.New(rawShaderFS)
 
 // The readback uses the same row order as the CPU rasterizer. The GL
 // origin represents logical top-left here, without a screen transform.
 func render(t Tile) []byte {
-	vs, fs := C.CString(vertex), C.CString(fragment)
+	vs := C.CString(string(shaderFS.MustReadFile("vertex.glsl")))
 	defer C.free(unsafe.Pointer(vs))
+	fs := C.CString(string(shaderFS.MustReadFile("fragment.glsl")))
 	defer C.free(unsafe.Pointer(fs))
 	layers := make([]C.WoxGrainLayer, len(t.Layers))
 	for i, l := range t.Layers {
