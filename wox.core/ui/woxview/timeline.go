@@ -102,6 +102,16 @@ func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, f
 
 // The returned style borrows out only for channels that need interpolation.
 func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *timelineFactors, path *motionCurve) (Style, float32) {
+	previous, shape, distance := t.channels(base, shape, elapsed, out)
+	if path != nil {
+		path.apply(&previous, distance)
+	}
+	return previous, shape
+}
+
+// Keep authored rotation separate from the tangent until the compositor
+// has unwrapped its angle. The host can apply the tangent directly.
+func (t *Timeline) channels(base Style, shape float32, elapsed int, out *timelineFactors) (Style, float32, float32) {
 	if first := t.Keyframes[0].Progress; first != nil {
 		shape = *first
 	}
@@ -168,10 +178,7 @@ func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *
 		}
 		previous = next
 	}
-	if path != nil {
-		path.apply(&previous, distance)
-	}
-	return previous, shape
+	return previous, shape, distance
 }
 
 // timelineStyle shares one host clock with sprite clips, transitions and presence.

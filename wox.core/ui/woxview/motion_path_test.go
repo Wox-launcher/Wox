@@ -71,8 +71,8 @@ func TestMotionPathPacing(t *testing.T) {
 // host painters. Resizing must rebuild the path without restarting its phase.
 func TestDecorationMotionPath(t *testing.T) {
 	d, err := ParseDecoration([]byte(`{"version":1,"root":{"type":"stack","key":"group","children":[{"type":"view","props":{"style":{"width":8,"height":8,"backgroundColor":"#f00"},"timeline":{"duration":1000,"motionPath":{"points":[{},{"xPercent":50,"y":10},{"xPercent":75}]},"keyframes":[{"at":0},{"at":1000,"pathProgress":1}]}}}]}}`))
-	if err != nil || d.CanCompose() {
-		t.Fatal(err, "expected host playback")
+	if err != nil || !d.CanCompose() {
+		t.Fatal(err, "expected composable path")
 	}
 	p := NewDecorationPainter(nil, nil)
 	defer p.Close()
@@ -122,5 +122,38 @@ func TestMotionPathValidation(t *testing.T) {
 		if err := tl.validate(NodeStack); err == nil {
 			t.Fatal("accepted", s)
 		}
+	}
+}
+
+// Native samples follow the same paced path, including the tangent seam,
+// inherited style factors and a rotation authored beyond one full turn.
+func TestMotionPathLayerFrames(t *testing.T) {
+	var tl Timeline
+	if err := json.Unmarshal([]byte(`{"duration":1600,"loop":true,"elapsed":75,"motionPath":{"points":[{"xPercent":70,"y":30},{"xPercent":35,"y":50},{"y":30}],"orientToPath":true,"paced":true},"keyframes":[{"at":0,"pathProgress":0,"scale":0.8},{"at":1200,"pathProgress":1,"rotate":720,"opacity":0.4,"curve":"easeInOut"},{"at":1600,"pathProgress":0,"curve":"step"}]}`), &tl); err != nil {
+		t.Fatal(err)
+	}
+	for _, width := range []float32{120, 330} {
+		props := BuildProps{Width: width, Height: 60}
+		path := tl.resolvePath(width, 60)
+		keys := tl.motionFrames(Style{}, 0, props)
+		if len(keys) < 4 || keys[len(keys)-2].At != 1600*time.Millisecond-time.Nanosecond || keys[len(keys)-1].At != 1600*time.Millisecond {
+			t.Fatalf("lost step: %v", keys)
+		}
+		for i, k := range keys {
+			s, _ := tl.interpolateInto(Style{}, 0, int(k.At/time.Millisecond), nil, path)
+			if k.X != s.TranslateX.Value || k.Y != s.TranslateY.Value || unit(s.Scale) != k.Scale || math.Abs(float64(unit(s.Opacity)-k.Opacity)) > 1e-6 || math.Abs(math.Remainder(float64(k.Rotation)-float64(s.Rotate)*math.Pi/180, 2*math.Pi)) > 1e-5 {
+				t.Fatalf("wrong pose at %v: %+v", k.At, k)
+			}
+			if i > 0 && math.Abs(float64(k.Rotation-keys[i-1].Rotation)) > math.Pi {
+				t.Fatalf("tangent seam at %v", k.At)
+			}
+		}
+		if keys[len(keys)-2].Rotation < 4*math.Pi {
+			t.Fatal("lost authored turns")
+		}
+	}
+	tl.Duration, tl.Keyframes[1].At, tl.Keyframes[2].At = 60500, 60000, 60500
+	if frames := tl.motionFrames(Style{}, 0, BuildProps{}); frames != nil {
+		t.Fatal("oversized path recorded")
 	}
 }

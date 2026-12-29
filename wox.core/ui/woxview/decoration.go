@@ -61,8 +61,6 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			d.dynamicContent = true
 			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
-		case *PathDeformProps:
-			unsupported = true
 		case *MorphPathProps:
 			// More than two outlines use monotone cubic interpolation.
 			unsupported = unsupported || props.timelineProgress && len(props.Keyframes) != 2
@@ -88,7 +86,7 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 		unsupported = unsupported || s.ScaleX != nil || s.ScaleY != nil || s.FlipX || s.FlipY || s.TranslateXPercent != 0 || s.TranslateYPercent != 0
 		if t := props.Timeline; t != nil {
 			hasTimeline = true
-			unsupported = unsupported || t.MotionPath != nil
+			unsupported = unsupported || t.MotionPath != nil && t.Paused
 			for _, k := range t.Keyframes {
 				if k.ScaleX != nil || k.ScaleY != nil || k.FlipX != nil || k.FlipY != nil || k.TranslateXPercent != nil || k.TranslateYPercent != nil {
 					unsupported = true
@@ -277,6 +275,7 @@ type NodeAnimation struct {
 }
 
 type frameSample struct {
+	deformBytes             int
 	morph                   *morphScratch
 	animations              map[string]NodeAnimation
 	layers                  *ui.LayerRecorder

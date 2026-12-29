@@ -180,30 +180,42 @@ func flattenDeform(path []PathCommand, segments, limit int) ([]deformVertex, err
 
 // The centerline and its normals live in logical coordinates. Raster scale
 // and non-square aspect ratios must not change the apparent band thickness.
-func (p *PathDeformProps) draw(r *vector.Rasterizer, pixels *image.RGBA, width, height, progress float32, inks []image.Uniform) {
+func (p *PathDeformProps) curveAt(width, height, progress float32, storage []motionSegment) motionCurve {
 	seg, t := p.spine.segmentAt(float64(progress))
-	var cubics [maxSpinePoints - 1]motionSegment
-	curve := motionCurve{segments: cubics[:len(seg.coefficients)-1]}
+	curve := motionCurve{segments: storage[:len(seg.coefficients)-1]}
 	fitSpline(curve.segments, len(seg.coefficients), false, func(i int) ui.Point {
 		return ui.Point{X: width * float32(seg.coordinate(i, 0, t)), Y: height * float32(seg.coordinate(i, 1, t))}
 	})
+	return curve
+}
+
+// Map the signed offset onto the local normal before scaling to pixels.
+func (v deformVertex) position(curve *motionCurve, height, sx, sy float32) ui.Point {
+	pt, dir := curve.pose(v.station)
+	length := math.Hypot(float64(dir.X), float64(dir.Y))
+	if length > 0 {
+		d := float64(v.offset*height) / length
+		pt.X -= float32(float64(dir.Y) * d)
+		pt.Y += float32(float64(dir.X) * d)
+	} else {
+		// Preserve the rest-space normal at a collapsed tangent.
+		pt.Y += v.offset * height
+	}
+	pt.X *= sx
+	pt.Y *= sy
+	return pt
+}
+
+// Draw into a cell with a local origin, including cells in a larger atlas.
+func (p *PathDeformProps) draw(r *vector.Rasterizer, pixels *image.RGBA, width, height, progress float32, inks []image.Uniform) {
+	var cubics [maxSpinePoints - 1]motionSegment
+	curve := p.curveAt(width, height, progress, cubics[:])
 	sx, sy := float32(pixels.Rect.Dx())/width, float32(pixels.Rect.Dy())/height
 	var points [maxDeformVertices]ui.Point
 	for j, layer := range p.Layers {
 		var minX, minY, maxX, maxY float32
 		for i, v := range layer.vertices {
-			pt, dir := curve.pose(v.station)
-			length := math.Hypot(float64(dir.X), float64(dir.Y))
-			if length > 0 {
-				d := float64(v.offset*height) / length
-				pt.X -= float32(float64(dir.Y) * d)
-				pt.Y += float32(float64(dir.X) * d)
-			} else {
-				// Preserve the rest-space normal at a collapsed tangent.
-				pt.Y += v.offset * height
-			}
-			pt.X *= sx
-			pt.Y *= sy
+			pt := v.position(&curve, height, sx, sy)
 			points[i] = pt
 			if i == 0 {
 				minX, minY, maxX, maxY = pt.X, pt.Y, pt.X, pt.Y
@@ -268,8 +280,16 @@ func buildPathDeform(b *builder, node *Node, _ string) widget.Widget {
 	binary.LittleEndian.PutUint32(data[:], math.Float32bits(w))
 	binary.LittleEndian.PutUint32(data[4:], math.Float32bits(h))
 	inks := p.resolveInks(theme, data[8:])
+	if b.sampling != nil && b.sampling.layers != nil && p.spine.timelineProgress {
+		return style.wrapOuter(theme, widget.Painter{Width: w, Height: h, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+			b.recordDeform(list, rect, p, w, h, inks)
+		}})
+	}
 	key := imageCacheKey{morph: &p.spine.segments[0], digest: sha256.Sum256(data[:])}
 	render := func(progress float32) *ui.Image {
+		if e := b.view.images.entries[key]; b.sampling != nil && p.spine.timelineProgress && e != nil && p.samePose(e.progress, progress, w, h, grid) {
+			progress = e.progress
+		}
 		return b.cachedPath(key, crop, progress, nil, func(r *vector.Rasterizer, dst *image.RGBA) {
 			p.draw(r, dst, w, h, progress, inks)
 		})

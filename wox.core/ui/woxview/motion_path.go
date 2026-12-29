@@ -3,6 +3,7 @@ package woxview
 import (
 	"math"
 	"sort"
+	"time"
 
 	"wox/common/animation"
 	ui "wox/ui/runtime"
@@ -20,6 +21,48 @@ type motionCurve struct {
 type motionSegment struct{ a, b, c, d ui.Point }
 
 const motionSubdivisions = 16
+
+// Resolve the path once at the scene size. Sample curved intervals at the
+// host cadence, preserving exact authored boundaries and discontinuities.
+func (t *Timeline) motionFrames(base Style, shape float32, props BuildProps) []ui.LayerKeyframe {
+	const maxKeys = 1536
+	path := t.resolvePath(props.Width, props.Height)
+	frames := make([]ui.LayerKeyframe, 0, min(maxKeys, len(t.Keyframes)+t.Duration*60/1000))
+	var heading float64
+	for i, k := range t.Keyframes {
+		start, steps := 0, 1
+		if i > 0 {
+			prev := t.Keyframes[i-1]
+			start = prev.At
+			if k.Curve == animation.Step {
+				hold := frames[len(frames)-1]
+				hold.At = time.Duration(k.At)*time.Millisecond - time.Nanosecond
+				frames = append(frames, hold)
+			} else if !holdsFrame(prev, k) {
+				steps = ((k.At-start)*60 + 999) / 1000
+			}
+		}
+		if len(frames)+steps > maxKeys {
+			return nil
+		}
+		for j := 1; j <= steps; j++ {
+			ms := start + (k.At-start)*j/steps
+			var factors timelineFactors
+			s, progress, distance := t.channels(base, shape, ms, &factors)
+			var delta Style
+			path.apply(&delta, distance)
+			// Only the tangent wraps at ±180°. Authored spins can span
+			// multiple turns and must retain their original direction.
+			heading += math.Remainder(float64(delta.Rotate)-heading, 360)
+			frames = append(frames, ui.LayerKeyframe{
+				At: time.Duration(ms) * time.Millisecond, Progress: progress,
+				X: s.TranslateX.Value + delta.TranslateX.Value, Y: s.TranslateY.Value + delta.TranslateY.Value,
+				Rotation: (s.Rotate + float32(heading)) * (math.Pi / 180), Scale: unit(s.Scale), Opacity: unit(s.Opacity),
+			})
+		}
+	}
+	return frames
+}
 
 // Build once per retained layout. Open ends continue the last chord so a
 // two-point path is linear and a closed path has a continuous seam.

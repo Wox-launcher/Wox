@@ -28,8 +28,8 @@ const ribbonJSON = `{"version":1,"root":{"type":"path-deform","props":{
 // the immediate and retained renderers, including fractional monitor scale.
 func TestPathDeformRibbon(t *testing.T) {
 	d, err := ParseDecoration([]byte(ribbonJSON))
-	if err != nil || d.CanCompose() {
-		t.Fatal(err, "expected host rendering")
+	if err != nil || !d.CanCompose() {
+		t.Fatal(err, "expected composable deformation")
 	}
 	for _, dynamic := range []bool{false, true} {
 		d.dynamicContent = dynamic

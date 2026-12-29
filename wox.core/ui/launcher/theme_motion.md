@@ -301,12 +301,17 @@ all its layers are static. The saved preference is preserved.
   Group compositing may change antialiasing at edges.
 - A [timeline motion path](../woxview/README.md#sprite-timeline-and-timer)
   moves a block or subtree along arbitrary waypoints. It also works on a
-  temporary node animation. Path timelines use host sampling. Existing
+  temporary node animation. For independent playback, Wox resolves the
+  curve against the logical canvas and records transform keys at about
+  60 Hz, preserving authored key times, steps and turns. Resizing rebuilds
+  the recording. Routed clocks, temporary overrides and scenes that exceed
+  the key budget use host sampling. Existing
   `Motion.Clips.Path` still owns contour and helix traversal across layers.
 - Use [`path-deform`](../woxview/README.md#bending-several-fills-along-a-spine)
   when several fills bend together. For example, give a leaf and its veins
   separate colors in `layers`, then animate one set of spine points with
-  `timeline.keyframes[].progress`. The host samples one image per pose.
+  `timeline.keyframes[].progress`. Short, independently playable timelines
+  can use a [bounded image atlas](../woxview/README.md#bending-several-fills-along-a-spine).
   Use a tight logical box and place rigid parts in separate nodes.
 - In a retained `stack`, adjacent unkeyed `morph-path` and `path-deform`
   children can share one image and progress sample in any drawing order.
@@ -319,7 +324,10 @@ all its layers are static. The saved preference is preserved.
   A deformation uses the full box because its fills can extend beyond
   the spine. Sparse groups that would need a larger combined raster
   keep independent images. Blending and filtering the combined colors
-  can slightly change antialiasing along overlapping edges.
+  can slightly change antialiasing along overlapping edges. During host
+  playback a group containing a deformation can reuse its last raster
+  while every bent vertex and morph control point stays within half a
+  source pixel of that raster. The clock and parent transforms keep moving.
 - During host playback, a hidden or fully clipped animated `morph-path`
   can advance its timeline without generating a bitmap. If the outline
   occupies a small part of its box, Wox keeps the same sampling grid but

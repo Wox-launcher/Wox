@@ -1031,6 +1031,11 @@ supplies only a centerline. This ribbon rises in the middle and returns.
   children can [share one image](../launcher/theme_motion.md#playback) when their
   bounds and progress clocks match. The children retain their own outlines
   and spine poses.
+- Independent theme layers can pre-render up to 64 distinct poses per
+  deformation. The timeline samples the atlas at about 60 Hz and can reuse
+  cells during holds and reversals. All deformation atlases in a scene
+  share a 2 MiB limit within the existing image budget. Long, complex or
+  oversized clips fall back to host painting.
 
 ### Icons and images
 
@@ -1585,7 +1590,9 @@ All three path options default to false.
 For example, a floating badge can stay upright on a closed loop with
 `"motionPath":{"closed":true,"points":[{},{"x":32,"y":8},{"y":24}]}`
 and a looping timeline from `pathProgress` 0 to 1. Canvas resize recomputes
-the path in logical units at the current phase.
+the path in logical units at the current phase. Eligible theme decorations
+can play the sampled path on a native layer, including tangent rotation
+and a separate shape animation. See [theme playback](../launcher/theme_motion.md#playback).
 
 For both sprites and timelines, `elapsed` initializes playback on mount/replay;
 it is not a seek command on every tree echo. Change `playbackId` to replay or

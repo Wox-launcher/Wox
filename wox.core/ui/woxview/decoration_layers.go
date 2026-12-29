@@ -23,8 +23,17 @@ func (b *builder) recordLayer(node *Node, t *Timeline, content widget.Widget, re
 	s.TranslateX = Offset{Value: s.TranslateX.resolve(theme)}
 	s.TranslateY = Offset{Value: s.TranslateY.resolve(theme)}
 	var progress float32
-	if shape, ok := node.Props.(*MorphPathProps); ok {
-		progress = shape.Progress
+	if shape := shapeProgress(node); shape != nil {
+		progress = *shape
+	}
+	if t.MotionPath != nil {
+		frames := t.motionFrames(s, progress, b.props)
+		if len(frames) == 0 {
+			recorder.Reject()
+			return content
+		}
+		a := ui.LayerAnimation{Frames: frames, Offset: time.Duration(t.Elapsed) * time.Millisecond, Loop: t.Loop}
+		return widget.KeyframeLayer{Recorder: recorder, Animation: a, Child: content, Origin: s.origin(), PivotOffset: s.pivotOffset(theme)}
 	}
 	return t.layer(content, recorder, s, theme, progress)
 }
@@ -207,6 +216,7 @@ func (p *DecorationPainter) recordBackdrop(d *Decoration, props BuildProps, boun
 		// the full budget and retain only rasters from the accepted pass.
 		view.images.releaseAll()
 		b.sampling.vectorPaths = false
+		b.sampling.deformBytes = 0
 		scene = recorder.Paint(props.DisplayScale, draw)
 	}
 	if scene == nil || view.images.limited {

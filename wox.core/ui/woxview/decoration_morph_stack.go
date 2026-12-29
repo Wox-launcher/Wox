@@ -59,6 +59,7 @@ func (b *builder) morphStack(children []*Node) (widget.Widget, int) {
 	var bounds image.Rectangle
 	var area int
 	var layers []morphLayer
+	var hasDeform bool
 	for _, child := range children {
 		p, _, progress := animatedPath(child)
 		if p == nil || child.Key != "" || *progress != *initial ||
@@ -77,6 +78,7 @@ func (b *builder) morphStack(children []*Node) (widget.Widget, int) {
 			// The spine's normals can move ink beyond the knot bounds.
 			// Use the full grid and let draw clip individual fills inside it.
 			layer.deform = shape
+			hasDeform = true
 			layer.crop = image.Rectangle{Max: grid}
 			layer.inks = shape.resolveInks(theme, nil)
 		}
@@ -98,6 +100,11 @@ func (b *builder) morphStack(children []*Node) (widget.Widget, int) {
 	layout := &pathStackLayout{size: ui.Size{Width: w, Height: h}, theme: theme}
 	local := *b
 	painter := local.morphPainter(w, h, grid, bounds, *initial, func(progress float32) *ui.Image {
+		// Routed clips cannot run on a linear compositor clock. Reuse the
+		// last immutable pose only when every synchronized layer still fits.
+		if e := local.view.images.entries[key]; hasDeform && e != nil && e.stack == layout && e.progress != progress && sameStackPose(layers, e.progress, progress, w, h, grid) {
+			progress = e.progress
+		}
 		return local.cachedPath(key, bounds, progress, layout, func(raster *vector.Rasterizer, pixels *image.RGBA) {
 			for i := range layers {
 				layer := &layers[i]
@@ -114,4 +121,32 @@ func (b *builder) morphStack(children []*Node) (widget.Widget, int) {
 		})
 	})
 	return local.animateDecoration(children[0], first.Timeline, first.Style, painter), len(layers)
+}
+
+// Bezier points lie in the convex hull of their controls. Bound each
+// control displacement in the same sampling grid as the bent layers.
+func sameStackPose(layers []morphLayer, from, to, w, h float32, grid image.Point) bool {
+	if to == 0 || to == 1 {
+		return false
+	}
+	for _, l := range layers {
+		if l.deform != nil {
+			if !l.deform.samePose(from, to, w, h, grid) {
+				return false
+			}
+			continue
+		}
+		a, t := l.shape.segmentAt(float64(from))
+		b, u := l.shape.segmentAt(float64(to))
+		for i, c := range l.shape.Keyframes[0].Path {
+			for j := 0; j < len(c.Values); j += 2 {
+				dx := (a.coordinate(i, j, t) - b.coordinate(i, j, u)) * float64(grid.X)
+				dy := (a.coordinate(i, j+1, t) - b.coordinate(i, j+1, u)) * float64(grid.Y)
+				if dx*dx+dy*dy > maxPoseShiftSquared {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
