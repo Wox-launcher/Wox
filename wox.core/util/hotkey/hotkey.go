@@ -2,6 +2,7 @@ package hotkey
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"sync"
@@ -72,6 +73,8 @@ type HoldTransition struct {
 }
 
 type Spec struct {
+	// AllowShared permits a provisional OS listener when exclusive ownership is unavailable.
+	AllowShared      bool
 	OnHoldTransition func(HoldTransition)
 	CombineKey       string
 	Description      string
@@ -89,6 +92,21 @@ type Group struct {
 	combineKeys  []string
 	registration keyboard.HotkeyRegistration
 	hotkeys      []*Hotkey
+}
+
+// DeliveryPending reports a live registration that still needs a real key press to prove delivery.
+func (g *Group) DeliveryPending(combineKey string) bool {
+	for _, hk := range g.hotkeys {
+		if hk.combineKey == combineKey {
+			return hk.deliveryPending()
+		}
+	}
+	return false
+}
+
+func (h *Hotkey) deliveryPending() bool {
+	pending, ok := h.registration.(interface{ DeliveryPending() bool })
+	return ok && pending.DeliveryPending()
 }
 
 // PruneStaleShortcuts lets a desktop with persistent bindings reconcile its
@@ -148,6 +166,26 @@ func (h *Hotkey) register(ctx context.Context, combineKey string, onPress func()
 	kind, kindErr := resolveHotkeyKind(spec, onRelease != nil, options)
 	if kindErr != nil {
 		return kindErr
+	}
+
+	// Raw gestures share callback tables, not OS hotkey registrations. A temporary
+	// registration could overwrite the owner and then remove it during probe cleanup.
+	if options.probe && kind != hotkeyKindNormalCombo {
+		var occupied bool
+		switch kind {
+		case hotkeyKindDoubleModifier:
+			_, occupied = doubleKeyCallbacks.Load(spec.doubleModifierKey)
+		case hotkeyKindPressModifier:
+			_, occupied = pressModifierCallbacks.Load(holdModifierComboString(canonicalHoldModifierKeys(spec.modifierChordKeys)))
+		case hotkeyKindCapsLockCombo:
+			capsLockComboMu.Lock()
+			_, occupied = capsLockComboCallbacks[spec.key]
+			capsLockComboMu.Unlock()
+		}
+		if occupied {
+			return keyboard.ErrHotkeyConflict
+		}
+		return nil
 	}
 
 	h.Unregister(ctx)
@@ -272,6 +310,10 @@ func RegisterGroup(ctx context.Context, specs []Spec) (*Group, error) {
 		hk := &Hotkey{}
 		if err := hk.Register(ctx, spec.CombineKey, spec.Callback); err != nil {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("skip unavailable normal hotkey in group: %s: %s", spec.CombineKey, err.Error()))
+			continue
+		}
+		if !spec.AllowShared && hk.deliveryPending() {
+			hk.Unregister(ctx)
 			continue
 		}
 		group.hotkeys = append(group.hotkeys, hk)
@@ -420,6 +462,9 @@ func CheckHotkeyAvailability(ctx context.Context, hotkeyStr string) (bool, error
 			return true, nil
 		}
 
+		if errors.Is(registerErr, keyboard.ErrHotkeyNeedsConfirmation) {
+			return false, registerErr
+		}
 		lastRegisterErr = registerErr
 		if attempt < availabilityProbeMaxAttempts {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe register failed, retrying: attempt=%d err=%s", attempt, diagnostic.ErrorKind(registerErr)))
@@ -431,4 +476,30 @@ func CheckHotkeyAvailability(ctx context.Context, hotkeyStr string) (bool, error
 		util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey availability probe unavailable after retries: attempts=%d err=%s", availabilityProbeMaxAttempts, diagnostic.ErrorKind(lastRegisterErr)))
 	}
 	return false, nil
+}
+
+// ProbeHotkeyAvailability performs a quiet single-attempt availability check for
+// background polling without retries, sleep delays, or conflict warning logs.
+func ProbeHotkeyAvailability(ctx context.Context, hotkeyStr string) (bool, error) {
+	if platformHotkeyAvailableCheck != nil {
+		if available, handled, err := platformHotkeyAvailableCheck(ctx, hotkeyStr); handled {
+			return available, err
+		}
+	}
+
+	availabilityProbeMu.Lock()
+	defer availabilityProbeMu.Unlock()
+
+	hk := Hotkey{}
+	if err := hk.register(ctx, hotkeyStr, func() {}, nil, registerOptions{probe: true}); err != nil {
+		if errors.Is(err, keyboard.ErrGlobalHotkeysUnavailable) || errors.Is(err, keyboard.ErrHotkeyNeedsConfirmation) {
+			return false, err
+		}
+		return false, nil
+	}
+	if unregisterErr := hk.unregister(ctx); unregisterErr != nil {
+		util.GetLogger().Warn(ctx, fmt.Sprintf("hotkey quiet probe failed to unregister: err=%s", diagnostic.ErrorKind(unregisterErr)))
+		return false, nil
+	}
+	return true, nil
 }

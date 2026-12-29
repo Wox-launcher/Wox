@@ -9,7 +9,8 @@ package keyboard
 #include <stdlib.h>
 
 int woxDarwinEnsureKeyboardReady(char **errorOut);
-int woxDarwinRegisterHotkey(int id, unsigned int modifiers, unsigned int keyCode, char **errorOut);
+int woxDarwinIsDisabledSymbolicHotKey(unsigned int keyCode, unsigned int modifiers);
+int woxDarwinRegisterHotkey(int id, unsigned int modifiers, unsigned int keyCode, unsigned int options, int *statusOut, char **errorOut);
 int woxDarwinUnregisterHotkey(int id, char **errorOut);
 int woxDarwinSetRawKeyboardHookEnabled(int enabled, char **errorOut);
 int woxDarwinHasRawKeyboardAccess(void);
@@ -18,17 +19,27 @@ char *woxDarwinKeyboardDiagnostics(void);
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 	"wox/util"
 	"wox/util/mainthread"
 )
 
 type hotkeyRegistration struct {
-	id   int
-	once sync.Once
+	id      int
+	once    sync.Once
+	pending atomic.Bool
+}
+
+func (r *hotkeyRegistration) DeliveryPending() bool { return r.pending.Load() }
+
+// Only the two default Spotlight chords need compatibility with disabled system reservations.
+func spotlightChord(modifiers Modifier, key Key) bool {
+	return key == KeySpace && (modifiers == ModifierSuper || modifiers == ModifierSuper|ModifierAlt)
 }
 
 type rawKeySubscription struct {
@@ -74,15 +85,46 @@ func rawKeyboardDiagnosticsDarwin() string {
 }
 
 func TryRegisterGlobalHotkey(modifiers Modifier, key Key, callback func()) (HotkeyRegistration, error) {
-	return RegisterGlobalHotkey(modifiers, key, callback)
+	return registerDarwinHotkey(modifiers, key, callback, true)
 }
 
 func RegisterGlobalHotkey(modifiers Modifier, key Key, callback func()) (HotkeyRegistration, error) {
+	return registerDarwinHotkey(modifiers, key, callback, false)
+}
+
+// A disabled Spotlight binding can retain its exclusive reservation. A probe
+// must never equate shared registration with delivery to this process.
+func registerDarwinHotkey(modifiers Modifier, key Key, callback func(), probe bool) (HotkeyRegistration, error) {
 	keyCode, err := keyToDarwinKeyCode(key)
 	if err != nil {
 		return nil, err
 	}
+	reg, err := registerCarbonHotkey(modifiers, keyCode, callback, carbonExclusive)
+	if !errors.Is(err, ErrHotkeyConflict) || !spotlightChord(modifiers, key) {
+		return reg, err
+	}
+	var disabled bool
+	mainthread.Call(func() {
+		disabled = C.woxDarwinIsDisabledSymbolicHotKey(C.uint(keyCode), C.uint(modifiers)) != 0
+	})
+	if !disabled {
+		return nil, err
+	}
+	if probe {
+		return nil, ErrHotkeyNeedsConfirmation
+	}
+	return registerCarbonHotkey(modifiers, keyCode, callback, carbonShared)
+}
 
+type carbonHotkeyMode uint32
+
+const (
+	carbonExclusive carbonHotkeyMode = C.kEventHotKeyExclusive
+	carbonShared    carbonHotkeyMode = C.kEventHotKeyNoOptions
+)
+
+// A shared registration is provisional until Carbon dispatches its first event.
+func registerCarbonHotkey(modifiers Modifier, keyCode uint32, callback func(), mode carbonHotkeyMode) (HotkeyRegistration, error) {
 	managerMu.Lock()
 	id := nextHotkeyID
 	nextHotkeyID++
@@ -92,17 +134,30 @@ func RegisterGlobalHotkey(modifiers Modifier, key Key, callback func()) (HotkeyR
 		return nil, err
 	}
 
+	var status C.int
 	if err := runDarwinKeyboardCall(func(errorOut **C.char) C.int {
-		return C.woxDarwinRegisterHotkey(C.int(id), C.uint(modifiers), C.uint(keyCode), errorOut)
+		return C.woxDarwinRegisterHotkey(C.int(id), C.uint(modifiers), C.uint(keyCode), C.uint(mode), &status, errorOut)
 	}); err != nil {
+		if status == C.eventHotKeyExistsErr {
+			return nil, fmt.Errorf("%w: %w", ErrHotkeyConflict, err)
+		}
 		return nil, err
 	}
 
+	registration := &hotkeyRegistration{id: id}
+	if mode == carbonShared {
+		registration.pending.Store(true)
+		onPress := callback
+		callback = func() {
+			registration.pending.Store(false)
+			onPress()
+		}
+	}
 	managerMu.Lock()
 	hotkeyCallbacks[id] = callback
 	managerMu.Unlock()
 
-	return &hotkeyRegistration{id: id}, nil
+	return registration, nil
 }
 
 func (r *hotkeyRegistration) Unregister() error {

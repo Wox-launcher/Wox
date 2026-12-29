@@ -156,6 +156,18 @@ func (s *Service) IsRegistered(source EntrySource, id string) bool {
 	return false
 }
 
+// MainHotkeyDeliveryPending distinguishes an unverified listener from an exclusive binding.
+func (s *Service) MainHotkeyDeliveryPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, entry := range s.registered {
+		if entry.Source == SourceMain && s.group != nil {
+			return s.group.DeliveryPending(entry.CombineKey)
+		}
+	}
+	return false
+}
+
 // EffectiveSelectionHotkeyForRuntime returns the runtime selection hotkey.
 func EffectiveSelectionHotkeyForRuntime(selectionHotkey string) string {
 	if !selection.SupportsSelectionQuery() {
@@ -198,6 +210,7 @@ func buildHotkeySpecs(entries []Entry) ([]utilhotkey.Spec, error) {
 		}
 
 		spec := utilhotkey.Spec{
+			AllowShared:             e.Source == SourceMain || e.Source == SourceSelection,
 			CombineKey:              parsed.CombineKey,
 			Description:             e.Description,
 			Callback:                e.OnPress,

@@ -849,13 +849,14 @@ func (m *Manager) mainHotkeyRegistrationErrorKey() string {
 }
 
 type HotkeyAvailability struct {
-	Available     bool
-	ConflictType  string
-	ConflictValue string
-	PluginID      string
-	SettingKey    string
-	ItemID        string
-	ColumnKey     string
+	Available         bool
+	NeedsConfirmation bool
+	ConflictType      string
+	ConflictValue     string
+	PluginID          string
+	SettingKey        string
+	ItemID            string
+	ColumnKey         string
 }
 
 const (
@@ -874,6 +875,9 @@ func (m *Manager) CheckHotkeyAvailability(ctx context.Context, hotkeyStr string)
 	}
 
 	isAvailable, err := utilhotkey.CheckHotkeyAvailability(ctx, hotkeyStr)
+	if errors.Is(err, keyboard.ErrHotkeyNeedsConfirmation) {
+		return HotkeyAvailability{NeedsConfirmation: true}
+	}
 	if err != nil && !errors.Is(err, keyboard.ErrHotkeyConflict) {
 		logger.Warn(ctx, fmt.Sprintf("hotkey availability check failed: error=%s", diagnostic.ErrorKind(err)))
 		kind := "registration_failed"

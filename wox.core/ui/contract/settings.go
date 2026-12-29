@@ -148,6 +148,7 @@ type GeneralSettings struct {
 	Autostart                             autostart.Status
 	MainHotkey                            string
 	MainHotkeyRegistrationFailed          bool
+	MainHotkeyDeliveryPending             bool
 	MainHotkeyRegistrationError           string
 	SelectionHotkey                       string
 	RefinementHotkey                      string
@@ -267,11 +268,29 @@ type OnboardingPlugin struct {
 	IsInstalled     bool
 }
 
+// MainHotkeyStatus keeps an unverified shared registration distinct from success.
+type MainHotkeyStatus uint8
+
+const (
+	MainHotkeyUnavailable MainHotkeyStatus = iota
+	MainHotkeyAwaitingPress
+	MainHotkeyReady
+)
+
+// MainHotkeyRecovery identifies the persisted shortcut a retry may replace.
+// Only a staged migration can have a target different from the stored value.
+type MainHotkeyRecovery struct {
+	Expected string
+	Hotkey   string
+}
+
 // OnboardingSettingsServices exposes first-run recommendations, permission state and actions.
 type OnboardingSettingsServices interface {
 	OnboardingPlugins(ctx context.Context, sessionID string, ids []string, fetchIfMissing bool) ([]OnboardingPlugin, error)
 	MacOSPermissionStatus(ctx context.Context, sessionID string) (MacOSPermissionStatus, error)
 	OpenMacOSPermission(ctx context.Context, sessionID string, permissionType string) error
+	SaveMainHotkey(ctx context.Context, sessionID string, hotkey string) (MainHotkeyStatus, error)
+	TryRecoverMainHotkey(ctx context.Context, sessionID string, request MainHotkeyRecovery) (MainHotkeyStatus, error)
 }
 
 // HotkeyApp describes one application that can be excluded from launcher hotkeys.
@@ -301,13 +320,14 @@ type HotkeyRecordingCapability struct {
 
 // HotkeyAvailability describes one configured or system hotkey conflict.
 type HotkeyAvailability struct {
-	Available     bool
-	ConflictType  string
-	ConflictValue string
-	PluginID      string
-	SettingKey    string
-	ItemID        string
-	ColumnKey     string
+	Available         bool
+	NeedsConfirmation bool
+	ConflictType      string
+	ConflictValue     string
+	PluginID          string
+	SettingKey        string
+	ItemID            string
+	ColumnKey         string
 }
 
 // HotkeyInteractionSettingsServices exposes the recorder lifecycle used by settings forms.

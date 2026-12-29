@@ -11,11 +11,42 @@ import (
 
 type testHotkeyRegistration struct {
 	unregistered bool
+	pending      bool
 }
+
+func (r *testHotkeyRegistration) DeliveryPending() bool { return r.pending }
 
 func (r *testHotkeyRegistration) Unregister() error {
 	r.unregistered = true
 	return nil
+}
+
+// Owners without a confirmation flow must never accept a provisional binding.
+func TestRegisterGroupRequiresSharedOptIn(t *testing.T) {
+	original := registerGlobalHotkey
+	t.Cleanup(func() { registerGlobalHotkey = original })
+	main, other := &testHotkeyRegistration{pending: true}, &testHotkeyRegistration{pending: true}
+	registerGlobalHotkey = func(mods keyboard.Modifier, _ keyboard.Key, _ func()) (keyboard.HotkeyRegistration, error) {
+		if mods == keyboard.ModifierSuper {
+			return main, nil
+		}
+		return other, nil
+	}
+	group, err := RegisterGroup(t.Context(), []Spec{
+		{CombineKey: "cmd+space", Callback: func() {}, AllowShared: true},
+		{CombineKey: "cmd+alt+space", Callback: func() {}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer group.Unregister(t.Context())
+	if !other.unregistered || main.unregistered || !group.DeliveryPending("cmd+space") || len(group.RegisteredCombineKeys()) != 1 {
+		t.Fatalf("unexpected provisional bindings: %v", group.RegisteredCombineKeys())
+	}
+	main.pending = false
+	if group.DeliveryPending("cmd+space") {
+		t.Fatal("group did not observe confirmed delivery")
+	}
 }
 
 func TestRegisterGroupKeepsSuccessfulNormalHotkeysOnNonLinux(t *testing.T) {

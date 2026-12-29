@@ -27,8 +27,8 @@ type onboardingHotkeyTestServices struct {
 	err error
 }
 
-func (s *onboardingHotkeyTestServices) UpdateGeneralSetting(context.Context, string, string, string) error {
-	return s.err
+func (s *onboardingHotkeyTestServices) SaveMainHotkey(context.Context, string, string) (contract.MainHotkeyStatus, error) {
+	return contract.MainHotkeyReady, s.err
 }
 
 func TestOnboardingRetainsHotkeySaveFailureAfterRecorderCloses(t *testing.T) {
@@ -298,6 +298,15 @@ func TestStagedMigrationHotkeyIsShownBeforeRegistration(t *testing.T) {
 		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
 	})
 	app.hotkeySettings.SetForm(&form)
+	updates := make(chan func(), 1)
+	app.onboarding.runOnUI = func(op string, fn func()) error {
+		if op == "apply migrated main hotkey result" {
+			updates <- fn
+		} else {
+			fn()
+		}
+		return nil
+	}
 	app.onboarding.migration.stagedMainHotkey = "ctrl+shift+space"
 	app.onboarding.applyStagedMigrationHotkey()
 	if form.values["MainHotkey"] != "ctrl+shift+space" {
@@ -309,9 +318,11 @@ func TestStagedMigrationHotkeyIsShownBeforeRegistration(t *testing.T) {
 		t.Fatal("registration did not start")
 	}
 	close(release)
-	deadline := time.Now().Add(2 * time.Second)
-	for app.onboarding.migration.stagedMainHotkeyError == "" && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	select {
+	case apply := <-updates:
+		apply()
+	case <-time.After(2 * time.Second):
+		t.Fatal("registration did not finish")
 	}
 	if app.onboarding.migration.stagedMainHotkeyError == "" || form.values["MainHotkey"] != "ctrl+shift+space" {
 		t.Fatalf("after registration hotkey=%q error=%q", form.values["MainHotkey"], app.onboarding.migration.stagedMainHotkeyError)
@@ -338,10 +349,10 @@ type blockingMigrationHotkeyServices struct {
 	release chan struct{}
 }
 
-func (s *blockingMigrationHotkeyServices) UpdateGeneralSetting(context.Context, string, string, string) error {
+func (s *blockingMigrationHotkeyServices) SaveMainHotkey(context.Context, string, string) (contract.MainHotkeyStatus, error) {
 	close(s.started)
 	<-s.release
-	return fmt.Errorf("hotkey already registered: 1409")
+	return contract.MainHotkeyUnavailable, fmt.Errorf("hotkey already registered: 1409")
 }
 
 type currentMainHotkeyServices struct {
@@ -353,9 +364,9 @@ func (s *currentMainHotkeyServices) CheckHotkeyAvailability(context.Context, str
 	return contract.HotkeyAvailability{Available: false, ConflictType: "main"}, nil
 }
 
-func (s *currentMainHotkeyServices) UpdateGeneralSetting(_ context.Context, _, key, value string) error {
-	s.saved <- key + "=" + value
-	return nil
+func (s *currentMainHotkeyServices) SaveMainHotkey(_ context.Context, _, value string) (contract.MainHotkeyStatus, error) {
+	s.saved <- value
+	return contract.MainHotkeyReady, nil
 }
 
 func (s *currentMainHotkeyServices) StopHotkeyRecording(context.Context, string) error {
@@ -399,7 +410,7 @@ func TestOnboardingCanRecordTheSameMainHotkeyAfterRegistrationFailure(t *testing
 			t.Fatalf("timed out waiting for hotkey %s", operation)
 		}
 	}
-	if got := <-services.saved; got != "MainHotkey="+hotkey {
+	if got := <-services.saved; got != hotkey {
 		t.Fatalf("saved %q, want the original main hotkey", got)
 	}
 	if data := app.generalSettings.Data(); data.MainHotkeyRegistrationFailed || data.MainHotkey != hotkey {
@@ -1504,4 +1515,407 @@ func TestOnboardingQueryHotkeysSaveOnlyCheckedExamples(t *testing.T) {
 	if services.items == nil || len(services.items) != 0 {
 		t.Fatalf("expected an empty settings array, got %#v", services.items)
 	}
+}
+
+type onboardingRecoveryTestServices struct {
+	contract.Services
+	saveErr error
+	mu      sync.Mutex
+	calls   []string
+	handler func(ctx context.Context, hotkey string) (contract.MainHotkeyStatus, error)
+	called  chan string
+}
+
+func (s *onboardingRecoveryTestServices) SaveMainHotkey(context.Context, string, string) (contract.MainHotkeyStatus, error) {
+	return contract.MainHotkeyReady, s.saveErr
+}
+
+func (s *onboardingRecoveryTestServices) TryRecoverMainHotkey(ctx context.Context, _ string, request contract.MainHotkeyRecovery) (contract.MainHotkeyStatus, error) {
+	hotkey := request.Hotkey
+	s.mu.Lock()
+	s.calls = append(s.calls, hotkey)
+	handler := s.handler
+	called := s.called
+	s.mu.Unlock()
+	if called != nil {
+		select {
+		case called <- hotkey:
+		default:
+		}
+	}
+	if handler != nil {
+		return handler(ctx, hotkey)
+	}
+	return contract.MainHotkeyUnavailable, nil
+}
+
+func (s *onboardingRecoveryTestServices) callCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.calls)
+}
+
+func (s *onboardingRecoveryTestServices) MacOSPermissionStatus(context.Context, string) (contract.MacOSPermissionStatus, error) {
+	return contract.MacOSPermissionStatus{}, nil
+}
+
+func (s *onboardingRecoveryTestServices) StartHotkeyRecording(context.Context, string, string, []string) (contract.HotkeyRecordingCapability, error) {
+	return contract.HotkeyRecordingCapability{FallbackAllowedKinds: []string{"normalCombo"}}, nil
+}
+
+func (s *onboardingRecoveryTestServices) StopHotkeyRecording(context.Context, string) error {
+	return nil
+}
+
+func newOnboardingRecoveryTestApp(t *testing.T, services *onboardingRecoveryTestServices, data settingsData) (*App, chan func()) {
+	t.Helper()
+	form := newFormFieldsState(
+		[]formDefinition{{Type: "hotkey", Value: formDefinitionValue{Key: "MainHotkey"}}},
+		map[string]string{"MainHotkey": data.MainHotkey},
+		true,
+	)
+	app := bindTestApp(&App{
+		services:        services,
+		lifecycleCtx:    t.Context(),
+		onboarding:      onboardingController{open: true},
+		generalSettings: newGeneralSettingsController(CommonDeps{}, newSharedEditState()),
+		hotkeySettings:  newHotkeySettingsController(CommonDeps{}),
+	})
+	app.generalSettings.ApplyData(data)
+	app.hotkeySettings.SetForm(&form)
+	app.hotkeyRecording.targetCurrent = func(target *formFieldsState) bool { return target == &form }
+	app.hotkeyRecording.nativeWindow = func() *woxui.Window { return nil }
+	app.hotkeyRecording.invalidate = func() {}
+	updates := make(chan func(), 16)
+	app.onboarding.runOnUI = func(op string, fn func()) error {
+		// Keep reentrant UI calls synchronous, just like the native dispatcher.
+		if op == "resolve onboarding native window" || op == "remember migrated setting" {
+			fn()
+			return nil
+		}
+		// Ignore unrelated macOS permission refreshes spawned by onOnboardingWindowFocus.
+		if strings.Contains(op, "onboarding permission") {
+			return nil
+		}
+		updates <- fn
+		return nil
+	}
+	app.hotkeyRecording.runOnUI = func(_ string, fn func()) error {
+		updates <- fn
+		return nil
+	}
+	mainIdx := -1
+	for i, step := range app.onboarding.onboardingSteps() {
+		if step.ID == launcherview.StepMainHotkey {
+			mainIdx = i
+			break
+		}
+	}
+	if mainIdx < 0 {
+		t.Fatal("main hotkey step missing")
+	}
+	app.onboarding.step = mainIdx
+	return app, updates
+}
+
+// Keep the UI completion queued so focus lands between accepting the new key and applying its save.
+func TestOnboardingMainHotkeyRecoveryWaitsForRecordedSave(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"success", nil},
+		{"failed", fmt.Errorf("registration failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			services := &onboardingRecoveryTestServices{saveErr: tc.err}
+			app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+				MainHotkey: "alt+space", MainHotkeyRegistrationFailed: true,
+			})
+			defer app.onboarding.stopMainHotkeyRecoveryWatch()
+			state := &hotkeyRecordingState{
+				diagnosticCtx: t.Context(), target: app.hotkeySettings.Form(), idPrefix: "hotkey-settings", persistKey: "MainHotkey",
+			}
+			app.hotkeyRecording.SetRecording(state)
+			app.hotkeyRecording.acceptRecordedHotkey(state, "ctrl+space")
+			app.onboarding.onOnboardingWindowFocus(woxui.FocusEvent{Active: true})
+			if app.onboarding.mainHotkeyRecoveryCancel != nil {
+				t.Fatal("old key recovery restarted before save completion")
+			}
+			select {
+			case apply := <-updates:
+				apply()
+			case <-time.After(time.Second):
+				t.Fatal("missing save completion")
+			}
+			if tc.err != nil {
+				if app.onboarding.mainHotkeyRecovery.Hotkey != "alt+space" {
+					t.Fatal("failed save did not resume recovery of the original key")
+				}
+			} else if app.onboarding.mainHotkeyRecoveryCancel != nil || app.generalSettings.Data().MainHotkey != "ctrl+space" {
+				t.Fatal("successful save did not keep the new key")
+			}
+		})
+	}
+}
+
+// A shared Carbon registration does not prove the launcher will receive the press.
+func TestOnboardingMainHotkeyRecoveryWaitsForDelivery(t *testing.T) {
+	services := &onboardingRecoveryTestServices{
+		handler: func(context.Context, string) (contract.MainHotkeyStatus, error) {
+			return contract.MainHotkeyAwaitingPress, nil
+		},
+	}
+	app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+		MainHotkey: "cmd+space", MainHotkeyRegistrationFailed: true,
+	})
+	guide := &app.onboarding
+	guide.syncMainHotkeyRecoveryWatch(true)
+	select {
+	case apply := <-updates:
+		apply()
+	case <-time.After(time.Second):
+		t.Fatal("missing shared registration result")
+	}
+	if !app.generalSettings.Data().MainHotkeyDeliveryPending || guide.mainHotkeyRecoveryCancel != nil {
+		t.Fatal("expected a single live listener awaiting delivery")
+	}
+	step := guide.step
+	for _, source := range []common.ShowSource{common.ShowSourceDefault, common.ShowSourceQueryHotkey} {
+		guide.noteLauncherShownOnUI(source, "")
+		guide.selectOnboardingStep(step + 1)
+		if guide.step != step {
+			t.Fatalf("unrelated launcher activation %v confirmed the shortcut", source)
+		}
+	}
+	guide.noteLauncherShownOnUI(common.ShowSourceMainHotkey, "")
+	guide.selectOnboardingStep(step + 1)
+	if guide.step != step+1 || app.generalSettings.Data().MainHotkeyDeliveryPending {
+		t.Fatal("actual main hotkey delivery did not unblock the guide")
+	}
+}
+
+// A settings refresh can publish another shortcut before a successful probe reaches the UI.
+func TestOnboardingMainHotkeyRecoveryDiscardsQueuedResult(t *testing.T) {
+	services := &onboardingRecoveryTestServices{
+		handler: func(context.Context, string) (contract.MainHotkeyStatus, error) { return contract.MainHotkeyReady, nil },
+	}
+	app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+		MainHotkey: "alt+space", MainHotkeyRegistrationFailed: true,
+	})
+	app.onboarding.syncMainHotkeyRecoveryWatch(true)
+	select {
+	case apply := <-updates:
+		app.generalSettings.ApplyData(settingsData{MainHotkey: "ctrl+space"})
+		app.hotkeySettings.Form().values["MainHotkey"] = "ctrl+space"
+		apply()
+	case <-time.After(time.Second):
+		t.Fatal("missing recovery result")
+	}
+	if app.generalSettings.Data().MainHotkey != "ctrl+space" || app.hotkeySettings.Form().values["MainHotkey"] != "ctrl+space" {
+		t.Fatal("queued recovery replaced the new shortcut")
+	}
+	if app.onboarding.mainHotkeyRecoveryCancel != nil {
+		t.Fatal("stale recovery watcher still active")
+	}
+}
+
+func TestOnboardingMainHotkeyRecoveryPollingClearsErrorAndStops(t *testing.T) {
+	var attempts int
+	var mu sync.Mutex
+	services := &onboardingRecoveryTestServices{
+		called: make(chan string, 8),
+		handler: func(context.Context, string) (contract.MainHotkeyStatus, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			attempts++
+			if attempts < 2 {
+				return contract.MainHotkeyUnavailable, nil
+			}
+			return contract.MainHotkeyReady, nil
+		},
+	}
+	app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+		MainHotkey:                   "alt+space",
+		MainHotkeyRegistrationFailed: true,
+		MainHotkeyRegistrationError:  "i18n:onboarding_hotkey_registration_failed",
+	})
+	app.onboarding.mainHotkeyRecoveryInterval = 15 * time.Millisecond
+	app.onboarding.pageError = "stale error"
+	app.onboarding.syncMainHotkeyRecoveryWatch(false)
+
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for main hotkey recovery")
+	}
+
+	data := app.generalSettings.Data()
+	if data.MainHotkeyRegistrationFailed || data.MainHotkeyRegistrationError != "" || data.MainHotkey != "alt+space" {
+		t.Fatalf("unexpected settings after recovery: %+v", data)
+	}
+	if app.onboarding.pageError != "" {
+		t.Fatalf("pageError = %q, want empty", app.onboarding.pageError)
+	}
+	if app.onboarding.mainHotkeyRecoveryCancel != nil {
+		t.Fatal("recovery watcher should stop after success")
+	}
+	afterCalls := services.callCount()
+	time.Sleep(60 * time.Millisecond)
+	if got := services.callCount(); got != afterCalls {
+		t.Fatalf("recovery polled after success: before=%d after=%d", afterCalls, got)
+	}
+
+	mainIdx := app.onboarding.step
+	app.onboarding.selectOnboardingStep(mainIdx + 1)
+	if app.onboarding.step != mainIdx+1 {
+		t.Fatalf("step = %d, want %d after recovery", app.onboarding.step, mainIdx+1)
+	}
+}
+
+func TestOnboardingMainHotkeyRecoveryChecksImmediatelyOnFocus(t *testing.T) {
+	services := &onboardingRecoveryTestServices{
+		called: make(chan string, 4),
+		handler: func(context.Context, string) (contract.MainHotkeyStatus, error) {
+			return contract.MainHotkeyReady, nil
+		},
+	}
+	app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+		MainHotkey:                   "alt+space",
+		MainHotkeyRegistrationFailed: true,
+	})
+	app.onboarding.mainHotkeyRecoveryInterval = 10 * time.Second
+	app.onboarding.syncMainHotkeyRecoveryWatch(false)
+
+	app.onboarding.onOnboardingWindowFocus(woxui.FocusEvent{Active: true})
+	select {
+	case got := <-services.called:
+		if got != "alt+space" {
+			t.Fatalf("recovered hotkey = %q, want alt+space", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("focus did not trigger immediate main hotkey recovery check")
+	}
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(time.Second):
+		t.Fatal("timed out applying focus-triggered recovery")
+	}
+	if app.generalSettings.Data().MainHotkeyRegistrationFailed {
+		t.Fatal("expected MainHotkeyRegistrationFailed to clear on focus recovery")
+	}
+}
+
+func TestOnboardingMainHotkeyRecoveryLifecycle(t *testing.T) {
+	t.Run("stops on leaving step, recording, and close", func(t *testing.T) {
+		services := &onboardingRecoveryTestServices{called: make(chan string, 8)}
+		app, _ := newOnboardingRecoveryTestApp(t, services, settingsData{
+			MainHotkey:                   "alt+space",
+			MainHotkeyRegistrationFailed: true,
+		})
+		mainIdx := app.onboarding.step
+		app.onboarding.syncMainHotkeyRecoveryWatch(false)
+		if app.onboarding.mainHotkeyRecoveryCancel == nil {
+			t.Fatal("expected watcher to start on main hotkey step")
+		}
+
+		// Start recording stops watcher.
+		app.hotkeyRecording.startHotkeyRecording("hotkey-settings", app.hotkeySettings.Form(), 0, "MainHotkey", nil, nil)
+		if app.onboarding.mainHotkeyRecoveryCancel != nil {
+			t.Fatal("expected watcher to stop while recording")
+		}
+		// Stopping recording resumes watcher while registration is still failed.
+		app.hotkeyRecording.stopHotkeyRecording()
+		if app.onboarding.mainHotkeyRecoveryCancel == nil {
+			t.Fatal("expected watcher to resume after recording cancelled")
+		}
+
+		// Leaving the step stops watcher.
+		app.onboarding.selectOnboardingStep(0)
+		if app.onboarding.mainHotkeyRecoveryCancel != nil {
+			t.Fatal("expected watcher to stop after leaving main hotkey step")
+		}
+
+		// Returning to the step restarts watcher, and closing onboarding stops it.
+		app.onboarding.selectOnboardingStep(mainIdx)
+		if app.onboarding.mainHotkeyRecoveryCancel == nil {
+			t.Fatal("expected watcher to restart when returning to main hotkey step")
+		}
+		app.onboarding.leaveLocked()
+		if app.onboarding.mainHotkeyRecoveryCancel != nil {
+			t.Fatal("expected watcher to stop when onboarding closes")
+		}
+	})
+
+	t.Run("skips unsupported error and stops on backend error", func(t *testing.T) {
+		services := &onboardingRecoveryTestServices{}
+		app, _ := newOnboardingRecoveryTestApp(t, services, settingsData{
+			MainHotkey:                   "alt+space",
+			MainHotkeyRegistrationFailed: true,
+			MainHotkeyRegistrationError:  "i18n:ui_hotkey_registration_unsupported",
+		})
+		app.onboarding.syncMainHotkeyRecoveryWatch(true)
+		if app.onboarding.mainHotkeyRecoveryCancel != nil {
+			t.Fatal("watcher should not start for unsupported hotkey backend")
+		}
+
+		services.handler = func(context.Context, string) (contract.MainHotkeyStatus, error) {
+			return contract.MainHotkeyUnavailable, fmt.Errorf("portal unavailable")
+		}
+		app2, updates := newOnboardingRecoveryTestApp(t, services, settingsData{
+			MainHotkey:                   "alt+space",
+			MainHotkeyRegistrationFailed: true,
+			MainHotkeyRegistrationError:  "i18n:onboarding_hotkey_registration_failed",
+		})
+		app2.onboarding.syncMainHotkeyRecoveryWatch(true)
+		select {
+		case fn := <-updates:
+			fn()
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for backend error to stop watcher")
+		}
+		if app2.onboarding.mainHotkeyRecoveryCancel != nil {
+			t.Fatal("expected watcher to stop after non-timeout backend error")
+		}
+	})
+
+	t.Run("recovers staged migration hotkey", func(t *testing.T) {
+		services := &onboardingRecoveryTestServices{
+			called: make(chan string, 4),
+			handler: func(_ context.Context, hotkey string) (contract.MainHotkeyStatus, error) {
+				if hotkey != "ctrl+shift+space" {
+					return contract.MainHotkeyUnavailable, fmt.Errorf("wrong migration target")
+				}
+				return contract.MainHotkeyReady, nil
+			},
+		}
+		app, updates := newOnboardingRecoveryTestApp(t, services, settingsData{MainHotkey: "alt+space"})
+		for _, draft := range []string{"ctrl+space", "ctrl+shift+space"} {
+			app.onboarding.stageMigratedMainHotkey(draft)
+		}
+		app.onboarding.migration.stagedMainHotkeyError = "i18n:onboarding_migrate_hotkey_next"
+		app.generalSettings.ApplyData(app.onboarding.applyStagedHotkey(app.generalSettings.Data()))
+		app.onboarding.syncMainHotkeyRecoveryWatch(true)
+		if got := app.onboarding.mainHotkeyRecovery.Expected; got != "alt+space" {
+			t.Fatalf("expected stored shortcut before both imports, got %q", got)
+		}
+
+		select {
+		case fn := <-updates:
+			fn()
+		case <-time.After(time.Second):
+			t.Fatal("timed out recovering staged migration hotkey")
+		}
+		if app.onboarding.migration.stagedMainHotkey != "" || app.onboarding.migration.stagedMainHotkeyError != "" {
+			t.Fatalf("staged hotkey not cleared: %+v", app.onboarding.migration)
+		}
+		if got := app.onboarding.hotkeySettings().Form().values["MainHotkey"]; got != "ctrl+shift+space" {
+			t.Fatalf("form MainHotkey = %q, want ctrl+shift+space", got)
+		}
+		if app.generalSettings.Data().MainHotkeyRegistrationFailed {
+			t.Fatal("expected registration failure flag to clear")
+		}
+	})
 }

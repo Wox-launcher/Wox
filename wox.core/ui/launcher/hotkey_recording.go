@@ -109,6 +109,9 @@ func (c *hotkeyRecordingController) startHotkeyRecording(idPrefix string, target
 		status: hint, hint: hint, display: target.values[key], onKey: onKey,
 	}
 	c.SetRecording(state)
+	if c.onboarding != nil && c.onboarding.isOpen() {
+		c.onboarding.stopMainHotkeyRecoveryWatch()
+	}
 	util.GetLogger().Info(state.diagnosticCtx, fmt.Sprintf("hotkey UI start: session=%s target=%s field=%d persistKey=%s allowed=%v", c.sessionID, idPrefix, index, persistKey, allowedKinds))
 	_ = c.nativeWindow().SetTextInputState(woxui.TextInputState{})
 	c.invalidate()
@@ -292,6 +295,9 @@ func (c *hotkeyRecordingController) stopHotkeyRecording() {
 	if !active {
 		return
 	}
+	if c.onboarding != nil && c.onboarding.isOpen() {
+		c.onboarding.syncMainHotkeyRecoveryWatch(false)
+	}
 	c.postHotkeyRecordingStopped()
 	c.invalidate()
 }
@@ -406,6 +412,11 @@ func (c *hotkeyRecordingController) checkRecordedHotkey(state *hotkeyRecordingSt
 			return
 		}
 		if !availability.Available {
+			// The launcher can keep a shared listener and verify it with a real press.
+			if availability.NeedsConfirmation && (state.persistKey == "MainHotkey" || state.persistKey == "SelectionHotkey") {
+				c.acceptRecordedHotkey(state, hotkey)
+				return
+			}
 			// Re-selecting the shortcut Wox already registered is not a conflict with itself.
 			// The availability check reports that chord as the current main hotkey.
 			if state.persistKey == "MainHotkey" && availability.ConflictType == "main" {
@@ -525,6 +536,11 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 		c.pluginSettings().submitPluginSettings()
 	}
 	if state.persistKey != "" {
+		// The recorder closes before the saved value reaches the UI. Keep focus
+		// changes and polling from recovering the old shortcut in that gap.
+		if state.persistKey == "MainHotkey" && c.onboarding.isOpen() {
+			c.onboarding.mainHotkeyPending = true
+		}
 		c.formTables.settings.runSave(c.lifecycleCtx, "save recorded hotkey setting", func() {
 			c.saveRecordedHotkeySetting(state, key, value, previous)
 		})
@@ -537,7 +553,13 @@ func (c *hotkeyRecordingController) acceptRecordedHotkey(state *hotkeyRecordingS
 
 func (c *hotkeyRecordingController) saveRecordedHotkeySetting(state *hotkeyRecordingState, key, value, previous string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	err := c.services.UpdateGeneralSetting(ctx, c.sessionID, state.persistKey, value)
+	var err error
+	var status contract.MainHotkeyStatus
+	if state.persistKey == "MainHotkey" {
+		status, err = c.services.SaveMainHotkey(ctx, c.sessionID, value)
+	} else {
+		err = c.services.UpdateGeneralSetting(ctx, c.sessionID, state.persistKey, value)
+	}
 	cancel()
 	util.GetLogger().Info(state.diagnosticCtx, fmt.Sprintf("hotkey UI save: key=%s hotkey=%s error=%v", state.persistKey, value, err))
 	_ = c.runOnUI("apply recorded hotkey setting", func() {
@@ -565,6 +587,7 @@ func (c *hotkeyRecordingController) saveRecordedHotkeySetting(state *hotkeyRecor
 				c.generalSettings().Update(func(d *settingsData) {
 					d.MainHotkey = value
 					d.MainHotkeyRegistrationFailed = false
+					d.MainHotkeyDeliveryPending = status == contract.MainHotkeyAwaitingPress
 					d.MainHotkeyRegistrationError = ""
 				})
 				c.onboarding.clearStagedMainHotkey()
@@ -590,6 +613,10 @@ func (c *hotkeyRecordingController) saveRecordedHotkeySetting(state *hotkeyRecor
 				c.generalSettings().Update(func(d *settingsData) { d.ActionPanelHotkey = value })
 				c.syncWebViewActionHotkey()
 			}
+		}
+		if state.persistKey == "MainHotkey" && c.onboarding != nil && c.onboarding.isOpen() {
+			c.onboarding.mainHotkeyPending = false
+			c.onboarding.syncMainHotkeyRecoveryWatch(false)
 		}
 		c.invalidate()
 	})

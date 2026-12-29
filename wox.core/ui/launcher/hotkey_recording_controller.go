@@ -12,6 +12,7 @@ import (
 type hotkeyRecordingServices interface {
 	contract.HotkeyInteractionSettingsServices
 	UpdateGeneralSetting(ctx context.Context, sessionID string, key string, value string) error
+	SaveMainHotkey(ctx context.Context, sessionID, hotkey string) (contract.MainHotkeyStatus, error)
 }
 
 // hotkeyRecordingController owns the single active hotkey recording shared by every hotkey

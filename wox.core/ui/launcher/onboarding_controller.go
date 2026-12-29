@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"time"
 
 	"wox/ui/contract"
 	woxui "wox/ui/runtime"
@@ -71,24 +72,29 @@ type onboardingController struct {
 	onOnboardingWindowKey               func(woxui.KeyEvent) bool
 	onOnboardingWindowClosed            func()
 
-	view              *woxui.ManagedWindow
-	host              *woxwidget.Host
-	open              bool
-	reducedMotion     bool
-	finishing         bool
-	mainHotkeyTried   bool
-	firstSearchDone   bool
-	confirmSkip       bool
-	step              int
-	choice            string
-	choiceAnchor      woxui.Rect
-	permissionStatus  contract.MacOSPermissionStatus
-	permissionLoading bool
-	pageError         string
-	queryHotkey       *onboardingQueryHotkeyState
-	plugins           onboardingPluginState
-	themes            onboardingThemeState
-	migration         onboardingMigrationState
+	view                       *woxui.ManagedWindow
+	host                       *woxwidget.Host
+	open                       bool
+	reducedMotion              bool
+	finishing                  bool
+	mainHotkeyTried            bool
+	mainHotkeyPending          bool
+	firstSearchDone            bool
+	confirmSkip                bool
+	step                       int
+	choice                     string
+	choiceAnchor               woxui.Rect
+	permissionStatus           contract.MacOSPermissionStatus
+	permissionLoading          bool
+	pageError                  string
+	queryHotkey                *onboardingQueryHotkeyState
+	plugins                    onboardingPluginState
+	themes                     onboardingThemeState
+	migration                  onboardingMigrationState
+	mainHotkeyRecoveryCancel   context.CancelFunc
+	mainHotkeyRecoveryTrigger  chan struct{}
+	mainHotkeyRecovery         contract.MainHotkeyRecovery
+	mainHotkeyRecoveryInterval time.Duration
 }
 
 // bindOnboarding supplies the guide's services, peer settings controllers and the
@@ -171,6 +177,7 @@ func (c *onboardingController) showPageError(message string) {
 // clearStagedMainHotkey drops the migrated shortcut once the user saved one explicitly.
 func (c *onboardingController) clearStagedMainHotkey() {
 	c.migration.stagedMainHotkey = ""
+	c.migration.previousMainHotkey = ""
 	c.migration.stagedMainHotkeyError = ""
 	c.mainHotkeyTried = false
 	c.firstSearchDone = false

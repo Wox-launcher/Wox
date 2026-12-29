@@ -471,6 +471,10 @@ func (c *Client) SaveAutoTheme(ctx context.Context, a1 string, a2 string, a3 str
 	err = c.call(ctx, "SaveAutoTheme", []any{a1, a2, a3, a4, a5, a6}, []any{&v0})
 	return
 }
+func (c *Client) SaveMainHotkey(ctx context.Context, a1 string, a2 string) (v0 contract.MainHotkeyStatus, err error) {
+	err = c.call(ctx, "SaveMainHotkey", []any{a1, a2}, []any{&v0})
+	return
+}
 func (c *Client) SavePluginQueryHotkey(ctx context.Context, a1 contract.PluginQueryHotkeyEdit) (v0 []setting.QueryHotkey, err error) {
 	err = c.call(ctx, "SavePluginQueryHotkey", []any{a1}, []any{&v0})
 	return
@@ -531,6 +535,10 @@ func (c *Client) ThemeCatalogRevision(a0 contract.ThemeCatalog) (v0 contract.The
 }
 func (c *Client) Themes(ctx context.Context, a1 string, a2 contract.ThemeCatalog) (v0 []contract.ThemeCatalogItem, err error) {
 	err = c.call(ctx, "Themes", []any{a1, a2}, []any{&v0})
+	return
+}
+func (c *Client) TryRecoverMainHotkey(ctx context.Context, a1 string, a2 contract.MainHotkeyRecovery) (v0 contract.MainHotkeyStatus, err error) {
+	err = c.call(ctx, "TryRecoverMainHotkey", []any{a1, a2}, []any{&v0})
 	return
 }
 func (c *Client) UpdateChannelVersions(ctx context.Context, a1 string) (v0 []contract.UpdateChannelVersion, err error) {

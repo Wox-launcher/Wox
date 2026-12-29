@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"wox/cloudsync"
 	"wox/common"
 	"wox/developerapi"
+	corehotkey "wox/hotkey"
 	"wox/i18n"
 	"wox/plugin"
 	pluginhost "wox/plugin/host"
@@ -23,6 +25,7 @@ import (
 	"wox/util"
 	"wox/util/autostart"
 	"wox/util/font"
+	utilhotkey "wox/util/hotkey"
 	"wox/util/keyboard"
 	"wox/util/permission"
 	"wox/util/selection"
@@ -55,6 +58,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		Autostart:                             setting.GetSettingManager().AutostartStatus(ctx),
 		MainHotkey:                            woxSetting.MainHotkey.Get(),
 		MainHotkeyRegistrationFailed:          GetUIManager().hasMainHotkeyToolbarWarning(),
+		MainHotkeyDeliveryPending:             GetUIManager().hotkeyService.MainHotkeyDeliveryPending(),
 		MainHotkeyRegistrationError:           GetUIManager().mainHotkeyRegistrationErrorKey(),
 		SelectionHotkey:                       woxSetting.SelectionHotkey.Get(),
 		RefinementHotkey:                      woxSetting.RefinementHotkey.Get(),
@@ -177,6 +181,97 @@ func (s *CoreServices) OpenMacOSPermission(ctx context.Context, sessionID string
 	}
 	permission.OpenPrivacySecuritySettings(uiServiceContext(ctx, sessionID))
 	return nil
+}
+
+// SaveMainHotkey reports whether the resulting listener still needs a real press.
+func (s *CoreServices) SaveMainHotkey(ctx context.Context, sessionID, hotkey string) (contract.MainHotkeyStatus, error) {
+	if err := s.UpdateGeneralSetting(ctx, sessionID, "MainHotkey", hotkey); err != nil {
+		return contract.MainHotkeyUnavailable, err
+	}
+	return GetUIManager().mainHotkeyStatus(), nil
+}
+
+func (m *Manager) mainHotkeyStatus() contract.MainHotkeyStatus {
+	if m.hotkeyService.MainHotkeyDeliveryPending() {
+		return contract.MainHotkeyAwaitingPress
+	}
+	return contract.MainHotkeyReady
+}
+
+// TryRecoverMainHotkey quietly retries a failed shortcut without probing another Wox owner's binding.
+func (s *CoreServices) TryRecoverMainHotkey(ctx context.Context, sessionID string, request contract.MainHotkeyRecovery) (contract.MainHotkeyStatus, error) {
+	ctx = uiServiceContext(ctx, sessionID)
+	request.Hotkey = strings.TrimSpace(request.Hotkey)
+	if request.Hotkey == "" {
+		return contract.MainHotkeyUnavailable, nil
+	}
+	manager := GetUIManager()
+	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	if manager.hotkeyService.IsRegistered(corehotkey.SourceMain, "main") &&
+		hotkeyCompareKeysIntersect(hotkeyCompareKeys(request.Hotkey), hotkeyCompareKeys(woxSetting.MainHotkey.Get())) {
+		return manager.mainHotkeyStatus(), nil
+	}
+	if mainHotkeyRecoveryConflict(request.Hotkey, manager.hotkeyService.Snapshot()) {
+		return contract.MainHotkeyUnavailable, nil
+	}
+	available, err := utilhotkey.ProbeHotkeyAvailability(ctx, request.Hotkey)
+	if errors.Is(err, keyboard.ErrHotkeyNeedsConfirmation) {
+		// Only a live registration can establish delivery. Keep the guide blocked until it does.
+		available = true
+	} else if err != nil {
+		if errors.Is(err, keyboard.ErrHotkeyConflict) {
+			return contract.MainHotkeyUnavailable, nil
+		}
+		return contract.MainHotkeyUnavailable, err
+	}
+	if !available {
+		return contract.MainHotkeyUnavailable, nil
+	}
+	err = manager.commitMainHotkeyRecovery(ctx, woxSetting, request)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, keyboard.ErrGlobalHotkeysUnavailable) {
+			return contract.MainHotkeyUnavailable, err
+		}
+		// Wayland portals do not probe OS conflicts, so avoid looping portal registrations.
+		if util.IsLinuxWaylandSession() && !util.IsHyprlandSession() && !util.IsCosmicDesktopSession() && !errors.Is(err, keyboard.ErrHotkeyConflict) {
+			return contract.MainHotkeyUnavailable, err
+		}
+		return contract.MainHotkeyUnavailable, nil
+	}
+	return manager.mainHotkeyStatus(), nil
+}
+
+// Only the main shortcut can conflict with its own saved definition during recovery.
+func mainHotkeyRecoveryConflict(hotkey string, entries []corehotkey.Entry) bool {
+	keys := hotkeyCompareKeys(hotkey)
+	for _, entry := range entries {
+		if entry.Source != corehotkey.SourceMain && hotkeyCompareKeysIntersect(keys, hotkeyCompareKeys(entry.CombineKey)) {
+			return true
+		}
+	}
+	return false
+}
+
+// A recording or sync can win while the native probe is running. Check the
+// original value under the same lock as those writes, including for staged imports.
+func (m *Manager) commitMainHotkeyRecovery(ctx context.Context, settings *setting.WoxSetting, request contract.MainHotkeyRecovery) error {
+	return cloudsync.WithLocalSyncMutation(func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current := settings.MainHotkey.Get()
+		if current != request.Expected {
+			return context.Canceled
+		}
+		if strings.TrimSpace(current) == request.Hotkey {
+			// Rebinding the configured key is local and must not produce a sync write.
+			if m.hotkeyService.IsRegistered(corehotkey.SourceMain, "main") {
+				return nil
+			}
+			return m.RegisterMainHotkey(ctx, request.Hotkey)
+		}
+		return updateLocalHotkeySetting(ctx, settings, "MainHotkey", request.Hotkey)
+	})
 }
 
 // LanguageBundle returns one validated translation table shared with the i18n manager.

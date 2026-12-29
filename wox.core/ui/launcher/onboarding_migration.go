@@ -39,7 +39,7 @@ type onboardingMigrationState struct {
 	error                  string
 	stagedMainHotkey       string
 	stagedMainHotkeyError  string
-	mainHotkeyPending      bool
+	previousMainHotkey     string
 	mainHotkeyApplyStarted bool
 	// themeImported means a launcher theme was installed and selected, so the later theme page would replace it.
 	themeImported bool
@@ -551,19 +551,19 @@ func (c *onboardingController) applyStagedMigrationHotkey() {
 	if hotkey == "" {
 		return
 	}
-	c.presentStagedMigrationHotkey(hotkey)
+	c.presentMainHotkey(hotkey)
 	if c.migration.mainHotkeyApplyStarted || c.services == nil {
 		return
 	}
 	c.migration.mainHotkeyApplyStarted = true
-	c.migration.mainHotkeyPending = true
+	c.mainHotkeyPending = true
 	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "register migrated main hotkey", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err := c.services.UpdateGeneralSetting(ctx, c.sessionID, "MainHotkey", hotkey)
+		status, err := c.services.SaveMainHotkey(ctx, c.sessionID, hotkey)
 		cancel()
 		_ = c.runOnUI("apply migrated main hotkey result", func() {
-			c.migration.mainHotkeyPending = false
+			c.mainHotkeyPending = false
 			if err != nil {
 				c.migration.stagedMainHotkeyError = migrationHotkeyPageMessage(err)
 				if c.generalSettings() != nil {
@@ -575,24 +575,25 @@ func (c *onboardingController) applyStagedMigrationHotkey() {
 				}
 			} else {
 				// Persistence now matches the imported chord, so later reloads can read it directly.
-				c.migration.stagedMainHotkey = ""
-				c.migration.stagedMainHotkeyError = ""
+				c.clearStagedMainHotkey()
 				if c.generalSettings() != nil {
 					c.generalSettings().Update(func(data *settingsData) {
 						data.MainHotkey = hotkey
+						data.MainHotkeyDeliveryPending = status == contract.MainHotkeyAwaitingPress
 						data.MainHotkeyRegistrationFailed = false
 						data.MainHotkeyRegistrationError = ""
 					})
 				}
 			}
-			c.presentStagedMigrationHotkey(hotkey)
+			c.presentMainHotkey(hotkey)
+			c.syncMainHotkeyRecoveryWatch(false)
 			c.invalidateOnboardingWindow()
 		})
 	})
 }
 
-// presentStagedMigrationHotkey paints the imported chord before registration finishes.
-func (c *onboardingController) presentStagedMigrationHotkey(hotkey string) {
+// presentMainHotkey keeps the form in sync with the imported or recovered shortcut.
+func (c *onboardingController) presentMainHotkey(hotkey string) {
 	if c.hotkeySettings() == nil {
 		return
 	}
@@ -609,6 +610,7 @@ func overlayStagedMigrationHotkey(data settingsData, state onboardingMigrationSt
 		return data
 	}
 	data.MainHotkey = hotkey
+	data.MainHotkeyDeliveryPending = false
 	if state.stagedMainHotkeyError != "" {
 		data.MainHotkeyRegistrationFailed = true
 		data.MainHotkeyRegistrationError = state.stagedMainHotkeyError
@@ -799,6 +801,10 @@ func (c *onboardingController) rememberOnboardingMigrationSetting(key, value str
 	_ = c.runOnUI("remember migrated setting", func() {
 		switch key {
 		case "MainHotkey":
+			// A second import may replace the draft before either has been persisted.
+			if c.migration.stagedMainHotkey == "" && c.generalSettings() != nil {
+				c.migration.previousMainHotkey = c.generalSettings().Data().MainHotkey
+			}
 			c.migration.stagedMainHotkey = value
 			c.migration.stagedMainHotkeyError = ""
 			c.migration.mainHotkeyApplyStarted = false
@@ -814,6 +820,7 @@ func (c *onboardingController) rememberOnboardingMigrationSetting(key, value str
 				switch key {
 				case "MainHotkey":
 					data.MainHotkey = value
+					data.MainHotkeyDeliveryPending = false
 					data.MainHotkeyRegistrationFailed = false
 					data.MainHotkeyRegistrationError = ""
 				case "ActionPanelHotkey":

@@ -295,14 +295,64 @@ int woxDarwinHasRawKeyboardAccess(void) {
     return AXIsProcessTrusted() ? 1 : 0;
 }
 
-int woxDarwinRegisterHotkey(int id, unsigned int modifiers, unsigned int keyCode, char **errorOut) {
+// A disabled symbolic shortcut can still reserve its chord. This list cannot
+// identify the exclusive owner, so it only permits an unverified listener.
+int woxDarwinIsDisabledSymbolicHotKey(unsigned int keyCode, unsigned int modifiers) {
+    UInt32 carbonModifiers = toCarbonModifiers(modifiers);
+    CFArrayRef symbolicHotKeys = NULL;
+    if (CopySymbolicHotKeys(&symbolicHotKeys) != noErr || !symbolicHotKeys) {
+        return NO;
+    }
+
+    BOOL hasDisabledMatch = NO;
+    BOOL hasEnabledMatch = NO;
+
+    CFIndex count = CFArrayGetCount(symbolicHotKeys);
+    for (CFIndex i = 0; i < count; i++) {
+        CFDictionaryRef entry = (CFDictionaryRef)CFArrayGetValueAtIndex(symbolicHotKeys, i);
+        if (!entry || CFGetTypeID(entry) != CFDictionaryGetTypeID()) {
+            continue;
+        }
+        CFNumberRef codeRef = (CFNumberRef)CFDictionaryGetValue(entry, kHISymbolicHotKeyCode);
+        CFNumberRef modifiersRef = (CFNumberRef)CFDictionaryGetValue(entry, kHISymbolicHotKeyModifiers);
+        CFBooleanRef enabledRef = (CFBooleanRef)CFDictionaryGetValue(entry, kHISymbolicHotKeyEnabled);
+        if (!codeRef || !modifiersRef || !enabledRef ||
+            CFGetTypeID(codeRef) != CFNumberGetTypeID() || CFGetTypeID(modifiersRef) != CFNumberGetTypeID() ||
+            CFGetTypeID(enabledRef) != CFBooleanGetTypeID()) {
+            continue;
+        }
+        SInt64 entryCode = -1;
+        SInt64 entryModifiers = 0;
+        if (!CFNumberGetValue(codeRef, kCFNumberSInt64Type, &entryCode) ||
+            !CFNumberGetValue(modifiersRef, kCFNumberSInt64Type, &entryModifiers)) {
+            continue;
+        }
+        if (entryCode != keyCode || entryModifiers != carbonModifiers) {
+            continue;
+        }
+        if (CFBooleanGetValue(enabledRef)) {
+            hasEnabledMatch = YES;
+        } else {
+            hasDisabledMatch = YES;
+        }
+    }
+
+    CFRelease(symbolicHotKeys);
+    return hasDisabledMatch && !hasEnabledMatch;
+}
+
+int woxDarwinRegisterHotkey(int id, unsigned int modifiers, unsigned int keyCode, unsigned int options, int *statusOut, char **errorOut) {
     @autoreleasepool {
         EventHotKeyRef hotkeyRef = NULL;
         EventHotKeyID hotkeyID;
         hotkeyID.signature = 'WOXK';
         hotkeyID.id = (UInt32)id;
+        UInt32 carbonModifiers = toCarbonModifiers(modifiers);
 
-        OSStatus status = RegisterEventHotKey((UInt32)keyCode, toCarbonModifiers(modifiers), hotkeyID, GetApplicationEventTarget(), 0, &hotkeyRef);
+        OSStatus status = RegisterEventHotKey((UInt32)keyCode, carbonModifiers, hotkeyID, GetApplicationEventTarget(), options, &hotkeyRef);
+        if (statusOut) {
+            *statusOut = (int)status;
+        }
         if (status != noErr || hotkeyRef == NULL) {
             if (errorOut) {
                 *errorOut = copyStatusErrorMessage("failed to register macOS hotkey", status);

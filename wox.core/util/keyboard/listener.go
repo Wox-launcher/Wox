@@ -11,6 +11,9 @@ var ErrGlobalHotkeysUnavailable = errors.New("global hotkey registration is unav
 // ErrHotkeyConflict indicates a confirmed existing binding, rather than a backend failure.
 var ErrHotkeyConflict = errors.New("hotkey is already configured")
 
+// ErrHotkeyNeedsConfirmation means a shared listener is possible but a probe cannot prove delivery.
+var ErrHotkeyNeedsConfirmation = errors.New("hotkey requires delivery confirmation")
+
 // RawKeyboardDiagnostics snapshots backend health without collecting typed text.
 // Native counters are cumulative; compare snapshots around a recording session.
 var RawKeyboardDiagnostics = func() string { return "backend diagnostics unavailable" }

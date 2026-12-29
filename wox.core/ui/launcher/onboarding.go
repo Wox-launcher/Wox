@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"strconv"
@@ -75,6 +76,7 @@ func (c *onboardingController) beginSessionLocked(installations []migrate.Instal
 	c.open = true
 	c.reducedMotion = woxui.PrefersReducedMotion()
 	c.finishing = false
+	c.mainHotkeyPending = false
 	c.mainHotkeyTried = false
 	c.firstSearchDone = false
 	c.confirmSkip = false
@@ -83,6 +85,7 @@ func (c *onboardingController) beginSessionLocked(installations []migrate.Instal
 	c.pageError = ""
 	c.queryHotkey.cancelAvailability()
 	c.queryHotkey = nil
+	c.stopMainHotkeyRecoveryWatch()
 	c.resetOnboardingPlugins()
 	c.themes = onboardingThemeState{generation: c.themes.generation + 1}
 	c.migration = newOnboardingMigrationState(installations)
@@ -103,7 +106,9 @@ func (c *onboardingController) leaveLocked() bool {
 	c.open = false
 	c.queryHotkey.cancelAvailability()
 	c.queryHotkey = nil
+	c.stopMainHotkeyRecoveryWatch()
 	c.finishing = false
+	c.mainHotkeyPending = false
 	c.mainHotkeyTried = false
 	c.firstSearchDone = false
 	c.confirmSkip = false
@@ -159,6 +164,7 @@ func (c *onboardingController) skipOnboarding() {
 	if c.migration.stagedMainHotkey != "" {
 		c.setOnboardingChoice("")
 		c.stopHotkeyRecording()
+		c.stopMainHotkeyRecoveryWatch()
 		c.confirmSkip = true
 		c.invalidateOnboardingWindow()
 		return
@@ -167,7 +173,7 @@ func (c *onboardingController) skipOnboarding() {
 }
 
 func (c *onboardingController) completionBlocked() bool {
-	return !c.open || c.finishing || c.migration.importing || c.migration.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving)
+	return !c.open || c.finishing || c.migration.importing || c.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving)
 }
 
 // completeOnboarding invalidates outstanding checks before persisting the first-run flag.
@@ -179,6 +185,7 @@ func (c *onboardingController) completeOnboarding(celebrate bool) {
 	c.confirmSkip = false
 	c.finishing = true
 	c.queryHotkey.cancelAvailability()
+	c.stopMainHotkeyRecoveryWatch()
 	c.invalidateOnboardingWindow()
 	util.Go(c.lifecycleCtx, "finish onboarding", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -276,10 +283,18 @@ func (c *onboardingController) noteLauncherShownOnUI(showSource common.ShowSourc
 	}
 	switch steps[c.step].ID {
 	case launcherview.StepMainHotkey:
-		if showSource == common.ShowSourceMainHotkey && !c.migration.mainHotkeyPending && !c.generalSettings().Data().MainHotkeyRegistrationFailed && !c.mainHotkeyTried {
-			c.mainHotkeyTried = true
-			c.invalidateOnboardingWindow()
+		if showSource != common.ShowSourceMainHotkey || c.mainHotkeyPending {
+			return
 		}
+		data := c.generalSettings().Data()
+		if data.MainHotkeyRegistrationFailed || (c.mainHotkeyTried && !data.MainHotkeyDeliveryPending) {
+			return
+		}
+		c.mainHotkeyTried = true
+		if data.MainHotkeyDeliveryPending {
+			c.generalSettings().Update(func(data *settingsData) { data.MainHotkeyDeliveryPending = false })
+		}
+		c.invalidateOnboardingWindow()
 	case launcherview.StepQueryHotkeys:
 		if s := c.queryHotkey; s != nil && showSource == common.ShowSourceQueryHotkey {
 			for i, example := range s.examples {
@@ -438,13 +453,14 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 	if step.ID == launcherview.StepMainHotkey && !hotkeyRecording && !hotkeyError {
 		if c.firstSearchDone {
 			hotkeyStatus = c.language.translate("i18n:onboarding_search_done")
-		} else if c.mainHotkeyTried && labels["hotkey.tried"] != "" {
+		} else if c.mainHotkeyTried && !snapshot.general.Data.MainHotkeyDeliveryPending && labels["hotkey.tried"] != "" {
 			hotkeyStatus = labels["hotkey.tried"]
 		} else if len(mainHotkeyLabels) > 0 && labels["hotkey.try"] != "" {
 			hotkeyStatus = strings.ReplaceAll(labels["hotkey.try"], "{hotkey}", strings.Join(mainHotkeyLabels, " + "))
 		}
 	}
-	nextDisabled := step.ID == launcherview.StepMainHotkey && hotkeyBlocked
+	// Shared Carbon listeners can register even when another app receives every press.
+	nextDisabled := step.ID == launcherview.StepMainHotkey && (hotkeyBlocked || snapshot.general.Data.MainHotkeyDeliveryPending)
 	var clipboardTextIcon *woxui.Image
 	var queryHotkeys []launcherview.OnboardingQueryHotkey
 	if s := c.queryHotkey; s != nil && (step.ID == launcherview.StepQueryHotkeys || step.ID == launcherview.StepFinish) {
@@ -528,10 +544,10 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 			nextLabel = labels["migrate.skip"]
 		}
 	}
-	if step.ID == launcherview.StepMainHotkey && c.migration.mainHotkeyPending {
+	if step.ID == launcherview.StepMainHotkey && c.mainHotkeyPending {
 		hotkeyStatus = labels["queryHotkeys.checking"]
 	}
-	if c.finishing || c.migration.mainHotkeyPending {
+	if c.finishing || c.mainHotkeyPending {
 		nextDisabled = true
 	}
 	var welcomeAppIcon, calculatorIcon, pluginInstallIcon *woxui.Image
@@ -573,7 +589,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		NextDisabled: nextDisabled, NextLabel: nextLabel, SkipLabel: skipLabel, OnSkip: onSkip,
 		SkipOnboardingDisabled: c.completionBlocked(),
 		ConfirmSkip:            c.confirmSkip,
-		OnCancelSkip:           func() { c.confirmSkip = false; c.invalidateOnboardingWindow() },
+		OnCancelSkip:           func() { c.confirmSkip = false; c.syncMainHotkeyRecoveryWatch(false); c.invalidateOnboardingWindow() },
 		OnConfirmSkip:          func() { c.completeOnboarding(false) },
 		OnStep:                 c.selectOnboardingStep, OnBack: func() { c.selectOnboardingStep(active - 1) }, OnNext: func() {
 			if step.ID == launcherview.StepMigrate && !c.migration.done && c.onboardingMigrationCanImport() {
@@ -584,7 +600,7 @@ func (c *onboardingController) buildOnboarding(frame woxui.FrameInfo) woxwidget.
 		},
 		OnFinish: c.finishOnboarding, OnSkipOnboarding: c.skipOnboarding, OnToggleGlance: c.setOnboardingGlanceEnabled,
 		OnRecordHotkey: func() {
-			if !c.migration.mainHotkeyPending && !c.finishing {
+			if !c.mainHotkeyPending && !c.finishing {
 				c.focusOnboardingHotkey(0)
 				c.recordHotkeySettingsField(0)
 			}
@@ -757,7 +773,7 @@ func (c *onboardingController) onboardingLabels() map[string]string {
 
 func (c *onboardingController) selectOnboardingStep(index int) {
 	steps := c.onboardingSteps()
-	if index < 0 || index >= len(steps) || c.confirmSkip || c.finishing || c.migration.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving) {
+	if index < 0 || index >= len(steps) || c.confirmSkip || c.finishing || c.mainHotkeyPending || (c.queryHotkey != nil && c.queryHotkey.saving) {
 		return
 	}
 	// A progress-dot jump must not bypass review of a staged shortcut.
@@ -781,7 +797,7 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 	if index > c.step && steps[c.step].ID == launcherview.StepMainHotkey {
 		data := c.generalSettings().Data()
 		presentation := c.hotkeyRecordingFieldStatus("hotkey-settings", 0)
-		if (presentation.Active && presentation.Error) || (data.MainHotkeyRegistrationFailed && (!presentation.Active || presentation.Value == data.MainHotkey)) {
+		if data.MainHotkeyDeliveryPending || (presentation.Active && presentation.Error) || (data.MainHotkeyRegistrationFailed && (!presentation.Active || presentation.Value == data.MainHotkey)) {
 			return
 		}
 	}
@@ -816,6 +832,7 @@ func (c *onboardingController) selectOnboardingStep(index int) {
 	case launcherview.StepMigrate:
 		c.prepareOnboardingMigration()
 	}
+	c.syncMainHotkeyRecoveryWatch(steps[index].ID == launcherview.StepMainHotkey)
 	c.invalidateOnboardingWindow()
 }
 
@@ -1307,6 +1324,7 @@ func (c *onboardingController) onOnboardingKey(event woxui.KeyEvent) bool {
 	if c.confirmSkip {
 		if event.Key == woxui.KeyEscape {
 			c.confirmSkip = false
+			c.syncMainHotkeyRecoveryWatch(false)
 			c.invalidateOnboardingWindow()
 		}
 		return true
@@ -1326,7 +1344,142 @@ func (c *onboardingController) onOnboardingKey(event woxui.KeyEvent) bool {
 }
 
 func (c *onboardingController) onOnboardingWindowFocus(event woxui.FocusEvent) {
-	if event.Active && c.open && runtime.GOOS == "darwin" {
+	if !event.Active || !c.open {
+		return
+	}
+	if runtime.GOOS == "darwin" {
 		util.Go(c.lifecycleCtx, "refresh focused onboarding permission status", c.loadOnboardingPermissionStatus)
+	}
+	c.syncMainHotkeyRecoveryWatch(true)
+}
+
+// onboardingMainHotkeyToRecover returns the main shortcut that should be polled while
+// the user stays on the main hotkey step after a recoverable registration failure.
+func (c *onboardingController) onboardingMainHotkeyToRecover() contract.MainHotkeyRecovery {
+	if c.services == nil || c.lifecycleCtx == nil || c.runOnUI == nil || c.generalSettings == nil {
+		return contract.MainHotkeyRecovery{}
+	}
+	general := c.generalSettings()
+	if general == nil || !c.open || c.finishing || c.confirmSkip || c.mainHotkeyPending {
+		return contract.MainHotkeyRecovery{}
+	}
+	steps := c.onboardingSteps()
+	if c.step < 0 || c.step >= len(steps) || steps[c.step].ID != launcherview.StepMainHotkey {
+		return contract.MainHotkeyRecovery{}
+	}
+	if c.hotkeyRecordingFieldStatus != nil && c.hotkeyRecordingFieldStatus("hotkey-settings", 0).Active {
+		return contract.MainHotkeyRecovery{}
+	}
+	data := general.Data()
+	if !data.MainHotkeyRegistrationFailed || data.MainHotkeyRegistrationError == "i18n:ui_hotkey_registration_unsupported" {
+		return contract.MainHotkeyRecovery{}
+	}
+	if staged := strings.TrimSpace(c.migration.stagedMainHotkey); staged != "" {
+		return contract.MainHotkeyRecovery{Expected: c.migration.previousMainHotkey, Hotkey: staged}
+	}
+	return contract.MainHotkeyRecovery{Expected: data.MainHotkey, Hotkey: strings.TrimSpace(data.MainHotkey)}
+}
+
+func (c *onboardingController) stopMainHotkeyRecoveryWatch() {
+	if c.mainHotkeyRecoveryCancel != nil {
+		c.mainHotkeyRecoveryCancel()
+		c.mainHotkeyRecoveryCancel = nil
+	}
+	c.mainHotkeyRecoveryTrigger = nil
+	c.mainHotkeyRecovery = contract.MainHotkeyRecovery{}
+}
+
+// Coalesce focus events into one pending check while the same shortcut is being probed.
+func (c *onboardingController) syncMainHotkeyRecoveryWatch(checkImmediately bool) {
+	request := c.onboardingMainHotkeyToRecover()
+	if request.Hotkey == "" {
+		c.stopMainHotkeyRecoveryWatch()
+		return
+	}
+	if c.mainHotkeyRecoveryCancel != nil && c.mainHotkeyRecovery == request {
+		if checkImmediately && c.mainHotkeyRecoveryTrigger != nil {
+			select {
+			case c.mainHotkeyRecoveryTrigger <- struct{}{}:
+			default:
+			}
+		}
+		return
+	}
+	c.stopMainHotkeyRecoveryWatch()
+	watchCtx, cancel := context.WithCancel(c.lifecycleCtx)
+	trigger := make(chan struct{}, 1)
+	if checkImmediately {
+		trigger <- struct{}{}
+	}
+	c.mainHotkeyRecoveryCancel = cancel
+	c.mainHotkeyRecoveryTrigger = trigger
+	c.mainHotkeyRecovery = request
+	interval := c.mainHotkeyRecoveryInterval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	util.Go(watchCtx, "watch onboarding main hotkey recovery", func() {
+		c.watchMainHotkeyRecovery(watchCtx, request, trigger, interval)
+	})
+}
+
+// A canceled watcher can still have a result queued on the UI thread. Verify
+// the live draft again before clearing its error or replacing the form value.
+func (c *onboardingController) watchMainHotkeyRecovery(ctx context.Context, request contract.MainHotkeyRecovery, trigger <-chan struct{}, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-trigger:
+			ticker.Reset(interval)
+		case <-ticker.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		reqCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		status, err := c.services.TryRecoverMainHotkey(reqCtx, c.sessionID, request)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				continue
+			}
+			_ = c.runOnUI("stop onboarding main hotkey recovery", func() {
+				if ctx.Err() == nil && c.mainHotkeyRecovery == request {
+					c.stopMainHotkeyRecoveryWatch()
+				}
+			})
+			return
+		}
+		if status == contract.MainHotkeyUnavailable {
+			continue
+		}
+		_ = c.runOnUI("apply recovered onboarding main hotkey", func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if c.onboardingMainHotkeyToRecover() != request {
+				c.syncMainHotkeyRecoveryWatch(false)
+				return
+			}
+			c.generalSettings().Update(func(data *settingsData) {
+				data.MainHotkey = request.Hotkey
+				data.MainHotkeyDeliveryPending = status == contract.MainHotkeyAwaitingPress
+				data.MainHotkeyRegistrationFailed = false
+				data.MainHotkeyRegistrationError = ""
+			})
+			c.clearStagedMainHotkey()
+			c.pageError = ""
+			c.presentMainHotkey(request.Hotkey)
+			c.stopMainHotkeyRecoveryWatch()
+			c.invalidateOnboardingWindow()
+		})
+		return
 	}
 }

@@ -23,6 +23,13 @@ func (s *testCore) GeneralSettings(context.Context, string) (contract.GeneralSet
 	return contract.GeneralSettings{MainHotkey: "Alt+Space"}, nil
 }
 
+func (s *testCore) TryRecoverMainHotkey(_ context.Context, session string, request contract.MainHotkeyRecovery) (contract.MainHotkeyStatus, error) {
+	if session == "primary" && request.Expected == "Alt+Space" && request.Hotkey == "Ctrl+Space" {
+		return contract.MainHotkeyAwaitingPress, nil
+	}
+	return contract.MainHotkeyUnavailable, nil
+}
+
 func (s *testCore) UpdateGeneralSetting(_ context.Context, session, key, value string) error {
 	s.saved <- [3]string{session, key, value}
 	return nil
@@ -72,6 +79,10 @@ func TestSettingsRoundTrip(t *testing.T) {
 	defer cancel()
 	if v, err := client.GeneralSettings(ctx, "primary"); err != nil || v.MainHotkey != "Alt+Space" {
 		t.Fatalf("read: %q %v", v.MainHotkey, err)
+	}
+	request := contract.MainHotkeyRecovery{Expected: "Alt+Space", Hotkey: "Ctrl+Space"}
+	if recovered, err := client.TryRecoverMainHotkey(ctx, "primary", request); err != nil || recovered != contract.MainHotkeyAwaitingPress {
+		t.Fatalf("hotkey recovery lost the stored or staged shortcut: %v %v", recovered, err)
 	}
 	if err := client.UpdateGeneralSetting(ctx, "primary", "LogLevel", "INFO"); err != nil {
 		t.Fatal(err)

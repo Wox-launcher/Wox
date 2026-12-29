@@ -51,6 +51,7 @@ type settingsData struct {
 	LogLevel                              string
 	MainHotkey                            string
 	MainHotkeyRegistrationFailed          bool
+	MainHotkeyDeliveryPending             bool
 	MainHotkeyRegistrationError           string
 	SelectionHotkey                       string
 	RefinementHotkey                      string
@@ -835,6 +836,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		LogLevel:                              loaded.LogLevel,
 		MainHotkey:                            loaded.MainHotkey,
 		MainHotkeyRegistrationFailed:          loaded.MainHotkeyRegistrationFailed,
+		MainHotkeyDeliveryPending:             loaded.MainHotkeyDeliveryPending,
 		MainHotkeyRegistrationError:           loaded.MainHotkeyRegistrationError,
 		SelectionHotkey:                       loaded.SelectionHotkey,
 		RefinementHotkey:                      loaded.RefinementHotkey,
