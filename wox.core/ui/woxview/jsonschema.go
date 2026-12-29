@@ -16,7 +16,7 @@ type enumOwner interface{ enumValues() []string }
 // remain enforced by Parse; JSON Schema cannot express those recursive constraints.
 func JSONSchema() []byte {
 	definitions := schemaObject{}
-	for _, t := range []reflect.Type{reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[animation.MotionPoint](), reflect.TypeFor[animation.MotionPath](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
 	// Only morph-path can drive the geometry channel. Keep the ordinary
@@ -89,7 +89,7 @@ func JSONSchema() []byte {
 // schemaType references shared definitions to keep the generated contract compact.
 func schemaType(t reflect.Type) schemaObject {
 	switch t {
-	case reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
+	case reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[animation.MotionPoint](), reflect.TypeFor[animation.MotionPath](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
 		return schemaObject{"$ref": "#/$defs/" + t.Name()}
 	default:
 		return schemaFor(t)
@@ -226,11 +226,29 @@ func schemaFor(t reflect.Type) schemaObject {
 			props["fps"] = schemaObject{"type": "number", "minimum": 1, "maximum": 60}
 			props["frames"] = schemaObject{"type": "array", "minItems": 1, "maxItems": 256, "items": schemaObject{"type": "integer", "minimum": 0, "maximum": 4095}}
 		}
+		if t == reflect.TypeFor[animation.MotionPoint]() {
+			for _, name := range []string{"x", "y", "xPercent", "yPercent"} {
+				props[name] = schemaObject{"type": "number", "minimum": -16384, "maximum": 16384}
+			}
+		}
+		if t == reflect.TypeFor[animation.MotionPath]() {
+			result["required"] = []string{"points"}
+			props["points"].(schemaObject)["minItems"] = 2
+			props["points"].(schemaObject)["maxItems"] = 64
+			result["if"] = schemaObject{"required": []string{"closed"}, "properties": schemaObject{"closed": schemaObject{"const": true}}}
+			result["then"] = schemaObject{"properties": schemaObject{"points": schemaObject{"minItems": 3}}}
+		}
 		if t == reflect.TypeFor[Timeline]() {
 			result["required"] = []string{"duration", "keyframes"}
 			props["duration"] = schemaObject{"type": "integer", "minimum": 1, "maximum": 600000}
 			props["keyframes"].(schemaObject)["minItems"] = 2
 			props["keyframes"].(schemaObject)["maxItems"] = 256
+			// Only a non-null path can consume pathProgress. Keep the ordinary
+			// timeline and morph timeline schemas consistent with Timeline.Validate.
+			pathKeys := schemaObject{"contains": schemaObject{"required": []string{"pathProgress"}}}
+			result["if"] = schemaObject{"required": []string{"motionPath"}, "properties": schemaObject{"motionPath": schemaObject{"type": "object"}}}
+			result["then"] = schemaObject{"properties": schemaObject{"keyframes": pathKeys}}
+			result["else"] = schemaObject{"properties": schemaObject{"keyframes": schemaObject{"not": pathKeys}}}
 		}
 		if t == reflect.TypeFor[TimelineKeyframe]() {
 			result["required"] = []string{"at"}
@@ -381,6 +399,7 @@ func schemaFor(t reflect.Type) schemaObject {
 		}
 		if t == reflect.TypeFor[TimelineKeyframe]() {
 			delete(props, "progress")
+			props["pathProgress"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
 		}
 		if t == reflect.TypeFor[MorphPathProps]() {
 			props["timeline"] = schemaObject{"anyOf": []any{schemaObject{"$ref": "#/$defs/MorphTimeline"}, schemaObject{"type": "null"}}}

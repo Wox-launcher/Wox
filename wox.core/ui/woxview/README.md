@@ -1475,7 +1475,7 @@ The first curve has no incoming segment. Omit it. Available values are
 overshooting `easeOutBack` and `step` (hold until the destination time).
 For example, `[{"at":0},{"at":500,"curve":"step","rotate":20},{"at":900,"curve":"easeOut","rotate":0}]`
 waits 500 ms before snapping to 20 degrees and unwinding over 400 ms.
-Opacity and morph progress stay in [0, 1]. Omitted channels hold their
+Opacity, path progress and morph progress stay in [0, 1]. Omitted channels hold their
 previous value, initially the node style.
 [Morphing paths](#static-and-morphing-vector-paths) also accept `progress`.
 They affect paint, not layout or hit testing. Timelines have at most 256
@@ -1497,6 +1497,44 @@ this block timeline contract.
   "style":{"width":56,"height":56}
 }}
 ```
+
+**Following a curve.** Add `motionPath` to a block timeline and set
+`pathProgress` in at least one keyframe. Each of the 2–64 points is a displacement
+from the ordinary position. Combine logical `x` and `y` with percentages
+`xPercent` and `yPercent` of the view canvas. Coordinates default to zero and
+range from −16384 to 16384. The path adds to style or keyframed translations.
+Two points make a line. More points define a uniform Catmull–Rom spline through
+the points. A curve can extend beyond its waypoints.
+
+A marker travels a curved route, turns with the tangent and slows near the end.
+
+```json
+{"type":"view","props":{
+  "style":{"width":16,"height":6,"backgroundColor":"$accent"},
+  "timeline":{"duration":2000,
+    "motionPath":{"points":[{"y":30},{"xPercent":35,"y":4},{"xPercent":100,"x":-16,"y":40}],
+      "orientToPath":true,"paced":true},
+    "keyframes":[{"at":0,"pathProgress":0},{"at":2000,"pathProgress":1,"curve":"easeOut"}]}
+}}
+```
+
+Progress starts at zero, holds across omitted channels and can run backwards.
+On a `morph-path`, `progress` still controls the outline independently.
+All three path options default to false.
+
+- `closed` connects the last point back to the first with a continuous tangent.
+  Use at least three points without duplicating the first. `loop` controls replay.
+- `paced` maps progress to approximate distance using 16 samples per segment.
+  Linear progress gives roughly constant speed. By default each segment gets
+  the same fraction of progress regardless of length.
+- `orientToPath` adds the forward tangent angle to `rotate`. Artwork pointing
+  right needs no correction. Reversing progress preserves the forward heading.
+  The angle is zero at a stationary tangent.
+
+For example, a floating badge can stay upright on a closed loop with
+`"motionPath":{"closed":true,"points":[{},{"x":32,"y":8},{"y":24}]}`
+and a looping timeline from `pathProgress` 0 to 1. Canvas resize recomputes
+the path in logical units at the current phase.
 
 For both sprites and timelines, `elapsed` initializes playback on mount/replay;
 it is not a seek command on every tree echo. Change `playbackId` to replay or

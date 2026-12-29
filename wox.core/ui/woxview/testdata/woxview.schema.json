@@ -858,6 +858,29 @@
     },
     "MorphTimeline": {
       "additionalProperties": false,
+      "else": {
+        "properties": {
+          "keyframes": {
+            "not": {
+              "contains": {
+                "required": [
+                  "pathProgress"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "motionPath": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "motionPath"
+        ]
+      },
       "properties": {
         "duration": {
           "maximum": 600000,
@@ -921,6 +944,11 @@
                     "type": "null"
                   }
                 ]
+              },
+              "pathProgress": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
               },
               "progress": {
                 "maximum": 1,
@@ -1036,6 +1064,16 @@
         "loop": {
           "type": "boolean"
         },
+        "motionPath": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MotionPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "paused": {
           "type": "boolean"
         },
@@ -1048,6 +1086,86 @@
         "duration",
         "keyframes"
       ],
+      "then": {
+        "properties": {
+          "keyframes": {
+            "contains": {
+              "required": [
+                "pathProgress"
+              ]
+            }
+          }
+        }
+      },
+      "type": "object"
+    },
+    "MotionPath": {
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "closed": {
+            "const": true
+          }
+        },
+        "required": [
+          "closed"
+        ]
+      },
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        },
+        "orientToPath": {
+          "type": "boolean"
+        },
+        "paced": {
+          "type": "boolean"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/MotionPoint"
+          },
+          "maxItems": 64,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "points"
+      ],
+      "then": {
+        "properties": {
+          "points": {
+            "minItems": 3
+          }
+        }
+      },
+      "type": "object"
+    },
+    "MotionPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
+        },
+        "xPercent": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
+        },
+        "y": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
+        },
+        "yPercent": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
+        }
+      },
       "type": "object"
     },
     "Offset": {
@@ -1630,6 +1748,29 @@
     },
     "Timeline": {
       "additionalProperties": false,
+      "else": {
+        "properties": {
+          "keyframes": {
+            "not": {
+              "contains": {
+                "required": [
+                  "pathProgress"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "motionPath": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "motionPath"
+        ]
+      },
       "properties": {
         "duration": {
           "maximum": 600000,
@@ -1693,6 +1834,11 @@
                     "type": "null"
                   }
                 ]
+              },
+              "pathProgress": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
               },
               "rotate": {
                 "anyOf": [
@@ -1803,6 +1949,16 @@
         "loop": {
           "type": "boolean"
         },
+        "motionPath": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MotionPath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "paused": {
           "type": "boolean"
         },
@@ -1815,6 +1971,17 @@
         "duration",
         "keyframes"
       ],
+      "then": {
+        "properties": {
+          "keyframes": {
+            "contains": {
+              "required": [
+                "pathProgress"
+              ]
+            }
+          }
+        }
+      },
       "type": "object"
     },
     "Transition": {

@@ -59,13 +59,13 @@ func applyFrame(k TimelineKeyframe, s Style) Style {
 }
 
 // sample interpolates a path without modifying the immutable document.
-func (t *Timeline) sample(node *Node, base Style, elapsed int) *Node {
+func (t *Timeline) sample(node *Node, base Style, elapsed int, path *motionCurve) *Node {
 	morph, isMorph := node.Props.(*MorphPathProps)
 	var shape float32
 	if isMorph {
 		shape = morph.Progress
 	}
-	style, shape := t.interpolate(base, shape, elapsed)
+	style, shape := t.interpolateInto(base, shape, elapsed, nil, path)
 	result := nodeWithStyle(node, style)
 	if isMorph {
 		result.Props.(*MorphPathProps).Progress = shape
@@ -80,13 +80,17 @@ type timelineFactors struct {
 }
 
 func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, float32) {
-	return t.interpolateInto(base, shape, elapsed, nil)
+	return t.interpolateInto(base, shape, elapsed, nil, t.resolvePath(0, 0))
 }
 
 // The returned style borrows out only for channels that need interpolation.
-func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *timelineFactors) (Style, float32) {
+func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *timelineFactors, path *motionCurve) (Style, float32) {
 	if first := t.Keyframes[0].Progress; first != nil {
 		shape = *first
+	}
+	var distance float32
+	if first := t.Keyframes[0].PathProgress; first != nil {
+		distance = *first
 	}
 	previous := applyFrame(t.Keyframes[0], base)
 	for i := 1; i < len(t.Keyframes); i++ {
@@ -131,6 +135,9 @@ func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *
 					previous.Opacity = &out.opacity
 				}
 			}
+			if z.PathProgress != nil {
+				distance = min(1, max(0, mix(distance, *z.PathProgress)))
+			}
 			if z.Progress != nil {
 				shape = min(1, max(0, mix(shape, *z.Progress)))
 			}
@@ -139,7 +146,13 @@ func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *
 		if z.Progress != nil {
 			shape = *z.Progress
 		}
+		if z.PathProgress != nil {
+			distance = *z.PathProgress
+		}
 		previous = next
+	}
+	if path != nil {
+		path.apply(&previous, distance)
 	}
 	return previous, shape
 }
@@ -151,9 +164,10 @@ func (b *builder) timelineStyle(node *Node, style Style, t *Timeline, id string,
 	}
 	style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
 	style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
+	path := t.resolvePath(b.props.Width, b.props.Height)
 	return widget.TimelineAnimation{Key: widget.Key(fmt.Sprintf("%p/%s/timeline", b.view, id)), PlaybackID: t.PlaybackID, Duration: time.Duration(t.Duration) * time.Millisecond, Elapsed: time.Duration(t.Elapsed) * time.Millisecond, Loop: t.Loop, Paused: t.Paused,
 		Builder: func(elapsed time.Duration) widget.Widget {
-			current := t.sample(node, style, int(elapsed/time.Millisecond))
+			current := t.sample(node, style, int(elapsed/time.Millisecond), path)
 			return build(current, styleOf(current))
 		},
 	}
@@ -161,14 +175,14 @@ func (b *builder) timelineStyle(node *Node, style Style, t *Timeline, id string,
 
 // Relative translations and rotations add, opacity and scales multiply,
 // and two reflections on the same axis cancel each other.
-func (a NodeAnimation) apply(s Style, theme component.ControlTheme) Style {
-	return a.applyInto(s, theme, nil)
+func (a NodeAnimation) apply(s Style, props BuildProps) Style {
+	return a.applyInto(s, props.Theme, nil, a.Timeline.resolvePath(props.Width, props.Height))
 }
 
 // The transient pose and the base style can both supply the same factor.
-func (a NodeAnimation) applyInto(s Style, theme component.ControlTheme, out *timelineFactors) Style {
+func (a NodeAnimation) applyInto(s Style, theme component.ControlTheme, out *timelineFactors, path *motionCurve) Style {
 	var factors timelineFactors
-	delta, _ := a.Timeline.interpolateInto(Style{}, 0, a.Elapsed, &factors)
+	delta, _ := a.Timeline.interpolateInto(Style{}, 0, a.Elapsed, &factors, path)
 	s.TranslateX = Offset{Value: s.TranslateX.resolve(theme) + delta.TranslateX.Value}
 	s.TranslateY = Offset{Value: s.TranslateY.resolve(theme) + delta.TranslateY.Value}
 	s.TranslateXPercent += delta.TranslateXPercent

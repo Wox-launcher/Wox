@@ -299,42 +299,52 @@ func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, 
 	}
 	// Long, shallow outlines otherwise reserve a square the size of their
 	// longest edge. Keep the sampling bounds on each axis independently.
-	pixelWidth := max(32, int(math.Ceil(float64(min(width, 512)*2))))
-	pixelHeight := max(32, int(math.Ceil(float64(min(height, 512)*2))))
-	grid := image.Pt(pixelWidth, pixelHeight)
+	grid := pathGrid(width, height)
 	if animated && b.sampling != nil {
-		// Sampling must still advance hidden timelines, but only a visible
-		// pose needs pixels. Ancestor opacity and transforms are known here.
-		return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
-			crop := morph.rasterBounds(grid)
-			if crop.Empty() {
-				return
-			}
-			if crop != (image.Rectangle{Max: grid}) {
-				sx, sy := rect.Width/float32(grid.X), rect.Height/float32(grid.Y)
-				rect.X += float32(crop.Min.X) * sx
-				rect.Y += float32(crop.Min.Y) * sy
-				rect.Width = float32(crop.Dx()) * sx
-				rect.Height = float32(crop.Dy()) * sy
-			}
-			if clip, ok := list.ClipRect(); ok {
-				if max(clip.X, rect.X) >= min(clip.X+clip.Width, rect.X+rect.Width) ||
-					max(clip.Y, rect.Y) >= min(clip.Y+clip.Height, rect.Y+rect.Height) {
-					return
-				}
-			}
-			progress := value
-			if b.sampling.layout != nil {
-				progress = max(float32(0), min(float32(1), b.morphProgress))
-			}
-			list.DrawImage(b.pathImage(grid, crop, paint, path, digest, morph, progress), rect)
-		}})
+		crop := morph.rasterBounds(grid)
+		painter := b.morphPainter(width, height, grid, crop, value, func(progress float32) *ui.Image {
+			return b.pathImage(grid, crop, paint, path, digest, morph, progress)
+		})
+		return style.wrapOuter(b.theme(), painter)
 	}
 	resource := b.pathImage(grid, image.Rectangle{Max: grid}, paint, path, digest, morph, value)
 	if resource == nil {
 		return widget.Container{Width: width, Height: height}
 	}
 	return style.wrapOuter(b.theme(), widget.Image{Source: resource, Width: width, Height: height, Fit: widget.ImageFitFill})
+}
+
+func pathGrid(width, height float32) image.Point {
+	pixels := func(v float32) int { return max(32, int(math.Ceil(float64(min(v, 512)*2)))) }
+	return image.Pt(pixels(width), pixels(height))
+}
+
+// Hidden timelines still advance. Defer pixel work until ancestor transforms,
+// opacity and the clip are known, both for single paths and shared rasters.
+func (b *builder) morphPainter(width, height float32, grid image.Point, crop image.Rectangle, value float32, render func(float32) *ui.Image) widget.Painter {
+	return widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+		if crop.Empty() {
+			return
+		}
+		if crop != (image.Rectangle{Max: grid}) {
+			sx, sy := rect.Width/float32(grid.X), rect.Height/float32(grid.Y)
+			rect.X += float32(crop.Min.X) * sx
+			rect.Y += float32(crop.Min.Y) * sy
+			rect.Width = float32(crop.Dx()) * sx
+			rect.Height = float32(crop.Dy()) * sy
+		}
+		if clip, ok := list.ClipRect(); ok {
+			if max(clip.X, rect.X) >= min(clip.X+clip.Width, rect.X+rect.Width) ||
+				max(clip.Y, rect.Y) >= min(clip.Y+clip.Height, rect.Y+rect.Height) {
+				return
+			}
+		}
+		progress := value
+		if b.sampling.layout != nil {
+			progress = max(float32(0), min(float32(1), b.morphProgress))
+		}
+		list.DrawImage(render(progress), rect)
+	}}
 }
 
 // Leave two texels for filtering. Only move the image edges for substantial
@@ -366,9 +376,19 @@ func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Col
 	binary.LittleEndian.PutUint16(keyData[40:42], uint16(grid.X))
 	binary.LittleEndian.PutUint16(keyData[42:44], uint16(grid.Y))
 	key.digest = sha256.Sum256(keyData[:])
+	return b.cachedPath(key, crop, value, nil, func(raster *vector.Rasterizer, pixels *image.RGBA) {
+		// Translate the full grid into the cropped backing, preserving its scale.
+		dst := image.Rectangle{Max: grid}.Sub(crop.Min)
+		rasterizeOutline(raster, pixels, dst, paint, path, morph, value)
+	})
+}
+
+// A display list may outlive the current pose. Replace its image on progress
+// changes and reuse only the temporary coverage buffer.
+func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value float32, stack *pathStackLayout, draw func(*vector.Rasterizer, *image.RGBA)) *ui.Image {
 	cache := &b.view.images
 	entry := cache.entries[key]
-	if entry != nil && key.morph != nil && entry.progress != value {
+	if entry != nil && key.morph != nil && (entry.progress != value || stack != entry.stack) {
 		cache.discard(key, entry)
 		entry = nil
 	}
@@ -385,15 +405,13 @@ func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Col
 		} else {
 			raster = new(vector.Rasterizer)
 		}
-		// Translate the full grid into the cropped backing, preserving its scale.
-		dst := image.Rectangle{Max: grid}.Sub(crop.Min)
-		rasterizeOutline(raster, pixels, dst, paint, path, morph, value)
+		draw(raster, pixels)
 		pack := ui.NewImageFromPackedRGBA
 		if b.sampling != nil {
 			pack = ui.NewSupersampledRGBA
 		}
 		resource, _ := pack(pixels)
-		entry = &imageCacheEntry{image: resource, bytes: bytes, used: true, progress: value}
+		entry = &imageCacheEntry{image: resource, bytes: bytes, used: true, progress: value, stack: stack}
 		cache.entries[key] = entry
 	}
 	if !cache.markUsed(entry) {

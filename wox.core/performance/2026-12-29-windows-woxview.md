@@ -446,3 +446,75 @@ hidden, PWS changed from 69.0 to 70.6 MiB and 75.2 to 70.2 MiB. Go retained
 changed from 46.2 to 46.9 MiB and 50.5 to 49.2 MiB. The second baseline
 used 4.06% CPU during the last five seconds. The other runs measured 0%.
 There is no consistent resident memory saving or hidden CPU result.
+
+## Synchronized morph layers and motion paths
+
+**Scope** — Compare `4605871f7` with automatic morph batching and the
+new timeline path channel on WIN-155H-01. Keep the published Koi and
+Inkstone 1.13.0 JSON unchanged for live measurements. The new motion
+path is opt-in and uses host playback. Neither arm moves the whole
+branching scene into DirectComposition.
+
+**Drawing cost** — Run `go test -tags=sqlite_fts5,wox_automation ./ui/woxview -run '^$' -bench '^BenchmarkMorphStack$' -benchmem -benchtime=1000x -count=3`.
+Both cases retain the same six animated 60 × 40 fills. Giving each
+child a key forces independent sampling and raster output. Unkeyed
+siblings can share a progress sample and a single premultiplied image.
+Median time changed from 525 to 407 µs, allocation from 250,234 to
+41,872 bytes/op, and allocations from 42 to 7 per frame. These numbers
+exclude the native renderer. The six synthetic layers occupy identical
+bounds, which favors batching.
+
+As a separate local check, take the six public jump layers with 18
+outlines each. Resolve the colors and replay 1,000 frames at 16 ms
+steps, once per order with and without individual keys. Image draws
+fell from 6 to 1, image budget from 147,580 to 55,936 bytes, and Go
+allocations from about 161,090 to 58,208 bytes/frame. Elapsed time
+was inconclusive at 303 and 296 µs separate versus 296 and 364 µs
+combined. The detail layers still rasterize within individual control
+hulls. A combined raster can filter overlapping edges differently.
+Avoid merging independently positioned or keyed children, sparse groups
+that would increase backing size, and animations beyond shared progress.
+
+**Authoring check** — In temporary copies, fit the 205-position home
+route to 17 closed waypoints with 18 timed progress keys and bank
+correction. Sample the 220-key butterfly flight in Sunlit Ginger Cat
+at 56 open waypoints. Render both originals and both trials using the
+launcher preview at 560 and 800 logical units, search at 750, scale
+1.25, seed 42, reduced motion and a 22.4 s seek. No image-budget warning
+occurred. The sparse paths changed intermediate positions. The trials
+verify the new API and leave the original choreography intact on disk.
+
+**Live replay** — Use the [typing replay](#live-replay) with fresh
+isolated offline data, Go 1.27.3, CGO, WARP, 750 logical units and
+optimized `sqlite_fts5,wox_automation` builds. Use a temporary overlay
+to apply the same theme, omit startup hotkeys, protocol registration,
+tray, bookmarks, clipboard, file search and smoke plugin registration,
+and report cumulative allocation/GC counters. No debugger or profiler.
+Wait 25 seconds hidden and 10 visible. Discard four warm-up cycles
+then time 20 cycles per process in the first two pairs with 140
+EnterText calls and 160 memory samples. Pair 3 extends each run to
+36 cycles with 252 calls and 288 samples. Check exact query, primary
+window visibility and successful clear. CPU is process time relative to one logical core.
+Frames are the automation frame counter. PWS is private working set in
+MiB. Input P95 covers automation dispatch. Sample hidden PWS at 20 s.
+
+| Pair and build | PID | Seconds | Frames | CPU | Go allocated (MiB) | GC | PWS median / peak | Input P50 / P95 / max (ms) | Hidden PWS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 baseline | 28444 | 26.34 | 2,451 | 233.00% | 733.04 | 58 | 131.81 / 136.80 | 1.66 / 39.62 / 48.94 | 115.01 |
+| 1 combined | 2956 | 26.35 | 2,475 | 218.38% | 680.09 | 57 | 141.10 / 144.89 | 1.66 / 41.97 / 56.29 | 128.61 |
+| 2 combined | 12436 | 25.42 | 2,612 | 211.98% | 701.57 | 58 | 132.22 / 135.89 | 1.07 / 13.43 / 33.08 | 112.60 |
+| 2 baseline | 22872 | 25.33 | 2,621 | 231.62% | 757.68 | 60 | 137.87 / 141.59 | 1.10 / 8.56 / 32.50 | 117.09 |
+| 3 baseline | 19272 | 45.66 | 4,725 | 228.19% | 1,375.69 | 110 | 132.28 / 135.74 | 1.06 / 14.73 / 33.87 | 115.59 |
+| 3 combined | 20796 | 45.19 | 2,478 | 176.79% | 939.85 | 75 | 134.71 / 144.46 | 0.56 / 1.67 / 5.33 | 124.09 |
+
+**Decision** — Keep the bounded shared output for fewer draws and lower
+allocation traffic. In the two pairs with frame counts within 1%, CPU
+fell 6.3% and 8.5% relative and allocation fell 7.2% and 7.4%. Active
+and hidden PWS moved in opposite directions between pairs. Input P95
+rose 2.35 and 4.87 ms. In the longer run the combined build counted
+48% fewer frames at similar elapsed time. The cause is unknown. Its much
+lower input times and CPU cannot be attributed to batching. No consistent
+resident memory or latency improvement was established. Hidden CPU in
+the last five seconds was 0.62/0.31%, 0.31/0.00% and 0.31/2.81%
+(baseline/combined). Trace UI queue waits alongside frame invalidation
+and presentation rate before making claims about typing smoothness.

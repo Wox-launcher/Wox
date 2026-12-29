@@ -59,7 +59,11 @@ pulse: WoxViewTree = {
                 {"at": 0, "path": [{"op": "M", "values": [0, 0]}, {"op": "L", "values": [1, 0]}, {"op": "L", "values": [0, 1]}]},
                 {"at": 1, "path": [{"op": "M", "values": [0, 0]}, {"op": "L", "values": [1, 0]}, {"op": "L", "values": [1, 1]}]},
             ],
-            "timeline": {"duration": 500, "keyframes": [{"at": 0, "progress": 0}, {"at": 500, "progress": 1}]},
+            "timeline": {
+                "duration": 500,
+                "motionPath": {"points": [{}, {"x": 16, "yPercent": 20}, {"y": 24}], "closed": True},
+                "keyframes": [{"at": 0, "progress": 0, "pathProgress": 0}, {"at": 500, "progress": 1, "pathProgress": 1}],
+            },
         },
     },
 }

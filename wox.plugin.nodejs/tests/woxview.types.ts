@@ -39,7 +39,11 @@ export const morph: WoxViewTree = {
       { at: 0, path: [{ op: "M", values: [0, 0] }, { op: "C", values: [0, 1, 1, 1, 1, 0] }, { op: "Z" }] },
       { at: 1, path: [{ op: "M", values: [0, 0] }, { op: "C", values: [0, .5, 1, .5, 1, 0] }, { op: "Z" }] }
     ],
-    timeline: { duration: 500, keyframes: [{ at: 0, progress: 0 }, { at: 500, progress: 1 }] },
+    timeline: {
+      duration: 500,
+      motionPath: { points: [{}, { x: 20, y: 8 }, { xPercent: 50 }], orientToPath: true, paced: true },
+      keyframes: [{ at: 0, progress: 0, pathProgress: 1 }, { at: 500, progress: 1, pathProgress: 0 }]
+    },
     progress: 1, duration: 200, curve: "easeInOut", style: { width: 40, height: 20, color: "$accent" }
   } }
 }

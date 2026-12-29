@@ -204,8 +204,26 @@ class WoxViewMorphTimelineRequired(TypedDict):
 class WoxViewMorphTimeline(WoxViewMorphTimelineRequired, total=False):
     elapsed: int
     loop: bool
+    motionPath: WoxViewMotionPath | None
     paused: bool
     playbackId: str
+
+
+class WoxViewMotionPathRequired(TypedDict):
+    points: list[WoxViewMotionPoint]
+
+
+class WoxViewMotionPath(WoxViewMotionPathRequired, total=False):
+    closed: bool
+    orientToPath: bool
+    paced: bool
+
+
+class WoxViewMotionPoint(TypedDict, total=False):
+    x: float
+    xPercent: float
+    y: float
+    yPercent: float
 
 
 class WoxViewPresenceAnimationVariant2Required(TypedDict):
@@ -300,6 +318,7 @@ class WoxViewTimelineRequired(TypedDict):
 class WoxViewTimeline(WoxViewTimelineRequired, total=False):
     elapsed: int
     loop: bool
+    motionPath: WoxViewMotionPath | None
     paused: bool
     playbackId: str
 
@@ -2374,6 +2393,7 @@ class WoxViewMorphTimelineKeyframesItem(WoxViewMorphTimelineKeyframesItemRequire
     flipX: bool | None
     flipY: bool | None
     opacity: float | None
+    pathProgress: float
     progress: float
     rotate: float | None
     scale: float | None
@@ -2394,6 +2414,7 @@ class WoxViewTimelineKeyframesItem(WoxViewTimelineKeyframesItemRequired, total=F
     flipX: bool | None
     flipY: bool | None
     opacity: float | None
+    pathProgress: float
     rotate: float | None
     scale: float | None
     scaleX: float | None

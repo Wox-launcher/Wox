@@ -48,8 +48,8 @@ func TestDecorationFactorStorage(t *testing.T) {
 	var got [4]float32
 	allocs := testing.AllocsPerRun(100, func() {
 		var factors timelineFactors
-		style, _ := base.interpolateInto(Style{}, 0, 50, &factors)
-		pose := event.applyInto(style, theme, &factors)
+		style, _ := base.interpolateInto(Style{}, 0, 50, &factors, nil)
+		pose := event.applyInto(style, theme, &factors, nil)
 		got = [4]float32{*pose.Scale, *pose.ScaleX, *pose.ScaleY, *pose.Opacity}
 	})
 	if got != [4]float32{2.25, .25, .5625, .25} || zero != 0 || half != .5 || two != 2 {
@@ -68,11 +68,11 @@ func TestNodeAnimationComposition(t *testing.T) {
 	sy := float32(2)
 	base := Style{ScaleY: &sy, TranslateX: Offset{Value: 3}, TranslateXPercent: 20, Rotate: 2, FlipY: true}
 	props := BuildProps{Width: 200}
-	pose := NodeAnimation{Timeline: &tl, Elapsed: 100}.apply(base, props.Theme).inCanvas(props)
+	pose := NodeAnimation{Timeline: &tl, Elapsed: 100}.apply(base, props).inCanvas(props)
 	if pose.TranslateX.Value != 53 || *pose.ScaleY != 3 || pose.Rotate != 22 || !pose.FlipY || *pose.Opacity != .6 || sy != 2 {
 		t.Fatal(pose)
 	}
-	if (NodeAnimation{Timeline: &tl, Elapsed: 200}).apply(base, props.Theme).FlipY {
+	if (NodeAnimation{Timeline: &tl, Elapsed: 200}).apply(base, props).FlipY {
 		t.Fatal("mirrors must cancel")
 	}
 	for _, bad := range []string{`"scaleX":-1`, `"scaleY":101`, `"flipX":1`, `"translateYPercent":17000`} {

@@ -309,10 +309,10 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 			if sample.layout != nil {
 				return local.animateDecoration(node, t, style, spec.build(&local, node, id))
 			}
-			node = t.sample(node, style, int(sample.timeline(t)/time.Millisecond))
+			node = t.sample(node, style, int(sample.timeline(t)/time.Millisecond), t.resolvePath(b.props.Width, b.props.Height))
 		}
 		if a := sample.animations[node.Key]; a.Timeline != nil {
-			node = nodeWithStyle(node, a.apply(styleOf(node), b.theme()))
+			node = nodeWithStyle(node, a.apply(styleOf(node), b.props))
 		}
 		// A passive host never installs interaction regions or keyed targets.
 		content := spec.build(&local, node, id)

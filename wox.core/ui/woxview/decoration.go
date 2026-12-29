@@ -86,6 +86,7 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 		unsupported = unsupported || s.ScaleX != nil || s.ScaleY != nil || s.FlipX || s.FlipY || s.TranslateXPercent != 0 || s.TranslateYPercent != 0
 		if t := props.Timeline; t != nil {
 			hasTimeline = true
+			unsupported = unsupported || t.MotionPath != nil
 			for _, k := range t.Keyframes {
 				if k.ScaleX != nil || k.ScaleY != nil || k.FlipX != nil || k.FlipY != nil || k.TranslateXPercent != nil || k.TranslateYPercent != nil {
 					unsupported = true
@@ -218,14 +219,22 @@ func (b *builder) animateDecoration(node *Node, t *Timeline, style Style, child 
 	if morph, ok := node.Props.(*MorphPathProps); ok {
 		progress = morph.Progress
 	}
+	path := t.resolvePath(b.props.Width, b.props.Height)
+	var eventPath *motionCurve
 	return sample.layout.scene.Animate(child, style.origin(), func() (ui.AffineTransform, float32) {
 		current := style
 		var factors timelineFactors
 		if t != nil {
-			current, b.morphProgress = t.interpolateInto(style, progress, int(sample.timeline(t)/time.Millisecond), &factors)
+			current, b.morphProgress = t.interpolateInto(style, progress, int(sample.timeline(t)/time.Millisecond), &factors, path)
 		}
 		if pose := sample.animations[node.Key]; pose.Timeline != nil {
-			current = pose.applyInto(current, theme, &factors)
+			// Event timelines can change without replacing their layout target.
+			if pose.Timeline.MotionPath == nil {
+				eventPath = nil
+			} else if eventPath == nil || eventPath.source != pose.Timeline.MotionPath {
+				eventPath = pose.Timeline.resolvePath(b.props.Width, b.props.Height)
+			}
+			current = pose.applyInto(current, theme, &factors, eventPath)
 		}
 		return current.inCanvas(b.props).boxTransform(theme), unit(current.Opacity)
 	})
@@ -341,7 +350,7 @@ func (s *frameSample) timeline(t *Timeline) time.Duration {
 func holdsFrame(k, next TimelineKeyframe) bool {
 	same := func(a, b *float32) bool { return b == nil || a != nil && *a == *b }
 	flip := func(a, b *bool) bool { return b == nil || a != nil && *a == *b }
-	return flip(k.FlipX, next.FlipX) && flip(k.FlipY, next.FlipY) && same(k.ScaleX, next.ScaleX) && same(k.ScaleY, next.ScaleY) && same(k.TranslateXPercent, next.TranslateXPercent) && same(k.TranslateYPercent, next.TranslateYPercent) && same(k.Progress, next.Progress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
+	return flip(k.FlipX, next.FlipX) && flip(k.FlipY, next.FlipY) && same(k.ScaleX, next.ScaleX) && same(k.ScaleY, next.ScaleY) && same(k.TranslateXPercent, next.TranslateXPercent) && same(k.TranslateYPercent, next.TranslateYPercent) && same(k.Progress, next.Progress) && same(k.PathProgress, next.PathProgress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
 }
 
 // NextChange skips constant event poses without coupling the temporary

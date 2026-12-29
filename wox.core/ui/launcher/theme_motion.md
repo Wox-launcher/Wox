@@ -299,6 +299,18 @@ all its layers are static. The saved preference is preserved.
   against the shared image budget. Playback starts afresh on show. Sparse,
   very narrow or individually transformed paths keep separate rasters.
   Group compositing may change antialiasing at edges.
+- A [timeline motion path](../woxview/README.md#sprite-timeline-and-timer)
+  moves a block or subtree along arbitrary waypoints. It also works on a
+  temporary node animation. Path timelines use host sampling. Existing
+  `Motion.Clips.Path` still owns contour and helix traversal across layers.
+- On retained host layouts, adjacent unkeyed `morph-path` children in a
+  `stack` can share an image and a progress sample. Use the same explicit
+  width and height, no positioning or transforms on the children, and
+  identical progress-only timelines. Each outline keeps its own palette,
+  keyframe geometry and coverage bounds. Apply transforms, opacity and
+  routed clocks to the parent. Sparse groups with a larger combined raster
+  keep independent images. Filtering the combined colors can change
+  antialiasing along overlapping edges.
 - During host playback, a hidden or fully clipped animated `morph-path`
   can advance its timeline without generating a bitmap. If the outline
   occupies a small part of its box, Wox keeps the same sampling grid but
