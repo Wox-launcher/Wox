@@ -1,5 +1,51 @@
 [
   {
+    "Id": "f3948535-6155-41a3-85b3-b31953304421",
+    "Name": "WinGet",
+    "Author": "deathtrofik",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.3",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/deathtrofik/Wox.Plugin.WinGet/v1.0.0/images/app.png",
+    "Website": "https://github.com/deathtrofik/Wox.Plugin.WinGet",
+    "DownloadUrl": "https://github.com/deathtrofik/Wox.Plugin.WinGet/releases/download/v1.0.0/wox.plugin.winget.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/deathtrofik/Wox.Plugin.WinGet/v1.0.0/images/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2026-12-29 11:50:40",
+    "DateUpdated": "2026-12-29 08:47:11",
+    "TriggerKeywords": [
+      "winget"
+    ],
+    "Widgets": [
+      {
+        "Id": "winget-status",
+        "Name": "i18n:widget_name",
+        "Description": "i18n:widget_description",
+        "Template": "list",
+        "SupportedOS": [
+          "Windows"
+        ]
+      }
+    ],
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Find, install and update Windows apps from Wox. Browse installed packages, transfer lists and track updates with a widget.",
+        "widget_name": "WinGet status",
+        "widget_description": "Installed packages and available updates"
+      },
+      "ru_RU": {
+        "plugin_description": "Ищите, устанавливайте и обновляйте программы Windows в Wox. Просматривайте установленные приложения, переносите списки и следите за обновлениями в виджете.",
+        "widget_name": "Статус WinGet",
+        "widget_description": "Установленные программы и доступные обновления"
+      }
+    }
+  },
+  {
     "Id": "47b92e1d-fe3a-455f-a70f-c231a3e4c43e",
     "Name": "Obsidian",
     "Author": "qianlifeng",
