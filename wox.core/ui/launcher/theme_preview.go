@@ -3,6 +3,7 @@ package launcher
 import (
 	"bytes"
 	"context"
+	"hash/fnv"
 	"image/png"
 	"math"
 	"math/rand/v2"
@@ -49,9 +50,15 @@ func RenderThemePreview(ctx context.Context, t common.Theme, o common.ThemePrevi
 			if len(l.intervals) > 0 {
 				l.intervalRandom = rand.New(rand.NewPCG(o.Seed, uint64(i)*2+2))
 			}
-			if l.def.Playback != nil {
+			if l.shared == nil && l.def.Playback != nil {
 				l.playback.random = rand.New(rand.NewPCG(o.Seed, uint64(i)*2+3))
 			}
+		}
+		// Seeding by group keeps routes independent of layer order.
+		for name, group := range m.groups {
+			h := fnv.New64a()
+			h.Write([]byte(name))
+			group.route.random = rand.New(rand.NewPCG(o.Seed, h.Sum64()))
 		}
 		m.outerFilter = palette.effects.DemoFilter("App")
 	}

@@ -284,6 +284,15 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 	local := *b
 	local.nodeKey = node.Key
 	if b.sampling != nil {
+		// A subtree can use a routed clock while its siblings keep real time.
+		// Poses disable retained layout, so the whole subtree samples synchronously.
+		if clock := b.sampling.animations[node.Key].Clock; clock != nil {
+			sample := *b.sampling
+			sample.elapsed, sample.next = clock.Elapsed, 0
+			local.sampling = &sample
+			b = &local
+			defer func() { clock.Next = sample.next }()
+		}
 		local.isRoot = node == b.view.tree.Root
 		common := node.Props.(interface{ commonProps() CommonProps }).commonProps()
 		if recorder := b.sampling.layers; recorder != nil {
@@ -311,7 +320,7 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 			}
 			node = t.sample(node, style, at())
 		}
-		if a, ok := b.sampling.animations[node.Key]; ok {
+		if a := b.sampling.animations[node.Key]; a.Timeline != nil {
 			node = nodeWithStyle(node, a.apply(styleOf(node), b.theme()))
 		}
 		// A passive host never installs interaction regions or keyed targets.

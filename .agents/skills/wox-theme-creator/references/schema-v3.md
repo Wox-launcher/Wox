@@ -8,6 +8,8 @@ Use v3 for new work when the target build includes the v3 parser. Schema 2 is fr
 
 Vars holds literal colors and numbers only. Names match [A-Za-z][A-Za-z0-9_]*. Use an exact string such as "$vars.Ink" in a color or numeric property, including WoxView. No interpolation, chained variables, custom scripts, CSS or layout templates. Keep built-in WoxView color tokens as authored. Preserve metadata, I18n, unknown fields and sparse platform branches. A child platform, variants.<name> and its backgroundBlur layer override individual fields in that order. Null deletes an inherited declaration. Replace whole surface regions and arrays. Keep explicit zero.
 
+For shared paths, timelines and routes see [WoxView definitions](woxview.md#reusable-drawing-and-animation-data). Reuse the drawing with a local reference and share randomized timing separately with Playback.Group.
+
 Use these object paths under Components. Expand the dots into nested JSON objects. The [legacy examples](schema-v2.md) describe appearance only. Never paste their flat properties into v3. Color suffixes take Wox color strings. Use numbers for dimensions. Rely on the three-color derived defaults for omitted fields.
 
 - App → BorderColor, BorderWidth, BorderRadius, BackgroundColor, ContentInset, ContentBackgroundColor, ContentBorderRadius, PaddingLeft, PaddingTop, PaddingRight, PaddingBottom

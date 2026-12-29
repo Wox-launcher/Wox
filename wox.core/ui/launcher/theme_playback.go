@@ -84,3 +84,35 @@ func (p *layerPlayback) nextWake(elapsed, wait time.Duration) time.Duration {
 	}
 	return min(wait, left)
 }
+
+// A mount owns one playhead per group. A hidden, reset or late-mounted
+// member samples the same branch as the layers that remained visible.
+type sharedPlayback struct {
+	route            layerPlayback
+	origin, pausedAt time.Time
+}
+
+// Pause on the editor transaction, independent of each layer's paint cadence.
+func (g *sharedPlayback) setPaused(now time.Time, paused bool) {
+	if g.origin.IsZero() {
+		g.origin = now
+	}
+	if paused && g.pausedAt.IsZero() {
+		g.pausedAt = now
+	}
+	if !paused && !g.pausedAt.IsZero() {
+		g.origin = g.origin.Add(now.Sub(g.pausedAt))
+		g.pausedAt = time.Time{}
+	}
+}
+
+// Both the main window and the accessory may be the first to paint.
+func (g *sharedPlayback) elapsed(now time.Time) time.Duration {
+	if g.origin.IsZero() {
+		g.origin = now
+	}
+	if !g.pausedAt.IsZero() {
+		now = g.pausedAt
+	}
+	return max(0, now.Sub(g.origin))
+}

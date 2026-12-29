@@ -152,6 +152,7 @@ func (p *themeMotionPlan) prepare(def *common.ThemeViewLayer) {
 // Each mounted launcher or preview has independent clocks. Surface callbacks
 // are stable so cached row boundaries never capture a query snapshot.
 type themeMotion struct {
+	groups                   map[string]*sharedPlayback
 	home                     themeHomeContent
 	inspection               *common.ThemePreviewResult
 	sampleTime               time.Time
@@ -242,6 +243,7 @@ func (c *motionClock) request(due time.Time, bounds ui.Rect) {
 // Continuous playback and the transient tree have separate time origins.
 // Opacity belongs to the layer and can settle while the drawing itself is paused.
 type motionLayer struct {
+	shared                           *sharedPlayback
 	state                            *common.ThemeViewState
 	owner                            *themeMotion
 	region                           common.ThemeRegion
@@ -341,6 +343,15 @@ func (p *themeMotionPlan) newLayer(m *themeMotion, region common.ThemeRegion, de
 	if !m.reduced {
 		l.intervals = slices.Clone(docs.intervals)
 	}
+	if spec := def.Playback; !m.reduced && spec != nil && spec.Group != "" {
+		if m.groups == nil {
+			m.groups = make(map[string]*sharedPlayback)
+		}
+		if m.groups[spec.Group] == nil {
+			m.groups[spec.Group] = &sharedPlayback{}
+		}
+		l.shared = m.groups[spec.Group]
+	}
 	m.layers = append(m.layers, l)
 	return l
 }
@@ -386,6 +397,10 @@ func (m *themeMotion) update(now time.Time, text, composition, selected string, 
 		if queryChanged && !searching && !m.reduced && l.clear != nil && (l.active || l == m.exterior) {
 			l.beginEvent(l.clear, eventPlacement{})
 		}
+		if l.shared != nil {
+			state := l.resolveState()
+			l.shared.setPaused(now, state != nil && state.Paused)
+		}
 		// Widgets and results can arrive independently after the editor was cleared.
 		if l.active && l.def.States != nil && l.state != l.resolveState() {
 			l.transition(now)
@@ -410,7 +425,7 @@ func (l *motionLayer) reset() {
 	for i := range l.intervals {
 		l.intervals[i].due = time.Time{}
 	}
-	*l = motionLayer{owner: l.owner, region: l.region, def: l.def, playback: layerPlayback{random: l.playback.random}, underlay: l.underlay, steady: l.steady, show: l.show, clear: l.clear, intervals: l.intervals, intervalRandom: l.intervalRandom}
+	*l = motionLayer{owner: l.owner, shared: l.shared, region: l.region, def: l.def, playback: layerPlayback{random: l.playback.random}, underlay: l.underlay, steady: l.steady, show: l.show, clear: l.clear, intervals: l.intervals, intervalRandom: l.intervalRandom}
 }
 
 // Content presence is independent of focus and of the scroll position.
@@ -719,12 +734,32 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 			// host sample across all clips of the same layer and frame.
 			elapsed := l.elapsed
 			playback := l.def.Playback
+			route, at := &l.playback, elapsed
+			if l.shared != nil {
+				route, at = &l.shared.route, l.shared.elapsed(now)
+			}
+			var subtree *woxview.SubtreeClock
 			if playback != nil && !m.reduced && !static {
-				elapsed = l.playback.sample(playback, elapsed)
+				routed := route.sample(playback, at)
+				if playback.Target == "" {
+					elapsed = routed
+				} else {
+					subtree = &woxview.SubtreeClock{Elapsed: routed}
+					if l.poses == nil {
+						l.poses = make(map[string]woxview.NodeAnimation)
+					}
+					pose := l.poses[playback.Target]
+					pose.Clock = subtree
+					l.poses[playback.Target] = pose
+				}
 			}
 			wait := m.painter.PaintWithAnimations(l.steady, props, list, r, elapsed, themeFrameInterval, l.opacity, l.poses)
 			if playback != nil && !frozen {
-				wait = l.playback.nextWake(l.elapsed, wait)
+				if subtree == nil {
+					wait = route.nextWake(at, wait)
+				} else if next := route.nextWake(at, subtree.Next); wait == 0 || next < wait {
+					wait = next
+				}
 			}
 			if wait > 0 && !frozen {
 				if !now.Before(l.next) {

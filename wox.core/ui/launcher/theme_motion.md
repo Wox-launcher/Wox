@@ -420,12 +420,26 @@ clipped strip. Visible chooses uniformly among strips that fit. Resize remaps
 the same samples. If no strip fits, the occurrence ends. Omitting Edge keeps
 whole-canvas placement, which may land inside the masked launcher rectangle.
 
+### Reusable drawing and animation data
+
+On builds with v3 `Definitions`, declare objects or arrays once at the
+document root. Use a single-field `{"$ref":"Name"}` in `Surfaces` or
+`Motion`, including their platform and variant overrides. It replaces the
+whole value. To vary placement or mirror the same artwork, put the reference
+under a separate parent transform. Each instance has independent state.
+Nested references work. External files, cycles, field overrides on a reference
+and scalar definitions are invalid. Keep colors and numbers in `Vars`.
+The engine resolves variables for each target and preserves references on
+export. Up to 512 names may use letters, digits and underscores, starting
+with a letter (64 ASCII characters maximum). The expanded drawing still
+counts toward the 4 MiB document and 5000 node limits.
+
 ### Branching playback
 
 On builds with theme layer `Playback`, use weighted segments for a persistent
 scene that can change course. Place `Playback` beside `View` on a Background,
-Foreground or OuterDecoration layer. All timelines in that View sample one
-source time, so related parts stay together. Event animations, motion clips
+Foreground or OuterDecoration layer. By default all timelines in that
+View sample one source time. Event animations, motion clips
 and interval effects still use their own clocks. For example, a light can
 pulse gently several times or sweep across a sign before settling.
 
@@ -456,6 +470,32 @@ pulse gently several times or sweep across a sign before settling.
 - Pausing preserves the current choice. Reduced motion shows source time
   zero. This mode uses host sampling. Omit Playback for linear playback and
   native compositor eligibility.
+
+### Shared playback across layers
+
+On supporting builds, put the same `Playback.Group` on the participating
+layers. Each mounted window draws a single random branch and duration per
+visit, even if the layers paint at different rates. Give every member the
+same Start, ordered Segments and effective pause states. Omit row-local
+Inactive. Opacity, HiddenTargets and the optional Target may differ.
+Group names follow the same rules as definition names.
+
+For example, declare this route at the root.
+
+```json
+{"Definitions":{"Routes":[
+  {"From":"rest","To":"rest","StartMs":0,"EndMs":2000,"Weight":4},
+  {"From":"rest","To":"rest","StartMs":2000,"EndMs":5000,"Weight":1}
+]}}
+```
+
+Use `"Playback":{"Group":"Bay","Start":"rest","Segments":{"$ref":"Routes"},"Target":"wave"}`
+beside a layer's View. In a second layer, change Target to the key of the
+corresponding subtree. Each target must be unique within its steady View.
+Only that node and its descendants use the routed time. Siblings keep
+playing on the layer clock. Omit Target to route the whole View. Omit Group
+to keep choices private to the layer. Check both sides of a crossing with
+a fixed preview seed, then vary the seed and test pause, resume and resize.
 
 ## Curves and sprite events
 

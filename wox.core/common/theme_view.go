@@ -387,7 +387,7 @@ func (l *ThemeViewLayer) validateTargets(hidden []string) error {
 	if l.Triggers != nil {
 		rules = l.Triggers.Animations
 	}
-	if len(rules) == 0 && len(hidden) == 0 {
+	if len(rules) == 0 && len(hidden) == 0 && (l.Playback == nil || l.Playback.Target == "") {
 		return nil
 	}
 	if len(rules) > 128 || l.View == nil {
@@ -408,6 +408,9 @@ func (l *ThemeViewLayer) validateTargets(hidden []string) error {
 		}
 	}
 	visit(&tree.Root)
+	if p := l.Playback; p != nil && p.Target != "" && keys[p.Target] != 1 {
+		return fmt.Errorf("Playback.Target: expected a unique node key, got %q", p.Target)
+	}
 	for _, key := range hidden {
 		if key == "" || keys[key] != 1 {
 			return fmt.Errorf("States.HiddenTargets: expected a unique node key, got %q", key)

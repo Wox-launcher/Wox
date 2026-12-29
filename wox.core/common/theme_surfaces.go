@@ -114,6 +114,7 @@ func (s ThemeSurfaces) Validate() error {
 	validInsets := func(v *ThemeInsets) bool {
 		return v == nil || (v.Top >= 0 && v.Right >= 0 && v.Bottom >= 0 && v.Left >= 0 && v.Top <= 4096 && v.Right <= 4096 && v.Bottom <= 4096 && v.Left <= 4096)
 	}
+	groups := map[string]*ThemeViewLayer{}
 	particles := 0
 	for name, surface := range s {
 		region := ThemeRegion(name)
@@ -124,6 +125,9 @@ func (s ThemeSurfaces) Validate() error {
 			continue
 		}
 		if v := surface.WoxView; v != nil {
+			if err := v.validatePlaybackGroups(groups); err != nil {
+				return fmt.Errorf("Surfaces.%s: %w", name, err)
+			}
 			p, err := v.validate(region)
 			if err != nil {
 				return err

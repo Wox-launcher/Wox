@@ -60,6 +60,9 @@ func parseThemeV3(data []byte) (Theme, error) {
 	if err := json.Unmarshal(compact.Bytes(), &raw); err != nil {
 		return Theme{}, err
 	}
+	if err := expandThemeDefinitions(doc); err != nil {
+		return Theme{}, err
+	}
 	if err := checkThemeViewDocument(data); err != nil {
 		return Theme{}, err
 	}
@@ -144,7 +147,7 @@ func resolveThemeV3(t Theme, platform, variant string, caps ...string) (Theme, e
 	}
 	doc := make(map[string]any, len(source.document))
 	for key, raw := range source.document {
-		if !v3Sections[key] && key != platform {
+		if !v3Sections[key] && key != platform && key != "Definitions" {
 			continue
 		}
 		var value any
@@ -152,6 +155,9 @@ func resolveThemeV3(t Theme, platform, variant string, caps ...string) (Theme, e
 			return Theme{}, err
 		}
 		doc[key] = value
+	}
+	if err := expandThemeDefinitions(doc); err != nil {
+		return Theme{}, err
 	}
 	layer := v3Object(doc[platform])
 	merged := mergeV3(doc, layer, "")
@@ -412,6 +418,9 @@ func substituteV3(v any, vars map[string]any, path, key string, depth int) (any,
 	}
 	switch x := v.(type) {
 	case map[string]any:
+		if _, unresolved := x["$ref"]; unresolved {
+			return nil, fmt.Errorf("%s: unresolved $ref, use a local definition in Surfaces or Motion", path)
+		}
 		out := make(map[string]any, len(x))
 		for k, val := range x {
 			item, err := substituteV3(val, vars, path+"."+k, k, depth+1)

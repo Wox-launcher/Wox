@@ -183,8 +183,13 @@ func (p *DecorationPainter) Close() {
 	p.view.tree = nil
 }
 
+// SubtreeClock changes the steady time of one keyed subtree. Next reports
+// the next wake in that timeline, separate from the surrounding scene.
+type SubtreeClock struct{ Elapsed, Next time.Duration }
+
 // NodeAnimation is sampled independently from the persistent scene clock.
 type NodeAnimation struct {
+	Clock          *SubtreeClock
 	SpriteFrame    int
 	OverrideSprite bool
 	Timeline       *Timeline
