@@ -149,6 +149,9 @@ type WindowOptions struct {
 	// OnBoundsChanged signals native moves, resizes and display transitions on the UI thread.
 	// Defer dependent geometry updates until the native event has returned.
 	OnBoundsChanged func()
+	// OnDisplayChanged signals OS display topology, resolution, work-area, or DPI scale changes
+	// on the UI thread after native window scale state has been refreshed.
+	OnDisplayChanged func()
 	// OnOcclusionChanged reports whether the window is completely occluded by other windows.
 	// Supported platforms emit transitions so always-resident windows can pause idle timers.
 	OnOcclusionChanged func(occluded bool)
@@ -169,6 +172,12 @@ type WindowOptions struct {
 func (o *WindowOptions) notifyBoundsChanged() {
 	if o.OnBoundsChanged != nil {
 		o.OnBoundsChanged()
+	}
+}
+
+func (o *WindowOptions) notifyDisplayChanged() {
+	if o.OnDisplayChanged != nil {
+		o.OnDisplayChanged()
 	}
 }
 

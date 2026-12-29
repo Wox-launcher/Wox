@@ -48,6 +48,19 @@ func rectsOverlap(a, b ui.Rect) bool {
 	return a.X < b.X+b.Width && a.X+a.Width > b.X && a.Y < b.Y+b.Height && a.Y+a.Height > b.Y
 }
 
+// PresetSize returns the authoritative logical dimensions for a desktop widget preset
+// at the given UI density scale.
+func PresetSize(preset widgetmodel.DesktopSizePreset, densityScale float32) ui.Size {
+	if densityScale <= 0 || math.IsNaN(float64(densityScale)) || math.IsInf(float64(densityScale), 0) {
+		densityScale = 1
+	}
+	pw, ph := preset.Dimensions()
+	return ui.Size{
+		Width:  float32(pw * float64(densityScale)),
+		Height: float32(ph * float64(densityScale)),
+	}
+}
+
 // ResolveFrame computes the exact preset-sized logical frame for a desktop widget.
 // Saved positions clamp safely into their matched display work area (supporting negative
 // virtual desktop origins and disconnected monitors); new widgets cascade from the top-right
@@ -56,9 +69,9 @@ func ResolveFrame(pos *widgetmodel.DesktopPosition, preset widgetmodel.DesktopSi
 	if densityScale <= 0 || math.IsNaN(float64(densityScale)) || math.IsInf(float64(densityScale), 0) {
 		densityScale = 1
 	}
-	pw, ph := preset.Dimensions()
-	w := pw * float64(densityScale)
-	h := ph * float64(densityScale)
+	size := PresetSize(preset, densityScale)
+	w := float64(size.Width)
+	h := float64(size.Height)
 
 	if pos != nil && !math.IsNaN(pos.X) && !math.IsNaN(pos.Y) && !math.IsInf(pos.X, 0) && !math.IsInf(pos.Y, 0) {
 		d := frameDisplay(*pos, w, h, displays)

@@ -1,6 +1,7 @@
 package desktopwidget
 
 import (
+	"math"
 	"runtime"
 	"strconv"
 	"time"
@@ -38,24 +39,26 @@ type desktopWindow struct {
 	pages         widgetview.Pages
 	firstItem     int
 
-	hovered         bool
-	occluded        bool
-	pendingImages   bool
-	dragging        bool
-	pointerDragging bool
-	lastModifiers   ui.KeyModifiers
-	densityScale    float32
-	themeGen        uint64
-	langGen         uint64
-	applyingBounds  bool
-	pendingPosTimer *time.Timer
-	pendingPos      *widgetmodel.DesktopPosition
-	closed          bool
-	invalidateFn    func()
-	boundsFn        func() (ui.Rect, error)
-	cursorFn        func() (ui.Point, bool)
-	setBoundsFn     func(ui.Rect, screen.Display)
-	closeFn         func()
+	hovered          bool
+	occluded         bool
+	pendingImages    bool
+	dragging         bool
+	pointerDragging  bool
+	lastModifiers    ui.KeyModifiers
+	densityScale     float32
+	lastDisplayID    string
+	lastDisplayScale float32
+	themeGen         uint64
+	langGen          uint64
+	applyingBounds   bool
+	pendingPosTimer  *time.Timer
+	pendingPos       *widgetmodel.DesktopPosition
+	closed           bool
+	invalidateFn     func()
+	boundsFn         func() (ui.Rect, error)
+	cursorFn         func() (ui.Point, bool)
+	setBoundsFn      func(ui.Rect, screen.Display)
+	closeFn          func()
 }
 
 func (w *desktopWindow) cursorPosition() (ui.Point, bool) {
@@ -99,6 +102,9 @@ func (w *desktopWindow) open(initialRect ui.Rect, display screen.Display, snap T
 		},
 		OnBoundsChanged: func() {
 			w.onBoundsChanged()
+		},
+		OnDisplayChanged: func() {
+			w.onDisplayChanged()
 		},
 		OnOcclusionChanged: func(occluded bool) {
 			w.onOcclusionChanged(occluded)
@@ -158,6 +164,12 @@ func (w *desktopWindow) applyChrome(snap ThemeSnapshot) {
 func (w *desktopWindow) setBoundsProgrammatically(r ui.Rect, display screen.Display) {
 	if w.closed {
 		return
+	}
+	if display.ID != "" {
+		w.lastDisplayID = display.ID
+	}
+	if display.Scale > 0 {
+		w.lastDisplayScale = float32(display.Scale)
 	}
 	w.applyingBounds = true
 	defer func() { w.applyingBounds = false }()
@@ -291,6 +303,34 @@ func (w *desktopWindow) currentBounds() (ui.Rect, error) {
 	return w.window.Bounds()
 }
 
+func (w *desktopWindow) onDisplayChanged() {
+	if w.closed {
+		return
+	}
+	w.cancelPendingPosition()
+	if w.controller != nil {
+		w.controller.scheduleDisplaySync()
+	}
+}
+
+func (w *desktopWindow) needsDisplayResync(target ui.Rect, display screen.Display) bool {
+	if display.ID != "" && w.lastDisplayID != display.ID {
+		return true
+	}
+	if display.Scale > 0 && math.Abs(display.Scale-float64(w.lastDisplayScale)) >= 1e-4 {
+		return true
+	}
+	current, err := w.currentBounds()
+	if err != nil {
+		return true
+	}
+	const tol = 1.0
+	return math.Abs(float64(current.X-target.X)) > tol ||
+		math.Abs(float64(current.Y-target.Y)) > tol ||
+		math.Abs(float64(current.Width-target.Width)) > tol ||
+		math.Abs(float64(current.Height-target.Height)) > tol
+}
+
 func (w *desktopWindow) onBoundsChanged() {
 	if w.applyingBounds || w.closed || (w.window == nil && w.boundsFn == nil) {
 		return
@@ -302,6 +342,14 @@ func (w *desktopWindow) onBoundsChanged() {
 	if w.dragging {
 		w.controller.updateDrag(w, bounds)
 		return
+	}
+	if w.controller != nil {
+		expected := PresetSize(w.instance.SizePreset, w.controller.deps.Theme().DensityScale)
+		if math.Abs(float64(bounds.Width-expected.Width)) > 1 || math.Abs(float64(bounds.Height-expected.Height)) > 1 {
+			w.cancelPendingPosition()
+			w.controller.scheduleDisplaySync()
+			return
+		}
 	}
 	pos := &widgetmodel.DesktopPosition{X: float64(bounds.X), Y: float64(bounds.Y)}
 	if displays, err := screen.ListDisplays(); err == nil && w.window != nil {
@@ -420,8 +468,8 @@ func compositeOver(fg, bg ui.Color) ui.Color {
 	}
 }
 
-// desktopCardSurface lifts translucent launcher widget washes onto a high-opacity (~91%)
-// theme-tinted backing with a soft hairline border so busy wallpapers cannot wash out text.
+// desktopCardSurface lifts translucent launcher widget washes onto an opaque
+// theme-tinted backing with a soft hairline border so busy wallpapers cannot bleed through.
 func desktopCardSurface(theme component.Theme, dark bool) (bg, hoverBg, border ui.Color) {
 	base := compositeOver(theme.AppContentBackground, theme.Background)
 	if base.A == 0 {
@@ -433,9 +481,13 @@ func desktopCardSurface(theme component.Theme, dark bool) (bg, hoverBg, border u
 	}
 	base.A = 255
 	bg = compositeOver(theme.WidgetBackground, base)
-	bg.A = 232
-	hoverBg = bg
-	hoverBg.A = 240
+	bg.A = 255
+	hoverTint := ui.Color{R: 0, G: 0, B: 0, A: 12}
+	if dark {
+		hoverTint = ui.Color{R: 255, G: 255, B: 255, A: 12}
+	}
+	hoverBg = compositeOver(hoverTint, bg)
+	hoverBg.A = 255
 	if dark {
 		border = ui.Color{R: 255, G: 255, B: 255, A: 28}
 	} else {

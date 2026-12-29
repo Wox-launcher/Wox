@@ -3,6 +3,7 @@ package desktopwidget
 import (
 	"context"
 	"errors"
+	"math"
 	"runtime"
 	"slices"
 	"time"
@@ -16,7 +17,10 @@ import (
 	"wox/util/screen"
 )
 
-const linuxDragSettleDelay = 220 * time.Millisecond
+const (
+	linuxDragSettleDelay = 220 * time.Millisecond
+	displaySyncDelay     = 50 * time.Millisecond
+)
 
 var errNoWindow = errors.New("desktop widget window not open")
 
@@ -49,12 +53,14 @@ type Controller struct {
 	themeGen uint64
 	langGen  uint64
 
-	autoPageNext  map[string]time.Time
-	autoPageModes map[string]widgetmodel.AutoPage
-	autoPageTimer *time.Timer
-	autoPageGen   uint64
+	autoPageNext     map[string]time.Time
+	autoPageModes    map[string]widgetmodel.AutoPage
+	autoPageTimer    *time.Timer
+	autoPageGen      uint64
+	displaySyncTimer *time.Timer
 
-	openWindowFn func(w *desktopWindow, rect ui.Rect, display screen.Display, snap ThemeSnapshot) error
+	openWindowFn   func(w *desktopWindow, rect ui.Rect, display screen.Display, snap ThemeSnapshot) error
+	listDisplaysFn func() ([]screen.Display, error)
 }
 
 func NewController(deps Deps) *Controller {
@@ -93,6 +99,10 @@ func (c *Controller) Dispose() {
 	c.disposed = true
 	c.cancelDrag(nil)
 	c.stopAutoPageTimer()
+	if c.displaySyncTimer != nil {
+		c.displaySyncTimer.Stop()
+		c.displaySyncTimer = nil
+	}
 	if c.menu != nil {
 		c.menu.close()
 	}
@@ -301,13 +311,116 @@ func (c *Controller) Remove(instanceID string) error {
 	})
 }
 
+func (c *Controller) listDisplays() ([]screen.Display, error) {
+	if c.listDisplaysFn != nil {
+		return c.listDisplaysFn()
+	}
+	return screen.ListDisplays()
+}
+
+// scheduleDisplaySync cancels any pending OS-move coordinate saves and coalesces rapid
+// display/DPI notifications before reconciling all open desktop widget frames.
+func (c *Controller) scheduleDisplaySync() {
+	if c.disposed || !c.started {
+		return
+	}
+	for _, w := range c.windows {
+		w.cancelPendingPosition()
+	}
+	if c.displaySyncTimer != nil {
+		c.displaySyncTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(displaySyncDelay, func() {
+		_ = c.deps.RunOnUI("sync desktop widget displays", func() {
+			if c.displaySyncTimer == timer {
+				c.displaySyncTimer = nil
+				c.SyncDisplays()
+			}
+		})
+	})
+	c.displaySyncTimer = timer
+}
+
+// SyncDisplays reconciles open desktop widget window sizes, backing scales, and clamped
+// work-area positions against the current display snapshot without overwriting saved positions.
+func (c *Controller) SyncDisplays() {
+	if c.disposed || len(c.windows) == 0 {
+		return
+	}
+	if c.menu != nil && c.menu.open {
+		c.menu.hide()
+	}
+	displays, err := c.listDisplays()
+	if err != nil || len(displays) == 0 {
+		return
+	}
+	snap := c.deps.Theme()
+
+	ordered := make([]*desktopWindow, 0, len(c.windows))
+	seen := make(map[string]bool, len(c.windows))
+	if c.deps.Widgets != nil {
+		for _, inst := range c.deps.Widgets.DesktopLayout().Instances {
+			if w, ok := c.windows[inst.Id]; ok && !w.closed {
+				ordered = append(ordered, w)
+				seen[inst.Id] = true
+			}
+		}
+	}
+	var remaining []string
+	for id, w := range c.windows {
+		if !seen[id] && !w.closed {
+			remaining = append(remaining, id)
+		}
+	}
+	slices.Sort(remaining)
+	for _, id := range remaining {
+		ordered = append(ordered, c.windows[id])
+	}
+
+	var placed []ui.Rect
+	var unpositioned []*desktopWindow
+	for _, w := range ordered {
+		if w.dragging {
+			if b, err := w.currentBounds(); err == nil {
+				placed = append(placed, b)
+			}
+			continue
+		}
+		if w.instance.Position == nil {
+			unpositioned = append(unpositioned, w)
+			continue
+		}
+		w.cancelPendingPosition()
+		target, display := ResolveFrame(w.instance.Position, w.instance.SizePreset, snap.DensityScale, nil, displays)
+		placed = append(placed, target)
+		if w.needsDisplayResync(target, display) {
+			w.setBoundsProgrammatically(target, display)
+			w.invalidate()
+		}
+	}
+	for _, w := range unpositioned {
+		w.cancelPendingPosition()
+		target, display := ResolveFrame(nil, w.instance.SizePreset, snap.DensityScale, placed, displays)
+		placed = append(placed, target)
+		if w.needsDisplayResync(target, display) {
+			w.setBoundsProgrammatically(target, display)
+			w.invalidate()
+		}
+	}
+}
+
 func (c *Controller) otherWindowRects(excludeID string) []ui.Rect {
+	snap := c.deps.Theme()
 	var rects []ui.Rect
 	for id, w := range c.windows {
 		if id == excludeID || w.closed {
 			continue
 		}
 		if b, err := w.currentBounds(); err == nil {
+			expected := PresetSize(w.instance.SizePreset, snap.DensityScale)
+			b.Width = expected.Width
+			b.Height = expected.Height
 			rects = append(rects, b)
 		}
 	}
@@ -352,14 +465,18 @@ func (c *Controller) updateDrag(w *desktopWindow, bounds ui.Rect) {
 	if sess == nil || sess.windowID != w.id {
 		return
 	}
+	snap := c.deps.Theme()
+	expected := PresetSize(w.instance.SizePreset, snap.DensityScale)
+	bounds.Width = expected.Width
+	bounds.Height = expected.Height
 	sess.lastBounds = bounds
 	sess.hasBounds = true
 
 	if !sess.bypassSnap && sess.overlay != nil {
 		display := c.dragDisplay(w, bounds, sess.displays)
 		result := SnapFrame(bounds, sess.others, display.WorkArea, sess.cfg)
-		snap := c.deps.Theme()
-		sess.overlay.Update(display.WorkArea, display, result, snap.CornerRadius, snap.Theme.Controls.Accent, snap.DensityScale)
+		guideColor, _, _ := desktopCardSurface(snap.Theme, snap.Dark)
+		sess.overlay.Update(display.WorkArea, display, result, snap.CornerRadius, guideColor, snap.DensityScale)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -389,12 +506,13 @@ func (c *Controller) beginPointerDrag(w *desktopWindow, cursor ui.Point, bypassS
 		return
 	}
 	snap := c.deps.Theme()
-	displays, _ := screen.ListDisplays()
+	displays, _ := c.listDisplays()
+	cardSize := PresetSize(w.instance.SizePreset, snap.DensityScale)
 	sess := &dragSession{
 		windowID:      w.id,
 		pointerDriven: true,
 		grabOffset:    ui.Point{X: cursor.X - bounds.X, Y: cursor.Y - bounds.Y},
-		cardSize:      ui.Size{Width: bounds.Width, Height: bounds.Height},
+		cardSize:      cardSize,
 		bypassSnap:    bypassSnap,
 		displays:      displays,
 		others:        c.otherWindowRects(w.id),
@@ -438,7 +556,8 @@ func (c *Controller) updatePointerDrag(w *desktopWindow, cursor ui.Point, bypass
 		sess.hasBounds = true
 		sess.lastResult = result
 		if sess.overlay != nil {
-			sess.overlay.Update(display.WorkArea, display, result, snap.CornerRadius, snap.Theme.Controls.Accent, snap.DensityScale)
+			guideColor, _, _ := desktopCardSurface(snap.Theme, snap.Dark)
+			sess.overlay.Update(display.WorkArea, display, result, snap.CornerRadius, guideColor, snap.DensityScale)
 		}
 		return
 	}
@@ -454,7 +573,8 @@ func (c *Controller) updatePointerDrag(w *desktopWindow, cursor ui.Point, bypass
 	sess.hasBounds = true
 	sess.lastResult = SnapResult{Rect: target}
 	if sess.overlay != nil {
-		sess.overlay.Update(display.WorkArea, display, SnapResult{}, snap.CornerRadius, snap.Theme.Controls.Accent, snap.DensityScale)
+		guideColor, _, _ := desktopCardSurface(snap.Theme, snap.Dark)
+		sess.overlay.Update(display.WorkArea, display, SnapResult{}, snap.CornerRadius, guideColor, snap.DensityScale)
 	}
 }
 
@@ -497,13 +617,30 @@ func (c *Controller) endDrag(w *desktopWindow) {
 		bounds = sess.lastBounds
 	}
 
-	display := c.dragDisplay(w, bounds, sess.displays)
-	finalRect := bounds
+	displays, err := c.listDisplays()
+	if err != nil || len(displays) == 0 {
+		displays = sess.displays
+	}
+	expected := PresetSize(w.instance.SizePreset, c.deps.Theme().DensityScale)
+	sizeDrifted := math.Abs(float64(bounds.Width-expected.Width)) > 1 || math.Abs(float64(bounds.Height-expected.Height)) > 1
+	normalized := ui.Rect{
+		X:      bounds.X,
+		Y:      bounds.Y,
+		Width:  expected.Width,
+		Height: expected.Height,
+	}
+	display := c.dragDisplay(w, normalized, displays)
+	finalRect := normalized
+	snapped := false
 	if !sess.bypassSnap {
-		result := SnapFrame(bounds, sess.others, display.WorkArea, sess.cfg)
+		result := SnapFrame(normalized, sess.others, display.WorkArea, sess.cfg)
 		finalRect = result.Rect
-		if result.SnappedX || result.SnappedY {
-			w.setBoundsProgrammatically(finalRect, display)
+		snapped = result.SnappedX || result.SnappedY
+	}
+	if snapped || sizeDrifted {
+		w.setBoundsProgrammatically(finalRect, display)
+		if sizeDrifted {
+			w.invalidate()
 		}
 	}
 

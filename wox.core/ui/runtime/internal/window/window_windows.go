@@ -83,6 +83,8 @@ const (
 	windowsWSSizeBox         = uint32(0x00040000)
 	windowsWMSizing          = uint32(0x0214)
 	windowsWMNCActivate      = uint32(0x0086)
+	windowsWMDisplayChange   = uint32(0x007E)
+	windowsSPISetWorkArea    = uintptr(0x002F)
 	windowsSizeMinimized     = 1
 	windowsResizeGrip        = float32(10)
 )
@@ -1038,8 +1040,12 @@ func (w *platformWindow) createNativeWindow() error {
 	w.mu.Lock()
 	w.hwnd = hwnd
 	w.mu.Unlock()
-	dpi := win.GetDpiForWindow(hwnd)
-	scale = windowsWindowScale(w.options.Role, dpi)
+	if resolved := w.currentNativeScale(hwnd); resolved > 0 {
+		scale = resolved
+	} else {
+		dpi := win.GetDpiForWindow(hwnd)
+		scale = windowsWindowScale(w.options.Role, dpi)
+	}
 	w.scale = scale
 	var client win.RECT
 	if !win.GetClientRect(hwnd, &client) {
@@ -1343,6 +1349,29 @@ func windowsSuggestedDPIBounds(parameter uintptr) (win.RECT, bool) {
 	return bounds, bounds.Right > bounds.Left && bounds.Bottom > bounds.Top
 }
 
+// windowsScaledRectForDisplayChange rescales a window's physical rectangle when the active
+// monitor's DPI changes without a usable WM_DPICHANGED suggestion (e.g. RDP reconnect).
+func windowsScaledRectForDisplayChange(current win.RECT, oldScale, newScale float32) (win.RECT, bool) {
+	if oldScale <= 0 || newScale <= 0 || math.Abs(float64(newScale-oldScale)) < 1e-4 {
+		return current, false
+	}
+	width := current.Right - current.Left
+	height := current.Bottom - current.Top
+	if width <= 0 || height <= 0 {
+		return current, false
+	}
+	logicalW := float32(width) / oldScale
+	logicalH := float32(height) / oldScale
+	newW := int32(logicalToPhysical(logicalW, newScale))
+	newH := int32(logicalToPhysical(logicalH, newScale))
+	return win.RECT{
+		Left:   current.Left,
+		Top:    current.Top,
+		Right:  current.Left + newW,
+		Bottom: current.Top + newH,
+	}, true
+}
+
 // finishWindowResize avoids rebuilding a frame that was already prepared at the target size.
 func finishWindowResize(hwnd win.HWND, prepared bool) {
 	if prepared {
@@ -1490,7 +1519,13 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if window.topAccessory != nil && !window.movingWithAccessory {
 			window.positionTopAccessory()
 		}
+	case windowsWMDisplayChange:
+		window.handleDisplayChange(hwnd)
+		return 0
 	case win.WM_SETTINGCHANGE:
+		if wParam == windowsSPISetWorkArea {
+			window.options.notifyDisplayChanged()
+		}
 		if handler := window.options.OnEnvironmentChanged; handler != nil && lParam != 0 {
 			setting := windows.UTF16PtrToString((*uint16)(unsafe.Pointer(lParam)))
 			if strings.EqualFold(setting, "Environment") {
@@ -1504,6 +1539,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			if handler := systemWakeHandler.Load(); handler != nil && *handler != nil {
 				(*handler)()
 			}
+			window.handleDisplayChange(hwnd)
 		}
 	case wmGetObject:
 		if result := windowsAccessibilityObject(uintptr(hwnd), wParam, lParam); result != 0 {
@@ -1563,18 +1599,25 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 		return 0
 	case win.WM_DPICHANGED:
-		window.options.notifyBoundsChanged()
 		dpi := uint32(win.LOWORD(uint32(wParam)))
 		if dpi == 0 {
 			dpi = 96
 		}
-		// Windows supplies a DPI-correct rectangle for the in-progress move. Using
-		// it avoids deriving a second size from GetWindowRect while the drag is crossing monitors.
+		newScale := windowsWindowScale(window.options.Role, dpi)
 		window.mu.Lock()
-		window.scale = windowsWindowScale(window.options.Role, dpi)
+		oldScale := window.scale
+		window.scale = newScale
 		suppressDPIBounds := window.suppressDPIBounds || window.accessoryParent != nil || window.options.Role == WindowRoleScreenshot
 		window.mu.Unlock()
-		if !suppressDPIBounds {
+		scaleChanged := math.Abs(float64(newScale-oldScale)) >= 1e-4
+		if scaleChanged {
+			window.damageHistory.reset()
+			window.drawings.reset()
+		}
+		// Windows supplies a DPI-correct rectangle for the in-progress move. Using
+		// it avoids deriving a second size from GetWindowRect while the drag is crossing monitors.
+		// Skip if scale already matches (e.g. a trailing WM_DPICHANGED after WM_DISPLAYCHANGE).
+		if !suppressDPIBounds && scaleChanged {
 			if bounds, ok := windowsSuggestedDPIBounds(lParam); ok {
 				win.SetWindowPos(
 					hwnd,
@@ -1589,6 +1632,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			window.setRunError(err)
 		}
 		win.InvalidateRect(hwnd, nil, false)
+		window.options.notifyBoundsChanged()
+		if !suppressDPIBounds {
+			window.options.notifyDisplayChanged()
+		}
 		return 0
 	case win.WM_PAINT:
 		updateRect, hasUpdate := windowsUpdateRect(hwnd)
@@ -2419,9 +2466,14 @@ func (w *platformWindow) setBoundsNative(bounds Rect, scale float32) error {
 	// sends WM_DPICHANGED synchronously while the window lands on a differently
 	// scaled monitor; preserve the explicit bounds while that message is handled.
 	w.mu.Lock()
+	oldScale := w.scale
 	w.scale = scale
 	w.suppressDPIBounds = true
 	w.mu.Unlock()
+	if math.Abs(float64(scale-oldScale)) >= 1e-4 {
+		w.damageHistory.reset()
+		w.drawings.reset()
+	}
 	defer func() {
 		w.mu.Lock()
 		w.suppressDPIBounds = false
@@ -2517,15 +2569,79 @@ func (w *platformWindow) centerNative(size Size) error {
 	return nil
 }
 
+// currentNativeScale resolves the monitor-aligned DPI scale for hwnd, matching boundsNative and screen.ListDisplays.
+func (w *platformWindow) currentNativeScale(hwnd win.HWND) float32 {
+	if w.options.Role == WindowRoleScreenshot {
+		return 1
+	}
+	if hwnd != 0 {
+		if monitor := win.MonitorFromWindow(hwnd, win.MONITOR_DEFAULTTONEAREST); monitor != 0 && getDPIForMonitor.Find() == nil {
+			var dpiX uint32
+			var dpiY uint32
+			result, _, _ := getDPIForMonitor.Call(uintptr(monitor), 0, uintptr(unsafe.Pointer(&dpiX)), uintptr(unsafe.Pointer(&dpiY)))
+			if int32(result) == 0 && dpiX > 0 {
+				return float32(dpiX) / 96
+			}
+		}
+		if dpi := win.GetDpiForWindow(hwnd); dpi > 0 {
+			return windowsWindowScale(w.options.Role, dpi)
+		}
+	}
+	return 0
+}
+
 // syncScaleFromNativeWindow refreshes the render scale before a programmatic frame.
 func (w *platformWindow) syncScaleFromNativeWindow() {
-	dpi := win.GetDpiForWindow(w.hwnd)
-	if dpi == 0 && w.options.Role != WindowRoleScreenshot {
+	scale := w.currentNativeScale(w.hwnd)
+	if scale <= 0 {
 		return
 	}
 	w.mu.Lock()
-	w.scale = windowsWindowScale(w.options.Role, dpi)
+	w.scale = scale
 	w.mu.Unlock()
+}
+
+// handleDisplayChange refreshes scale and physical bounds on WM_DISPLAYCHANGE / wake when Windows
+// does not emit WM_DPICHANGED (such as RDP reconnects or resolution changes at a different DPI).
+func (w *platformWindow) handleDisplayChange(hwnd win.HWND) {
+	newScale := w.currentNativeScale(hwnd)
+	w.mu.Lock()
+	oldScale := w.scale
+	if newScale > 0 {
+		w.scale = newScale
+	}
+	suppress := w.suppressDPIBounds || w.accessoryParent != nil || w.options.Role == WindowRoleScreenshot
+	w.mu.Unlock()
+
+	if !suppress && oldScale > 0 && newScale > 0 && math.Abs(float64(newScale-oldScale)) >= 1e-4 {
+		w.damageHistory.reset()
+		w.drawings.reset()
+		if !win.IsIconic(hwnd) {
+			var rect win.RECT
+			if win.GetWindowRect(hwnd, &rect) {
+				if scaled, ok := windowsScaledRectForDisplayChange(rect, oldScale, newScale); ok {
+					w.mu.Lock()
+					w.suppressDPIBounds = true
+					w.mu.Unlock()
+					win.SetWindowPos(
+						hwnd,
+						0,
+						scaled.Left, scaled.Top,
+						scaled.Right-scaled.Left, scaled.Bottom-scaled.Top,
+						win.SWP_NOACTIVATE|win.SWP_NOZORDER,
+					)
+					w.mu.Lock()
+					w.suppressDPIBounds = false
+					w.mu.Unlock()
+				}
+			}
+		}
+		if err := w.applyCornerRadius(); err != nil {
+			w.setRunError(err)
+		}
+		win.InvalidateRect(hwnd, nil, false)
+	}
+	w.options.notifyDisplayChanged()
 }
 
 // windowsDisplayForLogicalBounds shares native placement's physical-overlap rule with layout.

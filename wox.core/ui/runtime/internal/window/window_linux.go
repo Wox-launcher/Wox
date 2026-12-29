@@ -1380,6 +1380,34 @@ func woxGoLinuxCall(context C.uintptr_t) {
 	cgo.Handle(context).Value().(func())()
 }
 
+//export woxGoLinuxDisplayChanged
+func woxGoLinuxDisplayChanged(runHandle C.uintptr_t) {
+	if runHandle == 0 {
+		return
+	}
+	state := cgo.Handle(runHandle).Value().(*linuxRunState)
+	state.mu.Lock()
+	windows := append([]*platformWindow(nil), state.windows...)
+	state.mu.Unlock()
+	for _, w := range windows {
+		w.mu.Lock()
+		closed := w.closed
+		w.mu.Unlock()
+		if !closed {
+			w.options.notifyDisplayChanged()
+		}
+	}
+}
+
+//export woxGoLinuxWindowDisplayChanged
+func woxGoLinuxWindowDisplayChanged(context C.uintptr_t) {
+	if context == 0 {
+		return
+	}
+	window := cgo.Handle(context).Value().(*platformWindow)
+	window.options.notifyDisplayChanged()
+}
+
 //export woxGoLinuxBoundsChanged
 func woxGoLinuxBoundsChanged(context C.uintptr_t) {
 	// GTK can configure the surface before its Go handle is bound or during teardown.

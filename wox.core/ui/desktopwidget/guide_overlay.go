@@ -21,7 +21,7 @@ type guideOverlay struct {
 	displayID    string
 	result       SnapResult
 	radius       float32
-	accent       ui.Color
+	color        ui.Color
 	densityScale float32
 	closed       bool
 }
@@ -94,15 +94,15 @@ func (g *guideOverlay) ensureOpen(workArea screen.Rect, display screen.Display) 
 }
 
 // Update refreshes the overlay only when the active snap geometry or styling changes.
-func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, result SnapResult, radius float32, accent ui.Color, densityScale float32) {
+func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, result SnapResult, radius float32, color ui.Color, densityScale float32) {
 	if nativeCardFrame {
 		radius = ui.DefaultWindowCornerRadius
 	}
 	if densityScale <= 0 {
 		densityScale = 1
 	}
-	if accent.A == 0 {
-		accent = ui.Color{R: 0x0a, G: 0x84, B: 0xff, A: 255}
+	if color.A == 0 {
+		color = ui.Color{R: 0xf5, G: 0xf5, B: 0xf7, A: 255}
 	}
 	hasVisual := result.SnappedX || result.SnappedY || len(result.Guides) > 0
 	wasOpen := g.window != nil && !g.closed
@@ -116,7 +116,7 @@ func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, resu
 		g.result.SnappedX == result.SnappedX &&
 		g.result.SnappedY == result.SnappedY &&
 		g.radius == radius &&
-		g.accent == accent &&
+		g.color == color &&
 		g.densityScale == densityScale &&
 		slices.Equal(g.result.Guides, result.Guides)
 	if wasOpen && unchanged {
@@ -131,7 +131,7 @@ func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, resu
 		Guides:   slices.Clone(result.Guides),
 	}
 	g.radius = radius
-	g.accent = accent
+	g.color = color
 	g.densityScale = densityScale
 	if err := g.ensureOpen(workArea, display); err != nil {
 		return
@@ -139,6 +139,14 @@ func (g *guideOverlay) Update(workArea screen.Rect, display screen.Display, resu
 	if wasOpen && g.window != nil && !g.closed {
 		_ = g.window.Invalidate()
 	}
+}
+
+func guideContrastHalo(c ui.Color) ui.Color {
+	luminance := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+	if luminance >= 128 {
+		return ui.Color{R: 0, G: 0, B: 0, A: 72}
+	}
+	return ui.Color{R: 255, G: 255, B: 255, A: 72}
 }
 
 func (g *guideOverlay) draw(dl *ui.DisplayList, _ ui.FrameInfo) {
@@ -154,10 +162,14 @@ func (g *guideOverlay) draw(dl *ui.DisplayList, _ ui.FrameInfo) {
 		scale = 1
 	}
 
-	accentStroke := g.accent
-	accentStroke.A = 135
-	accentLine := g.accent
-	accentLine.A = 195
+	ghostStroke := g.color
+	ghostStroke.A = 210
+	lineColor := g.color
+	lineColor.A = 240
+	halo := guideContrastHalo(g.color)
+	ghostHalo := halo
+	ghostHalo.A = 56
+	strokeWidth := max(float32(1.5), 1.5*scale)
 
 	if g.result.SnappedX || g.result.SnappedY {
 		ghost := ui.Rect{
@@ -170,29 +182,43 @@ func (g *guideOverlay) draw(dl *ui.DisplayList, _ ui.FrameInfo) {
 		if radius < 0 {
 			radius = 0
 		}
-		dl.StrokeRoundedRect(ghost, radius, max(1, 1.5*scale), accentStroke)
+		dl.StrokeRoundedRect(ghost, radius, strokeWidth+2, ghostHalo)
+		dl.StrokeRoundedRect(ghost, radius, strokeWidth, ghostStroke)
 	}
 
-	thickness := float32(1)
+	thickness := max(float32(1.5), 1.5*scale)
+	haloThickness := thickness + 2
 	tickLen := 6 * scale
 	for _, guide := range g.result.Guides {
 		if guide.Axis == GuideAxisVertical {
 			x := guide.Pos - originX
 			y1 := guide.Start - originY
 			y2 := guide.End - originY
-			dl.FillRect(ui.Rect{X: x - thickness/2, Y: y1, Width: thickness, Height: max(thickness, y2-y1)}, accentLine)
+			h := max(thickness, y2-y1)
+			dl.FillRect(ui.Rect{X: x - haloThickness/2, Y: y1, Width: haloThickness, Height: h}, halo)
 			if guide.Kind == GuideKindGap {
-				dl.FillRect(ui.Rect{X: x - tickLen/2, Y: y1 - thickness/2, Width: tickLen, Height: thickness}, accentLine)
-				dl.FillRect(ui.Rect{X: x - tickLen/2, Y: y2 - thickness/2, Width: tickLen, Height: thickness}, accentLine)
+				dl.FillRect(ui.Rect{X: x - tickLen/2 - 1, Y: y1 - haloThickness/2, Width: tickLen + 2, Height: haloThickness}, halo)
+				dl.FillRect(ui.Rect{X: x - tickLen/2 - 1, Y: y2 - haloThickness/2, Width: tickLen + 2, Height: haloThickness}, halo)
+			}
+			dl.FillRect(ui.Rect{X: x - thickness/2, Y: y1, Width: thickness, Height: h}, lineColor)
+			if guide.Kind == GuideKindGap {
+				dl.FillRect(ui.Rect{X: x - tickLen/2, Y: y1 - thickness/2, Width: tickLen, Height: thickness}, lineColor)
+				dl.FillRect(ui.Rect{X: x - tickLen/2, Y: y2 - thickness/2, Width: tickLen, Height: thickness}, lineColor)
 			}
 		} else {
 			y := guide.Pos - originY
 			x1 := guide.Start - originX
 			x2 := guide.End - originX
-			dl.FillRect(ui.Rect{X: x1, Y: y - thickness/2, Width: max(thickness, x2-x1), Height: thickness}, accentLine)
+			w := max(thickness, x2-x1)
+			dl.FillRect(ui.Rect{X: x1, Y: y - haloThickness/2, Width: w, Height: haloThickness}, halo)
 			if guide.Kind == GuideKindGap {
-				dl.FillRect(ui.Rect{X: x1 - thickness/2, Y: y - tickLen/2, Width: thickness, Height: tickLen}, accentLine)
-				dl.FillRect(ui.Rect{X: x2 - thickness/2, Y: y - tickLen/2, Width: thickness, Height: tickLen}, accentLine)
+				dl.FillRect(ui.Rect{X: x1 - haloThickness/2, Y: y - tickLen/2 - 1, Width: haloThickness, Height: tickLen + 2}, halo)
+				dl.FillRect(ui.Rect{X: x2 - haloThickness/2, Y: y - tickLen/2 - 1, Width: haloThickness, Height: tickLen + 2}, halo)
+			}
+			dl.FillRect(ui.Rect{X: x1, Y: y - thickness/2, Width: w, Height: thickness}, lineColor)
+			if guide.Kind == GuideKindGap {
+				dl.FillRect(ui.Rect{X: x1 - thickness/2, Y: y - tickLen/2, Width: thickness, Height: tickLen}, lineColor)
+				dl.FillRect(ui.Rect{X: x2 - thickness/2, Y: y - tickLen/2, Width: thickness, Height: tickLen}, lineColor)
 			}
 		}
 	}

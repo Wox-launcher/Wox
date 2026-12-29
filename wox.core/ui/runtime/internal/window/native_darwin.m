@@ -41,6 +41,7 @@ extern void woxGoDarwinWebViewOpenInBrowser(uintptr_t context);
 extern void woxGoDarwinWebViewTooltip(uintptr_t context, int32_t visible, const char *text, float x, float y, float width, float height);
 extern void woxGoDarwinWebViewNavigationChanged(uintptr_t context, const char *url, int32_t can_go_back, int32_t can_go_forward);
 extern void woxGoDarwinCall(uintptr_t context);
+extern void woxGoDarwinDisplayChanged(uintptr_t context);
 extern void woxGoDarwinBoundsChanged(uintptr_t context);
 extern void woxGoDarwinOcclusionChanged(uintptr_t context, int32_t occluded);
 extern void woxGoDarwinFrame(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale);
@@ -779,6 +780,13 @@ static void update_title_bar_controls(WoxDarwinWindow *window) {
   // before it can hand off to an existing instance or start a supervised child.
   if (![self startRuntime]) {
     wox_darwin_stop_run_loop();
+  }
+}
+
+- (void)applicationDidChangeScreenParameters:(NSNotification *)notification {
+  (void)notification;
+  if (_context != 0) {
+    woxGoDarwinDisplayChanged(_context);
   }
 }
 

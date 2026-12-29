@@ -245,13 +245,17 @@ func TestDesktopCardSurfaceHighOpacityThemeBacking(t *testing.T) {
 		WidgetBackground: ui.Color{R: 0x40, G: 0x48, B: 0x60, A: 20},
 	}
 	bg, hoverBg, border := desktopCardSurface(theme, true)
-	require.Equal(t, uint8(232), bg.A)
-	require.Equal(t, uint8(240), hoverBg.A)
+	require.Equal(t, uint8(255), bg.A)
+	require.Equal(t, uint8(255), hoverBg.A)
+	require.NotEqual(t, bg, hoverBg)
 	require.Equal(t, ui.Color{R: 255, G: 255, B: 255, A: 28}, border)
 	// Theme blue channel stays stronger than red channel after compositing.
 	require.Greater(t, bg.B, bg.R)
 
-	_, _, lightBorder := desktopCardSurface(theme, false)
+	lightBg, lightHoverBg, lightBorder := desktopCardSurface(theme, false)
+	require.Equal(t, uint8(255), lightBg.A)
+	require.Equal(t, uint8(255), lightHoverBg.A)
+	require.NotEqual(t, lightBg, lightHoverBg)
 	require.Equal(t, ui.Color{R: 0, G: 0, B: 0, A: 24}, lightBorder)
 }
 
@@ -416,4 +420,225 @@ func TestPointerDragMagneticSnapAndMidDragAltToggle(t *testing.T) {
 	require.NotNil(t, svc.desktop.Instances[1].Position)
 	require.Equal(t, 100.0, svc.desktop.Instances[1].Position.X)
 	require.Equal(t, 232.0, svc.desktop.Instances[1].Position.Y)
+}
+
+func TestSyncDisplaysRescalesAndClampsOnDisplayAndDPIChange(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{
+				{
+					Instance:   widgetmodel.Instance{Id: "w1", PluginId: "p1", WidgetId: "w1"},
+					SizePreset: widgetmodel.DesktopSizeSmall,
+					Position:   &widgetmodel.DesktopPosition{X: 1600, Y: 900, DisplayID: "DISPLAY2"},
+				},
+				{
+					Instance:   widgetmodel.Instance{Id: "w2", PluginId: "p1", WidgetId: "w1"},
+					SizePreset: widgetmodel.DesktopSizeMedium,
+					Position:   &widgetmodel.DesktopPosition{X: -1800, Y: 100, DisplayID: "LEFT"},
+				},
+			},
+		},
+	}
+
+	currentDisplays := []screen.Display{
+		{ID: "DISPLAY2", Primary: true, Scale: 2.5, WorkArea: screen.Rect{X: 0, Y: 0, Width: 2048, Height: 1104}},
+		{ID: "LEFT", Primary: false, Scale: 1.5, WorkArea: screen.Rect{X: -1920, Y: -200, Width: 1920, Height: 1080}},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	c.started = true
+	c.listDisplaysFn = func() ([]screen.Display, error) { return currentDisplays, nil }
+
+	rect1 := ui.Rect{X: 1600, Y: 900, Width: 240, Height: 120}
+	rect2 := ui.Rect{X: -1800, Y: 100, Width: 360, Height: 180}
+	var setCalls1, setCalls2, inv1, inv2 int
+	var lastDisplay1, lastDisplay2 screen.Display
+
+	w1 := &desktopWindow{
+		controller:       c,
+		id:               "w1",
+		instance:         svc.desktop.Instances[0],
+		lastDisplayID:    "DISPLAY225",
+		lastDisplayScale: 1.0,
+		boundsFn:         func() (ui.Rect, error) { return ui.Rect{X: 1600, Y: 900, Width: 96, Height: 48}, nil },
+		setBoundsFn: func(r ui.Rect, d screen.Display) {
+			rect1 = r
+			lastDisplay1 = d
+			setCalls1++
+		},
+		invalidateFn: func() { inv1++ },
+	}
+	w2 := &desktopWindow{
+		controller:       c,
+		id:               "w2",
+		instance:         svc.desktop.Instances[1],
+		lastDisplayID:    "LEFT",
+		lastDisplayScale: 1.5,
+		boundsFn:         func() (ui.Rect, error) { return rect2, nil },
+		setBoundsFn: func(r ui.Rect, d screen.Display) {
+			rect2 = r
+			lastDisplay2 = d
+			setCalls2++
+		},
+		invalidateFn: func() { inv2++ },
+	}
+	c.windows["w1"] = w1
+	c.windows["w2"] = w2
+
+	// Transient empty display list is a safe no-op.
+	savedDisplays := currentDisplays
+	currentDisplays = nil
+	c.SyncDisplays()
+	require.Equal(t, 0, setCalls1)
+	require.Equal(t, 0, setCalls2)
+
+	// Transition from 1.0 RDP to 2.5 5K restores w1 to 240x120 logical on DISPLAY2;
+	// w2 on negative-origin LEFT already matches and is not touched.
+	currentDisplays = savedDisplays
+	c.SyncDisplays()
+	require.Equal(t, 1, setCalls1)
+	require.Equal(t, 1, inv1)
+	require.Equal(t, ui.Rect{X: 1600, Y: 900, Width: 240, Height: 120}, rect1)
+	require.Equal(t, "DISPLAY2", lastDisplay1.ID)
+	require.Equal(t, 2.5, lastDisplay1.Scale)
+	require.Equal(t, 0, setCalls2)
+	require.Equal(t, 0, inv2)
+
+	// Subsequent SyncDisplays with identical display state is a no-op once bounds match.
+	w1.boundsFn = func() (ui.Rect, error) { return rect1, nil }
+	c.SyncDisplays()
+	require.Equal(t, 1, setCalls1)
+
+	// Switching to a smaller single RDP monitor clamps w1 and w2 without overwriting saved positions.
+	currentDisplays = []screen.Display{
+		{ID: "DISPLAY225", Primary: true, Scale: 1.0, WorkArea: screen.Rect{X: 0, Y: 0, Width: 1728, Height: 1036}},
+	}
+	c.SyncDisplays()
+	require.Equal(t, 2, setCalls1)
+	require.Equal(t, 1, setCalls2)
+	require.Equal(t, ui.Rect{X: 1728 - 240, Y: 900, Width: 240, Height: 120}, rect1)
+	require.Equal(t, ui.Rect{X: 0, Y: 100, Width: 360, Height: 180}, rect2)
+	require.Equal(t, 1600.0, svc.desktop.Instances[0].Position.X)
+	require.Equal(t, -1800.0, svc.desktop.Instances[1].Position.X)
+
+	// Returning to the original multi-monitor setup restores original persisted coordinates.
+	currentDisplays = savedDisplays
+	w2.boundsFn = func() (ui.Rect, error) { return rect2, nil }
+	c.SyncDisplays()
+	require.Equal(t, ui.Rect{X: 1600, Y: 900, Width: 240, Height: 120}, rect1)
+	require.Equal(t, ui.Rect{X: -1800, Y: 100, Width: 360, Height: 180}, rect2)
+	require.Equal(t, "LEFT", lastDisplay2.ID)
+}
+
+func TestDisplayChangeCancelsPendingPositionAndSizeDriftTriggersResync(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{{
+				Instance:   widgetmodel.Instance{Id: "desk-1", PluginId: "p1", WidgetId: "w1"},
+				SizePreset: widgetmodel.DesktopSizeSmall,
+				Position:   &widgetmodel.DesktopPosition{X: 500, Y: 400, DisplayID: "DISPLAY2"},
+			}},
+		},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	c.started = true
+	c.listDisplaysFn = func() ([]screen.Display, error) {
+		return []screen.Display{{ID: "DISPLAY2", Primary: true, Scale: 2.5, WorkArea: screen.Rect{Width: 2048, Height: 1104}}}, nil
+	}
+
+	driftedBounds := ui.Rect{X: 200, Y: 160, Width: 96, Height: 48}
+	w := &desktopWindow{
+		controller:      c,
+		id:              "desk-1",
+		instance:        svc.desktop.Instances[0],
+		pendingPos:      &widgetmodel.DesktopPosition{X: 123, Y: 456, DisplayID: "stale"},
+		pendingPosTimer: time.NewTimer(time.Hour),
+		boundsFn:        func() (ui.Rect, error) { return driftedBounds, nil },
+		setBoundsFn:     func(r ui.Rect, _ screen.Display) { driftedBounds = r },
+		invalidateFn:    func() {},
+	}
+	c.windows["desk-1"] = w
+
+	// Size drift during non-drag onBoundsChanged must not overwrite persisted Position and must schedule sync.
+	w.onBoundsChanged()
+	require.Nil(t, w.pendingPos)
+	require.Nil(t, w.pendingPosTimer)
+	require.NotNil(t, c.displaySyncTimer)
+	require.Equal(t, 500.0, svc.desktop.Instances[0].Position.X)
+	c.Dispose()
+}
+
+func TestEndDragEnforcesPresetSizeAfterDPIDrift(t *testing.T) {
+	svc := &fakeWidgetsService{
+		desktop: widgetmodel.DesktopLayout{
+			Enabled: true,
+			Instances: []widgetmodel.DesktopInstance{{
+				Instance:   widgetmodel.Instance{Id: "moving", PluginId: "p1", WidgetId: "w1"},
+				SizePreset: widgetmodel.DesktopSizeSmall,
+			}},
+		},
+	}
+	c := NewController(Deps{
+		Widgets:   svc,
+		Windows:   ui.NewWindowManager(),
+		RunOnUI:   func(_ string, fn func()) error { fn(); return nil },
+		Theme:     func() ThemeSnapshot { return ThemeSnapshot{DensityScale: 1} },
+		Translate: func(s string) string { return s },
+	})
+	c.openWindowFn = func(*desktopWindow, ui.Rect, screen.Display, ThemeSnapshot) error { return nil }
+	c.listDisplaysFn = func() ([]screen.Display, error) {
+		return []screen.Display{{ID: "DISPLAY2", Primary: true, Scale: 2.5, WorkArea: screen.Rect{Width: 2048, Height: 1104}}}, nil
+	}
+
+	drifted := ui.Rect{X: 300, Y: 250, Width: 96, Height: 48}
+	var applied ui.Rect
+	setCalls := 0
+	invCalls := 0
+	w := &desktopWindow{
+		controller:   c,
+		id:           "moving",
+		instance:     svc.desktop.Instances[0],
+		boundsFn:     func() (ui.Rect, error) { return drifted, nil },
+		setBoundsFn:  func(r ui.Rect, _ screen.Display) { applied = r; drifted = r; setCalls++ },
+		invalidateFn: func() { invCalls++ },
+	}
+	c.windows["moving"] = w
+
+	c.beginDrag(w, true)
+	c.endDrag(w)
+	require.Equal(t, 1, setCalls)
+	require.Equal(t, 1, invCalls)
+	require.Equal(t, ui.Rect{X: 300, Y: 250, Width: 240, Height: 120}, applied)
+	require.NotNil(t, svc.desktop.Instances[0].Position)
+	require.Equal(t, 300.0, svc.desktop.Instances[0].Position.X)
+	require.Equal(t, 250.0, svc.desktop.Instances[0].Position.Y)
+}
+
+func TestGuideOverlayUsesWidgetBackgroundAndContrastHalo(t *testing.T) {
+	lightBg, _, _ := desktopCardSurface(component.Theme{
+		Background: ui.Color{R: 0xf4, G: 0xf1, B: 0xea, A: 255},
+	}, false)
+	darkBg, _, _ := desktopCardSurface(component.Theme{
+		Background: ui.Color{R: 0x1c, G: 0x1c, B: 0x1e, A: 255},
+	}, true)
+
+	require.Equal(t, ui.Color{R: 0, G: 0, B: 0, A: 72}, guideContrastHalo(lightBg))
+	require.Equal(t, ui.Color{R: 255, G: 255, B: 255, A: 72}, guideContrastHalo(darkBg))
+
+	guide := newGuideOverlay(nil)
+	guide.Update(screen.Rect{}, screen.Display{}, SnapResult{SnappedX: true}, 12, lightBg, 1)
+	require.Equal(t, lightBg, guide.color)
 }

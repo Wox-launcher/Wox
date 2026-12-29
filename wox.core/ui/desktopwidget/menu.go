@@ -149,7 +149,6 @@ func (m *menuWindow) build(frame ui.FrameInfo) widget.Widget {
 	snap := m.controller.deps.Theme()
 	t := snap.Theme.Controls
 	bg, _, border := desktopCardSurface(snap.Theme, snap.Dark)
-	bg.A = 242
 	padX := t.Scaled(menuPad)
 	padY := t.Scaled(menuPad)
 	return widget.Container{

@@ -1989,6 +1989,25 @@ func woxGoDarwinMaximizeRequested(context C.uintptr_t) {
 	}
 }
 
+//export woxGoDarwinDisplayChanged
+func woxGoDarwinDisplayChanged(runHandle C.uintptr_t) {
+	if runHandle == 0 {
+		return
+	}
+	state := cgo.Handle(runHandle).Value().(*darwinRunState)
+	state.mu.Lock()
+	windows := append([]*platformWindow(nil), state.windows...)
+	state.mu.Unlock()
+	for _, w := range windows {
+		w.mu.Lock()
+		closed := w.closed
+		w.mu.Unlock()
+		if !closed {
+			w.options.notifyDisplayChanged()
+		}
+	}
+}
+
 //export woxGoDarwinBoundsChanged
 func woxGoDarwinBoundsChanged(context C.uintptr_t) {
 	// AppKit may deliver geometry events while the delegate is being attached.

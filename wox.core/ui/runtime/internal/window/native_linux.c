@@ -36,6 +36,8 @@
 
 extern int32_t woxGoLinuxStart(uintptr_t context);
 extern void woxGoLinuxCall(uintptr_t context);
+extern void woxGoLinuxDisplayChanged(uintptr_t context);
+extern void woxGoLinuxWindowDisplayChanged(uintptr_t context);
 extern void woxGoLinuxBoundsChanged(uintptr_t context);
 extern void woxGoLinuxFrame(uintptr_t context, float width, float height, int32_t pixel_width, int32_t pixel_height, float scale, int32_t supports_sprites);
 extern void woxGoLinuxRenderTrace(const char *message);
@@ -3756,6 +3758,9 @@ static void on_scale_changed(GObject *object, GParamSpec *specification, gpointe
     trace_linux_window_geometry(window, "scale_changed");
     apply_linux_background_effect(window);
     request_host_render(window);
+    if (window->context != 0) {
+      woxGoLinuxWindowDisplayChanged(window->context);
+    }
   }
 }
 
@@ -3908,6 +3913,13 @@ int32_t wox_linux_finish_task(void) {
   return 1;
 }
 
+static void on_linux_screen_changed(GdkScreen *screen, gpointer data) {
+  (void)screen;
+  if (data != NULL) {
+    woxGoLinuxDisplayChanged((uintptr_t)data);
+  }
+}
+
 int32_t wox_linux_run(uintptr_t context, int32_t task_owned) {
   if (context == 0 || g_atomic_int_get(&wox_linux_runtime_running) != 0) {
     return -1;
@@ -3924,12 +3936,27 @@ int32_t wox_linux_run(uintptr_t context, int32_t task_owned) {
   wox_linux_main_thread = pthread_self();
   g_atomic_int_set(&wox_linux_runtime_running, 1);
   wox_linux_task_owned = task_owned != 0;
+  GdkScreen *screen = gdk_screen_get_default();
+  gulong monitors_changed_id = 0;
+  gulong size_changed_id = 0;
+  if (screen != NULL) {
+    monitors_changed_id = g_signal_connect(screen, "monitors-changed", G_CALLBACK(on_linux_screen_changed), (gpointer)context);
+    size_changed_id = g_signal_connect(screen, "size-changed", G_CALLBACK(on_linux_screen_changed), (gpointer)context);
+  }
   WoxLinuxStart start = {.context = context, .result = -1};
   g_idle_add(start_linux_runtime, &start);
   g_atomic_int_set(&wox_linux_loop_active, 1);
   wox_linux_note_stage("gtk-main");
   gtk_main();
   wox_linux_note_stage("gtk-main-done");
+  if (screen != NULL) {
+    if (monitors_changed_id != 0) {
+      g_signal_handler_disconnect(screen, monitors_changed_id);
+    }
+    if (size_changed_id != 0) {
+      g_signal_handler_disconnect(screen, size_changed_id);
+    }
+  }
   wox_linux_task_owned = FALSE;
   g_atomic_int_set(&wox_linux_loop_active, 0);
   g_atomic_int_set(&wox_linux_runtime_running, 0);
