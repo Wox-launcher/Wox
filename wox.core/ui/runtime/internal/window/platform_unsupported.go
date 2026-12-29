@@ -194,3 +194,8 @@ func platformConfigureSoftwareRendering(bool) {}
 func (w *platformWindow) showInactive() (FocusEpoch, error) { return 0, ErrPlatformUnsupported }
 
 func (w *platformWindow) focusWindow() error { return ErrPlatformUnsupported }
+
+// Use the same encoder and font metrics for bitmap and window content.
+func renderBitmap(width, height int, scale float32, list *DisplayList, layout bitmapLayout) ([]byte, error) {
+	return nil, ErrPlatformUnsupported
+}

@@ -18,6 +18,7 @@ import (
 // BuildProps carries everything a View needs from the embedding feature. woxview never reads
 // global theme or window state, so the same tree can render in windows, settings, or previews.
 type BuildProps struct {
+	ChartAppearance func(string) ChartAppearance
 	// DisplayScale is the active display's physical pixels per logical unit. Zero defaults to 1.
 	DisplayScale float32
 	Caption      *WindowCaption
@@ -299,16 +300,19 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 			}
 			if sample.scene != nil {
 				theme := b.theme()
-				return sample.scene.Animate(spec.build(&local, node, id), func() (woxui.AffineTransform, float32) {
+				return sample.scene.Animate(spec.build(&local, node, id), style.origin(), func() (woxui.AffineTransform, float32) {
 					current, _ := t.interpolate(style, 0, at())
 					alpha := float32(1)
 					if current.Opacity != nil {
 						alpha = *current.Opacity
 					}
-					return current.boxTransform(theme), alpha
+					return current.inCanvas(b.props).boxTransform(theme), alpha
 				})
 			}
 			node = t.sample(node, style, at())
+		}
+		if a, ok := b.sampling.animations[node.Key]; ok {
+			node = nodeWithStyle(node, a.apply(styleOf(node), b.theme()))
 		}
 		// A passive host never installs interaction regions or keyed targets.
 		content := spec.build(&local, node, id)
@@ -354,7 +358,7 @@ func (b *builder) decoratePaint(node *Node, content widget.Widget) widget.Widget
 	if opacity := styleOf(node).Opacity; opacity != nil {
 		content = widget.Opacity{Value: *opacity, Child: content}
 	}
-	return styleOf(node).transform(b.theme(), content)
+	return styleOf(node).inCanvas(b.props).transform(b.theme(), content)
 }
 
 // nodeID derives a stable retained-state identity from the parent path and the node key,

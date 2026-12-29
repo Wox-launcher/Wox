@@ -1606,6 +1606,9 @@ func (m *Manager) buildResultUI(resultCache *QueryResultCache, queryId string) Q
 	uiResult.Preview = previewForUI(uiResult.Preview, resultCache.Query.SessionId, queryId, uiResult.Id)
 	resultUI := uiResult.ToUI()
 	resultUI.QueryId = queryId
+	if resultCache.PluginInstance != nil {
+		resultUI.SourcePluginID = resultCache.PluginInstance.Metadata.Id
+	}
 	return resultUI
 }
 

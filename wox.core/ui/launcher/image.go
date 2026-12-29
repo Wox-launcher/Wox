@@ -141,6 +141,9 @@ func (a *App) imageForResult(source woxImage, size int, palette uiPalette, selec
 	color := palette.resultTitle
 	if selected {
 		color = palette.selectedTitle
+		if palette.selectedIconColor != nil {
+			color = *palette.selectedIconColor
+		}
 	}
 	return a.imageStore.imageForTintAppearanceWithBaseKey(source, baseKey, nil, size, size, palette.isDark(), &color, false)
 }

@@ -1,6 +1,7 @@
 package woxui
 
 import (
+	"image"
 	window "wox/ui/runtime/internal/window"
 )
 
@@ -32,6 +33,7 @@ type TextMetrics = window.TextMetrics
 
 // DisplayList records the drawing commands for one frame.
 type DisplayList = window.DisplayList
+type PaintFilter = window.PaintFilter
 
 type LayerScene = window.LayerScene
 type LayerRecorder = window.LayerRecorder
@@ -89,4 +91,9 @@ type SoftwareRenderer = window.SoftwareRenderer
 // NewSoftwareRenderer creates one persistent reference surface.
 func NewSoftwareRenderer(width, height int) (*SoftwareRenderer, error) {
 	return window.NewSoftwareRenderer(width, height)
+}
+
+// RenderOffscreen records a logical frame into a private physical bitmap.
+func RenderOffscreen(width, height int, scale float32, paint func(*Window, *DisplayList)) (*image.RGBA, error) {
+	return window.RenderOffscreen(width, height, scale, paint)
 }

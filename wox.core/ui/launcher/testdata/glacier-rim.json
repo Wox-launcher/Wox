@@ -1,0 +1,46 @@
+{
+  "SchemaVersion": 3,
+  "MinWoxVersion": "2.5.5",
+  "ThemeId": "b127a02d-fbce-41ba-830c-78ec5c7c4cfd",
+  "ThemeName": "Glacier Rim",
+  "ThemeAuthor": "Wox",
+  "Version": "1.0.0",
+  "Description": "A thin ice-blue frame with a double outline around the launcher.",
+  "Base": {
+    "BackgroundColor": "#182831",
+    "TextColor": "#EAF4F6",
+    "AccentColor": "#93D7D9"
+  },
+  "Surfaces": {
+    "App": {
+      "WoxView": {
+        "OuterDecoration": {
+          "Insets": { "Top": 12, "Right": 12, "Bottom": 12, "Left": 12 },
+          "View": {
+            "version": 1,
+            "root": {
+              "type": "stack",
+              "children": [
+                {
+                  "type": "view",
+                  "props": { "style": {
+                    "left": 0, "right": 0, "top": 0, "bottom": 0,
+                    "backgroundColor": "#1B4049D9", "borderRadius": 22,
+                    "borderWidth": 1, "borderColor": "#98D6DDC0"
+                  } }
+                },
+                {
+                  "type": "view",
+                  "props": { "style": {
+                    "left": 4, "right": 4, "top": 4, "bottom": 4,
+                    "borderRadius": 18, "borderColor": "#AEE0EA80", "borderWidth": 1
+                  } }
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

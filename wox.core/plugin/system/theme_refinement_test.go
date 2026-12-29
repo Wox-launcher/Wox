@@ -12,6 +12,10 @@ func TestThemeQueryFilters(t *testing.T) {
 	local := common.Theme{Version: "1.0.0", Surfaces: common.ThemeSurfaces{string(common.ThemeRegionApp): {
 		Background: &common.ThemeSurfaceImage{Source: "tile.png"}, WoxView: &common.ThemeViewLayers{},
 	}}}
+	motion := common.Theme{V3: &common.ThemeV3{Motion: &common.ThemeMotion{Clips: map[string]common.MotionClip{"test": {}}}}}
+	if !newThemeQueryFilter(map[string]string{themeTypeKey: "woxview"}, true).matchesInstalled(motion, "") || (themeQueryFilter{kind: themeStandard}).matchesInstalled(motion, "") {
+		t.Fatal("motion-only theme misclassified")
+	}
 	store := common.StoreThemeManifest{ImageTheme: true, WoxViewTheme: true}
 	for _, tc := range []struct {
 		kind, source, status string

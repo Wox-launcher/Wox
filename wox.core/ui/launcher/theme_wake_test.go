@@ -25,7 +25,7 @@ func TestThemeWakeWaitsForPresentation(t *testing.T) {
 		var snapshot viewSnapshot
 		snapshot.palette.Surfaces = m.source
 		snapshot.editing.Composition = "n"
-		a.bindThemeMotion(&snapshot, motionLayout{query: true, toolbar: true, top: true, width: 640, scale: 1})
+		a.bindThemeMotion(&snapshot, motionLayout{query: true, toolbar: true, exterior: true, width: 640, scale: 1})
 		m.finishOpening()
 		if snapshot.palette.Surfaces != m.source || !m.initial || !m.opening {
 			t.Fatal("the plain wake frame consumed the theme opening")
@@ -49,9 +49,9 @@ func TestThemeWakeWaitsForPresentation(t *testing.T) {
 			t.Fatalf("expected one activation, got %d", len(queue))
 		}
 		(<-queue)()
-		a.bindThemeMotion(&snapshot, motionLayout{query: true, toolbar: true, top: true, width: 640, scale: 1})
+		a.bindThemeMotion(&snapshot, motionLayout{query: true, toolbar: true, exterior: true, width: 640, scale: 1})
 		m.finishOpening()
-		if m.waitingForWake || m.opening || !m.searching || snapshot.palette.Surfaces != m.surfaces || m.top.event != m.top.show || m.top.event == nil {
+		if m.waitingForWake || m.opening || !m.searching || snapshot.palette.Surfaces != m.surfaces || m.exterior.event != m.exterior.show || m.exterior.event == nil {
 			t.Fatal("first decorated frame lost pending input or the top OnShow")
 		}
 	})
@@ -105,13 +105,13 @@ func TestThemeMotionPlanIsolation(t *testing.T) {
 	plan := prepareThemeMotion(moonwakePalette(t).Surfaces)
 	first := plan.mount(true, false, nil)
 	defer first.stop()
-	first.top.intervals[0].due = time.Now()
+	first.exterior.intervals[0].due = time.Now()
 	second := plan.mount(true, false, nil)
 	defer second.stop()
-	if first.top.steady == nil || first.top.steady != second.top.steady || first.top.intervals[0].view != second.top.intervals[0].view {
+	if first.exterior.steady == nil || first.exterior.steady != second.exterior.steady || first.exterior.intervals[0].view != second.exterior.intervals[0].view {
 		t.Fatal("warm show did not reuse the prepared documents")
 	}
-	if first.painter == second.painter || !second.top.intervals[0].due.IsZero() {
+	if first.painter == second.painter || !second.exterior.intervals[0].due.IsZero() {
 		t.Fatal("show inherited earlier painter or deadline")
 	}
 }
@@ -127,7 +127,7 @@ func TestThemeDrawingSourcesFollowLayout(t *testing.T) {
 		defs[string(region)] = &common.ThemeSurface{WoxView: &common.ThemeViewLayers{Background: drawing()}}
 	}
 	app := defs["App"].WoxView
-	app.TopDecoration = &common.ThemeTopDecoration{Height: 8, ThemeViewLayer: *drawing()}
+	app.OuterDecoration = &common.ThemeOuterDecoration{Insets: common.ThemeInsets{Top: 8}, ThemeViewLayer: *drawing()}
 	app.Foreground = drawing()
 	defs["Toolbar"].WoxView.Background.MinFreeWidth = 120
 	if err := defs.Validate(); err != nil {
@@ -138,7 +138,7 @@ func TestThemeDrawingSourcesFollowLayout(t *testing.T) {
 	defer m.stop()
 	m.controls.DensityScale = 1.5
 	s := viewSnapshot{selected: -1}
-	layout := motionLayout{query: true, top: true, width: 400, scale: 1.25}
+	layout := motionLayout{query: true, exterior: true, width: 400, scale: 1.25}
 	check := func(want ...*common.ThemeViewLayer) {
 		t.Helper()
 		got := m.drawingSources(&s, layout)
@@ -147,7 +147,7 @@ func TestThemeDrawingSourcesFollowLayout(t *testing.T) {
 		}
 		for i, def := range want {
 			scale := layout.scale
-			if def == &app.TopDecoration.ThemeViewLayer {
+			if def == &app.OuterDecoration.ThemeViewLayer {
 				scale *= m.controls.DensityScale
 			}
 			if got[i].Decoration != plan.layers[def].steady || got[i].Props.DisplayScale != scale {
@@ -155,7 +155,7 @@ func TestThemeDrawingSourcesFollowLayout(t *testing.T) {
 			}
 		}
 	}
-	top := &app.TopDecoration.ThemeViewLayer
+	top := &app.OuterDecoration.ThemeViewLayer
 	query := defs["QueryBox"].WoxView.Background
 	toolbar := defs["Toolbar"].WoxView.Background
 	check(app.Background, app.Foreground, top, query)
@@ -163,7 +163,7 @@ func TestThemeDrawingSourcesFollowLayout(t *testing.T) {
 	check(app.Background, app.Foreground, top, query, toolbar)
 	layout.width = 100
 	check(app.Background, app.Foreground, top, query)
-	layout.width, layout.top, layout.query = 400, false, false
+	layout.width, layout.exterior, layout.query = 400, false, false
 	s.results = []queryResult{{ID: "example", Preview: queryPreview{PreviewData: "sample"}}}
 	s.selected, s.actionPanel = 0, true
 	check(app.Background, app.Foreground, defs["ResultItemActive"].WoxView.Background, toolbar, defs["Preview"].WoxView.Background, defs["ActionContainer"].WoxView.Background)

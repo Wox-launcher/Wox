@@ -3,6 +3,7 @@ package woxview
 import (
 	"math"
 	"time"
+	"wox/common/animation"
 
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
@@ -31,12 +32,11 @@ func (b *builder) recordLayer(node *Node, t *Timeline, content widget.Widget, re
 // Resolve sparse keyframes once, preserving style defaults, authored turns
 // past 360 degrees and the same border-box pivot as Style.boxTransform.
 func (t *Timeline) layer(child widget.Widget, recorder *ui.LayerRecorder, style Style, theme component.ControlTheme, progress float32) widget.Widget {
-	margin := style.Margin.resolve(theme)
 	a := ui.LayerAnimation{Offset: time.Duration(t.Elapsed) * time.Millisecond, Loop: t.Loop}
 	if !t.Paused {
 		a.Frames = make([]ui.LayerKeyframe, 0, len(t.Keyframes))
 		for _, k := range t.Keyframes {
-			style = k.apply(style)
+			style = applyFrame(k, style)
 			if k.Progress != nil {
 				progress = *k.Progress
 			}
@@ -48,10 +48,18 @@ func (t *Timeline) layer(child widget.Widget, recorder *ui.LayerRecorder, style 
 			if style.Scale != nil {
 				frame.Scale = *style.Scale
 			}
+			if k.Curve == animation.Step && len(a.Frames) > 0 {
+				// Keep the previous value up to the last representable instant.
+				hold := a.Frames[len(a.Frames)-1]
+				hold.At = frame.At - time.Nanosecond
+				hold.Cubic = false
+				a.Frames = append(a.Frames, hold)
+			}
+			frame.ControlY1, frame.ControlY2, frame.Cubic = k.Curve.Controls()
 			a.Frames = append(a.Frames, frame)
 		}
 	}
-	return widget.KeyframeLayer{Recorder: recorder, Animation: a, Child: child, PivotOffset: ui.Point{X: (margin.Left - margin.Right) / 2, Y: (margin.Top - margin.Bottom) / 2}}
+	return widget.KeyframeLayer{Recorder: recorder, Animation: a, Child: child, Origin: style.origin(), PivotOffset: style.pivotOffset(theme)}
 }
 
 // Independent native backdrops can outlive many sweeps of the foreground

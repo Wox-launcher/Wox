@@ -14,6 +14,10 @@ import (
 )
 
 type WidgetCardProps struct {
+	// These optional host paints are applied after provider colors are resolved.
+	Appearance                        func(string, string, ui.Color) ui.Color
+	CoverRadius                       *float32
+	ChartAppearance                   func(string) woxview.ChartAppearance
 	Instance                          widgetmodel.Instance
 	Declaration                       widgetmodel.Declaration
 	Width, Height                     float32
@@ -108,7 +112,7 @@ func (p WidgetCardProps) heading(title string, width float32, icon string, acces
 		if img == nil && defaultIcon != "" && defaultIcon != icon {
 			img = p.Image(defaultIcon, size)
 		}
-		row = append(row, widget.Image{Source: img, Width: size, Height: size, Fit: widget.ImageFitContain})
+		row = append(row, widget.Image{PaintRole: "Icon", Source: img, Width: size, Height: size, Fit: widget.ImageFitContain})
 	}
 	headerHeight := t.Scaled(widgetCardHeaderHeight)
 	if title != "" || accessory != nil {
@@ -168,6 +172,28 @@ func WidgetCardDragOverlay(child widget.Widget, drag widget.DragFeedback, theme 
 	return overlay
 }
 
+func (p WidgetCardProps) paintColor(key string, fallback ui.Color) ui.Color {
+	if p.Appearance == nil {
+		return fallback
+	}
+	return p.Appearance(key, "", fallback)
+}
+
+// Preserve the provider's semantic tone even when the visual color changes.
+func (p WidgetCardProps) changeColor(tone widgetmodel.TextTone, fallback ui.Color) ui.Color {
+	if p.Appearance == nil {
+		return fallback
+	}
+	semantic := "Neutral"
+	switch tone {
+	case widgetmodel.Positive:
+		semantic = "Positive"
+	case widgetmodel.Negative:
+		semantic = "Negative"
+	}
+	return p.Appearance("ChangeColor", semantic, fallback)
+}
+
 // WidgetCard owns typography, spacing and interaction for every declared template.
 func WidgetCard(p WidgetCardProps) widget.Widget {
 	c, w, h, t := p.Instance, p.Width, p.Height, p.Theme
@@ -176,9 +202,15 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 	if cardSelected {
 		background = t.SelectionBackground
 		t.Text, t.TextSecondary = t.SelectionText, p.SelectedSubtitle
+		// Only reapply authored paints when selection replaces the resolved defaults.
+		t.Text = p.paintColor("TextColor", p.paintColor("TitleColor", t.Text))
+		t.TextSecondary = p.paintColor("SubTitleColor", t.TextSecondary)
 		p.Theme = t
 	} else if p.Hovered {
 		background = p.HoverBackground
+	}
+	if cardSelected || p.Hovered {
+		background = p.paintColor("BackgroundColor", background)
 	}
 	pad := t.Scaled(10)
 	verticalPad := t.Scaled(widgetCardVerticalInset)
@@ -290,10 +322,10 @@ func WidgetCard(p WidgetCardProps) widget.Widget {
 				value = s.Timer.Subtitle
 				textWidth := width * .5
 				caption := widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: []widget.Widget{text(title, 15), cardText(value, textWidth, t.Scaled(component.ResultSubtitleFontSize), t.TextSecondary)}}
-				clock := widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: max(1, width-textWidth-t.Scaled(4)), color: t.Text, theme: t, occluded: p.Occluded})
+				clock := widgetClock(c.Id, widgetClockProps{appearance: p.Appearance, format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: max(1, width-textWidth-t.Scaled(4)), color: t.Text, theme: t, occluded: p.Occluded})
 				children = append(children, widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(4), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{widget.Expanded{Child: caption}, clock}}})
 			} else {
-				children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: width, color: t.Text, theme: t, occluded: p.Occluded}))
+				children = append(children, p.heading(title, width, "", nil), widgetClock(c.Id, widgetClockProps{appearance: p.Appearance, format: widgetClockDuration, clock: *s.Timer, size: t.Scaled(20), width: width, color: t.Text, theme: t, occluded: p.Occluded}))
 			}
 		case widgetmodel.List:
 			if len(s.Items) == 0 {
@@ -408,6 +440,7 @@ func widgetTitleAccessory(p WidgetCardProps, spans []widgetmodel.TextSpan, width
 				color = p.Theme.Error
 			}
 		}
+		color = p.changeColor(span.Tone, color)
 		labels = append(labels, label)
 		if len(runs) > 0 {
 			label = "  " + label
@@ -458,6 +491,10 @@ func widgetPageDots(p WidgetCardProps, target float32) widget.Widget {
 		selected := index == p.Pages.Index
 		color := p.Theme.Text
 		color.A = uint8(float32(color.A) * p.Pages.dotOpacity(index))
+		color = p.paintColor("PageDotColor", color)
+		if selected {
+			color = p.paintColor("ActivePageDotColor", color)
+		}
 		// Extend the outer hit areas away from the dots so closely spaced pages remain easy to click.
 		var inset widget.Insets
 		if index == start {
@@ -516,7 +553,7 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width, bodyHeig
 			var metadata []widget.Widget
 			if item.Icon != "" && ip.Image != nil {
 				size := it.Scaled(16)
-				icon := widget.Image{Source: ip.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}
+				icon := widget.Image{PaintRole: "Icon", Source: ip.itemImage(item.Icon, item.IconTint, size), Width: size, Height: size}
 				metadata = append(metadata, widgetHint(ip, key+"-icon", component.TooltipProps{Message: item.IconTooltip, Child: icon}))
 			}
 			title := item.Title
@@ -531,12 +568,17 @@ func widgetListPage(p WidgetCardProps, items []widgetmodel.Item, width, bodyHeig
 			if tiles && !selectedColors {
 				color = woxview.ColorValue(item.SubtitleColor.ForAppearance(it.Dark)).Resolve(it, color)
 			}
+			color = ip.paintColor("TitleColor", color)
+			if tiles {
+				color = ip.paintColor("SubTitleColor", color)
+			}
 			var label widget.Widget = cardText(leading, cellWidth, it.Scaled(12), color)
 			if !tiles && item.SubtitleColor != (widgetmodel.Color{}) && item.Subtitle != "" {
 				subColor := it.Text
 				if !selectedColors {
 					subColor = woxview.ColorValue(item.SubtitleColor.ForAppearance(it.Dark)).Resolve(it, subColor)
 				}
+				subColor = ip.paintColor("SubTitleColor", subColor)
 				label = component.WoxRichText(component.RichTextProps{ID: key + "-" + ip.Instance.Id, Runs: []component.RichTextRun{{Text: leading, Color: it.Text}, {Text: " · " + item.Subtitle, Color: subColor}}, Theme: it, Style: ui.TextStyle{Size: 12}, MaxLines: 1})
 			}
 			metadata = append(metadata, widget.Expanded{Child: label})

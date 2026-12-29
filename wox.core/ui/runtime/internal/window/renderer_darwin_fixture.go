@@ -89,3 +89,16 @@ func (r *darwinOffscreenTarget) renderDamage(d *DisplayList, scale float32, regi
 	}
 	return pixels, nil
 }
+
+// Use the same encoder and font metrics for bitmap and window content.
+func renderBitmap(width, height int, scale float32, list *DisplayList, layout bitmapLayout) ([]byte, error) {
+	pool := C.wox_darwin_autorelease_pool_push()
+	defer C.wox_darwin_autorelease_pool_pop(pool)
+	target, err := newDarwinOffscreenTarget(width, height)
+	if err != nil {
+		return nil, err
+	}
+	defer target.destroy()
+	layout((&platformWindow{native: target.native}).measureText)
+	return target.render(list, scale)
+}

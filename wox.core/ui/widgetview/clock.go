@@ -23,6 +23,7 @@ const (
 )
 
 type widgetClockProps struct {
+	appearance  func(string, string, ui.Color) ui.Color
 	clock       widgetmodel.Clock
 	size, width float32
 	color       ui.Color
@@ -91,6 +92,12 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 	if absolute {
 		label = mediaTime(seconds)
 	}
+	paint := func(key string, fallback ui.Color) ui.Color {
+		if p.appearance == nil {
+			return fallback
+		}
+		return p.appearance(key, "", fallback)
+	}
 	if p.format == widgetClockMedia {
 		if c.DurationMs == 0 {
 			return cardText(mediaTime(seconds), p.width, p.size, p.color)
@@ -104,22 +111,22 @@ func (s *widgetClockState) Build(ctx widget.StateContext, value any) widget.Widg
 			w := available.Width * float32(elapsed) / float32(c.DurationMs)
 			var fill widget.Widget
 			if w > 0 {
-				fill = widget.Container{Width: w, Height: h, Radius: h / 2, Color: t.TextSecondary}
+				fill = widget.Container{Width: w, Height: h, Radius: h / 2, Color: paint("ProgressColor", t.TextSecondary)}
 			}
-			return widget.Container{Width: available.Width, Height: h, Radius: h / 2, Color: t.Border, Child: fill}
+			return widget.Container{Width: available.Width, Height: h, Radius: h / 2, Color: paint("TrackColor", t.Border), Child: fill}
 		}}}
 		return widget.Container{Width: p.width, Child: widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(8), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{timeLabel(seconds), bar, timeLabel(c.DurationMs / 1000)}}}
 	}
 	color := woxview.ColorValue(c.Color.ForAppearance(p.theme.Dark)).Resolve(p.theme, p.color)
 	if c.Countdown && c.DurationMs > 0 {
 		height := p.theme.Scaled(3)
-		track := widget.Container{Width: p.width, Height: height, Color: p.theme.Border, Radius: height / 2}
+		track := widget.Container{Width: p.width, Height: height, Color: paint("TrackColor", p.theme.Border), Radius: height / 2}
 		if elapsed > 0 {
-			track.Child = widget.Container{Width: p.width * float32(min(elapsed, c.DurationMs)) / float32(c.DurationMs), Height: height, Radius: height / 2, Color: color}
+			track.Child = widget.Container{Width: p.width * float32(min(elapsed, c.DurationMs)) / float32(c.DurationMs), Height: height, Radius: height / 2, Color: paint("ProgressColor", color)}
 		}
 		return widget.Flex{Axis: widget.Vertical, Gap: p.theme.Scaled(2), Children: []widget.Widget{cardText(label, p.width, p.size, p.color), track}}
 	}
-	return cardText(label, p.width, p.size, color)
+	return cardText(label, p.width, p.size, paint("ValueColor", color))
 }
 
 // Keep the compact heading and its full tooltip on the same clock tick.

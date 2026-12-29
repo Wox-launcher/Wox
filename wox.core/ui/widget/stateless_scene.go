@@ -26,15 +26,16 @@ func (s *StatelessScene) Paint(list *ui.DisplayList, origin ui.Point) {
 	s.root.drawAt(list, origin, 0, 0, false, false, false, nil)
 }
 
-// Animate applies a sampled transform around the child's center and a group
+// Animate applies a sampled transform around a normalized pivot and a group
 // alpha. Only use it inside the scene passed to Layout.
-func (s *StatelessScene) Animate(child Widget, sample func() (ui.AffineTransform, float32)) Widget {
-	return sceneAnimation{s, child, sample}
+func (s *StatelessScene) Animate(child Widget, origin ui.Point, sample func() (ui.AffineTransform, float32)) Widget {
+	return sceneAnimation{s, child, origin, sample}
 }
 
 type sceneAnimation struct {
 	scene  *StatelessScene
 	child  Widget
+	origin ui.Point
 	sample func() (ui.AffineTransform, float32)
 }
 
@@ -42,7 +43,7 @@ type sceneAnimation struct {
 func (a sceneAnimation) layout(ctx context, available constraints) *node {
 	child := available.constrainNode(a.child.layout(ctx, available))
 	result := &node{bounds: ui.Rect{Width: child.bounds.Width, Height: child.bounds.Height}, children: []*node{child}}
-	x, y := child.bounds.Width/2, child.bounds.Height/2
+	x, y := child.bounds.Width*a.origin.X, child.bounds.Height*a.origin.Y
 	var transform ui.AffineTransform
 	var alpha float32
 	result.opacity = &alpha

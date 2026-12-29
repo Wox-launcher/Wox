@@ -46,6 +46,41 @@ func (s *PaintSnapshot) Bounds() Rect {
 	return s.bounds
 }
 
+// InkBounds conservatively encloses the recorded marks in snapshot coordinates.
+// Include stroke widths and rotated images. Structural commands (such as the
+// full-canvas clip around an animated dot) do not paint pixels themselves.
+func (s *PaintSnapshot) InkBounds() Rect {
+	if s == nil {
+		return Rect{}
+	}
+	return s.normalize.Bounds(inkBounds(s.commands, s.bounds))
+}
+
+// RecordedInk reports the pre-clip extent of a balanced subtree in local units.
+func (d *DisplayList) RecordedInk(start int, fallback Rect) Rect {
+	inverse, ok := d.paintTransform().Inverse()
+	if !ok || start < 0 || start > len(d.commands) {
+		return fallback
+	}
+	return inverse.Bounds(inkBounds(d.commands[start:], d.paintTransform().Bounds(fallback)))
+}
+
+func inkBounds(commands []displayCommand, fallback Rect) Rect {
+	var bounds Rect
+	for j := range commands {
+		cmd := &commands[j]
+		switch cmd.kind {
+		case displayCommandSetClipRect, displayCommandClearClip, displayCommandBeginOpacity, displayCommandEndOpacity, displayCommandBeginEdgeFade, displayCommandEndEdgeFade:
+			continue
+		case displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandFillPolygon, displayCommandFillConvexPolygon, displayCommandDrawImage:
+			bounds = unionRects(bounds, cmd.paintBounds())
+		default:
+			return fallback
+		}
+	}
+	return bounds
+}
+
 // RetainedBytes is a conservative storage estimate for caller-owned budgets.
 // Repeated image references within one snapshot count once.
 func (s *PaintSnapshot) RetainedBytes() int {
@@ -155,6 +190,17 @@ func (d *DisplayList) DrawSnapshot(snapshot *PaintSnapshot) {
 // DrawSnapshots composites ordered fragments under their shared captured groups
 // once. Group identity distinguishes separate siblings with identical opacity.
 func (d *DisplayList) DrawSnapshots(snapshots []*PaintSnapshot) {
+	d.drawSnapshots(snapshots, false)
+}
+
+// DrawSnapshotViewport replays one part of a shared scene. Avoid submitting
+// unrelated paths and uploading their images into every viewport's renderer.
+// Clips, groups and backdrop operations must remain balanced even offscreen.
+func (d *DisplayList) DrawSnapshotViewport(snapshot *PaintSnapshot) {
+	d.drawSnapshots([]*PaintSnapshot{snapshot}, true)
+}
+
+func (d *DisplayList) drawSnapshots(snapshots []*PaintSnapshot, cull bool) {
 	if len(d.snapshotScopes) == 0 {
 		return
 	}
@@ -222,6 +268,14 @@ func (d *DisplayList) DrawSnapshots(snapshots []*PaintSnapshot) {
 				clip(&displayClip{rect: command.rect, points: command.points}, transform, parent)
 			case displayCommandClearClip:
 				clip(nil, transform, parent)
+			case displayCommandDrawImage, displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandFillPolygon, displayCommandFillConvexPolygon:
+				if cull && parent != nil {
+					bounds := transform.Bounds(command.paintBounds())
+					if visible := intersectRects(bounds, parent.rect); visible.Width <= 0 || visible.Height <= 0 {
+						continue
+					}
+				}
+				d.replaySnapshotCommand(command, transform)
 			default:
 				d.replaySnapshotCommand(command, transform)
 			}

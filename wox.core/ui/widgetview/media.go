@@ -15,7 +15,7 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	var corner *widget.Image
 	if m.AppIcon != "" && p.Image != nil {
 		n := t.Scaled(14)
-		corner = &widget.Image{Source: p.Image(m.AppIcon, n), Width: n, Height: n, Fit: widget.ImageFitContain}
+		corner = &widget.Image{PaintRole: "Icon", Source: p.Image(m.AppIcon, n), Width: n, Height: n, Fit: widget.ImageFitContain}
 	}
 	fullWidth := width
 	if corner != nil {
@@ -38,13 +38,17 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	var artwork widget.Widget
 	if m.Cover != "" && p.Image != nil {
 		if img := p.Image(m.Cover, coverSize); img != nil {
-			artwork = widget.Image{Source: img, Width: coverSize, Height: coverSize, Radius: t.Scaled(6), Fit: widget.ImageFitCover}
+			radius := t.Scaled(6)
+			if p.CoverRadius != nil {
+				radius = *p.CoverRadius
+			}
+			artwork = widget.Image{Source: img, Width: coverSize, Height: coverSize, Radius: radius, Fit: widget.ImageFitCover}
 		}
 	}
 	if artwork == nil {
 		var glyph widget.Widget = component.IconGlyph(icons.ControlMusicNote, coverSize/2, t.TextSecondary)
 		if p.Declaration.Icon != "" && p.Image != nil {
-			glyph = widget.Image{Source: p.Image(p.Declaration.Icon, coverSize/2), Width: coverSize / 2, Height: coverSize / 2, Fit: widget.ImageFitContain}
+			glyph = widget.Image{PaintRole: "Icon", Source: p.Image(p.Declaration.Icon, coverSize/2), Width: coverSize / 2, Height: coverSize / 2, Fit: widget.ImageFitContain}
 		}
 		artwork = widget.Container{Width: coverSize, Height: coverSize, Radius: t.Scaled(8), Color: t.InputBackground, Child: widget.Align{Width: coverSize, Height: coverSize, Horizontal: .5, Vertical: .5, Child: glyph}}
 	}
@@ -59,6 +63,8 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 				fg, bg = t.Background, t.Text
 				fg.A = 255
 			}
+			fg = p.paintColor("ButtonColor", fg)
+			bg = p.paintColor("ButtonBackgroundColor", bg)
 			icon := WidgetActionIcon(m, id)
 			glyph := component.IconGlyph(icon, t.Scaled(14), fg)
 			if p.Preview {
@@ -76,6 +82,7 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 				button.HoverBackground = t.Text
 				button.HoverBackground.A = uint8(float32(t.Text.A) * 0.28)
 			}
+			button.HoverBackground = p.paintColor("ButtonHoverBackgroundColor", button.HoverBackground)
 			buttons = append(buttons, component.WoxIconButton(button))
 		}
 	}
@@ -106,7 +113,7 @@ func widgetMedia(p WidgetCardProps, label string, width, height float32) widget.
 	}
 	rows := []widget.Widget{widget.Flex{Axis: widget.Horizontal, Gap: trackGap, CrossAxisAlignment: widget.CrossAxisCenter, Children: track}}
 	if m.Position != (widgetmodel.Clock{}) {
-		rows = append(rows, widgetClock(p.Instance.Id, widgetClockProps{clock: m.Position, format: widgetClockMedia, theme: t, width: width, size: t.Scaled(10), color: t.TextSecondary, occluded: p.Occluded}))
+		rows = append(rows, widgetClock(p.Instance.Id, widgetClockProps{appearance: p.Appearance, clock: m.Position, format: widgetClockMedia, theme: t, width: width, size: t.Scaled(10), color: t.TextSecondary, occluded: p.Occluded}))
 	}
 	body := widget.Align{Width: width, Height: height, Vertical: .5, Child: widget.Flex{Axis: widget.Vertical, Gap: gap, Children: rows}}
 	if corner != nil {

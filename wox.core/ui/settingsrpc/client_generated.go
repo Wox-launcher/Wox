@@ -475,10 +475,6 @@ func (c *Client) SavePluginQueryHotkey(ctx context.Context, a1 contract.PluginQu
 	err = c.call(ctx, "SavePluginQueryHotkey", []any{a1}, []any{&v0})
 	return
 }
-func (c *Client) SaveTheme(ctx context.Context, a1 string, a2 string, a3 common.Theme, a4 bool) (v0 common.Theme, err error) {
-	err = c.call(ctx, "SaveTheme", []any{a1, a2, a3, a4}, []any{&v0})
-	return
-}
 func (c *Client) SetDefaultChatModel(ctx context.Context, a1 string, a2 common.Model) (err error) {
 	err = c.call(ctx, "SetDefaultChatModel", []any{a1, a2}, []any{})
 	return
@@ -517,10 +513,6 @@ func (c *Client) StopHotkeyRecording(ctx context.Context, a1 string) (err error)
 }
 func (c *Client) SubmitHotkeyRecordingCandidate(ctx context.Context, a1 string, a2 string) (err error) {
 	err = c.call(ctx, "SubmitHotkeyRecordingCandidate", []any{a1, a2}, []any{})
-	return
-}
-func (c *Client) SuggestThemeEdits(ctx context.Context, a1 string, a2 common.Model, a3 []common.Conversation, a4 common.ChatStreamFunc) (v0 string, err error) {
-	err = c.call(ctx, "SuggestThemeEdits", []any{a1, a2, a3, a4}, []any{&v0})
 	return
 }
 func (c *Client) SyncCloud(ctx context.Context, a1 string) (err error) {

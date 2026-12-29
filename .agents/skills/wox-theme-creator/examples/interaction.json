@@ -1,0 +1,15 @@
+[
+  {"at": 0, "action": "Show"},
+  {"at": 900, "action": "Compose", "text": "sh"},
+  {"at": 1150, "action": "Query", "text": "书"},
+  {"at": 1750, "action": "Select", "index": 1},
+  {"at": 1900, "action": "Select", "index": 3},
+  {"at": 2050, "action": "Select", "index": 2},
+  {"at": 2600, "action": "OpenActions"},
+  {"at": 3100, "action": "CloseActions"},
+  {"at": 3400, "action": "OpenPreview"},
+  {"at": 3900, "action": "ClosePreview"},
+  {"at": 4100, "action": "Clear"},
+  {"at": 4200, "action": "Query", "text": "A long synthetic query for checking the available space"},
+  {"at": 4700, "action": "Clear"}
+]

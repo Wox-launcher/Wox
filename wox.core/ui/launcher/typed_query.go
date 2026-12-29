@@ -359,7 +359,7 @@ func fromCoreQueryResult(result plugin.QueryResultUI) queryResult {
 
 func fromCoreQueryResultWithCache(result plugin.QueryResultUI, formCache *formDefinitionCache) queryResult {
 	return queryResult{
-		QueryID:           result.QueryId,
+		QueryID: result.QueryId, SourcePluginID: result.SourcePluginID,
 		ID:                result.Id,
 		Title:             result.Title,
 		SubTitle:          result.SubTitle,

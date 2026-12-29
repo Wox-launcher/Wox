@@ -115,6 +115,9 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			ip = p.itemProps(m.Id)
 		}
 		it := ip.Theme
+		it.Text = ip.paintColor("ValueColor", it.Text)
+		it.TextSecondary = ip.paintColor("LabelColor", it.TextSecondary)
+		ip.Theme = it
 		availHeight := page.height
 		if multiActionable {
 			availHeight = max(1, page.height-2*it.Scaled(2))
@@ -127,7 +130,7 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 			if m.Fraction != nil {
 				ordinal := len(rings.Children)
 				color := woxview.ColorValue(colors[ordinal%len(colors)]).Resolve(it, it.Text)
-				color = woxview.ColorValue(m.Color.ForAppearance(it.Dark)).Resolve(it, color)
+				color = ip.paintColor("ProgressColor", woxview.ColorValue(m.Color.ForAppearance(it.Dark)).Resolve(it, color))
 				d := diameter * (1 - .21*float32(ordinal))
 				ring := component.WoxProgressIndicator(d, int(min(1, max(0, *m.Fraction))*100+.5), false, color)
 				if hover >= 0 && hover != i {
@@ -147,7 +150,7 @@ func (page metricPage) build(hover int, onHover func(int, bool)) widget.Widget {
 				size = it.Scaled(20)
 			} else if m.Icon != "" && ip.Image != nil {
 				n := it.Scaled(16)
-				line = append(line, widget.Image{Source: ip.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain})
+				line = append(line, widget.Image{PaintRole: "Icon", Source: ip.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain})
 			}
 			// A compact metric has 38 logical units beneath its heading. Use
 			// explicit single-line boxes so native font leading cannot push its label out.
@@ -189,7 +192,8 @@ func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value stri
 	if style == "" && p.Instance.Snapshot != nil {
 		style = p.Instance.Snapshot.GaugeStyle
 	}
-	color := woxview.ColorValue(m.Color.ForAppearance(t.Dark)).Resolve(t, t.Text)
+	color := p.paintColor("ProgressColor", woxview.ColorValue(m.Color.ForAppearance(t.Dark)).Resolve(t, t.Text))
+	t.Border = p.paintColor("TrackColor", t.Border)
 	fraction := float64(0)
 	if m.Fraction != nil {
 		fraction = min(1, max(0, *m.Fraction))
@@ -223,7 +227,7 @@ func (page metricPage) gauge(p WidgetCardProps, m widgetmodel.Metric, value stri
 		ring := component.WoxProgressIndicator(d, int(fraction*100+.5), false, color)
 		if m.Icon != "" && p.Image != nil {
 			n := d / 2
-			ring = widget.Stack{Width: d, Height: d, Children: []widget.StackChild{{Child: ring}, {Child: widget.Align{Width: d, Height: d, Horizontal: .5, Vertical: .5, Child: widget.Image{Source: p.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain}}}}}
+			ring = widget.Stack{Width: d, Height: d, Children: []widget.StackChild{{Child: ring}, {Child: widget.Align{Width: d, Height: d, Horizontal: .5, Vertical: .5, Child: widget.Image{PaintRole: "Icon", Source: p.itemImage(m.Icon, m.IconTint, n), Width: n, Height: n, Fit: widget.ImageFitContain}}}}}
 			if value != "" || m.Subtitle != "" {
 				label, tip = m.Subtitle, m.Label
 			}

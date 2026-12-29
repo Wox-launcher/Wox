@@ -7,9 +7,11 @@ import (
 	"time"
 )
 
-// LayerKeyframe describes a point in a linear animation. Translations are
+// LayerKeyframe describes an incoming animation segment. Translations are
 // logical units relative to the untransformed pivot, rotation is in radians.
 type LayerKeyframe struct {
+	Cubic                                    bool
+	ControlY1, ControlY2                     float32
 	At                                       time.Duration
 	X, Y, Rotation, Scale, Opacity, Progress float32
 }
@@ -297,10 +299,19 @@ func (a LayerAnimation) valid() bool {
 		return false
 	}
 	for i, k := range a.Frames {
+		// Let the bounded software sampler clamp overshoot if a native
+		// curve could invert scale or extrapolate a path outside its atlas.
+		if i > 0 && k.Cubic && k.ControlY1 > 1 {
+			prev := a.Frames[i-1]
+			peak := func(a, b float32) float32 { return a + (b-a)*k.ControlY1 }
+			if peak(prev.Scale, k.Scale) < 0 || peak(prev.Progress, k.Progress) < 0 || peak(prev.Progress, k.Progress) > 1 || peak(prev.Opacity, k.Opacity) < 0 || peak(prev.Opacity, k.Opacity) > 1 {
+				return false
+			}
+		}
 		if i > 0 && k.At <= a.Frames[i-1].At || k.Opacity < 0 || k.Opacity > 1 || k.Scale < 0 || k.Progress < 0 || k.Progress > 1 {
 			return false
 		}
-		if !finiteLayerValues(k.X, k.Y, k.Scale, k.Rotation, k.Opacity, k.Progress) {
+		if !finiteLayerValues(k.ControlY1, k.ControlY2, k.X, k.Y, k.Scale, k.Rotation, k.Opacity, k.Progress) {
 			return false
 		}
 	}

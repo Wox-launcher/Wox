@@ -28,13 +28,16 @@ func parseThemeMotionExample(t testing.TB, data []byte) common.Theme {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if theme.SchemaVersion != 3 || theme.V3 == nil {
+		t.Fatalf("drawing fixture %s must use schema 3", theme.ThemeName)
+	}
 	if theme.MinWoxVersion != themeMotionMinVersion {
 		t.Fatalf("%s declares MinWoxVersion %q, want %s", theme.ThemeName, theme.MinWoxVersion, themeMotionMinVersion)
 	}
 	return theme
 }
 
-// Exercise the rain test fixture, including sparse v2 color inheritance.
+// Exercise the rain test fixture, including sparse v3 color inheritance.
 func rainMotion(t testing.TB, reduced bool) *themeMotion {
 	t.Helper()
 	data, err := os.ReadFile("testdata/rain.json")
@@ -63,8 +66,8 @@ func TestRainStatePlayback(t *testing.T) {
 	m := rainMotion(t, false)
 	now := time.Unix(100, 0)
 	m.update(now, "", "", "one", m.controls, false)
-	if len(m.layers) != 8 || m.top == nil || m.top.event == nil {
-		t.Fatalf("layers %d, top %v", len(m.layers), m.top)
+	if len(m.layers) != 8 || m.exterior == nil || m.exterior.event == nil {
+		t.Fatalf("layers %d, top %v", len(m.layers), m.exterior)
 	}
 	var near, far, ripple *motionLayer
 	for _, l := range m.layers {
@@ -73,7 +76,7 @@ func TestRainStatePlayback(t *testing.T) {
 			ripple = l
 		case l.region == "App" && l.def.States != nil:
 			near = l
-		case l.region == "App" && l != m.top:
+		case l.region == "App" && l != m.exterior:
 			far = l
 		}
 	}
@@ -90,8 +93,8 @@ func TestRainStatePlayback(t *testing.T) {
 	}
 	paint(near, 0)
 	paint(ripple, 0)
-	paint(m.top, 50)
-	if m.top.triggerElapsed != 0 {
+	paint(m.exterior, 50)
+	if m.exterior.triggerElapsed != 0 {
 		t.Fatal("lost deferred first frame")
 	}
 	m.update(now.Add(100*time.Millisecond), "", "n", "one", m.controls, false)
@@ -115,8 +118,8 @@ func TestRainStatePlayback(t *testing.T) {
 	if near.elapsed != paused || ripple.event == nil {
 		t.Fatalf("lost phase or ripple %v %v", near.elapsed, paused)
 	}
-	paint(m.top, 530)
-	if m.top.event != nil {
+	paint(m.exterior, 530)
+	if m.exterior.event != nil {
 		t.Fatal("water drop did not end")
 	}
 	m.update(now.Add(540*time.Millisecond), "x", "", "one", m.controls, false)
@@ -179,7 +182,7 @@ func TestThemeForegroundCoversInsetsBelowPanels(t *testing.T) {
 
 func TestThemeViewSharedSpriteAsset(t *testing.T) {
 	const ref = `{"imageType":"asset","imageData":"assets/drop.png"}`
-	doc := `{"SchemaVersion":2,"ThemeId":"rain-test","ThemeName":"Rain","BaseBackgroundColor":"#000000","BaseAccentColor":"#FFFFFF","BaseTextColor":"#FFFFFF","Surfaces":{"App":{"WoxView":{"Foreground":{"View":{"version":1,"root":{"type":"sprite","props":{"source":` + ref + `,"columns":2,"rows":1,"clips":[{"name":"pulse","frames":[0,1],"fps":5,"loop":true}],"clip":"pulse"}}}}}}}}`
+	doc := `{"SchemaVersion":3,"ThemeId":"rain-test","ThemeName":"Rain","Base":{"BackgroundColor":"#000000","AccentColor":"#FFFFFF","TextColor":"#FFFFFF"},"Surfaces":{"App":{"WoxView":{"Foreground":{"View":{"version":1,"root":{"type":"sprite","props":{"source":` + ref + `,"columns":2,"rows":1,"clips":[{"name":"pulse","frames":[0,1],"fps":5,"loop":true}],"clip":"pulse"}}}}}}}}`
 	theme, err := common.ParseThemeDocument([]byte(doc), themeMotionMinVersion)
 	if err != nil {
 		t.Fatal(err)
@@ -299,32 +302,18 @@ func TestRainPreviewLifecycle(t *testing.T) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		t.Fatal(err)
 	}
-	_, values := themeEditorForm(raw)
-	values["BaseBackgroundColor"] = "#0F2444"
-	draft, err := themeEditorDraftTheme(raw, values)
+	raw["Base"].(map[string]any)["BackgroundColor"] = "#0F2444"
+	encoded, err := json.Marshal(raw)
 	if err != nil {
+		t.Fatal(err)
+	}
+	var draft themeData
+	if err := json.Unmarshal(encoded, &draft); err != nil {
 		t.Fatal(err)
 	}
 	theme := paletteForTheme(draft).componentTheme()
 	if theme.Background.R != 15 || !theme.Surfaces.UsesWoxView() {
 		t.Fatalf("draft background %v", theme.Background)
-	}
-	// Keep keyframe arrays isolated while editing or cancelling a nested draft.
-	frames := func(v map[string]any) []any {
-		var x any = v
-		for _, k := range []string{"Surfaces", "App", "WoxView", "TopDecoration", "Triggers", "OnShow", "root", "props", "timeline", "keyframes"} {
-			x = x.(map[string]any)[k]
-		}
-		return x.([]any)
-	}
-	saved := mergeThemeEditorDraft(raw, values)
-	frames(saved)[0].(map[string]any)["opacity"] = float64(1)
-	if frames(raw)[0].(map[string]any)["opacity"] != float64(0) {
-		t.Fatal("editing a keyframe changed the original")
-	}
-	encoded, err := json.Marshal(saved)
-	if err != nil {
-		t.Fatal(err)
 	}
 	parseThemeMotionExample(t, encoded)
 	host := widget.NewHost(func(frame ui.FrameInfo) widget.Widget {
@@ -393,8 +382,8 @@ func TestRainTopPixels(t *testing.T) {
 	render := func(ms int, height int) *image.RGBA {
 		list := &ui.DisplayList{RasterScale: 1}
 		list.PushClipRect(ui.Rect{Width: 180, Height: float32(height)})
-		list.PushTransform(ui.TranslationTransform(0, float32(height)-m.height))
-		m.top.paintAt(start.Add(time.Duration(ms)*time.Millisecond), list, ui.Rect{Width: 180, Height: m.height}, 0)
+		list.PushTransform(ui.TranslationTransform(0, float32(height)-float32(m.outer.Insets.Top)))
+		m.exterior.paintAt(start.Add(time.Duration(ms)*time.Millisecond), list, ui.Rect{Width: 180, Height: float32(m.outer.Insets.Top)}, 0)
 		list.PopTransform()
 		list.PopClipRect()
 		renderer, _ := ui.NewSoftwareRenderer(180, height)
@@ -420,7 +409,7 @@ func TestThemeMotionFrameDeadlines(t *testing.T) {
 	start := time.Now().Add(time.Minute)
 	var field *motionLayer
 	for _, l := range m.layers {
-		if l.region == "App" && l != m.top && l.def.States == nil {
+		if l.region == "App" && l != m.exterior && l.def.States == nil {
 			field = l
 		}
 	}
@@ -462,13 +451,13 @@ func TestRainUnmountAndReplay(t *testing.T) {
 	m.accessory.invalidate = m.main.invalidate
 	m.update(now, "query", "", "selected", m.controls, true)
 	for _, l := range m.layers {
-		if l != m.top {
-			l.event = m.top.show
+		if l != m.exterior {
+			l.event = m.exterior.show
 		}
 	}
 	m.finishOpening()
 	for _, l := range m.layers {
-		if (l == m.top) != (l.event != nil) {
+		if (l == m.exterior) != (l.event != nil) {
 			t.Fatal("stale OnShow mounted after opening")
 		}
 	}
@@ -508,7 +497,7 @@ func BenchmarkRainScene(b *testing.B) {
 			render := func(i int) {
 				list.Clear(ui.Color{R: 16, G: 33, B: 48, A: 255})
 				for _, layer := range m.layers {
-					if layer.region == "App" && layer != m.top {
+					if layer.region == "App" && layer != m.exterior {
 						layer.paintAt(start.Add(time.Duration(i)*themeFrameInterval), list, bounds, 20)
 					}
 				}
@@ -555,7 +544,7 @@ func TestSpriteRenewalLifetime(t *testing.T) {
 	m.main.invalidate = func(ui.Rect) { t.Error("stale renewal") }
 	var planes []*motionLayer
 	for _, l := range m.layers {
-		if l.region == "App" && l != m.top {
+		if l.region == "App" && l != m.exterior {
 			l.translated = true
 			planes = append(planes, l)
 		}
@@ -677,7 +666,7 @@ func TestThemeMotionCoalescesStaggeredLayers(t *testing.T) {
 	m.update(start, "", "", "row", m.controls, false)
 	var layers []*motionLayer
 	for _, l := range m.layers {
-		if l.region == "App" && l != m.top && l.steady != nil {
+		if l.region == "App" && l != m.exterior && l.steady != nil {
 			layers = append(layers, l)
 		}
 	}
@@ -728,7 +717,7 @@ func TestThemeTopPauseBetweenPresentations(t *testing.T) {
 		l := &motionLayer{owner: m, active: true, start: start, opacity: 1, def: &common.ThemeViewLayer{States: &common.ThemeViewStates{Searching: &common.ThemeViewState{Paused: true}}}}
 		l.composed, l.translated = tc.composed, tc.translated
 		if !tc.composed && !tc.translated {
-			m.top = l
+			m.exterior = l
 		}
 		l.transition(start.Add(tc.running))
 		if !l.paused || l.elapsed != tc.running {
@@ -941,8 +930,8 @@ func TestThemeMotionIgnoresIdentity(t *testing.T) {
 func renderThemeLayer(t *testing.T, layer *motionLayer, now time.Time) []byte {
 	t.Helper()
 	r := ui.Rect{Width: 680, Height: 64}
-	if layer == layer.owner.top {
-		r.Height = layer.owner.height
+	if layer == layer.owner.exterior {
+		r.Height = float32(layer.owner.outer.Insets.Top)
 	} else if layer.region == common.ThemeRegionApp {
 		r.Height = 240
 	}

@@ -2,15 +2,10 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"wox/ai"
 	"wox/i18n"
 	"wox/network"
-	"wox/plugin"
-	"wox/resource"
 
 	"wox/common"
 	"wox/setting"
@@ -157,55 +152,6 @@ func (s *CoreServices) OperateTheme(ctx context.Context, sessionID string, theme
 	default:
 		return fmt.Errorf("unsupported theme operation %q", operation)
 	}
-}
-
-// SaveTheme validates and installs one user-edited theme draft.
-func (s *CoreServices) SaveTheme(ctx context.Context, sessionID string, name string, theme common.Theme, overwrite bool) (common.Theme, error) {
-	ctx = uiServiceContext(ctx, sessionID)
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return common.Theme{}, fmt.Errorf("theme name is empty")
-	}
-	if theme.AppBackgroundColor == "" {
-		return common.Theme{}, fmt.Errorf("theme data is empty")
-	}
-	if len(theme.AssetFiles) == 0 {
-		theme.AssetFiles = GetUIManager().ThemeWithAssets(ctx, GetUIManager().GetThemeById(theme.ThemeId)).AssetFiles
-	}
-	if overwrite {
-		if strings.TrimSpace(theme.ThemeId) == "" {
-			return common.Theme{}, fmt.Errorf("theme id is empty")
-		}
-		if GetUIManager().IsSystemTheme(theme.ThemeId) {
-			return common.Theme{}, fmt.Errorf("can't overwrite system theme")
-		}
-	} else {
-		theme.ThemeId = uuid.NewString()
-	}
-	theme.ThemeName = name
-	if strings.TrimSpace(theme.ThemeAuthor) == "" {
-		theme.ThemeAuthor = "Wox Launcher"
-	}
-	if strings.TrimSpace(theme.ThemeUrl) == "" {
-		theme.ThemeUrl = "https://github.com/Wox-launcher/Wox"
-	}
-	if strings.TrimSpace(theme.Version) == "" {
-		theme.Version = "1.0.0"
-	}
-	theme.IsSystem = false
-	theme.IsInstalled = true
-	theme.IsAutoAppearance = false
-	theme.DarkThemeId = ""
-	theme.LightThemeId = ""
-	if !theme.HasAuthoredStyles() {
-		theme.Windows = nil
-		theme.MacOS = nil
-		theme.Linux = nil
-	}
-	if err := GetStoreManager().Install(ctx, theme); err != nil {
-		return common.Theme{}, fmt.Errorf("save theme: %w", err)
-	}
-	return theme, nil
 }
 
 // InstallMigratedTheme saves a theme mapped from another launcher and selects it.
@@ -356,64 +302,4 @@ func replaceRemovedAutoEndpoints(removedID, lightID, darkID string) (string, str
 		changed = true
 	}
 	return lightID, darkID, changed
-}
-
-// SuggestThemeEdits runs a text-only request through the configured AI provider without persisting themes.
-func (s *CoreServices) SuggestThemeEdits(ctx context.Context, sessionID string, model common.Model, conversations []common.Conversation, onProgress common.ChatStreamFunc) (string, error) {
-	ctx = uiServiceContext(ctx, sessionID)
-	provider, err := plugin.GetPluginManager().GetAIProvider(ctx, model.Provider, model.ProviderAlias)
-	if err != nil {
-		return "", err
-	}
-	// Load the shipped skill directly: the draft editor has no filesystem tools and must not depend on skill discovery or user configuration.
-	skill, err := resource.AIFS.ReadFile("ai/skills/wox-theme-creator/SKILL.md")
-	if err != nil {
-		return "", fmt.Errorf("load theme creator skill: %w", err)
-	}
-	messages := []common.Conversation{{Role: common.ConversationRoleSystem, Text: string(skill) + "\nYou are embedded in the theme editor. Apply this skill's design guidance to the supplied editable properties. Repository inspection, file creation and publishing are unavailable. The following editor instructions define the JSON patch output format."}}
-	messages = append(messages, conversations...)
-	stream, err := provider.ChatStream(ctx, model, messages, common.EmptyChatOptions)
-	if err != nil {
-		return "", err
-	}
-	return readThemeSuggestion(ctx, stream, onProgress)
-}
-
-// readThemeSuggestion follows the same no-content sentinel contract as AI Chat.
-func readThemeSuggestion(ctx context.Context, stream ai.ChatStream, onProgress common.ChatStreamFunc) (string, error) {
-	result := ""
-	for {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		chunk, err := stream.Receive(ctx)
-		if errors.Is(err, ai.ChatStreamNoContentErr) {
-			continue
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return "", err
-		}
-		if chunk.Data != "" {
-			result = chunk.Data
-		}
-		if len(result) > 128*1024 || len(chunk.Reasoning) > 128*1024 {
-			return "", fmt.Errorf("theme response exceeds size limit")
-		}
-		if chunk.Status == common.ChatStreamStatusError {
-			return "", fmt.Errorf("%s", chunk.Data)
-		}
-		if onProgress != nil {
-			onProgress(chunk)
-		}
-		if chunk.Status == common.ChatStreamStatusFinished || chunk.Status == common.ChatStreamStatusStreamed {
-			break
-		}
-	}
-	if strings.TrimSpace(result) == "" {
-		return "", fmt.Errorf("empty theme response")
-	}
-	return result, nil
 }

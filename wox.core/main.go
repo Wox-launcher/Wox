@@ -547,6 +547,15 @@ func run() {
 			}
 		})
 	})
+	developerapi.Default.SetThemePreviewer(golauncher.RenderThemePreview)
+	developerapi.Default.SetThemeInstaller(func(ctx context.Context, theme common.Theme, apply bool) error {
+		if apply {
+			// The API session is headless. Only an explicit apply operation
+			// targets the primary launcher, including same-ID theme updates.
+			return ui.GetStoreManager().Install(util.WithCoreSessionContext(ctx), theme)
+		}
+		return ui.GetStoreManager().PersistInstalled(ctx, theme)
+	})
 	if err := developerapi.Default.Start(ctx); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("start developer API: %v", err))
 	}

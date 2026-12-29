@@ -94,16 +94,11 @@ func widgetSeries(p WidgetCardProps, series *widgetmodel.LineSeries, width, heig
 				return
 			}
 			pts := woxview.DecimateMonotonicLinePoints(run, b.Width)
-			for j := 1; j < len(pts); j++ {
-				start, end := pts[j-1], pts[j]
-				dx, dy := end.X-start.X, end.Y-start.Y
-				length := float32(math.Hypot(float64(dx), float64(dy)))
-				if length == 0 {
-					continue
-				}
-				nx, ny := -dy/length*radius, dx/length*radius
-				dl.FillConvexPolygon([]ui.Point{{X: start.X + nx, Y: start.Y + ny}, {X: end.X + nx, Y: end.Y + ny}, {X: end.X - nx, Y: end.Y - ny}, {X: start.X - nx, Y: start.Y - ny}}, color)
+			var style woxview.ChartAppearance
+			if p.ChartAppearance != nil {
+				style = p.ChartAppearance(string(s.Color.ForAppearance(p.Theme.Dark)))
 			}
+			woxview.PaintChartStroke(dl, pts, radius*2, color, style)
 			run = run[:0]
 		}
 		for i := 1; i < len(points); i++ {
@@ -228,7 +223,7 @@ func (s *widgetChartPageState) Build(ctx widget.StateContext, value any) widget.
 			}
 			var body widget.Widget = widget.Container{Width: cellW, Height: cellH}
 			if ch.Series != nil {
-				body = widgetSeries(ip, ch.Series, cellW, cellH)
+				body = widget.PaintScope{Role: "Chart", Child: widgetSeries(ip, ch.Series, cellW, cellH)}
 			} else if ip.Chart != nil {
 				var onHover func(*woxview.ChartHover)
 				if !p.Preview {

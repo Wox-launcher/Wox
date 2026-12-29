@@ -39,14 +39,14 @@ func BenchmarkMoonwakeHarbor(b *testing.B) {
 	defer m.stop()
 	now := time.Unix(100, 0)
 	m.update(now, "harbor", "", "", palette.Controls, false)
-	bounds := ui.Rect{Width: 900, Height: m.height}
-	m.top.paintAt(now, &ui.DisplayList{RasterScale: 2}, bounds, 0)
+	bounds := ui.Rect{Width: 900, Height: float32(m.outer.Insets.Top)}
+	m.exterior.paintAt(now, &ui.DisplayList{RasterScale: 2}, bounds, 0)
 	// Keep randomized ambient events outside the measured sequence.
-	m.top.intervals = nil
+	m.exterior.intervals = nil
 	b.ReportAllocs()
 	for b.Loop() {
 		now = now.Add(themeFrameInterval)
-		m.top.paintAt(now, &ui.DisplayList{RasterScale: 2}, bounds, 0)
+		m.exterior.paintAt(now, &ui.DisplayList{RasterScale: 2}, bounds, 0)
 	}
 }
 
@@ -56,7 +56,7 @@ func TestMoonwakePlayback(t *testing.T) {
 	palette := moonwakePalette(t)
 	m := newThemeMotion(palette.Surfaces, true, false, nil)
 	defer m.stop()
-	top := m.top
+	top := m.exterior
 	if top == nil || top.steady == nil || top.clear != nil || top.show != nil || len(top.intervals) != 2 {
 		t.Fatal("expected two ambient events over the persistent harbor")
 	}
@@ -64,7 +64,7 @@ func TestMoonwakePlayback(t *testing.T) {
 	draw := func(now time.Time, text string, width float32) int {
 		m.update(now, text, "", "", palette.Controls, false)
 		list := &ui.DisplayList{RasterScale: 2}
-		top.paintAt(now, list, ui.Rect{Width: width, Height: m.height}, 0)
+		top.paintAt(now, list, ui.Rect{Width: width, Height: float32(m.outer.Insets.Top)}, 0)
 		return list.ImageDrawCount()
 	}
 	steady := draw(start, "", 800)
@@ -124,8 +124,8 @@ func TestMoonwakeHarborOpacity(t *testing.T) {
 		m.update(now, text, "", "", palette.Controls, false)
 		now = now.Add(time.Second)
 		list := &ui.DisplayList{RasterScale: 1}
-		m.top.paintAt(now, list, ui.Rect{Width: width, Height: m.height}, 0)
-		renderer, err := ui.NewSoftwareRenderer(width, int(m.height))
+		m.exterior.paintAt(now, list, ui.Rect{Width: width, Height: float32(m.outer.Insets.Top)}, 0)
+		renderer, err := ui.NewSoftwareRenderer(width, m.outer.Insets.Top)
 		if err != nil {
 			t.Fatal(err)
 		}

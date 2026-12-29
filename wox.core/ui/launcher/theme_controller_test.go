@@ -237,7 +237,7 @@ func TestThemeCatalogWoxViewArtwork(t *testing.T) {
 		{"static", leaf, false},
 		{"mixed", tile, true},
 	} {
-		data := `{"SchemaVersion":2,"ThemeId":"test","ThemeName":"Test","MinWoxVersion":"2.5.5","BaseBackgroundColor":"#123456","BaseTextColor":"#FFFFFF","BaseAccentColor":"#AAFFEE","Surfaces":{"Toolbar":{"WoxView":{"Foreground":{"View":{"version":1,"root":` + tc.node + `}}}}}}`
+		data := `{"SchemaVersion":3,"ThemeId":"test","ThemeName":"Test","MinWoxVersion":"2.5.5","Base":{"BackgroundColor":"#123456","TextColor":"#FFFFFF","AccentColor":"#AAFFEE"},"Surfaces":{"Toolbar":{"WoxView":{"Foreground":{"View":{"version":1,"root":` + tc.node + `}}}}}}`
 		theme, err := common.ParseThemeDocument([]byte(data), themeMotionMinVersion)
 		if err != nil {
 			t.Fatal(err)

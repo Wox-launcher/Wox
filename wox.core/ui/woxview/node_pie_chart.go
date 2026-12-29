@@ -63,6 +63,7 @@ func (p *PieChartProps) prepare() error {
 
 type pieSlice struct{ start, end float64 }
 type pieChartConfig struct {
+	appearance      ChartAppearance
 	props           *PieChartProps
 	id              string
 	theme           component.ControlTheme
@@ -122,9 +123,13 @@ func pieSlices(values []float64) []pieSlice {
 func buildPieChart(b *builder, node *Node, id string) widget.Widget {
 	p := node.Props.(*PieChartProps)
 	theme := b.theme()
+	var appearance ChartAppearance
+	if b.props.ChartAppearance != nil {
+		appearance = b.props.ChartAppearance("")
+	}
 	return p.Style.wrapControl(theme, widget.Semantics{Role: ui.AccessibilityRoleImage, Label: b.translate(p.Label), Child: widget.Stateful{
 		Key: widget.Key(id), Type: (*pieChartState)(nil),
-		Widget:      pieChartConfig{props: p, id: id, theme: theme, onHover: b.props.OnChartHover, suppressTooltip: b.props.SuppressChartTooltip},
+		Widget:      pieChartConfig{appearance: appearance, props: p, id: id, theme: theme, onHover: b.props.OnChartHover, suppressTooltip: b.props.SuppressChartTooltip},
 		CreateState: func() widget.State { return &pieChartState{} },
 	}})
 }
@@ -233,15 +238,17 @@ func (s *pieChartState) Build(ctx widget.StateContext, value any) widget.Widget 
 			}
 			slices := pieSlices(p.Values)
 			s.center, s.radius, s.innerRadius, s.slices = ui.Point{X: center.X - bounds.X, Y: center.Y - bounds.Y}, radius, inner, slices
+			priorRole := list.SetPaintRole("Chart")
 			for i, slice := range slices {
 				c := chartItemColor(options.Colors, i, theme, pieColor(i, theme, color))
-				paintPieSlice(list, center, radius, inner, slice, c)
+				paintPieSlice(list, center, radius, inner, slice, config.appearance.fillColor(c))
 				if i == selected && chartOption(options.Hover) && chartOption(options.Highlight) {
 					highlight := theme.Text
 					highlight.A = uint8(float32(highlight.A) * 0.16)
 					paintPieSlice(list, center, radius, inner, slice, highlight)
 				}
 			}
+			list.SetPaintRole(priorRole)
 			if selected < 0 || selected >= len(slices) || !chartOption(options.Hover) || config.suppressTooltip || !chartOption(options.Tooltip) {
 				return
 			}

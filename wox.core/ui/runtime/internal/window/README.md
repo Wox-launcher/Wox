@@ -14,6 +14,13 @@ points in the measured local box, clipped at its edges. A collapsed child
 consumes no path capacity, whether its outline is fixed or interpolated.
 Unsupported commands reject the scene as a unit.
 
+Incoming cubic segments use the same two control ordinates as the host
+sampler, with abscissas 1/3 and 2/3. Linear-only groups allocate no timing
+function array. A stepped segment adds a held key just before its destination
+and counts against the normal key and morph budgets. Overshoot that might
+exceed the opacity, scale or path domain falls back to host sampling.
+Pivots include the measured border-box origin and exclude margins.
+
 Atlas clips retain one texture. A discrete `contentsRect` animation selects
 cells at the original step interval, independently of parent transforms.
 Cell indices count toward the key limit. A fractional source grid falls

@@ -31,7 +31,7 @@ func TestThemeCatalogArtwork(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/scene.json":
-			w.Write([]byte(`{"Version":"1.0.0","Surfaces":{"App":{"WoxView":{"TopDecoration":{}}}}}`))
+			w.Write([]byte(`{"Version":"1.0.0","Surfaces":{"App":{"WoxView":{"OuterDecoration":{"Insets":{"Top":24}}}}}}`))
 		case "/plain.json":
 			w.Write([]byte(`{"Version":"1.0.1","Description":"WoxView","Surfaces":{"App":{"WoxView":null}}}`))
 		case "/releases/latest":

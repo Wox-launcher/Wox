@@ -248,12 +248,12 @@ func TestDecorationLayerIndependentSurfaces(t *testing.T) {
 			t.Fatalf("fallback for %s", s.name)
 		}
 	}
-	top := theme.Surfaces["App"].WoxView.TopDecoration
+	top := theme.Surfaces["App"].WoxView.OuterDecoration
 	header, err := ParseDecoration(top.View)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.backdropFor(header, props, ui.Rect{Width: 900, Height: float32(top.Height)}) == nil {
+	if p.backdropFor(header, props, ui.Rect{Width: 900, Height: float32(top.Insets.Top)}) == nil {
 		t.Fatal("accessory fell back to host painting")
 	}
 	original := p.backdrops[docs[0]]

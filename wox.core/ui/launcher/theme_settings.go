@@ -279,19 +279,33 @@ func themeVariantPreview(themes []themeSettingsTheme, id string, light bool) com
 			return paletteForTheme(theme.previewTheme).componentTheme()
 		}
 	}
-	values := map[string]string{
-		"AppBackgroundColor": "#2B2B2B", "QueryBoxBackgroundColor": "#3D3D3D", "QueryBoxFontColor": "#FFFFFF",
-		"ResultItemTitleColor": "#FFFFFF", "ResultItemSubTitleColor": "#AAAAAA", "ResultItemActiveBackgroundColor": "#4A4A4A",
-		"ResultItemActiveTitleColor": "#FFFFFF", "ResultItemActiveSubTitleColor": "#AAAAAA", "ToolbarBackgroundColor": "#2B2B2B", "ToolbarFontColor": "#FFFFFF",
+	fallback := themeData{
+		AppBackgroundColor:              "#2B2B2B",
+		QueryBoxBackgroundColor:         "#3D3D3D",
+		QueryBoxFontColor:               "#FFFFFF",
+		ResultItemTitleColor:            "#FFFFFF",
+		ResultItemSubTitleColor:         "#AAAAAA",
+		ResultItemActiveBackgroundColor: "#4A4A4A",
+		ResultItemActiveTitleColor:      "#FFFFFF",
+		ResultItemActiveSubTitleColor:   "#AAAAAA",
+		ToolbarBackgroundColor:          "#2B2B2B",
+		ToolbarFontColor:                "#FFFFFF",
 	}
 	if light {
-		values = map[string]string{
-			"AppBackgroundColor": "#F5F5F5", "QueryBoxBackgroundColor": "#E8E8E8", "QueryBoxFontColor": "#000000",
-			"ResultItemTitleColor": "#000000", "ResultItemSubTitleColor": "#666666", "ResultItemActiveBackgroundColor": "#D8D8D8",
-			"ResultItemActiveTitleColor": "#000000", "ResultItemActiveSubTitleColor": "#666666", "ToolbarBackgroundColor": "#F5F5F5", "ToolbarFontColor": "#000000",
+		fallback = themeData{
+			AppBackgroundColor:              "#F5F5F5",
+			QueryBoxBackgroundColor:         "#E8E8E8",
+			QueryBoxFontColor:               "#000000",
+			ResultItemTitleColor:            "#000000",
+			ResultItemSubTitleColor:         "#666666",
+			ResultItemActiveBackgroundColor: "#D8D8D8",
+			ResultItemActiveTitleColor:      "#000000",
+			ResultItemActiveSubTitleColor:   "#666666",
+			ToolbarBackgroundColor:          "#F5F5F5",
+			ToolbarFontColor:                "#000000",
 		}
 	}
-	return themeEditorPalette(values).componentTheme()
+	return paletteForTheme(fallback).componentTheme()
 }
 
 // reloadThemes fetches one catalog while retaining the full resolved palette for local preview.
@@ -305,56 +319,23 @@ func themeSettingsModeForPath(path string) string {
 	switch strings.TrimSpace(path) {
 	case "/themes/store", "themes.store":
 		return "store"
-	case "/themes/edit", "/themes.edit", "themes.edit":
-		return "editor"
 	default:
 		return "installed"
 	}
 }
 
-// switchThemeSettingsMode preserves dirty editor work and loads only the newly selected surface.
+// switchThemeSettingsMode switches between installed and store catalogs.
 func (c *themeSettingsController) switchThemeSettingsMode(mode string) {
-	if mode != "installed" && mode != "store" && mode != "editor" {
+	if mode != "installed" && mode != "store" {
 		return
 	}
 	if c.ThemeOperation() != "" || c.ThemesMode() == mode {
 		return
 	}
-	themeEditor := c.ThemeEditor()
-	if c.ThemesMode() == "editor" && themeEditorDirtyLocked(themeEditor) {
-		themeEditor.error = "Save the current theme changes before switching views."
-		c.settings.invalidateSettingsWindow()
-		return
-	}
 	c.resetThemeCatalog(mode)
 	c.showThemeCatalog()
-	loadEditor := mode == "editor" && (themeEditor == nil || !strings.HasPrefix(themeEditor.key, "settings-theme|"))
 	c.updateSettingsText(false)
 	c.settings.invalidateSettingsWindow()
-
-	if loadEditor {
-		util.Go(c.lifecycleCtx, "load settings theme editor", func() {
-			if err := c.loadSettingsThemeEditor(); err != nil {
-				_ = c.runOnUI("apply settings theme editor error", func() {
-					c.SetThemesError(err.Error())
-					c.settings.invalidateSettingsWindow()
-				})
-			}
-		})
-	}
-}
-
-func themeEditorDirtyLocked(state *themeEditorPreviewState) bool {
-	if state == nil {
-		return false
-	}
-	syncFormFieldsEditorLocked(&state.formFieldsState)
-	for key, value := range state.values {
-		if value != state.initial[key] {
-			return true
-		}
-	}
-	return false
 }
 
 // runThemeOperation keeps install/apply lifecycle in core and mirrors only the active palette locally.
@@ -513,7 +494,7 @@ func (c *themeSettingsController) setThemeSearchValue(value string) error {
 
 // Arrow keys stay within the filtered catalog even while search has focus.
 func (c *themeSettingsController) onThemeSearchKey(event woxui.KeyEvent) bool {
-	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" || c.ThemesMode() == "editor" || !c.ThemeSearchFocused() || c.themeFilterOpen {
+	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" || !c.ThemeSearchFocused() || c.themeFilterOpen {
 		return false
 	}
 	switch event.Key {
@@ -530,7 +511,7 @@ func (c *themeSettingsController) onThemeSearchKey(event woxui.KeyEvent) bool {
 }
 
 func (c *themeSettingsController) onThemeSearchTextInput(_ woxui.TextInputEvent) bool {
-	active := c.settings.open && c.settings.tab == "theme" && c.ThemesMode() != "editor" && c.ThemeSearchFocused() && c.ThemeSearchEditor() != nil
+	active := c.settings.open && c.settings.tab == "theme" && c.ThemeSearchFocused() && c.ThemeSearchEditor() != nil
 	return active
 }
 
@@ -575,7 +556,7 @@ func (c *themeSettingsController) moveFilteredThemeSelection(delta int) {
 
 // The dropdown owns Escape first. While its parent panel is open no keys may activate a theme.
 func (c *themeSettingsController) onThemeSettingsKey(event woxui.KeyEvent) bool {
-	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" || c.ThemesMode() == "editor" {
+	if !event.Down || event.Composing || !c.settings.open || c.settings.tab != "theme" {
 		return false
 	}
 	if c.themeFilterOpen {

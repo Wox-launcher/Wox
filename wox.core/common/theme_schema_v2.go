@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -134,11 +135,6 @@ type ThemeSchemaV2 struct {
 	ResultItemPaddingBottom               *int    `json:",omitempty"`
 	ResultItemTitleColor                  *string `json:",omitempty"`
 	ResultItemSubTitleColor               *string `json:",omitempty"`
-	ResultItemTailBorderRadius            *int    `json:",omitempty"`
-	ResultItemTailPaddingHorizontal       *int    `json:",omitempty"`
-	ResultItemTailPaddingVertical         *int    `json:",omitempty"`
-	ResultItemTailBackgroundColor         *string `json:",omitempty"`
-	ResultItemActiveTailBackgroundColor   *string `json:",omitempty"`
 	ResultItemTailTextColor               *string `json:",omitempty"`
 	ResultItemBorderLeftWidth             *int    `json:",omitempty"`
 	ResultItemHoverBackgroundColor        *string `json:",omitempty"`
@@ -217,6 +213,47 @@ type ThemeSchemaV2 struct {
 	Linux   *ThemePlatformOverride `json:"linux,omitempty"`
 }
 
+// Keep the strict v2 surface wire format at v2.5.4. Runtime surfaces can
+// grow new drawing types without accepting additional fields in old files.
+func (d *ThemeSchemaV2) UnmarshalJSON(data []byte) error {
+	type wire ThemeSchemaV2
+	doc := struct {
+		*wire
+		Surfaces json.RawMessage
+	}{wire: (*wire)(d)}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if doc.Surfaces == nil {
+		return nil
+	}
+	var layers map[string]*struct {
+		InnerShadow       *ThemeInnerShadow
+		Background, Frame *ThemeSurfaceImage
+		Decorations       []ThemeDecoration
+		ContentInsets     *ThemeInsets
+	}
+	decoder := json.NewDecoder(bytes.NewReader(doc.Surfaces))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&layers); err != nil {
+		return err
+	}
+	if layers == nil {
+		d.Surfaces = nil
+		return nil
+	}
+	surfaces := make(ThemeSurfaces, len(layers))
+	for key, layer := range layers {
+		if layer == nil {
+			surfaces[key] = nil
+			continue
+		}
+		surfaces[key] = &ThemeSurface{InnerShadow: layer.InnerShadow, Background: layer.Background, Frame: layer.Frame, Decorations: layer.Decorations, ContentInsets: layer.ContentInsets}
+	}
+	d.Surfaces = surfaces
+	return nil
+}
+
 func init() {
 	registerThemeSchema(2, themeSchema{parse: parseThemeV2, marshal: marshalThemeV2, resolve: resolveThemeV2, colors: themeV2Colors})
 }
@@ -248,11 +285,17 @@ func decodeThemeV2(data []byte, t *Theme) error {
 			}
 		}
 	}
-	if err := checkThemeViewDocument(data, &definition); err != nil {
+	if err := resolveThemeStyles(definition, t); err != nil {
 		return err
 	}
+	return validateV2ThemePlatforms(raw)
+}
+
+// Use the same default palette and metrics for published v2 documents and
+// the scalar projection of v3. Each parser handles its own platform rules.
+func resolveThemeStyles(definition ThemeSchemaV2, t *Theme) error {
 	if definition.ThemeId == "" || definition.ThemeName == "" {
-		return fmt.Errorf("v2 theme requires ThemeId and ThemeName")
+		return fmt.Errorf("v%d theme requires ThemeId and ThemeName", definition.SchemaVersion)
 	}
 	*t = Theme{
 		SchemaVersion:    definition.SchemaVersion,
@@ -297,9 +340,6 @@ func decodeThemeV2(data []byte, t *Theme) error {
 		definition:      definition,
 		colors:          colors,
 		appWindowChrome: authoredAppWindowChrome(definition.AppBorderColor, definition.AppBorderWidth, definition.AppBorderRadius),
-	}
-	if err := validateV2ThemePlatforms(raw); err != nil {
-		return err
 	}
 	return nil
 }

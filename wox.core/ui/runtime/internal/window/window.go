@@ -188,7 +188,7 @@ type Window struct {
 	metrics    *frameMetricsRecorder
 	fontFamily atomic.Value // string; last successfully applied SetFontFamily value
 	lifecycle  atomic.Uint32
-	// measureTextFn overrides the native measurer for tests; production leaves it nil.
+	// measureTextFn supplies metrics for isolated bitmaps and windowless tests.
 	measureTextFn func(text string, style TextStyle) (TextMetrics, error)
 	// closeFn overrides native close for tests so failure/rollback can be exercised without a platform window.
 	closeFn func() error

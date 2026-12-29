@@ -7,6 +7,7 @@ import (
 	"wox/common"
 	ui "wox/ui/runtime"
 	"wox/ui/woxview"
+	"wox/util/screen"
 )
 
 // Each mounted layer owns its deadlines. The window's existing motion clock
@@ -20,9 +21,9 @@ type motionInterval struct {
 // Store the samples, not screen coordinates. Changes to the window or free
 // span remap the same placement instead of picking a new spot every frame.
 type eventPlacement struct {
-	spec *common.ThemeViewPosition
-	x, y float32
-	flip bool
+	spec       *common.ThemeViewPosition
+	x, y, edge float32
+	flip       bool
 }
 
 // bounds picks one of the fitting spans when the author reserves the center.
@@ -57,19 +58,25 @@ func (p eventPlacement) bounds(r ui.Rect) (ui.Rect, bool) {
 	return ui.Rect{X: r.X + left + x*(right-left), Y: r.Y + top + p.y*(bottom-top), Width: w, Height: h}, true
 }
 
-func (i *motionInterval) schedule(now time.Time) {
-	ms := i.spec.MinIntervalMs + rand.IntN(i.spec.MaxIntervalMs-i.spec.MinIntervalMs+1)
+func (i *motionInterval) schedule(now time.Time, rng *rand.Rand) {
+	n := i.spec.MaxIntervalMs - i.spec.MinIntervalMs + 1
+	pick := rand.IntN
+	if rng != nil {
+		pick = rng.IntN
+	}
+	ms := i.spec.MinIntervalMs + pick(n)
 	i.due = now.Add(time.Duration(ms) * time.Millisecond)
 }
 
 // An explicit event takes priority. Once its slot is free, play at most one
 // overdue occurrence and schedule from now, even after a long sleep.
 func (l *motionLayer) advanceIntervals(now time.Time) time.Time {
+	rng := l.intervalRandom
 	var next *motionInterval
 	for i := range l.intervals {
 		item := &l.intervals[i]
 		if item.due.IsZero() {
-			item.schedule(now)
+			item.schedule(now, rng)
 		}
 		if next == nil || item.due.Before(next.due) {
 			next = item
@@ -81,11 +88,18 @@ func (l *motionLayer) advanceIntervals(now time.Time) time.Time {
 	if now.Before(next.due) {
 		return next.due
 	}
-	next.schedule(now)
+	next.schedule(now, rng)
 	p := eventPlacement{spec: next.spec.RandomPosition}
 	if p.spec != nil {
-		p.x, p.y = rand.Float32(), rand.Float32()
-		p.flip = p.spec.RandomFlipX && rand.IntN(2) == 1
+		unit, pick := rand.Float32, rand.IntN
+		if rng != nil {
+			unit, pick = rng.Float32, rng.IntN
+		}
+		p.x, p.y = unit(), unit()
+		if p.spec.Edge == common.ThemeEdgeVisible {
+			p.edge = unit()
+		}
+		p.flip = p.spec.RandomFlipX && pick(2) == 1
 	}
 	l.beginEvent(next.view, p)
 	return time.Time{}
@@ -101,8 +115,47 @@ func (l *motionLayer) beginEvent(view *woxview.Decoration, placement eventPlacem
 // A trigger can be interrupted or unmounted before its last keyframe.
 // Only the separate top window can retain a native event scene.
 func (l *motionLayer) endEvent() {
-	if l.event != nil && l == l.owner.top {
+	if l.event != nil && l == l.owner.exterior {
 		l.owner.painter.ReleaseBackdrop(l.event)
 	}
 	l.event = nil
+}
+
+// Resolve the original random samples against the visible parts of the
+// exterior. An omitted edge retains the old whole-surface coordinates.
+func (l *motionLayer) eventBounds(r ui.Rect) (ui.Rect, bool) {
+	p := l.placement
+	if p.spec == nil || p.spec.Edge == "" {
+		return p.bounds(r)
+	}
+	if l.owner.outer == nil || l != l.owner.exterior {
+		return ui.Rect{}, false
+	}
+	var strips [4]ui.Rect
+	if l.visibleStrips != nil {
+		strips = *l.visibleStrips
+	} else {
+		i := l.owner.outer.Insets
+		if topStripOnly(i) {
+			strips[0] = r
+		} else {
+			owner := ui.Rect{X: r.X + float32(i.Left), Y: r.Y + float32(i.Top), Width: r.Width - float32(i.Left+i.Right), Height: r.Height - float32(i.Top+i.Bottom)}
+			strips = outerGeometry(owner, i, 1, screen.Rect{}).strips
+		}
+	}
+	var candidates [4]ui.Rect
+	n := 0
+	for j, edge := range [...]common.ThemeViewEdge{common.ThemeEdgeTop, common.ThemeEdgeBottom, common.ThemeEdgeLeft, common.ThemeEdgeRight} {
+		if edge != p.spec.Edge && p.spec.Edge != common.ThemeEdgeVisible {
+			continue
+		}
+		if b, ok := p.bounds(strips[j]); ok {
+			candidates[n] = b
+			n++
+		}
+	}
+	if n == 0 {
+		return ui.Rect{}, false
+	}
+	return candidates[min(n-1, int(p.edge*float32(n)))], true
 }

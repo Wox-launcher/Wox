@@ -7,6 +7,9 @@ import (
 
 // Theme contains the semantic appearance shared by Wox launcher components.
 type Theme struct {
+	DemoEffects interface {
+		DemoFilter(string) woxui.PaintFilter
+	}
 	Surfaces                                   *ThemeSurfaceSet
 	Controls                                   ControlTheme
 	WidgetBackground, WidgetBorder             woxui.Color

@@ -139,6 +139,14 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	if set := props.Theme.Surfaces; set != nil && set.Preview != nil {
 		return set.Preview(props)
 	}
+	scope := func(region string, child woxwidget.Widget) woxwidget.Widget {
+		if props.Theme.DemoEffects != nil && child != nil {
+			if f := props.Theme.DemoEffects.DemoFilter(region); f != nil {
+				return woxwidget.PaintScope{Filter: f, Child: child}
+			}
+		}
+		return child
+	}
 	opacity := min(max(float32(0), props.Opacity), float32(1))
 	alpha := demoAlpha(opacity)
 	background := props.Background
@@ -224,7 +232,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	// tint or dropping the underlay punches through to the scene behind the window.
 	children := []woxwidget.StackChild{}
 	if props.ShowQuery {
-		query := demoQuery(props, queryHeight, alpha)
+		query := scope("QueryBox", demoQuery(props, queryHeight, alpha))
 		children = append(children, woxwidget.StackChild{Left: appInsets.Left, Top: appInsets.Top, Right: appInsets.Right, StretchWidth: true, Child: demoHighlight(query, max(float32(0), props.Width-appInsets.Left-appInsets.Right), queryHeight, demoQueryRadius(props.Theme), props.HighlightTarget == LauncherDemoHighlightQueryBackground, props.HighlightColor, props.HighlightCorners)})
 		if color, thickness, padLeft, padRight := props.Theme.QuerySeparator(); len(props.Results) > 0 && thickness > 0 && color.A != 0 {
 			lineWidth := max(float32(0), props.Width-padLeft-padRight)
@@ -233,7 +241,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	}
 	if props.HomepageRow != nil {
 		width := max(float32(0), props.Width-appInsets.Left-appInsets.Right)
-		children = append(children, woxwidget.StackChild{Left: appInsets.Left, Top: homepageTop, Child: props.HomepageRow(width)})
+		children = append(children, woxwidget.StackChild{Left: appInsets.Left, Top: homepageTop, Child: scope("Homepage", props.HomepageRow(width))})
 	}
 	showActionPanel := props.ActionProgress > .01
 	for index, result := range props.Results {
@@ -247,7 +255,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 			resultAlpha = demoScaledAlpha(opacity*props.ResultsOpacity, 255)
 		}
 		rowWidth := max(float32(0), resultWidth-appInsets.Left-appInsets.Right-resultInsets.Left-resultInsets.Right)
-		row := demoResultRow(props, result, rowWidth, rowHeight, resultAlpha)
+		row := scope("Results", demoResultRow(props, result, rowWidth, rowHeight, resultAlpha))
 		if footerHeight > 0 && rowTop+rowHeight > renderHeight-footerHeight {
 			// During expansion a translucent toolbar cannot mask the unrevealed part of a row.
 			row = woxwidget.Clip{Width: rowWidth, Height: max(float32(0), renderHeight-footerHeight-rowTop), Child: row}
@@ -269,7 +277,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 			Left: resultWidth + 2, Top: previewTop,
 			Child: woxwidget.Clip{
 				Width: width, Height: height,
-				Child: props.Preview,
+				Child: scope("Preview", props.Preview),
 			},
 		})
 	}
@@ -278,7 +286,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		if props.Theme.AppContentInset > 0 || props.Theme.AppContentBorderRadius > 0 {
 			footerRadius = props.Theme.AppContentBorderRadius
 		}
-		children = append(children, woxwidget.StackChild{Top: renderHeight - footerHeight, Child: demoToolbar(props, footerHeight, footerRadius, alpha)})
+		children = append(children, woxwidget.StackChild{Top: renderHeight - footerHeight, Child: scope("Toolbar", demoToolbar(props, footerHeight, footerRadius, alpha))})
 	}
 	if showActionPanel {
 		panelWidth := min(float32(320), max(float32(0), props.Width-32))
@@ -294,7 +302,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 		panelHeight = min(panelHeight, max(float32(100), renderHeight-queryLimit-footerHeight-20))
 		children = append(children, woxwidget.StackChild{
 			Left: props.Width - panelWidth - 16 + 18*(1-props.ActionProgress), Top: renderHeight - footerHeight - panelHeight - 12 + 10*(1-props.ActionProgress),
-			Child: demoActionPanel(props, panelWidth, panelHeight, demoAlpha(props.ActionProgress)),
+			Child: scope("Actions", demoActionPanel(props, panelWidth, panelHeight, demoAlpha(props.ActionProgress))),
 		})
 	}
 	surface, front := props.Theme.Surfaces.Get("App").SplitOverlay(windowWidth, windowHeight, windowRadius)
@@ -345,7 +353,7 @@ func LauncherDemoWindow(props LauncherDemoProps) woxwidget.Clip {
 	if props.HighlightTarget == LauncherDemoHighlightSurface && props.HighlightCorners {
 		children = append(children, woxwidget.StackChild{Child: CornerRadiusHighlight(windowWidth, windowHeight, windowRadius, props.HighlightColor)})
 	}
-	return woxwidget.Clip{Width: windowWidth, Height: windowHeight, Child: woxwidget.Stack{Width: windowWidth, Height: windowHeight, Children: children}}
+	return woxwidget.Clip{Width: windowWidth, Height: windowHeight, Child: scope("App", woxwidget.Stack{Width: windowWidth, Height: windowHeight, Children: children})}
 }
 
 func demoQuery(props LauncherDemoProps, height float32, alpha uint8) woxwidget.Widget {
@@ -452,7 +460,7 @@ func demoResultRow(props LauncherDemoProps, result LauncherDemoResult, width, he
 	}
 	var icon woxwidget.Widget
 	if result.Icon != nil {
-		icon = woxwidget.Image{Source: result.Icon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
+		icon = woxwidget.Image{PaintRole: "Icon", Source: result.Icon, Width: iconSize, Height: iconSize, Fit: woxwidget.ImageFitContain}
 		if alpha < 255 {
 			icon = woxwidget.Opacity{Value: float32(alpha) / 255, Child: icon}
 		}
@@ -914,4 +922,20 @@ func CornerRadiusHighlight(width, height, radius float32, color woxui.Color) wox
 			}
 		}
 	}}
+}
+
+// LauncherDemoPreviewPane shows the preview shell using synthetic content.
+func LauncherDemoPreviewPane(t Theme, w, h float32) woxwidget.Widget {
+	card := woxwidget.Container{Width: w, Height: h, Radius: 8, Padding: woxwidget.UniformInsets(12), Surface: t.Surfaces.Get("Preview"), Child: woxwidget.Text{Value: "Paper notes", Style: woxui.TextStyle{Size: 16}, Color: t.PreviewText}}
+	if t.PreviewBackgroundColor != nil {
+		card.Color = *t.PreviewBackgroundColor
+	}
+	if t.PreviewBorderColor != nil {
+		card.BorderColor = *t.PreviewBorderColor
+		card.BorderWidth = 1
+	}
+	if t.PreviewBorderRadius != nil {
+		card.Radius = float32(*t.PreviewBorderRadius)
+	}
+	return card
 }

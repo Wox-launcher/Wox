@@ -187,3 +187,14 @@ func TestLauncherGridBoundaryEqualCoversAllFields(t *testing.T) {
 	woxwidget.AssertEqualCoversAllFields(t, launcherGridFrameProps{})
 	woxwidget.AssertEqualCoversAllFields(t, launcherGridIconProps{})
 }
+
+func TestLauncherGridThemeBackground(t *testing.T) {
+	c := woxui.Color{R: 12, G: 34, B: 56, A: 100}
+	result := LauncherGridResult{Selected: true, ThemeBackground: &c}
+	for _, full := range []bool{false, true} {
+		frame := launcherGridFrame(result, LauncherGridProps{FullBleed: full})
+		if frame.BorderColor != c || !full && frame.Fill != c || full && frame.Fill.A != 0 {
+			t.Fatal(frame)
+		}
+	}
+}

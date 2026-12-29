@@ -71,6 +71,8 @@ type TextMetrics struct {
 
 // DisplayList records the drawing commands for one frame.
 type DisplayList struct {
+	filter    PaintFilter
+	paintRole string
 	// RasterScale is the active display's physical pixels per logical unit.
 	// Zero means 1 for offscreen callers without a native frame.
 	RasterScale               float32
@@ -213,6 +215,9 @@ func (d *DisplayList) ImageDrawCount() int {
 func (d *DisplayList) appendCommand(command displayCommand) {
 	if d == nil {
 		return
+	}
+	if d.filter != nil {
+		d.filterCommand(&command)
 	}
 	switch command.kind {
 	case displayCommandSetClipRect, displayCommandClearClip, displayCommandBeginEmbeddedSurfaceOverlay:
@@ -673,8 +678,12 @@ func intersectRects(left, right Rect) Rect {
 	return Rect{X: x, Y: y, Width: max(float32(0), rightEdge-x), Height: max(float32(0), bottomEdge-y)}
 }
 
-// Clear replaces the entire frame with color.
+// Clear replaces the entire frame. The host clears to transparent before
+// widget scopes. An explicit opaque clear can also target a filtered list.
 func (d *DisplayList) Clear(color Color) {
+	if color.A != 0 && d.filter != nil {
+		color = d.filter.Color("Background", color)
+	}
 	d.clearColor = color
 }
 

@@ -99,6 +99,11 @@ func (a *App) buildGridResults(snapshot viewSnapshot, width, height, imageScale,
 			QuickSelectNumber: quickSelectNumberFor(snapshot.results, quickSelectVisible, index),
 		}
 		if !result.IsGroup {
+			// Grid selection uses an outline, not the list's full-width highlight.
+			// Keep that default unless this plugin supplies a result style.
+			if v := snapshot.palette.v3; v != nil && v.HasPluginResultStyle(result.SourcePluginID) {
+				item.ThemeTitle, _, item.ThemeBackground = resultThemeColors(v, result.SourcePluginID, item.Hovered, item.ActiveSelection())
+			}
 			if isLoadingIcon(result.Icon) {
 				item.Loading = true
 			} else if visible[index] {

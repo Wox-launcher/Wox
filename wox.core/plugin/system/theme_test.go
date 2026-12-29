@@ -13,6 +13,7 @@ import (
 // Local results must work without a store manifest or loaded image bytes.
 func TestInstalledThemeArtworkBadges(t *testing.T) {
 	const document = `{"SchemaVersion":2,"ThemeId":"sample","ThemeName":"Sample","MinWoxVersion":"2.5.5","BaseBackgroundColor":"#123456","BaseTextColor":"#FFFFFF","BaseAccentColor":"#AAFFEE","Surfaces":`
+	const v3 = `{"SchemaVersion":3,"ThemeId":"sample","ThemeName":"Sample","MinWoxVersion":"2.5.5","Base":{"BackgroundColor":"#123456","TextColor":"#FFFFFF","AccentColor":"#AAFFEE"},"Surfaces":`
 	const view = `{"Toolbar":{"WoxView":{"Foreground":{"View":{"version":1,"root":`
 	const path = `{"type":"path","props":{"path":[{"op":"M","values":[0,0]},{"op":"L","values":[1,0]},{"op":"L","values":[1,1]},{"op":"Z"}]}}`
 	const tile = `{"type":"image","props":{"source":{"imageType":"asset","imageData":"tile.png"}}}`
@@ -32,7 +33,11 @@ func TestInstalledThemeArtworkBadges(t *testing.T) {
 		{"mixed", view + tile + `}}}}}`, "Both", false, []plugin.QueryResultTail{imageBadge, viewBadge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			theme, err := common.ParseThemeDocument([]byte(document+tc.surfaces+"}"), "2.5.5")
+			prefix := document
+			if strings.HasPrefix(tc.surfaces, view) {
+				prefix = v3
+			}
+			theme, err := common.ParseThemeDocument([]byte(prefix+tc.surfaces+"}"), "2.5.5")
 			if err != nil {
 				t.Fatal(err)
 			}

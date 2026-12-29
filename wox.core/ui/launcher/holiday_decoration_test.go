@@ -74,16 +74,20 @@ func TestHolidayDecorationDescription(t *testing.T) {
 }
 
 // Only the live theme accessory can hand a primary press to the launcher.
-func TestThemeTopWindowDrag(t *testing.T) {
+func TestThemeOuterWindowDrag(t *testing.T) {
 	s := holidayDecorationWindow{active: true}
 	drags := 0
 	start := func() { drags++ }
-	if s.themeTopPointer(start) != nil {
+	if s.outerPointer(start) != nil {
 		t.Fatal("seasonal decorations must remain click-through")
 	}
 
-	s.motion = &themeMotion{}
-	pointer := s.themeTopPointer(start)
+	s.motion = &themeMotion{outer: &common.ThemeOuterDecoration{}}
+	if s.outerPointer(start) != nil {
+		t.Fatal("exterior must default to click-through")
+	}
+	s.motion.outer.Draggable = true
+	pointer := s.outerPointer(start)
 	press := ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary}
 	for _, event := range []ui.PointerEvent{
 		{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary},
@@ -109,17 +113,17 @@ func TestThemeTopWindowDrag(t *testing.T) {
 	}
 }
 
-func TestThemeTopPointerDoesNotPinMotion(t *testing.T) {
-	motion := &themeMotion{}
+func TestThemeOuterPointerDoesNotPinMotion(t *testing.T) {
+	motion := &themeMotion{outer: &common.ThemeOuterDecoration{Draggable: true}}
 	weakMotion := weak.Make(motion)
 	s := holidayDecorationWindow{active: true, motion: motion}
-	pointer := s.themeTopPointer(func() {})
+	pointer := s.outerPointer(func() {})
 	s.motion = nil
 	motion = nil
 	runtime.GC()
 	runtime.GC()
 	if weakMotion.Value() != nil {
-		t.Fatal("themeTopPointer callback pinned replaced themeMotion")
+		t.Fatal("outerPointer callback pinned replaced themeMotion")
 	}
 	pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary})
 }

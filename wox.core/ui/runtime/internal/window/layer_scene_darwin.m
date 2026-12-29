@@ -79,15 +79,34 @@ static BOOL prefers_steady_cadence(WoxLayerPart *part) {
   return YES;
 }
 
+// Preserve the zero-allocation linear case. Only curved scenes need
+// one timing function per segment, shared by the group's channels.
+static NSArray *segment_timings(const WoxLayerKey *keys, NSUInteger count) {
+  NSMutableArray *values = nil;
+  for (NSUInteger i = 1; i < count; ++i) {
+    if (!keys[i].cubic) continue;
+    values = [NSMutableArray arrayWithCapacity:count - 1];
+    break;
+  }
+  if (!values) return nil;
+  CAMediaTimingFunction *linear = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+  for (NSUInteger i = 1; i < count; ++i) {
+    WoxLayerKey k = keys[i];
+    [values addObject:k.cubic ? [CAMediaTimingFunction functionWithControlPoints:1.f/3 :k.control_y1 :2.f/3 :k.control_y2] : linear];
+  }
+  return values;
+}
+
 // Keep constant channels on the model. Animating rotation and scale
 // separately preserves turns that matrix interpolation would shorten.
-static void add_channel(CALayer *layer, NSString *path, NSArray *values, NSArray *times,
+static void add_channel(CALayer *layer, NSString *path, NSArray *values, NSArray *times, NSArray *timings,
                         CFTimeInterval start, CFTimeInterval duration, BOOL loop, BOOL steady) {
   [layer setValue:values.lastObject forKeyPath:path];
   for (id value in values) {
     if ([value isEqual:values.lastObject]) continue;
     CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:path];
     animation.keyTimes = times;
+    animation.timingFunctions = timings;
     animation.values = values;
     animation.calculationMode = kCAAnimationLinear;
     animation.duration = duration;
@@ -124,10 +143,11 @@ static void animate_group(CALayer *layer, WoxLayerPart *part, CGSize size, BOOL 
   }
   start -= item.offset;
   BOOL steady = prefers_steady_cadence(part);
-  add_channel(layer, @"position", positions, times, start, duration, item.loop, steady);
-  add_channel(layer, @"transform.rotation.z", angles, times, start, duration, item.loop, steady);
-  add_channel(layer, @"transform.scale", scales, times, start, duration, item.loop, steady);
-  add_channel(layer, @"opacity", alpha, times, start, duration, item.loop, steady);
+  NSArray *timings = segment_timings(keys, count);
+  add_channel(layer, @"position", positions, times, timings, start, duration, item.loop, steady);
+  add_channel(layer, @"transform.rotation.z", angles, times, timings, start, duration, item.loop, steady);
+  add_channel(layer, @"transform.scale", scales, times, timings, start, duration, item.loop, steady);
+  add_channel(layer, @"opacity", alpha, times, timings, start, duration, item.loop, steady);
 }
 
 // Retain the packet identity with the installed tree. Foreground redraws
@@ -188,7 +208,7 @@ static void install_path(CAShapeLayer *shape, WoxLayerPart *part, BOOL down, CFT
     CGPathRelease(path);
     [times addObject:@(keys[i].at / duration)];
   }
-  add_channel(shape, @"path", paths, times, start - item.offset, duration, item.loop, prefers_steady_cadence(part));
+  add_channel(shape, @"path", paths, times, segment_timings(keys, count), start - item.offset, duration, item.loop, prefers_steady_cadence(part));
 }
 
 static CGColorRef layer_color(WoxLayerItem item) {
@@ -387,6 +407,10 @@ int32_t wox_layers_test_cadence(void) {
           {.at = cases[i].midpoint, .x = cases[i].shift, .y = cases[i].shift, .scale = 1, .opacity = 0.5},
           {.at = cases[i].duration, .scale = 1, .opacity = 1},
         };
+        if (i == 0) {
+          keys[1].cubic = 1;
+          keys[1].control_y2 = 1;
+        }
         part->keys = [[NSData alloc] initWithBytes:keys length:sizeof(keys)];
         CALayer *layer = [CALayer layer];
         animate_group(layer, part, CGSizeMake(120, 80), YES, CACurrentMediaTime());
@@ -394,6 +418,12 @@ int32_t wox_layers_test_cadence(void) {
         for (NSString *key in @[@"position", @"opacity"]) {
           if (cases[i].shift == 0 && [key isEqual:@"position"]) continue;
           CAKeyframeAnimation *animation = (CAKeyframeAnimation *)[layer animationForKey:key];
+          if (i == 0) {
+            if (animation.timingFunctions.count != 2) return 101;
+            float control[2];
+            [animation.timingFunctions.firstObject getControlPointAtIndex:2 values:control];
+            if (fabs(control[0] - 2.f/3) > .0001 || control[1] != 1) return 102;
+          }
           if (animation.duration != cases[i].duration || animation.values.count != 3 ||
               (animation.repeatCount > 0) != part->item.loop ||
               !CAFrameRateRangeIsEqualToRange(animation.preferredFrameRateRange, expected)) return i + 1;

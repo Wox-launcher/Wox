@@ -142,6 +142,7 @@ func (c constraints) constrainNode(result *node) *node {
 }
 
 type node struct {
+	paintScope          *PaintScope
 	dragRegion          *DragRegion
 	id                  woxui.AccessibilityNodeID
 	key                 Key
@@ -1459,6 +1460,7 @@ const (
 
 // Image paints a raster resource into a fixed logical rectangle.
 type Image struct {
+	PaintRole  string
 	SourceRect woxui.Rect
 	Source     *woxui.Image
 	Width      float32
@@ -1486,6 +1488,10 @@ func (w Image) layout(ctx context, available constraints) *node {
 	return &node{
 		bounds: woxui.Rect{Width: width, Height: height},
 		paint: func(displayList *woxui.DisplayList, bounds woxui.Rect) {
+			if w.PaintRole != "" {
+				old := displayList.SetPaintRole(w.PaintRole)
+				defer displayList.SetPaintRole(old)
+			}
 			if w.SourceRect.Width > 0 && w.SourceRect.Height > 0 {
 				displayList.DrawImageRegion(w.Source, w.SourceRect, bounds)
 				return

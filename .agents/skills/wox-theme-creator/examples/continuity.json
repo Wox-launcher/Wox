@@ -1,0 +1,56 @@
+{
+  "SchemaVersion": 3,
+  "MinWoxVersion": "2.5.5",
+  "ThemeId": "178e2c9b-9395-4f55-a97b-2c5afa44d27b",
+  "ThemeName": "i18n:name",
+  "Description": "i18n:description",
+  "Version": "1.0.0",
+  "I18n": {
+    "en_US": {"name": "Tide line", "description": "A glint travels with the selection."},
+    "zh_CN": {"name": "潮痕", "description": "微光伴随选中行移动。"}
+  },
+  "Vars": {"Paper": "#F7F4E9", "Ink": "#172A2B", "Glint": "#F79964"},
+  "Base": {"BackgroundColor": "$vars.Paper", "TextColor": "$vars.Ink", "AccentColor": "$vars.Ink"},
+  "Components": {"QueryBox": {"BackgroundColor": "transparent"}, "ResultItem": {"States": {"Active": {"BackgroundColor": "$vars.Ink", "TitleColor": "$vars.Paper", "SubTitleColor": "$vars.Paper", "TailTextColor": "$vars.Paper", "IconColor": "$vars.Paper"}}}},
+  "Surfaces": {
+    "App": {"WoxView": {"Background": {
+      "States": {
+        "Idle": {"Opacity": 1, "TransitionMs": 0},
+        "Searching": {"Opacity": 0, "Paused": true, "TransitionMs": 0}
+      },
+      "View": {"version": 1, "root": {"type": "stack", "children": [
+        {"type": "view", "props": {
+          "style": {"width": 16, "height": 4, "left": 0, "top": 46, "backgroundColor": "$vars.Glint"},
+          "timeline": {"duration": 8000, "loop": true, "keyframes": [
+            {"at": 0, "translateXPercent": 30},
+            {"at": 4000, "translateXPercent": 68, "curve": "easeInOut"},
+            {"at": 8000, "translateXPercent": 30, "curve": "easeInOut"}
+          ]}
+        }}
+      ]}}
+    }}}
+  },
+  "Motion": {
+    "Clips": {
+      "Drift": {
+        "Region": "ResultItemActive", "Layer": "BelowContent", "DurationMs": 4000,
+        "View": {"version": 1, "root": {"type": "stack", "children": [
+          {"type": "view", "props": {
+            "style": {"width": 16, "height": 4, "left": 0, "top": 0, "translateYPercent": 50, "backgroundColor": "$vars.Glint"},
+            "timeline": {"duration": 4000, "keyframes": [
+              {"at": 0, "translateXPercent": 58, "opacity": 0},
+              {"at": 380, "translateXPercent": 61, "opacity": 1},
+              {"at": 3620, "translateXPercent": 86, "opacity": 1},
+              {"at": 4000, "translateXPercent": 89, "opacity": 0}
+            ]}
+          }}
+        ]}}
+      }
+    },
+    "Rules": [
+      {"On": "SelectionChanged", "Interrupt": "Continue", "Run": {"Sequence": [
+        {"DelayMs": 150}, {"Repeat": "WhileVisible", "Do": {"Play": "Drift"}}
+      ]}}
+    ]
+  }
+}

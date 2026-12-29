@@ -12,6 +12,22 @@ import (
 	"wox/util/diagnostic"
 )
 
+// Keep dense v3 paths within the document budget after installation.
+// Leave the legacy storage representation unchanged.
+func storedThemeJSON(theme common.Theme) ([]byte, error) {
+	if theme.SchemaVersion != 3 {
+		return json.MarshalIndent(theme, "", "  ")
+	}
+	data, err := json.Marshal(theme)
+	if err != nil {
+		return nil, err
+	}
+	if len(data)+1 > common.ThemeViewMaxBytes {
+		return nil, fmt.Errorf("installed theme exceeds 4 MiB")
+	}
+	return data, nil
+}
+
 // InstallPackage shares the normal install/apply/sync path after archive validation.
 func (s *Store) InstallPackage(ctx context.Context, filePath string) error {
 	theme, err := common.ReadThemePackage(filePath, updater.CURRENT_VERSION)
@@ -26,7 +42,7 @@ func (m *Manager) persistThemePackage(directory string, theme common.Theme) erro
 	if err := theme.ValidateAssets(); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(theme, "", "  ")
+	data, err := storedThemeJSON(theme)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,10 @@
 # WoxView theme layers
 
-WoxView theme layers require Wox 2.5.5 or later. Set the root
+WoxView theme layers require Theme Schema 3 support. Set the root
 `MinWoxVersion` to at least `"2.5.5"` even for static artwork or a layer
 defined only in a platform override. Keep any higher minimum.
 
-[Wox Moonwake](testdata/moonwake.json) is a test-only Theme v2 fixture.
+[Wox Moonwake](testdata/moonwake.json) is a test-only Theme v3 fixture.
 It covers all six surfaces and a 136-unit top decoration. Its lighthouse
 and moon anchor opposite ends of the window. The boat moves in a centered
 stack, so resizing keeps it between the headlands. Nested timelines separate
@@ -21,7 +21,7 @@ Bubbles rise independently from each breath. Typing and clearing the query
 preserve the turtle's brightness and swimming rhythm. It hides when there
 is too little space beside the text.
 
-The reflection in `App.WoxView.TopDecoration`
+The reflection in `App.WoxView.OuterDecoration`
 and the rays in `App.WoxView.Background` share the same offset from the right edge
 and meet at the waterline. The query box and selected row use translucent
 fills so the rays stay continuous as the selection moves. The gold fades
@@ -53,13 +53,15 @@ single-file theme with two layers.
 
 ```json
 {
-  "SchemaVersion": 2,
+  "SchemaVersion": 3,
   "MinWoxVersion": "2.5.5",
   "ThemeId": "example.blue-drift",
   "ThemeName": "Blue Drift",
-  "BaseBackgroundColor": "#102130",
-  "BaseTextColor": "#EAF5FF",
-  "BaseAccentColor": "#8EDCEC",
+  "Base": {
+    "BackgroundColor": "#102130",
+    "TextColor": "#EAF5FF",
+    "AccentColor": "#8EDCEC"
+  },
   "Surfaces": {
     "App": {
       "WoxView": {
@@ -128,14 +130,58 @@ until it fits again. It never reserves space or shortens a label. Zero or
 omission keeps the full width, so a divider can span the toolbar independently
 of the reef.
 
-Only `App.WoxView.TopDecoration` extends outside the launcher. It accepts
-the same fields plus a required integer `Height` in 1–256 logical units.
-Its bottom edge is attached to the main launcher. Dragging anywhere in
-the visible strip with the primary mouse button moves the launcher.
-Seasonal effects remain click-through. Insufficient room clips
-the top of the scene. The first visible frame starts the animation. A preview
-renders the accessory inside the card. An active WoxView theme suspends seasonal
-decorations even if all its layers are static. The saved preference is preserved.
+## Exterior artwork
+
+[Glacier Rim](testdata/glacier-rim.json) is a complete four-sided example. Anchor both ends of each axis inside a stack so a frame stretches with the launcher.
+
+Use `Surfaces.App.WoxView.OuterDecoration` for one continuous canvas
+around the launcher, including the corners. It accepts the same `View`,
+`States` and `Triggers` as the other layers. For a draggable header, set
+`"Insets": {"Top": 72}, "Draggable": true` alongside `View`. When only
+Top is positive, the canvas is exactly the launcher width by 72 logical
+units in this example. Its bottom edge follows the launcher's top edge.
+Changing result height leaves the header and its animations untouched.
+For a scene across multiple edges, use one drawing as shown below.
+
+```json
+{
+  "OuterDecoration": {
+    "Insets": { "Top": 32, "Right": 12, "Bottom": 16, "Left": 12 },
+    "View": {
+      "version": 1,
+      "root": {
+        "type": "stack",
+        "children": [{
+          "type": "view",
+          "props": { "style": {
+            "left": 0, "top": 0, "right": 0, "bottom": 0,
+            "backgroundColor": "#6298B333", "borderRadius": 18
+          } }
+        }]
+      }
+    }
+  }
+}
+```
+
+Each inset is an integer from 0 to 256 logical units. Omitted sides use zero.
+At least one must be positive. Except for a top-only strip, the canvas for a launcher of size W × H is
+(W + Left + Right) × (H + Top + Bottom). The upper-left corner is (0, 0).
+The launcher rectangle starting at (Left, Top) hides the interior. Place
+interior art on the regular background or foreground. Layout follows launcher
+resizes. Work-area clipping preserves the original drawing coordinates.
+
+The exterior is click-through by default. Set `Draggable` to true to let a
+primary-button press anywhere on the visible strips drag the launcher.
+The launcher samples a single animation clock
+and records one shared drawing for the visible edge windows. Horizontal
+strips include the corners. Empty and fully clipped strips need no window.
+The preview uses the same masks inside its card. Keep insets tight to the
+artwork and use a compact animated subtree where possible.
+
+Seasonal effects remain click-through. The first visible frame starts the
+animation. An active WoxView theme suspends seasonal decorations even if
+all its layers are static. The saved preference is preserved.
 
 ## Playback
 
@@ -150,6 +196,19 @@ decorations even if all its layers are static. The saved preference is preserved
   access query text, results or callbacks. A prefilled query starts in its
   target state. Clearing the last text or cancelling the last composition
   while visible fires `OnClear` once.
+- For an empty query, the exact content combination selects `HomeEmpty`
+  (neither), `HomeWidgets` (cards only), `HomeResults` (results only) or
+  `HomeMixed` (both). Each optional state replaces `Idle` in full and falls
+  back to `Idle` when omitted. Content changes take effect without a query
+  event. Scrolling or moving focus to a card does not remove results.
+  The theme receives no titles, card identifiers or text.
+- A state may set `"HiddenTargets":["banner"]` to hide specific nodes in
+  its steady View immediately. Each key must be unique within that tree.
+  Layout and event clocks are preserved. The mask takes precedence over
+  transient poses and ends with the state. Only whole-layer opacity fades.
+  For example, a background can hide a banner on results pages while a
+  selected-row highlight continues on `SelectionChanged`. Use the same
+  mask on `Searching` when it should also hide during composition.
 - `ResultItemActive` alone accepts `States.Inactive`. While the action panel
   owns focus, this state takes precedence over `Idle` and `Searching` for
   the configured layer. It uses the same defaults as those states. For example,
@@ -183,7 +242,7 @@ decorations even if all its layers are static. The saved preference is preserved
   morph progress use time-dependent builders. The painter expires retained layouts
   before sweeping unused images, and rebuilds them for size, display scale
   or control theme changes.
-- On macOS, `TopDecoration` and the backgrounds of `App`, `QueryBox`,
+- On macOS, top-only `OuterDecoration` and the backgrounds of `App`, `QueryBox`,
   `ResultItemActive` and `Toolbar` can play these channels in Core Animation.
   A selected row can fade in once beneath its text and icons. A new
   selection restarts the timeline even at the same position. Partially
@@ -301,6 +360,151 @@ decorations even if all its layers are static. The saved preference is preserved
   An inset keeps foreground particles inside the app outline. An inner
   shadow requires ordinary foreground painting to preserve layer order.
   See [runtime details](../runtime/README.md#moving-sprite-planes).
+
+### Responsive motion and event transforms
+
+These fields require a build with the extended WoxView transform channels and
+theme node animations. Verify support in the target parser. Keep the v3 minimum
+of 2.5.5 or any higher minimum already declared.
+
+- Use numeric `translateXPercent` and `translateYPercent` on a style or timeline.
+  A value of 100 spans the WoxView canvas on that axis. Pixel offsets add to it
+  in logical units. The exterior includes both insets in the canvas width.
+  For example, to move a 20-unit marker from the left to the right edge,
+  animate from zero to `{"translateXPercent":100,"translateX":-20}`.
+  Resizing preserves the current phase.
+- `scaleX` and `scaleY` multiply `scale` around the style pivot (center by default).
+  Use values from 0 to 100, default 1. Boolean `flipX` and `flipY` mirror before
+  rotation and switch at their keyframe time. Use a single keyed group for
+  the whole illustration and animate a child for a local effect.
+- To animate an existing node, add `Animations` inside the layer's `Triggers`.
+  Give the target a nonempty `key` unique in that layer's persistent `View`.
+  Each binding uses one of the nine Motion events and a finite WoxView
+  `Timeline`. For example, this complete layer moves a marker with the
+  window and pulses it when the user clears the query.
+
+```json
+{
+  "View": {"version":1,"root":{"type":"stack","children":[
+    {"type":"view","key":"marker","props":{
+      "style":{"width":20,"height":8,"top":12,"backgroundColor":"#E27D3B"},
+      "timeline":{"duration":6000,"loop":true,"keyframes":[
+        {"at":0},{"at":3000,"translateXPercent":100,"translateX":-20},
+        {"at":6000,"translateXPercent":0,"translateX":0}
+      ]}
+    }}
+  ]}},
+  "Triggers": {"Animations":[{"On":"Clear","Target":"marker","Timeline":{
+    "duration":360,"keyframes":[
+      {"at":0},{"at":140,"translateY":-6,"scaleY":1.4},
+      {"at":360,"translateY":0,"scaleY":1}
+    ]
+  }}]}
+}
+```
+
+The events are `Show`, `SearchStarted`, `Clear`, `SelectionChanged`,
+`SelectionCleared`, `ActionsOpened`, `ActionsClosed`, `PreviewOpened` and
+`PreviewClosed`. Use at most 128 bindings per layer, one per event and target.
+Translations and rotation add to the current pose. Scale and opacity multiply.
+Mirrors toggle the base reflection. End at identity for a smooth return.
+Omit playbackId, progress, loop, elapsed and paused. A new event replaces the
+temporary pose on that target. Other targets, the steady clock and the overlay
+slot keep playing. Reduced motion skips all event transforms.
+
+On an exterior interval set `RandomPosition.Edge` to `Top`, `Bottom`, `Left`,
+`Right` or `Visible`. For example, `{"Edge":"Top","Width":48,"Height":20,
+"CenterGap":80,"RandomFlipX":true}` keeps a glint above the launcher.
+Horizontal strips own the corners. Margins and CenterGap apply within each
+clipped strip. Visible chooses uniformly among strips that fit. Resize remaps
+the same samples. If no strip fits, the occurrence ends. Omitting Edge keeps
+whole-canvas placement, which may land inside the masked launcher rectangle.
+
+### Branching playback
+
+On builds with theme layer `Playback`, use weighted segments for a persistent
+scene that can change course. Place `Playback` beside `View` on a Background,
+Foreground or OuterDecoration layer. All timelines in that View sample one
+source time, so related parts stay together. Event animations, motion clips
+and interval effects still use their own clocks. For example, a light can
+pulse gently several times or sweep across a sign before settling.
+
+```json
+{
+  "Playback": {
+    "Start": "still",
+    "Segments": [
+      {"From":"still","To":"still","StartMs":0,"EndMs":2400,"Weight":3,"MinDurationMs":1800,"MaxDurationMs":3400},
+      {"From":"still","To":"bright","StartMs":2400,"EndMs":3300,"Weight":1},
+      {"From":"bright","To":"still","StartMs":3300,"EndMs":5000,"Weight":1}
+    ]
+  }
+}
+```
+
+- The mount begins at Start. On entry to a label, choose once among its
+  outgoing segments in proportion to Weight (1..10000). All destinations
+  and Start must have exits. Use 1..128 segments and nonblank labels of at
+  most 64 bytes. Use separate labels to prevent immediate repeats.
+- Play [StartMs, EndMs) forward, within 0..600000 and at least 100 ms long.
+  By default real time matches the source. Set both MinDurationMs and
+  MaxDurationMs (100..600000, in order) to sample an inclusive uniform
+  duration on each visit. Matching endpoints give a fixed duration.
+- Match the drawn pose across every join, including nested transforms and
+  secondary objects. The host does no crossfade. Keep the source timelines
+  long enough to cover all ranges. Check each exit at narrow and wide sizes.
+- Pausing preserves the current choice. Reduced motion shows source time
+  zero. This mode uses host sampling. Omit Playback for linear playback and
+  native compositor eligibility.
+
+## Curves and sprite events
+
+The [WoxView timeline](../woxview/README.md#sprite-timeline-and-timer)
+accepts a destination `curve`. Use `step` to hold a pose or `easeOut` for a
+quick start. Set `transformOriginX` and `transformOriginY` on the style in
+[0, 1]. For artwork see [gradient fills](../woxview/README.md#vector-drawings).
+
+A binding can select a named clip on its persistent sprite for the duration of
+the finite timeline. For example, with an atlas containing `idle` and `alert`:
+
+```json
+{"Animations":[{"Target":"beacon","On":"SearchStarted","Clip":"alert",
+  "Timeline":{"duration":600,"keyframes":[{"at":0},{"at":150,"curve":"easeOut","translateY":-4},{"at":600,"curve":"easeInOut","translateY":0}]}}]}
+```
+
+The event starts from frame zero and respects the clip's fps and loop setting.
+A finished clip holds its final frame. The base clock continues and becomes
+visible at expiry. A replacement on the same key starts a new event. Use two
+empty poses for a clip-only event. Reduced motion suppresses the override.
+
+## Weighted motion and exterior paths
+
+Specify `Region: "App"` and `Layer: "OuterDecoration"` for a Motion clip on
+the existing App exterior. Declare the insets and a steady view or triggers
+there first. Exterior clips draw above the ordinary exterior layer. They
+share event origins with internal clips and use the accessory wake deadline.
+A top-only canvas follows the top strip. A four-sided Contour follows the
+outer canvas perimeter inset by half the segment size. Keep the insets wide
+enough for the whole segment. The launcher masks the interior. Missing sides
+and offscreen areas clip the path. A resize recomputes geometry at the current
+phase. The same rules apply in the catalog and local PNG preview.
+
+```json
+{"Clips":{"Orbit":{"Region":"App","Layer":"OuterDecoration","DurationMs":4000,
+  "Path":{"Kind":"Contour","Size":8},
+  "View":{"version":1,"root":{"type":"view","props":{"style":{"width":8,"height":8,"borderRadius":4,"backgroundColor":"#6efadd"}}}}}},
+ "Rules":[{"On":"Show","Run":{"Repeat":"WhileVisible","Do":{"Choose":[
+   {"Weight":2,"Do":{"Play":"Orbit"}},{"Weight":1,"Do":{"DelayMs":4000}}
+ ]}}}]}
+```
+
+`Choose` takes 2..32 alternatives. Each has an integer `Weight` of 1..10000
+and one finite positive-duration `Do` step, including groups. Reserve the
+longest duration. Shorter alternatives leave the remainder idle. Only the
+maximum branch particle count is charged. Choices are stable per run and
+repeat iteration across regions, redraws and frame rates. Use layer
+`Playback` when independent sections of one persistent timeline need to
+join continuously. Use `Choose` to select among different clips or groups.
 
 ## Ambient events
 

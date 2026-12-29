@@ -303,7 +303,7 @@ func widgetFlyCard(t component.ControlTheme, item WidgetManagerEntry, width, hei
 	backing.A = 255
 	content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
 		widget.Expanded{Child: widgetLibraryIdentity(t, item, "")},
-		widgetCatalogThumbnail(t, item.Card),
+		item.filteredPreview(widgetCatalogThumbnail(t, item.Card)),
 	}}
 	card := widget.Container{
 		Width: width, Height: height, Radius: radius, Color: backing,
@@ -430,7 +430,7 @@ func (s *widgetLayoutEditor) previewSlot(ctx widget.StateContext, p WidgetManage
 			return true
 		},
 	})
-	children := []widget.StackChild{{Child: WidgetCard(card)}, {Child: selector}}
+	children := []widget.StackChild{{Child: item.filteredPreview(WidgetCard(card))}, {Child: selector}}
 	if card.Pages.Count() > 1 {
 		// Keep page buttons above the layout selector; previewing another page only changes this editor.
 		card.OnPage = func(index int) {

@@ -95,3 +95,28 @@ func (r *linuxOffscreenTarget) render(d *DisplayList, scale float32) ([]byte, er
 	}
 	return pixels, nil
 }
+
+// Use the same encoder and font metrics for bitmap and window content.
+func renderBitmap(width, height int, scale float32, list *DisplayList, layout bitmapLayout) ([]byte, error) {
+	var pixels []byte
+	var renderErr error
+	err := Call(func() { pixels, renderErr = renderGTKBitmap(width, height, scale, list, layout) })
+	if err != nil {
+		return nil, err
+	}
+	return pixels, renderErr
+}
+
+// GTK owns creation and teardown, even when the target is never shown.
+func renderGTKBitmap(width, height int, scale float32, list *DisplayList, layout bitmapLayout) ([]byte, error) {
+	target, missing, err := newLinuxOffscreenTarget(width, height)
+	if missing {
+		return nil, fmt.Errorf("offscreen rendering requires a display")
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer target.destroy()
+	layout((&platformWindow{native: target.native, fontFamily: "sans"}).measureText)
+	return target.render(list, scale)
+}

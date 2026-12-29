@@ -197,6 +197,7 @@ type queryRefinementOption struct {
 }
 
 type queryResult struct {
+	SourcePluginID    string
 	QueryID           string               `json:"QueryId"`
 	ID                string               `json:"Id"`
 	Title             string               `json:"Title"`
@@ -849,6 +850,7 @@ func (a *App) start() error {
 	if err := a.window.SetWindowChrome(a.appearance.palette.AppWindowChrome, a.appearance.palette.AppBorderRadius, a.appearance.palette.background.A != 0); err != nil {
 		return fmt.Errorf("apply Wox UI chrome: %w", err)
 	}
+	a.window.SetMonochrome(a.appearance.palette.monochromeWindow())
 	if err := a.window.SetFontFamily(a.generalSettings.Data().AppFontFamily); err != nil {
 		return fmt.Errorf("apply Wox UI font: %w", err)
 	}

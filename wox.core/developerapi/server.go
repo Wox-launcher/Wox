@@ -25,14 +25,19 @@ import (
 )
 
 type installer func(context.Context, string) (InstallPluginResult, error)
+type themeInstaller func(context.Context, string, bool) (InstallThemeResult, error)
 
 type Service struct {
-	mu          sync.Mutex
-	installGate sync.Mutex
-	server      *http.Server
-	install     installer
-	token       string
-	queries     *queryPool
+	mu           sync.Mutex
+	installGate  sync.Mutex
+	server       *http.Server
+	install      installer
+	installTheme themeInstaller
+	persistTheme ThemePersistFunc
+	previewTheme ThemePreviewFunc
+	previewGate  sync.Mutex
+	token        string
+	queries      *queryPool
 }
 
 var Default Service
@@ -236,6 +241,14 @@ func fail(w http.ResponseWriter, status int, code string) {
 	respond(w, status, map[string]any{"error": map[string]string{"code": code}})
 }
 
+func failDetail(w http.ResponseWriter, status int, code, message string) {
+	if message == "" {
+		fail(w, status, code)
+		return
+	}
+	respond(w, status, map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
 func decode(r *http.Request, target any) bool {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -268,7 +281,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	s.mu.Lock()
-	server, token, pool, install := s.server, s.token, s.queries, s.install
+	server, token, pool, install, installTheme := s.server, s.token, s.queries, s.install, s.installTheme
 	s.mu.Unlock()
 	if server == nil || privacy.IsEnabled() || len(r.Header.Values("Origin")) != 0 || (r.Host != server.Addr && r.Host != "localhost:"+strings.TrimPrefix(server.Addr, "127.0.0.1:")) {
 		fail(w, 403, "forbidden")
@@ -323,6 +336,49 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			fail(w, 422, "installFailed")
+			return
+		}
+		respond(w, 200, result)
+	case "/api/v1/themes/preview":
+		s.serveThemePreview(w, r, pool)
+	case "/api/v1/themes/install":
+		var payload struct {
+			Path  string `json:"path"`
+			Apply *bool  `json:"apply,omitempty"`
+		}
+		if !decode(r, &payload) || !filepath.IsAbs(payload.Path) {
+			fail(w, 400, "invalidThemePath")
+			return
+		}
+		apply := true
+		if payload.Apply != nil {
+			apply = *payload.Apply
+		}
+		ctx := util.WithSessionContext(r.Context(), "api-install")
+		if installTheme == nil {
+			installTheme = s.defaultInstallTheme
+		}
+		ctx, cancel := context.WithTimeout(ctx, 120*time.Second)
+		defer cancel()
+		stop := context.AfterFunc(pool.ctx, cancel)
+		defer stop()
+		if !s.installGate.TryLock() {
+			fail(w, 409, "busy")
+			return
+		}
+		result, err := awaitOperation(ctx, func() (InstallThemeResult, error) {
+			defer s.installGate.Unlock()
+			if err := ctx.Err(); err != nil {
+				return InstallThemeResult{}, err
+			}
+			return installTheme(ctx, payload.Path, apply)
+		})
+		if ctx.Err() != nil {
+			fail(w, 504, "timeout")
+			return
+		}
+		if err != nil {
+			failDetail(w, 422, "installFailed", err.Error())
 			return
 		}
 		respond(w, 200, result)

@@ -1,19 +1,12 @@
-# AI-Assisted Theme Editing
+# Creating Themes with AI Agents
 
-Configure [AI Settings](./settings.md), then open **Settings → Theme editor → AI assistance**.
+Wox uses external AI coding agents to design, validate, and install themes — the same workflow used for plugins.
 
-![AI-assisted theme editing](/images/guide/theme_ai_generate.jpg)
+1. Run `theme create` in Wox (optionally followed by your idea, e.g. `theme create monochrome ink paper`) and press Enter to copy the creation prompt.
+2. Paste the prompt into your AI coding agent. It guides the agent to fetch the latest `wox-theme-creator` skill (with a fallback to the copy bundled in your Wox data directory).
+3. Enable **Settings → General → Developer → Local HTTP API**. On supported builds, have the agent render the draft with `scripts/preview_wox_theme.py ./theme.json ./preview.png --state searching --time-ms 500 --seed 42`. Compare idle, search, actions and preview scenes before installing. Examine the PNG and the diagnostic hints together.
+4. Once the draft is ready, use `scripts/install_wox_theme.py` or `POST /api/v1/themes/install` to install and apply it. Check live transparency and interaction on the target desktop.
 
-Select a model and describe how to adjust the current theme, for example:
+See [Local HTTP API](../usage/local-api.md#preview-a-theme) for request and response details.
 
-- Use a dark graphite background with teal accents.
-- Keep the colors, but make the window corners less rounded.
-- Increase contrast between selected and unselected results.
-
-Click **Send** to update the draft and its live preview. Continue describing changes, cancel generation, or undo the last AI edit. Invalid responses are rejected without partially updating the draft.
-
-Check text, selection, shortcuts, and preview readability, then use **Save** or **Save as**. System themes can only be saved as a new theme. AI never installs or overwrites a theme automatically.
-
-The former `theme ai` command has been removed. Use `theme` to browse and apply themes.
-
-AI assistance opens in the right-hand editing pane, keeping the live preview visible. Use the **Properties / AI assistance** switch at the top of the right pane to return to properties; the conversation stays available when you reopen assistance. Wox bundles the `wox-theme-creator` skill and automatically includes its guidance in every theme-editor AI request.
+The built-in Settings Theme Editor and `theme ai` command have been removed. Use **Settings → Installed Themes** to browse, apply, and create Auto (light/dark) theme pairs.

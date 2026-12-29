@@ -40,6 +40,7 @@ func (a *App) activeHolidayDecoration(now time.Time) (*decoration.Definition, de
 // frame callbacks live on the UI thread, independently of launcher repainting.
 type holidayDecorationWindow struct {
 	motion                   *themeMotion
+	outer                    *outerCanvas
 	window                   *ui.ManagedWindow
 	bounds                   ui.Rect
 	display                  screen.Display
@@ -83,7 +84,7 @@ func (a *App) scheduleHolidayDecorationOnShow() {
 func (a *App) scheduleHolidayDecorationOnShowAt(now time.Time, delay time.Duration) {
 	s := &a.decoration
 	activeDecoration, _ := a.activeHolidayDecoration(now)
-	if s.active || (!a.hasThemeTop() && (!a.holidayDecorationsEnabled() || activeDecoration == nil)) {
+	if s.active || (!a.hasThemeExterior() && (!a.holidayDecorationsEnabled() || activeDecoration == nil)) {
 		a.syncHolidayDecoration()
 		return
 	}
@@ -115,7 +116,7 @@ func (a *App) scheduleDecorationPlacement() {
 	}
 	s := &a.decoration
 	launcherVisible := a.visible && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible
-	if s.window == nil || !launcherVisible || s.placementPending || s.showTimer != nil {
+	if (s.window == nil && s.outer == nil) || !launcherVisible || s.placementPending || s.showTimer != nil {
 		return
 	}
 	// Native top accessories track owner width and position in the platform backend;
@@ -133,7 +134,7 @@ func (a *App) scheduleDecorationPlacement() {
 	}
 	if err := post(func() {
 		s.placementPending = false
-		if s.window != nil && a.visible && s.showTimer == nil && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible {
+		if (s.window != nil || s.outer != nil) && a.visible && s.showTimer == nil && a.launcher != nil && a.launcher.Lifecycle() == ui.WindowLifecycleVisible {
 			a.syncHolidayDecoration()
 		}
 	}); err != nil {
@@ -170,14 +171,14 @@ func (a *App) prepareEmbeddedHolidayDecorationBeforeShow() {
 	a.syncHolidayDecorationWithVisibility(true)
 }
 
-func (a *App) hasThemeTop() bool {
+func (a *App) hasThemeExterior() bool {
 	m := a.motion
-	if !a.isPrimary || m == nil || !m.top.hasContent() {
+	if !a.isPrimary || m == nil || !m.exterior.hasContent() {
 		return false
 	}
-	// Only the embedded Linux accessory needs geometry before the first
-	// present. Query or layout changes can request a sync during wake.
-	if m.waitingForWake && runtime.GOOS != "linux" {
+	// Only the embedded Linux top accessory needs geometry before the first
+	// present. The outer strips are independent and can wait on every platform.
+	if m.waitingForWake && (runtime.GOOS != "linux" || m.outer == nil || !topStripOnly(m.outer.Insets)) {
 		return false
 	}
 	return !launcherPreviewOnly(viewSnapshot{show: a.show, results: a.resultList.results, selected: a.resultList.selected, layout: a.previews.selectedPreviewLayout()})
@@ -193,10 +194,10 @@ func (a *App) syncHolidayDecoration() {
 func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	s := &a.decoration
 	s.cancelPendingShow()
-	if s.motion != nil && (s.motion != a.motion || !a.hasThemeTop()) {
+	if s.motion != nil && (s.motion != a.motion || !a.hasThemeExterior()) {
 		s.close()
 	}
-	if a.hasThemeTop() {
+	if a.hasThemeExterior() {
 		a.stopDecorationTimer()
 		if !launcherVisible {
 			s.hide()
@@ -264,10 +265,10 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	}
 }
 
-// The whole theme strip is a drag handle. Hand the original press to the
+// A draggable exterior passes the original press to the
 // window manager while it is current, even though it belongs to the child.
-func (s *holidayDecorationWindow) themeTopPointer(startDrag func()) func(ui.PointerEvent) {
-	if s.motion == nil {
+func (s *holidayDecorationWindow) outerPointer(startDrag func()) func(ui.PointerEvent) {
+	if s.motion == nil || s.motion.outer == nil || !s.motion.outer.Draggable {
 		return nil
 	}
 	// Weakly reference the active playback so a retained pointer callback never pins old theme surfaces.
@@ -289,7 +290,10 @@ func (a *App) placeHolidayDecoration() error {
 	density := a.appearance.densityMetrics.normalized().scale
 	var height float32
 	if m := s.motion; m != nil {
-		height = m.height * density
+		if !topStripOnly(m.outer.Insets) {
+			return a.placeOuterCanvas(owner, density)
+		}
+		height = float32(m.outer.Insets.Top) * density
 		m.accessory.invalidate = func(ui.Rect) {
 			if s.motion == m && s.active && s.window != nil {
 				_ = s.window.Window().Invalidate()
@@ -307,7 +311,7 @@ func (a *App) placeHolidayDecoration() error {
 	repaint := s.active && (s.radius != radius || s.density != density)
 	s.radius, s.density = radius, density
 	if s.window == nil {
-		onPointer := s.themeTopPointer(a.startLauncherDrag)
+		onPointer := s.outerPointer(a.startLauncherDrag)
 		win, _, err := a.windows.Open(a.windowID+".holiday-decoration", ui.WindowOptions{
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
 			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw, OnPointer: onPointer,
@@ -441,6 +445,11 @@ func (s *holidayDecorationWindow) hide() {
 		s.motion.accessory.stop()
 	}
 	s.lastFrame = time.Time{}
+	if s.outer != nil {
+		s.outer.close()
+		s.outer = nil
+		return
+	}
 	if s.followsParent {
 		_ = s.window.Window().SetMoveParent(nil)
 		s.followsParent = false
@@ -462,6 +471,11 @@ func (s *holidayDecorationWindow) close() {
 	}
 	s.cancelPendingShow()
 	s.started = time.Time{}
+	if s.outer != nil {
+		s.outer.close()
+		s.outer = nil
+		s.active = false
+	}
 	if s.window == nil {
 		return
 	}
@@ -481,7 +495,7 @@ func (a *App) stopDecorationTimer() {
 func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo) {
 	list.Clear(ui.Color{})
 	if s.active && s.window != nil && s.motion != nil {
-		s.drawThemeTop(list, frame)
+		s.drawOuterHeader(list, frame)
 		return
 	}
 	if !s.active || s.effect == nil || s.window == nil {
@@ -510,22 +524,26 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 
 // Paint at the requested logical height even when only the bottom strip fits.
 // The accessory's first visible frame starts the event, after native attachment.
-func (s *holidayDecorationWindow) drawThemeTop(list *ui.DisplayList, frame ui.FrameInfo) {
+func (s *holidayDecorationWindow) drawOuterHeader(list *ui.DisplayList, frame ui.FrameInfo) {
 	m := s.motion
 	scale := s.density
 	if m.waitingForWake || scale <= 0 || frame.Size.Height <= 0 {
 		return
 	}
 	list.RasterScale = frame.Scale
+	previous := list.SetPaintFilter(m.outerFilter)
+	defer list.SetPaintFilter(previous)
 	list.PushClipRect(ui.Rect{Width: frame.Size.Width, Height: frame.Size.Height})
-	top := min(0, frame.Size.Height-m.height*scale)
+	height := float32(m.outer.Insets.Top)
+	top := min(0, frame.Size.Height-height*scale)
 	list.PushTransform(ui.ScaleTransform(scale, scale).Then(ui.TranslationTransform(0, top)))
-	m.top.paint(list, ui.Rect{Width: frame.Size.Width / scale, Height: m.height}, 0)
+	m.exterior.visibleStrips = &[4]ui.Rect{{Y: -top / scale, Width: frame.Size.Width / scale, Height: height + top/scale}}
+	m.exterior.paint(list, ui.Rect{Width: frame.Size.Width / scale, Height: height}, 0)
 	list.PopTransform()
 	list.PopClipRect()
-	if !m.top.hasContent() {
+	if !m.exterior.hasContent() {
 		_ = ui.Post(func() {
-			if s.motion == m && !m.top.hasContent() {
+			if s.motion == m && !m.exterior.hasContent() {
 				s.close()
 			}
 		})

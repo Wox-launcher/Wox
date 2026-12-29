@@ -6,9 +6,18 @@ import (
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
+	"wox/ui/woxview"
 )
 
 const widgetThumbnailWidth = float32(104)
+
+// Apply launcher effects only to the sample, leaving settings controls intact.
+func (item WidgetManagerEntry) filteredPreview(child widget.Widget) widget.Widget {
+	if item.PreviewFilter == nil {
+		return child
+	}
+	return widget.PaintScope{Filter: item.PreviewFilter, Child: child}
+}
 
 // Catalog thumbnails illustrate widget layouts using only metadata. The parent
 // decides whether a row is interactive or read-only.
@@ -18,6 +27,10 @@ func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widg
 	inset := t.Scaled(6)
 	innerWidth, innerHeight := width-2*inset, height-2*inset
 	ink, muted := t.TextSecondary, settingsColorAlpha(t.TextSecondary, 130)
+	surface := t.Surface
+	if card.Appearance != nil {
+		ink, muted, surface = card.Theme.Text, card.Theme.TextSecondary, card.Background
+	}
 	rule := func(w, h float32, color ui.Color) widget.Widget {
 		return widget.Container{Width: t.Scaled(w), Height: t.Scaled(h), Radius: t.Scaled(1), Color: color}
 	}
@@ -69,7 +82,11 @@ func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widg
 		body = column(gap, rows...)
 	case widgetmodel.Charts:
 		header := row(4, rule(22, 3, muted), widget.Expanded{Child: widget.Container{}}, rule(16, 3, ink))
-		body = column(3, header, thumbnailSparkline(innerWidth, t.Scaled(19), ink))
+		var style woxview.ChartAppearance
+		if card.ChartAppearance != nil {
+			style = card.ChartAppearance("")
+		}
+		body = column(3, header, widget.PaintScope{Role: "Chart", Child: thumbnailSparkline(innerWidth, t.Scaled(19), ink, style)})
 	case widgetmodel.Status:
 		body = column(4, rule(38, 5, ink), rule(79, 3, muted), rule(55, 3, muted))
 	case widgetmodel.Timer:
@@ -83,16 +100,24 @@ func widgetCatalogThumbnail(t component.ControlTheme, card WidgetCardProps) widg
 		progress := widget.Container{Width: innerWidth, Height: t.Scaled(2), Color: t.Border, Child: rule(34, 2, ink)}
 		body = column(4, track, progress)
 	}
-	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(inset), Radius: t.Scaled(5), Color: t.Surface,
+	return widget.Container{Width: width, Height: height, Padding: widget.UniformInsets(inset), Radius: t.Scaled(5), Color: surface,
 		Child: widget.Align{Width: innerWidth, Height: innerHeight, Vertical: .5, Child: body}}
 }
 
 // Draw the sample in the allocated logical bounds so display scaling stays with the renderer.
-func thumbnailSparkline(width, height float32, color ui.Color) widget.Widget {
+func thumbnailSparkline(width, height float32, color ui.Color, style woxview.ChartAppearance) widget.Widget {
 	return widget.Painter{Width: width, Height: height, Paint: func(dl *ui.DisplayList, bounds ui.Rect) {
 		levels := [...]float32{5, 2, 4, 3, 7, 6, 8, 5, 6, 3, 5, 2, 4, 1, 3, 2, 4, 2}
 		stroke := bounds.Height / 12
 		step := bounds.Width / float32(len(levels)-1)
+		if style.Color != nil || style.Width > 0 || style.Dash > 0 {
+			var points [len(levels)]ui.Point
+			for i, value := range levels {
+				points[i] = ui.Point{X: bounds.X + float32(i)*step, Y: bounds.Y + value*bounds.Height/10}
+			}
+			woxview.PaintChartStroke(dl, points[:], stroke, color, style)
+			return
+		}
 		for i := 1; i < len(levels); i++ {
 			x := bounds.X + float32(i-1)*step
 			y1, y2 := bounds.Y+levels[i-1]*bounds.Height/10, bounds.Y+levels[i]*bounds.Height/10

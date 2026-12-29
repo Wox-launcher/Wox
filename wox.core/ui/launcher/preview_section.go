@@ -53,7 +53,10 @@ func (p previewSectionProps) Equal(other previewSectionProps) bool {
 
 // buildPreviewSection excludes unrelated result actions, tails and query history.
 // Native and interactive previews still prepare their lifecycle on every frame.
-func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) woxwidget.Widget {
+func (a *App) buildPreviewSection(result queryResult, snapshot viewSnapshot, width, height, imageScale float32) (child woxwidget.Widget) {
+	if snapshot.palette.effects != nil {
+		defer func() { child = snapshot.palette.scope("Preview", child) }()
+	}
 	resolved := a.remotePreview.resolvePreview(result.Preview)
 	fullBleed := launcherPreviewTitleBarVisible(snapshot)
 	hidePreviewTags := snapshot.show.HidePreviewTags

@@ -1,128 +1,195 @@
 {
-  "SchemaVersion": 2,
-  "MinWoxVersion": "2.4.3",
+  "SchemaVersion": 3,
   "ThemeId": "53c1d0a4-ffc8-4d90-91dc-b408fb0b9a03",
   "ThemeName": "Wox Dark",
   "Description": "Wox default dark theme",
   "ThemeAuthor": "Wox launcher",
-  "Version": "1.0.0",
   "ThemeUrl": "https://www.github.com/wox-launcher/wox",
-  "AppBackgroundColor": "#1B1E25E0",
-  "AppPaddingLeft": 10,
-  "AppPaddingTop": 10,
-  "AppPaddingRight": 10,
-  "AppPaddingBottom": 10,
-  "ResultContainerPaddingLeft": 0,
-  "ResultContainerPaddingTop": 8,
-  "ResultContainerPaddingRight": 0,
-  "ResultContainerPaddingBottom": 8,
-  "ResultItemBorderRadius": 8,
-  "ResultItemPaddingLeft": 8,
-  "ResultItemPaddingTop": 2,
-  "ResultItemPaddingRight": 8,
-  "ResultItemPaddingBottom": 2,
-  "ResultItemTitleColor": "#F1F4F9FF",
-  "ResultItemSubTitleColor": "#A5ADBCFF",
-  "ResultItemTailBackgroundColor": "#FFFFFF0F",
-  "ResultItemActiveTailBackgroundColor": "#659FFF24",
-  "ResultItemTailBorderRadius": 5,
-  "ResultItemTailPaddingHorizontal": 6,
-  "ResultItemTailPaddingVertical": 2,
-  "ResultItemTailTextColor": "#A5ADBCFF",
-  "ResultItemBorderLeftWidth": 0,
-  "ResultItemActiveBackgroundColor": "#659FFF2E",
-  "ResultItemActiveTitleColor": "#FFFFFFFF",
-  "ResultItemActiveSubTitleColor": "#C5D4EBFF",
-  "ResultItemActiveIndicatorWidth": 3,
-  "ResultItemActiveIndicatorInsetLeft": 2,
-  "ResultItemActiveIndicatorInsetTop": 12,
-  "ResultItemActiveIndicatorInsetBottom": 12,
-  "ResultItemActiveIndicatorBorderRadius": 2,
-  "ResultItemActiveIndicatorColor": "#659FFFFF",
-  "ResultItemActiveTailTextColor": "#C0DBFFFF",
-  "QueryBoxFontColor": "#F1F4F9FF",
-  "QueryBoxBackgroundColor": "#FFFFFF00",
-  "QueryBoxBorderRadius": 8,
-  "QueryBoxCursorColor": "#659FFFFF",
-  "QueryBoxTextSelectionBackgroundColor": "#315A96FF",
-  "QueryBoxTextSelectionColor": "#FFFFFFFF",
-  "ActionContainerBackgroundColor": "#242831C9",
-  "ActionContainerBorderColor": "#4A5568FF",
-  "ActionContainerBorderWidth": 1,
-  "ActionContainerBorderRadius": 8,
-  "ActionItemBorderRadius": 8,
-  "ActionContainerHeaderFontColor": "#A5ADBCFF",
-  "ActionContainerPaddingLeft": 14,
-  "ActionContainerPaddingTop": 10,
-  "ActionContainerPaddingRight": 14,
-  "ActionContainerPaddingBottom": 10,
-  "ActionItemActiveBackgroundColor": "#659FFF2E",
-  "ActionItemActiveFontColor": "#FFFFFFFF",
-  "ActionItemFontColor": "#F1F4F9FF",
-  "ActionQueryBoxFontColor": "#F1F4F9FF",
-  "ActionQueryBoxBackgroundColor": "#FFFFFF0D",
-  "ActionQueryBoxBorderRadius": 8,
-  "PreviewFontColor": "#F1F4F9FF",
-  "PreviewSplitLineColor": "#4A5568FF",
-  "PreviewPropertyTitleColor": "#A5ADBCFF",
-  "PreviewPropertyContentColor": "#F1F4F9FF",
-  "PreviewTextSelectionColor": "#315A96FF",
-  "ToolbarFontColor": "#E2E8F0FF",
-  "ToolbarBackgroundColor": "#1B1E2504",
-  "ToolbarBorderColor": "#F1F4F914",
-  "ToolbarBorderWidth": 1,
-  "ToolbarPaddingLeft": 10,
-  "ToolbarPaddingRight": 10,
-  "windows": {
-    "ActionContainerBackgroundColor": "#242831E5",
-    "WidgetBackgroundColor": "#242831E5",
-    "variants": {
-      "win10": {
-        "AppBackgroundColor": "#1B1E25BF",
-        "BaseBackgroundColor": "#1B1E25BF"
+  "Version": "1.0.0",
+  "Base": {
+    "AccentColor": "#659FFFFF",
+    "BackgroundColor": "#1B1E25E0",
+    "TextColor": "#F1F4F9FF"
+  },
+  "Components": {
+    "ActionContainer": {
+      "BackgroundColor": "#242831C9",
+      "BorderColor": "#4A5568FF",
+      "BorderRadius": 8,
+      "BorderWidth": 1,
+      "DividerColor": "#4A5568FF",
+      "HeaderFontColor": "#A5ADBCFF",
+      "PaddingBottom": 10,
+      "PaddingLeft": 14,
+      "PaddingRight": 14,
+      "PaddingTop": 10
+    },
+    "ActionItem": {
+      "BorderRadius": 8,
+      "FontColor": "#F1F4F9FF",
+      "HotkeyBackgroundColor": "#00000000",
+      "HotkeyBorderColor": "#E2E8F04D",
+      "HotkeyFontColor": "#E2E8F0FF",
+      "States": {
+        "Active": {
+          "BackgroundColor": "#659FFF2E",
+          "FontColor": "#FFFFFFFF",
+          "HotkeyBackgroundColor": "#00000000",
+          "HotkeyBorderColor": "#659FFF66",
+          "HotkeyFontColor": "#FFFFFFFF"
+        }
       }
+    },
+    "ActionQueryBox": {
+      "BackgroundColor": "#FFFFFF0D",
+      "BorderRadius": 8,
+      "FontColor": "#F1F4F9FF"
+    },
+    "App": {
+      "BackgroundColor": "#1B1E25E0",
+      "PaddingBottom": 10,
+      "PaddingLeft": 10,
+      "PaddingRight": 10,
+      "PaddingTop": 10
+    },
+    "Glance": {
+      "BackgroundColor": "#00000000",
+      "FontColor": "#F1F4F9E6",
+      "IconColor": "#F1F4F9A6",
+      "States": {
+        "Hover": {
+          "BackgroundColor": "#E2E8F019"
+        }
+      }
+    },
+    "Preview": {
+      "BackgroundColor": "#E2E8F009",
+      "BorderColor": "#4A556873",
+      "FontColor": "#F1F4F9FF",
+      "PropertyContentColor": "#F1F4F9FF",
+      "PropertyTitleColor": "#A5ADBCFF",
+      "SplitLineColor": "#4A5568FF",
+      "TagBackgroundColor": "#FFFFFF0D",
+      "TagBorderColor": "#FFFFFF00",
+      "TagBorderRadius": 4,
+      "TagFontColor": "#E2E8F0CC",
+      "TextSelectionColor": "#315A96FF"
+    },
+    "QueryBox": {
+      "BackgroundColor": "#FFFFFF00",
+      "BorderRadius": 8,
+      "CursorColor": "#659FFFFF",
+      "FontColor": "#F1F4F9FF",
+      "TextSelectionBackgroundColor": "#315A96FF",
+      "TextSelectionColor": "#FFFFFFFF"
+    },
+    "ResultContainer": {
+      "PaddingBottom": 8,
+      "PaddingLeft": 0,
+      "PaddingRight": 0,
+      "PaddingTop": 8
+    },
+    "ResultItem": {
+      "BorderLeftWidth": 0,
+      "BorderRadius": 8,
+      "PaddingBottom": 2,
+      "PaddingLeft": 8,
+      "PaddingRight": 8,
+      "PaddingTop": 2,
+      "States": {
+        "Active": {
+          "BackgroundColor": "#659FFF2E",
+          "IndicatorBorderRadius": 2,
+          "IndicatorColor": "#659FFFFF",
+          "IndicatorInsetBottom": 12,
+          "IndicatorInsetLeft": 2,
+          "IndicatorInsetTop": 12,
+          "IndicatorWidth": 3,
+          "SubTitleColor": "#C5D4EBFF",
+          "TailBackgroundColor": "#659FFF24",
+          "TailTextColor": "#C0DBFFFF",
+          "TitleColor": "#FFFFFFFF"
+        },
+        "Hover": {
+          "BackgroundColor": "#659FFF16"
+        }
+      },
+      "SubTitleColor": "#A5ADBCFF",
+      "TailBackgroundColor": "#FFFFFF0F",
+      "TailBorderRadius": 5,
+      "TailPaddingHorizontal": 6,
+      "TailPaddingVertical": 2,
+      "TailTextColor": "#A5ADBCFF",
+      "TitleColor": "#F1F4F9FF"
+    },
+    "Toolbar": {
+      "BackgroundColor": "#1B1E2504",
+      "BorderColor": "#F1F4F914",
+      "BorderWidth": 1,
+      "FontColor": "#E2E8F0FF",
+      "HotkeyBackgroundColor": "#F1F4F906",
+      "HotkeyBorderColor": "#E2E8F04D",
+      "HotkeyFontColor": "#E2E8F0FF",
+      "PaddingLeft": 10,
+      "PaddingRight": 10,
+      "PrimaryFontColor": "#FFFFFFFF",
+      "PrimaryHotkeyFontColor": "#FFFFFFFF"
+    },
+    "Widget": {
+      "BackgroundColor": "#242831C9",
+      "BorderColor": "#4A556866"
     }
   },
   "linux": {
-    "AppBorderRadius": 8,
-    "ActionContainerBackgroundColor": "#242831E5",
-    "WidgetBackgroundColor": "#242831E5",
-    "variants": {
-      "hyprland": {
-        "AppBackgroundColor": "#1B1E25F9",
-        "BaseBackgroundColor": "#1B1E25F9",
-        "AppBorderRadius": null
+    "Base": {
+      "BackgroundColor": "#1B1E25FF"
+    },
+    "Components": {
+      "ActionContainer": {
+        "BackgroundColor": "#242831E5"
+      },
+      "App": {
+        "BackgroundColor": "#1B1E25FF",
+        "BorderRadius": 8
+      },
+      "Widget": {
+        "BackgroundColor": "#242831E5"
       }
     },
-    "AppBackgroundColor": "#1B1E25FF",
-    "BaseBackgroundColor": "#1B1E25FF"
+    "variants": {
+      "hyprland": {
+        "Base": {
+          "BackgroundColor": "#1B1E25F9"
+        },
+        "Components": {
+          "App": {
+            "BackgroundColor": "#1B1E25F9",
+            "BorderRadius": null
+          }
+        }
+      }
+    }
   },
-  "BaseBackgroundColor": "#1B1E25E0",
-  "BaseTextColor": "#F1F4F9FF",
-  "BaseAccentColor": "#659FFFFF",
-  "ActionContainerDividerColor": "#4A5568FF",
-  "ResultItemHoverBackgroundColor": "#659FFF16",
-  "WidgetBackgroundColor": "#242831C9",
-  "WidgetBorderColor": "#4A556866",
-  "PreviewBackgroundColor": "#E2E8F009",
-  "PreviewBorderColor": "#4A556873",
-  "PreviewTagBorderRadius": 4,
-  "PreviewTagFontColor": "#E2E8F0CC",
-  "PreviewTagBackgroundColor": "#FFFFFF0D",
-  "PreviewTagBorderColor": "#FFFFFF00",
-  "GlanceFontColor": "#F1F4F9E6",
-  "GlanceIconColor": "#F1F4F9A6",
-  "GlanceBackgroundColor": "#00000000",
-  "GlanceHoverBackgroundColor": "#E2E8F019",
-  "ToolbarPrimaryFontColor": "#FFFFFFFF",
-  "ToolbarPrimaryHotkeyFontColor": "#FFFFFFFF",
-  "ToolbarHotkeyFontColor": "#E2E8F0FF",
-  "ActionItemHotkeyFontColor": "#E2E8F0FF",
-  "ActionItemActiveHotkeyFontColor": "#FFFFFFFF",
-  "ToolbarHotkeyBackgroundColor": "#F1F4F906",
-  "ActionItemHotkeyBackgroundColor": "#00000000",
-  "ActionItemActiveHotkeyBackgroundColor": "#00000000",
-  "ToolbarHotkeyBorderColor": "#E2E8F04D",
-  "ActionItemHotkeyBorderColor": "#E2E8F04D",
-  "ActionItemActiveHotkeyBorderColor": "#659FFF66"
+  "windows": {
+    "Components": {
+      "ActionContainer": {
+        "BackgroundColor": "#242831E5"
+      },
+      "Widget": {
+        "BackgroundColor": "#242831E5"
+      }
+    },
+    "variants": {
+      "win10": {
+        "Base": {
+          "BackgroundColor": "#1B1E25BF"
+        },
+        "Components": {
+          "App": {
+            "BackgroundColor": "#1B1E25BF"
+          }
+        }
+      }
+    }
+  }
 }

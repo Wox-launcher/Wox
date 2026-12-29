@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"wox/common/animation"
 )
 
 type schemaObject map[string]any
@@ -15,7 +16,7 @@ type enumOwner interface{ enumValues() []string }
 // remain enforced by Parse; JSON Schema cannot express those recursive constraints.
 func JSONSchema() []byte {
 	definitions := schemaObject{}
-	for _, t := range []reflect.Type{reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
+	for _, t := range []reflect.Type{reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
 	// Only morph-path can drive the geometry channel. Keep the ordinary
@@ -88,7 +89,7 @@ func JSONSchema() []byte {
 // schemaType references shared definitions to keep the generated contract compact.
 func schemaType(t reflect.Type) schemaObject {
 	switch t {
-	case reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
+	case reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]():
 		return schemaObject{"$ref": "#/$defs/" + t.Name()}
 	default:
 		return schemaFor(t)
@@ -233,10 +234,11 @@ func schemaFor(t reflect.Type) schemaObject {
 		}
 		if t == reflect.TypeFor[TimelineKeyframe]() {
 			result["required"] = []string{"at"}
+			props["curve"] = schemaObject{"type": "string", "enum": animation.Curves()}
 			props["at"] = schemaObject{"type": "integer", "minimum": 0, "maximum": 600000}
-			for _, name := range []string{"translateX", "translateY", "rotate", "scale", "opacity"} {
+			for _, name := range []string{"translateX", "translateY", "translateXPercent", "translateYPercent", "rotate", "scale", "scaleX", "scaleY", "opacity"} {
 				low, high := -16384, 16384
-				if name == "scale" {
+				if name == "scale" || name == "scaleX" || name == "scaleY" {
 					low, high = 0, 100
 				}
 				if name == "opacity" {
@@ -338,6 +340,24 @@ func schemaFor(t reflect.Type) schemaObject {
 				props["symbols"].(schemaObject)["maxItems"] = maxDrawingSymbols
 			}
 		}
+		if t == reflect.TypeFor[GradientStop]() {
+			result["required"] = []string{"color"}
+			props["offset"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
+		}
+		if t == reflect.TypeFor[LinearGradient]() || t == reflect.TypeFor[RadialGradient]() {
+			result["required"] = []string{"stops"}
+			for name := range props {
+				switch name {
+				case "stops":
+					props[name] = schemaObject{"type": "array", "minItems": 2, "maxItems": 16, "items": schemaType(reflect.TypeFor[GradientStop]())}
+				case "radius":
+					result["required"] = []string{"radius", "stops"}
+					props[name] = schemaObject{"type": "number", "minimum": .001, "maximum": 4096}
+				default:
+					props[name] = schemaObject{"type": "number", "minimum": -4096, "maximum": 4096}
+				}
+			}
+		}
 		if t == reflect.TypeFor[DrawingItem]() {
 			return drawingItemSchema(true)
 		}
@@ -414,14 +434,23 @@ func schemaFor(t reflect.Type) schemaObject {
 			props["opacity"] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0, "maximum": 1}, schemaObject{"type": "null"}}}
 		}
 		if t == reflect.TypeFor[Style]() {
+			for _, name := range []string{"transformOriginX", "transformOriginY"} {
+				props[name] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
+			}
+			for _, name := range []string{"scaleX", "scaleY"} {
+				props[name] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0, "maximum": 100}, schemaObject{"type": "null"}}}
+			}
 			props["opacity"] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": 0, "maximum": 1}, schemaObject{"type": "null"}}}
 			for _, name := range []string{"scale", "rotate"} {
 				props[name] = schemaObject{"anyOf": []any{schemaObject{"type": "number", "minimum": -16384, "maximum": 16384}, schemaObject{"type": "null"}}}
 			}
 			for name, raw := range props {
 				s := raw.(schemaObject)
-				if s["type"] == "number" {
+				if s["type"] == "number" && name != "transformOriginX" && name != "transformOriginY" {
 					s["minimum"], s["maximum"] = 0, 16384
+				}
+				if name == "translateXPercent" || name == "translateYPercent" {
+					s["minimum"] = -16384
 				}
 				if name == "top" || name == "left" || name == "right" || name == "bottom" {
 					s["minimum"], s["maximum"] = 0, 16384
@@ -580,6 +609,8 @@ func drawingItemSchema(references bool) schemaObject {
 			fields["fill"] = schemaType(reflect.TypeFor[Color]())
 		}
 		if kind != DrawingUse && kind != DrawingGrain && kind != DrawingRects {
+			fields["linearGradient"] = schemaType(reflect.TypeFor[LinearGradient]())
+			fields["radialGradient"] = schemaType(reflect.TypeFor[RadialGradient]())
 			fields["stroke"] = schemaType(reflect.TypeFor[DrawingStroke]())
 			if references {
 				fields["pattern"] = schemaObject{"type": "string", "minLength": 1, "maxLength": 128}
@@ -619,7 +650,19 @@ func drawingItemSchema(references bool) schemaObject {
 			fields["rotate"] = angle
 			fields["tint"] = schemaType(reflect.TypeFor[Color]())
 		}
-		variants = append(variants, schemaObject{"type": "object", "properties": fields, "required": required, "additionalProperties": false})
+		variant := schemaObject{"type": "object", "properties": fields, "required": required, "additionalProperties": false}
+		if fields["linearGradient"] != nil {
+			conflicts := []any{schemaObject{"required": []string{"linearGradient", "radialGradient"}}}
+			for _, gradient := range []string{"linearGradient", "radialGradient"} {
+				for _, paint := range []string{"fill", "pattern"} {
+					if fields[paint] != nil {
+						conflicts = append(conflicts, schemaObject{"required": []string{gradient, paint}})
+					}
+				}
+			}
+			variant["not"] = schemaObject{"anyOf": conflicts}
+		}
+		variants = append(variants, variant)
 	}
 	return schemaObject{"oneOf": variants}
 }

@@ -66,6 +66,16 @@ path for unsupported scenes and later effects that sample the background.
 Only macOS currently advertises this capability.
 See [eligibility and ownership](internal/window/README.md#composited-backdrops).
 
+## Offscreen frames
+
+`RenderOffscreen` takes physical bitmap dimensions and a logical-to-physical
+scale. Its synchronous callback receives a temporary window for text metrics
+and a display list in logical units. Keep both within the callback. Native
+targets use the window command encoder and return premultiplied RGBA without
+presenting a window. macOS uses a bitmap context, Windows a WARP target and
+Linux a private GTK GL area on the running GTK thread. Desktop materials and
+embedded native surfaces require a live window.
+
 ## Moving sprite planes
 
 `DisplayList.DrawMovingSprites` accepts up to one plane behind the window

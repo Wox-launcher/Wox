@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"wox/common"
@@ -27,13 +26,11 @@ import (
 type managementWindows struct {
 	core    settingsrpc.Services
 	process rpcprocess.Manager
-	draft   atomic.Pointer[settingsThemeDraft]
 }
 
 type managementBootstrap struct {
 	Session, Proxy string
 	Dev, Offline   bool
-	Draft          *settingsThemeDraft
 	OverlayTheme   *managementOverlayTheme
 }
 
@@ -84,7 +81,6 @@ func (a *App) startManagementWindow(task selfexec.Task, route settingWindowConte
 	m := a.management
 	init := managementBootstrap{Dev: a.isDev, Session: a.sessionID, Proxy: util.CurrentHTTPProxyURL(), Offline: network.IsOffline()}
 	if task == SettingsHelperTask {
-		init.Draft = m.draft.Load()
 		theme := overlay.CurrentTheme()
 		init.OverlayTheme = &managementOverlayTheme{
 			AppBackgroundColor: theme.AppBackgroundColor, OverlayBackgroundColor: theme.OverlayBackgroundColor,
@@ -202,7 +198,7 @@ func runManagementHelper(task selfexec.Task) int {
 		}
 		app.bindManagementChild(p)
 		if task == SettingsHelperTask {
-			app.bindSettingsChild(p, boot.Draft)
+			app.bindSettingsChild(p)
 		} else {
 			app.bindOnboardingChild(p)
 		}
@@ -213,9 +209,6 @@ func runManagementHelper(task selfexec.Task) int {
 		case <-app.helper.closed:
 			// Keep pumping native events until the last edit has reached Core.
 			app.settingsWindow.pendingSaves.Wait()
-			if task == SettingsHelperTask {
-				app.retainThemeDraft(p)
-			}
 			return nil
 		}
 	})

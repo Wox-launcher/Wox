@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"reflect"
 	"runtime"
 	"slices"
@@ -118,8 +119,8 @@ func prepareThemeMotion(set *component.ThemeSurfaceSet) *themeMotionPlan {
 		v := surface.WoxView
 		plan.prepare(v.Background)
 		plan.prepare(v.Foreground)
-		if v.TopDecoration != nil {
-			plan.prepare(&v.TopDecoration.ThemeViewLayer)
+		if v.OuterDecoration != nil {
+			plan.prepare(&v.OuterDecoration.ThemeViewLayer)
 		}
 	}
 	return plan
@@ -151,13 +152,20 @@ func (p *themeMotionPlan) prepare(def *common.ThemeViewLayer) {
 // Each mounted launcher or preview has independent clocks. Surface callbacks
 // are stable so cached row boundaries never capture a query snapshot.
 type themeMotion struct {
-	source, surfaces                              *component.ThemeSurfaceSet
-	painter                                       *woxview.DecorationPainter
-	controls                                      component.ControlTheme
-	main, accessory, renewal                      motionClock
-	layers                                        []*motionLayer
-	top                                           *motionLayer
-	height                                        float32
+	home                     themeHomeContent
+	inspection               *common.ThemePreviewResult
+	sampleTime               time.Time
+	random                   *rand.Rand
+	sequence                 *motionSequence
+	source, surfaces         *component.ThemeSurfaceSet
+	painter                  *woxview.DecorationPainter
+	controls                 component.ControlTheme
+	main, accessory, renewal motionClock
+	layers                   []*motionLayer
+	// One layer and one clock drive all visible edges.
+	exterior                                      *motionLayer
+	outer                                         *common.ThemeOuterDecoration
+	outerFilter                                   ui.PaintFilter
 	reduced, searching, initial, opening, stopped bool
 	waitingForWake                                bool
 	prepared                                      bool
@@ -234,12 +242,18 @@ func (c *motionClock) request(due time.Time, bounds ui.Rect) {
 // Continuous playback and the transient tree have separate time origins.
 // Opacity belongs to the layer and can settle while the drawing itself is paused.
 type motionLayer struct {
+	state                            *common.ThemeViewState
 	owner                            *themeMotion
 	region                           common.ThemeRegion
 	def                              *common.ThemeViewLayer
 	steady, show, clear, event       *woxview.Decoration
 	intervals                        []motionInterval
+	intervalRandom                   *rand.Rand
+	playback                         layerPlayback
 	placement                        eventPlacement
+	animations                       map[string]nodePlayback
+	poses                            map[string]woxview.NodeAnimation
+	visibleStrips                    *[4]ui.Rect
 	start, pausedAt, eventAt, fadeAt time.Time
 	elapsed, triggerElapsed, fade    time.Duration
 	next, triggerNext, fadeNext      time.Time
@@ -307,15 +321,16 @@ func (p *themeMotionPlan) mount(opening, reduced bool, invalidate func(ui.Rect))
 		if inactive.Underlay != nil || inactive.Overlay != nil {
 			copySet.InactiveResult = &inactive
 		}
-		if v.TopDecoration != nil {
-			m.top = p.newLayer(m, region, &v.TopDecoration.ThemeViewLayer)
-			m.height = float32(v.TopDecoration.Height)
+		if o := v.OuterDecoration; o != nil {
+			m.outer = o
+			m.exterior = p.newLayer(m, region, &o.ThemeViewLayer)
 			if opening && !reduced {
-				m.top.event = m.top.show
+				m.exterior.event = m.exterior.show
 			}
 		}
 		copySet.Items[name] = &local
 	}
+	m.mountSequence()
 	return m
 }
 
@@ -345,31 +360,48 @@ func (m *themeMotion) stop() {
 // a spurious clear between the composition and its committed text.
 func (m *themeMotion) update(now time.Time, text, composition, selected string, controls component.ControlTheme, samplesBackdrop bool) bool {
 	searching := text != "" || composition != ""
-	changed := !m.initial && searching != m.searching
+	queryChanged := !m.initial && searching != m.searching
+	changed := queryChanged
 	m.searching, m.controls, m.samplesBackdrop = searching, controls, samplesBackdrop
+	triggered := m.sequence != nil && m.sequence.outer != nil && len(m.sequence.events) > 0
 	for _, l := range m.layers {
 		if l.region == common.ThemeRegionResultItemActive && m.selected != selected {
 			l.reset()
 		}
-		if m.initial && m.opening && !m.reduced && l != m.top {
+		// A changed selection has reset the old row before any new targets start.
+		if m.sequence != nil && l.def.Triggers != nil && len(l.def.Triggers.Animations) > 0 {
+			for _, e := range m.sequence.events {
+				for i := range l.def.Triggers.Animations {
+					rule := &l.def.Triggers.Animations[i]
+					if rule.On == e {
+						l.startAnimation(rule)
+						triggered = true
+					}
+				}
+			}
+		}
+		if m.initial && m.opening && !m.reduced && l != m.exterior {
 			l.event = l.show
 		}
-		if changed {
-			if !searching && !m.reduced && l.clear != nil && (l.active || l == m.top) {
-				l.beginEvent(l.clear, eventPlacement{})
-			}
-			if l.active && l.def.States != nil && !l.inactive {
-				l.transition(now)
-			}
+		if queryChanged && !searching && !m.reduced && l.clear != nil && (l.active || l == m.exterior) {
+			l.beginEvent(l.clear, eventPlacement{})
+		}
+		// Widgets and results can arrive independently after the editor was cleared.
+		if l.active && l.def.States != nil && l.state != l.resolveState() {
+			l.transition(now)
+			changed = true
 		}
 	}
 	m.selected = selected
+	if m.sequence != nil {
+		m.sequence.events = m.sequence.events[:0]
+	}
 	m.initial = false
-	return changed
+	return changed || triggered
 }
 
 func (l *motionLayer) hasContent() bool {
-	return l != nil && (l.steady != nil || l.event != nil || len(l.intervals) > 0)
+	return l != nil && (l.steady != nil || l.event != nil || len(l.intervals) > 0 || l.owner != nil && l == l.owner.exterior && l.owner.sequence != nil && l.owner.sequence.outer != nil)
 }
 
 func (l *motionLayer) reset() {
@@ -378,19 +410,45 @@ func (l *motionLayer) reset() {
 	for i := range l.intervals {
 		l.intervals[i].due = time.Time{}
 	}
-	*l = motionLayer{owner: l.owner, region: l.region, def: l.def, underlay: l.underlay, steady: l.steady, show: l.show, clear: l.clear, intervals: l.intervals}
+	*l = motionLayer{owner: l.owner, region: l.region, def: l.def, playback: layerPlayback{random: l.playback.random}, underlay: l.underlay, steady: l.steady, show: l.show, clear: l.clear, intervals: l.intervals, intervalRandom: l.intervalRandom}
+}
+
+// Content presence is independent of focus and of the scroll position.
+type themeHomeContent struct{ widgets, results bool }
+
+// Prefer a specific home state without changing Idle for existing themes.
+func (l *motionLayer) resolveState() *common.ThemeViewState {
+	states := l.def.States
+	if states == nil {
+		return nil
+	}
+	if l.inactive && states.Inactive != nil {
+		return states.Inactive
+	}
+	if l.owner.searching {
+		return states.Searching
+	}
+	home := l.owner.home
+	var state *common.ThemeViewState
+	switch {
+	case home.widgets && home.results:
+		state = states.HomeMixed
+	case home.widgets:
+		state = states.HomeWidgets
+	case home.results:
+		state = states.HomeResults
+	default:
+		state = states.HomeEmpty
+	}
+	if state == nil {
+		return states.Idle
+	}
+	return state
 }
 
 func (l *motionLayer) transition(now time.Time) {
-	var state *common.ThemeViewState
-	if states := l.def.States; states != nil {
-		state = states.Idle
-		if l.inactive && states.Inactive != nil {
-			state = states.Inactive
-		} else if l.owner.searching {
-			state = states.Searching
-		}
-	}
+	state := l.resolveState()
+	l.state = state
 	l.to, l.paused, l.fade = 1, false, 0
 	if state != nil {
 		if state.Opacity != nil {
@@ -413,7 +471,7 @@ func (l *motionLayer) transition(now time.Time) {
 	}
 	if l.paused && l.fade == 0 && l.pausedAt.IsZero() {
 		// A compositor can advance for seconds without a host paint.
-		if l == l.owner.top || l.composed || l.translated {
+		if l == l.owner.exterior || l.composed || l.translated {
 			l.elapsed = now.Sub(l.start)
 		}
 		l.pausedAt = now
@@ -490,7 +548,7 @@ func (b motionBorders) toolbarGap(r ui.Rect) (ui.Rect, bool) {
 // that would otherwise move into the background sprite plane.
 func (l *motionLayer) spritePlane() (ui.SpritePlane, bool) {
 	m := l.owner
-	if !m.allowPlanes || l.region != common.ThemeRegionApp || l == m.top {
+	if !m.allowPlanes || l.region != common.ThemeRegionApp || l == m.exterior {
 		return 0, false
 	}
 	if l.def == m.source.Views["App"].WoxView.Foreground {
@@ -502,7 +560,7 @@ func (l *motionLayer) spritePlane() (ui.SpritePlane, bool) {
 // Only the outside edges of the window paint order can move independently.
 func (l *motionLayer) drawSprites(now time.Time, props woxview.BuildProps, list *ui.DisplayList, r ui.Rect, radius float32, frozen bool) bool {
 	m := l.owner
-	if l.opacity == 0 || l.event != nil || !list.SupportsSpritePlane(r) || l.fade != 0 && !list.SupportsStationarySprites() {
+	if l.def.Playback != nil || l.opacity == 0 || l.event != nil || !list.SupportsSpritePlane(r) || l.fade != 0 && !list.SupportsStationarySprites() {
 		return false
 	}
 	plane, ok := l.spritePlane()
@@ -543,20 +601,25 @@ func (l *motionLayer) composeToolbarGap(props woxview.BuildProps, list *ui.Displ
 // Keep the authored timing of slow sprites when another layer or the caret
 // repaints sooner. All active timelines follow elapsed wall time.
 func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, radius float32) {
+	oldRole := list.SetPaintRole("Decoration")
+	defer list.SetPaintRole(oldRole)
 	m := l.owner
 	if m.stopped {
 		return
 	}
 	// A crowded surface unmounts its decoration. Do not wake the window or
 	// replay a pending clear event when space returns.
+	if m.inspection != nil {
+		defer l.inspectPaint(list, r, list.CommandCount())
+	}
 	if r.Width < float32(l.def.MinFreeWidth) {
-		if l.active || l.event != nil {
+		if l.active || l.event != nil || len(l.animations) != 0 {
 			l.reset()
 		}
 		return
 	}
 	clock := &m.main
-	if l == m.top {
+	if l == m.exterior {
 		clock = &m.accessory
 	}
 	if !l.active {
@@ -599,9 +662,11 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 	defer list.PopClipRect()
 	props := m.drawingProps(l, list.RasterScale)
 	if l.steady != nil {
+		l.sampleAnimations(now, clock, r)
+		animating := len(l.poses) > 0
 		static := l.steady.StationaryParticles()
 		frozen := m.reduced || static || l.paused && (l.fade == 0 || !l.pausedAt.IsZero())
-		translated := !frozen && l.drawSprites(now, props, list, r, radius, false)
+		translated := l.def.Playback == nil && !animating && !frozen && l.drawSprites(now, props, list, r, radius, false)
 		if l.translated != translated {
 			l.next = time.Time{}
 			if translated {
@@ -628,13 +693,13 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 		}
 		// Freeze only after the fade has sampled its last frame. The retained
 		// field has no active translation and never arms the renewal timer.
-		if frozen && l.drawSprites(now, props, list, r, radius, true) {
+		if !animating && frozen && l.drawSprites(now, props, list, r, radius, true) {
 			return
 		}
 		// A native backdrop advances independently of any event above it.
 		l.composed = false
-		if !frozen && l.fade == 0 && l.opacity > 0 {
-			if l == m.top && l.opacity == 1 {
+		if l.def.Playback == nil && !animating && !frozen && l.fade == 0 && l.opacity > 0 {
+			if l == m.exterior && l.opacity == 1 {
 				l.composed = m.painter.TryCompose(l.steady, props, list, r, l.start)
 			} else if m.allowPlanes {
 				// Keep opaque fills below the raster when possible. A prior
@@ -650,7 +715,17 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 		if l.composed {
 			l.next = time.Time{}
 		} else if l.opacity > 0 {
-			wait := m.painter.Paint(l.steady, props, list, r, l.elapsed, themeFrameInterval, l.opacity)
+			// Native planes advance linearly. Branching timelines share one
+			// host sample across all clips of the same layer and frame.
+			elapsed := l.elapsed
+			playback := l.def.Playback
+			if playback != nil && !m.reduced && !static {
+				elapsed = l.playback.sample(playback, elapsed)
+			}
+			wait := m.painter.PaintWithAnimations(l.steady, props, list, r, elapsed, themeFrameInterval, l.opacity, l.poses)
+			if playback != nil && !frozen {
+				wait = l.playback.nextWake(l.elapsed, wait)
+			}
 			if wait > 0 && !frozen {
 				if !now.Before(l.next) {
 					if wait == themeFrameInterval {
@@ -665,7 +740,7 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 		}
 	}
 	if event := l.event; event != nil {
-		bounds, fits := l.placement.bounds(r)
+		bounds, fits := l.eventBounds(r)
 		if !fits {
 			// A resize can also make a running event too large. Skip the
 			// remainder and keep the next deadline without animating offscreen.
@@ -686,7 +761,7 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 		// A short overlay need only wake the host at expiry. A mirrored
 		// placement or a raster backdrop still needs regular sampling.
 		end := l.eventAt.Add(event.Duration)
-		if l == m.top && m.painter.TryCompose(event, props, list, bounds, l.eventAt) {
+		if l == m.exterior && m.painter.TryCompose(event, props, list, bounds, l.eventAt) {
 			l.triggerNext = time.Time{}
 			clock.request(end, r)
 			return
@@ -698,7 +773,15 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 				l.triggerNext = end
 			}
 		}
-		m.painter.Paint(event, props, list, bounds, l.triggerElapsed, themeFrameInterval, 1)
+		wait := m.painter.Paint(event, props, list, bounds, l.triggerElapsed, themeFrameInterval, 1)
+		if wait <= 0 {
+			l.triggerNext = end
+		} else if wait > themeFrameInterval {
+			l.triggerNext = l.eventAt.Add(l.triggerElapsed + wait)
+			if l.triggerNext.After(end) {
+				l.triggerNext = end
+			}
+		}
 		clock.request(l.triggerNext, r)
 	}
 }
@@ -714,15 +797,31 @@ func (l *motionLayer) paintFocus(now time.Time, inactive bool, list *ui.DisplayL
 	l.paintAt(now, list, r, radius)
 }
 
+// Offscreen snapshots supply a fixed instant without changing the system clock.
+func (m *themeMotion) now() time.Time {
+	if !m.sampleTime.IsZero() {
+		return m.sampleTime
+	}
+	return time.Now()
+}
+
 func (l *motionLayer) paint(list *ui.DisplayList, r ui.Rect, radius float32) {
-	l.paintFocus(time.Now(), false, list, r, radius)
+	now := l.owner.now()
+	l.paintFocus(now, false, list, r, radius)
+	if m := l.owner; l == m.exterior && m.sequence != nil && m.sequence.outer != nil && !m.stopped {
+		q := m.sequence.outer
+		q.sample(now, m.selected, m.searching, m.sequence.actions, m.sequence.preview)
+		m.paintSequence(list, r, 0, common.ThemeRegionApp, common.MotionOuter)
+	}
 }
 
 // Without an override, keep the historical dimmed background and hide
 // the foreground. An explicit state gives each layer its own transition.
 func (l *motionLayer) inactivePaint(foreground bool) widget.SurfacePaint {
 	if l.def.States != nil && l.def.States.Inactive != nil {
-		return func(list *ui.DisplayList, r ui.Rect, radius float32) { l.paintFocus(time.Now(), true, list, r, radius) }
+		return func(list *ui.DisplayList, r ui.Rect, radius float32) {
+			l.paintFocus(l.owner.now(), true, list, r, radius)
+		}
 	}
 	if foreground {
 		return nil
@@ -736,14 +835,15 @@ func (l *motionLayer) inactivePaint(foreground bool) widget.SurfacePaint {
 }
 
 // Undecorated wake frames must not consume OnShow. Once the decorated
-// launcher has painted, only the top accessory may still be pending.
+// launcher has painted, only the exterior layer may still be pending.
 func (m *themeMotion) finishOpening() {
 	if m == nil || !m.opening || m.initial {
 		return
 	}
 	m.opening = false
 	for _, l := range m.layers {
-		if !l.active && l != m.top {
+		if !l.active && l != m.exterior {
+			clear(l.animations)
 			l.event = nil
 		}
 	}
@@ -752,16 +852,17 @@ func (m *themeMotion) finishOpening() {
 // The undecorated wake frame and subsequent playback share the same surface
 // visibility rules. Width is logical, scale converts it to display pixels.
 type motionLayout struct {
-	query, toolbar, fullscreen, top bool
-	width, scale                    float32
+	widgets                              bool
+	query, toolbar, fullscreen, exterior bool
+	width, scale                         float32
 }
 
 // Keep visibility independent of the chosen rendering path.
 func (layout motionLayout) visible(l *motionLayer, snapshot *viewSnapshot) bool {
 	switch l.region {
 	case common.ThemeRegionApp:
-		if l == l.owner.top {
-			return layout.top
+		if l == l.owner.exterior {
+			return layout.exterior
 		}
 		return !layout.fullscreen || l.def == l.owner.source.Views["App"].WoxView.Background
 	case common.ThemeRegionToolbar:
@@ -815,10 +916,13 @@ func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 	// Tone adjustments read the same backdrop as blur, even at zero sigma.
 	material := snapshot.palette.toolbarMaterial.Resolved()
 	samples := layout.toolbar && snapshot.palette.toolbarBackground.A < 255 && (material.Sigma > 0 || material.Brightness != 1 || material.Saturation != 1)
-	changed := m.update(time.Now(), snapshot.editing.Text, snapshot.editing.Composition, selected, controls, samples)
+	now := time.Now()
+	m.home = themeHomeContent{widgets: layout.widgets && !layout.fullscreen, results: !layout.fullscreen && !snapshot.show.HideResults && len(snapshot.results) > 0}
+	m.advanceSequence(now, selected, snapshot.editing.Text != "" || snapshot.editing.Composition != "", snapshot.actionPanel, snapshot.visiblePreviewResult() != nil)
+	changed := m.update(now, snapshot.editing.Text, snapshot.editing.Composition, selected, controls, samples)
 	// Hidden surfaces must not replay a stale show/clear when they return.
 	for _, layer := range m.layers {
-		if layer == m.top {
+		if layer == m.exterior {
 			continue
 		}
 		if !layout.visible(layer, snapshot) {
@@ -832,10 +936,10 @@ func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 		// Local editor damage alone would miss a one-shot in a distant region.
 		_ = a.window.Invalidate()
 	}
-	if changed && a.isPrimary && m.top != nil {
-		if a.decoration.active && a.decoration.window != nil {
-			_ = a.decoration.window.Window().Invalidate()
-		} else if m.top.event != nil {
+	if changed && a.isPrimary && m.exterior != nil {
+		if a.decoration.active {
+			a.decoration.invalidateTheme()
+		} else if m.exterior.hasContent() {
 			a.syncHolidayDecoration()
 		}
 	}
@@ -849,16 +953,16 @@ func (a *App) resetThemeMotion(opening bool) {
 	// Settings refreshes can produce identical standalone definitions. Reuse
 	// the current launcher's plan only. Independent previews need their own
 	// image budgets, even when they draw exactly the same document.
-	if plan := a.motionPlan; plan != nil && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && reflect.DeepEqual(plan.source.Views, set.Views) {
+	if plan := a.motionPlan; plan != nil && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && plan.source.Motion == nil && set.Motion == nil && reflect.DeepEqual(plan.source.Views, set.Views) {
 		set = plan.source
 		a.appearance.palette.Surfaces = set
 	}
 	if m := a.motion; !a.visible && m != nil && a.motionPlan != nil && m.source == set && a.motionPlan.source == set && !artworkMemoryPressure() {
-		var top *woxview.Decoration
-		if m.top != nil {
-			top = m.top.steady
+		var artwork *woxview.Decoration
+		if m.exterior != nil {
+			artwork = m.exterior.steady
 		}
-		a.motionPlan.warmPainter = m.painter.DetachBatchedArtwork(top)
+		a.motionPlan.warmPainter = m.painter.DetachBatchedArtwork(artwork)
 	}
 	a.motion.stop()
 	a.motion = nil
@@ -875,6 +979,9 @@ func (a *App) resetThemeMotion(opening bool) {
 		}
 	})
 	a.motion.waitingForWake = opening
+	if a.motion.outer != nil {
+		a.motion.outerFilter = a.appearance.palette.effects.DemoFilter("App")
+	}
 	a.motion.controls = a.appearance.palette.componentTheme().Controls
 	a.motion.controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	a.motion.searching = a.holidayDecorationQueryActive()
@@ -896,7 +1003,7 @@ func (m *themeMotion) drawingSources(snapshot *viewSnapshot, layout motionLayout
 // The accessory scales its entire scene, including token lengths.
 func (m *themeMotion) drawingProps(l *motionLayer, scale float32) woxview.BuildProps {
 	props := woxview.BuildProps{Theme: m.controls, DisplayScale: scale}
-	if l == m.top && m.controls.DensityScale > 0 {
+	if l == m.exterior && m.controls.DensityScale > 0 {
 		props.DisplayScale *= m.controls.DensityScale
 		props.Theme.DensityScale = 1
 	}
@@ -924,10 +1031,10 @@ func (a *App) onThemeFramePresented(id uint64, at time.Time) {
 			if a.window != nil {
 				_ = a.window.Invalidate()
 			}
-			if a.hasThemeTop() {
-				if s := &a.decoration; s.active && s.motion == m && s.window != nil {
+			if a.hasThemeExterior() {
+				if s := &a.decoration; s.active && s.motion == m {
 					// Linux can reserve the accessory before mapping the owner.
-					_ = s.window.Window().Invalidate()
+					s.invalidateTheme()
 				} else {
 					a.syncHolidayDecoration()
 				}
@@ -950,9 +1057,16 @@ func (s *motionDemoState) InitState(ctx widget.StateContext, v any) {
 	p := v.(component.LauncherDemoProps)
 	s.motion = newThemeMotion(p.Theme.Surfaces, true, ui.PrefersReducedMotion(), func(ui.Rect) { ctx.Invalidate() })
 	s.motion.accessory.invalidate = s.motion.main.invalidate
+	if s.motion.outer != nil && p.Theme.DemoEffects != nil {
+		s.motion.outerFilter = p.Theme.DemoEffects.DemoFilter("App")
+	}
 }
 func (s *motionDemoState) DidUpdateWidget(widget.StateContext, any, any) {}
 func (s *motionDemoState) Dispose()                                      { s.motion.stop() }
+
+func demoHomeContent(p component.LauncherDemoProps) themeHomeContent {
+	return themeHomeContent{widgets: p.HomepageRow != nil && p.HomepageRowHeight > 0, results: len(p.Results) > 0}
+}
 
 func (s *motionDemoState) Build(ctx widget.StateContext, v any) widget.Widget {
 	p := v.(component.LauncherDemoProps)
@@ -974,7 +1088,10 @@ func (s *motionDemoState) Build(ctx widget.StateContext, v any) widget.Widget {
 			}
 		}
 	}
-	m.update(time.Now(), query, "", selected, p.Theme.Controls, false)
+	now := time.Now()
+	m.home = demoHomeContent(p)
+	m.advanceSequence(now, selected, query != "", p.ActionProgress > .01, p.BuildPreview != nil || p.Preview != nil)
+	m.update(now, query, "", selected, p.Theme.Controls, false)
 	if p.BuildPreview == nil && p.Preview == nil {
 		for _, layer := range m.layers {
 			if layer.region == common.ThemeRegionPreview {
@@ -999,16 +1116,9 @@ func (s *motionDemoState) Build(ctx widget.StateContext, v any) widget.Widget {
 	p.Width = max(width, 750)
 	p.Height = height * p.Width / width
 	window := component.LauncherDemoWindow(p)
-	top := float32(0)
-	if m.top != nil && (m.top.steady != nil || !m.reduced) {
-		top = m.height
+	if m.outer != nil && (m.exterior.steady != nil || !m.reduced) {
+		return m.outerPreview(window, p.Width, width, height)
 	}
-	total := window.Height + top
-	scale := min(width/p.Width, height/total)
-	children := []widget.StackChild{{Top: top, Child: window}}
-	if top > 0 {
-		children = append(children, widget.StackChild{Child: widget.Painter{Width: p.Width, Height: top, Paint: func(list *ui.DisplayList, r ui.Rect) { m.top.paint(list, r, 0) }}})
-	}
-	scene := widget.Stack{Width: p.Width, Height: total, Children: children}
-	return widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5, Child: widget.Clip{Width: p.Width * scale, Height: total * scale, OverflowX: true, OverflowY: true, Child: widget.Transform{Matrix: ui.ScaleTransform(scale, scale), Child: scene}}}
+	scale := min(width/p.Width, height/window.Height)
+	return widget.Align{Width: width, Height: height, Horizontal: .5, Vertical: .5, Child: widget.Clip{Width: p.Width * scale, Height: window.Height * scale, OverflowX: true, OverflowY: true, Child: widget.Transform{Matrix: ui.ScaleTransform(scale, scale), Child: window}}}
 }

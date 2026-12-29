@@ -1,4 +1,4 @@
-.PHONY: clean build pack-resources help ui-resources sync-ai-skills window-hook-build crash-handler-build file-index-service-build woxmr-build ghostty-build ghostty-test licenses-build
+.PHONY: clean build pack-resources help ui-resources sync-ai-skills sync-theme-skill window-hook-build crash-handler-build file-index-service-build woxmr-build ghostty-build ghostty-test licenses-build
 
 SQLITE_BUILD_TAGS ?= sqlite_fts5
 GHOSTTY_BUILD_TAG := wox_ghostty
@@ -67,7 +67,7 @@ else
 endif
 
 # Keep the repository skill as the only authored copy; go:embed consumes this staged tree.
-sync-ai-skills:
+sync-ai-skills: sync-theme-skill
 	test -f $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/SKILL.md
 	rm -rf $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)
 	mkdir -p $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/assets
@@ -75,9 +75,14 @@ sync-ai-skills:
 	# The scaffold fetches single-file templates on demand from GitHub.
 	cp -R $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/assets/iconify $(WOX_PLUGIN_CREATOR_SKILL_SOURCE)/assets/wasm_plugin_template $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/assets/
 	rm -rf $(WOX_PLUGIN_CREATOR_SKILL_DESTINATION)/scripts/__pycache__
+
+sync-theme-skill:
 	test -f ../.agents/skills/wox-theme-creator/SKILL.md
+	rm -rf resource/ai/skills/wox-theme-creator
 	mkdir -p resource/ai/skills/wox-theme-creator
-	cp ../.agents/skills/wox-theme-creator/SKILL.md resource/ai/skills/wox-theme-creator/SKILL.md
+	cp -R ../.agents/skills/wox-theme-creator/SKILL.md ../.agents/skills/wox-theme-creator/scripts \
+		../.agents/skills/wox-theme-creator/references ../.agents/skills/wox-theme-creator/examples resource/ai/skills/wox-theme-creator/
+	rm -rf resource/ai/skills/wox-theme-creator/scripts/__pycache__
 
 # Run after all helper builds/signing; the overlay contains the exact final bytes.
 pack-resources:

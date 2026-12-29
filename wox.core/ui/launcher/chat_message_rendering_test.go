@@ -34,7 +34,7 @@ func TestChatMessageLayoutsUseHostWindow(t *testing.T) {
 
 func TestChatMessageRenderingSharesMarkdownAcrossHosts(t *testing.T) {
 	app := bindTestApp(&App{previews: previewController{previewLayouts: map[string]*textLayoutCache{}}})
-	for _, key := range []string{"chat-reply", "theme-editor-reply"} {
+	for _, key := range []string{"chat-reply"} {
 		props := preview.ChatMessageProps{Key: key, Role: "assistant", Text: "**Heading**\n\n- First\n- Second\n\n`color`"}
 		plain := app.prepareChatMessage(props, nil, 400, 1)
 		if plain.Markdown == nil || plain.Markdown.OnOpenLink == nil || plain.TextLayout.Size.Height <= 0 {

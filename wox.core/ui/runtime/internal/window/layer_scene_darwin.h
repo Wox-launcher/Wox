@@ -4,6 +4,8 @@
 
 typedef struct {
   double at;
+  float control_y1, control_y2;
+  int32_t cubic;
   float x, y, radians, scale, opacity, progress;
 } WoxLayerKey;
 

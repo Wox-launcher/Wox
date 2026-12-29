@@ -11,10 +11,17 @@ routing, and painting. Saved and streamed command output uses the same Shell
 grid. The output subscription is separate from PTY input, so opening history
 can display the previous command and transcript while retaining the live session.
 
-Theme v2 surfaces can mount [passive WoxView layers](launcher/theme_motion.md).
+Theme v3 surfaces can mount [passive WoxView layers](launcher/theme_motion.md).
 The launcher owns selection, query state, frame budgets and native accessory
 placement. WoxView samples a document at a supplied time. Widget surfaces only
 receive drawing callbacks and shared image storage.
+
+The [local preview API](../../www/docs/guide/usage/local-api.md#preview-a-theme)
+loads a private theme and calls `launcher.RenderThemePreview` through the
+callback registered by main. The launcher owns synthetic content, timeline
+sampling and diagnostics. `runtime.RenderOffscreen` provides a private native
+bitmap and text metrics. The preview has no reference to the live launcher,
+query pool results, installed theme store or desktop capture.
 
 Shared controls consume `component.ControlTheme` directly; launcher-only appearance stays in `component.Theme`. Settings defines the control colors directly without an adapter to launcher tokens.
 

@@ -609,6 +609,7 @@ func (q *QueryResponse) ToUI() QueryResponseUI {
 }
 
 type QueryResultUI struct {
+	SourcePluginID    string `json:"-"`
 	QueryId           string
 	Id                string
 	Title             string

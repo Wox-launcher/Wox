@@ -11,7 +11,7 @@ const sampleDecoration = `{"version":1,"root":{"type":"particles","props":{"maxC
 // TestThemeViewLimits counts all definitions, but only simultaneous particles.
 func TestThemeViewLimits(t *testing.T) {
 	parse := func(layers string, extra string) error {
-		doc := strings.TrimSuffix(minimalV2Theme, "}") + `,"Surfaces":{"App":{"WoxView":` + layers + `}}` + extra + "}"
+		doc := v3Fixture + `,"Surfaces":{"App":{"WoxView":` + layers + `}}` + extra + "}"
 		var theme Theme
 		return json.Unmarshal([]byte(doc), &theme)
 	}
@@ -20,7 +20,7 @@ func TestThemeViewLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
-		`{}`, `{"LeftDecoration":{"Height":42}}`, `{"TopDecoration":{"Height":257,"View":` + sampleDecoration + `}}`,
+		`{}`, `{"LeftDecoration":{"Height":42}}`, `{"OuterDecoration":{"Insets":{"Top":257},"View":` + sampleDecoration + `}}`,
 		`{"Foreground":{"Triggers":{"OnClear":` + sampleDecoration + `}}}`,
 		`{"Background":{"States":{"Idle":{}}}}`,
 		strings.Replace(good, "128", "129", 1),
@@ -77,28 +77,28 @@ func TestThemeViewMinFreeWidth(t *testing.T) {
 func TestThemeViewTriggerBudget(t *testing.T) {
 	event := json.RawMessage(`{"version":1,"root":{"type":"particles","props":{"maxCount":64,"timeline":{"duration":200,"keyframes":[{"at":0,"opacity":1},{"at":200,"opacity":0}]}}}}`)
 	layers := &ThemeViewLayers{
-		Background:    &ThemeViewLayer{View: json.RawMessage(sampleDecoration), Triggers: &ThemeViewTriggers{OnShow: event, OnClear: event}},
-		TopDecoration: &ThemeTopDecoration{Height: 48, ThemeViewLayer: ThemeViewLayer{Triggers: &ThemeViewTriggers{OnShow: event}}},
+		Background:      &ThemeViewLayer{View: json.RawMessage(sampleDecoration), Triggers: &ThemeViewTriggers{OnShow: event, OnClear: event}},
+		OuterDecoration: &ThemeOuterDecoration{Insets: ThemeInsets{Top: 48}, ThemeViewLayer: ThemeViewLayer{Triggers: &ThemeViewTriggers{OnShow: event}}},
 	}
 	surfaces := ThemeSurfaces{"App": {WoxView: layers}}
 	if err := surfaces.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	layers.TopDecoration.Triggers.OnClear = json.RawMessage(strings.Replace(string(event), `"maxCount":64`, `"maxCount":65`, 1))
+	layers.OuterDecoration.Triggers.OnClear = json.RawMessage(strings.Replace(string(event), `"maxCount":64`, `"maxCount":65`, 1))
 	if err := surfaces.Validate(); err == nil {
 		t.Fatal("missed peak particle count in the top clear event")
 	}
-	layers.TopDecoration.Triggers.OnClear = nil
+	layers.OuterDecoration.Triggers.OnClear = nil
 	interval := ThemeViewInterval{MinIntervalMs: 1000, MaxIntervalMs: 2000, View: event}
-	layers.TopDecoration.Triggers.OnInterval = []ThemeViewInterval{interval, interval}
+	layers.OuterDecoration.Triggers.OnInterval = []ThemeViewInterval{interval, interval}
 	if err := surfaces.Validate(); err != nil {
 		t.Fatalf("mutually exclusive intervals exceeded the budget: %v", err)
 	}
-	layers.TopDecoration.Triggers.OnInterval[1].View = json.RawMessage(strings.Replace(string(event), `"maxCount":64`, `"maxCount":65`, 1))
+	layers.OuterDecoration.Triggers.OnInterval[1].View = json.RawMessage(strings.Replace(string(event), `"maxCount":64`, `"maxCount":65`, 1))
 	if err := surfaces.Validate(); err == nil {
 		t.Fatal("missed peak particle count in the second interval")
 	}
-	layers.TopDecoration.Triggers.OnInterval = nil
+	layers.OuterDecoration.Triggers.OnInterval = nil
 	surfaces = ThemeSurfaces{"Preview": {WoxView: layers}}
 	if err := surfaces.Validate(); err == nil {
 		t.Fatal("accepted top decoration on a local surface")
@@ -111,7 +111,7 @@ func TestThemeViewIntervalContract(t *testing.T) {
 	const event = `{"version":1,"root":{"type":"view","props":{"timeline":{"duration":250,"keyframes":[{"at":0,"opacity":1},{"at":250,"opacity":0}]}}}}`
 	good := `{"MinIntervalMs":2000,"MaxIntervalMs":2000,"RandomPosition":{"Width":30,"Height":20,"Top":2,"CenterGap":12,"RandomFlipX":true},"View":` + event + `}`
 	parse := func(entry string) error {
-		doc := strings.TrimSuffix(minimalV2Theme, "}") + `,"Surfaces":{"Preview":{"WoxView":{"Foreground":{"Triggers":{"OnInterval":[` + entry + `]}}}}}}`
+		doc := v3Fixture + `,"Surfaces":{"Preview":{"WoxView":{"Foreground":{"Triggers":{"OnInterval":[` + entry + `]}}}}}}`
 		var theme Theme
 		return json.Unmarshal([]byte(doc), &theme)
 	}
@@ -138,9 +138,9 @@ func TestThemeViewIntervalContract(t *testing.T) {
 // TestThemeViewInactiveAssets includes images used exclusively inside event trees.
 func TestThemeViewInactiveAssets(t *testing.T) {
 	trigger := `{"version":1,"root":{"type":"image","props":{"source":{"imageType":"asset","imageData":"img/cloud.png"},"timeline":{"duration":80,"keyframes":[{"at":0},{"at":80}]}}}}`
-	extra := `,"windows":{"Surfaces":{"App":{"WoxView":{"TopDecoration":{"Height":30,"Triggers":{"OnShow":` + trigger + `,"OnClear":` + trigger + `}}}}}}}`
+	extra := `,"windows":{"Surfaces":{"App":{"WoxView":{"OuterDecoration":{"Insets":{"Top":30},"Triggers":{"OnShow":` + trigger + `,"OnClear":` + trigger + `}}}}}}}`
 	var theme Theme
-	if err := json.Unmarshal([]byte(strings.TrimSuffix(minimalV2Theme, "}")+extra), &theme); err != nil {
+	if err := json.Unmarshal([]byte(v3Fixture+extra), &theme); err != nil {
 		t.Fatal(err)
 	}
 	sources, err := theme.ThemeAssetSources()
@@ -189,7 +189,7 @@ func TestThemeDrawing(t *testing.T) {
 func TestThemeViewEscapedKeys(t *testing.T) {
 	doc := []byte(`{"linux":{"Surfaces":{"App":{"Wox\u0056iew":[` +
 		strings.Repeat(`{"\u0074ype":"view"},`, ThemeViewMaxNodes) + `{"type":"view"}]}}}}`)
-	if err := checkThemeViewDocument(doc, &ThemeSchemaV2{Linux: &ThemePlatformOverride{}}); err == nil {
+	if err := checkThemeViewDocument(doc); err == nil {
 		t.Fatal("escaped keys bypassed node limit")
 	}
 	view := json.RawMessage(`{"version":1,"root":{"type":"image","props":{"sour\u0063e":{"imageType":"asset","imageData":"art/badge.png"}}}}`)

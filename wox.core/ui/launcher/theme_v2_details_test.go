@@ -76,68 +76,30 @@ func TestV2DetailColorsReachEditorAndRenderer(t *testing.T) {
 			t.Fatal("primary toolbar colors lost in core/editor adapters")
 		}
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(input, &raw); err != nil {
-		t.Fatal(err)
-	}
-	_, values := themeEditorForm(raw)
-	for _, field := range []string{"ToolbarPrimaryFontColor", "ToolbarPrimaryHotkeyFontColor", "ToolbarPrimaryHotkeyBackgroundColor", "ToolbarPrimaryHotkeyBorderColor", "PreviewBackgroundColor", "PreviewBorderColor", "PreviewTagFontColor", "PreviewTagBackgroundColor", "PreviewTagBorderColor", "GlanceFontColor", "GlanceIconColor", "GlanceBackgroundColor", "GlanceHoverBackgroundColor", "AttentionFontColor", "AttentionIconColor", "AttentionBackgroundColor", "AttentionBorderColor", "AttentionHoverBackgroundColor", "AttentionHoverBorderColor", "ActionContainerDividerColor", "ToolbarHotkeyFontColor", "ToolbarHotkeyBackgroundColor", "ToolbarHotkeyBorderColor", "ActionItemHotkeyFontColor", "ActionItemHotkeyBackgroundColor", "ActionItemHotkeyBorderColor", "ActionItemActiveHotkeyFontColor", "ActionItemActiveHotkeyBackgroundColor", "ActionItemActiveHotkeyBorderColor", "ResultItemHoverBackgroundColor"} {
-		if _, exists := values[field]; !exists {
-			t.Fatalf("editor missing %s", field)
-		}
-		if themeEditorResolvedColors(raw, values)[field] == nil {
-			t.Fatalf("missing inherited swatch %s", field)
-		}
-	}
 }
 
-// TestResultTailTheme checks the inherited colors and dimensions seen by both the picker and the list.
+// TestResultTailTheme checks the resolved colors and dimensions seen by the list.
 func TestResultTailTheme(t *testing.T) {
 	const document = `{"SchemaVersion":2,"ThemeId":"tail","ThemeName":"Tail","BaseBackgroundColor":"#182020","BaseTextColor":"#E0F0E8","BaseAccentColor":"#70D6A6","ResultItemTailTextColor":"#12345680","ResultItemActiveTailTextColor":"#654321"}`
-	var raw map[string]any
-	if err := json.Unmarshal([]byte(document), &raw); err != nil {
+	var theme common.Theme
+	if err := json.Unmarshal([]byte(document), &theme); err != nil {
 		t.Fatal(err)
 	}
-	_, values := themeEditorForm(raw)
-	fields := map[string]string{
-		"ResultItemTailBackgroundColor": "#1234560D", "ResultItemActiveTailBackgroundColor": "#65432118",
-		"ResultItemTailPaddingHorizontal": "7", "ResultItemTailPaddingVertical": "4", "ResultItemTailBorderRadius": "4",
+	got := paletteForTheme(fromCoreTheme(theme)).componentTheme()
+	if got.ResultTailBackground(got.ResultTail, false) != (ui.Color{R: 0x12, G: 0x34, B: 0x56, A: 0x0D}) {
+		t.Fatalf("unexpected normal tail fill: %+v", got.ResultTailBackground(got.ResultTail, false))
 	}
-	resolved := themeEditorResolvedColors(raw, values)
-	for key, want := range fields {
-		if value, ok := values[key]; !ok || value != "" || themeMapString(resolved, key) != want {
-			t.Errorf("%s = %q (present %v), effective %v, want missing override and %s", key, value, ok, resolved[key], want)
-		}
+	if got.ResultTailBackground(got.SelectedTail, true) != (ui.Color{R: 0x65, G: 0x43, B: 0x21, A: 0x18}) {
+		t.Fatalf("unexpected active tail fill: %+v", got.ResultTailBackground(got.SelectedTail, true))
 	}
-	values["ResultItemTailBackgroundColor"] = "transparent"
-	values["ResultItemTailPaddingHorizontal"] = "0"
-	values["ResultItemTailPaddingVertical"] = "0"
-	values["ResultItemTailBorderRadius"] = "0"
-	preview := themeEditorDraftPalette(raw, values).componentTheme()
-	if preview.ResultTailBackground(preview.ResultTail, false).A != 0 || preview.ResultTailBackground(preview.SelectedTail, true).A != 24 {
-		t.Fatal("a transparent normal background changed the inherited selection fill")
-	}
-	if m := preview.ResultTailMetrics(1); m.Height != 14 || m.HorizontalPadding != 0 || m.Radius != 0 {
-		t.Fatalf("zero geometry reverted to defaults: %+v", m)
-	}
-	saved := mergeThemeEditorDraft(raw, values)
-	if _, ok := saved["ResultItemActiveTailBackgroundColor"]; ok {
-		t.Fatal("editor materialized the missing selection fill")
-	}
-	for key := range fields {
-		values[key] = ""
-	}
-	cleared := mergeThemeEditorDraft(saved, values)
-	for key := range fields {
-		if _, ok := cleared[key]; ok {
-			t.Fatalf("clearing %s did not restore inheritance", key)
-		}
+	if m := got.ResultTailMetrics(1); m.Height != 22 || m.HorizontalPadding != 7 || m.Radius != 4 {
+		t.Fatalf("unexpected default tail metrics: %+v", m)
 	}
 }
 
 // TestResultTailPlatformOverrides verifies that saving a resolved theme keeps the original variant rules.
 func TestResultTailPlatformOverrides(t *testing.T) {
-	const input = `{"SchemaVersion":2,"ThemeId":"tail","ThemeName":"Tail","BaseBackgroundColor":"#182020","BaseTextColor":"#E0F0E8","BaseAccentColor":"#70D6A6","ResultItemTailBackgroundColor":"#11223344","ResultItemTailPaddingHorizontal":6,"macos":{"ResultItemTailBackgroundColor":null,"ResultItemActiveTailBackgroundColor":"#ABCDEF10","ResultItemTailPaddingVertical":2,"ResultItemTailBorderRadius":5}}`
+	const input = `{"SchemaVersion":3,"ThemeId":"tail","ThemeName":"Tail","Base":{"BackgroundColor":"#182020","TextColor":"#E0F0E8","AccentColor":"#70D6A6"},"Components":{"ResultItem":{"TailBackgroundColor":"#11223344","TailPaddingHorizontal":6}},"macos":{"Components":{"ResultItem":{"TailBackgroundColor":null,"States":{"Active":{"TailBackgroundColor":"#ABCDEF10"}},"TailPaddingVertical":2,"TailBorderRadius":5}}}}`
 	var theme common.Theme
 	if err := json.Unmarshal([]byte(input), &theme); err != nil {
 		t.Fatal(err)

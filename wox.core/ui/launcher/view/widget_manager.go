@@ -55,6 +55,7 @@ type WidgetManagerEntry struct {
 	Description                    string
 	AddedCount                     int
 	Card                           WidgetCardProps
+	PreviewFilter                  ui.PaintFilter
 	Place                          func(target string, after bool)
 	NewRow                         func()
 	Remove                         func()
@@ -364,7 +365,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		})
 		content := widget.Flex{Axis: widget.Horizontal, CrossAxisAlignment: widget.CrossAxisCenter, Gap: gap, Children: []widget.Widget{
 			widget.Expanded{Child: identity},
-			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: widgetCatalogThumbnail(t, item.Card)},
+			widget.Keyed{Key: widget.Key(item.ID + "-thumbnail"), Child: item.filteredPreview(widgetCatalogThumbnail(t, item.Card))},
 			plus,
 		}}
 		selected := s.selectedLibraryID == item.ID

@@ -247,7 +247,9 @@ func (d *drawingPainter) canvas(c *DrawingCanvas, packed []rectFill, circles []c
 		if r.Empty() {
 			continue
 		}
-		if a.Fill != (Color{}) || a.Stroke == nil && a.Pattern == "" {
+		if a.LinearGradient != nil || a.RadialGradient != nil {
+			d.gradient(dst, a, r, sx, sy)
+		} else if a.Fill != (Color{}) || a.Stroke == nil && a.Pattern == "" {
 			traceOutline(&d.raster, r, sx, sy, a.outline, nil, 0)
 			d.raster.Draw(dst, r, image.NewUniform(d.paint(a.Fill)), image.Point{})
 		}

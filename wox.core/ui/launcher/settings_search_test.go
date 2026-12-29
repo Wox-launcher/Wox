@@ -82,63 +82,6 @@ func TestSettingsSearchMatchesPluginEnglishName(t *testing.T) {
 	t.Fatalf("english plugin name missing from results: %#v", results)
 }
 
-func TestSettingsSearchActivatesThemeEditor(t *testing.T) {
-	deps, _ := newSearchControllerDeps()
-	shared := newSharedEditState()
-	app := bindTestApp(&App{
-		settingsSearch:     newSettingsSearchController(deps),
-		pluginSettings:     newPluginSettingsController(deps),
-		themeSettings:      newThemeSettingsController(deps),
-		hotkeySettings:     newHotkeySettingsController(deps),
-		aiSettings:         newAISettingsController(deps),
-		generalSettings:    newGeneralSettingsController(deps, shared),
-		cloudSettings:      newCloudSettingsController(deps),
-		usageSettings:      newUsageSettingsController(deps),
-		aboutSettings:      newAboutSettingsController(deps),
-		appearanceSettings: newAppearanceSettingsController(deps),
-		dataSettings:       newDataSettingsController(deps),
-		runtimeSettings:    newRuntimeSettingsController(deps),
-		updateSettings:     newUpdateSettingsController(deps),
-		sharedEdit:         shared,
-		settingsWindow:     settingsWindowController{tab: "general"},
-	})
-	app.themeSettings.SetThemeEditor(&themeEditorPreviewState{key: "settings-theme|test"})
-	app.themeSettings.SetThemeWallpaperLoading(true)
-
-	app.settingsSearch.activateSettingsSearchResult(settingsSearchResult{
-		kind: settingsSearchSection, title: "Theme Editor", tab: "theme", mode: "editor", navID: "themes.edit",
-	})
-	if app.settingsWindow.tab != "theme" || app.themeSettings.ThemesMode() != "editor" {
-		t.Fatalf("activated destination = %s/%s, want theme/editor", app.settingsWindow.tab, app.themeSettings.ThemesMode())
-	}
-}
-
-func TestSettingsSearchMatchesThemeEditor(t *testing.T) {
-	app := bindTestApp(&App{})
-	for _, query := range []string{"Theme Editor", "themeeditor"} {
-		results := app.settingsSearch.settingsSearchResults(settingsSnapshot{
-			search: settingsSearchSnapshot{Query: woxui.TextEditingState{Text: query}},
-		})
-		found := false
-		for _, result := range results {
-			if result.kind == settingsSearchSection && result.navID == "themes.edit" {
-				if result.title != "Theme Editor" || result.tab != "theme" || result.mode != "editor" {
-					t.Fatalf("query %q theme editor result = %#v, want Theme Editor on the editor route", query, result)
-				}
-				item := settingsSearchNavItem(result)
-				if item.tab != "theme" || item.mode != "editor" {
-					t.Fatalf("query %q theme editor nav = %#v, want theme editor", query, item)
-				}
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("query %q missing Theme Editor: %#v", query, results)
-		}
-	}
-}
-
 // Searching for frequent results opens the homepage section even from the widget manager.
 func TestSettingsSearchHomepageResults(t *testing.T) {
 	app := New(false, widgetPreviewTestServices{widgets: &paginatedWidgetFixture{}})
@@ -365,7 +308,7 @@ func TestSettingsSearchThemeSectionsUseSidebarIcons(t *testing.T) {
 			sectionIcons[result.navID] = settingsSearchResultIconSource(result)
 		}
 	}
-	for _, id := range []string{"themes.installed", "themes.store", "themes.edit"} {
+	for _, id := range []string{"themes.installed", "themes.store"} {
 		if want := settingNavIconSource(id); want.ImageData == "" || sectionIcons[id] != want {
 			t.Errorf("search icon for %s does not match its sidebar icon", id)
 		}

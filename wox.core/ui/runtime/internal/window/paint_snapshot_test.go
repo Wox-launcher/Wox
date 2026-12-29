@@ -162,6 +162,44 @@ func TestPaintSnapshotReplay(t *testing.T) {
 	}
 }
 
+// A small viewport should not upload unrelated textures. Verify the captured
+// transform is applied before comparing either viewport to the image bounds.
+func TestPaintSnapshotViewport(t *testing.T) {
+	var src DisplayList
+	src.BeginSnapshotScope(Point{})
+	bounds := Rect{Width: 120, Height: 90}
+	capture := src.BeginSnapshot(bounds)
+	src.PushClipRect(bounds)
+	src.BeginOpacity(bounds, .5)
+	src.PushTransform(TranslationTransform(70, 12))
+	img, err := NewImage(image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.DrawImage(img, Rect{Width: 10, Height: 8})
+	src.PopTransform()
+	src.EndOpacity(bounds, .5)
+	src.PopClipRect()
+	snapshot := src.EndSnapshot(capture)
+	src.EndSnapshotScope()
+	if got := snapshot.InkBounds(); got != (Rect{X: 70, Y: 12, Width: 10, Height: 8}) {
+		t.Fatal(got)
+	}
+	for _, x := range []float32{0, 68} {
+		var dst DisplayList
+		dst.PushClipRect(Rect{Width: 20, Height: 20})
+		dst.PushTransform(TranslationTransform(-x, 0))
+		dst.BeginSnapshotScope(Point{})
+		dst.DrawSnapshotViewport(snapshot)
+		dst.EndSnapshotScope()
+		dst.PopTransform()
+		dst.PopClipRect()
+		if (dst.ImageDrawCount() == 1) != (x == 68) {
+			t.Fatalf("viewport at %v drew %d images", x, dst.ImageDrawCount())
+		}
+	}
+}
+
 // TestPaintSnapshotPartialCapture suspends only recording culls and keeps both
 // nested captures complete. Hidden carets and single-use markers remain inert.
 func TestPaintSnapshotPartialCapture(t *testing.T) {

@@ -342,3 +342,23 @@ func TestLineChartFillUniformAcrossFractionalColumns(t *testing.T) {
 		}
 	}
 }
+
+type chartRoles map[string]int
+
+func (log chartRoles) Color(role string, c ui.Color) ui.Color { log[role]++; return c }
+func (log chartRoles) Image(_ string, i *ui.Image) *ui.Image  { return i }
+
+func TestChartRoleExcludesAxisLabels(t *testing.T) {
+	v := NewView()
+	v.SetTree(mustParse(t, `{"version":1,"root":{"type":"line-chart","props":{"values":[10,20,15],"pointLabels":["A","B","C"],"chart":{"showXAxis":true,"yAxis":"right","fill":true},"style":{"width":180,"height":100,"color":"#ff0000"}}}}`))
+	roles := chartRoles{}
+	host := widget.NewHost(func(f ui.FrameInfo) widget.Widget {
+		return widget.PaintScope{Filter: roles, Child: v.Build(BuildProps{Width: f.Size.Width, Height: f.Size.Height, Theme: component.ControlTheme{TextSecondary: ui.Color{G: 255, A: 255}}})}
+	})
+	host.AttachServices(fakeServices{})
+	defer host.Dispose()
+	statePixel(t, host, 1, 50, 30)
+	if roles["Chart"] == 0 || roles["Text"] == 0 {
+		t.Fatal(roles)
+	}
+}

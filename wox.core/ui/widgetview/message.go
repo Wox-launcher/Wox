@@ -114,7 +114,7 @@ func widgetAccessories(p WidgetCardProps, spans []widgetmodel.TextSpan, key stri
 		var parts []widget.Widget
 		if span.Icon != "" && p.Image != nil {
 			size := t.Scaled(12)
-			parts = append(parts, widget.Image{Source: p.itemImage(span.Icon, span.IconTint, size), Width: size, Height: size, Fit: widget.ImageFitContain})
+			parts = append(parts, widget.Image{PaintRole: "Icon", Source: p.itemImage(span.Icon, span.IconTint, size), Width: size, Height: size, Fit: widget.ImageFitContain})
 		}
 		color := t.TextSecondary
 		if !selected {
@@ -126,6 +126,7 @@ func widgetAccessories(p WidgetCardProps, spans []widgetmodel.TextSpan, key stri
 			}
 			color = woxview.ColorValue(span.Color.ForAppearance(t.Dark)).Resolve(t, color)
 		}
+		color = p.changeColor(span.Tone, color)
 		if span.Text != "" {
 			labels = append(labels, span.Text)
 			parts = append(parts, widget.TextBlock{Value: span.Text, MaxLines: 1, ShrinkWrap: true, HardEllipsis: true, Style: ui.TextStyle{Size: t.Scaled(component.ResultSubtitleFontSize)}, Color: color})

@@ -154,6 +154,14 @@ type Style struct {
 	Shadow            Shadow   `json:"shadow,omitempty"`
 	TranslateX        Offset   `json:"translateX,omitempty,omitzero"`
 	TranslateY        Offset   `json:"translateY,omitempty,omitzero"`
+	TranslateXPercent float32  `json:"translateXPercent,omitempty"`
+	TranslateYPercent float32  `json:"translateYPercent,omitempty"`
+	TransformOriginX  *float32 `json:"transformOriginX,omitempty"`
+	TransformOriginY  *float32 `json:"transformOriginY,omitempty"`
+	ScaleX            *float32 `json:"scaleX,omitempty"`
+	ScaleY            *float32 `json:"scaleY,omitempty"`
+	FlipX             bool     `json:"flipX,omitempty"`
+	FlipY             bool     `json:"flipY,omitempty"`
 	Scale             *float32 `json:"scale,omitempty"`
 	Rotate            float32  `json:"rotate,omitempty"`
 	// Flex makes a child of row/column/view take a weighted share of the remaining main-axis space.
@@ -218,7 +226,17 @@ func (s Style) validate() error {
 			return fmt.Errorf("style.%s: %w", name, err)
 		}
 	}
-	for name, value := range map[string]*float32{"scale": s.Scale, "rotate": &s.Rotate} {
+	for _, v := range []*float32{s.TransformOriginX, s.TransformOriginY} {
+		if v != nil && !(*v >= 0 && *v <= 1) {
+			return errors.New("transform origin must be between 0 and 1")
+		}
+	}
+	for _, v := range []*float32{s.ScaleX, s.ScaleY} {
+		if v != nil && (*v < 0 || *v > 100 || math.IsNaN(float64(*v))) {
+			return errors.New("style.scaleX and scaleY must be between 0 and 100")
+		}
+	}
+	for name, value := range map[string]*float32{"translateXPercent": &s.TranslateXPercent, "translateYPercent": &s.TranslateYPercent, "scale": s.Scale, "rotate": &s.Rotate} {
 		if value != nil && (*value < -16384 || *value > 16384 || math.IsNaN(float64(*value))) {
 			return fmt.Errorf("style.%s must be between -16384 and 16384", name)
 		}

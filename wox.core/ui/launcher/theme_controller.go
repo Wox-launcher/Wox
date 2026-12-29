@@ -10,10 +10,7 @@ import (
 
 	"wox/common"
 	"wox/ui/contract"
-	woxcomponent "wox/ui/launcher/component"
-	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
-	woxwidget "wox/ui/widget"
 	"wox/util"
 )
 
@@ -36,7 +33,6 @@ type themeSettingsSnapshot struct {
 	ThemeWallpaperImage   *woxui.Image
 	ThemeWallpaperBlurred *woxui.Image
 	ThemeWallpaperLoading bool
-	ThemeEditor           *themeEditorPreviewSnapshot
 	AutoEditor            *autoThemeEditorSnapshot
 }
 
@@ -55,10 +51,9 @@ func (cache *themeCatalogCache) clear() {
 	*cache = themeCatalogCache{}
 }
 
-// themeSettingsController owns the Theme settings page and the theme editor: catalog
-// list, selection, search, install/apply operations, auto-theme editing, wallpaper
-// loading, the live editor draft with its color dialog and AI assistant, and their view
-// props. Applying a theme to every window stays with App through applyTheme; the other
+// themeSettingsController owns the Theme settings page: catalog list, selection, search,
+// install/apply operations, auto-theme editing, wallpaper loading, and their view props.
+// Applying a theme to every window stays with App through applyTheme; the other
 // collaborators are injected by bindThemeSettings.
 type themeSettingsController struct {
 	deps CommonDeps
@@ -78,21 +73,13 @@ type themeSettingsController struct {
 
 	reloadTheme             func() error
 	applyTheme              func(theme themeData)
-	previewDraft            func(themeData)
-	resumeDraft             *settingsThemeDraft
 	reloadSettings          func() error
 	imageForTint            func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface         func(woxImage, int, woxui.Color) *woxui.Image
 	updateSettingsText      func(bool)
-	buildFormField          func(fields formFieldsSnapshot, callbacks formFieldCallbacks, palette woxcomponent.ControlTheme, index int, definition formDefinition, width, height float32) woxwidget.Widget
 	openPreviewImage        func(image woxImage)
 	setSettingChoiceTooltip func(inside bool, text string, anchor woxui.Rect)
 	setSettingsHoverTooltip func(inside bool, text string, anchor woxui.Rect, side string)
-
-	// The editor's AI assistant renders its conversation with the AI Chat message views.
-	chatDensityScale   func() float32
-	chatRoundProps     func(item chatRenderItem, theme woxcomponent.Theme, toggle func()) previewview.ChatMessageProps
-	prepareChatMessage func(props previewview.ChatMessageProps, window *woxui.Window, width, imageScale float32) previewview.ChatMessageProps
 
 	cancelPreview         context.CancelFunc
 	installedCatalog      themeCatalogCache
@@ -117,17 +104,15 @@ type themeSettingsController struct {
 	themeWallpaperBlurred *woxui.Image
 	themeWallpaperLoading bool
 	themeWallpaperLoadID  uint64
-	themeEditor           *themeEditorPreviewState
 	autoEditor            *autoThemeEditorState
 }
 
-// themeSettingsServices is the Core surface used by the Theme page and theme editor.
+// themeSettingsServices is the Core surface used by the Theme page.
 type themeSettingsServices interface {
 	contract.ThemeCatalogSettingsServices
 	contract.ThemeCurrentSettingsServices
 	contract.ThemePreviewSettingsServices
 	contract.ThemeOperationSettingsServices
-	AIModels(ctx context.Context, sessionID string) ([]contract.AIModel, error)
 }
 
 func newThemeSettingsController(deps CommonDeps) *themeSettingsController {
@@ -159,33 +144,9 @@ func (a *App) bindThemeSettings() {
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
 	c.updateSettingsText = a.updateSettingsTextInput
-	c.buildFormField = a.buildFormField
 	c.openPreviewImage = a.previews.openPreviewImageOverlay
 	c.setSettingChoiceTooltip = a.settingsWindow.setSettingChoiceTooltip
 	c.setSettingsHoverTooltip = a.settingsWindow.setSettingsHoverTooltip
-
-	c.chatDensityScale = a.chatDensityScale
-	c.chatRoundProps = a.chatRoundProps
-	c.prepareChatMessage = a.prepareChatMessage
-}
-
-// themeEditorNativeWindow is the Settings window, which hosts the theme editor.
-func (c *themeSettingsController) themeEditorNativeWindow() *woxui.Window {
-	return c.settings.settingsNativeWindow()
-}
-
-func (c *themeSettingsController) invalidateThemeEditorWindow() {
-	if window := c.themeEditorNativeWindow(); window != nil {
-		_ = window.Invalidate()
-	}
-}
-
-func (c *themeSettingsController) updateThemeEditorTextInput(enabled bool) {
-	c.updateSettingsText(enabled)
-}
-
-func (c *themeSettingsController) restoreThemeEditorTextInput() {
-	c.updateSettingsText(false)
 }
 
 func (c *themeSettingsController) Themes() []themeSettingsTheme {
@@ -315,14 +276,6 @@ func (c *themeSettingsController) ThemeWallpaperLoadID() uint64 {
 
 func (c *themeSettingsController) SetThemeWallpaperLoadID(id uint64) {
 	c.themeWallpaperLoadID = id
-}
-
-func (c *themeSettingsController) ThemeEditor() *themeEditorPreviewState {
-	return c.themeEditor
-}
-
-func (c *themeSettingsController) SetThemeEditor(editor *themeEditorPreviewState) {
-	c.themeEditor = editor
 }
 
 func (c *themeSettingsController) AutoEditor() *autoThemeEditorState {
@@ -626,7 +579,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		}
 		source := item.Theme
 		// Installed themes lack store flags. Detect both before dropping the swatch artwork.
-		hasViews := source.Surfaces.HasViews()
+		hasViews := source.HasWoxView()
 		hasImages := source.HasImageAssets()
 		// Swatches use colors only. Skip even the image header reads until selection.
 		if hasImages {
@@ -745,7 +698,6 @@ func (c *themeSettingsController) Snapshot() themeSettingsSnapshot {
 		ThemeWallpaperImage:   c.themeWallpaperImage,
 		ThemeWallpaperBlurred: c.themeWallpaperBlurred,
 		ThemeWallpaperLoading: c.themeWallpaperLoading,
-		ThemeEditor:           snapshotThemeEditorPreviewLocked(c.themeEditor),
 		AutoEditor:            snapshotAutoThemeEditor(c.autoEditor),
 	}
 }

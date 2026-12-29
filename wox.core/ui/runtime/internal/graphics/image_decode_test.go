@@ -423,3 +423,37 @@ func TestDecodeImageAndMaxSupportICO(t *testing.T) {
 		t.Fatalf("limited pixel = %+v, want %+v", got, want)
 	}
 }
+
+// TestGrayscaleFrames keeps transparent edges and GIF delays intact.
+func TestGrayscaleFrames(t *testing.T) {
+	a, b := image.NewRGBA(image.Rect(0, 0, 2, 1)), image.NewRGBA(image.Rect(0, 0, 2, 1))
+	a.SetRGBA(0, 0, color.RGBA{R: 128, A: 128})
+	b.SetRGBA(0, 0, color.RGBA{G: 255, A: 255})
+	original, err := NewAnimatedImage([]image.Image{a, b}, []time.Duration{time.Second, 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gray := original.Grayscale()
+	if gray.FrameCount() != 2 || gray.Frame(0).IsAnimated() || gray.FrameDelays()[1] != 2*time.Second || gray.Frame(1).RGBAAt(0, 0).R != 150 {
+		t.Fatal("animation changed")
+	}
+	if gray.RGBAAt(0, 0) != (color.RGBA{38, 38, 38, 128}) || gray.RGBAAt(1, 0) != (color.RGBA{}) || original.RGBAAt(0, 0).R != 128 {
+		t.Fatal("incorrect alpha or mutated source")
+	}
+}
+
+func TestMapRGBRetainsAnimation(t *testing.T) {
+	frame := func(red uint8) image.Image {
+		f := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		f.SetRGBA(0, 0, color.RGBA{R: red, A: 255})
+		return f
+	}
+	src, err := NewAnimatedImage([]image.Image{frame(33), frame(72)}, []time.Duration{100 * time.Millisecond, 200 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := src.MapRGB(func(r, g, b uint8, x, y int) (uint8, uint8, uint8) { return b, g, r })
+	if got.FrameCount() != 2 || got.FrameDelays()[1] != 200*time.Millisecond || got.RGBAAt(0, 0).B != 33 || got.Frame(1).RGBAAt(0, 0).B != 72 || src.Frame(1).RGBAAt(0, 0).R != 72 {
+		t.Fatal("lost timing, poster, frame or source")
+	}
+}

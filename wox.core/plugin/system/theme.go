@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"wox/common"
 	"wox/common/icons"
@@ -12,10 +13,13 @@ import (
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui"
+	"wox/updater"
 	"wox/util"
+	"wox/util/clipboard"
 	"wox/util/diagnostic"
 	"wox/util/shell"
 
+	"github.com/google/uuid"
 	"github.com/samber/lo"
 )
 
@@ -46,6 +50,10 @@ func (c *ThemePlugin) GetMetadata() plugin.Metadata {
 		},
 		Commands: []plugin.MetadataCommand{
 			{
+				Command:     "create",
+				Description: "i18n:plugin_theme_command_create",
+			},
+			{
 				Command:     "restore",
 				Description: "i18n:plugin_theme_restore_command_description",
 			},
@@ -63,6 +71,9 @@ func (c *ThemePlugin) Init(ctx context.Context, initParams plugin.InitParams) {
 }
 
 func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
+	if query.Command == "create" {
+		return plugin.NewQueryResponse(c.createCommand(query))
+	}
 	if query.Command == "restore" {
 		return plugin.NewQueryResponse(c.queryRestore(ctx, query))
 	}
@@ -236,7 +247,7 @@ func installedThemeResult(ctx context.Context, uiManager common.UI, theme common
 	return plugin.QueryResult{
 		Title:       theme.GetName(ctx),
 		SubTitle:    theme.GetDescription(ctx),
-		Tails:       themeResultTails(theme.HasImageAssets(), theme.Surfaces.HasViews(), theme.IsSystem),
+		Tails:       themeResultTails(theme.HasImageAssets(), theme.HasWoxView(), theme.IsSystem),
 		Icon:        themeResultIcon(theme, installedThemes),
 		IdentityKey: theme.ThemeId,
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": theme.ThemeId}},
@@ -335,4 +346,90 @@ func installedThemeListGroup(isCurrent, isSystem bool, currentGroup, systemGroup
 		return systemGroup, 75
 	}
 	return availableGroup, 50
+}
+
+func (c *ThemePlugin) createCommand(query plugin.Query) []plugin.QueryResult {
+	return []plugin.QueryResult{{
+		Id:       uuid.NewString(),
+		Title:    "i18n:plugin_theme_copy_ai_prompt",
+		SubTitle: "i18n:plugin_theme_create_with_ai_description",
+		Icon:     themeIcon,
+		Actions: []plugin.QueryResultAction{{
+			Name:      "i18n:plugin_theme_copy_ai_prompt",
+			Icon:      icons.Get(icons.ActionCopy),
+			IsDefault: true,
+			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				prompt := buildThemeCreationPrompt(ctx, query.Search)
+				if err := clipboard.WriteText(prompt); err != nil {
+					util.GetLogger().Error(ctx, fmt.Sprintf("Failed to copy theme creation prompt: %s", diagnostic.ErrorKind(err)))
+					c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_theme_copy_ai_prompt_failed"})
+					return
+				}
+				c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: "i18n:plugin_theme_ai_prompt_copied"})
+			},
+		}},
+	}}
+}
+
+// buildThemeCreationPrompt translates the prompt template and attaches local Wox context.
+func buildThemeCreationPrompt(ctx context.Context, idea string) string {
+	i18nManager := i18n.GetI18nManager()
+	basePrompt := i18nManager.TranslateWox(ctx, "plugin_theme_creation_prompt")
+	ideaTemplate := i18nManager.TranslateWox(ctx, "plugin_theme_creation_prompt_idea")
+	envHeader := i18nManager.TranslateWox(ctx, "plugin_theme_creation_prompt_env")
+
+	woxDataDir := util.GetLocation().GetWoxDataDirectory()
+	bundledSkillDir := ""
+	if woxDataDir != "" {
+		// Guard against uninitialized Location returning a relative "ai/skills" path.
+		bundledSkillDir = filepath.Join(filepath.Clean(filepath.FromSlash(util.GetLocation().GetAISkillsDirectory())), "wox-theme-creator")
+	}
+
+	return formatThemeCreationPrompt(
+		basePrompt,
+		ideaTemplate,
+		envHeader,
+		idea,
+		updater.CURRENT_VERSION,
+		runtime.GOOS,
+		runtime.GOARCH,
+		woxDataDir,
+		bundledSkillDir,
+	)
+}
+
+// formatThemeCreationPrompt assembles the final prompt with an optional idea and environment details.
+func formatThemeCreationPrompt(basePrompt, ideaTemplate, envHeader, idea, woxVersion, goos, goarch, woxDataDir, bundledSkillDir string) string {
+	prompt := strings.TrimSpace(basePrompt)
+	if trimmedIdea := strings.TrimSpace(idea); trimmedIdea != "" {
+		prompt += "\n\n" + fmt.Sprintf(ideaTemplate, trimmedIdea)
+	}
+
+	osName := goos
+	switch strings.ToLower(strings.TrimSpace(goos)) {
+	case util.PlatformMacOS:
+		osName = "macOS"
+	case util.PlatformWindows:
+		osName = "Windows"
+	case util.PlatformLinux:
+		osName = "Linux"
+	}
+
+	osLine := osName
+	if trimmedArch := strings.TrimSpace(goarch); trimmedArch != "" {
+		osLine = fmt.Sprintf("%s (%s)", osName, trimmedArch)
+	}
+
+	envLines := []string{
+		fmt.Sprintf("- Wox version: %s", woxVersion),
+		fmt.Sprintf("- OS: %s", osLine),
+	}
+	if trimmedDataDir := strings.TrimSpace(woxDataDir); trimmedDataDir != "" {
+		envLines = append(envLines, fmt.Sprintf("- Wox data directory: %s", filepath.Clean(filepath.FromSlash(trimmedDataDir))))
+	}
+	if trimmedSkillDir := strings.TrimSpace(bundledSkillDir); trimmedSkillDir != "" {
+		envLines = append(envLines, fmt.Sprintf("- Bundled skill fallback: %s", filepath.Clean(filepath.FromSlash(trimmedSkillDir))))
+	}
+
+	return prompt + "\n\n" + envHeader + "\n" + strings.Join(envLines, "\n")
 }

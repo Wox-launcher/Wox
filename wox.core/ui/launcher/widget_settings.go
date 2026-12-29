@@ -139,18 +139,30 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		invalidate()
 		return err == nil
 	}
-	catalogCard := a.widgetCardProps(widgetCard{}, component.Theme{Controls: t, Background: t.Background}, a.settingsWindow.settingsNativeWindow(), imageScale)
+	profile := a.appearance.palette.v3
+	previewTheme := glassPreviewTheme()
+	if profile != nil {
+		previewTheme = a.appearance.palette.componentTheme()
+	}
+	previewTheme.Controls.DensityScale = t.DensityScale
+	var filter woxui.PaintFilter
+	if previewTheme.DemoEffects != nil {
+		filter = previewTheme.DemoEffects.DemoFilter("Homepage")
+	}
+	catalogCard := a.widgetCardProps(widgetCard{}, previewTheme, a.settingsWindow.settingsNativeWindow(), imageScale, nil, true)
 	entry := func(d plugin.WidgetCandidate) view.WidgetManagerEntry {
 		card := catalogCard
 		card.Declaration = d.Declaration
+		card.Instance.PluginId, card.Instance.WidgetId = d.PluginId, d.Id
+		applyV3Card(profile, &card)
 		source := appIconImageSource
 		if !d.PluginIcon.IsEmpty() {
 			source = fromCoreImage(d.PluginIcon)
 		}
 		return view.WidgetManagerEntry{Name: string(d.Name), Provider: d.PluginName, NameEn: d.NameEn, ProviderEn: d.PluginNameEn,
 			Description: strings.TrimSpace(string(d.Description)),
-			Card:        card,
-			Icon:        a.imageForSurface(source, physicalImageSize(int(t.Scaled(32)), imageScale), t.Background)}
+			Card:        card, PreviewFilter: filter,
+			Icon: a.imageForSurface(source, physicalImageSize(int(t.Scaled(32)), imageScale), t.Background)}
 	}
 	props := view.WidgetManagerProps{WindowInactive: a.settingsWindow.host != nil && !a.settingsWindow.host.WindowFocused(), Width: width, Height: height, Theme: t, Title: tr("ui_widget_title"), Back: tr("ui_back"),
 		Window: a.settingsWindow.settingsNativeWindow(), SearchLabel: tr("ui_widget_search"), NoMatches: tr("ui_no_matches"), UsePinYin: snapshot.general.Data.UsePinYin,
@@ -235,8 +247,6 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		index = 0
 	}
 	props.Selected = index
-	previewTheme := glassPreviewTheme()
-	previewTheme.Controls.DensityScale = t.DensityScale
 	props.PreviewTheme = previewTheme
 	var current plugin.WidgetCandidate
 	for i, c := range l.Instances {
@@ -253,8 +263,7 @@ func (a *App) widgetManagerPage(snapshot settingsSnapshot, width, height, imageS
 		}
 		item.ID = "widget-select-" + c.Id
 		item.InstanceID = c.Id
-		item.Card = a.widgetCardProps(data.cards[i], previewTheme, a.settingsWindow.settingsNativeWindow(), imageScale)
-		item.Card.Preview = true
+		item.Card = a.widgetCardProps(data.cards[i], previewTheme, a.settingsWindow.settingsNativeWindow(), imageScale, profile, true)
 		item.Place = func(target string, after bool) {
 			edit(func(l *widgetmodel.Layout) {
 				if l.SameCardWidths(data.layout) && l.Place(c.Id, target, after) {

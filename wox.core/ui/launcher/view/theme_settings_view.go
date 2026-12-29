@@ -1146,3 +1146,8 @@ func themeAutoPickerDialog(props ThemeSettingsProps, overlayWidth, overlayHeight
 		Themes:         props.AutoPickerThemes, OnChoose: props.OnAutoPickTheme, OnCancel: props.OnCancelAutoPicker,
 	})
 }
+
+func themeAlpha(color woxui.Color, alpha uint8) woxui.Color {
+	color.A = alpha
+	return color
+}

@@ -76,6 +76,32 @@ func (p *SpriteProps) prepare() error {
 	return p.Style.validate()
 }
 
+// Resolve the immutable atlas clip once when a trigger fires.
+func (d *Decoration) SpriteClip(key, name string) *SpriteClip {
+	for _, sprite := range d.sprites {
+		if sprite.Key == key {
+			clips := sprite.Props.(*SpriteProps).Clips
+			for i := range clips {
+				if clips[i].Name == name {
+					return &clips[i]
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// FrameAt returns the atlas cell and delay until its next boundary. A
+// non-looping clip can sleep through its final hold until the event expires.
+func (c *SpriteClip) FrameAt(elapsed time.Duration) (int, time.Duration) {
+	step := time.Duration(float64(time.Second) / float64(c.FPS))
+	index := int(elapsed / step)
+	if len(c.Frames) == 1 || !c.Loop && index >= len(c.Frames)-1 {
+		return c.Frames[len(c.Frames)-1], 0
+	}
+	return c.Frames[index%len(c.Frames)], step - elapsed%step
+}
+
 // buildSprite keeps one image identity across every named clip and source rectangle.
 func buildSprite(b *builder, node *Node, id string) widget.Widget {
 	p := node.Props.(*SpriteProps)
@@ -98,6 +124,12 @@ func buildSprite(b *builder, node *Node, id string) widget.Widget {
 			}
 		}
 		return style.wrapOuter(b.theme(), content)
+	}
+	// Event clips have their own origin. Keep the base atlas and clock intact.
+	if b.sampling != nil {
+		if a := b.sampling.animations[node.Key]; a.OverrideSprite {
+			return build(a.SpriteFrame)
+		}
 	}
 	if p.selected == nil || len(p.selected.Frames) == 1 {
 		frame := p.Frame

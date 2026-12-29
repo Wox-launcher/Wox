@@ -293,8 +293,9 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	}
 	if a.motion != nil {
 		a.bindThemeMotion(&snapshot, motionLayout{
-			query: queryHeight > 0, toolbar: toolbarHeight > 0, fullscreen: previewFullscreen || previewOnly,
-			top: a.isPrimary && !previewOnly, width: width, scale: frame.Scale,
+			widgets: widgetHeight > 0,
+			query:   queryHeight > 0, toolbar: toolbarHeight > 0, fullscreen: previewFullscreen || previewOnly,
+			exterior: a.isPrimary && !previewOnly, width: width, scale: frame.Scale,
 		})
 	}
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)
@@ -381,9 +382,18 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 	// Floating UI can cover the foreground and sample the backdrop.
 	if m := a.motion; m != nil {
 		obstructed := floating != nil || overlay != nil || a.widgets.drag.SourceKey != "" || a.host != nil && a.host.HasOverlay()
-		m.configurePlanes(frame.Size, &snapshot.palette, obstructed)
+		m.configurePlanes(frame.Size, &snapshot.palette, obstructed || snapshot.palette.effects != nil)
 	}
 	launcherTheme := snapshot.palette.componentTheme()
+	if snapshot.palette.effects != nil {
+		header = snapshot.palette.scope("QueryBox", header)
+		refinements = snapshot.palette.scope("Refinement", refinements)
+		footer = snapshot.palette.scope("Toolbar", footer)
+		if floating != nil {
+			floating.Child = snapshot.palette.scope("Actions", floating.Child)
+		}
+		overlay = snapshot.palette.scope("Actions", overlay)
+	}
 	launcher := launcherview.LauncherView(launcherview.LauncherViewProps{
 		Width: frame.Size.Width, Height: frame.Size.Height, TitleBar: titleBar, Header: header, Refinements: refinements, Content: content, Footer: footer, FooterOverlay: footerOverlay,
 		QueryAtBottom: snapshot.show.QueryBoxAtBottom, Floating: floating, Overlay: overlay, Theme: launcherTheme,
@@ -413,7 +423,7 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		}
 	}
 	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.scale
-	return launcherview.ObserveLauncherLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout)
+	return snapshot.palette.scope("App", launcherview.ObserveLauncherLayout(launcherview.WidgetCardDragOverlay(launcher, a.widgets.drag, launcherTheme), afterLayout))
 }
 
 // buildPreviewTitleBar selects browser chrome for direct WebView previews and native title chrome for other full previews.
@@ -1113,7 +1123,10 @@ func (s *viewSnapshot) visiblePreviewResult() *queryResult {
 	return result
 }
 
-func (a *App) buildContent(snapshot viewSnapshot, width, height, imageScale, underlayHeight float32) woxwidget.Widget {
+func (a *App) buildContent(snapshot viewSnapshot, width, height, imageScale, underlayHeight float32) (child woxwidget.Widget) {
+	if snapshot.palette.effects != nil {
+		defer func() { child = snapshot.palette.scope("Results", child) }()
+	}
 	if len(snapshot.results) == 0 && snapshot.pluginPreview == nil {
 		// A query that finished with nothing still has to report completion. Dropping the
 		// status node made "results pending" and "finished empty" indistinguishable to
@@ -1281,6 +1294,7 @@ func (a *App) buildResults(snapshot viewSnapshot, width, height, imageScale, und
 			items = append(items, item)
 			continue
 		}
+		item.ThemeTitle, item.ThemeSubtitle, item.ThemeBackground = resultThemeColors(snapshot.palette.v3, result.SourcePluginID, item.Hovered, item.ActiveSelection())
 		item.Subtitle, item.ListSubtitle = result.SubTitle, result.listSubTitle
 		item.Tails, item.TailWidth, item.TailHeight = a.resultTailViewProps(result.Tails, tailLayoutWidth, densityMetrics, tailMetrics, imageScale)
 		item.TitleTags = fromCoreResultTitleTags(result.TitleTags)

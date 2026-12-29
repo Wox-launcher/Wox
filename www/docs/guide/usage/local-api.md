@@ -39,6 +39,101 @@ A successful dispatch returns `{"executed":true}`. Asynchronous plugins may stil
 
 Send `POST /api/v1/plugins/install` with the same authorization header and a JSON object containing an absolute local path, for example `{"path":"/Users/me/Example.wox"}`. The response contains `pluginId`, `name`, `version`, `runtime` and `triggerKeywords`. If new permissions require review, open the [interactive installer](./deep-link) to approve them.
 
+## Preview a theme
+
+Send an authenticated `POST /api/v1/themes/preview` with the absolute local
+path to a JSON theme, a directory with `theme.json`, or a `.wox-theme` archive.
+This renders a synthetic launcher using the host platform and bundled assets.
+It never installs, selects, syncs or edits a theme, starts a query or captures
+the desktop. Installation with `apply: false` still persists the theme.
+
+```sh
+curl --fail-with-body --noproxy '*' http://127.0.0.1:34989/api/v1/themes/preview \
+  -H "Authorization: Bearer $WOX_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"path":"/Users/me/my-theme/theme.json","state":"actions","width":800,"scale":1.25,"timeMs":500,"seed":42}' \
+  -o actions.png
+```
+
+| Field | Accepted values | Default |
+| --- | --- | --- |
+| `state` | `idle`, `widgets`, `home-results`, `home-mixed`, `searching`, `actions`, `preview` | `searching` |
+| `width` | 320..1600 logical units before outer insets | 800 |
+| `scale` | 1..3 physical pixels per logical unit | 1 |
+| `timeMs` | 0..600000 integer milliseconds after entering the scene | 0 |
+| `seed` | Unsigned 64-bit integer for interval positions, playback and choices | 0 |
+| `appearance` | `light` or `dark` for appearance-dependent WoxView colors | Theme-derived |
+| `reducedMotion` | Boolean | false |
+| `diagnostics` | Boolean | false |
+| `events` | Up to 32 synthetic interactions in chronological order | Empty |
+
+Use `idle` for a blank homepage, `widgets` for a dense card grid,
+`home-results` for results only and `home-mixed` for a row of cards above
+the results. All four have empty input. The last two include a selected
+result and accept `Select` without a preceding `Query`. To see a moving
+selection just after switching rows, send these options with the theme path.
+
+```json
+{
+  "state": "widgets", "timeMs": 1250, "diagnostics": true,
+  "events": [
+    {"at": 0, "action": "Show"},
+    {"at": 200, "action": "Compose", "text": "sh"},
+    {"at": 400, "action": "Query", "text": "书"},
+    {"at": 1200, "action": "Select", "index": 2},
+    {"at": 2000, "action": "Clear"}
+  ]
+}
+```
+
+Each request renders one frame. The renderer replays events up to and
+including `timeMs` on the same animation clock. Times are absolute integer
+milliseconds from opening (0..600000). Ties use array order. Future events
+are validated and have no effect on the frame. A nonempty list adds
+`replay: true` to the diagnostics response.
+
+- Optional `Show` must come first at 0. It opens the configured
+  homepage or `idle` for a search or panel state. Without `Show` the
+  requested initial state applies.
+- `Query` and `Compose` replace the whole input with committed or in-progress
+  text (up to 512 UTF-8 bytes) and select the first sample result. Empty
+  text or `Clear` restores the homepage.
+- `Select` requires a zero-based `index` from 0 to 5. It requires results,
+  as do `OpenActions`, `CloseActions`, `OpenPreview` and `ClosePreview`.
+  Panels are mutually exclusive. Closing returns to the results list.
+
+The default response is `image/png`. The canvas includes all declared
+exterior insets and is bounded to 12 Mi pixels. With `diagnostics: true`
+the response is JSON containing `png` (base64), physical `width`, `height`,
+`imageBytes` charged to the theme cache, and `diagnostics`. Each diagnostic
+has a `code`, `target` and optional numeric `value`.
+
+- `lowContrast` estimates a text/background ratio below 4.5 using resolved
+  colors. Check the rendered artwork and actual desktop separately.
+- `outsideCanvas`, `clipped` and `hiddenLayer` flag conservative paint bounds
+  or insufficient free space. A crop can be intentional.
+- `hostAnimation` and `largeAnimatedLayer` indicate potential redraw work.
+  `imageBudget` signals at least 90% of the theme image allowance.
+
+Use the same time, seed, platform and size to compare designs. The preview
+uses sample results and simulated window material. Native embedded views,
+desktop blur, real plugin content and compositor performance need live checks.
+Only one preview runs at once. Busy requests return 409. Invalid options
+return 400, theme or render errors return 422, and the timeout is 30 seconds.
+
+## Install a theme
+
+Send `POST /api/v1/themes/install` with the same authorization header and a JSON object containing an absolute local `path` and optional `apply` boolean (defaults to `true`). The path may be a `.json` theme file (sibling assets are loaded when referenced), a `.wox-theme` archive, or a directory containing `theme.json`.
+
+```sh
+curl --noproxy '*' http://127.0.0.1:34989/api/v1/themes/install \
+  -H "Authorization: Bearer $WOX_API_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"path":"/Users/me/my-theme/theme.json","apply":true}'
+```
+
+The response contains `themeId`, `name`, `version`, `schemaVersion` and `applied`. On validation failure (HTTP 422), the error object includes a `message` field describing the exact schema, version, or asset issue so scripts and AI agents can fix and retry.
+
 ## Errors
 
 Use a local HTTP client. Wox rejects any request with an `Origin` header. The `Host` header must contain `127.0.0.1` or `localhost` and the configured port, such as `127.0.0.1:34989`. Request bodies are limited to 64 KiB. Errors use a JSON object such as `{"error":{"code":"expired"}}`.

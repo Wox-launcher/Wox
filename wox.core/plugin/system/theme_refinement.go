@@ -64,7 +64,7 @@ func (f themeQueryFilter) matchesInstalled(t common.Theme, availableVersion stri
 	if f.status == themeUpgradable && !plugin.IsVersionUpgradable(t.Version, availableVersion) {
 		return false
 	}
-	return f.matchesType(t.HasImageAssets(), t.Surfaces.HasViews(), t.IsAutoAppearance)
+	return f.matchesType(t.HasImageAssets(), t.HasWoxView(), t.IsAutoAppearance)
 }
 
 func (f themeQueryFilter) matchesStore(m common.StoreThemeManifest) bool {

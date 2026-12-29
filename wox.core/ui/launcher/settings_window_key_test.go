@@ -31,10 +31,6 @@ func TestSettingsTextFieldsIgnoreIMEConfirmationAndKeyRelease(t *testing.T) {
 		if themes.onThemeSearchKey(event) {
 			t.Errorf("theme search handled %+v", event)
 		}
-		themes.SetThemeEditor(&themeEditorPreviewState{formFieldsState: formFieldsState{active: true}, dialogMode: "name"})
-		if themes.onThemeEditorPreviewKey(event) {
-			t.Errorf("theme editor handled %+v", event)
-		}
 	}
 }
 

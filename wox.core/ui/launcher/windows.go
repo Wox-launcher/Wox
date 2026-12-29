@@ -303,8 +303,6 @@ func (a *App) formFieldNativeWindow(idPrefix string) *woxui.Window {
 		return a.settingsWindow.settingsNativeWindow()
 	case "plugin-settings", "ai-settings", "cloud-form":
 		return a.settingsWindow.settingsNativeWindow()
-	case "theme-editor", "theme-editor-dialog":
-		return a.themeSettings.themeEditorNativeWindow()
 	case "form-table-row":
 		return a.formTables.formTableNativeWindow()
 	default:
@@ -354,9 +352,6 @@ func (a *App) onSettingsWindowTextInput(event woxui.TextInputEvent) {
 		return
 	}
 	if a.settingsSearch.onSettingsSearchTextInput(event) {
-		return
-	}
-	if a.themeSettings.onThemeEditorPreviewTextInput(event) {
 		return
 	}
 	if a.cloudSettings.onCloudFormTextInput(event) {
@@ -438,16 +433,6 @@ func (a *App) onSettingsWindowClosed() {
 	if form := a.pluginSettings.Form(); form != nil {
 		syncFormFieldsEditorLocked(&form.formFieldsState)
 		form.active = false
-	}
-	if themeEditor := a.themeSettings.ThemeEditor(); themeEditor != nil {
-		if themeEditor.ai.cancel != nil {
-			themeEditor.ai.cancel()
-			themeEditor.ai.cancel = nil
-			themeEditor.ai.busy = false
-			themeEditor.ai.request++
-			themeEditor.ai.status = ""
-		}
-		themeEditor.active = false
 	}
 	launcherVisible := a.visible
 	a.settingsWindow.setSettingChoiceTooltip(false, "", woxui.Rect{})

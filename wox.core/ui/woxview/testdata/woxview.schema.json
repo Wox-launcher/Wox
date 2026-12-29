@@ -76,12 +76,49 @@
       "oneOf": [
         {
           "additionalProperties": false,
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "linearGradient",
+                  "radialGradient"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "pattern"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "pattern"
+                ]
+              }
+            ]
+          },
           "properties": {
             "fill": {
               "$ref": "#/$defs/Color"
             },
             "kind": {
               "const": "path"
+            },
+            "linearGradient": {
+              "$ref": "#/$defs/LinearGradient"
             },
             "path": {
               "items": {
@@ -119,6 +156,9 @@
               "minLength": 1,
               "type": "string"
             },
+            "radialGradient": {
+              "$ref": "#/$defs/RadialGradient"
+            },
             "stroke": {
               "$ref": "#/$defs/DrawingStroke"
             }
@@ -131,6 +171,40 @@
         },
         {
           "additionalProperties": false,
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "linearGradient",
+                  "radialGradient"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "pattern"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "pattern"
+                ]
+              }
+            ]
+          },
           "properties": {
             "fill": {
               "$ref": "#/$defs/Color"
@@ -138,10 +212,16 @@
             "kind": {
               "const": "circle"
             },
+            "linearGradient": {
+              "$ref": "#/$defs/LinearGradient"
+            },
             "pattern": {
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "radialGradient": {
+              "$ref": "#/$defs/RadialGradient"
             },
             "radius": {
               "exclusiveMinimum": 0,
@@ -170,6 +250,40 @@
         },
         {
           "additionalProperties": false,
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "linearGradient",
+                  "radialGradient"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "pattern"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "pattern"
+                ]
+              }
+            ]
+          },
           "properties": {
             "fill": {
               "$ref": "#/$defs/Color"
@@ -177,10 +291,16 @@
             "kind": {
               "const": "ellipse"
             },
+            "linearGradient": {
+              "$ref": "#/$defs/LinearGradient"
+            },
             "pattern": {
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "radialGradient": {
+              "$ref": "#/$defs/RadialGradient"
             },
             "radiusX": {
               "exclusiveMinimum": 0,
@@ -215,6 +335,40 @@
         },
         {
           "additionalProperties": false,
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "linearGradient",
+                  "radialGradient"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "linearGradient",
+                  "pattern"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "fill"
+                ]
+              },
+              {
+                "required": [
+                  "radialGradient",
+                  "pattern"
+                ]
+              }
+            ]
+          },
           "properties": {
             "fill": {
               "$ref": "#/$defs/Color"
@@ -222,10 +376,16 @@
             "kind": {
               "const": "arc"
             },
+            "linearGradient": {
+              "$ref": "#/$defs/LinearGradient"
+            },
             "pattern": {
               "maxLength": 128,
               "minLength": 1,
               "type": "string"
+            },
+            "radialGradient": {
+              "$ref": "#/$defs/RadialGradient"
             },
             "radius": {
               "exclusiveMinimum": 0,
@@ -543,6 +703,23 @@
       ],
       "type": "object"
     },
+    "GradientStop": {
+      "additionalProperties": false,
+      "properties": {
+        "color": {
+          "$ref": "#/$defs/Color"
+        },
+        "offset": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "color"
+      ],
+      "type": "object"
+    },
     "Handler": {
       "additionalProperties": false,
       "properties": {
@@ -554,6 +731,43 @@
       },
       "required": [
         "$handler"
+      ],
+      "type": "object"
+    },
+    "LinearGradient": {
+      "additionalProperties": false,
+      "properties": {
+        "stops": {
+          "items": {
+            "$ref": "#/$defs/GradientStop"
+          },
+          "maxItems": 16,
+          "minItems": 2,
+          "type": "array"
+        },
+        "x1": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        },
+        "x2": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        },
+        "y1": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        },
+        "y2": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        }
+      },
+      "required": [
+        "stops"
       ],
       "type": "object"
     },
@@ -664,6 +878,38 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "curve": {
+                "enum": [
+                  "",
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut",
+                  "easeOutBack",
+                  "step"
+                ],
+                "type": "string"
+              },
+              "flipX": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "flipY": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "opacity": {
                 "anyOf": [
                   {
@@ -705,6 +951,30 @@
                   }
                 ]
               },
+              "scaleX": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scaleY": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "translateX": {
                 "anyOf": [
                   {
@@ -717,7 +987,31 @@
                   }
                 ]
               },
+              "translateXPercent": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "translateY": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "translateYPercent": {
                 "anyOf": [
                   {
                     "maximum": 16384,
@@ -823,6 +1117,39 @@
           "type": "object"
         }
       ]
+    },
+    "RadialGradient": {
+      "additionalProperties": false,
+      "properties": {
+        "radius": {
+          "maximum": 4096,
+          "minimum": 0.001,
+          "type": "number"
+        },
+        "stops": {
+          "items": {
+            "$ref": "#/$defs/GradientStop"
+          },
+          "maxItems": 16,
+          "minItems": 2,
+          "type": "array"
+        },
+        "x": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        },
+        "y": {
+          "maximum": 4096,
+          "minimum": -4096,
+          "type": "number"
+        }
+      },
+      "required": [
+        "radius",
+        "stops"
+      ],
+      "type": "object"
     },
     "Size": {
       "anyOf": [
@@ -1074,6 +1401,12 @@
           "minimum": 0,
           "type": "number"
         },
+        "flipX": {
+          "type": "boolean"
+        },
+        "flipY": {
+          "type": "boolean"
+        },
         "floating": {
           "type": "boolean"
         },
@@ -1210,6 +1543,30 @@
             }
           ]
         },
+        "scaleX": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scaleY": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "shadow": {
           "enum": [
             "",
@@ -1239,11 +1596,31 @@
           "maximum": 16384,
           "minimum": 0
         },
+        "transformOriginX": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "transformOriginY": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
         "translateX": {
           "$ref": "#/$defs/Offset"
         },
+        "translateXPercent": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
+        },
         "translateY": {
           "$ref": "#/$defs/Offset"
+        },
+        "translateYPercent": {
+          "maximum": 16384,
+          "minimum": -16384,
+          "type": "number"
         },
         "width": {
           "$ref": "#/$defs/Size"
@@ -1272,6 +1649,38 @@
                 "maximum": 600000,
                 "minimum": 0,
                 "type": "integer"
+              },
+              "curve": {
+                "enum": [
+                  "",
+                  "linear",
+                  "easeIn",
+                  "easeOut",
+                  "easeInOut",
+                  "easeOutBack",
+                  "step"
+                ],
+                "type": "string"
+              },
+              "flipX": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "flipY": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "opacity": {
                 "anyOf": [
@@ -1309,6 +1718,30 @@
                   }
                 ]
               },
+              "scaleX": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "scaleY": {
+                "anyOf": [
+                  {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "translateX": {
                 "anyOf": [
                   {
@@ -1321,7 +1754,31 @@
                   }
                 ]
               },
+              "translateXPercent": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "translateY": {
+                "anyOf": [
+                  {
+                    "maximum": 16384,
+                    "minimum": -16384,
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "translateYPercent": {
                 "anyOf": [
                   {
                     "maximum": 16384,
@@ -3760,12 +4217,37 @@
                   "oneOf": [
                     {
                       "additionalProperties": false,
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "linearGradient",
+                              "radialGradient"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "linearGradient",
+                              "fill"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "radialGradient",
+                              "fill"
+                            ]
+                          }
+                        ]
+                      },
                       "properties": {
                         "fill": {
                           "$ref": "#/$defs/Color"
                         },
                         "kind": {
                           "const": "path"
+                        },
+                        "linearGradient": {
+                          "$ref": "#/$defs/LinearGradient"
                         },
                         "path": {
                           "items": {
@@ -3798,6 +4280,9 @@
                           "minItems": 1,
                           "type": "array"
                         },
+                        "radialGradient": {
+                          "$ref": "#/$defs/RadialGradient"
+                        },
                         "stroke": {
                           "$ref": "#/$defs/DrawingStroke"
                         }
@@ -3810,12 +4295,40 @@
                     },
                     {
                       "additionalProperties": false,
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "linearGradient",
+                              "radialGradient"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "linearGradient",
+                              "fill"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "radialGradient",
+                              "fill"
+                            ]
+                          }
+                        ]
+                      },
                       "properties": {
                         "fill": {
                           "$ref": "#/$defs/Color"
                         },
                         "kind": {
                           "const": "circle"
+                        },
+                        "linearGradient": {
+                          "$ref": "#/$defs/LinearGradient"
+                        },
+                        "radialGradient": {
+                          "$ref": "#/$defs/RadialGradient"
                         },
                         "radius": {
                           "exclusiveMinimum": 0,
@@ -3844,12 +4357,40 @@
                     },
                     {
                       "additionalProperties": false,
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "linearGradient",
+                              "radialGradient"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "linearGradient",
+                              "fill"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "radialGradient",
+                              "fill"
+                            ]
+                          }
+                        ]
+                      },
                       "properties": {
                         "fill": {
                           "$ref": "#/$defs/Color"
                         },
                         "kind": {
                           "const": "ellipse"
+                        },
+                        "linearGradient": {
+                          "$ref": "#/$defs/LinearGradient"
+                        },
+                        "radialGradient": {
+                          "$ref": "#/$defs/RadialGradient"
                         },
                         "radiusX": {
                           "exclusiveMinimum": 0,
@@ -3884,12 +4425,40 @@
                     },
                     {
                       "additionalProperties": false,
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "linearGradient",
+                              "radialGradient"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "linearGradient",
+                              "fill"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "radialGradient",
+                              "fill"
+                            ]
+                          }
+                        ]
+                      },
                       "properties": {
                         "fill": {
                           "$ref": "#/$defs/Color"
                         },
                         "kind": {
                           "const": "arc"
+                        },
+                        "linearGradient": {
+                          "$ref": "#/$defs/LinearGradient"
+                        },
+                        "radialGradient": {
+                          "$ref": "#/$defs/RadialGradient"
                         },
                         "radius": {
                           "exclusiveMinimum": 0,

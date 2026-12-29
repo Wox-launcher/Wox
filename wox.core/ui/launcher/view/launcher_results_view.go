@@ -74,31 +74,32 @@ type LauncherResultTail struct {
 
 // LauncherResultItem contains one visible list result and its controller callbacks.
 type LauncherResultItem struct {
-	ID                 string
-	Title              string
-	Subtitle           string
-	ListSubtitle       string
-	Group              bool
-	Selected           bool
-	SelectionInactive  bool // The result stays selected while a panel owns keyboard focus.
-	Hovered            bool
-	Icon               *woxui.Image
-	IconShowContainer  bool
-	Loading            bool
-	TitleTags          []LauncherResultTitleTag
-	Tails              []LauncherResultTail
-	TailWidth          float32
-	TailHeight         float32
-	QuickSelectNumber  string
-	PreviewIcon        *woxui.Image
-	PreviewTooltip     string
-	OnOpenPreview      func()                         `boundary:"stable"`
-	OnHover            func(bool)                     `boundary:"stable"`
-	OnSelect           func()                         `boundary:"stable"`
-	OnSecondaryTapDown func()                         `boundary:"stable"`
-	OnActivate         func()                         `boundary:"stable"`
-	OnDragStart        func()                         `boundary:"stable"`
-	OnTooltip          func(bool, string, woxui.Rect) `boundary:"stable"`
+	ThemeTitle, ThemeSubtitle, ThemeBackground *woxui.Color
+	ID                                         string
+	Title                                      string
+	Subtitle                                   string
+	ListSubtitle                               string
+	Group                                      bool
+	Selected                                   bool
+	SelectionInactive                          bool // The result stays selected while a panel owns keyboard focus.
+	Hovered                                    bool
+	Icon                                       *woxui.Image
+	IconShowContainer                          bool
+	Loading                                    bool
+	TitleTags                                  []LauncherResultTitleTag
+	Tails                                      []LauncherResultTail
+	TailWidth                                  float32
+	TailHeight                                 float32
+	QuickSelectNumber                          string
+	PreviewIcon                                *woxui.Image
+	PreviewTooltip                             string
+	OnOpenPreview                              func()                         `boundary:"stable"`
+	OnHover                                    func(bool)                     `boundary:"stable"`
+	OnSelect                                   func()                         `boundary:"stable"`
+	OnSecondaryTapDown                         func()                         `boundary:"stable"`
+	OnActivate                                 func()                         `boundary:"stable"`
+	OnDragStart                                func()                         `boundary:"stable"`
+	OnTooltip                                  func(bool, string, woxui.Rect) `boundary:"stable"`
 }
 
 func (item LauncherResultItem) ActiveSelection() bool {
@@ -525,6 +526,15 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 	} else if item.Selected || item.Hovered {
 		background = props.Theme.ResultHoverColor()
 	}
+	if item.ThemeTitle != nil {
+		title = *item.ThemeTitle
+	}
+	if item.ThemeSubtitle != nil {
+		subtitle = *item.ThemeSubtitle
+	}
+	if item.ThemeBackground != nil {
+		background = *item.ThemeBackground
+	}
 	titleValue := launcherResultSingleLineText(item.Title)
 	if item.Group {
 		titleProps := launcherResultTextProps{
@@ -552,12 +562,12 @@ func launcherResultRow(props launcherResultRowProps) woxwidget.Widget {
 				return woxcomponent.WoxLoadingIndicator(props.Size, props.Color)
 			}
 			if props.ShowContainer {
-				return woxcomponent.WoxImageThumbnail(props.Image, props.Size, props.Foreground)
+				return woxwidget.PaintScope{Role: "Icon", Child: woxcomponent.WoxImageThumbnail(props.Image, props.Size, props.Foreground)}
 			}
 			if props.Image == nil {
 				return woxwidget.Painter{Width: props.Size, Height: props.Size}
 			}
-			return woxwidget.Image{Source: props.Image, Width: props.Size, Height: props.Size, Fit: woxwidget.ImageFitContain}
+			return woxwidget.Image{PaintRole: "Icon", Source: props.Image, Width: props.Size, Height: props.Size, Fit: woxwidget.ImageFitContain}
 		},
 	}
 	quickSelectWidth := launcherQuickSelectSlotWidth(item.QuickSelectNumber, props.DensityScale)
@@ -881,7 +891,7 @@ func launcherResultTailsWithDensity(props launcherResultTailsProps, scrollKey wo
 	for index, item := range props.Items {
 		var content woxwidget.Widget
 		if item.Image != nil {
-			content = woxwidget.Image{Source: item.Image, Width: item.Width, Height: item.Height}
+			content = woxwidget.Image{PaintRole: "TailImage", Source: item.Image, Width: item.Width, Height: item.Height}
 			if item.ImageText != "" && item.ImageTextSize > 0 {
 				content = woxwidget.Stack{Width: item.Width, Height: item.Height, Children: []woxwidget.StackChild{
 					{Child: content},

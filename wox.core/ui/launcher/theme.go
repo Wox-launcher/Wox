@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"runtime"
@@ -15,11 +16,13 @@ import (
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/osvariant"
 	"wox/util/overlay"
 	"wox/util/processmemory"
 )
 
 type themeData struct {
+	V3                                         *common.ThemeV3 `json:"-"`
 	SuccessColor                               string
 	ErrorColor                                 string
 	WarningColor                               string
@@ -127,6 +130,7 @@ type themeData struct {
 	ResultItemPaddingTop                 int
 	ResultItemPaddingRight               int
 	ResultItemPaddingBottom              int
+	ResultItemActiveIconColor            string `json:"-"`
 	ResultItemTitleColor                 string
 	ResultItemSubTitleColor              string
 	ResultItemTailTextColor              string
@@ -174,6 +178,8 @@ type themeData struct {
 }
 
 type uiPalette struct {
+	v3                                         *common.ThemeV3
+	effects                                    *effectSet
 	successColor                               string
 	errorColor                                 string
 	warningColor                               string
@@ -283,6 +289,7 @@ type uiPalette struct {
 	cursor                 woxui.Color
 	selectionBackground    woxui.Color
 	selectionText          woxui.Color
+	selectedIconColor      *woxui.Color
 	resultTitle            woxui.Color
 	resultSubtitle         woxui.Color
 	resultTail             woxui.Color
@@ -334,7 +341,7 @@ func (palette uiPalette) componentTheme() woxcomponent.Theme {
 	return woxcomponent.Theme{
 		WidgetBackground: widgetBackground,
 		WidgetBorder:     widgetBorder,
-		Surfaces:         palette.Surfaces,
+		Surfaces:         palette.Surfaces, DemoEffects: palette.effects,
 		Controls: woxcomponent.ControlTheme{
 			Dark: palette.isDark(), Hover: hover, Disabled: palette.resultSubtitle, Link: palette.actionSelected, Overlay: overlayColor,
 			Success: woxui.Color(status.Success), Warning: woxui.Color(status.Warning), WarningText: woxui.Color(status.WarningText),
@@ -573,6 +580,7 @@ func (a *App) applyTheme(theme themeData) {
 		if err := a.window.SetWindowChrome(a.appearance.palette.AppWindowChrome, a.appearance.palette.AppBorderRadius, a.appearance.palette.background.A != 0); err != nil {
 			util.GetLogger().Error(context.Background(), fmt.Sprintf("apply theme window chrome: %v", err))
 		}
+		a.window.SetMonochrome(palette.monochromeWindow())
 		_ = a.applyWindowBounds()
 		a.syncHolidayDecoration()
 		_ = a.window.Invalidate()
@@ -620,7 +628,10 @@ func themeColorOver(content, background woxui.Color) woxui.Color {
 	}
 }
 
-func themeColorIsDark(color woxui.Color) bool {
+func themeColorIsDark(color woxui.Color) bool { return themeLuminance(color) < .5 }
+
+// Linear-light luminance is shared by appearance and contrast diagnostics.
+func themeLuminance(color woxui.Color) float64 {
 	linear := func(value uint8) float64 {
 		channel := float64(value) / 255
 		if channel <= 0.03928 {
@@ -628,7 +639,7 @@ func themeColorIsDark(color woxui.Color) bool {
 		}
 		return math.Pow((channel+0.055)/1.055, 2.4)
 	}
-	return 0.2126*linear(color.R)+0.7152*linear(color.G)+0.0722*linear(color.B) < 0.5
+	return 0.2126*linear(color.R) + 0.7152*linear(color.G) + 0.0722*linear(color.B)
 }
 
 // paletteForTheme resolves a complete portable palette without mutating the active UI.
@@ -658,6 +669,7 @@ func paletteForTheme(theme themeData) uiPalette {
 	toolbarBorder := parseThemeColor(theme.ToolbarFontColor, fallback.toolbarText)
 	toolbarBorder.A = min(toolbarBorder.A, uint8(26))
 	return uiPalette{
+		v3: theme.V3, effects: newEffectSet(theme.V3),
 		successColor:                               theme.SuccessColor,
 		errorColor:                                 theme.ErrorColor,
 		warningColor:                               theme.WarningColor,
@@ -767,6 +779,7 @@ func paletteForTheme(theme themeData) uiPalette {
 		cursor:                 parseThemeColor(theme.QueryBoxCursorColor, fallback.cursor),
 		selectionBackground:    parseThemeColor(theme.QueryBoxTextSelectionBackgroundColor, fallback.selectionBackground),
 		selectionText:          parseThemeColor(theme.QueryBoxTextSelectionColor, fallback.selectionText),
+		selectedIconColor:      optionalThemeColor(theme.ResultItemActiveIconColor),
 		resultTitle:            parseThemeColor(theme.ResultItemTitleColor, fallback.resultTitle),
 		resultSubtitle:         parseThemeColor(theme.ResultItemSubTitleColor, fallback.resultSubtitle),
 		resultTail:             parseThemeColor(theme.ResultItemTailTextColor, fallback.resultTail),
@@ -954,4 +967,26 @@ func toolbarMaterialForTheme(theme themeData) *woxui.FloatingMaterialStyle {
 		style.Saturation = float32(*theme.ToolbarBlurSaturation)
 	}
 	return &style
+}
+
+// UnmarshalJSON routes structured themes through the same resolver as backend layout; legacy payloads remain unchanged.
+func (t *themeData) UnmarshalJSON(data []byte) error {
+	var header struct{ SchemaVersion int }
+	if err := json.Unmarshal(data, &header); err != nil {
+		return err
+	}
+	if header.SchemaVersion <= 1 {
+		type alias themeData
+		return json.Unmarshal(data, (*alias)(t))
+	}
+	var theme common.Theme
+	if err := json.Unmarshal(data, &theme); err != nil {
+		return err
+	}
+	resolved, err := theme.ResolveForTarget(util.GetCurrentPlatform(), osvariant.GetCurrentPlatformVariant(), woxui.ThemeCapabilities()...)
+	if err != nil {
+		return err
+	}
+	*t = fromCoreTheme(resolved)
+	return nil
 }

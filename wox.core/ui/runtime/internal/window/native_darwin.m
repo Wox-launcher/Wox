@@ -6,6 +6,7 @@
 #import "floating_material_darwin.h"
 #import "native_darwin_platform.h"
 
+#import <CoreImage/CoreImage.h>
 #import <Carbon/Carbon.h>
 #import <Cocoa/Cocoa.h>
 #import <CoreText/CoreText.h>
@@ -128,6 +129,7 @@ typedef struct {
 } WoxShortLine;
 
 struct WoxDarwinWindow {
+  bool offscreen;
   bool has_custom_window_chrome;
   bool transparent;
   bool has_custom_corner_radius;
@@ -3920,6 +3922,36 @@ int32_t wox_darwin_window_set_min_size(WoxDarwinWindow *window, float width, flo
   return result;
 }
 
+// Apply at the compositing boundary so native child views retain their input
+// handling. Only remove our own filter when the window changes appearance.
+void wox_darwin_window_monochrome(WoxDarwinWindow *window, int32_t enabled) {
+  if (window == NULL) return;
+  run_on_main_sync(^{
+    if (window->closed || window->window.contentView == nil) return;
+    NSView *root = window->window.contentView;
+    if (enabled && !root.wantsLayer) root.wantsLayer = YES;
+    NSView *render = (NSView *)window->view;
+    for (NSView *view in (root == render ? @[root] : @[render, root])) {
+      NSMutableArray *filters = [NSMutableArray array];
+      BOOL installed = NO;
+      for (CIFilter *filter in view.contentFilters) {
+        if ([filter.name isEqualToString:@"WoxMonochrome"]) installed = YES;
+        else [filters addObject:filter];
+      }
+      BOOL needed = enabled != 0 && view == root;
+      if (installed == needed) continue;
+      if (needed) {
+        CIFilter *mono = [CIFilter filterWithName:@"CIColorControls"];
+        [mono setDefaults];
+        [mono setValue:@0 forKey:kCIInputSaturationKey];
+        mono.name = @"WoxMonochrome";
+        if (mono != nil) [filters addObject:mono];
+      }
+      view.contentFilters = filters;
+    }
+  });
+}
+
 // wox_darwin_window_set_appearance keeps AppKit materials aligned with the active Wox theme.
 int32_t wox_darwin_window_set_appearance(WoxDarwinWindow *window, int32_t is_dark) {
   if (window == NULL) {
@@ -4901,7 +4933,7 @@ int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text
     return -1;
   }
   __block int32_t result = 0;
-  run_on_main_sync(^{
+  dispatch_block_t measure = ^{
     *width = 0.0f;
     *height = 0.0f;
     *baseline = 0.0f;
@@ -4928,7 +4960,10 @@ int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text
     CFRelease(line);
     [attributed release];
     [string release];
-  });
+  };
+  // A private bitmap has no AppKit window and owns its Core Text state.
+  if (window->offscreen) measure();
+  else run_on_main_sync(measure);
   return result;
 }
 
@@ -5803,6 +5838,7 @@ int32_t wox_darwin_test_create_target(int32_t width, int32_t height, WoxDarwinWi
     free(renderer);
     return -1;
   }
+  window->offscreen = true;
   window->active_renderer = renderer;
   *out = window;
   return 0;

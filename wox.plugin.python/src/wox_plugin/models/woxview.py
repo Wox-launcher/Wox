@@ -25,7 +25,9 @@ class WoxViewDrawingItemVariant1Required(TypedDict):
 
 class WoxViewDrawingItemVariant1(WoxViewDrawingItemVariant1Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
     pattern: str
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
 
 
@@ -36,7 +38,9 @@ class WoxViewDrawingItemVariant2Required(TypedDict):
 
 class WoxViewDrawingItemVariant2(WoxViewDrawingItemVariant2Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
     pattern: str
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
     x: float
     y: float
@@ -50,7 +54,9 @@ class WoxViewDrawingItemVariant3Required(TypedDict):
 
 class WoxViewDrawingItemVariant3(WoxViewDrawingItemVariant3Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
     pattern: str
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
     x: float
     y: float
@@ -64,7 +70,9 @@ class WoxViewDrawingItemVariant4Required(TypedDict):
 
 class WoxViewDrawingItemVariant4(WoxViewDrawingItemVariant4Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
     pattern: str
+    radialGradient: WoxViewRadialGradient
     start: float
     stroke: WoxViewDrawingStroke
     x: float
@@ -145,7 +153,26 @@ class WoxViewEventData(TypedDict):
     Key: str
 
 
+class WoxViewGradientStopRequired(TypedDict):
+    color: WoxViewColor
+
+
+class WoxViewGradientStop(WoxViewGradientStopRequired, total=False):
+    offset: float
+
+
 WoxViewHandler = TypedDict("WoxViewHandler", {"$handler": str})
+
+
+class WoxViewLinearGradientRequired(TypedDict):
+    stops: list[WoxViewGradientStop]
+
+
+class WoxViewLinearGradient(WoxViewLinearGradientRequired, total=False):
+    x1: float
+    x2: float
+    y1: float
+    y2: float
 
 
 class WoxViewMarkdownInlineStyle(TypedDict, total=False):
@@ -189,6 +216,16 @@ class WoxViewPresenceAnimationVariant2(WoxViewPresenceAnimationVariant2Required,
     duration: int | None
 
 
+class WoxViewRadialGradientRequired(TypedDict):
+    radius: float
+    stops: list[WoxViewGradientStop]
+
+
+class WoxViewRadialGradient(WoxViewRadialGradientRequired, total=False):
+    x: float
+    y: float
+
+
 class WoxViewStateStyle(TypedDict, total=False):
     backgroundColor: WoxViewColor | None
     borderBottomWidth: WoxViewSize | None
@@ -217,6 +254,8 @@ class WoxViewStyle(TypedDict, total=False):
     bottom: WoxViewSize | None
     color: WoxViewColor
     flex: float
+    flipX: bool
+    flipY: bool
     floating: bool
     fontFamily: Literal["", "ui", "monospace"]
     fontSize: WoxViewSize
@@ -239,11 +278,17 @@ class WoxViewStyle(TypedDict, total=False):
     right: WoxViewSize | None
     rotate: float | None
     scale: float | None
+    scaleX: float | None
+    scaleY: float | None
     shadow: Literal["", "sm", "md", "lg"]
     textAlign: Literal["", "start", "center"]
     top: WoxViewSize | None
+    transformOriginX: float
+    transformOriginY: float
     translateX: WoxViewOffset
+    translateXPercent: float
     translateY: WoxViewOffset
+    translateYPercent: float
     width: WoxViewSize
 
 
@@ -2325,12 +2370,19 @@ class WoxViewMorphTimelineKeyframesItemRequired(TypedDict):
 
 
 class WoxViewMorphTimelineKeyframesItem(WoxViewMorphTimelineKeyframesItemRequired, total=False):
+    curve: Literal["", "linear", "easeIn", "easeOut", "easeInOut", "easeOutBack", "step"]
+    flipX: bool | None
+    flipY: bool | None
     opacity: float | None
     progress: float
     rotate: float | None
     scale: float | None
+    scaleX: float | None
+    scaleY: float | None
     translateX: float | None
+    translateXPercent: float | None
     translateY: float | None
+    translateYPercent: float | None
 
 
 class WoxViewTimelineKeyframesItemRequired(TypedDict):
@@ -2338,11 +2390,18 @@ class WoxViewTimelineKeyframesItemRequired(TypedDict):
 
 
 class WoxViewTimelineKeyframesItem(WoxViewTimelineKeyframesItemRequired, total=False):
+    curve: Literal["", "linear", "easeIn", "easeOut", "easeInOut", "easeOutBack", "step"]
+    flipX: bool | None
+    flipY: bool | None
     opacity: float | None
     rotate: float | None
     scale: float | None
+    scaleX: float | None
+    scaleY: float | None
     translateX: float | None
+    translateXPercent: float | None
     translateY: float | None
+    translateYPercent: float | None
 
 
 class WoxViewBadgePropsContextMenuItemRequired(TypedDict):
@@ -3414,6 +3473,8 @@ class WoxViewDrawingPropsSymbolsItemItemsItemVariant1Required(TypedDict):
 
 class WoxViewDrawingPropsSymbolsItemItemsItemVariant1(WoxViewDrawingPropsSymbolsItemItemsItemVariant1Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
 
 
@@ -3424,6 +3485,8 @@ class WoxViewDrawingPropsSymbolsItemItemsItemVariant2Required(TypedDict):
 
 class WoxViewDrawingPropsSymbolsItemItemsItemVariant2(WoxViewDrawingPropsSymbolsItemItemsItemVariant2Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
     x: float
     y: float
@@ -3437,6 +3500,8 @@ class WoxViewDrawingPropsSymbolsItemItemsItemVariant3Required(TypedDict):
 
 class WoxViewDrawingPropsSymbolsItemItemsItemVariant3(WoxViewDrawingPropsSymbolsItemItemsItemVariant3Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
+    radialGradient: WoxViewRadialGradient
     stroke: WoxViewDrawingStroke
     x: float
     y: float
@@ -3450,6 +3515,8 @@ class WoxViewDrawingPropsSymbolsItemItemsItemVariant4Required(TypedDict):
 
 class WoxViewDrawingPropsSymbolsItemItemsItemVariant4(WoxViewDrawingPropsSymbolsItemItemsItemVariant4Required, total=False):
     fill: WoxViewColor
+    linearGradient: WoxViewLinearGradient
+    radialGradient: WoxViewRadialGradient
     start: float
     stroke: WoxViewDrawingStroke
     x: float

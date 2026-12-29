@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+
+	"wox/common/animation"
 
 	"github.com/tidwall/gjson"
 )
@@ -16,16 +19,19 @@ const (
 	ThemeImageCacheBytes  = 64 << 20
 )
 
-// ThemeViewLayers belongs to one surface. Only the application can own a top accessory.
+// ThemeViewLayers belongs to one surface. Only the application can own an exterior layer.
 type ThemeViewLayers struct {
-	Background    *ThemeViewLayer     `json:",omitempty"`
-	Foreground    *ThemeViewLayer     `json:",omitempty"`
-	TopDecoration *ThemeTopDecoration `json:",omitempty"`
+	Background      *ThemeViewLayer       `json:",omitempty"`
+	Foreground      *ThemeViewLayer       `json:",omitempty"`
+	OuterDecoration *ThemeOuterDecoration `json:",omitempty"`
 }
 
-type ThemeTopDecoration struct {
+// ThemeOuterDecoration draws outside the launcher. Draggable opts the
+// visible margins into primary-button window dragging instead of passthrough.
+type ThemeOuterDecoration struct {
 	ThemeViewLayer
-	Height int
+	Insets    ThemeInsets
+	Draggable bool `json:",omitempty"`
 }
 
 type ThemeViewLayer struct {
@@ -37,25 +43,41 @@ type ThemeViewLayer struct {
 	PreferCenter bool               `json:",omitempty"`
 	View         json.RawMessage    `json:",omitempty"`
 	States       *ThemeViewStates   `json:",omitempty"`
+	Playback     *ThemeViewPlayback `json:",omitempty"`
 	Triggers     *ThemeViewTriggers `json:",omitempty"`
 }
 
+// Home states override Idle only when that exact content combination is present.
 type ThemeViewStates struct {
-	Idle      *ThemeViewState `json:",omitempty"`
-	Searching *ThemeViewState `json:",omitempty"`
-	Inactive  *ThemeViewState `json:",omitempty"`
+	HomeEmpty   *ThemeViewState `json:",omitempty"`
+	HomeWidgets *ThemeViewState `json:",omitempty"`
+	HomeResults *ThemeViewState `json:",omitempty"`
+	HomeMixed   *ThemeViewState `json:",omitempty"`
+	Idle        *ThemeViewState `json:",omitempty"`
+	Searching   *ThemeViewState `json:",omitempty"`
+	Inactive    *ThemeViewState `json:",omitempty"`
 }
 
 type ThemeViewState struct {
-	Opacity      *float32 `json:",omitempty"`
-	Paused       bool     `json:",omitempty"`
-	TransitionMs int      `json:",omitempty"`
+	HiddenTargets []string `json:",omitempty"`
+	Opacity       *float32 `json:",omitempty"`
+	Paused        bool     `json:",omitempty"`
+	TransitionMs  int      `json:",omitempty"`
+}
+
+// ThemeNodeAnimation applies a finite transform to a single persistent node.
+type ThemeNodeAnimation struct {
+	On       MotionEvent
+	Target   string
+	Clip     string `json:",omitempty"`
+	Timeline animation.Timeline
 }
 
 type ThemeViewTriggers struct {
-	OnShow     json.RawMessage     `json:",omitempty"`
-	OnClear    json.RawMessage     `json:",omitempty"`
-	OnInterval []ThemeViewInterval `json:",omitempty"`
+	Animations []ThemeNodeAnimation `json:",omitempty"`
+	OnShow     json.RawMessage      `json:",omitempty"`
+	OnClear    json.RawMessage      `json:",omitempty"`
+	OnInterval []ThemeViewInterval  `json:",omitempty"`
 }
 
 // ThemeViewInterval schedules a finite tree independently of query transitions.
@@ -66,9 +88,20 @@ type ThemeViewInterval struct {
 	View           json.RawMessage
 }
 
+type ThemeViewEdge string
+
+const (
+	ThemeEdgeTop     ThemeViewEdge = "Top"
+	ThemeEdgeRight   ThemeViewEdge = "Right"
+	ThemeEdgeBottom  ThemeViewEdge = "Bottom"
+	ThemeEdgeLeft    ThemeViewEdge = "Left"
+	ThemeEdgeVisible ThemeViewEdge = "Visible"
+)
+
 // ThemeViewPosition describes a fixed-size canvas in surface-local logical
 // units. CenterGap excludes a vertical strip centered on the surface.
 type ThemeViewPosition struct {
+	Edge        ThemeViewEdge `json:",omitempty"`
 	Width       int
 	Height      int
 	Left        int  `json:",omitempty"`
@@ -100,21 +133,25 @@ func (s ThemeSurfaces) HasViews() bool {
 // validate counts simultaneous trees. The two event trees occupy the same slot.
 func (v *ThemeViewLayers) validate(region ThemeRegion) (int, error) {
 	path := "Surfaces." + string(region) + ".WoxView"
-	if v.Background == nil && v.Foreground == nil && v.TopDecoration == nil {
+	if v.Background == nil && v.Foreground == nil && v.OuterDecoration == nil {
 		return 0, fmt.Errorf("%s: empty layers", path)
 	}
-	var top *ThemeViewLayer
-	if t := v.TopDecoration; t != nil {
-		if region != ThemeRegionApp || t.Height < 1 || t.Height > 256 {
-			return 0, fmt.Errorf("%s.TopDecoration: requires App and Height 1..256", path)
+	var outer *ThemeViewLayer
+	if o := v.OuterDecoration; o != nil {
+		i := o.Insets
+		if region != ThemeRegionApp {
+			return 0, fmt.Errorf("%s.OuterDecoration: requires App", path)
 		}
-		top = &t.ThemeViewLayer
+		if min(i.Top, i.Bottom, i.Left, i.Right) < 0 || max(i.Top, i.Bottom, i.Left, i.Right) > 256 || i == (ThemeInsets{}) {
+			return 0, fmt.Errorf("%s.OuterDecoration.Insets: expected 0..256 per side with at least one positive inset", path)
+		}
+		outer = &o.ThemeViewLayer
 	}
 	particles := 0
 	for _, item := range []struct {
 		name  string
 		layer *ThemeViewLayer
-	}{{"Background", v.Background}, {"Foreground", v.Foreground}, {"TopDecoration", top}} {
+	}{{"Background", v.Background}, {"Foreground", v.Foreground}, {"OuterDecoration", outer}} {
 		l := item.layer
 		if l == nil {
 			continue
@@ -126,15 +163,25 @@ func (v *ThemeViewLayers) validate(region ThemeRegion) (int, error) {
 		if l.PreferCenter && l.MinFreeWidth == 0 {
 			return 0, fmt.Errorf("%s.PreferCenter: requires positive MinFreeWidth", key)
 		}
-		if l.View == nil && (l.States != nil || l.Triggers == nil) {
+		if l.View == nil && (l.States != nil || l.Triggers == nil || l.Playback != nil) {
 			return 0, fmt.Errorf("%s: missing View", key)
 		}
-		if l.States != nil {
-			if l.States.Inactive != nil && region != ThemeRegionResultItemActive {
+		if l.Playback != nil {
+			if err := l.Playback.validate(); err != nil {
+				return 0, fmt.Errorf("%s.Playback: %w", key, err)
+			}
+		}
+		var hidden []string
+		if states := l.States; states != nil {
+			if states.Inactive != nil && region != ThemeRegionResultItemActive {
 				return 0, fmt.Errorf("%s.States.Inactive requires ResultItemActive", key)
 			}
-			for _, state := range []*ThemeViewState{l.States.Idle, l.States.Searching, l.States.Inactive} {
-				if state != nil && (state.Opacity != nil && (*state.Opacity < 0 || *state.Opacity > 1) || state.TransitionMs < 0 || state.TransitionMs > 2000) {
+			for _, state := range []*ThemeViewState{states.Idle, states.Searching, states.Inactive, states.HomeEmpty, states.HomeWidgets, states.HomeResults, states.HomeMixed} {
+				if state == nil {
+					continue
+				}
+				hidden = append(hidden, state.HiddenTargets...)
+				if state.Opacity != nil && (*state.Opacity < 0 || *state.Opacity > 1) || state.TransitionMs < 0 || state.TransitionMs > 2000 {
 					return 0, fmt.Errorf("%s.States: invalid Opacity or TransitionMs", key)
 				}
 			}
@@ -144,8 +191,11 @@ func (v *ThemeViewLayers) validate(region ThemeRegion) (int, error) {
 			return 0, fmt.Errorf("%s.View: %w", key, err)
 		}
 		particles += n
+		if err := l.validateTargets(hidden); err != nil {
+			return 0, fmt.Errorf("%s: %w", key, err)
+		}
 		if t := l.Triggers; t != nil {
-			if t.OnShow == nil && t.OnClear == nil && len(t.OnInterval) == 0 {
+			if t.OnShow == nil && t.OnClear == nil && len(t.OnInterval) == 0 && len(t.Animations) == 0 {
 				return 0, fmt.Errorf("%s.Triggers: missing event", key)
 			}
 			show, err := inspectThemeTree(t.OnShow, true)
@@ -165,6 +215,20 @@ func (v *ThemeViewLayers) validate(region ThemeRegion) (int, error) {
 				}
 				if p := interval.RandomPosition; p != nil && (p.Width <= 0 || p.Height <= 0 || min(p.Left, p.Top, p.Right, p.Bottom, p.CenterGap) < 0) {
 					return 0, fmt.Errorf("%s.RandomPosition: expected positive size and non-negative insets and gap", path)
+				}
+				if p := interval.RandomPosition; p != nil && p.Edge != "" {
+					if l != outer {
+						return 0, fmt.Errorf("%s: Edge requires OuterDecoration", path)
+					}
+					i := v.OuterDecoration.Insets
+					switch p.Edge {
+					case ThemeEdgeTop, ThemeEdgeRight, ThemeEdgeBottom, ThemeEdgeLeft, ThemeEdgeVisible:
+					default:
+						return 0, fmt.Errorf("%s: unknown Edge %q", path, p.Edge)
+					}
+					if p.Edge == ThemeEdgeTop && i.Top == 0 || p.Edge == ThemeEdgeBottom && i.Bottom == 0 || p.Edge == ThemeEdgeLeft && i.Left == 0 || p.Edge == ThemeEdgeRight && i.Right == 0 {
+						return 0, fmt.Errorf("%s: missing inset for Edge %s", path, p.Edge)
+					}
 				}
 				if len(interval.View) == 0 {
 					return 0, fmt.Errorf("%s: missing View", path)
@@ -295,12 +359,7 @@ func (n *themeDecorationNode) check(depth int, count *int) (int, error) {
 
 // Count authored nodes once, including inactive variants. The merged platform
 // checks separately enforce simultaneous limits without double-counting inherited trees.
-func checkThemeViewDocument(data []byte, d *ThemeSchemaV2) error {
-	if !d.Surfaces.HasViews() && d.Windows == nil && d.Linux == nil && d.MacOS == nil {
-		return nil
-	}
-	// decodeThemeV2 already checked JSON syntax. Walk the original document
-	// without boxing every coordinate and path command in a second tree.
+func checkThemeViewDocument(data []byte) error {
 	count := 0
 	var visit func(gjson.Result, bool)
 	visit = func(value gjson.Result, inView bool) {
@@ -309,14 +368,84 @@ func checkThemeViewDocument(data []byte, d *ThemeSchemaV2) error {
 				count++
 			}
 			if child.Type == gjson.JSON {
-				visit(child, inView || strings.EqualFold(key.Str, "WoxView"))
+				visit(child, inView || strings.EqualFold(key.Str, "WoxView") || strings.EqualFold(key.Str, "Motion"))
 			}
 			return count <= ThemeViewMaxNodes
 		})
 	}
 	visit(gjson.ParseBytes(data), false)
-	if count > ThemeViewMaxNodes || (count > 0 || d.Surfaces.HasViews()) && len(data) > ThemeViewMaxBytes {
-		return fmt.Errorf("WoxView theme exceeds 4 MiB or 5000 nodes")
+	if count > ThemeViewMaxNodes {
+		return fmt.Errorf("WoxView theme exceeds 5000 nodes")
+	}
+	return nil
+}
+
+// Node keys are normally sibling-local. Only referenced targets must be unique
+// across the steady tree, so existing views can keep repeated local names.
+func (l *ThemeViewLayer) validateTargets(hidden []string) error {
+	var rules []ThemeNodeAnimation
+	if l.Triggers != nil {
+		rules = l.Triggers.Animations
+	}
+	if len(rules) == 0 && len(hidden) == 0 {
+		return nil
+	}
+	if len(rules) > 128 || l.View == nil {
+		return fmt.Errorf("expected a persistent View and at most 128 rules")
+	}
+	var tree struct{ Root themeDecorationNode }
+	if err := json.Unmarshal(l.View, &tree); err != nil {
+		return err
+	}
+	keys := map[string]int{}
+	targets := map[string]*themeDecorationNode{}
+	var visit func(*themeDecorationNode)
+	visit = func(n *themeDecorationNode) {
+		keys[n.Key]++
+		targets[n.Key] = n
+		for i := range n.Children {
+			visit(&n.Children[i])
+		}
+	}
+	visit(&tree.Root)
+	for _, key := range hidden {
+		if key == "" || keys[key] != 1 {
+			return fmt.Errorf("States.HiddenTargets: expected a unique node key, got %q", key)
+		}
+	}
+	if err := validateThemeAnimations(rules, keys, targets); err != nil {
+		return fmt.Errorf("Triggers.Animations: %w", err)
+	}
+	return nil
+}
+
+// Check each event binding against the persistent tree shared with state masks.
+func validateThemeAnimations(rules []ThemeNodeAnimation, keys map[string]int, targets map[string]*themeDecorationNode) error {
+	type binding struct {
+		event MotionEvent
+		key   string
+	}
+	seen := map[binding]bool{}
+	for i, r := range rules {
+		id := binding{r.On, r.Target}
+		if !r.On.valid() || r.Target == "" || keys[r.Target] != 1 || seen[id] {
+			return fmt.Errorf("[%d]: expected a supported event and a unique target key and binding", i)
+		}
+		seen[id] = true
+		if r.Clip != "" {
+			target := targets[r.Target]
+			var clips []struct{ Name string }
+			if target.Type != "sprite" || json.Unmarshal(target.Props["clips"], &clips) != nil || !slices.ContainsFunc(clips, func(c struct{ Name string }) bool { return c.Name == r.Clip }) {
+				return fmt.Errorf("[%d]: unknown sprite Clip %q on %q", i, r.Clip, r.Target)
+			}
+		}
+		tl := r.Timeline
+		if tl.Paused || tl.Loop || tl.Elapsed != 0 || tl.PlaybackID != "" {
+			return fmt.Errorf("[%d]: expected a finite timeline starting at zero", i)
+		}
+		if err := tl.Validate(false); err != nil {
+			return fmt.Errorf("[%d]: %w", i, err)
+		}
 	}
 	return nil
 }

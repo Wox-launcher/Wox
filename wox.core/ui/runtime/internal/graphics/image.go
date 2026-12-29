@@ -459,3 +459,70 @@ func (i *Image) RGBAAt(x, y int) color.RGBA {
 	}
 	return color.RGBA{R: i.pixels[offset], G: i.pixels[offset+1], B: i.pixels[offset+2], A: i.pixels[offset+3]}
 }
+
+// Grayscale returns an independent image with the same coverage and playback timing.
+func (i *Image) Grayscale() *Image {
+	if i == nil {
+		return nil
+	}
+	if i.IsScalable() {
+		return NewScalableImage(i.Width, i.Height, func(w, h int) *Image {
+			return i.RasterAt(w, h).Grayscale()
+		})
+	}
+	if i.IsAnimated() {
+		return i.mapFrames((*Image).Grayscale)
+	}
+	gray := &Image{Width: i.Width, Height: i.Height, id: nextImageID.Add(1), pixels: make([]byte, len(i.pixels))}
+	for y := 0; y < i.Height; y++ {
+		for x := 0; x < i.Width; x++ {
+			c := i.RGBAAt(x, y)
+			// Apply Go's GrayModel weights directly to premultiplied channels.
+			v := byte((19595*uint32(c.R) + 38470*uint32(c.G) + 7471*uint32(c.B) + 32768) >> 16)
+			p := gray.pixels[(y*i.Width+x)*4:][:4]
+			p[0], p[1], p[2], p[3] = v, v, v, c.A
+		}
+	}
+	return gray
+}
+
+// Keep the source delays and expose the transformed first frame as the poster.
+func (i *Image) mapFrames(convert func(*Image) *Image) *Image {
+	frames := make([]*Image, i.FrameCount())
+	for n, frame := range i.animation.frames {
+		frames[n] = convert(frame)
+	}
+	head := *frames[0]
+	head.animation = &imageAnimation{frames: frames, delays: i.animation.delays}
+	return &head
+}
+
+// MapRGB converts a raster's premultiplied channels to straight RGB for
+// filtering, then restores the original alpha without darkening soft edges.
+func (i *Image) MapRGB(transform func(r, g, b uint8, x, y int) (uint8, uint8, uint8)) *Image {
+	if i == nil {
+		return nil
+	}
+	if i.IsScalable() {
+		return NewScalableImage(i.Width, i.Height, func(w, h int) *Image { return i.RasterAt(w, h).MapRGB(transform) })
+	}
+	if i.IsAnimated() {
+		return i.mapFrames(func(frame *Image) *Image { return frame.MapRGB(transform) })
+	}
+	out := &Image{Width: i.Width, Height: i.Height, id: nextImageID.Add(1), pixels: make([]byte, 4*i.Width*i.Height)}
+	for y := 0; y < i.Height; y++ {
+		for x := 0; x < i.Width; x++ {
+			c := i.RGBAAt(x, y)
+			if c.A == 0 {
+				continue
+			}
+			a := int(c.A)
+			un := func(v byte) byte { return byte(min(255, (int(v)*255+a/2)/a)) }
+			premul := func(v byte) byte { return byte((int(v)*a + 127) / 255) }
+			r, g, b := transform(un(c.R), un(c.G), un(c.B), x, y)
+			p := out.pixels[(i.Width*y+x)*4:][:4]
+			p[0], p[1], p[2], p[3] = premul(r), premul(g), premul(b), c.A
+		}
+	}
+	return out
+}

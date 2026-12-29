@@ -15,6 +15,9 @@ import (
 
 // ThemeSurfaceSet is prepared once when the palette changes, never inside a Boundary build.
 type ThemeSurfaceSet struct {
+	// Keep encoded package files available for drafts that replace drawings.
+	SourceFiles    map[string][]byte
+	Motion         *common.ThemeMotion
 	Views          common.ThemeSurfaces
 	Assets         map[string]*woxui.Image
 	Budget         *woxwidget.ImageBudget
@@ -123,11 +126,11 @@ func RoundedToolbarLayers(surface *woxwidget.ImageSurface, width, height, radius
 }
 
 // LoadThemeSurfaces decodes shared resources once and keeps invalid assets on the color fallback.
-func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byte) *ThemeSurfaceSet {
+func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byte, motions ...*common.ThemeMotion) *ThemeSurfaceSet {
 	if len(definitions) == 0 && len(assets) == 0 {
 		return nil
 	}
-	set := &ThemeSurfaceSet{Items: map[string]*woxwidget.ImageSurface{}, hasImages: len(assets) > 0}
+	set := &ThemeSurfaceSet{SourceFiles: assets, Items: map[string]*woxwidget.ImageSurface{}, hasImages: len(assets) > 0}
 	decoded := map[string]*image.RGBA{}
 	images := map[string]*woxui.Image{}
 	load := func(source string) *image.RGBA {
@@ -218,6 +221,13 @@ func LoadThemeSurfaces(definitions common.ThemeSurfaces, assets map[string][]byt
 		// The loader owns the packed image for all consumers, including sprite cells.
 		if len(assets) > 0 {
 			sources, err := definitions.AssetSources()
+			if len(motions) > 0 && motions[0] != nil {
+				var extra []string
+				if err == nil {
+					extra, err = motions[0].AssetSources()
+				}
+				sources = append(sources, extra...)
+			}
 			if err != nil {
 				util.GetLogger().Warn(context.Background(), "read theme sources: "+diagnostic.ErrorKind(err))
 			}

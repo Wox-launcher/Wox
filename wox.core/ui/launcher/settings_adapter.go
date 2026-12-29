@@ -180,23 +180,10 @@ func (a *App) buildSettingsTitleBar(snapshot settingsSnapshot, width, railWidth 
 	})
 }
 
-// buildSettingsThemePage mounts theme catalogs and the shared live editor under one portable route.
+// buildSettingsThemePage mounts installed and store theme catalogs under one portable route.
 func (a *App) buildSettingsThemePage(snapshot settingsSnapshot, width, height, imageScale float32) woxwidget.Widget {
 	innerWidth, bodyHeight := woxcomponent.SettingsCatalogContentSize(width, height)
-	var body woxwidget.Widget
-	if snapshot.theme.ThemesMode != "editor" {
-		body = a.themeSettings.buildThemeCatalog(snapshot, innerWidth, bodyHeight, imageScale)
-	} else {
-		theme := snapshot.theme.ThemeEditor
-		if theme == nil {
-			body = woxwidget.Container{Width: innerWidth, Height: bodyHeight}
-			if snapshot.theme.ThemesError != "" {
-				body = launcherview.SettingsMessage(snapshot.theme.ThemesError, innerWidth, bodyHeight, snapshot.palette)
-			}
-		} else {
-			body = a.themeSettings.buildThemeEditorSettingsSurface(theme, snapshot.palette, innerWidth, bodyHeight, imageScale)
-		}
-	}
+	body := a.themeSettings.buildThemeCatalog(snapshot, innerWidth, bodyHeight, imageScale)
 	return launcherview.SettingsThemePage(launcherview.SettingsThemePageProps{
 		Width: width, Height: height, Body: body,
 	})

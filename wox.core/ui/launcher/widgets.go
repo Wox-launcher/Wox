@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"time"
+	"wox/common"
 
 	widgetmodel "wox/common/widget"
 	"wox/plugin"
@@ -802,7 +803,10 @@ func (a *App) runWidgetAction(id, action string) {
 }
 
 // Keep the saved hit targets stable while the preview slides between rows.
-func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) widget.Widget {
+func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) (child widget.Widget) {
+	if snapshot.palette.effects != nil {
+		defer func() { child = snapshot.palette.scope("Homepage", child) }()
+	}
 	launcherTheme := snapshot.palette.componentTheme()
 	launcherTheme.Controls.DensityScale = snapshot.densityMetrics.normalized().scale
 	grid := a.widgets.grid(launcherTheme.Controls.DensityScale)
@@ -840,8 +844,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 		}
 	}
 	for _, c := range a.widgets.cards {
-		props := a.widgetCardProps(c, launcherTheme, a.window, scale)
-		props.Selected, props.Hovered = a.widgets.focused == c.Id, a.widgets.hovered == c.Id
+		props := a.widgetCardProps(c, launcherTheme, a.window, scale, snapshot.palette.v3, false)
 		if props.Selected {
 			props.SelectedItemID = a.widgets.focusedItem
 		}
@@ -961,7 +964,7 @@ func (a *App) widgetRow(snapshot viewSnapshot, width, height, scale float32) wid
 }
 
 // widgetCardProps shares the actual snapshot, artwork, charts and page geometry between windows.
-func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Window, scale float32) view.WidgetCardProps {
+func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Window, scale float32, profile *common.ThemeV3, preview bool) view.WidgetCardProps {
 	iconSurface := themeColorOver(theme.WidgetBackground, themeColorOver(theme.AppContentBackground, theme.Background))
 	props := view.WidgetCardProps{Instance: c.Instance, Declaration: c.declaration, Theme: theme.Controls, Background: theme.WidgetBackground, Border: theme.WidgetBorder, Failed: c.failed,
 		NoData: a.language.translate("i18n:ui_no_data"), Unavailable: a.language.translate("i18n:ui_widget_unavailable"), Pages: c.pages, PageLabel: a.language.translate("i18n:ui_widget_page"),
@@ -984,14 +987,20 @@ func (a *App) widgetCardProps(c widgetCard, theme component.Theme, window *ui.Wi
 			return a.imageForSurface(source, pixels, iconSurface)
 		},
 	}
+	props.Preview = preview
+	if !preview && c.Id != "" {
+		props.Selected, props.Hovered = a.widgets.focused == c.Id, a.widgets.hovered == c.Id
+	}
+	applyV3Card(profile, &props)
 	if len(c.charts) > 0 {
+		appearance, controls := props.ChartAppearance, props.Theme
 		props.Chart = func(index int, width, height float32, onHover func(*woxview.ChartHover)) widget.Widget {
 			if c.charts[index] == nil {
 				return widget.Container{Width: width, Height: height}
 			}
 			return c.charts[index].Build(woxview.BuildProps{
 				DisplayScale: scale,
-				Width:        width, Height: height, Theme: theme.Controls, Window: window,
+				Width:        width, Height: height, Theme: controls, Window: window, ChartAppearance: appearance,
 				IDPrefix:     "widget-" + c.Id + "-chart-" + strconv.Itoa(index),
 				OnChartHover: onHover, SuppressChartTooltip: true,
 			})

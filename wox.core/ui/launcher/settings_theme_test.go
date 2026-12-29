@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -34,8 +35,9 @@ func TestSettingsPaletteIgnoresLauncherTheme(t *testing.T) {
 		if got := app.settingsSnapshot().palette; !reflect.DeepEqual(got, want) {
 			t.Fatalf("Settings inherited launcher theme %s", color)
 		}
-		draftTheme, err := themeEditorDraftTheme(map[string]any{"SchemaVersion": 2, "ThemeId": "settings-palette-test", "ThemeName": "Preview", "AppBackgroundColor": color, "BaseBackgroundColor": color, "BaseTextColor": "#F7F7F8FF", "BaseAccentColor": "#F7F7F8FF"}, map[string]string{})
-		if err != nil {
+		raw := fmt.Sprintf(`{"SchemaVersion":2,"ThemeId":"settings-palette-test","ThemeName":"Preview","AppBackgroundColor":%q,"BaseBackgroundColor":%q,"BaseTextColor":"#F7F7F8FF","BaseAccentColor":"#F7F7F8FF"}`, color, color)
+		var draftTheme themeData
+		if err := json.Unmarshal([]byte(raw), &draftTheme); err != nil {
 			t.Fatal(err)
 		}
 		draft := paletteForTheme(draftTheme)

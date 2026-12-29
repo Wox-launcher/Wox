@@ -159,7 +159,10 @@ func (c *darwinLayerSlot) encode(window *C.WoxDarwinWindow, p layerPresentation)
 			}
 			keys := make([]C.WoxLayerKey, len(a.Frames))
 			for i, k := range a.Frames {
-				keys[i] = C.WoxLayerKey{at: C.double(k.At.Seconds()), x: C.float(k.X * s), y: C.float(k.Y * s), radians: C.float(k.Rotation), scale: C.float(k.Scale), opacity: C.float(k.Opacity), progress: C.float(k.Progress)}
+				keys[i] = C.WoxLayerKey{control_y1: C.float(k.ControlY1), control_y2: C.float(k.ControlY2), at: C.double(k.At.Seconds()), x: C.float(k.X * s), y: C.float(k.Y * s), radians: C.float(k.Rotation), scale: C.float(k.Scale), opacity: C.float(k.Opacity), progress: C.float(k.Progress)}
+				if k.Cubic {
+					keys[i].cubic = 1
+				}
 			}
 			var pixels *C.uint8_t
 			var width, height C.int

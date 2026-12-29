@@ -707,13 +707,19 @@ func (a *App) WriteClipboardImageFile(_ context.Context, filePath string) error 
 }
 
 func fromCoreTheme(theme common.Theme) themeData {
+	return themeWithSurfaces(theme, loadProfileSurfaces(theme))
+}
+
+// Preview requests supply independent image budgets and never touch live caches.
+func themeWithSurfaces(theme common.Theme, surfaces *woxcomponent.ThemeSurfaceSet) themeData {
 	colors := theme.ResolvedColors()
 	return themeData{
+		V3:                                         theme.V3,
 		SuccessColor:                               theme.SuccessColor,
 		ErrorColor:                                 theme.ErrorColor,
 		WarningColor:                               theme.WarningColor,
 		WarningTextColor:                           theme.WarningTextColor,
-		Surfaces:                                   loadThemeSurfaces(theme.Surfaces, theme.AssetFiles),
+		Surfaces:                                   surfaces,
 		ActionContainerDividerColor:                colors["ActionContainerDividerColor"],
 		PreviewBackgroundColor:                     colors["PreviewBackgroundColor"],
 		PreviewBorderColor:                         colors["PreviewBorderColor"],
@@ -809,7 +815,8 @@ func fromCoreTheme(theme common.Theme) themeData {
 		AppBackgroundColor: theme.AppBackgroundColor, AppPaddingLeft: theme.AppPaddingLeft, AppPaddingTop: theme.AppPaddingTop, AppPaddingRight: theme.AppPaddingRight, AppPaddingBottom: theme.AppPaddingBottom,
 		ResultContainerPaddingLeft: theme.ResultContainerPaddingLeft, ResultContainerPaddingTop: theme.ResultContainerPaddingTop, ResultContainerPaddingRight: theme.ResultContainerPaddingRight, ResultContainerPaddingBottom: theme.ResultContainerPaddingBottom,
 		ResultItemBorderRadius: theme.ResultItemBorderRadius, ResultItemPaddingLeft: theme.ResultItemPaddingLeft, ResultItemPaddingTop: theme.ResultItemPaddingTop, ResultItemPaddingRight: theme.ResultItemPaddingRight, ResultItemPaddingBottom: theme.ResultItemPaddingBottom,
-		ResultItemTitleColor: theme.ResultItemTitleColor, ResultItemSubTitleColor: theme.ResultItemSubTitleColor, ResultItemTailTextColor: theme.ResultItemTailTextColor,
+		ResultItemActiveIconColor: theme.ResultItemActiveIconColor,
+		ResultItemTitleColor:      theme.ResultItemTitleColor, ResultItemSubTitleColor: theme.ResultItemSubTitleColor, ResultItemTailTextColor: theme.ResultItemTailTextColor,
 		ResultItemActiveBackgroundColor: theme.ResultItemActiveBackgroundColor, ResultItemActiveTitleColor: theme.ResultItemActiveTitleColor, ResultItemActiveSubTitleColor: theme.ResultItemActiveSubTitleColor, ResultItemActiveTailTextColor: theme.ResultItemActiveTailTextColor,
 		QueryBoxFontColor: theme.QueryBoxFontColor, QueryBoxBackgroundColor: theme.QueryBoxBackgroundColor, QueryBoxBorderRadius: theme.QueryBoxBorderRadius, QueryBoxCursorColor: theme.QueryBoxCursorColor,
 		QueryBoxTextSelectionBackgroundColor: theme.QueryBoxTextSelectionBackgroundColor, QueryBoxTextSelectionColor: theme.QueryBoxTextSelectionColor,

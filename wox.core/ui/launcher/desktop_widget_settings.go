@@ -58,7 +58,7 @@ func (a *App) desktopWidgetManagerPage(
 		pinnedCounts[inst.PluginId+"\x00"+inst.WidgetId]++
 	}
 
-	catalogCard := a.widgetCardProps(widgetCard{}, component.Theme{Controls: t, Background: t.Background}, a.settingsWindow.settingsNativeWindow(), imageScale)
+	catalogCard := a.widgetCardProps(widgetCard{}, component.Theme{Controls: t, Background: t.Background}, a.settingsWindow.settingsNativeWindow(), imageScale, nil, true)
 	for _, d := range catalog {
 		card := catalogCard
 		card.Declaration = d.Declaration

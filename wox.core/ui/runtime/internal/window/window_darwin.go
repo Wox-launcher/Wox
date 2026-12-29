@@ -4,7 +4,7 @@ package window
 
 /*
 #cgo CFLAGS: -fblocks -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreVideo -framework IOSurface -framework WebKit -framework Accelerate
+#cgo LDFLAGS: -framework Cocoa -framework CoreImage -framework Carbon -framework QuartzCore -framework CoreText -framework CoreGraphics -framework CoreVideo -framework IOSurface -framework WebKit -framework Accelerate
 #include <stdlib.h>
 #include "native_darwin.h"
 */
@@ -584,6 +584,18 @@ func nativeWindowMaterialAvailable() bool {
 
 func (w *platformWindow) focusReadyForBlur() bool {
 	return true
+}
+
+func (w *platformWindow) setMonochrome(enabled bool) {
+	native, err := w.openNative()
+	if err != nil {
+		return
+	}
+	var value C.int32_t
+	if enabled {
+		value = 1
+	}
+	C.wox_darwin_window_monochrome(native, value)
 }
 
 func (w *platformWindow) setAppearance(isDark bool) error {

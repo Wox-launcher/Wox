@@ -299,7 +299,6 @@ func settingNavSpecs(isDev bool) []settingNavSpec {
 		{id: "themes", labelKey: "ui_themes", fallback: "Themes", icon: "◉", parent: true},
 		{id: "themes.store", tab: "theme", labelKey: "ui_store_themes", fallback: "Theme Store", icon: "▢", mode: "store", depth: 1},
 		{id: "themes.installed", tab: "theme", labelKey: "ui_installed_themes", fallback: "Installed Themes", icon: "⌁", mode: "installed", depth: 1},
-		{id: "themes.edit", tab: "theme", labelKey: "ui_theme_editor_title", fallback: "Theme Editor", icon: "⚑", mode: "editor", depth: 1},
 		{id: "usage", tab: "usage", labelKey: "ui_usage", fallback: "Usage", icon: "⌁"},
 	}
 	if isDev {
@@ -330,14 +329,10 @@ func activeSettingNavID(tab string, pluginsStore bool, themesMode string) string
 	case "processes":
 		return "plugins.processes"
 	case "theme":
-		switch themesMode {
-		case "store":
+		if themesMode == "store" {
 			return "themes.store"
-		case "editor":
-			return "themes.edit"
-		default:
-			return "themes.installed"
 		}
+		return "themes.installed"
 	case "updates":
 		return "update"
 	default:
@@ -440,10 +435,6 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 		a.requirements.requirementForm = nil
 		a.formTables.discardLauncherEditor()
 		a.conflicts.triggerConflict = nil
-		// A live draft must survive reopening Settings together with its applied preview.
-		if editor := a.themeSettings.ThemeEditor(); editor == nil || (!editor.saving && !themeEditorDirtyLocked(editor)) {
-			a.themeSettings.SetThemeEditor(nil)
-		}
 		a.rebuildSettingsFormsOnUI(a.generalSettings.Data())
 		if tab == "theme" {
 			a.themeSettings.resetThemeCatalog(themeMode)
@@ -474,13 +465,6 @@ func (a *App) openSettings(windowContext settingWindowContext) error {
 	}
 	if tab == "theme" {
 		a.themeSettings.preloadDemoWallpaper(true)
-	}
-	if tab == "theme" && themeMode == "editor" {
-		if err := a.themeSettings.loadSettingsThemeEditor(); err != nil {
-			_ = a.runOnUI("apply theme editor load error", func() {
-				a.themeSettings.SetThemesError(err.Error())
-			})
-		}
 	}
 	if tab == "usage" {
 		util.Go(a.lifecycleCtx, "reload usage stats", func() {
@@ -1016,10 +1000,6 @@ func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
 	if a.themeSettings.onThemeSettingsKey(event) {
 		return true
 	}
-	themeTab := a.settingsWindow.tab == "theme"
-	if themeTab && a.themeSettings.onThemeEditorPreviewKey(event) {
-		return true
-	}
 	if a.aiSettings.onAISettingsKey(event) {
 		return true
 	}
@@ -1117,7 +1097,6 @@ func (a *App) selectSettingTab(tab string) {
 	a.widgets.managing = false
 	a.settingsSearch.blurSettingsSearch()
 	a.hotkeyRecording.stopHotkeyRecording()
-	loadTheme := false
 	loadUsage := false
 	loadAbout := false
 	loadAIProviders := false
@@ -1161,9 +1140,6 @@ func (a *App) selectSettingTab(tab string) {
 			a.pluginSettings.installGuideID = ""
 			a.pluginSettings.abandonModelManager()
 		}
-		if themeEditor := a.themeSettings.ThemeEditor(); themeEditor != nil {
-			themeEditor.active = false
-		}
 		if tab != "theme" {
 			a.themeSettings.leaveThemePage()
 		}
@@ -1202,8 +1178,6 @@ func (a *App) selectSettingTab(tab string) {
 	if tab == "plugins" && !a.pluginSettings.PluginsLoaded() && !a.pluginSettings.PluginsLoading() {
 		a.pluginSettings.showPluginCatalog(a.pluginSettings.PluginsStore(), 0)
 	}
-	themeEditor := a.themeSettings.ThemeEditor()
-	loadTheme = tab == "theme" && a.themeSettings.ThemesMode() == "editor" && (themeEditor == nil || !strings.HasPrefix(themeEditor.key, "settings-theme|"))
 	if tab == "theme" {
 		a.themeSettings.showThemeCatalog()
 		a.themeSettings.preloadDemoWallpaper(true)
@@ -1226,16 +1200,6 @@ func (a *App) selectSettingTab(tab string) {
 	updateSnap := a.updateSettings.Snapshot()
 	loadUpdateChannels = tab == "updates" && len(updateSnap.ChannelVersions) == 0 && !updateSnap.ChannelsLoading
 	a.updateSettingsTextInput(false)
-	if loadTheme {
-		util.Go(a.lifecycleCtx, "load settings theme editor", func() {
-			if err := a.themeSettings.loadSettingsThemeEditor(); err != nil {
-				_ = a.runOnUI("apply theme editor load error", func() {
-					a.themeSettings.SetThemesError(err.Error())
-					a.settingsWindow.invalidateSettingsWindow()
-				})
-			}
-		})
-	}
 	if loadUsage {
 		util.Go(a.lifecycleCtx, "reload usage stats", func() {
 			a.reloadUsageStats(a.currentUsagePeriod())
@@ -1761,7 +1725,7 @@ func settingTabForPath(path string) string {
 		return "runtime"
 	case "/processes", "/plugins/processes", "plugins.processes":
 		return "processes"
-	case "/themes", "/themes/installed", "themes.installed", "/themes/store", "themes.store", "/themes/edit", "/themes.edit", "themes.edit":
+	case "/themes", "/themes/installed", "themes.installed", "/themes/store", "themes.store":
 		return "theme"
 	case "/plugin", "/plugins", "/plugins/installed", "plugins.installed", "/plugin/setting":
 		return "plugins"

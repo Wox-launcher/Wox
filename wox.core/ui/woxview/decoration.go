@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"time"
+	"wox/common/animation"
 
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
@@ -21,6 +22,7 @@ type Decoration struct {
 	tile            bool
 	staticDrawing   bool
 	drawings        []*Node
+	sprites         []*Node
 	composable      bool
 	Duration        time.Duration
 }
@@ -52,6 +54,9 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			d.dynamicContent = true
 			unsupported = true
 		case *SpriteProps:
+			if n.Key != "" && len(props.Clips) != 0 {
+				d.sprites = append(d.sprites, n)
+			}
 			d.dynamicContent = true
 			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
@@ -76,7 +81,18 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			return fmt.Errorf("invalid decoration node %q", n.Type)
 		}
 		props := n.Props.(interface{ commonProps() CommonProps }).commonProps()
-		hasTimeline = hasTimeline || props.Timeline != nil
+		// The native layer format only supports uniform scaling and absolute translation.
+		s := styleOf(n)
+		unsupported = unsupported || s.ScaleX != nil || s.ScaleY != nil || s.FlipX || s.FlipY || s.TranslateXPercent != 0 || s.TranslateYPercent != 0
+		if t := props.Timeline; t != nil {
+			hasTimeline = true
+			for _, k := range t.Keyframes {
+				if k.ScaleX != nil || k.ScaleY != nil || k.FlipX != nil || k.FlipY != nil || k.TranslateXPercent != nil || k.TranslateYPercent != nil {
+					unsupported = true
+					break
+				}
+			}
+		}
 		props.Timeline = nil
 		if !reflect.ValueOf(props).IsZero() {
 			return fmt.Errorf("only timelines are allowed from common decoration props")
@@ -167,7 +183,16 @@ func (p *DecorationPainter) Close() {
 	p.view.tree = nil
 }
 
+// NodeAnimation is sampled independently from the persistent scene clock.
+type NodeAnimation struct {
+	SpriteFrame    int
+	OverrideSprite bool
+	Timeline       *Timeline
+	Elapsed        int
+}
+
 type frameSample struct {
+	animations              map[string]NodeAnimation
 	layers                  *ui.LayerRecorder
 	tile                    bool
 	vectorPaths             bool
@@ -219,7 +244,7 @@ func (s *frameSample) timeline(t *Timeline) time.Duration {
 		if b.At <= ms {
 			continue
 		}
-		if b.At-a.At > 1 && !a.holds(b) {
+		if b.Curve != animation.Step && b.At-a.At > 1 && !holdsFrame(a, b) {
 			return at
 		}
 		wait := time.Duration(b.At)*time.Millisecond - at
@@ -237,9 +262,18 @@ func (s *frameSample) timeline(t *Timeline) time.Duration {
 
 // An omitted next channel inherits its value. An omitted previous channel
 // might depend on an earlier pose, so keep sampling in that case.
-func (k TimelineKeyframe) holds(next TimelineKeyframe) bool {
+func holdsFrame(k, next TimelineKeyframe) bool {
 	same := func(a, b *float32) bool { return b == nil || a != nil && *a == *b }
-	return same(k.Progress, next.Progress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
+	flip := func(a, b *bool) bool { return b == nil || a != nil && *a == *b }
+	return flip(k.FlipX, next.FlipX) && flip(k.FlipY, next.FlipY) && same(k.ScaleX, next.ScaleX) && same(k.ScaleY, next.ScaleY) && same(k.TranslateXPercent, next.TranslateXPercent) && same(k.TranslateYPercent, next.TranslateYPercent) && same(k.Progress, next.Progress) && same(k.TranslateX, next.TranslateX) && same(k.TranslateY, next.TranslateY) && same(k.Scale, next.Scale) && same(k.Rotate, next.Rotate) && same(k.Opacity, next.Opacity)
+}
+
+// NextChange skips constant event poses without coupling the temporary
+// timeline to the underlying scene clock.
+func (t *Timeline) NextChange(elapsed, interval time.Duration) time.Duration {
+	sample := frameSample{elapsed: elapsed, interval: interval}
+	sample.timeline(t)
+	return sample.next
 }
 
 // Each plane keeps one immutable set of placements. The field owns the seed
@@ -305,6 +339,12 @@ func (p *DecorationPainter) TrySpritePlane(d *Decoration, props BuildProps, list
 // Paint reuses normal layout and style builders, sampling timelines directly
 // instead of installing autonomous widget clocks in the parent window.
 func (p *DecorationPainter) Paint(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed, interval time.Duration, opacity float32) time.Duration {
+	return p.PaintWithAnimations(d, props, list, bounds, elapsed, interval, opacity, nil)
+}
+
+// PaintWithAnimations keeps mutable playback out of the immutable tree. Layout
+// can be retained again as soon as the last temporary transform finishes.
+func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed, interval time.Duration, opacity float32, animations map[string]NodeAnimation) time.Duration {
 	if p.backdrops[d].scene != nil {
 		p.ReleaseBackdrop(d)
 	}
@@ -316,14 +356,14 @@ func (p *DecorationPainter) Paint(d *Decoration, props BuildProps, list *ui.Disp
 		p.view.images.beginBuild()
 		p.nextSweep = now.Add(time.Second)
 	}
-	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval}
+	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval, animations: animations}
 	if opacity < 1 {
 		list.BeginOpacity(bounds, opacity)
 		defer list.EndOpacity(bounds, opacity)
 	}
 	props.Width, props.Height = bounds.Width, bounds.Height
 	p.view.tree = d.tree
-	if !d.dynamicContent {
+	if !d.dynamicContent && len(animations) == 0 {
 		size := ui.Size{Width: bounds.Width, Height: bounds.Height}
 		layout := p.layouts[d]
 		if layout == nil || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme {
@@ -343,7 +383,7 @@ func (p *DecorationPainter) Paint(d *Decoration, props BuildProps, list *ui.Disp
 	b := builder{view: p.view, props: props, sampling: &sample}
 	root := b.node(d.tree.Root, "drawing")
 	widget.PaintStateless(nil, root, list, bounds)
-	if sample.next > 0 {
+	if sample.next > 0 || len(animations) > 0 {
 		list.TrackAnimationDamage()
 	}
 	return sample.next

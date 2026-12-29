@@ -50,6 +50,7 @@ int32_t wox_darwin_window_start_dragging(WoxDarwinWindow *window);
 int32_t wox_darwin_window_start_file_drag(WoxDarwinWindow *window, const char *paths);
 int32_t wox_darwin_window_minimize(WoxDarwinWindow *window);
 int32_t wox_darwin_window_set_hide_on_blur(WoxDarwinWindow *window, int32_t enabled);
+void wox_darwin_window_monochrome(WoxDarwinWindow *window, int32_t enabled);
 int32_t wox_darwin_window_set_appearance(WoxDarwinWindow *window, int32_t is_dark);
 int32_t wox_darwin_window_set_topmost(WoxDarwinWindow *window, int32_t topmost);
 int32_t wox_darwin_window_set_min_size(WoxDarwinWindow *window, float width, float height);

@@ -49,7 +49,7 @@ func (b *builder) staticPathPrefix(children []*Node) int {
 	var first Style
 	for i, child := range children {
 		p, ok := child.Props.(*PathProps)
-		if !ok || p.Timeline != nil {
+		if !ok || p.Timeline != nil || b.sampling != nil && b.sampling.animations[child.Key].Timeline != nil {
 			return i
 		}
 		s := p.Style

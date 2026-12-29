@@ -10,8 +10,8 @@ import (
 	"wox/ui/launcher/component"
 )
 
-// TestBuiltinThemesUseV2 preserves legacy styles except for intentional theme updates.
-func TestBuiltinThemesUseV2(t *testing.T) {
+// TestBuiltinThemesPreserveLegacyStyles preserves legacy styles except for intentional theme updates.
+func TestBuiltinThemesPreserveLegacyStyles(t *testing.T) {
 	for _, name := range []string{"auto", "dark", "light", "glass"} {
 		data, err := os.ReadFile("../../resource/themes/" + name + ".json")
 		if err != nil {
@@ -21,12 +21,12 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 		if err := json.Unmarshal(data, &theme); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		minimum := "2.4.3"
-		if name == "glass" {
-			minimum = "2.4.5"
+		version, minimum := 3, ""
+		if name == "auto" {
+			version, minimum = 2, "2.4.3"
 		}
-		if theme.SchemaVersion != 2 || !theme.HasAuthoredStyles() || theme.MinWoxVersion != minimum {
-			t.Fatalf("%s is not a complete v2 theme", name)
+		if theme.SchemaVersion != version || !theme.HasAuthoredStyles() || theme.MinWoxVersion != minimum {
+			t.Fatalf("%s has wrong schema or version floor", name)
 		}
 		oldData, err := os.ReadFile("../../common/testdata/theme_v1/" + name + ".json")
 		if err != nil {
@@ -98,7 +98,7 @@ func TestBuiltinThemesUseV2(t *testing.T) {
 			left, right := reflect.ValueOf(expected), reflect.ValueOf(fromCoreTheme(after))
 			for i := 0; i < left.NumField(); i++ {
 				field := left.Type().Field(i).Name
-				if strings.HasPrefix(field, "ResultItemActiveIndicator") || strings.HasPrefix(field, "ResultItemActiveBorderLeft") {
+				if field == "V3" || strings.HasPrefix(field, "ResultItemActiveIndicator") || strings.HasPrefix(field, "ResultItemActiveBorderLeft") {
 					continue
 				}
 				if left.Field(i).Kind() == reflect.String && left.Field(i).String() == "" {

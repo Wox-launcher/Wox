@@ -10,6 +10,7 @@ import (
 	_ "image/png"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -92,9 +93,17 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 	return theme, nil
 }
 
+// HasWoxView includes motion-only themes, whose clips are WoxView trees.
+func (t Theme) HasWoxView() bool {
+	return t.Surfaces.HasViews() || t.V3 != nil && t.V3.Motion != nil && len(t.V3.Motion.Clips) > 0
+}
+
 // HasImageAssets classifies catalog entries even when their image bytes are unloaded.
 // Cache the scan per authored document so typing in theme search never rescans large views.
 func (t Theme) HasImageAssets() bool {
+	if t.V3 != nil && t.V3.source != nil {
+		return len(t.V3.source.assetSources) > 0
+	}
 	if source, ok := t.source.(*themeV2Source); ok && source != nil {
 		source.imageAssetsOnce.Do(func() {
 			sources, err := t.ThemeAssetSources()
@@ -111,6 +120,9 @@ func (t Theme) HasImageAssets() bool {
 
 // ThemeAssetSources includes inactive platform variants so packages remain portable.
 func (t Theme) ThemeAssetSources() ([]string, error) {
+	if t.V3 != nil && t.V3.source != nil {
+		return slices.Clone(t.V3.source.assetSources), nil
+	}
 	// Read the already validated authored surfaces, not a resolved platform
 	// subset. Marshaling Theme here would validate and compile every drawing
 	// again just to discover whether the package needs any image files.
@@ -142,6 +154,11 @@ func themeAssetSources(value any) ([]string, error) {
 	if err := json.Unmarshal(data, &root); err != nil {
 		return nil, err
 	}
+	return collectThemeAssetSources(root), nil
+}
+
+// Index the decoded document once, including inactive branches and motion clips.
+func collectThemeAssetSources(root any) []string {
 	seen := map[string]bool{}
 	var sources []string
 	var visit func(any)
@@ -172,7 +189,7 @@ func themeAssetSources(value any) ([]string, error) {
 		}
 	}
 	visit(root)
-	return sources, nil
+	return sources
 }
 
 // CanSyncWithoutAssets reports whether the document carries no image files, including inactive platform assets.

@@ -197,7 +197,7 @@ func (s *Store) install(ctx context.Context, theme common.Theme, syncInstall boo
 			themePath = filepath.Join(util.GetLocation().GetThemeDirectory(), theme.ThemeId, "theme.json")
 		}
 	} else {
-		themeJson, err := json.MarshalIndent(theme, "", "  ")
+		themeJson, err := storedThemeJSON(theme)
 		if err != nil {
 			return err
 		}

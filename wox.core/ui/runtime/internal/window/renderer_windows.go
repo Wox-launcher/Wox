@@ -671,3 +671,17 @@ func (r *nativeRenderer) resourceStats() FrameRendererResourceMetrics {
 	C.wox_renderer_resource_stats(r.handle, &stats)
 	return FrameRendererResourceMetrics{TextRasterizations: int(stats.text_rasterizations), ImageCreates: int(stats.image_creates), ImageUploads: int(stats.image_uploads), CacheHits: int(stats.cache_hits), CacheEvictions: int(stats.cache_evictions), ResidentBytes: int64(stats.resident_bytes)}
 }
+
+// Use the same encoder and font metrics for bitmap and window content.
+func renderBitmap(width, height int, scale float32, list *DisplayList, layout bitmapLayout) ([]byte, error) {
+	target, err := newWindowsOffscreenRenderer(width, height)
+	if err != nil {
+		return nil, err
+	}
+	defer target.destroy()
+	layout(target.measureText)
+	if err = target.render(list, scale); err != nil {
+		return nil, err
+	}
+	return readWindowsOffscreenPixels(target, width, height)
+}

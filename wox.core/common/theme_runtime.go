@@ -3,6 +3,7 @@ package common
 // Theme is the schema-independent resolved view consumed by the application.
 // Wire formats and their defaults belong to their versioned schema files.
 type Theme struct {
+	V3       *ThemeV3                     `json:"-"`
 	I18n     map[string]map[string]string `json:",omitempty"`
 	Surfaces ThemeSurfaces                `json:",omitempty"`
 	// AssetFiles is package data, never a field in the authored theme JSON.
@@ -73,11 +74,13 @@ type Theme struct {
 	ResultContainerPaddingRight  int
 	ResultContainerPaddingBottom int
 
-	ResultItemBorderRadius          int
-	ResultItemPaddingLeft           int
-	ResultItemPaddingTop            int
-	ResultItemPaddingRight          int
-	ResultItemPaddingBottom         int
+	ResultItemBorderRadius  int
+	ResultItemPaddingLeft   int
+	ResultItemPaddingTop    int
+	ResultItemPaddingRight  int
+	ResultItemPaddingBottom int
+
+	ResultItemActiveIconColor       string `json:",omitempty"`
 	ResultItemTitleColor            string
 	ResultItemSubTitleColor         string
 	ResultItemTailTextColor         string

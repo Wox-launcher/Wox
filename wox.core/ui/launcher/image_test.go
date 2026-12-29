@@ -1351,3 +1351,52 @@ func TestTemplatePaintKeepsAlphaAndCacheIsolation(t *testing.T) {
 		}
 	}
 }
+
+// TestResultIconGrayscale isolates the filtered cache from previews and unfiltered themes.
+func TestResultIconGrayscale(t *testing.T) {
+	applied := make(chan func(), 4)
+	app := bindTestApp(&App{
+		imageStore: imageStore{
+			images: map[string]*woxui.Image{}, imageRequested: map[string]string{},
+			imageLastUsed: map[string]uint64{}, imageErrors: map[string]string{},
+		},
+		uiCall: func(fn func()) error { applied <- fn; return nil },
+	})
+	source := woxImage{ImageType: "svg", ImageData: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="20" height="20" fill="#ff0000"/></svg>`}
+	load := func(p uiPalette, selected bool) *woxui.Image {
+		if img := app.imageForResult(source, 20, p, selected); img != nil {
+			return img
+		}
+		select {
+		case apply := <-applied:
+			apply()
+		case <-time.After(5 * time.Second):
+			t.Fatal("icon decode timed out")
+		}
+		img := app.imageForResult(source, 20, p, selected)
+		if img == nil {
+			t.Fatal("decoded image missing")
+		}
+		return img
+	}
+	normal := defaultPalette()
+	var profile common.Theme
+	if err := json.Unmarshal([]byte(`{"SchemaVersion":3,"ThemeName":"Sample","ThemeId":"test","Base":{"BackgroundColor":"#eeeeee","TextColor":"#222222","AccentColor":"#aaaaaa"},"Components":{"ResultItem":{"States":{"Active":{"IconColor":"#171717"}}}},"Effects":{"Regions":{"Results":{"Roles":{"Icon":{"Saturation":0}}}}}}`), &profile); err != nil {
+		t.Fatal(err)
+	}
+	gray := paletteForTheme(fromCoreTheme(profile))
+	filter := gray.effects.DemoFilter("Results")
+	original := load(normal, false)
+	filtered := filter.Image("Icon", load(gray, true))
+	c := filtered.RGBAAt(10, 10)
+	if c.R != c.G || c.G != c.B || c.A != 255 || c.R == 0 || c.R == 255 {
+		t.Fatalf("gray red = %v", c)
+	}
+	if filter.Image("Icon", load(gray, false)) != filtered || gray.effects.DemoFilter("Preview").Image("Icon", original) != original || load(normal, true) != original || original.RGBAAt(10, 10).R != 255 || original.RGBAAt(10, 10).G != 0 {
+		t.Fatal("selection or color mode polluted the icon cache")
+	}
+	source.ImageData = strings.Replace(source.ImageData, "#ff0000", "var(--wox-theme-icon-color)", 1)
+	if got := load(gray, true).RGBAAt(10, 10); got.R != 23 || got.G != 23 || got.B != 23 {
+		t.Fatalf("selected theme glyph = %v", got)
+	}
+}

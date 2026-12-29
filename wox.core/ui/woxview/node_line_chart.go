@@ -163,6 +163,7 @@ func lineChartPoints(values []float64, bounds ui.Rect) []ui.Point {
 }
 
 type cartesianChartConfig struct {
+	appearance      ChartAppearance
 	props           *LineChartProps
 	id              string
 	theme           component.ControlTheme
@@ -223,6 +224,17 @@ func buildCartesianChart(b *builder, config cartesianChartConfig) widget.Widget 
 	p, id, theme := config.props, config.id, b.theme()
 	config.theme = theme
 	config.onHover = b.props.OnChartHover
+	if b.props.ChartAppearance != nil {
+		c := p.Style.Color
+		token := c.Value
+		if c.Light != "" {
+			token = c.Light
+			if theme.Dark {
+				token = c.Dark
+			}
+		}
+		config.appearance = b.props.ChartAppearance(string(token))
+	}
 	config.suppressTooltip = b.props.SuppressChartTooltip
 	return p.Style.wrapControl(theme, widget.Semantics{Role: ui.AccessibilityRoleImage, Label: b.translate(p.Label), Child: widget.Stateful{
 		Key: widget.Key(id), Type: (*cartesianChartState)(nil), Widget: config,
@@ -320,6 +332,12 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 		height = 160
 	}
 	color := style.Color.resolve(theme, theme.Accent)
+	if config.appearance.Color != nil {
+		color = *config.appearance.Color
+	}
+	if config.appearance.Fill != nil {
+		options.Fill = true
+	}
 	lineWidth := float32(2)
 	if options.LineWidth != nil {
 		lineWidth = *options.LineWidth
@@ -438,6 +456,8 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 					list.PopClipRect()
 				}
 			}
+			// Preserve the normal text and background roles on axes and tooltips.
+			priorRole := list.SetPaintRole("Chart")
 			drawPoints := points
 			if config.kind == NodeLineChart && !options.ShowPoints {
 				drawPoints = DecimateMonotonicLinePoints(points, plot.Width)
@@ -446,6 +466,9 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 				fill := color
 				fill.A = uint8(float32(fill.A) * 0.22)
 				fill = options.FillColor.resolve(theme, fill)
+				if config.appearance.Fill != nil {
+					fill = *config.appearance.Fill
+				}
 				bottom := plot.Y + plot.Height
 				vertices := make([]ui.Point, 0, len(drawPoints)+2)
 				vertices = append(vertices, drawPoints...)
@@ -466,7 +489,7 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 				barWidth := plot.Width / float32(len(points)) * config.barWidth
 				for i, point := range points {
 					rect := ui.Rect{X: point.X - barWidth/2, Y: min(point.Y, baseline), Width: barWidth, Height: float32(math.Abs(float64(point.Y - baseline)))}
-					list.FillRect(rect, chartItemColor(config.colors, i, theme, color))
+					list.FillRect(rect, config.appearance.fillColor(chartItemColor(config.colors, i, theme, color)))
 				}
 			} else if config.kind == NodeScatterChart {
 				for i, point := range points {
@@ -474,28 +497,20 @@ func (s *cartesianChartState) Build(ctx widget.StateContext, value any) widget.W
 					if r == 0 {
 						continue
 					}
-					list.FillRoundedRect(ui.Rect{X: point.X - r, Y: point.Y - r, Width: r * 2, Height: r * 2}, r, chartItemColor(config.colors, i, theme, color))
+					list.FillRoundedRect(ui.Rect{X: point.X - r, Y: point.Y - r, Width: r * 2, Height: r * 2}, r, config.appearance.fillColor(chartItemColor(config.colors, i, theme, color)))
 				}
 			} else {
 				if len(drawPoints) == 1 {
 					list.FillRoundedRect(ui.Rect{X: drawPoints[0].X - 2, Y: drawPoints[0].Y - 2, Width: 4, Height: 4}, 2, color)
 				}
-				for i := 1; i < len(drawPoints); i++ {
-					a, b := drawPoints[i-1], drawPoints[i]
-					dx, dy := b.X-a.X, b.Y-a.Y
-					length := float32(math.Hypot(float64(dx), float64(dy)))
-					if length == 0 {
-						continue
-					}
-					nx, ny := -dy/length*lineWidth/2, dx/length*lineWidth/2
-					list.FillConvexPolygon([]ui.Point{{X: a.X + nx, Y: a.Y + ny}, {X: b.X + nx, Y: b.Y + ny}, {X: b.X - nx, Y: b.Y - ny}, {X: a.X - nx, Y: a.Y - ny}}, color)
-				}
+				PaintChartStroke(list, drawPoints, lineWidth, color, config.appearance)
 				if options.ShowPoints && len(points) > 1 {
 					for _, point := range points {
 						list.FillRoundedRect(ui.Rect{X: point.X - 2, Y: point.Y - 2, Width: 4, Height: 4}, 2, color)
 					}
 				}
 			}
+			list.SetPaintRole(priorRole)
 			if selected < 0 || selected >= len(points) || !chartOption(options.Hover) {
 				return
 			}

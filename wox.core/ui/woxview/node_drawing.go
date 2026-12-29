@@ -54,7 +54,7 @@ type circleFill struct {
 var unitCircle = ellipseOutline(0, 0, 1, 1, 0, 360)
 
 func (a *DrawingItem) isCircleFill() bool {
-	return a.Kind == DrawingCircle && a.Stroke == nil && a.Pattern == ""
+	return a.Kind == DrawingCircle && a.LinearGradient == nil && a.RadialGradient == nil && a.Stroke == nil && a.Pattern == ""
 }
 
 func (a *DrawingItem) circleFill() circleFill {
@@ -177,22 +177,24 @@ const maxGrains = 65536
 // A use references a single non-recursive symbol. The prepared outline and
 // local ink bounds never enter the wire format or depend on a display scale.
 type DrawingItem struct {
-	Kind    DrawingKind    `json:"kind"`
-	Path    []PathCommand  `json:"path,omitempty"`
-	X       float64        `json:"x,omitempty"`
-	Y       float64        `json:"y,omitempty"`
-	Radius  float64        `json:"radius,omitempty"`
-	RadiusX float64        `json:"radiusX,omitempty"`
-	RadiusY float64        `json:"radiusY,omitempty"`
-	Start   float64        `json:"start,omitempty"`
-	Sweep   float64        `json:"sweep,omitempty"`
-	Fill    Color          `json:"fill,omitzero"`
-	Pattern string         `json:"pattern,omitempty"`
-	Stroke  *DrawingStroke `json:"stroke,omitempty"`
-	Symbol  string         `json:"symbol,omitempty"`
-	Scale   float64        `json:"scale,omitempty"`
-	Rotate  float64        `json:"rotate,omitempty"`
-	Tint    Color          `json:"tint,omitzero"`
+	LinearGradient *LinearGradient `json:"linearGradient,omitempty"`
+	RadialGradient *RadialGradient `json:"radialGradient,omitempty"`
+	Kind           DrawingKind     `json:"kind"`
+	Path           []PathCommand   `json:"path,omitempty"`
+	X              float64         `json:"x,omitempty"`
+	Y              float64         `json:"y,omitempty"`
+	Radius         float64         `json:"radius,omitempty"`
+	RadiusX        float64         `json:"radiusX,omitempty"`
+	RadiusY        float64         `json:"radiusY,omitempty"`
+	Start          float64         `json:"start,omitempty"`
+	Sweep          float64         `json:"sweep,omitempty"`
+	Fill           Color           `json:"fill,omitzero"`
+	Pattern        string          `json:"pattern,omitempty"`
+	Stroke         *DrawingStroke  `json:"stroke,omitempty"`
+	Symbol         string          `json:"symbol,omitempty"`
+	Scale          float64         `json:"scale,omitempty"`
+	Rotate         float64         `json:"rotate,omitempty"`
+	Tint           Color           `json:"tint,omitzero"`
 
 	Grain *Grain    `json:"grain,omitempty"`
 	Rects []float64 `json:"rects,omitempty"`
@@ -294,7 +296,7 @@ func (p *DrawingProps) prepareCanvas(c *DrawingCanvas, symbols map[string]*Drawi
 		if item.Stroke != nil {
 			passes++
 		}
-		if item.Pattern != "" {
+		if item.Pattern != "" || item.LinearGradient != nil || item.RadialGradient != nil {
 			passes++
 		}
 		p.work += int64(item.bounds.Dx() * item.bounds.Dy() * passes)
@@ -310,6 +312,11 @@ func (p *DrawingProps) prepareCanvas(c *DrawingCanvas, symbols map[string]*Drawi
 
 // Reject incompatible geometry rather than silently dropping a paint or transform.
 func (a *DrawingItem) prepare(symbols map[string]*DrawingCanvas) error {
+	if a.LinearGradient != nil || a.RadialGradient != nil {
+		if err := a.validateGradient(); err != nil {
+			return err
+		}
+	}
 	if err := a.Fill.validate(); err != nil {
 		return err
 	}

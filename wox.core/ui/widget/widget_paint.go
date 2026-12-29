@@ -23,6 +23,16 @@ func (n *node) drawAtClipped(displayList *woxui.DisplayList, origin woxui.Point,
 		work.paintVisits++
 	}
 	bounds := offsetRect(n.bounds, origin)
+	if scope := n.paintScope; scope != nil {
+		if scope.Filter != nil {
+			old := displayList.SetPaintFilter(scope.Filter)
+			defer displayList.SetPaintFilter(old)
+		}
+		if scope.Role != "" {
+			old := displayList.SetPaintRole(scope.Role)
+			defer displayList.SetPaintRole(old)
+		}
+	}
 	if n.snapshotScope {
 		if n.snapshotPaint != nil {
 			n.snapshotPaint()

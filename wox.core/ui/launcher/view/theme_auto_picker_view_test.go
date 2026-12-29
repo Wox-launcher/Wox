@@ -9,6 +9,18 @@ import (
 	woxwidget "wox/ui/widget"
 )
 
+func tapThemeEditor(t *testing.T, host *woxwidget.Host, frame woxui.FrameInfo, id woxwidget.Key) {
+	t.Helper()
+	bounds, ok := host.BoundsForKey(id)
+	if !ok {
+		t.Fatalf("missing %s", id)
+	}
+	for _, kind := range []woxui.PointerEventKind{woxui.PointerDown, woxui.PointerUp} {
+		host.Pointer(woxui.PointerEvent{Kind: kind, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: bounds.X + bounds.Width/2, Y: bounds.Y + bounds.Height/2}})
+	}
+	host.Frame(&woxui.DisplayList{}, frame)
+}
+
 // TestThemeAutoPickerScroll exercises the actual viewport at two display scales.
 func TestThemeAutoPickerScroll(t *testing.T) {
 	themes := make([]ThemeCatalogItem, 100)

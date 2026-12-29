@@ -462,12 +462,26 @@ the node's own `overflow: "hidden"`, respect ancestor clipping, and participate
 in group opacity. A transparent box keeps a transparent interior. This does not
 open a popup or change stacking order; later siblings can paint over the shadow.
 
-Block-node styles accept `translateX`, `translateY`, `scale`, and `rotate`.
+Block-node styles and timeline keyframes accept `translateX`, `translateY`,
+`translateXPercent`, `translateYPercent`, `scale`, `scaleX`, `scaleY`, `flipX`,
+`flipY` and `rotate`. Percentages are numeric, based on the root view's
+logical width and height (zero for an unbounded axis), and add to absolute
+offsets. For example, `{"translateXPercent":50,"translateX":-8}` centers a
+16-unit marker starting at the left edge. Axis factors in [0,100] default
+to 1 and multiply the uniform factor. A true flip reverses that axis before
+rotation. Flip values step at the destination keyframe. Numeric channels
+interpolate independently and omitted channels hold their previous values.
+Paint transforms preserve layout. Block styles accept `transformOriginX`
+and `transformOriginY` in [0, 1], each defaulting to 0.5. Zero means the left
+or top border. For example, a pendulum uses `{"transformOriginY":0}` and a
+bar growing from its base uses `{"transformOriginY":1,"scaleY":0.6}`.
+Axis scales, mirrors and percentage offsets use host sampling in decorations.
+Custom pivots work on both the retained and native paths.
 Translations are signed logical units (-16384 to 16384) or dimension tokens;
 numeric values do not follow Interface size, while tokens do. `scale` defaults to
 1, accepts signed factors in the same numeric range, and explicit 0 collapses
 paint. `rotate` is clockwise degrees, defaults to 0, and accepts -16384 to 16384.
-Scale and rotation apply around the border-box center, excluding outer margin,
+Scale and rotation apply around the border-box pivot, excluding outer margin,
 followed by translation. Nested transforms compose locally inside their parents.
 They include child paint, shadow and focus chrome without changing layout, input,
 scroll extents or accessibility geometry. In particular, use disabled controls to
@@ -580,7 +594,7 @@ null) to stop immediately. No keyframes or per-frame plugin events are exposed.
 
 - `pulse` smoothly multiplies the effective opacity from 1 down to 0.65 and back.
 - `spin` adds one clockwise revolution per period to the effective rotation,
-  around the same border-box center used by static transforms.
+  around the same border-box pivot used by static transforms.
 - `shimmer` sweeps a soft neutral band across the border box, excluding margin.
   It uses a dark band in light appearance and a light band in dark appearance.
   The band obeys node opacity, transforms and ancestor clipping.
@@ -807,6 +821,25 @@ same marker. The partial arc uses positive clockwise degrees from +X.
 }}
 ```
 
+For a path, circle, ellipse or arc, replace the solid fill with one
+`linearGradient` or `radialGradient`. Omit `fill` and `pattern` on that item.
+A stroke is independent. Coordinates are absolute logical units in the local
+canvas or symbol. Coordinates default to zero and range from -4096 to 4096.
+Linear endpoints must be at least 0.001 apart. Radius is 0.001..4096.
+Specify 2..16 color stops with strictly increasing offsets in [0, 1].
+The first offset defaults to zero. Colors accept tokens and appearance pairs.
+Endpoint colors extend beyond the stops. Interpolation uses premultiplied
+alpha. Gradients share the drawing raster cache, mask and pixel budget.
+
+```json
+{"type":"drawing","props":{"width":100,"height":48,"items":[
+  {"kind":"ellipse","x":50,"y":24,"radiusX":50,"radiusY":24,
+   "linearGradient":{"x2":100,"stops":[{"offset":0,"color":"#324089"},{"offset":1,"color":"$accent"}]}},
+  {"kind":"circle","x":24,"y":20,"radius":18,
+   "radialGradient":{"x":24,"y":20,"radius":18,"stops":[{"offset":0,"color":"#ffefab"},{"offset":1,"color":"#ffefab00"}]}}
+]}}
+```
+
 This badge tiles a vector motif inside an ellipse. Its curved clip applies
 to the final group including strokes. A symbol may also have its own clip.
 
@@ -903,7 +936,7 @@ clock. The following trace moves between two curves and returns to its start.
 ```
 
 Outline `at` values are normalized positions. Timeline `at` values are
-milliseconds. The timeline linearly interpolates `progress` in [0, 1].
+milliseconds. The timeline interpolates `progress` in [0, 1] using the incoming curve.
 An omitted channel holds its previous value, initially `props.progress`.
 If any timeline keyframe sets progress, the timeline drives the shape directly
 and bypasses the implicit `duration` and `curve` transition.
@@ -1436,8 +1469,14 @@ the current phase. Image identity remains stable across frame and clip changes.
 Every block node accepts a native `timeline` with `duration` in milliseconds,
 `keyframes`, optional `loop`, `paused`, `playbackId`, and `elapsed`. Keyframes
 start at `at: 0`, end at `at: duration`, and have strictly increasing times.
-They interpolate `translateX`, `translateY`, `scale`, `rotate`, and `opacity`
-linearly. Omitted channels hold their previous value, initially the node style.
+The destination keyframe selects `curve` for the segment leading to it.
+The first curve has no incoming segment. Omit it. Available values are
+`linear` (default), cubic `easeIn` and `easeOut`, smoothstep `easeInOut`,
+overshooting `easeOutBack` and `step` (hold until the destination time).
+For example, `[{"at":0},{"at":500,"curve":"step","rotate":20},{"at":900,"curve":"easeOut","rotate":0}]`
+waits 500 ms before snapping to 20 degrees and unwinding over 400 ms.
+Opacity and morph progress stay in [0, 1]. Omitted channels hold their
+previous value, initially the node style.
 [Morphing paths](#static-and-morphing-vector-paths) also accept `progress`.
 They affect paint, not layout or hit testing. Timelines have at most 256
 keyframes and last at most 600,000ms. Existing implicit transitions apply first,
