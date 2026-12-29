@@ -1,5 +1,38 @@
 [
   {
+    "Id": "df696a1e-1ee3-4f4b-8c82-dcb40dc80d46",
+    "Name": "IT Kit",
+    "Author": "deathtrofik",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.3",
+    "Runtime": "nodejs",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/deathtrofik/ITKit/39e6c1aaf9637b85f7110c2d4001b83f8466b4a7/images/app.svg",
+    "Website": "https://github.com/deathtrofik/ITKit",
+    "DownloadUrl": "https://github.com/deathtrofik/ITKit/releases/download/v1.0.0/it-kit.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/deathtrofik/ITKit/cd5560973f94966fa73d4317932300510ca87fb9/images/screenshot.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-30 02:32:39",
+    "DateUpdated": "2026-12-29 23:22:12",
+    "TriggerKeywords": [
+      "kit"
+    ],
+    "I18n": {
+      "en_US": {
+        "plugin_description": "Handy tools and generators for everyday tasks"
+      },
+      "ru_RU": {
+        "plugin_description": "Полезные инструменты и генераторы для повседневных задач"
+      }
+    }
+  },
+  {
     "Id": "f3948535-6155-41a3-85b3-b31953304421",
     "Name": "WinGet",
     "Author": "deathtrofik",
