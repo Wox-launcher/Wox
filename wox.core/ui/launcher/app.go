@@ -753,6 +753,7 @@ func (a *App) start() error {
 	launcher, _, err := a.windows.Open(a.windowID, woxui.WindowOptions{
 		Title:                     "Wox",
 		CanFocusWithoutActivation: true,
+		AsyncHeightExpansion:      true,
 		// The idle launcher has no results yet, so this first size omits the about-menu-only toolbar.
 		Size: woxui.Size{Width: float32(a.show.WindowWidth), Height: a.appearance.densityMetrics.queryBoxHeight + a.appearance.palette.appPadding.Top + a.appearance.palette.appPadding.Bottom},
 		// Windows uses HWND_TOPMOST so the query window stays above other apps.
@@ -844,6 +845,9 @@ func (a *App) start() error {
 	a.window = launcher.Window()
 	a.host = host
 	host.Attach(a.window)
+	if runtime.GOOS == "windows" {
+		host.SetLocalAnimationScheduler(a.scheduleLocalAnimation)
+	}
 	if err := a.window.SetAppearance(a.appearance.palette.isDark()); err != nil {
 		return fmt.Errorf("apply Wox UI appearance: %w", err)
 	}

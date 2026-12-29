@@ -302,6 +302,10 @@ type platformWindow struct {
 	// suppressDPIBounds keeps explicit programmatic bounds from being replaced by
 	// Windows' drag-oriented WM_DPICHANGED suggestion during SetWindowPos.
 	suppressDPIBounds bool
+	// UI-thread only. Each prepared surface has a unique request, even if a
+	// cancelled expansion is followed by another one to the same pixel size.
+	pendingExpansion *PixelSize
+	expansionWaiting bool
 
 	inputState         TextInputState
 	pointerCursor      PointerCursor
@@ -1381,8 +1385,19 @@ func finishWindowResize(hwnd win.HWND, prepared bool) {
 	win.RedrawWindow(hwnd, nil, 0, win.RDW_INVALIDATE|win.RDW_UPDATENOW)
 }
 
-// prepareWindowForResize presents the target-size frame while the old HWND still clips it.
+// prepareWindowForResize keeps interactive sizing and moves synchronous.
 func (w *platformWindow) prepareWindowForResize(width, height int) bool {
+	if !w.presentResizeFrame(width, height) {
+		return false
+	}
+	if dwmFlush.Find() == nil {
+		_, _, _ = dwmFlush.Call()
+	}
+	return true
+}
+
+// presentResizeFrame presents the target-size frame while the old HWND still clips it.
+func (w *platformWindow) presentResizeFrame(width, height int) bool {
 	if !w.focus.visible || w.renderer == nil || w.renderer.handle == nil || width <= 0 || height <= 0 {
 		return false
 	}
@@ -1427,11 +1442,84 @@ func (w *platformWindow) prepareWindowForResize(width, height int) bool {
 	if w.options.frameMetrics != nil {
 		w.options.frameMetrics.markPreparedWindowResize(displayList.frameID)
 	}
-	if dwmFlush.Find() == nil {
-		// Do not expose the larger HWND until DWM has consumed the prepared surface.
-		_, _, _ = dwmFlush.Call()
+	return true
+}
+
+// deferHeightExpansion only handles a stationary, same-DPI window. Moves and
+// upward growth need position and content to change together.
+func (w *platformWindow) deferHeightExpansion(x, y, width, height int32) bool {
+	var current win.RECT
+	if !w.focus.visible || win.IsIconic(w.hwnd) || !win.GetWindowRect(w.hwnd, &current) ||
+		current.Left != x || current.Top != y || current.Right-x != width || current.Bottom-y >= height || dwmFlush.Find() != nil {
+		return false
+	}
+	size := PixelSize{Width: int(width), Height: int(height)}
+	if w.pendingExpansion != nil && *w.pendingExpansion == size {
+		return true
+	}
+	if !w.presentResizeFrame(size.Width, size.Height) {
+		return false
+	}
+	w.pendingExpansion = &size
+	if !w.expansionWaiting {
+		w.waitForExpansion()
 	}
 	return true
+}
+
+// waitForExpansion keeps at most one DWM wait in flight. A replacement frame
+// submitted during that wait needs its own fence before exposing more pixels.
+func (w *platformWindow) waitForExpansion() {
+	request := w.pendingExpansion
+	w.expansionWaiting = true
+	go func() {
+		result, _, _ := dwmFlush.Call()
+		finish := func() { w.finishExpansion(request, int32(result) >= 0) }
+		// A full message queue must not leave WM_PAINT suspended indefinitely.
+		for platformPost(finish) != nil {
+			select {
+			case <-w.done:
+				return
+			case <-time.After(16 * time.Millisecond):
+			}
+		}
+	}()
+}
+
+// finishExpansion runs on the window thread. A stale wait must never reveal
+// a new surface, even if the replacement has identical dimensions.
+func (w *platformWindow) finishExpansion(request *PixelSize, ready bool) {
+	w.expansionWaiting = false
+	if w.pendingExpansion == nil {
+		return
+	}
+	if w.pendingExpansion != request {
+		w.waitForExpansion()
+		return
+	}
+	if !ready {
+		// Retry on the owning thread. Keep the old clip if both barriers fail.
+		result, _, _ := dwmFlush.Call()
+		if int32(result) < 0 {
+			w.cancelExpansion()
+			util.GetLogger().Warn(context.Background(), fmt.Sprintf("Windows expansion flush failed: %#x", result))
+			return
+		}
+	}
+	w.pendingExpansion = nil
+	if !win.SetWindowPos(w.hwnd, 0, 0, 0, int32(request.Width), int32(request.Height), win.SWP_NOMOVE|win.SWP_NOACTIVATE|win.SWP_NOZORDER) {
+		util.GetLogger().Warn(context.Background(), "failed to expand Windows window")
+	}
+	win.InvalidateRect(w.hwnd, nil, false)
+}
+
+// cancelExpansion also covers a return to the current HWND size, which won't
+// produce WM_SIZE. The next paint restores the swap chain to the client area.
+func (w *platformWindow) cancelExpansion() {
+	if w.pendingExpansion != nil {
+		w.pendingExpansion = nil
+		win.InvalidateRect(w.hwnd, nil, false)
+	}
 }
 
 // WindowsHandle returns the HWND used by Windows-only native integrations.
@@ -1560,8 +1648,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		window.handleFileDrop(win.HDROP(wParam))
 		return 0
 	case win.WM_MOVE:
+		window.cancelExpansion()
 		window.options.notifyBoundsChanged()
 	case win.WM_SIZE:
+		window.pendingExpansion = nil
 		window.options.notifyBoundsChanged()
 		if wParam == windowsSizeMinimized {
 			// Clear active state immediately on minimize even during the post-show blur guard
@@ -1575,23 +1665,12 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			window.setRunError(err)
 		}
 		if window.renderer != nil {
-			window.damageHistory.reset()
 			width := int(win.LOWORD(uint32(lParam)))
 			height := int(win.HIWORD(uint32(lParam)))
 			wasZeroSized := window.zeroSized
 			window.zeroSized = width == 0 || height == 0
 			prepared := !wasZeroSized && window.renderer.width == width && window.renderer.height == height
-			err := window.renderer.resize(width, height)
-			if isRecoverableRendererError(err) {
-				err = window.recoverWindowsRenderer(err)
-				if err == nil {
-					win.InvalidateRect(hwnd, nil, false)
-				}
-			}
-			if err != nil {
-				window.setRunError(err)
-				win.PostMessage(hwnd, windowForceCloseMessage, 0, 0)
-			} else if window.focus.visible && width > 0 && height > 0 && !prepared {
+			if window.resizeClientSurface(width, height) && window.focus.visible && width > 0 && height > 0 && !prepared {
 				// Shrinks and mixed-axis resizes cannot be prepared while the old HWND
 				// still clips the surface. Paint them now instead of waiting for WM_PAINT.
 				finishWindowResize(hwnd, false)
@@ -1599,6 +1678,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		}
 		return 0
 	case win.WM_DPICHANGED:
+		window.cancelExpansion()
 		dpi := uint32(win.LOWORD(uint32(wParam)))
 		if dpi == 0 {
 			dpi = 96
@@ -1641,7 +1721,10 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		updateRect, hasUpdate := windowsUpdateRect(hwnd)
 		var paint win.PAINTSTRUCT
 		win.BeginPaint(hwnd, &paint)
-		if hasUpdate {
+		// Keep the prepared frame intact until DWM consumes it. Painting
+		// the old client can clear the lower rows or stall behind Present.
+		// Completion or cancellation invalidates the full client again.
+		if hasUpdate && window.pendingExpansion == nil {
 			window.drawFrame(hwnd, updateRect)
 		}
 		win.EndPaint(hwnd, &paint)
@@ -1673,6 +1756,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 			return 0
 		}
 	case windowsWMSizing:
+		window.cancelExpansion()
 		if lParam != 0 {
 			rect := (*win.RECT)(unsafe.Pointer(lParam))
 			if window.options.AspectRatio > 0 {
@@ -1878,6 +1962,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		win.DestroyWindow(hwnd)
 		return 0
 	case win.WM_DESTROY:
+		window.pendingExpansion = nil
 		window.releaseTopAccessory()
 		if window.accessoryParent != nil {
 			window.accessoryParent.releaseTopAccessory()
@@ -2483,6 +2568,10 @@ func (w *platformWindow) setBoundsNative(bounds Rect, scale float32) error {
 	y := int32(math.Round(float64(bounds.Y * scale)))
 	width := int32(logicalToPhysical(bounds.Width, scale))
 	height := int32(logicalToPhysical(bounds.Height, scale))
+	if w.options.AsyncHeightExpansion && oldScale == scale && w.deferHeightExpansion(x, y, width, height) {
+		return nil
+	}
+	w.cancelExpansion()
 	prepared := w.prepareWindowForResize(int(width), int(height))
 	if !win.SetWindowPos(w.hwnd, 0, x, y, width, height, win.SWP_NOACTIVATE|win.SWP_NOZORDER) {
 		return errors.New("failed to set Windows window bounds")
@@ -2493,6 +2582,7 @@ func (w *platformWindow) setBoundsNative(bounds Rect, scale float32) error {
 }
 
 func (w *platformWindow) setPhysicalBoundsNative(bounds Rect) error {
+	w.cancelExpansion()
 	w.mu.Lock()
 	w.suppressDPIBounds = true
 	w.mu.Unlock()
@@ -2532,6 +2622,7 @@ func (w *platformWindow) boundsNative() (Rect, error) {
 
 // centerNative centers a logical client size in the nearest monitor work area.
 func (w *platformWindow) centerNative(size Size) error {
+	w.cancelExpansion()
 	monitor := win.MonitorFromWindow(w.hwnd, win.MONITOR_DEFAULTTONEAREST)
 	if monitor == 0 {
 		return errors.New("failed to resolve Windows monitor")
@@ -2604,6 +2695,7 @@ func (w *platformWindow) syncScaleFromNativeWindow() {
 // handleDisplayChange refreshes scale and physical bounds on WM_DISPLAYCHANGE / wake when Windows
 // does not emit WM_DPICHANGED (such as RDP reconnects or resolution changes at a different DPI).
 func (w *platformWindow) handleDisplayChange(hwnd win.HWND) {
+	w.cancelExpansion()
 	newScale := w.currentNativeScale(hwnd)
 	w.mu.Lock()
 	oldScale := w.scale
@@ -2681,6 +2773,7 @@ func monitorScale(monitor win.HMONITOR) float32 {
 
 // showNative combines renderer restoration, show, foreground activation, and keyboard focus into one epoch.
 func (w *platformWindow) showNative() (FocusEpoch, error) {
+	w.cancelExpansion()
 	w.stopForegroundRestoreTimers()
 	w.stopActivationConfirmTimers()
 	if w.rendererTrimTimer != nil {
@@ -2796,6 +2889,7 @@ func (w *platformWindow) synchronizeBackdropAfterShow() {
 
 // hideNative ends the current epoch and only restores a foreground window Wox still owns.
 func (w *platformWindow) hideNative() {
+	w.cancelExpansion()
 	if !w.focus.visible {
 		return
 	}
@@ -3150,6 +3244,25 @@ func (w *platformWindow) activateWindow(hwnd win.HWND) bool {
 	return normalizeRootWindow(win.GetForegroundWindow()) == normalizeRootWindow(hwnd)
 }
 
+// resizeClientSurface reconciles the swap chain with the visible client after
+// WM_SIZE or cancellation of a prepared expansion.
+func (w *platformWindow) resizeClientSurface(width, height int) bool {
+	w.damageHistory.reset()
+	err := w.renderer.resize(width, height)
+	if isRecoverableRendererError(err) {
+		err = w.recoverWindowsRenderer(err)
+		if err == nil {
+			win.InvalidateRect(w.hwnd, nil, false)
+		}
+	}
+	if err != nil {
+		w.setRunError(err)
+		win.PostMessage(w.hwnd, windowForceCloseMessage, 0, 0)
+		return false
+	}
+	return true
+}
+
 // drawFrame rebuilds the minimal display list only when Windows requests a paint.
 func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	if w.renderer == nil || w.renderer.handle == nil || win.IsIconic(hwnd) {
@@ -3163,6 +3276,11 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	pixelSize := PixelSize{
 		Width:  int(client.Right - client.Left),
 		Height: int(client.Bottom - client.Top),
+	}
+	if w.options.AsyncHeightExpansion && (w.renderer.width != pixelSize.Width || w.renderer.height != pixelSize.Height) {
+		if !w.resizeClientSurface(pixelSize.Width, pixelSize.Height) {
+			return 0
+		}
 	}
 	scale := w.scale
 	if scale <= 0 {

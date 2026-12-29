@@ -38,14 +38,20 @@ const morphBoundsScale = 1024
 // MorphPathProps interpolates compatible vector outlines using the shared animation clock.
 type MorphPathProps struct {
 	Styled
-	Keyframes        []MorphPathKeyframe `json:"keyframes"`
-	Progress         float32             `json:"progress,omitempty"`
-	Duration         *int                `json:"duration,omitempty"`
-	Curve            TransitionCurve     `json:"curve,omitempty"`
-	digest           [32]byte
+	Keyframes []MorphPathKeyframe `json:"keyframes"`
+	Progress  float32             `json:"progress,omitempty"`
+	Duration  *int                `json:"duration,omitempty"`
+	Curve     TransitionCurve     `json:"curve,omitempty"`
+	digest    [32]byte
+	inkBounds image.Rectangle
+	morphTrack
+}
+
+// An animated outline and a bending spine share the same time interpolation.
+// Only the coefficients survive the conversion from authored control points.
+type morphTrack struct {
 	segments         []morphSegment
 	timelineProgress bool
-	inkBounds        image.Rectangle
 }
 
 // MorphPathKeyframe is an outline at a normalized point on the shared timeline.
@@ -126,58 +132,17 @@ func (p *MorphPathProps) prepare() error {
 	if err := p.Style.validate(); err != nil {
 		return err
 	}
-	if len(p.Keyframes) < 2 || len(p.Keyframes) > 18 || p.Keyframes[0].At != 0 || p.Keyframes[len(p.Keyframes)-1].At != 1 {
-		return fmt.Errorf("morph-path requires 2 to 18 keyframes spanning 0 to 1")
-	}
-	first := p.Keyframes[0].Path
-	if err := validateOutline(first); err != nil {
-		return err
-	}
-	previous := -1.0
-	for i, frame := range p.Keyframes {
-		// Progress is float32; closer positions can be indistinguishable or make slopes overflow.
-		if math.IsNaN(frame.At) || (i > 0 && frame.At-previous < 1e-7) || frame.At > 1 || len(frame.Path) != len(first) {
-			return fmt.Errorf("morph-path keyframes require increasing positions at least 1e-7 apart and matching paths")
-		}
-		previous = frame.At
-		for i, command := range frame.Path {
-			if command.Op != first[i].Op || len(command.Values) != len(first[i].Values) {
-				return fmt.Errorf("morph-path keyframe command %d has mismatched operation or coordinates", i)
-			}
-			for _, value := range command.Values {
-				if math.IsNaN(value) || math.IsInf(value, 0) || math.Abs(value) > 4 {
-					return fmt.Errorf("morph-path coordinates must be between -4 and 4")
-				}
-			}
-		}
-	}
-	if math.IsNaN(float64(p.Progress)) || p.Progress < 0 || p.Progress > 1 {
-		return fmt.Errorf("morph-path progress must be between 0 and 1")
-	}
 	if p.Duration != nil && (*p.Duration < 0 || *p.Duration > 60000) {
 		return fmt.Errorf("morph-path duration must be between 0 and 60000 milliseconds")
 	}
 	if p.Curve != "" && p.Curve != TransitionLinear && p.Curve != TransitionEaseInOut && p.Curve != TransitionEaseOutBack {
 		return fmt.Errorf("unknown morph-path curve %q", p.Curve)
 	}
+	if err := p.prepareTrack(NodeMorphPath, p.Keyframes, p.Progress, p.Timeline); err != nil {
+		return err
+	}
 	encoded, _ := json.Marshal(p.Keyframes)
 	p.digest = sha256.Sum256(encoded)
-	p.timelineProgress = false
-	if p.Timeline != nil {
-		for _, frame := range p.Timeline.Keyframes {
-			if frame.Progress != nil {
-				p.timelineProgress = true
-				break
-			}
-		}
-	}
-	p.prepareSegments()
-	return nil
-}
-
-// prepareSegments precomputes monotone cubic coefficients so frame rendering only evaluates polynomials.
-func (p *MorphPathProps) prepareSegments() {
-	count := len(p.Keyframes)
 	if p.timelineProgress {
 		// Monotone coordinates stay within the keyframe hull. Pad it so
 		// Rectangle.Union also includes poses collapsed to a line or point.
@@ -186,15 +151,58 @@ func (p *MorphPathProps) prepareSegments() {
 			p.inkBounds = p.inkBounds.Union(outlineBounds(k.Path, morphBoundsScale, morphBoundsScale, 1))
 		}
 	}
+	return nil
+}
+
+// prepareTrack validates matching poses and caches monotone cubic coefficients.
+func (p *morphTrack) prepareTrack(kind NodeType, frames []MorphPathKeyframe, progress float32, timeline *Timeline) error {
+	if len(frames) < 2 || len(frames) > 18 || frames[0].At != 0 || frames[len(frames)-1].At != 1 {
+		return fmt.Errorf("%s requires 2 to 18 keyframes spanning 0 to 1", kind)
+	}
+	first := frames[0].Path
+	if err := validateOutline(first); err != nil {
+		return err
+	}
+	previous := -1.0
+	for i, frame := range frames {
+		// Progress is float32; closer positions can be indistinguishable or make slopes overflow.
+		if math.IsNaN(frame.At) || (i > 0 && frame.At-previous < 1e-7) || frame.At > 1 || len(frame.Path) != len(first) {
+			return fmt.Errorf("%s keyframes require increasing positions at least 1e-7 apart and matching paths", kind)
+		}
+		previous = frame.At
+		for i, command := range frame.Path {
+			if command.Op != first[i].Op || len(command.Values) != len(first[i].Values) {
+				return fmt.Errorf("%s keyframe command %d has mismatched operation or coordinates", kind, i)
+			}
+			for _, value := range command.Values {
+				if math.IsNaN(value) || math.IsInf(value, 0) || math.Abs(value) > 4 {
+					return fmt.Errorf("%s coordinates must be between -4 and 4", kind)
+				}
+			}
+		}
+	}
+	if math.IsNaN(float64(progress)) || progress < 0 || progress > 1 {
+		return fmt.Errorf("%s progress must be between 0 and 1", kind)
+	}
+	p.timelineProgress = false
+	if timeline != nil {
+		for _, frame := range timeline.Keyframes {
+			if frame.Progress != nil {
+				p.timelineProgress = true
+				break
+			}
+		}
+	}
+	count := len(frames)
 	slope := func(i, command, coordinate int) float64 {
-		value := func(j int) float64 { return p.Keyframes[j].Path[command].Values[coordinate] }
+		value := func(j int) float64 { return frames[j].Path[command].Values[coordinate] }
 		if count == 2 {
 			return value(1) - value(0)
 		}
 		if i == 0 || i == count-1 {
 			return 0
 		}
-		a, b, c := p.Keyframes[i-1], p.Keyframes[i], p.Keyframes[i+1]
+		a, b, c := frames[i-1], frames[i], frames[i+1]
 		left, right := (value(i)-value(i-1))/(b.At-a.At), (value(i+1)-value(i))/(c.At-b.At)
 		if left*right <= 0 {
 			return 0
@@ -204,7 +212,7 @@ func (p *MorphPathProps) prepareSegments() {
 	}
 	p.segments = make([]morphSegment, count-1)
 	for i := range p.segments {
-		first, last := p.Keyframes[i], p.Keyframes[i+1]
+		first, last := frames[i], frames[i+1]
 		h := last.At - first.At
 		segment := morphSegment{start: first.At, end: last.At, coefficients: make([][6][4]float64, len(first.Path))}
 		for command, item := range first.Path {
@@ -216,9 +224,10 @@ func (p *MorphPathProps) prepareSegments() {
 		}
 		p.segments[i] = segment
 	}
+	return nil
 }
 
-func (p *MorphPathProps) segmentAt(progress float64) (*morphSegment, float64) {
+func (p *morphTrack) segmentAt(progress float64) (*morphSegment, float64) {
 	index := 0
 	for index < len(p.segments)-1 && progress > p.segments[index].end {
 		index++
@@ -399,7 +408,7 @@ func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value floa
 		}
 		pixels := image.NewRGBA(image.Rectangle{Max: crop.Size()})
 		var raster *vector.Rasterizer
-		if key.morph != nil && b.sampling.morph != nil {
+		if key.morph != nil && b.sampling != nil && b.sampling.morph != nil {
 			b.sampling.morph.used = true
 			raster = &b.sampling.morph.raster
 		} else {

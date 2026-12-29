@@ -37,24 +37,8 @@ func (t *Timeline) resolvePath(width, height float32) *motionCurve {
 		p := path.Points[(i+n)%n]
 		return ui.Point{X: p.X + max(width, 0)*p.XPercent/100, Y: p.Y + max(height, 0)*p.YPercent/100}
 	}
-	tangent := func(i int) ui.Point {
-		l, r := i-1, i+1
-		if !path.Closed {
-			l = max(0, l)
-			r = min(n-1, r)
-		}
-		before, after := at(l), at(r)
-		return ui.Point{X: (after.X - before.X) / float32(r-l), Y: (after.Y - before.Y) / float32(r-l)}
-	}
 	curve := &motionCurve{source: path, segments: make([]motionSegment, count)}
-	for i := range count {
-		a, z := at(i), at(i+1)
-		b, end := tangent(i), tangent(i+1)
-		dx, dy := z.X-a.X, z.Y-a.Y
-		curve.segments[i] = motionSegment{a: a, b: b,
-			c: ui.Point{X: 3*dx - 2*b.X - end.X, Y: 3*dy - 2*b.Y - end.Y},
-			d: ui.Point{X: b.X + end.X - 2*dx, Y: b.Y + end.Y - 2*dy}}
-	}
+	fitSpline(curve.segments, n, path.Closed, at)
 	if path.Paced {
 		// A bounded arc-length table keeps distance lookup independent of DPI.
 		curve.distances = make([]float64, count*motionSubdivisions+1)
@@ -97,5 +81,27 @@ func (curve *motionCurve) apply(s *Style, progress float32) {
 	s.TranslateY.Value += point.Y
 	if curve.source.OrientToPath && tangent != (ui.Point{}) {
 		s.Rotate += float32(math.Atan2(float64(tangent.Y), float64(tangent.X)) * 180 / math.Pi)
+	}
+}
+
+// Fit uniform Catmull-Rom segments for both motion and local deformation.
+// The point accessor wraps indices on a closed curve.
+func fitSpline(segments []motionSegment, n int, closed bool, at func(int) ui.Point) {
+	tangent := func(i int) ui.Point {
+		l, r := i-1, i+1
+		if !closed {
+			l = max(0, l)
+			r = min(n-1, r)
+		}
+		before, after := at(l), at(r)
+		return ui.Point{X: (after.X - before.X) / float32(r-l), Y: (after.Y - before.Y) / float32(r-l)}
+	}
+	for i := range segments {
+		a, z := at(i), at(i+1)
+		b, end := tangent(i), tangent(i+1)
+		dx, dy := z.X-a.X, z.Y-a.Y
+		segments[i] = motionSegment{a: a, b: b,
+			c: ui.Point{X: 3*dx - 2*b.X - end.X, Y: 3*dy - 2*b.Y - end.Y},
+			d: ui.Point{X: b.X + end.X - 2*dx, Y: b.Y + end.Y - 2*dy}}
 	}
 }

@@ -72,7 +72,7 @@ func (b *builder) positionedChildren(node *Node, id string, size *woxui.Size) wi
 	// Visit each run once, even when its bounds are too sparse to combine.
 	var nextRun int
 	for index := 0; index < len(node.Children); index++ {
-		if index >= nextRun && b.sampling != nil && b.sampling.layout != nil && node.Children[index].Type == NodeMorphPath {
+		if index >= nextRun && b.sampling != nil && b.sampling.layout != nil && shapeProgress(node.Children[index]) != nil {
 			layer, count := b.morphStack(node.Children[index:])
 			nextRun = index + max(1, count)
 			if layer != nil {

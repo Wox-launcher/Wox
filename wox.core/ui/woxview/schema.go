@@ -47,6 +47,7 @@ const (
 	NodeDrawing        NodeType = "drawing"
 	NodePath           NodeType = "path"
 	NodeMorphPath      NodeType = "morph-path"
+	NodePathDeform     NodeType = "path-deform"
 	NodeSpacer         NodeType = "spacer"
 	NodeMarkdown       NodeType = "markdown"
 	NodeButton         NodeType = "button"

@@ -643,6 +643,7 @@ font features the runtime cannot consistently measure and render.
 | `particles` | `shape`, `density`, `maxCount`, `seed`, `velocity`, `length`, `thickness`, `variation`, `color`, `paused` |
 | [`drawing`](#vector-drawings) | `width`, `height`, `items`, `symbols`, `clipPath`, `repeat` |
 | `path` | `path` (one array of normalized commands for a filled outline) |
+| `path-deform` | `layers`, `keyframes`, `progress` bend multiple fills along one animated spine |
 | `morph-path` | `keyframes`, `progress`, `duration`, `curve`; filled vector outlines interpolated by Core |
 | `spacer` | `size` |
 | `button` | `label`, optional catalog `icon` and `iconColorMode`, `variant` (`secondary`, `primary`, `outline`, `text`, `surface`), `disabled`, `onPress` |
@@ -918,7 +919,7 @@ with `morph-path`. A fixed outline needs no keyframes or animation clock.
 }}
 ```
 
-Only `morph-path` supports a `progress` channel in `timeline.keyframes`.
+`morph-path` and [`path-deform`](#bending-several-fills-along-a-spine) support a `progress` channel in `timeline.keyframes`.
 This lets plugins and passive theme layers animate outlines using a single
 clock. The following trace moves between two curves and returns to its start.
 
@@ -982,6 +983,56 @@ The outline is rasterized locally; its longest raster dimension is capped at
 1024 pixels. Very large sizes may appear softer. This is a paint-only shape:
 its interaction and accessibility bounds remain rectangular. Overlay a keyed
 button when the shape is a control.
+
+### Bending several fills along a spine
+
+Use `path-deform` for artwork whose details follow the same bend, such as a
+striped ribbon or the veins of a leaf. Author the flat fills once. Each pose
+supplies only a centerline. This ribbon rises in the middle and returns.
+
+```json
+{"type":"path-deform","props":{
+  "style":{"width":100,"height":50,"color":"$accent"},
+  "layers":[
+    {"path":[{"op":"M","values":[0,0.38]},{"op":"L","values":[1,0.38]},
+             {"op":"L","values":[1,0.62]},{"op":"L","values":[0,0.62]}]},
+    {"color":"#ffffff","path":[{"op":"M","values":[0.45,0.4]},{"op":"L","values":[0.55,0.4]},
+                               {"op":"L","values":[0.55,0.6]},{"op":"L","values":[0.45,0.6]}]}
+  ],
+  "keyframes":[
+    {"at":0,"points":[{"x":0.1,"y":0.5},{"x":0.5,"y":0.5},{"x":0.9,"y":0.5}]},
+    {"at":1,"points":[{"x":0.1,"y":0.5},{"x":0.5,"y":0.2},{"x":0.9,"y":0.5}]}
+  ],
+  "timeline":{"duration":1600,"loop":true,"keyframes":[
+    {"at":0,"progress":0},{"at":800,"progress":1},{"at":1600,"progress":0}
+  ]}
+}}
+```
+
+- Supply 1–16 layers in paint order. Each uses the filled path commands above.
+  A layer without `color` inherits `style.color`, which defaults to the text color.
+- For every endpoint and control point, x in [0, 1] selects a position along
+  the spine. Consecutive knots span equal fractions of x, regardless of length.
+  A y of 0.5 lies on the spine. A y of 0.6 extends 10% of the logical box
+  height along the local normal, downward for a rightward spine. Keep y in
+  [-4, 4]. Straight edges and implicit closing lines bend too.
+- Each of the 2–18 poses has the same number of points (2–32). Point x and y
+  use the normalized box, default to zero and range from -4 to 4. The engine
+  interpolates corresponding points over time as for `morph-path` and fits
+  a Catmull–Rom curve through the resulting points in logical coordinates.
+  Keep neighboring points distinct and bends gentle to avoid folded fills.
+- Pose `at` runs from 0 to 1. Set `progress` directly for a fixed pose (default
+  0), or animate it with a timeline in milliseconds. Use `pathProgress`
+  independently to move the entire drawing along a `motionPath`.
+- Core subdivides the outlines once, with a combined limit of 8,192 vertices.
+  Each pose draws into one image clipped to the box. A tight box reduces the
+  cost of host rendering. Size and interaction bounds follow the path rules above.
+- In retained theme decorations, neighboring `morph-path` and `path-deform`
+  children can [share one image](../launcher/theme_motion.md#playback) when their
+  bounds and progress clocks match. The children retain their own outlines
+  and spine poses.
+
+### Icons and images
 
 Catalog icons preserve their authored colors and gradients by default (or with
 `iconColorMode: "original"`). The explicit Wox SVG theme variable still resolves
@@ -1475,9 +1526,9 @@ The first curve has no incoming segment. Omit it. Available values are
 overshooting `easeOutBack` and `step` (hold until the destination time).
 For example, `[{"at":0},{"at":500,"curve":"step","rotate":20},{"at":900,"curve":"easeOut","rotate":0}]`
 waits 500 ms before snapping to 20 degrees and unwinding over 400 ms.
-Opacity, path progress and morph progress stay in [0, 1]. Omitted channels hold their
+Opacity, path progress and shape progress stay in [0, 1]. Omitted channels hold their
 previous value, initially the node style.
-[Morphing paths](#static-and-morphing-vector-paths) also accept `progress`.
+[Morphing paths](#static-and-morphing-vector-paths) and [deformed paths](#bending-several-fills-along-a-spine) also accept `progress`.
 They affect paint, not layout or hit testing. Timelines have at most 256
 keyframes and last at most 600,000ms. Existing implicit transitions apply first,
 then the timeline, then any pulse/spin preset. Inline `span` does not support
@@ -1519,7 +1570,7 @@ A marker travels a curved route, turns with the tangent and slows near the end.
 ```
 
 Progress starts at zero, holds across omitted channels and can run backwards.
-On a `morph-path`, `progress` still controls the outline independently.
+On a `morph-path` or `path-deform`, `progress` controls the shape independently.
 All three path options default to false.
 
 - `closed` connects the last point back to the first with a continuous tangent.

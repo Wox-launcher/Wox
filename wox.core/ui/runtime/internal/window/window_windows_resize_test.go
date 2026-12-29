@@ -82,3 +82,99 @@ func TestWindowsInteractiveResizeFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Exercise cancellation on the UI thread before a queued DWM completion can run.
+func TestWindowsPreparedHeightExpansion(t *testing.T) {
+	if os.Getenv("WOX_WINDOWS_RESIZE_INTEGRATION") != "1" {
+		t.Skip("set WOX_WINDOWS_RESIZE_INTEGRATION=1 to run the native resize test")
+	}
+	err := Run(func() error {
+		var lastFrame FrameInfo
+		var frames int
+		window, err := Open(WindowOptions{
+			Title: "Wox expansion test", Size: Size{Width: 320, Height: 120}, AsyncHeightExpansion: true,
+			OnFrame: func(list *DisplayList, frame FrameInfo) {
+				frames++
+				lastFrame = frame
+				list.FillRect(Rect{Width: frame.Size.Width, Height: frame.Size.Height}, Color{A: 255})
+			},
+		})
+		if err != nil {
+			return err
+		}
+		defer window.Close()
+		if _, err = window.Show(); err != nil {
+			return err
+		}
+		w := window.native
+		small, err := window.Bounds()
+		if err != nil {
+			return err
+		}
+		large := small
+		large.Height += 100
+		start := lastFrame.PixelSize
+		if err = window.SetBounds(large); err != nil {
+			return err
+		}
+		first := w.pendingExpansion
+		if first == nil || first.Height != logicalToPhysical(large.Height, w.scale) {
+			return fmt.Errorf("expected deferred growth at scale %v, got %v", w.scale, first)
+		}
+		preparedAt := frames
+		if err = window.SetBounds(large); err != nil {
+			return err
+		}
+		finishWindowResize(w.hwnd, false)
+		if frames != preparedAt {
+			return fmt.Errorf("paint replaced the prepared frame before the DWM wait completed")
+		}
+		if visible, err := window.Bounds(); err != nil || visible != small || w.pendingExpansion != first || lastFrame.PixelSize != *first {
+			return fmt.Errorf("old clip or prepared surface changed: visible=%v frame=%v pending=%v", visible, lastFrame.PixelSize, w.pendingExpansion)
+		}
+		if err = window.SetBounds(small); err != nil {
+			return err
+		}
+		if w.pendingExpansion != nil || lastFrame.PixelSize != start || w.renderer.height != start.Height {
+			return fmt.Errorf("cancel did not restore %v: frame=%v renderer=%d", start, lastFrame.PixelSize, w.renderer.height)
+		}
+		if err = window.SetBounds(large); err != nil {
+			return err
+		}
+		if w.pendingExpansion == nil || w.pendingExpansion == first {
+			return fmt.Errorf("same-sized replacement reused an earlier wait")
+		}
+		w.handleDisplayChange(w.hwnd)
+		if w.pendingExpansion != nil {
+			return fmt.Errorf("display change retained an expansion")
+		}
+		if err = window.SetBounds(large); err != nil {
+			return err
+		}
+		if err = window.Hide(); err != nil {
+			return err
+		}
+		if w.pendingExpansion != nil {
+			return fmt.Errorf("hide retained an expansion")
+		}
+		if _, err = window.Show(); err != nil {
+			return err
+		}
+		if err = window.SetBounds(large); err != nil {
+			return err
+		}
+		if w.pendingExpansion == nil {
+			return fmt.Errorf("show did not allow a new expansion")
+		}
+		if err = window.Close(); err != nil {
+			return err
+		}
+		if w.pendingExpansion != nil {
+			return fmt.Errorf("destroy retained an expansion")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

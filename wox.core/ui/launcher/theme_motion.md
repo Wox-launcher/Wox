@@ -303,14 +303,23 @@ all its layers are static. The saved preference is preserved.
   moves a block or subtree along arbitrary waypoints. It also works on a
   temporary node animation. Path timelines use host sampling. Existing
   `Motion.Clips.Path` still owns contour and helix traversal across layers.
-- On retained host layouts, adjacent unkeyed `morph-path` children in a
-  `stack` can share an image and a progress sample. Use the same explicit
-  width and height, no positioning or transforms on the children, and
-  identical progress-only timelines. Each outline keeps its own palette,
-  keyframe geometry and coverage bounds. Apply transforms, opacity and
-  routed clocks to the parent. Sparse groups with a larger combined raster
-  keep independent images. Filtering the combined colors can change
-  antialiasing along overlapping edges.
+- Use [`path-deform`](../woxview/README.md#bending-several-fills-along-a-spine)
+  when several fills bend together. For example, give a leaf and its veins
+  separate colors in `layers`, then animate one set of spine points with
+  `timeline.keyframes[].progress`. The host samples one image per pose.
+  Use a tight logical box and place rigid parts in separate nodes.
+- In a retained `stack`, adjacent unkeyed `morph-path` and `path-deform`
+  children can share one image and progress sample in any drawing order.
+  Give them the same explicit width, height, initial progress and
+  progress-only timeline. Each child keeps its own geometry, keyframes
+  and colors. For example, animate a cloth strip along a spine and use
+  separate morph outlines for its fluttering ends. Apply positioning,
+  transforms, opacity and routed clocks to the parent. A key or a
+  different clock keeps a child independent.
+  A deformation uses the full box because its fills can extend beyond
+  the spine. Sparse groups that would need a larger combined raster
+  keep independent images. Blending and filtering the combined colors
+  can slightly change antialiasing along overlapping edges.
 - During host playback, a hidden or fully clipped animated `morph-path`
   can advance its timeline without generating a bitmap. If the outline
   occupies a small part of its box, Wox keeps the same sampling grid but
@@ -622,7 +631,7 @@ rest of that occurrence. `MinFreeWidth` applies before this placement.
 ## Drawing and assets
 
 Allowed nodes are `view`, `row`, `column`, `stack`, `grid`, `spacer`,
-[`drawing`](../woxview/README.md#vector-drawings), [`path` and `morph-path`](../woxview/README.md#static-and-morphing-vector-paths), [`particles`](../woxview/README.md#particles), `image` and
+[`drawing`](../woxview/README.md#vector-drawings), [`path` and `morph-path`](../woxview/README.md#static-and-morphing-vector-paths), [`path-deform`](../woxview/README.md#bending-several-fills-along-a-spine), [`particles`](../woxview/README.md#particles), `image` and
 `sprite`. Use layout, style, timeline and node-specific drawing properties.
 Handlers, focus and accessibility attributes, interaction styles, text,
 input regions and executable content are rejected. These layers paint passively.

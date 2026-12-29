@@ -518,3 +518,464 @@ resident memory or latency improvement was established. Hidden CPU in
 the last five seconds was 0.62/0.31%, 0.31/0.00% and 0.31/2.81%
 (baseline/combined). Trace UI queue waits alongside frame invalidation
 and presentation rate before making claims about typing smoothness.
+
+## Bending one spine across multiple fills
+
+Generate two temporary 76 × 46 WoxView drawings from the same six jump
+layers. Keep the 18 poses and their original timing. Compare synchronized
+`morph-path` nodes with a single `path-deform` node using 18 equally spaced
+spine knots per pose and six flat outlines. Clamp the longitudinal handles
+to [0, 1] and keep the fins in the initial pose. Both versions use the same
+fixed test colors. The compact JSON drops from 155,520 bytes to 18,504.
+The new version does not reproduce independent fin movement. Leave the
+original theme unchanged.
+
+On WIN-155H-01, warm each retained painter at five positions. With a
+2× display list, advance 17 ms per frame for 2,000 frames per sample.
+Alternate the two painters in three pairs. Time host painting through
+display-list construction including CPU rasterization. Exclude decoding,
+GPU upload, window resizing and presentation.
+
+| Implementation | Mean µs per frame in three samples | Go bytes per frame | Draws |
+| --- | --- | --- | ---: |
+| Synchronized outlines | 216.6 / 224.0 / 224.0 | 58,208–58,210 | 1 |
+| Shared spine | 182.6 / 175.4 / 178.6 | 58,273 | 1 |
+
+After sharing the coefficient builder with the existing morph implementation,
+a second run measured 250.2 / 258.5 / 242.9 and 197.0 / 212.0 / 180.4 µs.
+The five software-rendered comparisons were unchanged by that refactor.
+Keep the bounded deformation path for simpler assets and less CPU work in
+this example. The main allocation is still the immutable output image.
+Do not assume the same speedup for sparse outlines or other sizes.
+
+## Windows typing and shared animation deadlines
+
+On WIN-155H-01, use the isolated [live replay](#live-replay) with the existing
+Koi theme, WARP, 750 logical units and 250% scaling. Both optimized builds
+include the new shape parser and identical temporary Go overlays logging
+timestamps and invalidation callers in memory. Only the Windows main-window
+scheduler changes between builds. No input handlers change in production.
+Power state was not recorded.
+
+Alternate the automation text API and a posted ASCII `WM_CHAR` to the verified
+launcher HWND, with each pair typing the same seven characters. The automation
+API can dispatch to the UI thread multiple times to resolve focus. Post directly
+for the native measurement and wait for the commit handler to return. Discard
+four warm-up cycles, then check 24 queries and clears per run, waiting 100 ms
+after each character, 210 ms before clear and 310 ms after. This gives 84
+characters per input path per run. The first two rows and last two rows are
+in launch order.
+
+| Pair and clocks | PID | Seconds | Main frames | CPU, one core | Allocated MiB | GC | PWS median / peak MiB | Hidden PWS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 separate | 8184 | 30.33 | 3,123 | 229.48% | 830.42 | 54 | 141.97 / 145.29 | 123.95 |
+| 1 shared | 964 | 30.15 | 2,292 | 191.76% | 732.73 | 49 | 144.47 / 149.95 | 127.32 |
+| 2 shared | 33948 | 30.16 | 2,267 | 192.49% | 722.49 | 49 | 143.40 / 146.93 | 122.47 |
+| 2 separate | 29656 | 30.29 | 2,833 | 219.48% | 807.55 | 53 | 148.75 / 155.66 | 134.79 |
+
+Queue time ends at entry to the text handler. Frame time runs from posting
+the character or entering the automation method to the first main-window
+`EndFrame` return after the edit. This includes rendering and presentation
+submission. It excludes physical keyboard events, IME composition and display
+scanout. Individual short intervals are quantized around 0.5 ms.
+
+| Pair and clocks | Native queue P95 | Native edit P95 | Native frame P50 / P95 / max | Automation queue P95 | Automation frame P95 | Main frame gap P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 separate | 2.43 | 0.53 | 3.28 / 9.60 / 15.96 | 10.74 | 21.71 | 17.89 |
+| 1 shared | 1.60 | 0.55 | 3.18 / 5.90 / 8.27 | 1.80 | 6.03 | 17.61 |
+| 2 shared | 1.08 | 0.54 | 3.33 / 5.48 / 14.48 | 2.72 | 6.99 | 17.65 |
+| 2 separate | 2.67 | 0.54 | 3.46 / 11.64 / 24.13 | 7.37 | 14.06 | 17.93 |
+
+All times above are milliseconds. In pair 1, 1,691 bounded widget redraws
+and 1,120 theme redraws became 1,789 shared redraws. In pair 2, 1,351 and
+1,137 became 1,782. Sharing a deadline cut main frames by 20–27%, CPU by
+12–16% relative and Go allocation by 10–12%. Both input paths had shorter
+tail waits. Sampled PWS moved in opposite directions. The second baseline
+also had nine gaps over 50 ms with no partial invalidation, so activity
+varied even with the same input. Compare the two launch orders separately.
+Keep independent elapsed times, the union of logical damage, full-window
+vsync and the timer fallback when the theme cannot accept a request.
+
+### Rapid character bursts during expansion
+
+In pair 2 with a shared clock, four gaps exceeded 33 ms. Each had about
+29 ms between presenting a larger frame and resizing the HWND. Time the
+synchronous `DwmFlush` inside `prepareWindowForResize` in a separate
+overlay. Keep the same shared clock and 24 cycles but send characters
+24 ms after the preceding handler returns. Omit memory polling between
+characters. Do not compare these numbers to the 100 ms workload.
+
+PID 13856 made 30 main-window flush calls. The median was 11.99 ms, P95
+25.35 ms and max 28.26 ms. Of 84 native characters, 12 waited across
+a flush. Their median wait to start editing was 14.80 ms. The longest
+queue wait was 23.66 ms, of which 21.39 ms overlapped a flush. Eight of
+nine waits over 10 ms overlapped one. Native edit P95 was 0.63 ms.
+
+A temporary control (PID 27844) skipped just this call. Native queue
+P95 fell from 15.73 to 5.16 ms and native frame P95 from 21.25 to
+14.80 ms. Automation frame P95 rose from 26.38 to 27.93 ms. Both runs
+had 30 prepared expansions. This single pair and the overlap trace
+identify one source of input delay. Neither run tests whether newly
+exposed pixels briefly show the backdrop. This motivated the subsequent
+[asynchronous expansion test](#asynchronous-window-expansion).
+
+## Asynchronous window expansion
+
+The launcher still presents a full target-size frame behind the original
+HWND clip. An opt-in worker waits for DWM while the UI thread can accept
+input. Only a matching completion can grow the window. A second target
+can replace the first and require another wait. The change applies to
+stationary downward expansion at the same scale and width.
+
+**Decision.** Keep the asynchronous wait and coalesce paints until
+completion or cancellation. The UI can dispatch the next message while
+the old window still clips the prepared surface. Redrawing the old client
+could clear the new rows. Redrawing the full target during the wait
+increased expansion latency in the pilots below.
+
+**Same-process crossover.** In the real launcher (PID 1584), use the
+automation text API and the replay setup below. Run the same four queries
+in synchronous, asynchronous, asynchronous and synchronous blocks. Repeat
+this order four times without restarting. Verify 64 complete cycles and
+448 edits. Post a timing callback to the UI thread immediately after each
+prepared frame. All 39 synchronous and 40 asynchronous preparations had
+a matching resize. The callback measures availability of the dispatcher.
+The window still waits for composition before showing the enlarged area.
+
+| P95, ms | Synchronous | Asynchronous | Reduction |
+| --- | ---: | ---: | ---: |
+| Prepared frame to UI callback | 35.95 | 0.57 | 98.4% |
+| Prepared frame to native size notification | 31.92 | 26.81 | 16.0% |
+| Automation entry to text handler | 47.03 | 31.28 | 33.5% |
+| Automation entry to frame submission | 60.97 | 37.70 | 38.2% |
+
+Submission P95 by 16-query group was 94.09 → 40.58, 51.70 → 34.65,
+46.34 → 36.70 and 43.37 → 39.06 ms. The first group had an unusually
+slow baseline. Excluding it gives 45.68 → 37.70 ms (17.5%) across the
+remaining 168 edits per mode. Treat the magnitude as workload dependent.
+During the combined 51.68 s, CPU averaged 224.01% of one core and private
+working set had a median of 131.77 MiB and peak of 136.41 MiB. The
+combined process counters cannot separate the two modes.
+
+**Replay.** Use WIN-155H-01 at 250%, Go 1.27.3 windows/amd64 and the
+optimized `sqlite_fts5,wox_automation` Windows GUI build. Use the same
+offline setup as the live replay, Koi 1.13.0, WARP, a 750-unit launcher
+and seeded animation choices. The temporary timing overlay records posting an ASCII
+`WM_CHAR` to the verified launcher HWND, handler entry and the first main
+frame submission after the edit. Wait 16 seconds hidden and four visible,
+prime the query, then discard four typing cycles. Repeat `lkjadsf`,
+`woxzzqv`, `calczzz` and `abcxyzz` six times each. Wait 24 ms after each
+handler returns, 210 ms before clearing and 310 ms after. Check the full
+query and empty editor every cycle. Each complete 24-cycle run provides 168 edits.
+Hardware events, IME, scanout and the time to finish a search are outside
+these timings. Power state was not recorded.
+
+**Native input pilots.** Reject runs with incomplete text, including
+pilots during another launcher replay. With full-size paints during the
+wait, one pair (26172 synchronous, 32072 asynchronous, run in reverse
+order) changed queue P95 from 12.73 to 8.40 ms and submission P95 from
+22.41 to 21.99 ms. That pair overlapped another workload. The next pair
+(20484 then 21820) changed queue P95 from 11.81 to 12.60 ms, submission
+P95 from 22.53 to 25.75 ms and maximum submission from 56.28 to 32.25 ms.
+The first launch overlapped the end of a test run. The direction of P95
+was inconsistent. In both pairs the P95 from prepared frame to matching
+`WM_SIZE` rose (33.95 to 40.08 and 27.24 to 38.00 ms, including warm-up).
+This led to testing coalesced paints in the next comparison.
+
+**Launch order comparison.** To avoid relying on focus during long
+native replays, drive the same edits with the Wox automation text API.
+Start the clock at API entry. Queue time includes resolving the active
+editor and dispatching to the UI thread. Submission ends at the first
+main-window render return after the edit. Expansion measures prepared
+frame to matching `WM_SIZE`, including warm-up. All times are in ms.
+The first comparison used separate builds of the same source with the
+same instrumentation. The second toggled just the branch in one binary.
+
+| Order and mode | PID | Queue P95 | Submit P50 / P95 / max | Expansions | Expand P50 / P95 | Seconds | CPU, one core | PWS median / peak MiB | Go retained MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 coalesced | 29120 | 18.85 | 5.30 / 23.93 / 39.07 | 36 | 12.22 / 26.17 | 17.81 | 214.22% | 129.15 / 135.84 | 63.43 |
+| 1 synchronous | 28788 | 31.78 | 7.75 / 39.44 / 78.81 | 37 | 12.19 / 27.44 | 19.14 | 203.39% | 136.78 / 139.10 | 64.46 |
+| 1 paint during wait | 31468 | 22.73 | 5.29 / 30.91 / 42.67 | 36 | 14.34 / 34.87 | 18.14 | 228.75% | 138.56 / 142.91 | 64.10 |
+| 2 synchronous | 32808 | 24.01 | 7.61 / 29.58 / 38.12 | 36 | 13.69 / 28.74 | 18.34 | 241.97% | 131.11 / 135.94 | 64.78 |
+| 2 coalesced | 19952 | 38.45 | 11.52 / 46.96 / 89.48 | 37 | 16.99 / 28.77 | 19.33 | 201.32% | 128.02 / 132.57 | 65.51 |
+
+The order reversal changed the direction of the typing result. CPU rate
+also moved in both directions. Do not infer a stable input or CPU gain
+from these launches. Private working set was 7.63 and 3.09 MiB lower
+at the median. Retained Go memory differed by at most 1.03 MiB. Short
+hidden checks (two seconds after a three-second delay) had zero frames
+in every run. These checks do not characterize settled idle memory.
+
+**Isolated native check.** Alternate synchronous, asynchronous,
+asynchronous and synchronous growth twice on a solid 750-unit window
+from 74 to 350 logical units. Discard four warm-ups and time 36 resizes
+per block. Post a UI callback from the target frame builder. Callback
+P95 fell from 22.08–25.00 to 0.88–1.36 ms. The window still waits for
+composition. Median request to `WM_SIZE` was 21.87–23.22 ms synchronously
+and 21.34–23.04 ms asynchronously. One async block overlapped compilation
+and reached 65.90 ms at P95, including 31.64 ms before the call returned.
+The other async blocks measured 29.13–30.71 ms at P95.
+
+**Visibility check.** In a separate native experiment, put a solid blue
+window over a red window and alternate heights of 88 and 240 logical units.
+Invalidate again during growth. Wait for the capture surface to return the
+red background before starting. A first attempt received two empty buffers
+at capture startup. Sample a 20 × 205 physical pixel strip inside the newly
+exposed area seven times on expansion and five on shrink, with 12 ms between
+samples. Across two runs of 24 cycles, all 96 transitions were observed.
+All 576 samples matched either the background or foreground over at least
+98% of the strip. No white frame or unexpected intermediate color was seen.
+Sampling one strip cannot rule out a transient between captures or elsewhere
+on the display.
+
+## Full Koi theme migration with independent fins
+
+On WIN-155H-01, compare Koi & Inkstone 1.13.0 and 1.14.0 in the same
+Windows WARP launcher built on `3d4d07377` with local path deformation
+and shared redraw scheduling. The test uses the Windows runtime as it
+stood at the start of the comparison. The temporary overlay excludes concurrent changes to the Windows
+resize implementation. The source theme lives separately from the core. All six
+sequences share flat geometry by canvas height. They keep the original
+left and right pectoral outlines and their rays in a synchronized pair of
+morphs behind the spine. The result list still mirrors the same three
+routes. Home and exterior still use the same jump clock.
+
+| UTF-8 representation | Before, bytes | After, bytes |
+| --- | ---: | ---: |
+| Windows working copy with CRLF | 1,987,610 | 910,126 |
+| LF working copy | 1,971,080 | 900,440 |
+| Deflated .wox-theme from the CRLF copy | 306,085 | 120,460 |
+| Compact JSON with identical separators | 1,254,496 | 561,937 |
+
+Expand all references and compare every non-fish node, route, event and
+timeline, excluding version metadata. Compare both pectoral layers at all
+18 keys of each of the ten expanded placements. Their commands and times
+match. A fixed-seed Wox preview changed pixels in the fish region and
+matched exactly on opening and with reduced motion. Small differences in
+the tail and markings are expected from fitting a continuous spine.
+The separate fin pair raises drawing count from one to two and needs a
+second immutable image. Do not extrapolate the earlier single-raster
+prototype to this workload.
+
+### Live launcher comparison
+
+Use optimized `sqlite_fts5,wox_automation` builds, Go 1.27.3, a 750-unit
+window and 250% scaling. Power state was not recorded. Start each PID
+with empty offline data, verify the loaded version, seed motion choices
+and use the same exclusions as the earlier replay. The timing overlay
+records automation entry, entry to the text handler and return from the
+first main-window render after it. This measures application dispatch
+and frame submission. It excludes hardware events, IME and scanout.
+Direct WM_CHAR pilots lost characters during long runs. Discard those
+runs and use the Wox automation text path for both themes.
+
+Wait 16 seconds hidden and four visible, prime input and discard four
+cycles. Repeat four synthetic seven-character queries four times, waiting
+100 ms after each character, another 210 ms before Ctrl+A and Backspace
+and 310 ms after. Verify the query, visibility and clearing on each
+cycle. Sample private working set after each character and clear. After
+one second, measure the empty launcher for eight seconds. Hold a fixed
+query, wait 1.8 seconds and sample the result view for ten seconds. Hide
+for 15 seconds, then sample five seconds. Use quarter-second samples
+outside typing. CPU percent is relative to one logical core. PWS and
+cumulative Go allocation are in MiB. Frame counts cover the main window.
+
+| Order | PID | Seconds | Frames | CPU | Allocated | GC | PWS median / peak | PWS in blocks of eight | Dispatch P95 ms | Frame P50 / P95 / max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 old | 27432 | 20.29 | 1510 | 206.31% | 492.43 | 40 | 129.02 / 131.59 | 128.67 / 129.23 | 8.55 | 4.81 / 17.32 / 56.44 |
+| 1 new | 17064 | 20.30 | 1495 | 204.57% | 495.26 | 55 | 123.25 / 128.37 | 122.87 / 123.43 | 4.27 | 5.35 / 10.91 / 23.02 |
+| 2 new | 15344 | 20.18 | 1508 | 182.92% | 497.42 | 54 | 116.64 / 120.30 | 116.15 / 117.14 | 3.39 | 3.75 / 9.88 / 21.05 |
+| 2 old | 13884 | 20.23 | 1487 | 214.06% | 485.55 | 40 | 129.72 / 134.34 | 128.42 / 130.99 | 4.34 | 4.84 / 12.05 / 23.57 |
+
+| Order | Empty frames / CPU / PWS | Empty allocated | Result frames / CPU / PWS | Result allocated | Hidden CPU / PWS | Hidden retained Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 old | 481 / 81.68% / 122.51 | 43.23 | 601 / 57.19% / 122.35 | 110.98 | 2.18% / 107.53 | 49.52 |
+| 1 new | 464 / 87.53% / 111.05 | 51.83 | 587 / 58.15% / 110.62 | 121.77 | 0.00% / 96.60 | 41.06 |
+| 2 new | 482 / 62.83% / 112.11 | 53.41 | 616 / 60.38% / 109.52 | 127.42 | 0.62% / 97.69 | 41.33 |
+| 2 old | 482 / 74.93% / 123.75 | 42.94 | 601 / 60.85% / 125.89 | 112.09 | 0.62% / 107.42 | 48.89 |
+
+All four runs submitted zero hidden frames. Typing PWS fell by 5.77
+and 13.08 MiB at the median and 3.22 and 14.04 MiB at the peak. Hidden
+PWS fell by 10.93 and 9.73 MiB, with retained Go memory down 8.46
+and 7.56 MiB. Two eight-query blocks per run are too short to establish
+a long-term retention trend. The smaller document coincided with lower
+resident memory and fewer bytes retained by Go. This comparison cannot
+assign that change to a single allocator or cache.
+
+The P95 from automation entry to frame submission fell in both pairs.
+Median latency rose in the first. Relative typing CPU fell 0.8% and
+14.5%, empty-launcher CPU moved in opposite directions and settled
+result CPU barely changed. GC rose from 40 to 55 and 54 collections in
+the typing window. The new theme allocated more in all three visible
+states. Keep the two animated pectoral layers to preserve articulation.
+A future renderer change could combine sibling morph and deformation
+layers that share a clock, provided their order and bounds permit it.
+
+### Isolated drawing cost
+
+Use the original and migrated local poses on a 2× grid, with palette
+variables resolved, before applying the surrounding route transform.
+For each pair, paint 1,200 frames at 17 ms increments modulo 3,200 ms
+through a warmed retained decoration painter. Repeat three times,
+original first. Report the median of three per-run means. This includes
+CPU rasterization and display-list recording. It excludes GPU upload,
+the rest of the launcher and presentation.
+
+| Sequence | Before µs | After µs | Before bytes/frame | After bytes/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Jump | 277 | 235 | 58,160 | 72,260 |
+| Arch | 243 | 180 | 49,975 | 72,260 |
+| Turn | 291 | 194 | 58,160 | 75,074 |
+
+Time varied across repetitions. During an earlier overlapping run,
+the third jump sample was slower after migration. The extra image
+and allocation cost were consistent across runs.
+
+## Mixed morph and deformation batches
+
+On WIN-155H-01, replay the [live launcher comparison](#live-launcher-comparison)
+using the same Koi & Inkstone 1.14.0 file in all four Wox processes.
+Use the same local snapshot of the Windows resize code in both builds.
+The separate build already groups the two fin outlines and draws the
+spine in a second image. The mixed build lets all three draw into
+one image, preserving drawing order, geometry, palette and timing.
+Both builds use WARP at 250% scaling, a 750-unit window and the same
+temporary measurement hooks. Use a fresh offline profile per launch,
+seeded motion choices, four warm-up cycles and 16 measured cycles.
+Verify the loaded version, every query, clear and all 112 timed edits.
+Run separate then mixed, then reverse their order.
+
+CPU is process CPU relative to one logical core. Memory figures use
+MiB. PWS is the sampled private working set. Go allocated is the
+increase in `TotalAlloc`, GC is the increase in `NumGC` and retained is
+`Sys - HeapReleased` at the end of the interval. Count a new image on
+a successful animated path raster cache miss across the whole scene.
+Image bytes count the RGBA backing written over the interval and can
+include images that have already been freed. They do not measure
+resident memory or GPU allocation. Submit timings start at the Wox
+automation text entry point and end at the first main-window render
+return after the edit. They exclude keyboard, IME and display latency.
+
+| Order | PID | State | Seconds | Frames | CPU | Go allocated | GC | PWS median / peak | Go retained at end | New images | Image MiB |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 separate | 25644 | Typing | 20.39 | 1542 | 217.54% | 507.66 | 56 | 119.62 / 123.23 | 53.88 | 2358 | 40.77 |
+| 1 separate | 25644 | Empty | 8.03 | 494 | 75.07% | 54.75 | 6 | 114.97 / 119.68 | 52.81 | 835 | 25.74 |
+| 1 separate | 25644 | Result | 10.05 | 619 | 51.95% | 128.13 | 12 | 113.52 / 113.68 | 52.50 | 1248 | 40.67 |
+| 1 separate | 25644 | Hidden | 5.10 | 0 | 0.00% | 0.20 | 0 | 98.34 / 98.34 | 40.58 | 0 | 0.00 |
+| 1 mixed | 34268 | Typing | 20.12 | 1139 | 171.42% | 437.13 | 47 | 119.84 / 123.01 | 53.40 | 1898 | 35.28 |
+| 1 mixed | 34268 | Empty | 8.03 | 498 | 62.43% | 52.87 | 5 | 119.21 / 122.74 | 54.31 | 473 | 21.93 |
+| 1 mixed | 34268 | Result | 10.05 | 612 | 48.53% | 115.02 | 12 | 111.16 / 114.25 | 52.32 | 643 | 32.97 |
+| 1 mixed | 34268 | Hidden | 5.02 | 0 | 0.00% | 0.19 | 0 | 98.53 / 98.53 | 41.76 | 0 | 0.00 |
+| 2 mixed | 1256 | Typing | 20.23 | 1133 | 180.56% | 442.23 | 47 | 118.83 / 122.30 | 53.93 | 1914 | 35.55 |
+| 2 mixed | 1256 | Empty | 8.03 | 482 | 73.90% | 46.39 | 5 | 113.33 / 120.58 | 52.15 | 461 | 21.29 |
+| 2 mixed | 1256 | Result | 10.04 | 602 | 44.98% | 113.43 | 11 | 112.09 / 114.04 | 52.46 | 633 | 32.02 |
+| 2 mixed | 1256 | Hidden | 5.02 | 0 | 0.00% | 0.19 | 0 | 96.87 / 96.87 | 40.71 | 0 | 0.00 |
+| 2 separate | 14736 | Typing | 20.20 | 1126 | 177.52% | 442.01 | 47 | 126.80 / 130.18 | 52.76 | 2253 | 39.30 |
+| 2 separate | 14736 | Empty | 8.03 | 481 | 75.65% | 56.02 | 6 | 114.16 / 123.97 | 52.17 | 823 | 25.36 |
+| 2 separate | 14736 | Result | 10.04 | 602 | 46.84% | 121.32 | 12 | 115.49 / 115.89 | 51.29 | 1214 | 39.55 |
+| 2 separate | 14736 | Hidden | 5.02 | 0 | 2.49% | 2.58 | 0 | 103.91 / 103.91 | 44.00 | 0 | 0.00 |
+
+| Order | Typing PWS by eight-query block | Dispatch P50 / P95 / max ms | Submit P50 / P95 / max ms | Result images/frame | Result image KiB/frame | Result Go KiB/frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 separate | 118.62 / 120.36 | 0.54 / 14.44 / 37.56 | 4.45 / 21.57 / 54.75 | 2.02 | 67.28 | 211.96 |
+| 1 mixed | 118.70 / 120.68 | 0.53 / 2.87 / 14.22 | 3.73 / 7.01 / 20.55 | 1.05 | 55.17 | 192.45 |
+| 2 mixed | 118.37 / 119.20 | 0.54 / 6.21 / 15.53 | 4.80 / 12.29 / 20.83 | 1.05 | 54.47 | 192.94 |
+| 2 separate | 124.71 / 128.14 | 0.53 / 7.99 / 23.38 | 4.36 / 14.81 / 33.27 | 2.02 | 67.27 | 206.36 |
+
+Both result replays reduced new animated images per frame by 48% and
+pixel bytes by 18–19%. Go allocation per frame fell 9.2% and 6.5%.
+The result view used 6.6% and 4.0% less process CPU, with zero and
+one fewer collection in ten seconds. The empty launcher also generated
+fewer images, but CPU savings differed across launches. Each hidden
+window submitted zero frames and generated zero animated images.
+PID 14736 still did some background work.
+
+Typing is sensitive to the number of frames submitted during resizing.
+The first comparison had 403 fewer frames with batching. Do not
+attribute the entire 21% CPU drop or nine fewer collections to drawing.
+The reverse comparison was close in frame count (1,126 and 1,133).
+There, animated pixel bytes fell 9.5% but overall allocation differed
+by 0.22 MiB, CPU rose 1.7% and both runs collected 47 times. Typing PWS
+medians moved by +0.22 and −7.97 MiB. P95 to submission improved in
+both pairs, while the second median rose. This does not establish a
+fix for typing stalls or long-term memory growth.
+
+### One minute on the result view
+
+Use the same builds and four warm-up cycles, then hold a fixed
+seven-character query for three seconds before sampling. Check the
+window and text after each block of 80 quarter-second samples. Use
+reverse launch orders and measure each set of three blocks without
+restarting. Exclude an interrupted launch that failed the first
+visibility and query check (628 frames).
+
+| Build | PID | Block | Seconds | Frames | CPU | Go allocated MiB | GC | PWS median / peak MiB | Go retained MiB | New images | Image MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 separate | 17376 | 1 | 20.08 | 1204 | 45.67% | 242.45 | 24 | 107.23 / 109.30 | 51.47 | 2388 | 78.56 |
+| 1 separate | 17376 | 2 | 20.08 | 1205 | 43.49% | 237.28 | 24 | 108.78 / 110.17 | 51.47 | 2417 | 78.43 |
+| 1 separate | 17376 | 3 | 20.08 | 1205 | 50.27% | 237.24 | 24 | 110.19 / 111.85 | 51.70 | 2411 | 78.72 |
+| 1 mixed | 10604 | 1 | 20.08 | 1254 | 46.92% | 236.06 | 24 | 110.86 / 116.45 | 51.76 | 1275 | 66.46 |
+| 1 mixed | 10604 | 2 | 20.08 | 1288 | 61.55% | 247.27 | 24 | 114.66 / 117.51 | 52.85 | 1420 | 69.81 |
+| 1 mixed | 10604 | 3 | 20.08 | 1221 | 53.78% | 228.10 | 23 | 115.67 / 118.03 | 52.60 | 1263 | 65.16 |
+| 2 mixed | 26148 | 1 | 20.09 | 1241 | 51.73% | 233.54 | 23 | 109.23 / 112.03 | 52.13 | 1261 | 65.72 |
+| 2 mixed | 26148 | 2 | 20.08 | 1204 | 48.48% | 221.40 | 22 | 111.02 / 111.96 | 52.13 | 1225 | 64.01 |
+| 2 mixed | 26148 | 3 | 20.08 | 1205 | 46.93% | 221.63 | 22 | 113.00 / 113.55 | 52.13 | 1226 | 64.06 |
+| 2 separate | 8764 | 1 | 20.07 | 1203 | 47.32% | 242.32 | 24 | 107.44 / 111.04 | 51.72 | 2387 | 78.51 |
+| 2 separate | 8764 | 2 | 20.08 | 1216 | 54.40% | 239.52 | 23 | 107.98 / 110.11 | 51.78 | 2442 | 79.27 |
+| 2 separate | 8764 | 3 | 20.08 | 1205 | 43.97% | 237.28 | 25 | 109.12 / 110.99 | 51.28 | 2411 | 78.72 |
+
+| Pair | Build | Frames | CPU | CPU ms/frame | PWS peak MiB | Go allocated MiB | GC | Go KiB/frame | Images/frame | Image KiB/frame |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | Separate | 3,614 | 46.48% | 7.75 | 111.85 | 716.97 | 72 | 203.15 | 2.00 | 66.79 |
+| 1 | Mixed | 3,763 | 54.08% | 8.66 | 118.03 | 711.43 | 71 | 193.60 | 1.05 | 54.81 |
+| 2 | Separate | 3,624 | 48.56% | 8.07 | 111.04 | 719.12 | 72 | 203.20 | 2.00 | 66.83 |
+| 2 | Mixed | 3,650 | 49.05% | 8.10 | 113.55 | 676.57 | 67 | 189.81 | 1.02 | 54.37 |
+
+Across the two minutes per build, weighting by elapsed time or submitted
+frames as appropriate, process CPU rose from 47.52% to 51.57% of a core.
+The mixed build submitted 2.4% more frames and used 6.0% more CPU time
+per frame. The increase was concentrated in pair 1. Peak sampled PWS
+rose 6.18 and 2.51 MiB. Retained Go memory at the end of each minute
+rose about 0.9 MiB. The short result samples alone would have given
+the wrong direction for CPU and working set.
+
+Keep the batching for its consistent reduction in raster traffic and
+allocation. Per frame, new images fell 48.2%, their bytes fell 18.3%
+and Go allocation fell 5.6%. Total collections fell from 144 to 138.
+These runs show no sustained CPU or residency win. Before changing
+the drawing policy again, separate the cost of WARP composition and
+window submissions from Go path drawing, and compare matched frame
+counts. The test does not identify the cause of the CPU increase.
+
+### Layer fidelity and allocation
+
+Extract the three local poses from 1.14.0 and resolve their shared
+definitions and palette. Give the spine a target key in the reference
+to keep it independent while the two fins still share a raster. A
+retained painter emits one image instead of two at every sampled pose.
+Compare software-rendered premultiplied RGBA on the 2× grid before the
+route transform, every 16 ms from 0 to 3,184 ms. Across 600 frames,
+31 of 33,075,200 channels differed by more than two levels, with a
+maximum absolute difference of three. Separate images quantize before
+compositing. Direct drawing blends coverage into the same destination.
+This comparison excludes the final display filter.
+
+For the same local poses, paint 1,200 frames at 17 ms steps modulo
+3,200 ms, alternating which variant runs first across three passes.
+Repeat the process twice. Use the median of six per-run means.
+Wall times varied substantially, including delayed samples in the last
+pass, so use allocation as the more reliable signal. This measurement
+covers CPU rasterization and recording, before upload or presentation.
+
+| Sequence | Separate µs | Mixed µs | Separate bytes/frame | Mixed bytes/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Jump | 162.6 | 158.0 | 72,264 | 58,164 |
+| Arch | 168.1 | 167.9 | 72,264 | 58,162 |
+| Turn | 181.2 | 170.5 | 75,074 | 58,164 |
+
+The repository benchmark uses two broad morphs and a synthetic bending
+ribbon. In `wox.core`, run
+`go test -tags=sqlite_fts5,wox_automation ./ui/woxview -run '^$' -bench '^BenchmarkMixedPathStack$' -benchmem -count=3 -benchtime=750ms`.
+The median changed from 214 to 172 µs, 83,340 to 41,834 bytes and 12
+to 7 allocations per paint. Broad outlines make this an upper-end
+example. The local fins have a smaller cropped backing to eliminate.

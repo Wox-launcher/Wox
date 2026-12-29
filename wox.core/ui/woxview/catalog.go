@@ -44,6 +44,7 @@ func init() {
 		NodeScatterChart:   {newProps: func() any { return &ScatterChartProps{} }, build: buildScatterChart},
 		NodeDrawing:        {newProps: func() any { return &DrawingProps{} }, build: buildDrawing},
 		NodePath:           {newProps: func() any { return &PathProps{} }, build: buildPath},
+		NodePathDeform:     {newProps: func() any { return &PathDeformProps{} }, build: buildPathDeform},
 		NodeMorphPath:      {newProps: func() any { return &MorphPathProps{} }, build: buildMorphPath},
 		NodeButton:         {newProps: func() any { return &ButtonProps{} }, build: buildButton},
 		NodeIconButton:     {newProps: func() any { return &IconButtonProps{} }, build: buildIconButton},
@@ -260,6 +261,12 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 	if p, ok := node.Props.(preparer); ok {
 		if err := p.prepare(); err != nil {
 			return invalid(path+".props", "%s props: %w", path, err)
+		}
+	}
+	if p, ok := node.Props.(*PathDeformProps); ok {
+		*count += p.cost
+		if *count > MaxNodes {
+			return invalid(path, "path-deform exceeds tree work budget")
 		}
 	}
 	if p, ok := node.Props.(*DrawingProps); ok {

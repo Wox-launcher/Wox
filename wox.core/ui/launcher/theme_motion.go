@@ -1039,6 +1039,17 @@ func (a *App) resetThemeMotion(opening bool) {
 	a.motion.searching = a.holidayDecorationQueryActive()
 }
 
+// Share one HWND wakeup with the theme. Two out-of-phase 60 Hz timers
+// otherwise make the UI thread draw between consecutive input messages.
+func (a *App) scheduleLocalAnimation(now time.Time, damage ui.Rect) bool {
+	m := a.motion
+	if !a.visible || m == nil || m.stopped || m.reduced || m.waitingForWake || m.main.invalidate == nil {
+		return false
+	}
+	m.main.request(m.main.nextTick(now), damage)
+	return true
+}
+
 // Do not spend the bounded wake budget on hidden surfaces or decorations
 // that cannot fit even before measuring the controls.
 func (m *themeMotion) drawingSources(snapshot *viewSnapshot, layout motionLayout) []woxview.DrawingSource {

@@ -213,15 +213,16 @@ type animationFrameScheduler interface {
 }
 
 type animationHost struct {
-	mu           sync.Mutex
-	clock        func() time.Time
-	values       map[Key]*floatAnimation
-	loops        map[Key]*loopAnimation
-	timelines    map[Key]*clockAnimation
-	generation   uint64
-	active       bool
-	timer        *time.Timer
-	vsyncPending bool
+	mu            sync.Mutex
+	clock         func() time.Time
+	values        map[Key]*floatAnimation
+	loops         map[Key]*loopAnimation
+	timelines     map[Key]*clockAnimation
+	generation    uint64
+	active        bool
+	timer         *time.Timer
+	vsyncPending  bool
+	scheduleLocal func(time.Time, woxui.Rect) bool
 }
 
 // observe keeps an animation alive when a cached Boundary skips its widget layout.
@@ -414,7 +415,7 @@ func frameIndexAtElapsed(delays []time.Duration, elapsed time.Duration) int {
 }
 
 // endFrame drops absent animations and requests the next frame only while a value is moving.
-func (h *animationHost) endFrame(frame animationFrame, invalidate func(), vsync animationFrameScheduler) {
+func (h *animationHost) endFrame(frame animationFrame, invalidate func(), vsync animationFrameScheduler, damage woxui.Rect) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for key, animation := range h.values {
@@ -445,6 +446,14 @@ func (h *animationHost) endFrame(frame animationFrame, invalidate func(), vsync 
 	}
 	if h.timer != nil || h.vsyncPending {
 		return
+	}
+	if schedule := h.scheduleLocal; schedule != nil && damage.Width > 0 && damage.Height > 0 {
+		h.mu.Unlock()
+		accepted := schedule(frame.now, damage)
+		h.mu.Lock()
+		if accepted {
+			return
+		}
 	}
 	if vsync != nil {
 		h.vsyncPending = true
@@ -486,6 +495,13 @@ func (h *animationHost) reset() {
 	h.loops = nil
 	h.timelines = nil
 	h.active = false
+}
+
+// SetLocalAnimationScheduler lets the window coalesce bounded animations with
+// its other redraws. Called on the UI thread with the frame time and logical
+// damage. Return false to use the host timer. Full-window frames keep vsync.
+func (h *Host) SetLocalAnimationScheduler(schedule func(time.Time, woxui.Rect) bool) {
+	h.animations.scheduleLocal = schedule
 }
 
 // SetAnimationClock switches to caller-driven frames using one timestamp per frame.

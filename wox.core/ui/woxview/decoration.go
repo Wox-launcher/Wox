@@ -61,12 +61,14 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			d.dynamicContent = true
 			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
+		case *PathDeformProps:
+			unsupported = true
 		case *MorphPathProps:
 			// More than two outlines use monotone cubic interpolation.
 			unsupported = unsupported || props.timelineProgress && len(props.Keyframes) != 2
 		}
 		switch n.Type {
-		case NodeView, NodeRow, NodeColumn, NodeStack, NodeGrid, NodeSpacer, NodeDrawing, NodePath, NodeMorphPath, NodeParticles:
+		case NodeView, NodeRow, NodeColumn, NodeStack, NodeGrid, NodeSpacer, NodeDrawing, NodePath, NodeMorphPath, NodePathDeform, NodeParticles:
 		case NodeImage, NodeSprite:
 			var src *ImageSource
 			if p, ok := n.Props.(*ImageProps); ok {
@@ -216,8 +218,8 @@ func (l *decorationLayout) matchesTargets(animations map[string]NodeAnimation) b
 func (b *builder) animateDecoration(node *Node, t *Timeline, style Style, child widget.Widget) widget.Widget {
 	sample, theme := b.sampling, b.theme()
 	var progress float32
-	if morph, ok := node.Props.(*MorphPathProps); ok {
-		progress = morph.Progress
+	if shape := shapeProgress(node); shape != nil {
+		progress = *shape
 	}
 	path := t.resolvePath(b.props.Width, b.props.Height)
 	var eventPath *motionCurve

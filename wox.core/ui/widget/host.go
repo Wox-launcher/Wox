@@ -428,7 +428,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 		vsync = scheduler
 	}
 	// The native vsync request currently invalidates the entire HWND. Local
-	// animations use the existing timed callback so their damage rect survives.
+	// animations need a scheduler that preserves their damage rect.
 	if boundaryDamage.Width > 0 && boundaryDamage.Height > 0 {
 		vsync = nil
 	}
@@ -438,7 +438,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 			return
 		}
 		h.invalidate()
-	}, vsync)
+	}, vsync, boundaryDamage)
 	work.layoutVisits = countLayoutVisits(root)
 	h.identityFrame++
 	h.assignIdentities(root, nil, 0, false, h.identities, h.nodes, &diagnostics, nil, work)

@@ -77,6 +77,15 @@ the launcher wake path. See the [WindowServer measurements](../../../../performa
 
 ## Frame surfaces
 
+On Windows, `AsyncHeightExpansion` lets the launcher keep accepting input
+while DWM consumes a taller frame. The HWND stays at its visible bounds until
+the worker finishes `DwmFlush`. The UI thread coalesces paints during this
+wait and invalidates the full client when the wait ends. A newer target
+replaces the pending request and requires a fresh wait. Moves, scale changes,
+hide and close cancel the pending expansion. A return to the original height
+can skip `WM_SIZE`, so the next paint also checks the swap chain dimensions.
+Upward growth, width changes and interactive sizing stay synchronous.
+
 On macOS, ordinary frames allocate only the background IOSurface pool. A WebView boundary followed only by clip commands does not allocate an overlay. When floating content disappears, the background submission records the last overlay sequence it supersedes. AppKit clears the old layer in the same transaction as the accepted background. Earlier queued overlays cannot restore stale content, and a later overlay survives an out-of-order clear.
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.

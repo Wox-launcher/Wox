@@ -47,6 +47,19 @@ export const morph: WoxViewTree = {
     progress: 1, duration: 200, curve: "easeInOut", style: { width: 40, height: 20, color: "$accent" }
   } }
 }
+export const leaf: WoxViewTree = {
+  version: 1,
+  root: { type: "path-deform", props: {
+    layers: [{ color: "$accent", path: [{ op: "M", values: [0, 0.5] }, { op: "Q", values: [0.5, 0.1, 1, 0.5] }] }],
+    keyframes: [
+      { at: 0, points: [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }] },
+      { at: 1, points: [{ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.2 }] }
+    ],
+    timeline: { duration: 800, keyframes: [{ at: 0, progress: 0 }, { at: 800, progress: 1 }] }
+  } }
+}
+// @ts-expect-error A spine requires at least one authored layer.
+const missingLayers: WoxViewTree = { version: 1, root: { type: "path-deform", props: { keyframes: [] } } }
 // @ts-expect-error Path morphs require keyframes.
 const badMorph: WoxViewTree = { version: 1, root: { type: "morph-path", props: {} } }
 // @ts-expect-error Callback functions are not part of the wire protocol.

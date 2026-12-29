@@ -19,7 +19,7 @@ func JSONSchema() []byte {
 	for _, t := range []reflect.Type{reflect.TypeFor[LinearGradient](), reflect.TypeFor[RadialGradient](), reflect.TypeFor[GradientStop](), reflect.TypeFor[DrawingItem](), reflect.TypeFor[DrawingStroke](), reflect.TypeFor[Style](), reflect.TypeFor[StateStyle](), reflect.TypeFor[MarkdownInlineStyle](), reflect.TypeFor[MarkdownLinkStyle](), reflect.TypeFor[DropTarget](), reflect.TypeFor[DropRule](), reflect.TypeFor[Transition](), reflect.TypeFor[Animation](), reflect.TypeFor[animation.MotionPoint](), reflect.TypeFor[animation.MotionPath](), reflect.TypeFor[Timeline](), reflect.TypeFor[PresenceAnimation](), reflect.TypeFor[Color](), reflect.TypeFor[Edges](), reflect.TypeFor[Size](), reflect.TypeFor[Offset](), reflect.TypeFor[Handler]()} {
 		definitions[t.Name()] = schemaFor(t)
 	}
-	// Only morph-path can drive the geometry channel. Keep the ordinary
+	// Morph and deformation paths share the geometry channel. Keep the ordinary
 	// timeline unchanged for all other nodes and generated SDK callers.
 	morphTimeline := schemaFor(reflect.TypeFor[Timeline]())
 	frames := morphTimeline["properties"].(schemaObject)["keyframes"].(schemaObject)
@@ -61,7 +61,7 @@ func JSONSchema() []byte {
 				"children": children,
 			},
 		}
-		if kind == NodeConfirmDialog || kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeDrawing || kind == NodePath || kind == NodeMorphPath || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
+		if kind == NodeConfirmDialog || kind == NodeSprite || kind == NodeImage || kind == NodeLineChart || kind == NodeBarChart || kind == NodePieChart || kind == NodeScatterChart || kind == NodeDrawing || kind == NodePath || kind == NodeMorphPath || kind == NodePathDeform || kind == NodeIconButton || kind == NodeGrid || kind == NodeLazyList || kind == NodeTable || kind == NodeLink {
 			node["required"] = []string{"type", "props"}
 			node["properties"].(schemaObject)["props"] = schemaObject{"$ref": "#/$defs/" + string(kind) + "Props"}
 		}
@@ -401,12 +401,35 @@ func schemaFor(t reflect.Type) schemaObject {
 			delete(props, "progress")
 			props["pathProgress"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
 		}
-		if t == reflect.TypeFor[MorphPathProps]() {
+		if t == reflect.TypeFor[MorphPathProps]() || t == reflect.TypeFor[PathDeformProps]() {
 			props["timeline"] = schemaObject{"anyOf": []any{schemaObject{"$ref": "#/$defs/MorphTimeline"}, schemaObject{"type": "null"}}}
 			result["required"] = []string{"keyframes"}
 			props["progress"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
 			props["keyframes"].(schemaObject)["minItems"] = 2
 			props["keyframes"].(schemaObject)["maxItems"] = 18
+		}
+		if t == reflect.TypeFor[PathDeformProps]() {
+			result["required"] = []string{"layers", "keyframes"}
+			props["layers"].(schemaObject)["minItems"] = 1
+			props["layers"].(schemaObject)["maxItems"] = maxDeformLayers
+		}
+		if t == reflect.TypeFor[DeformLayer]() {
+			result["required"] = []string{"path"}
+			props["path"].(schemaObject)["minItems"] = 1
+			props["path"].(schemaObject)["maxItems"] = 128
+		}
+		if t == reflect.TypeFor[SpineKeyframe]() {
+			result["required"] = []string{"at", "points"}
+			props["at"] = schemaObject{"type": "number", "minimum": 0, "maximum": 1}
+			props["points"].(schemaObject)["minItems"] = 2
+			props["points"].(schemaObject)["maxItems"] = maxSpinePoints
+		}
+		if t == reflect.TypeFor[SpinePoint]() {
+			for _, name := range []string{"x", "y"} {
+				props[name] = schemaObject{"type": "number", "minimum": -4, "maximum": 4}
+			}
+		}
+		if t == reflect.TypeFor[MorphPathProps]() {
 			props["duration"] = schemaObject{"anyOf": []any{schemaObject{"type": "integer", "minimum": 0, "maximum": 60000}, schemaObject{"type": "null"}}}
 		}
 		if t == reflect.TypeFor[MorphPathKeyframe]() {

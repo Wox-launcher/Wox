@@ -1335,6 +1335,16 @@ class WoxViewPathNode(WoxViewPathNodeRequired, total=False):
     key: str
 
 
+class WoxViewPathDeformNodeRequired(TypedDict):
+    props: WoxViewPathDeformProps
+    type: Literal["path-deform"]
+
+
+class WoxViewPathDeformNode(WoxViewPathDeformNodeRequired, total=False):
+    children: list[NoReturn]
+    key: str
+
+
 class WoxViewPieChartNodeRequired(TypedDict):
     props: WoxViewPieChartProps
     type: Literal["pie-chart"]
@@ -1625,6 +1635,36 @@ class WoxViewParticlesProps(TypedDict, total=False):
     transition: WoxViewTransition | None
     variation: float
     velocity: WoxViewParticlesPropsVelocity
+
+
+class WoxViewPathDeformPropsRequired(TypedDict):
+    keyframes: list[WoxViewPathDeformPropsKeyframesItem]
+    layers: list[WoxViewPathDeformPropsLayersItem]
+
+
+class WoxViewPathDeformProps(WoxViewPathDeformPropsRequired, total=False):
+    animation: WoxViewAnimation | None
+    contextMenu: list[WoxViewPathDeformPropsContextMenuItem]
+    disabledStyle: WoxViewStateStyle | None
+    dragType: str
+    dropTarget: WoxViewDropTarget | None
+    enter: WoxViewPresenceAnimation | None
+    exit: WoxViewPresenceAnimation | None
+    focusStyle: WoxViewStateStyle | None
+    hoverStyle: WoxViewStateStyle | None
+    inputRegion: bool
+    onContextMenu: WoxViewHandler | None
+    onDoubleTap: WoxViewHandler | None
+    onFocusChange: WoxViewHandler | None
+    onHoverChange: WoxViewHandler | None
+    pressedStyle: WoxViewStateStyle | None
+    progress: float
+    shortcuts: list[WoxViewPathDeformPropsShortcutsItem]
+    style: WoxViewStyle
+    timeline: WoxViewMorphTimeline | None
+    tooltip: str
+    tooltipOnlyWhenTruncated: bool
+    transition: WoxViewTransition | None
 
 
 class WoxViewPathPropsRequired(TypedDict):
@@ -2965,6 +3005,35 @@ class WoxViewParticlesPropsVelocity(TypedDict, total=False):
     y: float
 
 
+class WoxViewPathDeformPropsContextMenuItemRequired(TypedDict):
+    label: str
+    onPress: WoxViewHandler
+
+
+class WoxViewPathDeformPropsContextMenuItem(WoxViewPathDeformPropsContextMenuItemRequired, total=False):
+    disabled: bool
+    icon: str
+    iconColor: WoxViewColor | None
+
+
+class WoxViewPathDeformPropsKeyframesItem(TypedDict):
+    at: float
+    points: list[WoxViewPathDeformPropsKeyframesItemPointsItem]
+
+
+class WoxViewPathDeformPropsLayersItemRequired(TypedDict):
+    path: list[WoxViewPathDeformPropsLayersItemPathItem]
+
+
+class WoxViewPathDeformPropsLayersItem(WoxViewPathDeformPropsLayersItemRequired, total=False):
+    color: WoxViewColor
+
+
+class WoxViewPathDeformPropsShortcutsItem(TypedDict):
+    key: str
+    onPress: WoxViewHandler
+
+
 class WoxViewPathPropsContextMenuItemRequired(TypedDict):
     label: str
     onPress: WoxViewHandler
@@ -3588,6 +3657,19 @@ class WoxViewMorphPathPropsKeyframesItemPathItem(WoxViewMorphPathPropsKeyframesI
     values: list[float]
 
 
+class WoxViewPathDeformPropsKeyframesItemPointsItem(TypedDict, total=False):
+    x: float
+    y: float
+
+
+class WoxViewPathDeformPropsLayersItemPathItemRequired(TypedDict):
+    op: Literal["M", "L", "Q", "C", "Z"]
+
+
+class WoxViewPathDeformPropsLayersItemPathItem(WoxViewPathDeformPropsLayersItemPathItemRequired, total=False):
+    values: list[float]
+
+
 class WoxViewTablePropsRowsItemActionsItemRequired(TypedDict):
     key: str
     label: str
@@ -3720,6 +3802,7 @@ WoxViewNode: TypeAlias = (
     | WoxViewNumberFieldNode
     | WoxViewParticlesNode
     | WoxViewPathNode
+    | WoxViewPathDeformNode
     | WoxViewPieChartNode
     | WoxViewProgressNode
     | WoxViewRadioGroupNode

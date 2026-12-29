@@ -9876,6 +9876,33 @@
               "type": "string"
             },
             "props": {
+              "$ref": "#/$defs/path-deformProps"
+            },
+            "type": {
+              "const": "path-deform"
+            }
+          },
+          "required": [
+            "type",
+            "props"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "children": {
+              "items": {
+                "$ref": "#/$defs/node"
+              },
+              "maxItems": 0,
+              "type": "array"
+            },
+            "key": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "props": {
               "$ref": "#/$defs/pie-chartProps"
             },
             "type": {
@@ -11128,6 +11155,323 @@
           "type": "object"
         }
       },
+      "type": "object"
+    },
+    "path-deformProps": {
+      "additionalProperties": false,
+      "properties": {
+        "animation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Animation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "contextMenu": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "disabled": {
+                "type": "boolean"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "iconColor": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/Color"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "label",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "disabledStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dragType": {
+          "type": "string"
+        },
+        "dropTarget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DropTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enter": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PresenceAnimation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "focusStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoverStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputRegion": {
+          "type": "boolean"
+        },
+        "keyframes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "maximum": 1,
+                "minimum": 0,
+                "type": "number"
+              },
+              "points": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "maximum": 4,
+                      "minimum": -4,
+                      "type": "number"
+                    },
+                    "y": {
+                      "maximum": 4,
+                      "minimum": -4,
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "maxItems": 32,
+                "minItems": 2,
+                "type": "array"
+              }
+            },
+            "required": [
+              "at",
+              "points"
+            ],
+            "type": "object"
+          },
+          "maxItems": 18,
+          "minItems": 2,
+          "type": "array"
+        },
+        "layers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/$defs/Color"
+              },
+              "path": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "op": {
+                      "enum": [
+                        "M",
+                        "L",
+                        "Q",
+                        "C",
+                        "Z"
+                      ],
+                      "type": "string"
+                    },
+                    "values": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "maxItems": 6,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "op"
+                  ],
+                  "type": "object"
+                },
+                "maxItems": 128,
+                "minItems": 1,
+                "type": "array"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "type": "array"
+        },
+        "onContextMenu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onDoubleTap": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onFocusChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onHoverChange": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Handler"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pressedStyle": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateStyle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "progress": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "shortcuts": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "onPress": {
+                "$ref": "#/$defs/Handler"
+              }
+            },
+            "required": [
+              "key",
+              "onPress"
+            ],
+            "type": "object"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "style": {
+          "$ref": "#/$defs/Style"
+        },
+        "timeline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MorphTimeline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tooltipOnlyWhenTruncated": {
+          "type": "boolean"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "layers",
+        "keyframes"
+      ],
       "type": "object"
     },
     "pathProps": {

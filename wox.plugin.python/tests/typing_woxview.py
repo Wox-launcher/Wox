@@ -68,6 +68,21 @@ pulse: WoxViewTree = {
     },
 }
 
+leaf: WoxViewTree = {
+    "version": 1,
+    "root": {
+        "type": "path-deform",
+        "props": {
+            "layers": [{"color": "$accent", "path": [{"op": "M", "values": [0, 0.5]}, {"op": "Q", "values": [0.5, 0.1, 1, 0.5]}]}],
+            "keyframes": [
+                {"at": 0, "points": [{"x": 0.1, "y": 0.5}, {"x": 0.9, "y": 0.5}]},
+                {"at": 1, "points": [{"x": 0.1, "y": 0.5}, {"x": 0.9, "y": 0.2}]},
+            ],
+            "timeline": {"duration": 800, "keyframes": [{"at": 0, "progress": 0}, {"at": 800, "progress": 1}]},
+        },
+    },
+}
+
 textured_badge: WoxViewTree = {
     "version": 1,
     "root": {

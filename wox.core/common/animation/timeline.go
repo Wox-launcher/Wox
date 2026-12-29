@@ -144,7 +144,7 @@ func (t *Timeline) Validate(morph bool) error {
 			hasPathProgress = true
 		}
 		if k.Progress != nil && (!morph || *k.Progress < 0 || *k.Progress > 1) {
-			return fmt.Errorf("timeline progress requires morph-path and a value between 0 and 1")
+			return fmt.Errorf("timeline progress requires morph-path or path-deform and a value between 0 and 1")
 		}
 		for _, scale := range []*float32{k.Scale, k.ScaleX, k.ScaleY} {
 			if scale != nil && (*scale < 0 || *scale > 100) {

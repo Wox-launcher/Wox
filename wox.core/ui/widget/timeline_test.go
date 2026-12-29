@@ -3,6 +3,8 @@ package widget
 import (
 	"testing"
 	"time"
+
+	woxui "wox/ui/runtime"
 )
 
 // TestTimelinePlaybackControls covers producer echoes, pause/resume, completion and replay.
@@ -40,7 +42,7 @@ func TestTimelinePlaybackControls(t *testing.T) {
 		t.Fatal("cached boundary lost its timeline")
 	}
 	h.clock = func() time.Time { return frame.now }
-	h.endFrame(animationFrame{generation: frame.generation + 1}, nil, nil)
+	h.endFrame(animationFrame{generation: frame.generation + 1}, nil, nil, woxui.Rect{})
 	if len(h.timelines) != 0 {
 		t.Fatal("unmounted clock retained playback state")
 	}
@@ -62,5 +64,52 @@ func TestTimelineFractionalEndpoint(t *testing.T) {
 		if got != tc.want || active != tc.active {
 			t.Fatalf("at %s: %s/%v, want %s/%v", tc.after, got, active, tc.want, tc.active)
 		}
+	}
+}
+
+// An external scheduler can handle local damage or decline to the host timer.
+func TestLocalAnimationScheduling(t *testing.T) {
+	h := &Host{}
+	defer h.animations.reset()
+	rect := woxui.Rect{X: 1.5, Width: 20, Height: 30}
+	var received time.Time
+	calls := 0
+	h.SetLocalAnimationScheduler(func(now time.Time, damage woxui.Rect) bool {
+		if damage != rect {
+			t.Fatal("lost logical damage")
+		}
+		received = now
+		calls++
+		return calls == 1
+	})
+	frame := h.animations.beginFrame()
+	h.animations.endFrame(frame, nil, nil, rect)
+	if calls != 0 {
+		t.Fatal("scheduled idle frame")
+	}
+	frame = h.animations.beginFrame()
+	h.animations.loopValue(frame, "loop", time.Second, false)
+	h.animations.endFrame(frame, nil, nil, rect)
+	if received != frame.now || calls != 1 || h.animations.timer != nil {
+		t.Fatal("missed shared frame or armed duplicate timer")
+	}
+	fallback := make(chan struct{}, 1)
+	frame = h.animations.beginFrame()
+	h.animations.loopValue(frame, "loop", time.Second, false)
+	h.animations.endFrame(frame, func() { fallback <- struct{}{} }, nil, rect)
+	select {
+	case <-fallback:
+		if calls != 2 {
+			t.Fatal("skipped local scheduler")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missed declined frame")
+	}
+	h.SetAnimationClock(time.Now)
+	frame = h.animations.beginFrame()
+	h.animations.loopValue(frame, "loop", time.Second, false)
+	h.animations.endFrame(frame, nil, nil, rect)
+	if calls != 2 {
+		t.Fatal("scheduled caller-driven animation")
 	}
 }

@@ -184,6 +184,26 @@ func TestThemeDrawing(t *testing.T) {
 	}
 }
 
+// Passive shapes may deform on a timeline but cannot own interactive content.
+func TestThemePathDeform(t *testing.T) {
+	const shape = `{"version":1,"root":{"type":"path-deform","props":{
+        "layers":[{"path":[{"op":"M","values":[0,0.5]},{"op":"Q","values":[0.5,0.2,1,0.5]}]}],
+        "keyframes":[{"at":0,"points":[{"x":0},{"x":1}]},{"at":1,"points":[{"x":0},{"x":1,"y":0.5}]}],
+        "progress":0,"timeline":{"duration":500,"keyframes":[{"at":0,"progress":0},{"at":500,"progress":1}]}
+    }}}`
+	if _, err := inspectThemeTree([]byte(shape), true); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		strings.Replace(shape, `"props":`, `"children":[{"type":"view"}],"props":`, 1),
+		strings.Replace(shape, `"layers":`, `"onPress":{},"layers":`, 1),
+	} {
+		if _, err := inspectThemeTree([]byte(bad), false); err == nil {
+			t.Fatal("accepted interactive path-deform", bad)
+		}
+	}
+}
+
 // Escaped JSON keys in a raw view or an inactive platform still affect
 // the document budget and must never hide a packaged dependency.
 func TestThemeViewEscapedKeys(t *testing.T) {

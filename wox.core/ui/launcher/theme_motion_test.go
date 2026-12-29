@@ -700,6 +700,33 @@ func TestThemeMotionCoalescesStaggeredLayers(t *testing.T) {
 	}
 }
 
+// Local widget damage and theme damage must survive a shared wakeup.
+func TestLocalAnimationJoinsMainClock(t *testing.T) {
+	m := &themeMotion{}
+	m.main.invalidate = func(ui.Rect) {}
+	defer m.main.stop()
+	a := &App{visible: true, motion: m}
+	start := time.Now().Add(time.Minute)
+	due := m.main.nextTick(start)
+	m.main.request(due, ui.Rect{X: 10, Y: 5, Width: 20, Height: 10})
+	timer := m.main.timer
+	if !a.scheduleLocalAnimation(start.Add(4*time.Millisecond), ui.Rect{X: 5, Y: 10, Width: 15, Height: 30}) {
+		t.Fatal("declined local frame")
+	}
+	if m.main.timer != timer || m.main.due != due || m.main.damage != (ui.Rect{X: 5, Y: 5, Width: 25, Height: 35}) || m.accessory.timer != nil {
+		t.Fatal("lost damage or introduced another deadline")
+	}
+	m.waitingForWake = true
+	if a.scheduleLocalAnimation(start, ui.Rect{}) {
+		t.Fatal("scheduled before wake")
+	}
+	m.waitingForWake = false
+	m.main.stop()
+	if a.scheduleLocalAnimation(start, ui.Rect{}) {
+		t.Fatal("accepted a stale clock")
+	}
+}
+
 // The native clock can run without a paint between activation and pause.
 // Resume at the visible position rather than the last host sample.
 func TestThemeTopPauseBetweenPresentations(t *testing.T) {

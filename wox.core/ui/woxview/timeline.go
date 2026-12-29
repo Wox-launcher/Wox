@@ -17,7 +17,7 @@ func (t *Timeline) validate(kind NodeType) error {
 	if t != nil && kind == NodeSpan {
 		return fmt.Errorf("timeline is not supported on span")
 	}
-	return (*animation.Timeline)(t).Validate(kind == NodeMorphPath)
+	return (*animation.Timeline)(t).Validate(kind == NodeMorphPath || kind == NodePathDeform)
 }
 
 // applyFrame overlays only authored channels, preserving unrelated styles and layout.
@@ -58,17 +58,34 @@ func applyFrame(k TimelineKeyframe, s Style) Style {
 	return s
 }
 
+// Both shape types expose the same timeline channel. Keep the track and
+// progress on the node so sampled copies can update their own progress.
+func animatedPath(node *Node) (*Styled, *morphTrack, *float32) {
+	switch p := node.Props.(type) {
+	case *MorphPathProps:
+		return &p.Styled, &p.morphTrack, &p.Progress
+	case *PathDeformProps:
+		return &p.Styled, &p.spine, &p.Progress
+	}
+	return nil, nil, nil
+}
+
+func shapeProgress(node *Node) *float32 {
+	_, _, progress := animatedPath(node)
+	return progress
+}
+
 // sample interpolates a path without modifying the immutable document.
 func (t *Timeline) sample(node *Node, base Style, elapsed int, path *motionCurve) *Node {
-	morph, isMorph := node.Props.(*MorphPathProps)
+	geometry := shapeProgress(node)
 	var shape float32
-	if isMorph {
-		shape = morph.Progress
+	if geometry != nil {
+		shape = *geometry
 	}
 	style, shape := t.interpolateInto(base, shape, elapsed, nil, path)
 	result := nodeWithStyle(node, style)
-	if isMorph {
-		result.Props.(*MorphPathProps).Progress = shape
+	if geometry != nil {
+		*shapeProgress(result) = shape
 	}
 	return result
 }

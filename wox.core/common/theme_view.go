@@ -268,6 +268,8 @@ func themeViewProp(kind, key string) bool {
 		names = "width height items symbols clipPath repeat"
 	case "path":
 		names = "path"
+	case "path-deform":
+		names = "layers keyframes progress"
 	case "morph-path":
 		names = "keyframes progress duration curve"
 	}
@@ -322,7 +324,7 @@ func (n *themeDecorationNode) check(depth int, count *int) (int, error) {
 	}
 	switch n.Type {
 	case "view", "column", "row", "stack", "grid":
-	case "spacer", "image", "sprite", "particles", "drawing", "path", "morph-path":
+	case "spacer", "image", "sprite", "particles", "drawing", "path", "morph-path", "path-deform":
 		if len(n.Children) != 0 {
 			return 0, fmt.Errorf("%s cannot have children", n.Type)
 		}

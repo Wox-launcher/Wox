@@ -314,14 +314,22 @@ func TestStaticPathAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, s := range []string{wire, meterDocument(), strings.Replace(wire, morphTo, "[]", 1), strings.Replace(meterDocument(), `"progress":1`, `"progress":2`, 1), `{"version":1,"root":{"type":"view","props":{"timeline":{"duration":10,"keyframes":[{"at":0,"progress":0},{"at":10}]}}}}`, `{"version":1,"root":{"type":"path"}}`} {
+	for i, s := range []string{
+		wire, meterDocument(), ribbonJSON,
+		strings.Replace(ribbonJSON, `"layers"`, `"unexpected"`, 1),
+		strings.Replace(ribbonJSON, `"x":0.9`, `"x":5`, 1),
+		strings.Replace(wire, morphTo, "[]", 1),
+		strings.Replace(meterDocument(), `"progress":1`, `"progress":2`, 1),
+		`{"version":1,"root":{"type":"view","props":{"timeline":{"duration":10,"keyframes":[{"at":0,"progress":0},{"at":10}]}}}}`,
+		`{"version":1,"root":{"type":"path"}}`,
+	} {
 		var raw any
 		if err := json.Unmarshal([]byte(s), &raw); err != nil {
 			t.Fatal(err)
 		}
 		_, parseErr := Parse([]byte(s))
 		schemaErr := resolved.Validate(raw)
-		if (parseErr == nil) != (i < 2) || (schemaErr == nil) != (i < 2) {
+		if (parseErr == nil) != (i < 3) || (schemaErr == nil) != (i < 3) {
 			t.Errorf("case %d: parser=%v schema=%v", i, parseErr, schemaErr)
 		}
 	}

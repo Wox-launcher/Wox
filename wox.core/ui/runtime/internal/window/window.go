@@ -107,6 +107,9 @@ type WindowOptions struct {
 	Icon *Image
 	// Resizable enables native edge resizing for frameless windows.
 	Resizable bool
+	// AsyncHeightExpansion lets Windows defer downward growth until the prepared
+	// surface is ready. Bounds reports the visible size until OnBoundsChanged.
+	AsyncHeightExpansion bool
 	// MinSize is the smallest logical size the user can drag a resizable window to.
 	// A zero width or height leaves that axis unconstrained.
 	MinSize Size
