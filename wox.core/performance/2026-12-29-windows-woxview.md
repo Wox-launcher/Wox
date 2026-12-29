@@ -1,0 +1,253 @@
+# Windows WoxView animation on WIN-155H-01
+
+**Decision** — Run eligible artwork in DirectComposition. For host painting,
+change WARP sampling for supersampled decoration paths and reuse the
+Windows two-buffer damage history for small animations. Keep full repaints
+for widely separated motion. Keep the existing theme image budget.
+
+## Moonwake header
+
+On Windows 11 build 26300, Core Ultra 7 155H, Go 1.27.3 windows/amd64,
+CGO, optimized test build with `sqlite_fts5,wox_automation`, compared
+`131874632` with the changes here. Both included the same local launcher
+motion edits. Display scale was simulated on offscreen targets. Power state
+was not recorded.
+
+Use the [Moonwake harbor workload](../ui/launcher/theme_moonwake_test.go)
+with width 800 and height 136 logical units, no ambient events. A temporary
+Go test overlay reset the list, set its compositor size and raster scale,
+advanced the clock by 1/60 s and called `exterior.paintAt` and the production
+Windows encoder on one retained offscreen WARP target. The new arm also ran
+the complete-frame comparison and two-buffer damage accumulation. Warm up
+60 frames and time the next 180 without pacing or readback in fresh processes.
+The first timed frame had 204 commands including 92 images. The header
+remained a full repaint throughout. Alternate launch order across pairs.
+
+| Scale | Wall ms/frame | Process CPU ms/frame | Working set MiB | Go retained MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 100% | 7.33 → 2.75 | 50.35 → 14.06 | 204 → 195 | 21.0 → 23.1 |
+| 150% | 17.31 → 1.34 | 123.61 → 5.82 | 400 → 155 | 23.7 → 24.2 |
+| 200% | 5.63 → 1.51 | 33.94 → 6.08 | 196 → 173 | 25.2 → 25.7 |
+
+150% shows the median of three run means. Wall times ranged from
+17.09–17.62 to 1.29–1.38 ms/frame. The other scales have one pair each.
+Process CPU sums kernel and user time across all workers with `GetProcessTimes`.
+Memory samples are end-of-block total working set and Go Sys minus HeapReleased.
+Tracked renderer resources stayed at 3.5 MiB. These timings end at EndDraw
+and exclude Present, DWM, input, plugins, other windows and hidden idle.
+Working set can include transient WARP allocations and shared pages.
+After aligning the clear and culling boundaries, a separate 150% replay
+measured 18.78 → 1.38 ms/frame and 143.84 → 6.94 CPU ms/frame.
+
+Only prefiltered vector artwork opts in. WARP uses multisample linear
+filtering when either destination dimension is at most half the source
+in physical pixels, linear otherwise. At 100%, always using linear filtering
+changed 2.27% of channel samples by more than 8/255 versus 0.66% with
+multisampling. Ordinary cubic and anisotropic probes ran during other work
+and were excluded from timings. Hardware and ordinary images retain
+high-quality cubic filtering.
+
+Compare the first four timed frames separately with readback enabled.
+The final filter changed premultiplied RGBA channels by a mean absolute
+0.34, 0.33 and 0.13 out of 255 at 100%, 150% and 200%. Differences above
+8/255 affected 0.66%, 0.81% and 0.33% of samples respectively. Peak
+differences reached 57, 92 and 72. Fine edges can look different, and
+these numbers cannot rule out shimmer during playback.
+
+## Small moving elements
+
+A preliminary 300-frame comparison using a single clip for all Moonwake
+motion covered about 85% of the header and slowed drawing from 25.33 to
+26.87 ms/frame at 150%. Keep the existing 65% area guard for the merged
+animation bounds too. Different absolute timings between launches make
+the paired comparisons more useful than a single frame budget.
+
+For a localized control, draw an 800 × 480 logical background image at
+150%, eight fixed text lines and a 38 × 36 translucent rounded mark moving
+over 80 positions. With the same renderer build and image filter, toggle
+only damage refinement in full/partial/partial/full order, 60 warm-up and
+1,200 timed frames per block. The final clip including the preceding frame
+averaged 0.5% of the area. Full frames averaged 2.18–2.24 ms versus
+0.027 ms with refinement. This synthetic case isolates the benefit of
+skipping background work. The real launcher can already request a small
+dirty rectangle and backdrop materials still prevent refinement.
+The final build with a one-physical-pixel culling margin measured
+2.09–3.34 ms for full frames and 0.060–0.064 ms for partial frames.
+
+The [two-target WARP test](../ui/runtime/internal/window/animation_damage_windows_test.go)
+initially found residual translucent pixels at fractional damage edges.
+Clear the same whole pixels as the Present1 dirty rectangle. Compare
+against full repaints at 100%, 125%, 150%, 200% and back to 100%.
+
+## Visible launcher and independent DirectComposition playback
+
+Use an optimized Wox executable with the real launcher, WARP, the repository
+Moonwake fixture and the automation driver. Run on WIN-155H-01 at 250%
+scale. The main window measured 750 × 570 logical units and the captured
+image measured 1875 × 1425 pixels. No battery status was reported.
+The graphics adapter reported 59 Hz. These measurements cover a warmed
+search with the particle field paused. Cold startup and empty queries remain unmeasured.
+
+Build with `sqlite_fts5,wox_automation` and the Windows GUI subsystem. A
+temporary build overlay selected the fixture, counted successful window
+submissions and toggled just the two Windows layer capabilities in the same
+executable. Both arms use the WARP sampling and damage changes above. Each
+launch used fresh test directories, no third-party plugins, offline mode and
+no onboarding, tray, telemetry, hotkey or startup registration. Exclude file
+search, bookmarks and clipboard from both builds to avoid background work.
+The comparison isolates the launcher from personal configuration.
+
+1. Show Wox and enter `wox-smoke list-500 ` with the trailing space. Verify
+   all 500 synthetic results. Warm up with 20 alternating arrow keys at
+   150 ms intervals and wait six seconds.
+2. Measure 12 seconds without input, then 50 arrow presses in ten seconds,
+   alternating five down and five up. Check that the list stays visible.
+3. Hide, wait 45 seconds and measure another five seconds. No child process
+   remained at the boundaries of the measured intervals.
+
+CPU is the change in process kernel plus user time divided by wall time,
+with one logical processor at 100% and 22 logical processors on this host.
+Memory is the upper median of one-second samples in MiB. PWS is the private
+working set and commit is private committed memory. Frames include the main
+window and separate decoration window. They count Wox submissions.
+The compositor can refresh independently.
+
+The final short pair ran with composition disabled first. A test build
+overlapped part of the enabled run, so use the longer repeat below for
+visible CPU comparisons. The five-second hidden samples are too short to
+infer a change in background CPU or long-term memory usage.
+
+| Interval | Playback | Wox CPU | PWS | Commit | Go heap | Frames | Header frames |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Visible | Host | 674.14% | 184.0 | 254.8 | 31.1 | 1356 | 679 |
+| Visible | Independent | 34.89% | 129.1 | 187.5 | 35.2 | 110 | 55 |
+| Selection | Host | 706.00% | 196.5 | 265.6 | 28.8 | 1131 | 536 |
+| Selection | Independent | 56.55% | 129.9 | 193.8 | 32.0 | 227 | 146 |
+| Hidden | Host | 0.00% | 52.3 | 103.3 | 12.2 | 0 | 0 |
+| Hidden | Independent | 0.31% | 53.4 | 104.0 | 13.2 | 0 | 0 |
+
+### Longer repeat
+
+Run independent playback first, wait 18 seconds after the warm-up and
+measure the visible list for 24 seconds followed by the same 50 keys.
+No builds or tests ran during this pair. Sample the desktop-wide DWM
+process separately using raw Windows performance counters at roughly
+one-second intervals. Discard one second from either edge of each interval.
+DWM also renders other applications. Its CPU and memory cannot be attributed
+to Wox alone, and process measurements exclude GPU residency.
+
+| Interval | Playback | Wox CPU | PWS | Commit | Go heap | Frames | Header frames | DWM CPU | DWM PWS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Visible | Host | 707.78% | 183.8 | 249.3 | 30.0 | 2613 | 1319 | 41.39% | 430.0 |
+| Visible | Independent | 15.04% | 138.4 | 201.0 | 28.1 | 242 | 109 | 28.47% | 422.1 |
+| Selection | Host | 633.65% | 185.1 | 249.0 | 31.9 | 856 | 448 | 44.73% | 424.7 |
+| Selection | Independent | 55.77% | 140.5 | 204.4 | 31.2 | 143 | 92 | 32.64% | 414.3 |
+
+Wox used 97.9% less CPU while visible and 91.2% less during selection.
+PWS fell by 45.4 and 44.6 MiB. Go heap moved much less. DWM CPU did
+not rise in this pair. These are single paired observations. Ambient
+events, unrelated desktop activity and startup work vary across runs.
+
+### What changed the result
+
+The initial host-only run spent 623.74% of a core with a 178.2 MiB PWS.
+Promoting the header and a subset of surfaces reduced header submissions
+from 703 to 83 but raised CPU to 827.72% and PWS to 201.7 MiB. A first
+morph strip with quarter-pixel pose rounding still used 766.94% CPU.
+The 250% scale made both outlines exceed the strip bounds. The entire
+background fell back and kept the main window on the host clock.
+
+Keep the 2 MiB per-strip and 16 MiB per-scene bounds. Rounding to half a
+source pixel allowed the background, query, active row and toolbar to
+compose together. The first successful run measured 9.24% at rest but
+a window capture showed a scrolling row through the toolbar. Implement
+the missing rectangular clear in the raster plane. Verify that it respects
+partial damage at 100%, 125%, 150% and 250%.
+
+After the repair, compare seven launcher captures in a separate run.
+Between three adjacent pairs with unchanged Wox frame counts, 8659, 8784
+and 9172 pixels changed respectively across the query area, list and
+toolbar. The launcher continued to animate independently. This check
+does not establish pixel parity, frame pacing or quality for other themes.
+Random exterior events still cause occasional host paints.
+
+## Repeated typing and clearing
+
+Koi and Inkstone 1.13.0 uses branching playback and long multi-key
+outlines. The independent animation path above cannot take over the
+whole scene. Clearing the query restarts ripple and leaf motion. The
+next characters arrive while the main and exterior windows are busy.
+
+### Diagnosis
+
+A separate eight-cycle allocation profile of the baseline sampled
+1,198 MiB of allocations, including 388 MiB in vector coverage storage
+and 379 MiB in RGBA allocation. Live Go heap was about 39 MiB. The Go
+CPU profile included blocking native calls, so use process CPU time
+and frame measurements for the comparison. A trace of a slow request
+showed a 44 ms wait across UI dispatches including window painting.
+The edit itself took 0.54 ms. Repeated draws also displaced native
+bitmaps even though the Go cache kept only the latest pose.
+
+Deferring rasterization until paint and sharing one coverage buffer
+between sibling paths reduced allocations to 569 MB over eight measured
+cycles, but a 12-cycle pilot still had a 49 ms input P95. Switching
+non-repeating antialiased drawings at or above authored density to
+the WARP filter above gave 8.7 ms in a short run. Longer runs showed
+more variability. Keep cubic filtering on hardware, ordinary images,
+repeated tiles and drawings below authored density.
+
+For animated paths, keep the original grid and a single padded crop
+covering all poses when this saves at least a third of the area.
+Monotone interpolation bounds each coordinate between adjacent
+keyframes. Hidden or clipped shapes still advance their timelines.
+The crop reduces both Go allocations and native bitmap storage. At
+the end of cycle 40 the main and exterior renderers tracked 4.4 and
+2.5 MiB respectively, down from 8.7 and 7.8 MiB. These figures cover
+tracked resources only. Fractional pixel snapping and filtering can
+change antialiased edges. The renderer trim delay remains 30 seconds.
+
+### Live replay
+
+Use the same WIN-155H-01 machine, 250% display scale, 750 logical
+units wide, mains power, WARP and optimized automation build as above.
+Both arms include the preceding DirectComposition changes. Use fresh
+isolated data directories with the same public theme, offline mode,
+no third-party plugins, no debugger and `_NO_DEBUG_HEAP=1`. A temporary
+Go build overlay selected the theme, suppressed startup integration
+and omitted file search, clipboard and browser bookmarks. It added
+identical frame, allocation and renderer counters to both builds.
+
+Show Wox for 10 seconds. Cycle through `lkjadsf`, `woxzzqv`, `calczzz`
+and `abcxyzz`, committing one character every 100 ms through the
+automation driver. Sample memory after each 100 ms interval. Wait
+another 210 ms, check visibility and exact query, select all, delete
+and wait 310 ms. Discard four warmup cycles. Measure CPU and allocation
+deltas from the first timed key sample through the last clear. CPU is
+Wox process time divided by elapsed time, with one logical core at 100%.
+Memory columns are MiB. PWS is the Windows private working set, the
+same counter used by the Doctor memory glance. Go allocated is cumulative
+allocation traffic across the timed interval. Input
+is the wall time of EnterText including focus and UI dispatch. It does
+not measure physical key-to-display latency.
+
+| Cycles | Build | Wox CPU | PWS median / peak | Median commit | Go allocated | Input P95 / max (ms) | Requests >50 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | Baseline | 481.5% | 162.4 / 167.4 | 236.3 | 1,879 | 59.2 / 79.1 | 13/112 |
+| 20 | Optimized | 266.9% | 136.4 / 140.9 | 204.9 | 987 | 41.6 / 48.6 | 0/112 |
+| 40 | Optimized | 255.9% | 136.2 / 139.9 | 204.2 | 2,333 | 20.7 / 37.0 | 0/252 |
+| 40 | Baseline | 446.9% | 164.0 / 171.6 | 237.2 | 5,003 | 59.8 / 83.1 | 30/252 |
+| 20 | Final rerun | 266.6% | 135.9 / 140.0 | 206.6 | 981 | 41.3 / 51.7 | 1/112 |
+
+The final rerun followed consolidation of the cropped and full-grid
+rasterization code. One request still exceeded 50 ms. Longer runs
+sample different animation phases and query result heights.
+
+In the longer pair, main-window native presentation P95 went from
+11.74 to 4.21 ms and clear P95 from 50.04 to 24.91 ms. Median active
+Go heap went from 40.0 to 36.9 MiB. Optimized four-cycle PWS medians
+including clear samples stayed between 135.0 and 138.3 MiB from cycle
+9 onward. Six seconds after the last clear, PWS was 155.4 vs 123.0 MiB.
+Type one character, wait a second and hide. After 36 seconds the
+samples were 80.4 vs 70.0 MiB. This isolated run does not establish
+an upper bound with a full plugin set, longer sessions or different DPI.

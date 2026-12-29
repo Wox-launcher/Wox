@@ -135,6 +135,22 @@ func TestDrawingPaint(t *testing.T) {
 	}
 }
 
+// Only antialiased canvases at authored density or above can use the
+// cheaper software sampling path. Tiled edges retain their usual filter.
+func TestDrawingSampling(t *testing.T) {
+	p := mustParse(t, drawingExample).Root.Props.(*DrawingProps)
+	for _, tc := range []struct {
+		density      float64
+		repeat, fast bool
+	}{{0.75, false, false}, {1, false, true}, {2.5, false, true}, {2.5, true, false}} {
+		p.Repeat = tc.repeat
+		plan := drawingPlan{props: p, density: tc.density}
+		if img := plan.render(); img == nil || img.IsSupersampled() != tc.fast {
+			t.Errorf("unexpected sampling for density %g repeat %v", tc.density, tc.repeat)
+		}
+	}
+}
+
 // The group mask clips the composed result including tinted copies and strokes.
 func TestDrawingClip(t *testing.T) {
 	doc := strings.Replace(drawingExample, `"width":64`, `"clipPath":[{"op":"M","values":[0,0]},{"op":"L","values":[64,0]},{"op":"L","values":[0,32]}],"width":64`, 1)

@@ -59,3 +59,8 @@ func NewAnimatedImage(frames []image.Image, delays []time.Duration) (*Image, err
 func NewImageFromPackedRGBA(source *image.RGBA) (*Image, error) {
 	return graphics.NewImageFromPackedRGBA(source)
 }
+
+// NewSupersampledRGBA retains packed pixels rasterized above their intended display density.
+func NewSupersampledRGBA(source *image.RGBA) (*Image, error) {
+	return graphics.NewSupersampledRGBA(source)
+}

@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"reflect"
 	"time"
-	"wox/common/animation"
 
+	"golang.org/x/image/vector"
+
+	"wox/common/animation"
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 	"wox/ui/widget"
@@ -197,10 +199,12 @@ type NodeAnimation struct {
 }
 
 type frameSample struct {
+	raster                  *vector.Rasterizer
 	animations              map[string]NodeAnimation
 	layers                  *ui.LayerRecorder
 	tile                    bool
 	vectorPaths             bool
+	bitmapLayers            bool
 	scene                   *widget.StatelessScene
 	assets                  map[string]*ui.Image
 	elapsed, next, interval time.Duration

@@ -65,9 +65,10 @@ func (t *Timeline) layer(child widget.Widget, recorder *ui.LayerRecorder, style 
 // Independent native backdrops can outlive many sweeps of the foreground
 // painter. Charge their rasters to the same theme budget until replaced.
 type backdropKey struct {
-	size  ui.Size
-	scale float32
-	theme component.ControlTheme
+	size   ui.Size
+	scale  float32
+	theme  component.ControlTheme
+	bitmap bool
 }
 
 type backdropCache struct {
@@ -143,7 +144,7 @@ func (p *DecorationPainter) TryCompose(d *Decoration, props BuildProps, list *ui
 	if !d.composable || !list.SupportsLayerScene(bounds) {
 		return false
 	}
-	return list.DrawLayerScene(bounds, p.backdropFor(d, props, bounds), start)
+	return list.DrawLayerScene(bounds, p.recordBackdrop(d, props, bounds, list.BitmapLayersOnly()), start)
 }
 
 // The display list decides whether the surface can move below raster content.
@@ -154,7 +155,7 @@ func (p *DecorationPainter) TryComposeUnderlay(d *Decoration, props BuildProps, 
 		return false
 	}
 	return list.DrawLayerUnderlay(bounds, radius, opacity, start, func() *ui.LayerScene {
-		return p.backdropFor(d, props, bounds)
+		return p.recordBackdrop(d, props, bounds, list.BitmapLayersOnly())
 	})
 }
 
@@ -162,14 +163,14 @@ func (p *DecorationPainter) TryComposeUnderlay(d *Decoration, props BuildProps, 
 // that the host paints above a reserved gap.
 func (p *DecorationPainter) TryComposeOverlay(d *Decoration, props BuildProps, list *ui.DisplayList, bounds, visible ui.Rect, opacity float32, start time.Time) bool {
 	return d.composable && list.DrawLayerOverlay(bounds, visible, opacity, start, func() *ui.LayerScene {
-		return p.backdropFor(d, props, bounds)
+		return p.recordBackdrop(d, props, bounds, list.BitmapLayersOnly())
 	})
 }
 
 // Remember unsupported layouts too. Otherwise a single unsupported clip
 // would trigger two full layout passes on every tick.
-func (p *DecorationPainter) backdropFor(d *Decoration, props BuildProps, bounds ui.Rect) *ui.LayerScene {
-	key := backdropKey{ui.Size{Width: bounds.Width, Height: bounds.Height}, props.DisplayScale, props.Theme}
+func (p *DecorationPainter) recordBackdrop(d *Decoration, props BuildProps, bounds ui.Rect, bitmap bool) *ui.LayerScene {
+	key := backdropKey{ui.Size{Width: bounds.Width, Height: bounds.Height}, props.DisplayScale, props.Theme, bitmap}
 	if d.tile {
 		key.size = ui.Size{}
 	}
@@ -183,13 +184,20 @@ func (p *DecorationPainter) backdropFor(d *Decoration, props BuildProps, bounds 
 		p.ReleaseBackdrop(d)
 	}
 	p.backdrops[d] = backdropCache{key: key}
+	if bitmap {
+		for _, n := range d.drawings {
+			if n.Props.(*DrawingProps).Repeat {
+				return nil
+			}
+		}
+	}
 	view := NewView()
 	view.tree = d.tree
 	view.images.budget = p.view.images.budget
 	view.images.prepared = p.view.images.prepared
 	props.Width, props.Height = bounds.Width, bounds.Height
 	var recorder ui.LayerRecorder
-	b := builder{view: view, props: props, sampling: &frameSample{layers: &recorder, tile: d.tile, vectorPaths: true, assets: p.assets}}
+	b := builder{view: view, props: props, sampling: &frameSample{layers: &recorder, tile: d.tile, vectorPaths: !bitmap, bitmapLayers: bitmap, assets: p.assets}}
 	draw := func(neutral *ui.DisplayList) {
 		widget.PaintStateless(nil, b.node(d.tree.Root, "drawing"), neutral, ui.Rect{Width: bounds.Width, Height: bounds.Height})
 	}

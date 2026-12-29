@@ -14,6 +14,71 @@ import (
 	"wox/ui/widget"
 )
 
+func (p *DecorationPainter) backdropFor(d *Decoration, props BuildProps, bounds ui.Rect) *ui.LayerScene {
+	return p.recordBackdrop(d, props, bounds, false)
+}
+
+// A bitmap-only compositor must advance progress independently of the parent
+// transform. An oversized or paused strip must not freeze at one pose.
+func TestBitmapMorphTimingAndBounds(t *testing.T) {
+	d, err := ParseDecoration([]byte(meterDocument()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.tree.Root.Props.(*MorphPathProps)
+	p.Timeline.Elapsed = 250
+	a, ok := morphAtlas(p, 32, 32)
+	if !ok || !a.Loop || a.Offset != 250*time.Millisecond || len(a.Frames) != 60 ||
+		a.Frames[0] != 0 || a.Frames[24] != a.Rows-1 || a.Frames[36] != a.Rows-1 {
+		t.Fatalf("missing progress or hold in %+v", a)
+	}
+	p.Timeline.Loop = false
+	a, ok = morphAtlas(p, 32, 32)
+	if !ok || a.Loop || len(a.Frames) != 61 || a.Frames[60] != 0 {
+		t.Fatal("one-shot must hold the last pose")
+	}
+	if _, ok := morphAtlas(p, 150, 150); ok {
+		t.Fatal("large motion exceeded the pose bound")
+	}
+	p.Timeline.Paused = true
+	if _, ok := morphAtlas(p, 32, 32); ok {
+		t.Fatal("paused motion started a native clock")
+	}
+}
+
+// At 250% the compact and expanded launcher have different artwork bounds.
+// Failure to record even one morph pushes the entire background to the host.
+func TestBitmapLayerDisplayChanges(t *testing.T) {
+	data, err := os.ReadFile("../launcher/testdata/moonwake.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theme, err := common.ParseThemeDocument(data, "2.5.5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := ParseDecoration(theme.Surfaces["App"].WoxView.Background.View)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := &widget.ImageBudget{Limit: common.ThemeImageCacheBytes}
+	p := NewDecorationPainter(nil, budget)
+	for _, scale := range []float32{1, 1.25, 1.5, 2.5, 1} {
+		for _, height := range []float32{78, 570} {
+			props := BuildProps{DisplayScale: scale}
+			box := ui.Rect{Width: 750, Height: height}
+			scene := p.recordBackdrop(d, props, box, true)
+			if scene == nil || p.recordBackdrop(d, props, box, true) != scene || budget.Used() <= 0 || budget.Used() != p.backdrops[d].bytes {
+				t.Fatalf("scale %g height %g retained %d bytes", scale, height, budget.Used())
+			}
+		}
+	}
+	p.Close()
+	if budget.Used() != 0 {
+		t.Fatal("closed bitmap scene retained a reservation")
+	}
+}
+
 // The compositor must see the same sparse channels and elapsed offset as
 // the ordinary timeline, including angles larger than one full turn.
 func TestDecorationLayerTimeline(t *testing.T) {

@@ -1,6 +1,9 @@
 package window
 
-import "math"
+import (
+	"math"
+	"runtime"
+)
 
 // TrackDrawingDamage opts a complete textured surface into clip-aware
 // comparisons. A regular animation still uses the stricter positional diff.
@@ -135,25 +138,30 @@ func (h *drawingHistory) reset() { *h = drawingHistory{} }
 // No references to clip stacks, caret caches or native resources escape
 // the submission. Point arrays on paint commands are immutable.
 func (h *drawingHistory) remember(d *DisplayList, scale float32, font string) {
-	if !d.trackDrawing || !d.canTrackAnimation() || d.spritePlanes() != 0 || len(d.layers) > 0 {
+	if (!d.trackDrawing && runtime.GOOS != "windows") || !d.canTrackAnimation() || d.spritePlanes() != 0 || len(d.layers) > 0 {
 		h.reset()
 		return
 	}
 	commands := h.last.commands
 	clear(commands)
-	h.last = DisplayList{commands: append(commands[:0], d.commands...), trackDrawing: true, trackAnimation: true, compositorSize: d.compositorSize, clearColor: d.clearColor}
+	h.last = DisplayList{commands: append(commands[:0], d.commands...), trackDrawing: d.trackDrawing, trackAnimation: true, compositorSize: d.compositorSize, clearColor: d.clearColor}
 	h.scale, h.font = scale, font
 }
 
 // Resize, font and plane transitions all require a complete redraw.
 func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
-	if !d.trackDrawing || !h.last.trackDrawing || !d.canTrackAnimation() || d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font || d.caretPatch.Width > 0 || d.NativeDamage() != (Rect{}) || d.spritePlanes() != 0 || len(d.layers) > 0 {
+	if !h.last.trackAnimation || d.trackDrawing != h.last.trackDrawing || !d.canTrackAnimation() || d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font || d.caretPatch.Width > 0 || d.NativeDamage() != (Rect{}) || d.spritePlanes() != 0 || len(d.layers) > 0 {
 		return Rect{}
 	}
 	var parts [16]Rect
 	var damage Rect
 	for _, r := range d.animationDamage(&h.last, scale, parts[:0]) {
 		damage = unionRects(damage, r)
+	}
+	// Distant moving objects can cover almost the whole window once merged
+	// into a single scissor. Apply the same area limit as appendDamage.
+	if !d.trackDrawing && damage.Width*damage.Height > d.compositorSize.Width*d.compositorSize.Height*.65 {
+		return Rect{}
 	}
 	return damage
 }

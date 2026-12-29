@@ -255,7 +255,14 @@ all its layers are static. The saved preference is preserved.
   Additional outlines use the host's cubic interpolation. A meter with an
   animated fill or a dial with a moving needle can run without periodic
   host updates. No opt-in or theme format change is required.
-- A static `App` background can also move below the raster plane on macOS
+- On Windows, DirectComposition plays eligible isolated decorations and
+  background timelines using retained bitmap surfaces. Translation, rotation,
+  uniform scale, opacity and sprite crops run independently of host painting.
+  A two-outline morph up to 16 seconds can use a strip of at most 64 poses,
+  4096 pixels high and 2 MiB. Progress is sampled at about 60 Hz and rounded
+  to the nearest pose within half a source pixel of control-point travel.
+  Oversized strips, repeating drawings and unsupported scenes use host painting.
+- A static `App` background can also move below the raster plane on macOS and Windows
   when the selected row has a compositable background. This allows a
   translucent selection to animate over the window artwork without
   redrawing the entire list. Use one non-repeating `drawing` in a plain
@@ -265,20 +272,20 @@ all its layers are static. The saved preference is preserved.
   reservation. A query or toolbar decoration still follows its measured
   free space. Text, controls and in-window triggers paint above it. Pauses,
   state fades, overlapping translucent surfaces, floating panels, sampled backgrounds,
-  previews and unsupported commands use normal painting. So do Windows
-  and Linux for these timelines. Switching paths keeps elapsed time.
+  previews and unsupported commands use normal painting. Linux uses normal
+  painting for these timelines. Switching paths keeps elapsed time.
   Texture filtering and outline antialiasing can change edge pixels.
 - Translucent toolbars that blur, brighten, darken or change saturation
   need the earlier artwork in the same raster plane. This also applies
   to floating panels and visible decorations with `style.floating`.
-  On macOS an unobstructed rectangular gap between toolbar controls can
+  On macOS and Windows an unobstructed rectangular gap between toolbar controls can
   play its decoration above that plane. Only the portion covered by an
   opaque divider or window outline is clipped. Content insets can already
   clear the outline. Overlapping translucent strokes, active triggers
   and overlapping artwork restore normal painting. Sprite clips with
   integral source cells can animate the atlas crop independently of the
   parent's motion. Flipped or paused sprites use the host renderer.
-- A plain `path` in a composited scene stays vector even when its parent
+- On macOS a plain `path` in a composited scene stays vector even when its parent
   moves. Its outline uses the measured box and does not need an image
   cache reservation. If the tree exceeds the native item or segment budget,
   Wox retries with the same raster batching used for ordinary painting.
@@ -290,6 +297,17 @@ all its layers are static. The saved preference is preserved.
   against the shared image budget. Playback starts afresh on show. Sparse,
   very narrow or individually transformed paths keep separate rasters.
   Group compositing may change antialiasing at edges.
+- During host playback, a hidden or fully clipped animated `morph-path`
+  can advance its timeline without generating a bitmap. If the outline
+  occupies a small part of its box, Wox keeps the same sampling grid but
+  backs only the area covered by the union of all keyframe control points
+  plus a small filtering margin. This crop stays fixed as the shape changes.
+- On Windows, WARP uses linear sampling for the supersampled outlines
+  of passive decorations, including batched paths, and for non-repeating
+  `drawing` canvases rasterized at or above authored density. It uses multisample
+  linear filtering when either axis shrinks to half size or less in
+  physical pixels. Fine edges can differ from high-quality cubic filtering.
+  Ordinary images and hardware rendering keep their previous filter.
 - During the first presentation, up to three workers can rasterize static
   `drawing` nodes. Visible surfaces enter the queue in a fixed order from
   the main surface and top decoration through the query box, selection,

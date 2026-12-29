@@ -36,11 +36,12 @@ const (
 
 // Image holds either immutable pixels or a scalable source with intrinsic dimensions.
 type Image struct {
-	Width  int
-	Height int
-	id     uint64
-	pixels []byte
-	format imagePixelFormat
+	Width        int
+	Height       int
+	id           uint64
+	pixels       []byte
+	format       imagePixelFormat
+	supersampled bool
 	// animation is set only on the decoded head image. Individual frames stay
 	// static so widget paint can swap them without re-entering GIF playback.
 	animation *imageAnimation
@@ -348,6 +349,18 @@ func NewImageFromPackedRGBA(source *image.RGBA) (*Image, error) {
 	}
 	return &Image{Width: width, Height: height, id: nextImageID.Add(1), pixels: source.Pix[:pixelCount], format: imagePixelFormatRGBA}, nil
 }
+
+// NewSupersampledRGBA marks an antialiased raster prepared at higher density
+// so software backends can use a cheaper reconstruction filter.
+func NewSupersampledRGBA(source *image.RGBA) (*Image, error) {
+	img, err := NewImageFromPackedRGBA(source)
+	if err == nil {
+		img.supersampled = true
+	}
+	return img, err
+}
+
+func (i *Image) IsSupersampled() bool { return i != nil && i.supersampled }
 
 // ID is the stable native cache key for this immutable pixel buffer.
 func (i *Image) ID() uint64 {

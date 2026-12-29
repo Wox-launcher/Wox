@@ -93,6 +93,7 @@ struct WoxRenderer {
   IDCompositionVisual *composition_root = nullptr;
   IDCompositionRectangleClip *window_clip = nullptr;
   WoxSpritePlane behind, ahead;
+  WoxLayerTree layers;
   IDCompositionVisual *composition_visual = nullptr;
   IDCompositionVisual *overlay_visual = nullptr;
   ID2D1Factory1 *d2d_factory = nullptr;
@@ -1004,6 +1005,7 @@ static void destroy_renderer(WoxRenderer *renderer) {
   release_com(&renderer->d2d_device);
   release_com(&renderer->d2d_factory);
   release_com(&renderer->dwrite_factory);
+  wox_layers_trim(&renderer->layers, 0);
   renderer->behind.clear(renderer->composition_root);
   renderer->ahead.clear(renderer->composition_root);
   release_com(&renderer->overlay_visual);
@@ -1288,10 +1290,8 @@ extern "C" int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, 
   renderer->overlay_active = false;
   renderer->scale = scale;
   renderer->present_dirty = false;
-  renderer->d2d_context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
   const D2D1_COLOR_F color = make_color(red, green, blue, alpha);
   if (damage_width > 0.0f && damage_height > 0.0f) {
-    const D2D1_RECT_F damage = {damage_x, damage_y, damage_x + damage_width, damage_y + damage_height};
     const D2D1_SIZE_U target_size = renderer->target_bitmap->GetPixelSize();
     // Present1 dirty rectangles use physical pixels while Direct2D draws in logical coordinates.
     renderer->present_dirty_rect = {
@@ -1301,15 +1301,28 @@ extern "C" int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, 
         std::min<LONG>(static_cast<LONG>(target_size.height), static_cast<LONG>(std::ceil((damage_y + damage_height) * scale))),
     };
     renderer->present_dirty = renderer->present_dirty_rect.right > renderer->present_dirty_rect.left && renderer->present_dirty_rect.bottom > renderer->present_dirty_rect.top;
+    // Clear exactly the pixels reported to Present1. A fractional COPY fill
+    // would blend the previous frame into translucent animation edges.
+    const auto &pixels = renderer->present_dirty_rect;
+    const auto damage = D2D1::RectF(static_cast<float>(pixels.left), static_cast<float>(pixels.top),
+                                    static_cast<float>(pixels.right), static_cast<float>(pixels.bottom));
+    renderer->d2d_context->SetTransform(D2D1::Matrix3x2F::Identity());
     renderer->d2d_context->PushAxisAlignedClip(damage, D2D1_ANTIALIAS_MODE_ALIASED);
     renderer->damage_clip_active = true;
-    renderer->brush->SetColor(color);
-    renderer->d2d_context->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
-    renderer->d2d_context->FillRectangle(damage, renderer->brush);
-    renderer->d2d_context->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
-  } else {
-    renderer->d2d_context->Clear(&color);
   }
+  renderer->d2d_context->Clear(&color);
+  renderer->d2d_context->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
+  return S_OK;
+}
+
+// The opaque fill moved below the swap chain. Erase earlier scrolling content
+// inside its pixel-aligned bounds while preserving the enclosing damage clip.
+extern "C" int32_t wox_renderer_clear_rect(WoxRenderer *renderer, float x, float y, float width, float height) {
+  if (!renderer || !renderer->frame_open) return E_UNEXPECTED;
+  auto *context = renderer->d2d_context;
+  context->PushAxisAlignedClip(D2D1::RectF(x, y, x + width, y + height), D2D1_ANTIALIAS_MODE_ALIASED);
+  context->Clear(nullptr);
+  context->PopAxisAlignedClip();
   return S_OK;
 }
 
@@ -1487,7 +1500,7 @@ extern "C" int32_t wox_renderer_draw_text(WoxRenderer *renderer, const char *tex
   return wox_renderer_draw_text_utf8(renderer, text, text_len, x, y, width, height, font_size, font_weight, font_family, italic, 0.0f, red, green, blue, alpha);
 }
 
-extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, uint32_t image_width, uint32_t image_height, uint32_t row_stride, uint8_t pixel_format, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
+extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, uint32_t image_width, uint32_t image_height, uint32_t row_stride, uint8_t pixel_format, uint8_t supersampled, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
   if (renderer == nullptr || !renderer->frame_open || pixels == nullptr || image_width == 0 || image_height == 0 || row_stride < image_width * 4 || pixel_format > 1 || width <= 0.0f || height <= 0.0f) {
     return E_INVALIDARG;
   }
@@ -1605,7 +1618,17 @@ extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image
     layer.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
     renderer->d2d_context->PushLayer(&layer, nullptr);
   }
-  renderer->d2d_context->DrawBitmap(bitmap, &destination, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, &source);
+  auto interpolation = D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC;
+  if (renderer->uses_warp && supersampled) {
+    // High-quality cubic is costly per draw on WARP. The source already
+    // contains antialiasing. Take extra samples for thin, minified details.
+    const float pixel_width = (destination.right - destination.left) * std::hypot(transform._11, transform._12);
+    const float pixel_height = (destination.bottom - destination.top) * std::hypot(transform._21, transform._22);
+    interpolation = pixel_width * 2 <= source_width || pixel_height * 2 <= source_height
+                        ? D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
+                        : D2D1_INTERPOLATION_MODE_LINEAR;
+  }
+  renderer->d2d_context->DrawBitmap(bitmap, &destination, 1.0f, interpolation, &source);
   if (clip_geometry != nullptr) {
     renderer->d2d_context->PopLayer();
     clip_geometry->Release();
@@ -2313,7 +2336,7 @@ extern "C" int64_t wox_renderer_resident_bytes(WoxRenderer *renderer) {
   const auto caret_size = renderer->caret_backdrop == nullptr ? D2D1::SizeU(0, 0) : renderer->caret_backdrop->GetPixelSize();
   const auto material = renderer->material_source_size;
   const uint64_t scratch_bytes = static_cast<uint64_t>(material.width) * material.height * 4;
-  return static_cast<int64_t>(scratch_bytes + renderer->behind.bytes + renderer->ahead.bytes + renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
+  return static_cast<int64_t>(scratch_bytes + renderer->layers.bytes + renderer->behind.bytes + renderer->ahead.bytes + renderer->cached_image_bitmap_bytes + large_bytes + renderer->composite_bitmap_bytes + static_cast<uint64_t>(caret_size.width) * caret_size.height * 4);
 }
 
 extern "C" int32_t wox_renderer_simulate_device_removed(WoxRenderer *renderer) {
@@ -2327,6 +2350,14 @@ extern "C" int32_t wox_renderer_simulate_device_removed(WoxRenderer *renderer) {
 
 extern "C" void wox_renderer_destroy(WoxRenderer *renderer) {
   destroy_renderer(renderer);
+}
+
+// The renderer owns the device and visual anchors for the lifetime of the tree.
+extern "C" WoxLayerTree *wox_renderer_layers(WoxRenderer *renderer) {
+  renderer->layers.device = renderer->composition_device;
+  renderer->layers.root = renderer->composition_root;
+  renderer->layers.content = renderer->composition_visual;
+  return &renderer->layers;
 }
 
 // Stage both sprite planes in the same device transaction as the content.
@@ -2344,7 +2375,8 @@ extern "C" int32_t wox_renderer_commit_sprites(WoxRenderer *renderer) {
 
 // Hide and failed uploads must remove both subtrees, even if the swap chain stays warm.
 extern "C" void wox_renderer_clear_sprites(WoxRenderer *renderer) {
-  if (!renderer || (!renderer->behind.clip && !renderer->ahead.clip)) return;
+  if (!renderer) return;
+  wox_layers_trim(&renderer->layers, 0);
   renderer->behind.clear(renderer->composition_root);
   renderer->ahead.clear(renderer->composition_root);
   wox_renderer_commit_sprites(renderer);
@@ -2366,7 +2398,7 @@ extern "C" int32_t wox_renderer_set_corner_radius(WoxRenderer *renderer, float p
 }
 
 // Root and sprite masks use the same physical corner geometry.
-HRESULT wox_set_visual_clip(IDCompositionVisual *visual, IDCompositionRectangleClip *clip, UINT width, UINT height, float requested, float inset) {
+HRESULT wox_set_visual_clip(IDCompositionVisual *visual, IDCompositionRectangleClip *clip, float width, float height, float requested, float inset) {
   float radius = std::max(0.0f, std::min(requested, std::min(width, height) * 0.5f) - inset);
   HRESULT result = clip->SetLeft(inset);
   if (SUCCEEDED(result)) result = clip->SetTop(inset);

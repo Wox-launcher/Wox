@@ -549,3 +549,96 @@ func TestClippedThemeAccessoryAlignment(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeTopDecorationReusedAcrossHide(t *testing.T) {
+	outer := &common.ThemeOuterDecoration{
+		Insets:         common.ThemeInsets{Top: 24},
+		ThemeViewLayer: common.ThemeViewLayer{View: []byte(`{"version":1,"root":{"type":"view","props":{"style":{"width":8,"height":8,"backgroundColor":"#ffffff"}}}}`)},
+	}
+	set := loadThemeSurfaces(common.ThemeSurfaces{
+		"App": {WoxView: &common.ThemeViewLayers{OuterDecoration: outer}},
+	}, nil)
+	app := bindTestApp(&App{isPrimary: true})
+	app.appearance.palette.Surfaces = set
+	app.visible = true
+	app.resetThemeMotion(true)
+	app.motion.waitingForWake = false
+
+	win := &ui.ManagedWindow{}
+	oldMotion := app.motion
+	weakOld := weak.Make(oldMotion)
+	s := &app.decoration
+	s.window = win
+	s.themeSource = set
+	s.motion = oldMotion
+	s.active = true
+
+	// Hide with the same top-only theme active: keep the window and themeSource,
+	// deactivate, and release s.motion so the old playback can be collected.
+	app.visible = false
+	app.resetThemeMotion(false)
+	app.syncHolidayDecorationWithVisibility(false)
+	oldMotion = nil
+	runtime.GC()
+	runtime.GC()
+
+	if s.window != win || s.themeSource != set || s.active || s.motion != nil {
+		t.Fatalf("hide did not retain top theme window cleanly: window=%v themeSource=%v active=%t motion=%v",
+			s.window != nil, s.themeSource != nil, s.active, s.motion != nil)
+	}
+	if weakOld.Value() != nil {
+		t.Fatal("reused top decoration window pinned the previous themeMotion")
+	}
+
+	// Switching away from the theme while hidden must close and clear themeSource.
+	app.appearance.palette.Surfaces = nil
+	app.resetThemeMotion(false)
+	app.syncHolidayDecorationWithVisibility(false)
+	if s.themeSource != nil {
+		t.Fatal("switching themes while hidden did not release retained themeSource")
+	}
+}
+
+func TestThemeTopPointerSurvivesMotionReplace(t *testing.T) {
+	drags := 0
+	start := func() { drags++ }
+	first := &themeMotion{outer: &common.ThemeOuterDecoration{Draggable: true}}
+	weakFirst := weak.Make(first)
+	s := holidayDecorationWindow{active: true, motion: first}
+	pointer := s.topThemePointer(start)
+	if pointer == nil {
+		t.Fatal("expected drag handler for draggable top exterior")
+	}
+	press := ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary}
+	pointer(press)
+	if drags != 1 {
+		t.Fatalf("initial drag count = %d, want 1", drags)
+	}
+
+	// Simulate hide + re-show mounting a fresh themeMotion for the same reused window.
+	s.active = false
+	s.motion = nil
+	first = nil
+	runtime.GC()
+	runtime.GC()
+	if weakFirst.Value() != nil {
+		t.Fatal("topThemePointer pinned replaced themeMotion")
+	}
+	pointer(press)
+	if drags != 1 {
+		t.Fatalf("inactive reused window started drag: %d", drags)
+	}
+
+	s.active = true
+	s.motion = &themeMotion{outer: &common.ThemeOuterDecoration{Draggable: true}}
+	pointer(press)
+	if drags != 2 {
+		t.Fatalf("reused window drag count after remount = %d, want 2", drags)
+	}
+
+	s.motion = &themeMotion{outer: &common.ThemeOuterDecoration{Draggable: false}}
+	pointer(press)
+	if drags != 2 {
+		t.Fatalf("non-draggable motion started drag: %d", drags)
+	}
+}

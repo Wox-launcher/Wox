@@ -78,6 +78,7 @@ type DisplayList struct {
 	RasterScale               float32
 	compositorSize            Size
 	layerCompositor           bool
+	bitmapLayers              bool
 	layers                    []layerPresentation
 	backSprites, frontSprites *movingSprites
 	clearColor                Color

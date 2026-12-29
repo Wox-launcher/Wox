@@ -7,6 +7,7 @@ import (
 	"time"
 	"weak"
 
+	"wox/ui/launcher/component"
 	"wox/ui/launcher/decoration"
 	ui "wox/ui/runtime"
 	"wox/util"
@@ -40,6 +41,7 @@ func (a *App) activeHolidayDecoration(now time.Time) (*decoration.Definition, de
 // frame callbacks live on the UI thread, independently of launcher repainting.
 type holidayDecorationWindow struct {
 	motion                   *themeMotion
+	themeSource              *component.ThemeSurfaceSet
 	outer                    *outerCanvas
 	window                   *ui.ManagedWindow
 	bounds                   ui.Rect
@@ -194,7 +196,18 @@ func (a *App) syncHolidayDecoration() {
 func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	s := &a.decoration
 	s.cancelPendingShow()
+	canReuseTopThemeWindow := s.window != nil && s.outer == nil && s.themeSource != nil &&
+		a.motionPlan != nil && a.motionPlan.source == s.themeSource && a.motionPlan.hasTopOnlyExterior()
 	if s.motion != nil && (s.motion != a.motion || !a.hasThemeExterior()) {
+		if canReuseTopThemeWindow {
+			s.hide()
+			s.motion.accessory.stop()
+			s.motion = nil
+		} else {
+			s.close()
+		}
+	}
+	if s.themeSource != nil && !canReuseTopThemeWindow {
 		s.close()
 	}
 	if a.hasThemeExterior() {
@@ -204,16 +217,25 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 			return
 		}
 		if s.motion != a.motion {
-			if s.window != nil {
+			if s.window != nil && !canReuseTopThemeWindow {
 				s.close()
 			}
 			s.definition, s.effect = nil, nil
 			s.motion = a.motion
+			if a.motion != nil && a.motion.outer != nil && topStripOnly(a.motion.outer.Insets) {
+				s.themeSource = a.motion.source
+			} else {
+				s.themeSource = nil
+			}
 		}
 		if err := a.placeHolidayDecoration(); err != nil {
 			s.close()
 			util.GetLogger().Warn(a.lifecycleCtx, "place theme decoration: "+err.Error())
 		}
+		return
+	}
+	if canReuseTopThemeWindow {
+		a.stopDecorationTimer()
 		return
 	}
 	if !a.holidayDecorationsEnabled() {
@@ -265,6 +287,19 @@ func (a *App) syncHolidayDecorationWithVisibility(launcherVisible bool) {
 	}
 }
 
+// topThemePointer forwards primary presses on a reused top accessory window to the
+// launcher without capturing any specific themeMotion instance.
+func (s *holidayDecorationWindow) topThemePointer(startDrag func()) func(ui.PointerEvent) {
+	if s.motion == nil || s.motion.outer == nil || !s.motion.outer.Draggable {
+		return nil
+	}
+	return func(event ui.PointerEvent) {
+		if s.active && s.motion != nil && s.motion.outer != nil && s.motion.outer.Draggable && event.Kind == ui.PointerDown && event.Button == ui.PointerButtonPrimary {
+			startDrag()
+		}
+	}
+}
+
 // A draggable exterior passes the original press to the
 // window manager while it is current, even though it belongs to the child.
 func (s *holidayDecorationWindow) outerPointer(startDrag func()) func(ui.PointerEvent) {
@@ -308,10 +343,10 @@ func (a *App) placeHolidayDecoration() error {
 	}
 	radius = max(0, min(radius, owner.Height/2, owner.Width/2))
 	refreshAttachment := !s.active || s.density != density
-	repaint := s.active && (s.radius != radius || s.density != density)
+	repaint := (s.active && (s.radius != radius || s.density != density)) || (s.window != nil && !s.active && s.motion != nil)
 	s.radius, s.density = radius, density
 	if s.window == nil {
-		onPointer := s.outerPointer(a.startLauncherDrag)
+		onPointer := s.topThemePointer(a.startLauncherDrag)
 		win, _, err := a.windows.Open(a.windowID+".holiday-decoration", ui.WindowOptions{
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
 			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw, OnPointer: onPointer,
@@ -476,6 +511,7 @@ func (s *holidayDecorationWindow) close() {
 		s.outer = nil
 		s.active = false
 	}
+	s.themeSource = nil
 	if s.window == nil {
 		return
 	}

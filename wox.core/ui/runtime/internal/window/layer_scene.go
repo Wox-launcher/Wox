@@ -181,6 +181,9 @@ type layerPresentation struct {
 	baseRadius float32
 }
 
+// BitmapLayersOnly asks recorders to rasterize outlines before attaching a scene.
+func (d *DisplayList) BitmapLayersOnly() bool { return d.bitmapLayers }
+
 // DrawLayerOverlay is for a reserved rectangle with no later overlapping
 // content. Keep the material and its backdrop in the raster plane. Only
 // the independent artwork above them moves to the compositor.

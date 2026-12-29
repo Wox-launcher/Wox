@@ -90,7 +90,17 @@ const themeFrameInterval = time.Second / 60
 type themeMotionPlan struct {
 	source      *component.ThemeSurfaceSet
 	layers      map[*common.ThemeViewLayer]motionDocuments
+	clips       map[string]motionClipDocuments
 	warmPainter *woxview.DecorationPainter
+}
+
+// hasTopOnlyExterior reports whether the installed theme draws only a single top exterior strip.
+func (p *themeMotionPlan) hasTopOnlyExterior() bool {
+	if p == nil || p.source == nil {
+		return false
+	}
+	app := p.source.Views[string(common.ThemeRegionApp)]
+	return app != nil && app.WoxView != nil && app.WoxView.OuterDecoration != nil && topStripOnly(app.WoxView.OuterDecoration.Insets)
 }
 
 func (p *themeMotionPlan) releaseWarmPainter() {
@@ -103,6 +113,10 @@ func (p *themeMotionPlan) releaseWarmPainter() {
 type motionDocuments struct {
 	steady, show, clear *woxview.Decoration
 	intervals           []motionInterval
+}
+
+type motionClipDocuments struct {
+	head, body, tail *woxview.Decoration
 }
 
 // Parse at theme installation, before the launcher is asked to show. The
@@ -122,6 +136,9 @@ func prepareThemeMotion(set *component.ThemeSurfaceSet) *themeMotionPlan {
 		if v.OuterDecoration != nil {
 			plan.prepare(&v.OuterDecoration.ThemeViewLayer)
 		}
+	}
+	if set.Motion != nil && len(set.Motion.Clips) > 0 {
+		plan.clips = prepareMotionClips(set.Motion)
 	}
 	return plan
 }
@@ -332,7 +349,7 @@ func (p *themeMotionPlan) mount(opening, reduced bool, invalidate func(ui.Rect))
 		}
 		copySet.Items[name] = &local
 	}
-	m.mountSequence()
+	m.mountSequence(p.clips)
 	return m
 }
 
@@ -988,7 +1005,7 @@ func (a *App) resetThemeMotion(opening bool) {
 	// Settings refreshes can produce identical standalone definitions. Reuse
 	// the current launcher's plan only. Independent previews need their own
 	// image budgets, even when they draw exactly the same document.
-	if plan := a.motionPlan; plan != nil && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && plan.source.Motion == nil && set.Motion == nil && reflect.DeepEqual(plan.source.Views, set.Views) {
+	if plan := a.motionPlan; plan != nil && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && reflect.DeepEqual(plan.source.Views, set.Views) && reflect.DeepEqual(plan.source.Motion, set.Motion) {
 		set = plan.source
 		a.appearance.palette.Surfaces = set
 	}

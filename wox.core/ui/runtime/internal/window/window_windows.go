@@ -3230,6 +3230,8 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 	size := Size{Width: float32(pixelSize.Width) / scale, Height: float32(pixelSize.Height) / scale}
 	if w.renderer != nil && !w.renderer.spritesDisabled && !w.options.PassThroughTransparent {
 		displayList.compositorSize = size
+		displayList.layerCompositor = true
+		displayList.bitmapLayers = true
 	}
 	if w.options.frameMetrics != nil {
 		displayList.frameID = w.options.frameMetrics.beginFrame(size)

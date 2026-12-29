@@ -36,6 +36,8 @@ type nativeRenderer struct {
 	lastPresentCost              time.Duration
 	spritePlanes                 SpritePlane
 	spritesDisabled              bool
+	layers                       []layerPresentation
+	layerScale                   float32
 }
 
 const (
@@ -259,6 +261,9 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 	if active == 0 && r.spritePlanes == 0 {
 		return r.renderContent(displayList, scale)
 	}
+	if result := r.updateLayers(displayList.layers, scale); result < 0 {
+		return r.spriteFailure(result)
+	}
 	for _, plane := range []SpritePlane{SpriteBehindContent, SpriteAboveContent} {
 		if (active|r.spritePlanes)&plane == 0 {
 			continue
@@ -287,20 +292,22 @@ var errWindowsSpriteFallback = errors.New("moving sprites unavailable")
 // Optional composition failures must not close the launcher. Device loss still
 // goes through normal recovery with a fresh DirectComposition device.
 func (r *nativeRenderer) spriteFailure(result C.int32_t) error {
-	err := hresultError("compose moving sprites", result)
+	err := hresultError("compose animation layers", result)
 	if isRecoverableRendererError(err) {
 		return err
 	}
 	C.wox_renderer_clear_sprites(r.handle)
+	r.layers = nil
 	r.spritePlanes = 0
 	r.spritesDisabled = true
-	util.GetLogger().Warn(context.Background(), "falling back to raster sprites: "+err.Error())
+	util.GetLogger().Warn(context.Background(), "falling back to raster animation: "+err.Error())
 	return errWindowsSpriteFallback
 }
 
 func (r *nativeRenderer) clearSprites() {
 	if r != nil && r.handle != nil && r.spritePlanes != 0 {
 		C.wox_renderer_clear_sprites(r.handle)
+		r.layers = nil
 		r.spritePlanes = 0
 	}
 }
@@ -334,8 +341,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 	}
 	traceNativeCall("renderer frame begin frameId=%d handle=%p commands=%d scale=%.2f damage=%+v", displayList.FrameMetricsID(), r.handle, len(displayList.commands), scale, damage)
 	clear, folded := frameClear(displayList, Size{Width: float32(r.width) / scale, Height: float32(r.height) / scale}, scale)
-	// Partial clears are geometry fills in D2D. Fractional damage edges can
-	// change coverage, so preserve their original two-pass blending.
+	// Keep the original blend order for partial updates.
 	if damage.Width > 0 && damage.Height > 0 {
 		clear, folded = displayList.clearColor, false
 	}
@@ -352,6 +358,12 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 	// The trace flag reads an environment variable, so resolve it once per frame instead of per command.
 	traceEnabled := util.IsDev() && windowsRenderTraceEnabled()
 	damageCulling := damage.Width > 0 && damage.Height > 0
+	if damageCulling {
+		// The native clip rounds out to whole pixels. Include adjacent ink
+		// that can touch those pixels even if it misses the logical rect.
+		pad := 1 / scale
+		damage = Rect{X: damage.X - pad, Y: damage.Y - pad, Width: damage.Width + 2*pad, Height: damage.Height + 2*pad}
+	}
 	compositeDepth := 0
 	displayList.forEachCommand(func(command displayCommand) bool {
 		index++
@@ -367,14 +379,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 			compositeDepth--
 		case displayCommandDrawText, displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandDrawImage:
 			if damageCulling && compositeDepth == 0 && !command.caret && index+1 != displayList.caretCapture {
-				bounds := command.rect
-				if command.kind == displayCommandDrawImage {
-					bounds = rotatedRectBounds(bounds, command.rotation)
-				}
-				if command.transformed {
-					bounds = command.transform.Bounds(bounds)
-				}
-				if !rectsOverlap(bounds, damage) {
+				if !rectsOverlap(command.paintBounds(), damage) {
 					return true
 				}
 			}
@@ -400,6 +405,9 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 		}
 		var commandResult C.int32_t
 		switch command.kind {
+		case displayCommandClearRect:
+			rect := command.rect
+			commandResult = C.wox_renderer_clear_rect(r.handle, C.float(rect.X), C.float(rect.Y), C.float(rect.Width), C.float(rect.Height))
 		case displayCommandFillRoundedRect:
 			commandResult = C.wox_renderer_fill_rounded_rect(
 				r.handle,
@@ -479,6 +487,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 				C.uint32_t(command.image.Height),
 				C.uint32_t(command.image.Width*4),
 				C.uint8_t(command.image.NativeFormat()),
+				C.uint8_t(boolByte(command.image.IsSupersampled())),
 				C.float(command.rect.X),
 				C.float(command.rect.Y),
 				C.float(command.rect.Width),
@@ -564,6 +573,7 @@ func (r *nativeRenderer) endFrame() error {
 }
 
 func (r *nativeRenderer) destroy() {
+	r.layers = nil
 	if r.handle != nil {
 		traceNativeCall("renderer destroy enter handle=%p", r.handle)
 		C.wox_renderer_destroy(r.handle)

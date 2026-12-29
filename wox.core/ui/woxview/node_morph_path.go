@@ -32,6 +32,9 @@ const (
 
 func (PathOp) enumValues() []string { return []string{"M", "L", "Q", "C", "Z"} }
 
+// Match the largest backing grid used by filledPath.
+const morphBoundsScale = 1024
+
 // MorphPathProps interpolates compatible vector outlines using the shared animation clock.
 type MorphPathProps struct {
 	Styled
@@ -42,6 +45,7 @@ type MorphPathProps struct {
 	digest           [32]byte
 	segments         []morphSegment
 	timelineProgress bool
+	inkBounds        image.Rectangle
 }
 
 // MorphPathKeyframe is an outline at a normalized point on the shared timeline.
@@ -174,6 +178,14 @@ func (p *MorphPathProps) prepare() error {
 // prepareSegments precomputes monotone cubic coefficients so frame rendering only evaluates polynomials.
 func (p *MorphPathProps) prepareSegments() {
 	count := len(p.Keyframes)
+	if p.timelineProgress {
+		// Monotone coordinates stay within the keyframe hull. Pad it so
+		// Rectangle.Union also includes poses collapsed to a line or point.
+		p.inkBounds = image.Rectangle{}
+		for _, k := range p.Keyframes {
+			p.inkBounds = p.inkBounds.Union(outlineBounds(k.Path, morphBoundsScale, morphBoundsScale, 1))
+		}
+	}
 	slope := func(i, command, coordinate int) float64 {
 		value := func(j int) float64 { return p.Keyframes[j].Path[command].Values[coordinate] }
 		if count == 2 {
@@ -253,6 +265,11 @@ func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, 
 	paint := style.Color.resolve(b.theme(), b.theme().Text)
 	animated := morph != nil && morph.timelineProgress
 	if b.sampling != nil && b.sampling.layers != nil && (animated || morph == nil && b.sampling.vectorPaths) {
+		if animated && b.sampling.bitmapLayers {
+			return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+				b.recordBitmapMorph(list, rect, paint, morph)
+			}})
+		}
 		// Record normalized outlines at the measured size. Only a morph
 		// consumes progress from the enclosing animation.
 		record := b.sampling.layers.FillPath
@@ -284,19 +301,66 @@ func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, 
 	// longest edge. Keep the sampling bounds on each axis independently.
 	pixelWidth := max(32, int(math.Ceil(float64(min(width, 512)*2))))
 	pixelHeight := max(32, int(math.Ceil(float64(min(height, 512)*2))))
+	grid := image.Pt(pixelWidth, pixelHeight)
+	if animated && b.sampling != nil {
+		// Sampling must still advance hidden timelines, but only a visible
+		// pose needs pixels. Ancestor opacity and transforms are known here.
+		return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, rect ui.Rect) {
+			crop := morph.rasterBounds(grid)
+			if crop.Empty() {
+				return
+			}
+			if crop != (image.Rectangle{Max: grid}) {
+				sx, sy := rect.Width/float32(grid.X), rect.Height/float32(grid.Y)
+				rect.X += float32(crop.Min.X) * sx
+				rect.Y += float32(crop.Min.Y) * sy
+				rect.Width = float32(crop.Dx()) * sx
+				rect.Height = float32(crop.Dy()) * sy
+			}
+			if clip, ok := list.ClipRect(); ok {
+				if max(clip.X, rect.X) >= min(clip.X+clip.Width, rect.X+rect.Width) ||
+					max(clip.Y, rect.Y) >= min(clip.Y+clip.Height, rect.Y+rect.Height) {
+					return
+				}
+			}
+			list.DrawImage(b.pathImage(grid, crop, paint, path, digest, morph, value), rect)
+		}})
+	}
+	resource := b.pathImage(grid, image.Rectangle{Max: grid}, paint, path, digest, morph, value)
+	if resource == nil {
+		return widget.Container{Width: width, Height: height}
+	}
+	return style.wrapOuter(b.theme(), widget.Image{Source: resource, Width: width, Height: height, Fit: widget.ImageFitFill})
+}
+
+// Leave two texels for filtering. Only move the image edges for substantial
+// savings, since the native renderer can snap them to display pixels.
+func (p *MorphPathProps) rasterBounds(grid image.Point) image.Rectangle {
+	b := p.inkBounds
+	sx, sy := float64(grid.X)/morphBoundsScale, float64(grid.Y)/morphBoundsScale
+	full := image.Rectangle{Max: grid}
+	crop := drawingBounds(float64(b.Min.X)*sx-2, float64(b.Min.Y)*sy-2, float64(b.Max.X)*sx+2, float64(b.Max.Y)*sy+2).Intersect(full)
+	if crop.Dx()*crop.Dy()*3 > grid.X*grid.Y*2 {
+		return full
+	}
+	return crop
+}
+
+// Keep immutable output images separate from the rasterizer's scratch space.
+func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Color, path []PathCommand, digest [32]byte, morph *MorphPathProps, value float32) *ui.Image {
 	var keyData [44]byte
 	copy(keyData[:32], digest[:])
 	var key imageCacheKey
 	// A passive timeline can produce a new geometry every frame. Keep just
 	// its latest raster during the shared cache's one-second sweep interval.
-	if animated && b.sampling != nil {
+	if morph != nil && morph.timelineProgress && b.sampling != nil {
 		key.morph = &morph.segments[0]
 	} else {
 		binary.LittleEndian.PutUint32(keyData[32:36], math.Float32bits(value))
 	}
 	keyData[36], keyData[37], keyData[38], keyData[39] = paint.R, paint.G, paint.B, paint.A
-	binary.LittleEndian.PutUint16(keyData[40:42], uint16(pixelWidth))
-	binary.LittleEndian.PutUint16(keyData[42:44], uint16(pixelHeight))
+	binary.LittleEndian.PutUint16(keyData[40:42], uint16(grid.X))
+	binary.LittleEndian.PutUint16(keyData[42:44], uint16(grid.Y))
 	key.digest = sha256.Sum256(keyData[:])
 	cache := &b.view.images
 	entry := cache.entries[key]
@@ -305,37 +369,51 @@ func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, 
 		entry = nil
 	}
 	if entry == nil {
-		bytes := pixelWidth * pixelHeight * 4
+		bytes := crop.Dx() * crop.Dy() * 4
 		if !cache.reserve(bytes) {
-			return widget.Container{Width: width, Height: height}
+			return nil
 		}
-		pixels := image.NewRGBA(image.Rect(0, 0, pixelWidth, pixelHeight))
-		var raster vector.Rasterizer
-		rasterizeOutline(&raster, pixels, pixels.Bounds(), paint, path, morph, value)
-		resource, _ := ui.NewImageFromPackedRGBA(pixels)
+		pixels := image.NewRGBA(image.Rectangle{Max: crop.Size()})
+		var raster *vector.Rasterizer
+		if key.morph != nil {
+			// Sibling paths share one coverage buffer for this paint pass.
+			if b.sampling.raster == nil {
+				b.sampling.raster = new(vector.Rasterizer)
+			}
+			raster = b.sampling.raster
+		} else {
+			raster = new(vector.Rasterizer)
+		}
+		// Translate the full grid into the cropped backing, preserving its scale.
+		dst := image.Rectangle{Max: grid}.Sub(crop.Min)
+		rasterizeOutline(raster, pixels, dst, paint, path, morph, value)
+		pack := ui.NewImageFromPackedRGBA
+		if b.sampling != nil {
+			pack = ui.NewSupersampledRGBA
+		}
+		resource, _ := pack(pixels)
 		entry = &imageCacheEntry{image: resource, bytes: bytes, used: true, progress: value}
 		cache.entries[key] = entry
 	}
 	if !cache.markUsed(entry) {
-		return widget.Container{Width: width, Height: height}
+		return nil
 	}
-	resource := entry.image
-	return style.wrapOuter(b.theme(), widget.Image{Source: resource, Width: width, Height: height, Fit: widget.ImageFitFill})
+	return entry.image
 }
 
 // Rasterize one normalized outline into its destination. A static stack can
 // share both the scratch buffer and the destination across several paths.
 func rasterizeOutline(raster *vector.Rasterizer, pixels *image.RGBA, dst image.Rectangle, paint ui.Color, path []PathCommand, morph *MorphPathProps, value float32) {
 	size := dst.Size()
-	region := image.Rectangle{Max: size}
+	region := dst.Intersect(pixels.Bounds()).Sub(dst.Min)
 	if morph == nil && size.X*size.Y > 4096 {
 		// Stretched stacks can have hundreds of tiny details sharing the same
 		// large view box. Keep the original coordinate grid but scan only the
 		// control hull of this path, plus one pixel for raster rounding.
 		region = outlineBounds(path, float64(size.X), float64(size.Y), 1).Intersect(region)
-		if region.Empty() {
-			return
-		}
+	}
+	if region.Empty() {
+		return
 	}
 	traceOutline(raster, region, float64(size.X), float64(size.Y), path, morph, value)
 	raster.Draw(pixels, region.Add(dst.Min), image.NewUniform(color.NRGBA{R: paint.R, G: paint.G, B: paint.B, A: paint.A}), image.Point{})

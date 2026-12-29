@@ -416,7 +416,14 @@ func (s drawingPlan) render() *ui.Image {
 	if s.size != s.block {
 		pixels = repeatedPixels(pixels, image.Rectangle{Max: s.block}, nil)
 	}
-	img, _ := ui.NewImageFromPackedRGBA(pixels)
+	// Display-density drawings already include antialiasing. Avoid a second
+	// expensive cubic pass on WARP while preserving filtering for tiles and
+	// illustrations whose complexity forced a lower source density.
+	pack := ui.NewImageFromPackedRGBA
+	if !s.props.Repeat && s.density >= 1 {
+		pack = ui.NewSupersampledRGBA
+	}
+	img, _ := pack(pixels)
 	return img
 }
 

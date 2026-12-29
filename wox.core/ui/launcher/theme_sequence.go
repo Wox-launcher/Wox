@@ -71,8 +71,33 @@ type motionSequence struct {
 	wake             map[common.ThemeRegion]time.Time
 }
 
+// prepareMotionClips parses immutable clip decorations once per installed theme plan.
+func prepareMotionClips(spec *common.ThemeMotion) map[string]motionClipDocuments {
+	if spec == nil || len(spec.Clips) == 0 {
+		return nil
+	}
+	prepared := make(map[string]motionClipDocuments, len(spec.Clips))
+	for name, clip := range spec.Clips {
+		if clip.Path != nil && clip.Path.Size == 0 {
+			continue
+		}
+		var docs motionClipDocuments
+		docs.head, _ = woxview.ParseDecoration(clip.View)
+		if p := clip.Path; p != nil {
+			if len(p.Body) > 0 {
+				docs.body, _ = woxview.ParseDecoration(p.Body)
+			}
+			if len(p.Tail) > 0 {
+				docs.tail, _ = woxview.ParseDecoration(p.Tail)
+			}
+		}
+		prepared[name] = docs
+	}
+	return prepared
+}
+
 // Each presentation, including a settings preview, owns an independent clock.
-func (m *themeMotion) mountSequence() {
+func (m *themeMotion) mountSequence(prepared map[string]motionClipDocuments) {
 	spec := m.source.Motion
 	if spec == nil && !m.reduced {
 		for _, l := range m.layers {
@@ -94,13 +119,17 @@ func (m *themeMotion) mountSequence() {
 			continue
 		}
 		d := &motionDrawing{clip: clip}
-		d.head, _ = woxview.ParseDecoration(clip.View)
-		if p := clip.Path; p != nil {
-			if len(p.Body) > 0 {
-				d.body, _ = woxview.ParseDecoration(p.Body)
-			}
-			if len(p.Tail) > 0 {
-				d.tail, _ = woxview.ParseDecoration(p.Tail)
+		if docs, ok := prepared[name]; ok {
+			d.head, d.body, d.tail = docs.head, docs.body, docs.tail
+		} else {
+			d.head, _ = woxview.ParseDecoration(clip.View)
+			if p := clip.Path; p != nil {
+				if len(p.Body) > 0 {
+					d.body, _ = woxview.ParseDecoration(p.Body)
+				}
+				if len(p.Tail) > 0 {
+					d.tail, _ = woxview.ParseDecoration(p.Tail)
+				}
 			}
 		}
 		if clip.Layer == common.MotionOuter {

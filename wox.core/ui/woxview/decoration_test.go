@@ -136,8 +136,8 @@ func TestDecorationPathStack(t *testing.T) {
 	}
 	first := draw(60, 0)
 	entry := p.view.images.entries[imageCacheKey{stack: d.tree.Root.Children[0]}]
-	if entry == nil {
-		t.Fatal("missing combined raster")
+	if entry == nil || !entry.image.IsSupersampled() {
+		t.Fatal("missing supersampled combined raster")
 	}
 	draw(60, 50*time.Millisecond)
 	if p.view.images.entries[imageCacheKey{stack: d.tree.Root.Children[0]}] != entry {
@@ -229,6 +229,11 @@ func TestDecorationPathFallback(t *testing.T) {
 		p := NewDecorationPainter(nil, nil)
 		list := &ui.DisplayList{}
 		p.Paint(d, BuildProps{}, list, ui.Rect{Width: 90, Height: 40}, 0, time.Second/60, 1)
+		for _, entry := range p.view.images.entries {
+			if !entry.image.IsSupersampled() {
+				t.Fatal("unbatched path lost its sampling hint")
+			}
+		}
 		p.Close()
 		if list.ImageDrawCount() != 3 {
 			t.Fatalf("grouped incompatible paths with %s", style)

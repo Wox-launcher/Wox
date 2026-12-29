@@ -8,7 +8,7 @@
 
 // A surface can be shared by all visuals sampling the same atlas. BeginDraw
 // may place it at a non-zero origin in a larger composition texture.
-static HRESULT upload_surface(IDCompositionDevice *device, UINT width, UINT height, const uint8_t *rgba, IDCompositionSurface **out) {
+HRESULT wox_upload_surface(IDCompositionDevice *device, UINT width, UINT height, const uint8_t *rgba, IDCompositionSurface **out) {
   IDCompositionSurface *surface = nullptr;
   HRESULT hr = device->CreateSurface(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_ALPHA_MODE_PREMULTIPLIED, &surface);
   if (FAILED(hr)) return hr;
@@ -119,7 +119,7 @@ HRESULT WoxSpritePlane::update(IDCompositionDevice *device, IDCompositionVisual 
     const uint8_t fill[] = {static_cast<uint8_t>(s.red * s.alpha / 255), static_cast<uint8_t>(s.green * s.alpha / 255),
                             static_cast<uint8_t>(s.blue * s.alpha / 255), s.alpha};
     IDCompositionSurface *solid = nullptr;
-    hr = upload_surface(device, 1, 1, fill, &solid);
+    hr = wox_upload_surface(device, 1, 1, fill, &solid);
     if (FAILED(hr)) return hr;
     hr = base->SetContent(solid);
     solid->Release();
@@ -129,7 +129,7 @@ HRESULT WoxSpritePlane::update(IDCompositionDevice *device, IDCompositionVisual 
   const bool changed = s.image_id != image_id;
   if (changed) {
     IDCompositionSurface *next = nullptr;
-    hr = upload_surface(device, s.width, s.height, pixels, &next);
+    hr = wox_upload_surface(device, s.width, s.height, pixels, &next);
     if (FAILED(hr)) return hr;
     if (atlas) atlas->Release();
     atlas = next;

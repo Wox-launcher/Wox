@@ -40,12 +40,15 @@ consumers.
 
 `DisplayList.TrackAnimationDamage` opts a complete frame into comparison
 with the last submission. The caller still supplies the ordinary damage
-rectangle. Only the macOS retaining renderer currently refines it. Other
-backends keep their existing damage handling.
+rectangle. macOS can retain multiple regions. Windows compares complete
+animation frames and merges the old and new ink into one clip. If that
+union exceeds 65% of the window, Windows keeps the full repaint. The
+two-buffer swap chain also repairs the preceding frame's damage.
+Linux only refines frames marked with `TrackDrawingDamage`.
 
 A tracked window retains one submitted list of up to 4,096 commands.
 Both footprints of a changed draw are expanded by two physical pixels,
-then overlapping regions are merged in logical space. The native renderer
+then overlapping regions are merged in logical space. The macOS renderer
 adds changes missed by the acquired IOSurface before aligning the clip to
 physical pixels. Only leaf draws outside the resulting clip can be skipped.
 An uninitialized surface or missing history requires a full repaint.
@@ -75,6 +78,20 @@ targets use the window command encoder and return premultiplied RGBA without
 presenting a window. macOS uses a bitmap context, Windows a WARP target and
 Linux a private GTK GL area on the running GTK thread. Desktop materials and
 embedded native surfaces require a live window.
+
+## Independent animation on Windows
+
+Windows accepts bitmap-backed `LayerScene` trees on composited windows.
+The renderer retains the unchanged prefix of the scene list across host
+frames. Changing display scale rebuilds physical bounds, clips and pivots.
+Each scene uses one playback origin so an upload or resize preserves phase.
+The renderer counts uploaded RGBA surfaces in its resident byte estimate.
+
+Background scenes sit below the swap chain. If an opaque surface covered
+earlier content, `displayCommandClearRect` clears the same area of that
+chain before later controls draw. Foreground artwork can use a reserved
+gap. Hide, fallback and device teardown release the native trees. A failed
+composition retries the frame through the ordinary renderer.
 
 ## Moving sprite planes
 
@@ -120,7 +137,7 @@ session. The Linux offscreen test also runs with Mesa under Xvfb.
 
 ```powershell
 $env:WOX_WINDOW_NATIVE_TEST = "1"
-go test -tags sqlite_fts5 ./ui/runtime/internal/window -run 'TestWindowsMovingSpriteLifecycle' -count=1 -v
+go test -tags sqlite_fts5 ./ui/runtime/internal/window -run 'TestWindows(LayerScene|MovingSprite)Lifecycle' -count=1 -v
 ```
 
 ```sh

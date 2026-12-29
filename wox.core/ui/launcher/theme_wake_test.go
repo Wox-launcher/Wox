@@ -1,11 +1,15 @@
 package launcher
 
 import (
+	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"wox/common"
+	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
 )
 
@@ -208,15 +212,18 @@ func TestThemeBatchedArtworkLifetime(t *testing.T) {
 
 // Measure playback setup without including installation, native rendering or animation.
 func BenchmarkThemeWarmShow(b *testing.B) {
-	for _, name := range []string{"moonwake", "rain"} {
+	for _, name := range []string{"moonwake", "rain", "motion-clips"} {
 		b.Run(name, func(b *testing.B) {
 			a := &App{}
-			if name == "moonwake" {
+			switch name {
+			case "moonwake":
 				a.appearance.palette.Surfaces = moonwakePalette(b).Surfaces
-			} else {
+			case "rain":
 				rain := rainMotion(b, false)
 				a.appearance.palette.Surfaces = rain.source
 				rain.stop()
+			case "motion-clips":
+				a.appearance.palette.Surfaces = syntheticMotionClipsSet(b)
 			}
 			a.resetThemeMotion(false)
 			a.visible = true
@@ -226,5 +233,82 @@ func BenchmarkThemeWarmShow(b *testing.B) {
 			}
 			a.motion.stop()
 		})
+	}
+}
+
+func syntheticMotionClipsSet(tb testing.TB) *component.ThemeSurfaceSet {
+	tb.Helper()
+	var items []string
+	for i := 0; i < 64; i++ {
+		items = append(items, fmt.Sprintf(`{"kind":"path","fill":"#123456","path":[{"op":"M","values":[0,0]},{"op":"Q","values":[12,6,24,%d]},{"op":"Z","values":[]}]}`, i%16+1))
+	}
+	clipView := json.RawMessage(`{"version":1,"root":{"type":"drawing","props":{"width":32,"height":32,"items":[` + strings.Join(items, ",") + `]}}}`)
+	bodyView := json.RawMessage(`{"version":1,"root":{"type":"drawing","props":{"width":20,"height":20,"items":[` + strings.Join(items[:16], ",") + `]}}}`)
+	tailView := json.RawMessage(`{"version":1,"root":{"type":"drawing","props":{"width":16,"height":16,"items":[` + strings.Join(items[:8], ",") + `]}}}`)
+	motion := &common.ThemeMotion{
+		Clips: map[string]common.MotionClip{
+			"pulse": {
+				Region:     common.ThemeRegionApp,
+				Layer:      common.MotionBelow,
+				DurationMs: 600,
+				View:       clipView,
+			},
+			"runner": {
+				Region:     common.ThemeRegionResultItemActive,
+				Layer:      common.MotionBelow,
+				DurationMs: 2400,
+				View:       clipView,
+				Path: &common.MotionPath{
+					Kind:     common.MotionHelix,
+					Turns:    2,
+					Segments: 3,
+					Size:     18,
+					Body:     bodyView,
+					Tail:     tailView,
+				},
+			},
+		},
+		Rules: []common.MotionRule{
+			{On: common.MotionShow, Run: common.MotionStep{Play: "pulse"}},
+			{On: common.MotionSelect, Run: common.MotionStep{Play: "runner"}},
+		},
+	}
+	if err := motion.Validate(); err != nil {
+		tb.Fatal(err)
+	}
+	appView := json.RawMessage(`{"version":1,"root":{"type":"view","props":{"style":{"width":8,"height":8,"backgroundColor":"#101010"}}}}`)
+	defs := common.ThemeSurfaces{
+		"App":              {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{View: appView}}},
+		"ResultItemActive": {WoxView: &common.ThemeViewLayers{}},
+	}
+	set := component.LoadThemeSurfaces(defs, nil, motion)
+	set.Motion = motion
+	return set
+}
+
+// Motion clip decorations are immutable and must be shared across mounts
+// while keeping per-mount rule playback and curve caches isolated.
+func TestThemeMotionPlanReusesMotionClips(t *testing.T) {
+	set := syntheticMotionClipsSet(t)
+	plan := prepareThemeMotion(set)
+	first := plan.mount(true, false, nil)
+	defer first.stop()
+	second := plan.mount(true, false, nil)
+	defer second.stop()
+
+	for _, name := range []string{"pulse", "runner"} {
+		d1 := first.sequence.drawings[name]
+		d2 := second.sequence.drawings[name]
+		if d1 == nil || d2 == nil || d1 == d2 {
+			t.Fatalf("clip %q missing or aliased drawing struct across mounts", name)
+		}
+		if d1.head == nil || d1.head != d2.head {
+			t.Fatalf("clip %q did not reuse parsed head decoration", name)
+		}
+		if name == "runner" {
+			if d1.body == nil || d1.body != d2.body || d1.tail == nil || d1.tail != d2.tail {
+				t.Fatalf("clip %q did not reuse parsed body/tail decorations", name)
+			}
+		}
 	}
 }

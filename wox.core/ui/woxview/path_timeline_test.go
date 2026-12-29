@@ -69,6 +69,79 @@ func TestPathTimelineParity(t *testing.T) {
 	}
 }
 
+// Ancestor visibility can change without restarting the path's clock.
+func TestDecorationMorphVisibility(t *testing.T) {
+	wire := meterDocument()
+	shape, err := ParseDecoration([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := strings.TrimSuffix(strings.TrimPrefix(wire, `{"version":1,"root":`), "}")
+	hidden, err := ParseDecoration([]byte(`{"version":1,"root":{"type":"stack","props":{"style":{"opacity":0}},"children":[` + child + `]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := &widget.ImageBudget{Limit: 200 * 200 * 4}
+	p := NewDecorationPainter(nil, budget)
+	defer p.Close()
+	list := &ui.DisplayList{RasterScale: 1.5}
+	draw := func(d *Decoration) {
+		t.Helper()
+		if p.Paint(d, BuildProps{DisplayScale: 1.5}, list, ui.Rect{Width: 100, Height: 100}, 200*time.Millisecond, time.Second/60, 1) <= 0 {
+			t.Fatal("timeline stopped")
+		}
+	}
+	draw(hidden)
+	list.PushClipRect(ui.Rect{X: 120, Width: 100, Height: 100})
+	draw(shape)
+	if budget.Used() != 0 || list.ImageDrawCount() != 0 {
+		t.Fatal("hidden or clipped path consumed a raster")
+	}
+	list.PushTransform(ui.TranslationTransform(120, 0))
+	draw(shape)
+	list.PopTransform()
+	list.PopClipRect()
+	if budget.Used() != budget.Limit || list.ImageDrawCount() != 1 {
+		t.Fatal("path translated into the clip was culled")
+	}
+}
+
+// A narrow indicator expands from a line. Its backing must include the
+// collapsed key and map back to the same authored positions on every frame.
+func TestDecorationMorphCrop(t *testing.T) {
+	const start = `[{"op":"M","values":[0.2,0.25]},{"op":"L","values":[0.2,0.25]},{"op":"L","values":[0.2,0.75]},{"op":"L","values":[0.2,0.75]},{"op":"Z"}]`
+	const end = `[{"op":"M","values":[0.4,0.25]},{"op":"L","values":[0.6,0.25]},{"op":"L","values":[0.6,0.75]},{"op":"L","values":[0.4,0.75]},{"op":"Z"}]`
+	d, err := ParseDecoration([]byte(strings.NewReplacer(morphFrom, start, morphTo, end).Replace(meterDocument())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget := &widget.ImageBudget{Limit: 200 * 200 * 4 / 3}
+	p := NewDecorationPainter(nil, budget)
+	defer p.Close()
+	for _, tc := range []struct{ ms, left, right int }{{100, 25, 30}, {200, 30, 40}, {400, 40, 60}, {900, 25, 30}} {
+		list := &ui.DisplayList{RasterScale: 1}
+		p.Paint(d, BuildProps{DisplayScale: 1}, list, ui.Rect{Width: 100, Height: 100}, time.Duration(tc.ms)*time.Millisecond, time.Second/60, 1)
+		if list.ImageDrawCount() != 1 || budget.Used() == 0 || len(p.view.images.entries) != 1 {
+			t.Fatalf("at %dms expected a single cropped raster, used %d bytes", tc.ms, budget.Used())
+		}
+		renderer, err := ui.NewSoftwareRenderer(100, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := renderer.Render(list); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range []int{tc.left - 2, tc.left + 2, tc.right - 2, tc.right + 2} {
+			for _, y := range []int{23, 27, 73, 77} {
+				pixel := renderer.RGBA().RGBAAt(x, y)
+				if (pixel.R > 200) != (x >= tc.left && x < tc.right && y >= 25 && y < 75) {
+					t.Fatalf("at %dms (%d,%d) unexpected pixel %v", tc.ms, x, y, pixel)
+				}
+			}
+		}
+	}
+}
+
 // Static paths need no duplicate keyframes or animation deadline.
 func TestStaticPathAndSchema(t *testing.T) {
 	wire := `{"version":1,"root":{"type":"path","props":{"path":` + morphTo + `,"style":{"width":100,"height":100,"color":"#ff0000"}}}}`

@@ -83,7 +83,7 @@ func (d *DisplayList) SupportsSpritePlane(bounds Rect) bool {
 }
 
 // Only layer compositors can retain a frozen batch with group opacity.
-func (d *DisplayList) SupportsStationarySprites() bool { return d.layerCompositor }
+func (d *DisplayList) SupportsStationarySprites() bool { return d.layerCompositor && !d.bitmapLayers }
 
 // Validate before removing the base. Native transforms divide by the source
 // dimensions and a malformed placement would invalidate the entire plane.
@@ -126,7 +126,7 @@ func (d *DisplayList) DrawMovingSprites(bounds Rect, atlas *Image, sprites []Atl
 
 // Fade the translated group as a unit so overlapping sprites do not darken.
 func (d *DisplayList) DrawMovingSpritesWithOpacity(bounds Rect, atlas *Image, sprites []AtlasSprite, motion SpriteTranslation, opacity float32) bool {
-	return motion.Duration > 0 && !motion.SampledAt.IsZero() && (opacity == 1 || d.layerCompositor && opacity > 0 && opacity < 1) &&
+	return motion.Duration > 0 && !motion.SampledAt.IsZero() && (opacity == 1 || d.SupportsStationarySprites() && opacity > 0 && opacity < 1) &&
 		d.drawSprites(bounds, atlas, sprites, motion, opacity)
 }
 

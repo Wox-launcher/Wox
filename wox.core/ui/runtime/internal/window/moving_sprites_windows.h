@@ -5,7 +5,8 @@
 #include <dcomp.h>
 #include <vector>
 
-HRESULT wox_set_visual_clip(IDCompositionVisual *visual, IDCompositionRectangleClip *clip, UINT width, UINT height, float radius, float inset = 0);
+HRESULT wox_upload_surface(IDCompositionDevice *device, UINT width, UINT height, const uint8_t *rgba, IDCompositionSurface **out);
+HRESULT wox_set_visual_clip(IDCompositionVisual *visual, IDCompositionRectangleClip *clip, float width, float height, float radius, float inset = 0);
 
 // A fixed clip contains a stationary fill and a translating group. Every
 // child samples a region of the same immutable DirectComposition surface.

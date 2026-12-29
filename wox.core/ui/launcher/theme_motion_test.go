@@ -976,3 +976,41 @@ func TestThemeMotionStandaloneReuse(t *testing.T) {
 		t.Fatal("drawing edit reused a stale plan")
 	}
 }
+
+// Identical asset-free v3 themes with Motion.Clips must also reuse the active
+// motionPlan, while edits to a clip or rule must recompile it.
+func TestThemeMotionStandaloneReuseWithMotion(t *testing.T) {
+	load := func(fill string, durationMs int64) *component.ThemeSurfaceSet {
+		doc := json.RawMessage(`{"version":1,"root":{"type":"drawing","props":{"width":4,"height":4,"items":[{"kind":"rects","rects":[1,1,2,2],"fill":"` + fill + `"}]}}}`)
+		motion := &common.ThemeMotion{
+			Clips: map[string]common.MotionClip{
+				"pulse": {Region: common.ThemeRegionApp, Layer: common.MotionBelow, DurationMs: durationMs, View: doc},
+			},
+			Rules: []common.MotionRule{
+				{On: common.MotionShow, Run: common.MotionStep{Play: "pulse"}},
+			},
+		}
+		if err := motion.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		set := loadThemeSurfaces(common.ThemeSurfaces{"App": {WoxView: &common.ThemeViewLayers{Background: &common.ThemeViewLayer{View: doc}}}}, nil)
+		set.Motion = motion
+		return set
+	}
+	set := load("#898989", 300)
+	other := load("#898989", 300)
+	a := &App{}
+	a.appearance.palette.Surfaces = set
+	a.resetThemeMotion(false)
+	plan := a.motionPlan
+	a.appearance.palette.Surfaces = other
+	a.resetThemeMotion(false)
+	if plan == nil || a.motionPlan != plan || a.appearance.palette.Surfaces != set {
+		t.Fatal("identical standalone v3 motion refresh recompiled the plan")
+	}
+	a.appearance.palette.Surfaces = load("#898989", 450)
+	a.resetThemeMotion(false)
+	if a.motionPlan == plan {
+		t.Fatal("motion edit reused a stale plan")
+	}
+}

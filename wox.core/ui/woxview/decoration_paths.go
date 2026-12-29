@@ -165,7 +165,7 @@ func (b *builder) pathStack(children []*Node, size ui.Size) (widget.StackChild, 
 		path := children[i].Props.(*PathProps)
 		rasterizeOutline(&raster, dst, r.Sub(layout.origin), path.Style.Color.resolve(theme, theme.Text), path.Path, nil, 0)
 	}
-	resource, _ := ui.NewImageFromPackedRGBA(dst)
+	resource, _ := ui.NewSupersampledRGBA(dst)
 	cache.entries[key] = &imageCacheEntry{image: resource, bytes: 4 * pixels, used: true, stack: &layout}
 	return layout.child(resource), true
 }
