@@ -17,8 +17,7 @@ import (
 // It never enters the host's focus, pointer or accessibility tree.
 type Decoration struct {
 	tree *Tree
-	// Sprite frames, particle fields and interpolated outlines change the
-	// underlying paint commands, beyond the transform and opacity channels.
+	// Sprite frames and particle fields still need a fresh widget tree.
 	dynamicContent  bool
 	samplesBackdrop bool
 	tile            bool
@@ -63,7 +62,6 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
 		case *MorphPathProps:
-			d.dynamicContent = d.dynamicContent || props.timelineProgress
 			// More than two outlines use monotone cubic interpolation.
 			unsupported = unsupported || props.timelineProgress && len(props.Keyframes) != 2
 		}
@@ -158,11 +156,70 @@ type DecorationPainter struct {
 // A layout only owns geometry and clock inputs. Its images stay charged to
 // the painter's shared raster cache and must not outlive that cache's sweep.
 type decorationLayout struct {
-	size   ui.Size
-	scale  float32
-	theme  component.ControlTheme
-	sample frameSample
-	scene  widget.StatelessScene
+	size    ui.Size
+	scale   float32
+	theme   component.ControlTheme
+	sample  frameSample
+	scene   widget.StatelessScene
+	targets map[string]sceneTarget
+}
+
+// The layout binds callbacks to targets, never to the caller's mutable
+// pose map. A routed subtree has an independent elapsed time and deadline.
+type sceneTarget struct {
+	clock    *frameSample
+	animated bool
+}
+
+// Allocate clock slots only when installing a new set of animation targets.
+func newDecorationLayout(size ui.Size, props BuildProps, animations map[string]NodeAnimation) *decorationLayout {
+	l := &decorationLayout{size: size, scale: props.DisplayScale, theme: props.Theme}
+	if len(animations) == 0 {
+		return l
+	}
+	l.targets = make(map[string]sceneTarget, len(animations))
+	for key, a := range animations {
+		target := sceneTarget{animated: a.Timeline != nil}
+		if a.Clock != nil {
+			target.clock = new(frameSample)
+		}
+		l.targets[key] = target
+	}
+	return l
+}
+
+// A change of target can also split a batch of static sibling paths.
+func (l *decorationLayout) matchesTargets(animations map[string]NodeAnimation) bool {
+	if len(l.targets) != len(animations) {
+		return false
+	}
+	for key, a := range animations {
+		target, ok := l.targets[key]
+		if !ok || (target.clock != nil) != (a.Clock != nil) || target.animated != (a.Timeline != nil) {
+			return false
+		}
+	}
+	return true
+}
+
+// StatelessScene updates every pose before painting, including descendants
+// of hidden groups. The path painter reads the same sample as its transform.
+func (b *builder) animateDecoration(node *Node, t *Timeline, style Style, child widget.Widget) widget.Widget {
+	sample, theme := b.sampling, b.theme()
+	var progress float32
+	if morph, ok := node.Props.(*MorphPathProps); ok {
+		progress = morph.Progress
+	}
+	return sample.layout.scene.Animate(child, style.origin(), func() (ui.AffineTransform, float32) {
+		current := style
+		if t != nil {
+			current, b.morphProgress = t.interpolate(style, progress, int(sample.timeline(t)/time.Millisecond))
+		}
+		if pose := sample.animations[node.Key]; pose.Timeline != nil {
+			current = pose.apply(current, theme)
+		}
+		return current.inCanvas(b.props).boxTransform(theme), unit(current.Opacity)
+	})
 }
 
 func NewDecorationPainter(assets map[string]*ui.Image, budget *widget.ImageBudget) *DecorationPainter {
@@ -205,7 +262,7 @@ type frameSample struct {
 	tile                    bool
 	vectorPaths             bool
 	bitmapLayers            bool
-	scene                   *widget.StatelessScene
+	layout                  *decorationLayout
 	assets                  map[string]*ui.Image
 	elapsed, next, interval time.Duration
 }
@@ -351,8 +408,7 @@ func (p *DecorationPainter) Paint(d *Decoration, props BuildProps, list *ui.Disp
 	return p.PaintWithAnimations(d, props, list, bounds, elapsed, interval, opacity, nil)
 }
 
-// PaintWithAnimations keeps mutable playback out of the immutable tree. Layout
-// can be retained again as soon as the last temporary transform finishes.
+// PaintWithAnimations keeps mutable playback out of the immutable tree.
 func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed, interval time.Duration, opacity float32, animations map[string]NodeAnimation) time.Duration {
 	if p.backdrops[d].scene != nil {
 		p.ReleaseBackdrop(d)
@@ -372,26 +428,44 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 	}
 	props.Width, props.Height = bounds.Width, bounds.Height
 	p.view.tree = d.tree
-	if !d.dynamicContent && len(animations) == 0 {
+	if d.dynamicContent {
+		b := builder{view: p.view, props: props, sampling: &sample}
+		root := b.node(d.tree.Root, "drawing")
+		widget.PaintStateless(nil, root, list, bounds)
+	} else {
 		size := ui.Size{Width: bounds.Width, Height: bounds.Height}
 		layout := p.layouts[d]
-		if layout == nil || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme {
-			layout = &decorationLayout{size: size, scale: props.DisplayScale, theme: props.Theme}
-			layout.sample = frameSample{scene: &layout.scene, assets: p.assets}
+		rebuild := layout == nil || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme || !layout.matchesTargets(animations)
+		if rebuild {
+			layout = newDecorationLayout(size, props, animations)
+		}
+		// Refresh inputs in place so retained descendants see the current
+		// clock even when a host replaces its pose map between frames.
+		sample.layout = layout
+		layout.sample = sample
+		for key, target := range layout.targets {
+			if target.clock != nil {
+				*target.clock = sample
+				target.clock.elapsed = animations[key].Clock.Elapsed
+			}
+		}
+		if rebuild {
 			b := builder{view: p.view, props: props, sampling: &layout.sample}
 			layout.scene.Layout(b.node(d.tree.Root, "drawing"), size)
 			p.layouts[d] = layout
 		}
-		layout.sample.elapsed, layout.sample.interval, layout.sample.next = elapsed, interval, 0
 		layout.scene.Paint(list, ui.Point{X: bounds.X, Y: bounds.Y})
-		if layout.sample.next > 0 {
-			list.TrackAnimationDamage()
+		// Publish independent deadlines, then drop the caller's pose map
+		// and raster scratch rather than retaining them until the next sweep.
+		for key, target := range layout.targets {
+			if target.clock != nil {
+				animations[key].Clock.Next = target.clock.next
+				*target.clock = frameSample{}
+			}
 		}
-		return layout.sample.next
+		sample.next = layout.sample.next
+		layout.sample = frameSample{}
 	}
-	b := builder{view: p.view, props: props, sampling: &sample}
-	root := b.node(d.tree.Root, "drawing")
-	widget.PaintStateless(nil, root, list, bounds)
 	if sample.next > 0 || len(animations) > 0 {
 		list.TrackAnimationDamage()
 	}

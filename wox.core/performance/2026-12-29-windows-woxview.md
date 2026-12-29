@@ -3,7 +3,9 @@
 **Decision** — Run eligible artwork in DirectComposition. For host painting,
 change WARP sampling for supersampled decoration paths and reuse the
 Windows two-buffer damage history for small animations. Keep full repaints
-for widely separated motion. Keep the existing theme image budget.
+for widely separated motion. [Reuse host layouts](#routed-morphs-and-windows-clip-restoration)
+while poses and subtree clocks change and skip unused native clips.
+Keep the existing theme image budget.
 
 ## Moonwake header
 
@@ -251,3 +253,99 @@ including clear samples stayed between 135.0 and 138.3 MiB from cycle
 Type one character, wait a second and hide. After 36 seconds the
 samples were 80.4 vs 70.0 MiB. This isolated run does not establish
 an upper bound with a full plugin set, longer sessions or different DPI.
+
+## Routed morphs and Windows clip restoration
+
+**Decision** — A changing outline needs new pixels, but its layout box
+stays fixed. Retain the host layout for morphs and transient poses.
+Update transform, opacity, path progress and independent clock deadlines
+before paint. Rebuild when the set of targets or clock bindings changes.
+Keep the existing size, DPI, appearance and one-second sweep boundaries.
+Clear frame inputs and vector scratch after painting. Sprite and particle
+trees keep their immediate builders.
+
+On Windows, skip a clip immediately superseded by another clip, a group
+boundary or the end of the frame. Direct2D otherwise creates a masked
+layer initialized from the backdrop even when no ink uses it. During a
+20-cycle probe, 1,751 of 2,619 main-window polygon clips met that test.
+The [WARP pixel test](../ui/runtime/internal/window/transform_windows_test.go)
+forces every clip to install in a reference pass and compares opacity and
+fade groups at 100%, 125%, 150%, 250% and back to 100%.
+
+**Setup** — Repeat the [typing workload](#repeated-typing-and-clearing)
+on WIN-155H-01 with `db5844437` as baseline. This already includes the
+earlier changes on this page. Use the same optimized automation build,
+theme, scale, isolated directories, sampling points and channel counters.
+The exploratory builds also counted clip types. Use fresh Wox processes
+and keep each alive through warm-up, input and hide. Exclude compilation
+and profilers from the timed windows. Attribute CPU to Wox using process
+times. No child was present at the pre-input or pre-hide checks. The
+earlier blocking-call limitation still applies to Go CPU profiles.
+No new CPU profile or ETW stack sample was used for these comparisons.
+
+**Twenty-cycle pilots** — Exclude four warm-up cycles, leaving 112 input
+requests over about 20 seconds. Private working set and cumulative Go
+allocation traffic use MiB. The exterior column measures mean time in
+the top window's frame callback before native encoding.
+
+| Build | PID | Wox CPU | PWS median / peak | Go allocated | GC cycles | Exterior µs/frame | Input P95 (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 13460 | 252.2% | 138.2 / 143.1 | 1,035 | 87 | 787 | 22.1 |
+| Skip unused clips | 16068 | 236.4% | 131.0 / 134.0 | 1,036 | 85 | 715 | 11.2 |
+| Also retain layouts | 2840 | 242.5% | 131.1 / 135.0 | 629 | 53 | 280 | 25.1 |
+| Also change 1:1 sampling | 2072 | 234.2% | 132.9 / 135.5 | 618 | 51 | 454 | 39.5 |
+
+The retained layout cut allocation traffic by 39% with similar main and
+exterior frame counts. Response times varied. A separate nearest-neighbor
+experiment on pixel-aligned WARP images gave inconsistent results and
+one 61 ms input request. Leave the image filters unchanged in this round.
+
+**Forty-cycle comparison** — Run the final build first, then the baseline
+with identical counters. The table covers cycles 5–40. CPU shows aggregate,
+median and maximum cycle values as percentages of one logical core.
+The first interval begins at the first timed key sample. Subsequent intervals
+connect consecutive clear samples. Input times cover 252 requests per arm.
+
+| Build | PID | Seconds | CPU | PWS median / peak (MiB) | Go allocated (MiB) | GC cycles | Input P95 / max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Optimized | 18196 | 45.06 | 209 / 216 / 254 | 131.7 / 136.2 | 1,031 | 88 | 5.3 / 15.6 |
+| Baseline | 1256 | 45.28 | 259 / 258 / 371 | 139.7 / 146.5 | 2,124 | 177 | 39.8 / 56.5 |
+
+The baseline submitted 3,523 main-window frames versus 2,429 optimized.
+Its frame rate changed near cycle 17 for an undetermined reason. The
+full difference in CPU or latency cannot be attributed to this patch.
+As a sensitivity check, cycles 5–16 had 783 vs 804 main frames and
+698 vs 688 exterior frames. Over those 84 requests per build, baseline
+to optimized, allocation traffic fell from 618.5 to 346.9 MiB, GC cycles
+from 52 to 30 and mean exterior callback time from 971 to 404 µs.
+CPU was 216% vs 199%, median PWS 135.2 vs 129.7 MiB and input P95
+11.9 vs 6.2 ms. The separate 20-cycle pair had 2,034 vs 2,014 main
+frames and a higher optimized input P95. Allocation and exterior work
+are the most repeatable improvements.
+
+Median active private commit was 209.0 vs 205.4 MiB, Go retained
+memory 63.5 vs 62.9 MiB and heap allocation 36.1 vs 37.2 MiB. At
+45 seconds hidden, PWS was **higher** in the optimized run, 70.0
+vs 72.7 MiB, with Go retained at 47.7 vs 50.7 MiB. Both processes
+used 0.31% CPU in the final five seconds (median 0%, maximum 1.56%
+over one-second intervals). No hidden saving is established. The
+launcher closes the old painter on hide. The existing warm artwork
+transfer excludes layouts and clocks.
+
+**Controlled check** — Hold a meter's outline while moving its parent.
+From `wox.core` run the two paths in the same binary.
+
+```powershell
+go test -tags 'sqlite_fts5,wox_automation' ./ui/woxview -run '^$' -bench '^BenchmarkDecorationRoutedMorph$' -benchmem -benchtime=400ms -count=3
+```
+
+Immediate layout took 7.15–7.89 µs, 6,901 bytes and 34 allocations
+per iteration. Retained layout took 1.93–2.17 µs, 701 bytes and four
+allocations. This measures host recording only. The [replay test](../ui/woxview/path_timeline_test.go)
+also varies cubic progress, opacity, clock targets and the caller's
+pose map and compares rendered pixels and both deadlines.
+
+**Next check** — Correlate the main window's extra paints with
+invalidation sources during identical searches before attributing a
+change in input tail latency to the renderer. Repeat hidden measurements
+over multiple hide/show cycles to check the retained heap variation.

@@ -528,6 +528,16 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 		case displayCommandEndEdgeFade:
 			commandResult = C.wox_renderer_end_edge_fade(r.handle)
 		case displayCommandSetClipRect:
+			// Entering and leaving a group clears the native clip. A restored
+			// clip immediately replaced there would copy the backdrop into a
+			// Direct2D mask layer without drawing anything into it.
+			if index+1 == len(displayList.commands) {
+				return true
+			}
+			switch displayList.commands[index+1].kind {
+			case displayCommandSetClipRect, displayCommandClearClip, displayCommandBeginOpacity, displayCommandEndOpacity, displayCommandBeginEdgeFade, displayCommandEndEdgeFade:
+				return true
+			}
 			if len(command.points) > 0 {
 				points := make([]C.float, len(command.points)*2)
 				for i, point := range command.points {

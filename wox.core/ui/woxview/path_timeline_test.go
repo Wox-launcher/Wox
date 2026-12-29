@@ -1,6 +1,7 @@
 package woxview
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -66,6 +67,99 @@ func TestPathTimelineParity(t *testing.T) {
 	}
 	if shape.tree.Root.Props.(*MorphPathProps).Progress != 0 {
 		t.Fatal("mutated source document")
+	}
+}
+
+// A routed meter and a second independently timed shape share one layout.
+// Replacing or editing poses must never freeze the path or the parent's alpha.
+func TestDecorationSceneRoutedMorph(t *testing.T) {
+	meter := strings.TrimSuffix(strings.TrimPrefix(meterDocument(), `{"version":1,"root":`), "}")
+	meter = strings.Replace(meter, `{"at":1,"path":`, `{"at":0.5,"path":`+morphTo+`},{"at":1,"path":`, 1)
+	wire := `{"version":1,"root":{"type":"stack","children":[
+		{"type":"stack","key":"panel","props":{"style":{"width":100,"height":100}},"children":[` + meter + `]},
+		{"type":"view","key":"mark","props":{"style":{"top":42,"width":10,"height":10,"backgroundColor":"#0000ff"},
+		"timeline":{"duration":300,"keyframes":[{"at":0},{"at":300,"translateX":70}]}}}]}}`
+	d, err := ParseDecoration([]byte(wire))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fade Timeline
+	if err := json.Unmarshal([]byte(`{"duration":500,"keyframes":[{"at":0,"opacity":0},{"at":500,"opacity":1,"translateX":4}]}`), &fade); err != nil {
+		t.Fatal(err)
+	}
+	p, reference := NewDecorationPainter(nil, nil), NewDecorationPainter(nil, nil)
+	defer p.Close()
+	defer reference.Close()
+	p.nextSweep = time.Now().Add(time.Minute)
+	immediate := *d
+	immediate.dynamicContent = true
+	poses := make(map[string]NodeAnimation)
+	for i, ms := range []int{0, 75, 140, 450, 550, 720, 840, 900} {
+		if i == 2 {
+			poses = make(map[string]NodeAnimation)
+		}
+		clear(poses)
+		clock := &SubtreeClock{Elapsed: time.Duration(ms) * time.Millisecond}
+		if i < 6 {
+			poses["panel"] = NodeAnimation{Clock: clock, Timeline: &fade, Elapsed: min(ms, 500)}
+		} else if i == 6 {
+			poses["mark"] = NodeAnimation{Clock: clock, Timeline: &fade, Elapsed: 250}
+		}
+		draw := func(painter *DecorationPainter, doc *Decoration) ([]byte, time.Duration, time.Duration) {
+			t.Helper()
+			clock.Next = 0
+			list := &ui.DisplayList{RasterScale: 1.5}
+			next := painter.PaintWithAnimations(doc, BuildProps{DisplayScale: 1.5}, list, ui.Rect{X: 3, Y: 1, Width: 110, Height: 100}, time.Duration(ms)*time.Millisecond/2, time.Second/60, 1, poses)
+			list.TransformScene(1.5, ui.Point{})
+			r, err := ui.NewSoftwareRenderer(180, 160)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Render(list); err != nil {
+				t.Fatal(err)
+			}
+			return r.RGBA().Pix, next, clock.Next
+		}
+		prior := p.layouts[d]
+		got, next, routed := draw(p, d)
+		want, wantNext, wantRouted := draw(reference, &immediate)
+		if !bytes.Equal(got, want) || next != wantNext || routed != wantRouted {
+			t.Fatalf("at %dms pixels equal %t, deadlines %v/%v want %v/%v", ms, bytes.Equal(got, want), next, routed, wantNext, wantRouted)
+		}
+		if (p.layouts[d] != prior) != (i == 0 || i >= 6) {
+			t.Fatalf("unexpected layout reuse at %dms", ms)
+		}
+	}
+}
+
+// Hold the routed shape while its container moves, isolating the cost of
+// recreating layout from the cost of rasterizing a new outline.
+func BenchmarkDecorationRoutedMorph(b *testing.B) {
+	meter := strings.TrimSuffix(strings.TrimPrefix(meterDocument(), `{"version":1,"root":`), "}")
+	wire := `{"version":1,"root":{"type":"stack","key":"panel","children":[` + meter + `]}}`
+	d, err := ParseDecoration([]byte(wire))
+	if err != nil {
+		b.Fatal(err)
+	}
+	offset := float32(24)
+	timeline := &Timeline{Duration: 1000, Keyframes: []TimelineKeyframe{{}, {At: 1000, TranslateX: &offset}}}
+	for _, name := range []string{"immediate", "retained"} {
+		b.Run(name, func(b *testing.B) {
+			doc := *d
+			doc.dynamicContent = name == "immediate"
+			p := NewDecorationPainter(nil, nil)
+			defer p.Close()
+			clock := &SubtreeClock{Elapsed: 500 * time.Millisecond}
+			poses := make(map[string]NodeAnimation)
+			elapsed := 0
+			b.ReportAllocs()
+			for b.Loop() {
+				poses["panel"] = NodeAnimation{Timeline: timeline, Clock: clock, Elapsed: elapsed}
+				list := &ui.DisplayList{RasterScale: 1.5}
+				p.PaintWithAnimations(&doc, BuildProps{DisplayScale: 1.5}, list, ui.Rect{Width: 128, Height: 100}, 0, time.Second/60, 1, poses)
+				elapsed = (elapsed + 16) % 1000
+			}
+		})
 	}
 }
 

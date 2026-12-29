@@ -237,11 +237,13 @@ all its layers are static. The saved preference is preserved.
   frame times and static layers do not request continuous repaints.
   Continuous layers within a window share one next frame deadline. A layer
   mounted mid-frame keeps its own start time and joins the pending update.
-- A tree whose timelines only change position, scale, rotation or opacity
-  can reuse its layout. In host paint, particle fields, sprite clips and
-  morph progress use time-dependent builders. The painter expires retained layouts
-  before sweeping unused images, and rebuilds them for size, display scale
-  or control theme changes.
+- Host playback reuses layout while transforms, opacity and morph progress
+  change. A routed subtree samples its own clock and reports its own next
+  deadline. Temporary animations can update a target without rebuilding
+  its layout. Changing the set of targets or their clock bindings rebuilds
+  the scene, as do changes to size, display scale or control theme.
+  The painter expires retained layouts before sweeping unused images.
+  Particle fields and sprite clips still use time-dependent builders.
 - On macOS, top-only `OuterDecoration` and the backgrounds of `App`, `QueryBox`,
   `ResultItemActive` and `Toolbar` can play these channels in Core Animation.
   A selected row can fade in once beneath its text and icons. A new

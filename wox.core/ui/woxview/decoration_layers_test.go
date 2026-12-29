@@ -274,8 +274,8 @@ func TestDecorationLayerProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if curved.composable || !curved.dynamicContent {
-		t.Fatal("cubic interpolation must stay on the sampled path")
+	if curved.composable || curved.dynamicContent {
+		t.Fatal("cubic interpolation should use a retained host layout")
 	}
 	// Bypass the eligibility check: a recording must never silently
 	// approximate a cubic morph with its first two outlines or one pose.

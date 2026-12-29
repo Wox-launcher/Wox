@@ -27,6 +27,45 @@ func windowsTransformTarget(t testing.TB, width, height int) (*nativeRenderer, f
 	}
 }
 
+// A draw outside the target forces Direct2D to install each intermediate
+// clip. Skipping unused masks must preserve the clips around actual ink.
+func TestWindowsClipRestorationAcrossGroups(t *testing.T) {
+	_, draw := windowsTransformTarget(t, 240, 160)
+	for _, scale := range []float32{1, 1.25, 1.5, 2.5, 1} {
+		frame := func(force bool) *DisplayList {
+			d := &DisplayList{RasterScale: scale}
+			d.Clear(Color{B: 160, A: 200})
+			bounds := Rect{X: 4.5, Y: 6, Width: 80, Height: 50}
+			d.PushClipRoundedRect(bounds, 14)
+			d.BeginOpacity(bounds, 0.7)
+			d.BeginEdgeFade(bounds, 5, 4)
+			d.FillRect(bounds, Color{R: 255, A: 220})
+			d.EndEdgeFade(bounds, 5, 4)
+			d.EndOpacity(bounds, 0.7)
+			d.PushClipRect(Rect{Width: 28, Height: 64})
+			d.FillRect(bounds, Color{G: 255, A: 255})
+			d.PopClipRect()
+			d.PopClipRect()
+			d.FillRect(Rect{X: 87, Y: 4, Width: 6, Height: 6}, Color{R: 255, A: 255})
+			if force {
+				original := d.commands
+				d.commands = nil
+				for _, c := range original {
+					d.appendRecordedCommand(c)
+					if c.kind == displayCommandSetClipRect {
+						d.FillRect(Rect{X: -12, Y: -12, Width: 1, Height: 1}, Color{A: 255})
+					}
+				}
+			}
+			return d
+		}
+		want := draw(frame(true), scale)
+		if got := draw(frame(false), scale); !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("changed clip coverage across opacity or fade at scale %g", scale)
+		}
+	}
+}
+
 // TestWindowsBackdropResourcesBounded verifies retained targets survive reuse, obey the cap, and release while hidden.
 func TestWindowsBackdropResourcesBounded(t *testing.T) {
 	for _, size := range []int{128, 1024} {

@@ -31,7 +31,7 @@ func buildDrawing(b *builder, n *Node, _ string) widget.Widget {
 	spec := planDrawing(p, theme, style, b.props.DisplayScale)
 	// A stretched background often moves between rows without changing
 	// dimensions. Filter once at its actual pixel size, outside the paint loop.
-	if b.sampling != nil && b.sampling.scene != nil && !p.Repeat && fillsStack(p.Style) && spec.bytes() >= 64<<10 {
+	if b.sampling != nil && b.sampling.layout != nil && !p.Repeat && fillsStack(p.Style) && spec.bytes() >= 64<<10 {
 		return style.wrapOuter(theme, spec.fittedLayout(&b.view.images, n, b.props.DisplayScale))
 	}
 	w, h, tile := spec.width, spec.height, spec.tile

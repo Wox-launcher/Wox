@@ -255,15 +255,16 @@ func (*viewFrameState) Build(ctx widget.StateContext, value any) widget.Widget {
 
 // builder holds per-Build context. Callbacks capture only immutable props and the stable emit path.
 type builder struct {
-	sampling   *frameSample
-	view       *View
-	props      BuildProps
-	form       *formContext
-	inScroll   bool
-	nodeKey    string
-	isRoot     bool
-	nodeOwner  *nodeLifetime
-	eventOwner *nodeLifetime
+	sampling      *frameSample
+	view          *View
+	props         BuildProps
+	form          *formContext
+	inScroll      bool
+	nodeKey       string
+	isRoot        bool
+	nodeOwner     *nodeLifetime
+	eventOwner    *nodeLifetime
+	morphProgress float32
 }
 
 // translate leaves literal text and protocol data unchanged; hosts own lookup and fallback.
@@ -285,42 +286,32 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 	local.nodeKey = node.Key
 	if b.sampling != nil {
 		// A subtree can use a routed clock while its siblings keep real time.
-		// Poses disable retained layout, so the whole subtree samples synchronously.
-		if clock := b.sampling.animations[node.Key].Clock; clock != nil {
+		if layout := b.sampling.layout; layout != nil {
+			if clock := layout.targets[node.Key].clock; clock != nil {
+				local.sampling = clock
+			}
+		} else if clock := b.sampling.animations[node.Key].Clock; clock != nil {
 			sample := *b.sampling
 			sample.elapsed, sample.next = clock.Elapsed, 0
 			local.sampling = &sample
-			b = &local
 			defer func() { clock.Next = sample.next }()
 		}
 		local.isRoot = node == b.view.tree.Root
 		common := node.Props.(interface{ commonProps() CommonProps }).commonProps()
-		if recorder := b.sampling.layers; recorder != nil {
+		sample := local.sampling
+		if recorder := sample.layers; recorder != nil {
 			return local.recordLayer(node, common.Timeline, spec.build(&local, node, id), recorder)
 		}
-		if t := common.Timeline; t != nil {
+		if t := common.Timeline; t != nil || sample.layout != nil && sample.animations[node.Key].Timeline != nil {
 			style := styleOf(node)
 			style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
 			style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
-			sample := b.sampling
-			at := func() int {
-				value := sample.timeline(t)
-				return int(value / time.Millisecond)
+			if sample.layout != nil {
+				return local.animateDecoration(node, t, style, spec.build(&local, node, id))
 			}
-			if sample.scene != nil {
-				theme := b.theme()
-				return sample.scene.Animate(spec.build(&local, node, id), style.origin(), func() (woxui.AffineTransform, float32) {
-					current, _ := t.interpolate(style, 0, at())
-					alpha := float32(1)
-					if current.Opacity != nil {
-						alpha = *current.Opacity
-					}
-					return current.inCanvas(b.props).boxTransform(theme), alpha
-				})
-			}
-			node = t.sample(node, style, at())
+			node = t.sample(node, style, int(sample.timeline(t)/time.Millisecond))
 		}
-		if a := b.sampling.animations[node.Key]; a.Timeline != nil {
+		if a := sample.animations[node.Key]; a.Timeline != nil {
 			node = nodeWithStyle(node, a.apply(styleOf(node), b.theme()))
 		}
 		// A passive host never installs interaction regions or keyed targets.

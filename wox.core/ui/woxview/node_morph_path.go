@@ -323,7 +323,11 @@ func (b *builder) filledPath(source Style, path []PathCommand, digest [32]byte, 
 					return
 				}
 			}
-			list.DrawImage(b.pathImage(grid, crop, paint, path, digest, morph, value), rect)
+			progress := value
+			if b.sampling.layout != nil {
+				progress = max(float32(0), min(float32(1), b.morphProgress))
+			}
+			list.DrawImage(b.pathImage(grid, crop, paint, path, digest, morph, progress), rect)
 		}})
 	}
 	resource := b.pathImage(grid, image.Rectangle{Max: grid}, paint, path, digest, morph, value)
