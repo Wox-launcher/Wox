@@ -25,7 +25,7 @@ func SetThemeProvider(provider func() common.Theme) {
 	themeMu.Unlock()
 }
 
-// CurrentTheme snapshots the active theme so short-lived helpers can style overlays consistently.
+// CurrentTheme returns the active theme or the default overlay fallbacks.
 func CurrentTheme() common.Theme {
 	themeMu.Lock()
 	provider := themeProvider
@@ -34,6 +34,30 @@ func CurrentTheme() common.Theme {
 		return common.Theme{}
 	}
 	return provider()
+}
+
+// ChromeColors carries the resolved overlay colors and their fallbacks across
+// processes. Marshaling common.Theme would send the authored launcher artwork
+// and make each helper compile it before showing its first window.
+type ChromeColors struct {
+	AppBackgroundColor, OverlayBackgroundColor              string
+	OverlayFontColor, ActionItemFontColor, ToolbarFontColor string
+}
+
+// ChromeColorsFromTheme keeps the inputs to ThemeBackground and CurrentThemeChrome.
+func ChromeColorsFromTheme(theme common.Theme) ChromeColors {
+	return ChromeColors{
+		AppBackgroundColor: theme.AppBackgroundColor, OverlayBackgroundColor: theme.OverlayBackgroundColor,
+		OverlayFontColor: theme.OverlayFontColor, ActionItemFontColor: theme.ActionItemFontColor, ToolbarFontColor: theme.ToolbarFontColor,
+	}
+}
+
+// Theme supplies a helper's local overlay provider without decoding a theme document.
+func (colors ChromeColors) Theme() common.Theme {
+	return common.Theme{
+		AppBackgroundColor: colors.AppBackgroundColor, OverlayBackgroundColor: colors.OverlayBackgroundColor,
+		OverlayFontColor: colors.OverlayFontColor, ActionItemFontColor: colors.ActionItemFontColor, ToolbarFontColor: colors.ToolbarFontColor,
+	}
 }
 
 // ThemeChrome is the window wash and readable text color shared by overlays.

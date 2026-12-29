@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"sync"
 
-	"wox/common"
 	"wox/internal/rpc"
 	"wox/internal/rpcprocess"
 	"wox/internal/selfexec"
@@ -35,7 +34,7 @@ type helperRequest struct {
 	ScreenshotOptions
 	ClipboardPath string
 	HTTPProxyURL  string
-	OverlayTheme  common.Theme
+	OverlayTheme  overlay.ChromeColors
 }
 
 type captureHelper struct {
@@ -136,7 +135,7 @@ func startCaptureHelper(options ScreenshotOptions) (*captureHelper, error) {
 	process, err := rpcprocess.Start(context.Background(), rpcprocess.Spec{
 		Task: CaptureHelperTask,
 		Init: helperRequest{ScreenshotOptions: options, ClipboardPath: child.clipboardPath,
-			HTTPProxyURL: util.CurrentHTTPProxyURL(), OverlayTheme: overlay.CurrentTheme()},
+			HTTPProxyURL: util.CurrentHTTPProxyURL(), OverlayTheme: overlay.ChromeColorsFromTheme(overlay.CurrentTheme())},
 		Bind: func(p *rpc.Peer) { child.bindParent(p, options) },
 	})
 	if err != nil {
@@ -241,7 +240,7 @@ func RunCaptureHelper(prepareThumbnails func(string) error) int {
 		options.inHelper = true
 		overlay.SetWindowManager(options.WindowManager)
 		defer overlay.SetWindowManager(nil)
-		overlay.SetThemeProvider(func() common.Theme { return request.OverlayTheme })
+		overlay.SetThemeProvider(request.OverlayTheme.Theme)
 		defer overlay.SetThemeProvider(nil)
 		mainthread.SetDispatcher(func(fn func()) {
 			if callErr := woxui.Call(fn); callErr != nil {

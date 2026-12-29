@@ -34,11 +34,9 @@ type managementBootstrap struct {
 	OverlayTheme   *managementOverlayTheme
 }
 
-// Send resolved colors directly. common.Theme serializes the authored schema,
-// which can omit inherited values or include large launcher artwork.
 type managementOverlayTheme struct {
-	AppBackgroundColor, OverlayBackgroundColor, OverlayFontColor string
-	ActionItemFontColor, ToolbarFontColor, PreviewSplitLineColor string
+	overlay.ChromeColors
+	PreviewSplitLineColor string
 }
 
 type managementChild struct {
@@ -83,9 +81,7 @@ func (a *App) startManagementWindow(task selfexec.Task, route settingWindowConte
 	if task == SettingsHelperTask {
 		theme := overlay.CurrentTheme()
 		init.OverlayTheme = &managementOverlayTheme{
-			AppBackgroundColor: theme.AppBackgroundColor, OverlayBackgroundColor: theme.OverlayBackgroundColor,
-			ActionItemFontColor: theme.ActionItemFontColor, ToolbarFontColor: theme.ToolbarFontColor,
-			PreviewSplitLineColor: theme.PreviewSplitLineColor, OverlayFontColor: theme.OverlayFontColor,
+			ChromeColors: overlay.ChromeColorsFromTheme(theme), PreviewSplitLineColor: theme.PreviewSplitLineColor,
 		}
 	}
 	var boundPeer *rpc.Peer
@@ -188,11 +184,9 @@ func runManagementHelper(task selfexec.Task) int {
 		defer overlay.SetWindowManager(nil)
 		if colors := boot.OverlayTheme; colors != nil {
 			imageoverlay.SetThemeProvider(func() common.Theme {
-				return common.Theme{
-					AppBackgroundColor: colors.AppBackgroundColor, OverlayBackgroundColor: colors.OverlayBackgroundColor,
-					ActionItemFontColor: colors.ActionItemFontColor, ToolbarFontColor: colors.ToolbarFontColor,
-					PreviewSplitLineColor: colors.PreviewSplitLineColor, OverlayFontColor: colors.OverlayFontColor,
-				}
+				theme := colors.Theme()
+				theme.PreviewSplitLineColor = colors.PreviewSplitLineColor
+				return theme
 			})
 			defer imageoverlay.SetThemeProvider(nil)
 		}

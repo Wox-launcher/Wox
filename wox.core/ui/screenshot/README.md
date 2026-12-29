@@ -25,6 +25,9 @@ On macOS, Windows and Linux, new captures, history edits and plugin screenshot
 requests launch `--internal-helper screenshot`. The helper owns the selector,
 editor, export and editable scene. Each capture uses its own `rpcprocess.Start`
 session. The repeat shortcut sends a stop notification to the current editor.
+The launcher passes the editor control style, font and five resolved overlay
+colors. Sending the authored theme would make each new process compile
+launcher artwork before capture. See the [Windows startup measurements](../../performance/2026-12-29-windows-screenshot.md).
 Clipboard publication, editor closure and completion use acknowledged RPC calls
 so a later save failure cannot overtake a successful clipboard notification.
 After editor closure the next capture can start while the previous child saves

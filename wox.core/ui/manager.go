@@ -1066,6 +1066,11 @@ func (m *Manager) GetCurrentTheme(ctx context.Context) common.Theme {
 	return m.currentTheme(ctx, true)
 }
 
+// GetOverlayTheme resolves colors without loading and validating launcher image assets.
+func (m *Manager) GetOverlayTheme(ctx context.Context) common.Theme {
+	return m.currentTheme(ctx, false)
+}
+
 // Sizing uses the catalog's resolved fields. Scanning WoxView documents and
 // reading packaged images on every hotkey press can delay the first frame.
 func (m *Manager) currentTheme(ctx context.Context, includeAssets bool) common.Theme {

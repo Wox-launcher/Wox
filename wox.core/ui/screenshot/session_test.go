@@ -13,6 +13,7 @@ import (
 	"wox/common"
 	"wox/internal/rpc"
 	"wox/internal/rpcprocess"
+	"wox/util/overlay"
 )
 
 // Run actual framed callbacks without opening a native display or touching the clipboard.
@@ -151,12 +152,20 @@ func TestCaptureHelperReleasesOnlyItsOwnEditor(t *testing.T) {
 }
 
 func TestCaptureHelperRequestRoundTrip(t *testing.T) {
+	// A v3 theme without its authored document cannot be marshaled as common.Theme.
+	// The helper should only need the resolved colors, including fallback text.
+	theme := common.Theme{
+		SchemaVersion: 3, ThemeId: "test-theme", AppBackgroundColor: "#112233",
+		OverlayBackgroundColor: "#223344aa", OverlayFontColor: "#334455",
+		ActionItemFontColor: "#445566", ToolbarFontColor: "#556677",
+	}
 	req := helperRequest{
-		ScreenshotOptions: ScreenshotOptions{ExportDirectory: "/tmp/wox", AllowVideoRecording: true},
+		ScreenshotOptions: ScreenshotOptions{ExportDirectory: "/tmp/wox", AllowVideoRecording: true, FontFamily: "Test Sans"},
 		ClipboardPath:     "/tmp/clip.png",
 		HTTPProxyURL:      "http://127.0.0.1:7890",
-		OverlayTheme:      common.Theme{ThemeId: "test-theme", AppBackgroundColor: "#112233"},
+		OverlayTheme:      overlay.ChromeColorsFromTheme(theme),
 	}
+	req.Theme.DensityScale = 1.25
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(req); err != nil {
 		t.Fatalf("encode helperRequest: %v", err)
@@ -165,7 +174,12 @@ func TestCaptureHelperRequestRoundTrip(t *testing.T) {
 	if err := json.NewDecoder(&buf).Decode(&got); err != nil {
 		t.Fatalf("decode helperRequest: %v", err)
 	}
-	if got.HTTPProxyURL != req.HTTPProxyURL || got.OverlayTheme.ThemeId != req.OverlayTheme.ThemeId || got.OverlayTheme.AppBackgroundColor != req.OverlayTheme.AppBackgroundColor {
+	restored := got.OverlayTheme.Theme()
+	if restored.ThemeId != "" || restored.AppBackgroundColor != theme.AppBackgroundColor || restored.OverlayBackgroundColor != theme.OverlayBackgroundColor ||
+		restored.OverlayFontColor != theme.OverlayFontColor || restored.ActionItemFontColor != theme.ActionItemFontColor || restored.ToolbarFontColor != theme.ToolbarFontColor {
+		t.Fatalf("overlay colors changed: %+v", got.OverlayTheme)
+	}
+	if got.HTTPProxyURL != req.HTTPProxyURL || got.FontFamily != req.FontFamily || got.Theme.DensityScale != req.Theme.DensityScale {
 		t.Fatalf("round-trip mismatch: got %+v, want %+v", got, req)
 	}
 }
