@@ -4434,5 +4434,48 @@
     "TriggerKeywords": [
       "sb"
     ]
+  },
+  {
+    "Id": "5de6bbee-fa2b-4bde-90e5-bb4d97584693",
+    "Name": "i18n:plugin_name",
+    "Author": "mythicsr",
+    "Version": "0.3.1",
+    "MinWoxVersion": "2.5.2",
+    "Runtime": "wasm",
+    "Description": "i18n:plugin_description",
+    "IconUrl": "https://raw.githubusercontent.com/mythicsr/Wox.Plugin.DevCalc/master/images/app.svg",
+    "Website": "https://github.com/mythicsr/Wox.Plugin.DevCalc",
+    "DownloadUrl": "https://github.com/mythicsr/Wox.Plugin.DevCalc/releases/download/v0.3.1/wox.plugin.devcalc.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/mythicsr/Wox.Plugin.DevCalc/master/images/screenshot.png",
+      "https://raw.githubusercontent.com/mythicsr/Wox.Plugin.DevCalc/master/images/window.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-29 05:37:42",
+    "DateUpdated": "2026-12-29 05:36:56",
+    "Permissions": {
+      "Capabilities": [
+        "clipboard_write",
+        "window"
+      ]
+    },
+    "I18n": {
+      "en_US": {
+        "plugin_name": "Dev Calc",
+        "plugin_description": "Multi-line calculator for programmers: variables, formulas, bases, bitwise math, integer widths and text encoding"
+      },
+      "zh_CN": {
+        "plugin_name": "Dev Calc",
+        "plugin_description": "给程序员用的多行计算器：变量、公式、进制、位运算、整数位宽和文本编码"
+      }
+    },
+    "TriggerKeywords": [
+      "ccc",
+      "CCC"
+    ]
   }
 ]
