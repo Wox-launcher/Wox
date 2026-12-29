@@ -35,6 +35,10 @@ func TestExteriorMotionChoice(t *testing.T) {
 	if m.sequence.outer == nil || len(m.sequence.active) != 0 || len(m.sequence.wake) != 0 {
 		t.Fatal("exterior clip attached to owner")
 	}
+	clip := m.sequence.outer.drawings["orbit"]
+	if clip == nil || clip.head != nil {
+		t.Fatal("owner prepared an exterior drawing before its first paint")
+	}
 	active, idle := 0, 0
 	for i := 0; i < 32; i++ {
 		m.sampleTime = start.Add(time.Duration(i) * time.Second)
@@ -57,7 +61,7 @@ func TestExteriorMotionChoice(t *testing.T) {
 			}
 		}
 	}
-	if active == 0 || idle == 0 || m.accessory.timer == nil || m.main.timer != nil {
+	if clip.head == nil || active == 0 || idle == 0 || m.accessory.timer == nil || m.main.timer != nil {
 		t.Fatal("unexpected choice or timer", active, idle)
 	}
 	reduced := newThemeMotion(fromCoreTheme(th).Surfaces, true, true, nil)

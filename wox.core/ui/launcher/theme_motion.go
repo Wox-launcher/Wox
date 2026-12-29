@@ -378,6 +378,9 @@ func (m *themeMotion) stop() {
 		return
 	}
 	m.stopped = true
+	// Retained surface callbacks can outlive the hidden session. Drop its
+	// decoded clips here rather than waiting for the next widget rebuild.
+	m.sequence = nil
 	m.painter.Close()
 	m.main.stop()
 	m.accessory.stop()

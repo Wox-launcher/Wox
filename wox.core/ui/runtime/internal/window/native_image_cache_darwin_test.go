@@ -8,6 +8,8 @@ import (
 	"image"
 	"image/color"
 	"testing"
+
+	"wox/ui/runtime/internal/graphics"
 )
 
 // A sprite must have the same edge filtering as its standalone source, even when
@@ -301,5 +303,86 @@ func TestDarwinCachedPremultipliedChannels(t *testing.T) {
 				t.Fatalf("draw %d x=%d: got RGBA %v, want %v", i, x, got, want)
 			}
 		}
+	}
+}
+
+// Animated poses can outnumber all cache slots in one frame. Replaying
+// their display lists must preserve pixels without evicting a static image.
+func TestDarwinTransientImageCache(t *testing.T) {
+	target, err := newDarwinOffscreenTarget(96, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	src := image.NewRGBA(image.Rect(0, 0, 48, 32))
+	for y := range 32 {
+		for x := range 48 {
+			src.SetRGBA(x, y, color.RGBA{R: uint8(x * 3), G: uint8(y * 4), B: 64, A: 168})
+		}
+	}
+	static, err := NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draw := func(img *Image) []byte {
+		t.Helper()
+		var d DisplayList
+		d.DrawImage(img, Rect{X: 1.5, Y: 2.25, Width: 30, Height: 20})
+		d.DrawRoundedImageRegion(img, Rect{X: 36, Y: 24, Width: 12, Height: 8}, Rect{X: 32, Y: 2, Width: 12, Height: 8}, 2)
+		pixels, err := target.render(&d, 1.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pixels
+	}
+	want := draw(static)
+	before := target.resourceStats()
+	for range 64 {
+		pose, err := graphics.NewSupersampledFrameRGBA(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(draw(pose), want) {
+			t.Fatal("transient and static pixels differ")
+		}
+	}
+	draw(static)
+	after := target.resourceStats()
+	if after.ResidentBytes != before.ResidentBytes || after.CacheEvictions != 0 || after.CacheHits != before.CacheHits+2 {
+		t.Fatalf("transient images displaced cached content: before=%+v after=%+v", before, after)
+	}
+}
+
+// Large images normally need repeated draws before acquiring a preview slot.
+// An animated frame must leave that slot available, even on display-list replay.
+func TestDarwinLargeTransientImage(t *testing.T) {
+	target, err := newDarwinOffscreenTarget(32, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.destroy()
+	src := image.NewRGBA(image.Rect(0, 0, 768, 512))
+	want := []byte{119, 78, 16, 156}
+	for i := 0; i < len(src.Pix); i += 4 {
+		copy(src.Pix[i:], want)
+	}
+	frame, err := graphics.NewSupersampledFrameRGBA(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list DisplayList
+	list.DrawImage(frame, Rect{Width: 32, Height: 32})
+	for range 4 {
+		pixels, err := target.render(&list, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		offset := (16*32 + 16) * 4
+		if !bytes.Equal(pixels[offset:offset+4], want) {
+			t.Fatal("transient frame lost premultiplied colors")
+		}
+	}
+	if stats := target.resourceStats(); stats.ResidentBytes != 0 || stats.CacheHits != 0 {
+		t.Fatalf("transient frame entered the preview cache: %+v", stats)
 	}
 }

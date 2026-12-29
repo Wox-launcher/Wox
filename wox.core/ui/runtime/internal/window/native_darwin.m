@@ -5596,7 +5596,7 @@ void *wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uin
   return duration == 0 ? [batch retain] : NULL;
 }
 
-int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
+int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, uint8_t transient, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open || image_id == 0 || pixels == NULL || image_width <= 0 || image_height <= 0 || row_stride < image_width * 4 || width <= 0.0f || height <= 0.0f) {
     return -1;
   }
@@ -5624,24 +5624,24 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
   bool release_image = true;
   // Lookup is deliberately not gated on cache_large_images: that flag governs admission only, so a
   // slot already holding this image keeps serving hits while an alternating image churns candidacy.
-  if (large_image && window->cached_large_image_id == image_id && window->cached_large_image != NULL) {
+  if (!transient && large_image && window->cached_large_image_id == image_id && window->cached_large_image != NULL) {
     image = window->cached_large_image;
     window->large_image_unused = false;
     release_image = false;
     window->frame_resource_stats.cache_hits++;
-  } else if (!large_image && (image = find_cached_cgimage(window, image_id, source_pixels)) != NULL) {
+  } else if (!transient && !large_image && (image = find_cached_cgimage(window, image_id, source_pixels)) != NULL) {
     release_image = false;
     window->frame_resource_stats.cache_hits++;
   } else {
-    // Settle the admission verdict before creating, because it decides whether the CGImage must
-    // own a copy of the pixels. Deciding afterwards would either copy for an image that is then
-    // rejected, or force a second create for one that is accepted.
-    if (large_image) {
+    // A short-lived frame must not interrupt a recurring preview's admission streak.
+    if (!transient && large_image) {
       note_large_image_repeat(window, image_id);
     }
-    bool cache_regular = !large_image;
-    bool cache_large = large_image && window->cache_large_images && image_bytes <= wox_cached_large_image_max_bytes;
-    image = create_cgimage_from_pixels(pixels, image_width, image_height, row_stride, cache_regular || cache_large);
+    bool cache_regular = !transient && !large_image;
+    bool cache_large = !transient && large_image && window->cache_large_images && image_bytes <= wox_cached_large_image_max_bytes;
+    // Regular images need the same BGRA conversion and packed atlas bounds
+    // even for one draw. Uncached large images still borrow the source pixels.
+    image = create_cgimage_from_pixels(pixels, image_width, image_height, row_stride, !large_image || cache_large);
     if (image == NULL) {
       return -1;
     }
@@ -5964,7 +5964,7 @@ int32_t wox_darwin_test_preview_retirement(void) {
       if (window.cached_large_image == NULL ||
           wox_darwin_window_begin_frame(&window, frame + 1, 32, 32, 2, 0, 0, damage, damage, 0, 0, 0, 255, NULL) != 0) {
         result = -2;
-      } else if (frame == 0 && wox_darwin_window_draw_image(&window, 7, pixels, width, height, stride, 0, 0, 32, 16, 0, 0, 0, 0, width, height) != 0) {
+      } else if (frame == 0 && wox_darwin_window_draw_image(&window, 7, 0, pixels, width, height, stride, 0, 0, 32, 16, 0, 0, 0, 0, width, height) != 0) {
         result = -3;
       }
       // No AppKit presentation queue in this fixture.

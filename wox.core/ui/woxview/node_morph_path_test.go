@@ -20,9 +20,12 @@ func TestMorphPathKeyframeTimeline(t *testing.T) {
 	if err := p.prepare(); err != nil {
 		t.Fatal(err)
 	}
+	if len(p.segments[0].from) != 4 || &p.segments[0].to[0] != &p.segments[1].from[0] {
+		t.Fatal("line coordinates must be packed and adjacent segments must share the middle pose")
+	}
 	sample := func(progress float64) float64 {
 		segment, position := p.segmentAt(progress)
-		return segment.coordinate(1, 0, position)
+		return segment.coordinate(len(from[0].Values), position)
 	}
 	if got := sample(.4); math.Abs(got-.6) > 1e-9 {
 		t.Fatalf("keyframe: %v", got)

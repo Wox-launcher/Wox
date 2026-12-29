@@ -109,7 +109,7 @@ int32_t wox_darwin_window_draw_text(WoxDarwinWindow *window, const char *text, c
 void wox_darwin_window_set_sprites(WoxDarwinWindow *window, int32_t front, void *batch);
 void wox_darwin_release_sprites(void *batch);
 void *wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uint64_t image_id, const uint8_t *pixels, int32_t width, int32_t height, const WoxAtlasSprite *items, int32_t count, float radius, float inset, float dx, float dy, double age, double duration, float opacity, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
-int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height);
+int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, uint8_t transient, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height);
 int32_t wox_darwin_window_set_clip_rect(WoxDarwinWindow *window, float x, float y, float width, float height);
 int32_t wox_darwin_window_set_clip_polygon(WoxDarwinWindow *window, const float *points, int32_t point_count);
 int32_t wox_darwin_window_set_transform(WoxDarwinWindow *window, float a, float b, float c, float d, float tx, float ty);

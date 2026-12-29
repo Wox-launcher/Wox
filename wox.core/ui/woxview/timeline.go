@@ -181,13 +181,33 @@ func (t *Timeline) channels(base Style, shape float32, elapsed int, out *timelin
 	return previous, shape, distance
 }
 
+// Resolve token offsets before mixing them with numeric keyframes.
+func (s Style) timelineBase(theme component.ControlTheme) Style {
+	s.TranslateX = Offset{Value: s.TranslateX.resolve(theme)}
+	s.TranslateY = Offset{Value: s.TranslateY.resolve(theme)}
+	return s
+}
+
+// A sampled outline is a leaf. Interpolate its paint inputs directly
+// without copying the builder and cloning all props for every pose.
+func (b *builder) sampleMorph(p *MorphPathProps, a NodeAnimation) widget.Widget {
+	style, value := p.Style, p.Progress
+	if t := p.Timeline; t != nil {
+		style, value = t.interpolateInto(style.timelineBase(b.theme()), value, int(b.sampling.timeline(t)/time.Millisecond), nil, t.resolvePath(b.props.Width, b.props.Height))
+	}
+	if a.Timeline != nil {
+		style = a.apply(style, b.props)
+	}
+	content := b.filledPath(style, p.Keyframes[0].Path, p.digest, p, min(1, max(0, value)))
+	return b.decoratePaint(style, content)
+}
+
 // timelineStyle shares one host clock with sprite clips, transitions and presence.
 func (b *builder) timelineStyle(node *Node, style Style, t *Timeline, id string, build func(*Node, Style) widget.Widget) widget.Widget {
 	if t == nil {
 		return build(node, style)
 	}
-	style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
-	style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
+	style = style.timelineBase(b.theme())
 	path := t.resolvePath(b.props.Width, b.props.Height)
 	return widget.TimelineAnimation{Key: widget.Key(fmt.Sprintf("%p/%s/timeline", b.view, id)), PlaybackID: t.PlaybackID, Duration: time.Duration(t.Duration) * time.Millisecond, Elapsed: time.Duration(t.Elapsed) * time.Millisecond, Loop: t.Loop, Paused: t.Paused,
 		Builder: func(elapsed time.Duration) widget.Widget {

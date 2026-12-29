@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/klauspost/compress/s2"
 )
 
 // ThemeV3 is immutable after loading. Keep the sparse authored document
@@ -24,8 +26,23 @@ type ThemeV3 struct {
 // Keep the authored JSON for export and retargeting. A decoded drawing can
 // contain hundreds of thousands of boxed coordinates, even when inactive.
 type themeV3Source struct {
-	document     map[string]json.RawMessage
+	document     map[string]themeV3Section
 	assetSources []string
+}
+
+// Only export and display changes need the original artwork. Keep the
+// resolved drawings directly accessible to animation and query code.
+type themeV3Section struct {
+	data   []byte
+	packed bool
+}
+
+// MarshalJSON also restores the exact authored values for retargeting.
+func (s themeV3Section) MarshalJSON() ([]byte, error) {
+	if s.packed {
+		return s2.Decode(nil, s.data)
+	}
+	return s.data, nil
 }
 
 // The zero target represents the base shared by all displays without overrides.
@@ -66,7 +83,7 @@ func parseThemeV3(data []byte) (Theme, error) {
 	if err := checkThemeViewDocument(data); err != nil {
 		return Theme{}, err
 	}
-	source := &themeV3Source{document: raw, assetSources: collectThemeAssetSources(doc)}
+	source := &themeV3Source{assetSources: collectThemeAssetSources(doc)}
 	t, err := compileV3(source, doc)
 	if err != nil {
 		return Theme{}, err
@@ -94,6 +111,20 @@ func parseThemeV3(data []byte) (Theme, error) {
 				}
 			}
 		}
+	}
+	// RawMessage owns each section, so the compacting buffer is now free
+	// scratch. Copy just the compressed bytes to avoid pinning that buffer.
+	source.document = make(map[string]themeV3Section, len(raw))
+	scratch := compact.Bytes()
+	for key, data := range raw {
+		section := themeV3Section{data: data}
+		if len(data) >= 64<<10 {
+			scratch = s2.Encode(scratch[:0], data)
+			if len(scratch) < len(data) {
+				section = themeV3Section{data: bytes.Clone(scratch), packed: true}
+			}
+		}
+		source.document[key] = section
 	}
 	return t, nil
 }
@@ -139,16 +170,20 @@ func resolveThemeV3(t Theme, platform, variant string, caps ...string) (Theme, e
 	// The manager and the view can resolve the same selection in succession.
 	// A different target must always start from the authored base.
 	var target themeV3Target
-	if layer := source.document[platform]; len(layer) > 0 && string(layer) != "null" {
+	if layer := source.document[platform]; len(layer.data) > 0 && (layer.packed || string(layer.data) != "null") {
 		target = themeV3Target{platform: platform, variant: variant, backgroundBlur: slices.Contains(caps, themeBackgroundBlurField)}
 	}
 	if t.V3.target == target {
 		return t, nil
 	}
 	doc := make(map[string]any, len(source.document))
-	for key, raw := range source.document {
+	for key, section := range source.document {
 		if !v3Sections[key] && key != platform && key != "Definitions" {
 			continue
+		}
+		raw, err := section.MarshalJSON()
+		if err != nil {
+			return Theme{}, err
 		}
 		var value any
 		if err := json.Unmarshal(raw, &value); err != nil {

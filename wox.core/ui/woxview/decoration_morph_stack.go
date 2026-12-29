@@ -102,10 +102,10 @@ func (b *builder) morphStack(children []*Node) (widget.Widget, int) {
 	painter := local.morphPainter(w, h, grid, bounds, *initial, func(progress float32) *ui.Image {
 		// Routed clips cannot run on a linear compositor clock. Reuse the
 		// last immutable pose only when every synchronized layer still fits.
-		if e := local.view.images.entries[key]; hasDeform && e != nil && e.stack == layout && e.progress != progress && sameStackPose(layers, e.progress, progress, w, h, grid) {
-			progress = e.progress
+		samePose := func(previous float32) bool {
+			return hasDeform && sameStackPose(layers, previous, progress, w, h, grid)
 		}
-		return local.cachedPath(key, bounds, progress, layout, func(raster *vector.Rasterizer, pixels *image.RGBA) {
+		return local.cachedPath(key, bounds, progress, layout, samePose, func(raster *vector.Rasterizer, pixels *image.RGBA) {
 			for i := range layers {
 				layer := &layers[i]
 				if layer.deform != nil {
@@ -138,13 +138,11 @@ func sameStackPose(layers []morphLayer, from, to, w, h float32, grid image.Point
 		}
 		a, t := l.shape.segmentAt(float64(from))
 		b, u := l.shape.segmentAt(float64(to))
-		for i, c := range l.shape.Keyframes[0].Path {
-			for j := 0; j < len(c.Values); j += 2 {
-				dx := (a.coordinate(i, j, t) - b.coordinate(i, j, u)) * float64(grid.X)
-				dy := (a.coordinate(i, j+1, t) - b.coordinate(i, j+1, u)) * float64(grid.Y)
-				if dx*dx+dy*dy > maxPoseShiftSquared {
-					return false
-				}
+		for i := 0; i < len(a.from); i += 2 {
+			dx := (a.coordinate(i, t) - b.coordinate(i, u)) * float64(grid.X)
+			dy := (a.coordinate(i+1, t) - b.coordinate(i+1, u)) * float64(grid.Y)
+			if dx*dx+dy*dy > maxPoseShiftSquared {
+				return false
 			}
 		}
 	}

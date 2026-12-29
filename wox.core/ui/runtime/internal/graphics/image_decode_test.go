@@ -457,3 +457,23 @@ func TestMapRGBRetainsAnimation(t *testing.T) {
 		t.Fatal("lost timing, poster, frame or source")
 	}
 }
+
+// A cache hint may change on reuse without changing the image identity
+// or the pixels held by outstanding display lists.
+func TestTransientImageReuse(t *testing.T) {
+	if img, err := NewSupersampledFrameRGBA(nil); err == nil || img != nil {
+		t.Fatal("accepted a missing frame")
+	}
+	src := image.NewRGBA(image.Rect(0, 0, 32, 16))
+	frame, err := NewSupersampledFrameRGBA(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reused := frame.ForReuse()
+	if !frame.IsTransient() || !reused.IsSupersampled() || reused.IsTransient() || reused.ID() != frame.ID() || reused.ForReuse() != reused {
+		t.Fatal("reuse changed the original hint or image identity")
+	}
+	if &reused.NativePixels()[0] != &src.Pix[0] || &frame.NativePixels()[0] != &src.Pix[0] {
+		t.Fatal("reusing a frame copied its pixels")
+	}
+}

@@ -1551,6 +1551,7 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, b
 			result = C.wox_darwin_window_draw_image(
 				native,
 				C.uint64_t(command.image.ID()),
+				C.uint8_t(boolByte(command.image.IsTransient())),
 				(*C.uint8_t)(unsafe.Pointer(&command.image.NativePixels()[0])),
 				C.int32_t(command.image.Width),
 				C.int32_t(command.image.Height),

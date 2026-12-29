@@ -211,3 +211,37 @@ func TestV3MotionPathDefaults(t *testing.T) {
 		t.Fatal("ambiguous layer")
 	}
 }
+
+// Packing is private to the loaded source. Export must preserve authored
+// values and switching displays must still start from the original theme.
+func TestV3LargeSourceRoundTrip(t *testing.T) {
+	payload := strings.Repeat("0123456789abcdef", 5000)
+	theme := readV3(t, `,"Definitions":{"Sample":{"data":"`+payload+`"}},"windows":{"Vars":{"Ink":"#aabbcc"}}`)
+	sections := theme.V3.source.document
+	if section := sections["Definitions"]; !section.packed || cap(section.data) >= len(payload) {
+		t.Fatal("large definition retained its full source buffer")
+	}
+	if sections["Base"].packed {
+		t.Fatal("small section was compressed")
+	}
+	override, err := theme.ResolveForTarget("windows", "")
+	if err != nil || override.QueryBoxFontColor == theme.QueryBoxFontColor {
+		t.Fatal("could not apply platform override", err)
+	}
+	base, err := override.ResolveForTarget("darwin", "")
+	if err != nil || base.QueryBoxFontColor != theme.QueryBoxFontColor {
+		t.Fatal("could not restore base", err)
+	}
+	base.ThemeName = "Modified"
+	data, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exported struct {
+		ThemeName   string
+		Definitions map[string]map[string]string
+	}
+	if err := json.Unmarshal(data, &exported); err != nil || exported.ThemeName != "Modified" || exported.Definitions["Sample"]["data"] != payload {
+		t.Fatal("lost metadata or definition on export", err)
+	}
+}

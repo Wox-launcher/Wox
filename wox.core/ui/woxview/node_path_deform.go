@@ -182,9 +182,10 @@ func flattenDeform(path []PathCommand, segments, limit int) ([]deformVertex, err
 // and non-square aspect ratios must not change the apparent band thickness.
 func (p *PathDeformProps) curveAt(width, height, progress float32, storage []motionSegment) motionCurve {
 	seg, t := p.spine.segmentAt(float64(progress))
-	curve := motionCurve{segments: storage[:len(seg.coefficients)-1]}
-	fitSpline(curve.segments, len(seg.coefficients), false, func(i int) ui.Point {
-		return ui.Point{X: width * float32(seg.coordinate(i, 0, t)), Y: height * float32(seg.coordinate(i, 1, t))}
+	points := len(seg.from) / 2
+	curve := motionCurve{segments: storage[:points-1]}
+	fitSpline(curve.segments, points, false, func(i int) ui.Point {
+		return ui.Point{X: width * float32(seg.coordinate(2*i, t)), Y: height * float32(seg.coordinate(2*i+1, t))}
 	})
 	return curve
 }
@@ -287,10 +288,10 @@ func buildPathDeform(b *builder, node *Node, _ string) widget.Widget {
 	}
 	key := imageCacheKey{morph: &p.spine.segments[0], digest: sha256.Sum256(data[:])}
 	render := func(progress float32) *ui.Image {
-		if e := b.view.images.entries[key]; b.sampling != nil && p.spine.timelineProgress && e != nil && p.samePose(e.progress, progress, w, h, grid) {
-			progress = e.progress
+		samePose := func(previous float32) bool {
+			return b.sampling != nil && p.spine.timelineProgress && p.samePose(previous, progress, w, h, grid)
 		}
-		return b.cachedPath(key, crop, progress, nil, func(r *vector.Rasterizer, dst *image.RGBA) {
+		return b.cachedPath(key, crop, progress, nil, samePose, func(r *vector.Rasterizer, dst *image.RGBA) {
 			p.draw(r, dst, w, h, progress, inks)
 		})
 	}

@@ -31,11 +31,24 @@ func TestThemeRevisionHiddenLoop(t *testing.T) {
 			t.Fatalf("hidden preview scheduled frame %d", i)
 		}
 	}
+	clip := m.sequence.drawings["orbit"]
+	if clip.head != nil {
+		t.Fatal("hidden preview decoded an unused clip")
+	}
 	m.advanceSequence(start.Add(2100*time.Millisecond), "", false, false, true)
+	first := clip.head
+	m.advanceSequence(start.Add(2110*time.Millisecond), "", false, false, true)
+	if first == nil || first != clip.head {
+		t.Fatal("visible preview did not reuse the selected clip")
+	}
 	r := ui.Rect{X: 48, Y: 72, Width: 155, Height: 83}
 	m.surfaces.Get("Preview").Paint(&ui.DisplayList{RasterScale: 2}, r, 0)
 	if m.main.timer == nil || m.main.damage != r {
 		t.Fatalf("visible playback did not invalidate just the preview: %+v", m.main.damage)
+	}
+	m.stop()
+	if m.sequence != nil {
+		t.Fatal("stopped playback retained decoded clips")
 	}
 }
 
@@ -146,5 +159,83 @@ func TestThemeRevisionDecorationScope(t *testing.T) {
 	list.FillRect(rect, ui.Color{A: 255})
 	if len(roles) < 2 || roles[0] != "Decoration" || roles[len(roles)-1] != "Icon" {
 		t.Fatal(roles)
+	}
+}
+
+// A long delay should start one bounded decode near playback. A blocked
+// worker must leave the animation clock running without stalling paint.
+func TestDelayedMotionPreparation(t *testing.T) {
+	var th common.Theme
+	if err := json.Unmarshal([]byte(revisionTheme), &th); err != nil {
+		t.Fatal(err)
+	}
+	spec := th.V3.Motion
+	clip := spec.Clips["orbit"]
+	clip.View = append(clip.View, bytes.Repeat([]byte(" "), motionPrefetchBytes)...)
+	spec.Clips["orbit"] = clip
+	spec.Rules[0].Run = common.MotionStep{Duration: 1400, Sequence: []common.MotionStep{{Duration: 1000}, {Duration: 400, Play: "orbit"}}}
+	start := time.Now()
+	for _, live := range []bool{false, true} {
+		var invalidate func(ui.Rect)
+		if live {
+			invalidate = func(ui.Rect) {}
+		}
+		m := newThemeMotion(fromCoreTheme(th).Surfaces, true, false, invalidate)
+		defer m.stop()
+		q := m.sequence
+		q.fire(common.MotionShow, start)
+		d := q.drawings["orbit"]
+		q.sample(start, "", false, false, true)
+		due := start.Add(time.Second)
+		if live {
+			due = due.Add(-5 * themeFrameInterval)
+		}
+		if q.pending != nil || q.wake[clip.Region] != due {
+			t.Fatal("unexpected preparation deadline", q.wake[clip.Region].Sub(start))
+		}
+		q.sample(start.Add(930*time.Millisecond), "", false, false, false)
+		if q.pending != nil {
+			t.Fatal("hidden region started work")
+		}
+		q.sample(start.Add(940*time.Millisecond), "", false, false, true)
+		if !live {
+			if q.pending != nil {
+				t.Fatal("offline preview started a worker")
+			}
+			q.sample(start.Add(time.Second), "", false, false, true)
+			if d.head == nil {
+				t.Fatal("offline preview missed its first pose")
+			}
+			continue
+		}
+		if q.pending == nil || q.pending.target != d || d.head != nil {
+			t.Fatal("expected one pending decode")
+		}
+		var result *motionDrawing
+		select {
+		case result = <-q.pending.ready:
+			if result == nil || result.head == nil {
+				t.Fatal("failed to prepare delayed clip")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("decode timed out")
+		}
+		ready := make(chan *motionDrawing, 1)
+		q.pending.ready = ready
+		q.sample(start.Add(time.Second), "", false, false, true)
+		if q.pending == nil || len(q.active) != 0 || q.wake[clip.Region].After(q.now) || q.wake[clip.Region].IsZero() {
+			t.Fatal("unfinished decode did not request another frame")
+		}
+		ready <- result
+		q.sample(start.Add(1017*time.Millisecond), "", false, false, true)
+		if q.pending != nil || d.head != result.head || len(q.active) != 1 || q.active[0].elapsed != 17 {
+			t.Fatal("late pose did not join the live clock")
+		}
+		q.pending = &motionDecode{target: d, ready: ready}
+		ready <- result
+		q.sample(start.Add(1034*time.Millisecond), "", false, false, false)
+		if q.pending != nil || len(q.active) != 0 {
+			t.Fatal("hidden region retained a stale decode")
+		}
 	}
 }

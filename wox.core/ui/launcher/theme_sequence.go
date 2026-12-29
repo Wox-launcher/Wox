@@ -1,15 +1,17 @@
 package launcher
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"sort"
 	"time"
+
 	"wox/common"
 	"wox/ui/launcher/component"
 	ui "wox/ui/runtime"
-
 	"wox/ui/woxview"
+	"wox/util"
 )
 
 // Prepare a private set of target slots. The cached surface set may be
@@ -50,15 +52,42 @@ type rulePlayback struct {
 	queued bool
 }
 type motionDrawing struct {
-	curve            helixCurve
-	clip             common.MotionClip
-	head, body, tail *woxview.Decoration
+	curve helixCurve
+	clip  common.MotionClip
+	motionClipDocuments
 }
+
+// The catalog validates every branch before playback. Only immutable
+// decorations can cross from the preparation worker to a live drawing.
+func (d *motionDrawing) prepare() {
+	d.head, _ = woxview.ParseDecoration(d.clip.View)
+	if p := d.clip.Path; p != nil {
+		if len(p.Body) > 0 {
+			d.body, _ = woxview.ParseDecoration(p.Body)
+		}
+		if len(p.Tail) > 0 {
+			d.tail, _ = woxview.ParseDecoration(p.Tail)
+		}
+	}
+}
+
 type activeDrawing struct {
 	drawing *motionDrawing
 	elapsed int64
 }
+
+const motionPrefetchBytes = 64 << 10
+
+// One speculative decode per window. Only the UI thread can publish the
+// result into a drawing, and only if playback reaches that clip.
+type motionDecode struct {
+	target *motionDrawing
+	ready  <-chan *motionDrawing
+}
+
 type motionSequence struct {
+	lookAhead        bool
+	pending          *motionDecode
 	outer            *motionSequence
 	random           *rand.Rand
 	events           []common.MotionEvent
@@ -71,27 +100,27 @@ type motionSequence struct {
 	wake             map[common.ThemeRegion]time.Time
 }
 
-// prepareMotionClips parses immutable clip decorations once per installed theme plan.
+// Direct show and selection clips are on the launcher's first-frame path.
+// Share those across mounts, but leave choices, delays and optional surfaces
+// to the playback that knows which branches are actually visible.
 func prepareMotionClips(spec *common.ThemeMotion) map[string]motionClipDocuments {
-	if spec == nil || len(spec.Clips) == 0 {
-		return nil
-	}
-	prepared := make(map[string]motionClipDocuments, len(spec.Clips))
-	for name, clip := range spec.Clips {
-		if clip.Path != nil && clip.Path.Size == 0 {
+	prepared := make(map[string]motionClipDocuments)
+	for _, rule := range spec.Rules {
+		name := rule.Run.Play
+		clip, ok := spec.Clips[name]
+		if !ok || clip.Layer == common.MotionOuter || clip.Path != nil && clip.Path.Size == 0 {
 			continue
 		}
-		var docs motionClipDocuments
-		docs.head, _ = woxview.ParseDecoration(clip.View)
-		if p := clip.Path; p != nil {
-			if len(p.Body) > 0 {
-				docs.body, _ = woxview.ParseDecoration(p.Body)
-			}
-			if len(p.Tail) > 0 {
-				docs.tail, _ = woxview.ParseDecoration(p.Tail)
-			}
+		onShow := rule.On == common.MotionShow && clip.Region == common.ThemeRegionApp
+		onSelect := rule.On == common.MotionSelect && clip.Region == common.ThemeRegionResultItemActive
+		if !onShow && !onSelect {
+			continue
 		}
-		prepared[name] = docs
+		if _, found := prepared[name]; !found {
+			d := motionDrawing{clip: clip}
+			d.prepare()
+			prepared[name] = d.motionClipDocuments
+		}
 	}
 	return prepared
 }
@@ -120,18 +149,10 @@ func (m *themeMotion) mountSequence(prepared map[string]motionClipDocuments) {
 		}
 		d := &motionDrawing{clip: clip}
 		if docs, ok := prepared[name]; ok {
-			d.head, d.body, d.tail = docs.head, docs.body, docs.tail
-		} else {
-			d.head, _ = woxview.ParseDecoration(clip.View)
-			if p := clip.Path; p != nil {
-				if len(p.Body) > 0 {
-					d.body, _ = woxview.ParseDecoration(p.Body)
-				}
-				if len(p.Tail) > 0 {
-					d.tail, _ = woxview.ParseDecoration(p.Tail)
-				}
-			}
+			d.motionClipDocuments = docs
 		}
+		// Offline previews sample arbitrary timestamps synchronously.
+		prefetch := d.head == nil && m.main.invalidate != nil && len(clip.View) >= motionPrefetchBytes
 		if clip.Layer == common.MotionOuter {
 			// Accessory windows repaint independently. Advance their rules only
 			// on exterior paints, using the same event origins as the launcher.
@@ -139,9 +160,11 @@ func (m *themeMotion) mountSequence(prepared map[string]motionClipDocuments) {
 				seq.outer = &motionSequence{spec: spec, runs: make([]rulePlayback, len(spec.Rules)), drawings: map[string]*motionDrawing{}, wake: map[common.ThemeRegion]time.Time{common.ThemeRegionApp: {}}}
 			}
 			seq.outer.drawings[name] = d
+			seq.outer.lookAhead = seq.outer.lookAhead || prefetch
 			continue
 		}
 		seq.drawings[name] = d
+		seq.lookAhead = seq.lookAhead || prefetch
 		targets[clip.Region] = true
 	}
 	for region := range targets {
@@ -243,8 +266,70 @@ func (m *themeMotion) advanceSequence(now time.Time, selected string, search, ac
 	q.sample(now, selected, search, actions, preview)
 }
 
+// A choice can end in an idle branch. Only consider drawings that the
+// same seed will actually play in this region at the predicted time.
+func (q *motionSequence) upcomingClip(run *common.MotionStep, at int64, seed uint64, region common.ThemeRegion) *motionDrawing {
+	var candidate *motionDrawing
+	run.SampleSeeded(at, seed, func(name string, _ int64) {
+		d := q.drawings[name]
+		if candidate == nil && d != nil && d.clip.Region == region && d.head == nil && len(d.clip.View) >= motionPrefetchBytes {
+			candidate = d
+		}
+	})
+	return candidate
+}
+
+// Keep one worker even when a selection change interrupts playback. Drop
+// its obsolete result before starting a different decode.
+func (q *motionSequence) prefetch(next *motionDrawing) {
+	if q.pending != nil {
+		if q.pending.target == next {
+			return
+		}
+		select {
+		case <-q.pending.ready:
+			q.pending = nil
+		default:
+			return
+		}
+	}
+	if next == nil || next.head != nil {
+		return
+	}
+	// Never retain the window or block the worker if the session ends.
+	clip := next.clip
+	ready := make(chan *motionDrawing, 1)
+	q.pending = &motionDecode{target: next, ready: ready}
+	util.Go(context.Background(), "prepare motion clip", func() {
+		defer close(ready)
+		result := &motionDrawing{clip: clip}
+		result.prepare()
+		ready <- result
+	})
+}
+
+// Only a pending decode can defer the pose. Immediate clips and offline
+// previews must still be ready in the same call.
+func (q *motionSequence) prepareActive(d *motionDrawing) bool {
+	if q.pending == nil || q.pending.target != d {
+		d.prepare()
+		return true
+	}
+	select {
+	case result := <-q.pending.ready:
+		q.pending = nil
+		if result != nil {
+			d.motionClipDocuments = result.motionClipDocuments
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 // Compute only the active views and the next useful deadline in this window.
 func (q *motionSequence) sample(now time.Time, selected string, search, actions, preview bool) {
+	var upcoming *motionDrawing
 	q.now = now
 	q.active = q.active[:0]
 	for region := range q.wake {
@@ -295,23 +380,46 @@ func (q *motionSequence) sample(now time.Time, selected string, search, actions,
 					delay = rule.Run.Duration - elapsed + first
 				}
 			}
-			if delay >= 0 {
-				due := state.start.Add(time.Duration(elapsed+delay) * time.Millisecond)
-				if prior.IsZero() || due.Before(prior) {
-					q.wake[region] = due
+			if delay < 0 {
+				continue
+			}
+			due := state.start.Add(time.Duration(elapsed+delay) * time.Millisecond)
+			// Follow only the selected branch near its deadline. Most
+			// fast queries interrupt the delay before any decode starts.
+			if q.lookAhead && delay > 0 && upcoming == nil {
+				if candidate := q.upcomingClip(&rule.Run, elapsed+delay, state.seed, region); candidate != nil {
+					if start := due.Add(-5 * themeFrameInterval); start.After(now) {
+						due = start
+					} else {
+						upcoming = candidate
+					}
 				}
+			}
+			if prior.IsZero() || due.Before(prior) {
+				q.wake[region] = due
 			}
 		}
 		rule.Run.SampleSeeded(elapsed, state.seed, func(name string, ms int64) {
 			d := q.drawings[name]
-			if d == nil || d.head == nil {
+			if d == nil || !visible(d.clip.Region) {
 				return
 			}
-			if !visible(d.clip.Region) {
-				return
+			if d.head == nil {
+				if !q.prepareActive(d) {
+					// Playback already requests the next tick. Never wait on decode.
+					upcoming = d
+					return
+				}
+				if d.head == nil {
+					delete(q.drawings, name)
+					return
+				}
 			}
 			q.active = append(q.active, activeDrawing{d, ms})
 		})
+	}
+	if q.lookAhead {
+		q.prefetch(upcoming)
 	}
 }
 

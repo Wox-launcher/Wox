@@ -383,6 +383,17 @@ func (i *Image) ID() uint64 {
 	return i.id
 }
 
+// ForReuse lets a once-transient frame enter native caches when a producer
+// holds the same pose. Earlier display lists keep their original hint.
+func (i *Image) ForReuse() *Image {
+	if !i.IsTransient() {
+		return i
+	}
+	reused := *i
+	reused.transient = false
+	return &reused
+}
+
 // NativePixels exposes the immutable backing bytes to native encoders without allocating a second raster.
 // Callers must retain the Image and any external capture backing it, and must not modify the slice.
 func (i *Image) NativePixels() []byte {

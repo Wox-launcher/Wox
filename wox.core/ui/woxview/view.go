@@ -282,6 +282,11 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 	if !ok || spec.build == nil {
 		return widget.Container{}
 	}
+	if s := b.sampling; s != nil && s.layers == nil && s.layout == nil && node.Type == NodeMorphPath {
+		if a := s.animations[node.Key]; a.Clock == nil {
+			return b.sampleMorph(node.Props.(*MorphPathProps), a)
+		}
+	}
 	local := *b
 	local.nodeKey = node.Key
 	if b.sampling != nil {
@@ -303,9 +308,7 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 			return local.recordLayer(node, common.Timeline, spec.build(&local, node, id), recorder)
 		}
 		if t := common.Timeline; t != nil || sample.layout != nil && sample.animations[node.Key].Timeline != nil {
-			style := styleOf(node)
-			style.TranslateX = Offset{Value: style.TranslateX.resolve(b.theme())}
-			style.TranslateY = Offset{Value: style.TranslateY.resolve(b.theme())}
+			style := styleOf(node).timelineBase(b.theme())
 			if sample.layout != nil {
 				return local.animateDecoration(node, t, style, spec.build(&local, node, id))
 			}
@@ -316,7 +319,7 @@ func (b *builder) node(node *Node, id string) widget.Widget {
 		}
 		// A passive host never installs interaction regions or keyed targets.
 		content := spec.build(&local, node, id)
-		return local.decoratePaint(node, content)
+		return local.decoratePaint(styleOf(node), content)
 	}
 	local.nodeOwner = b.view.nodes[id]
 	local.eventOwner = local.nodeOwner
@@ -351,14 +354,14 @@ func (b *builder) decorateNode(node *Node, id string, content widget.Widget) wid
 	if node.Key != "" {
 		content = widget.Target{Key: widget.Key(id + "/target"), Child: content}
 	}
-	return b.decoratePaint(node, content)
+	return b.decoratePaint(styleOf(node), content)
 }
 
-func (b *builder) decoratePaint(node *Node, content widget.Widget) widget.Widget {
-	if opacity := styleOf(node).Opacity; opacity != nil {
+func (b *builder) decoratePaint(style Style, content widget.Widget) widget.Widget {
+	if opacity := style.Opacity; opacity != nil {
 		content = widget.Opacity{Value: *opacity, Child: content}
 	}
-	return styleOf(node).inCanvas(b.props).transform(b.theme(), content)
+	return style.inCanvas(b.props).transform(b.theme(), content)
 }
 
 // nodeID derives a stable retained-state identity from the parent path and the node key,

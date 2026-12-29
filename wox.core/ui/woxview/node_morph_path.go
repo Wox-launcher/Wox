@@ -38,17 +38,18 @@ const morphBoundsScale = 1024
 // MorphPathProps interpolates compatible vector outlines using the shared animation clock.
 type MorphPathProps struct {
 	Styled
-	Keyframes []MorphPathKeyframe `json:"keyframes"`
-	Progress  float32             `json:"progress,omitempty"`
-	Duration  *int                `json:"duration,omitempty"`
-	Curve     TransitionCurve     `json:"curve,omitempty"`
-	digest    [32]byte
-	inkBounds image.Rectangle
+	Keyframes  []MorphPathKeyframe `json:"keyframes"`
+	Progress   float32             `json:"progress,omitempty"`
+	Duration   *int                `json:"duration,omitempty"`
+	Curve      TransitionCurve     `json:"curve,omitempty"`
+	digest     [32]byte
+	inkBounds  image.Rectangle
+	decoration bool
 	morphTrack
 }
 
 // An animated outline and a bending spine share the same time interpolation.
-// Only the coefficients survive the conversion from authored control points.
+// Adjacent segments share a single row of values and slopes at each keyframe.
 type morphTrack struct {
 	segments         []morphSegment
 	timelineProgress bool
@@ -60,9 +61,13 @@ type MorphPathKeyframe struct {
 	Path []PathCommand `json:"path"`
 }
 
+type morphKnot struct {
+	value, slope float64
+}
+
 type morphSegment struct {
-	start, end   float64
-	coefficients [][6][4]float64
+	start, end float64
+	from, to   []morphKnot
 }
 
 // PathProps is a single filled outline with no interpolation state.
@@ -141,8 +146,12 @@ func (p *MorphPathProps) prepare() error {
 	if err := p.prepareTrack(NodeMorphPath, p.Keyframes, p.Progress, p.Timeline); err != nil {
 		return err
 	}
-	encoded, _ := json.Marshal(p.Keyframes)
-	p.digest = sha256.Sum256(encoded)
+	// Passive animation keys its latest pose by track identity. Static and
+	// producer-owned paths still share images by geometry across parses.
+	if !p.decoration || !p.timelineProgress {
+		encoded, _ := json.Marshal(p.Keyframes)
+		p.digest = sha256.Sum256(encoded)
+	}
 	if p.timelineProgress {
 		// Monotone coordinates stay within the keyframe hull. Pad it so
 		// Rectangle.Union also includes poses collapsed to a line or point.
@@ -154,7 +163,7 @@ func (p *MorphPathProps) prepare() error {
 	return nil
 }
 
-// prepareTrack validates matching poses and caches monotone cubic coefficients.
+// prepareTrack validates matching poses and packs their monotone cubic interpolation data.
 func (p *morphTrack) prepareTrack(kind NodeType, frames []MorphPathKeyframe, progress float32, timeline *Timeline) error {
 	if len(frames) < 2 || len(frames) > 18 || frames[0].At != 0 || frames[len(frames)-1].At != 1 {
 		return fmt.Errorf("%s requires 2 to 18 keyframes spanning 0 to 1", kind)
@@ -210,19 +219,26 @@ func (p *morphTrack) prepareTrack(kind NodeType, frames []MorphPathKeyframe, pro
 		w1, w2 := 2*(c.At-b.At)+(b.At-a.At), (c.At-b.At)+2*(b.At-a.At)
 		return (w1 + w2) / (w1/left + w2/right)
 	}
+	// Store only authored coordinates. A line uses one pair, a cubic three,
+	// and a close command needs no storage.
+	width := 0
+	for _, item := range first {
+		width += len(item.Values)
+	}
+	knots := make([]morphKnot, count*width)
 	p.segments = make([]morphSegment, count-1)
-	for i := range p.segments {
-		first, last := frames[i], frames[i+1]
-		h := last.At - first.At
-		segment := morphSegment{start: first.At, end: last.At, coefficients: make([][6][4]float64, len(first.Path))}
-		for command, item := range first.Path {
-			for coordinate, y0 := range item.Values {
-				y1 := last.Path[command].Values[coordinate]
-				m0, m1 := h*slope(i, command, coordinate), h*slope(i+1, command, coordinate)
-				segment.coefficients[command][coordinate] = [4]float64{2*y0 - 2*y1 + m0 + m1, -3*y0 + 3*y1 - 2*m0 - m1, m0, y0}
+	for i, frame := range frames {
+		row := knots[i*width : (i+1)*width]
+		offset := 0
+		for command, item := range frame.Path {
+			for j, value := range item.Values {
+				row[offset] = morphKnot{value, slope(i, command, j)}
+				offset++
 			}
 		}
-		p.segments[i] = segment
+		if i > 0 {
+			p.segments[i-1] = morphSegment{start: frames[i-1].At, end: frame.At, from: knots[(i-1)*width : i*width], to: row}
+		}
 	}
 	return nil
 }
@@ -236,9 +252,14 @@ func (p *morphTrack) segmentAt(progress float64) (*morphSegment, float64) {
 	return segment, (progress - segment.start) / (segment.end - segment.start)
 }
 
-func (s *morphSegment) coordinate(command, coordinate int, t float64) float64 {
-	c := s.coefficients[command][coordinate]
-	return ((c[0]*t+c[1])*t+c[2])*t + c[3]
+// Evaluate the cubic from its shared endpoints without storing four coefficients per span.
+func (s *morphSegment) coordinate(index int, t float64) float64 {
+	a, b := s.from[index], s.to[index]
+	h := s.end - s.start
+	m0, m1 := h*a.slope, h*b.slope
+	c3 := 2*a.value - 2*b.value + m0 + m1
+	c2 := -3*a.value + 3*b.value - 2*m0 - m1
+	return ((c3*t+c2)*t+m0)*t + a.value
 }
 
 func buildPath(b *builder, node *Node, _ string) widget.Widget {
@@ -362,7 +383,12 @@ func (p *MorphPathProps) rasterBounds(grid image.Point) image.Rectangle {
 	b := p.inkBounds
 	sx, sy := float64(grid.X)/morphBoundsScale, float64(grid.Y)/morphBoundsScale
 	full := image.Rectangle{Max: grid}
-	crop := drawingBounds(float64(b.Min.X)*sx-2, float64(b.Min.Y)*sy-2, float64(b.Max.X)*sx+2, float64(b.Max.Y)*sy+2).Intersect(full)
+	crop := drawingBounds(float64(b.Min.X)*sx-2, float64(b.Min.Y)*sy-2, float64(b.Max.X)*sx+2, float64(b.Max.Y)*sy+2)
+	// Four texels on the 2x grid span whole display pixels at 1x and 1.5x.
+	// Round outwards before clipping so an edge pose never loses coverage.
+	crop.Min = image.Pt(crop.Min.X&^3, crop.Min.Y&^3)
+	crop.Max = image.Pt((crop.Max.X+3)&^3, (crop.Max.Y+3)&^3)
+	crop = crop.Intersect(full)
 	if crop.Dx()*crop.Dy()*3 > grid.X*grid.Y*2 {
 		return full
 	}
@@ -371,21 +397,21 @@ func (p *MorphPathProps) rasterBounds(grid image.Point) image.Rectangle {
 
 // Keep immutable output images separate from the rasterizer's scratch space.
 func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Color, path []PathCommand, digest [32]byte, morph *MorphPathProps, value float32) *ui.Image {
-	var keyData [44]byte
-	copy(keyData[:32], digest[:])
 	var key imageCacheKey
-	// A passive timeline can produce a new geometry every frame. Keep just
-	// its latest raster during the shared cache's one-second sweep interval.
 	if morph != nil && morph.timelineProgress && b.sampling != nil {
 		key.morph = &morph.segments[0]
+		key.ink = paint
+		key.rasterSize = grid.X<<16 | grid.Y
 	} else {
+		var keyData [44]byte
+		copy(keyData[:32], digest[:])
 		binary.LittleEndian.PutUint32(keyData[32:36], math.Float32bits(value))
+		keyData[36], keyData[37], keyData[38], keyData[39] = paint.R, paint.G, paint.B, paint.A
+		binary.LittleEndian.PutUint16(keyData[40:42], uint16(grid.X))
+		binary.LittleEndian.PutUint16(keyData[42:44], uint16(grid.Y))
+		key.digest = sha256.Sum256(keyData[:])
 	}
-	keyData[36], keyData[37], keyData[38], keyData[39] = paint.R, paint.G, paint.B, paint.A
-	binary.LittleEndian.PutUint16(keyData[40:42], uint16(grid.X))
-	binary.LittleEndian.PutUint16(keyData[42:44], uint16(grid.Y))
-	key.digest = sha256.Sum256(keyData[:])
-	return b.cachedPath(key, crop, value, nil, func(raster *vector.Rasterizer, pixels *image.RGBA) {
+	return b.cachedPath(key, crop, value, nil, nil, func(raster *vector.Rasterizer, pixels *image.RGBA) {
 		// Translate the full grid into the cropped backing, preserving its scale.
 		dst := image.Rectangle{Max: grid}.Sub(crop.Min)
 		rasterizeOutline(raster, pixels, dst, paint, path, morph, value)
@@ -394,12 +420,18 @@ func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Col
 
 // A display list may outlive the current pose. Replace its image on progress
 // changes and reuse only the temporary coverage buffer.
-func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value float32, stack *pathStackLayout, draw func(*vector.Rasterizer, *image.RGBA)) *ui.Image {
+func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value float32, stack *pathStackLayout, samePose func(float32) bool, draw func(*vector.Rasterizer, *image.RGBA)) *ui.Image {
 	cache := &b.view.images
 	entry := cache.entries[key]
-	if entry != nil && key.morph != nil && (entry.progress != value || stack != entry.stack) {
-		cache.discard(key, entry)
-		entry = nil
+	if entry != nil && key.morph != nil {
+		// Subpixel motion keeps the original transient image and progress.
+		// Only a held pose can enter native caches without changing older lists.
+		if stack == entry.stack && entry.progress == value {
+			entry.image = entry.image.ForReuse()
+		} else if stack != entry.stack || samePose == nil || !samePose(entry.progress) {
+			cache.discard(key, entry)
+			entry = nil
+		}
 	}
 	if entry == nil {
 		bytes := crop.Dx() * crop.Dy() * 4
@@ -409,8 +441,18 @@ func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value floa
 		pixels := image.NewRGBA(image.Rectangle{Max: crop.Size()})
 		var raster *vector.Rasterizer
 		if key.morph != nil && b.sampling != nil && b.sampling.morph != nil {
-			b.sampling.morph.used = true
-			raster = &b.sampling.morph.raster
+			scratch := b.sampling.morph
+			// Only retain small fixed-point coverage buffers across paints.
+			// Larger grids can also switch vector to floating-point storage.
+			if bytes <= 64<<10 && crop.Dx() <= 512 && crop.Dy() <= 512 {
+				scratch.used = true
+				raster = &scratch.raster
+			} else {
+				if scratch.largeRaster == nil {
+					scratch.largeRaster = new(vector.Rasterizer)
+				}
+				raster = scratch.largeRaster
+			}
 		} else {
 			raster = new(vector.Rasterizer)
 		}
@@ -459,12 +501,14 @@ func traceOutline(raster *vector.Rasterizer, region image.Rectangle, sx, sy floa
 	if morph != nil {
 		segment, t = morph.segmentAt(float64(value))
 	}
-	for i, command := range path {
+	offset := 0
+	for _, command := range path {
 		var v [6]float32
 		for j := 0; j < len(command.Values); j += 2 {
 			x, y := command.Values[j], command.Values[j+1]
 			if segment != nil {
-				x, y = segment.coordinate(i, j, t), segment.coordinate(i, j+1, t)
+				x, y = segment.coordinate(offset, t), segment.coordinate(offset+1, t)
+				offset += 2
 			}
 			v[j] = float32(x*sx) - float32(region.Min.X)
 			v[j+1] = float32(y*sy) - float32(region.Min.Y)

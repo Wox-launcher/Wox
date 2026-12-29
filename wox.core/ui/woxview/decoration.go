@@ -62,6 +62,13 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
 		case *MorphPathProps:
+			// A private decoration needs only the first outline's command
+			// topology after compilation. Native two-pose playback reads both.
+			if len(props.Keyframes) > 2 {
+				for i := 1; i < len(props.Keyframes); i++ {
+					props.Keyframes[i].Path = nil
+				}
+			}
 			// More than two outlines use monotone cubic interpolation.
 			unsupported = unsupported || props.timelineProgress && len(props.Keyframes) != 2
 		}
@@ -158,8 +165,9 @@ type DecorationPainter struct {
 // All layers and routed clocks paint serially. Only coverage storage is
 // shared, since recorded images may still be in use by the renderer.
 type morphScratch struct {
-	raster vector.Rasterizer
-	used   bool
+	raster      vector.Rasterizer
+	largeRaster *vector.Rasterizer
+	used        bool
 }
 
 // A layout only owns geometry and clock inputs. Its images stay charged to
@@ -445,6 +453,9 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 		p.view.images.beginBuild()
 		p.nextSweep = now.Add(time.Second)
 	}
+	// Retained layouts share the scratch owner, so clear oversized storage
+	// here even when a routed clock was the last one to rasterize.
+	defer func() { p.morph.largeRaster = nil }()
 	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval, animations: animations, morph: &p.morph}
 	if opacity < 1 {
 		list.BeginOpacity(bounds, opacity)

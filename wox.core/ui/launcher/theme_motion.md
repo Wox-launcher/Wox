@@ -244,6 +244,21 @@ all its layers are static. The saved preference is preserved.
   the scene, as do changes to size, display scale or control theme.
   The painter expires retained layouts before sweeping unused images.
   Particle fields and sprite clips still use time-dependent builders.
+- The host rasterizes sparse animated outlines inside a fixed crop covering
+  every keyframe. Each path keeps its original layout box and sampling scale.
+  The painter keeps up to 64 KiB of coverage scratch across frames. Larger
+  buffers are local to one paint pass. Finished images remain immutable and
+  the image budget counts the cropped pixels. On macOS, a new pose skips
+  the native image cache until the painter reuses it. This keeps moving
+  outlines from evicting static images while still caching held poses.
+- Installation validates all Motion clips. The plan shares immutable drawings
+  for direct launcher show and selection clips across mounts. Playback decodes
+  other clips only for visible, selected branches and reuses them until stop. For a delayed
+  view of at least 64 KiB, each live window can prepare one upcoming clip
+  in the background starting five frame intervals before playback. A late
+  result joins the current pose on the next tick. Immediate playback and
+  offline previews still resolve missing drawings synchronously.
+  See the [memory comparison](../../performance/2026-12-29-woxview-morph-memory.md).
 - On macOS, top-only `OuterDecoration` and the backgrounds of `App`, `QueryBox`,
   `ResultItemActive` and `Toolbar` can play these channels in Core Animation.
   A selected row can fade in once beneath its text and icons. A new
