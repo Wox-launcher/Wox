@@ -4008,13 +4008,13 @@
     "Id": "cd539212-a5c3-4b12-99be-ed2312100665",
     "Name": "Argus",
     "Author": "dragonish",
-    "Version": "1.3.1",
+    "Version": "1.5.0",
     "MinWoxVersion": "2.5.3",
     "Runtime": "python",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Argus/main/images/app.svg",
     "Website": "https://github.com/dragonish/Wox.Plugin.Argus",
-    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.Argus/releases/download/v1.3.1/wox.plugin.argus.wox",
+    "DownloadUrl": "https://github.com/dragonish/Wox.Plugin.Argus/releases/download/v1.5.0/wox.plugin.argus.wox",
     "ScreenshotUrls": [
       "https://raw.githubusercontent.com/dragonish/Wox.Plugin.Argus/main/screenshot.jpg"
     ],
@@ -4022,7 +4022,7 @@
       "Windows"
     ],
     "DateCreated": "2026-12-14 23:08:36",
-    "DateUpdated": "2026-12-20 12:00:28",
+    "DateUpdated": "2026-12-29 05:40:00",
     "I18n": {
       "en_US": {
         "plugin_description": "Query the Argus task manager: overview, processes, history, services and startup items",
