@@ -501,7 +501,9 @@ func (h *animationHost) reset() {
 // its other redraws. Called on the UI thread with the frame time and logical
 // damage. Return false to use the host timer. Full-window frames keep vsync.
 func (h *Host) SetLocalAnimationScheduler(schedule func(time.Time, woxui.Rect) bool) {
+	h.caretBlinkMu.Lock()
 	h.animations.scheduleLocal = schedule
+	h.caretBlinkMu.Unlock()
 }
 
 // SetAnimationClock switches to caller-driven frames using one timestamp per frame.

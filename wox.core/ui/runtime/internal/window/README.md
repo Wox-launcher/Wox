@@ -149,6 +149,12 @@ Snapshot storage and lifetime belong to the caller; `RetainedBytes` supplies a
 conservative command/image estimate for caller budgets. Shared renderers keep
 their existing image/resource cache ownership.
 
+WARP may refill a matching texture for an immutable supersampled animation
+frame. Only uploads from prior draws that have not been used since BeginDraw
+are candidates. Earlier display lists still own their CPU pixels and can
+replay them after replacement. Static artwork keeps its usual ID-based cache.
+The upload and bitmap creation counters therefore measure different work.
+
 Windows image edges snap only when axis aligned, in physical target coordinates.
 Rotated/skewed geometry stays unsnapped. This preserves equivalent image draws
 when geometry is rebased into a snapshot or moved into a drawing transform.
@@ -157,7 +163,10 @@ Windows applies each command's logical matrix before the display scale. Convex
 clip paths remain in target logical coordinates and have no small vertex limit.
 Floating materials sample the transformed physical envelope and replace pixels
 through the exact rounded mask. Sampling temporarily flushes and restores the
-current clip so it includes earlier clipped content.
+current clip so it includes earlier clipped content. During partial updates
+an untransformed panel outside the native clip can skip that work when it
+is outside any compositing group. Its halo affects sampling, while only the
+panel and hairline write pixels.
 
 Groups containing backdrop materials use readable bitmap targets; ordinary
 groups continue to use native D2D layers. Readable groups retain the background

@@ -42,6 +42,7 @@ type Image struct {
 	pixels       []byte
 	format       imagePixelFormat
 	supersampled bool
+	transient    bool
 	// animation is set only on the decoded head image. Individual frames stay
 	// static so widget paint can swap them without re-entering GIF playback.
 	animation *imageAnimation
@@ -359,6 +360,18 @@ func NewSupersampledRGBA(source *image.RGBA) (*Image, error) {
 	}
 	return img, err
 }
+
+// NewSupersampledFrameRGBA keeps an immutable pose available to retained
+// display lists while allowing renderers to recycle its native upload.
+func NewSupersampledFrameRGBA(source *image.RGBA) (*Image, error) {
+	img, err := NewSupersampledRGBA(source)
+	if err == nil {
+		img.transient = true
+	}
+	return img, err
+}
+
+func (i *Image) IsTransient() bool { return i != nil && i.transient }
 
 func (i *Image) IsSupersampled() bool { return i != nil && i.supersampled }
 

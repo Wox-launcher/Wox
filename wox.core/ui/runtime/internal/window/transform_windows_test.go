@@ -106,3 +106,94 @@ func TestWindowsBackdropResourcesBounded(t *testing.T) {
 func nativeTransformTarget(t testing.TB, width, height int) (transformTestRenderer, func(*DisplayList, float32) *image.RGBA) {
 	return windowsTransformTarget(t, width, height)
 }
+
+// A complete recording lets a row animate above a blurred panel. Both buffers
+// must each repair both the previous and the current movement.
+func TestWindowsPartialAnimationDamage(t *testing.T) {
+	row := Rect{X: 5, Y: 20, Width: 200, Height: 40}
+	scene := func(x float32) *DisplayList {
+		d := &DisplayList{compositorSize: Size{Width: 220, Height: 160}}
+		d.FloatingMaterial(Rect{Y: 110, Width: 220, Height: 36}, 4, Color{}, Color{})
+		d.SetNativeDamage(row)
+		d.TrackAnimationDamage()
+		d.FillRect(Rect{X: x, Y: 18, Width: 12, Height: 14}, Color{R: 255, A: 255})
+		return d
+	}
+	for _, scale := range []float32{1, 1.25, 1.5, 2.5} {
+		var h drawingHistory
+		var buffers bufferDamageHistory
+		buffers.accumulate(row, false)
+		h.remember(scene(10), scale, "")
+		for i, x := range []float32{20, 30, 40} {
+			d := scene(x)
+			changed := h.diff(d, scale, "")
+			if changed.X > x-10 || changed.X+changed.Width < x+12 || changed.Width > 27 ||
+				changed.Y != row.Y || changed.Y+changed.Height < 32 {
+				t.Fatalf("scale %g missed movement at %g: %+v", scale, x, changed)
+			}
+			repair := buffers.accumulate(changed, false)
+			if i == 0 && repair != row || i > 0 && (repair.X > x-20 || repair.Width > 37) {
+				t.Fatalf("scale %g incorrect repair at %g: %+v", scale, x, repair)
+			}
+			d.SetNativeDamage(repair)
+			h.remember(d, scale, "")
+		}
+		for name, change := range map[string]func(*DisplayList){
+			"culled recording": func(d *DisplayList) { d.SetDamage(row) },
+			"sample halo":      func(d *DisplayList) { d.SetNativeDamage(Rect{X: 5, Y: 20, Width: 200, Height: 88}) },
+			"full":             func(d *DisplayList) { d.SetDamage(Rect{}); d.SetNativeDamage(Rect{}) },
+			"material changed": func(d *DisplayList) { d.commands[0].radius++ },
+			"resize":           func(d *DisplayList) { d.compositorSize.Width++ },
+			"caret":            func(d *DisplayList) { d.caretPatch = row },
+			"clip":             func(d *DisplayList) { d.PushClipRect(row) },
+			"drawing":          func(d *DisplayList) { d.TrackDrawingDamage() },
+		} {
+			d := scene(50)
+			change(d)
+			if got := h.diff(d, scale, ""); got != (Rect{}) {
+				t.Fatalf("%s: unsafe damage %+v", name, got)
+			}
+		}
+		if got := h.diff(scene(50), scale+.25, ""); got != (Rect{}) {
+			t.Fatalf("reused history after scale change: %+v", got)
+		}
+	}
+}
+
+// Unrelated animations should not allocate a blur surface. Compare a real
+// retained WARP redraw with a fresh full replay at fractional display scale.
+func TestWindowsAnimationOutsideMaterial(t *testing.T) {
+	r, draw := windowsTransformTarget(t, 550, 400)
+	_, reference := windowsTransformTarget(t, 550, 400)
+	scene := func(x float32) *DisplayList {
+		d := &DisplayList{compositorSize: Size{Width: 220, Height: 160}}
+		d.TrackAnimationDamage()
+		d.Clear(Color{B: 110, A: 255})
+		d.FillRect(Rect{X: x, Y: 10, Width: 16, Height: 18}, Color{G: 255, A: 255})
+		d.FillRect(Rect{X: 25, Y: 104, Width: 60, Height: 18}, Color{R: 255, A: 255})
+		d.FloatingMaterial(Rect{X: 15, Y: 110, Width: 190, Height: 36}, 8, Color{}, Color{})
+		return d
+	}
+	const scale = 2.5
+	var h drawingHistory
+	first := scene(12)
+	draw(first, scale)
+	h.remember(first, scale, "")
+	if !r.hasIdleResources() {
+		t.Fatal("full replay skipped the blurred panel")
+	}
+	if err := r.releaseIdleResources(); err != nil {
+		t.Fatal(err)
+	}
+	next := scene(45)
+	next.SetNativeDamage(Rect{Width: 220, Height: 36})
+	changed := h.diff(next, scale, "")
+	if changed.Width == 0 || changed.Width >= 60 {
+		t.Fatal("animation damage was not narrowed", changed)
+	}
+	next.SetNativeDamage(changed)
+	got, want := draw(next, scale), reference(scene(45), scale)
+	if r.hasIdleResources() || !bytes.Equal(got.Pix, want.Pix) {
+		t.Fatalf("blur allocated=%t, partial pixels equal=%t", r.hasIdleResources(), bytes.Equal(got.Pix, want.Pix))
+	}
+}

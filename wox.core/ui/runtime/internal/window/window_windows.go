@@ -3296,7 +3296,7 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	displayList := w.buildWindowsDisplayList(pixelSize, scale, damage)
 	// Diff the current submission before accumulating the previous buffer's
 	// missed damage. A history reset invalidates both retained back buffers.
-	if previous.valid && currentFull && !w.options.PassThroughTransparent {
+	if previous.valid && (currentFull || displayList.NativeDamage() != (Rect{})) && !w.options.PassThroughTransparent {
 		if changed := w.drawings.diff(displayList, scale, ""); changed.Width > 0 {
 			displayList.SetNativeDamage(previous.accumulate(changed, false))
 			w.damageHistory = previous

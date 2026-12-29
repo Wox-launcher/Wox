@@ -371,8 +371,17 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 			return true
 		}
 		// Retained back buffers only need the damaged region, so commands wholly outside it never
-		// cross cgo. Group, clip, transform, material and caret commands keep their ordering role.
+		// cross cgo. Group, clip, transform and caret commands keep their ordering role.
 		switch command.kind {
+		case displayCommandFloatingMaterial:
+			// A backdrop reads a halo but writes only inside the panel and
+			// its hairline. Avoid copying and blurring an untouched panel.
+			if damageCulling && compositeDepth == 0 && !command.transformed {
+				r := command.rect
+				if !rectsOverlap(Rect{X: r.X - 1, Y: r.Y - 1, Width: r.Width + 2, Height: r.Height + 2}, damage) {
+					return true
+				}
+			}
 		case displayCommandBeginOpacity, displayCommandBeginEdgeFade:
 			compositeDepth++
 		case displayCommandEndOpacity, displayCommandEndEdgeFade:
@@ -488,6 +497,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 				C.uint32_t(command.image.Width*4),
 				C.uint8_t(command.image.NativeFormat()),
 				C.uint8_t(boolByte(command.image.IsSupersampled())),
+				C.uint8_t(boolByte(command.image.IsTransient())),
 				C.float(command.rect.X),
 				C.float(command.rect.Y),
 				C.float(command.rect.Width),

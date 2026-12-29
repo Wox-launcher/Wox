@@ -31,6 +31,7 @@ struct CachedImageBitmap {
   uint64_t byte_size = 0;
   uint64_t last_used = 0;
   ID2D1Bitmap1 *bitmap = nullptr;
+  bool transient = false;
 };
 
 // StableLineBox is the line box of a string that contains Latin, Han, Kana, and Hangul.
@@ -480,9 +481,29 @@ static ID2D1Bitmap1 *find_cached_image_bitmap(WoxRenderer *renderer, uint64_t im
   return nullptr;
 }
 
+// A changing pose has a fresh identity each frame. Refill a matching texture
+// only after EndDraw has consumed it. A later replay of the old image can
+// always upload its own immutable pixels again.
+static ID2D1Bitmap1 *reuse_frame_bitmap(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, D2D1_SIZE_U size, uint32_t stride) {
+  for (CachedImageBitmap &entry : renderer->cached_image_bitmaps) {
+    if (!entry.transient || entry.last_used > renderer->frame_image_start) continue;
+    const auto old = entry.bitmap->GetPixelSize();
+    if (old.width != size.width || old.height != size.height) continue;
+    if (FAILED(entry.bitmap->CopyFromMemory(nullptr, pixels, stride))) {
+      entry.image_id = 0;
+      return nullptr;
+    }
+    entry.image_id = image_id;
+    entry.last_used = ++renderer->cached_image_use_serial;
+    renderer->resource_stats.image_uploads++;
+    return entry.bitmap;
+  }
+  return nullptr;
+}
+
 // Scenes need several atlases/backgrounds resident together. One byte-bounded LRU also
 // covers medium images, which previously fell between the icon and single-preview caches.
-static bool cache_image_bitmap(WoxRenderer *renderer, uint64_t image_id, uint64_t byte_size, ID2D1Bitmap1 *bitmap) {
+static bool cache_image_bitmap(WoxRenderer *renderer, uint64_t image_id, uint64_t byte_size, ID2D1Bitmap1 *bitmap, bool transient) {
   constexpr size_t max_cached_image_count = 128;
   constexpr uint64_t max_cached_image_bytes = 32ULL * 1024ULL * 1024ULL;
   if (image_id == 0 || bitmap == nullptr || byte_size > max_cached_image_bytes) {
@@ -513,6 +534,7 @@ static bool cache_image_bitmap(WoxRenderer *renderer, uint64_t image_id, uint64_
       byte_size,
       ++renderer->cached_image_use_serial,
       bitmap,
+      transient,
   });
   renderer->cached_image_bitmap_bytes += byte_size;
   return true;
@@ -1500,7 +1522,7 @@ extern "C" int32_t wox_renderer_draw_text(WoxRenderer *renderer, const char *tex
   return wox_renderer_draw_text_utf8(renderer, text, text_len, x, y, width, height, font_size, font_weight, font_family, italic, 0.0f, red, green, blue, alpha);
 }
 
-extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, uint32_t image_width, uint32_t image_height, uint32_t row_stride, uint8_t pixel_format, uint8_t supersampled, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
+extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image_id, const uint8_t *pixels, uint32_t image_width, uint32_t image_height, uint32_t row_stride, uint8_t pixel_format, uint8_t supersampled, uint8_t transient, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
   if (renderer == nullptr || !renderer->frame_open || pixels == nullptr || image_width == 0 || image_height == 0 || row_stride < image_width * 4 || pixel_format > 1 || width <= 0.0f || height <= 0.0f) {
     return E_INVALIDARG;
   }
@@ -1515,7 +1537,12 @@ extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image
   ID2D1Bitmap1 *bitmap = nullptr;
   bool release_bitmap = true;
   const uint64_t image_bytes = static_cast<uint64_t>(row_stride) * image_height;
-  if (image_id != 0 && (bitmap = find_cached_image_bitmap(renderer, image_id)) != nullptr) {
+  if (image_id != 0) bitmap = find_cached_image_bitmap(renderer, image_id);
+  const bool frame_image = transient && renderer->uses_warp && image_id != 0 && !bgra_opaque && row_stride == image_width * 4;
+  if (frame_image && bitmap == nullptr) {
+    bitmap = reuse_frame_bitmap(renderer, image_id, pixels, D2D1::SizeU(image_width, image_height), row_stride);
+  }
+  if (bitmap != nullptr) {
     release_bitmap = false;
   } else {
     HRESULT result = renderer->d2d_context->CreateBitmap(D2D1::SizeU(image_width, image_height), pixels, row_stride, &properties, &bitmap);
@@ -1524,7 +1551,7 @@ extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image
     }
     renderer->resource_stats.image_creates++;
     renderer->resource_stats.image_uploads++;
-    if (cache_image_bitmap(renderer, image_id, image_bytes, bitmap)) {
+    if (cache_image_bitmap(renderer, image_id, image_bytes, bitmap, frame_image)) {
       release_bitmap = false;
     } else if (image_id != 0) {
       constexpr uint64_t max_cached_large_image_bytes = 256ULL * 1024ULL * 1024ULL;

@@ -1990,17 +1990,28 @@ func (h *Host) scheduleCaretBlinkLocked() {
 	if interval <= 0 {
 		interval = caretBlinkInterval
 	}
+	useUI := h.animations.scheduleLocal != nil
 	h.caretBlinkTimer = time.AfterFunc(interval, func() {
-		h.caretBlinkMu.Lock()
-		if !h.caretBlinkActive || h.caretBlinkGeneration != generation {
-			h.caretBlinkMu.Unlock()
+		// The local scheduler belongs to the UI thread. Keep the old direct
+		// invalidation path for hosts without one or a stopped event loop.
+		if useUI && woxui.Post(func() { h.blinkCaret(generation, h.animations.scheduleLocal) }) == nil {
 			return
 		}
-		h.caretVisible = !h.caretVisible
-		h.caretBlinkTimer = nil
-		h.caretBlinkMu.Unlock()
-		h.invalidateCaret()
+		h.blinkCaret(generation, nil)
 	})
+}
+
+// Recheck after dispatch so a queued blink cannot hide a freshly edited caret.
+func (h *Host) blinkCaret(generation uint64, schedule func(time.Time, woxui.Rect) bool) {
+	h.caretBlinkMu.Lock()
+	if !h.caretBlinkActive || h.caretBlinkGeneration != generation {
+		h.caretBlinkMu.Unlock()
+		return
+	}
+	h.caretVisible = !h.caretVisible
+	h.caretBlinkTimer = nil
+	h.caretBlinkMu.Unlock()
+	h.invalidateCaret(schedule)
 }
 
 // resetCaretBlink makes the caret visible immediately after editing or caret movement.
@@ -2020,7 +2031,7 @@ func (h *Host) resetCaretBlink() {
 	h.scheduleCaretBlinkLocked()
 	h.caretBlinkMu.Unlock()
 	if wasHidden {
-		h.invalidateCaret()
+		h.invalidateCaret(nil)
 	}
 }
 
@@ -2576,11 +2587,14 @@ func (h *Host) setCaretDamage(rect woxui.Rect) {
 	h.damageMu.Unlock()
 }
 
-func (h *Host) invalidateCaret() {
+func (h *Host) invalidateCaret(schedule func(time.Time, woxui.Rect) bool) {
 	h.damageMu.Lock()
 	damage := h.caretDamage
 	h.damageMu.Unlock()
 	if damage.Width > 0 && damage.Height > 0 {
+		if schedule != nil && schedule(time.Now(), damage) {
+			return
+		}
 		h.invalidateRect(damage)
 		return
 	}

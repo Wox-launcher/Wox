@@ -416,7 +416,9 @@ func (b *builder) cachedPath(key imageCacheKey, crop image.Rectangle, value floa
 		}
 		draw(raster, pixels)
 		pack := ui.NewImageFromPackedRGBA
-		if b.sampling != nil {
+		if b.sampling != nil && key.morph != nil {
+			pack = ui.NewSupersampledFrameRGBA
+		} else if b.sampling != nil {
 			pack = ui.NewSupersampledRGBA
 		}
 		resource, _ := pack(pixels)

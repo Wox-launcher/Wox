@@ -44,6 +44,11 @@ rectangle. macOS can retain multiple regions. Windows compares complete
 animation frames and merges the old and new ink into one clip. If that
 union exceeds 65% of the window, Windows keeps the full repaint. The
 two-buffer swap chain also repairs the preceding frame's damage.
+For a complete Windows recording with a partial native update, the
+positional comparison can narrow that update inside its existing bounds.
+An unchanged material elsewhere does not prevent this optimization when
+the update misses the panel and its sampling halo. Changes to the material,
+clip or recording structure keep the original repaint.
 Linux only refines frames marked with `TrackDrawingDamage`.
 
 A tracked window retains one submitted list of up to 4,096 commands.
@@ -55,8 +60,8 @@ An uninitialized surface or missing history requires a full repaint.
 With `TrackDrawingDamage`, a complete raster stream can also compare
 clipped text and selection fills across underlay moves. An unchanged
 raster still submits new layers and repairs any missed surface damage.
-Plane transitions, backdrop materials and incomplete command streams keep
-their existing invalidation rules. Hiding or closing the window releases
+Plane transitions, updates near a backdrop and incomplete command streams
+keep their existing invalidation rules. Hiding or closing the window releases
 the retained submission.
 
 ## Keyframed backdrops

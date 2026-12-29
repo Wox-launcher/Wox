@@ -13,6 +13,7 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-30 | [Windows WARP uploads and repeated animation paints](2026-12-30-windows-warp.md) | On WIN-155H-01, reusing WARP textures, narrowing redraws and sharing the caret clock cut result-view CPU by 24.5% across two one-minute pairs. Peak private working set fell 1.5–4.7 MiB. Typing remained variable. |
 | 2026-12-29 | [Mixed morph and deformation batches](2026-12-29-windows-woxview.md#mixed-morph-and-deformation-batches) | On WIN-155H-01, batching cut animated images per frame by 48% and Go allocation per frame by 5.6% across two one-minute result replays. GC fell from 144 to 138. CPU and peak private working set rose in both longer comparisons. |
 | 2026-12-29 | [Windows launcher height expansion](2026-12-29-windows-woxview.md#asynchronous-window-expansion) | On WIN-155H-01, keep the DWM wait off the UI thread and coalesce paints. In one 64-query crossover, UI callback P95 fell from 35.95 to 0.57 ms and automation to frame submission from 60.97 to 37.70 ms. Separate launches varied. No white frames observed in 576 strip samples. |
 | 2026-12-29 | [Full Koi theme migration with independent fins](2026-12-29-windows-woxview.md#full-koi-theme-migration-with-independent-fins) | On WIN-155H-01, the full file shrank by 54%. Typing PWS fell by 5.77 and 13.08 MiB at the median and the P95 to frame submission improved. Keep the independent fins despite higher allocation and GC. CPU gains varied. |

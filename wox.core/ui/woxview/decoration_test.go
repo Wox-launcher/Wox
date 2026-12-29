@@ -136,8 +136,8 @@ func TestDecorationPathStack(t *testing.T) {
 	}
 	first := draw(60, 0)
 	entry := p.view.images.entries[imageCacheKey{stack: d.tree.Root.Children[0]}]
-	if entry == nil || !entry.image.IsSupersampled() {
-		t.Fatal("missing supersampled combined raster")
+	if entry == nil || !entry.image.IsSupersampled() || entry.image.IsTransient() {
+		t.Fatal("expected a persistent supersampled combined raster")
 	}
 	draw(60, 50*time.Millisecond)
 	if p.view.images.entries[imageCacheKey{stack: d.tree.Root.Children[0]}] != entry {

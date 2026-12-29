@@ -113,3 +113,37 @@ func TestLocalAnimationScheduling(t *testing.T) {
 		t.Fatal("scheduled caller-driven animation")
 	}
 }
+
+// A passive blink can join the host clock. A stale callback after input
+// must neither hide the caret nor request another frame.
+func TestCaretBlinkJoinsLocalAnimation(t *testing.T) {
+	h := NewHost(func(woxui.FrameInfo) Widget { return Container{} })
+	services := &fakeHostServices{}
+	h.AttachServices(services)
+	rect := woxui.Rect{X: 8, Y: 12, Width: 2, Height: 20}
+	h.setCaretDamage(rect)
+	h.caretBlinkActive, h.caretVisible = true, true
+	requests := 0
+	schedule := func(now time.Time, damage woxui.Rect) bool {
+		if now.IsZero() || damage != rect {
+			t.Fatalf("incorrect blink request %v at %v", damage, now)
+		}
+		requests++
+		return requests == 1
+	}
+	h.blinkCaret(h.caretBlinkGeneration, schedule)
+	if h.caretVisible || requests != 1 || services.invalidations != 0 {
+		t.Fatal("blink bypassed the shared clock")
+	}
+	h.blinkCaret(h.caretBlinkGeneration, schedule)
+	if !h.caretVisible || requests != 2 || services.invalidatedRect != rect {
+		t.Fatal("rejected blink did not fall back to a local redraw")
+	}
+	stale := h.caretBlinkGeneration
+	h.resetCaretBlink()
+	defer h.updateCaretBlink(false)
+	h.blinkCaret(stale, schedule)
+	if !h.caretVisible || requests != 2 {
+		t.Fatal("an obsolete blink changed the edited caret")
+	}
+}

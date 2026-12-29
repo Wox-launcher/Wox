@@ -135,10 +135,22 @@ type drawingHistory struct {
 
 func (h *drawingHistory) reset() { *h = drawingHistory{} }
 
+// A complete Windows recording may contain a stationary backdrop outside
+// the animated row. Only the positional diff can prove its command unchanged.
+func (d *DisplayList) canRetainDrawing() bool {
+	if d.spritePlanes() != 0 || len(d.layers) > 0 {
+		return false
+	}
+	if runtime.GOOS == "windows" && !d.trackDrawing {
+		return d.hasAnimationCommands() && d.caretPatch.Width == 0
+	}
+	return d.trackDrawing && d.canTrackAnimation()
+}
+
 // No references to clip stacks, caret caches or native resources escape
 // the submission. Point arrays on paint commands are immutable.
 func (h *drawingHistory) remember(d *DisplayList, scale float32, font string) {
-	if (!d.trackDrawing && runtime.GOOS != "windows") || !d.canTrackAnimation() || d.spritePlanes() != 0 || len(d.layers) > 0 {
+	if !d.canRetainDrawing() {
 		h.reset()
 		return
 	}
@@ -150,13 +162,38 @@ func (h *drawingHistory) remember(d *DisplayList, scale float32, font string) {
 
 // Resize, font and plane transitions all require a complete redraw.
 func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
-	if !h.last.trackAnimation || d.trackDrawing != h.last.trackDrawing || !d.canTrackAnimation() || d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font || d.caretPatch.Width > 0 || d.NativeDamage() != (Rect{}) || d.spritePlanes() != 0 || len(d.layers) > 0 {
+	if !h.last.trackAnimation || !d.canRetainDrawing() || d.trackDrawing != h.last.trackDrawing ||
+		d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font ||
+		d.caretPatch.Width > 0 || scale <= 0 {
 		return Rect{}
+	}
+	region := d.NativeDamage()
+	if region != (Rect{}) && (runtime.GOOS != "windows" || d.trackDrawing) {
+		return Rect{}
+	}
+	// The host already expanded native damage for backdrop sampling. Never
+	// narrow a repaint through the blur or its sampling halo.
+	if len(d.floatingMaterials) != 0 {
+		if region == (Rect{}) {
+			return Rect{}
+		}
+		pad := d.materialMargin + 2/scale
+		for _, surface := range d.floatingMaterials {
+			if rectsOverlap(region, Rect{X: surface.X - pad, Y: surface.Y - pad, Width: surface.Width + 2*pad, Height: surface.Height + 2*pad}) {
+				return Rect{}
+			}
+		}
 	}
 	var parts [16]Rect
 	var damage Rect
 	for _, r := range d.animationDamage(&h.last, scale, parts[:0]) {
 		damage = unionRects(damage, r)
+	}
+	if region != (Rect{}) {
+		damage = intersectRects(damage, region)
+		if damage.Width <= 0 || damage.Height <= 0 {
+			return Rect{}
+		}
 	}
 	// Distant moving objects can cover almost the whole window once merged
 	// into a single scissor. Apply the same area limit as appendDamage.

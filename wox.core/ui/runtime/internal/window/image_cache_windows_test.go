@@ -5,6 +5,8 @@ package window
 import (
 	"image"
 	"testing"
+
+	"wox/ui/runtime/internal/graphics"
 )
 
 // TestWindowsSceneImageCache keeps several large atlases and the former medium-size gap warm.
@@ -193,4 +195,59 @@ func TestWindowsLargeImageCache(t *testing.T) {
 	if r.residentBytes() != 0 {
 		t.Fatalf("clearing cache retained large image: %d", r.residentBytes())
 	}
+}
+
+// Replacing an uploaded pose must not overwrite earlier draws in the same
+// frame. Retained display lists can also outlive any native upload.
+func TestWindowsTransientBitmapReuse(t *testing.T) {
+	r, draw := windowsTransformTarget(t, 32, 8)
+	pose := func(g byte, transient bool) *Image {
+		t.Helper()
+		pixels := image.NewRGBA(image.Rect(0, 0, 8, 8))
+		for i := 0; i < len(pixels.Pix); i += 4 {
+			pixels.Pix[i+1], pixels.Pix[i+3] = g, 255
+		}
+		pack := graphics.NewSupersampledRGBA
+		if transient {
+			pack = graphics.NewSupersampledFrameRGBA
+		}
+		img, err := pack(pixels)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	still := pose(55, false)
+	scene := func(g byte) *DisplayList {
+		a, b := pose(g, true), pose(255-g, true)
+		list := &DisplayList{}
+		for i, img := range []*Image{a, b, a, still} {
+			list.DrawImage(img, Rect{X: float32(i * 8), Width: 8, Height: 8})
+		}
+		return list
+	}
+	original := scene(80)
+	check := func(list *DisplayList, g byte, creates, uploads int) {
+		t.Helper()
+		frame := draw(list, 1)
+		for i, want := range []byte{g, 255 - g, g, 55} {
+			if got := frame.RGBAAt(i*8+4, 4).G; got != want {
+				t.Fatalf("draw %d: green %d, want %d", i, got, want)
+			}
+		}
+		stats := r.resourceStats()
+		if stats.ImageCreates != creates || stats.ImageUploads != uploads || stats.ResidentBytes != 3*8*8*4 {
+			t.Fatalf("creates=%d uploads=%d, got %+v", creates, uploads, stats)
+		}
+	}
+	check(original, 80, 3, 3)
+	check(original, 80, 0, 0)
+	for i := range 140 {
+		check(scene(byte(i)), byte(i), 0, 2)
+	}
+	check(original, 80, 0, 2)
+	if err := r.clearImageCache(); err != nil || r.residentBytes() != 0 {
+		t.Fatalf("clear returned %v, retained %d bytes", err, r.residentBytes())
+	}
+	check(original, 80, 3, 3)
 }

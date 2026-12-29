@@ -64,3 +64,8 @@ func NewImageFromPackedRGBA(source *image.RGBA) (*Image, error) {
 func NewSupersampledRGBA(source *image.RGBA) (*Image, error) {
 	return graphics.NewSupersampledRGBA(source)
 }
+
+// NewSupersampledFrameRGBA marks a supersampled raster that is replaced as an animation advances.
+func NewSupersampledFrameRGBA(source *image.RGBA) (*Image, error) {
+	return graphics.NewSupersampledFrameRGBA(source)
+}

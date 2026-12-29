@@ -249,6 +249,9 @@ func TestMorphStackRoutedClock(t *testing.T) {
 					t.Fatal("expected one retained image")
 				}
 				for _, entry := range p.view.images.entries {
+					if !entry.image.IsTransient() || !entry.image.IsSupersampled() {
+						t.Fatal("an animated pose should allow native texture reuse")
+					}
 					if entry.progress != float32(ms)/1000 {
 						t.Fatalf("wrong routed progress %g", entry.progress)
 					}

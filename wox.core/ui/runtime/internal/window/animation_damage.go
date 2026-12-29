@@ -12,8 +12,11 @@ func (d *DisplayList) TrackAnimationDamage() {
 }
 
 func (d *DisplayList) canTrackAnimation() bool {
-	return d.trackAnimation && d.damage == (Rect{}) && len(d.commands) <= maxRetainedDisplayListCommands &&
-		!d.overlayBegun && len(d.floatingMaterials) == 0
+	return d.hasAnimationCommands() && len(d.floatingMaterials) == 0
+}
+
+func (d *DisplayList) hasAnimationCommands() bool {
+	return d.trackAnimation && d.damage == (Rect{}) && len(d.commands) <= maxRetainedDisplayListCommands && !d.overlayBegun
 }
 
 // Unlike diagnostic comparisons, even subpixel changes matter. Display list
