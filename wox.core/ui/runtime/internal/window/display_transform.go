@@ -103,6 +103,18 @@ func (d *DisplayList) intersectClip(clip displayClip) displayClip {
 		clip.rect = intersectRects(clip.rect, parent.rect)
 		return clip
 	}
+	if !rectsOverlap(clip.rect, parent.rect) {
+		return displayClip{}
+	}
+	// Only a rectangular outer clip can prove containment from bounds alone.
+	// Reuse immutable vertices without changing the inner clip's metadata.
+	if parent.points == nil && clipContains(parent.rect, clip.rect) {
+		return clip
+	}
+	if clip.points == nil && clipContains(clip.rect, parent.rect) {
+		clip.rect, clip.points = parent.rect, parent.points
+		return clip
+	}
 	points, parentPoints := clip.points, parent.points
 	if points == nil {
 		points = IdentityTransform().RectPolygon(clip.rect)
@@ -113,6 +125,11 @@ func (d *DisplayList) intersectClip(clip displayClip) displayClip {
 	clip.points = graphics.ClipConvexPolygon(points, parentPoints)
 	clip.rect = graphics.PolygonBounds(clip.points)
 	return clip
+}
+
+func clipContains(outer, inner Rect) bool {
+	return outer.X <= inner.X && outer.Y <= inner.Y &&
+		outer.X+outer.Width >= inner.X+inner.Width && outer.Y+outer.Height >= inner.Y+inner.Height
 }
 
 // displayTransformsEqual uses the same tolerance as other recorded geometry.

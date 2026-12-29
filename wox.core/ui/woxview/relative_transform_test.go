@@ -39,6 +39,27 @@ func TestRelativeTransformPixels(t *testing.T) {
 	}
 }
 
+// A transient pose can multiply the same channels the base timeline just wrote.
+func TestDecorationFactorStorage(t *testing.T) {
+	zero, half, two := float32(0), float32(.5), float32(2)
+	base := Timeline{Keyframes: []TimelineKeyframe{{}, {At: 100, Scale: &two, ScaleX: &zero, ScaleY: &half, Opacity: &zero}}}
+	event := NodeAnimation{Timeline: &base, Elapsed: 50}
+	theme := BuildProps{}.Theme
+	var got [4]float32
+	allocs := testing.AllocsPerRun(100, func() {
+		var factors timelineFactors
+		style, _ := base.interpolateInto(Style{}, 0, 50, &factors)
+		pose := event.applyInto(style, theme, &factors)
+		got = [4]float32{*pose.Scale, *pose.ScaleX, *pose.ScaleY, *pose.Opacity}
+	})
+	if got != [4]float32{2.25, .25, .5625, .25} || zero != 0 || half != .5 || two != 2 {
+		t.Fatalf("composed factors %v or keyframe values changed", got)
+	}
+	if allocs != 0 {
+		t.Fatalf("retained factor sampling allocated %g objects", allocs)
+	}
+}
+
 func TestNodeAnimationComposition(t *testing.T) {
 	var tl Timeline
 	if err := json.Unmarshal([]byte(`{"duration":200,"keyframes":[{"at":0},{"at":200,"translateXPercent":10,"scaleY":2,"rotate":40,"flipY":true,"opacity":0.2}]}`), &tl); err != nil {

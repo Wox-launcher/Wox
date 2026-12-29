@@ -10,6 +10,48 @@ import (
 	"wox/ui/runtime/internal/graphics"
 )
 
+// A rotated clip's envelope is only sufficient when the enclosing shape is rectangular.
+func TestClipContainmentInTargetCoordinates(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2.5, 1} {
+		d := DisplayList{RasterScale: scale}
+		viewport := Rect{X: -80, Y: -40, Width: 160, Height: 80}
+		d.PushClipRect(viewport)
+		d.PushTransform(RotationTransform(math.Pi / 4))
+		d.PushClipRoundedRect(Rect{X: -16, Y: -16, Width: 32, Height: 32}, 4)
+		d.PopTransform()
+		inner := d.clipStack[1]
+		if len(inner.points) == 0 {
+			t.Fatal("lost the rotated outline")
+		}
+		d.PushClipRect(viewport)
+		if got := d.clipStack[2]; got.rect != inner.rect || len(got.points) != len(inner.points) || &got.points[0] != &inner.points[0] {
+			t.Fatal("containing rectangle replaced the parent polygon")
+		}
+		d.PopClipRect()
+		for _, x := range []float32{inner.rect.X, inner.rect.X + inner.rect.Width} {
+			d.PushClipRect(Rect{X: x, Y: inner.rect.Y, Width: 1, Height: 1})
+			if got := d.clipStack[2]; got.rect != (Rect{}) || len(got.points) != 0 {
+				t.Fatal("paint escaped the polygon at a corner or touching edge")
+			}
+			d.PopClipRect()
+		}
+	}
+}
+
+// Measure a rounded row inside a rectangular scrolling viewport.
+func BenchmarkContainedRoundedClip(b *testing.B) {
+	var d DisplayList
+	b.ReportAllocs()
+	for b.Loop() {
+		d.reset()
+		d.RasterScale = 2.5
+		d.PushClipRect(Rect{Width: 750, Height: 500})
+		d.PushClipRoundedRect(Rect{X: 8, Y: 12, Width: 734, Height: 44}, 10)
+		d.PopClipRect()
+		d.PopClipRect()
+	}
+}
+
 // transformRecordedScene injects internal matrices to test encoders independently
 // of the public recording stack. It leaves clip points in target coordinates.
 func transformRecordedScene(d *DisplayList, transform AffineTransform) {

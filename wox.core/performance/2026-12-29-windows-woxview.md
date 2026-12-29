@@ -5,7 +5,8 @@ change WARP sampling for supersampled decoration paths and reuse the
 Windows two-buffer damage history for small animations. Keep full repaints
 for widely separated motion. [Reuse host layouts](#routed-morphs-and-windows-clip-restoration)
 while poses and subtree clocks change and skip unused native clips.
-Keep the existing theme image budget.
+[Reuse coverage and animation factors](#reusing-morph-coverage-and-animation-factors)
+to reduce allocation traffic. Keep the existing theme image budget.
 
 ## Moonwake header
 
@@ -261,7 +262,7 @@ stays fixed. Retain the host layout for morphs and transient poses.
 Update transform, opacity, path progress and independent clock deadlines
 before paint. Rebuild when the set of targets or clock bindings changes.
 Keep the existing size, DPI, appearance and one-second sweep boundaries.
-Clear frame inputs and vector scratch after painting. Sprite and particle
+This iteration cleared frame inputs and vector scratch after painting. Sprite and particle
 trees keep their immediate builders.
 
 On Windows, skip a clip immediately superseded by another clip, a group
@@ -349,3 +350,99 @@ pose map and compares rendered pixels and both deadlines.
 invalidation sources during identical searches before attributing a
 change in input tail latency to the renderer. Repeat hidden measurements
 over multiple hide/show cycles to check the retained heap variation.
+
+## Reusing morph coverage and animation factors
+
+**Change** — Keep one coverage rasterizer per decoration painter, shared
+by sequential layers and routed clocks. Each changed pose still owns an
+immutable image. Drop scratch on close or at a paint-driven sweep after
+a full unused sweep interval. With no further paints, the painter can
+hold that capacity until close. Keep the one-second layout sweep.
+Use stack storage for scale and opacity during retained sampling. The
+first version added an allocation to immediate translation-only poses,
+so allocate owned storage only when factors need it. Skip polygon
+intersection for disjoint bounds or containment by a rectangle, and
+pass the existing vertex slice to the synchronous Windows clip sink.
+
+**Setup** — Compare `851d75dac` and the four changes on WIN-155H-01
+(Windows 11 build 26300, Core Ultra 7 155H, 32 GiB, Go 1.27.3
+windows/amd64, CGO, optimized `sqlite_fts5,wox_automation` builds).
+Power state was not recorded. Use the [typing replay](#live-replay)
+with the same theme version, WARP, 750 logical units and 250% scale.
+Start a fresh offline process per arm with isolated data and no third-party
+plugins. Supply identical automation counters with a temporary Go overlay.
+Also omit smoke automation plugin registration. Wait 25 seconds hidden
+for initial application indexing before the 10-second visible warm-up.
+A discarded pilot overlapped icon extraction and incorrectly required
+visible result rows after clearing. Check primary window visibility and
+the exact query separately, then verify the empty query after clearing.
+Measure cycles 5–40, with 252 EnterText calls and 288 memory samples per
+process. Count main and header frame callbacks separately. Compare within
+these pairs since frame callbacks and the earlier submission counters
+have different endpoints.
+
+**Controlled checks** — Build the same benchmarks in both arms with
+`go test -c` and the tags above. Run each from its package directory,
+with `-test.run=^$`, `-test.benchmem` and a fixed iteration count.
+Use fresh test processes and alternate the launch order for five pairs.
+Medians below include recording and exclude native presentation.
+
+| Benchmark | Iterations per run | µs/op | Bytes/op | Allocations/op |
+| --- | ---: | ---: | ---: | ---: |
+| [DecorationChangingMorph](../ui/woxview/path_timeline_test.go) | 2,000 | 277.52 → 280.42 | 328,672 → 164,819 | 11 → 9 |
+| [ContainedRoundedClip](../ui/runtime/internal/window/transform_test.go) | 350,000 | 1.641 → 0.712 | 1,056 → 160 | 7 → 1 |
+| [MoonwakeHarbor](../ui/launcher/theme_moonwake_test.go) | 5,500 | 55.67 → 65.85 | 98,706 → 98,586 | 45 → 15 |
+| DecorationRoutedMorph/retained | 40,000 | 1.820 → 1.832 | 708 → 704 | 4 → 3 |
+| DecorationRoutedMorph/immediate | 40,000 | 7.257 → 7.184 | 6,904 → 6,919 | 34 → 34 |
+
+The 100 × 100 meter changes progress every frame. Its 200 × 200 raster
+still needs a fresh RGBA destination. The rounded row took 1.529–1.771
+vs 0.700–0.771 µs. Moonwake saved 30 small objects but only 120 bytes,
+with overlapping time ranges of 48.42–71.34 vs 46.82–70.89 µs. The
+translation-only ArtworkCurve cases remained allocation-free. The
+[factor test](../ui/woxview/relative_transform_test.go) covers simultaneous
+scale and opacity changes from both timelines. The Windows clip pointer
+change was covered by pixel tests and the combined replay only.
+
+**Timing sensitivity** — Repeat six alternating pairs on logical CPU 2
+with GOMAXPROCS=1. Use 13,000 iterations for Moonwake, 550,000 for each
+curve and the same counts for the meter and clip. Median clip time went
+from 2.162 to 1.061 µs, Moonwake from 87.26 to 76.79 µs and the meter
+from 414.47 to 481.30 µs. Linear interpolation alone went from 243 to
+309 ns. Repeat the latter two on logical CPU 6 with the same concurrency,
+six pairs, 2,500 meter iterations and 2.1 million linear samples. Meter
+medians were 408.65 vs 368.32 µs and linear 242 vs 265 ns. Process CPU
+per iteration including startup moved in the same directions on CPU 6.
+The linear-only path costs more even though neither build allocates there.
+Keep the shared interpolation for the retained allocation savings. Only
+the clip consistently took less time across configurations.
+
+**Live results** — Each pair reverses the launch order of the other.
+One additional baseline failed the exact query check during warm-up
+and was replaced in full. Each row uses one Wox process. CPU is a
+percentage of one logical core. PWS and cumulative Go allocation are
+in MiB. Input measures the automation request through UI dispatch.
+
+| Pair and build | PID | Seconds | Main / header | CPU | Go allocated | GC cycles | PWS median / peak | Input P50 / P95 / max (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 baseline | 10288 | 47.43 | 4,451 / 2,063 | 250.0% | 1,537.6 | 125 | 134.0 / 136.9 | 1.48 / 39.37 / 51.08 |
+| 1 optimized | 27016 | 45.74 | 4,701 / 2,134 | 242.9% | 1,346.9 | 111 | 139.6 / 145.7 | 1.06 / 19.06 / 42.92 |
+| 2 optimized | 29260 | 45.58 | 4,711 / 2,143 | 235.6% | 1,343.5 | 107 | 134.3 / 137.7 | 1.07 / 12.49 / 48.89 |
+| 2 baseline | 17132 | 47.56 | 4,393 / 2,053 | 242.1% | 1,426.8 | 114 | 144.8 / 152.5 | 2.12 / 39.66 / 70.34 |
+
+Allocation per replay fell 12.4% and 5.8%. The shorter requests also
+shortened the timed windows. Allocation rates went from 32.42 to 29.44
+and 30.00 to 29.48 MiB/s. Wox CPU fell 7.1 and 6.5 percentage points
+of one core. Main callbacks increased 5.6% and 7.2%. Both runs had lower
+input P95, but timings include message scheduling and do not measure
+key-to-display latency. The different frame counts still warrant tracing
+invalidation sources before attributing that change to one optimization.
+
+**Memory** — Median active PWS rose 5.6 MiB in pair 1 and fell 10.4 MiB
+in pair 2. Across successive 12-cycle blocks the optimized medians were
+139.2, 139.1, 140.5 MiB and 133.1, 134.6, 135.1 MiB. Median Go retained
+memory changed from 64.3 to 64.0 MiB and 65.3 to 67.1 MiB. At 45 seconds
+hidden, PWS changed from 69.0 to 70.6 MiB and 75.2 to 70.2 MiB. Go retained
+changed from 46.2 to 46.9 MiB and 50.5 to 49.2 MiB. The second baseline
+used 4.06% CPU during the last five seconds. The other runs measured 0%.
+There is no consistent resident memory saving or hidden CPU result.

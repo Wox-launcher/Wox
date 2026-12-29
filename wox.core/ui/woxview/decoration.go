@@ -148,9 +148,17 @@ type DecorationPainter struct {
 	view                    *View
 	assets                  map[string]*ui.Image
 	nextSweep               time.Time
+	morph                   morphScratch
 	layouts                 map[*Decoration]*decorationLayout
 	backdrops               map[*Decoration]backdropCache
 	frozenBack, frozenFront particlePose
+}
+
+// All layers and routed clocks paint serially. Only coverage storage is
+// shared, since recorded images may still be in use by the renderer.
+type morphScratch struct {
+	raster vector.Rasterizer
+	used   bool
 }
 
 // A layout only owns geometry and clock inputs. Its images stay charged to
@@ -212,11 +220,12 @@ func (b *builder) animateDecoration(node *Node, t *Timeline, style Style, child 
 	}
 	return sample.layout.scene.Animate(child, style.origin(), func() (ui.AffineTransform, float32) {
 		current := style
+		var factors timelineFactors
 		if t != nil {
-			current, b.morphProgress = t.interpolate(style, progress, int(sample.timeline(t)/time.Millisecond))
+			current, b.morphProgress = t.interpolateInto(style, progress, int(sample.timeline(t)/time.Millisecond), &factors)
 		}
 		if pose := sample.animations[node.Key]; pose.Timeline != nil {
-			current = pose.apply(current, theme)
+			current = pose.applyInto(current, theme, &factors)
 		}
 		return current.inCanvas(b.props).boxTransform(theme), unit(current.Opacity)
 	})
@@ -236,6 +245,7 @@ func (p *DecorationPainter) Close() {
 	p.view.images.prepared.close()
 	p.view.images.prepared = nil
 	p.view.images.releaseAll()
+	p.morph = morphScratch{}
 	p.frozenBack, p.frozenFront = particlePose{}, particlePose{}
 	clear(p.layouts)
 	p.assets = nil
@@ -256,7 +266,7 @@ type NodeAnimation struct {
 }
 
 type frameSample struct {
-	raster                  *vector.Rasterizer
+	morph                   *morphScratch
 	animations              map[string]NodeAnimation
 	layers                  *ui.LayerRecorder
 	tile                    bool
@@ -416,12 +426,16 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 	// A pass spans multiple independent layers and native windows. Sweeping
 	// per tree would evict each other's textures on every frame.
 	if now := time.Now(); !now.Before(p.nextSweep) {
+		if !p.morph.used {
+			p.morph = morphScratch{}
+		}
+		p.morph.used = false
 		clear(p.layouts)
 		p.view.images.endBuild()
 		p.view.images.beginBuild()
 		p.nextSweep = now.Add(time.Second)
 	}
-	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval, animations: animations}
+	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval, animations: animations, morph: &p.morph}
 	if opacity < 1 {
 		list.BeginOpacity(bounds, opacity)
 		defer list.EndOpacity(bounds, opacity)
@@ -455,8 +469,7 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 			p.layouts[d] = layout
 		}
 		layout.scene.Paint(list, ui.Point{X: bounds.X, Y: bounds.Y})
-		// Publish independent deadlines, then drop the caller's pose map
-		// and raster scratch rather than retaining them until the next sweep.
+		// Publish independent deadlines, then drop the caller's pose map.
 		for key, target := range layout.targets {
 			if target.clock != nil {
 				animations[key].Clock.Next = target.clock.next

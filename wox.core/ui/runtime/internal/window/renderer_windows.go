@@ -539,11 +539,8 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 				return true
 			}
 			if len(command.points) > 0 {
-				points := make([]C.float, len(command.points)*2)
-				for i, point := range command.points {
-					points[i*2], points[i*2+1] = C.float(point.X), C.float(point.Y)
-				}
-				commandResult = C.wox_renderer_set_clip_polygon(r.handle, &points[0], C.int32_t(len(command.points)))
+				// The native sink copies each Point into its geometry during this call.
+				commandResult = C.wox_renderer_set_clip_polygon(r.handle, (*C.float)(unsafe.Pointer(&command.points[0])), C.int32_t(len(command.points)))
 			} else {
 				commandResult = C.wox_renderer_set_clip_rect(r.handle, C.float(command.rect.X), C.float(command.rect.Y), C.float(command.rect.Width), C.float(command.rect.Height))
 			}

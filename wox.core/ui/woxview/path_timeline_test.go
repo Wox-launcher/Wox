@@ -132,6 +132,55 @@ func TestDecorationSceneRoutedMorph(t *testing.T) {
 	}
 }
 
+// Sweeps run on paint, so simulate idle passes without waiting on a wall clock.
+func TestMorphScratchLifetime(t *testing.T) {
+	d, err := ParseDecoration([]byte(meterDocument()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := NewDecorationPainter(nil, nil)
+	draw := func(ms int) {
+		p.Paint(d, BuildProps{}, &ui.DisplayList{}, ui.Rect{Width: 100, Height: 100}, time.Duration(ms)*time.Millisecond, time.Second/60, 1)
+	}
+	draw(100)
+	size := p.morph.raster.Size()
+	if !p.morph.used || size.X == 0 {
+		t.Fatal("missing coverage buffer")
+	}
+	p.nextSweep = time.Time{}
+	draw(100)
+	if p.morph.used || p.morph.raster.Size() != size {
+		t.Fatal("image cache hit should leave the previous buffer idle")
+	}
+	p.nextSweep = time.Time{}
+	draw(100)
+	if p.morph.raster.Size().X != 0 {
+		t.Fatal("idle coverage buffer survived a sweep")
+	}
+	draw(200)
+	p.Close()
+	if p.morph.used || p.morph.raster.Size().X != 0 {
+		t.Fatal("coverage buffer survived close")
+	}
+}
+
+// Change the outline on every frame so the image cache cannot hide raster costs.
+func BenchmarkDecorationChangingMorph(b *testing.B) {
+	d, err := ParseDecoration([]byte(meterDocument()))
+	if err != nil {
+		b.Fatal(err)
+	}
+	p := NewDecorationPainter(nil, nil)
+	defer p.Close()
+	interval := time.Second / 60
+	var elapsed time.Duration
+	b.ReportAllocs()
+	for b.Loop() {
+		p.Paint(d, BuildProps{DisplayScale: 1.5}, &ui.DisplayList{RasterScale: 1.5}, ui.Rect{Width: 100, Height: 100}, elapsed, interval, 1)
+		elapsed = (elapsed + interval) % (400 * time.Millisecond)
+	}
+}
+
 // Hold the routed shape while its container moves, isolating the cost of
 // recreating layout from the cost of rasterizing a new outline.
 func BenchmarkDecorationRoutedMorph(b *testing.B) {

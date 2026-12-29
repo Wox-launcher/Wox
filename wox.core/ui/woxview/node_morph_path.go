@@ -379,12 +379,9 @@ func (b *builder) pathImage(grid image.Point, crop image.Rectangle, paint ui.Col
 		}
 		pixels := image.NewRGBA(image.Rectangle{Max: crop.Size()})
 		var raster *vector.Rasterizer
-		if key.morph != nil {
-			// Sibling paths share one coverage buffer for this paint pass.
-			if b.sampling.raster == nil {
-				b.sampling.raster = new(vector.Rasterizer)
-			}
-			raster = b.sampling.raster
+		if key.morph != nil && b.sampling.morph != nil {
+			b.sampling.morph.used = true
+			raster = &b.sampling.morph.raster
 		} else {
 			raster = new(vector.Rasterizer)
 		}

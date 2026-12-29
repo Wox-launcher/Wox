@@ -73,9 +73,18 @@ func (t *Timeline) sample(node *Node, base Style, elapsed int) *Node {
 	return result
 }
 
-// Paint-only scenes can consume the interpolated channels without cloning
-// node props, children or path geometry on each frame.
+// Style uses pointers to distinguish omitted factors from explicit zero.
+// Paint-only callers can keep the interpolated values on their own stack.
+type timelineFactors struct {
+	scale, scaleX, scaleY, opacity float32
+}
+
 func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, float32) {
+	return t.interpolateInto(base, shape, elapsed, nil)
+}
+
+// The returned style borrows out only for channels that need interpolation.
+func (t *Timeline) interpolateInto(base Style, shape float32, elapsed int, out *timelineFactors) (Style, float32) {
 	if first := t.Keyframes[0].Progress; first != nil {
 		shape = *first
 	}
@@ -96,7 +105,7 @@ func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, f
 			if elapsed == z.At {
 				previous.FlipX, previous.FlipY = next.FlipX, next.FlipY
 			}
-			factor := func(a, b *float32) *float32 {
+			factor := func(a, b, dst *float32) *float32 {
 				if a == b {
 					return a
 				}
@@ -105,15 +114,22 @@ func (t *Timeline) interpolate(base Style, shape float32, elapsed int) (Style, f
 				if progress > 1 && unit(a) >= 0 && unit(b) >= 0 {
 					v = max(0, v)
 				}
-				return &v
+				*dst = v
+				return dst
 			}
-			previous.Scale = factor(previous.Scale, next.Scale)
-			previous.ScaleX = factor(previous.ScaleX, next.ScaleX)
-			previous.ScaleY = factor(previous.ScaleY, next.ScaleY)
-			previous.Opacity = factor(previous.Opacity, next.Opacity)
-			if previous.Opacity != nil && *previous.Opacity > 1 {
-				one := float32(1)
-				previous.Opacity = &one
+			// A translation or path-only keyframe inherits all four factors.
+			if z.Scale != nil || z.ScaleX != nil || z.ScaleY != nil || z.Opacity != nil || unit(previous.Opacity) > 1 {
+				if out == nil {
+					out = new(timelineFactors)
+				}
+				previous.Scale = factor(previous.Scale, next.Scale, &out.scale)
+				previous.ScaleX = factor(previous.ScaleX, next.ScaleX, &out.scaleX)
+				previous.ScaleY = factor(previous.ScaleY, next.ScaleY, &out.scaleY)
+				previous.Opacity = factor(previous.Opacity, next.Opacity, &out.opacity)
+				if unit(previous.Opacity) > 1 {
+					out.opacity = 1
+					previous.Opacity = &out.opacity
+				}
 			}
 			if z.Progress != nil {
 				shape = min(1, max(0, mix(shape, *z.Progress)))
@@ -146,7 +162,13 @@ func (b *builder) timelineStyle(node *Node, style Style, t *Timeline, id string,
 // Relative translations and rotations add, opacity and scales multiply,
 // and two reflections on the same axis cancel each other.
 func (a NodeAnimation) apply(s Style, theme component.ControlTheme) Style {
-	delta, _ := a.Timeline.interpolate(Style{}, 0, a.Elapsed)
+	return a.applyInto(s, theme, nil)
+}
+
+// The transient pose and the base style can both supply the same factor.
+func (a NodeAnimation) applyInto(s Style, theme component.ControlTheme, out *timelineFactors) Style {
+	var factors timelineFactors
+	delta, _ := a.Timeline.interpolateInto(Style{}, 0, a.Elapsed, &factors)
 	s.TranslateX = Offset{Value: s.TranslateX.resolve(theme) + delta.TranslateX.Value}
 	s.TranslateY = Offset{Value: s.TranslateY.resolve(theme) + delta.TranslateY.Value}
 	s.TranslateXPercent += delta.TranslateXPercent
@@ -154,16 +176,22 @@ func (a NodeAnimation) apply(s Style, theme component.ControlTheme) Style {
 	s.Rotate += delta.Rotate
 	s.FlipX = s.FlipX != delta.FlipX
 	s.FlipY = s.FlipY != delta.FlipY
-	multiply := func(base, factor *float32) *float32 {
+	if delta.Scale == nil && delta.ScaleX == nil && delta.ScaleY == nil && delta.Opacity == nil {
+		return s
+	}
+	if out == nil {
+		out = new(timelineFactors)
+	}
+	multiply := func(base, factor, dst *float32) *float32 {
 		if factor == nil {
 			return base
 		}
-		result := unit(base) * (*factor)
-		return &result
+		*dst = unit(base) * (*factor)
+		return dst
 	}
-	s.Scale = multiply(s.Scale, delta.Scale)
-	s.ScaleX = multiply(s.ScaleX, delta.ScaleX)
-	s.ScaleY = multiply(s.ScaleY, delta.ScaleY)
-	s.Opacity = multiply(s.Opacity, delta.Opacity)
+	s.Scale = multiply(s.Scale, delta.Scale, &out.scale)
+	s.ScaleX = multiply(s.ScaleX, delta.ScaleX, &out.scaleX)
+	s.ScaleY = multiply(s.ScaleY, delta.ScaleY, &out.scaleY)
+	s.Opacity = multiply(s.Opacity, delta.Opacity, &out.opacity)
 	return s
 }
