@@ -1,4 +1,0 @@
-interface:
-  display_name: "Wox Memory Debug"
-  short_description: "Detect leaks and reduce query and idle memory"
-  default_prompt: "Use $wox-memory-debug to detect Wox Go UI memory leaks and reduce query-time and idle memory through measured attribution, focused optimizations, and before/after verification."

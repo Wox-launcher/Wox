@@ -9,6 +9,7 @@
   WoxLayerItem item;
   NSData *keys, *path, *cells;
   CGImageRef image;
+  CGAffineTransform transform;
 }
 @end
 @implementation WoxLayerPart
@@ -325,6 +326,42 @@ static void install_scene(WoxLayerRoot *surface, WoxLayerBatch *batch, CGFloat s
   }
 }
 
+// A branching timeline supplies a fresh transform every frame. Keep its
+// immutable pictures in paint order below the changing raster content.
+void wox_layers_append_pose(NSMutableArray<WoxLayerBatch *> *batches, CGImageRef image, CGRect rect, CGAffineTransform transform) {
+  WoxLayerBatch *batch = batches.lastObject;
+  if (batch == nil) {
+    batch = [[[WoxLayerBatch alloc] init] autorelease];
+    batch->sampled = YES;
+    batch->items = [[NSMutableArray alloc] init];
+    [batches addObject:batch];
+  }
+  WoxLayerPart *part = [[WoxLayerPart alloc] init];
+  part->image = CGImageRetain(image);
+  part->item.width = rect.size.width;
+  part->item.height = rect.size.height;
+  part->transform = CGAffineTransformTranslate(transform, CGRectGetMidX(rect), CGRectGetMidY(rect));
+  [batch->items addObject:part];
+  [part release];
+}
+
+// Reuse the layers and their contents while the pivot moves. The display
+// list uses top-left logical coordinates even when the host is y-up.
+static void present_poses(WoxLayerRoot *surface, WoxLayerBatch *batch) {
+  BOOL down = [surface contentsAreFlipped];
+  while (surface.sublayers.count > batch->items.count) [surface.sublayers.lastObject removeFromSuperlayer];
+  NSUInteger index = 0;
+  for (WoxLayerPart *part in batch->items) {
+    if (index == surface.sublayers.count) [surface addSublayer:[CALayer layer]];
+    CALayer *layer = surface.sublayers[index++];
+    CGAffineTransform t = part->transform;
+    layer.bounds = CGRectMake(0, 0, part->item.width, part->item.height);
+    layer.position = CGPointMake(t.tx, down ? t.ty : surface.bounds.size.height - t.ty);
+    layer.affineTransform = CGAffineTransformMake(t.a, down ? t.b : -t.b, down ? t.c : -t.c, t.d, 0, 0);
+    if (layer.contents != (__bridge id)part->image) layer.contents = (__bridge id)part->image;
+  }
+}
+
 // Replacing a resized sibling must not restart other surfaces. Geometry
 // is relative to the accepted window size, which can change independently.
 CALayer *wox_present_layers(CALayer *root, CALayer *host, NSArray<WoxLayerBatch *> *batches) {
@@ -343,11 +380,18 @@ CALayer *wox_present_layers(CALayer *root, CALayer *host, NSArray<WoxLayerBatch 
     WoxLayerBatch *batch = batches[i];
     WoxLayerRoot *surface = i < host.sublayers.count ? (WoxLayerRoot *)host.sublayers[i] : nil;
     // The same logical packet can move to a display with a different backing scale.
-    BOOL replace = surface == nil || surface->source != batch || surface.contentsScale != root.contentsScale;
+    BOOL replace = surface == nil || surface->source != (batch->sampled ? nil : batch) || surface.contentsScale != root.contentsScale;
     if (replace) {
       [surface removeFromSuperlayer];
       surface = [WoxLayerRoot layer];
       [host insertSublayer:surface atIndex:(unsigned)i];
+    }
+    if (batch->sampled) {
+      surface.frame = host.bounds;
+      surface.contentsScale = root.contentsScale;
+      surface.masksToBounds = YES;
+      present_poses(surface, batch);
+      continue;
     }
     WoxLayerItem base = batch->base;
     CGRect rect = base.width > 0 ? CGRectMake(base.x, base.y, base.width, base.height) : batch->rect;
@@ -380,6 +424,42 @@ int32_t wox_layers_test_surface(void *ptr) {
                  last[0] == 13 && last[1] == 12 && last[2] == 11 && last[3] == 255;
     IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
     return valid ? 0 : 4;
+  }
+}
+
+// Exercise accepted poses across resizing, layer removal and a switch
+// to a keyframed scene. No window or running animation is required.
+int32_t wox_layers_test_poses(void) {
+  @autoreleasepool {
+    CALayer *root = [CALayer layer];
+    root.bounds = CGRectMake(0, 0, 160, 80);
+    root.contentsScale = 2;
+    uint8_t pixels[16] = {255, 0, 0, 255};
+    CGImageRef image = wox_copy_layer_image(pixels, 2, 2);
+    CGRect box = CGRectMake(2, 4, 12, 8);
+    NSMutableArray *first = [NSMutableArray array], *next = [NSMutableArray array];
+    wox_layers_append_pose(first, image, box, CGAffineTransformIdentity);
+    wox_layers_append_pose(first, image, box, CGAffineTransformMakeTranslation(4, 5));
+    wox_layers_append_pose(next, image, box, CGAffineTransformMake(0, 1, -1, 0, 32, 3));
+    CGImageRelease(image);
+    CALayer *host = wox_present_layers(root, nil, first);
+    CALayer *surface = host.sublayers.firstObject, *leaf = surface.sublayers.firstObject;
+    if (host.zPosition >= 0 || !surface.masksToBounds || surface.sublayers.count != 2 || leaf.contents == nil) return 1;
+    root.bounds = CGRectMake(0, 0, 240, 90);
+    host = wox_present_layers(root, host, next);
+    if (surface != host.sublayers.firstObject || surface.sublayers.count != 1 || surface.sublayers.firstObject != leaf) return 2;
+    BOOL down = [surface contentsAreFlipped];
+    if (!CGPointEqualToPoint(leaf.position, CGPointMake(24, down ? 11 : 79)) ||
+        !CGAffineTransformEqualToTransform(leaf.affineTransform, CGAffineTransformMake(0, down ? 1 : -1, down ? -1 : 1, 0, 0, 0))) return 3;
+    root.contentsScale = 1.5;
+    host = wox_present_layers(root, host, next);
+    if (host.sublayers.firstObject.contentsScale != 1.5 || !CGSizeEqualToSize(host.sublayers.firstObject.sublayers.firstObject.bounds.size, box.size)) return 4;
+    WoxLayerBatch *scene = [(WoxLayerBatch *)wox_layers_create(0, 0, 240, 90, 0, 1, 0, 0, (WoxLayerItem){0}) autorelease];
+    host = wox_present_layers(root, host, @[scene]);
+    if (((WoxLayerRoot *)host.sublayers.firstObject)->source != scene) return 5;
+    host = wox_present_layers(root, host, first);
+    if (host.sublayers.firstObject.sublayers.count != 2) return 6;
+    return wox_present_layers(root, host, nil) == nil && root.sublayers.count == 0 ? 0 : 7;
   }
 }
 

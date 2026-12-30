@@ -2,6 +2,7 @@ package window
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -54,6 +55,7 @@ type FrameRendererResourceMetrics struct {
 
 // FrameMetricsSample keeps correlated timings and tree sizes for one recent frame.
 type FrameMetricsSample struct {
+	traceSource                 uint8                        // One-based index only for frames following one request.
 	FrameID                     uint64                       `json:"frameId"`
 	LogicalSize                 Size                         `json:"logicalSize"`
 	SnapshotMicroseconds        int64                        `json:"snapshotMicroseconds"`
@@ -97,6 +99,7 @@ type FrameMetricsSnapshot struct {
 }
 
 type frameMetricsRecorder struct {
+	trace          atomic.Pointer[RepaintTrace]
 	mu             sync.Mutex
 	nextFrameID    uint64
 	minimumFrameID uint64
@@ -121,6 +124,18 @@ func (r *frameMetricsRecorder) beginFrame(size Size) uint64 {
 	r.samples[frameID] = &FrameMetricsSample{FrameID: frameID, LogicalSize: size}
 	r.order = append(r.order, frameID)
 	r.snapshot.FrameCount++
+	if t := r.trace.Load(); t != nil {
+		t.Frames++
+		switch t.pending {
+		case 0:
+			t.UnrequestedFrames++
+		case 1:
+			// A merged request has no unique owner. Include its damage
+			// in the window total, never in multiple source averages.
+			r.samples[frameID].traceSource = uint8(t.pendingSource)
+		}
+		t.pending = 0
+	}
 	if len(r.order) > recentFrameMetricsLimit {
 		oldest := r.order[0]
 		r.order = r.order[1:]
@@ -199,6 +214,14 @@ func (r *frameMetricsRecorder) recordCounts(frameID uint64, nodes, commands, acc
 		sample.AccessibilityNodeCount = accessibilityNodes
 		sample.LogicalDamage = logicalDamage
 		sample.HostCompleted = true
+		if t := r.trace.Load(); t != nil && frameID > t.after {
+			t.HostFrames++
+			if logicalDamage.Width <= 0 || logicalDamage.Height <= 0 {
+				t.RequestedArea++
+			} else {
+				t.RequestedArea += repaintFraction(sample.LogicalSize, []Rect{logicalDamage})
+			}
+		}
 	}
 }
 
@@ -240,6 +263,9 @@ func (r *frameMetricsRecorder) recordWork(frameID uint64, work FrameWorkMetrics)
 	}
 	if sample := r.samples[frameID]; sample != nil {
 		sample.Work = work
+		if t := r.trace.Load(); t != nil && frameID > t.after && work.LayoutVisits > 0 {
+			t.Layouts++
+		}
 	}
 }
 

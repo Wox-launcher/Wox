@@ -129,9 +129,11 @@ class Client:
 
     def call(self, method, **params):
         """Avoid printing private endpoint credentials or results on RPC errors."""
-        conn = http.client.HTTPConnection("localhost", timeout=10)
+        # Launcher input can restart an idle sample for up to one minute.
+        timeout = 65 if method == "perf.idle_monitor" else 10
+        conn = http.client.HTTPConnection("localhost", timeout=timeout)
         conn.sock = socket.socket(socket.AF_UNIX)
-        conn.sock.settimeout(10)
+        conn.sock.settimeout(timeout)
         try:
             conn.sock.connect(self.info["address"])
             body = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params))

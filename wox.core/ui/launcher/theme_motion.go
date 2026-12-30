@@ -186,6 +186,7 @@ type themeMotion struct {
 	outerFilter                                   ui.PaintFilter
 	reduced, searching, initial, opening, stopped bool
 	waitingForWake                                bool
+	repaintPending                                bool
 	prepared                                      bool
 	afterFrame                                    uint64 // Fixed before publishing the playback to the renderer.
 	selected                                      string
@@ -1053,11 +1054,14 @@ func (a *App) resetThemeMotion(opening bool) {
 	if !a.visible || a.motionPlan == nil {
 		return
 	}
-	a.motion = a.motionPlan.mount(opening, ui.PrefersReducedMotion(), func(r ui.Rect) {
-		if a.visible && a.window != nil {
+	var playback *themeMotion
+	playback = a.motionPlan.mount(opening, ui.PrefersReducedMotion(), func(r ui.Rect) {
+		if a.visible && a.window != nil && a.motion == playback {
+			playback.repaintPending = true
 			_ = a.window.InvalidateRect(r)
 		}
 	})
+	a.motion = playback
 	a.motion.waitingForWake = opening
 	if a.motion.outer != nil {
 		a.motion.outerFilter = a.appearance.palette.effects.DemoFilter("App")
@@ -1065,6 +1069,23 @@ func (a *App) resetThemeMotion(opening bool) {
 	a.motion.controls = a.appearance.palette.componentTheme().Controls
 	a.motion.controls.DensityScale = a.appearance.densityMetrics.normalized().scale
 	a.motion.searching = a.holidayDecorationQueryActive()
+}
+
+// Only the playback that scheduled the tick may reuse the mounted surfaces.
+// Input and result changes still run bindThemeMotion through a normal build.
+func (m *themeMotion) repaint(host *widget.Host, list *ui.DisplayList, frame ui.FrameInfo) bool {
+	if m == nil || !m.repaintPending {
+		return false
+	}
+	m.repaintPending = false
+	if m.stopped || m.initial || m.waitingForWake {
+		return false
+	}
+	return host.TryRepaint(list, frame, func() {
+		if q := m.sequence; q != nil {
+			q.sample(m.now(), m.selected, m.searching, q.actions, q.preview)
+		}
+	})
 }
 
 // Share one HWND wakeup with the theme. Two out-of-phase 60 Hz timers

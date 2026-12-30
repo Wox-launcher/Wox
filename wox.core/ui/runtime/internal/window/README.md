@@ -14,6 +14,21 @@ points in the measured local box, clipped at its edges. A collapsed child
 consumes no path capacity, whether its outline is fixed or interpolated.
 Unsupported commands reject the scene as a unit.
 
+On macOS a host-controlled timeline can also move cached pictures in
+front of a transparent window background. The [frame encoder](window_darwin.go)
+looks for a leading sequence of full, non-transient supersampled images
+with at least one off-axis transform. It accepts whole-window clips and
+stops at the first incompatible command, 12 images or 1 MiB of source pixels.
+Another active plane, a material that reads the backdrop or a later clear
+keeps the window on its existing path.
+
+Each accepted frame updates the [image layers](layer_scene_darwin.m)
+with the host's current transforms in logical units. They share the
+presentation transaction with the raster surface and have no independent
+clock. Compare only the remaining commands for raster damage. Switching
+the split point requires a full repair. Repaint highlights and Idle Monitor
+measure raster repairs, so a layer can move without lighting up its bounds.
+
 Incoming cubic segments use the same two control ordinates as the host
 sampler, with abscissas 1/3 and 2/3. Linear-only groups allocate no timing
 function array. A stepped segment adds a held key just before its destination

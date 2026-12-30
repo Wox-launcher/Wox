@@ -21,6 +21,7 @@ import (
 
 	"wox/i18n"
 	"wox/setting"
+	"wox/ui/idle"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
@@ -183,6 +184,14 @@ func dispatch(ctx context.Context, controller Controller, method string, rawPara
 			Retained: stats.Sys - stats.HeapReleased, StackInuse: stats.StackInuse, MemProfileRate: runtime.MemProfileRate,
 			ProcessMemoryBytes: processBytes,
 		}, nil)
+	case "perf.idle_monitor":
+		view, ok := controller.(interface {
+			MeasureIdle(context.Context) (idle.Report, error)
+		})
+		if !ok {
+			return resultOrError(nil, errors.New("idle monitor unavailable"))
+		}
+		return resultOrError(view.MeasureIdle(ctx))
 	case "perf.soak_stats":
 		return resultOrError(readSoakStats(controller))
 	case "perf.thread_snapshot":

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Wox Performance"
+  short_description: "Diagnose Wox CPU, memory, latency and repaint costs"
+  default_prompt: "Use $wox-performance to investigate the reported Wox slowdown, identify the source and verify it with reproducible measurements."

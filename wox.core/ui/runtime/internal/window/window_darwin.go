@@ -93,6 +93,7 @@ type darwinRenderFrame struct {
 	buildCost             time.Duration
 	surfaceRetriesLeft    int
 	retainedScenes        int
+	imageLayerEnd         int
 	coalescedFrameCount   uint64
 	firstCoalescedFrameID uint64
 	lastCoalescedFrameID  uint64
@@ -1428,8 +1429,8 @@ func outsideDarwinDamage(command *displayCommand, regions *C.WoxDarwinRegions) b
 }
 
 // encodeDarwinCommands is the single production path shared by IOSurface frames and bitmap fixtures.
-func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, backgroundCleared bool, nativeFontFamily, nativeMonospaceFontFamily *C.char, regions *C.WoxDarwinRegions) darwinCommandEncoding {
-	if regions != nil && regions.unchanged != 0 {
+func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, backgroundCleared bool, nativeFontFamily, nativeMonospaceFontFamily *C.char, regions *C.WoxDarwinRegions, imageLayerEnd int) darwinCommandEncoding {
+	if imageLayerEnd == 0 && regions != nil && regions.unchanged != 0 {
 		return darwinCommandEncoding{commandIndex: -1}
 	}
 	var result C.int32_t
@@ -1447,7 +1448,8 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, b
 		if commandIndex == 0 && backgroundCleared {
 			return true
 		}
-		if regions != nil && regions.count > 0 && outsideDarwinDamage(&command, regions) {
+		// Native layers need a complete pose even if this surface needs no raster repairs.
+		if commandIndex >= imageLayerEnd && regions != nil && (regions.unchanged != 0 || regions.count > 0 && outsideDarwinDamage(&command, regions)) {
 			return true
 		}
 		nextTransform := IdentityTransform()
@@ -1552,6 +1554,7 @@ func encodeDarwinCommands(native *C.WoxDarwinWindow, displayList *DisplayList, b
 				native,
 				C.uint64_t(command.image.ID()),
 				C.uint8_t(boolByte(command.image.IsTransient())),
+				C.uint8_t(boolByte(commandIndex < imageLayerEnd)),
 				(*C.uint8_t)(unsafe.Pointer(&command.image.NativePixels()[0])),
 				C.int32_t(command.image.Width),
 				C.int32_t(command.image.Height),
@@ -1655,17 +1658,80 @@ func (w *platformWindow) requeueBusyFrame(frame *darwinRenderFrame) bool {
 	return true
 }
 
+// Only a leading run can sit below the raster plane without changing paint
+// order. Bound the layer count and retained pixels, and keep ordinary UI
+// images, cropped sources and changing path rasters on the CPU.
+func darwinImageLayerEnd(d *DisplayList) int {
+	if !d.layerCompositor || !d.canTrackAnimation() || d.clearColor.A != 0 || d.spritePlanes() != 0 {
+		return 0
+	}
+	viewport := Rect{Width: d.compositorSize.Width, Height: d.compositorSize.Height}
+	end, count, bytes := 0, 0, 0
+	rotated := false
+scan:
+	for i := range d.commands {
+		c := &d.commands[i]
+		switch c.kind {
+		case displayCommandSetClipRect:
+			if len(c.points) != 0 || c.rect != viewport {
+				break scan
+			}
+		case displayCommandClearClip:
+		case displayCommandDrawImage:
+			if c.radius != 0 || c.rotation != 0 || c.imageSource != (Rect{}) || !c.image.IsSupersampled() || c.image.IsTransient() ||
+				!finiteLayerValues(c.rect.X, c.rect.Y, c.rect.Width, c.rect.Height) || !c.transform.Finite() {
+				break scan
+			}
+			bytes += c.image.Width * c.image.Height * 4
+			if count >= 12 || bytes > 1<<20 {
+				break scan
+			}
+			rotated = rotated || c.transformed && (c.transform.B != 0 || c.transform.C != 0)
+			end = i + 1
+			count++
+		default:
+			break scan
+		}
+	}
+	if !rotated {
+		return 0
+	}
+	// A later clear must also erase the artwork underneath it.
+	for i := end; i < len(d.commands); i++ {
+		if d.commands[i].kind == displayCommandClearRect || d.commands[i].kind == displayCommandFloatingMaterial {
+			return 0
+		}
+	}
+	return end
+}
+
 // Compare only frames that reached the surface pool, after queue coalescing.
 func (f *darwinRenderFrame) damageRegions(previous *darwinRenderFrame) *C.WoxDarwinRegions {
-	if previous == nil || f.frame.Size != previous.frame.Size || f.frame.Scale != previous.frame.Scale || f.fontFamily != previous.fontFamily {
+	if previous == nil || f.imageLayerEnd != previous.imageLayerEnd || f.frame.Size != previous.frame.Size || f.frame.Scale != previous.frame.Scale || f.fontFamily != previous.fontFamily {
 		return nil
 	}
 	var rects [C.WOX_DARWIN_MAX_REGIONS]Rect
-	damage := f.displayList.animationDamage(previous.displayList, f.frame.Scale, rects[:0])
+	var damage []Rect
+	if f.imageLayerEnd > 0 {
+		// Full-window clips in the prefix leave the remaining commands unrestricted.
+		current, old := *f.displayList, *previous.displayList
+		current.commands, old.commands = current.commands[f.imageLayerEnd:], old.commands[previous.imageLayerEnd:]
+		damage = current.animationDamage(&old, f.frame.Scale, rects[:0])
+	} else {
+		damage = f.displayList.animationDamage(previous.displayList, f.frame.Scale, rects[:0])
+	}
+	// A stationary blur only depends on the pixels inside its sampling halo.
+	// Keep the host's expanded damage if either pose touches that area. The
+	// positional comparison already rejects changes to the material itself.
+	for _, r := range damage {
+		if f.displayList.overlapsMaterial(r, f.frame.Scale) {
+			return nil
+		}
+	}
 	if len(damage) == 0 {
 		// A successful empty diff can still require repairs on a lagging
 		// surface. Let the pool decide before skipping the raster pass.
-		if damage != nil && f.displayList.trackDrawing && previous.displayList.trackDrawing && f.displayList.spritePlanes()&layerBackdrop != 0 {
+		if damage != nil && (f.imageLayerEnd > 0 || f.displayList.trackDrawing && previous.displayList.trackDrawing && f.displayList.spritePlanes()&layerBackdrop != 0) {
 			return &C.WoxDarwinRegions{unchanged: 1}
 		}
 		return nil
@@ -1703,6 +1769,14 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	// Compare after queue coalescing. A replaced frame never reached the
 	// IOSurface pool and must not advance its damage history.
 	planes := displayList.resolveSpriteDamage(w.spritePlanes)
+	renderFrame.imageLayerEnd = darwinImageLayerEnd(displayList)
+	previousLayerEnd := 0
+	if w.animationFrame != nil {
+		previousLayerEnd = w.animationFrame.imageLayerEnd
+	}
+	if previousLayerEnd != renderFrame.imageLayerEnd {
+		displayList.SetNativeDamage(Rect{})
+	}
 	// Two frames can both have a backdrop while a local surface changes
 	// planes. Invalidate the old raster fill even on a caret-only repaint.
 	if w.layerCache.changed(displayList.layers) {
@@ -1719,10 +1793,21 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	defer C.free(unsafe.Pointer(nativeMonospaceFontFamily))
 	beginStart := time.Now()
 	clear, backgroundCleared := frameClear(displayList, frame.Size, frame.Scale)
-	track := displayList.canTrackAnimation()
+	track := displayList.hasAnimationCommands()
 	var regions *C.WoxDarwinRegions
 	if track {
 		regions = renderFrame.damageRegions(w.animationFrame)
+	}
+	// The native pool can add repairs or require a full frame. Ask for
+	// those bounds without enabling encoder culling on a fallback frame.
+	presentation := regions
+	tracing := w.options.frameMetrics != nil && w.options.frameMetrics.trace.Load() != nil
+	if color := displayList.repaintHighlight; color.A != 0 || tracing {
+		if presentation == nil {
+			presentation = &C.WoxDarwinRegions{}
+		}
+		presentation.highlight_red, presentation.highlight_green = C.uint8_t(color.R), C.uint8_t(color.G)
+		presentation.highlight_blue, presentation.highlight_alpha = C.uint8_t(color.B), C.uint8_t(color.A)
 	}
 	result := C.wox_darwin_window_begin_frame(
 		native,
@@ -1738,7 +1823,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 		C.uint8_t(clear.G),
 		C.uint8_t(clear.B),
 		C.uint8_t(clear.A),
-		regions,
+		presentation,
 	)
 	beginCost := time.Since(beginStart)
 	if result > 0 {
@@ -1787,7 +1872,7 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 	renderFrame.releaseScenes()
 	w.backCache.encode(native, displayList.backSprites)
 	w.frontCache.encode(native, displayList.frontSprites)
-	encoded := encodeDarwinCommands(native, displayList, backgroundCleared, nativeFontFamily, nativeMonospaceFontFamily, regions)
+	encoded := encodeDarwinCommands(native, displayList, backgroundCleared, nativeFontFamily, nativeMonospaceFontFamily, regions, renderFrame.imageLayerEnd)
 	textCost, imageCost := encoded.textCost, encoded.imageCost
 	textCount, imageCount := encoded.textCount, encoded.imageCount
 	commandIndex, encodeFailed, failedCommandKind := encoded.commandIndex, encoded.failed, encoded.failedCommandKind
@@ -1847,6 +1932,13 @@ func (w *platformWindow) encodeFrameLocked(renderFrame *darwinRenderFrame, trans
 		w.mu.Unlock()
 	}
 	if w.options.frameMetrics != nil {
+		if tracing && result == 0 {
+			var clips [C.WOX_DARWIN_MAX_REGIONS]Rect
+			for i, r := range presentation.rects[:presentation.count] {
+				clips[i] = Rect{X: float32(r.x), Y: float32(r.y), Width: float32(r.width), Height: float32(r.height)}
+			}
+			w.options.frameMetrics.traceRaster(displayList.frameID, clips[:presentation.count], presentation.unchanged != 0)
+		}
 		w.recordNativeResourceMetrics(native, displayList)
 		if result == C.WOX_DARWIN_FRAME_SURFACE_BUSY {
 			w.options.frameMetrics.finishBackpressuredFrame(displayList.frameID, time.Since(nativeStart)-endCost, endCost)

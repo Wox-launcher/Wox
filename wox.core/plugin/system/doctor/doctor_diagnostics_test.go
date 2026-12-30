@@ -13,6 +13,7 @@ import (
 	"wox/plugin"
 	"wox/plugin/system"
 	"wox/ui"
+	"wox/ui/idle"
 	"wox/util/screen"
 )
 
@@ -26,12 +27,36 @@ func TestDoctorDiagnosticsRoutesCommandAndSearchForms(t *testing.T) {
 			}
 		}
 	}
-	if len(commands) != 3 || doctorQueryCommand(plugin.Query{}) != "" {
+	if len(commands) != 4 || doctorQueryCommand(plugin.Query{}) != "" {
 		t.Fatal("bare Doctor must still route to static checks")
 	}
 	result := doctor.diagnosticExportResult(context.Background(), DoctorDiagnosticReport{})
 	if len(result.Actions) != 2 || result.Preview.PreviewType != plugin.WoxPreviewTypeMarkdown {
 		t.Fatalf("expected Markdown preview and both actions: %+v", result)
+	}
+}
+
+// Reopening Doctor after measuring another query must show the completed
+// report without retaining the earlier row ID or exporting query data.
+func TestDoctorIdleReport(t *testing.T) {
+	doctor := &DoctorPlugin{}
+	query := plugin.Query{Command: "idle", Id: "first", Search: "sample text"}
+	initial := doctor.Query(t.Context(), query).Results[0]
+	if len(initial.Actions) != 1 || !initial.Actions[0].PreventHideAfterAction {
+		t.Fatal("expected an explicit start action that leaves the launcher visible")
+	}
+	doctor.idle.last = &idle.Report{Seconds: 5, CPUPercent: 12.3, Visible: true,
+		Main: idle.Surface{Frames: 3, Submissions: 3, Sources: []idle.Source{
+			{Kind: idle.Theme, Site: "theme_motion.go:42", Count: 4, SingleRequestFrames: 2, MeanRasterPercent: 3.25},
+		}}}
+	query.Id = "second"
+	row := doctor.Query(t.Context(), query).Results[0]
+	if row.Id == initial.Id || len(row.Actions) != 2 || row.Preview.PreviewType != plugin.WoxPreviewTypeMarkdown {
+		t.Fatal("missing updated report or copy action")
+	}
+	body := row.Preview.PreviewData
+	if !strings.Contains(body, "theme_motion.go:42") || strings.Contains(body, query.Search) || !strings.Contains(row.SubTitle, "12.3%") {
+		t.Fatalf("unexpected report %q", body)
 	}
 }
 

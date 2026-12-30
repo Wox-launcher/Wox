@@ -13,6 +13,8 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-30 | [Refreshes without input on macOS](2026-12-30-idle-monitor.md) | Clearing Koi resumes a second 60 Hz window. [Compositing rotated artwork](2026-12-30-idle-monitor.md#higher-cpu-after-clearing-a-search) reduced mean Wox CPU from 27.44% to 22.85% of one core after a settled list. Exterior raster coverage fell from 48.73% to 28.16%. An earlier clear showed a smaller gain. |
+| 2026-12-30 | [High memory with unchanged visible results on macOS](2026-12-30-macos-visible-results.md) | On MBP-M3Max-01, reusing layout for theme ticks and narrowing macOS redraws cut Koi CPU from 29.4% to 16.4% of one core and Go allocations from 16.26 to 3.04 MiB/s. Visible footprint stayed near 92 MiB. Arrow key RPC P95 rose 1.88 ms. Moving [repaint highlights](2026-12-30-macos-visible-results.md#repaint-highlights-during-playback) to presentation kept layout reuse active during diagnostics. |
 | 2026-12-30 | [Holiday decoration startup and playback on Windows](2026-12-30-windows-holiday-decorations.md) | During repeated edits, train presentation gaps over 25 ms fell from 40 to 7 across two runs. One 115 ms outlier remains. Reusing pending assets cut Lunar New Year UI work from 67.47 to 0.59 ms in a simulated wake. Christmas allocation fell 95%. |
 | 2026-12-30 | [Animated theme memory after integration](2026-12-30-theme-memory-replay.md) | On MBP-M3Max-01, Koi and Inkstone mixed-query memory moved from 90.64 to 89.68 MiB. Hidden memory rose 1.22 MiB and settled memory after 16 settings cycles rose 2.84 MiB. All 64 helpers exited. |
 | 2026-12-30 | [Quick Look memory after closing file previews](2026-12-30-quick-look-memory.md) | Reopening one binary plist 20 to 60 times increased hidden footprint from 34.72 to 48.99 MiB. BMP stayed near 21 MiB. Clearing the preview item before closing did not stop native text layout growth. |
@@ -85,7 +87,7 @@ These links point to existing measurements or implementation decisions. The comm
 
 ## Recording a result
 
-1. Before measuring, check the relevant entry and its open question. Use the [memory](../../.agents/skills/wox-memory-debug/SKILL.md) or [CPU](../../.agents/skills/wox-cpu-debug/SKILL.md) workflow as appropriate.
+1. Before measuring, check the relevant entry and its open question. Use [Wox Performance](../../.agents/skills/wox-performance/SKILL.md) to select a tool and the appropriate measurement workflow.
 2. Keep one `YYYY-MM-DD-topic.md` and one index row per topic per day. Append related measurements to that report and update its summary. Keep external plugin investigations and benchmarks in the plugin's own repository. Routine test passes need no entry.
 3. Lead with the current result. Group retries together and label changes in workload, platform or approach in separate sections. Preserve earlier evidence, including reverted attempts and inconclusive comparisons. Link related reports across dates and reuse existing module documentation where it already contains the measurements.
 4. Keep the note with the change. Use relative links and sanitized summaries. Leave profiles, raw logs, local paths, user data, tokens and binaries out of Git.

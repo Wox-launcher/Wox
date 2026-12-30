@@ -142,6 +142,7 @@ type Host struct {
 	disposed             bool
 	activeFrameMetricsID uint64
 	repaintDebugMode     RepaintDebugMode
+	highlightCount       uint64
 	damageMu             sync.Mutex
 	pendingDamage        woxui.Rect
 	fullDamage           bool
@@ -342,6 +343,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.lastFrameSize = frame.Size
 	h.lastFrameScale = frame.Scale
 	if base == nil {
+		h.root = nil
 		h.elements.endFrame()
 		h.recordFramePhase(frameID, woxui.FrameMetricBuildLayout, time.Since(buildLayoutStart))
 		h.recordFrameCounts(frameID, 0, displayList.CommandCount(), 0, displayList.NativeDamage())
@@ -358,10 +360,8 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	oldHovered := h.nodes[h.hovered]
 	animation := h.animations.beginFrame()
 	var debugFrame *repaintDebugFrame
-	if h.repaintDebugMode != RepaintDebugOff {
-		debugFrame = &repaintDebugFrame{
-			mode: h.repaintDebugMode, now: time.Now(), repaintCount: h.elements.generation,
-		}
+	if h.repaintDebugMode.needsLayout() {
+		debugFrame = &repaintDebugFrame{mode: h.repaintDebugMode, now: time.Now()}
 	}
 	caretVisible := h.caretVisibleForFrame()
 	damageTracker := &frameDamageTracker{}
@@ -395,33 +395,6 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	if !fullDamage {
 		damage = unionDamageRects(damage, boundaryDamage)
 		damage = unionDamageRects(damage, removedDamage)
-		materials := append(h.previousRenderedMaterials, h.renderedMaterials...)
-		margin := max(h.materialMargin, h.previousMaterialMargin)
-		if len(materials) > 0 {
-			materials = currentMaterialBounds(root, materials, &margin)
-		}
-		damage = coverRenderedMaterials(damage, materials, margin, frame.Scale)
-	}
-	if damage.Width > 0 && damage.Height > 0 {
-		damage = expandDamageRect(damage, 4)
-	}
-	damage = clipDamageRect(damage, frame.Size)
-	if incrementalOff {
-		damage = woxui.Rect{}
-	}
-	logicalDamage := damage
-	if h.repaintDebugMode != RepaintDebugOff {
-		debugFrame.repaintRegion = damage
-		if damage.Width <= 0 || damage.Height <= 0 {
-			debugFrame.repaintRegion = woxui.Rect{Width: frame.Size.Width, Height: frame.Size.Height}
-		}
-		damage = woxui.Rect{}
-	}
-	displayList.SetNativeDamage(damage)
-	// A complete command stream lets the renderer prove that only the caret changed.
-	retainCaretScene := woxui.SupportsCaretPatch() && nodeHasActiveCaret(root, h.focused, false, false)
-	if services, ok := h.window.(displayListDamageHostServices); ok && services.DisplayListDamageCullingEnabled() && !retainCaretScene {
-		displayList.SetDamage(damage)
 	}
 	var vsync animationFrameScheduler
 	if scheduler, ok := h.window.(animationFrameScheduler); ok {
@@ -477,7 +450,95 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.setCaretDamage(activeCaretDamage(root, h.focused, false, false))
 	h.recordFramePhase(frameID, woxui.FrameMetricBuildLayout, time.Since(buildLayoutStart))
 
+	if incrementalOff {
+		damage = woxui.Rect{}
+	}
+	logicalDamage := h.paint(displayList, frame, damage, work, debugFrame, caretVisible)
+
+	accessibilityStart := time.Now()
+	h.generation++
+	tree, diagnostics := h.buildAccessibilityTree(diagnostics, work)
+	h.publishSnapshot(tree, diagnostics, frameID)
+	if err := h.window.UpdateAccessibility(tree, h.dispatchAccessibilityAction); err != nil {
+		h.reportDiagnostic(fmt.Sprintf("publish accessibility tree: %v", err))
+	}
+	h.recordFramePhase(frameID, woxui.FrameMetricAccessibility, time.Since(accessibilityStart))
+	h.recordFrameCounts(frameID, len(h.nodes), displayList.CommandCount(), len(tree.Nodes), logicalDamage)
+	h.recordFrameWork(frameID, work.metrics(displayList.TextDrawCount(), displayList.ImageDrawCount()))
+	h.syncTextInput()
+	h.runPostFrameCallbacks()
+}
+
+// TryRepaint reuses the last layout for a caller-owned paint animation. The
+// caller must request bounded damage and use Frame if another update won the
+// same native frame. Only advance the paint clock after accepting the frame.
+func (h *Host) TryRepaint(displayList *woxui.DisplayList, frame woxui.FrameInfo, advance func()) bool {
+	if h.disposed || h.window == nil || h.root == nil || frame.Size != h.lastFrameSize || frame.Scale != h.lastFrameScale ||
+		frame.Damage.Width <= 0 || frame.Damage.Height <= 0 || h.repaintDebugMode.needsLayout() || incrementalDisabled() ||
+		h.revealCaret || h.revealFocus || len(h.postFrame) != 0 || len(h.keyedDamage) != 0 {
+		return false
+	}
+	h.damageMu.Lock()
+	dirty := h.fullDamage || h.pendingDamage != (woxui.Rect{})
+	h.damageMu.Unlock()
+	// A widget timeline samples during layout, even when it shares the
+	// caller's timer and there is no separate invalidation from the host.
+	h.animations.mu.Lock()
+	active := h.animations.active
+	h.animations.mu.Unlock()
+	if dirty || active {
+		return false
+	}
+	displayList.RasterScale = frame.Scale
+	frameID := displayList.FrameMetricsID()
+	if advance != nil {
+		advance()
+	}
+	var work frameWorkCounters
+	damage := h.paint(displayList, frame, frame.Damage, &work, nil, h.caretVisibleForFrame())
+	tree := h.snapshot.Load().(AutomationSnapshot).Tree
+	h.recordFrameCounts(frameID, len(h.nodes), displayList.CommandCount(), len(tree.Nodes), damage)
+	h.recordFrameWork(frameID, work.metrics(displayList.TextDrawCount(), displayList.ImageDrawCount()))
+	return true
+}
+
+// paint applies the same material sampling, outsets and caret handling to
+// retained and newly laid out trees. Damage stays in logical coordinates.
+func (h *Host) paint(displayList *woxui.DisplayList, frame woxui.FrameInfo, damage woxui.Rect, work *frameWorkCounters, debugFrame *repaintDebugFrame, caretVisible bool) woxui.Rect {
 	drawStart := time.Now()
+	partial := damage.Width > 0 && damage.Height > 0
+	if partial {
+		materials := append(h.previousRenderedMaterials, h.renderedMaterials...)
+		margin := max(h.materialMargin, h.previousMaterialMargin)
+		if len(materials) > 0 {
+			materials = currentMaterialBounds(h.root, materials, &margin)
+		}
+		damage = coverRenderedMaterials(damage, materials, margin, frame.Scale)
+		damage = expandDamageRect(damage, 4)
+	}
+	damage = clipDamageRect(damage, frame.Size)
+	logicalDamage := damage
+	// A paint-only tick has no new layout generation. Keep its color clock
+	// independent and let retaining renderers outline the final raster clips.
+	if h.repaintDebugMode == RepaintDebugRainbow {
+		h.highlightCount++
+		if !displayList.SetRepaintHighlight(repaintRainbowColor(h.highlightCount)) {
+			debugFrame = &repaintDebugFrame{mode: RepaintDebugRainbow, repaintCount: h.highlightCount}
+		}
+	}
+	if debugFrame != nil {
+		debugFrame.repaintRegion = damage
+		if damage.Width <= 0 || damage.Height <= 0 {
+			debugFrame.repaintRegion = woxui.Rect{Width: frame.Size.Width, Height: frame.Size.Height}
+		}
+		damage = woxui.Rect{}
+	}
+	displayList.SetNativeDamage(damage)
+	// A complete command stream lets the renderer prove that only the caret changed.
+	retainCaretScene := woxui.SupportsCaretPatch() && nodeHasActiveCaret(h.root, h.focused, false, false)
+	if services, ok := h.window.(displayListDamageHostServices); ok && services.DisplayListDamageCullingEnabled() && !retainCaretScene {
+		displayList.SetDamage(damage)
+	}
 	displayList.Clear(woxui.Color{})
 	focusRingTarget := h.focused
 	if !h.focusVisible {
@@ -485,7 +546,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	}
 	h.root.drawCulled(displayList, h.focused, focusRingTarget, caretVisible, false, false, work)
 	if retainCaretScene {
-		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, !fullDamage && !incrementalOff)
+		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, partial)
 		if patch := displayList.CaretPatch(); patch.Width > 0 && patch.Height > 0 {
 			h.setCaretDamage(patch)
 			logicalDamage = patch
@@ -502,20 +563,8 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	h.renderedMaterials = displayList.RenderedFloatingMaterialRects()
 	h.previousMaterialMargin = h.materialMargin
 	h.materialMargin = displayList.FloatingMaterialSampleMargin()
-	h.recordFramePhase(frameID, woxui.FrameMetricDrawRecord, time.Since(drawStart))
-
-	accessibilityStart := time.Now()
-	h.generation++
-	tree, diagnostics := h.buildAccessibilityTree(diagnostics, work)
-	h.publishSnapshot(tree, diagnostics, frameID)
-	if err := h.window.UpdateAccessibility(tree, h.dispatchAccessibilityAction); err != nil {
-		h.reportDiagnostic(fmt.Sprintf("publish accessibility tree: %v", err))
-	}
-	h.recordFramePhase(frameID, woxui.FrameMetricAccessibility, time.Since(accessibilityStart))
-	h.recordFrameCounts(frameID, len(h.nodes), displayList.CommandCount(), len(tree.Nodes), logicalDamage)
-	h.recordFrameWork(frameID, work.metrics(displayList.TextDrawCount(), displayList.ImageDrawCount()))
-	h.syncTextInput()
-	h.runPostFrameCallbacks()
+	h.recordFramePhase(displayList.FrameMetricsID(), woxui.FrameMetricDrawRecord, time.Since(drawStart))
+	return logicalDamage
 }
 
 // RecordSnapshotDuration records launcher-specific snapshot preparation inside the active Host frame.

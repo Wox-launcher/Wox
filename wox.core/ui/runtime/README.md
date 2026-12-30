@@ -40,7 +40,10 @@ consumers.
 
 `DisplayList.TrackAnimationDamage` opts a complete frame into comparison
 with the last submission. The caller still supplies the ordinary damage
-rectangle. macOS can retain multiple regions. Windows normally merges old
+rectangle. macOS can retain multiple regions. A stationary floating
+material permits that comparison when every changed region stays outside
+its blur sampling margin. A changed material or an overlap keeps the
+host's expanded damage. Windows normally merges old
 and new ink into one clip. If that union exceeds 65% of the window,
 a top accessory can instead replay two horizontally separated regions
 and submit them together. Other wide changes keep the full repaint.
@@ -67,6 +70,22 @@ raster still submits new layers and repairs any missed surface damage.
 Plane transitions, updates near a backdrop and incomplete command streams
 keep their existing invalidation rules. Hiding or closing the window releases
 the retained submission.
+
+On macOS, rainbow repaint highlights outline the raster clips after
+pixel alignment and IOSurface repairs. The presenter updates border
+layers in the same transaction as the accepted frame. The borders stay
+outside the command comparison and the surface's damage history.
+An unchanged raster needs no outline. A full repaint outlines the window.
+`logicalDamage` in frame metrics describes the host's earlier request
+and can be larger or smaller than the final clips.
+
+`Window.BeginRepaintTrace` counts requests, frames with layout work and
+successful submissions over one interval, independently of the recent
+frame ring. Stop it before resolving the retained call stacks. macOS uses
+the same clips as repaint highlights even when highlights are disabled.
+Windows and Linux use the damage passed to the backend, so their areas
+are estimates. The [idle monitor](../idle/monitor.go) owns sampling,
+source labels and per-window reporting.
 
 ## Keyframed backdrops
 

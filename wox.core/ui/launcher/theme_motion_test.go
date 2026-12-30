@@ -1041,3 +1041,54 @@ func TestThemeMotionStandaloneReuseWithMotion(t *testing.T) {
 		t.Fatal("motion edit reused a stale plan")
 	}
 }
+
+// The sequence must follow the same playhead on a retained row and on a
+// complete frame, including a delayed start and the final clearing paint.
+func TestThemeRepaintAdvancesSelection(t *testing.T) {
+	const document = `{"SchemaVersion":3,"ThemeName":"Test","ThemeId":"paint","Base":{"BackgroundColor":"#eeeeee","TextColor":"#232323","AccentColor":"#191919"},
+		"Motion":{"Clips":{"marker":{"Region":"ResultItemActive","DurationMs":400,"View":{"version":1,"root":{"type":"view","props":{"style":{"width":8,"height":8,"backgroundColor":"#ff0000"},"timeline":{"duration":400,"keyframes":[{"at":0},{"at":400,"translateX":80}]}}}}}},
+		"Rules":[{"On":"SelectionChanged","Run":{"Sequence":[{"DelayMs":50},{"Play":"marker"}]}}]}}`
+	var theme common.Theme
+	if err := json.Unmarshal([]byte(document), &theme); err != nil {
+		t.Fatal(err)
+	}
+	m := newThemeMotion(fromCoreTheme(theme).Surfaces, false, false, nil)
+	defer m.stop()
+	start := time.Unix(100, 0)
+	m.sampleTime = start
+	builds := 0
+	host := widget.NewHost(func(frame ui.FrameInfo) widget.Widget {
+		builds++
+		m.advanceSequence(m.now(), "row", true, false, false)
+		m.update(m.now(), "abc", "", "row", m.controls, false)
+		return widget.PaintOverlay{Child: widget.Container{Width: 200, Height: 50}, Paint: func(list *ui.DisplayList, bounds ui.Rect) {
+			m.surfaces.Get("ResultItemActive").Paint(list, bounds, 0)
+		}}
+	})
+	host.AttachServices(formTableHostServices{})
+	defer host.Dispose()
+	frame := ui.FrameInfo{Size: ui.Size{Width: 200, Height: 50}, Scale: 2, Damage: ui.Rect{Width: 200, Height: 50}}
+	first := &ui.DisplayList{}
+	host.Frame(first, frame)
+	for i, ms := range []int{100, 200, 451} {
+		m.sampleTime = start.Add(time.Duration(ms) * time.Millisecond)
+		m.repaintPending = true
+		got := &ui.DisplayList{}
+		if !m.repaint(host, got, frame) || builds != i+1 || m.repaint(host, got, frame) {
+			t.Fatalf("expected one retained paint at %d ms", ms)
+		}
+		if (first.Compare(got) == nil) != (ms == 451) {
+			t.Fatalf("incorrect marker visibility at %d ms", ms)
+		}
+		want := &ui.DisplayList{}
+		host.Frame(want, frame)
+		if err := got.Compare(want); err != nil {
+			t.Fatalf("playback at %d ms: %v", ms, err)
+		}
+	}
+	m.repaintPending = true
+	m.stop()
+	if m.repaint(host, &ui.DisplayList{}, frame) {
+		t.Fatal("a stopped session reused the previous row")
+	}
+}

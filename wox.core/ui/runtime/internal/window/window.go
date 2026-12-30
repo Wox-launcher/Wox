@@ -575,6 +575,7 @@ func (w *Window) Invalidate() error {
 	if w == nil || w.native == nil {
 		return errors.New("window is not initialized")
 	}
+	w.metrics.traceRequest()
 	return w.native.invalidate()
 }
 
@@ -583,6 +584,7 @@ func (w *Window) Invalidate() error {
 func (w *Window) InvalidateInteractive() error {
 	if w != nil && w.native != nil {
 		if backend, ok := any(w.native).(interface{ invalidateInteractive() error }); ok {
+			w.metrics.traceRequest()
 			return backend.invalidateInteractive()
 		}
 	}
@@ -594,6 +596,7 @@ func (w *Window) InvalidateRect(rect Rect) error {
 	if w == nil || w.native == nil {
 		return errors.New("window is not initialized")
 	}
+	w.metrics.traceRequest()
 	if rect.Width <= 0 || rect.Height <= 0 {
 		return w.native.invalidate()
 	}
@@ -610,6 +613,7 @@ func (w *Window) RequestAnimationFrame() error {
 	if w == nil || w.native == nil {
 		return errors.New("window is not initialized")
 	}
+	w.metrics.traceRequest()
 	return w.native.requestAnimationFrame()
 }
 

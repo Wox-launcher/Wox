@@ -13,6 +13,10 @@ import (
 	"unsafe"
 )
 
+func testDarwinLayerPoses() int32 {
+	return int32(C.wox_layers_test_poses())
+}
+
 func testDarwinLayerSurface(surface unsafe.Pointer) int32 {
 	return int32(C.wox_layers_test_surface(surface))
 }
@@ -31,6 +35,10 @@ func testDarwinLayerAtlas() int32 {
 
 func testDarwinStationarySprites() int32 {
 	return int32(C.wox_darwin_test_stationary_sprites())
+}
+
+func testDarwinRepaintHighlights() int32 {
+	return int32(C.wox_darwin_test_repaint_highlights())
 }
 
 type darwinOffscreenTarget struct {
@@ -78,7 +86,7 @@ func (r *darwinOffscreenTarget) renderDamage(d *DisplayList, scale float32, regi
 	if result := C.wox_darwin_test_begin_frame(r.native, C.float(scale), C.float(damage.X), C.float(damage.Y), C.float(damage.Width), C.float(damage.Height), C.uint8_t(clear.R), C.uint8_t(clear.G), C.uint8_t(clear.B), C.uint8_t(clear.A), regions, missed); result != 0 {
 		return nil, fmt.Errorf("begin macOS offscreen frame: %d", result)
 	}
-	encoded := encodeDarwinCommands(r.native, d, backgroundCleared, nil, nil, regions)
+	encoded := encodeDarwinCommands(r.native, d, backgroundCleared, nil, nil, regions, 0)
 	pixels := make([]byte, r.width*r.height*4)
 	result := C.wox_darwin_test_end_frame(r.native, (*C.uint8_t)(unsafe.Pointer(&pixels[0])), C.size_t(len(pixels)))
 	if encoded.failed {

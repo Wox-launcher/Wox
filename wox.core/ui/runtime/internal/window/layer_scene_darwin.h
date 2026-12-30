@@ -33,6 +33,7 @@ void *wox_layers_create(float x, float y, float width, float height, double age,
 void wox_layers_release(void *ptr);
 void wox_layers_append(void *ptr, WoxLayerItem item, const WoxLayerKey *keys, int count, const uint8_t *pixels, int width, int height, const WoxLayerPathElement *path, int path_count, const int32_t *cells, int cell_count);
 
+int32_t wox_layers_test_poses(void);
 int32_t wox_layers_test_surface(void *surface);
 int32_t wox_layers_test_display_scale(void);
 int32_t wox_layers_test_cadence(void);
@@ -45,7 +46,7 @@ int32_t wox_layers_test_atlas(void);
 @public
   CGRect rect;
   CGFloat opacity, radius;
-  BOOL front;
+  BOOL front, sampled;
   WoxLayerItem base;
   CFTimeInterval start;
   NSMutableArray *items;
@@ -53,5 +54,6 @@ int32_t wox_layers_test_atlas(void);
 @end
 
 CGImageRef wox_copy_layer_image(const uint8_t *pixels, int width, int height);
+void wox_layers_append_pose(NSMutableArray<WoxLayerBatch *> *batches, CGImageRef image, CGRect rect, CGAffineTransform transform);
 CALayer *wox_present_layers(CALayer *root, CALayer *old, NSArray<WoxLayerBatch *> *batches);
 #endif

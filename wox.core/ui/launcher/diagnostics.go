@@ -1,9 +1,11 @@
 package launcher
 
 import (
+	"context"
 	"sync"
 	"time"
 
+	"wox/ui/idle"
 	woxui "wox/ui/runtime"
 )
 
@@ -65,4 +67,20 @@ func (a *App) LauncherPerformanceDiagnostics() ([]time.Duration, woxui.FrameMetr
 		software = window.SoftwareRendering()
 	})
 	return a.wakeMetrics.snapshot(), window.FrameMetrics(), software
+}
+
+// MeasureIdle only reads the window set at the edges. The worker never
+// schedules a diagnostic frame or changes the current query.
+func (a *App) MeasureIdle(ctx context.Context) (idle.Report, error) {
+	return a.idleMonitor.Measure(ctx, func() (idle.Target, error) {
+		var target idle.Target
+		err := a.runOnUI("read idle monitor windows", func() {
+			target.Main = a.window
+			target.Visible = a.visible
+			if s := &a.decoration; s.active && s.window != nil {
+				target.Accessory = s.window.Window()
+			}
+		})
+		return target, err
+	})
 }

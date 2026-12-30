@@ -16,6 +16,16 @@ Follow the listed items. On Linux Wayland, Doctor also reports `input` and `uinp
 
 If opening Wox or searching feels slow, repeat the slow operation a few times and run `doctor perf`. Check launcher wake time, rendering phases, plugin host status, and each plugin’s query times and timeout count. Compare the median (P50) with the 95th percentile (P95) and maximum to see whether only a few queries are slow.
 
+## Idle Monitor
+
+Type `doctor idle` and press Enter. Switch to the view you want to measure or hide Wox. After two seconds without launcher input, Wox measures five seconds of activity. Input or a focus change restarts the wait. The monitor gives up after one minute.
+
+Return to `doctor idle` to read the latest successful sample or copy it as Markdown. The report stays in memory and excludes search text and result contents.
+
+- CPU is a percentage of one core for the Wox process. Memory shows the start, end and highest observed value at 250 ms intervals. Go allocation rate includes memory that can be collected during the sample.
+- The launcher and its decoration window have separate totals. Compare redraw requests, frames with layout work and renderer submissions. The requested area can differ from the area the renderer updates.
+- Each source lists a request count and code location. Only frames preceded by one request contribute to a source's average area. Averages include any surface repairs. Combined requests contribute to the window total.
+
 ## Memory diagnostics
 
 Use `doctor memory` to see how much memory Wox and its helper processes use. Open a result to drill down, or type a command directly.

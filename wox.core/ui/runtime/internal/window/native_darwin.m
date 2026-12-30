@@ -240,6 +240,8 @@ struct WoxDarwinRenderer {
   WoxSpriteBatch *pending_back, *pending_front;
   CALayer *scene_layer;
   NSMutableArray<WoxLayerBatch *> *pending_scene;
+  CALayer *highlight_layer;
+  NSData *pending_highlights;
   NSMutableArray *render_surfaces;
   WoxDarwinSurface *frame_surface;
   WoxDarwinSurface *front_surface;
@@ -1110,8 +1112,45 @@ static WoxDarwinRenderer *create_renderer(CALayer *layer) {
   return renderer;
 }
 
+// Keep diagnostics out of the IOSurface and its damage history. The root owns
+// the outline layers and only an accepted presentation can move them.
+static void present_repaint_highlights(WoxDarwinRenderer *renderer, const WoxDarwinRegions *regions) {
+  CALayer *host = renderer->highlight_layer;
+  if (regions == NULL || regions->unchanged) {
+    [host removeFromSuperlayer];
+    renderer->highlight_layer = nil;
+    return;
+  }
+  if (host == nil) {
+    host = renderer->highlight_layer = [CALayer layer];
+    host.zPosition = 3;
+    [renderer->layer addSublayer:host];
+  }
+  host.frame = renderer->layer.bounds;
+  NSUInteger count = regions->count > 0 ? regions->count : 1;
+  while (host.sublayers.count > count) [host.sublayers.lastObject removeFromSuperlayer];
+  CGColorRef color = CGColorCreateGenericRGB(regions->highlight_red / 255.0, regions->highlight_green / 255.0,
+                                            regions->highlight_blue / 255.0, regions->highlight_alpha / 255.0);
+  for (NSUInteger i = 0; i < count; i++) {
+    if (i == host.sublayers.count) [host addSublayer:[CALayer layer]];
+    CALayer *outline = host.sublayers[i];
+    CGRect rect = host.bounds;
+    if (regions->count > 0) {
+      WoxDarwinRegion r = regions->rects[i];
+      rect = CGRectIntersection(host.bounds, CGRectMake(r.x, r.y, r.width, r.height));
+      if (CGRectIsNull(rect)) rect = CGRectZero;
+      if (![outline contentsAreFlipped]) rect.origin.y = host.bounds.size.height - CGRectGetMaxY(rect);
+    }
+    outline.frame = rect;
+    outline.borderWidth = 2;
+    outline.borderColor = color;
+  }
+  CGColorRelease(color);
+}
+
 // Remove the layer's presentation reference on the AppKit thread. The worker owns pool trimming.
 static void unpresent_surface(WoxDarwinRenderer *renderer) {
+  present_repaint_highlights(renderer, NULL);
   renderer->scene_layer = wox_present_layers(renderer->layer, renderer->scene_layer, nil);
   renderer->back_sprites = wox_present_sprites(renderer->layer, renderer->back_sprites, nil, -1);
   renderer->front_sprites = wox_present_sprites(renderer->layer, renderer->front_sprites, nil, 0.5);
@@ -1508,7 +1547,7 @@ static void clear_overlay_through(WoxDarwinRenderer *overlay, uint64_t sequence)
 }
 
 // present_render_surface joins resize frames to the caller's transaction and owns ordinary frame transactions.
-static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, CGImageRef bitmap, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional, uint64_t clear_overlay, WoxSpriteBatch *back, WoxSpriteBatch *front, NSArray<WoxLayerBatch *> *scene) {
+static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *renderer, WoxDarwinSurface *surface, CGImageRef bitmap, uint64_t frame_id, uint64_t sequence, uint64_t generation, bool transactional, uint64_t clear_overlay, WoxSpriteBatch *back, WoxSpriteBatch *front, NSArray<WoxLayerBatch *> *scene, NSData *highlights) {
   wox_darwin_note_main_phase("present_surface");
   uint8_t rejected_event = 0;
   if (window->closed || !window->visible) {
@@ -1546,6 +1585,7 @@ static void present_render_surface(WoxDarwinWindow *window, WoxDarwinRenderer *r
   renderer->content_layer.frame = renderer->layer.bounds;
   renderer->content_layer.contentsScale = renderer->layer.contentsScale;
   renderer->content_layer.contents = bitmap != NULL ? (__bridge id)bitmap : (__bridge id)surface->io_surface;
+  present_repaint_highlights(renderer, highlights.bytes);
   if (bitmap != NULL) atomic_store(&renderer->bitmap_pending, false);
   if (!transactional) {
     [CATransaction commit];
@@ -5101,6 +5141,9 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
                                float logical_width, float logical_height, float damage_x, float damage_y, float damage_width, float damage_height,
                                uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha, WoxDarwinRegions *regions) {
   WoxDarwinDamageRecord requested = {.sequence = frame_sequence};
+  // A caller may supply an empty output buffer solely to observe the normal
+  // single-rectangle path. Do not change how it repairs an older surface.
+  bool separate_regions = regions != NULL && (regions->unchanged || regions->count > 0);
   if (regions != NULL && regions->unchanged) {
     requested.unchanged = true;
   } else if (regions != NULL && regions->count > 0 && regions->count <= WOX_DARWIN_MAX_REGIONS) {
@@ -5124,7 +5167,7 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
         break;
       }
       for (int i = 0; i < record->count; i++) {
-        if (regions != NULL) add_darwin_damage(&effective, record->rects[i]);
+        if (separate_regions) add_darwin_damage(&effective, record->rects[i]);
         else effective.rects[0] = CGRectUnion(effective.rects[0], record->rects[i]);
       }
     }
@@ -5139,12 +5182,18 @@ static void clear_darwin_frame(WoxDarwinRenderer *renderer, CGContextRef context
   }
   renderer->frame_damage = requested;
   renderer->damage_clip_active = false;
+  renderer->pending_highlights = nil;
   if (effective.unchanged) return;
   for (int i = 0; i < effective.count; i++) {
     CGRect device = CGRectIntegral(CGContextConvertRectToDeviceSpace(context, effective.rects[i]));
     CGRect r = CGContextConvertRectToUserSpace(context, device);
     effective.rects[i] = r;
     if (regions != NULL) regions->rects[i] = (WoxDarwinRegion){r.origin.x, r.origin.y, r.size.width, r.size.height};
+  }
+  // The Go buffer expires at return. Carry a snapshot of these pixel-aligned
+  // logical clips with this submission through the main-thread queue.
+  if (regions != NULL && regions->highlight_alpha != 0) {
+    renderer->pending_highlights = [NSData dataWithBytes:regions length:sizeof(*regions)];
   }
 
   // On M3, the first Metal render pass reserves about 200 MB of driver memory; drawing the same IOSurface on the CPU avoids that fixed visible-state cost.
@@ -5596,7 +5645,7 @@ void *wox_darwin_window_move_sprites(WoxDarwinWindow *window, int32_t front, uin
   return duration == 0 ? [batch retain] : NULL;
 }
 
-int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, uint8_t transient, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
+int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id, uint8_t transient, uint8_t as_layer, const uint8_t *pixels, int32_t image_width, int32_t image_height, int32_t row_stride, float x, float y, float width, float height, float rotation_radians, float corner_radius, float source_x, float source_y, float source_width, float source_height) {
   if (window == NULL || window->active_renderer == NULL || !window->active_renderer->frame_open || image_id == 0 || pixels == NULL || image_width <= 0 || image_height <= 0 || row_stride < image_width * 4 || width <= 0.0f || height <= 0.0f) {
     return -1;
   }
@@ -5640,8 +5689,8 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
     bool cache_regular = !transient && !large_image;
     bool cache_large = !transient && large_image && window->cache_large_images && image_bytes <= wox_cached_large_image_max_bytes;
     // Regular images need the same BGRA conversion and packed atlas bounds
-    // even for one draw. Uncached large images still borrow the source pixels.
-    image = create_cgimage_from_pixels(pixels, image_width, image_height, row_stride, !large_image || cache_large);
+    // even for one draw. Only synchronous raster draws may borrow Go pixels.
+    image = create_cgimage_from_pixels(pixels, image_width, image_height, row_stride, as_layer || !large_image || cache_large);
     if (image == NULL) {
       return -1;
     }
@@ -5656,7 +5705,14 @@ int32_t wox_darwin_window_draw_image(WoxDarwinWindow *window, uint64_t image_id,
       release_image = false;
     }
   }
-  draw_cached_cgimage(renderer, image, x, y, width, height, rotation_radians, corner_radius, source_x, source_y, source_width, source_height);
+  if (as_layer) {
+    // Keep this pose with its raster submission, including when AppKit drops
+    // a stale presentation. The batch takes its own reference before eviction.
+    if (renderer->pending_scene == nil) renderer->pending_scene = [NSMutableArray array];
+    wox_layers_append_pose(renderer->pending_scene, image, CGRectMake(x, y, width, height), darwin_paint_transform(renderer));
+  } else {
+    draw_cached_cgimage(renderer, image, x, y, width, height, rotation_radians, corner_radius, source_x, source_y, source_width, source_height);
+  }
   if (release_image) {
     CGImageRelease(image);
   }
@@ -5757,11 +5813,13 @@ static int32_t finish_darwin_renderer_frame(WoxDarwinWindow *window, WoxDarwinRe
   // create reference to the same block, including rejected presentations.
   bool synchronous = [NSThread isMainThread];
   NSArray<WoxLayerBatch *> *scene = renderer->pending_scene;
+  NSData *highlights = renderer->pending_highlights;
+  renderer->pending_highlights = nil;
   WoxSpriteBatch *back = renderer->pending_back, *front = renderer->pending_front;
   renderer->pending_back = renderer->pending_front = nil;
   renderer->pending_scene = nil;
   dispatch_block_t present = ^{
-    present_render_surface(window, renderer, surface, bitmap, frame_id, sequence, generation, synchronous && transactional != 0, clear_overlay, back, front, scene);
+    present_render_surface(window, renderer, surface, bitmap, frame_id, sequence, generation, synchronous && transactional != 0, clear_overlay, back, front, scene, highlights);
     if (bitmap != NULL) CGImageRelease(bitmap);
   };
   if (synchronous) {
@@ -5925,6 +5983,41 @@ void wox_darwin_test_destroy_target(WoxDarwinWindow *window) {
   free(window);
 }
 
+// Simulate a returning surface. The highlight must include the missed repair,
+// but neither the repair nor the color may become next frame's requested damage.
+int32_t wox_darwin_test_repaint_highlights(void) {
+  @autoreleasepool {
+    WoxDarwinWindow *window = NULL;
+    if (wox_darwin_test_create_target(64, 48, &window) != 0) return -1;
+    WoxDarwinRenderer *renderer = window->active_renderer;
+    renderer->layer = [CALayer layer];
+    renderer->layer.bounds = CGRectMake(0, 0, 32, 24);
+    WoxDarwinRegions missed = {.count = 1, .rects = {{22, 3, 8, 4}}};
+    WoxDarwinRegions current = {.count = 1, .highlight_red = 255, .highlight_alpha = 255, .rects = {{2.25, 12.25, 6.5, 3.5}}};
+    uint8_t pixels[64 * 48 * 4];
+    int32_t result = 0;
+    if (wox_darwin_test_begin_frame(window, 2, 0, 0, 0, 0, 0, 0, 0, 255, &current, &missed) != 0 ||
+        wox_darwin_test_end_frame(window, pixels, sizeof(pixels)) != 0) {
+      result = -2;
+    } else {
+      current.count = 0;
+      present_repaint_highlights(renderer, renderer->pending_highlights.bytes);
+      NSArray<CALayer *> *outlines = renderer->highlight_layer.sublayers;
+      CALayer *first = outlines.firstObject;
+      BOOL down = [first contentsAreFlipped];
+      if (renderer->frame_damage.count != 1 || outlines.count != 2 ||
+          !CGRectEqualToRect(first.frame, CGRectMake(2, down ? 12 : 8, 7, 4)) ||
+          !CGRectEqualToRect(outlines.lastObject.frame, CGRectMake(22, down ? 3 : 17, 8, 4))) result = -3;
+      present_repaint_highlights(renderer, &current);
+      if (renderer->highlight_layer.sublayers.count != 1 || !CGRectEqualToRect(first.frame, renderer->layer.bounds)) result = -4;
+      present_repaint_highlights(renderer, NULL);
+      if (renderer->highlight_layer != nil || renderer->layer.sublayers.count != 0) result = -5;
+    }
+    wox_darwin_test_destroy_target(window);
+    return result;
+  }
+}
+
 // wox_darwin_test_large_image_admission proves the single large-image slot is bound to one
 // candidate, so an alternating oversized image cannot inherit an earlier image's admission.
 int32_t wox_darwin_test_large_image_admission(void) {
@@ -5964,7 +6057,7 @@ int32_t wox_darwin_test_preview_retirement(void) {
       if (window.cached_large_image == NULL ||
           wox_darwin_window_begin_frame(&window, frame + 1, 32, 32, 2, 0, 0, damage, damage, 0, 0, 0, 255, NULL) != 0) {
         result = -2;
-      } else if (frame == 0 && wox_darwin_window_draw_image(&window, 7, 0, pixels, width, height, stride, 0, 0, 32, 16, 0, 0, 0, 0, width, height) != 0) {
+      } else if (frame == 0 && wox_darwin_window_draw_image(&window, 7, 0, 0, pixels, width, height, stride, 0, 0, 32, 16, 0, 0, 0, 0, width, height) != 0) {
         result = -3;
       }
       // No AppKit presentation queue in this fixture.

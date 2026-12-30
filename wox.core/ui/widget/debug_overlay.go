@@ -37,6 +37,10 @@ type repaintDebugFrame struct {
 	repaintCount  uint64
 }
 
+func (m RepaintDebugMode) needsLayout() bool {
+	return m == RepaintDebugCounts || m == RepaintDebugVerify
+}
+
 func parseRepaintDebugMode(value string) (RepaintDebugMode, error) {
 	switch RepaintDebugMode(strings.ToLower(strings.TrimSpace(value))) {
 	case "", RepaintDebugOff:

@@ -30,3 +30,9 @@ type FrameMetricsSample = window.FrameMetricsSample
 
 // FrameMetricsSnapshot is the detached metrics view exposed to automation and diagnostics.
 type FrameMetricsSnapshot = window.FrameMetricsSnapshot
+
+// RepaintTrace records a bounded interval of requests and renderer work.
+type RepaintTrace = window.RepaintTrace
+
+// RepaintSource aggregates requests with the same stack during a trace.
+type RepaintSource = window.RepaintSource

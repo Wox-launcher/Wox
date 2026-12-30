@@ -3465,6 +3465,7 @@ func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scal
 			w.options.frameMetrics.dropFrame(displayList.frameID)
 		}
 		w.damageHistory.reset()
+		second = Rect{}
 		displayList = w.buildWindowsDisplayList(PixelSize{Width: w.renderer.width, Height: w.renderer.height}, scale, Rect{})
 		err = w.renderer.render(displayList, scale)
 	}
@@ -3474,6 +3475,16 @@ func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scal
 		encodeCost = max(0, encodeCost-presentCost)
 	}
 	if w.options.frameMetrics != nil {
+		if err == nil && w.options.frameMetrics.trace.Load() != nil {
+			var clips []Rect
+			if damage := displayList.NativeDamage(); damage.Width > 0 && damage.Height > 0 {
+				clips = []Rect{damage}
+				if second.Width > 0 {
+					clips = append(clips, second)
+				}
+			}
+			w.options.frameMetrics.traceRaster(displayList.frameID, clips, false)
+		}
 		resources := w.renderer.resourceStats()
 		w.options.frameMetrics.recordRendererResources(displayList.frameID, resources)
 		if err == errWindowsPresentBusy {

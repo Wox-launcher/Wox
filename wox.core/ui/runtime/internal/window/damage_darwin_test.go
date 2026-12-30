@@ -8,6 +8,27 @@ import (
 	"time"
 )
 
+// An outline belongs to presentation and must never enter the animation diff.
+func TestDarwinRepaintHighlights(t *testing.T) {
+	list := &DisplayList{layerCompositor: true, compositorSize: Size{Width: 200, Height: 100}}
+	list.TrackAnimationDamage()
+	list.FillRect(Rect{Width: 20, Height: 20}, Color{A: 255})
+	before := *list
+	if !list.SetRepaintHighlight(Color{R: 255, A: 255}) || list.repaintHighlight.A == 0 {
+		t.Fatal("missing presentation highlight")
+	}
+	if changes := list.animationDamage(&before, 2, make([]Rect, 0, 4)); changes == nil || len(changes) != 0 {
+		t.Fatal("highlight changed raster damage")
+	}
+	list.reset()
+	if list.repaintHighlight != (Color{}) || list.SetRepaintHighlight(Color{A: 255}) {
+		t.Fatal("recycled or offscreen list retained a native highlight")
+	}
+	if step := testDarwinRepaintHighlights(); step != 0 {
+		t.Fatalf("unexpected native repaint outlines at step %d", step)
+	}
+}
+
 // Moving a selection between distant rows changes two independent raster
 // footprints. A subsequent restart only needs to repair lagging surfaces.
 func TestDarwinUnderlayRowDamage(t *testing.T) {
@@ -161,6 +182,48 @@ func TestDarwinAnimationDamageMatchesFull(t *testing.T) {
 		last.frame.Scale += 0.5
 		if last.damageRegions(middle) != nil {
 			t.Fatal("reused history across displays")
+		}
+	}
+}
+
+// A fixed translucent footer should not force distant animation to repaint the
+// whole list. Both the old and new marks must clear the blur's sampling halo.
+func TestDarwinAnimationBesideMaterial(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		size := Size{Width: 240, Height: 160}
+		target, err := newDarwinOffscreenTarget(int(size.Width*scale), int(size.Height*scale))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(target.destroy)
+		scene := func(x, y float32, alpha uint8) *darwinRenderFrame {
+			d := &DisplayList{compositorSize: size, RasterScale: scale}
+			d.TrackAnimationDamage()
+			d.Clear(Color{B: 150, A: 255})
+			d.FillRect(Rect{X: x, Y: y, Width: 12, Height: 8}, Color{R: 210, A: 255})
+			d.FillRect(Rect{X: 45, Y: 125, Width: 60, Height: 15}, Color{G: 180, A: 255})
+			d.FloatingMaterial(Rect{Y: 120, Width: 240, Height: 40}, 0, Color{A: alpha}, Color{})
+			return &darwinRenderFrame{frame: FrameInfo{Size: size, Scale: scale}, displayList: d}
+		}
+		first, middle, last := scene(10, 18, 90), scene(68, 18, 90), scene(71, 18, 90)
+		missed, damage := middle.damageRegions(first), last.damageRegions(middle)
+		if missed == nil || damage == nil || damage.count != 1 {
+			t.Fatalf("distant animation lost partial damage at scale %g", scale)
+		}
+		if _, err := target.render(first.displayList, scale); err != nil {
+			t.Fatal(err)
+		}
+		got, err := target.renderDamage(last.displayList, scale, damage, missed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := target.render(last.displayList, scale)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("material or moving mark changed at scale %g: %v", scale, err)
+		}
+		near := scene(10, 85, 90)
+		if near.damageRegions(last) != nil || last.damageRegions(near) != nil || scene(70, 18, 110).damageRegions(last) != nil {
+			t.Fatalf("narrowed damage across a blur dependency at scale %g", scale)
 		}
 	}
 }

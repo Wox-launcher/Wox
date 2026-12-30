@@ -21,6 +21,7 @@ type doctorCommand string
 const (
 	doctorTriggerKeyword               = "doctor"
 	doctorCommandPerf    doctorCommand = "perf"
+	doctorCommandIdle    doctorCommand = "idle"
 	doctorCommandMemory  doctorCommand = "memory"
 	doctorCommandExport  doctorCommand = "export"
 )
@@ -32,6 +33,7 @@ func init() {
 type DoctorPlugin struct {
 	api            plugin.API
 	processBackend doctorProcessBackend
+	idle           doctorIdleState
 }
 
 func (r *DoctorPlugin) GetMetadata() plugin.Metadata {
@@ -48,6 +50,7 @@ func (r *DoctorPlugin) GetMetadata() plugin.Metadata {
 		TriggerKeywords: []string{doctorTriggerKeyword},
 		Commands: []plugin.MetadataCommand{
 			{Command: string(doctorCommandPerf), Description: "i18n:plugin_doctor_perf"},
+			{Command: string(doctorCommandIdle), Description: "i18n:plugin_doctor_idle"},
 			{Command: string(doctorCommandMemory), Description: "i18n:plugin_doctor_memory"},
 			{Command: string(doctorCommandExport), Description: "i18n:plugin_doctor_export"},
 		},
@@ -78,6 +81,8 @@ func (r *DoctorPlugin) Query(ctx context.Context, query plugin.Query) plugin.Que
 	switch doctorQueryCommand(query) {
 	case doctorCommandPerf:
 		return r.queryPerformance(ctx)
+	case doctorCommandIdle:
+		return r.queryIdle(ctx, query)
 	case doctorCommandMemory:
 		return r.queryMemory(ctx, query)
 	case doctorCommandExport:

@@ -19,6 +19,7 @@ import (
 	"wox/setting"
 	"wox/ui/contract"
 	"wox/ui/desktopwidget"
+	"wox/ui/idle"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
@@ -473,6 +474,7 @@ type App struct {
 	helper          *managementChild
 	widgets         widgetState
 	desktopWidgets  *desktopwidget.Controller
+	idleMonitor     idle.Monitor
 	wakeMetrics     launcherWakeMetrics
 	attention       attentionController
 	resultDrag      resultDragController
@@ -763,7 +765,9 @@ func (a *App) start() error {
 		// occupying the overlay band, so timer/tooltip HUDs can sit above Wox.
 		Topmost: launcherQueryWindowTopmost(runtime.GOOS),
 		OnFrame: func(list *woxui.DisplayList, frame woxui.FrameInfo) {
-			host.Frame(list, frame)
+			if !a.motion.repaint(host, list, frame) {
+				host.Frame(list, frame)
+			}
 			a.motion.finishOpening()
 			a.trackFeatureTipFrame(host, list.FrameMetricsID(), frame.Size.Height)
 			if a.shellPreview.focusPending && host.RequestFocus(shellPreviewFocusKey) {
@@ -776,6 +780,7 @@ func (a *App) start() error {
 		OnBeforeFocus:        a.onBeforeLauncherFocus,
 		OnEnvironmentChanged: onEnvironmentChanged,
 		OnPointer: func(event woxui.PointerEvent) {
+			a.idleMonitor.Activity()
 			if event.Kind == woxui.PointerDown {
 				a.resultDrag.releaseResultFileDragHold()
 			}
@@ -784,6 +789,7 @@ func (a *App) start() error {
 		OnFileDrop:      a.handleFileDrop,
 		OnFileDragEnded: a.resultDrag.handleResultDragEnded,
 		OnKey: func(event woxui.KeyEvent) bool {
+			a.idleMonitor.Activity()
 			if event.Down && event.Key == woxui.KeyBackspace && !event.Repeat {
 				util.GetLogger().Debug(a.lifecycleCtx, fmt.Sprintf("launcher backspace: session=%s queryId=%s windowFocused=%t focusedKey=%q composing=%t modifiers=%d",
 					a.sessionID, a.querySession.query.QueryID, host.WindowFocused(), host.FocusedKey(), event.Composing, event.Modifiers))
@@ -812,11 +818,13 @@ func (a *App) start() error {
 			return a.dispatchWindowKey(event, host, settingsPluginID, a.requestLauncherShortcutClose, a.onKey)
 		},
 		OnTextInput: func(event woxui.TextInputEvent) {
+			a.idleMonitor.Activity()
 			if !host.TextInput(event) {
 				a.onTextInput(event)
 			}
 		},
 		OnFocus: func(event woxui.FocusEvent) {
+			a.idleMonitor.Activity()
 			util.GetLogger().Debug(a.lifecycleCtx, fmt.Sprintf("launcher focus: session=%s queryId=%s epoch=%d active=%t focusedKey=%q visible=%t hideOnBlur=%t",
 				a.sessionID, a.querySession.query.QueryID, event.Epoch, event.Active, host.FocusedKey(), a.visible, a.show.HideOnBlur))
 			host.SetWindowFocused(event.Active)
@@ -924,6 +932,9 @@ func (a *App) setLauncherVisible(visible bool) {
 		if a.isPrimary {
 			a.featureTip.showID = newID()
 		}
+	}
+	if visible != a.visible {
+		a.idleMonitor.Activity()
 	}
 	opening := visible && !a.visible
 	a.visible = visible
@@ -1173,6 +1184,7 @@ func (a *App) hideWindow(notify bool) error {
 		a.quickSelect.stopQuickSelectLocked()
 		// Clear visible before native Hide so synchronous focus-out callbacks do not
 		// re-enter hide, and unmap the toplevel before detaching any embedded top accessory.
+		a.idleMonitor.Activity()
 		a.visible = false
 		a.blurredSinceShow = false
 		a.wakeMetrics.cancel(time.Time{})
@@ -1330,6 +1342,7 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	if hideOnBlur {
 		a.resultList.refinementPicker = refinementPicker{}
 		a.resultList.refinementFocusPending = ""
+		a.idleMonitor.Activity()
 		a.visible = false
 		a.blurredSinceShow = false
 		a.bottomAnchorY = 0
@@ -1409,6 +1422,7 @@ func (a *App) notifySettingViewChanged(inSettingView bool) error {
 // a QueryID without clearing them keeps reporting that older state for the new query.
 // Callers that replace the whole query, such as setQuery, own this bookkeeping already.
 func (a *App) beginQueryGenerationLocked() {
+	a.idleMonitor.Activity()
 	a.querySession.releaseRefreshResultHoldLocked()
 	a.querySession.startNewGeneration()
 	a.resultList.pendingSelection = nil
@@ -1439,6 +1453,7 @@ func (a *App) resetQuery(query plainQuery) {
 // replaceQuery installs a complete query. When rememberPrevious is set, Ctrl/Cmd+Z
 // restores the prior query box state, including plugin context from ChangeQuery.
 func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
+	a.idleMonitor.Activity()
 	var previous queryHintSnapshot
 	var previousUndo []queryHintSnapshot
 	if rememberPrevious {

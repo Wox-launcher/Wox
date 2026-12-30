@@ -91,6 +91,7 @@ type DisplayList struct {
 	frameID                   uint64
 	damage                    Rect
 	nativeDamage              Rect
+	repaintHighlight          Color
 	trackAnimation            bool
 	trackDrawing              bool
 	textDraws                 int
@@ -296,14 +297,24 @@ func (d *DisplayList) Damage() Rect {
 	return d.damage
 }
 
-// SetNativeDamage stores the final logical region consumed by a retaining native surface.
+// SetRepaintHighlight requests an outline after the renderer resolves damage.
+// Bitmap targets and backends without a presentation overlay use caller paint.
+func (d *DisplayList) SetRepaintHighlight(color Color) bool {
+	if runtime.GOOS != "darwin" || !d.layerCompositor {
+		return false
+	}
+	d.repaintHighlight = color
+	return true
+}
+
+// SetNativeDamage stores the host's logical damage before renderer refinement.
 func (d *DisplayList) SetNativeDamage(rect Rect) {
 	if d != nil {
 		d.nativeDamage = rect
 	}
 }
 
-// NativeDamage returns the final native redraw region; zero means full frame.
+// NativeDamage returns the host's requested redraw region. Zero means a full frame.
 func (d *DisplayList) NativeDamage() Rect {
 	if d == nil {
 		return Rect{}

@@ -274,6 +274,14 @@ holds a separate still composition and clears the reflections. These
   frame times and static layers do not request continuous repaints.
   Continuous layers within a window share one next frame deadline. A layer
   mounted mid-frame keeps its own start time and joins the pending update.
+- A bounded theme tick can repaint the launcher's mounted widget tree.
+  The sequence advances using the last selection and visibility state.
+  The host records current paint without rebuilding result rows, reconciling
+  focus or publishing a new accessibility generation. Widget invalidation,
+  active layout animations, full redraws, size or scale changes and
+  boundary counts or verification take the regular frame path. Rainbow
+  highlights follow paint ticks without forcing layout. A tick belongs to
+  one playback and cannot advance a replacement theme.
 - Host playback reuses layout while transforms, opacity and morph progress
   change. A routed subtree samples its own clock and reports its own next
   deadline. Temporary animations can update a target without rebuilding

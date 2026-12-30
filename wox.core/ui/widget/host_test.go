@@ -2037,3 +2037,119 @@ func TestHostSelectionGestureAllowsSmallClickJitter(t *testing.T) {
 		t.Fatalf("expected 2px click jitter to dispatch tap once, got %d", tapCalls)
 	}
 }
+
+// A paint tick can change the display list without replacing focus targets or
+// republishing an unchanged accessibility tree.
+func TestHostRepaintRetainsLayout(t *testing.T) {
+	builds, taps := 0, 0
+	var color woxui.Color
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		builds++
+		return PaintOverlay{
+			Child: testButton("target", func() { taps++ }),
+			Paint: func(list *woxui.DisplayList, bounds woxui.Rect) { list.FillRect(bounds, color) },
+		}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1.5, Damage: woxui.Rect{Width: 10, Height: 10}}
+	before := &woxui.DisplayList{}
+	host.Frame(before, frame)
+	snapshot := host.Snapshot()
+	actual := &woxui.DisplayList{}
+	if !host.TryRepaint(actual, frame, func() { color = woxui.Color{R: 190, A: 255} }) {
+		t.Fatal("paint tick rebuilt the tree")
+	}
+	if builds != 1 || host.Snapshot().Tree.Generation != snapshot.Tree.Generation || actual.Compare(before) == nil {
+		t.Fatal("expected fresh paint and retained semantics")
+	}
+	want := &woxui.DisplayList{}
+	host.Frame(want, frame)
+	if err := actual.Compare(want); err != nil || actual.NativeDamage() != want.NativeDamage() || actual.RasterScale != frame.Scale {
+		t.Fatalf("retained paint differs from normal paint: %v", err)
+	}
+	if !host.TryRepaint(&woxui.DisplayList{}, frame, nil) {
+		t.Fatal("second paint tick rejected")
+	}
+	if err := host.performAutomationAction("target", woxui.AccessibilityActionActivate, ""); err != nil || taps != 1 {
+		t.Fatalf("retained button activation: taps=%d, err=%v", taps, err)
+	}
+}
+
+// A coalesced widget update must survive the rejected paint attempt, even
+// when its rectangle is entirely inside the animation's damage.
+func TestHostRepaintYieldsToLayout(t *testing.T) {
+	host := NewHost(func(woxui.FrameInfo) Widget { return Container{Width: 100, Height: 100} })
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1, Damage: woxui.Rect{Width: 60, Height: 60}}
+	reject := func(f woxui.FrameInfo) {
+		t.Helper()
+		if host.TryRepaint(&woxui.DisplayList{}, f, func() { t.Fatal("advanced a rejected frame") }) {
+			t.Fatal("unexpected paint-only frame")
+		}
+	}
+	reject(frame)
+	renderTestFrame(host)
+	changed := frame
+	changed.Scale = 2
+	reject(changed)
+	changed = frame
+	changed.Size.Height++
+	reject(changed)
+	changed = frame
+	changed.Damage = woxui.Rect{}
+	reject(changed)
+	host.invalidateRect(woxui.Rect{X: 5, Y: 5, Width: 20, Height: 20})
+	reject(frame)
+	host.invalidate()
+	reject(frame)
+	list := &woxui.DisplayList{}
+	host.Frame(list, frame)
+	if list.NativeDamage() != (woxui.Rect{}) {
+		t.Fatal("lost pending full invalidation")
+	}
+	host.SetAnimationClock(time.Now)
+	host.build = func(woxui.FrameInfo) Widget {
+		return LoopAnimation{Key: "pulse", Duration: time.Second, Builder: func(float32) Widget { return Container{Width: 20, Height: 20} }}
+	}
+	renderTestFrame(host)
+	reject(frame)
+}
+
+// Rainbow advances with paint, while verification and counts inspect layout.
+func TestHostRepaintWithDiagnostics(t *testing.T) {
+	builds := 0
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		builds++
+		return Container{Width: 100, Height: 100}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1, Damage: woxui.Rect{X: 20, Y: 10, Width: 12, Height: 8}}
+	for _, mode := range []RepaintDebugMode{RepaintDebugRainbow, RepaintDebugCounts, RepaintDebugVerify, RepaintDebugOff} {
+		if err := host.SetRepaintDebugMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		if host.TryRepaint(&woxui.DisplayList{}, frame, nil) {
+			t.Fatalf("skipped mode switch to %s", mode)
+		}
+		renderTestFrame(host)
+		before := builds
+		first, second := &woxui.DisplayList{}, &woxui.DisplayList{}
+		for _, list := range []*woxui.DisplayList{first, second} {
+			want := mode == RepaintDebugRainbow || mode == RepaintDebugOff
+			if host.TryRepaint(list, frame, nil) != want || builds != before {
+				t.Fatalf("unexpected layout or repaint in %s", mode)
+			}
+		}
+		// An offscreen list has no presentation layer. Its outline must
+		// still change color on consecutive ticks with the same layout.
+		if mode == RepaintDebugRainbow && (first.CommandCount() != 1 || first.Compare(second) == nil) {
+			t.Fatal("missing or stationary retained repaint highlight")
+		}
+		if mode == RepaintDebugOff && (first.CommandCount() != 0 || first.NativeDamage() == (woxui.Rect{})) {
+			t.Fatal("disabling highlights left a stroke or widened damage")
+		}
+	}
+}

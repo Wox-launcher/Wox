@@ -2,8 +2,10 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"wox/ui/idle"
 	woxui "wox/ui/runtime"
 	"wox/util/screen"
 )
@@ -77,4 +79,15 @@ func buildPerformanceSnapshot(mode RenderMode, displays []screen.Display, wake [
 		snapshot.WakeMilliseconds = append(snapshot.WakeMilliseconds, float64(duration)/float64(time.Millisecond))
 	}
 	return snapshot
+}
+
+// MeasureIdle samples the primary launcher without resetting frame metrics.
+func (m *Manager) MeasureIdle(ctx context.Context) (idle.Report, error) {
+	view, ok := m.getView().(interface {
+		MeasureIdle(context.Context) (idle.Report, error)
+	})
+	if !ok {
+		return idle.Report{}, errors.New("idle monitor unavailable")
+	}
+	return view.MeasureIdle(ctx)
 }

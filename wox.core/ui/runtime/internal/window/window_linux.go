@@ -958,6 +958,13 @@ func (w *platformWindow) drawFrame(frame FrameInfo, supportsSprites bool) {
 	}
 	result = endResult
 	if w.options.frameMetrics != nil {
+		if result == 0 && w.options.frameMetrics.trace.Load() != nil {
+			var clips []Rect
+			if nativeDamage.Width > 0 && nativeDamage.Height > 0 {
+				clips = []Rect{nativeDamage}
+			}
+			w.options.frameMetrics.traceRaster(displayList.frameID, clips, false)
+		}
 		w.recordNativeResourceMetrics(native, displayList)
 		w.options.frameMetrics.finishNativeFrame(displayList.frameID, time.Since(nativeStart)-presentCost, presentCost, result == 0)
 	}
