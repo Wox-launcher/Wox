@@ -11,17 +11,29 @@ import (
 
 // TestNativeTrayMenu runs the actual C implementation, including GDI resource checks.
 func TestNativeTrayMenu(t *testing.T) {
+	runNativeTrayTest(t, "menu_windows_test.c")
+}
+
+// TestNativeTrayRestart simulates Explorer losing its icons without restarting the desktop.
+func TestNativeTrayRestart(t *testing.T) {
+	runNativeTrayTest(t, "restart_windows_test.c", "-lshell32", "-lole32", "-luuid", "-ladvapi32")
+}
+
+// Compile the fixture with the same C compiler as the Windows tray package.
+func runNativeTrayTest(t *testing.T, source string, libraries ...string) {
+	t.Helper()
 	compiler, err := exec.Command("go", "env", "CC").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	executable := filepath.Join(t.TempDir(), "tray-menu-test.exe")
-	build := exec.Command(strings.TrimSpace(string(compiler)), "-std=c11", "-Wall", "-Wextra", "-Wno-cast-function-type", "testdata/menu_windows_test.c", "-o", executable, "-lgdi32", "-luser32")
+	executable := filepath.Join(t.TempDir(), "tray-test.exe")
+	args := []string{"-std=c11", "-Wall", "-Wextra", "-Wno-cast-function-type", filepath.Join("testdata", source), "-o", executable, "-lgdi32", "-luser32"}
+	build := exec.Command(strings.TrimSpace(string(compiler)), append(args, libraries...)...)
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build native menu test: %v\n%s", err, output)
+		t.Fatalf("build %s: %v\n%s", source, err, output)
 	}
 	if output, err := exec.Command(executable).CombinedOutput(); err != nil {
-		t.Fatalf("native menu test: %v\n%s", err, output)
+		t.Fatalf("%s: %v\n%s", source, err, output)
 	}
 }
 

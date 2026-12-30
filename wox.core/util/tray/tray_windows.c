@@ -12,8 +12,10 @@ HMENU hMenu;
 UINT_PTR nextMenuId = 1;
 HWND hwnd;
 UINT queryIconCount = 0;
-UINT queryIconIds[256] = {0};
-HICON queryIconHandles[256] = {0};
+static NOTIFYICONDATA queryIcons[256];
+// Go can replace or remove icons while the tray thread is restoring them.
+static SRWLOCK trayIconLock = SRWLOCK_INIT;
+static UINT taskbarCreatedMessage;
 UINT queryIconMenuIds[256] = {0};
 wchar_t *queryIconMenuTitles[256] = {0};
 DWORD lastActivateTick = 0;
@@ -33,7 +35,7 @@ static int findQueryIconIndex(UINT iconId)
 {
 	for (UINT i = 0; i < queryIconCount; i++)
 	{
-		if (queryIconIds[i] == iconId)
+		if (queryIcons[i].uID == iconId)
 		{
 			return (int)i;
 		}
@@ -48,19 +50,24 @@ static void showQueryIconMenu(UINT iconId)
 		return;
 	}
 
-	int index = findQueryIconIndex(iconId);
-	if (index < 0 || queryIconMenuIds[index] == 0 || queryIconMenuTitles[index] == NULL)
-	{
-		return;
-	}
-
 	HMENU queryMenu = CreatePopupMenu();
 	if (queryMenu == NULL)
 	{
 		return;
 	}
 
-	AppendMenuW(queryMenu, MF_STRING, queryIconMenuIds[index], queryIconMenuTitles[index]);
+	// Copy the title into the native menu before a settings refresh can free it.
+	AcquireSRWLockShared(&trayIconLock);
+	int index = findQueryIconIndex(iconId);
+	BOOL added = FALSE;
+	if (index >= 0 && queryIconMenuIds[index] != 0 && queryIconMenuTitles[index] != NULL)
+		added = AppendMenuW(queryMenu, MF_STRING, queryIconMenuIds[index], queryIconMenuTitles[index]);
+	ReleaseSRWLockShared(&trayIconLock);
+	if (!added)
+	{
+		DestroyMenu(queryMenu);
+		return;
+	}
 
 	POINT p;
 	GetCursorPos(&p);
@@ -111,34 +118,43 @@ void addMenuSeparator(void)
 	AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
 }
 
+// Keep the full registration, including the tooltip, for the lifetime of each icon.
+static NOTIFYICONDATA trayIconData(UINT id, UINT callback, const char *tooltip, HICON icon)
+{
+	NOTIFYICONDATA data = {0};
+	data.cbSize = sizeof(data);
+	data.hWnd = hwnd;
+	data.uID = id;
+	data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+	data.uCallbackMessage = callback;
+	data.hIcon = icon;
+	data.uVersion = NOTIFYICON_VERSION_4;
+	if (tooltip != NULL)
+		MultiByteToWideChar(CP_UTF8, 0, tooltip, -1, data.szTip, ARRAYSIZE(data.szTip));
+	return data;
+}
+
+// TaskbarCreated can also signal a DPI change with the existing icons still present.
+static void registerTrayIcon(NOTIFYICONDATA *data)
+{
+	if (Shell_NotifyIcon(NIM_MODIFY, data) || Shell_NotifyIcon(NIM_ADD, data))
+		Shell_NotifyIcon(NIM_SETVERSION, data);
+}
+
 void setTrayIcon(const char *tooltip, HICON icon)
 {
-	nid.cbSize = sizeof(NOTIFYICONDATA);
-	nid.hWnd = hwnd;
-	nid.uID = 1;
-	nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-	nid.uCallbackMessage = WM_APP + 1;
-
-	int len = MultiByteToWideChar(CP_UTF8, 0, tooltip, -1, NULL, 0);
-	wchar_t wTooltip[128];
-	MultiByteToWideChar(CP_UTF8, 0, tooltip, -1, wTooltip, len);
-	wcsncpy(nid.szTip, wTooltip, sizeof(nid.szTip) / sizeof(wchar_t));
-
-	nid.hIcon = icon;
-
-	if (!Shell_NotifyIcon(NIM_MODIFY, &nid))
-	{
-		Shell_NotifyIcon(NIM_ADD, &nid);
-	}
-
-	nid.uVersion = NOTIFYICON_VERSION_4;
-	Shell_NotifyIcon(NIM_SETVERSION, &nid);
+	nid = trayIconData(1, WM_APP + 1, tooltip, icon);
+	registerTrayIcon(&nid);
 }
 
 void removeTrayIcon()
 {
 	clearQueryTrayIcons();
+	AcquireSRWLockExclusive(&trayIconLock);
 	Shell_NotifyIcon(NIM_DELETE, &nid);
+	// Ignore pending recovery messages until WM_CLOSE destroys the window.
+	nid.hWnd = NULL;
+	ReleaseSRWLockExclusive(&trayIconLock);
 	if (hwnd != NULL)
 	{
 		PostMessage(hwnd, WM_CLOSE, 0, 0);
@@ -168,8 +184,28 @@ static void showMainMenu(void)
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
+	if (taskbarCreatedMessage != 0 && uMsg == taskbarCreatedMessage)
+	{
+		// Return from Explorer's broadcast before making synchronous calls back into it.
+		PostMessageW(hwnd, WM_APP + 4, 0, 0);
+		return 0;
+	}
+
 	switch (uMsg)
 	{
+	case WM_CREATE:
+		taskbarCreatedMessage = RegisterWindowMessageW(L"TaskbarCreated");
+		break;
+	case WM_APP + 4:
+		AcquireSRWLockExclusive(&trayIconLock);
+		if (nid.hWnd == hwnd)
+		{
+			registerTrayIcon(&nid);
+			for (UINT i = 0; i < queryIconCount; i++)
+				registerTrayIcon(&queryIcons[i]);
+		}
+		ReleaseSRWLockExclusive(&trayIconLock);
+		break;
 	case WM_MEASUREITEM:
 		if (trayMeasureMenuItem((MEASUREITEMSTRUCT *)lParam))
 			return TRUE;
@@ -385,36 +421,15 @@ void runMessageLoop()
 
 void addQueryTrayIcon(UINT id, const char *iconName, const char *tooltip, UINT menuId, const char *menuTitle)
 {
-	if (queryIconCount >= 256)
+	AcquireSRWLockExclusive(&trayIconLock);
+	if (queryIconCount >= ARRAYSIZE(queryIcons) || nid.hWnd == NULL)
 	{
+		ReleaseSRWLockExclusive(&trayIconLock);
 		return;
 	}
 
-	HICON icon = loadIcon(iconName);
-	NOTIFYICONDATA queryNid = {0};
-	queryNid.cbSize = sizeof(NOTIFYICONDATA);
-	queryNid.hWnd = hwnd;
-	queryNid.uID = id;
-	queryNid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
-	queryNid.uCallbackMessage = WM_APP + 2;
-	queryNid.hIcon = icon;
-
-	if (tooltip != NULL)
-	{
-		int len = MultiByteToWideChar(CP_UTF8, 0, tooltip, -1, NULL, 0);
-		if (len > 0)
-		{
-			wchar_t wTooltip[128] = {0};
-			MultiByteToWideChar(CP_UTF8, 0, tooltip, -1, wTooltip, len);
-			wcsncpy(queryNid.szTip, wTooltip, sizeof(queryNid.szTip) / sizeof(wchar_t) - 1);
-		}
-	}
-
-	Shell_NotifyIcon(NIM_ADD, &queryNid);
-	queryNid.uVersion = NOTIFYICON_VERSION_4;
-	Shell_NotifyIcon(NIM_SETVERSION, &queryNid);
-	queryIconIds[queryIconCount] = id;
-	queryIconHandles[queryIconCount] = icon;
+	queryIcons[queryIconCount] = trayIconData(id, WM_APP + 2, tooltip, loadIcon(iconName));
+	registerTrayIcon(&queryIcons[queryIconCount]);
 	queryIconMenuIds[queryIconCount] = menuId;
 	if (menuId != 0 && menuTitle != NULL && menuTitle[0] != '\0')
 	{
@@ -426,29 +441,25 @@ void addQueryTrayIcon(UINT id, const char *iconName, const char *tooltip, UINT m
 		}
 	}
 	queryIconCount++;
+	ReleaseSRWLockExclusive(&trayIconLock);
 }
 
 void clearQueryTrayIcons()
 {
+	AcquireSRWLockExclusive(&trayIconLock);
 	for (UINT i = 0; i < queryIconCount; i++)
 	{
-		NOTIFYICONDATA queryNid = {0};
-		queryNid.cbSize = sizeof(NOTIFYICONDATA);
-		queryNid.hWnd = hwnd;
-		queryNid.uID = queryIconIds[i];
-		Shell_NotifyIcon(NIM_DELETE, &queryNid);
-		if (queryIconHandles[i] != NULL)
-		{
-			DestroyIcon(queryIconHandles[i]);
-			queryIconHandles[i] = NULL;
-		}
+		Shell_NotifyIcon(NIM_DELETE, &queryIcons[i]);
+		if (queryIcons[i].hIcon != NULL)
+			DestroyIcon(queryIcons[i].hIcon);
+		queryIcons[i] = (NOTIFYICONDATA){0};
 		if (queryIconMenuTitles[i] != NULL)
 		{
 			free(queryIconMenuTitles[i]);
 			queryIconMenuTitles[i] = NULL;
 		}
-		queryIconIds[i] = 0;
 		queryIconMenuIds[i] = 0;
 	}
 	queryIconCount = 0;
+	ReleaseSRWLockExclusive(&trayIconLock);
 }

@@ -27,9 +27,11 @@ Linux sessions do not yet support query tray icons.
 ## Verification
 
 Run `go test ./util/tray` from `wox.core` on the target platform. On Windows this
-also builds the native fixture with the configured Go C compiler and checks
+also builds the native fixtures with the configured Go C compiler and checks
 real menu snapshots, GDI drawing, text expansion, DPI scaling, mnemonics, and GDI
-resource balance. On Linux the tests check exported layout and event dispatch.
+resource balance. A hidden test window receives `TaskbarCreated` and restores the
+main and active query icons in a simulated notification area without restarting
+Explorer. On Linux the tests check exported layout and event dispatch.
 
 For a Windows visual check, compile `testdata/menu_windows_test.c` with
 `-DTRAY_MENU_PREVIEW -mwindows -lgdi32 -luser32` and launch the resulting executable.
