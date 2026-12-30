@@ -325,6 +325,7 @@
   "ui_file_preview_load_full_preview": "Загрузить предпросмотр",
   "ui_file_preview_open_file": "Открыть файл",
   "ui_file_preview_window": "Предпросмотр",
+  "ui_file_preview_full_preview": "Полный предпросмотр",
   "ui_file_preview_code_preview_limited": "Показано только начало файла. Содержимое обрезано.",
   "ui_file_preview_property_type": "Тип",
   "ui_file_preview_property_size": "Размер",

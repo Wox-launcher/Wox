@@ -39,7 +39,9 @@ const (
 	// Fatal renderer failures destroy the HWND without invoking a user close policy.
 	windowForceCloseMessage     = win.WM_APP + 4
 	windowAnimationFrameMessage = win.WM_APP + 5
-	windowBlurGuardDuration     = 300 * time.Millisecond
+	// Must match kWoxFilePreviewBlurMessage in file_preview_windows.cpp.
+	windowFilePreviewBlurMessage = win.WM_APP + 6
+	windowBlurGuardDuration      = 300 * time.Millisecond
 	// Keep the renderer warm for quick launcher toggles before accepting the measured cold-show penalty.
 	windowsRendererTrimDelay = 30 * time.Second
 	// Leave scratch storage warm for one-second widgets and caret blinks.
@@ -1628,6 +1630,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		if window.topAccessory != nil && !window.movingWithAccessory {
 			window.positionTopAccessory()
 		}
+		if window.nativeFilePreview != nil {
+			_ = window.nativeFilePreview.syncPosition()
+		}
 	case windowsWMDisplayChange:
 		window.handleDisplayChange(hwnd)
 		return 0
@@ -1962,6 +1967,9 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		} else {
 			window.confirmActivation()
 		}
+		return 0
+	case windowFilePreviewBlurMessage:
+		window.handleBlur(win.HWND(lParam))
 		return 0
 	case win.WM_SETFOCUS:
 		window.confirmActivation()
@@ -2928,6 +2936,10 @@ func (w *platformWindow) hideNative() {
 	w.focus.previousForeground = 0
 	w.setActive(false)
 	_ = w.stopAnimationFrames()
+	if w.nativeFilePreview != nil {
+		// SW_HIDE on an owner does not hide owned WS_POPUP windows automatically.
+		_ = w.nativeFilePreview.hide()
+	}
 	win.ShowWindow(w.hwnd, win.SW_HIDE)
 	w.renderer.clearSprites()
 	w.scheduleRendererCacheClear()
@@ -3178,6 +3190,9 @@ func (w *platformWindow) setTopmostNative(enabled bool) error {
 		insertAfter = windowsHWNDBottom
 	}
 	win.SetWindowPos(w.hwnd, insertAfter, 0, 0, 0, 0, win.SWP_NOMOVE|win.SWP_NOSIZE|win.SWP_NOACTIVATE|win.SWP_FRAMECHANGED)
+	if w.nativeFilePreview != nil {
+		_ = w.nativeFilePreview.setTopmost(enabled)
+	}
 	return nil
 }
 

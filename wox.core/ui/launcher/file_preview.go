@@ -311,19 +311,35 @@ func resolveFilePreview(ctx context.Context, path, extension string, forceLoad b
 			handler = handlerFor(path)
 			base.NativeHandler = handler
 		}
-		if handler != "" && base.Size <= tooLargePreviewBytes && !inlineFilePreview(extension, handler) {
-			// Browsing results must never start an unfamiliar provider. forceLoad
-			// only bypasses the size prompt, so keep the separate Preview action.
+		switch {
+		case handler == "":
+			base.Kind = filePreviewOpenOnly
+		case base.Size > tooLargePreviewBytes:
+			base.Kind = filePreviewTooLarge
+		default:
+			// Every platform native preview (macOS Quick Look and Windows Shell handlers)
+			// runs on demand in the isolated preview helper (Cmd+Y / Ctrl+Y) so browsing
+			// never stalls the launcher UI or retains provider resources.
 			base.Kind = filePreviewSeparate
-			return base
 		}
-		return documentPreview(base, extension, forceLoad, handler != "")
+		return base
 	}
 	switch {
 	case isPDFPreviewExtension(extension):
 		return documentPreview(base, extension, forceLoad, pdfpreview.Available())
 	case isOfficePreviewExtension(extension):
-		// Even a damaged or empty Office file must not be mistaken for plain text.
+		if isOOXMLPreviewExtension(extension) && base.Size <= tooLargePreviewBytes {
+			if content, ok := inspectOfficePreview(ctx, path, extension, base); ok {
+				if filepath.IsAbs(path) {
+					content.NativeHandler = handlerFor(path)
+				}
+				return content
+			}
+			if ctx.Err() != nil {
+				return filePreviewContent{}
+			}
+		}
+		// Legacy binary Office files, oversized files, and damaged/empty OOXML files fall back to native handlers.
 		return nativePreview()
 	case isVideoPreviewExtension(extension):
 		base.Kind, base.MediaKind = filePreviewMedia, fileVideo
@@ -534,27 +550,6 @@ func isAudioPreviewExtension(extension string) bool {
 	default:
 		return false
 	}
-}
-
-// Registration tells us a preview is available. Inline preview also needs to
-// tolerate repeated selection in the long-lived launcher. Quick Look retained
-// text layouts for binary plists while BMP stayed stable in the same test.
-// See wox.core/performance/2026-12-30-quick-look-memory.md before widening this list.
-func inlineFilePreview(extension, handler string) bool {
-	if handler == "quicklook" {
-		return isOfficePreviewExtension(extension)
-	}
-	// Windows lets another Shell handler take over a familiar extension.
-	// Only the matching Office CLSID qualifies for automatic preview.
-	switch extension {
-	case ".doc", ".docx":
-		return strings.EqualFold(handler, "{84F66100-FF7C-4FB4-B0C0-02CD7FB668FE}")
-	case ".xls", ".xlsx":
-		return strings.EqualFold(handler, "{00020827-0000-0000-C000-000000000046}")
-	case ".ppt", ".pptx":
-		return strings.EqualFold(handler, "{65235197-874B-4A07-BDC5-E65EA825B718}")
-	}
-	return false
 }
 
 // isOfficePreviewExtension identifies the Office formats rendered by platform file preview handlers.

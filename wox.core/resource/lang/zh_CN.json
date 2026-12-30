@@ -329,6 +329,7 @@
   "ui_file_preview_load_full_preview": "加载预览",
   "ui_file_preview_open_file": "打开文件",
   "ui_file_preview_window": "预览",
+  "ui_file_preview_full_preview": "完整预览",
   "ui_file_preview_code_preview_limited": "仅显示文件开头，内容已截断。",
   "ui_file_preview_property_type": "类型",
   "ui_file_preview_property_size": "大小",

@@ -332,6 +332,7 @@
   "ui_file_preview_load_full_preview": "Cargar vista previa",
   "ui_file_preview_open_file": "Abrir archivo",
   "ui_file_preview_window": "Vista previa",
+  "ui_file_preview_full_preview": "Vista previa completa",
   "ui_file_preview_code_preview_limited": "Mostrar sólo el comienzo del archivo. El contenido ha sido truncado.",
   "ui_file_preview_property_type": "Tipo",
   "ui_file_preview_property_size": "Tamaño",

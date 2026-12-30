@@ -23,11 +23,20 @@ type PreviewProps struct {
 	Width      float32
 	Height     float32
 	Tags       []PreviewTag
+	Action     *PreviewAction
 	Body       woxwidget.Widget
 	Theme      woxcomponent.Theme
 	Window     *woxui.Window
 	OnTagHover func(bool, string, woxui.Rect)
 	FullBleed  bool
+}
+
+// PreviewAction describes an optional compact footer button aligned beside preview tags.
+type PreviewAction struct {
+	ID     string
+	Label  string
+	Hotkey string
+	OnTap  func()
 }
 
 // PreviewTag keeps compact metadata text and its explanatory tooltip together.
@@ -63,7 +72,9 @@ func ResolvePreviewLayout(width, height float32, hasTags bool, theme woxcomponen
 
 // PreviewView builds the generic preview surface and its optional metadata tags.
 func PreviewView(props PreviewProps) woxwidget.Widget {
-	layout := ResolvePreviewLayout(props.Width, props.Height, len(props.Tags) > 0, props.Theme, props.FullBleed)
+	hasAction := props.Action != nil && strings.TrimSpace(props.Action.Label) != ""
+	hasFooter := len(props.Tags) > 0 || hasAction
+	layout := ResolvePreviewLayout(props.Width, props.Height, hasFooter, props.Theme, props.FullBleed)
 	surfaceHeight := layout.BodyHeight
 	body := props.Body
 	if !props.FullBleed {
@@ -71,8 +82,14 @@ func PreviewView(props PreviewProps) woxwidget.Widget {
 		body = previewSurface(body, props.Theme, layout.InnerWidth, surfaceHeight)
 	}
 	children := []woxwidget.StackChild{{Child: body}}
-	if len(props.Tags) > 0 {
-		children = append(children, woxwidget.StackChild{Top: surfaceHeight + props.Theme.Controls.Scaled(PreviewTagGap), Child: PreviewTags(props.Tags, props.Theme, props.Window, layout.InnerWidth, props.OnTagHover)})
+	if hasFooter {
+		var footer woxwidget.Widget
+		if hasAction {
+			footer = previewFooter(props.Tags, *props.Action, props.Theme, props.Window, layout.InnerWidth, props.OnTagHover)
+		} else {
+			footer = PreviewTags(props.Tags, props.Theme, props.Window, layout.InnerWidth, props.OnTagHover)
+		}
+		children = append(children, woxwidget.StackChild{Top: surfaceHeight + props.Theme.Controls.Scaled(PreviewTagGap), Child: footer})
 	}
 	padding := woxwidget.Insets{}
 	if !props.FullBleed {
@@ -182,6 +199,62 @@ func PreviewTags(tags []PreviewTag, theme woxcomponent.Theme, measurer woxwidget
 		Horizontal: true, MapVerticalWheel: true,
 		Child: woxwidget.Flex{Axis: woxwidget.Horizontal, Gap: gap, Children: children},
 	}
+}
+
+// previewFooter pairs scrollable metadata pills with a trailing compact action button.
+// When space is tight, tags yield first so the action and its shortcut remain reachable.
+func previewFooter(tags []PreviewTag, action PreviewAction, theme woxcomponent.Theme, window *woxui.Window, width float32, onHover func(bool, string, woxui.Rect)) woxwidget.Widget {
+	height := theme.Controls.Scaled(PreviewTagHeight)
+	radius := theme.Controls.Scaled(8)
+	if theme.PreviewTagBorderRadius != nil {
+		radius = min(theme.Controls.Scaled(float32(*theme.PreviewTagBorderRadius)), height/2)
+	}
+	id := action.ID
+	if id == "" {
+		id = "preview-footer-action"
+	}
+	buttonTheme := theme.Controls
+	buttonTheme.InputBackground = previewColorWithOpacity(theme.PreviewText, 0.08)
+	buttonTheme.ControlText = theme.PreviewText
+	hoverBackground := previewColorWithOpacity(theme.PreviewText, 0.14)
+	borderColor := previewColorWithOpacity(theme.PreviewPropertyTitle, 0.55)
+	borderWidth := float32(1)
+	button := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+		ID:              id,
+		Label:           strings.TrimSpace(action.Label),
+		Hotkey:          action.Hotkey,
+		Height:          height,
+		Radius:          radius,
+		FontSize:        11,
+		Padding:         woxwidget.Insets{Left: theme.Controls.Scaled(8), Right: theme.Controls.Scaled(8)},
+		Variant:         woxcomponent.ButtonSecondary,
+		HoverBackground: &hoverBackground,
+		Paint:           &woxcomponent.ControlPaint{BorderColor: &borderColor, BorderWidth: &borderWidth},
+		OnTap:           action.OnTap,
+		Theme:           buttonTheme,
+	})
+	return woxwidget.TextLayoutBuilder{Build: func(_ woxui.Size, measurer woxwidget.TextMeasurer) woxwidget.Widget {
+		activeMeasurer := measurer
+		if activeMeasurer == nil {
+			activeMeasurer = window
+		}
+		if len(tags) == 0 {
+			return woxwidget.Align{Width: width, Height: height, Horizontal: 1, Child: button}
+		}
+		actionWidth := min(width, woxwidget.MeasureStateless(activeMeasurer, button, width).Width)
+		gap := theme.Controls.Scaled(8)
+		tagsWidth := width - actionWidth - gap
+		if tagsWidth < theme.Controls.Scaled(48) {
+			return woxwidget.Align{Width: width, Height: height, Horizontal: 1, Child: button}
+		}
+		return woxwidget.Flex{
+			Axis: woxwidget.Horizontal, Gap: gap, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Children: []woxwidget.Widget{
+				PreviewTags(tags, theme, activeMeasurer, tagsWidth, onHover),
+				button,
+			},
+		}
+	}}
 }
 
 func previewColorWithOpacity(color woxui.Color, opacity float32) woxui.Color {

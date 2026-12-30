@@ -79,6 +79,13 @@ func filePreviewWindowHotkey() string {
 	return ""
 }
 
+// supportsNativePreviewWindow reports whether the selected preview can open the isolated
+// native helper window on demand (either as a details-only file or as a high-fidelity
+// option alongside a built-in OOXML preview).
+func (f filePreviewContent) supportsNativePreviewWindow() bool {
+	return f.Kind == filePreviewSeparate || (f.Kind == filePreviewMarkdown && f.NativeHandler != "" && f.Size <= tooLargePreviewBytes)
+}
+
 // Only override redo when the separate preview action is actually available.
 func (a *App) onFileWindowKey(event woxui.KeyEvent) bool {
 	if !event.Down || event.Composing {
@@ -100,7 +107,7 @@ func (a *App) onFileWindowKey(event woxui.KeyEvent) bool {
 		return false
 	}
 	file := a.filePreview.filePreviewFor(preview.PreviewData)
-	if file.Kind != filePreviewSeparate {
+	if !file.supportsNativePreviewWindow() {
 		return false
 	}
 	if !event.Repeat {
@@ -111,7 +118,7 @@ func (a *App) onFileWindowKey(event woxui.KeyEvent) bool {
 
 // Keep the query mounted while the preview temporarily takes native focus.
 func (a *App) openFilePreviewWindow(path string) {
-	if a.fileWindow != nil || a.window == nil || a.host == nil || !filepath.IsAbs(path) || !a.filePreview.isSelected(path) || a.filePreview.filePreviewFor(path).Kind != filePreviewSeparate {
+	if a.fileWindow != nil || a.window == nil || a.host == nil || !filepath.IsAbs(path) || !a.filePreview.isSelected(path) || !a.filePreview.filePreviewFor(path).supportsNativePreviewWindow() {
 		return
 	}
 	owner, err := a.window.Bounds()

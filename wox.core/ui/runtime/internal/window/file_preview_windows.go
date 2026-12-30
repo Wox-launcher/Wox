@@ -4,7 +4,7 @@ package window
 
 /*
 #cgo CXXFLAGS: -std=c++17 -DUNICODE -D_UNICODE
-#cgo LDFLAGS: -lshlwapi -lole32 -luuid -lstdc++
+#cgo LDFLAGS: -ldwmapi -lshlwapi -lole32 -luuid -lstdc++
 #include <stdint.h>
 #include <stdlib.h>
 #include "native_windows.h"
@@ -117,6 +117,39 @@ func (p *windowsFilePreview) hide() error {
 		return filePreviewHRESULT("hide native file preview", result)
 	}
 	return nil
+}
+
+func (p *windowsFilePreview) syncPosition() error {
+	if p == nil || p.handle == nil {
+		return nil
+	}
+	result := C.wox_windows_file_preview_sync_position(p.handle)
+	if result < 0 {
+		return filePreviewHRESULT("sync native file preview position", result)
+	}
+	return nil
+}
+
+func (p *windowsFilePreview) setTopmost(enabled bool) error {
+	if p == nil || p.handle == nil {
+		return nil
+	}
+	var topmost C.int32_t
+	if enabled {
+		topmost = 1
+	}
+	result := C.wox_windows_file_preview_set_topmost(p.handle, topmost)
+	if result < 0 {
+		return filePreviewHRESULT("set native file preview topmost", result)
+	}
+	return nil
+}
+
+func (p *windowsFilePreview) hostHWND() uintptr {
+	if p == nil || p.handle == nil {
+		return 0
+	}
+	return uintptr(C.wox_windows_file_preview_host_hwnd(p.handle))
 }
 
 func (p *windowsFilePreview) destroy() {

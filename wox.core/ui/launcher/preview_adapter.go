@@ -68,11 +68,12 @@ func (a *App) buildPreviewWithChatHeader(result queryResult, palette uiPalette, 
 	if !hidePreviewTags {
 		tags = append(a.previews.previewTags(preview.PreviewTags), a.previews.previewTags(a.previews.previewBodyTags(preview))...)
 	}
+	action := a.previews.previewFooterAction(preview)
 	theme := a.previewTheme(palette, preview.PreviewType)
-	layout := previewview.ResolvePreviewLayout(width, height, len(tags) > 0, theme, fullBleed)
+	layout := previewview.ResolvePreviewLayout(width, height, len(tags) > 0 || action != nil, theme, fullBleed)
 	body := a.buildPreviewBody(result, scrollKey, preview, palette, layout.BodyWidth, layout.BodyHeight, imageScale, fullBleed)
 	return previewview.PreviewView(previewview.PreviewProps{
-		Width: width, Height: height, Tags: tags, Body: body, Theme: theme, Window: a.window, OnTagHover: a.previews.setPreviewTooltip, FullBleed: fullBleed,
+		Width: width, Height: height, Tags: tags, Action: action, Body: body, Theme: theme, Window: a.window, OnTagHover: a.previews.setPreviewTooltip, FullBleed: fullBleed,
 	})
 }
 
@@ -640,6 +641,27 @@ func filePreviewPathTag(previewData string, file filePreviewContent) (previewTag
 		return previewTag{}, false
 	}
 	return previewTag{Label: path, Tooltip: path, MiddleEllipsis: true}, true
+}
+
+// previewFooterAction exposes the on-demand native preview shortcut alongside built-in OOXML previews.
+func (a *previewController) previewFooterAction(preview queryPreview) *previewview.PreviewAction {
+	if preview.PreviewType != "file" {
+		return nil
+	}
+	hotkey := filePreviewWindowHotkey()
+	if hotkey == "" {
+		return nil
+	}
+	file := a.displayFilePreview(preview)
+	if file.Kind != filePreviewMarkdown || !file.supportsNativePreviewWindow() {
+		return nil
+	}
+	return &previewview.PreviewAction{
+		ID:     "file-preview-window",
+		Label:  a.language.translate("i18n:ui_file_preview_full_preview"),
+		Hotkey: hotkey,
+		OnTap:  func() { a.filePreview.openWindow(file.Path) },
+	}
 }
 
 // previewBodyTags resolves metadata before the body is built at its final tagged height.

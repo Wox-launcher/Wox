@@ -130,10 +130,10 @@ func TestOfficeDocumentPreviewAvailability(t *testing.T) {
 		force bool
 		want  filePreviewKind
 	}{
-		{1024, false, filePreviewNative},
-		{documentPreviewManualLoadBytes, false, filePreviewNative},
-		{documentPreviewManualLoadBytes + 1, false, filePreviewLarge},
-		{documentPreviewManualLoadBytes + 1, true, filePreviewNative},
+		{1024, false, filePreviewSeparate},
+		{documentPreviewManualLoadBytes, false, filePreviewSeparate},
+		{documentPreviewManualLoadBytes + 1, false, filePreviewSeparate},
+		{documentPreviewManualLoadBytes + 1, true, filePreviewSeparate},
 		{tooLargePreviewBytes + 1, true, filePreviewTooLarge},
 	} {
 		path := writeSizedPreviewFile(t, "document.docx", 0, 0)
@@ -145,7 +145,7 @@ func TestOfficeDocumentPreviewAvailability(t *testing.T) {
 			t.Fatalf("unsupported Office preview scheduled a handler: %+v", unsupported)
 		}
 		supported := resolveFilePreview(t.Context(), path, ".docx", tc.force, func(string) string { return "quicklook" })
-		if supported.Kind != tc.want || (tc.want == filePreviewNative && (supported.NativeFilePath != path || !supported.NativeFileAutoLoad)) {
+		if supported.Kind != tc.want || supported.NativeFilePath != "" || supported.NativeFileAutoLoad {
 			t.Fatalf("size=%d force=%t: got %+v, want %s", tc.size, tc.force, supported, tc.want)
 		}
 		if supported.Path != path || supported.Size != tc.size || supported.Text != "" {
@@ -737,17 +737,17 @@ func TestFilePreviewRetry(t *testing.T) {
 	}
 }
 
-// Verify that replacing the default Office provider cannot opt a third-party handler into auto-load.
+// Verify that every macOS and Windows native preview handler uses the isolated on-demand flow.
 func TestFilePreviewHandlerPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		ext, handler string
 		want         filePreviewKind
 	}{
-		{".docx", "{84f66100-ff7c-4fb4-b0c0-02cd7fb668fe}", filePreviewNative},
-		{".xlsx", "{00020827-0000-0000-C000-000000000046}", filePreviewNative},
-		{".pptx", "{65235197-874B-4A07-BDC5-E65EA825B718}", filePreviewNative},
+		{".docx", "{84f66100-ff7c-4fb4-b0c0-02cd7fb668fe}", filePreviewSeparate},
+		{".xlsx", "{00020827-0000-0000-C000-000000000046}", filePreviewSeparate},
+		{".pptx", "{65235197-874B-4A07-BDC5-E65EA825B718}", filePreviewSeparate},
 		{".docx", "{00020827-0000-0000-C000-000000000046}", filePreviewSeparate},
-		{".docx", "quicklook", filePreviewNative},
+		{".docx", "quicklook", filePreviewSeparate},
 		{".plist", "quicklook", filePreviewSeparate},
 		{".other", "custom", filePreviewSeparate},
 		{".other", "", filePreviewOpenOnly},

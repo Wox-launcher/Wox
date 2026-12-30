@@ -332,6 +332,7 @@
   "ui_file_preview_load_full_preview": "미리 보기 로드",
   "ui_file_preview_open_file": "파일 열기",
   "ui_file_preview_window": "미리 보기",
+  "ui_file_preview_full_preview": "전체 미리 보기",
   "ui_file_preview_code_preview_limited": "파일의 앞부분만 표시합니다. 내용이 잘렸습니다.",
   "ui_file_preview_property_type": "유형",
   "ui_file_preview_property_size": "크기",

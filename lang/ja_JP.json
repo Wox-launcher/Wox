@@ -332,6 +332,7 @@
   "ui_file_preview_load_full_preview": "プレビューを読み込む",
   "ui_file_preview_open_file": "ファイルを開く",
   "ui_file_preview_window": "プレビュー",
+  "ui_file_preview_full_preview": "完全プレビュー",
   "ui_file_preview_code_preview_limited": "ファイルの先頭部分のみ表示しています。内容は省略されています。",
   "ui_file_preview_property_type": "種類",
   "ui_file_preview_property_size": "サイズ",

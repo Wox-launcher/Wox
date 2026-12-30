@@ -359,6 +359,7 @@
   "ui_file_preview_load_full_preview": "تحميل المعاينة",
   "ui_file_preview_open_file": "فتح الملف",
   "ui_file_preview_window": "معاينة",
+  "ui_file_preview_full_preview": "معاينة كاملة",
   "ui_file_preview_code_preview_limited": "يتم عرض بداية الملف فقط. تم اقتطاع المحتوى.",
   "ui_file_preview_property_type": "النوع",
   "ui_file_preview_property_size": "الحجم",

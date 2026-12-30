@@ -469,3 +469,73 @@ func TestPreviewTagsFitScaledFooter(t *testing.T) {
 		}
 	}
 }
+
+func TestPreviewViewFooterAction(t *testing.T) {
+	tapped := 0
+	theme := woxcomponent.Theme{}
+	action := &PreviewAction{
+		ID:     "file-preview-window",
+		Label:  "Full Preview",
+		Hotkey: "ctrl+y",
+		OnTap:  func() { tapped++ },
+	}
+	render := func(width float32, tags []PreviewTag) (*woxwidget.Host, woxui.AccessibilityNode, bool) {
+		host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget {
+			return PreviewView(PreviewProps{
+				Width:  width,
+				Height: 240,
+				Tags:   tags,
+				Action: action,
+				Body:   woxwidget.Container{Width: width, Height: 180},
+				Theme:  theme,
+			})
+		})
+		host.AttachServices(terminalPreviewHostServices{})
+		var list woxui.DisplayList
+		host.Frame(&list, woxui.FrameInfo{
+			Size:      woxui.Size{Width: width, Height: 240},
+			PixelSize: woxui.PixelSize{Width: int(width), Height: 240},
+			Scale:     1,
+		})
+		for _, node := range host.Snapshot().Tree.Nodes {
+			if node.AutomationID == "file-preview-window" {
+				return host, node, true
+			}
+		}
+		return host, woxui.AccessibilityNode{}, false
+	}
+
+	// Tags + action share the footer row and fire OnTap on click.
+	host, node, found := render(360, []PreviewTag{{Label: "XLSX"}, {Label: "13.3 KB"}})
+	if !found {
+		t.Fatal("expected footer action node with tags")
+	}
+	if node.Label != "Full Preview" || node.Description == "" {
+		t.Fatalf("unexpected action node: %+v", node)
+	}
+	if node.Bounds.X+node.Bounds.Width > 360 {
+		t.Fatalf("action overflowed preview width: %+v", node.Bounds)
+	}
+	cx := node.Bounds.X + node.Bounds.Width/2
+	cy := node.Bounds.Y + node.Bounds.Height/2
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: cx, Y: cy}})
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: woxui.Point{X: cx, Y: cy}})
+	if tapped != 1 {
+		t.Fatalf("expected action OnTap to fire once, got %d", tapped)
+	}
+
+	// Action without tags still reserves footer space and renders the button.
+	_, nodeNoTags, foundNoTags := render(360, nil)
+	if !foundNoTags || nodeNoTags.Label != "Full Preview" {
+		t.Fatalf("expected action node without tags, found=%t node=%+v", foundNoTags, nodeNoTags)
+	}
+
+	// Narrow panes drop tags before dropping the action button.
+	_, nodeNarrow, foundNarrow := render(160, []PreviewTag{{Label: "XLSX"}, {Label: "13.3 KB"}})
+	if !foundNarrow {
+		t.Fatal("expected action button to remain visible in narrow preview")
+	}
+	if nodeNarrow.Bounds.X+nodeNarrow.Bounds.Width > 160 {
+		t.Fatalf("narrow action overflowed width 160: %+v", nodeNarrow.Bounds)
+	}
+}

@@ -333,6 +333,7 @@
   "ui_file_preview_load_full_preview": "Carregar prévia",
   "ui_file_preview_open_file": "Abrir arquivo",
   "ui_file_preview_window": "Prévia",
+  "ui_file_preview_full_preview": "Prévia completa",
   "ui_file_preview_code_preview_limited": "Exibindo apenas o início do arquivo. O conteúdo foi truncado.",
   "ui_file_preview_property_type": "Tipo",
   "ui_file_preview_property_size": "Tamanho",

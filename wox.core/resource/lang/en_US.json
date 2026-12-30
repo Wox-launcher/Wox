@@ -329,6 +329,7 @@
   "ui_file_preview_load_full_preview": "Load Preview",
   "ui_file_preview_open_file": "Open File",
   "ui_file_preview_window": "Preview",
+  "ui_file_preview_full_preview": "Full Preview",
   "ui_file_preview_code_preview_limited": "Showing only the beginning of the file. Content has been truncated.",
   "ui_file_preview_property_type": "Type",
   "ui_file_preview_property_size": "Size",

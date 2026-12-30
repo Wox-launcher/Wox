@@ -39,6 +39,9 @@ int32_t wox_windows_file_preview_create(uintptr_t owner, const char *path, const
 int32_t wox_windows_file_preview_show(WoxWindowsFilePreview *preview, int32_t x, int32_t y, int32_t width, int32_t height);
 int32_t wox_windows_file_preview_hide(WoxWindowsFilePreview *preview);
 int32_t wox_windows_file_preview_set_clip(WoxWindowsFilePreview *preview, int32_t left, int32_t top, int32_t right, int32_t bottom, int32_t corner_diameter);
+int32_t wox_windows_file_preview_sync_position(WoxWindowsFilePreview *preview);
+int32_t wox_windows_file_preview_set_topmost(WoxWindowsFilePreview *preview, int32_t topmost);
+uintptr_t wox_windows_file_preview_host_hwnd(WoxWindowsFilePreview *preview);
 void wox_windows_file_preview_destroy(WoxWindowsFilePreview *preview);
 
 #ifdef __cplusplus

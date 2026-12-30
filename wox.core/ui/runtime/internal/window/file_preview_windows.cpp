@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <dwmapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
@@ -13,11 +14,25 @@
 
 using Microsoft::WRL::ComPtr;
 
+namespace {
+
+// Must match windowFilePreviewBlurMessage in window_windows.go.
+constexpr UINT kWoxFilePreviewBlurMessage = WM_APP + 6;
+
+bool is_preview_close_key(WPARAM key, LPARAM lparam) {
+  if ((lparam & (1L << 30)) != 0) return false;
+  if (GetKeyState(VK_MENU) < 0 || GetKeyState(VK_SHIFT) < 0) return false;
+  const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+  return control ? (key == 'Y' || key == 'W') : key == VK_ESCAPE;
+}
+
+}  // namespace
+
 // Shell handlers with keyboard focus forward host accelerators through their
 // COM site. Never register an application-wide or global shortcut for a preview.
 class PreviewFrame final : public IPreviewHandlerFrame {
  public:
-  explicit PreviewFrame(HWND window) : window_(window) {}
+  PreviewFrame(HWND owner, HWND host) : owner_(owner), host_(host) {}
 
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override {
     if (!object) return E_POINTER;
@@ -44,24 +59,28 @@ class PreviewFrame final : public IPreviewHandlerFrame {
   }
 
   HRESULT STDMETHODCALLTYPE TranslateAccelerator(MSG *message) override {
-    if (!message || message->message != WM_KEYDOWN || GetForegroundWindow() != window_) return S_FALSE;
-    const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-    if (GetKeyState(VK_MENU) < 0 || GetKeyState(VK_SHIFT) < 0) return S_FALSE;
-    if (control ? (message->wParam != 'Y' && message->wParam != 'W') : message->wParam != VK_ESCAPE) return S_FALSE;
+    if (!message || message->message != WM_KEYDOWN) return S_FALSE;
+    const HWND foreground = GetForegroundWindow();
+    if (foreground != owner_ && foreground != host_) return S_FALSE;
+    if (!is_preview_close_key(message->wParam, message->lParam)) return S_FALSE;
     // Defer destruction until the call back into the provider has unwound.
-    if (!(message->lParam & (1L << 30))) PostMessageW(window_, WM_CLOSE, 0, 0);
+    PostMessageW(owner_, WM_CLOSE, 0, 0);
     return S_OK;
   }
 
  private:
   LONG references_ = 1;
-  HWND window_;
+  HWND owner_;
+  HWND host_;
 };
 
 struct WoxWindowsFilePreview {
   HWND parent = nullptr;
   HWND host = nullptr;
   std::wstring path;
+  bool interactive = false;
+  bool visible = false;
+  RECT client_bounds = {};
   ComPtr<IPreviewHandler> handler;
   ComPtr<IObjectWithSite> site;
 
@@ -141,6 +160,47 @@ HRESULT resolve_preview_handler(const std::wstring &path, CLSID *clsid) {
   return CLSIDFromString(value.c_str(), clsid);
 }
 
+LRESULT CALLBACK PreviewHostWindowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_NCCREATE) {
+    auto *create = reinterpret_cast<CREATESTRUCTW *>(lparam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+  if (message == WM_NCDESTROY) {
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+  auto *preview = reinterpret_cast<WoxWindowsFilePreview *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (preview != nullptr && preview->parent != nullptr) {
+    switch (message) {
+      case WM_CLOSE:
+        PostMessageW(preview->parent, WM_CLOSE, 0, 0);
+        return 0;
+      case WM_MOUSEACTIVATE:
+        if (!preview->interactive) return MA_NOACTIVATE;
+        break;
+      case WM_KEYDOWN:
+        if (preview->interactive && is_preview_close_key(wparam, lparam)) {
+          PostMessageW(preview->parent, WM_CLOSE, 0, 0);
+          return 0;
+        }
+        break;
+      case WM_ACTIVATE:
+        if (LOWORD(wparam) == WA_INACTIVE) {
+          HWND next = reinterpret_cast<HWND>(lparam);
+          // Same-process focus transfers from the owned popup bypass the owner's WM_ACTIVATE.
+          if (next != nullptr && next != preview->parent && !IsChild(preview->parent, next) && !IsChild(hwnd, next)) {
+            PostMessageW(preview->parent, kWoxFilePreviewBlurMessage, 0, reinterpret_cast<LPARAM>(next));
+          }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+  return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
 bool register_preview_handler_window_class() {
   static bool registered = false;
   if (registered) {
@@ -148,7 +208,7 @@ bool register_preview_handler_window_class() {
   }
   WNDCLASSW window_class = {};
   window_class.lpszClassName = kPreviewHandlerWindowClassName;
-  window_class.lpfnWndProc = &DefWindowProcW;
+  window_class.lpfnWndProc = &PreviewHostWindowProc;
   window_class.hInstance = GetModuleHandleW(nullptr);
   window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
   if (RegisterClassW(&window_class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
@@ -162,6 +222,20 @@ RECT preview_rect(int32_t x, int32_t y, int32_t width, int32_t height) {
   const LONG safe_width = std::max<LONG>(1, width);
   const LONG safe_height = std::max<LONG>(1, height);
   return RECT{x, y, x + safe_width, y + safe_height};
+}
+
+HRESULT client_rect_to_screen(HWND parent, const RECT &client_bounds, RECT *screen_bounds) {
+  if (parent == nullptr || screen_bounds == nullptr) {
+    return E_INVALIDARG;
+  }
+  POINT origin{client_bounds.left, client_bounds.top};
+  if (!ClientToScreen(parent, &origin)) {
+    return HRESULT_FROM_WIN32(GetLastError());
+  }
+  const LONG width = std::max<LONG>(1, client_bounds.right - client_bounds.left);
+  const LONG height = std::max<LONG>(1, client_bounds.bottom - client_bounds.top);
+  *screen_bounds = RECT{origin.x, origin.y, origin.x + width, origin.y + height};
+  return S_OK;
 }
 
 HRESULT initialize_handler(IUnknown *unknown, const std::wstring &path) {
@@ -192,17 +266,24 @@ HRESULT initialize_handler(IUnknown *unknown, const std::wstring &path) {
 }
 
 HRESULT show_preview(WoxWindowsFilePreview *preview, const RECT &bounds) {
-  if (preview == nullptr || preview->host == nullptr || !preview->handler) {
+  if (preview == nullptr || preview->host == nullptr || preview->parent == nullptr || !preview->handler) {
     return E_INVALIDARG;
   }
-  const int width = std::max<LONG>(1, bounds.right - bounds.left);
-  const int height = std::max<LONG>(1, bounds.bottom - bounds.top);
-  MoveWindow(preview->host, bounds.left, bounds.top, width, height, TRUE);
-  RECT child_rect{0, 0, width, height};
-  HRESULT result = preview->handler->SetRect(&child_rect);
+  RECT screen_bounds{};
+  HRESULT result = client_rect_to_screen(preview->parent, bounds, &screen_bounds);
   if (FAILED(result)) {
     return result;
   }
+  preview->client_bounds = bounds;
+  const int width = std::max<LONG>(1, bounds.right - bounds.left);
+  const int height = std::max<LONG>(1, bounds.bottom - bounds.top);
+  SetWindowPos(preview->host, nullptr, screen_bounds.left, screen_bounds.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+  RECT child_rect{0, 0, width, height};
+  result = preview->handler->SetRect(&child_rect);
+  if (FAILED(result)) {
+    return result;
+  }
+  preview->visible = true;
   ShowWindow(preview->host, SW_SHOWNOACTIVATE);
   UpdateWindow(preview->host);
   return S_OK;
@@ -234,15 +315,38 @@ extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *
   auto instance = new WoxWindowsFilePreview();
   instance->parent = reinterpret_cast<HWND>(owner);
   instance->path = std::move(file_path);
+  instance->interactive = interactive != 0;
   const RECT bounds = preview_rect(x, y, width, height);
-  instance->host = CreateWindowExW(0, kPreviewHandlerWindowClassName, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top, instance->parent, nullptr, GetModuleHandleW(nullptr), nullptr);
+  instance->client_bounds = bounds;
+  RECT screen_bounds{};
+  HRESULT result = client_rect_to_screen(instance->parent, bounds, &screen_bounds);
+  if (FAILED(result)) {
+    delete instance;
+    return static_cast<int32_t>(result);
+  }
+  // Wox top-level windows use WS_EX_NOREDIRECTIONBITMAP for DirectComposition, so GDI-based
+  // WS_CHILD preview handlers have no redirection surface and render blank. Host the handler
+  // in an owned WS_POPUP window with a normal GDI surface instead.
+  DWORD ex_style = WS_EX_TOOLWINDOW;
+  if (!instance->interactive) {
+    ex_style |= WS_EX_NOACTIVATE;
+  }
+  if ((GetWindowLongW(instance->parent, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0) {
+    ex_style |= WS_EX_TOPMOST;
+  }
+  instance->host = CreateWindowExW(
+      ex_style, kPreviewHandlerWindowClassName, L"", WS_POPUP | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+      screen_bounds.left, screen_bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top,
+      instance->parent, nullptr, GetModuleHandleW(nullptr), instance);
   if (instance->host == nullptr) {
     delete instance;
     return static_cast<int32_t>(HRESULT_FROM_WIN32(GetLastError()));
   }
+  DWMNCRENDERINGPOLICY policy = DWMNCRP_DISABLED;
+  DwmSetWindowAttribute(instance->host, DWMWA_NCRENDERING_POLICY, &policy, sizeof(policy));
 
   CLSID clsid{};
-  HRESULT result = resolve_preview_handler(instance->path, &clsid);
+  result = resolve_preview_handler(instance->path, &clsid);
   // A different association must go through launcher policy before it can be activated.
   CLSID inspected{};
   if (SUCCEEDED(result) && (FAILED(CLSIDFromString(utf16_from_utf8(expected).c_str(), &inspected)) || !IsEqualCLSID(inspected, clsid))) {
@@ -255,7 +359,7 @@ extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *
     if (SUCCEEDED(result) && unknown) {
       if (interactive && SUCCEEDED(unknown.As(&instance->site))) {
         ComPtr<IPreviewHandlerFrame> frame;
-        frame.Attach(new PreviewFrame(instance->parent));
+        frame.Attach(new PreviewFrame(instance->parent, instance->host));
         instance->site->SetSite(frame.Get());
       }
       result = initialize_handler(unknown.Get(), instance->path);
@@ -273,12 +377,25 @@ extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *
     result = instance->handler->SetRect(&child_rect);
   }
   if (SUCCEEDED(result) && instance->handler) {
+    // Windows Font Previewer and similar handlers leave unset text/background colors as black
+    // boxes unless the host supplies defaults through IPreviewHandlerVisuals before DoPreview.
+    ComPtr<IPreviewHandlerVisuals> visuals;
+    if (SUCCEEDED(instance->handler.As(&visuals)) && visuals) {
+      visuals->SetBackgroundColor(GetSysColor(COLOR_WINDOW));
+      visuals->SetTextColor(GetSysColor(COLOR_WINDOWTEXT));
+      NONCLIENTMETRICSW metrics{};
+      metrics.cbSize = sizeof(metrics);
+      if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0)) {
+        visuals->SetFont(&metrics.lfMessageFont);
+      }
+    }
     result = instance->handler->DoPreview();
   }
   if (FAILED(result)) {
     delete instance;
     return static_cast<int32_t>(result);
   }
+  instance->visible = true;
   ShowWindow(instance->host, SW_SHOWNOACTIVATE);
   UpdateWindow(instance->host);
   *preview = instance;
@@ -293,8 +410,52 @@ extern "C" int32_t wox_windows_file_preview_hide(WoxWindowsFilePreview *preview)
   if (preview == nullptr || preview->host == nullptr) {
     return static_cast<int32_t>(E_INVALIDARG);
   }
+  preview->visible = false;
   ShowWindow(preview->host, SW_HIDE);
   return static_cast<int32_t>(S_OK);
+}
+
+extern "C" int32_t wox_windows_file_preview_sync_position(WoxWindowsFilePreview *preview) {
+  if (preview == nullptr || preview->host == nullptr || preview->parent == nullptr || !preview->visible) {
+    return static_cast<int32_t>(S_OK);
+  }
+  RECT screen_bounds{};
+  HRESULT result = client_rect_to_screen(preview->parent, preview->client_bounds, &screen_bounds);
+  if (FAILED(result)) {
+    return static_cast<int32_t>(result);
+  }
+  RECT current{};
+  if (!GetWindowRect(preview->host, &current)) {
+    return static_cast<int32_t>(HRESULT_FROM_WIN32(GetLastError()));
+  }
+  if (current.left == screen_bounds.left && current.top == screen_bounds.top) {
+    return static_cast<int32_t>(S_OK);
+  }
+  if (!SetWindowPos(preview->host, nullptr, screen_bounds.left, screen_bounds.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+    return static_cast<int32_t>(HRESULT_FROM_WIN32(GetLastError()));
+  }
+  return static_cast<int32_t>(S_OK);
+}
+
+extern "C" int32_t wox_windows_file_preview_set_topmost(WoxWindowsFilePreview *preview, int32_t topmost) {
+  if (preview == nullptr || preview->host == nullptr) {
+    return static_cast<int32_t>(E_INVALIDARG);
+  }
+  LONG_PTR ex_style = GetWindowLongPtrW(preview->host, GWL_EXSTYLE);
+  if (topmost) {
+    ex_style |= WS_EX_TOPMOST;
+  } else {
+    ex_style &= ~WS_EX_TOPMOST;
+  }
+  SetWindowLongPtrW(preview->host, GWL_EXSTYLE, ex_style);
+  if (!SetWindowPos(preview->host, topmost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED)) {
+    return static_cast<int32_t>(HRESULT_FROM_WIN32(GetLastError()));
+  }
+  return static_cast<int32_t>(S_OK);
+}
+
+extern "C" uintptr_t wox_windows_file_preview_host_hwnd(WoxWindowsFilePreview *preview) {
+  return preview != nullptr ? reinterpret_cast<uintptr_t>(preview->host) : 0;
 }
 
 // Keep corner clipping and overlay exclusion in one region; SetWindowRgn replaces the previous region.
