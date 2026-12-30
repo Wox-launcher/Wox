@@ -27,6 +27,24 @@ func plain(n *big.Rat) string {
 	return s
 }
 
+// significant formats n as a plain decimal with 4 significant digits and no trailing zeros.
+// Bug fix: a value below the rounding step of its unit used to display as 0 (100 USD in BTC, 1 g in kg).
+func significant(n *big.Rat) string {
+	if n.Sign() == 0 {
+		return "0"
+	}
+	ten := big.NewRat(10, 1)
+	decimals := 0
+	for scaled := new(big.Rat).Abs(n); scaled.Cmp(big.NewRat(1000, 1)) < 0; decimals++ {
+		scaled.Mul(scaled, ten)
+	}
+	s := n.FloatString(decimals)
+	if decimals > 0 {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s
+}
+
 // roundToNearest applies ceil, floor, or half-away-from-zero to a multiple of step.
 func roundToNearest(n, step *big.Rat, dir string) *big.Rat {
 	q := new(big.Rat).Quo(n, step)
@@ -540,9 +558,11 @@ func (c *Catalog) Format(r Evaluation, o FormatOptions) Presentation {
 						precision = 2
 					}
 					if precision >= 0 {
-						s = strings.TrimRight(strings.TrimRight(v.Number.FloatString(precision), "0"), ".")
-						if s == "" || s == "-0" {
-							s = "0"
+						step := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(precision)), nil))
+						if new(big.Rat).Abs(v.Number).Cmp(step) < 0 {
+							s = significant(v.Number)
+						} else {
+							s = strings.TrimRight(strings.TrimRight(v.Number.FloatString(precision), "0"), ".")
 						}
 					}
 				}
@@ -603,8 +623,8 @@ func (c *Catalog) Format(r Evaluation, o FormatOptions) Presentation {
 						}
 						if s == "0" && v.Number.Sign() != 0 {
 							s = strings.TrimRight(strings.TrimRight(v.Number.FloatString(4), "0"), ".")
-							if s == "" || s == "-0" {
-								s = "0"
+							if s == "" || s == "0" || s == "-0" {
+								s = significant(v.Number)
 							}
 						}
 					}
