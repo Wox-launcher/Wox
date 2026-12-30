@@ -44,11 +44,12 @@ rectangle. macOS can retain multiple regions. Windows compares complete
 animation frames and merges the old and new ink into one clip. If that
 union exceeds 65% of the window, Windows keeps the full repaint. The
 two-buffer swap chain also repairs the preceding frame's damage.
-For a complete Windows recording with a partial native update, the
-positional comparison can narrow that update inside its existing bounds.
-An unchanged material elsewhere does not prevent this optimization when
-the update misses the panel and its sampling halo. Changes to the material,
-clip or recording structure keep the original repaint.
+With a complete Windows recording, even a full invalidation can become
+a partial animation repaint when the changed commands and the two-buffer
+repair miss all backdrop sampling halos. A partial native update may
+narrow inside its existing bounds unless the host already expanded it
+for a backdrop. Changes to the material, clip or recording structure
+keep the original repaint.
 Linux only refines frames marked with `TrackDrawingDamage`.
 
 A tracked window retains one submitted list of up to 4,096 commands.

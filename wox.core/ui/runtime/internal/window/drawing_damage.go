@@ -160,6 +160,18 @@ func (h *drawingHistory) remember(d *DisplayList, scale float32, font string) {
 	h.scale, h.font = scale, font
 }
 
+// A partial replay must reconstruct a backdrop's source before sampling it.
+// Include the two physical pixels of antialiasing slack used by the diff.
+func (d *DisplayList) overlapsMaterial(region Rect, scale float32) bool {
+	pad := d.materialMargin + 2/scale
+	for _, surface := range d.floatingMaterials {
+		if rectsOverlap(region, Rect{X: surface.X - pad, Y: surface.Y - pad, Width: surface.Width + 2*pad, Height: surface.Height + 2*pad}) {
+			return true
+		}
+	}
+	return false
+}
+
 // Resize, font and plane transitions all require a complete redraw.
 func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
 	if !h.last.trackAnimation || !d.canRetainDrawing() || d.trackDrawing != h.last.trackDrawing ||
@@ -168,21 +180,9 @@ func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
 		return Rect{}
 	}
 	region := d.NativeDamage()
-	if region != (Rect{}) && (runtime.GOOS != "windows" || d.trackDrawing) {
+	// Keep any partial update the host already expanded for a backdrop.
+	if region != (Rect{}) && (runtime.GOOS != "windows" || d.trackDrawing || d.overlapsMaterial(region, scale)) {
 		return Rect{}
-	}
-	// The host already expanded native damage for backdrop sampling. Never
-	// narrow a repaint through the blur or its sampling halo.
-	if len(d.floatingMaterials) != 0 {
-		if region == (Rect{}) {
-			return Rect{}
-		}
-		pad := d.materialMargin + 2/scale
-		for _, surface := range d.floatingMaterials {
-			if rectsOverlap(region, Rect{X: surface.X - pad, Y: surface.Y - pad, Width: surface.Width + 2*pad, Height: surface.Height + 2*pad}) {
-				return Rect{}
-			}
-		}
 	}
 	var parts [16]Rect
 	var damage Rect
@@ -194,6 +194,10 @@ func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
 		if damage.Width <= 0 || damage.Height <= 0 {
 			return Rect{}
 		}
+	} else if d.overlapsMaterial(damage, scale) {
+		// A full invalidation may just be animation following an edit.
+		// The positional diff rejects changed materials and clip commands.
+		return Rect{}
 	}
 	// Distant moving objects can cover almost the whole window once merged
 	// into a single scissor. Apply the same area limit as appendDamage.

@@ -224,3 +224,34 @@ func TestWindowsAnimationFramesSurviveShowAndZeroHeightClip(t *testing.T) {
 		t.Fatal(testErr)
 	}
 }
+
+// The retry policy relies on repainting a complete frame after a busy flip.
+func TestWindowsAccessoryPresentEligibility(t *testing.T) {
+	frame := func() (*platformWindow, *DisplayList) {
+		w := &platformWindow{accessoryParent: &platformWindow{}}
+		w.focus.visible = true
+		w.damageHistory.valid = true
+		d := &DisplayList{}
+		d.TrackAnimationDamage()
+		d.SetNativeDamage(Rect{Width: 48, Height: 20})
+		return w, d
+	}
+	w, d := frame()
+	if !w.canDeferAccessoryPresent(d) {
+		t.Fatal("partial accessory animation cannot yield")
+	}
+	for name, disable := range map[string]func(*platformWindow, *DisplayList){
+		"owner":       func(w *platformWindow, _ *DisplayList) { w.accessoryParent = nil },
+		"hidden":      func(w *platformWindow, _ *DisplayList) { w.focus.visible = false },
+		"hit testing": func(w *platformWindow, _ *DisplayList) { w.options.PassThroughTransparent = true },
+		"resize":      func(w *platformWindow, _ *DisplayList) { w.damageHistory.reset() },
+		"static":      func(_ *platformWindow, d *DisplayList) { d.trackAnimation = false },
+		"full":        func(_ *platformWindow, d *DisplayList) { d.SetNativeDamage(Rect{}) },
+	} {
+		window, list := frame()
+		disable(window, list)
+		if window.canDeferAccessoryPresent(list) {
+			t.Errorf("%s should present synchronously", name)
+		}
+	}
+}

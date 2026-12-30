@@ -2291,7 +2291,7 @@ extern "C" int32_t wox_renderer_measure_default_text_for_test(const char *text, 
   return result;
 }
 
-extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer) {
+extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_defer) {
   if (renderer == nullptr || !renderer->frame_open) {
     return E_UNEXPECTED;
   }
@@ -2336,8 +2336,13 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer) {
   // DirectComposition flip-model swap chains are composited by DWM on its own vsync, so a sync
   // interval of 1 only blocks the UI thread. Animations are already paced by DwmFlush in
   // runWindowsAnimationVsync, which keeps the interval-0 present tear-free.
-  result = renderer->swap_chain->Present1(0, 0, &parameters);
+  // A busy accessory swap chain shares the launcher's UI thread. Only
+  // defer a single-plane WARP update that the host can fully repaint.
+  const bool try_present = allow_defer && renderer->uses_warp && renderer->present_dirty &&
+                           !renderer->overlay_active && !renderer->overlay_visible;
+  result = renderer->swap_chain->Present1(0, try_present ? DXGI_PRESENT_DO_NOT_WAIT : 0, &parameters);
   renderer->last_present_result = result;
+  if (try_present && result == DXGI_ERROR_WAS_STILL_DRAWING) return S_FALSE;
   if (FAILED(result)) {
     return result;
   }

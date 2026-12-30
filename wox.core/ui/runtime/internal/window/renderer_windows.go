@@ -18,6 +18,7 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/sys/windows"
 	"wox/util"
 	"wox/util/diagnostic"
 )
@@ -257,9 +258,14 @@ func measureDefaultUITextForTest(text string, size float32, weight uint8) (TextM
 // render replays one logical display list into the physical DirectComposition surface.
 // Commit a new segment even when the only ordinary draw is a caret patch.
 func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
+	return r.renderFrame(displayList, scale, false)
+}
+
+// Plane updates must commit together with the raster they accompany.
+func (r *nativeRenderer) renderFrame(displayList *DisplayList, scale float32, allowDefer bool) error {
 	active := displayList.spritePlanes()
 	if active == 0 && r.spritePlanes == 0 {
-		return r.renderContent(displayList, scale)
+		return r.renderContent(displayList, scale, allowDefer)
 	}
 	if result := r.updateLayers(displayList.layers, scale); result < 0 {
 		return r.spriteFailure(result)
@@ -277,7 +283,7 @@ func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
 			return r.spriteFailure(result)
 		}
 	}
-	if err := r.renderContent(displayList, scale); err != nil {
+	if err := r.renderContent(displayList, scale, false); err != nil {
 		return err
 	}
 	if result := C.wox_renderer_commit_sprites(r.handle); result < 0 {
@@ -313,7 +319,7 @@ func (r *nativeRenderer) clearSprites() {
 }
 
 // Encode the retained swap-chain content independently of compositor planes.
-func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) error {
+func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, allowDefer bool) error {
 	r.traceFrameCount++
 	r.lastPresentCost = -1
 	damage := displayList.NativeDamage()
@@ -329,7 +335,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 		}
 		if result == 0 {
 			displayList.caretRestored = true
-			return r.endFrame()
+			return r.endFrame(false)
 		}
 		// Cache loss (resize, hide, device recovery) needs a full background replay.
 		damage = Rect{}
@@ -400,7 +406,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 		if nextTransform != transform {
 			result := C.wox_renderer_set_transform(r.handle, C.float(nextTransform.A), C.float(nextTransform.B), C.float(nextTransform.C), C.float(nextTransform.D), C.float(nextTransform.TX), C.float(nextTransform.TY))
 			if result < 0 {
-				_ = r.endFrame()
+				_ = r.endFrame(false)
 				encodeErr = hresultError("set drawing transform", result)
 				return false
 			}
@@ -558,7 +564,7 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 			commandResult = C.wox_renderer_clear_clip(r.handle)
 		}
 		if commandResult < 0 {
-			_ = r.endFrame()
+			_ = r.endFrame(false)
 			encodeErr = hresultError("draw frame command", commandResult)
 			return false
 		}
@@ -569,9 +575,9 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 	}
 
 	traceNativeCall("renderer end_frame enter frameId=%d handle=%p", displayList.FrameMetricsID(), r.handle)
-	err := r.endFrame()
+	err := r.endFrame(allowDefer)
 	traceNativeCall("renderer frame exit frameId=%d handle=%p err=%v", displayList.FrameMetricsID(), r.handle, err)
-	if r.traceFrameCount <= windowsRenderTraceFrameLimit || err != nil {
+	if r.traceFrameCount <= windowsRenderTraceFrameLimit || (err != nil && err != errWindowsPresentBusy) {
 		if diagnostics, diagnosticsErr := r.diagnostics(); diagnosticsErr == nil {
 			logWindowsRenderTrace("event=frame_finish frame=%d frameId=%d error=%v %s", r.traceFrameCount, displayList.FrameMetricsID(), err, diagnostics)
 		}
@@ -579,10 +585,16 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32) 
 	return err
 }
 
-func (r *nativeRenderer) endFrame() error {
+var errWindowsPresentBusy = errors.New("Windows swap chain busy")
+
+// S_FALSE is reserved for a busy, unflipped partial frame.
+func (r *nativeRenderer) endFrame(allowDefer bool) error {
 	start := time.Now()
-	result := C.wox_renderer_end_frame(r.handle)
+	result := C.wox_renderer_end_frame(r.handle, C.uint8_t(boolByte(allowDefer)))
 	r.lastPresentCost = time.Since(start)
+	if allowDefer && result == C.int32_t(windows.S_FALSE) {
+		return errWindowsPresentBusy
+	}
 	if result < 0 {
 		return hresultError("present frame", result)
 	}

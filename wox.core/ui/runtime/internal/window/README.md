@@ -155,6 +155,14 @@ are candidates. Earlier display lists still own their CPU pixels and can
 replay them after replacement. Static artwork keeps its usual ID-based cache.
 The upload and bitmap creation counters therefore measure different work.
 
+A visible Windows top accessory can try a nonblocking WARP presentation
+for a partial animation. A busy swap chain keeps the old front buffer.
+Record backpressure, invalidate the buffer history and use the existing
+DWM wake to repaint the current pose. The next full submission must make
+progress even if it runs before the wake. Main-window edits, prepared
+resizes, first frames, hit masks and compositor plane transitions keep
+their synchronous presentation path.
+
 Windows image edges snap only when axis aligned, in physical target coordinates.
 Rotated/skewed geometry stays unsnapped. This preserves equivalent image draws
 when geometry is rebased into a snapshot or moved into a drawing transform.

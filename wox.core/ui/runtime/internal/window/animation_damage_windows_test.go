@@ -55,3 +55,40 @@ func TestWindowsAnimationDamageRejectsWideUnion(t *testing.T) {
 		t.Fatalf("expected full repaint for distant poses, got %+v", damage)
 	}
 }
+
+// Exercise two real retained buffers. A full invalidation may cover an
+// unchanged blur, but any motion inside its sampling margin needs a full pass.
+func TestWindowsFullAnimationOutsideMaterial(t *testing.T) {
+	const scale = 2.5
+	_, first := windowsTransformTarget(t, 550, 400)
+	_, second := windowsTransformTarget(t, 550, 400)
+	_, reference := windowsTransformTarget(t, 550, 400)
+	var h drawingHistory
+	var buffers bufferDamageHistory
+	for i, y := range []float32{8, 16, 24, 32, 76, 104, 12, 20, 28} {
+		d := &DisplayList{compositorSize: Size{Width: 220, Height: 160}}
+		d.TrackAnimationDamage()
+		d.Clear(Color{B: 110, A: 255})
+		d.FillRect(Rect{X: 25, Y: y, Width: 32, Height: 16}, Color{R: 255, A: 255})
+		d.FloatingMaterial(Rect{X: 15, Y: 110, Width: 190, Height: 36}, 8, Color{}, Color{})
+		want := reference(d, scale)
+		changed := h.diff(d, scale, "")
+		near := i == 0 || i >= 4 && i <= 6
+		if (changed == (Rect{})) != near {
+			t.Fatalf("frame %d at %g: unexpected movement bounds %+v", i, y, changed)
+		}
+		repair := buffers.accumulate(changed, changed == (Rect{}))
+		d.SetNativeDamage(repair)
+		if (i == 2 || i == 3 || i == 8) && (repair.Width <= 0 || repair.Width >= 40) {
+			t.Fatalf("frame %d: did not narrow full repaint %+v", i, repair)
+		}
+		draw := first
+		if i%2 != 0 {
+			draw = second
+		}
+		if got := draw(d, scale); !bytes.Equal(got.Pix, want.Pix) {
+			t.Fatalf("frame %d: retained WARP pixels differ for %+v", i, repair)
+		}
+		h.remember(d, scale, "")
+	}
+}

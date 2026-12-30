@@ -141,7 +141,7 @@ func TestWindowsPartialAnimationDamage(t *testing.T) {
 		for name, change := range map[string]func(*DisplayList){
 			"culled recording": func(d *DisplayList) { d.SetDamage(row) },
 			"sample halo":      func(d *DisplayList) { d.SetNativeDamage(Rect{X: 5, Y: 20, Width: 200, Height: 88}) },
-			"full":             func(d *DisplayList) { d.SetDamage(Rect{}); d.SetNativeDamage(Rect{}) },
+			"full near blur":   func(d *DisplayList) { d.SetNativeDamage(Rect{}); d.commands[1].rect.Y = 85 },
 			"material changed": func(d *DisplayList) { d.commands[0].radius++ },
 			"resize":           func(d *DisplayList) { d.compositorSize.Width++ },
 			"caret":            func(d *DisplayList) { d.caretPatch = row },

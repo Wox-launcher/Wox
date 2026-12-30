@@ -3288,7 +3288,9 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	}
 	currentDamage, currentFull := windowsPaintDamage(paint, client, scale)
 	previous := w.damageHistory
-	damage := w.damageHistory.accumulate(currentDamage, currentFull)
+	// After a discarded flip the old front buffer needs a complete repair
+	// as well, even if a smaller WM_PAINT overtakes the requested redraw.
+	damage := w.damageHistory.accumulate(currentDamage, currentFull || !previous.valid)
 	if w.options.PassThroughTransparent {
 		// A changing native region can reduce the paint rectangle; keep the alpha mask complete.
 		damage = Rect{}
@@ -3296,13 +3298,25 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	displayList := w.buildWindowsDisplayList(pixelSize, scale, damage)
 	// Diff the current submission before accumulating the previous buffer's
 	// missed damage. A history reset invalidates both retained back buffers.
-	if previous.valid && (currentFull || displayList.NativeDamage() != (Rect{})) && !w.options.PassThroughTransparent {
+	if previous.valid && w.damageHistory.valid && !w.options.PassThroughTransparent {
 		if changed := w.drawings.diff(displayList, scale, ""); changed.Width > 0 {
-			displayList.SetNativeDamage(previous.accumulate(changed, false))
-			w.damageHistory = previous
+			repair := previous.accumulate(changed, false)
+			// Two disjoint movements can span a blur when merged into one scissor.
+			if !displayList.overlapsMaterial(repair, scale) {
+				displayList.SetNativeDamage(repair)
+				w.damageHistory = previous
+			}
 		}
 	}
 	err := w.renderWindowsDisplayList(displayList, scale)
+	if err == errWindowsPresentBusy {
+		// The flip did not happen. Both the next paint and its buffer repair
+		// must cover the whole surface, even if a newer pose arrives first.
+		w.damageHistory.reset()
+		w.drawings.reset()
+		_ = w.requestAnimationFrame()
+		return 0
+	}
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
 			displayList = w.buildWindowsDisplayList(pixelSize, scale, Rect{})
@@ -3373,10 +3387,17 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 	return displayList
 }
 
+// A prepared resize resets damage history and must finish synchronously.
+// A visible accessory can replace a partial animation with a newer pose.
+func (w *platformWindow) canDeferAccessoryPresent(list *DisplayList) bool {
+	return w.accessoryParent != nil && w.focus.visible && !w.options.PassThroughTransparent &&
+		w.damageHistory.valid && list.trackAnimation && list.NativeDamage() != (Rect{})
+}
+
 // Retry the same frame without promotion if the system rejects a plane.
 func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scale float32) error {
 	nativeStart := time.Now()
-	err := w.renderer.render(displayList, scale)
+	err := w.renderer.renderFrame(displayList, scale, w.canDeferAccessoryPresent(displayList))
 	if errors.Is(err, errWindowsSpriteFallback) {
 		if w.options.frameMetrics != nil {
 			w.options.frameMetrics.dropFrame(displayList.frameID)
@@ -3393,7 +3414,11 @@ func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scal
 	if w.options.frameMetrics != nil {
 		resources := w.renderer.resourceStats()
 		w.options.frameMetrics.recordRendererResources(displayList.frameID, resources)
-		w.options.frameMetrics.finishNativeFrame(displayList.frameID, encodeCost, presentCost, err == nil)
+		if err == errWindowsPresentBusy {
+			w.options.frameMetrics.finishBackpressuredFrame(displayList.frameID, encodeCost, presentCost)
+		} else {
+			w.options.frameMetrics.finishNativeFrame(displayList.frameID, encodeCost, presentCost, err == nil)
+		}
 	}
 	if err == nil && w.renderer.hasIdleResources() {
 		w.rendererIdleDeadline = time.Now().Add(windowsRendererIdleDelay)
