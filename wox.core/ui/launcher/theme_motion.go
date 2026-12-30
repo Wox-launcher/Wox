@@ -1002,6 +1002,11 @@ func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 	if !seasonal {
 		snapshot.palette.Surfaces = m.surfaces
 	}
+	// Seasonal artwork reads query activity directly on its next tick. An
+	// extra paint between ticks would submit the previous pose again.
+	if changed && seasonal && a.decoration.active && m.accessory.timer != nil {
+		return
+	}
 	if changed && a.window != nil {
 		// Local editor damage alone would miss a one-shot in a distant region.
 		_ = a.window.Invalidate()

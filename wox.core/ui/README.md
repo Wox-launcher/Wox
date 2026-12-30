@@ -376,8 +376,12 @@ See the [launcher wake measurements](../performance/2026-12-27-woxview-themes.md
 
 When the launcher stays hidden for ten seconds, its image trim also drops the
 holiday accessory's raster caches and the launcher-side edge image. The effect
-keeps its timeline and one-shot state. The next accessory frame rebuilds textures
-at the current display scale. This runs on the UI thread after the launcher wakes.
+keeps its timeline and one-shot state. The next launcher wake prepares textures
+off the UI thread when memory pressure allows. If the first accessory frame
+arrives before matching assets are ready, only the accessory defers painting.
+Completion requests a repaint even with reduced motion. The accessory can
+rebuild synchronously if preparation fails or viewport inputs change.
+Late results cannot replace a newer scene or repopulate a trimmed cache.
 
 For later comparisons, stop every other Wox instance and sample the same release-process PID throughout the run. Use real Wox data, warm up application and image caches, replay deterministic query blocks, wait for the same visible or hidden lifecycle checkpoint, and record at least three samples. `PhysicalFootprintMB` or `footprint --pid <PID> --noCategories` is the primary macOS process metric; pair it with `vmmap <PID> -summary`, `heap -s -H <PID>`, and Go heap profiles when attribution is needed. The retained [workload and sampler](../../.agents/skills/wox-memory-debug/scripts/) should be reused. Do not compare an Activity Monitor spike, a debug build, an isolated layer demo, or a different PID directly with this release baseline.
 

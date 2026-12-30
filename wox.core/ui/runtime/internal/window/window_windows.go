@@ -3321,22 +3321,7 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	// missed damage. A history reset invalidates both retained back buffers.
 	var second Rect
 	if previous.valid && w.damageHistory.valid && !w.options.PassThroughTransparent {
-		var parts [16]Rect
-		changes := w.drawings.changes(displayList, scale, "", parts[:0])
-		if changed := displayList.drawingBounds(changes, scale); changed.Width > 0 {
-			repair := previous.accumulate(changed, false)
-			// Two disjoint movements can span a blur when merged into one scissor.
-			if !displayList.overlapsMaterial(repair, scale) {
-				displayList.SetNativeDamage(repair)
-				w.damageHistory = previous
-			}
-		} else if w.accessoryParent != nil && len(changes) == 2 && displayList.NativeDamage() == (Rect{}) &&
-			len(displayList.floatingMaterials) == 0 && displayList.caretCapture == 0 && !displayList.trackDrawing {
-			first, next := previous.accumulatePair(changes[0], changes[1], displayList.compositorSize, scale)
-			displayList.SetNativeDamage(first)
-			second = next
-			w.damageHistory = previous
-		}
+		second = resolveWindowsAnimationDamage(displayList, &w.drawings, previous, &w.damageHistory, scale, w.accessoryParent != nil)
 	}
 	err := w.renderWindowsDisplayList(displayList, scale, second)
 	if err == errWindowsPresentBusy {
@@ -3435,6 +3420,33 @@ func (h *bufferDamageHistory) accumulatePair(left, right Rect, size Size, scale 
 		return Rect{}, Rect{}
 	}
 	return left, right
+}
+
+// resolveWindowsAnimationDamage narrows a retained frame to one clip or, for a top
+// accessory whose two separated animated ends would merge past 65% of the strip,
+// splits the repaint into two horizontal regions (including TrackDrawingDamage frames).
+func resolveWindowsAnimationDamage(displayList *DisplayList, history *drawingHistory, previous bufferDamageHistory, current *bufferDamageHistory, scale float32, isTopAccessory bool) Rect {
+	var parts [16]Rect
+	changes := history.changes(displayList, scale, "", parts[:0])
+	changed := displayList.drawingBounds(changes, scale)
+	viewportArea := displayList.compositorSize.Width * displayList.compositorSize.Height
+	if isTopAccessory && len(changes) == 2 && displayList.NativeDamage() == (Rect{}) &&
+		len(displayList.floatingMaterials) == 0 && displayList.caretCapture == 0 &&
+		(changed.Width == 0 || changed.Width*changed.Height > viewportArea*.65) {
+		first, second := previous.accumulatePair(changes[0], changes[1], displayList.compositorSize, scale)
+		displayList.SetNativeDamage(first)
+		*current = previous
+		return second
+	}
+	if changed.Width > 0 {
+		repair := previous.accumulate(changed, false)
+		// Two disjoint movements can span a blur when merged into one scissor.
+		if !displayList.overlapsMaterial(repair, scale) {
+			displayList.SetNativeDamage(repair)
+			*current = previous
+		}
+	}
+	return Rect{}
 }
 
 // A prepared resize resets damage history and must finish synchronously.

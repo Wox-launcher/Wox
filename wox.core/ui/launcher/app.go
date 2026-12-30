@@ -539,6 +539,7 @@ type App struct {
 	host   *woxwidget.Host
 	// requestedWindowBounds also tracks resizes that GTK has not applied yet.
 	requestedWindowBounds woxui.Rect
+	resultResizeTimer     *time.Timer
 
 	visible             bool
 	showEpoch           woxui.FocusEpoch
@@ -931,6 +932,7 @@ func (a *App) setLauncherVisible(visible bool) {
 	}
 	a.syncHomepageWidgetRow()
 	if !visible {
+		a.cancelResultResize()
 		a.clearFeatureTip()
 		a.featureTip.showID = ""
 		a.widgets.cachedCharts = nil
@@ -1610,8 +1612,51 @@ func (a *App) applyResults(queryID string, results []queryResult, layout *queryL
 			a.glance.refreshGlance("manualRefresh", "", nil)
 		})
 	}
-	// Queue the state update before resizing so macOS can consume it in the
-	// synchronous target-size frame instead of rendering the same state twice.
+	if !complete && runtime.GOOS == "windows" && a.decoration.nativeAccessory && a.motion != nil && a.motion.accessory.timer != nil {
+		a.scheduleResultResize()
+		return
+	}
+	a.cancelResultResize()
+	a.resizeForResults()
+}
+
+// Windows prepares a new native frame synchronously for each height change.
+// Keep publishing every batch, but let provisional sizes and redraw requests
+// share one frame while the top accessory animates. Never delay final results.
+func (a *App) scheduleResultResize() {
+	if a.resultResizeTimer != nil {
+		return
+	}
+	post := a.uiPost
+	if post == nil {
+		post = woxui.Post
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(themeFrameInterval, func() {
+		_ = post(func() {
+			if a.resultResizeTimer != timer {
+				return
+			}
+			a.resultResizeTimer = nil
+			if a.visible && !a.isDestroyed() && a.querySession.query.QueryID == a.resultList.resultsQueryID {
+				a.resizeForResults()
+			}
+		})
+	})
+	a.resultResizeTimer = timer
+}
+
+// A queued callback must not resize a hidden window or supersede final results.
+func (a *App) cancelResultResize() {
+	if a.resultResizeTimer != nil {
+		a.resultResizeTimer.Stop()
+		a.resultResizeTimer = nil
+	}
+}
+
+// Queue the state update before resizing so macOS can consume it in the
+// synchronous target-size frame instead of rendering the same state twice.
+func (a *App) resizeForResults() {
 	_ = a.window.InvalidateInteractive()
 	if err := a.applyWindowBounds(); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, "resize launcher for query results failed: "+diagnostic.ErrorKind(err))

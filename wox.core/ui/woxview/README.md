@@ -1508,6 +1508,9 @@ Use one `particles` node per field. A bounded parent supplies its size. Set
 `style.width` and `style.height` for a smaller field or an unbounded layout.
 Coordinates start at the top left. Positive x moves right and positive y moves
 down. The field clips to its box and ignores pointer input by default.
+In a retained theme decoration, particles sample the host or subtree clock
+at paint time. Moving particles can share a layout with static siblings
+without rebuilding the tree on every frame.
 
 Floating dots inside a status card can move up and to the right.
 

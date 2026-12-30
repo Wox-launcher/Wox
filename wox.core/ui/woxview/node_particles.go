@@ -120,6 +120,9 @@ func buildParticles(b *builder, n *Node, id string) widget.Widget {
 	if density != 0 && ink.color.A != 0 {
 		atlas = ink.texture(&b.view.images)
 	}
+	// Retained layouts refresh the clock in place. Read it at paint time so
+	// the field moves without rebuilding its siblings or freezing the first pose.
+	var clock *frameSample
 	build := func(elapsed time.Duration) widget.Widget {
 		return style.wrapOuter(b.theme(), widget.LayoutBuilder{Build: func(size ui.Size) widget.Widget {
 			width, height := style.Width, style.Height
@@ -135,7 +138,11 @@ func buildParticles(b *builder, n *Node, id string) widget.Widget {
 				}
 				list.PushClipRect(r)
 				defer list.PopClipRect()
-				p.each(r, elapsed, density, limit, ink, ui.Point{}, func(x, y float32, variant int) {
+				at := elapsed
+				if clock != nil {
+					at = clock.sample(0, 0, true, p.Paused, 0)
+				}
+				p.each(r, at, density, limit, ink, ui.Point{}, func(x, y float32, variant int) {
 					if atlas == nil {
 						ink.fallback(list, x, y, variant)
 						return
@@ -150,6 +157,10 @@ func buildParticles(b *builder, n *Node, id string) widget.Widget {
 		return build(0)
 	}
 	if b.sampling != nil {
+		if b.sampling.layout != nil {
+			clock = b.sampling
+			return build(0)
+		}
 		return build(b.sampling.sample(0, 0, true, p.Paused, 0))
 	}
 	return widget.TimelineAnimation{Key: widget.Key(fmt.Sprintf("%p/%s/particles", b.view, id)), Paused: p.Paused, Builder: build}

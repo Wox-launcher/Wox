@@ -249,3 +249,60 @@ func TestWindowsFullAnimationOutsideMaterial(t *testing.T) {
 		h.remember(d, scale, "")
 	}
 }
+
+// Verify that top accessories using TrackDrawingDamage (whose command counts can
+// vary frame-to-frame, such as procedural holiday effects) still narrow single
+// edits, split two distant ends, and satisfy nonblocking present eligibility.
+func TestWindowsAccessoryTrackDrawingDamagePair(t *testing.T) {
+	const width, height = 600, 120
+	first, _ := windowsTransformTarget(t, width, height)
+	second, _ := windowsTransformTarget(t, width, height)
+	_, reference := windowsTransformTarget(t, width, height)
+	var history drawingHistory
+	var buffers bufferDamageHistory
+	scale := float32(2)
+	size := Size{Width: width / scale, Height: height / scale}
+	win := &platformWindow{accessoryParent: &platformWindow{}}
+	win.focus.visible = true
+
+	for i, offset := range []float32{2, 6, 10, 14, 8} {
+		previous := buffers
+		buffers.accumulate(Rect{}, !previous.valid)
+		d := &DisplayList{compositorSize: size}
+		d.TrackDrawingDamage()
+		d.Clear(Color{B: 60, A: 40})
+		// Stationary center band plus two distant moving sprites; alternate an extra
+		// transient sprite on the left end so command count changes across frames.
+		d.FillRect(Rect{X: size.Width/2 - 12, Width: 24, Height: size.Height}, Color{G: 180, A: 160})
+		d.FillRoundedRect(Rect{X: offset, Y: 4, Width: 24, Height: size.Height - 8}, 4, Color{R: 220, A: 200})
+		if i%2 == 1 {
+			d.FillRoundedRect(Rect{X: offset + 4, Y: 12, Width: 10, Height: 10}, 2, Color{R: 255, G: 220, A: 220})
+		}
+		d.FillRoundedRect(Rect{X: size.Width - 28 - offset, Y: 4, Width: 24, Height: size.Height - 8}, 4, Color{B: 220, A: 200})
+
+		want := reference(d, scale)
+		var right Rect
+		if previous.valid && buffers.valid {
+			right = resolveWindowsAnimationDamage(d, &history, previous, &buffers, scale, true)
+		}
+		win.damageHistory = buffers
+		if (d.NativeDamage().Width > 0 && right.Width > 0) != (i >= 2) {
+			t.Fatalf("frame %d: unexpected split damage left=%+v right=%+v", i, d.NativeDamage(), right)
+		}
+		if i >= 2 && !win.canDeferAccessoryPresent(d) {
+			t.Fatalf("frame %d: expected split TrackDrawingDamage frame to allow nonblocking present", i)
+		}
+		target := first
+		if i%2 != 0 {
+			target = second
+		}
+		if err := target.renderFrame(d, scale, false, right); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readWindowsOffscreenPixels(target, width, height)
+		if err != nil || !bytes.Equal(got, want.Pix) {
+			t.Fatalf("frame %d: retained split TrackDrawingDamage differs from full repaint, err=%v", i, err)
+		}
+		history.remember(d, scale, "")
+	}
+}

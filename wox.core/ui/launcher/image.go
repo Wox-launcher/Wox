@@ -689,8 +689,7 @@ func (a *App) trimIdleImageCache() {
 	if !a.visible && !a.decoration.active && a.decoration.scene != nil {
 		// The launcher edge also owns references to the accessory's textures.
 		// The next show paints a full frame, so no hidden invalidation is needed.
-		a.decoration.prepareGeneration++
-		a.decoration.preparing = false
+		a.decoration.preparation = nil
 		a.decoration.edge = decoration.LauncherEdge{}
 		a.decoration.scene.ReleaseImages()
 		a.decoration.clearImageCache()

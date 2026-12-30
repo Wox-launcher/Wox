@@ -3,11 +3,87 @@ package launcher
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"wox/plugin"
 	woxui "wox/ui/runtime"
 	"wox/util/screen"
 )
+
+// Partial batches keep updating selection and rows. Only their native geometry
+// is coalesced, and a final response may overtake an already queued callback.
+func TestAnimatedAccessoryResultBatches(t *testing.T) {
+	a := newQuerySelectionTestApp(t)
+	a.visible = true
+	a.decoration.nativeAccessory = true
+	a.motion = &themeMotion{}
+	a.motion.accessory.timer = time.NewTimer(time.Hour)
+	defer a.motion.accessory.stop()
+	defer a.cancelResultResize()
+	queue := make(chan func(), 4)
+	a.uiPost = func(f func()) error { queue <- f; return nil }
+	// Both preview reconciliation and sizing use the UI dispatcher. Count
+	// only the bounds calls made by a deferred callback, outside applyResults.
+	var deferredResizes []int
+	var applying bool
+	a.uiCall = func(func()) error {
+		if !applying {
+			deferredResizes = append(deferredResizes, len(a.resultList.results))
+		}
+		return nil
+	}
+	id := a.querySession.query.QueryID
+	apply := func(n int, final bool) {
+		t.Helper()
+		rows := make([]queryResult, n)
+		for i := range rows {
+			rows[i].ID = fmt.Sprint(i)
+		}
+		applying = true
+		a.applyResults(id, rows, nil, nil, nil, 0, final)
+		applying = false
+		if len(a.resultList.results) != n {
+			t.Fatalf("expected %d rows before the next frame", n)
+		}
+	}
+	next := func() func() {
+		t.Helper()
+		select {
+		case f := <-queue:
+			return f
+		case <-time.After(time.Second):
+			t.Fatal("no resize scheduled")
+			return nil
+		}
+	}
+	apply(1, false)
+	first := a.resultResizeTimer
+	apply(4, false)
+	if first == nil || first != a.resultResizeTimer {
+		t.Fatal("partial batches did not share a deadline")
+	}
+	next()()
+	if len(deferredResizes) != 1 || deferredResizes[0] != 4 || a.resultResizeTimer != nil {
+		t.Fatal("expected a single resize for the latest rows")
+	}
+	apply(3, false)
+	stale := next()
+	apply(5, true)
+	if a.resultResizeTimer != nil {
+		t.Fatal("final results waited for an intermediate resize")
+	}
+	stale()
+	apply(2, false)
+	stale = next()
+	a.querySession.query = newInputQuery("next")
+	stale()
+	a.motion.accessory.stop()
+	id = a.querySession.query.QueryID
+	apply(1, false)
+	if len(deferredResizes) != 1 || a.resultResizeTimer != nil {
+		t.Fatal("stale callback resized the window or a static scene deferred results")
+	}
+}
 
 // TestCaptureLauncherOriginKeepsMonitor checks native monitor selection after moving between displays.
 func TestCaptureLauncherOriginKeepsMonitor(t *testing.T) {

@@ -249,11 +249,20 @@ func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
 
 type holidayFrameRecorder struct {
 	decoration.Scene
-	frame    decoration.Frame
-	released bool
+	frame      decoration.Frame
+	released   bool
+	skipAssets bool
 }
 
 func (r *holidayFrameRecorder) ReleaseImages() { r.released = true }
+
+// Simulate a worker returning without usable assets.
+func (r *holidayFrameRecorder) Prepare(req decoration.PrepareRequest) func() {
+	if r.skipAssets {
+		return nil
+	}
+	return r.Scene.Prepare(req)
+}
 
 // A resumed launcher must not lose the edge texture to a stale trim callback.
 func TestHolidayDecorationIdleImageTrim(t *testing.T) {
@@ -278,6 +287,86 @@ func TestHolidayDecorationIdleImageTrim(t *testing.T) {
 func (r *holidayFrameRecorder) Update(frame decoration.Frame) decoration.LauncherEdge {
 	r.frame = frame
 	return decoration.LauncherEdge{}
+}
+
+// Hold the UI commit past native exposure so the test does not depend on
+// how fast a particular machine builds the atlases.
+func TestHolidayDecorationLatePreparation(t *testing.T) {
+	for _, outcome := range []string{"ready", "no assets", "display change", "close"} {
+		t.Run(outcome, func(t *testing.T) {
+			queue := make(chan func(), 2)
+			app := bindTestApp(&App{isPrimary: true, visible: true, uiPost: func(f func()) error {
+				queue <- f
+				return nil
+			}})
+			plan := app.resolveHolidayPlan(calendar.ByID("winter_snow"))
+			s := &app.decoration
+			recorder := &holidayFrameRecorder{Scene: s.scene, skipAssets: outcome == "no assets"}
+			s.scene = recorder
+			s.motion = plan.mount(true, true, func(ui.Rect) {})
+			defer s.motion.stop()
+			invalidations := 0
+			s.motion.accessory.invalidate = func(ui.Rect) { invalidations++ }
+			s.window, s.active, s.opening = &ui.ManagedWindow{}, true, true
+			s.density, s.radius = 1, ui.DefaultWindowCornerRadius
+			frame := ui.FrameInfo{Size: ui.Size{Width: 480, Height: 90}, Scale: 2.5}
+			app.prepareHolidayDecorationForFrame(ui.Size{Width: 480, Height: 200}, frame.Scale, 1, &uiPalette{})
+			job := s.preparation
+			receive := func() func() {
+				t.Helper()
+				select {
+				case f := <-queue:
+					return f
+				case <-time.After(5 * time.Second):
+					t.Fatal("missing UI callback")
+					return nil
+				}
+			}
+			commit := receive()
+			draw := func() { s.draw(&ui.DisplayList{}, frame) }
+			draw()
+			draw()
+			if !job.needsPaint || !s.lastFrame.IsZero() || !s.opening || !recorder.frame.Now.IsZero() {
+				t.Fatal("exposure consumed the opening before preparation finished")
+			}
+			switch outcome {
+			case "ready":
+				commit()
+				if invalidations != 1 || recorder.NeedsPrepare(job.request) {
+					t.Fatal("late assets did not wake the still accessory")
+				}
+			case "no assets":
+				commit()
+				if invalidations != 1 || !recorder.NeedsPrepare(job.request) {
+					t.Fatal("missing assets must trigger a synchronous fallback paint")
+				}
+			case "display change":
+				frame.Scale = 1.5
+				draw()
+				commit()
+				if invalidations != 0 || !recorder.NeedsPrepare(job.request) || recorder.frame.Scale != frame.Scale {
+					t.Fatal("stale scale delayed or replaced the new frame")
+				}
+			case "close":
+				s.window = nil
+				s.close()
+				commit()
+				if invalidations != 0 || !recorder.NeedsPrepare(job.request) {
+					t.Fatal("closed decoration accepted late assets")
+				}
+				return
+			}
+			if s.preparation != nil {
+				t.Fatal("finished job still attached")
+			}
+			if outcome != "display change" {
+				draw()
+			}
+			if !recorder.frame.JustOpened || recorder.frame.VisibleDelta != 0 || !recorder.frame.ReducedMotion {
+				t.Fatal("first visible pose lost its opening state")
+			}
+		})
+	}
 }
 
 // Repositioning the accessory can pause its clock, but only opening the launcher can arm a fall.
@@ -665,7 +754,7 @@ func TestHolidayDecorationBackgroundPrepare(t *testing.T) {
 	defer app.motion.stop()
 
 	app.prepareHolidayDecorationForFrame(ui.Size{Width: 480, Height: 200}, 2, 1, &uiPalette{})
-	if !app.decoration.preparing {
+	if app.decoration.preparation == nil {
 		t.Fatal("expected wake frame to start background holiday preparation")
 	}
 	select {
@@ -674,7 +763,7 @@ func TestHolidayDecorationBackgroundPrepare(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for background holiday preparation commit")
 	}
-	if app.decoration.preparing {
+	if app.decoration.preparation != nil {
 		t.Fatal("expected preparing flag to clear after commit")
 	}
 	prep := app.decoration.scene

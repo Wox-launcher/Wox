@@ -1012,9 +1012,7 @@ class PluginAPI(PublicAPI):
         response = await self.invoke_method(ctx, "GetHttpRequestStatus", {"option": json.dumps(option.to_dict())})
         return GetHttpRequestStatusResult.from_dict(response if isinstance(response, dict) else {})
 
-    async def get_clipboard_revision(
-        self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None
-    ) -> GetClipboardRevisionResult:
+    async def get_clipboard_revision(self, ctx: Context, option: Optional[GetClipboardRevisionOption] = None) -> GetClipboardRevisionResult:
         payload = option.to_dict() if option is not None else {}
         response = await self.invoke_method(ctx, "GetClipboardRevision", {"option": json.dumps(payload)})
         return GetClipboardRevisionResult.from_dict(response if isinstance(response, dict) else {})
@@ -1047,9 +1045,7 @@ class PluginAPI(PublicAPI):
         response = await self.invoke_method(ctx, "StopSpeech", {"option": json.dumps(payload)})
         return StopSpeechResult.from_dict(response if isinstance(response, dict) else {})
 
-    async def list_speech_voices(
-        self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None
-    ) -> ListSpeechVoicesResult:
+    async def list_speech_voices(self, ctx: Context, option: Optional[ListSpeechVoicesOption] = None) -> ListSpeechVoicesResult:
         payload = option.to_dict() if option is not None else {}
         response = await self.invoke_method(ctx, "ListSpeechVoices", {"option": json.dumps(payload)})
         return ListSpeechVoicesResult.from_dict(response if isinstance(response, dict) else {})

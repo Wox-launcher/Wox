@@ -58,15 +58,21 @@ type holidayDecorationWindow struct {
 	definition               *decoration.Definition
 	scene                    decoration.Scene
 
-	plan              *themeMotionPlan
-	edge              decoration.LauncherEdge
-	invalidateEdge    func(ui.Rect) error
-	isQueryActive     func() bool
-	isDarkTheme       func() bool
-	translate         func(string) string
-	measureText       func(string, ui.TextStyle) (ui.TextMetrics, error)
-	prepareGeneration uint64
-	preparing         bool
+	plan           *themeMotionPlan
+	edge           decoration.LauncherEdge
+	invalidateEdge func(ui.Rect) error
+	isQueryActive  func() bool
+	isDarkTheme    func() bool
+	translate      func(string) string
+	measureText    func(string, ui.TextStyle) (ui.TextMetrics, error)
+	preparation    *holidayPreparation
+}
+
+// Only the UI thread reads these fields. The worker returns the job pointer
+// to distinguish successive preparations with identical viewport inputs.
+type holidayPreparation struct {
+	request    decoration.PrepareRequest
+	needsPaint bool
 }
 
 // Hidden windows retain the same seasonal clock but never pre-mount a new scene.
@@ -115,11 +121,10 @@ func (a *App) resolveHolidayPlan(def *decoration.Definition) *themeMotionPlan {
 	return s.plan
 }
 
-// Prepare generated atlases on the undecorated wake frame. The first real
-// sample supersedes any unfinished work, including after a monitor change.
+// Prepare generated atlases on the undecorated wake frame.
 func (a *App) prepareHolidayDecorationForFrame(size ui.Size, scale, density float32, palette *uiPalette) {
 	s := &a.decoration
-	if s.preparing || s.scene == nil || a.isDestroyed() {
+	if s.scene == nil || a.isDestroyed() {
 		return
 	}
 	prep := s.scene
@@ -131,27 +136,42 @@ func (a *App) prepareHolidayDecorationForFrame(size ui.Size, scale, density floa
 		CornerRadius: radius,
 		DarkTheme:    palette != nil && palette.isDark(),
 	}
+	if s.preparation != nil {
+		if s.preparation.request == req {
+			return
+		}
+		s.preparation = nil
+	}
 	if !prep.NeedsPrepare(req) {
 		return
 	}
-	s.prepareGeneration++
-	generation := s.prepareGeneration
-	s.preparing = true
 	post := a.uiPost
 	if post == nil {
 		post = ui.Post
 	}
-	util.Go(a.lifecycleCtx, "prepare holiday decoration assets", func() {
-		commit := prep.Prepare(req)
+	job := &holidayPreparation{request: req}
+	s.preparation = job
+	finish := func(commit func()) {
 		_ = post(func() {
-			if a.isDestroyed() || a.decoration.prepareGeneration != generation || a.decoration.scene != prep {
+			if a.isDestroyed() || s.preparation != job {
 				return
 			}
-			a.decoration.preparing = false
+			s.preparation = nil
 			if commit != nil {
 				commit()
 			}
+			// A reduced-motion scene has no timer to retry a deferred paint.
+			if job.needsPaint && s.active && s.motion != nil && s.motion.accessory.invalidate != nil {
+				s.motion.accessory.invalidate(ui.Rect{})
+			}
 		})
+	}
+	util.Go(a.lifecycleCtx, "prepare holiday decoration assets", func() {
+		finish(prep.Prepare(req))
+	}, func() {
+		// Fall back to normal drawing on failure, never race a slow worker
+		// by starting a second copy of the same rasterization on a timer.
+		finish(nil)
 	})
 }
 
@@ -391,9 +411,8 @@ func (a *App) placeHolidayDecoration() error {
 			Title: "Wox Holiday Decorations", Size: ui.Size{Width: owner.Width, Height: height},
 			Transparent: true, Nonactivating: true, Topmost: true, OnFrame: s.draw, OnPointer: onPointer,
 			OnClosed: func() {
-				prepareGen := s.prepareGeneration + 1
 				s.setLauncherEdge(decoration.LauncherEdge{})
-				*s = holidayDecorationWindow{prepareGeneration: prepareGen}
+				*s = holidayDecorationWindow{}
 			},
 		})
 		if err != nil {
@@ -552,8 +571,7 @@ func (s *holidayDecorationWindow) close() {
 		s.motion = nil
 	}
 
-	s.prepareGeneration++
-	s.preparing = false
+	s.preparation = nil
 	s.started = time.Time{}
 	if s.outer != nil {
 		s.outer.close()
@@ -594,9 +612,17 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 		return
 	}
 	list.RasterScale = frame.Scale
-	if s.preparing {
-		s.prepareGeneration++
-		s.preparing = false
+	dark := s.isDarkTheme != nil && s.isDarkTheme()
+	if job := s.preparation; job != nil {
+		req := decoration.PrepareRequest{Width: frame.Size.Width, Scale: frame.Scale, Density: s.density, CornerRadius: s.radius, DarkTheme: dark}
+		if job.request == req {
+			// Preserve JustOpened and the first visible delta until the
+			// prepared artwork can actually be sampled.
+			job.needsPaint = true
+			return
+		}
+		// The accessory may open on a different display from its owner.
+		s.preparation = nil
 	}
 	now := m.now()
 	var elapsed, delta time.Duration
@@ -616,7 +642,7 @@ func (s *holidayDecorationWindow) draw(list *ui.DisplayList, frame ui.FrameInfo)
 		VisibleDelta:   delta,
 		JustOpened:     s.opening,
 		QueryActive:    s.isQueryActive != nil && s.isQueryActive(),
-		DarkTheme:      s.isDarkTheme != nil && s.isDarkTheme(),
+		DarkTheme:      dark,
 		ReducedMotion:  m.reduced,
 		Translate:      s.translate,
 		MeasureText:    s.measureText,

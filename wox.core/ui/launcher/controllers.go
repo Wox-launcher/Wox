@@ -61,6 +61,7 @@ func (a *App) disposeControllers() {
 	}
 	a.stopIdleImageTrim()
 	a.stopDecorationTimer()
+	a.cancelResultResize()
 	a.pendingMotion.Store(nil)
 	a.motion.stop()
 	a.motionPlan.releaseWarmPainter()

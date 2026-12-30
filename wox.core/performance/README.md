@@ -13,6 +13,7 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-30 | [Holiday decoration startup and playback on Windows](2026-12-30-windows-holiday-decorations.md) | During repeated edits, train presentation gaps over 25 ms fell from 40 to 7 across two runs. One 115 ms outlier remains. Reusing pending assets cut Lunar New Year UI work from 67.47 to 0.59 ms in a simulated wake. Christmas allocation fell 95%. |
 | 2026-12-30 | [Animated theme memory after integration](2026-12-30-theme-memory-replay.md) | On MBP-M3Max-01, Koi and Inkstone mixed-query memory moved from 90.64 to 89.68 MiB. Hidden memory rose 1.22 MiB and settled memory after 16 settings cycles rose 2.84 MiB. All 64 helpers exited. |
 | 2026-12-30 | [Quick Look memory after closing file previews](2026-12-30-quick-look-memory.md) | Reopening one binary plist 20 to 60 times increased hidden footprint from 34.72 to 48.99 MiB. BMP stayed near 21 MiB. Clearing the preview item before closing did not stop native text layout growth. |
 | 2026-12-30 | [Windows idle animation CPU](2026-12-30-windows-idle-animation.md) | On WIN-155H-01, Koi's top accessory drew both ends in one present. Estimated repaint area fell 47.5% and full redraws fell from 60.63 to 1.45/s. Memory was similar. CPU gains varied and native P95 rose 0.09 ms. No expansion waits ran at idle. |

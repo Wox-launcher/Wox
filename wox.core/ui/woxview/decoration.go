@@ -19,7 +19,7 @@ type Decoration struct {
 	tree     *Tree
 	held     bool
 	playhead time.Duration
-	// Sprite frames and particle fields still need a fresh widget tree.
+	// Some sprite sources and transforms still need a fresh widget tree.
 	dynamicContent  bool
 	samplesBackdrop bool
 	tile            bool
@@ -90,7 +90,6 @@ func compileDecoration(tree *Tree) (*Decoration, error) {
 			props.packFills()
 			d.drawings = append(d.drawings, n)
 		case *ParticlesProps:
-			d.dynamicContent = d.dynamicContent || props.fieldSource == nil
 			unsupported = true
 		case *SpriteProps:
 			if n.Key != "" && len(props.Clips) != 0 {

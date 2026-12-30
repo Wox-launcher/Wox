@@ -12,6 +12,84 @@ import (
 	"wox/ui/widget"
 )
 
+// Compare retained fields with the stateless path used by mixed sprite
+// scenes. The host may replace a routed clock without replacing the layout.
+func TestRetainedParticleClocks(t *testing.T) {
+	for _, shape := range []ParticleShape{ParticlePoint, ParticleLine} {
+		t.Run(string(shape), func(t *testing.T) {
+			field := &ParticlesProps{
+				Shape: shape, Seed: 9, Density: new(8.0), Thickness: new(3.0),
+				Velocity: ParticleVelocity{X: -18, Y: 42}, Color: Color{Value: "#548be0"},
+			}
+			doc, err := NewDecoration(&Node{Type: NodeStack, Children: []*Node{{Key: "field", Type: NodeParticles, Props: field}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reference := *doc
+			reference.dynamicContent = true
+			p := NewDecorationPainter(nil, nil)
+			defer p.Close()
+			const interval = time.Second / 60
+			paint := func(d *Decoration, at time.Duration, scale float32) []byte {
+				t.Helper()
+				var list ui.DisplayList
+				clock := &SubtreeClock{Elapsed: at}
+				next := p.PaintWithAnimations(d, BuildProps{DisplayScale: scale}, &list, ui.Rect{Width: 160, Height: 90}, time.Hour, interval, 1, map[string]NodeAnimation{"field": {Clock: clock}})
+				if next != 0 || clock.Next != interval || list.ImageDrawCount() == 0 {
+					t.Fatalf("scene deadline %v, field deadline %v, draws %d", next, clock.Next, list.ImageDrawCount())
+				}
+				r, err := ui.NewSoftwareRenderer(160, 90)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.Render(&list); err != nil {
+					t.Fatal(err)
+				}
+				return r.RGBA().Pix
+			}
+			first := paint(doc, 0, 1.5)
+			layout := p.layouts[doc]
+			second := paint(doc, time.Second, 1.5)
+			if layout == nil || p.layouts[doc] != layout || bytes.Equal(first, second) {
+				t.Fatal("moving particles must reuse layout and advance with the routed clock")
+			}
+			if !bytes.Equal(second, paint(&reference, time.Second, 1.5)) {
+				t.Fatal("retained field differs from stateless paint")
+			}
+			if !bytes.Equal(paint(doc, time.Second, 2.5), paint(&reference, time.Second, 2.5)) || p.layouts[doc] == layout {
+				t.Fatal("display transition did not refresh the particle atlas")
+			}
+		})
+	}
+}
+
+// Reduced motion, stationary fields and held playheads must stay asleep.
+func TestRetainedParticleStillFrames(t *testing.T) {
+	p := NewDecorationPainter(nil, nil)
+	defer p.Close()
+	for _, props := range []*ParticlesProps{
+		{Velocity: ParticleVelocity{Y: 30}, Paused: true},
+		{},
+		{Velocity: ParticleVelocity{Y: 30}},
+	} {
+		props.Color = Color{Value: "#ffaa33"}
+		doc, err := NewDecoration(&Node{Type: NodeParticles, Props: props})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !props.Paused && props.Velocity.Y != 0 {
+			doc.Seek(time.Second)
+		}
+		for _, at := range []time.Duration{0, 2 * time.Second} {
+			var list ui.DisplayList
+			wait := p.Paint(doc, BuildProps{DisplayScale: 2}, &list, ui.Rect{Width: 400, Height: 200}, at, time.Second/60, 1)
+			if wait != 0 || list.ImageDrawCount() == 0 {
+				t.Fatalf("still field has wait %v and %d draws", wait, list.ImageDrawCount())
+			}
+		}
+	}
+}
+
 // Reuse frozen placements only while their sampling inputs are identical.
 // Advancing the field must leave an older, queued slice untouched.
 func TestParticlePoseReuse(t *testing.T) {
