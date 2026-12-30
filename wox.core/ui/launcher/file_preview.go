@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"wox/ui/launcher/internal/pdfpreview"
 	previewview "wox/ui/launcher/view/preview"
@@ -46,6 +44,7 @@ const (
 	filePreviewLarge    filePreviewKind = "large"
 	filePreviewTooLarge filePreviewKind = "too_large"
 	filePreviewFolder   filePreviewKind = "folder"
+	filePreviewArchive  filePreviewKind = "archive"
 	filePreviewSeparate filePreviewKind = "separate"
 	filePreviewOpenOnly filePreviewKind = "open_only"
 )
@@ -69,6 +68,7 @@ type filePreviewContent struct {
 	Limited            bool
 	DisplayLines       int
 	Folder             folderPreviewContent
+	Archive            archivePreviewContent
 }
 
 // filePreviewFor returns cached file content without starting I/O from the frame builder.
@@ -238,8 +238,8 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 		if a.isDestroyed() {
 			return
 		}
-		// A slow directory must not evict the folder selected while it was loading.
-		if content.Kind == filePreviewFolder && !a.isSelected(path) {
+		// A slow directory or archive must not evict the item selected while it was loading.
+		if (content.Kind == filePreviewFolder || content.Kind == filePreviewArchive) && !a.isSelected(path) {
 			delete(a.fileRequests, path)
 			return
 		}
@@ -253,10 +253,10 @@ func (a *filePreviewController) loadFilePreview(path, extension string, forceLoa
 				a.filePreviewManualPaths = map[string]bool{}
 			}
 		}
-		// Directory listings are unbounded. Retain only the last directory alongside the small file previews.
-		if content.Kind == filePreviewFolder {
+		// Directory and archive listings can hold hundreds of rows. Retain only the latest of each alongside small file previews.
+		if content.Kind == filePreviewFolder || content.Kind == filePreviewArchive {
 			for key, previous := range a.filePreviews {
-				if previous.Kind == filePreviewFolder && key != path {
+				if previous.Kind == content.Kind && key != path {
 					delete(a.filePreviews, key)
 					delete(a.fileRequests, key)
 				}
@@ -331,6 +331,9 @@ func resolveFilePreview(ctx context.Context, path, extension string, forceLoad b
 		base.Kind, base.MediaKind = filePreviewMedia, fileAudio
 		return base
 	}
+	if archiveFormat := detectArchiveFormat(path); archiveFormat != archiveFormatNone {
+		return inspectArchivePreview(ctx, path, info, archiveFormat)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		base.Kind = filePreviewError
@@ -347,21 +350,17 @@ func resolveFilePreview(ctx context.Context, path, extension string, forceLoad b
 	truncated := len(data) > maxFilePreviewDisplayBytes
 	if truncated {
 		data = data[:maxFilePreviewDisplayBytes]
-		// Drop only an incomplete final rune; malformed bytes elsewhere still fail validation.
-		start := len(data) - 1
-		for start > 0 && !utf8.RuneStart(data[start]) {
-			start--
-		}
-		if !utf8.FullRune(data[start:]) {
-			data = data[:start]
-		}
 	}
-	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+	decodedText, encoding, ok := decodeFilePreviewText(data, truncated)
+	if !ok {
 		return nativePreview()
+	}
+	if encoding != textEncodingUTF8 {
+		base.Tags = append(base.Tags, previewTag{Label: string(encoding)})
 	}
 	if extension == ".md" || extension == ".markdown" {
 		// Preserve Markdown syntax; visual wrapping belongs to its renderer.
-		lines := strings.SplitAfterN(string(data), "\n", maxFilePreviewDisplayLines+1)
+		lines := strings.SplitAfterN(decodedText, "\n", maxFilePreviewDisplayLines+1)
 		base.Kind = filePreviewMarkdown
 		base.Text = strings.Join(lines[:min(len(lines), maxFilePreviewDisplayLines)], "")
 		base.DisplayLines = min(len(lines), maxFilePreviewDisplayLines)
@@ -371,12 +370,12 @@ func resolveFilePreview(ctx context.Context, path, extension string, forceLoad b
 	if previewview.IsCodePreviewFile(filepath.Base(path)) {
 		// Keep source line numbers intact and tokenize once, off the UI thread.
 		base.Kind = filePreviewCode
-		base.Text, base.DisplayLines, base.Limited = boundFilePreviewCode(string(data))
+		base.Text, base.DisplayLines, base.Limited = boundFilePreviewCode(decodedText)
 		base.Limited = base.Limited || truncated
 		base.CodeTokens = previewview.TokenizeCode(filepath.Base(path), base.Text)
 		return base
 	}
-	text, lines, limited := boundFilePreviewText(string(data))
+	text, lines, limited := boundFilePreviewText(decodedText)
 	base.Kind = filePreviewText
 	base.Text = text
 	base.DisplayLines = lines
@@ -504,7 +503,7 @@ func filePreviewMetadata(path, typeLabel string, info os.FileInfo, tags []previe
 // isImagePreviewExtension identifies still images decoded by the launcher image pipeline.
 func isImagePreviewExtension(extension string) bool {
 	switch strings.ToLower(extension) {
-	case ".png", ".jpg", ".jpeg", ".gif", ".svg":
+	case ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".ico", ".tif", ".tiff":
 		return true
 	default:
 		return false
@@ -542,7 +541,7 @@ func isAudioPreviewExtension(extension string) bool {
 // See wox.core/performance/2026-12-30-quick-look-memory.md before widening this list.
 func inlineFilePreview(extension, handler string) bool {
 	if handler == "quicklook" {
-		return isOfficePreviewExtension(extension) || extension == ".bmp"
+		return isOfficePreviewExtension(extension)
 	}
 	// Windows lets another Shell handler take over a familiar extension.
 	// Only the matching Office CLSID qualifies for automatic preview.

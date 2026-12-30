@@ -428,6 +428,7 @@
   "ui_file_preview_delimited_preview": "미리 보기",
   "ui_file_preview_delimited_preview_first": "미리 보기(처음 {count}개)",
   "ui_file_preview_archive_read_failed": "압축 파일을 읽을 수 없습니다",
+  "ui_file_preview_archive_empty": "이 압축 파일이 비어 있습니다",
   "ui_file_preview_archive_inferred_file": "압축 해제된 파일",
   "ui_file_preview_zip_read_failed": "zip 압축 파일을 읽을 수 없습니다",
   "ui_file_preview_zip_summary": "파일 {files}개, 폴더 {folders}개",

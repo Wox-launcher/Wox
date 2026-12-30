@@ -421,6 +421,7 @@
   "ui_file_preview_delimited_preview": "Предпросмотр",
   "ui_file_preview_delimited_preview_first": "Предпросмотр (первые {count})",
   "ui_file_preview_archive_read_failed": "Не удалось прочитать архив",
+  "ui_file_preview_archive_empty": "Этот архив пуст",
   "ui_file_preview_archive_inferred_file": "Распакованный файл",
   "ui_file_preview_zip_read_failed": "Не удалось прочитать ZIP-архив",
   "ui_file_preview_zip_summary": "{files} файлов, {folders} папок",

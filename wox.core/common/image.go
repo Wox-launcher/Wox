@@ -30,6 +30,9 @@ import (
 	"wox/util/timetracking"
 
 	"github.com/disintegration/imaging"
+	_ "golang.org/x/image/bmp"
+	_ "golang.org/x/image/tiff"
+	_ "golang.org/x/image/webp"
 )
 
 type WoxImageType = string

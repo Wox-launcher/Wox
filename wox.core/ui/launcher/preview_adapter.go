@@ -160,6 +160,8 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 			return a.previews.buildLargeFilePreview(file, palette, width, height, imageScale)
 		case filePreviewFolder:
 			return a.previews.buildFolderPreview(scrollKey, file, palette, width, height, imageScale)
+		case filePreviewArchive:
+			return a.previews.buildArchivePreview(scrollKey, file, palette, width, height, imageScale)
 		default:
 			// File contents are structured reader data, so keep them top-left aligned instead of using the centered quote treatment for standalone text previews.
 			return content(a.previews.filePreviewDisplayText(file), previewColorWithOpacity(palette.previewText, 0.86))
@@ -582,6 +584,44 @@ func (a *previewController) buildFolderPreview(scrollKey string, file filePrevie
 	return previewview.PreviewList(props)
 }
 
+// buildArchivePreview reuses PreviewList with catalog icons so virtual archive
+// paths never trigger OS fileicon extraction against non-existent disk paths.
+func (a *previewController) buildArchivePreview(scrollKey string, file filePreviewContent, palette uiPalette, width, height, imageScale float32) woxwidget.Widget {
+	props, size := a.listPreviewProps(scrollKey+"\x00"+file.Path, palette, width, height, imageScale)
+	props.Empty = a.language.translate("i18n:ui_file_preview_archive_empty")
+	props.EmptyIcon = icons.SymbolArchive
+	entries := file.Archive.Entries
+	props.Count = len(entries)
+	folderIcon := fromCoreImage(icons.Get(icons.ResultFolder))
+	fileIcon := fromCoreImage(icons.Get(icons.ResultFile))
+	props.ItemAt = func(index int) previewview.PreviewListItem {
+		entry := entries[index]
+		row := previewview.PreviewListItem{Title: entry.Path, FilePath: entry.Path}
+		if entry.HasSize {
+			row.Tail = formatFileSize(entry.Size)
+		}
+		if entry.IsDir {
+			row.Icon = a.listPreviewIcon(folderIcon, size)
+		} else {
+			row.Icon = a.listPreviewIcon(fileIcon, size)
+		}
+		return row
+	}
+	return previewview.PreviewList(props)
+}
+
+// archivePreviewTags reports exact folder/file counts when the full index was
+// read, or a bounded item count when a streaming scan stopped early.
+func (a *previewController) archivePreviewTags(archive archivePreviewContent) []previewTag {
+	if archive.PartialScan {
+		return []previewTag{{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_items_count_limited"), "{count}", strconv.Itoa(archive.FolderCount+archive.FileCount))}}
+	}
+	return []previewTag{
+		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_folders_count"), "{count}", strconv.Itoa(archive.FolderCount))},
+		{Label: strings.ReplaceAll(a.language.translate("i18n:ui_file_preview_folder_files_count"), "{count}", strconv.Itoa(archive.FileCount))},
+	}
+}
+
 // folderPreviewTags counts only children shown by the current visibility policy.
 func (a *previewController) folderPreviewTags(folder folderPreviewContent) []previewTag {
 	return []previewTag{
@@ -614,6 +654,9 @@ func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 			return nil
 		case filePreviewFolder:
 			tags = a.folderPreviewTags(file.Folder)
+		case filePreviewArchive:
+			tags = append([]previewTag(nil), file.Tags...)
+			tags = append(tags, a.archivePreviewTags(file.Archive)...)
 		default:
 			tags = append([]previewTag(nil), file.Tags...)
 		}

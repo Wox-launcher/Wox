@@ -429,6 +429,7 @@
   "ui_file_preview_delimited_preview": "Prévia",
   "ui_file_preview_delimited_preview_first": "Prévia (primeiras {count})",
   "ui_file_preview_archive_read_failed": "Não foi possível ler o arquivo compactado",
+  "ui_file_preview_archive_empty": "Este arquivo compactado está vazio",
   "ui_file_preview_archive_inferred_file": "Arquivo descompactado",
   "ui_file_preview_zip_read_failed": "Não foi possível ler o arquivo ZIP",
   "ui_file_preview_zip_summary": "{files} arquivos, {folders} pastas",

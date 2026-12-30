@@ -425,6 +425,7 @@
   "ui_file_preview_delimited_preview": "Preview",
   "ui_file_preview_delimited_preview_first": "Preview (first {count})",
   "ui_file_preview_archive_read_failed": "Unable to read archive",
+  "ui_file_preview_archive_empty": "This archive is empty",
   "ui_file_preview_archive_inferred_file": "Decompressed file",
   "ui_file_preview_zip_read_failed": "Unable to read zip archive",
   "ui_file_preview_zip_summary": "{files} files, {folders} folders",

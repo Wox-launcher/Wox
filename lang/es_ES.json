@@ -428,6 +428,7 @@
   "ui_file_preview_delimited_preview": "Vista previa",
   "ui_file_preview_delimited_preview_first": "Vista previa (primera {count})",
   "ui_file_preview_archive_read_failed": "No se puede leer el archivo",
+  "ui_file_preview_archive_empty": "Este archivo comprimido está vacío",
   "ui_file_preview_archive_inferred_file": "Archivo descomprimido",
   "ui_file_preview_zip_read_failed": "No se puede leer el archivo zip",
   "ui_file_preview_zip_summary": "{files} archivos, {folders} carpetas",

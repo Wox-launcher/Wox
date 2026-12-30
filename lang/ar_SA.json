@@ -455,6 +455,7 @@
   "ui_file_preview_delimited_preview": "المعاينة",
   "ui_file_preview_delimited_preview_first": "المعاينة (الأوائل: {count})",
   "ui_file_preview_archive_read_failed": "تعذّر قراءة الأرشيف",
+  "ui_file_preview_archive_empty": "هذا الأرشيف فارغ",
   "ui_file_preview_archive_inferred_file": "الملف بعد فك الضغط",
   "ui_file_preview_zip_read_failed": "تعذّر قراءة أرشيف Zip",
   "ui_file_preview_zip_summary": "الملفات: {files}، المجلدات: {folders}",

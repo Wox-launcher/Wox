@@ -17,6 +17,12 @@ import (
 	woxui "wox/ui/runtime"
 	"wox/ui/widget"
 	"wox/util/screen"
+
+	"golang.org/x/text/encoding/japanese"
+	"golang.org/x/text/encoding/korean"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
+	"golang.org/x/text/encoding/unicode"
 )
 
 func TestFilePreviewForUsesLoadingKindBeforeContentArrives(t *testing.T) {
@@ -741,7 +747,7 @@ func TestFilePreviewHandlerPolicy(t *testing.T) {
 		{".xlsx", "{00020827-0000-0000-C000-000000000046}", filePreviewNative},
 		{".pptx", "{65235197-874B-4A07-BDC5-E65EA825B718}", filePreviewNative},
 		{".docx", "{00020827-0000-0000-C000-000000000046}", filePreviewSeparate},
-		{".bmp", "quicklook", filePreviewNative},
+		{".docx", "quicklook", filePreviewNative},
 		{".plist", "quicklook", filePreviewSeparate},
 		{".other", "custom", filePreviewSeparate},
 		{".other", "", filePreviewOpenOnly},
@@ -883,4 +889,155 @@ func TestFilePreviewWindowCanRetry(t *testing.T) {
 	if retried.Kind != filePreviewSeparate || retried.Text != "" || retried.revision <= failed.revision {
 		t.Fatalf("stale failure after retry: %+v", retried)
 	}
+}
+
+func TestFilePreviewForAdditionalImageFormats(t *testing.T) {
+	for _, ext := range []string{".webp", ".WEBP", ".bmp", ".ico", ".tif", ".tiff"} {
+		t.Run(ext, func(t *testing.T) {
+			path := writeSizedPreviewFile(t, "sample"+ext, 128, 0x00)
+			app := bindTestApp(&App{})
+			app.filePreview.prepareFilePreview(path)
+			defer app.filePreview.cancelScheduledFilePreview()
+			content := app.filePreview.filePreviewFor(path)
+			wantType := strings.TrimPrefix(strings.ToUpper(ext), ".")
+			if content.Kind != filePreviewImage || content.Image.ImageData != path || content.TypeLabel != wantType {
+				t.Fatalf("%s preview = %+v, want image type %s", ext, content, wantType)
+			}
+			if app.filePreview.filePreviewTimer != nil || app.filePreview.fileRequests[path] {
+				t.Fatalf("%s scheduled a background text read", ext)
+			}
+		})
+	}
+}
+
+func TestFilePreviewTextEncodings(t *testing.T) {
+	encode := func(t *testing.T, raw string, transformFunc func(string) ([]byte, error)) []byte {
+		t.Helper()
+		out, err := transformFunc(raw)
+		if err != nil {
+			t.Fatalf("encode %q: %v", raw, err)
+		}
+		return out
+	}
+
+	t.Run("utf8 bom stripped before markdown", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "readme.md")
+		if err := os.WriteFile(path, append([]byte{0xEF, 0xBB, 0xBF}, []byte("# Title\nHello")...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		content := inspectPreviewFile(t.Context(), path, ".md", false)
+		if content.Kind != filePreviewMarkdown || content.Text != "# Title\nHello" || len(content.Tags) != 2 {
+			t.Fatalf("utf8 bom markdown = %+v", content)
+		}
+	})
+
+	t.Run("utf16 le and be with bom", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			endian unicode.Endianness
+			want   textPreviewEncoding
+		}{
+			{"le", unicode.LittleEndian, textEncodingUTF16LE},
+			{"be", unicode.BigEndian, textEncodingUTF16BE},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				payload := encode(t, "你好 Wox\r\n第二行", func(s string) ([]byte, error) {
+					return unicode.UTF16(tc.endian, unicode.UseBOM).NewEncoder().Bytes([]byte(s))
+				})
+				path := filepath.Join(t.TempDir(), "notes.txt")
+				if err := os.WriteFile(path, payload, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				content := inspectPreviewFile(t.Context(), path, ".txt", false)
+				if content.Kind != filePreviewText || content.Text != "你好 Wox\n第二行" {
+					t.Fatalf("utf16 %s = %+v", tc.name, content)
+				}
+				if len(content.Tags) != 3 || content.Tags[2].Label != string(tc.want) {
+					t.Fatalf("utf16 %s tags = %+v, want %s", tc.name, content.Tags, tc.want)
+				}
+			})
+		}
+
+		// Truncated UTF-16 LE at an odd byte or split surrogate pair still decodes cleanly.
+		full := encode(t, "Hi 😀!", func(s string) ([]byte, error) {
+			return unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().Bytes([]byte(s))
+		})
+		// BOM(2) + "Hi "(6) + high surrogate(2) + first byte of low surrogate(1)
+		text, enc, ok := decodeFilePreviewText(full[:11], true)
+		if !ok || enc != textEncodingUTF16LE || text != "Hi " {
+			t.Fatalf("truncated surrogate = (%q, %q, %v)", text, enc, ok)
+		}
+
+		// UTF-32 LE BOM must not be misread as UTF-16 LE.
+		if _, _, ok := decodeFilePreviewText([]byte{0xFF, 0xFE, 0x00, 0x00, 'A', 0, 0, 0}, false); ok {
+			t.Fatal("UTF-32 LE payload was misclassified as UTF-16 text")
+		}
+	})
+
+	t.Run("legacy cjk encodings", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			source string
+			enc    textPreviewEncoding
+			bytes  []byte
+		}{
+			{
+				name:   "gb18030",
+				source: "中文测试：GBK编码文本\n第二行",
+				enc:    textEncodingGB18030,
+				bytes:  encode(t, "中文测试：GBK编码文本\n第二行", func(s string) ([]byte, error) { return simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(s)) }),
+			},
+			{
+				name:   "big5",
+				source: "繁體中文測試內容",
+				enc:    textEncodingBig5,
+				bytes:  encode(t, "繁體中文測試內容", func(s string) ([]byte, error) { return traditionalchinese.Big5.NewEncoder().Bytes([]byte(s)) }),
+			},
+			{
+				name:   "shift_jis",
+				source: "日本語テスト文字列",
+				enc:    textEncodingShiftJIS,
+				bytes:  encode(t, "日本語テスト文字列", func(s string) ([]byte, error) { return japanese.ShiftJIS.NewEncoder().Bytes([]byte(s)) }),
+			},
+			{
+				name:   "euc_kr",
+				source: "한국어 텍스트 미리보기",
+				enc:    textEncodingEUCKR,
+				bytes:  encode(t, "한국어 텍스트 미리보기", func(s string) ([]byte, error) { return korean.EUCKR.NewEncoder().Bytes([]byte(s)) }),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				text, gotEnc, ok := decodeFilePreviewTextWithOrder(tc.bytes, false, legacyEncodingOrderForTag(tc.enc))
+				if !ok || gotEnc != tc.enc || text != tc.source {
+					t.Fatalf("%s decoded = (%q, %q, %v), want (%q, %q, true)", tc.name, text, gotEnc, ok, tc.source, tc.enc)
+				}
+				// Truncated mid-character tail still decodes cleanly.
+				truncatedText, truncatedEnc, truncatedOK := decodeFilePreviewTextWithOrder(tc.bytes[:len(tc.bytes)-1], true, legacyEncodingOrderForTag(tc.enc))
+				if !truncatedOK || truncatedEnc != tc.enc || !strings.HasPrefix(tc.source, truncatedText) || truncatedText == "" {
+					t.Fatalf("%s truncated = (%q, %q, %v)", tc.name, truncatedText, truncatedEnc, truncatedOK)
+				}
+			})
+		}
+
+		// End-to-end GBK file inspection adds the encoding tag.
+		gbkBytes := encode(t, "中文日志内容\r\n状态正常", func(s string) ([]byte, error) {
+			return simplifiedchinese.GB18030.NewEncoder().Bytes([]byte(s))
+		})
+		path := filepath.Join(t.TempDir(), "gbk.log")
+		if err := os.WriteFile(path, gbkBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		content := inspectPreviewFile(t.Context(), path, ".log", false)
+		if content.Kind != filePreviewText || content.Text != "中文日志内容\n状态正常" {
+			t.Fatalf("gbk file preview = %+v", content)
+		}
+		if len(content.Tags) != 3 || content.Tags[2].Label != string(textEncodingGB18030) {
+			t.Fatalf("gbk tags = %+v", content.Tags)
+		}
+
+		// Non-NUL binary payload with control bytes must still be rejected.
+		if _, _, ok := decodeFilePreviewText([]byte{0x81, 0x40, 0x07, 0x1B, 0x82, 0x50}, false); ok {
+			t.Fatal("control-character binary payload was misclassified as legacy text")
+		}
+	})
 }

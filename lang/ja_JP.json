@@ -428,6 +428,7 @@
   "ui_file_preview_delimited_preview": "プレビュー",
   "ui_file_preview_delimited_preview_first": "プレビュー (最初の {count} 件)",
   "ui_file_preview_archive_read_failed": "アーカイブを読み取れませんでした",
+  "ui_file_preview_archive_empty": "このアーカイブは空です",
   "ui_file_preview_archive_inferred_file": "解凍されたファイル",
   "ui_file_preview_zip_read_failed": "Zip アーカイブを読み取れませんでした",
   "ui_file_preview_zip_summary": "{files} 個のファイル、{folders} 個のフォルダー",

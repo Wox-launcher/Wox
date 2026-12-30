@@ -11,6 +11,9 @@ import (
 	"image/png"
 	"testing"
 	"time"
+
+	"golang.org/x/image/bmp"
+	"golang.org/x/image/tiff"
 )
 
 type failingImageReader struct{ err error }
@@ -475,5 +478,77 @@ func TestTransientImageReuse(t *testing.T) {
 	}
 	if &reused.NativePixels()[0] != &src.Pix[0] || &frame.NativePixels()[0] != &src.Pix[0] {
 		t.Fatal("reusing a frame copied its pixels")
+	}
+}
+
+func TestDecodeImageSupportsBMPAndTIFFAndWebPAndICO(t *testing.T) {
+	source := image.NewRGBA(image.Rect(0, 0, 16, 8))
+	want := color.RGBA{R: 32, G: 144, B: 224, A: 255}
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 16; x++ {
+			source.SetRGBA(x, y, want)
+		}
+	}
+
+	var bmpBuf bytes.Buffer
+	if err := bmp.Encode(&bmpBuf, source); err != nil {
+		t.Fatalf("encode bmp: %v", err)
+	}
+	var tiffBuf bytes.Buffer
+	if err := tiff.Encode(&tiffBuf, source, nil); err != nil {
+		t.Fatalf("encode tiff: %v", err)
+	}
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, source); err != nil {
+		t.Fatalf("encode png for ico: %v", err)
+	}
+	icoBytes := make([]byte, 22+pngBuf.Len())
+	binary.LittleEndian.PutUint16(icoBytes[2:4], 1)
+	binary.LittleEndian.PutUint16(icoBytes[4:6], 1)
+	icoBytes[6], icoBytes[7] = 16, 8
+	binary.LittleEndian.PutUint16(icoBytes[12:14], 32)
+	binary.LittleEndian.PutUint32(icoBytes[14:18], uint32(pngBuf.Len()))
+	binary.LittleEndian.PutUint32(icoBytes[18:22], 22)
+	copy(icoBytes[22:], pngBuf.Bytes())
+
+	// Minimal valid 1x1 lossless WebP (VP8L) fixture.
+	webpBytes := []byte{
+		'R', 'I', 'F', 'F', 0x1A, 0x00, 0x00, 0x00,
+		'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
+		0x0D, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00,
+		0x00, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE,
+		0x07, 0x00,
+	}
+
+	for _, tc := range []struct {
+		name         string
+		payload      []byte
+		wantW, wantH int
+		checkColor   bool
+	}{
+		{name: "bmp", payload: bmpBuf.Bytes(), wantW: 16, wantH: 8, checkColor: true},
+		{name: "tiff", payload: tiffBuf.Bytes(), wantW: 16, wantH: 8, checkColor: true},
+		{name: "ico", payload: icoBytes, wantW: 16, wantH: 8, checkColor: true},
+		{name: "webp", payload: webpBytes, wantW: 1, wantH: 1, checkColor: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			decoded, err := DecodeImage(bytes.NewReader(tc.payload))
+			if err != nil {
+				t.Fatalf("DecodeImage(%s): %v", tc.name, err)
+			}
+			if decoded.Width != tc.wantW || decoded.Height != tc.wantH {
+				t.Fatalf("%s size = %dx%d, want %dx%d", tc.name, decoded.Width, decoded.Height, tc.wantW, tc.wantH)
+			}
+			if tc.checkColor && decoded.RGBAAt(0, 0) != want {
+				t.Fatalf("%s pixel = %+v, want %+v", tc.name, decoded.RGBAAt(0, 0), want)
+			}
+			limited, err := DecodeImageMax(bytes.NewReader(tc.payload), 8)
+			if err != nil {
+				t.Fatalf("DecodeImageMax(%s): %v", tc.name, err)
+			}
+			if limited.Width > 8 || limited.Height > 8 {
+				t.Fatalf("%s limited size = %dx%d, want <= 8", tc.name, limited.Width, limited.Height)
+			}
+		})
 	}
 }

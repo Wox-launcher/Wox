@@ -8,6 +8,10 @@ import (
 	_ "image/gif"  // Register GIF header decoding for image overlays.
 	_ "image/jpeg" // Register JPEG header decoding for image overlays.
 	_ "image/png"  // Register PNG header decoding for image overlays.
+
+	_ "golang.org/x/image/bmp"  // Register BMP decoding for image overlays.
+	_ "golang.org/x/image/tiff" // Register TIFF decoding for image overlays.
+	_ "golang.org/x/image/webp" // Register WebP decoding for image overlays.
 	"math"
 	"net/url"
 	"os"
@@ -18,6 +22,7 @@ import (
 	"sync"
 	"time"
 	"wox/util/diagnostic"
+	_ "wox/util/ico" // Register ICO decoding for image overlays.
 
 	"wox/common"
 	"wox/common/icons"
