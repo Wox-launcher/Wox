@@ -1,6 +1,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
 #include <wrl/client.h>
@@ -12,17 +13,64 @@
 
 using Microsoft::WRL::ComPtr;
 
+// Shell handlers with keyboard focus forward host accelerators through their
+// COM site. Never register an application-wide or global shortcut for a preview.
+class PreviewFrame final : public IPreviewHandlerFrame {
+ public:
+  explicit PreviewFrame(HWND window) : window_(window) {}
+
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **object) override {
+    if (!object) return E_POINTER;
+    *object = nullptr;
+    if (iid != IID_IUnknown && iid != __uuidof(IPreviewHandlerFrame)) return E_NOINTERFACE;
+    *object = static_cast<IPreviewHandlerFrame *>(this);
+    AddRef();
+    return S_OK;
+  }
+
+  ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&references_); }
+  ULONG STDMETHODCALLTYPE Release() override {
+    ULONG count = InterlockedDecrement(&references_);
+    if (!count) delete this;
+    return count;
+  }
+
+  HRESULT STDMETHODCALLTYPE GetWindowContext(PREVIEWHANDLERFRAMEINFO *info) override {
+    if (!info) return E_POINTER;
+    ACCEL keys[] = {{FVIRTKEY, VK_ESCAPE, 0}, {FVIRTKEY | FCONTROL, 'Y', 0}, {FVIRTKEY | FCONTROL, 'W', 0}};
+    info->haccel = CreateAcceleratorTableW(keys, ARRAYSIZE(keys));
+    info->cAccelEntries = info->haccel ? ARRAYSIZE(keys) : 0;
+    return info->haccel ? S_OK : E_FAIL;
+  }
+
+  HRESULT STDMETHODCALLTYPE TranslateAccelerator(MSG *message) override {
+    if (!message || message->message != WM_KEYDOWN || GetForegroundWindow() != window_) return S_FALSE;
+    const bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (GetKeyState(VK_MENU) < 0 || GetKeyState(VK_SHIFT) < 0) return S_FALSE;
+    if (control ? (message->wParam != 'Y' && message->wParam != 'W') : message->wParam != VK_ESCAPE) return S_FALSE;
+    // Defer destruction until the call back into the provider has unwound.
+    if (!(message->lParam & (1L << 30))) PostMessageW(window_, WM_CLOSE, 0, 0);
+    return S_OK;
+  }
+
+ private:
+  LONG references_ = 1;
+  HWND window_;
+};
+
 struct WoxWindowsFilePreview {
   HWND parent = nullptr;
   HWND host = nullptr;
   std::wstring path;
   ComPtr<IPreviewHandler> handler;
+  ComPtr<IObjectWithSite> site;
 
   ~WoxWindowsFilePreview() {
     if (handler) {
       handler->Unload();
       handler.Reset();
     }
+    if (site) site->SetSite(nullptr);
     if (host != nullptr) {
       DestroyWindow(host);
       host = nullptr;
@@ -133,6 +181,13 @@ HRESULT initialize_handler(IUnknown *unknown, const std::wstring &path) {
     }
     return with_stream->Initialize(stream.Get(), STGM_READ);
   }
+  ComPtr<IInitializeWithItem> with_item;
+  if (SUCCEEDED(unknown->QueryInterface(IID_PPV_ARGS(&with_item)))) {
+    ComPtr<IShellItem> item;
+    result = SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item));
+    if (FAILED(result)) return result;
+    return with_item->Initialize(item.Get(), STGM_READ);
+  }
   return E_NOINTERFACE;
 }
 
@@ -155,7 +210,14 @@ HRESULT show_preview(WoxWindowsFilePreview *preview, const RECT &bounds) {
 
 }  // namespace
 
-extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *path, int32_t x, int32_t y, int32_t width, int32_t height, WoxWindowsFilePreview **preview) {
+// Probe shell associations without loading third-party code during file inspection.
+extern "C" int32_t wox_windows_file_preview_handler(const char *path, uint16_t *id, int32_t length) {
+  CLSID clsid{};
+  if (FAILED(resolve_preview_handler(utf16_from_utf8(path), &clsid))) return 0;
+  return StringFromGUID2(clsid, reinterpret_cast<wchar_t *>(id), length);
+}
+
+extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *path, const char *expected, int32_t interactive, int32_t x, int32_t y, int32_t width, int32_t height, WoxWindowsFilePreview **preview) {
   if (owner == 0 || path == nullptr || preview == nullptr || width <= 0 || height <= 0) {
     return static_cast<int32_t>(E_INVALIDARG);
   }
@@ -181,10 +243,21 @@ extern "C" int32_t wox_windows_file_preview_create(uintptr_t owner, const char *
 
   CLSID clsid{};
   HRESULT result = resolve_preview_handler(instance->path, &clsid);
+  // A different association must go through launcher policy before it can be activated.
+  CLSID inspected{};
+  if (SUCCEEDED(result) && (FAILED(CLSIDFromString(utf16_from_utf8(expected).c_str(), &inspected)) || !IsEqualCLSID(inspected, clsid))) {
+    result = E_ACCESSDENIED;
+  }
   if (SUCCEEDED(result)) {
     ComPtr<IUnknown> unknown;
-    result = CoCreateInstance(clsid, nullptr, CLSCTX_INPROC_SERVER | CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&unknown));
+    // Allow the registered COM surrogate, never load an arbitrary preview DLL into Wox.
+    result = CoCreateInstance(clsid, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&unknown));
     if (SUCCEEDED(result) && unknown) {
+      if (interactive && SUCCEEDED(unknown.As(&instance->site))) {
+        ComPtr<IPreviewHandlerFrame> frame;
+        frame.Attach(new PreviewFrame(instance->parent));
+        instance->site->SetSite(frame.Get());
+      }
       result = initialize_handler(unknown.Get(), instance->path);
       if (SUCCEEDED(result)) {
         result = unknown.As(&instance->handler);

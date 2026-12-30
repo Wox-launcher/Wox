@@ -209,6 +209,7 @@ type windowCommand struct {
 	webView                     WebViewContent
 	webViewBounds               Rect
 	nativeFilePath              string
+	nativeFileOptions           NativeFilePreviewOptions
 	nativeFileBounds            Rect
 	nativeFileCornerRadius      float32
 	nativeFilePreviewGeneration uint64
@@ -743,8 +744,8 @@ func (w *platformWindow) openExternalURL(rawURL string) error {
 	return w.call(windowCommand{kind: windowCommandOpenExternalURL, externalURL: rawURL}).err
 }
 
-func (w *platformWindow) showNativeFilePreview(path string, bounds Rect, cornerRadius float32, generation uint64) error {
-	return w.call(windowCommand{kind: windowCommandShowNativeFilePreview, nativeFilePath: path, nativeFileBounds: bounds, nativeFileCornerRadius: cornerRadius, nativeFilePreviewGeneration: generation}).err
+func (w *platformWindow) showNativeFilePreview(path string, bounds Rect, cornerRadius float32, generation uint64, options NativeFilePreviewOptions) error {
+	return w.call(windowCommand{kind: windowCommandShowNativeFilePreview, nativeFilePath: path, nativeFileOptions: options, nativeFileBounds: bounds, nativeFileCornerRadius: cornerRadius, nativeFilePreviewGeneration: generation}).err
 }
 
 func (w *platformWindow) hideNativeFilePreview(generation uint64) error {
@@ -2426,7 +2427,7 @@ func (w *platformWindow) executeCommand(command windowCommand) windowCommandResu
 			if w.nativeFilePreview != nil {
 				w.nativeFilePreview.destroy()
 			}
-			preview, err := newWindowsFilePreview(uintptr(w.hwnd), command.nativeFilePath, command.nativeFileBounds, w.scale)
+			preview, err := newWindowsFilePreview(uintptr(w.hwnd), command.nativeFilePath, command.nativeFileOptions, command.nativeFileBounds, w.scale)
 			if err != nil {
 				w.nativeFilePreview = nil
 				return windowCommandResult{err: err}

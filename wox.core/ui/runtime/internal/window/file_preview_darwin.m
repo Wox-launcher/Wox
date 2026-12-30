@@ -2,16 +2,51 @@
 #import <Quartz/Quartz.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
+// QLPreviewView also accepts unsupported items and shows a generic icon. Keep
+// Wox's details view unless the type has a system renderer or a preview extension.
+WoxQuickLookSupport wox_file_preview_available(const char *path, const char *extension_types) {
+  @autoreleasepool {
+    NSString *ext = [NSString stringWithUTF8String:path].pathExtension.lowercaseString;
+    if (!ext.length) return WoxQuickLookUnsupported;
+    // Quick Look handles these documents without a separate app extension.
+    if ([@[@"doc", @"docx", @"xls", @"xlsx", @"ppt", @"pptx", @"pages", @"numbers", @"key"] containsObject:ext]) {
+      return WoxQuickLookSupported;
+    }
+    if (@available(macOS 11.0, *)) {
+      UTType *type = [UTType typeWithFilenameExtension:ext];
+      if (!type || type.dynamic || [type isEqual:UTTypeData]) return WoxQuickLookUnsupported;
+      if ([type conformsToType:UTTypeImage] || [type conformsToType:UTTypeFont] ||
+          [type conformsToType:UTTypeAudio] || [type conformsToType:UTTypeMovie]) {
+        return WoxQuickLookSupported;
+      }
+      if (!extension_types) return WoxQuickLookCheckExtensions;
+      for (NSString *identifier in [[NSString stringWithUTF8String:extension_types] componentsSeparatedByString:@"\n"]) {
+        UTType *supported = [UTType typeWithIdentifier:identifier];
+        if (supported && [type conformsToType:supported]) return WoxQuickLookSupported;
+      }
+    }
+    return WoxQuickLookUnsupported;
+  }
+}
 
 // The parent and host both use top-left logical points. Quick Look owns the
 // document's internal scroll position, zoom and backing scale.
 @interface WoxFilePreviewHost : NSView
 @property(nonatomic, assign) QLPreviewView *preview;
 @property(nonatomic, assign) NSRect occlusion;
+@property(nonatomic, retain) id keyMonitor;
 @property(nonatomic, assign) CFTimeInterval fitDeadline;
 @end
 
 @implementation WoxFilePreviewHost
+- (void)dealloc {
+  if (_keyMonitor) [NSEvent removeMonitor:_keyMonitor];
+  [_keyMonitor release];
+  [super dealloc];
+}
+
 - (BOOL)isFlipped {
   return YES;
 }
@@ -35,6 +70,7 @@
 
 - (NSView *)hitTest:(NSPoint)point {
   if (NSPointInRect(point, self.occlusion)) return nil;
+  if (self.keyMonitor) return [super hitTest:point];
   // Let AppKit track scrollbar drags without making document body clicks
   // move focus away from the launcher query.
   switch (NSApp.currentEvent.type) {
@@ -72,7 +108,7 @@ static WoxFilePreviewHost *file_preview_host(NSView *parent) {
   return nil;
 }
 
-int32_t wox_file_preview_show(WoxDarwinWindow *window, const char *path, float x, float y, float width, float height, float radius) {
+int32_t wox_file_preview_show(WoxDarwinWindow *window, const char *path, int32_t interactive, float x, float y, float width, float height, float radius) {
   @autoreleasepool {
     NSView *parent = wox_darwin_window_render_view(window);
     NSString *name = [NSString stringWithUTF8String:path];
@@ -90,6 +126,19 @@ int32_t wox_file_preview_show(WoxDarwinWindow *window, const char *path, float x
       preview.shouldCloseWithWindow = YES;
       [host addSubview:preview];
       host.preview = preview;
+      if (interactive) {
+        // A provider can become first responder. Keep dismissal local to this
+        // window and route it through the animated close callback.
+        NSInteger number = parent.window.windowNumber;
+        host.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+          if (event.windowNumber != number) return event;
+          NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+          BOOL command = (event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask) == NSEventModifierFlagCommand;
+          if (event.keyCode != 53 && !(command && ([key isEqual:@"w"] || [key isEqual:@"y"]))) return event;
+          if (!event.isARepeat) [event.window.delegate windowShouldClose:event.window];
+          return nil;
+        }];
+      }
       [parent addSubview:host positioned:NSWindowAbove relativeTo:nil];
     } else {
       host.frame = frame;

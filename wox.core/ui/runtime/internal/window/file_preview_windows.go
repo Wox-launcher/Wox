@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"syscall"
 	"unsafe"
 )
 
@@ -53,16 +54,33 @@ func (p *windowsFilePreview) setClip(bounds Rect, cornerRadius, scale float32) e
 	return nil
 }
 
+// NativeFilePreviewHandler uses the same Shell association as the preview host.
+func NativeFilePreviewHandler(path string) string {
+	name := C.CString(path)
+	defer C.free(unsafe.Pointer(name))
+	var id [39]uint16
+	if C.wox_windows_file_preview_handler(name, (*C.uint16_t)(unsafe.Pointer(&id[0])), C.int32_t(len(id))) == 0 {
+		return ""
+	}
+	return syscall.UTF16ToString(id[:])
+}
+
 // newWindowsFilePreview creates the shell preview handler on the window UI thread.
-func newWindowsFilePreview(owner uintptr, path string, bounds Rect, scale float32) (*windowsFilePreview, error) {
+func newWindowsFilePreview(owner uintptr, path string, options NativeFilePreviewOptions, bounds Rect, scale float32) (*windowsFilePreview, error) {
 	if scale <= 0 {
 		scale = 1
 	}
+	var interactive C.int32_t
+	if options.Interactive {
+		interactive = 1
+	}
+	expected := C.CString(options.Handler)
+	defer C.free(unsafe.Pointer(expected))
 	filePath := C.CString(path)
 	defer C.free(unsafe.Pointer(filePath))
 	var handle *C.WoxWindowsFilePreview
 	result := C.wox_windows_file_preview_create(
-		C.uintptr_t(owner), filePath,
+		C.uintptr_t(owner), filePath, expected, interactive,
 		C.int32_t(bounds.X*scale+0.5), C.int32_t(bounds.Y*scale+0.5),
 		C.int32_t(bounds.Width*scale+0.5), C.int32_t(bounds.Height*scale+0.5), &handle,
 	)

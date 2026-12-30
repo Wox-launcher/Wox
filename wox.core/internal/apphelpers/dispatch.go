@@ -17,6 +17,7 @@ func Dispatch(args []string) (int, bool) {
 	handlers := map[selfexec.Task]func() int{
 		grain.Task:                                      func() int { return grain.Run(os.Stdin, os.Stdout) },
 		launcher.OnboardingHelperTask:                   launcher.RunOnboardingHelper,
+		launcher.FilePreviewHelperTask:                  launcher.RunFilePreviewHelper,
 		launcher.SettingsHelperTask:                     launcher.RunSettingsHelper,
 		screenshot.CaptureHelperTask:                    func() int { return screenshot.RunCaptureHelper(screenshotplugin.PrepareScreenshotHistoryThumbnails) },
 		screenshotplugin.ScreenshotThumbnailsHelperTask: func() int { return screenshotplugin.RunScreenshotThumbnailsHelper(os.Stdin, os.Stdout) },

@@ -152,3 +152,30 @@ func TestUnavailableFilePreviewFitsNarrowPane(t *testing.T) {
 		}
 	}
 }
+
+// Both actions must be clickable even if the details pane can only fit one per line.
+func TestFilePreviewWindowActions(t *testing.T) {
+	for _, width := range []float32{210, 452} {
+		previews, opens := 0, 0
+		props := LargeFilePreviewProps{Width: width, Height: 360, Title: "sample.other", Summary: "OTHER · 12 KB",
+			Action: "Open File", OnLoad: func() { opens++ }, PreviewAction: "Preview", PreviewHotkey: "control+y", OnPreview: func() { previews++ },
+			Theme: woxcomponent.Theme{Controls: woxcomponent.ControlTheme{DensityScale: 1}}}
+		host := renderFileDetails(t, props, 1.5)
+		preview, ok := host.BoundsForKey("file-preview-window")
+		open, found := host.BoundsForKey("file-preview-load")
+		if !ok || !found || (width > 400 && preview.Y != open.Y) || (width < 220 && preview.Y+preview.Height > open.Y) {
+			t.Fatalf("width %g: preview=%+v open=%+v", width, preview, open)
+		}
+		for _, rect := range []woxui.Rect{preview, open} {
+			if rect.X < 0 || rect.X+rect.Width > width || rect.Y+rect.Height > props.Height {
+				t.Fatal(rect)
+			}
+			point := woxui.Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerDown, Button: woxui.PointerButtonPrimary, Position: point})
+			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerUp, Button: woxui.PointerButtonPrimary, Position: point})
+		}
+		if previews != 1 || opens != 1 {
+			t.Fatalf("previews %d opens %d", previews, opens)
+		}
+	}
+}

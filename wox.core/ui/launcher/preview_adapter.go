@@ -156,7 +156,7 @@ func (a *App) buildPreviewBody(result queryResult, scrollKey string, preview que
 			return a.buildFileMedia(file, palette, width, height, imageScale)
 		case filePreviewNative:
 			return a.buildNativeFilePreview(file.NativeFilePath, palette, width, height)
-		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
+		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly, filePreviewSeparate:
 			return a.previews.buildLargeFilePreview(file, palette, width, height, imageScale)
 		case filePreviewFolder:
 			return a.previews.buildFolderPreview(scrollKey, file, palette, width, height, imageScale)
@@ -493,7 +493,7 @@ func (a *previewController) displayFilePreview(preview queryPreview) filePreview
 		native := a.nativeFile
 		active := native.nativeFilePreviewPath == file.Path
 		if active && native.nativeFilePreviewError != "" {
-			file.Kind, file.Text = filePreviewOpenOnly, a.language.translate("i18n:ui_file_preview_unavailable")
+			file.Kind = filePreviewOpenOnly
 		} else if !active && !file.NativeFileAutoLoad && native.nativeFilePreviewPendingPath != file.Path && native.nativeFilePreviewManualPath != file.Path {
 			file.Kind = filePreviewLarge
 		}
@@ -525,7 +525,12 @@ func (a *previewController) buildLargeFilePreview(file filePreviewContent, palet
 				a.filePreview.requestManualFilePreview(file.Path)
 			}
 		}
-	case filePreviewTooLarge, filePreviewOpenOnly:
+	case filePreviewTooLarge, filePreviewOpenOnly, filePreviewSeparate:
+		if file.Kind == filePreviewSeparate {
+			props.PreviewAction = tr("i18n:ui_file_preview_window")
+			props.PreviewHotkey = filePreviewWindowHotkey()
+			props.OnPreview = func() { a.filePreview.openWindow(file.Path) }
+		}
 		props.Message = file.Text
 		if file.Kind == filePreviewTooLarge {
 			props.Message = tr("i18n:ui_file_preview_size_limit")
@@ -604,7 +609,7 @@ func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 		file := a.displayFilePreview(preview)
 		var tags []previewTag
 		switch file.Kind {
-		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly:
+		case filePreviewLarge, filePreviewTooLarge, filePreviewOpenOnly, filePreviewSeparate:
 			// The details view already shows the type, size and full path on hover.
 			return nil
 		case filePreviewFolder:

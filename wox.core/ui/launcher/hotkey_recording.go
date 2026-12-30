@@ -840,6 +840,7 @@ func (c *hotkeyRecordingController) inAppHotkeyConflict(key, hotkey string) stri
 		{primaryHotkey("b"), "i18n:ui_hotkey_overview_preview_fullscreen"},
 		{primaryHotkey("shift+f"), "i18n:ui_hotkey_overview_preview_search"},
 		{primaryHotkey("l"), "i18n:ui_hotkey_overview_file_preview_load"},
+		{filePreviewWindowHotkey(), "i18n:ui_hotkey_overview_file_preview_window"},
 		{primaryHotkey("r"), "i18n:ui_hotkey_overview_webview_refresh"},
 		{primaryHotkey("["), "i18n:ui_hotkey_overview_webview_back"},
 		{primaryHotkey("]"), "i18n:ui_hotkey_overview_webview_forward"},

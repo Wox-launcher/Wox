@@ -1,8 +1,6 @@
 package launcher
 
 import (
-	"fmt"
-	"runtime"
 	"time"
 
 	previewview "wox/ui/launcher/view/preview"
@@ -104,7 +102,7 @@ func (a *nativeFilePreviewController) flushNativeFilePreviewBounds() {
 	if a.nativeFilePreviewHasReportedBounds && a.nativeFilePreviewReportedBoundsPath == path && a.nativeFilePreviewReportedBoundsGeneration == generation && a.nativeFilePreviewReportedBounds == bounds {
 		return
 	}
-	if err := a.window().ShowNativeFilePreview(path, bounds, previewview.NativeSurfaceRadius, generation); err != nil {
+	if err := a.window().ShowNativeFilePreview(path, bounds, previewview.NativeSurfaceRadius, generation, woxui.NativeFilePreviewOptions{Handler: a.handlerFor(path)}); err != nil {
 		a.setNativeFilePreviewError(generation, err)
 		return
 	}
@@ -230,21 +228,10 @@ func (a *nativeFilePreviewController) clearNativeFilePreviewBounds() {
 }
 
 func (a *nativeFilePreviewController) setNativeFilePreviewError(generation uint64, err error) {
-	if a.isDestroyed() || err == nil || a.nativeFilePreviewGeneration != generation {
+	if a.isDestroyed() || err == nil || a.nativeFilePreviewGeneration != generation || a.nativeFilePreviewError != "" {
 		return
 	}
-	message := a.translate("i18n:ui_file_preview_unavailable")
-	if runtime.GOOS == "windows" {
-		detail := a.translate("i18n:ui_file_preview_office_preview_handler_unavailable")
-		if detail == "" || detail == "i18n:ui_file_preview_office_preview_handler_unavailable" {
-			detail = "Install Microsoft Office, WPS, or another app that registers a Windows preview handler for this file type."
-		}
-		message = fmt.Sprintf("Office preview unavailable:\n%s\n\n%v", detail, err)
-	}
-	if a.nativeFilePreviewError == message {
-		return
-	}
-	a.nativeFilePreviewError = message
+	a.nativeFilePreviewError = err.Error()
 	a.nativeFilePreviewGeneration++
 	a.stopNativeFilePreviewTimers()
 	a.clearNativeFilePreviewBounds()

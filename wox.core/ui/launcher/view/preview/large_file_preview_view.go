@@ -29,6 +29,9 @@ type LargeFilePreviewProps struct {
 	Action        string
 	Hotkey        string
 	OnLoad        func()
+	PreviewAction string
+	PreviewHotkey string
+	OnPreview     func()
 	OnHover       func(bool, string, woxui.Rect)
 }
 
@@ -63,8 +66,21 @@ func (props LargeFilePreviewProps) content(measurer woxwidget.TextMeasurer) woxw
 	}
 	if props.Action != "" {
 		button := props.actionButton(measurer, width)
-		required += button.Height
 		action = woxcomponent.WoxButton(button)
+		if props.OnPreview != nil {
+			preview := props
+			preview.Action, preview.Hotkey, preview.OnLoad = props.PreviewAction, props.PreviewHotkey, props.OnPreview
+			open := preview.actionButton(measurer, width)
+			open.ID, open.Variant = "file-preview-window", woxcomponent.ButtonPrimary
+			first := woxcomponent.WoxButton(open)
+			// Preserve both translated actions and the shortcut in narrow preview panes.
+			axis := woxwidget.Horizontal
+			if woxwidget.MeasureStateless(measurer, first, width).Width+woxwidget.MeasureStateless(measurer, action, width).Width+scale(8) > width {
+				axis = woxwidget.Vertical
+			}
+			action = woxwidget.Flex{Axis: axis, Gap: scale(8), MainAxisAlignment: woxwidget.MainAxisCenter, CrossAxisAlignment: woxwidget.CrossAxisCenter, Children: []woxwidget.Widget{first, action}}
+		}
+		required += woxwidget.MeasureStateless(measurer, action, width).Height
 		gaps++
 	}
 	iconSize, gap := min(scale(LargeFileIconSize), width), scale(16)

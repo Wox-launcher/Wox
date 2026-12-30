@@ -154,6 +154,14 @@ func TestNativeFilePreviewIgnoresStaleErrors(t *testing.T) {
 	if app.nativeFile.nativeFilePreviewError != "" || app.nativeFile.nativeFilePreviewGeneration != 2 {
 		t.Fatalf("stale native preview error changed state: error %q generation %d", app.nativeFile.nativeFilePreviewError, app.nativeFile.nativeFilePreviewGeneration)
 	}
+
+	file := filePreviewContent{Kind: filePreviewNative, Path: "current.docx", Size: 1024, TypeLabel: "DOCX", NativeFileAutoLoad: true}
+	app.filePreview.filePreviews = map[string]filePreviewContent{file.Path: file}
+	app.nativeFile.setNativeFilePreviewError(2, errors.New("handler failed to start"))
+	preview := queryPreview{PreviewType: "file", PreviewData: file.Path}
+	if got := app.previews.displayFilePreview(preview); got.Kind != filePreviewOpenOnly || got.Text != "" || got.Path != file.Path || got.Size != file.Size || got.TypeLabel != file.TypeLabel {
+		t.Fatalf("native failure did not restore file details: %+v", got)
+	}
 }
 
 func TestNativeFilePreviewDelayedActivationRejectsObsoleteSelection(t *testing.T) {

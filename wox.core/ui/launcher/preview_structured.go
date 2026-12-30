@@ -351,6 +351,7 @@ func (a *App) prepareHotkeyOverview(raw string) *previewview.HotkeyOverview {
 			entry(primaryHotkey("b"), a.language.translate("i18n:ui_hotkey_overview_preview_fullscreen"), builtinSource, ""),
 			entry(primaryHotkey("shift+f"), a.language.translate("i18n:ui_hotkey_overview_preview_search"), builtinSource, ""),
 			entry(primaryHotkey("l"), a.language.translate("i18n:ui_hotkey_overview_file_preview_load"), builtinSource, ""),
+			entry(filePreviewWindowHotkey(), a.language.translate("i18n:ui_hotkey_overview_file_preview_window"), builtinSource, ""),
 			entry(primaryHotkey("r"), a.language.translate("i18n:ui_hotkey_overview_webview_refresh"), builtinSource, ""),
 			entry(primaryHotkey("["), a.language.translate("i18n:ui_hotkey_overview_webview_back"), builtinSource, ""),
 			entry(primaryHotkey("]"), a.language.translate("i18n:ui_hotkey_overview_webview_forward"), builtinSource, ""),

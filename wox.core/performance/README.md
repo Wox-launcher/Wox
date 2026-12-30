@@ -13,6 +13,7 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2026-12-30 | [Quick Look memory after closing file previews](2026-12-30-quick-look-memory.md) | Reopening one binary plist 20 to 60 times increased hidden footprint from 34.72 to 48.99 MiB. BMP stayed near 21 MiB. Clearing the preview item before closing did not stop native text layout growth. |
 | 2026-12-30 | [Windows accessory presentation during typing](2026-12-30-windows-accessory-present.md) | On WIN-155H-01, WARP accessory Present1 accounted for the long waits. At simulated 250%, calls lasting at least 10 ms fell from 28 to zero. Input submission P95 improved in both pairs and at native 200%. Memory varied and GC increased. |
 | 2026-12-30 | [Windows WARP uploads and repeated animation paints](2026-12-30-windows-warp.md) | On WIN-155H-01, reusing WARP textures, narrowing redraws and sharing the caret clock cut result-view CPU by 24.5% across two one-minute pairs. Peak private working set fell 1.5–4.7 MiB. Typing remained variable. |
 | 2026-12-30 | [Motion paths and bounded deformation playback](2026-12-30-windows-woxview-paths.md) | On WIN-155H-01, a curved, bending ribbon played independently. Migrated Koi used last-pose reuse. Settled results needed 44–45% fewer new animated images per frame and 13.4–13.5% less Go allocation per frame. Peak private working set fell 2.3–2.9 MiB. CPU varied. |

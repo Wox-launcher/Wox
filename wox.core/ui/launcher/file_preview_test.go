@@ -16,6 +16,7 @@ import (
 	previewview "wox/ui/launcher/view/preview"
 	woxui "wox/ui/runtime"
 	"wox/ui/widget"
+	"wox/util/screen"
 )
 
 func TestFilePreviewForUsesLoadingKindBeforeContentArrives(t *testing.T) {
@@ -93,7 +94,10 @@ func TestInspectPreviewFileUsesNativeMedia(t *testing.T) {
 		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		got := inspectPreviewFile(t.Context(), path, extension, false)
+		got := resolveFilePreview(t.Context(), path, extension, false, func(string) string {
+			t.Fatalf("built-in %s preview queried the system", extension)
+			return "quicklook"
+		})
 		if want == filePDF && !pdfpreview.Available() {
 			if got.Kind != filePreviewOpenOnly {
 				t.Fatalf("missing PDF renderer: %+v", got)
@@ -121,38 +125,32 @@ func TestOfficeDocumentPreviewAvailability(t *testing.T) {
 		want  filePreviewKind
 	}{
 		{1024, false, filePreviewNative},
-		{officePreviewManualLoadBytes, false, filePreviewNative},
-		{officePreviewManualLoadBytes + 1, false, filePreviewLarge},
-		{officePreviewManualLoadBytes + 1, true, filePreviewNative},
+		{documentPreviewManualLoadBytes, false, filePreviewNative},
+		{documentPreviewManualLoadBytes + 1, false, filePreviewLarge},
+		{documentPreviewManualLoadBytes + 1, true, filePreviewNative},
 		{tooLargePreviewBytes + 1, true, filePreviewTooLarge},
 	} {
 		path := writeSizedPreviewFile(t, "document.docx", 0, 0)
 		if err := os.Truncate(path, tc.size); err != nil {
 			t.Fatal(err)
 		}
-		base := filePreviewContent{Path: path, Size: tc.size}
-		unsupported := documentPreview(base, ".docx", tc.force, false)
+		unsupported := resolveFilePreview(t.Context(), path, ".docx", tc.force, func(string) string { return "" })
 		if unsupported.Kind != filePreviewOpenOnly || unsupported.NativeFilePath != "" || unsupported.NativeFileAutoLoad {
 			t.Fatalf("unsupported Office preview scheduled a handler: %+v", unsupported)
 		}
-		supported := documentPreview(base, ".docx", tc.force, true)
+		supported := resolveFilePreview(t.Context(), path, ".docx", tc.force, func(string) string { return "quicklook" })
 		if supported.Kind != tc.want || (tc.want == filePreviewNative && (supported.NativeFilePath != path || !supported.NativeFileAutoLoad)) {
 			t.Fatalf("size=%d force=%t: got %+v, want %s", tc.size, tc.force, supported, tc.want)
 		}
-		want := tc.want
-		if runtime.GOOS == "linux" {
-			want = filePreviewOpenOnly
-		}
-		actual := inspectPreviewFile(t.Context(), path, ".docx", tc.force)
-		if actual.Kind != want || actual.Path != path || actual.Size != tc.size || actual.Text != "" {
-			t.Fatalf("unexpected inspected file: %+v, want %s", actual, want)
+		if supported.Path != path || supported.Size != tc.size || supported.Text != "" {
+			t.Fatalf("unexpected inspected file: %+v", supported)
 		}
 	}
 }
 
 // A missing PDF renderer must bypass manual loading even on a large file.
 func TestFilePreviewWithoutPDFRenderer(t *testing.T) {
-	base := filePreviewContent{Size: officePreviewManualLoadBytes + 1}
+	base := filePreviewContent{Size: documentPreviewManualLoadBytes + 1}
 	if file := documentPreview(base, ".pdf", false, false); file.Kind != filePreviewOpenOnly || file.MediaKind != "" {
 		t.Fatalf("unexpected load action: %+v", file)
 	}
@@ -304,7 +302,7 @@ func TestInspectPreviewFileStillAutoloadsSmallText(t *testing.T) {
 }
 
 func TestInspectPreviewFileDefersLargePDFUntilRequested(t *testing.T) {
-	filePath := writeSizedPreviewFile(t, "manual.pdf", officePreviewManualLoadBytes+1, '%')
+	filePath := writeSizedPreviewFile(t, "manual.pdf", documentPreviewManualLoadBytes+1, '%')
 	content := inspectPreviewFile(t.Context(), filePath, ".pdf", false)
 	if !pdfpreview.Available() {
 		if content.Kind != filePreviewOpenOnly {
@@ -431,7 +429,7 @@ func TestDeferredFilePreviewUsesBoundedCacheAndRemoteLoadHotkey(t *testing.T) {
 	if !pdfpreview.Available() {
 		t.Skip("no manual PDF load shortcut without a renderer")
 	}
-	filePath := writeSizedPreviewFile(t, "large.pdf", officePreviewManualLoadBytes+1, 'x')
+	filePath := writeSizedPreviewFile(t, "large.pdf", documentPreviewManualLoadBytes+1, 'x')
 	app := bindTestApp(&App{
 		filePreview: filePreviewController{
 			filePreviews: map[string]filePreviewContent{},
@@ -478,6 +476,7 @@ func TestInspectPreviewFilePreservesUTF8AndMarkdown(t *testing.T) {
 		limited      bool
 	}{
 		{"unicode.txt", strings.Repeat("中", 6000), "text", true},
+		{"sample.db-shm", "\x00\x01", filePreviewOpenOnly, false},
 		{"invalid.txt", "\xff" + strings.Repeat("中", 6000), filePreviewOpenOnly, false},
 		{"link.md", "[link](https://example.com/" + strings.Repeat("a", 300) + ")", "markdown", false},
 		{"table.md", "| Title | Value |\n| --- | --- |\n| " + strings.Repeat("a", 300) + " | value |", "markdown", false},
@@ -487,7 +486,20 @@ func TestInspectPreviewFilePreservesUTF8AndMarkdown(t *testing.T) {
 			if err := os.WriteFile(path, []byte(test.source), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			content := inspectPreviewFile(t.Context(), path, filepath.Ext(path), false)
+			probed := false
+			content := resolveFilePreview(t.Context(), path, filepath.Ext(path), false, func(string) string {
+				probed = true
+				return ""
+			})
+			if probed != (test.kind == filePreviewOpenOnly) {
+				t.Fatalf("unexpected system lookup for %s: %v", test.name, probed)
+			}
+			if test.kind == filePreviewOpenOnly {
+				native := resolveFilePreview(t.Context(), path, filepath.Ext(path), false, func(string) string { return "quicklook" })
+				if native.Kind != filePreviewSeparate || native.NativeFilePath != "" || native.NativeFileAutoLoad {
+					t.Fatalf("missing native fallback for %s: %+v", test.name, native)
+				}
+			}
 			if content.Kind != test.kind || content.Limited != test.limited || !utf8.ValidString(content.Text) {
 				t.Fatalf("kind=%s limited=%v, want %s limited=%v", content.Kind, content.Limited, test.kind, test.limited)
 			}
@@ -716,5 +728,159 @@ func TestFilePreviewRetry(t *testing.T) {
 	}
 	if file := controller.filePreviewFor(path); file.Kind != filePreviewText || file.Text != "restored" || controller.filePreviewManualPaths[path] {
 		t.Fatalf("retry = %+v", file)
+	}
+}
+
+// Verify that replacing the default Office provider cannot opt a third-party handler into auto-load.
+func TestFilePreviewHandlerPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		ext, handler string
+		want         filePreviewKind
+	}{
+		{".docx", "{84f66100-ff7c-4fb4-b0c0-02cd7fb668fe}", filePreviewNative},
+		{".xlsx", "{00020827-0000-0000-C000-000000000046}", filePreviewNative},
+		{".pptx", "{65235197-874B-4A07-BDC5-E65EA825B718}", filePreviewNative},
+		{".docx", "{00020827-0000-0000-C000-000000000046}", filePreviewSeparate},
+		{".bmp", "quicklook", filePreviewNative},
+		{".plist", "quicklook", filePreviewSeparate},
+		{".other", "custom", filePreviewSeparate},
+		{".other", "", filePreviewOpenOnly},
+	} {
+		path := writeSizedPreviewFile(t, "sample"+tc.ext, 5, 0)
+		file := resolveFilePreview(t.Context(), path, tc.ext, true, func(string) string { return tc.handler })
+		if file.Kind != tc.want || file.NativeHandler != tc.handler || file.NativeFileAutoLoad != (tc.want == filePreviewNative) {
+			t.Fatalf("%s / %q: %+v", tc.ext, tc.handler, file)
+		}
+	}
+	path := writeSizedPreviewFile(t, "sample.other", 16, 'a')
+	file := resolveFilePreview(t.Context(), path, ".other", false, func(string) string { t.Fatal("text queried a native provider"); return "" })
+	if file.Kind != filePreviewText {
+		t.Fatal(file.Kind)
+	}
+}
+
+// The preview shortcut must not capture editor redo while the preview action is absent.
+func TestFilePreviewWindowShortcut(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		if filePreviewWindowHotkey() != "" {
+			t.Fatal("unsupported platform advertised a preview hotkey")
+		}
+		return
+	}
+	path := filepath.Join(t.TempDir(), "sample.other")
+	app := bindTestApp(&App{visible: true})
+	app.querySession.query.QueryID, app.resultList.resultsQueryID = "q", "q"
+	app.resultList.selected = 0
+	app.resultList.results = []queryResult{{Preview: queryPreview{PreviewType: "remote", PreviewData: "/preview?id=sample"}}}
+	app.remotePreview.remotePreviews = map[string]queryPreview{"/preview?id=sample": {PreviewType: "file", PreviewData: path}}
+	app.filePreview.filePreviews = map[string]filePreviewContent{path: {Kind: filePreviewSeparate, Path: path}}
+	calls := 0
+	app.filePreview.openWindow = func(selected string) {
+		if selected != path {
+			t.Fatal(selected)
+		}
+		calls++
+	}
+	event := woxui.KeyEvent{Key: "y", Modifiers: woxui.KeyModifierControl, Down: true}
+	if runtime.GOOS == "darwin" {
+		event.Modifiers = woxui.KeyModifierMeta
+	}
+	if !app.onFileWindowKey(event) || calls != 1 {
+		t.Fatal("preview shortcut did not open the selected file")
+	}
+	event.Repeat = true
+	if !app.onFileWindowKey(event) || calls != 1 {
+		t.Fatal("repeat launched another window")
+	}
+	event.Repeat = false
+	app.actions.actionPanel = true
+	if app.onFileWindowKey(event) {
+		t.Fatal("preview overrode an action panel")
+	}
+	app.actions.actionPanel = false
+	app.filePreview.filePreviews[path] = filePreviewContent{Kind: filePreviewOpenOnly, Path: path}
+	if app.onFileWindowKey(event) || calls != 1 {
+		t.Fatal("preview stole redo")
+	}
+}
+
+// The source and destination share logical units even on negative-origin mixed-DPI desktops.
+func TestFilePreviewWindowBounds(t *testing.T) {
+	for _, display := range []screen.Display{
+		{Scale: 1.5, WorkArea: screen.Rect{X: -1280, Y: -100, Width: 1280, Height: 800}},
+		{Scale: 2, WorkArea: screen.Rect{X: 100, Y: 24, Width: 1920, Height: 1000}},
+	} {
+		area := display.WorkArea
+		owner := woxui.Rect{X: float32(area.X + area.Width - 650), Y: float32(area.Y + 12), Width: 650, Height: 450}
+		icon := woxui.Rect{X: 540, Y: 12, Width: 80, Height: 80}
+		target, source := filePreviewBounds(owner, icon, display)
+		if target.X < float32(area.X) || target.Y < float32(area.Y) || target.X+target.Width > float32(area.Right()) || target.Y+target.Height > float32(area.Bottom()) || source.X < 0 || source.Y < 0 || source.X+source.Width > target.Width || source.Y+source.Height > target.Height || target.X+source.X != owner.X+icon.X || target.Y+source.Y != owner.Y+icon.Y {
+			t.Fatalf("misplaced animation on %+v: target=%+v source=%+v", display, target, source)
+		}
+	}
+}
+
+// A stale helper exit must never cancel a newer session or clear its selection.
+func TestFilePreviewWindowFocusHandoff(t *testing.T) {
+	app := bindTestApp(&App{visible: true})
+	app.show.HideOnBlur = true
+	current := &filePreviewSession{handoff: true}
+	app.fileWindow = current
+	app.onFocus(woxui.FocusEvent{})
+	app.finishFilePreviewWindow(&filePreviewSession{}, true, "sample")
+	if !app.visible || app.fileWindow != current {
+		t.Fatal("focus transfer hid the query or replaced the active session")
+	}
+	canceled := false
+	current.cancel = func() { canceled = true }
+	app.cancelFilePreviewWindow()
+	if !canceled || app.fileWindow != nil {
+		t.Fatal("closing the launcher must cancel the helper")
+	}
+}
+
+// A successful BoundsDisplay call on macOS returns an empty native hint.
+func TestFilePreviewWindowResolvesLauncherDisplay(t *testing.T) {
+	secondary := screen.Display{ID: "external", Scale: 1.5, Bounds: screen.Rect{X: -1600, Y: -100, Width: 1600, Height: 900}, WorkArea: screen.Rect{X: -1600, Y: -76, Width: 1600, Height: 876}}
+	primary := screen.Display{ID: "main", Scale: 2, Primary: true, Bounds: screen.Rect{Width: 1440, Height: 900}}
+	displays := []screen.Display{primary, secondary}
+	owner := woxui.Rect{X: -1060, Y: 24, Width: 760, Height: 460}
+	display, ok := filePreviewDisplay(owner, screen.Display{}, displays)
+	if !ok || display != secondary {
+		t.Fatalf("missing display for launcher's logical bounds: %+v", display)
+	}
+	target, _ := filePreviewBounds(owner, woxui.Rect{}, display)
+	if target.Width <= 0 || target.Height <= 0 || target.X+target.Width > 0 || target.Y < float32(secondary.WorkArea.Y) {
+		t.Fatalf("invalid preview window %+v", target)
+	}
+	// A Windows native monitor hint wins even when logical monitor rectangles overlap.
+	primary.Bounds = secondary.Bounds
+	if got, ok := filePreviewDisplay(owner, primary, displays); !ok || got != primary {
+		t.Fatal("native display was overridden")
+	}
+	if _, ok := filePreviewDisplay(owner, screen.Display{}, nil); ok {
+		t.Fatal("no displays should not launch a zero-sized helper")
+	}
+}
+
+// A failed launch must leave Preview accessible for the next attempt on the same result.
+func TestFilePreviewWindowCanRetry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sample.psd")
+	app := bindTestApp(&App{visible: true, window: &woxui.Window{}})
+	app.querySession.query.QueryID, app.resultList.resultsQueryID = "q", "q"
+	app.resultList.selected = 0
+	app.resultList.results = []queryResult{{Preview: queryPreview{PreviewType: "file", PreviewData: path}}}
+	app.filePreview.filePreviews = map[string]filePreviewContent{path: {Kind: filePreviewSeparate, NativeHandler: "quicklook", Path: path}}
+	app.fileWindow = &filePreviewSession{}
+	app.finishFilePreviewWindow(app.fileWindow, true, path)
+	failed := app.filePreview.filePreviewFor(path)
+	if failed.Kind != filePreviewSeparate || failed.Text == "" || failed.NativeHandler != "quicklook" {
+		t.Fatalf("lost retry after failure: %+v", failed)
+	}
+	app.fileWindow = &filePreviewSession{handoff: true}
+	app.finishFilePreviewWindow(app.fileWindow, false, path)
+	retried := app.filePreview.filePreviewFor(path)
+	if retried.Kind != filePreviewSeparate || retried.Text != "" || retried.revision <= failed.revision {
+		t.Fatalf("stale failure after retry: %+v", retried)
 	}
 }

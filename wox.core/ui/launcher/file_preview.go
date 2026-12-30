@@ -20,15 +20,15 @@ import (
 	"wox/util/shell"
 )
 
-// Text previews read only a bounded prefix; only Office/PDF handlers need a size gate.
+// Text previews read only a bounded prefix; only native and PDF handlers need a size gate.
 // Layout is also bounded so minified one-line files cannot stall DirectWrite wrapping.
 const (
-	maxFilePreviewDisplayBytes   = 16 * 1024
-	maxFilePreviewDisplayLines   = 200
-	maxFilePreviewLineRunes      = 240
-	officePreviewManualLoadBytes = 5 * 1024 * 1024
-	tooLargePreviewBytes         = 50 * 1024 * 1024
-	filePreviewAutoLoadDelay     = 180 * time.Millisecond
+	maxFilePreviewDisplayBytes     = 16 * 1024
+	maxFilePreviewDisplayLines     = 200
+	maxFilePreviewLineRunes        = 240
+	documentPreviewManualLoadBytes = 5 * 1024 * 1024
+	tooLargePreviewBytes           = 50 * 1024 * 1024
+	filePreviewAutoLoadDelay       = 180 * time.Millisecond
 )
 
 type filePreviewKind string
@@ -46,6 +46,7 @@ const (
 	filePreviewLarge    filePreviewKind = "large"
 	filePreviewTooLarge filePreviewKind = "too_large"
 	filePreviewFolder   filePreviewKind = "folder"
+	filePreviewSeparate filePreviewKind = "separate"
 	filePreviewOpenOnly filePreviewKind = "open_only"
 )
 
@@ -58,6 +59,7 @@ type filePreviewContent struct {
 	Image              woxImage
 	MediaKind          fileMediaKind
 	NativeFilePath     string
+	NativeHandler      string
 	NativeFileAutoLoad bool
 	Tags               []previewTag
 	Path               string
@@ -281,8 +283,13 @@ func filePreviewFailure(err error) string {
 	}
 }
 
-// inspectPreviewFile reads metadata first and only opens content within the preview budget.
 func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad bool) filePreviewContent {
+	return resolveFilePreview(ctx, path, extension, forceLoad, woxui.NativeFilePreviewHandler)
+}
+
+// resolveFilePreview checks for a native handler only for regular local files
+// without a built-in renderer, before offering to load a large document.
+func resolveFilePreview(ctx context.Context, path, extension string, forceLoad bool, handlerFor func(string) string) filePreviewContent {
 	info, err := os.Stat(path)
 	if err != nil {
 		return filePreviewContent{Kind: filePreviewError, Text: filePreviewFailure(err), Path: path}
@@ -297,11 +304,26 @@ func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad b
 		base.Text = path
 		return base
 	}
+	nativePreview := func() filePreviewContent {
+		var handler string
+		if filepath.IsAbs(path) {
+			handler = handlerFor(path)
+			base.NativeHandler = handler
+		}
+		if handler != "" && base.Size <= tooLargePreviewBytes && !inlineFilePreview(extension, handler) {
+			// Browsing results must never start an unfamiliar provider. forceLoad
+			// only bypasses the size prompt, so keep the separate Preview action.
+			base.Kind = filePreviewSeparate
+			return base
+		}
+		return documentPreview(base, extension, forceLoad, handler != "")
+	}
 	switch {
 	case isPDFPreviewExtension(extension):
 		return documentPreview(base, extension, forceLoad, pdfpreview.Available())
 	case isOfficePreviewExtension(extension):
-		return documentPreview(base, extension, forceLoad, runtime.GOOS == "darwin" || runtime.GOOS == "windows")
+		// Even a damaged or empty Office file must not be mistaken for plain text.
+		return nativePreview()
 	case isVideoPreviewExtension(extension):
 		base.Kind, base.MediaKind = filePreviewMedia, fileVideo
 		return base
@@ -335,8 +357,7 @@ func inspectPreviewFile(ctx context.Context, path, extension string, forceLoad b
 		}
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		base.Kind = filePreviewOpenOnly
-		return base
+		return nativePreview()
 	}
 	if extension == ".md" || extension == ".markdown" {
 		// Preserve Markdown syntax; visual wrapping belongs to its renderer.
@@ -440,7 +461,7 @@ func documentPreview(file filePreviewContent, extension string, forceLoad, suppo
 		file.Kind = filePreviewOpenOnly
 	case file.Size > tooLargePreviewBytes:
 		file.Kind = filePreviewTooLarge
-	case !forceLoad && file.Size > officePreviewManualLoadBytes:
+	case !forceLoad && file.Size > documentPreviewManualLoadBytes:
 		file.Kind = filePreviewLarge
 	case isPDFPreviewExtension(extension):
 		file.Kind = filePreviewMedia
@@ -513,6 +534,27 @@ func isAudioPreviewExtension(extension string) bool {
 	default:
 		return false
 	}
+}
+
+// Registration tells us a preview is available. Inline preview also needs to
+// tolerate repeated selection in the long-lived launcher. Quick Look retained
+// text layouts for binary plists while BMP stayed stable in the same test.
+// See wox.core/performance/2026-12-30-quick-look-memory.md before widening this list.
+func inlineFilePreview(extension, handler string) bool {
+	if handler == "quicklook" {
+		return isOfficePreviewExtension(extension) || extension == ".bmp"
+	}
+	// Windows lets another Shell handler take over a familiar extension.
+	// Only the matching Office CLSID qualifies for automatic preview.
+	switch extension {
+	case ".doc", ".docx":
+		return strings.EqualFold(handler, "{84F66100-FF7C-4FB4-B0C0-02CD7FB668FE}")
+	case ".xls", ".xlsx":
+		return strings.EqualFold(handler, "{00020827-0000-0000-C000-000000000046}")
+	case ".ppt", ".pptx":
+		return strings.EqualFold(handler, "{65235197-874B-4A07-BDC5-E65EA825B718}")
+	}
+	return false
 }
 
 // isOfficePreviewExtension identifies the Office formats rendered by platform file preview handlers.

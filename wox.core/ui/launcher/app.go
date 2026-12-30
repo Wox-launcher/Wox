@@ -507,6 +507,7 @@ type App struct {
 	shellPreview     shellPreviewState
 	webView          webViewPreviewController
 	nativeFile       nativeFilePreviewController
+	fileWindow       *filePreviewSession
 	remotePreview    remotePreviewController
 	filePreview      filePreviewController
 	language         languageCatalog
@@ -802,6 +803,10 @@ func (a *App) start() error {
 				settingsPluginID = common.AIChatPluginID
 			} else if a.webView.webViewPreviewData != "" {
 				settingsPluginID = firstNonEmpty(a.querySession.queryContext.PluginID, common.WebSearchPluginID)
+			}
+			// Only eligible file details take precedence over the editor's redo chord.
+			if a.onFileWindowKey(event) {
+				return true
 			}
 			return a.dispatchWindowKey(event, host, settingsPluginID, a.requestLauncherShortcutClose, a.onKey)
 		},
@@ -1155,6 +1160,7 @@ func (a *App) hideWindow(notify bool) error {
 			alreadyHidden = true
 			return
 		}
+		a.cancelFilePreviewWindow()
 		if a.isPrimary && a.show.RememberPosition {
 			lastPosition, saveLast = a.captureLauncherOriginLocked()
 		}
@@ -1296,6 +1302,15 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	a.querySession.clipboardImagePasteGeneration++
 	if !a.visible {
 		return
+	}
+	// Before the helper is ready, losing focus cancels the launch so a late
+	// window cannot steal focus. After handoff, keep the query mounted until
+	// the helper reports whether the user dismissed it or switched apps.
+	if a.fileWindow != nil {
+		if a.fileWindow.handoff {
+			return
+		}
+		a.cancelFilePreviewWindow()
 	}
 	// Result file drag visibility is owned by PreventHideAfterDrag, not hide-on-blur.
 	if a.resultDrag.resultFileDragActive {
@@ -2054,13 +2069,18 @@ func constrainLauncherHeightToWorkArea(queryAtBottom, rememberPosition bool, x, 
 
 // launcherWorkAreaAt resolves the nearest logical display work area for a launcher anchor.
 func launcherWorkAreaAt(x, y float32, displays []screen.Display) (screen.Rect, bool) {
-	if len(displays) == 0 {
-		return screen.Rect{}, false
+	display, ok := launcherDisplayAt(x, y, displays)
+	if display.WorkArea.IsEmpty() {
+		return display.Bounds, ok
 	}
+	return display.WorkArea, ok
+}
 
-	best := screen.Rect{}
+// Keep the backing scale and work area from the same logical display.
+func launcherDisplayAt(x, y float32, displays []screen.Display) (screen.Display, bool) {
+	best := screen.Display{}
 	bestDistance := float32(-1)
-	bestPrimary := false
+
 	for _, display := range displays {
 		bounds := display.Bounds
 		if bounds.IsEmpty() {
@@ -2072,15 +2092,11 @@ func launcherWorkAreaAt(x, y float32, displays []screen.Display) (screen.Rect, b
 		dx := max(float32(bounds.X)-x, 0, x-float32(bounds.Right()))
 		dy := max(float32(bounds.Y)-y, 0, y-float32(bounds.Bottom()))
 		distance := dx*dx + dy*dy
-		if bestDistance >= 0 && (distance > bestDistance || distance == bestDistance && bestPrimary) {
+		if bestDistance >= 0 && (distance > bestDistance || distance == bestDistance && best.Primary) {
 			continue
 		}
-		best = display.WorkArea
-		if best.IsEmpty() {
-			best = bounds
-		}
+		best = display
 		bestDistance = distance
-		bestPrimary = display.Primary
 	}
 	return best, bestDistance >= 0
 }

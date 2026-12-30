@@ -79,6 +79,7 @@ func (a *App) disposeControllers() {
 	clear(a.filePreview.fileRequests)
 	clear(a.remotePreview.previewRequests)
 	a.imageStore.dispose()
+	a.cancelFilePreviewWindow()
 	a.nativeFile.dispose()
 	a.webView.dispose()
 	a.settingsWindow.clearFlashLocked()

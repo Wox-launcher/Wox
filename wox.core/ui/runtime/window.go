@@ -19,6 +19,12 @@ func ReleaseIdleTextMetricsCache() { window.ReleaseIdleTextMetricsCache() }
 // FocusEpoch identifies one show/focus lifetime of a window.
 type FocusEpoch = window.FocusEpoch
 
+type NativeFilePreviewOptions = window.NativeFilePreviewOptions
+
+// NativeFilePreviewHandler returns the Shell CLSID, "quicklook", or an empty string
+// if unsupported. Check off the UI thread without instantiating any handler.
+func NativeFilePreviewHandler(path string) string { return window.NativeFilePreviewHandler(path) }
+
 // FileDialogOptions configures a single-selection native file dialog.
 type FileDialogOptions = window.FileDialogOptions
 

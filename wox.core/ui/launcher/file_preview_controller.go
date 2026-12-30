@@ -17,6 +17,7 @@ type filePreviewController struct {
 	runOnUI                   func(string, func()) error
 	isDestroyed               func() bool
 	isSelected                func(string) bool
+	openWindow                func(string)
 	invalidate                func()
 	onReady                   func()
 	contentRevision           uint64
@@ -31,6 +32,7 @@ type filePreviewController struct {
 // bindFilePreview keeps query selection and window invalidation outside the file reader.
 func (a *App) bindFilePreview() {
 	a.filePreview.lifecycleCtx = a.lifecycleCtx
+	a.filePreview.openWindow = a.openFilePreviewWindow
 	a.filePreview.runOnUI = a.runOnUI
 	a.filePreview.isDestroyed = a.isDestroyed
 	a.filePreview.isSelected = func(path string) bool {
