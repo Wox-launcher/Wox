@@ -426,7 +426,7 @@ func (c *Catalog) TimeInZone(instant time.Time, zone string) (time.Time, error) 
 	if strings.EqualFold(zone, "here") || strings.EqualFold(zone, "local") {
 		return instant, nil
 	}
-	location, err := c.location(zone)
+	location, err := c.locationWithLocal(zone, instant.Location())
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -439,8 +439,13 @@ func CalendarDaysBetween(from, to time.Time) int64 {
 	return (civilDay(to).Unix() - civilDay(from).Unix()) / 86400
 }
 
-// location resolves only registered aliases or canonical IANA names.
+// location validates a zone before the evaluation environment is available.
 func (c *Catalog) location(s string) (*time.Location, error) {
+	return c.locationWithLocal(s, time.UTC)
+}
+
+// locationWithLocal resolves local aliases using the supplied timezone.
+func (c *Catalog) locationWithLocal(s string, local *time.Location) (*time.Location, error) {
 	s = strings.TrimSpace(strings.Trim(s, ","))
 	if loc, ok := parseUTCOffset(s); ok {
 		return loc, nil
@@ -449,7 +454,7 @@ func (c *Catalog) location(s string) (*time.Location, error) {
 		s = strings.TrimSpace(s[:len(s)-len(" time")])
 	}
 	if strings.EqualFold(s, "here") || strings.EqualFold(s, "local") {
-		s = "utc"
+		return local, nil
 	}
 	names := []string{s}
 	if i := strings.LastIndex(s, ","); i >= 0 {
@@ -754,7 +759,7 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 		}
 		v = Value{Kind: Clock, Time: t, Ampm: clockHasAmpm(q.clock)}
 	case "dateIn":
-		loc, e := c.location(q.target)
+		loc, e := c.locationWithLocal(q.target, env.Local)
 		if e != nil {
 			return r, e
 		}
@@ -768,11 +773,11 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 		v = Value{Kind: Date, Time: today.AddDate(0, 0, d)}
 	case "now", "delay", "diff", "between":
 		if q.kind == "between" {
-			src, e := c.location(q.source)
+			src, e := c.locationWithLocal(q.source, env.Local)
 			if e != nil {
 				return r, e
 			}
-			dst, e := c.location(q.target)
+			dst, e := c.locationWithLocal(q.target, env.Local)
 			if e != nil {
 				return r, e
 			}
@@ -787,7 +792,7 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 		}
 		loc := env.Local
 		if q.target != "" {
-			loc, err = c.location(q.target)
+			loc, err = c.locationWithLocal(q.target, env.Local)
 			if err != nil {
 				return r, err
 			}
@@ -813,7 +818,7 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 			r.Target = "current"
 		}
 	case "convert", "local":
-		loc, e := c.location(q.source)
+		loc, e := c.locationWithLocal(q.source, env.Local)
 		if e != nil {
 			return r, e
 		}
@@ -835,7 +840,7 @@ func (c *Catalog) evaluateTemporal(query *Query, env Env) (Evaluation, error) {
 		r.Source = &source
 		target := env.Local
 		if q.target != "" {
-			target, e = c.location(q.target)
+			target, e = c.locationWithLocal(q.target, env.Local)
 			if e != nil {
 				return r, e
 			}
