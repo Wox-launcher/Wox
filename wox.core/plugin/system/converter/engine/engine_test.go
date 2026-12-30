@@ -730,7 +730,9 @@ func TestSmallQuantitiesKeepDigits(t *testing.T) {
 	for _, tc := range []struct{ input, formatted string }{
 		{"100 usd to btc", "0.00125 BTC"},
 		{"1 usd to btc", "0.0000125 BTC"},
-		{"1 usd to eth", "0.0003333333333333 ETH"},
+		{"1 usd to eth", "0.0003333 ETH"},
+		{"-1 usd to eth", "-0.0003333 ETH"},
+		{"2 usd to eth", "0.0006667 ETH"},
 		{"1 g to kg", "0.001 kilograms"},
 		{"-1 g to kg", "-0.001 kilograms"},
 		{"250 mg to kg", "0.00025 kilograms"},
@@ -740,6 +742,12 @@ func TestSmallQuantitiesKeepDigits(t *testing.T) {
 		{"0.001 c", "0.001 celsius"},
 		{"0.004 ha", "0.004 hectares"},
 		{"0.004 mph", "0.004 mph"},
+		{"0.0099996 kg", "0.01 kilograms"},
+		// Currencies with a symbol keep 4 decimals as long as that is not 0.
+		{"1 vnd to usd", "$0.00004"},
+		{"-1 vnd to usd", "$-0.00004"},
+		{"3 vnd to usd", "$0.0001"},
+		{"0 vnd to usd", "$0"},
 		// Values at or above the rounding step keep the existing precision.
 		{"10 g to kg", "0.01 kilograms"},
 		{"15 g to kg", "0.02 kilograms"},
