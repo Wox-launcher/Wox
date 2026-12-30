@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,7 +21,7 @@ func TestHomebrewAppImageSkipsInAppUpdate(t *testing.T) {
 			t.Fatalf("managed update check returned %+v", info)
 		}
 		// A running instance stays managed if Brew removes its receipt.
-		artifact := filepath.Join(os.Getenv("HOMEBREW_PREFIX"), "Caskroom", "wox", "2.5.0", "wox-linux-amd64.AppImage")
+		artifact := filepath.Join(os.Getenv("HOMEBREW_PREFIX"), "Caskroom", "wox", "2.5.0", "wox-linux-"+runtime.GOARCH+".AppImage")
 		if err := os.Remove(artifact); err != nil {
 			t.Fatal(err)
 		}
@@ -40,7 +41,7 @@ func TestHomebrewAppImageSkipsInAppUpdate(t *testing.T) {
 	if err := os.WriteFile(image, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(image, filepath.Join(cask, "wox-linux-amd64.AppImage")); err != nil {
+	if err := os.Symlink(image, filepath.Join(cask, "wox-linux-"+runtime.GOARCH+".AppImage")); err != nil {
 		t.Fatal(err)
 	}
 

@@ -14,8 +14,14 @@ else
     UNAME_S := $(shell uname -s)
     ifeq ($(UNAME_S),Linux)
         PLATFORM := linux
-        ARCH := amd64
-        GOARCH := amd64
+        ARCH := $(shell uname -m)
+        ifeq ($(ARCH),x86_64)
+            GOARCH := amd64
+        else ifneq ($(filter aarch64 arm64,$(ARCH)),)
+            GOARCH := arm64
+        else
+            GOARCH := $(ARCH)
+        endif
     endif
     ifeq ($(UNAME_S),Darwin)
         PLATFORM := macos

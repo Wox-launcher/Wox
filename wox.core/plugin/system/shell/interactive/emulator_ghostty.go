@@ -5,11 +5,13 @@ package interactive
 /*
 #cgo CFLAGS: -DGHOSTTY_STATIC
 #cgo windows CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-windows-amd64/include
-#cgo linux CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-linux-amd64/include
+#cgo linux,amd64 CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-linux-amd64/include
+#cgo linux,arm64 CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-linux-arm64/include
 #cgo darwin,amd64 CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-darwin-amd64/include
 #cgo darwin,arm64 CFLAGS: -I${SRCDIR}/.build/ghostty-1.0.0-darwin-arm64/include
 #cgo windows LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-windows-amd64/woxghostty.a -lntdll
-#cgo linux LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-linux-amd64/woxghostty.a -lm
+#cgo linux,amd64 LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-linux-amd64/woxghostty.a -lm
+#cgo linux,arm64 LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-linux-arm64/woxghostty.a -lm
 #cgo darwin,amd64 LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-darwin-amd64/woxghostty.a
 #cgo darwin,arm64 LDFLAGS: ${SRCDIR}/.build/ghostty-1.0.0-darwin-arm64/woxghostty.a
 #include "ghostty.h"

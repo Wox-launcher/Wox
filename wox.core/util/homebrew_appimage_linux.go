@@ -4,11 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 )
 
-const homebrewWoxAppImage = "wox-linux-amd64.AppImage"
+var homebrewWoxAppImage = "wox-linux-" + runtime.GOARCH + ".AppImage"
 
 type homebrewAppImageInstall struct {
 	managed      bool

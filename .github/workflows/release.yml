@@ -22,6 +22,7 @@ jobs:
       build_macos_amd64: true
       build_windows_amd64: true
       build_linux_amd64: true
+      build_linux_arm64: true
       require_macos_notarize: true
       require_windows_signpath: true
       artifact_retention_days: 10
@@ -97,11 +98,13 @@ jobs:
           MAC_AMD64_MD5="$(md5sum release-files/wox-mac-amd64.dmg | awk '{print $1}')"
           WINDOWS_MD5="$(md5sum release-files/wox-windows-amd64.exe | awk '{print $1}')"
           LINUX_MD5="$(md5sum release-files/wox-linux-amd64 | awk '{print $1}')"
+          LINUX_ARM64_MD5="$(md5sum release-files/wox-linux-arm64 | awk '{print $1}')"
 
           echo "MAC_ARM64_MD5=$MAC_ARM64_MD5" >> "$GITHUB_OUTPUT"
           echo "MAC_AMD64_MD5=$MAC_AMD64_MD5" >> "$GITHUB_OUTPUT"
           echo "WINDOWS_MD5=$WINDOWS_MD5" >> "$GITHUB_OUTPUT"
           echo "LINUX_MD5=$LINUX_MD5" >> "$GITHUB_OUTPUT"
+          echo "LINUX_ARM64_MD5=$LINUX_ARM64_MD5" >> "$GITHUB_OUTPUT"
 
       - name: Create Release
         uses: ncipollo/release-action@v1
@@ -131,6 +134,7 @@ jobs:
           MAC_AMD64_MD5: ${{ steps.checksums.outputs.MAC_AMD64_MD5 }}
           WINDOWS_MD5: ${{ steps.checksums.outputs.WINDOWS_MD5 }}
           LINUX_MD5: ${{ steps.checksums.outputs.LINUX_MD5 }}
+          LINUX_ARM64_MD5: ${{ steps.checksums.outputs.LINUX_ARM64_MD5 }}
         run: |
           set -euo pipefail
 
@@ -140,6 +144,7 @@ jobs:
           MAC_AMD64_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/wox-mac-amd64.dmg"
           WIN_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/wox-windows-amd64.exe"
           LINUX_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/wox-linux-amd64"
+          LINUX_ARM64_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/wox-linux-arm64"
 
           cat > release-notes.txt <<'EOF'
           ${{ steps.changelog.outputs.CHANGELOG }}
@@ -170,6 +175,8 @@ jobs:
               --arg winMd5 "$WINDOWS_MD5"
               --arg linuxUrl "$LINUX_URL"
               --arg linuxMd5 "$LINUX_MD5"
+              --arg linuxArm64Url "$LINUX_ARM64_URL"
+              --arg linuxArm64Md5 "$LINUX_ARM64_MD5"
               --rawfile notes release-notes.txt
             )
             jq_filter='.Version = $version
@@ -181,6 +188,8 @@ jobs:
               | .WindowsChecksum = $winMd5
               | .LinuxDownloadUrl = $linuxUrl
               | .LinuxChecksum = $linuxMd5
+              | .LinuxArm64DownloadUrl = $linuxArm64Url
+              | .LinuxArm64Checksum = $linuxArm64Md5
               | .ReleaseNotes = ($notes | rtrimstr("\n"))
               | del(."ReleaseNotes.zh_CN")'
 

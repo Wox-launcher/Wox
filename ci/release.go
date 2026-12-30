@@ -295,9 +295,11 @@ func updateUpdaterJson(version string) error {
   "WindowsChecksum": "",
   "LinuxDownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/%s/wox-linux-amd64",
   "LinuxChecksum": "",
+  "LinuxArm64DownloadUrl": "https://github.com/Wox-launcher/Wox/releases/download/%s/wox-linux-arm64",
+  "LinuxArm64Checksum": "",
   "ReleaseNotes": ""
 }
-`, version, tag, tag, tag)
+`, version, tag, tag, tag, tag)
 	for _, manifest := range releaseManifestTargetsForVersion(version) {
 		if err := os.WriteFile("../"+manifest, []byte(content), 0644); err != nil {
 			return err
