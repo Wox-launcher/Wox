@@ -701,5 +701,39 @@
       }
     },
     "WoxViewTheme": false
+  },
+  {
+    "Id": "c8e15e4c-592f-40c4-abca-5dbb728baa42",
+    "Name": "i18n:koi_name",
+    "Author": "qianlifeng",
+    "Version": "1.15.0",
+    "MinWoxVersion": "2.5.5",
+    "Description": "i18n:koi_description",
+    "ImageTheme": false,
+    "IconColors": {
+      "Background": "#F3EFE6",
+      "Query": "transparent",
+      "Selected": "#232522",
+      "Separator": "#6B6E6640",
+      "Indicator": "#C83E2B"
+    },
+    "Website": "https://github.com/qianlifeng/Wox.Themes",
+    "DownloadUrl": "https://github.com/qianlifeng/Wox.Themes/releases/download/v1.15.0/koi-and-inkstone.wox-theme",
+    "ScreenshotUrls": [
+      "https://github.com/qianlifeng/Wox.Themes/releases/download/v1.15.0/koi-and-inkstone.png"
+    ],
+    "DateCreated": "2026-12-30 20:21:55",
+    "DateUpdated": "2026-12-30 20:21:55",
+    "I18n": {
+      "en_US": {
+        "koi_name": "Koi & Inkstone",
+        "koi_description": "A cinnabar koi glides beneath the selected result. Rain falls among lotus leaves and ripples spread when you clear the search. Image previews keep their original colors."
+      },
+      "zh_CN": {
+        "koi_name": "锦鲤绕砚",
+        "koi_description": "宣纸铺底，荷叶承雨。朱砂锦鲤穿游于选中行的墨池，清空搜索时水纹渐散。图片预览保留原色。"
+      }
+    },
+    "WoxViewTheme": true
   }
 ]
