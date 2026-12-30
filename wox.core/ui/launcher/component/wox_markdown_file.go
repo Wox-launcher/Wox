@@ -2,6 +2,7 @@ package component
 
 import (
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -322,12 +323,13 @@ func formatMarkdownFileSize(bytes int64) string {
 	if bytes < 1024 {
 		return fmt.Sprintf("%d B", bytes)
 	}
+	// Compare the rounded values, so 1048575 bytes reads "1.0 MB", not "1024 KB".
 	kb := float64(bytes) / 1024
-	if kb < 1024 {
+	if math.Round(kb) < 1024 {
 		return fmt.Sprintf("%.0f KB", kb)
 	}
 	mb := kb / 1024
-	if mb >= 10 {
+	if math.Round(mb*10) >= 10*10 {
 		return fmt.Sprintf("%.0f MB", mb)
 	}
 	return fmt.Sprintf("%.1f MB", mb)

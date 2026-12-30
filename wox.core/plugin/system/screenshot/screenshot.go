@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -1036,8 +1037,9 @@ func (p *ScreenshotPlugin) formatFileSize(size int64) string {
 	if size < 1024 {
 		return fmt.Sprintf("%d B", size)
 	}
-	if size < 1024*1024 {
-		return fmt.Sprintf("%.1f KB", float64(size)/1024)
+	// Compare the rounded value, so 1048575 bytes reads "1.0 MB", not "1024.0 KB".
+	if kb := float64(size) / 1024; math.Round(kb*10) < 1024*10 {
+		return fmt.Sprintf("%.1f KB", kb)
 	}
 	return fmt.Sprintf("%.1f MB", float64(size)/(1024*1024))
 }
