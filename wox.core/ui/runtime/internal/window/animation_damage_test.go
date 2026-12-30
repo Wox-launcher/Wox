@@ -72,8 +72,11 @@ func TestAnimationDamageFallback(t *testing.T) {
 		return d
 	}
 	for name, change := range map[string]func(*DisplayList){
-		"changed clip":            func(d *DisplayList) { d.commands[1].rect.X++ },
-		"changed text":            func(d *DisplayList) { d.commands[2].text = "updated" },
+		"changed clip": func(d *DisplayList) { d.commands[1].rect.X++ },
+		"changed text outside animation": func(d *DisplayList) {
+			d.SetNativeDamage(Rect{X: 1, Width: 5, Height: 5})
+			d.commands[2].text = "updated"
+		},
 		"removed command":         func(d *DisplayList) { d.commands = d.commands[:3] },
 		"sprite plane transition": func(d *DisplayList) { d.frontSprites = &movingSprites{} },
 		"new clear color":         func(d *DisplayList) { d.clearColor.A = 88 },

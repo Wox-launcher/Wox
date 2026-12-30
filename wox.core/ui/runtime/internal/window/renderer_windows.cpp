@@ -88,6 +88,7 @@ struct CachedTextLayout {
 struct WoxRenderer {
   ID3D11Device *device = nullptr;
   IDXGISwapChain1 *swap_chain = nullptr;
+  UINT swap_chain_flags = 0;
   IDXGISwapChain1 *overlay_swap_chain = nullptr;
   IDCompositionDevice *composition_device = nullptr;
   IDCompositionTarget *composition_target = nullptr;
@@ -151,8 +152,8 @@ struct WoxRenderer {
   ID2D1PathGeometry *clip_polygon = nullptr;
   bool test_offscreen = false;
   bool damage_clip_active = false;
-  RECT present_dirty_rect = {};
-  bool present_dirty = false;
+  RECT present_dirty_rects[2] = {};
+  UINT present_dirty_count = 0;
   bool embedded_surface_overlay_enabled = false;
   bool simulate_device_removed = false;
   bool uses_warp = false;
@@ -1051,7 +1052,7 @@ static void destroy_renderer(WoxRenderer *renderer) {
   delete renderer;
 }
 
-extern "C" int32_t wox_renderer_create(uintptr_t window_handle, uint32_t width, uint32_t height, int32_t enable_embedded_surface_overlay, int32_t force_warp, WoxRenderer **renderer_out) {
+extern "C" int32_t wox_renderer_create(uintptr_t window_handle, uint32_t width, uint32_t height, int32_t enable_embedded_surface_overlay, int32_t force_warp, uint8_t waitable, WoxRenderer **renderer_out) {
   if (window_handle == 0 || renderer_out == nullptr) {
     return E_INVALIDARG;
   }
@@ -1095,10 +1096,20 @@ extern "C" int32_t wox_renderer_create(uintptr_t window_handle, uint32_t width, 
     result = acquire_shared_dwrite_factory(&renderer->dwrite_factory);
   }
 
-  const DXGI_SWAP_CHAIN_DESC1 swap_chain_description = composition_swap_chain_description(width, height);
+  DXGI_SWAP_CHAIN_DESC1 swap_chain_description = composition_swap_chain_description(width, height);
 
   if (SUCCEEDED(result)) {
-    result = dxgi_factory->CreateSwapChainForComposition(renderer->device, &swap_chain_description, nullptr, &renderer->swap_chain);
+    // Only the expanding WARP surface needs a per-chain completion signal.
+    // Older DXGI implementations can reject the flag at creation time.
+    if (waitable && renderer->uses_warp) {
+      swap_chain_description.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+      result = dxgi_factory->CreateSwapChainForComposition(renderer->device, &swap_chain_description, nullptr, &renderer->swap_chain);
+      if (SUCCEEDED(result)) renderer->swap_chain_flags = swap_chain_description.Flags;
+    }
+    if (!renderer->swap_chain) {
+      swap_chain_description.Flags = 0;
+      result = dxgi_factory->CreateSwapChainForComposition(renderer->device, &swap_chain_description, nullptr, &renderer->swap_chain);
+    }
   }
   if (SUCCEEDED(result)) {
     result = DCompositionCreateDevice(dxgi_device, __uuidof(IDCompositionDevice), reinterpret_cast<void **>(&renderer->composition_device));
@@ -1191,6 +1202,16 @@ extern "C" int32_t wox_renderer_uses_software_rendering(WoxRenderer *renderer) {
   return renderer != nullptr && renderer->uses_warp;
 }
 
+// The caller owns the handle, including when the swap chain is recreated.
+extern "C" uintptr_t wox_renderer_frame_latency_handle(WoxRenderer *renderer) {
+  if (!renderer->swap_chain_flags) return 0;
+  IDXGISwapChain2 *chain = nullptr;
+  if (FAILED(renderer->swap_chain->QueryInterface(__uuidof(IDXGISwapChain2), reinterpret_cast<void **>(&chain)))) return 0;
+  HANDLE handle = SUCCEEDED(chain->SetMaximumFrameLatency(1)) ? chain->GetFrameLatencyWaitableObject() : nullptr;
+  chain->Release();
+  return reinterpret_cast<uintptr_t>(handle);
+}
+
 extern "C" int32_t wox_renderer_resize(WoxRenderer *renderer, uint32_t width, uint32_t height) {
   if (renderer == nullptr || width == 0 || height == 0) {
     return S_OK;
@@ -1205,7 +1226,7 @@ extern "C" int32_t wox_renderer_resize(WoxRenderer *renderer, uint32_t width, ui
   release_com(&renderer->target_bitmap);
   release_com(&renderer->overlay_target_bitmap);
 
-  HRESULT result = renderer->swap_chain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+  HRESULT result = renderer->swap_chain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, renderer->swap_chain_flags);
   if (SUCCEEDED(result) && renderer->overlay_swap_chain != nullptr) {
     result = renderer->overlay_swap_chain->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
   }
@@ -1311,21 +1332,36 @@ extern "C" int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, 
   renderer->frame_image_start = renderer->cached_image_use_serial;
   renderer->overlay_active = false;
   renderer->scale = scale;
-  renderer->present_dirty = false;
+  renderer->present_dirty_count = 0;
+  return wox_renderer_begin_region(renderer, damage_x, damage_y, damage_width, damage_height, red, green, blue, alpha);
+}
+
+// Both regions share a single BeginDraw and Present1. Switching clips must
+// never expose a frame whose second animated edge still has its old pixels.
+extern "C" int32_t wox_renderer_begin_region(WoxRenderer *renderer, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha) {
+  if (!renderer->frame_open || renderer->present_dirty_count >= 2 || renderer->overlay_active || !renderer->composite_layers.empty()) {
+    return E_UNEXPECTED;
+  }
+  if (renderer->damage_clip_active) {
+    wox_renderer_clear_clip(renderer);
+    renderer->d2d_context->PopAxisAlignedClip();
+    renderer->damage_clip_active = false;
+  }
+  const float scale = renderer->scale;
   const D2D1_COLOR_F color = make_color(red, green, blue, alpha);
   if (damage_width > 0.0f && damage_height > 0.0f) {
     const D2D1_SIZE_U target_size = renderer->target_bitmap->GetPixelSize();
     // Present1 dirty rectangles use physical pixels while Direct2D draws in logical coordinates.
-    renderer->present_dirty_rect = {
+    auto &pixels = renderer->present_dirty_rects[renderer->present_dirty_count];
+    pixels = {
         std::max<LONG>(0, static_cast<LONG>(std::floor(damage_x * scale))),
         std::max<LONG>(0, static_cast<LONG>(std::floor(damage_y * scale))),
         std::min<LONG>(static_cast<LONG>(target_size.width), static_cast<LONG>(std::ceil((damage_x + damage_width) * scale))),
         std::min<LONG>(static_cast<LONG>(target_size.height), static_cast<LONG>(std::ceil((damage_y + damage_height) * scale))),
     };
-    renderer->present_dirty = renderer->present_dirty_rect.right > renderer->present_dirty_rect.left && renderer->present_dirty_rect.bottom > renderer->present_dirty_rect.top;
+    if (pixels.right > pixels.left && pixels.bottom > pixels.top) ++renderer->present_dirty_count;
     // Clear exactly the pixels reported to Present1. A fractional COPY fill
     // would blend the previous frame into translucent animation edges.
-    const auto &pixels = renderer->present_dirty_rect;
     const auto damage = D2D1::RectF(static_cast<float>(pixels.left), static_cast<float>(pixels.top),
                                     static_cast<float>(pixels.right), static_cast<float>(pixels.bottom));
     renderer->d2d_context->SetTransform(D2D1::Matrix3x2F::Identity());
@@ -1385,10 +1421,11 @@ extern "C" void wox_renderer_capture_caret(WoxRenderer *renderer, float x, float
   };
   if (source.right <= source.left || source.bottom <= source.top) return;
   // Partial updates outside this caret have not restored its background this frame.
-  if (renderer->present_dirty && (source.left < static_cast<uint32_t>(renderer->present_dirty_rect.left) ||
-      source.top < static_cast<uint32_t>(renderer->present_dirty_rect.top) ||
-      source.right > static_cast<uint32_t>(renderer->present_dirty_rect.right) ||
-      source.bottom > static_cast<uint32_t>(renderer->present_dirty_rect.bottom))) return;
+  const auto &dirty = renderer->present_dirty_rects[0];
+  if (renderer->present_dirty_count && (source.left < static_cast<uint32_t>(dirty.left) ||
+      source.top < static_cast<uint32_t>(dirty.top) ||
+      source.right > static_cast<uint32_t>(dirty.right) ||
+      source.bottom > static_cast<uint32_t>(dirty.bottom))) return;
   const D2D1_SIZE_U size = D2D1::SizeU(source.right - source.left, source.bottom - source.top);
   if (renderer->caret_backdrop != nullptr) {
     const auto old = renderer->caret_backdrop->GetPixelSize();
@@ -2291,7 +2328,7 @@ extern "C" int32_t wox_renderer_measure_default_text_for_test(const char *text, 
   return result;
 }
 
-extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_defer) {
+extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_defer, uint8_t discard) {
   if (renderer == nullptr || !renderer->frame_open) {
     return E_UNEXPECTED;
   }
@@ -2305,7 +2342,7 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_d
   }
   HRESULT result = renderer->d2d_context->EndDraw();
   // Erase the last visible overlay once. Later background frames need no overlay draw or present.
-  if (SUCCEEDED(result) && renderer->overlay_visible && !renderer->overlay_active) {
+  if (!discard && SUCCEEDED(result) && renderer->overlay_visible && !renderer->overlay_active) {
     renderer->d2d_context->SetTarget(renderer->overlay_target_bitmap);
     renderer->d2d_context->BeginDraw();
     const D2D1_COLOR_F transparent = D2D1::ColorF(0, 0.0f);
@@ -2317,6 +2354,9 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_d
   finish_composite_bitmaps(renderer, false);
   renderer->last_end_draw_result = result;
   renderer->frame_open = false;
+  // Balance BeginDraw and release temporary resources even if the second
+  // clip failed. Neither surface may present the unfinished frame.
+  if (discard) return result;
   if (renderer->simulate_device_removed) {
     renderer->simulate_device_removed = false;
     result = DXGI_ERROR_DEVICE_REMOVED;
@@ -2326,19 +2366,19 @@ extern "C" int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_d
   }
   // Only a complete replay can prove an oversized preview disappeared.
   // A hit in a later partial frame updates last_used and protects it again.
-  if (!renderer->present_dirty) renderer->last_full_image_start = renderer->frame_image_start;
+  if (!renderer->present_dirty_count) renderer->last_full_image_start = renderer->frame_image_start;
   if (renderer->test_offscreen) return S_OK;
   DXGI_PRESENT_PARAMETERS parameters = {};
-  if (renderer->present_dirty) {
-    parameters.DirtyRectsCount = 1;
-    parameters.pDirtyRects = &renderer->present_dirty_rect;
+  if (renderer->present_dirty_count) {
+    parameters.DirtyRectsCount = renderer->present_dirty_count;
+    parameters.pDirtyRects = renderer->present_dirty_rects;
   }
   // DirectComposition flip-model swap chains are composited by DWM on its own vsync, so a sync
   // interval of 1 only blocks the UI thread. Animations are already paced by DwmFlush in
   // runWindowsAnimationVsync, which keeps the interval-0 present tear-free.
   // A busy accessory swap chain shares the launcher's UI thread. Only
   // defer a single-plane WARP update that the host can fully repaint.
-  const bool try_present = allow_defer && renderer->uses_warp && renderer->present_dirty &&
+  const bool try_present = allow_defer && renderer->uses_warp && renderer->present_dirty_count &&
                            !renderer->overlay_active && !renderer->overlay_visible;
   result = renderer->swap_chain->Present1(0, try_present ? DXGI_PRESENT_DO_NOT_WAIT : 0, &parameters);
   renderer->last_present_result = result;

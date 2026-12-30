@@ -40,15 +40,18 @@ consumers.
 
 `DisplayList.TrackAnimationDamage` opts a complete frame into comparison
 with the last submission. The caller still supplies the ordinary damage
-rectangle. macOS can retain multiple regions. Windows compares complete
-animation frames and merges the old and new ink into one clip. If that
-union exceeds 65% of the window, Windows keeps the full repaint. The
-two-buffer swap chain also repairs the preceding frame's damage.
+rectangle. macOS can retain multiple regions. Windows normally merges old
+and new ink into one clip. If that union exceeds 65% of the window,
+a top accessory can instead replay two horizontally separated regions
+and submit them together. Other wide changes keep the full repaint.
+Both paths repair the preceding frame's damage on the two-buffer swap chain.
 With a complete Windows recording, even a full invalidation can become
 a partial animation repaint when the changed commands and the two-buffer
-repair miss all backdrop sampling halos. A partial native update may
-narrow inside its existing bounds unless the host already expanded it
-for a backdrop. Changes to the material, clip or recording structure
+repair miss all backdrop sampling halos. For a full invalidation, Windows
+also includes both layout boxes of a replaced text run. Direct2D clips
+glyphs to those boxes. A partial native update can shrink within its
+existing bounds unless text changed or the host already expanded the
+region for a backdrop. Changes to the material, clip or recording structure
 keep the original repaint.
 Linux only refines frames marked with `TrackDrawingDamage`.
 

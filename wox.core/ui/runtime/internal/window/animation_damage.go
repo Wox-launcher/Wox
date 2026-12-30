@@ -2,6 +2,7 @@ package window
 
 import (
 	"math"
+	"runtime"
 	"slices"
 )
 
@@ -71,6 +72,13 @@ func (d *DisplayList) animationDamage(previous *DisplayList, scale float32, regi
 			return nil
 		}
 		switch a.kind {
+		case displayCommandDrawText:
+			// Direct2D clips glyphs to the layout box. On a full invalidation
+			// both boxes can join the moving ink without truncating either
+			// one to a caller-supplied animation region.
+			if runtime.GOOS != "windows" || d.NativeDamage() != (Rect{}) {
+				return nil
+			}
 		case displayCommandFillRoundedRect, displayCommandStrokeRoundedRect, displayCommandFillConvexPolygon, displayCommandFillPolygon,
 			displayCommandDrawImage, displayCommandBeginOpacity, displayCommandEndOpacity, displayCommandBeginEdgeFade, displayCommandEndEdgeFade:
 		default:

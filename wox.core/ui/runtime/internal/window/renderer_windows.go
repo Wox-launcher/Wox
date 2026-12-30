@@ -32,6 +32,8 @@ type nativeRenderer struct {
 	width                        int
 	height                       int
 	enableEmbeddedSurfaceOverlay bool
+	asyncHeightExpansion         bool
+	frameQueue                   *windowsFrameQueue
 	fontFamily                   string
 	traceFrameCount              uint64
 	lastPresentCost              time.Duration
@@ -77,7 +79,7 @@ func logWindowsRenderTrace(format string, args ...any) {
 }
 
 // newNativeRenderer attaches a DirectComposition swap chain to windowHandle.
-func newNativeRenderer(windowHandle uintptr, width, height int, enableEmbeddedSurfaceOverlay bool) (*nativeRenderer, error) {
+func newNativeRenderer(windowHandle uintptr, width, height int, enableEmbeddedSurfaceOverlay, asyncHeightExpansion bool) (*nativeRenderer, error) {
 	var handle *C.WoxRenderer
 	traceNativeCall("renderer create enter hwnd=%#x size=%dx%d", windowHandle, width, height)
 	enableOverlay := C.int32_t(0)
@@ -88,7 +90,7 @@ func newNativeRenderer(windowHandle uintptr, width, height int, enableEmbeddedSu
 	if softwareRenderingEnabled.Load() {
 		forceWARP = 1
 	}
-	result := C.wox_renderer_create(C.uintptr_t(windowHandle), C.uint32_t(width), C.uint32_t(height), enableOverlay, forceWARP, &handle)
+	result := C.wox_renderer_create(C.uintptr_t(windowHandle), C.uint32_t(width), C.uint32_t(height), enableOverlay, forceWARP, C.uint8_t(boolByte(asyncHeightExpansion)), &handle)
 	traceNativeCall("renderer create exit hwnd=%#x handle=%p result=%d", windowHandle, handle, result)
 	if result < 0 {
 		return nil, hresultError("create renderer", result)
@@ -99,6 +101,11 @@ func newNativeRenderer(windowHandle uintptr, width, height int, enableEmbeddedSu
 		width:                        width,
 		height:                       height,
 		enableEmbeddedSurfaceOverlay: enableEmbeddedSurfaceOverlay,
+		asyncHeightExpansion:         asyncHeightExpansion,
+	}
+	if signal := windows.Handle(C.wox_renderer_frame_latency_handle(handle)); signal != 0 {
+		// The initial signal precedes the first Present.
+		renderer.frameQueue = &windowsFrameQueue{signal: signal, outstanding: 1}
 	}
 	util.GetLogger().Info(context.Background(), fmt.Sprintf("windows renderer initialized: forceWARP=%t software=%t", softwareRenderingEnabled.Load(), C.wox_renderer_uses_software_rendering(handle) != 0))
 	if diagnostics, err := renderer.diagnostics(); err == nil {
@@ -167,7 +174,7 @@ func (r *nativeRenderer) recreate() error {
 	fontFamily := r.fontFamily
 	cornerRadius := r.cornerRadius
 	r.destroy()
-	replacement, err := newNativeRenderer(r.windowHandle, r.width, r.height, r.enableEmbeddedSurfaceOverlay)
+	replacement, err := newNativeRenderer(r.windowHandle, r.width, r.height, r.enableEmbeddedSurfaceOverlay, r.asyncHeightExpansion)
 	if err != nil {
 		return err
 	}
@@ -258,14 +265,18 @@ func measureDefaultUITextForTest(text string, size float32, weight uint8) (TextM
 // render replays one logical display list into the physical DirectComposition surface.
 // Commit a new segment even when the only ordinary draw is a caret patch.
 func (r *nativeRenderer) render(displayList *DisplayList, scale float32) error {
-	return r.renderFrame(displayList, scale, false)
+	return r.renderFrame(displayList, scale, false, Rect{})
 }
 
 // Plane updates must commit together with the raster they accompany.
-func (r *nativeRenderer) renderFrame(displayList *DisplayList, scale float32, allowDefer bool) error {
+func (r *nativeRenderer) renderFrame(displayList *DisplayList, scale float32, allowDefer bool, second Rect) error {
 	active := displayList.spritePlanes()
+	if q := r.frameQueue; q != nil {
+		q.singlePlane = !q.overlay && !displayList.overlayBegun && active == 0 && r.spritePlanes == 0
+		q.overlay = displayList.overlayBegun
+	}
 	if active == 0 && r.spritePlanes == 0 {
-		return r.renderContent(displayList, scale, allowDefer)
+		return r.renderContent(displayList, scale, allowDefer, second)
 	}
 	if result := r.updateLayers(displayList.layers, scale); result < 0 {
 		return r.spriteFailure(result)
@@ -283,7 +294,7 @@ func (r *nativeRenderer) renderFrame(displayList *DisplayList, scale float32, al
 			return r.spriteFailure(result)
 		}
 	}
-	if err := r.renderContent(displayList, scale, false); err != nil {
+	if err := r.renderContent(displayList, scale, false, Rect{}); err != nil {
 		return err
 	}
 	if result := C.wox_renderer_commit_sprites(r.handle); result < 0 {
@@ -319,7 +330,7 @@ func (r *nativeRenderer) clearSprites() {
 }
 
 // Encode the retained swap-chain content independently of compositor planes.
-func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, allowDefer bool) error {
+func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, allowDefer bool, second Rect) error {
 	r.traceFrameCount++
 	r.lastPresentCost = -1
 	damage := displayList.NativeDamage()
@@ -357,11 +368,44 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, 
 		return hresultError("begin frame", result)
 	}
 
+	// Split replays exclude materials, so neither clip needs a backdrop scan.
+	var backdropGroups map[int]bool
+	if second.Width == 0 {
+		backdropGroups = displayBackdropGroups(displayList)
+	}
+	if err := r.encodeRegion(displayList, scale, damage, folded, backdropGroups); err != nil {
+		C.wox_renderer_end_frame(r.handle, 0, 1)
+		return err
+	}
+	if second.Width > 0 {
+		result = C.wox_renderer_begin_region(r.handle, C.float(second.X), C.float(second.Y), C.float(second.Width), C.float(second.Height), C.uint8_t(clear.R), C.uint8_t(clear.G), C.uint8_t(clear.B), C.uint8_t(clear.A))
+		if result < 0 {
+			C.wox_renderer_end_frame(r.handle, 0, 1)
+			return hresultError("begin second damage region", result)
+		}
+		if err := r.encodeRegion(displayList, scale, second, false, nil); err != nil {
+			C.wox_renderer_end_frame(r.handle, 0, 1)
+			return err
+		}
+	}
+
+	traceNativeCall("renderer end_frame enter frameId=%d handle=%p", displayList.FrameMetricsID(), r.handle)
+	err := r.endFrame(allowDefer)
+	traceNativeCall("renderer frame exit frameId=%d handle=%p err=%v", displayList.FrameMetricsID(), r.handle, err)
+	if r.traceFrameCount <= windowsRenderTraceFrameLimit || (err != nil && err != errWindowsPresentBusy) {
+		if diagnostics, diagnosticsErr := r.diagnostics(); diagnosticsErr == nil {
+			logWindowsRenderTrace("event=frame_finish frame=%d frameId=%d error=%v %s", r.traceFrameCount, displayList.FrameMetricsID(), err, diagnostics)
+		}
+	}
+	return err
+}
+
+// Replay in paint order under the current native clip.
+func (r *nativeRenderer) encodeRegion(displayList *DisplayList, scale float32, damage Rect, folded bool, backdropGroups map[int]bool) error {
 	index := -1
 	var encodeErr error
 	transform := IdentityTransform()
-	backdropGroups := displayBackdropGroups(displayList)
-	// The trace flag reads an environment variable, so resolve it once per frame instead of per command.
+	// Resolve the trace flag once per replay instead of per command.
 	traceEnabled := util.IsDev() && windowsRenderTraceEnabled()
 	damageCulling := damage.Width > 0 && damage.Height > 0
 	if damageCulling {
@@ -406,7 +450,6 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, 
 		if nextTransform != transform {
 			result := C.wox_renderer_set_transform(r.handle, C.float(nextTransform.A), C.float(nextTransform.B), C.float(nextTransform.C), C.float(nextTransform.D), C.float(nextTransform.TX), C.float(nextTransform.TY))
 			if result < 0 {
-				_ = r.endFrame(false)
 				encodeErr = hresultError("set drawing transform", result)
 				return false
 			}
@@ -564,34 +607,63 @@ func (r *nativeRenderer) renderContent(displayList *DisplayList, scale float32, 
 			commandResult = C.wox_renderer_clear_clip(r.handle)
 		}
 		if commandResult < 0 {
-			_ = r.endFrame(false)
 			encodeErr = hresultError("draw frame command", commandResult)
 			return false
 		}
 		return true
 	})
-	if encodeErr != nil {
-		return encodeErr
-	}
-
-	traceNativeCall("renderer end_frame enter frameId=%d handle=%p", displayList.FrameMetricsID(), r.handle)
-	err := r.endFrame(allowDefer)
-	traceNativeCall("renderer frame exit frameId=%d handle=%p err=%v", displayList.FrameMetricsID(), r.handle, err)
-	if r.traceFrameCount <= windowsRenderTraceFrameLimit || (err != nil && err != errWindowsPresentBusy) {
-		if diagnostics, diagnosticsErr := r.diagnostics(); diagnosticsErr == nil {
-			logWindowsRenderTrace("event=frame_finish frame=%d frameId=%d error=%v %s", r.traceFrameCount, displayList.FrameMetricsID(), err, diagnostics)
-		}
-	}
-	return err
+	return encodeErr
 }
 
 var errWindowsPresentBusy = errors.New("Windows swap chain busy")
 
+// UI-thread state for one swap chain. A readiness signal can belong to an
+// earlier Present, particularly during rapid typing or a cancelled resize.
+type windowsFrameQueue struct {
+	signal               windows.Handle
+	outstanding          int
+	overlay, singlePlane bool
+}
+
+// Never throttle ordinary paints on the UI thread. Only a frame with no
+// older signals outstanding can use the next signal to reveal a larger HWND.
+func (q *windowsFrameQueue) drain() {
+	for q.outstanding > 0 {
+		if status, err := windows.WaitForSingleObject(q.signal, 0); err != nil || status != windows.WAIT_OBJECT_0 {
+			break
+		}
+		q.outstanding--
+	}
+}
+
+// The renderer can be destroyed while the worker waits. Give it a separate
+// handle so it never waits on a closed or recycled handle value.
+func (q *windowsFrameQueue) expansionSignal() windows.Handle {
+	if q == nil || !q.singlePlane || q.outstanding != 1 {
+		return 0
+	}
+	var signal windows.Handle
+	process := windows.CurrentProcess()
+	if windows.DuplicateHandle(process, q.signal, process, &signal, 0, false, windows.DUPLICATE_SAME_ACCESS) != nil {
+		return 0
+	}
+	return signal
+}
+
 // S_FALSE is reserved for a busy, unflipped partial frame.
 func (r *nativeRenderer) endFrame(allowDefer bool) error {
+	if r.frameQueue != nil {
+		r.frameQueue.drain()
+	}
 	start := time.Now()
-	result := C.wox_renderer_end_frame(r.handle, C.uint8_t(boolByte(allowDefer)))
+	result := C.wox_renderer_end_frame(r.handle, C.uint8_t(boolByte(allowDefer)), 0)
 	r.lastPresentCost = time.Since(start)
+	if q := r.frameQueue; q != nil {
+		q.outstanding++
+		if result != 0 {
+			q.singlePlane = false
+		}
+	}
 	if allowDefer && result == C.int32_t(windows.S_FALSE) {
 		return errWindowsPresentBusy
 	}
@@ -603,6 +675,10 @@ func (r *nativeRenderer) endFrame(allowDefer bool) error {
 
 func (r *nativeRenderer) destroy() {
 	r.layers = nil
+	if r.frameQueue != nil {
+		windows.CloseHandle(r.frameQueue.signal)
+		r.frameQueue = nil
+	}
 	if r.handle != nil {
 		traceNativeCall("renderer destroy enter handle=%p", r.handle)
 		C.wox_renderer_destroy(r.handle)

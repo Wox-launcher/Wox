@@ -9,7 +9,54 @@ import (
 	"unsafe"
 
 	"github.com/lxn/win"
+	"golang.org/x/sys/windows"
 )
+
+// Model the initial DXGI signal and two quick presents with an auto-reset
+// event. A delayed signal for the first frame cannot release the second.
+func TestWindowsExpansionSignal(t *testing.T) {
+	event, err := windows.CreateEvent(nil, 0, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(event)
+	q := &windowsFrameQueue{signal: event, outstanding: 1, singlePlane: true}
+	q.drain()
+	if q.outstanding != 0 {
+		t.Fatal("initial signal was not consumed")
+	}
+	q.outstanding++
+	q.drain()
+	q.outstanding++
+	if signal := q.expansionSignal(); signal != 0 {
+		windows.CloseHandle(signal)
+		t.Fatal("older frame still pending")
+	}
+	if err := windows.SetEvent(event); err != nil {
+		t.Fatal(err)
+	}
+	q.drain()
+	q.singlePlane = false
+	if signal := q.expansionSignal(); signal != 0 {
+		windows.CloseHandle(signal)
+		t.Fatal("main signal cannot confirm an overlay")
+	}
+	q.singlePlane = true
+	signal := q.expansionSignal()
+	if signal == 0 || signal == event {
+		t.Fatal("worker did not obtain an independent handle")
+	}
+	defer windows.CloseHandle(signal)
+	if status, err := windows.WaitForSingleObject(signal, 0); err != nil || status != uint32(windows.WAIT_TIMEOUT) {
+		t.Fatal("older frame released the expansion", status, err)
+	}
+	if err := windows.SetEvent(event); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := windows.WaitForSingleObject(signal, 0); err != nil || status != windows.WAIT_OBJECT_0 {
+		t.Fatal("missed the prepared frame", status, err)
+	}
+}
 
 func TestWindowsResizeNeedsPreparedFrame(t *testing.T) {
 	tests := []struct {

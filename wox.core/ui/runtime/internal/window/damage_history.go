@@ -2,6 +2,7 @@ package window
 
 type bufferDamageHistory struct {
 	previous     Rect
+	previousPair [2]Rect
 	previousFull bool
 	valid        bool
 }
@@ -13,6 +14,7 @@ func (h *bufferDamageHistory) accumulate(current Rect, currentFull bool) Rect {
 		result = unionRects(current, h.previous)
 	}
 	h.previous = current
+	h.previousPair = [2]Rect{}
 	h.previousFull = currentFull
 	h.valid = true
 	return result

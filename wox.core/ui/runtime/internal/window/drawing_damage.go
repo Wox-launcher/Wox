@@ -174,19 +174,30 @@ func (d *DisplayList) overlapsMaterial(region Rect, scale float32) bool {
 
 // Resize, font and plane transitions all require a complete redraw.
 func (h *drawingHistory) diff(d *DisplayList, scale float32, font string) Rect {
+	var parts [16]Rect
+	return d.drawingBounds(h.changes(d, scale, font, parts[:0]), scale)
+}
+
+// Keep separate footprints until the backend chooses how many clips it can replay.
+func (h *drawingHistory) changes(d *DisplayList, scale float32, font string, parts []Rect) []Rect {
 	if !h.last.trackAnimation || !d.canRetainDrawing() || d.trackDrawing != h.last.trackDrawing ||
 		d.compositorSize != h.last.compositorSize || scale != h.scale || font != h.font ||
 		d.caretPatch.Width > 0 || scale <= 0 {
-		return Rect{}
+		return nil
 	}
 	region := d.NativeDamage()
 	// Keep any partial update the host already expanded for a backdrop.
 	if region != (Rect{}) && (runtime.GOOS != "windows" || d.trackDrawing || d.overlapsMaterial(region, scale)) {
-		return Rect{}
+		return nil
 	}
-	var parts [16]Rect
+	return d.animationDamage(&h.last, scale, parts)
+}
+
+// A single native clip must cover every changed footprint.
+func (d *DisplayList) drawingBounds(parts []Rect, scale float32) Rect {
+	region := d.NativeDamage()
 	var damage Rect
-	for _, r := range d.animationDamage(&h.last, scale, parts[:0]) {
+	for _, r := range parts {
 		damage = unionRects(damage, r)
 	}
 	if region != (Rect{}) {

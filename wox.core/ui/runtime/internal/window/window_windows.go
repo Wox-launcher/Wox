@@ -1063,7 +1063,7 @@ func (w *platformWindow) createNativeWindow() error {
 	// Screenshot windows never host WebView or other embedded native surfaces, so their virtual-
 	// desktop-sized renderer does not need the second double-buffered composition swap chain.
 	enableEmbeddedSurfaceOverlay := windowsRendererNeedsEmbeddedSurfaceOverlay(w.options.Role) && !w.options.Nonactivating
-	renderer, err := newNativeRenderer(uintptr(hwnd), int(client.Right-client.Left), int(client.Bottom-client.Top), enableEmbeddedSurfaceOverlay)
+	renderer, err := newNativeRenderer(uintptr(hwnd), int(client.Right-client.Left), int(client.Bottom-client.Top), enableEmbeddedSurfaceOverlay, w.options.AsyncHeightExpansion)
 	if err != nil {
 		win.DestroyWindow(hwnd)
 		w.mu.Lock()
@@ -1429,11 +1429,11 @@ func (w *platformWindow) presentResizeFrame(width, height int) bool {
 		scale = 1
 	}
 	displayList := w.buildWindowsDisplayList(PixelSize{Width: width, Height: height}, scale, Rect{})
-	err := w.renderWindowsDisplayList(displayList, scale)
+	err := w.renderWindowsDisplayList(displayList, scale, Rect{})
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
 			displayList = w.buildWindowsDisplayList(PixelSize{Width: width, Height: height}, scale, Rect{})
-			err = w.renderWindowsDisplayList(displayList, scale)
+			err = w.renderWindowsDisplayList(displayList, scale, Rect{})
 		}
 	}
 	if err != nil {
@@ -1468,14 +1468,34 @@ func (w *platformWindow) deferHeightExpansion(x, y, width, height int32) bool {
 	return true
 }
 
-// waitForExpansion keeps at most one DWM wait in flight. A replacement frame
+// waitForExpansion keeps at most one presentation wait in flight. A replacement frame
 // submitted during that wait needs its own fence before exposing more pixels.
 func (w *platformWindow) waitForExpansion() {
 	request := w.pendingExpansion
+	queue := w.renderer.frameQueue
+	signal := queue.expansionSignal()
 	w.expansionWaiting = true
 	go func() {
-		result, _, _ := dwmFlush.Call()
-		finish := func() { w.finishExpansion(request, int32(result) >= 0) }
+		var signaled bool
+		if signal != 0 {
+			status, err := windows.WaitForSingleObject(signal, 32)
+			windows.CloseHandle(signal)
+			signaled = err == nil && status == windows.WAIT_OBJECT_0
+		}
+		ready := signaled
+		if !ready {
+			// A timeout is never permission to expose an unconfirmed frame.
+			result, _, _ := dwmFlush.Call()
+			ready = int32(result) >= 0
+		}
+		finish := func() {
+			if signaled {
+				// Even a cancelled request consumed a signal on its original
+				// chain. Device recovery may already have installed another.
+				queue.outstanding--
+			}
+			w.finishExpansion(request, ready)
+		}
 		// A full message queue must not leave WM_PAINT suspended indefinitely.
 		for platformPost(finish) != nil {
 			select {
@@ -3299,17 +3319,26 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	displayList := w.buildWindowsDisplayList(pixelSize, scale, damage)
 	// Diff the current submission before accumulating the previous buffer's
 	// missed damage. A history reset invalidates both retained back buffers.
+	var second Rect
 	if previous.valid && w.damageHistory.valid && !w.options.PassThroughTransparent {
-		if changed := w.drawings.diff(displayList, scale, ""); changed.Width > 0 {
+		var parts [16]Rect
+		changes := w.drawings.changes(displayList, scale, "", parts[:0])
+		if changed := displayList.drawingBounds(changes, scale); changed.Width > 0 {
 			repair := previous.accumulate(changed, false)
 			// Two disjoint movements can span a blur when merged into one scissor.
 			if !displayList.overlapsMaterial(repair, scale) {
 				displayList.SetNativeDamage(repair)
 				w.damageHistory = previous
 			}
+		} else if w.accessoryParent != nil && len(changes) == 2 && displayList.NativeDamage() == (Rect{}) &&
+			len(displayList.floatingMaterials) == 0 && displayList.caretCapture == 0 && !displayList.trackDrawing {
+			first, next := previous.accumulatePair(changes[0], changes[1], displayList.compositorSize, scale)
+			displayList.SetNativeDamage(first)
+			second = next
+			w.damageHistory = previous
 		}
 	}
-	err := w.renderWindowsDisplayList(displayList, scale)
+	err := w.renderWindowsDisplayList(displayList, scale, second)
 	if err == errWindowsPresentBusy {
 		// The flip did not happen. Both the next paint and its buffer repair
 		// must cover the whole surface, even if a newer pose arrives first.
@@ -3321,7 +3350,7 @@ func (w *platformWindow) drawFrame(hwnd win.HWND, paint win.RECT) uint64 {
 	if isRecoverableRendererError(err) {
 		if err = w.recoverWindowsRenderer(err); err == nil {
 			displayList = w.buildWindowsDisplayList(pixelSize, scale, Rect{})
-			err = w.renderWindowsDisplayList(displayList, scale)
+			err = w.renderWindowsDisplayList(displayList, scale, Rect{})
 		}
 	}
 	if err != nil {
@@ -3388,6 +3417,26 @@ func (w *platformWindow) buildWindowsDisplayList(pixelSize PixelSize, scale floa
 	return displayList
 }
 
+// A wide accessory can animate both ends while leaving its center untouched.
+// Preserve the union for transitions back to one clip. Only split when both
+// buffers have known footprints and rounding out to pixels leaves a gap.
+func (h *bufferDamageHistory) accumulatePair(left, right Rect, size Size, scale float32) (Rect, Rect) {
+	if left.X > right.X {
+		left, right = right, left
+	}
+	old := h.previousPair
+	h.accumulate(unionRects(left, right), false)
+	h.previousPair = [2]Rect{left, right}
+	if old[0].Width == 0 {
+		return Rect{}, Rect{}
+	}
+	left, right = unionRects(left, old[0]), unionRects(right, old[1])
+	if right.X-left.X-left.Width < 2/scale || left.Width*left.Height+right.Width*right.Height > size.Width*size.Height*.65 {
+		return Rect{}, Rect{}
+	}
+	return left, right
+}
+
 // A prepared resize resets damage history and must finish synchronously.
 // A visible accessory can replace a partial animation with a newer pose.
 func (w *platformWindow) canDeferAccessoryPresent(list *DisplayList) bool {
@@ -3396,9 +3445,9 @@ func (w *platformWindow) canDeferAccessoryPresent(list *DisplayList) bool {
 }
 
 // Retry the same frame without promotion if the system rejects a plane.
-func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scale float32) error {
+func (w *platformWindow) renderWindowsDisplayList(displayList *DisplayList, scale float32, second Rect) error {
 	nativeStart := time.Now()
-	err := w.renderer.renderFrame(displayList, scale, w.canDeferAccessoryPresent(displayList))
+	err := w.renderer.renderFrame(displayList, scale, w.canDeferAccessoryPresent(displayList), second)
 	if errors.Is(err, errWindowsSpriteFallback) {
 		if w.options.frameMetrics != nil {
 			w.options.frameMetrics.dropFrame(displayList.frameID)

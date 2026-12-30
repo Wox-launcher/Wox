@@ -36,7 +36,8 @@ typedef struct WoxRendererGpuMemory {
 } WoxRendererGpuMemory;
 
 int32_t wox_renderer_process_gpu_memory(WoxRendererGpuMemory *memory);
-int32_t wox_renderer_create(uintptr_t window_handle, uint32_t width, uint32_t height, int32_t enable_embedded_surface_overlay, int32_t force_warp, WoxRenderer **renderer);
+int32_t wox_renderer_create(uintptr_t window_handle, uint32_t width, uint32_t height, int32_t enable_embedded_surface_overlay, int32_t force_warp, uint8_t waitable, WoxRenderer **renderer);
+uintptr_t wox_renderer_frame_latency_handle(WoxRenderer *renderer);
 int32_t wox_renderer_get_diagnostics(WoxRenderer *renderer, char *buffer, uint32_t buffer_size);
 int32_t wox_renderer_uses_software_rendering(WoxRenderer *renderer);
 int64_t wox_renderer_resident_bytes(WoxRenderer *renderer);
@@ -48,6 +49,7 @@ int32_t wox_renderer_trim(WoxRenderer *renderer);
 int32_t wox_renderer_has_idle_resources(WoxRenderer *renderer);
 int32_t wox_renderer_release_idle_resources(WoxRenderer *renderer);
 int32_t wox_renderer_begin_frame(WoxRenderer *renderer, float scale, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
+int32_t wox_renderer_begin_region(WoxRenderer *renderer, float damage_x, float damage_y, float damage_width, float damage_height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
 void wox_renderer_invalidate_caret(WoxRenderer *renderer);
 void wox_renderer_capture_caret(WoxRenderer *renderer, float x, float y, float width, float height);
 int32_t wox_renderer_repaint_caret(WoxRenderer *renderer, float scale, float x, float y, float width, float height, uint8_t red, uint8_t green, uint8_t blue, uint8_t alpha);
@@ -76,7 +78,7 @@ int32_t wox_renderer_measure_text(WoxRenderer *renderer, const char *text, float
 int32_t wox_renderer_measure_text_utf8(WoxRenderer *renderer, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float *width, float *height, float *baseline);
 // Measures with the default Segoe UI plus YaHei UI fallback, without a window.
 int32_t wox_renderer_measure_default_text_for_test(const char *text, float font_size, uint8_t font_weight, float *width, float *height, float *baseline);
-int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_defer);
+int32_t wox_renderer_end_frame(WoxRenderer *renderer, uint8_t allow_defer, uint8_t discard);
 int32_t wox_renderer_simulate_device_removed(WoxRenderer *renderer);
 void wox_renderer_destroy(WoxRenderer *renderer);
 

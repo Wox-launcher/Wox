@@ -78,11 +78,16 @@ the launcher wake path. See the [WindowServer measurements](../../../../performa
 ## Frame surfaces
 
 On Windows, `AsyncHeightExpansion` lets the launcher keep accepting input
-while DWM consumes a taller frame. The HWND stays at its visible bounds until
-the worker finishes `DwmFlush`. The UI thread coalesces paints during this
-wait and invalidates the full client when the wait ends. A newer target
-replaces the pending request and requires a fresh wait. Moves, scale changes,
-hide and close cancel the pending expansion. A return to the original height
+while the HWND clips a taller frame to its old bounds. A single-plane WARP
+swap chain can signal readiness directly through its DXGI frame latency
+handle. The renderer consumes the initial signal and tracks outstanding
+presents so an earlier frame cannot authorize a resize. Only the worker
+waits on a duplicate handle. Multiple outstanding frames, plane transitions,
+unavailable signals and timeouts fall back to `DwmFlush`. The UI thread
+coalesces paints during this wait and invalidates the full client when
+the wait ends. A newer target replaces the pending request and requires
+a fresh wait. Moves, scale changes, hide and close cancel the pending
+expansion. A return to the original height
 can skip `WM_SIZE`, so the next paint also checks the swap chain dimensions.
 Upward growth, width changes and interactive sizing stay synchronous.
 
@@ -154,6 +159,15 @@ frame. Only uploads from prior draws that have not been used since BeginDraw
 are candidates. Earlier display lists still own their CPU pixels and can
 replay them after replacement. Static artwork keeps its usual ID-based cache.
 The upload and bitmap creation counters therefore measure different work.
+
+When two moving ends of a Windows accessory would force a full repaint,
+keep their footprints separate across two consecutive complete recordings.
+Each clip covers both frames of damage for its end. Use a full paint if
+the pair is new, the gap cannot survive pixel rounding or the two repairs
+together exceed 65% of the surface. A return to one clip still includes
+both previous footprints. Direct2D clears and replays both clips inside
+one draw and passes the same physical rectangles to a single Present1.
+No intermediate texture or extra command snapshot is needed.
 
 A visible Windows top accessory can try a nonblocking WARP presentation
 for a partial animation. A busy swap chain keeps the old front buffer.
