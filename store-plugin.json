@@ -1,5 +1,31 @@
 [
   {
+    "Id": "515949df-faac-46b0-95e7-e77f8d804e43",
+    "Name": "Automatio",
+    "Author": "Automatio",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.5.3",
+    "Runtime": "nodejs",
+    "Description": "Give an AI agent a task, search the web and read a page. Results show in Wox.",
+    "IconUrl": "https://raw.githubusercontent.com/automatio-co/automatio-wox/v1.0.0/images/app.svg",
+    "Website": "https://github.com/automatio-co/automatio-wox",
+    "DownloadUrl": "https://github.com/automatio-co/automatio-wox/releases/download/v1.0.0/automatio.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/automatio-co/automatio-wox/v1.0.0/docs/tasks.png",
+      "https://raw.githubusercontent.com/automatio-co/automatio-wox/v1.0.0/docs/typed.png"
+    ],
+    "SupportedOS": [
+      "Windows",
+      "Darwin",
+      "Linux"
+    ],
+    "DateCreated": "2026-12-30 08:54:50",
+    "DateUpdated": "2026-12-30 07:53:40",
+    "TriggerKeywords": [
+      "aut"
+    ]
+  },
+  {
     "Id": "df696a1e-1ee3-4f4b-8c82-dcb40dc80d46",
     "Name": "IT Kit",
     "Author": "deathtrofik",
