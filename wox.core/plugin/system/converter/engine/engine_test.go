@@ -724,6 +724,48 @@ func TestTimespanLaptimeAndSpeed(t *testing.T) {
 	}
 }
 
+// TestSmallQuantitiesKeepDigits tests that a non-zero result below the default rounding step is not displayed as 0.
+func TestSmallQuantitiesKeepDigits(t *testing.T) {
+	c, env := fixture()
+	for _, tc := range []struct{ input, formatted string }{
+		{"100 usd to btc", "0.00125 BTC"},
+		{"1 usd to btc", "0.0000125 BTC"},
+		{"1 usd to eth", "0.0003333333333333 ETH"},
+		{"1 g to kg", "0.001 kilograms"},
+		{"-1 g to kg", "-0.001 kilograms"},
+		{"250 mg to kg", "0.00025 kilograms"},
+		{"5 ml to l", "0.005 liters"},
+		{"1 inch to km", "0.0000254 kilometers"},
+		{"0.5 mm to m", "0.0005 meters"},
+		{"0.001 c", "0.001 celsius"},
+		{"0.004 ha", "0.004 hectares"},
+		{"0.004 mph", "0.004 mph"},
+		// Values at or above the rounding step keep the existing precision.
+		{"10 g to kg", "0.01 kilograms"},
+		{"15 g to kg", "0.02 kilograms"},
+		{"1 mm to m", "0.001 meters"},
+		{"1 cup to gal", "0.06 gallons"},
+		{"0 g to kg", "0 kilograms"},
+		{"32 f to c", "0 celsius"},
+		// Explicitly requested decimals are still honored.
+		{"1 g to kg to 2 dp", "0.00 kilograms"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Formatted; got != tc.formatted {
+				t.Fatalf("got %q, want %q", got, tc.formatted)
+			}
+		})
+	}
+}
+
 // TestDefaultUnitSystemConversions tests Metric/Imperial implicit conversions, explicit target preservation, and speed bridging.
 func TestDefaultUnitSystemConversions(t *testing.T) {
 	c, env := fixture()

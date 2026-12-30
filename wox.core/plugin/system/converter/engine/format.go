@@ -544,6 +544,12 @@ func (c *Catalog) Format(r Evaluation, o FormatOptions) Presentation {
 						if s == "" || s == "-0" {
 							s = "0"
 						}
+						// Bug fix: a value below the rounding step used to display as 0 (100 USD in BTC,
+						// 1 g in kg). Keep its digits, as the time branch below does for values under 0.01.
+						step := new(big.Rat).SetFrac(big.NewInt(1), new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(precision)), nil))
+						if new(big.Rat).Abs(v.Number).Cmp(step) < 0 {
+							s = plain(v.Number)
+						}
 					}
 				}
 				if name == "lb" && !explicit {
