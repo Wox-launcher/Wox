@@ -274,10 +274,14 @@ func checkPhaseBudgets(scenario smokeperf.Scenario, os string, steady []woxui.Fr
 	multiplier := frameBudgetMultiplier()
 	for _, phase := range perfPhaseBudgets(budget) {
 		limit := phase.limit * multiplier
-		observed := maxInt64(phaseValues(steady, phase.value))
+		values := phaseValues(steady, phase.value)
+		observed := maxInt64(values)
 		totalMax += observed
 		if observed > limit {
-			return fmt.Errorf("%s steady max %s %dus exceeded %dus", scenario, phase.name, observed, limit)
+			// Correlate an isolated stall with the raw artifact even when CI only shows the job log.
+			frame := steady[slices.Index(values, observed)]
+			return fmt.Errorf("%s steady max %s %dus exceeded %dus at frame %d (layout visits=%d, commands=%d, steady samples in us=%v)",
+				scenario, phase.name, observed, limit, frame.FrameID, frame.Work.LayoutVisits, frame.DisplayCommandCount, values)
 		}
 	}
 	if limit := (budget.goTotal + budget.native) * multiplier; totalMax > limit {

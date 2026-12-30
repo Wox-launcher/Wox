@@ -1,4 +1,4 @@
-"""Run with python3 on Linux; needs cc and glib-2.0 development files, no display.
+"""Run with python3 on Linux with cc and GLib/GObject development files, no display.
 
 Exercise the actual native startup/dispatch code with GTK replaced by a GLib loop.
 """
@@ -17,7 +17,7 @@ request_end = source.index("\n}", request_start) + 2
 redraw_start = source.index("static gboolean linux_invalidate_idle")
 redraw_end = source.index("\n}", source.index("int32_t wox_linux_window_invalidate(")) + 2
 harness = r"""
-#include <glib.h>
+#include <glib-object.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -41,6 +41,10 @@ static int redraw_count;
 #define apply_linux_app_identity() ((void)0)
 #define apply_linux_app_icon() ((void)0)
 #define wox_linux_background_effect_probe(display) ((void)0)
+// Exercise the no-screen startup path without initializing a display server.
+typedef GObject GdkScreen;
+#define gdk_screen_get_default() ((GdkScreen *)NULL)
+#define woxGoLinuxDisplayChanged(context) ((void)(context))
 static int32_t woxGoLinuxStart(uintptr_t context);
 static void woxGoLinuxCall(uintptr_t context);
 """ + dispatch + startup + r"""
@@ -241,7 +245,7 @@ with tempfile.TemporaryDirectory(prefix="wox-startup-test-") as directory:
     test = Path(directory) / "startup.c"
     binary = Path(directory) / "startup"
     test.write_text(harness)
-    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "glib-2.0"], text=True))
+    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "gobject-2.0"], text=True))
     subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", str(test), "-o", str(binary), "-pthread", "-lm", *flags], check=True)
     subprocess.run([str(binary)], check=True, timeout=10)
 print("PASS: interactive redraw, startup background dispatch, backlog diagnostics across stage changes, deferred UI dispatch, sync/post dispatch during continuous redraw, startup failure, and no-window shutdown")

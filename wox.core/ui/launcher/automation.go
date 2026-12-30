@@ -250,25 +250,40 @@ func (a *App) DispatchAutomationPointer(event woxui.PointerEvent) error {
 
 // PressAutomationKey sends a complete key press through the normal widget and launcher handlers.
 func (a *App) PressAutomationKey(key woxui.Key, modifiers woxui.KeyModifiers) (bool, error) {
-	downHandled, err := a.DispatchAutomationKey(woxui.KeyEvent{Key: key, Modifiers: modifiers, Down: true})
-	if err != nil {
-		return false, err
+	window := a.automationKeyWindow()
+	if window == nil {
+		return false, errors.New("active widget host is not initialized")
 	}
-	upHandled, err := a.DispatchAutomationKey(woxui.KeyEvent{Key: key, Modifiers: modifiers})
+	downHandled, err := window.DispatchKey(woxui.KeyEvent{Key: key, Modifiers: modifiers, Down: true})
+	// Escape can destroy a secondary window on key-down. Its release must
+	// neither fail the completed press nor reach the newly focused window.
+	if err != nil || a.automationKeyWindow() != window {
+		return downHandled, err
+	}
+	upHandled, err := window.DispatchKey(woxui.KeyEvent{Key: key, Modifiers: modifiers})
 	return downHandled || upHandled, err
 }
 
 // DispatchAutomationKey sends one key-down or key-up through the normal widget and launcher handlers.
 func (a *App) DispatchAutomationKey(event woxui.KeyEvent) (bool, error) {
-	if window := a.independentAutomationWindow(); window != nil {
-		return window.DispatchKey(event)
-	}
-	host, window, _ := a.automationSurface()
-	if host == nil {
+	window := a.automationKeyWindow()
+	if window == nil {
 		return false, errors.New("active widget host is not initialized")
 	}
 	// Native and automation input must share recording and reserved shortcut precedence.
 	return window.DispatchKey(event)
+}
+
+// automationKeyWindow resolves raw windows and hosted surfaces for both forms of key input.
+func (a *App) automationKeyWindow() *woxui.Window {
+	if window := a.independentAutomationWindow(); window != nil {
+		return window
+	}
+	host, window, _ := a.automationSurface()
+	if host == nil {
+		return nil
+	}
+	return window
 }
 
 // EnterAutomationText commits UTF-8 text through the active text-input owner.

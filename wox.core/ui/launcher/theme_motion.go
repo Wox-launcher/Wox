@@ -1021,9 +1021,13 @@ func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 	}
 }
 
-// Rebuild playback on a new show or a preference change, without retaining
-// raster reservations while the window is hidden.
+// Rebuild playback on a new show or a preference change.
 func (a *App) resetThemeMotion(opening bool) {
+	a.resetThemeMotionWithPressureCheck(opening, artworkMemoryPressure)
+}
+
+// Probe only when hiding reusable artwork. A busy system needs the memory more than a warm reopen.
+func (a *App) resetThemeMotionWithPressureCheck(opening bool, underPressure func() bool) {
 	a.pendingMotion.Store(nil)
 	set := a.appearance.palette.Surfaces
 	// Settings refreshes can produce identical standalone definitions. Reuse
@@ -1033,7 +1037,7 @@ func (a *App) resetThemeMotion(opening bool) {
 		set = plan.source
 		a.appearance.palette.Surfaces = set
 	}
-	if m := a.motion; !a.visible && m != nil && a.motionPlan != nil && m.source == set && a.motionPlan.source == set && !artworkMemoryPressure() {
+	if m := a.motion; !a.visible && m != nil && a.motionPlan != nil && m.source == set && a.motionPlan.source == set && !underPressure() {
 		var artwork *woxview.Decoration
 		if m.exterior != nil {
 			artwork = m.exterior.steady

@@ -278,7 +278,8 @@ func TestUnifiedRefreshPartial(t *testing.T) {
 	}}
 	m.runPeriodicBatch(i)
 	saved := m.Widgets.Layout().Instances
-	require.True(t, saved[0].UpdatedAt.After(now))
+	// A refresh can finish in the same clock tick as the fixture setup.
+	require.False(t, saved[0].UpdatedAt.Before(now))
 	for _, n := range []int{1, 2} {
 		require.True(t, m.Widgets.Failed(saved[n].Id))
 		require.Equal(t, "1", saved[n].Snapshot.Stats[0].Value)

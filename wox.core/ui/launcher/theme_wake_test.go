@@ -197,10 +197,19 @@ func TestThemeBatchedArtworkLifetime(t *testing.T) {
 			t.Fatal("texture missing or charged twice")
 		}
 		a.visible = false
-		a.resetThemeMotion(false)
+		// Simulate pressure on the second hide so both paths run independently of machine load.
+		pressure := i == 1
+		a.resetThemeMotionWithPressureCheck(false, func() bool { return pressure })
 		paint(&list, r, 0)
-		if list.ImageDrawCount() != 1 || a.motionPlan.warmPainter == nil || set.Budget.Used() != 64*32*4 {
-			t.Fatal("hidden playback lost ownership or painted a stale frame")
+		if list.ImageDrawCount() != 1 {
+			t.Fatal("hidden playback painted a stale frame")
+		}
+		if pressure {
+			if a.motionPlan.warmPainter != nil || set.Budget.Used() != 0 {
+				t.Fatal("hidden playback retained artwork under memory pressure")
+			}
+		} else if a.motionPlan.warmPainter == nil || set.Budget.Used() != 64*32*4 {
+			t.Fatal("hidden playback lost ownership of the warm texture")
 		}
 	}
 	a.appearance.palette.Surfaces = nil
