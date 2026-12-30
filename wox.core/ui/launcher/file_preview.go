@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -567,17 +568,21 @@ func isOfficePreviewExtension(extension string) bool {
 	}
 }
 
+// formatFileSize picks the unit from the value as it is shown, so 1048575
+// bytes (1023.999 KB) reads "1.0 MB" and not "1024.0 KB".
 func formatFileSize(size int64) string {
 	if size < 1024 {
 		return fmt.Sprintf("%d B", size)
 	}
-	if size < 1024*1024 {
-		return fmt.Sprintf("%.1f KB", float64(size)/1024)
+	kb := float64(size) / 1024
+	if math.Round(kb*10) < 1024*10 {
+		return fmt.Sprintf("%.1f KB", kb)
 	}
-	if size < 1024*1024*1024 {
-		return fmt.Sprintf("%.1f MB", float64(size)/(1024*1024))
+	mb := kb / 1024
+	if math.Round(mb*10) < 1024*10 {
+		return fmt.Sprintf("%.1f MB", mb)
 	}
-	return fmt.Sprintf("%.1f GB", float64(size)/(1024*1024*1024))
+	return fmt.Sprintf("%.1f GB", mb/1024)
 }
 
 // onFilePreviewKey handles local media controls and the large-file load shortcut.

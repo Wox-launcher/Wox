@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net/url"
 	"os"
 	"path"
@@ -2611,12 +2612,14 @@ func (c *ClipboardPlugin) formatFileSize(bytes int64) string {
 	if bytes < unit {
 		return fmt.Sprintf("%d B", bytes)
 	}
-	div, exp := int64(unit), 0
-	for n := bytes / unit; n >= unit; n /= unit {
-		div *= unit
+	// Move up while the value, rounded as shown, reaches 1024, so 1048575
+	// bytes reads "1.0 MB" and not "1024.0 KB".
+	value, exp := float64(bytes)/unit, 0
+	for exp < len("KMGTPE")-1 && math.Round(value*10) >= unit*10 {
+		value /= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	return fmt.Sprintf("%.1f %cB", value, "KMGTPE"[exp])
 }
 
 // getFavoriteItems retrieves favorite items from settings
