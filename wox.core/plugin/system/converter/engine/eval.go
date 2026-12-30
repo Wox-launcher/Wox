@@ -406,11 +406,6 @@ func (c *Catalog) add(a, b Value, subtract, rightLiteral bool, env Env) (Value, 
 		}
 	}
 	if a.Kind == Quantity {
-		if c.dimensions(a.Unit)["time"] == -1 && c.dimensions(b.Unit)["time"] == -1 {
-			if periodSeconds(b.Unit) > periodSeconds(a.Unit) {
-				a, b = b, a
-			}
-		}
 		absA, absB := c.absolute(a.Unit), c.absolute(b.Unit)
 		if absA && absB && rightLiteral && !subtract {
 			b.Unit = deltaUnit(b.Unit)
@@ -426,16 +421,16 @@ func (c *Catalog) add(a, b Value, subtract, rightLiteral bool, env Env) (Value, 
 		if absA && !absB {
 			target = deltaUnit(a.Unit)
 		}
-		if c.dimensions(a.Unit)["money"] == 1 && c.dimensions(b.Unit)["money"] == 1 && c.dimensions(a.Unit)["time"] == 0 && c.dimensions(b.Unit)["time"] == 0 {
-			converted, err := c.convert(a, b.Unit, env, nil)
-			if err != nil {
-				return Value{}, err
-			}
-			a = converted
-			target = b.Unit
-		}
+		// Prefer the longer period without swapping the operands of a subtraction.
+		ad, bd := c.dimensions(a.Unit), c.dimensions(b.Unit)
+		longerPeriod := ad["time"] == -1 && bd["time"] == -1 && periodSeconds(b.Unit) > periodSeconds(a.Unit)
+		plainMoney := ad["money"] == 1 && bd["money"] == 1 && ad["time"] == 0 && bd["time"] == 0
 		var err error
-		b, err = c.convert(b, target, env, nil)
+		if longerPeriod || plainMoney {
+			a, err = c.convert(a, b.Unit, env, nil)
+		} else {
+			b, err = c.convert(b, target, env, nil)
+		}
 		if err != nil {
 			return Value{}, err
 		}

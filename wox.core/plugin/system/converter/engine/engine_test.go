@@ -228,6 +228,8 @@ func TestCompatibilityCorpus(t *testing.T) {
 		{"0xff to dec", "255"}, {"255 dec to hex", "FF"}, {"17 oct to dec", "15"}, {"FF hex to dec", "255"},
 		{"32 bytes to gb", "0.000000032 GB"}, {"32bytes =? gb", "0.000000032 GB"}, {"1 GB to MiB", "953.67431640625 MiB"},
 		{"1 gigabyte to gibibyte", "0.9313225746154785 GiB"}, {"32 b to bytes", "32 B"},
+		{"5 m/s - 36 km/h", "-18 km/h"}, {"36 km/h - 5 m/s", "18 km/h"},
+		{"5 m/s + 36 km/h", "54 km/h"}, {"2 GB/s - 60 GB/min", "60 GB/min"},
 		{"500 Mbps in MBps", "62.5 MB/s"}, {"62.5 MBps in Mbps", "500 Mbit/s"},
 		{"500 Mbps in MB/s", "62.5 MB/s"}, {"62.5 MB/s in Mbps", "500 Mbit/s"},
 		{"500 mbps in MBps", "62.5 MB/s"}, {"500 Mbps", "500 Mbit/s"},
