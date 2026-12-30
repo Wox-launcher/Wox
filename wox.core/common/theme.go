@@ -13,9 +13,11 @@ import (
 
 func (t Theme) GetName(ctx context.Context) string { return t.translate(ctx, t.ThemeName) }
 
-func (t Theme) GetNameEnUs() string { return themeEnglishName(t.ThemeName, t.I18n) }
+func (t Theme) GetNameEnUs() string { return themeEnglishText(t.ThemeName, t.I18n) }
 
 func (t Theme) GetDescription(ctx context.Context) string { return t.translate(ctx, t.Description) }
+
+func (t Theme) GetDescriptionEnUs() string { return themeEnglishText(t.Description, t.I18n) }
 
 // translate resolves display metadata without replacing authored keys in saved themes.
 func (t Theme) translate(ctx context.Context, text string) string {

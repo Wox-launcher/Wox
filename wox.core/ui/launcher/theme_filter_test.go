@@ -130,3 +130,113 @@ func TestThemeStoreFilterRefresh(t *testing.T) {
 		t.Fatal("store filters leaked into installed themes")
 	}
 }
+
+// Theme catalog search should match author, descriptions, English metadata, ID and optional pinyin.
+func TestThemeSearchMatchesCatalogMetadataAndPinYin(t *testing.T) {
+	c := newThemeCatalogTestController(t)
+	c.settings.open, c.settings.tab = true, "theme"
+	c.updateSettingsText = func(bool) {}
+	c.SetThemesMode("installed")
+	c.SetThemes([]themeSettingsTheme{
+		{
+			ID:            "aurora-night",
+			Name:          "极光之夜",
+			NameEn:        "Aurora Night",
+			Author:        "Alex Mercer",
+			Description:   "柔和的深色渐变主题",
+			DescriptionEn: "Soft dark gradient theme",
+		},
+		{
+			ID:            "paper-day",
+			Name:          "纸墨",
+			NameEn:        "Paper Ink",
+			Author:        "Sam Rivera",
+			Description:   "明亮简洁的阅读主题",
+			DescriptionEn: "Bright minimal reading theme",
+		},
+	})
+	snapshot := func() settingsSnapshot {
+		return settingsSnapshot{
+			general: generalSettingsSnapshot{Data: c.generalSettings().Data()},
+			theme:   c.Snapshot(),
+			palette: settingsPalette(),
+		}
+	}
+
+	cases := []struct {
+		name      string
+		query     string
+		usePinYin bool
+		wantID    string
+	}{
+		{name: "author exact", query: "Alex Mercer", wantID: "aurora-night"},
+		{name: "author fuzzy", query: "alx mrc", wantID: "aurora-night"},
+		{name: "author case insensitive", query: "rivera", wantID: "paper-day"},
+		{name: "id", query: "aurora-night", wantID: "aurora-night"},
+		{name: "localized name", query: "极光", wantID: "aurora-night"},
+		{name: "english name", query: "Paper Ink", wantID: "paper-day"},
+		{name: "localized description", query: "渐变", wantID: "aurora-night"},
+		{name: "english description", query: "reading", wantID: "paper-day"},
+		{name: "pinyin enabled", query: "jiguang", usePinYin: true, wantID: "aurora-night"},
+		{name: "pinyin disabled", query: "jiguang", usePinYin: false, wantID: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c.generalSettings().Update(func(d *settingsData) { d.UsePinYin = tc.usePinYin })
+			_ = c.setThemeSearchValue(tc.query)
+			props := c.themeCatalogProps(snapshot(), 920, 700, 1)
+			if tc.wantID == "" {
+				if len(props.Items) != 0 || props.Detail != nil || c.themeSelected != -1 {
+					t.Fatalf("query %q matched %d items (selected=%d), want none", tc.query, len(props.Items), c.themeSelected)
+				}
+				return
+			}
+			if len(props.Items) != 1 || props.Items[0].ID != tc.wantID || props.Detail == nil || props.Detail.ID != tc.wantID {
+				t.Fatalf("query %q items=%v detail=%v, want %q", tc.query, props.Items, props.Detail, tc.wantID)
+			}
+			if props.UsePinYin != tc.usePinYin {
+				t.Fatalf("UsePinYin prop = %v, want %v", props.UsePinYin, tc.usePinYin)
+			}
+		})
+	}
+}
+
+// loadThemeCatalog must preserve English name and description for both store and installed entries.
+func TestLoadThemeCatalogPopulatesEnglishSearchFields(t *testing.T) {
+	translations := map[string]map[string]string{
+		"en_US": {"sample_name": "Starlight", "sample_desc": "Cool twilight palette"},
+		"zh_CN": {"sample_name": "星光", "sample_desc": "清凉暮色配色"},
+	}
+	service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{
+		contract.ThemeCatalogStore: {{
+			Manifest: common.StoreThemeManifest{
+				Id: "store-starlight", Name: "i18n:sample_name", Description: "i18n:sample_desc",
+				Author: "Demo Author", I18n: translations,
+			},
+		}},
+		contract.ThemeCatalogInstalled: {{
+			Theme: common.Theme{
+				ThemeId: "installed-starlight", ThemeName: "i18n:sample_name", Description: "i18n:sample_desc",
+				ThemeAuthor: "Demo Author", I18n: translations,
+			},
+		}},
+	}}
+	for _, tc := range []struct {
+		catalog contract.ThemeCatalog
+		id      string
+	}{
+		{catalog: contract.ThemeCatalogStore, id: "store-starlight"},
+		{catalog: contract.ThemeCatalogInstalled, id: "installed-starlight"},
+	} {
+		themes, err := loadThemeCatalog(t.Context(), service, "session", tc.catalog)
+		if err != nil {
+			t.Fatalf("%s load failed: %v", tc.catalog, err)
+		}
+		if len(themes) != 1 || themes[0].ID != tc.id {
+			t.Fatalf("%s themes = %+v", tc.catalog, themes)
+		}
+		if themes[0].NameEn != "Starlight" || themes[0].DescriptionEn != "Cool twilight palette" {
+			t.Fatalf("%s English fields = (%q, %q), want (Starlight, Cool twilight palette)", tc.catalog, themes[0].NameEn, themes[0].DescriptionEn)
+		}
+	}
+}

@@ -21,10 +21,12 @@ import (
 type themeSettingsTheme struct {
 	ID             string   `json:"ThemeId"`
 	Name           string   `json:"ThemeName"`
+	NameEn         string   `json:"-"`
 	Author         string   `json:"ThemeAuthor"`
 	URL            string   `json:"ThemeUrl"`
 	Version        string   `json:"Version"`
 	Description    string   `json:"Description"`
+	DescriptionEn  string   `json:"-"`
 	IsSystem       bool     `json:"IsSystem"`
 	IsInstalled    bool     `json:"IsInstalled"`
 	IsUpgradable   bool     `json:"IsUpgradable"`
@@ -48,6 +50,7 @@ type themePickerCatalog struct {
 	source          *themeSettingsTheme
 	count, selected int
 	active, query   string
+	usePinYin       bool
 	filters         themeFilterState
 	items, choices  []launcherview.ThemeCatalogItem
 	detail          *launcherview.ThemeCatalogItem
@@ -56,10 +59,11 @@ type themePickerCatalog struct {
 // themeCatalogRows resolves palettes once, keeping picker choices independent of the catalog search.
 func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, width float32) ([]launcherview.ThemeCatalogItem, []launcherview.ThemeCatalogItem, *launcherview.ThemeCatalogItem) {
 	tab := snapshot.theme
-	query := strings.ToLower(strings.TrimSpace(tab.ThemeSearch.Text))
+	query := strings.TrimSpace(tab.ThemeSearch.Text)
+	usePinYin := snapshot.general.Data.UsePinYin
 	editing := tab.ThemesMode == "installed" && tab.AutoEditor != nil && len(tab.Themes) > 0
 	if cached := c.pickerCatalog; editing && cached != nil && cached.source == &tab.Themes[0] &&
-		cached.count == len(tab.Themes) && cached.selected == tab.ThemeSelected && cached.active == snapshot.general.Data.ThemeID && cached.query == query && cached.filters == tab.ThemeFilters {
+		cached.count == len(tab.Themes) && cached.selected == tab.ThemeSelected && cached.active == snapshot.general.Data.ThemeID && cached.query == query && cached.usePinYin == usePinYin && cached.filters == tab.ThemeFilters {
 		return cached.items, cached.choices, cached.detail
 	}
 	c.pickerCatalog = nil
@@ -71,7 +75,7 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 	var detail *launcherview.ThemeCatalogItem
 	for i := range tab.Themes {
 		theme := &tab.Themes[i]
-		match := tab.ThemeFilters.matches(theme, query)
+		match := tab.ThemeFilters.matches(theme, query, usePinYin)
 		eligible := editing && !theme.IsAuto
 		if !match && !eligible {
 			continue
@@ -93,7 +97,7 @@ func (c *themeSettingsController) themeCatalogRows(snapshot settingsSnapshot, wi
 	}
 	if editing {
 		c.pickerCatalog = &themePickerCatalog{
-			source: &tab.Themes[0], count: len(tab.Themes), selected: tab.ThemeSelected, active: snapshot.general.Data.ThemeID, query: query,
+			source: &tab.Themes[0], count: len(tab.Themes), selected: tab.ThemeSelected, active: snapshot.general.Data.ThemeID, query: query, usePinYin: usePinYin,
 			filters: tab.ThemeFilters, items: items, choices: choices, detail: detail,
 		}
 	}
@@ -121,6 +125,7 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		Width: width, Height: height, Theme: snapshot.palette, Mode: themeSnap.ThemesMode,
 		Error: themeSnap.ThemesError, Operation: themeSnap.ThemeOperation, UninstallArmed: themeSnap.ThemeUninstallArmed, Items: items, Detail: detail,
 		Search: themeSnap.ThemeSearch, SearchFocused: themeSnap.ThemeSearchFocused, SearchPlaceholder: c.themeSearchPlaceholder(len(items)),
+		UsePinYin:   snapshot.general.Data.UsePinYin,
 		LocateLabel: c.language.translate("i18n:ui_setting_theme_locate_current"),
 		EmptyLabel:  c.language.translate("i18n:ui_setting_theme_empty_data"), WebsiteLabel: c.language.translate("i18n:ui_setting_theme_website"), InstallLabel: c.language.translate("i18n:ui_setting_theme_install"),
 		ApplyLabel: c.language.translate("i18n:ui_setting_theme_apply"), AppliedLabel: c.language.translate("i18n:ui_setting_theme_applied"), UninstallLabel: c.language.translate("i18n:ui_setting_theme_uninstall"), UpdateLabel: c.language.translate("i18n:ui_update"),
@@ -252,7 +257,7 @@ func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settin
 		darkTheme = themeVariantPreview(snapshot.theme.Themes, theme.DarkThemeID, false)
 	}
 	return launcherview.ThemeCatalogItem{
-		SourceIndex: sourceIndex, ID: theme.ID, Name: theme.Name, Author: theme.Author, URL: theme.URL, Version: theme.Version, Description: theme.Description,
+		SourceIndex: sourceIndex, ID: theme.ID, Name: theme.Name, NameEn: theme.NameEn, Author: theme.Author, URL: theme.URL, Version: theme.Version, Description: theme.Description, DescriptionEn: theme.DescriptionEn,
 		IsSystem: theme.IsSystem, IsInstalled: theme.IsInstalled, IsUpgradable: theme.IsUpgradable, IsAuto: theme.IsAuto,
 		HasSwatch: theme.HasSwatch, ImageTheme: theme.ImageTheme, WoxViewTheme: theme.WoxViewTheme,
 		Active: theme.ID == snapshot.general.Data.ThemeID, Selected: sourceIndex == snapshot.theme.ThemeSelected,
@@ -465,7 +470,7 @@ func (c *themeSettingsController) themeSearchQueryLocked() string {
 	if editor == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSpace(editor.State().Text))
+	return strings.TrimSpace(editor.State().Text)
 }
 
 func (c *themeSettingsController) setThemeSearchFocused(focused bool) {
@@ -541,13 +546,14 @@ func (c *themeSettingsController) selectThemeDetailTab(tab string) {
 // Walk the source order so section headings never become keyboard targets.
 func (c *themeSettingsController) moveFilteredThemeSelection(delta int) {
 	query := c.themeSearchQueryLocked()
+	usePinYin := c.usePinYin()
 	index := c.themeSelected
 	if index < 0 && delta < 0 {
 		index = 0
 	}
 	for range c.themes {
 		index = (index + delta + len(c.themes)) % len(c.themes)
-		if c.themeFilters.matches(&c.themes[index], query) {
+		if c.themeFilters.matches(&c.themes[index], query, usePinYin) {
 			c.selectTheme(index)
 			return
 		}
@@ -578,7 +584,7 @@ func (c *themeSettingsController) onThemeSettingsKey(event woxui.KeyEvent) bool 
 		c.moveFilteredThemeSelection(1)
 	case woxui.KeyEnter, woxui.KeySpace:
 		selected := c.ThemeSelected()
-		if selected < 0 || selected >= len(c.themes) || !c.themeFilters.matches(&c.themes[selected], c.themeSearchQueryLocked()) {
+		if selected < 0 || selected >= len(c.themes) || !c.themeFilters.matches(&c.themes[selected], c.themeSearchQueryLocked(), c.usePinYin()) {
 			return true
 		}
 		theme := c.themes[selected]

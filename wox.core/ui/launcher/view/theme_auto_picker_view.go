@@ -7,6 +7,7 @@ import (
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
+	"wox/util"
 )
 
 const (
@@ -22,6 +23,7 @@ type ThemeAutoPickerProps struct {
 	Theme             woxcomponent.ControlTheme
 	Title             string
 	SearchPlaceholder string
+	UsePinYin         bool
 	EmptyLabel        string
 	CancelLabel       string
 	Themes            []ThemeCatalogItem
@@ -64,13 +66,13 @@ func (s *themeAutoPickerState) DidUpdateWidget(_ woxwidget.StateContext, _, _ an
 func (s *themeAutoPickerState) Dispose()                                           {}
 
 // matches filters indices instead of copying the light and dark palettes.
-func (s *themeAutoPickerState) matches(themes []ThemeCatalogItem) ([]int, int) {
-	query := strings.ToLower(strings.TrimSpace(s.queryController.Text()))
+func (s *themeAutoPickerState) matches(themes []ThemeCatalogItem, usePinYin bool) ([]int, int) {
+	query := strings.TrimSpace(s.queryController.Text())
 	visible := make([]int, 0, len(themes))
 	cursor := 0
 	for i := range themes {
 		item := &themes[i]
-		if query != "" && !strings.Contains(strings.ToLower(item.Name), query) {
+		if query != "" && !themeAutoPickerMatchesQuery(item, query, usePinYin) {
 			continue
 		}
 		if item.ID == s.cursorID {
@@ -79,6 +81,16 @@ func (s *themeAutoPickerState) matches(themes []ThemeCatalogItem) ([]int, int) {
 		visible = append(visible, i)
 	}
 	return visible, cursor
+}
+
+// themeAutoPickerMatchesQuery aligns picker search with theme and plugin catalog matching.
+func themeAutoPickerMatchesQuery(item *ThemeCatalogItem, query string, usePinYin bool) bool {
+	for _, text := range [...]string{item.Name, item.NameEn, item.ID, item.Author, item.Description, item.DescriptionEn} {
+		if text != "" && util.IsStringMatch(text, query, usePinYin) {
+			return true
+		}
+	}
+	return false
 }
 
 // onKey handles list navigation without taking focus from the search field.
@@ -90,7 +102,7 @@ func (s *themeAutoPickerState) onKey(context woxwidget.StateContext, props Theme
 		return false
 	}
 	// A commit and Enter may arrive before the next layout updates the visible rows.
-	matches, current := s.matches(props.Themes)
+	matches, current := s.matches(props.Themes, props.UsePinYin)
 	if len(matches) == 0 {
 		return true
 	}
@@ -138,7 +150,7 @@ func (s *themeAutoPickerState) Build(context woxwidget.StateContext, widget any)
 			return s.onKey(context, props, event)
 		},
 	})
-	visible, cursor := s.matches(props.Themes)
+	visible, cursor := s.matches(props.Themes, props.UsePinYin)
 	var list woxwidget.Widget = woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Text{Value: props.EmptyLabel, Style: woxui.TextStyle{Size: scale(13)}, Color: props.Theme.TextSecondary}}
 	if len(visible) > 0 {
 		height := scale(themeAutoPickerRowHeight)

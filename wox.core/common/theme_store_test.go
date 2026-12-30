@@ -58,15 +58,24 @@ func TestStoreThemeManifestValidate(t *testing.T) {
 
 func TestThemeEnglishNames(t *testing.T) {
 	translations := map[string]map[string]string{
-		"en_US": {"theme_name": "Knit"},
-		"zh_CN": {"theme_name": "织"},
+		"en_US": {"theme_name": "Knit", "theme_desc": "Warm woven theme"},
+		"zh_CN": {"theme_name": "织", "theme_desc": "温暖编织主题"},
 	}
-	manifest := StoreThemeManifest{Name: "i18n:theme_name", I18n: translations}
-	theme := Theme{ThemeName: manifest.Name, I18n: translations}
+	manifest := StoreThemeManifest{Name: "i18n:theme_name", Description: "i18n:theme_desc", I18n: translations}
+	theme := Theme{ThemeName: manifest.Name, Description: manifest.Description, I18n: translations}
 	if manifest.GetNameEnUs() != "Knit" || theme.GetNameEnUs() != "Knit" {
 		t.Fatal("store and installed themes must expose the English search name")
 	}
+	if manifest.GetDescriptionEnUs() != "Warm woven theme" || theme.GetDescriptionEnUs() != "Warm woven theme" {
+		t.Fatal("store and installed themes must expose the English search description")
+	}
 	if got := (StoreThemeManifest{Name: "Omarchy"}).GetNameEnUs(); got != "Omarchy" {
 		t.Fatalf("plain name = %q", got)
+	}
+	if got := (StoreThemeManifest{Description: "Minimal dark"}).GetDescriptionEnUs(); got != "Minimal dark" {
+		t.Fatalf("plain description = %q", got)
+	}
+	if got := (Theme{Description: "Minimal light"}).GetDescriptionEnUs(); got != "Minimal light" {
+		t.Fatalf("plain theme description = %q", got)
 	}
 }

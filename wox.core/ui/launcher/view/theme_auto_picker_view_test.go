@@ -234,3 +234,53 @@ func TestThemeAutoPickerStatusHints(t *testing.T) {
 		}
 	}
 }
+
+// Auto theme picker search must match author, descriptions, English metadata, ID and optional pinyin.
+func TestThemeAutoPickerSearchMatchesCatalogMetadataAndPinYin(t *testing.T) {
+	themes := []ThemeCatalogItem{
+		{
+			ID: "aurora-night", Name: "极光之夜", NameEn: "Aurora Night",
+			Author: "Alex Mercer", Description: "柔和的深色渐变主题", DescriptionEn: "Soft dark gradient theme",
+		},
+		{
+			ID: "paper-day", Name: "纸墨", NameEn: "Paper Ink",
+			Author: "Sam Rivera", Description: "明亮简洁的阅读主题", DescriptionEn: "Bright minimal reading theme",
+		},
+	}
+	cases := []struct {
+		name      string
+		query     string
+		usePinYin bool
+		wantID    string
+	}{
+		{name: "author", query: "Alex Mercer", wantID: "aurora-night"},
+		{name: "author fuzzy", query: "sm rvr", wantID: "paper-day"},
+		{name: "id", query: "paper-day", wantID: "paper-day"},
+		{name: "english name", query: "Aurora", wantID: "aurora-night"},
+		{name: "localized description", query: "阅读", wantID: "paper-day"},
+		{name: "english description", query: "gradient", wantID: "aurora-night"},
+		{name: "pinyin enabled", query: "zhimo", usePinYin: true, wantID: "paper-day"},
+		{name: "pinyin disabled", query: "zhimo", usePinYin: false, wantID: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			chosen := ""
+			props := ThemeAutoPickerProps{
+				OverlayWidth: 1200, OverlayHeight: 760, Title: "Choose theme", SearchPlaceholder: "Search 2 themes",
+				CancelLabel: "Cancel", Themes: themes, UsePinYin: tc.usePinYin,
+				OnChoose: func(id string) { chosen = id },
+			}
+			host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return ThemeAutoPickerView(props) })
+			defer host.Dispose()
+			host.AttachServices(actionSearchHostServices{})
+			frame := woxui.FrameInfo{Size: woxui.Size{Width: 1200, Height: 760}, Scale: 2, PixelSize: woxui.PixelSize{Width: 2400, Height: 1520}}
+			host.Frame(&woxui.DisplayList{}, frame)
+			host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: tc.query})
+			host.Frame(&woxui.DisplayList{}, frame)
+			host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true})
+			if chosen != tc.wantID {
+				t.Fatalf("query %q (usePinYin=%v) selected %q, want %q", tc.query, tc.usePinYin, chosen, tc.wantID)
+			}
+		})
+	}
+}

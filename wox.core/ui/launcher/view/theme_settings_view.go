@@ -28,10 +28,12 @@ type ThemeCatalogItem struct {
 	SourceIndex       int
 	ID                string
 	Name              string
+	NameEn            string
 	Author            string
 	URL               string
 	Version           string
 	Description       string
+	DescriptionEn     string
 	IsSystem          bool
 	IsInstalled       bool
 	IsUpgradable      bool
@@ -80,6 +82,7 @@ type ThemeSettingsProps struct {
 	Search                woxui.TextEditingState
 	SearchFocused         bool
 	SearchPlaceholder     string
+	UsePinYin             bool
 	SystemSection         string
 	ThirdPartySection     string
 	FilterIcon            *woxui.Image
@@ -1139,6 +1142,7 @@ func themeAutoPickerDialog(props ThemeSettingsProps, overlayWidth, overlayHeight
 	return ThemeAutoPickerView(ThemeAutoPickerProps{
 		OverlayWidth: overlayWidth, OverlayHeight: overlayHeight, Window: props.Window, Theme: props.Theme,
 		Title: title, SearchPlaceholder: props.PickerSearchHint, EmptyLabel: props.PickerEmptyLabel, CancelLabel: props.CancelAutoLabel,
+		UsePinYin: props.UsePinYin,
 		CurrentID: current, CurrentIcon: props.InstalledIcon, ImageThemeIcon: props.ImageThemeIcon, SystemIcon: props.SystemIcon,
 		WoxViewThemeIcon: props.WoxViewThemeIcon, OnWoxViewHover: themeCatalogTooltip(props, props.WoxViewThemeLabel),
 		OnSystemHover: themeCatalogTooltip(props, props.SystemLabel), OnImageHover: themeCatalogTooltip(props, props.ImageMemoryLabel),

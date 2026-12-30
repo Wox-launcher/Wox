@@ -5,6 +5,7 @@ import (
 
 	launcherview "wox/ui/launcher/view"
 	woxui "wox/ui/runtime"
+	"wox/util"
 )
 
 type themeFilterField string
@@ -36,10 +37,24 @@ type themeFilterState struct {
 	kind, source, upgrade, install themeFilterValue
 }
 
+// themeMatchesQuery aligns theme catalog search with plugin catalog fuzzy and optional pinyin matching.
+func themeMatchesQuery(theme *themeSettingsTheme, query string, usePinYin bool) bool {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return true
+	}
+	for _, text := range [...]string{theme.Name, theme.NameEn, theme.ID, theme.Author, theme.Description, theme.DescriptionEn} {
+		if text != "" && util.IsStringMatch(text, query, usePinYin) {
+			return true
+		}
+	}
+	return false
+}
+
 // Search, keyboard navigation and preview selection must agree on the visible rows.
 // Image and WoxView are independent capabilities, so a mixed theme matches either.
-func (f themeFilterState) matches(theme *themeSettingsTheme, query string) bool {
-	if query != "" && !strings.Contains(strings.ToLower(theme.Name), query) {
+func (f themeFilterState) matches(theme *themeSettingsTheme, query string, usePinYin bool) bool {
+	if !themeMatchesQuery(theme, query, usePinYin) {
 		return false
 	}
 	if f.source != "" && (f.source == themeFilterSystem) != theme.IsSystem {
@@ -65,14 +80,22 @@ func (f themeFilterState) matches(theme *themeSettingsTheme, query string) bool 
 	}
 }
 
+func (c *themeSettingsController) usePinYin() bool {
+	if c.generalSettings == nil || c.generalSettings() == nil {
+		return false
+	}
+	return c.generalSettings().Data().UsePinYin
+}
+
 // A reload may change install or upgrade status while the filter is still active.
 func (c *themeSettingsController) visibleThemeSelection(preferred int) int {
 	query := c.themeSearchQueryLocked()
-	if preferred >= 0 && preferred < len(c.themes) && c.themeFilters.matches(&c.themes[preferred], query) {
+	usePinYin := c.usePinYin()
+	if preferred >= 0 && preferred < len(c.themes) && c.themeFilters.matches(&c.themes[preferred], query, usePinYin) {
 		return preferred
 	}
 	for i := range c.themes {
-		if c.themeFilters.matches(&c.themes[i], query) {
+		if c.themeFilters.matches(&c.themes[i], query, usePinYin) {
 			return i
 		}
 	}

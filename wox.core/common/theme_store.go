@@ -59,18 +59,22 @@ func (m StoreThemeManifest) GetDescription(ctx context.Context) string {
 }
 
 func (m StoreThemeManifest) GetNameEnUs() string {
-	return themeEnglishName(m.Name, m.I18n)
+	return themeEnglishText(m.Name, m.I18n)
 }
 
-// themeEnglishName keeps website queries searchable regardless of the active language.
-func themeEnglishName(name string, translations map[string]map[string]string) string {
-	if !strings.HasPrefix(name, "i18n:") {
-		return name
+func (m StoreThemeManifest) GetDescriptionEnUs() string {
+	return themeEnglishText(m.Description, m.I18n)
+}
+
+// themeEnglishText keeps searchable metadata (name and description) available in English regardless of the active language.
+func themeEnglishText(text string, translations map[string]map[string]string) string {
+	if !strings.HasPrefix(text, "i18n:") {
+		return text
 	}
-	if translated := translations["en_US"][strings.TrimPrefix(name, "i18n:")]; translated != "" {
+	if translated := translations["en_US"][strings.TrimPrefix(text, "i18n:")]; translated != "" {
 		return translated
 	}
-	return i18n.GetI18nManager().TranslateWoxEnUs(context.Background(), name)
+	return i18n.GetI18nManager().TranslateWoxEnUs(context.Background(), text)
 }
 
 // HasColors reports whether Background, Query, and Selected are all present.

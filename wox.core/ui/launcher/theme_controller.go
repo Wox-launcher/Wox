@@ -564,8 +564,8 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		if strings.TrimSpace(item.Manifest.Id) != "" {
 			manifest := item.Manifest
 			entry := themeSettingsTheme{
-				ID: manifest.Id, Name: manifest.GetName(ctx), Author: manifest.Author, URL: manifest.Website,
-				Version: manifest.Version, Description: manifest.GetDescription(ctx),
+				ID: manifest.Id, Name: manifest.GetName(ctx), NameEn: manifest.GetNameEnUs(), Author: manifest.Author, URL: manifest.Website,
+				Version: manifest.Version, Description: manifest.GetDescription(ctx), DescriptionEn: manifest.GetDescriptionEnUs(),
 				IsInstalled: item.Theme.IsInstalled, IsUpgradable: item.IsUpgradable,
 				ImageTheme: manifest.ImageTheme, WoxViewTheme: manifest.WoxViewTheme,
 				ScreenshotURLs: append([]string(nil), manifest.ScreenshotUrls...),
@@ -587,7 +587,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 			source.AssetFiles = nil
 		}
 		themes = append(themes, themeSettingsTheme{
-			ID: source.ThemeId, Name: source.GetName(ctx), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx),
+			ID: source.ThemeId, Name: source.GetName(ctx), NameEn: source.GetNameEnUs(), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx), DescriptionEn: source.GetDescriptionEnUs(),
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,
 			ImageTheme: hasImages, WoxViewTheme: hasViews,
 			DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
