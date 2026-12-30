@@ -11,6 +11,7 @@
         "test:alternatives-seo": "node scripts/test-alternatives-seo.mjs",
         "test:social-cards": "node scripts/test-social-cards.mjs",
         "test:plugin-catalog": "node --test scripts/test-plugin-catalog.mjs scripts/test-plugin-sort.mjs",
+        "test:theme-catalog": "node --test scripts/test-theme-sort.mjs",
         "test:release-pages": "node --test scripts/test-release-pages.mjs"
     },
     "keywords": [],

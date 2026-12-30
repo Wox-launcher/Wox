@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useData, withBase } from "vitepress";
 import ThemeSwatch from "./ThemeSwatch.vue";
+import WoxViewLayersIcon from "./WoxViewLayersIcon.vue";
 import { englishThemeName, fetchStoreThemes, formatStoreDate, hasThemeSwatch, localizeTheme, themeDetailPath, type LocalizedStoreThemeManifest } from "./themeStore";
 
 const { lang, params } = useData();
@@ -20,8 +21,10 @@ const uiText = computed(() => {
       backToStore: "返回主题商店",
       themeStore: "主题商店",
       install: "安装主题",
-      imageBadge: "贴图",
       imageMemory: "贴图 · 会增加内存占用",
+      woxviewTag: "WoxView",
+      woxviewBadge: "WoxView · 矢量绘制与动态效果",
+      woxviewMemoryTitle: "支持矢量绘制与动态效果，可能比普通主题占用更多内存。",
       source: "Website",
       share: "分享",
       screenshots: "截图预览",
@@ -44,8 +47,10 @@ const uiText = computed(() => {
     backToStore: "Back to theme store",
     themeStore: "Theme Store",
     install: "Install Theme",
-    imageBadge: "Image",
     imageMemory: "Image · uses more memory",
+    woxviewTag: "WoxView",
+    woxviewBadge: "WoxView · Vector graphics & animation",
+    woxviewMemoryTitle: "Supports vector graphics and smooth animations. May use more memory than a standard theme.",
     source: "Website",
     share: "Share",
     screenshots: "Screenshots",
@@ -211,7 +216,7 @@ onUnmounted(() => {
       {{ uiText.backToStore }}
     </a>
 
-    <section class="hero-card">
+    <section class="hero-card" :class="{ 'hero-card-woxview': theme.WoxViewTheme }">
       <div class="hero-copy">
         <div class="eyebrow">{{ uiText.themeStore }}</div>
 
@@ -225,6 +230,10 @@ onUnmounted(() => {
             <div class="hero-meta">
               <span>{{ uiText.author }} · {{ theme.Author }}</span>
               <span v-if="theme.DateUpdated">{{ uiText.updated }} · {{ formatStoreDate(theme.DateUpdated, lang) }}</span>
+              <span v-if="theme.WoxViewTheme" class="woxview-badge" :title="uiText.woxviewMemoryTitle">
+                <WoxViewLayersIcon :size="13" />
+                <span>{{ uiText.woxviewBadge }}</span>
+              </span>
               <span v-if="theme.ImageTheme" class="image-badge">{{ uiText.imageMemory }}</span>
             </div>
           </div>
@@ -331,7 +340,10 @@ onUnmounted(() => {
             <div class="related-copy">
               <div class="name-row">
                 <h3>{{ item.LocalizedName }}</h3>
-                <span v-if="item.ImageTheme" class="image-badge">{{ uiText.imageBadge }}</span>
+                <span v-if="item.WoxViewTheme" class="woxview-tag">
+                  <WoxViewLayersIcon :size="11" />
+                  <span>{{ uiText.woxviewTag }}</span>
+                </span>
               </div>
               <span>{{ item.Author }}</span>
             </div>
@@ -385,6 +397,13 @@ onUnmounted(() => {
     radial-gradient(circle at top left, rgba(100, 108, 255, 0.18), transparent 34%), radial-gradient(circle at bottom right, rgba(56, 189, 248, 0.12), transparent 28%),
     linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 30%), var(--vp-c-bg-soft);
   box-shadow: 0 28px 50px rgba(15, 23, 42, 0.08);
+}
+
+.hero-card-woxview {
+  border-color: color-mix(in srgb, #14b8a6 30%, var(--vp-c-divider));
+  background:
+    radial-gradient(circle at top left, rgba(20, 184, 166, 0.18), transparent 38%), radial-gradient(circle at bottom right, rgba(56, 189, 248, 0.12), transparent 30%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent 30%), var(--vp-c-bg-soft);
 }
 
 .eyebrow {
@@ -463,6 +482,36 @@ onUnmounted(() => {
   color: var(--vp-c-warning-1);
   font-size: 13px;
   font-weight: 650;
+  line-height: 1;
+}
+
+.woxview-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--wox-woxview-accent-bg);
+  color: var(--wox-woxview-accent);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.woxview-tag {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--wox-woxview-accent-bg);
+  color: var(--wox-woxview-accent);
+  font-size: 11px;
+  font-weight: 600;
   line-height: 1;
 }
 

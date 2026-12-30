@@ -23,6 +23,10 @@ html {
   --wox-wasm-accent-bg: rgba(34, 197, 94, 0.14);
   --wox-wasm-accent-bg-hover: rgba(34, 197, 94, 0.22);
   --wox-wasm-accent-border: rgba(34, 197, 94, 0.36);
+  --wox-woxview-accent: #0f766e;
+  --wox-woxview-accent-bg: rgba(20, 184, 166, 0.14);
+  --wox-woxview-accent-bg-hover: rgba(20, 184, 166, 0.22);
+  --wox-woxview-accent-border: rgba(20, 184, 166, 0.36);
 }
 
 .dark {
@@ -50,6 +54,10 @@ html {
   --wox-wasm-accent-bg: rgba(34, 197, 94, 0.16);
   --wox-wasm-accent-bg-hover: rgba(34, 197, 94, 0.24);
   --wox-wasm-accent-border: rgba(74, 222, 128, 0.38);
+  --wox-woxview-accent: #5eead4;
+  --wox-woxview-accent-bg: rgba(45, 212, 191, 0.16);
+  --wox-woxview-accent-bg-hover: rgba(45, 212, 191, 0.24);
+  --wox-woxview-accent-border: rgba(94, 234, 212, 0.38);
 }
 
 .VPHome {

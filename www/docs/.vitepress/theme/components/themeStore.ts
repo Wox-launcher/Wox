@@ -18,6 +18,7 @@ export type StoreThemeManifest = {
   MinWoxVersion?: string;
   Description: string;
   ImageTheme?: boolean;
+  WoxViewTheme?: boolean;
   IconColors?: StoreThemeIconColors;
   Website?: string;
   DownloadUrl?: string;
