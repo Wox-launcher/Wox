@@ -7,6 +7,47 @@ without replacing the document; `Content.Set` replaces the document and its stat
 The window must be focusable and activated for keyboard input. Window content is
 WoxView-only; use `text` and `markdown` nodes to display those formats.
 
+### Built-in Go artwork
+
+A host can pass a fresh Go node tree to `NewDecoration`. It shares validation
+and compilation with `ParseDecoration` and takes ownership of the tree.
+Use `MemoryImage(img)` as the source of an `ImageProps` or `SpriteProps`
+to bind an immutable image or atlas already owned by the application.
+The host owns the texture budget. This source is only available in Go
+decorations and adds no image types to the wire protocol.
+
+For a document owned by a single playback, call `Replace(root)` on the UI
+thread between paints when the artwork changes. Failed validation leaves
+the mounted tree intact. Use `Seek(elapsed)` for a synchronized surface
+whose playhead is advanced by another clock. This holds the pose until
+the next seek and suppresses independent ticks and native composition.
+Replacing the tree resumes normal playback. Keep shared documents immutable.
+
+Built-in artwork can bind individual properties to the decoration clock.
+These helpers are available to Go decorations only. They add no JSON fields
+or SDK types. Bindings run on the painting thread and must leave application
+state unchanged. Use one binding per actor and keep shared poses local to
+one playback.
+
+- Use a regular `sprite` with a `SpriteClip` for a looping atlas animation.
+  `SampledSprite` adds moving bounds and an optional reveal clip in logical
+  coordinates. Empty bounds hide the actor. The clip selects a portion of
+  the original cell without stretching it. A selected atlas clip supplies
+  the frame, otherwise the pose supplies it. Use a parent for transforms.
+- `SampledLabel` takes one already translated, measured line. Its pose
+  supplies logical bounds, optional clipping and color. For example, two
+  labels on a moving gauge can track the same marker.
+- `SampledParticles` binds one immutable atlas with rows for variants and
+  columns for increasing opacity. The provided emitter is scoped to the
+  sample. `Emit` places a particle by logical center and radius. `Trail`
+  samples earlier points on a curved path with optional gravity.
+  `DriftingParticles` loops a field of individual particles with optional
+  sway, spin, horizontal travel, fading and a live opacity multiplier.
+  This can animate both falling flakes and rotating leaves.
+
+These nodes retain layout and sample on the host. A held document uses
+the same clock for all its descendants and requests no additional frames.
+
 ### Window title bar
 
 For an application window, place `window-titlebar` at the root or as the first child

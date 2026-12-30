@@ -1,13 +1,18 @@
-package decoration
+package christmas
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"math"
-	"math/rand/v2"
 	"time"
 
+	"wox/common/animation"
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/art"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
+	"wox/util"
 )
 
 const (
@@ -15,31 +20,20 @@ const (
 	maxSnowDepth     = 18 // Logical units at the default launcher density.
 	snowDepthSteps   = 8  // Cached heights per backing pixel.
 	snowFillTime     = 10 * time.Minute
-	flakeSpriteSize  = 24 // Source pixels; the destination follows the launcher's density.
-	flakeAlphaLevels = 64
 )
 
-type flakeSpriteKind int
-
-const (
-	flakeSpriteSoft flakeSpriteKind = iota
-	flakeSpriteBokeh
-	flakeSpriteKindCount
-)
-
-var christmasSnow = Definition{
+var Definition = decoration.Definition{
 	ID:               "winter_snow",
 	NameKey:          "i18n:ui_holiday_decoration_winter_snow",
-	PeriodStartingIn: annualPeriod{From: monthDay{time.December, 1}, Through: monthDay{time.December, 25}}.startingIn,
+	PeriodStartingIn: decoration.Annual(time.December, 1, time.December, 25),
 	Height:           winterSnowHeight,
-	New:              func() Effect { return newSnowfall() },
+	New:              func() decoration.Scene { return newSnowfall() },
 }
 
-func init() { register(&christmasSnow) }
-
 type snowfall struct {
-	flakes    []winterFlake
-	sprites   *ui.Image
+	artwork   *decoration.Artwork
+	sky       skyKey
+	edge      decoration.LauncherEdge
 	bank      *ui.Image
 	bankFrame *ui.Image
 	bankDepth int
@@ -49,124 +43,138 @@ type snowfall struct {
 	bankKey   winterBankKey
 }
 
-type winterFlake struct {
-	x, phase, period, drift, wind, radius, alpha float64
-	sprite                                       flakeSpriteKind
+// Only geometry, the quantized ridge and accessibility settings affect the tree.
+// WoxView samples particle positions and horizontal motion between changes.
+type skyKey struct {
+	size           ui.Size
+	scale, density float32
+	ridge          *ui.Image
+	reduced        bool
 }
 
 type winterBankKey struct {
 	width, scale, density, radius float32
 }
 
-// Reuse one sprite sheet across frames. Rasterizing translucent
-// paths in the snow window alongside the launcher can corrupt rounded edges on macOS.
-func buildSnowflakeSprites() *ui.Image {
-	pixels := image.NewNRGBA(image.Rect(0, 0, flakeAlphaLevels*flakeSpriteSize, int(flakeSpriteKindCount)*flakeSpriteSize))
-	half := float64(flakeSpriteSize) / 2
-	maxRadius := half - 0.5
-	for y := 0; y < flakeSpriteSize; y++ {
-		for x := 0; x < flakeSpriteSize; x++ {
-			rNorm := math.Hypot(float64(x)+0.5-half, float64(y)+0.5-half) / maxRadius
-			if rNorm >= 1 {
-				continue
-			}
-			// Soft feathered core for far/mid flakes, plus Gaussian bokeh for near foreground flakes.
-			softCov := math.Pow(smoothstep(1, 0.16, rNorm), 1.35)
-			bokehCov := math.Exp(-2.4*rNorm*rNorm) * smoothstep(1, 0.60, rNorm)
-			for level := 0; level < flakeAlphaLevels; level++ {
-				levelAlpha := float64(level) / (flakeAlphaLevels - 1)
-				pixels.SetNRGBA(level*flakeSpriteSize+x, int(flakeSpriteSoft)*flakeSpriteSize+y,
-					color.NRGBA{R: 246, G: 251, B: 255, A: clampByte(255 * softCov * levelAlpha)})
-				pixels.SetNRGBA(level*flakeSpriteSize+x, int(flakeSpriteBokeh)*flakeSpriteSize+y,
-					color.NRGBA{R: 248, G: 252, B: 255, A: clampByte(255 * bokehCov * levelAlpha)})
-			}
-		}
-	}
-	return freezeImage(pixels)
-}
+func newSnowfall() *snowfall { return &snowfall{} }
 
-// Seed the same trajectories on every launcher.
-func newSnowfall() *snowfall {
-	s := &snowfall{sprites: buildSnowflakeSprites(), flakes: make([]winterFlake, 80)}
-	rng := rand.New(rand.NewPCG(11, 79))
-	// Interleave depth layers so any prefix slice keeps a balanced far/mid/near ratio.
-	for i := range s.flakes {
-		slot := i % 20
-		switch {
-		case slot < 9:
-			s.flakes[i] = winterFlake{
-				x: rng.Float64(), phase: rng.Float64(), period: 7.0 + 3.0*rng.Float64(),
-				drift: 1.8 + 2.0*rng.Float64(), wind: 5 + 4*rng.Float64(),
-				radius: 0.85 + 0.5*rng.Float64(), alpha: 0.30 + 0.18*rng.Float64(),
-				sprite: flakeSpriteSoft,
-			}
-		case slot < 17:
-			s.flakes[i] = winterFlake{
-				x: rng.Float64(), phase: rng.Float64(), period: 4.4 + 2.2*rng.Float64(),
-				drift: 3.2 + 3.0*rng.Float64(), wind: 9 + 5*rng.Float64(),
-				radius: 1.45 + 0.8*rng.Float64(), alpha: 0.58 + 0.28*rng.Float64(),
-				sprite: flakeSpriteSoft,
-			}
-		default:
-			s.flakes[i] = winterFlake{
-				x: rng.Float64(), phase: rng.Float64(), period: 3.0 + 1.3*rng.Float64(),
-				drift: 4.5 + 4.0*rng.Float64(), wind: 13 + 6*rng.Float64(),
-				radius: 2.5 + 1.3*rng.Float64(), alpha: 0.38 + 0.24*rng.Float64(),
-				sprite: flakeSpriteBokeh,
-			}
+// Compile binds both documents once. A screen or pose change replaces only
+// the affected document, keeping the theme's playback and clocks mounted.
+func (s *snowfall) Compile() (*decoration.Artwork, error) {
+	if s.artwork == nil {
+		a, err := decoration.Compile(&woxview.Node{Type: woxview.NodeStack}, &woxview.Node{Type: woxview.NodeStack})
+		if err != nil {
+			return nil, err
 		}
+		s.artwork = a
 	}
-	return s
+	return s.artwork, nil
 }
 
 // ReleaseImages preserves the fall and regrowth cycle across hidden intervals.
 func (s *snowfall) ReleaseImages() {
-	s.sprites, s.bank, s.icicles, s.tip = nil, nil, nil, nil
+	if s.artwork != nil {
+		// Release the node references too. The same documents can be remounted.
+		s.artwork.Outer.Replace(&woxview.Node{Type: woxview.NodeStack})
+		s.artwork.Foreground.Replace(&woxview.Node{Type: woxview.NodeStack})
+	}
+	s.sky, s.edge = skyKey{}, decoration.LauncherEdge{}
+	s.bank, s.icicles, s.tip = nil, nil, nil
 	s.bankFrame, s.bankDepth = nil, 0
 }
 
-// Draw advances deterministic trajectories from elapsed time. Resizing the
-// available strip crops the sky from the top instead of speeding up the flakes.
-func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
-	if s.sprites == nil {
-		s.sprites = buildSnowflakeSprites()
+// NeedsPrepare also covers the icicles cut from the same viewport geometry.
+func (s *snowfall) NeedsPrepare(req decoration.PrepareRequest) bool {
+	if req.Width <= 0 || req.Scale <= 0 || req.Density <= 0 {
+		return false
 	}
-	width, height := frame.Size.Width, frame.Size.Height
-	t := frame.Elapsed.Seconds()
-	growth := float32(min(1, t/snowFillTime.Seconds()))
+	key := winterBankKey{width: req.Width, scale: req.Scale, density: req.Density, radius: req.CornerRadius}
+	return s.bank == nil || s.bankKey != key
+}
+
+// Prepare rasterizes the snowbank and icicles off the UI thread.
+func (s *snowfall) Prepare(req decoration.PrepareRequest) func() {
+	key := winterBankKey{width: req.Width, scale: req.Scale, density: req.Density, radius: req.CornerRadius}
+	bank := winterSnowBank(key)
+	icicles, tip := winterIcicles(key)
+	return func() {
+		if s.bank == nil || s.bankKey != key {
+			s.bank = bank
+			s.bankFrame, s.bankDepth = nil, 0
+			s.icicles, s.tip = icicles, tip
+			s.bankKey = key
+		}
+	}
+}
+
+// The three fields have independent particle seeds, fall speeds and wind cycles.
+// Their densities are per 10,000 logical square units. A clipped strip therefore
+// shows fewer flakes without compressing their trajectories.
+func (k skyKey) node() *woxview.Node {
+	root := &woxview.Node{Type: woxview.NodeStack}
+	scale := float64(k.density)
+	for _, layer := range [...]struct {
+		name                   string
+		seed                   int64
+		limit                  int
+		count, diameter, speed float64
+		wind                   float32
+		cycle                  int
+		color                  woxview.ColorValue
+	}{
+		{"far", 11, 36, 3.1, 1.6, 10.5, 2.4, 5500, "#edf5ff59"},
+		{"middle", 79, 32, 2.8, 2.9, 17, 4, 4300, "#eff6ffac"},
+		{"near", 103, 12, 1, 4.5, 25, 6, 3600, "#f0f7ff6d"},
+	} {
+		density := layer.count / (scale * scale)
+		thickness := layer.diameter * scale
+		wind := layer.wind * k.density
+		wave := &woxview.Timeline{Duration: layer.cycle, Loop: true, Paused: k.reduced, Keyframes: []woxview.TimelineKeyframe{
+			{At: 0, TranslateX: new(-wind)},
+			{At: layer.cycle / 2, TranslateX: &wind, Curve: animation.EaseInOut},
+			{At: layer.cycle, TranslateX: new(-wind), Curve: animation.EaseInOut},
+		}}
+		field := &woxview.ParticlesProps{
+			Shape: woxview.ParticlePoint, Seed: layer.seed, MaxCount: &layer.limit, Density: &density, Thickness: &thickness,
+			Variation: .32, Color: woxview.Color{Value: layer.color}, Paused: k.reduced,
+			Velocity: woxview.ParticleVelocity{X: layer.speed * .11 * scale, Y: layer.speed * scale},
+		}
+		field.Timeline = wave
+		root.Children = append(root.Children, &woxview.Node{Key: layer.name, Type: woxview.NodeParticles, Props: field})
+	}
+	if k.ridge != nil {
+		root.Children = append(root.Children, k.ridgeNode())
+	}
+	return root
+}
+
+// Anchor the ridge at the bottom even when only a strip fits above the launcher.
+func (k skyKey) ridgeNode() *woxview.Node {
+	return imageNode("ridge", k.ridge, woxview.Style{
+		Width:  woxview.Size{Value: k.size.Width},
+		Height: woxview.Size{Value: float32(k.ridge.Height) / k.scale},
+		Bottom: &woxview.Size{},
+	})
+}
+
+// Memory images use the same fit, anchoring and transforms as packaged theme images.
+func imageNode(key string, image *ui.Image, style woxview.Style) *woxview.Node {
+	return &woxview.Node{Key: key, Type: woxview.NodeImage, Props: &woxview.ImageProps{
+		Source: woxview.MemoryImage(image), Fit: woxview.ImageFitFill, Styled: woxview.Styled{Style: style},
+	}}
+}
+
+// Update owns accumulation and visible-only events. The theme clock drives the sky.
+func (s *snowfall) Update(frame decoration.Frame) decoration.LauncherEdge {
+	width := frame.Size.Width
+	if width <= 0 || frame.Size.Height <= 0 || frame.Scale <= 0 || frame.Density <= 0 {
+		return decoration.LauncherEdge{}
+	}
+	growth := float32(min(1, max(0, frame.Elapsed.Seconds()/snowFillTime.Seconds())))
+	if frame.ReducedMotion {
+		growth = 1
+	}
 	bankHeight := maxSnowDepth * frame.Density * growth
-	count := min(len(s.flakes), max(1, int(width/(16*frame.Density))))
-	for _, f := range s.flakes[:count] {
-		progress := math.Mod(f.phase+t/f.period, 1)
-		r := float32(f.radius) * frame.Density
-		y := height - float32((1-progress)*winterSnowHeight)*frame.Density - r
-		if y+r < 0 {
-			continue
-		}
-		sway := f.drift*math.Sin(2*math.Pi*(t/5.5+f.phase)) + f.drift*0.35*math.Cos(2*math.Pi*(t/2.7+f.phase*1.7))
-		rawX := float64(f.x)*float64(width) + (progress*f.wind+sway)*float64(frame.Density)
-		x := float32(rawX)
-		if width > 0 && (f.wind != 0 || f.drift != 0) {
-			w := float64(width)
-			x = float32(math.Mod(math.Mod(rawX, w)+w, w))
-		}
-		surfaceY := height - bankHeight*snowBankProfile(x, width, frame.CornerRadius, frame.Density)
-		distToSnow := float64(surfaceY - (y + r*0.35))
-		if distToSnow <= 0 {
-			continue
-		}
-		fadeIn := smoothstep(0, 0.14, progress)
-		fadeOut := smoothstep(0, 10*float64(frame.Density), distToSnow)
-		edgeFade := 1.0
-		if width > 16*frame.Density {
-			edgeFade = smoothstep(0, 8*float64(frame.Density), float64(min(x, width-x)))
-		}
-		alpha := f.alpha * fadeIn * fadeOut * edgeFade
-		level := float32(math.Round(alpha * (flakeAlphaLevels - 1)))
-		list.DrawImageRegion(s.sprites,
-			ui.Rect{X: level * flakeSpriteSize, Y: float32(f.sprite) * flakeSpriteSize, Width: flakeSpriteSize, Height: flakeSpriteSize},
-			ui.Rect{X: x - r, Y: y - r, Width: 2 * r, Height: 2 * r})
-	}
 	key := winterBankKey{width: width, scale: frame.Scale, density: frame.Density, radius: frame.CornerRadius}
 	if s.bank == nil || key != s.bankKey {
 		s.bank = winterSnowBank(key)
@@ -182,12 +190,18 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 			s.bankFrame = scaledSnowBank(s.bank, depth)
 			s.bankDepth = depth
 		}
-		if s.bankFrame != nil {
-			h := float32(s.bankFrame.Height) / frame.Scale
-			list.DrawImage(s.bankFrame, ui.Rect{Y: height - h, Width: width, Height: h})
+	}
+	if s.artwork != nil {
+		key := skyKey{frame.Size, frame.Scale, frame.Density, s.bankFrame, frame.ReducedMotion}
+		if s.sky != key {
+			if err := s.artwork.Outer.Replace(key.node()); err != nil {
+				util.GetLogger().Warn(context.Background(), "compile winter sky: "+err.Error())
+			} else {
+				s.sky = key
+			}
 		}
 	}
-	result := FrameResult{Animate: true}
+	var result decoration.LauncherEdge
 	if s.icicles != nil {
 		// The snow surface animates continuously. Repaint the launcher only when
 		// the longest tip has grown by a visible fraction of a backing pixel.
@@ -197,8 +211,21 @@ func (s *snowfall) Draw(list *ui.DisplayList, frame Frame) FrameResult {
 			edgeHeight = float32(math.Floor(float64(fullHeight*growth*frame.Scale*4))) / (frame.Scale * 4)
 		}
 		if edgeHeight > 0 {
-			result.Edge = LauncherEdge{Image: s.icicles, Size: ui.Size{Width: width, Height: edgeHeight}}
-			result.Edge.Detail = s.icicleDetail(frame, edgeHeight/fullHeight)
+			result = decoration.LauncherEdge{Image: s.icicles, Size: ui.Size{Width: width, Height: edgeHeight}}
+			if frame.ReducedMotion {
+				if s.tip != nil {
+					result.Detail = s.tip
+				}
+			} else {
+				result.Detail = s.icicleDetail(frame, edgeHeight/fullHeight)
+			}
+		}
+	}
+	if s.artwork != nil && s.edge != result {
+		if err := s.updateForeground(result); err != nil {
+			util.GetLogger().Warn(context.Background(), "compile winter foreground: "+err.Error())
+		} else {
+			s.edge = result
 		}
 	}
 	return result
@@ -231,8 +258,7 @@ func scaledSnowBank(bank *ui.Image, depth int) *ui.Image {
 			dst.Pix[(height-1-row)*dst.Stride+x] = byte((sum + span/2) / span)
 		}
 	}
-	img, _ := ui.NewImageFromPackedRGBA(dst)
-	return img
+	return art.FreezeTransientImage(dst)
 }
 
 // snowValueNoise returns deterministic smooth 1D noise in [-1, 1] using cubic Hermite interpolation.
@@ -257,7 +283,7 @@ func snowBankFrontProfile(x, width, radius, density float32) float32 {
 	if edge <= 0 || width <= 0 {
 		return 0
 	}
-	taper := smoothstep(0, 16*float64(density), edge)
+	taper := art.Smoothstep(0, 16*float64(density), edge)
 	u := float64(x / density)
 	n := 0.20*snowValueNoise(u/88, 0x51a7) +
 		0.16*snowValueNoise(u/34, 0x93c1) +
@@ -274,7 +300,7 @@ func snowBankBackProfile(x, width, radius, density float32) float32 {
 	if edge <= 0 || width <= 0 {
 		return 0
 	}
-	taper := smoothstep(0, 18*float64(density), edge)
+	taper := art.Smoothstep(0, 18*float64(density), edge)
 	u := float64(x / density)
 	n := 0.15*snowValueNoise((u+19)/80, 0x4b19) +
 		0.11*snowValueNoise((u+7)/30, 0x8d55) +
@@ -312,10 +338,10 @@ func winterSnowBank(key winterBankKey) *ui.Image {
 			if backCov := min(1, max(0, backDepth-hFromBase)); backCov > 0 {
 				tBack := min(1, max(0, (backDepth-hFromBase)/max(1, backDepth)))
 				dst = color.NRGBA{
-					R: clampByte(208 - 34*tBack),
-					G: clampByte(225 - 27*tBack),
-					B: clampByte(243 - 19*tBack),
-					A: clampByte(255 * backCov * 0.93),
+					R: art.ClampByte(208 - 34*tBack),
+					G: art.ClampByte(225 - 27*tBack),
+					B: art.ClampByte(243 - 19*tBack),
+					A: art.ClampByte(255 * backCov * 0.93),
 				}
 			}
 
@@ -347,28 +373,7 @@ func winterSnowBank(key winterBankKey) *ui.Image {
 			}
 		}
 	}
-	return freezeImage(pixels)
-}
-
-func smoothstep(edge0, edge1, x float64) float64 {
-	if edge1 == edge0 {
-		if x >= edge1 {
-			return 1
-		}
-		return 0
-	}
-	t := min(1, max(0, (x-edge0)/(edge1-edge0)))
-	return t * t * (3 - 2*t)
-}
-
-func clampByte(v float64) uint8 {
-	if v <= 0 {
-		return 0
-	}
-	if v >= 255 {
-		return 255
-	}
-	return uint8(math.Round(v))
+	return art.FreezeImage(pixels)
 }
 
 func blendNRGBA(dst color.NRGBA, r, g, b, a float64) color.NRGBA {
@@ -382,9 +387,9 @@ func blendNRGBA(dst color.NRGBA, r, g, b, a float64) color.NRGBA {
 		return color.NRGBA{}
 	}
 	return color.NRGBA{
-		R: clampByte((r*sa + float64(dst.R)*da*(1-sa)) / outA),
-		G: clampByte((g*sa + float64(dst.G)*da*(1-sa)) / outA),
-		B: clampByte((b*sa + float64(dst.B)*da*(1-sa)) / outA),
-		A: clampByte(outA * 255),
+		R: art.ClampByte((r*sa + float64(dst.R)*da*(1-sa)) / outA),
+		G: art.ClampByte((g*sa + float64(dst.G)*da*(1-sa)) / outA),
+		B: art.ClampByte((b*sa + float64(dst.B)*da*(1-sa)) / outA),
+		A: art.ClampByte(outA * 255),
 	}
 }

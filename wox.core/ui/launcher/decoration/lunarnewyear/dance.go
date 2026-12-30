@@ -1,9 +1,14 @@
-package decoration
+package lunarnewyear
 
 import (
 	"math"
+	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/art"
+	"wox/ui/launcher/decoration/internal/fireworks"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
 )
 
 type lionHopResult struct {
@@ -22,25 +27,25 @@ type lunarCycleVarietyConfig struct {
 	tiltSign    int
 	jumpScale   float32
 	idleStyle   int
-	fwStyleA    lunarFireworkStyle
-	fwStyleB    lunarFireworkStyle
-	fwStyleC    lunarFireworkStyle
+	fwStyleA    fireworks.Style
+	fwStyleB    fireworks.Style
+	fwStyleC    fireworks.Style
 }
 
 // lunarCycleVariety returns deterministic per-cycle variations seeded by cycleIdx so consecutive
 // 20s loops feel alive without causing per-frame jitter.
 func lunarCycleVariety(cycleIdx int64) lunarCycleVarietyConfig {
-	h0 := newYearHash(cycleIdx, 0x91e10da5)
-	h1 := newYearHash(cycleIdx, 0x4b72e6f1)
-	h2 := newYearHash(cycleIdx, 0xc3948ab7)
-	h3 := newYearHash(cycleIdx, 0x7e21d903)
-	h4 := newYearHash(cycleIdx, 0x55a8f12c)
+	h0 := art.Noise(cycleIdx, 0x91e10da5)
+	h1 := art.Noise(cycleIdx, 0x4b72e6f1)
+	h2 := art.Noise(cycleIdx, 0xc3948ab7)
+	h3 := art.Noise(cycleIdx, 0x7e21d903)
+	h4 := art.Noise(cycleIdx, 0x55a8f12c)
 
 	tilt := 1
 	if h1 >= 0.5 {
 		tilt = -1
 	}
-	styles := [3]lunarFireworkStyle{fwWillow, fwDoubleRing, fwStardust}
+	styles := [3]fireworks.Style{fireworks.Willow, fireworks.DoubleRing, fireworks.Stardust}
 	sA := styles[int(h3*3)%3]
 	sB := styles[(int(h3*3)+1+int(h4*2))%3]
 	sC := styles[int(h4*3)%3]
@@ -215,7 +220,62 @@ func drumVibrationAt(cyclePos float64) (leftVib, rightVib int) {
 	return leftVib, rightVib
 }
 
-func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lunarEdgeDetail, frame Frame, t float64, _ []lunarBurstLight) {
+// A single skeletal pose keeps both joints and the scroll reveal synchronized.
+type lionPose struct {
+	body, head, scroll, left, right woxview.SpritePose
+	greeting                        woxview.LabelPose
+	landing                         ui.Point
+	impact                          float64
+	bow                             bool
+	center                          ui.Point
+	shadowY, shadowScale            float32
+}
+
+// Body, head, rollers and lettering share one clock but retain independent atlas cells.
+func (e *lunarNewYearEffect) lionNode(frame decoration.Frame) *woxview.Node {
+	var last time.Duration
+	var previousMix float64
+	var current lionPose
+	var valid bool
+	pose := func(at time.Duration) *lionPose {
+		if frame.ReducedMotion {
+			at = 7500 * time.Millisecond
+		}
+		if !valid || last != at || previousMix != e.quietMix {
+			current = e.lionAt(frame, at.Seconds())
+			valid, last, previousMix = true, at, e.quietMix
+		}
+		return &current
+	}
+	return &woxview.Node{Key: "lion", Type: woxview.NodeStack, Children: []*woxview.Node{
+		fireworks.Field(e.sprites, func(at time.Duration, field *woxview.ParticleEmitter) {
+			p := pose(at)
+			if p.impact > 0 {
+				field.Emit(int(lunarSparkWarmWhite), p.landing.X, p.landing.Y, 4.2*frame.Density, p.impact*0.58*e.quietMix)
+				for di := -1; di <= 1; di += 2 {
+					field.Emit(int(lunarSparkGold), p.landing.X+float32(di)*float32(2.8+4.2*(1-p.impact))*frame.Density, p.landing.Y-float32(1.8*(1-p.impact))*frame.Density, 1.5*frame.Density, p.impact*0.72*e.quietMix)
+				}
+			}
+			if p.bow {
+				for di := -1; di <= 1; di += 2 {
+					field.Emit(int(lunarSparkGold), p.center.X+float32(di)*10*frame.Density, p.center.Y-14*frame.Density, 1.5*frame.Density, 0.65*e.quietMix)
+				}
+			}
+			if p.shadowScale > 0.15 {
+				field.Emit(int(lunarShadow), p.center.X, p.shadowY, 6.4*p.shadowScale*frame.Density, 0.45*float64(p.shadowScale))
+			}
+		}),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.lion.atlas), Columns: 2, Rows: lunarLionBodyFrames}, func(at time.Duration) woxview.SpritePose { return pose(at).body }),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.lion.headAtlas), Columns: lunarLionHeadCols, Rows: lunarLionHeadRows}, func(at time.Duration) woxview.SpritePose { return pose(at).head }),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.lion.scrollMid), Columns: 1, Rows: 1}, func(at time.Duration) woxview.SpritePose { return pose(at).scroll }),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.lion.scrollLeft), Columns: 1, Rows: 1}, func(at time.Duration) woxview.SpritePose { return pose(at).left }),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.lion.scrollRight), Columns: 1, Rows: 1}, func(at time.Duration) woxview.SpritePose { return pose(at).right }),
+		woxview.SampledLabel(e.greeting, e.greetingStyle, func(at time.Duration) woxview.LabelPose { return pose(at).greeting }),
+	}}
+}
+
+// Evaluate the choreography in logical coordinates before splitting the joints.
+func (e *lunarNewYearEffect) lionAt(frame decoration.Frame, t float64) (out lionPose) {
 	if e.lion.atlas == nil || e.lion.headAtlas == nil || e.scenery.height <= 0 || e.scenery.stageR <= e.scenery.stageL {
 		return
 	}
@@ -255,11 +315,8 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 			poleContactY = py[fromIdx]
 		}
 		if res.landed {
-			p := res.landProgress
-			e.drawSprite(list, lunarSparkWarmWhite, px[toIdx], py[toIdx], 4.2*frame.Density, (1-p)*0.58*e.quietMix)
-			for di := -1; di <= 1; di += 2 {
-				e.drawSprite(list, lunarSparkGold, px[toIdx]+float32(di)*float32(2.8+4.2*p)*frame.Density, py[toIdx]-float32(1.8*p)*frame.Density, 1.5*frame.Density, (1-p)*0.72*e.quietMix)
-			}
+			out.landing = ui.Point{X: px[toIdx], Y: py[toIdx]}
+			out.impact = 1 - res.landProgress
 		}
 	}
 
@@ -331,9 +388,7 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 			bodyPose, headCol, headRow = 14, 3, 0 // brief pause facing user
 		case local < 0.80:
 			bodyPose, headCol, headRow = 16, 3, 2 // second brisk deep bow!
-			for di := -1; di <= 1; di += 2 {
-				e.drawSprite(list, lunarSparkGold, lionX+float32(di)*10*frame.Density, lionY-14*frame.Density, 1.5*frame.Density, 0.65*e.quietMix)
-			}
+			out.bow = true
 		default:
 			bodyPose, headCol, headRow = 17, 3, 1 // perky upright rebound
 			headBobY = -0.6 * frame.Density
@@ -350,7 +405,7 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 		scrollCenterX = lionX
 		scrollAnchorY = py[3] - e.lion.height - 10.0*frame.Density
 		if local < 0.48 {
-			scrollOpen = smoothstep(0.0, 0.48, local)
+			scrollOpen = art.Smoothstep(0.0, 0.48, local)
 			headCol, headRow = 5, 1
 		} else if local < 2.50 {
 			scrollOpen = 1.0
@@ -367,7 +422,7 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 			}
 			headBobY = float32(math.Sin((local-0.48)*7.5)) * 0.7 * frame.Density
 		} else {
-			scrollOpen = smoothstep(2.82, 2.50, local)
+			scrollOpen = art.Smoothstep(2.82, 2.50, local)
 			headCol, headRow = 2, 0
 		}
 	case cyclePos < 11.0:
@@ -452,10 +507,9 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 	}
 
 	// Soft contact shadow on pole cap (weakens when airborne).
-	if shadowScale > 0.15 {
-		e.drawSprite(list, lunarShadow, lionX, poleContactY+0.6*frame.Density, 6.4*shadowScale*frame.Density, 0.45*float64(shadowScale))
-	}
-
+	out.center = ui.Point{X: lionX, Y: lionY}
+	out.shadowY = poleContactY + 0.6*frame.Density
+	out.shadowScale = shadowScale
 	// Exact foot-anchor placement so feet lock cleanly onto the 15-logical-px pole cap!
 	footA := e.lion.footAnchors[bodyPose]
 	footAX := float32(footA.x)
@@ -469,9 +523,7 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 	if bodyFlipLeft {
 		col = 1
 	}
-	list.DrawImageRegion(e.lion.atlas,
-		ui.Rect{X: float32(col * e.lion.tileW), Y: float32(bodyPose * e.lion.tileH), Width: float32(e.lion.tileW), Height: float32(e.lion.tileH)},
-		ui.Rect{X: dstX, Y: dstY, Width: e.lion.width, Height: e.lion.height})
+	out.body = woxview.SpritePose{Frame: bodyPose*2 + col, Bounds: ui.Rect{X: dstX, Y: dstY, Width: e.lion.width, Height: e.lion.height}}
 
 	// Decoupled multi-angle Lion Head anchored at exact neck joint.
 	neckA := e.lion.neckAnchors[bodyPose]
@@ -481,11 +533,8 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 	}
 	headCX := dstX + neckAX*frame.Density
 	headCY := dstY + float32(neckA.y)*frame.Density + headBobY
-	htp := float32(e.lion.headTilePx)
 	hSz := e.lion.headSize
-	list.DrawImageRegion(e.lion.headAtlas,
-		ui.Rect{X: float32(headCol) * htp, Y: float32(headRow) * htp, Width: htp, Height: htp},
-		ui.Rect{X: headCX - hSz*0.5, Y: headCY - hSz*0.5, Width: hSz, Height: hSz})
+	out.head = woxview.SpritePose{Frame: headRow*lunarLionHeadCols + headCol, Bounds: ui.Rect{X: headCX - hSz*0.5, Y: headCY - hSz*0.5, Width: hSz, Height: hSz}}
 
 	// 3-part fixed-roller crimson-gold silk scroll (stable Y, never bobs with head).
 	if scrollOpen > 0.04 && e.lion.scrollMid != nil && e.greeting != "" {
@@ -497,31 +546,23 @@ func (e *lunarNewYearEffect) drawLunarLionDance(list *ui.DisplayList, detail *lu
 		midLeft := scrollCenterX - curMidW*0.5
 
 		if curMidW > 1 {
-			srcW := float32(min(float64(e.lion.scrollMidPxW), max(1, float64(curMidW/(float32(lunarScrollMidW)*frame.Density))*float64(e.lion.scrollMidPxW))))
-			for srcW > float32(e.lion.scrollMidPxW) {
-				srcW = math.Nextafter32(srcW, 0)
-			}
-			list.DrawImageRegion(e.lion.scrollMid,
-				ui.Rect{X: 0, Y: 0, Width: srcW, Height: float32(e.lion.scrollPxH)},
-				ui.Rect{X: midLeft, Y: sy, Width: curMidW, Height: scrollH})
+			out.scroll = woxview.SpritePose{Bounds: ui.Rect{X: midLeft, Y: sy, Width: lunarScrollMidW * frame.Density, Height: scrollH}, Clip: ui.Rect{X: midLeft, Y: sy, Width: curMidW, Height: scrollH}}
 		}
-		list.DrawImage(e.lion.scrollLeft, ui.Rect{X: midLeft - rollerW*0.8, Y: sy, Width: rollerW, Height: scrollH})
-		list.DrawImage(e.lion.scrollRight, ui.Rect{X: midLeft + curMidW - rollerW*0.2, Y: sy, Width: rollerW, Height: scrollH})
+		out.left.Bounds = ui.Rect{X: midLeft - rollerW*0.8, Y: sy, Width: rollerW, Height: scrollH}
+		out.right.Bounds = ui.Rect{X: midLeft + curMidW - rollerW*0.2, Y: sy, Width: rollerW, Height: scrollH}
 
 		if scrollOpen > 0.45 {
 			clipL := midLeft + 3*frame.Density
 			clipR := midLeft + curMidW - 3*frame.Density
 			if clipR > clipL {
-				list.PushClipRect(ui.Rect{X: clipL, Y: sy, Width: clipR - clipL, Height: scrollH})
+				clip := ui.Rect{X: clipL, Y: sy, Width: clipR - clipL, Height: scrollH}
 				tx := scrollCenterX - e.greetingW*0.5
 				ty := sy + (scrollH-e.greetingH)*0.5
-				textAlpha := clampByte(255 * smoothstep(0.45, 0.85, scrollOpen) * (0.62 + 0.38*e.quietMix))
-				list.DrawText(e.greeting,
-					ui.Rect{X: tx, Y: ty, Width: e.greetingW + 4*frame.Density, Height: e.greetingH + 2*frame.Density},
-					e.greetingStyle,
-					ui.Color{R: 255, G: 238, B: 172, A: textAlpha})
-				list.PopClipRect()
+				textAlpha := art.ClampByte(255 * art.Smoothstep(0.45, 0.85, scrollOpen) * (0.62 + 0.38*e.quietMix))
+				out.greeting = woxview.LabelPose{Clip: clip, Bounds: ui.Rect{X: tx, Y: ty, Width: e.greetingW + 4*frame.Density, Height: e.greetingH + 2*frame.Density},
+					Color: ui.Color{R: 255, G: 238, B: 172, A: textAlpha}}
 			}
 		}
 	}
+	return out
 }

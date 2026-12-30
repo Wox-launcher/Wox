@@ -11,6 +11,7 @@ import (
 
 // TextProps renders wrapped text with optional inline spans. Selectable text supports drag selection and copy.
 type TextProps struct {
+	label *decorationLabel
 	Styled
 	Text       string `json:"text"`
 	Selectable bool   `json:"selectable,omitempty"`
@@ -49,6 +50,9 @@ func (p *MarkdownProps) prepare() error {
 
 func buildText(b *builder, node *Node, id string) widget.Widget {
 	props := node.Props.(*TextProps)
+	if props.label != nil && b.sampling != nil {
+		return props.label.widget(b, props.Text)
+	}
 	value := b.translate(props.Text)
 	style := props.Style.resolve(b.theme())
 	theme := b.theme()

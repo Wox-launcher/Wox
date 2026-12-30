@@ -7,19 +7,19 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"wox/network"
-	woxcomponent "wox/ui/launcher/component"
-	"wox/ui/launcher/decoration"
-	"wox/util/autostart"
-	"wox/util/diagnostic"
 
 	"wox/common"
+	"wox/network"
 	"wox/plugin"
 	"wox/setting"
 	"wox/ui/contract"
+	woxcomponent "wox/ui/launcher/component"
+	"wox/ui/launcher/decoration/calendar"
 	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util"
+	"wox/util/autostart"
+	"wox/util/diagnostic"
 )
 
 const (
@@ -1824,7 +1824,7 @@ func appearanceFontInsertIndex(items []settingItem) int {
 }
 
 func debugHolidayDecorationSettingItem(current string) settingItem {
-	all := decoration.All()
+	all := calendar.All()
 	choices := make([]settingChoice, 0, len(all)+1)
 	choices = append(choices, settingChoice{value: "", label: "Automatic"})
 	value := ""

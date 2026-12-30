@@ -133,16 +133,16 @@ func parseDocument(data []byte, decoration bool) (*Tree, error) {
 		return nil, invalid("root", "woxview tree has no root")
 	}
 	count := 0
-	root, err := decodeNode(raw.Root, 1, &count, "root", decoration)
+	root, err := decodeNode(raw.Root, 1, &count, "root")
 	if err != nil {
 		return nil, err
 	}
-	return NewTree(root)
+	return newTree(root, decoration)
 }
 
 // decodeNode only decodes shape; NewTree applies the shared validation. Depth and count are
 // still checked here so a hostile document cannot force deep recursion before validation.
-func decodeNode(data json.RawMessage, depth int, count *int, path string, decoration bool) (*Node, error) {
+func decodeNode(data json.RawMessage, depth int, count *int, path string) (*Node, error) {
 	if depth > MaxDepth {
 		return nil, invalid(path, "%s: woxview tree deeper than %d", path, MaxDepth)
 	}
@@ -165,19 +165,9 @@ func decodeNode(data json.RawMessage, depth int, count *int, path string, decora
 			return nil, invalid(path+".props", "%s props: %w", path, err)
 		}
 	}
-	if decoration {
-		switch p := props.(type) {
-		case *MorphPathProps:
-			p.decoration = true
-		case *ImageProps:
-			p.assetAllowed = true
-		case *SpriteProps:
-			p.assetAllowed = true
-		}
-	}
 	node := &Node{Type: raw.Type, Key: raw.Key, Props: props}
 	for index, child := range raw.Children {
-		parsed, err := decodeNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), decoration)
+		parsed, err := decodeNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index))
 		if err != nil {
 			return nil, err
 		}

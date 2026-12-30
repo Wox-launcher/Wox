@@ -179,9 +179,46 @@ strips include the corners. Empty and fully clipped strips need no window.
 The preview uses the same masks inside its card. Keep insets tight to the
 artwork and use a compact animated subtree where possible.
 
-Seasonal effects remain click-through. The first visible frame starts the
+Built-in seasonal effects enable `Draggable` on their top strip, including
+in reduced motion. The first visible frame starts the
 animation. An active WoxView theme suspends seasonal decorations even if
 all its layers are static. The saved preference is preserved.
+
+Built-in holidays construct Go node trees for `App.OuterDecoration` and
+`App.Foreground` and mount them through the same theme playback plan.
+The accessory samples both poses once per frame. The launcher paints the
+last foreground pose after its contents and invalidates only changed bounds.
+There is no second foreground clock. Hiding the launcher preserves the
+season's elapsed time but pauses visible-only events such as the falling icicle.
+
+Each [built-in scene](decoration/) owns its schedule, localized text, artwork,
+animation state and tests in `christmas`, `newyear` or `lunarnewyear`.
+[The calendar](decoration/calendar/calendar.go) lists the definitions in
+picker order and selects one by date and audience. Scene packages depend
+on the shared contract and internal artwork helpers, never on each other.
+
+Christmas uses three `particles` fields, each with a looping wind timeline.
+The snowbank and icicles are `image` nodes backed by generated textures.
+The foreground uses an image timeline for the falling tip and seven two-tone
+`drawing` nodes with independent rotation, translation and fade tracks for
+the fragments. Its playhead follows visible time on the accessory. A display
+change recomputes the geometry at the current phase. Snow accumulation and
+regrowth use elapsed wall time, including time spent hidden.
+
+New Year and Lunar New Year use bottom-aligned scenery images, atlas sprites,
+clipped labels and particle fields. The launcher keeps both documents mounted.
+A geometry, artwork or localization change replaces their node trees. Normal
+playback advances the WoxView clock. Lanterns use looping sprite clips. The
+train and lion share a sampled pose across their respective parts, including
+the translated lettering. Snow and petals use drift fields. The same particle
+trail primitive animates the rays in both celebrations.
+
+The scenes own choreography, launch schedules, query dimming and the visible
+time of the opening salute. The outer update samples illumination and both
+halves of each reflection. Only a change in the quantized lower reflections
+invalidates the launcher. The foreground clock stays held. Reduced motion
+holds a separate still composition and clears the reflections. These
+[Go bindings](../woxview/README.md#built-in-go-artwork) use host playback.
 
 ## Playback
 

@@ -1,10 +1,13 @@
-package decoration
+package newyear
 
 import (
 	"math"
 	"testing"
 	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/fireworks"
+	"wox/ui/launcher/decoration/internal/scenetest"
 	ui "wox/ui/runtime"
 )
 
@@ -40,20 +43,20 @@ func TestNewYearFireworksCachedImagesOnly(t *testing.T) {
 		9000 * time.Millisecond,  // train/ambient embers bouncing
 		14500 * time.Millisecond, // quiet scenic night (mountains, pines, cabins, bridge, stars, snow)
 	} {
-		frame := Frame{
+		frame := decoration.Frame{
 			FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1},
 			Now:       now,
 			Elapsed:   elapsed,
 			Density:   1,
 		}
 		var list ui.DisplayList
-		res := effect.Draw(&list, frame)
+		res := scenetest.Render(effect, &list, frame)
 		if !res.Animate {
 			t.Fatalf("at %v expected Animate=true", elapsed)
 		}
 		if elapsed == 14500*time.Millisecond {
-			if res.Edge != (LauncherEdge{}) {
-				t.Fatalf("at %v expected empty LauncherEdge during quiet interval, got %+v", elapsed, res.Edge)
+			if res.Edge != (decoration.LauncherEdge{}) {
+				t.Fatalf("at %v expected empty decoration.LauncherEdge during quiet interval, got %+v", elapsed, res.Edge)
 			}
 			if list.TextDrawCount() != 0 || list.ImageDrawCount() == 0 || list.ImageDrawCount() != list.CommandCount() {
 				t.Fatalf("at %v quiet interval must draw cached images only (images=%d, text=%d, total=%d)",
@@ -242,7 +245,7 @@ func TestNewYearLocalizedGreeting(t *testing.T) {
 	}
 
 	effect := newNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: newYearSkyHeight}, Scale: 1},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:      3500 * time.Millisecond,
@@ -256,7 +259,7 @@ func TestNewYearLocalizedGreeting(t *testing.T) {
 		},
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	scenetest.Render(effect, &list, frame)
 	if effect.train.yearStr != "2027" || effect.train.greeting != "新年快乐" || list.TextDrawCount() != 2 {
 		t.Fatalf("expected year 2027 + greeting 新年快乐 with 2 text draws, got %q / %q / %d", effect.train.yearStr, effect.train.greeting, list.TextDrawCount())
 	}
@@ -269,7 +272,7 @@ func TestNewYearLocalizedGreeting(t *testing.T) {
 		return key
 	}
 	list = ui.DisplayList{}
-	effect.Draw(&list, frame)
+	scenetest.Render(effect, &list, frame)
 	if effect.train.yearStr != "2027" || effect.train.greeting != "Happy New Year" || list.TextDrawCount() != 2 {
 		t.Fatalf("expected year 2027 + greeting Happy New Year with 2 text draws, got %q / %q / %d", effect.train.yearStr, effect.train.greeting, list.TextDrawCount())
 	}
@@ -294,7 +297,7 @@ func TestNewYearTrainTraversalSteamAndFireworks(t *testing.T) {
 	}
 
 	// During train pass + train-triggered firework (t=3.4s): train, steam, firework, and edge reflection are active.
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:      3400 * time.Millisecond,
@@ -302,9 +305,9 @@ func TestNewYearTrainTraversalSteamAndFireworks(t *testing.T) {
 		CornerRadius: 14,
 	}
 	var list ui.DisplayList
-	res := effect.Draw(&list, frame)
-	detail, ok := res.Edge.Detail.(newYearEdgeDetail)
-	if res.Edge.Image != nil || !ok || detail.count == 0 {
+	res := scenetest.Render(effect, &list, frame)
+	detail, ok := res.Edge.Detail.(fireworks.Edge)
+	if res.Edge.Image != nil || !ok || detail.Count == 0 {
 		t.Fatalf("expected active train/firework top-edge reflection with Image==nil, got %+v", res.Edge)
 	}
 	if list.ImageDrawCount() <= 4 {
@@ -314,8 +317,8 @@ func TestNewYearTrainTraversalSteamAndFireworks(t *testing.T) {
 	// Quiet interval (t=14.5s): train off-screen, no bursts, no reflections.
 	quiet := frame
 	quiet.Elapsed = 14500 * time.Millisecond
-	if qEdge := effect.Draw(&ui.DisplayList{}, quiet).Edge; qEdge != (LauncherEdge{}) {
-		t.Fatalf("expected empty LauncherEdge during quiet interval, got %+v", qEdge)
+	if qEdge := effect.Update(quiet); qEdge != (decoration.LauncherEdge{}) {
+		t.Fatalf("expected empty decoration.LauncherEdge during quiet interval, got %+v", qEdge)
 	}
 }
 
@@ -325,22 +328,23 @@ func TestNewYearTrainTraversalSteamAndFireworks(t *testing.T) {
 func TestNewYearTrainNoDroppedFramesAcrossTraversal(t *testing.T) {
 	const width, height = 750, newYearSkyHeight
 	effect := newNewYearEffect()
+	effect.buildSpriteSheets()
 
 	for _, scale := range []float32{1, 1.25, 2} {
 		for _, density := range []float32{1, 1.1, 1.2} {
 			effect.train = buildNewYearTrainSprites(scale, density, 2027, "新年快乐", nil)
-			frame := Frame{
+			frame := decoration.Frame{
 				FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: scale},
 				Density:      density,
 				CornerRadius: 14,
 			}
+			render := scenetest.Actor(t, effect.trainNode(frame), frame.Size)
 			for _, cycleBase := range []float64{0, trainCyclePeriod} {
 				for step := 0; step < 200; step++ {
 					u := 0.05 + 0.90*float64(step)/199.0
 					elapsed := cycleBase + u*trainCrossDur - trainCycleOffset
 					var list ui.DisplayList
-					detail := newYearEdgeDetail{sheet: effect.reflections, height: maxReflectionHeight * density}
-					effect.drawTrainAndSteam(&list, &detail, frame, elapsed, nil)
+					render(&list, elapsed)
 					if list.ImageDrawCount() == 0 {
 						t.Fatalf("scale=%g density=%g u=%g: dropped all draws", scale, density, u)
 					}
@@ -403,17 +407,19 @@ func TestNewYearLeapingLakeFish(t *testing.T) {
 
 	const width, height = 750, newYearSkyHeight
 	effect := newNewYearEffect()
+	effect.buildSpriteSheets()
 	effect.scenery = buildNewYearScenery(newYearSceneKey{width: width, scale: 1, density: 1, radius: 14, darkTheme: true})
 	effect.fish = buildNewYearFishSprites(1, 1)
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1},
 		Density:      1,
 		CornerRadius: 14,
 	}
 
 	// Mid-leap (t = 8.8s -> cyclePos = 0.30s): draws cached fish & exit splash inside arch.
+	render := scenetest.Actor(t, effect.fishNode(frame), frame.Size)
 	var leapList ui.DisplayList
-	effect.drawLeapingLakeFish(&leapList, frame, 8.8)
+	render(&leapList, 8.8)
 	if leapList.ImageDrawCount() == 0 || leapList.ImageDrawCount() != leapList.CommandCount() {
 		t.Fatalf("mid-leap must emit cached image draws only (images=%d, total=%d)", leapList.ImageDrawCount(), leapList.CommandCount())
 	}
@@ -439,14 +445,14 @@ func TestNewYearLeapingLakeFish(t *testing.T) {
 
 	// Re-entry splash (t = 9.45s -> cyclePos = 0.95s): draws splash droplets.
 	var splashList ui.DisplayList
-	effect.drawLeapingLakeFish(&splashList, frame, 9.45)
+	render(&splashList, 9.45)
 	if splashList.ImageDrawCount() == 0 {
 		t.Fatal("expected re-entry water splash draws at t=9.45s")
 	}
 
 	// Quiet interval (t = 14.5s -> cyclePos = 6.0s): no fish or splash draws.
 	var quietList ui.DisplayList
-	effect.drawLeapingLakeFish(&quietList, frame, 14.5)
+	render(&quietList, 14.5)
 	if quietList.ImageDrawCount() != 0 {
 		t.Fatalf("expected zero fish draws during quiet interval, got %d", quietList.ImageDrawCount())
 	}
@@ -458,18 +464,21 @@ func TestNewYearLeapingLakeFish(t *testing.T) {
 func TestNewYearTopEdgeReflections(t *testing.T) {
 	const width, height = 750, newYearSkyHeight
 	effect := newNewYearEffect()
-	base := Frame{
+	base := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 2},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Density:      1.2,
 		CornerRadius: 14,
 	}
 
+	if _, err := effect.Compile(); err != nil {
+		t.Fatal(err)
+	}
 	// Quiet interval must return empty LauncherEdge.
 	q := base
 	q.Elapsed = 14500 * time.Millisecond
-	if edge := effect.Draw(&ui.DisplayList{}, q).Edge; edge != (LauncherEdge{}) {
-		t.Fatalf("expected empty LauncherEdge during quiet interval, got %+v", edge)
+	if edge := effect.Update(q); edge != (decoration.LauncherEdge{}) {
+		t.Fatalf("expected empty decoration.LauncherEdge during quiet interval, got %+v", edge)
 	}
 
 	// Active train-triggered firework burst illuminates the top edge and spreads outward.
@@ -477,26 +486,27 @@ func TestNewYearTopEdgeReflections(t *testing.T) {
 	b1.Elapsed = 2200 * time.Millisecond
 	b2 := base
 	b2.Elapsed = 2800 * time.Millisecond
-	e1 := effect.Draw(&ui.DisplayList{}, b1).Edge
-	e2 := effect.Draw(&ui.DisplayList{}, b2).Edge
+	e1 := effect.Update(b1)
+	e2 := effect.Update(b2)
 	if e1.Image != nil || e2.Image != nil {
 		t.Fatalf("expected no static border image (Image == nil), got %v / %v", e1.Image, e2.Image)
 	}
-	d1, ok1 := e1.Detail.(newYearEdgeDetail)
-	d2, ok2 := e2.Detail.(newYearEdgeDetail)
-	if !ok1 || !ok2 || d1.count == 0 || d2.count == 0 {
+	d1, ok1 := e1.Detail.(fireworks.Edge)
+	d2, ok2 := e2.Detail.(fireworks.Edge)
+	if !ok1 || !ok2 || d1.Count == 0 || d2.Count == 0 {
 		t.Fatalf("expected firework top-edge reflections, got %+v / %+v", d1, d2)
 	}
 
 	bounds := d2.Bounds()
-	if bounds.X < b2.CornerRadius || bounds.X+bounds.Width > width-b2.CornerRadius || bounds.Height > maxReflectionHeight*b2.Density+0.01 {
+	if bounds.X < b2.CornerRadius || bounds.X+bounds.Width > width-b2.CornerRadius || bounds.Height > fireworks.MaxReflectionHeight*b2.Density+0.01 {
 		t.Fatalf("reflection bounds escaped safe area: %+v", bounds)
 	}
 
 	var edgeList ui.DisplayList
-	d2.Draw(&edgeList)
+	b2.LauncherHeight = fireworks.MaxReflectionHeight * b2.Density
+	scenetest.RenderForeground(effect, &edgeList, b2)
 	edgeList.TransformScene(b2.Scale, ui.Point{})
-	edgeRenderer, err := ui.NewSoftwareRenderer(int(width*b2.Scale), int(math.Ceil(float64(maxReflectionHeight*b2.Density*b2.Scale)))+2)
+	edgeRenderer, err := ui.NewSoftwareRenderer(int(width*b2.Scale), int(math.Ceil(float64(fireworks.MaxReflectionHeight*b2.Density*b2.Scale)))+2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +531,7 @@ func TestNewYearTopEdgeReflections(t *testing.T) {
 // hide/reopen continuity, clean completion, and 30-minute cooldown.
 func TestNewYearOpeningRitualTimeline(t *testing.T) {
 	effect := newNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:      ui.FrameInfo{Size: ui.Size{Width: 750, Height: newYearSkyHeight}, Scale: 1.25},
 		Now:            time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:        14000 * time.Millisecond, // keep ambient channels & train quiet during initial phase
@@ -529,57 +539,57 @@ func TestNewYearOpeningRitualTimeline(t *testing.T) {
 		CornerRadius:   14,
 		LauncherHeight: 200,
 	}
-	draw := func(step time.Duration, first bool) FrameResult {
+	draw := func(step time.Duration, first bool) decoration.LauncherEdge {
 		frame.Elapsed += step
 		frame.JustOpened = first
 		frame.VisibleDelta = step
 		if first {
 			frame.VisibleDelta = 0
 		}
-		return effect.Draw(&ui.DisplayList{}, frame)
+		return effect.Update(frame)
 	}
 
 	draw(0, true)
-	if !effect.salute.active || effect.salute.age != 0 {
-		t.Fatalf("unexpected initial ritual state: active=%v age=%v", effect.salute.active, effect.salute.age)
+	if !effect.salute.Active || effect.salute.Age != 0 {
+		t.Fatalf("unexpected initial ritual state: active=%v age=%v", effect.salute.Active, effect.salute.Age)
 	}
 
-	for effect.salute.age < 240*time.Millisecond {
+	for effect.salute.Age < 240*time.Millisecond {
 		draw(40*time.Millisecond, false)
 	}
 	launchRes := draw(0, false)
-	launchDetail, ok := launchRes.Edge.Detail.(newYearEdgeDetail)
-	if launchRes.Edge.Image != nil || !ok || launchDetail.count == 0 {
-		t.Fatalf("expected launch-trail top-edge reflection with Image==nil in Phase 1, got edge=%+v", launchRes.Edge)
+	launchDetail, ok := launchRes.Detail.(fireworks.Edge)
+	if launchRes.Image != nil || !ok || launchDetail.Count == 0 {
+		t.Fatalf("expected launch-trail top-edge reflection with Image==nil in Phase 1, got edge=%+v", launchRes)
 	}
 
-	savedAge := effect.salute.age
+	savedAge := effect.salute.Age
 	draw(24*time.Hour, true)
-	if effect.salute.age != savedAge {
-		t.Fatalf("reopening mid-ritual altered progress: got age=%v want=%v", effect.salute.age, savedAge)
+	if effect.salute.Age != savedAge {
+		t.Fatalf("reopening mid-ritual altered progress: got age=%v want=%v", effect.salute.Age, savedAge)
 	}
 
-	for effect.salute.active {
+	for effect.salute.Active {
 		draw(50*time.Millisecond, false)
 	}
-	if !effect.salute.hasShown {
+	if !effect.salute.HasShown {
 		t.Fatal("completed ritual should record hasShown")
 	}
 
 	for range 10 {
 		draw(time.Minute, true)
-		if effect.salute.active {
+		if effect.salute.Active {
 			t.Fatal("repeated opens bypassed ritual cooldown")
 		}
 	}
 
-	draw(effect.salute.lastShown+newYearSaluteCooldown-frame.Elapsed, false)
-	if effect.salute.active {
+	draw(effect.salute.LastShown+fireworks.SaluteCooldown-frame.Elapsed, false)
+	if effect.salute.Active {
 		t.Fatal("cooldown expiry alone triggered ritual without JustOpened")
 	}
 
 	draw(time.Second, true)
-	if !effect.salute.active || effect.salute.age != 0 {
+	if !effect.salute.Active || effect.salute.Age != 0 {
 		t.Fatal("next eligible open after cooldown failed to start a new ritual")
 	}
 }
@@ -587,7 +597,7 @@ func TestNewYearOpeningRitualTimeline(t *testing.T) {
 func TestNewYearQueryActiveDimming(t *testing.T) {
 	const width, height = 750, newYearSkyHeight
 	effect := newNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:      3400 * time.Millisecond, // train firework bursting
@@ -595,9 +605,9 @@ func TestNewYearQueryActiveDimming(t *testing.T) {
 		Density:      1,
 	}
 
-	brightSum := func(f Frame) int {
+	brightSum := func(f decoration.Frame) int {
 		var list ui.DisplayList
-		effect.Draw(&list, f)
+		scenetest.Render(effect, &list, f)
 		renderer, err := ui.NewSoftwareRenderer(width, height)
 		if err != nil {
 			t.Fatal(err)
@@ -618,7 +628,7 @@ func TestNewYearQueryActiveDimming(t *testing.T) {
 	normalAlpha := brightSum(frame)
 	frame.QueryActive = true
 	for range 10 {
-		effect.Draw(&ui.DisplayList{}, frame)
+		effect.Update(frame)
 	}
 	if effect.quietMix > 0.32 {
 		t.Fatalf("quietMix = %g, expected <= 0.32 while QueryActive", effect.quietMix)
@@ -630,7 +640,7 @@ func TestNewYearQueryActiveDimming(t *testing.T) {
 
 	frame.QueryActive = false
 	for range 15 {
-		effect.Draw(&ui.DisplayList{}, frame)
+		effect.Update(frame)
 	}
 	if effect.quietMix < 0.98 {
 		t.Fatalf("quietMix = %g, expected recovery near 1.0 after QueryActive cleared", effect.quietMix)
@@ -639,7 +649,7 @@ func TestNewYearQueryActiveDimming(t *testing.T) {
 
 // Measure first-frame allocations separately from the pixels retained for playback.
 func BenchmarkNewYearEffectColdStart(b *testing.B) {
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 1000, Height: newYearSkyHeight}, Scale: 2},
 		Now:       time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC),
 		Density:   1, CornerRadius: 14, DarkTheme: true,
@@ -649,7 +659,7 @@ func BenchmarkNewYearEffectColdStart(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		effect = newNewYearEffect()
 		var list ui.DisplayList
-		effect.Draw(&list, frame)
+		scenetest.Render(effect, &list, frame)
 	}
 	pixels := effect.sprites.PixelBytes() + effect.reflections.PixelBytes() +
 		effect.scenery.mountains.PixelBytes() + effect.scenery.foreground.PixelBytes() +
@@ -659,7 +669,7 @@ func BenchmarkNewYearEffectColdStart(b *testing.B) {
 
 func BenchmarkNewYearEffectDrawActive(b *testing.B) {
 	effect := newNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: newYearSkyHeight}, Scale: 2},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:      3500 * time.Millisecond,
@@ -669,18 +679,19 @@ func BenchmarkNewYearEffectDrawActive(b *testing.B) {
 		DarkTheme:    true,
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	draw := scenetest.BenchmarkPlayer(b, effect)
+	draw(&list, frame)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		list.Clear(ui.Color{})
-		effect.Draw(&list, frame)
+		draw(&list, frame)
 	}
 }
 
 func BenchmarkNewYearEffectDrawQuiet(b *testing.B) {
 	effect := newNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: newYearSkyHeight}, Scale: 2},
 		Now:          time.Date(2026, time.December, 31, 23, 55, 0, 0, time.UTC),
 		Elapsed:      14500 * time.Millisecond,
@@ -690,12 +701,13 @@ func BenchmarkNewYearEffectDrawQuiet(b *testing.B) {
 		DarkTheme:    true,
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	draw := scenetest.BenchmarkPlayer(b, effect)
+	draw(&list, frame)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		list.Clear(ui.Color{})
-		effect.Draw(&list, frame)
+		draw(&list, frame)
 	}
 }
 
@@ -711,5 +723,17 @@ func BenchmarkNewYearTrainSpritesBuild(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = buildNewYearTrainSprites(2, 1, 2027, "新年快乐", nil)
+	}
+}
+
+// Releasing twice must drop every generated image while the scene stays alive.
+func TestReleaseImages(t *testing.T) {
+	e := newNewYearEffect()
+	e.Update(decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 500, Height: Definition.Height}, Scale: 2}, Density: 1, CornerRadius: 14, Elapsed: 11 * time.Minute})
+	e.ReleaseImages()
+	e.ReleaseImages()
+
+	if e.sprites != nil || e.reflections != nil || e.train.atlas != nil || e.fish.atlas != nil || e.scenery.mountains != nil {
+		t.Fatal("new year textures retained")
 	}
 }

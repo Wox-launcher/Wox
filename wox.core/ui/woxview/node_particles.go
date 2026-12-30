@@ -31,6 +31,7 @@ type ParticleVelocity struct {
 // ParticlesProps describes one deterministic field in logical units, independent
 // of the display scale, window dimensions and producer frame rate.
 type ParticlesProps struct {
+	fieldSource *particleSource
 	Styled
 	Shape     ParticleShape    `json:"shape,omitempty"`
 	Density   *float64         `json:"density,omitempty"`
@@ -46,6 +47,12 @@ type ParticlesProps struct {
 
 // prepare bounds both the candidate search and the size of the reusable texture.
 func (p *ParticlesProps) prepare() error {
+	if s := p.fieldSource; s != nil {
+		a := s.atlas
+		if a.Image == nil || a.Image.IsAnimated() || a.Levels <= 0 || a.Variants <= 0 || a.Image.Width%a.Levels != 0 || a.Image.Height%a.Variants != 0 || s.sample == nil {
+			return fmt.Errorf("invalid particle atlas or sampler")
+		}
+	}
 	if p.Shape != "" && p.Shape != ParticleLine && p.Shape != ParticlePoint {
 		return fmt.Errorf("unknown particle shape %q", p.Shape)
 	}
@@ -105,6 +112,9 @@ func (p *ParticlesProps) field(props BuildProps) (particleInk, float64, int) {
 func buildParticles(b *builder, n *Node, id string) widget.Widget {
 	p := n.Props.(*ParticlesProps)
 	style := p.Style.resolve(b.theme())
+	if p.fieldSource != nil && b.sampling != nil {
+		return p.fieldSource.widget(b)
+	}
 	ink, density, limit := p.field(b.props)
 	var atlas *ui.Image
 	if density != 0 && ink.color.A != 0 {

@@ -658,7 +658,9 @@ func (l *motionLayer) paintAt(now time.Time, list *ui.DisplayList, r ui.Rect, ra
 		clock = &m.accessory
 	}
 	if !l.active {
-		l.start = now
+		if l.start.IsZero() {
+			l.start = now
+		}
 		l.transition(now)
 		l.active = true
 	}
@@ -910,6 +912,7 @@ type motionLayout struct {
 	widgets                              bool
 	query, toolbar, fullscreen, exterior bool
 	width, scale                         float32
+	window                               ui.Size
 }
 
 // Keep visibility independent of the chosen rendering path.
@@ -950,13 +953,21 @@ func (l *motionLayer) samplesBackdrop() bool {
 // The live palette is copied before installing session-specific playback.
 func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 	m := a.motion
-	if m == nil || m.source != snapshot.palette.Surfaces {
+	if m == nil {
+		return
+	}
+	seasonal := a.decoration.plan != nil && m.source == a.decoration.plan.source
+	if !seasonal && m.source != snapshot.palette.Surfaces {
 		return
 	}
 	if m.waitingForWake {
 		if !m.prepared && layout.scale > 0 {
 			m.prepared = true
 			if !artworkMemoryPressure() {
+				if seasonal {
+					// The accessory covers the entire owner, including content insets.
+					a.prepareHolidayDecorationForFrame(layout.window, layout.scale, snapshot.densityMetrics.scale, &snapshot.palette)
+				}
 				m.painter.PrepareDrawings(m.drawingSources(snapshot, layout)...)
 			}
 		}
@@ -986,7 +997,11 @@ func (a *App) bindThemeMotion(snapshot *viewSnapshot, layout motionLayout) {
 			m.samplesBackdrop = true
 		}
 	}
-	snapshot.palette.Surfaces = m.surfaces
+	// Built-in foreground artwork belongs above the complete launcher. Keep
+	// the user palette intact and paint that overlay once after host.Frame.
+	if !seasonal {
+		snapshot.palette.Surfaces = m.surfaces
+	}
 	if changed && a.window != nil {
 		// Local editor damage alone would miss a one-shot in a distant region.
 		_ = a.window.Invalidate()
@@ -1008,7 +1023,7 @@ func (a *App) resetThemeMotion(opening bool) {
 	// Settings refreshes can produce identical standalone definitions. Reuse
 	// the current launcher's plan only. Independent previews need their own
 	// image budgets, even when they draw exactly the same document.
-	if plan := a.motionPlan; plan != nil && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && reflect.DeepEqual(plan.source.Views, set.Views) && reflect.DeepEqual(plan.source.Motion, set.Motion) {
+	if plan := a.motionPlan; plan != nil && plan != a.decoration.plan && plan.source != set && set.UsesWoxView() && !set.UsesImages() && !plan.source.UsesImages() && reflect.DeepEqual(plan.source.Views, set.Views) && reflect.DeepEqual(plan.source.Motion, set.Motion) {
 		set = plan.source
 		a.appearance.palette.Surfaces = set
 	}
@@ -1021,7 +1036,12 @@ func (a *App) resetThemeMotion(opening bool) {
 	}
 	a.motion.stop()
 	a.motion = nil
-	if a.motionPlan == nil || a.motionPlan.source != set {
+	if plan := a.resolveHolidayPlan(a.currentHolidayDefinition(a.visible)); plan != nil {
+		if a.motionPlan != plan {
+			a.motionPlan.releaseWarmPainter()
+		}
+		a.motionPlan = plan
+	} else if a.motionPlan == nil || a.motionPlan.source != set {
 		a.motionPlan.releaseWarmPainter()
 		a.motionPlan = prepareThemeMotion(set)
 	}

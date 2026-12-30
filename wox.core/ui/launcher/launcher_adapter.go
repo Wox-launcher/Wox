@@ -295,7 +295,7 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		a.bindThemeMotion(&snapshot, motionLayout{
 			widgets: widgetHeight > 0,
 			query:   queryHeight > 0, toolbar: toolbarHeight > 0, fullscreen: previewFullscreen || previewOnly,
-			exterior: a.isPrimary && !previewOnly, width: width, scale: frame.Scale,
+			exterior: a.isPrimary && !previewOnly, width: width, scale: frame.Scale, window: frame.Size,
 		})
 	}
 	contentHeight := max(0, height-queryHeight-refinementHeight-toolbarHeight-titleBarHeight)

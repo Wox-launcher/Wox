@@ -20,6 +20,7 @@ type SpriteClip struct {
 // SpriteProps changes source rectangles without decoding, copying, or uploading frames.
 type SpriteProps struct {
 	assetAllowed bool
+	pose         func(time.Duration) SpritePose
 	Styled
 	Source     *ImageSource `json:"source"`
 	Columns    int          `json:"columns"`
@@ -37,6 +38,9 @@ type SpriteProps struct {
 
 // prepare bounds all producer-controlled frame data before layout.
 func (p *SpriteProps) prepare() error {
+	if p.pose != nil && p.FlipX {
+		return fmt.Errorf("use a parent transform to flip a sampled sprite")
+	}
 	if p.Source == nil {
 		return fmt.Errorf("sprite.source is required")
 	}
@@ -102,6 +106,12 @@ func (c *SpriteClip) FrameAt(elapsed time.Duration) (int, time.Duration) {
 	return c.Frames[index%len(c.Frames)], step - elapsed%step
 }
 
+// Use the same row-major cells for widget, retained and clipped sprites.
+func (p *SpriteProps) cell(image *ui.Image, index int) ui.Rect {
+	w, h := float32(image.Width)/float32(p.Columns), float32(image.Height)/float32(p.Rows)
+	return ui.Rect{X: float32(index%p.Columns) * w, Y: float32(index/p.Columns) * h, Width: w, Height: h}
+}
+
 // buildSprite keeps one image identity across every named clip and source rectangle.
 func buildSprite(b *builder, node *Node, id string) widget.Widget {
 	p := node.Props.(*SpriteProps)
@@ -114,11 +124,30 @@ func buildSprite(b *builder, node *Node, id string) widget.Widget {
 		height = width
 	}
 	image := b.resolveImage(&p.image, width, height)
+	if p.pose != nil && b.sampling != nil {
+		return p.poseWidget(b, image, node.Key)
+	}
+	if clock := b.sampling; clock != nil && clock.layout != nil && image != nil && !image.IsAnimated() {
+		// The slot dimensions never change when the atlas advances.
+		return style.wrapOuter(b.theme(), widget.Painter{Width: width, Height: height, Paint: func(list *ui.DisplayList, r ui.Rect) {
+			index := p.Frame
+			if override := clock.animations[node.Key]; override.OverrideSprite {
+				index = override.SpriteFrame
+			} else if clip := p.selected; clip != nil {
+				index = clip.Frames[0]
+				if len(clip.Frames) > 1 {
+					step := time.Duration(float64(time.Second) / float64(clip.FPS))
+					elapsed := clock.sample(step*time.Duration(len(clip.Frames)), time.Duration(p.Elapsed)*time.Millisecond, clip.Loop, p.Paused, step)
+					index, _ = clip.FrameAt(elapsed)
+				}
+			}
+			list.DrawImageRegion(image, p.cell(image, index), r)
+		}})
+	}
 	build := func(index int) widget.Widget {
 		var content widget.Widget = widget.Container{Width: width, Height: height}
 		if image != nil && !image.IsAnimated() {
-			cellWidth, cellHeight := float32(image.Width)/float32(p.Columns), float32(image.Height)/float32(p.Rows)
-			content = widget.Image{Source: image, Width: width, Height: height, SourceRect: ui.Rect{X: float32(index%p.Columns) * cellWidth, Y: float32(index/p.Columns) * cellHeight, Width: cellWidth, Height: cellHeight}}
+			content = widget.Image{Source: image, Width: width, Height: height, SourceRect: p.cell(image, index)}
 			if p.FlipX {
 				content = widget.Transform{Matrix: ui.ScaleTransform(-1, 1), OriginX: .5, OriginY: .5, Child: content}
 			}

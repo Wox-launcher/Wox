@@ -1,9 +1,10 @@
-package decoration
+package lunarnewyear
 
 import (
 	"image"
 	"math"
 
+	"wox/ui/launcher/decoration/internal/art"
 	ui "wox/ui/runtime"
 )
 
@@ -380,7 +381,7 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				{9.4, 0.8}, {7.8, 4.6}, {2.0, 6.0}, {-4.0, 4.8},
 			})
 			hvc.fillPolygonShader(skull, func(_, y, _ float64) rgbaCol {
-				hi := smoothstep(cy+4, cy-6, y) * 0.18
+				hi := art.Smoothstep(cy+4, cy-6, y) * 0.18
 				return rgbaCol{217 + 20*hi, 48 + 16*hi, 46 + 12*hi, 0.99}
 			})
 			horn := sampleQuadBezier(rp(-0.6, -6.2), rp(0.2, -8.8), rp(-1.2, -9.2), 6)
@@ -420,7 +421,7 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				{8.2, 1.0}, {6.2, 5.0}, {-1.0, 5.8}, {-6.6, 3.4},
 			})
 			hvc.fillPolygonShader(skull, func(_, y, _ float64) rgbaCol {
-				hi := smoothstep(cy+4, cy-6, y) * 0.18
+				hi := art.Smoothstep(cy+4, cy-6, y) * 0.18
 				return rgbaCol{217 + 20*hi, 48 + 16*hi, 46 + 12*hi, 0.99}
 			})
 			horn := sampleQuadBezier(rp(0.6, -6.2), rp(1.0, -8.8), rp(-0.2, -9.2), 6)
@@ -461,7 +462,7 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				{7.4, -2.5 + pitchOff*0.5}, {7.6, 2.6 + pitchOff*0.5}, {4.0, 5.6 + pitchOff*0.5}, {-4.0, 5.6 + pitchOff*0.5}, {-7.6, 2.6 + pitchOff*0.5},
 			})
 			hvc.fillPolygonShader(skull, func(_, y, _ float64) rgbaCol {
-				hi := smoothstep(cy+4, cy-6, y) * 0.18
+				hi := art.Smoothstep(cy+4, cy-6, y) * 0.18
 				return rgbaCol{217 + 20*hi, 48 + 16*hi, 46 + 12*hi, 0.99}
 			})
 			horn := sampleQuadBezier(rp(0, -6.4+pitchOff), rp(0, -8.8+pitchOff), rp(0.3, -9.4+pitchOff), 6)
@@ -557,16 +558,16 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				}
 				cyl := 0.55 + 0.45*math.Sin(u*math.Pi)
 				if ly <= 2.4 || ly >= lunarScrollH-2.4 {
-					setBlendPixel(img, px, py, 243*cyl, 198*cyl, 106*cyl, 0.98)
+					art.SetBlendPixel(img, px, py, 243*cyl, 198*cyl, 106*cyl, 0.98)
 				} else if u >= 0.25 && u <= 0.85 {
-					setBlendPixel(img, px, py, 168*cyl, 92*cyl, 38*cyl, 0.98)
+					art.SetBlendPixel(img, px, py, 168*cyl, 92*cyl, 38*cyl, 0.98)
 				}
 				if ly >= lunarScrollH-2.4 && ly <= lunarScrollH-0.8 && u >= 0.4 && u <= 0.7 {
-					setBlendPixel(img, px, py, 217, 54, 50, 0.94)
+					art.SetBlendPixel(img, px, py, 217, 54, 50, 0.94)
 				}
 			}
 		}
-		out := freezeImage(img)
+		out := art.FreezeImage(img)
 		return out
 	}
 
@@ -581,11 +582,11 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 		for px := 0; px < mPxW; px++ {
 			lx := (float64(px) + 0.5) / sd
 			if ly <= 3.3 || ly >= lunarScrollH-3.3 {
-				setBlendPixel(midImg, px, py, 243, 198, 106, 0.95)
+				art.SetBlendPixel(midImg, px, py, 243, 198, 106, 0.95)
 				continue
 			}
 			if math.Abs(ly-4.4) <= 0.35 || math.Abs(ly-(lunarScrollH-4.4)) <= 0.35 {
-				setBlendPixel(midImg, px, py, 236, 184, 92, 0.72)
+				art.SetBlendPixel(midImg, px, py, 236, 184, 92, 0.72)
 				continue
 			}
 			cloud := math.Sin(lx*0.28)*math.Cos(ly*0.42) + 0.5*math.Sin(lx*0.14+ly*0.22)
@@ -595,13 +596,13 @@ func buildLunarLionSprites(scale, density float32) lunarLionSprites {
 				g += 8
 				b += 4
 			}
-			setBlendPixel(midImg, px, py, r, g, b, 0.96)
+			art.SetBlendPixel(midImg, px, py, r, g, b, 0.96)
 		}
 	}
 
-	atlasImg := freezeImage(bodyAtlas)
-	headImg := freezeImage(headAtlas)
-	midUIImg := freezeImage(midImg)
+	atlasImg := art.FreezeImage(bodyAtlas)
+	headImg := art.FreezeImage(headAtlas)
+	midUIImg := art.FreezeImage(midImg)
 	return lunarLionSprites{
 		scale:        scale,
 		density:      density,

@@ -1,4 +1,4 @@
-package decoration
+package lunarnewyear
 
 import (
 	"image"
@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/fireworks"
+	"wox/ui/launcher/decoration/internal/scenetest"
 	ui "wox/ui/runtime"
 )
 
@@ -26,68 +29,6 @@ func TestVectorDrawPrimitives(t *testing.T) {
 	}
 	if lit < 150 {
 		t.Fatalf("expected substantial vector primitive coverage, got %d lit pixels", lit)
-	}
-}
-
-func TestLunarNewYearCalendar(t *testing.T) {
-	loc := time.FixedZone("UTC+8", 8*3600)
-	cases := []struct {
-		year        int
-		wantFrom    string
-		wantThrough string
-	}{
-		{2023, "2023-01-19", "2023-02-05"},
-		{2024, "2024-02-07", "2024-02-24"},
-		{2030, "2030-01-31", "2030-02-17"},
-		{2033, "2033-01-28", "2033-02-14"},
-		{2034, "2034-02-16", "2034-03-05"},
-		{2035, "2035-02-05", "2035-02-22"},
-		{2025, "2025-01-27", "2025-02-12"},
-		{2026, "2026-02-15", "2026-03-03"},
-		{2027, "2027-02-04", "2027-02-20"},
-		{2028, "2028-01-24", "2028-02-09"},
-		{2029, "2029-02-11", "2029-02-27"},
-	}
-
-	for _, tc := range cases {
-		p := lunarNewYearPeriod(tc.year, loc)
-		if p.From.Format(time.DateOnly) != tc.wantFrom || p.Through.Format(time.DateOnly) != tc.wantThrough {
-			t.Fatalf("year %d: got %s..%s, want %s..%s",
-				tc.year, p.From.Format(time.DateOnly), p.Through.Format(time.DateOnly), tc.wantFrom, tc.wantThrough)
-		}
-
-		for _, ctx := range []Context{
-			{LangCode: "zh_CN", Timezone: "America/New_York"},
-			{LangCode: "en_US", Timezone: "Asia/Shanghai"},
-			{LangCode: "en_US", Timezone: "Asia/Taipei"},
-			{LangCode: "en_US", Timezone: "Asia/Singapore"},
-			{LangCode: "ko_KR", Timezone: "America/Los_Angeles"},
-		} {
-			if d, _ := Active(p.From, ctx); d != &lunarNewYear {
-				t.Fatalf("year %d from (%v): expected lunarNewYear for %+v, got %+v", tc.year, p.From, ctx, d)
-			}
-			if d, _ := Active(p.Through, ctx); d != &lunarNewYear {
-				t.Fatalf("year %d through (%v): expected lunarNewYear for %+v, got %+v", tc.year, p.Through, ctx, d)
-			}
-			if d, _ := Active(p.From.AddDate(0, 0, -1), ctx); d != nil {
-				t.Fatalf("year %d before From: expected nil, got %+v", tc.year, d)
-			}
-			if d, _ := Active(p.Through.AddDate(0, 0, 1), ctx); d != nil {
-				t.Fatalf("year %d after Through: expected nil, got %+v", tc.year, d)
-			}
-		}
-
-		nonRegional := Context{LangCode: "en_US", Timezone: "America/New_York"}
-		if d, _ := Active(p.From.AddDate(0, 0, 2), nonRegional); d != nil {
-			t.Fatalf("year %d non-regional context: expected nil, got %+v", tc.year, d)
-		}
-	}
-
-	for _, y := range []int{1999, 2105} {
-		p := lunarNewYearPeriod(y, loc)
-		if !p.Through.Before(p.From) {
-			t.Fatalf("out-of-range year %d expected inverted empty period, got %+v", y, p)
-		}
 	}
 }
 
@@ -112,7 +53,7 @@ func TestLunarNewYearCachedImagesOnlyAndActs(t *testing.T) {
 		{16800 * time.Millisecond, 0, true, false}, // Second bow + celebratory golden firework
 		{19700 * time.Millisecond, 0, false, true}, // Calm return rest on pole 0: cached images only, empty edge
 	} {
-		frame := Frame{
+		frame := decoration.Frame{
 			FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1},
 			Now:          now,
 			Elapsed:      tc.elapsed,
@@ -120,7 +61,7 @@ func TestLunarNewYearCachedImagesOnlyAndActs(t *testing.T) {
 			CornerRadius: 14,
 		}
 		var list ui.DisplayList
-		res := effect.Draw(&list, frame)
+		res := scenetest.Render(effect, &list, frame)
 		if !res.Animate {
 			t.Fatalf("at %v expected Animate=true", tc.elapsed)
 		}
@@ -128,17 +69,17 @@ func TestLunarNewYearCachedImagesOnlyAndActs(t *testing.T) {
 			t.Fatalf("at %v expected TextDrawCount=%d, got %d", tc.elapsed, tc.wantText, list.TextDrawCount())
 		}
 		if tc.quiet {
-			if res.Edge != (LauncherEdge{}) {
-				t.Fatalf("at %v expected empty LauncherEdge during quiet interval, got %+v", tc.elapsed, res.Edge)
+			if res.Edge != (decoration.LauncherEdge{}) {
+				t.Fatalf("at %v expected empty decoration.LauncherEdge during quiet interval, got %+v", tc.elapsed, res.Edge)
 			}
 			if list.ImageDrawCount() == 0 || list.ImageDrawCount() != list.CommandCount() {
 				t.Fatalf("at %v quiet interval must draw cached images only (images=%d, total=%d)",
 					tc.elapsed, list.ImageDrawCount(), list.CommandCount())
 			}
 		} else if tc.wantEdge {
-			detail, ok := res.Edge.Detail.(lunarEdgeDetail)
-			if res.Edge.Image != nil || !ok || detail.count == 0 {
-				t.Fatalf("at %v expected active lunarEdgeDetail reflections, got %+v", tc.elapsed, res.Edge)
+			detail, ok := res.Edge.Detail.(fireworks.Edge)
+			if res.Edge.Image != nil || !ok || detail.Count == 0 {
+				t.Fatalf("at %v expected active fireworks.Edge reflections, got %+v", tc.elapsed, res.Edge)
 			}
 		}
 		if err := renderer.Render(&list); err != nil {
@@ -315,7 +256,7 @@ func TestLunarNewYearHopPhysicsNoSliding(t *testing.T) {
 
 func TestLunarNewYearTimelineAndSeamlessLoop(t *testing.T) {
 	effect := newLunarNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: lunarNewYearSkyHeight}, Scale: 1},
 		Now:          time.Date(2027, time.February, 6, 20, 0, 0, 0, time.UTC),
 		Density:      1,
@@ -324,17 +265,17 @@ func TestLunarNewYearTimelineAndSeamlessLoop(t *testing.T) {
 	effect.ensureCaches(frame)
 
 	var polesList ui.DisplayList
-	effect.drawLunarPoles(&polesList, frame, 0)
+	scenetest.Actor(t, effect.poleNode(frame), frame.Size)(&polesList, 0)
 	if polesList.ImageDrawCount() != 7 {
 		t.Fatalf("expected 7 poles on bluestone plaza, got %d", polesList.ImageDrawCount())
 	}
 
+	render := scenetest.Actor(t, effect.lionNode(frame), frame.Size)
 	// Verify 3 full cycles (0..60s) always render decoupled lion body + head + shadow.
 	for step := 0; step < 240; step++ {
 		ts := float64(step) * 0.25
 		var list ui.DisplayList
-		detail := lunarEdgeDetail{sheet: effect.reflections, height: maxReflectionHeight}
-		effect.drawLunarLionDance(&list, &detail, frame, ts, nil)
+		render(&list, ts)
 		if list.ImageDrawCount() < 2 {
 			t.Fatalf("at t=%.2fs expected lion body + head drawn, got %d", ts, list.ImageDrawCount())
 		}
@@ -377,7 +318,7 @@ func TestLunarNewYearLocalizedScrollGreeting(t *testing.T) {
 	}
 
 	effect := newLunarNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: lunarNewYearSkyHeight}, Scale: 1},
 		Now:          time.Date(2027, time.February, 6, 20, 0, 0, 0, time.UTC),
 		Elapsed:      7200 * time.Millisecond,
@@ -391,7 +332,7 @@ func TestLunarNewYearLocalizedScrollGreeting(t *testing.T) {
 		},
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	scenetest.Render(effect, &list, frame)
 	if effect.greeting != "新春快乐" || list.TextDrawCount() != 1 {
 		t.Fatalf("expected greeting 新春快乐 with 1 text draw, got %q / %d", effect.greeting, list.TextDrawCount())
 	}
@@ -403,7 +344,7 @@ func TestLunarNewYearLocalizedScrollGreeting(t *testing.T) {
 		return key
 	}
 	list = ui.DisplayList{}
-	effect.Draw(&list, frame)
+	scenetest.Render(effect, &list, frame)
 	if effect.greeting != "Happy Lunar New Year" || list.TextDrawCount() != 1 {
 		t.Fatalf("expected updated greeting Happy Lunar New Year, got %q / %d", effect.greeting, list.TextDrawCount())
 	}
@@ -411,7 +352,7 @@ func TestLunarNewYearLocalizedScrollGreeting(t *testing.T) {
 
 func TestLunarNewYearOpeningSaluteAndQueryDimming(t *testing.T) {
 	effect := newLunarNewYearEffect()
-	base := Frame{
+	base := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: lunarNewYearSkyHeight}, Scale: 1},
 		Now:          time.Date(2027, time.February, 6, 20, 0, 0, 0, time.UTC),
 		Elapsed:      500 * time.Millisecond,
@@ -420,8 +361,8 @@ func TestLunarNewYearOpeningSaluteAndQueryDimming(t *testing.T) {
 		Density:      1,
 		CornerRadius: 14,
 	}
-	effect.Draw(&ui.DisplayList{}, base)
-	if !effect.salute.active {
+	scenetest.Render(effect, &ui.DisplayList{}, base)
+	if !effect.salute.Active {
 		t.Fatal("expected opening salute to activate on JustOpened")
 	}
 
@@ -429,7 +370,7 @@ func TestLunarNewYearOpeningSaluteAndQueryDimming(t *testing.T) {
 	qFrame.JustOpened = false
 	qFrame.QueryActive = true
 	qFrame.VisibleDelta = 500 * time.Millisecond
-	effect.Draw(&ui.DisplayList{}, qFrame)
+	scenetest.Render(effect, &ui.DisplayList{}, qFrame)
 	if effect.quietMix >= 0.9 {
 		t.Fatalf("expected quietMix to dim when QueryActive=true, got %g", effect.quietMix)
 	}
@@ -464,7 +405,7 @@ func TestLunarNewYearOpeningSaluteAndQueryDimming(t *testing.T) {
 
 // Include the one-time atlas allocations excluded from steady-state drawing.
 func BenchmarkLunarNewYearColdStart(b *testing.B) {
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 1000, Height: lunarNewYearSkyHeight}, Scale: 2},
 		Density:   1, CornerRadius: 14, DarkTheme: true,
 	}
@@ -477,7 +418,7 @@ func BenchmarkLunarNewYearColdStart(b *testing.B) {
 
 func BenchmarkLunarNewYearDrawActive(b *testing.B) {
 	effect := newLunarNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: lunarNewYearSkyHeight}, Scale: 2},
 		Now:          time.Date(2027, time.February, 6, 20, 0, 0, 0, time.UTC),
 		Elapsed:      7000 * time.Millisecond,
@@ -486,19 +427,20 @@ func BenchmarkLunarNewYearDrawActive(b *testing.B) {
 		CornerRadius: 14,
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	draw := scenetest.BenchmarkPlayer(b, effect)
+	draw(&list, frame)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		list.Clear(ui.Color{})
 		frame.Elapsed += 16 * time.Millisecond
-		effect.Draw(&list, frame)
+		draw(&list, frame)
 	}
 }
 
 func BenchmarkLunarNewYearDrawQuiet(b *testing.B) {
 	effect := newLunarNewYearEffect()
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo:    ui.FrameInfo{Size: ui.Size{Width: 750, Height: lunarNewYearSkyHeight}, Scale: 2},
 		Now:          time.Date(2027, time.February, 6, 20, 0, 0, 0, time.UTC),
 		Elapsed:      500 * time.Millisecond,
@@ -507,12 +449,13 @@ func BenchmarkLunarNewYearDrawQuiet(b *testing.B) {
 		CornerRadius: 14,
 	}
 	var list ui.DisplayList
-	effect.Draw(&list, frame)
+	draw := scenetest.BenchmarkPlayer(b, effect)
+	draw(&list, frame)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		list.Clear(ui.Color{})
-		effect.Draw(&list, frame)
+		draw(&list, frame)
 	}
 }
 
@@ -521,5 +464,17 @@ func BenchmarkLunarNewYearSceneryBuild(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_ = buildLunarScenery(key)
+	}
+}
+
+// Releasing twice must drop every generated image while the scene stays alive.
+func TestReleaseImages(t *testing.T) {
+	e := newLunarNewYearEffect()
+	e.Update(decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 500, Height: Definition.Height}, Scale: 2}, Density: 1, CornerRadius: 14, Elapsed: 11 * time.Minute})
+	e.ReleaseImages()
+	e.ReleaseImages()
+
+	if e.sprites != nil || e.reflections != nil || e.lion.atlas != nil || e.scenery.backdrop != nil {
+		t.Fatal("lunar new year textures retained")
 	}
 }

@@ -1,63 +1,62 @@
-package decoration
+package christmas
 
 import (
 	"bytes"
 	"image"
 	"math"
+	"math/rand/v2"
 	"testing"
 	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/scenetest"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
 )
 
-// Moving flakes must keep their opacity without issuing translucent path draws
-// from a second window while the launcher is painting.
-func TestSnowflakeSpriteFrames(t *testing.T) {
-	const width, height = 64, 90
-	for _, kind := range []flakeSpriteKind{flakeSpriteSoft, flakeSpriteBokeh} {
-		effect := newSnowfall()
-		effect.flakes = []winterFlake{{x: 0.5, phase: 0.5, period: 4, radius: 5, alpha: 0.5, sprite: kind}}
-		frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1}, Density: 1}
-		renderer, err := ui.NewSoftwareRenderer(width, height)
+// Snow is now sampled by the painter. A frozen scene must keep its pose and
+// changing elapsed time alone must animate a live sky without another Update.
+func TestSnowParticlePlayback(t *testing.T) {
+	s := newSnowfall()
+	art, err := s.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 640, Height: 90}, Scale: 1.5}, Density: 1}
+	painter := woxview.NewDecorationPainter(nil, nil)
+	defer painter.Close()
+	render := func(tick time.Duration) []byte {
+		var list ui.DisplayList
+		wait := painter.Paint(art.Outer, woxview.BuildProps{DisplayScale: frame.Scale}, &list, ui.Rect{Width: 640, Height: 90}, tick, time.Second/60, 1)
+		if list.ImageDrawCount() < 10 || (wait > 0) == frame.ReducedMotion {
+			t.Fatalf("images=%d wait=%v reduced=%v", list.ImageDrawCount(), wait, frame.ReducedMotion)
+		}
+		r, err := ui.NewSoftwareRenderer(640, 90)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, elapsed := range []time.Duration{0, time.Second} {
-			frame.Elapsed = elapsed
-			var list ui.DisplayList
-			effect.Draw(&list, frame)
-			if list.ImageDrawCount() == 0 || list.ImageDrawCount() != list.CommandCount() {
-				t.Fatal("snow frames must draw cached images only")
-			}
-			if err := renderer.Render(&list); err != nil {
-				t.Fatal(err)
-			}
-			y := 40
-			if elapsed == time.Second {
-				y = 62
-			}
-			pixels := renderer.RGBA()
-			centerA := pixels.RGBAAt(width/2, y).A
-			if kind == flakeSpriteSoft && (centerA < 123 || centerA > 132) {
-				t.Fatalf("soft flake at %v has center alpha %d, want half opacity", elapsed, centerA)
-			}
-			if kind == flakeSpriteBokeh && centerA < 110 {
-				t.Fatalf("bokeh flake at %v has unexpectedly dim center alpha %d", elapsed, centerA)
-			}
-			edgeA := pixels.RGBAAt(width/2+3, y).A
-			if edgeA == 0 || edgeA >= centerA {
-				t.Fatalf("flake kind %d at %v lacks soft radial falloff (center=%d, edge=%d)", kind, elapsed, centerA, edgeA)
-			}
-			if a := pixels.RGBAAt(width/2-5, y-5).A; a != 0 {
-				t.Fatalf("flake kind %d at %v has a visible rectangular corner (alpha=%d)", kind, elapsed, a)
-			}
+		if err := r.Render(&list); err != nil {
+			t.Fatal(err)
 		}
+		return r.RGBA().Pix
+	}
+	s.Update(frame)
+	if bytes.Equal(render(0), render(time.Second)) {
+		t.Fatal("particle clock did not advance")
+	}
+	frame.ReducedMotion = true
+	s.Update(frame)
+	if !bytes.Equal(render(0), render(time.Second)) {
+		t.Fatal("static sky moved")
 	}
 }
 
-// Measure the overhang lip, contact shadow, and crystal icicles in backing pixels,
-// including fractional display and UI scales.
 func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
+	// Sample a repeatable cluster layout. Rasterized cast shadows can cross
+	// the alpha threshold of the tip-count probe for random layouts.
+	old := icicleClusters
+	icicleClusters = newIcicleClusters(rand.New(rand.NewPCG(11, 79)))
+	t.Cleanup(func() { icicleClusters = old })
 	const width = 750
 	if n := len(icicleClusters); n < 3 || n > 7 {
 		t.Fatalf("got %d icicle clusters, want 3 to 7", n)
@@ -79,17 +78,17 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 	}
 	var rootX float32
 	for _, scale := range []float32{1, 1.25, 2} {
-		frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: 90}, Scale: scale}, Density: 1.2, CornerRadius: 14}
+		frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: 90}, Scale: scale}, Density: 1.2, CornerRadius: 14}
 		effect := newSnowfall()
 		var sky ui.DisplayList
-		if effect.Draw(&sky, frame).Edge.Image != nil {
+		if scenetest.Render(effect, &sky, frame).Edge.Image != nil {
 			t.Fatal("icicles visible before snow started accumulating")
 		}
-		var full LauncherEdge
+		var full decoration.LauncherEdge
 		for _, elapsed := range []time.Duration{snowFillTime / 2, snowFillTime, 2 * snowFillTime} {
 			frame.Elapsed = elapsed
 			sky = ui.DisplayList{}
-			edge := effect.Draw(&sky, frame).Edge
+			edge := scenetest.Render(effect, &sky, frame).Edge
 			if edge.Image == nil || (full.Image != nil && edge.Image != full.Image) {
 				t.Fatal("expected a single cached icicle texture")
 			}
@@ -105,7 +104,8 @@ func TestIcicleGrowthAlongWindowEdge(t *testing.T) {
 				t.Fatal(err)
 			}
 			var inside ui.DisplayList
-			edge.Draw(&inside)
+			frame.LauncherHeight = 180
+			scenetest.RenderForeground(effect, &inside, frame)
 			inside.TransformScene(scale, ui.Point{})
 			if err := renderer.Render(&inside); err != nil {
 				t.Fatal(err)
@@ -248,9 +248,9 @@ func TestSnowBankRowCoverage(t *testing.T) {
 // Reuse a backing-pixel raster until either the height step or the source changes.
 func TestSnowBankFrameLifetime(t *testing.T) {
 	effect := newSnowfall()
-	frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 260, Height: 90}, Scale: 2}, Density: 1, Elapsed: snowFillTime / 2}
+	frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 260, Height: 90}, Scale: 2}, Density: 1, Elapsed: snowFillTime / 2}
 	draw := func() *ui.Image {
-		effect.Draw(&ui.DisplayList{}, frame)
+		scenetest.Render(effect, &ui.DisplayList{}, frame)
 		return effect.bankFrame
 	}
 	first := draw()
@@ -280,15 +280,25 @@ func TestSnowBankFrameLifetime(t *testing.T) {
 // Measure the painted ridge at several visible ages without waiting on the frame clock.
 func TestSnowBankAccumulation(t *testing.T) {
 	const width, height = 260, 90
-	frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1.25}, Density: 1, CornerRadius: 12}
+	frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: width, Height: height}, Scale: 1.25}, Density: 1, CornerRadius: 12}
 	// Isolate the deposited snow from the independently moving flakes.
-	effect := snowfall{flakes: []winterFlake{{period: 4}}}
+	effect := newSnowfall()
 	var texture *ui.Image
 	var depths []int
 	for _, elapsed := range []time.Duration{0, snowFillTime / 5, snowFillTime / 2, snowFillTime, 24 * time.Hour} {
 		frame.Elapsed = elapsed
 		var list ui.DisplayList
-		effect.Draw(&list, frame)
+		effect.Update(frame)
+		if effect.bankFrame != nil {
+			key := skyKey{size: frame.Size, scale: frame.Scale, ridge: effect.bankFrame}
+			doc, err := woxview.NewDecoration(&woxview.Node{Type: woxview.NodeStack, Children: []*woxview.Node{key.ridgeNode()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			painter := woxview.NewDecorationPainter(nil, nil)
+			painter.Paint(doc, woxview.BuildProps{DisplayScale: frame.Scale}, &list, ui.Rect{Width: width, Height: height}, 0, time.Second/60, 1)
+			painter.Close()
+		}
 		if texture != nil && texture != effect.bank {
 			t.Fatal("accumulation replaced the cached silhouette")
 		}
@@ -328,7 +338,7 @@ func TestWinterIciclesHandlesZeroAndNegativeRadius(t *testing.T) {
 
 // Measure the one-frame cost of restoring all snow textures after a hidden trim.
 func BenchmarkSnowfallAfterIdle(b *testing.B) {
-	frame := Frame{
+	frame := decoration.Frame{
 		FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 750, Height: winterSnowHeight}, Scale: 2},
 		Elapsed:   snowFillTime, Density: 1, CornerRadius: 14,
 	}
@@ -336,6 +346,68 @@ func BenchmarkSnowfallAfterIdle(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		effect.ReleaseImages()
-		effect.Draw(&ui.DisplayList{}, frame)
+		scenetest.Render(effect, &ui.DisplayList{}, frame)
+	}
+}
+
+func TestSnowBankIntermediateGrowthIsTransient(t *testing.T) {
+	bank := winterSnowBank(winterBankKey{width: 300, scale: 2, density: 1, radius: 12})
+	if bank == nil || !bank.IsSupersampled() || bank.IsTransient() {
+		t.Fatalf("expected full snowbank to be supersampled non-transient, got %+v", bank)
+	}
+	partial := scaledSnowBank(bank, bank.Height*snowDepthSteps/2)
+	if partial == nil || !partial.IsSupersampled() || !partial.IsTransient() {
+		t.Fatalf("expected partial snowbank growth frame to be supersampled transient, got %+v", partial)
+	}
+	if full := scaledSnowBank(bank, bank.Height*snowDepthSteps); full != bank {
+		t.Fatal("expected full snowbank growth frame to reuse persistent bank image")
+	}
+}
+
+// Compare against direct placement using the same randomized ice atlas.
+func TestSeasonalIcicleForegroundPixels(t *testing.T) {
+	s := newSnowfall()
+	art, err := s.Compile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	painter := woxview.NewDecorationPainter(nil, nil)
+	defer painter.Close()
+	for i, ms := range []int{660000, 661100, 662200, 670000} {
+		frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 640, Height: Definition.Height}, Scale: 1.5}, Density: 1, CornerRadius: 14, LauncherHeight: 182, Elapsed: time.Duration(ms) * time.Millisecond, VisibleDelta: 70 * time.Millisecond, JustOpened: i == 0, DarkTheme: true, ReducedMotion: i == 3}
+		s.Update(frame)
+		if s.icicles == nil || s.tip == nil {
+			t.Fatal("missing mature icicles")
+		}
+
+		var got, want ui.DisplayList
+		painter.Paint(art.Foreground, woxview.BuildProps{DisplayScale: frame.Scale}, &got, ui.Rect{Width: 640, Height: 182}, frame.Elapsed, time.Second/60, 1)
+		want.DrawImage(s.icicles, ui.Rect{Width: 640, Height: maxIcicleLength})
+		want.DrawRotatedImage(s.tip.image, s.tip.rect, 0)
+		pixels := func(list *ui.DisplayList) []byte {
+			renderer, err := ui.NewSoftwareRenderer(640, 190)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := renderer.Render(list); err != nil {
+				t.Fatal(err)
+			}
+			return renderer.RGBA().Pix
+		}
+		if !bytes.Equal(pixels(&got), pixels(&want)) {
+			t.Fatalf("icicle foreground changed at %v", frame.Elapsed)
+		}
+	}
+}
+
+// Releasing twice must drop every generated image while the scene stays alive.
+func TestReleaseImages(t *testing.T) {
+	e := newSnowfall()
+	e.Update(decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 500, Height: Definition.Height}, Scale: 2}, Density: 1, CornerRadius: 14, Elapsed: 11 * time.Minute})
+	e.ReleaseImages()
+	e.ReleaseImages()
+
+	if e.bank != nil || e.icicles != nil || e.tip != nil {
+		t.Fatal("snow textures retained")
 	}
 }

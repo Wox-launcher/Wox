@@ -1,11 +1,15 @@
-package decoration
+package lunarnewyear
 
 import (
 	"image"
 	"image/color"
 	"math"
+	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/art"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
 )
 
 const (
@@ -82,7 +86,7 @@ func lunarStageBounds(width, density, cornerRadius float32) (stageL, stageR floa
 	return stageL, stageR, true
 }
 
-// buildLunarScenery pre-renders the 3-layer Jiangnan mountains (reusing sampleRidgeHeight with
+// buildLunarScenery pre-renders the 3-layer Jiangnan mountains (reusing art.SampleRidgeHeight with
 // low-contrast smooth shading, valley mist & distant silhouettes) and the temple fair foreground
 // (continuous bluestone plaza, left pagoda + shops, right paifang + teahouse, grounded plum trees).
 func buildLunarScenery(key lunarSceneKey) lunarScenery {
@@ -99,7 +103,7 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 
 	stageL, stageR, ok := lunarStageBounds(key.width, key.density, key.radius)
 	if !ok {
-		empty := freezeImage(image.NewNRGBA(image.Rect(0, 0, pw, ph)))
+		empty := art.FreezeImage(image.NewNRGBA(image.Rect(0, 0, pw, ph)))
 		return lunarScenery{backdrop: empty, foreground: empty, height: sceneH, density: key.density}
 	}
 
@@ -129,15 +133,15 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 		iy1 := min(ph-1, int(math.Ceil(y1*s))+1)
 		for py := iy0; py <= iy1; py++ {
 			ly := (float64(py) + 0.5) / s
-			cy := smoothstep(y0-0.25*d, y0+0.25*d, ly) * smoothstep(y1+0.25*d, y1-0.25*d, ly)
+			cy := art.Smoothstep(y0-0.25*d, y0+0.25*d, ly) * art.Smoothstep(y1+0.25*d, y1-0.25*d, ly)
 			if cy <= 0.005 {
 				continue
 			}
 			for px := ix0; px <= ix1; px++ {
 				lx := (float64(px) + 0.5) / s
-				cx := smoothstep(x0-0.25*d, x0+0.25*d, lx) * smoothstep(x1+0.25*d, x1-0.25*d, lx)
+				cx := art.Smoothstep(x0-0.25*d, x0+0.25*d, lx) * art.Smoothstep(x1+0.25*d, x1-0.25*d, lx)
 				if cx > 0.005 {
-					setBlendPixel(dst, px, py, r, g, b, a*cx*cy)
+					art.SetBlendPixel(dst, px, py, r, g, b, a*cx*cy)
 				}
 			}
 		}
@@ -152,36 +156,36 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 			ly := (float64(py) + 0.5) / s
 			for px := ix0; px <= ix1; px++ {
 				lx := (float64(px) + 0.5) / s
-				cov := smoothstep(rad+0.3*d, rad-0.3*d, math.Hypot(lx-cx, ly-cy))
+				cov := art.Smoothstep(rad+0.3*d, rad-0.3*d, math.Hypot(lx-cx, ly-cy))
 				if cov > 0.005 {
-					setBlendPixel(dst, px, py, r, g, b, a*cov)
+					art.SetBlendPixel(dst, px, py, r, g, b, a*cov)
 				}
 			}
 		}
 	}
 
-	// 1. Far Layer: 3-layer Shan-Shui mountains reusing sampleRidgeHeight with low-contrast shading,
+	// 1. Far Layer: 3-layer Shan-Shui mountains reusing art.SampleRidgeHeight with low-contrast shading,
 	// valley mist, lower center silhouette, and distant warm window pinpoints.
 	farAlpha, midAlpha, nearAlpha := 0.58, 0.68, 0.78
 	if !key.darkTheme {
 		farAlpha, midAlpha, nearAlpha = 0.50, 0.60, 0.72
 	}
-	prevFarH := sampleRidgeHeight(0, lunarFarMountainKnots, 1.8, 0x701) * d
-	prevMidH := sampleRidgeHeight(0, lunarMidMountainKnots, 1.4, 0x702) * d
+	prevFarH := art.SampleRidgeHeight(0, lunarFarMountainKnots, 1.8, 0x701) * d
+	prevMidH := art.SampleRidgeHeight(0, lunarMidMountainKnots, 1.4, 0x702) * d
 
 	for px := 0; px < pw; px++ {
 		lx := (float64(px) + 0.5) / s
 		if lx < sL || lx > sR {
 			continue
 		}
-		edgeFade := smoothstep(sL, sL+20*d, lx) * smoothstep(sR, sR-20*d, lx)
+		edgeFade := art.Smoothstep(sL, sL+20*d, lx) * art.Smoothstep(sR, sR-20*d, lx)
 		if edgeFade <= 0.002 {
 			continue
 		}
 		u := (lx - sL) / sSpan
-		farH := sampleRidgeHeight(u, lunarFarMountainKnots, 1.8, 0x701) * d
-		midH := sampleRidgeHeight(u, lunarMidMountainKnots, 1.4, 0x702) * d
-		nearH := sampleRidgeHeight(u, lunarNearMountainKnots, 1.0, 0x703) * d
+		farH := art.SampleRidgeHeight(u, lunarFarMountainKnots, 1.8, 0x701) * d
+		midH := art.SampleRidgeHeight(u, lunarMidMountainKnots, 1.4, 0x702) * d
+		nearH := art.SampleRidgeHeight(u, lunarNearMountainKnots, 1.0, 0x703) * d
 
 		farShade := 0.5 + 0.5*math.Tanh((farH-prevFarH)*0.55)
 		midShade := 0.5 + 0.5*math.Tanh((midH-prevMidH)*0.55)
@@ -196,32 +200,32 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 			var dst color.NRGBA
 
 			if ly >= farTop-0.7*d {
-				cov := smoothstep(farTop-0.6*d, farTop+0.6*d, ly)
+				cov := art.Smoothstep(farTop-0.6*d, farTop+0.6*d, ly)
 				fr := 82.0 + 8.0*farShade // #586580 range
 				fg := 95.0 + 9.0*farShade
 				fb := 122.0 + 10.0*farShade
-				dst = blendOver(dst, fr, fg, fb, cov*farAlpha*edgeFade)
+				dst = art.BlendOver(dst, fr, fg, fb, cov*farAlpha*edgeFade)
 				mistBand := math.Exp(-math.Pow((ly-(lh-12.5*d))/(4.8*d), 2))
 				if mistBand > 0.04 {
-					dst = blendOver(dst, 148, 166, 198, cov*mistBand*0.22*edgeFade)
+					dst = art.BlendOver(dst, 148, 166, 198, cov*mistBand*0.22*edgeFade)
 				}
 			}
 
 			if ly >= midTop-0.7*d {
-				cov := smoothstep(midTop-0.6*d, midTop+0.6*d, ly)
+				cov := art.Smoothstep(midTop-0.6*d, midTop+0.6*d, ly)
 				mr := 46.0 + 6.0*midShade // #303B55 range
 				mg := 57.0 + 7.0*midShade
 				mb := 83.0 + 8.0*midShade
-				dst = blendOver(dst, mr, mg, mb, cov*midAlpha*edgeFade)
+				dst = art.BlendOver(dst, mr, mg, mb, cov*midAlpha*edgeFade)
 				mistBand := math.Exp(-math.Pow((ly-(lh-8.5*d))/(3.8*d), 2))
 				if mistBand > 0.04 {
-					dst = blendOver(dst, 134, 152, 186, cov*mistBand*0.16*edgeFade)
+					dst = art.BlendOver(dst, 134, 152, 186, cov*mistBand*0.16*edgeFade)
 				}
 			}
 
 			if ly >= nearTop-0.7*d {
-				cov := smoothstep(nearTop-0.6*d, nearTop+0.6*d, ly)
-				dst = blendOver(dst, 32, 38, 56, cov*nearAlpha*edgeFade) // #202638
+				cov := art.Smoothstep(nearTop-0.6*d, nearTop+0.6*d, ly)
+				dst = art.BlendOver(dst, 32, 38, 56, cov*nearAlpha*edgeFade) // #202638
 			}
 			if dst.A > 0 {
 				backdrop.SetNRGBA(px, py, dst)
@@ -309,13 +313,13 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 		if lx < sL-2*d || lx > sR+2*d {
 			continue
 		}
-		fade := smoothstep(sL-2*d, sL+14*d, lx) * smoothstep(sR+2*d, sR-14*d, lx)
+		fade := art.Smoothstep(sL-2*d, sL+14*d, lx) * art.Smoothstep(sR+2*d, sR-14*d, lx)
 		for py := max(0, int(math.Floor((plazaY-0.5*d)*s))); py < ph; py++ {
 			ly := (float64(py) + 0.5) / s
 			if ly < plazaY {
 				continue
 			}
-			cov := smoothstep(plazaY-0.25*d, plazaY+0.25*d, ly) * smoothstep(lh, lh-1.4*d, ly)
+			cov := art.Smoothstep(plazaY-0.25*d, plazaY+0.25*d, ly) * art.Smoothstep(lh, lh-1.4*d, ly)
 			// Stone brick seams with subtle irregularity
 			row := int(math.Floor((ly - plazaY) / (2.2 * d)))
 			brickOff := 0.0
@@ -330,15 +334,15 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 			if ly < plazaY+0.9*d {
 				r, g, b = 96, 108, 134 // moonlight top highlight
 			}
-			setBlendPixel(foreground, px, py, r, g, b, 0.92*cov*fade)
+			art.SetBlendPixel(foreground, px, py, r, g, b, 0.92*cov*fade)
 		}
 	}
 
 	// Scattered red firecracker paper confetti resting on the plaza.
 	for i := 0; i < 18; i++ {
-		u := 0.10 + 0.80*newYearHash(int64(i), 0x4411)
+		u := 0.10 + 0.80*art.Noise(int64(i), 0x4411)
 		cx := sL + sSpan*u
-		cy := plazaY + (0.9+2.2*newYearHash(int64(i), 0x4412))*d
+		cy := plazaY + (0.9+2.2*art.Noise(int64(i), 0x4412))*d
 		fillRect(foreground, cx-0.9*d, cy-0.35*d, cx+0.9*d, cy+0.35*d, 217, 54, 50, 0.85)
 	}
 
@@ -355,7 +359,7 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 				roofTop := eaveY - peakH*math.Pow(1-t, 1.45) - 2.0*d*math.Pow(t, 4.0)
 				roofBot := eaveY + 0.9*d - 1.7*d*math.Pow(t, 4.5)
 				if ly >= roofTop-0.3*d && ly <= roofBot+0.3*d {
-					cov := smoothstep(roofTop-0.3*d, roofTop+0.3*d, ly) * smoothstep(roofBot+0.3*d, roofBot-0.3*d, ly)
+					cov := art.Smoothstep(roofTop-0.3*d, roofTop+0.3*d, ly) * art.Smoothstep(roofBot+0.3*d, roofBot-0.3*d, ly)
 					r, g, b := 32.0, 38.0, 56.0
 					if math.Abs(math.Sin((lx-cx)/(1.1*d))) > 0.82 {
 						r, g, b = 46, 56, 78
@@ -365,10 +369,10 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 					} else if ly > roofBot-0.9*d {
 						r, g, b = 146, 33, 41 // #922129
 					}
-					setBlendPixel(foreground, px, py, r, g, b, 0.98*cov)
+					art.SetBlendPixel(foreground, px, py, r, g, b, 0.98*cov)
 				} else if ly > roofBot && ly <= roofBot+1.6*d && dx <= halfW {
-					sh := smoothstep(roofBot+1.6*d, roofBot, ly) * 0.45
-					setBlendPixel(foreground, px, py, 12, 14, 24, sh)
+					sh := art.Smoothstep(roofBot+1.6*d, roofBot, ly) * 0.45
+					art.SetBlendPixel(foreground, px, py, 12, 14, 24, sh)
 				}
 			}
 		}
@@ -387,7 +391,7 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 				lx := (float64(px) + 0.5) / s
 				dn := math.Hypot((lx-cx)/(5.5*d), (ly-cy)/(5.0*d))
 				if dn < 1 {
-					setBlendPixel(foreground, px, py, 255, 227, 160, 0.30*intensity*math.Exp(-2.5*dn*dn))
+					art.SetBlendPixel(foreground, px, py, 255, 227, 160, 0.30*intensity*math.Exp(-2.5*dn*dn))
 				}
 			}
 		}
@@ -538,8 +542,8 @@ func buildLunarScenery(key lunarSceneKey) lunarScenery {
 		fillRect(foreground, float64(px)-4.2*d, plazaY-0.2*d, float64(px)+4.2*d, plazaY+1.2*d, 10, 12, 18, 0.38)
 	}
 
-	out.backdrop = freezeImage(backdrop)
-	out.foreground = freezeImage(foreground)
+	out.backdrop = art.FreezeImage(backdrop)
+	out.foreground = art.FreezeImage(foreground)
 	return out
 }
 
@@ -570,7 +574,7 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 			lx := (float64(px) + 0.5) / sd
 			dx := math.Abs(lx - cx)
 			if dx <= 2.7 {
-				cov := smoothstep(2.7, 2.25, dx)
+				cov := art.Smoothstep(2.7, 2.25, dx)
 				grain := 0.85 + 0.15*math.Sin((lx-3.0)*3.2)
 				sideShade := 1.0 - 0.24*(lx-cx)/2.7
 				r, g, b := 101*grain*sideShade, 64*grain*sideShade, 51*grain*sideShade
@@ -579,7 +583,7 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 				} else if ly > 5.2 && ly <= 6.2 {
 					r, g, b = 185, 42, 42 // crimson knot band around shaft
 				}
-				setBlendPixel(c.img, px, py, r, g, b, 0.98*cov)
+				art.SetBlendPixel(c.img, px, py, r, g, b, 0.98*cov)
 			}
 		}
 	}
@@ -611,7 +615,7 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 					// Bottom edge curves gently like a perspective cylinder
 					bottomEdge := capTopY + capH - 0.55*(1.0-(dx*dx)/(capRx*capRx))
 					if ly <= bottomEdge+0.4 {
-						cov := smoothstep(capRx, capRx-0.5, math.Abs(dx)) * smoothstep(bottomEdge+0.4, bottomEdge-0.2, ly)
+						cov := art.Smoothstep(capRx, capRx-0.5, math.Abs(dx)) * art.Smoothstep(bottomEdge+0.4, bottomEdge-0.2, ly)
 						sideLit := 1.0 - 0.25*(dx/capRx)
 						r, g, b := 168*sideLit, 36*sideLit, 40*sideLit
 						// Dark bevel underside
@@ -621,14 +625,14 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 							// Subtle antique-gold collar rim (#C9A45A)
 							r, g, b = 201*sideLit, 164*sideLit, 90*sideLit
 						}
-						setBlendPixel(c.img, px, py, r, g, b, 0.99*cov)
+						art.SetBlendPixel(c.img, px, py, r, g, b, 0.99*cov)
 					}
 				}
 			}
 			// Perspective oval top surface (rx=7.4, ry=2.0)
 			elDist := math.Hypot(dx/capRx, (ly-capTopY)/2.0)
 			if elDist <= 1.05 {
-				cov := smoothstep(1.05, 0.92, elDist)
+				cov := art.Smoothstep(1.05, 0.92, elDist)
 				// Warm wood/lacquer top with soft antique-gold outer rim
 				r, g, b := 124.0, 78.0, 62.0
 				if elDist > 0.78 {
@@ -637,12 +641,12 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 					highlight := 1.0 - 0.18*elDist
 					r, g, b = r*highlight, g*highlight, b*highlight
 				}
-				setBlendPixel(c.img, px, py, r, g, b, 0.99*cov)
+				art.SetBlendPixel(c.img, px, py, r, g, b, 0.99*cov)
 			}
 		}
 	}
 
-	uiImg := freezeImage(c.img)
+	uiImg := art.FreezeImage(c.img)
 	return lunarPoleSprites{
 		scale:   scale,
 		density: density,
@@ -654,22 +658,16 @@ func buildLunarPoleSprites(scale, density float32) lunarPoleSprites {
 	}
 }
 
-func (e *lunarNewYearEffect) drawLunarPoles(list *ui.DisplayList, frame Frame, t float64) {
-	if e.poles.img == nil || e.scenery.height <= 0 {
-		return
-	}
-	topY := frame.Size.Height - e.scenery.height
+// Reveal the top of each pole down to its individual plaza contact.
+func (e *lunarNewYearEffect) poleNode(frame decoration.Frame) *woxview.Node {
+	root := &woxview.Node{Key: "poles", Type: woxview.NodeStack}
+	plaza := frame.Size.Height - e.scenery.height + e.scenery.plazaY
 	for i := 0; i < 7; i++ {
-		visH := e.scenery.poleHeights[i]
-		srcH := float32(min(float64(e.poles.pxH), max(1, float64(visH/e.poles.height)*float64(e.poles.pxH))))
-		for srcH > float32(e.poles.pxH) {
-			srcH = math.Nextafter32(srcH, 0)
-		}
-		poleX := e.scenery.poles[i].X
-		plazaTop := topY + e.scenery.plazaY
-		list.DrawImageRegion(e.poles.img,
-			ui.Rect{X: 0, Y: 0, Width: float32(e.poles.pxW), Height: srcH},
-			ui.Rect{X: poleX - e.poles.width*0.5, Y: plazaTop - visH, Width: e.poles.width, Height: visH})
+		h := e.scenery.poleHeights[i]
+		bounds := ui.Rect{X: e.scenery.poles[i].X - e.poles.width*0.5, Y: plaza - h, Width: e.poles.width, Height: e.poles.height}
+		clip := bounds
+		clip.Height = h
+		root.Children = append(root.Children, woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.poles.img), Columns: 1, Rows: 1, Paused: true}, func(time.Duration) woxview.SpritePose { return woxview.SpritePose{Bounds: bounds, Clip: clip} }))
 	}
-	_ = t
+	return root
 }

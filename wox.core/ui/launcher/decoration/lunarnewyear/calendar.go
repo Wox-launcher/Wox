@@ -1,6 +1,10 @@
-package decoration
+package lunarnewyear
 
-import "time"
+import (
+	"time"
+
+	"wox/ui/launcher/decoration"
+)
 
 const (
 	lunarCalendarStartYear = 2020
@@ -46,9 +50,9 @@ var lunarNewYearDates = [...]lunarNewYearEntry{
 
 // lunarNewYearPeriod returns the inclusive celebration window from Lunar Dec 28 (腊月廿八)
 // through Lunar Jan 15 (正月十五) in the given Gregorian year and location.
-func lunarNewYearPeriod(year int, loc *time.Location) Period {
+func lunarNewYearPeriod(year int, loc *time.Location) decoration.Period {
 	if year < lunarCalendarStartYear || year > lunarCalendarEndYear {
-		return Period{
+		return decoration.Period{
 			From:    time.Date(year, time.January, 2, 0, 0, 0, 0, loc),
 			Through: time.Date(year, time.January, 1, 0, 0, 0, 0, loc),
 		}
@@ -57,7 +61,7 @@ func lunarNewYearPeriod(year int, loc *time.Location) Period {
 	cny := time.Date(year, entry.month, int(entry.day), 0, 0, 0, 0, loc)
 	// 腊月廿八 is 2 days before 正月初一 when 腊月 has 29 days, or 3 days before when it has 30 days.
 	daysBefore := int(entry.laYueDays) - 27
-	return Period{
+	return decoration.Period{
 		From:    cny.AddDate(0, 0, -daysBefore),
 		Through: cny.AddDate(0, 0, 14),
 	}

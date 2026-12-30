@@ -1,9 +1,11 @@
-package decoration
+package christmas
 
 import (
 	"testing"
 	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/scenetest"
 	ui "wox/ui/runtime"
 )
 
@@ -11,15 +13,18 @@ import (
 // transition during the fall and an overdue event that must wait for another open.
 func TestIcicleFallOnOpen(t *testing.T) {
 	s := newSnowfall()
-	frame := Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 750, Height: 90}, Scale: 1.25}, Density: 1.2, LauncherHeight: 180}
-	draw := func(step time.Duration, first bool) LauncherEdge {
+	if _, err := s.Compile(); err != nil {
+		t.Fatal(err)
+	}
+	frame := decoration.Frame{FrameInfo: ui.FrameInfo{Size: ui.Size{Width: 750, Height: 90}, Scale: 1.25}, Density: 1.2, LauncherHeight: 180}
+	draw := func(step time.Duration, first bool) decoration.LauncherEdge {
 		frame.Elapsed += step
 		frame.JustOpened = first
 		frame.VisibleDelta = step
 		if first {
 			frame.VisibleDelta = 0
 		}
-		return s.Draw(&ui.DisplayList{}, frame).Edge
+		return s.Update(frame)
 	}
 	draw(snowFillTime/2, true)
 	intact := draw(snowFillTime, false)
@@ -43,9 +48,9 @@ func TestIcicleFallOnOpen(t *testing.T) {
 	for s.fall.age < icicleSettleTime+icicleCrackTime+icicleDropTime+icicleShatterTime/2 {
 		draw(10*time.Millisecond, false)
 	}
-	impact := draw(0, false)
+	draw(0, false)
 	var list ui.DisplayList
-	impact.Draw(&list)
+	scenetest.RenderForeground(s, &list, frame)
 	list.TransformScene(frame.Scale, ui.Point{})
 	renderer, err := ui.NewSoftwareRenderer(int(frame.Size.Width*frame.Scale), int(frame.LauncherHeight*frame.Scale))
 	if err != nil {
@@ -58,7 +63,7 @@ func TestIcicleFallOnOpen(t *testing.T) {
 	// The center tip has left its neighbors, and several separate shards are
 	// visible close to the resized launcher's floor at the new backing scale.
 	rootX := int((s.tip.rect.X + s.tip.rect.Width/2) * frame.Scale)
-	if pixels.RGBAAt(rootX, int(impact.Size.Height*frame.Scale*0.7)).A != 0 {
+	if pixels.RGBAAt(rootX, int(intact.Size.Height*frame.Scale*0.7)).A != 0 {
 		t.Fatal("the falling tip was also painted in its socket")
 	}
 	var runs int

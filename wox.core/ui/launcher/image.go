@@ -686,11 +686,14 @@ func (a *App) trimIdleImageCache() {
 	if !a.visible {
 		a.motionPlan.releaseWarmPainter()
 	}
-	if !a.visible && !a.decoration.active && a.decoration.effect != nil {
+	if !a.visible && !a.decoration.active && a.decoration.scene != nil {
 		// The launcher edge also owns references to the accessory's textures.
 		// The next show paints a full frame, so no hidden invalidation is needed.
+		a.decoration.prepareGeneration++
+		a.decoration.preparing = false
 		a.decoration.edge = decoration.LauncherEdge{}
-		a.decoration.effect.ReleaseImages()
+		a.decoration.scene.ReleaseImages()
+		a.decoration.clearImageCache()
 	}
 	a.imageStore.trimIdle()
 }

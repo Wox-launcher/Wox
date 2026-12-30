@@ -74,6 +74,7 @@ func (t *Timeline) layer(child widget.Widget, recorder *ui.LayerRecorder, style 
 // Independent native backdrops can outlive many sweeps of the foreground
 // painter. Charge their rasters to the same theme budget until replaced.
 type backdropKey struct {
+	tree   *Tree
 	size   ui.Size
 	scale  float32
 	theme  component.ControlTheme
@@ -179,7 +180,7 @@ func (p *DecorationPainter) TryComposeOverlay(d *Decoration, props BuildProps, l
 // Remember unsupported layouts too. Otherwise a single unsupported clip
 // would trigger two full layout passes on every tick.
 func (p *DecorationPainter) recordBackdrop(d *Decoration, props BuildProps, bounds ui.Rect, bitmap bool) *ui.LayerScene {
-	key := backdropKey{ui.Size{Width: bounds.Width, Height: bounds.Height}, props.DisplayScale, props.Theme, bitmap}
+	key := backdropKey{d.tree, ui.Size{Width: bounds.Width, Height: bounds.Height}, props.DisplayScale, props.Theme, bitmap}
 	if d.tile {
 		key.size = ui.Size{}
 	}

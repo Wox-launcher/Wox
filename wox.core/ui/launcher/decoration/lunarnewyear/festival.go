@@ -1,10 +1,15 @@
-package decoration
+package lunarnewyear
 
 import (
 	"image"
 	"math"
+	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/art"
+	"wox/ui/launcher/decoration/internal/fireworks"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
 )
 
 const (
@@ -68,7 +73,7 @@ func buildLunarLanternSprites(scale, density float32) lunarLanternSprites {
 					uy := -dx*sinA + dy*cosA
 
 					if uy >= -0.4 && uy <= 2.4 && math.Abs(ux) <= 0.45 {
-						setBlendPixel(atlas, xOff+px, py, 243, 198, 106, 0.90)
+						art.SetBlendPixel(atlas, xOff+px, py, 243, 198, 106, 0.90)
 					}
 					cy := 2.4 + ry + 0.4
 					bx := ux / rx
@@ -76,10 +81,10 @@ func buildLunarLanternSprites(scale, density float32) lunarLanternSprites {
 					bd := math.Hypot(bx, by)
 					if bd < 1.95 {
 						halo := math.Exp(-2.0*bd*bd) * 0.36
-						setBlendPixel(atlas, xOff+px, py, 255, 96, 48, halo)
+						art.SetBlendPixel(atlas, xOff+px, py, 255, 96, 48, halo)
 					}
 					if bd < 1.0 {
-						cov := smoothstep(1.0, 0.82, bd)
+						cov := art.Smoothstep(1.0, 0.82, bd)
 						core := math.Exp(-5.5 * bd * bd)
 						r := 217 + (255-217)*core
 						g := 46 + (222-46)*core
@@ -88,24 +93,24 @@ func buildLunarLanternSprites(scale, density float32) lunarLanternSprites {
 							r *= 0.68
 							g *= 0.60
 						}
-						setBlendPixel(atlas, xOff+px, py, r, g, b, 0.97*cov)
+						art.SetBlendPixel(atlas, xOff+px, py, r, g, b, 0.97*cov)
 					}
 					topCapY := cy - ry
 					botCapY := cy + ry
 					if (math.Abs(uy-topCapY) <= 0.65 || math.Abs(uy-botCapY) <= 0.65) && math.Abs(ux) <= rx*0.55 {
-						setBlendPixel(atlas, xOff+px, py, 243, 198, 106, 0.98)
+						art.SetBlendPixel(atlas, xOff+px, py, 243, 198, 106, 0.98)
 					}
 					if uy >= botCapY+0.6 && uy <= lh-0.8 && math.Abs(ux) <= rx*0.28 {
 						strand := math.Abs(math.Sin(ux * 3.8))
 						if strand > 0.25 {
-							fade := smoothstep(lh-0.5, botCapY+1.5, uy)
-							setBlendPixel(atlas, xOff+px, py, 217, 54, 50, 0.90*fade*strand)
+							fade := art.Smoothstep(lh-0.5, botCapY+1.5, uy)
+							art.SetBlendPixel(atlas, xOff+px, py, 217, 54, 50, 0.90*fade*strand)
 						}
 					}
 				}
 			}
 		}
-		img := freezeImage(atlas)
+		img := art.FreezeImage(atlas)
 		return img, pw, ph, tw, th
 	}
 
@@ -127,21 +132,32 @@ func buildLunarLanternSprites(scale, density float32) lunarLanternSprites {
 	}
 }
 
-func (e *lunarNewYearEffect) drawLanternStringsAndEaves(list *ui.DisplayList, frame Frame, t float64) {
-	if e.lanterns.eaveAtlas == nil || e.lanterns.strAtlas == nil || e.scenery.height <= 0 {
-		return
-	}
+// Bake one sway period per lantern into an ordinary looping atlas clip.
+// The two angular velocities stay independent of the dance cycle.
+func (e *lunarNewYearEffect) lanternNode(frame decoration.Frame) *woxview.Node {
+	root := &woxview.Node{Key: "lanterns", Type: woxview.NodeStack}
 	topY := frame.Size.Height - e.scenery.height
+	add := func(image *ui.Image, speed, phase float64, bounds ui.Rect) {
+		const steps = 156
+		cells := make([]int, steps)
+		for i := range cells {
+			sway := 0.5 + 0.5*math.Sin(2*math.Pi*(float64(i)+0.5)/steps+phase)
+			cells[i] = int(math.Round(sway * (lunarLanternFrames - 1)))
+		}
+		clip := woxview.SpriteClip{Name: "sway", Frames: cells, FPS: float32(steps * speed / (2 * math.Pi)), Loop: true}
+		props := &woxview.SpriteProps{Source: woxview.MemoryImage(image), Columns: lunarLanternFrames, Rows: 1, Clips: []woxview.SpriteClip{clip}, Clip: clip.Name}
+		if bounds.X < 0 || bounds.Y < 0 || bounds.X+bounds.Width > frame.Size.Width || bounds.Y+bounds.Height > frame.Size.Height {
+			root.Children = append(root.Children, woxview.SampledSprite(*props, func(time.Duration) woxview.SpritePose { return woxview.SpritePose{Bounds: bounds} }))
+			return
+		}
+		props.Style = woxview.Style{Width: woxview.Size{Value: bounds.Width}, Height: woxview.Size{Value: bounds.Height}, Left: &woxview.Size{Value: bounds.X}, Top: &woxview.Size{Value: bounds.Y}}
+		root.Children = append(root.Children, &woxview.Node{Type: woxview.NodeSprite, Props: props})
+	}
 
 	// Eave palace lanterns
 	for i := 0; i < e.scenery.lanternCount; i++ {
 		pt := e.scenery.eaveLanterns[i]
-		sway := 0.5 + 0.5*math.Sin(t*2.05+float64(i)*1.27)
-		fi := min(lunarLanternFrames-1, max(0, int(math.Round(sway*float64(lunarLanternFrames-1)))))
-		srcX := float32(fi * e.lanterns.eaveTileW)
-		list.DrawImageRegion(e.lanterns.eaveAtlas,
-			ui.Rect{X: srcX, Y: 0, Width: float32(e.lanterns.eaveTileW), Height: float32(e.lanterns.eaveTileH)},
-			ui.Rect{X: pt.X - e.lanterns.eaveW*0.5, Y: topY + pt.Y - 1.2*frame.Density, Width: e.lanterns.eaveW, Height: e.lanterns.eaveH})
+		add(e.lanterns.eaveAtlas, 2.05, float64(i)*1.27, ui.Rect{X: pt.X - e.lanterns.eaveW*0.5, Y: topY + pt.Y - 1.2*frame.Density, Width: e.lanterns.eaveW, Height: e.lanterns.eaveH})
 	}
 
 	// Asymmetric hanging lantern strings between buildings (5 on left, 4 on right) with end clearance.
@@ -160,16 +176,12 @@ func (e *lunarNewYearEffect) drawLanternStringsAndEaves(list *ui.DisplayList, fr
 			u := padFrac + (1.0-2.0*padFrac)*tFrac
 			lx := p0.X + float32(u)*(p1.X-p0.X)
 			ly := p0.Y + float32(u)*(p1.Y-p0.Y) + float32(4.0*u*(1.0-u))*sag*frame.Density
-			sway := 0.5 + 0.5*math.Sin(t*2.35+float64(i)*0.85+phaseOff)
-			fi := min(lunarLanternFrames-1, max(0, int(math.Round(sway*float64(lunarLanternFrames-1)))))
-			srcX := float32(fi * e.lanterns.strTileW)
-			list.DrawImageRegion(e.lanterns.strAtlas,
-				ui.Rect{X: srcX, Y: 0, Width: float32(e.lanterns.strTileW), Height: float32(e.lanterns.strTileH)},
-				ui.Rect{X: lx - e.lanterns.strW*0.5, Y: topY + ly - 1.0*frame.Density, Width: e.lanterns.strW, Height: e.lanterns.strH})
+			add(e.lanterns.strAtlas, 2.35, float64(i)*0.85+phaseOff, ui.Rect{X: lx - e.lanterns.strW*0.5, Y: topY + ly - 1.0*frame.Density, Width: e.lanterns.strW, Height: e.lanterns.strH})
 		}
 	}
 	drawString(e.scenery.leftStrStart, e.scenery.leftStrEnd, 5, 7.0, 0.0)
 	drawString(e.scenery.rightStrStart, e.scenery.rightStrEnd, 4, 6.0, 1.7)
+	return root
 }
 
 // buildLunarDrumSprites pre-renders a 2x4 Chinese Lion-Dance Drum + Drummer atlas (42x28 logical px):
@@ -328,7 +340,7 @@ func buildLunarDrumSprites(scale, density float32) lunarDrumSprites {
 		}
 	}
 
-	img := freezeImage(atlas)
+	img := art.FreezeImage(atlas)
 	return lunarDrumSprites{
 		scale:   scale,
 		density: density,
@@ -340,28 +352,22 @@ func buildLunarDrumSprites(scale, density float32) lunarDrumSprites {
 	}
 }
 
-func (e *lunarNewYearEffect) drawFestivalDrums(list *ui.DisplayList, frame Frame, t float64) {
-	if e.drums.atlas == nil || e.scenery.height <= 0 {
-		return
-	}
-	cyclePos := math.Mod(t, lunarCyclePeriod)
-	if cyclePos < 0 {
-		cyclePos += lunarCyclePeriod
-	}
-	leftVib, rightVib := drumVibrationAt(cyclePos)
+// Resolve the exact strike times against the same clock as the lion.
+func (e *lunarNewYearEffect) drumNode(frame decoration.Frame) *woxview.Node {
+	root := &woxview.Node{Key: "drums", Type: woxview.NodeStack}
 	topY := frame.Size.Height - e.scenery.height
-
-	drawOne := func(pos ui.Point, col int, vib int, xOffset float32) {
+	for col, pos := range []ui.Point{e.scenery.leftDrumPos, e.scenery.rightDrumPos} {
 		if pos.X == 0 {
-			return
+			continue
 		}
-		list.DrawImageRegion(e.drums.atlas,
-			ui.Rect{X: float32(col * e.drums.tileW), Y: float32(vib * e.drums.tileH), Width: float32(e.drums.tileW), Height: float32(e.drums.tileH)},
-			ui.Rect{X: pos.X - e.drums.width*0.5 + xOffset, Y: topY + pos.Y - e.drums.height + 1.0*frame.Density, Width: e.drums.width, Height: e.drums.height})
+		offset := float32(2*col-1) * 6.2 * frame.Density
+		bounds := ui.Rect{X: pos.X - e.drums.width*0.5 + offset, Y: topY + pos.Y - e.drums.height + frame.Density, Width: e.drums.width, Height: e.drums.height}
+		root.Children = append(root.Children, woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.drums.atlas), Columns: 2, Rows: lunarDrumVibrFrames}, func(at time.Duration) woxview.SpritePose {
+			left, right := drumVibrationAt(math.Mod(at.Seconds(), lunarCyclePeriod))
+			return woxview.SpritePose{Frame: 2*[2]int{left, right}[col] + col, Bounds: bounds}
+		}))
 	}
-	// Offset so each drum stays centered on its plaza anchor while the enlarged drummer stands on the outer flank.
-	drawOne(e.scenery.leftDrumPos, 0, leftVib, -6.2*frame.Density)
-	drawOne(e.scenery.rightDrumPos, 1, rightVib, 6.2*frame.Density)
+	return root
 }
 
 // buildLunarFirecrackerSprites pre-renders 3 sway frames of a staggered hanging firecracker string
@@ -416,7 +422,7 @@ func buildLunarFirecrackerSprites(scale, density float32) lunarFirecrackerSprite
 		}
 	}
 
-	img := freezeImage(atlas)
+	img := art.FreezeImage(atlas)
 	return lunarFirecrackerSprites{
 		scale:   scale,
 		density: density,
@@ -428,58 +434,66 @@ func buildLunarFirecrackerSprites(scale, density float32) lunarFirecrackerSprite
 	}
 }
 
-func (e *lunarNewYearEffect) drawFirecrackerStrings(list *ui.DisplayList, detail *lunarEdgeDetail, frame Frame, t float64) {
-	if e.firecrackers.atlas == nil || e.scenery.height <= 0 {
-		return
-	}
-	cyclePos := math.Mod(t, lunarCyclePeriod)
-	if cyclePos < 0 {
-		cyclePos += lunarCyclePeriod
-	}
-	topY := frame.Size.Height - e.scenery.height
+type fuse struct {
+	anchor       ui.Point
+	start, phase float64
+}
 
-	drawString := func(anchor ui.Point, burnStart float64, phaseOff float64) {
-		if anchor.X == 0 {
-			return
-		}
-		// Burn from bottom to top over 2.0s during scroll climax, then restore smoothly before next cycle.
-		const burnDur = 2.0
-		visFrac := 1.0
-		burnAge := cyclePos - burnStart
-		if burnAge >= 0 && burnAge < burnDur {
-			visFrac = max(0.14, 1.0-0.86*(burnAge/burnDur))
-			// Brief warm spark, flash, and falling red confetti at the burning fuse tip
-			tipY := topY + anchor.Y + float32(visFrac)*e.firecrackers.height
-			e.drawSprite(list, lunarSparkWarmWhite, anchor.X, tipY, 4.2*frame.Density, 0.78*e.quietMix)
-			e.drawSprite(list, lunarSparkGold, anchor.X+float32(math.Sin(t*28)*3.0)*frame.Density, tipY+2*frame.Density, 2.2*frame.Density, 0.72*e.quietMix)
-			// 6 distinct falling red paper confetti scraps fluttering downward toward the plaza
-			for ci := 0; ci < 6; ci++ {
-				cp := math.Mod(burnAge*1.4+float64(ci)*0.16, 1.0)
-				cx := anchor.X + float32(math.Sin(cp*7.0+float64(ci)*1.7)*6.0)*frame.Density
-				cy := tipY + float32(cp*cp*18.0)*frame.Density
-				e.drawSprite(list, lunarConfetti, cx, cy, 2.2*frame.Density, (1-cp)*0.88*e.quietMix)
-			}
-			e.recordReflection(list, detail, frame, anchor.X, 26*frame.Density, 0.25, lunarSparkCrimson, 0.28*e.quietMix, false)
-		} else if burnAge >= burnDur && cyclePos < 17.5 {
-			visFrac = 0.14
-		} else if cyclePos >= 17.5 && cyclePos < 19.1 {
-			// Smoothly glide the fresh firecracker string back down from the eaves before the next cycle.
-			visFrac = 0.14 + 0.86*smoothstep(17.5, 19.1, cyclePos)
-		}
+func (e *lunarNewYearEffect) fuses() [2]fuse {
+	return [2]fuse{{e.scenery.leftCracker, 6.25, 0}, {e.scenery.rightCracker, 6.65, 1.3}}
+}
 
-		sway := 1.0 + math.Sin(t*2.6+phaseOff)
-		fi := min(lunarFirecrackerFrames-1, max(0, int(math.Round(sway))))
-		visH := e.firecrackers.height * float32(visFrac)
-		srcH := float32(min(float64(e.firecrackers.tileH), max(1, visFrac*float64(e.firecrackers.tileH))))
-		for srcH > float32(e.firecrackers.tileH) {
-			srcH = math.Nextafter32(srcH, 0)
+const burnDur = 2.0
+
+// Only the lit part of the fuse illuminates the glass below.
+func (e *lunarNewYearEffect) crackerReflections(frame decoration.Frame) {
+	for _, f := range e.fuses() {
+		age := math.Mod(frame.Elapsed.Seconds(), lunarCyclePeriod) - f.start
+		if f.anchor.X != 0 && age >= 0 && age < burnDur {
+			e.recordReflection(nil, frame, f.anchor.X, 26*frame.Density, 0.25, lunarSparkCrimson, 0.28*e.quietMix, false)
 		}
-		list.DrawImageRegion(e.firecrackers.atlas,
-			ui.Rect{X: float32(fi * e.firecrackers.tileW), Y: 0, Width: float32(e.firecrackers.tileW), Height: srcH},
-			ui.Rect{X: anchor.X - e.firecrackers.width*0.5, Y: topY + anchor.Y, Width: e.firecrackers.width, Height: visH})
 	}
+}
 
-	// Left string burns at 6.25s, right string staggered by +0.4s at 6.65s.
-	drawString(e.scenery.leftCracker, 6.25, 0.0)
-	drawString(e.scenery.rightCracker, 6.65, 1.3)
+// Reveal and retract the string without scaling its knots or paper tubes.
+func (e *lunarNewYearEffect) crackerNode(frame decoration.Frame) *woxview.Node {
+	root := &woxview.Node{Key: "firecrackers", Type: woxview.NodeStack}
+	for _, f := range e.fuses() {
+		if f.anchor.X == 0 {
+			continue
+		}
+		bounds := ui.Rect{X: f.anchor.X - e.firecrackers.width*0.5, Y: frame.Size.Height - e.scenery.height + f.anchor.Y, Width: e.firecrackers.width, Height: e.firecrackers.height}
+		root.Children = append(root.Children,
+			fireworks.Field(e.sprites, func(at time.Duration, emit *woxview.ParticleEmitter) {
+				t := at.Seconds()
+				burnAge := math.Mod(t, lunarCyclePeriod) - f.start
+				if burnAge < 0 || burnAge >= burnDur {
+					return
+				}
+				tipY := bounds.Y + float32(1-0.86*burnAge/burnDur)*bounds.Height
+				// Brief warm spark, flash, and falling red confetti at the burning fuse tip
+				emit.Emit(int(lunarSparkWarmWhite), f.anchor.X, tipY, 4.2*frame.Density, 0.78*e.quietMix)
+				emit.Emit(int(lunarSparkGold), f.anchor.X+float32(math.Sin(t*28)*3.0)*frame.Density, tipY+2*frame.Density, 2.2*frame.Density, 0.72*e.quietMix)
+				// 6 distinct falling red paper confetti scraps fluttering downward toward the plaza
+				for ci := 0; ci < 6; ci++ {
+					cp := math.Mod(burnAge*1.4+float64(ci)*0.16, 1.0)
+					cx := f.anchor.X + float32(math.Sin(cp*7.0+float64(ci)*1.7)*6.0)*frame.Density
+					cy := tipY + float32(cp*cp*18.0)*frame.Density
+					emit.Emit(int(lunarConfetti), cx, cy, 2.2*frame.Density, (1-cp)*0.88*e.quietMix)
+				}
+
+			}),
+			woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.firecrackers.atlas), Columns: lunarFirecrackerFrames, Rows: 1}, func(at time.Duration) woxview.SpritePose {
+				t := at.Seconds()
+				cycle := math.Mod(t, lunarCyclePeriod)
+				clip := bounds
+				if cycle >= 17.5 {
+					clip.Height *= float32(0.14 + 0.86*art.Smoothstep(17.5, 19.1, cycle))
+				} else if cycle >= f.start {
+					clip.Height *= float32(max(0.14, 1-0.86*(cycle-f.start)/burnDur))
+				}
+				return woxview.SpritePose{Frame: int(math.Round(1 + math.Sin(t*2.6+f.phase))), Bounds: bounds, Clip: clip}
+			}))
+	}
+	return root
 }

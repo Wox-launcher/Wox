@@ -10,6 +10,7 @@ import (
 	"wox/common"
 	"wox/ui/launcher/component"
 	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/calendar"
 	ui "wox/ui/runtime"
 	"wox/util/screen"
 )
@@ -79,7 +80,7 @@ func TestThemeOuterWindowDrag(t *testing.T) {
 	drags := 0
 	start := func() { drags++ }
 	if s.outerPointer(start) != nil {
-		t.Fatal("seasonal decorations must remain click-through")
+		t.Fatal("an unmounted exterior must remain click-through")
 	}
 
 	s.motion = &themeMotion{outer: &common.ThemeOuterDecoration{}}
@@ -180,144 +181,54 @@ func TestHolidayDecorationBounds(t *testing.T) {
 	}
 }
 
-// TestScheduleHolidayDecorationOnShowDefersAndCancels verifies that launcher wake
-// defers decoration work off the show turn and drops stale callbacks after hide or close.
-func TestScheduleHolidayDecorationOnShowDefersAndCancels(t *testing.T) {
-	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
-	january := time.Date(2026, time.January, 8, 12, 0, 0, 0, time.Local)
-
-	t.Run("defers in-season show until timer posts to UI", func(t *testing.T) {
-		posted := make(chan func(), 1)
-		app := bindTestApp(&App{
-			isPrimary: true,
-			visible:   true,
-			uiPost: func(fn func()) error {
-				posted <- fn
-				return nil
-			},
-		})
-		t.Cleanup(func() {
-			app.stopDecorationTimer()
-			app.decoration.close()
-		})
-		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
-		// Settings open lets syncHolidayDecoration arm decorationTimer without needing native windows.
+// A synchronous native show can present before the launcher finishes Show.
+// The shared motion remains pending until the posted callback runs.
+func TestHolidayWakeWaitsForFirstPresentedFrame(t *testing.T) {
+	for _, hide := range []bool{false, true} {
+		queue := make(chan func(), 4)
+		app := bindTestApp(&App{isPrimary: true, isDev: true, visible: true, uiPost: func(fn func()) error { queue <- fn; return nil }})
+		app.generalSettings.ApplyData(settingsData{DebugHolidayDecoration: "winter_snow"})
 		app.settingsWindow.open = true
-
-		app.scheduleHolidayDecorationOnShowAt(december, 5*time.Millisecond)
-		if app.decoration.showTimer == nil {
-			t.Fatal("expected deferred show timer during active holiday period")
+		app.resetThemeMotion(true)
+		m := app.motion
+		if m == nil || !m.waitingForWake || m.exterior == nil {
+			t.Fatal("seasonal playback did not enter the theme wake path")
 		}
-		if app.decorationTimer != nil {
-			t.Fatal("syncHolidayDecoration ran synchronously during launcher show")
+		m.afterFrame = 8
+		app.pendingMotion.Store(m)
+		app.onThemeFramePresented(8, time.Now())
+		if app.pendingMotion.Load() != m {
+			t.Fatal("stale present consumed the new show")
 		}
-
-		select {
-		case fn := <-posted:
-			fn()
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for deferred holiday decoration post")
+		app.onThemeFramePresented(9, time.Now().Add(-holidayDecorationShowDelay))
+		app.scheduleHolidayDecorationOnShow()
+		if app.decorationTimer != nil || !m.waitingForWake {
+			t.Fatal("show bypassed pending presentation")
 		}
-		if app.decoration.showTimer != nil {
-			t.Fatal("showTimer remained set after deferred callback ran")
-		}
-		if app.decorationTimer == nil {
-			t.Fatal("deferred callback did not invoke syncHolidayDecoration")
-		}
-	})
-
-	t.Run("hide cancels pending show and ignores stale posted callback", func(t *testing.T) {
-		posted := make(chan func(), 1)
-		app := bindTestApp(&App{
-			isPrimary: true,
-			visible:   true,
-			uiPost: func(fn func()) error {
-				posted <- fn
-				return nil
-			},
-		})
-		t.Cleanup(func() {
-			app.stopDecorationTimer()
-			app.decoration.close()
-		})
-		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
-		app.settingsWindow.open = true
-
-		app.scheduleHolidayDecorationOnShowAt(december, 5*time.Millisecond)
-		var stale func()
-		select {
-		case stale = <-posted:
-		case <-time.After(time.Second):
-			t.Fatal("timed out waiting for deferred holiday decoration post")
-		}
-
-		// Simulate launcher hiding before the UI thread drains the posted callback.
-		app.settingsWindow.open = false
-		app.setLauncherVisible(false)
-		app.settingsWindow.open = true
-		stale()
-
-		if app.decorationTimer != nil {
-			t.Fatal("stale deferred show callback ran syncHolidayDecoration after hide")
-		}
-	})
-
-	t.Run("skips deferral when disabled, out of season, or already active", func(t *testing.T) {
-		app := bindTestApp(&App{isPrimary: true, visible: true})
-		t.Cleanup(func() {
-			app.stopDecorationTimer()
-			app.decoration.close()
-		})
-
-		app.generalSettings.ApplyData(settingsData{HolidayDecorations: false})
-		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
-		if app.decoration.showTimer != nil {
-			t.Fatal("disabled holiday decorations should not arm a deferred show timer")
-		}
-
-		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
-		app.scheduleHolidayDecorationOnShowAt(january, time.Hour)
-		if app.decoration.showTimer != nil {
-			t.Fatal("out-of-season show should not arm a deferred show timer")
-		}
-
-		app.decoration.active = true
-		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
-		if app.decoration.showTimer != nil {
-			t.Fatal("already-active holiday decoration should sync directly without arming a timer")
-		}
-	})
-
-	t.Run("bounds placement and close respect pending deferred show", func(t *testing.T) {
-		postedCount := 0
-		app := bindTestApp(&App{
-			isPrimary: true,
-			visible:   true,
-			uiPost: func(fn func()) error {
-				postedCount++
-				return nil
-			},
-		})
-		app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
-		app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
-		if app.decoration.showTimer == nil {
-			t.Fatal("expected deferred show timer")
-		}
-
-		// Bounds updates before the deferred show runs must not wake syncHolidayDecoration early.
 		app.decoration.window = &ui.ManagedWindow{}
 		app.scheduleDecorationPlacement()
-		if app.decoration.placementPending || postedCount != 0 {
-			t.Fatalf("placement bypassed deferred show: placementPending=%t postedCount=%d", app.decoration.placementPending, postedCount)
+		if app.decoration.placementPending {
+			t.Fatal("bounds update bypassed pending presentation")
 		}
-
-		// Close must stop the timer even if the accessory window was never opened.
 		app.decoration.window = nil
-		app.decoration.close()
-		if app.decoration.showTimer != nil {
-			t.Fatal("close did not cancel pending show timer when window was nil")
+		if hide {
+			app.settingsWindow.open = false
+			app.setLauncherVisible(false)
+			app.settingsWindow.open = true
 		}
-	})
+		select {
+		case post := <-queue:
+			post()
+		case <-time.After(time.Second):
+			t.Fatal("no present callback")
+		}
+		if (app.decorationTimer != nil) == hide || m.waitingForWake != hide {
+			t.Fatalf("unexpected wake state after hide=%v", hide)
+		}
+		app.stopDecorationTimer()
+		m.stop()
+		app.decoration.close()
+	}
 }
 
 func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
@@ -337,6 +248,7 @@ func TestHolidayDecorationElapsedContinuesWhileHidden(t *testing.T) {
 }
 
 type holidayFrameRecorder struct {
+	decoration.Scene
 	frame    decoration.Frame
 	released bool
 }
@@ -350,7 +262,7 @@ func TestHolidayDecorationIdleImageTrim(t *testing.T) {
 	s := &app.decoration
 	s.started = time.Now()
 	s.edge = decoration.LauncherEdge{Image: &ui.Image{}}
-	s.effect = recorder
+	s.scene = recorder
 	app.visible = true
 	app.trimIdleImageCache()
 	if recorder.released || s.edge.Image == nil {
@@ -358,25 +270,29 @@ func TestHolidayDecorationIdleImageTrim(t *testing.T) {
 	}
 	app.visible = false
 	app.trimIdleImageCache()
-	if !recorder.released || s.edge != (decoration.LauncherEdge{}) || s.started.IsZero() || s.effect != recorder {
+	if !recorder.released || s.edge != (decoration.LauncherEdge{}) || s.started.IsZero() || s.scene != recorder {
 		t.Fatal("idle trim must drop both image owners and preserve the effect timeline")
 	}
 }
 
-func (r *holidayFrameRecorder) Draw(_ *ui.DisplayList, frame decoration.Frame) decoration.FrameResult {
+func (r *holidayFrameRecorder) Update(frame decoration.Frame) decoration.LauncherEdge {
 	r.frame = frame
-	return decoration.FrameResult{}
+	return decoration.LauncherEdge{}
 }
 
 // Repositioning the accessory can pause its clock, but only opening the launcher can arm a fall.
 func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
-	recorder := &holidayFrameRecorder{}
-	app := bindTestApp(&App{})
-	s := &app.decoration
-	s.window, s.effect, s.active = &ui.ManagedWindow{}, recorder, true
-	s.started, s.ownerHeight = time.Now().Add(-24*time.Hour), 240
+	app := bindTestApp(&App{isPrimary: true, isDev: true})
+	app.generalSettings.ApplyData(settingsData{DebugHolidayDecoration: "winter_snow"})
 	app.setLauncherVisible(true)
-	draw := func() { s.draw(&ui.DisplayList{}, ui.FrameInfo{}) }
+	s := &app.decoration
+	recorder := &holidayFrameRecorder{Scene: s.scene}
+	s.window, s.scene, s.active = &ui.ManagedWindow{}, recorder, true
+	s.started, s.ownerHeight = time.Now().Add(-24*time.Hour), 240
+	s.motion = app.motion
+	s.motion.waitingForWake = false
+	defer s.motion.stop()
+	draw := func() { s.draw(&ui.DisplayList{}, ui.FrameInfo{Size: ui.Size{Width: 500, Height: 90}, Scale: 1}) }
 	draw()
 	if !recorder.frame.JustOpened || recorder.frame.VisibleDelta != 0 || recorder.frame.Elapsed < 24*time.Hour || recorder.frame.LauncherHeight != 240 {
 		t.Fatalf("incorrect first visible frame: %+v", recorder.frame)
@@ -413,22 +329,31 @@ func TestHolidayDecorationVisibleFrameClock(t *testing.T) {
 	}
 }
 
-func TestSyncHolidayDecorationWithVisibilityCancelsDeferredShow(t *testing.T) {
-	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
-	app := bindTestApp(&App{isPrimary: true, visible: true})
-	t.Cleanup(func() {
-		app.stopDecorationTimer()
-		app.decoration.close()
-	})
-	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true})
-	app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
-	if app.decoration.showTimer == nil {
-		t.Fatal("expected deferred show timer before visibility sync")
+// A new season gets a fresh clock, while remounting the same one keeps its age.
+func TestSeasonalPlanLifetime(t *testing.T) {
+	app := bindTestApp(&App{isPrimary: true, isDev: true, visible: true})
+	s := &app.decoration
+	app.generalSettings.ApplyData(settingsData{DebugHolidayDecoration: "new_year"})
+	app.resetThemeMotion(true)
+	previous := app.motion
+	if previous == nil || s.plan != app.motionPlan {
+		t.Fatal("missing built-in plan")
 	}
-	app.generalSettings.ApplyData(settingsData{HolidayDecorations: false})
+	s.started = time.Now().Add(-24 * time.Hour)
+	app.setLauncherVisible(false)
+	app.setLauncherVisible(true)
+	if s.started.IsZero() || !previous.stopped || previous == app.motion {
+		t.Fatal("same-season remount lost state or reused a live clock")
+	}
+	app.generalSettings.ApplyData(settingsData{DebugHolidayDecoration: "winter_snow"})
+	app.resetThemeMotion(true)
+	if s.definition.ID != "winter_snow" || !s.started.IsZero() {
+		t.Fatal("snow inherited the old clock")
+	}
+	app.generalSettings.ApplyData(settingsData{})
 	app.syncHolidayDecorationWithVisibility(true)
-	if app.decoration.showTimer != nil {
-		t.Fatal("syncHolidayDecorationWithVisibility did not cancel pending show timer")
+	if s.scene != nil || app.motion != nil || app.motionPlan != nil {
+		t.Fatal("disabled holiday retained playback")
 	}
 }
 
@@ -464,7 +389,7 @@ func TestDebugHolidayDecorationOverride(t *testing.T) {
 	if previewItem == nil {
 		t.Fatal("DebugHolidayDecoration missing from debug tab items")
 	}
-	all := decoration.All()
+	all := calendar.All()
 	if len(previewItem.choices) != len(all)+1 || previewItem.choices[0].value != "" || previewItem.choices[0].label != "Automatic" {
 		t.Fatalf("unexpected DebugHolidayDecoration choices: %+v", previewItem.choices)
 	}
@@ -509,7 +434,6 @@ func TestDebugHolidayDecorationOverride(t *testing.T) {
 }
 
 func TestHolidayDecorationPrimaryLauncherOnly(t *testing.T) {
-	december := time.Date(2026, time.December, 8, 12, 0, 0, 0, time.Local)
 	app := bindTestApp(&App{
 		isPrimary: false,
 		isDev:     true,
@@ -525,11 +449,10 @@ func TestHolidayDecorationPrimaryLauncherOnly(t *testing.T) {
 		t.Fatal("secondary launcher instances must not enable holiday decorations")
 	}
 
-	app.scheduleHolidayDecorationOnShowAt(december, time.Hour)
-	if app.decoration.showTimer != nil {
-		t.Fatal("secondary launcher must not arm a deferred show timer")
+	app.resetThemeMotion(true)
+	if app.motion != nil {
+		t.Fatal("secondary launcher mounted a holiday motion")
 	}
-
 	app.syncHolidayDecorationWithVisibility(true)
 	if app.decorationTimer != nil || app.decoration.active || app.decoration.definition != nil {
 		t.Fatalf("secondary launcher must not activate holiday decorations, got timer=%v active=%v def=%v",
@@ -640,5 +563,122 @@ func TestThemeTopPointerSurvivesMotionReplace(t *testing.T) {
 	pointer(press)
 	if drags != 2 {
 		t.Fatalf("non-draggable motion started drag: %d", drags)
+	}
+}
+
+// A built-in strip forwards a primary press to the owner even in reduced motion.
+func TestHolidayTopStripDrag(t *testing.T) {
+	for _, def := range calendar.All() {
+		t.Run(def.ID, func(t *testing.T) {
+			app := bindTestApp(&App{isPrimary: true, visible: true})
+			plan := app.resolveHolidayPlan(def)
+			if plan == nil || !plan.hasTopOnlyExterior() {
+				t.Fatal("missing top plan")
+			}
+			s := &app.decoration
+			for _, reduced := range []bool{false, true} {
+				s.motion = plan.mount(true, reduced, func(ui.Rect) {})
+				defer s.motion.stop()
+				s.active = true
+				drags := 0
+				pointer := s.topThemePointer(func() { drags++ })
+				if pointer == nil {
+					t.Fatalf("reduced=%v: top strip is click-through", reduced)
+				}
+				pointer(ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonSecondary})
+				pointer(ui.PointerEvent{Kind: ui.PointerMove, Button: ui.PointerButtonPrimary})
+				if drags != 0 {
+					t.Fatal("drag started without a primary press")
+				}
+				press := ui.PointerEvent{Kind: ui.PointerDown, Button: ui.PointerButtonPrimary}
+				pointer(press)
+				s.active = false
+				pointer(press)
+				if drags != 1 {
+					t.Fatalf("reduced=%v: got %d drags, want one while visible", reduced, drags)
+				}
+			}
+		})
+	}
+}
+
+// A single theme clock drives the accessory. The edge never starts its own
+// frame loop, and the same plan can be mounted in reduced-motion mode.
+func TestHolidayThemeLayers(t *testing.T) {
+	for _, def := range calendar.All() {
+		t.Run(def.ID, func(t *testing.T) {
+			app := bindTestApp(&App{isPrimary: true, visible: true})
+			plan := app.resolveHolidayPlan(def)
+			if plan == nil || !plan.hasTopOnlyExterior() {
+				t.Fatal("missing top plan")
+			}
+			s := &app.decoration
+			s.window = &ui.ManagedWindow{}
+			s.active = true
+			s.density = 1.1
+			s.started = time.Now().Add(-11 * time.Minute)
+			for _, reduced := range []bool{false, true} {
+				m := plan.mount(true, reduced, func(ui.Rect) {})
+				s.motion = m
+				m.accessory.invalidate = func(ui.Rect) {}
+				var outer, inner ui.DisplayList
+				s.draw(&outer, ui.FrameInfo{Size: ui.Size{Width: 620, Height: 60}, Scale: 1.5})
+				if outer.ImageDrawCount() == 0 || (m.accessory.timer != nil) == reduced {
+					t.Fatalf("reduced=%v outer did not follow theme clock", reduced)
+				}
+				last := s.lastFrame
+				s.paintForeground(&inner, ui.FrameInfo{Size: ui.Size{Width: 620, Height: 300}, Scale: 1.5})
+				if m.main.timer != nil || s.lastFrame != last {
+					t.Fatal("foreground advanced the simulation")
+				}
+				if s.edge != (decoration.LauncherEdge{}) && inner.ImageDrawCount() == 0 {
+					t.Fatal("missing edge")
+				}
+				m.stop()
+				if m.accessory.timer != nil {
+					t.Fatal("stale timer")
+				}
+			}
+		})
+	}
+}
+
+// TestHolidayDecorationBackgroundPrepare verifies wake-frame background rasterization
+// runs off the UI thread and commits cleanly without racing.
+func TestHolidayDecorationBackgroundPrepare(t *testing.T) {
+	queue := make(chan func(), 4)
+	app := bindTestApp(&App{
+		isPrimary: true,
+		isDev:     true,
+		visible:   true,
+		uiPost: func(fn func()) error {
+			queue <- fn
+			return nil
+		},
+	})
+	t.Cleanup(func() {
+		app.stopDecorationTimer()
+		app.decoration.close()
+	})
+	app.generalSettings.ApplyData(settingsData{HolidayDecorations: true, DebugHolidayDecoration: "winter_snow"})
+	app.resetThemeMotion(true)
+	defer app.motion.stop()
+
+	app.prepareHolidayDecorationForFrame(ui.Size{Width: 480, Height: 200}, 2, 1, &uiPalette{})
+	if !app.decoration.preparing {
+		t.Fatal("expected wake frame to start background holiday preparation")
+	}
+	select {
+	case commit := <-queue:
+		commit()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for background holiday preparation commit")
+	}
+	if app.decoration.preparing {
+		t.Fatal("expected preparing flag to clear after commit")
+	}
+	prep := app.decoration.scene
+	if prep.NeedsPrepare(decoration.PrepareRequest{Width: 480, Scale: 2, Density: 1, CornerRadius: ui.DefaultWindowCornerRadius}) {
+		t.Fatal("expected committed background preparation to satisfy NeedsPrepare")
 	}
 }

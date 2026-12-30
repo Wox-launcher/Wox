@@ -1,4 +1,4 @@
-package decoration
+package art
 
 import (
 	"bytes"
@@ -19,11 +19,19 @@ func TestFreezeImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := freezeImage(canvas)
+	got := FreezeImage(canvas)
 	if got == nil || !bytes.Equal(got.NativePixels(), want.NativePixels()) {
 		t.Fatal("in-place conversion changed premultiplied pixels")
 	}
 	if &got.NativePixels()[0] != &canvas.Pix[0] {
 		t.Fatal("expected the renderer to reuse the canvas")
+	}
+	if !got.IsSupersampled() || got.IsTransient() {
+		t.Fatalf("expected FreezeImage to be supersampled and non-transient, got supersampled=%t transient=%t", got.IsSupersampled(), got.IsTransient())
+	}
+
+	transient := FreezeTransientImage(image.NewRGBA(image.Rect(0, 0, 8, 8)))
+	if transient == nil || !transient.IsSupersampled() || !transient.IsTransient() {
+		t.Fatalf("expected FreezeTransientImage to be supersampled and transient, got %+v", transient)
 	}
 }

@@ -64,6 +64,10 @@ func (a *DrawingItem) circleFill() circleFill {
 // Compact only homogeneous fills after validation and digest calculation.
 // Mixed, patterned and stroked items keep their original paint order.
 func (p *DrawingProps) packFills() {
+	// Go siblings may share props that were already packed.
+	if len(p.Items) == 0 {
+		return
+	}
 	if p.Items[0].Kind == DrawingRects {
 		p.packRectangles()
 		return

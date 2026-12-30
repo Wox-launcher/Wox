@@ -149,12 +149,17 @@ type preparer interface {
 // NewTree validates a tree assembled in Go, such as one compiled from another declarative format.
 // It applies the same rules as Parse, so the result can be rendered the same way.
 func NewTree(root *Node) (*Tree, error) {
+	return newTree(root, false)
+}
+
+// Both Go and wire documents need the same validation before preparing assets.
+func newTree(root *Node, decoration bool) (*Tree, error) {
 	if root == nil {
 		return nil, invalid("root", "woxview tree has no root")
 	}
 	count := 0
 	handlers := map[HandlerID]struct{}{}
-	if err := prepareNode(root, 1, &count, "root", handlers); err != nil {
+	if err := prepareNode(root, 1, &count, "root", handlers, decoration); err != nil {
 		return nil, err
 	}
 	if err := validateSubmitPlacement(root, false, "root/"+string(root.Type)); err != nil {
@@ -193,7 +198,7 @@ func validateSubmitPlacement(node *Node, inForm bool, path string) error {
 }
 
 // prepareNode validates each catalog entry and collects immutable callback ownership.
-func prepareNode(node *Node, depth int, count *int, path string, handlers map[HandlerID]struct{}) error {
+func prepareNode(node *Node, depth int, count *int, path string, handlers map[HandlerID]struct{}, decoration bool) error {
 	if depth > MaxDepth {
 		return invalid(path, "%s: woxview tree deeper than %d", path, MaxDepth)
 	}
@@ -255,8 +260,34 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 			}
 		}
 	}
+	if !decoration {
+		switch p := node.Props.(type) {
+		case *TextProps:
+			if p.label != nil {
+				return invalid(path+".props", "sampled labels require a decoration")
+			}
+		case *SpriteProps:
+			if p.pose != nil {
+				return invalid(path+".props", "sampled poses require a decoration")
+			}
+		case *ParticlesProps:
+			if p.fieldSource != nil {
+				return invalid(path+".props", "sampled fields require a decoration")
+			}
+		}
+	}
 	if mp, ok := node.Props.(*MarkdownProps); ok {
 		mp.hasChildren = len(node.Children) > 0
+	}
+	if decoration {
+		switch p := node.Props.(type) {
+		case *MorphPathProps:
+			p.decoration = true
+		case *ImageProps:
+			p.assetAllowed = true
+		case *SpriteProps:
+			p.assetAllowed = true
+		}
 	}
 	if p, ok := node.Props.(preparer); ok {
 		if err := p.prepare(); err != nil {
@@ -308,7 +339,7 @@ func prepareNode(node *Node, depth int, count *int, path string, handlers map[Ha
 		if (node.Type == NodeLazyList || node.Type == NodeMarkdown || node.Type == NodeMarkdownEditor) && child.Key == "" {
 			return invalid(fmt.Sprintf("%s[%d].key", path, index), "%s[%d]: %s items require a key", path, index, node.Type)
 		}
-		if err := prepareNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), handlers); err != nil {
+		if err := prepareNode(child, depth+1, count, fmt.Sprintf("%s[%d]", path, index), handlers, decoration); err != nil {
 			return err
 		}
 		if node.Type == NodeWindowTitleBar && styleOf(child).Width == (Size{}) && child.Type != NodeSpacer {

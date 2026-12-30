@@ -16,7 +16,9 @@ import (
 // Decoration is a prevalidated paint-only tree for a host-owned time source.
 // It never enters the host's focus, pointer or accessibility tree.
 type Decoration struct {
-	tree *Tree
+	tree     *Tree
+	held     bool
+	playhead time.Duration
 	// Sprite frames and particle fields still need a fresh widget tree.
 	dynamicContent  bool
 	samplesBackdrop bool
@@ -35,6 +37,42 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 	if err != nil {
 		return nil, err
 	}
+	return compileDecoration(tree)
+}
+
+// NewDecoration takes ownership of a fresh Go tree. Compilation packs the
+// artwork in place, so only the resulting document may be reused.
+func NewDecoration(root *Node) (*Decoration, error) {
+	tree, err := newTree(root, true)
+	if err != nil {
+		return nil, err
+	}
+	return compileDecoration(tree)
+}
+
+// Seek holds a host-owned decoration at a precise instant without requesting
+// another frame. A separate driver can advance several surfaces together.
+// Replacing the tree restores normal clock-driven playback.
+func (d *Decoration) Seek(elapsed time.Duration) {
+	d.held = true
+	d.playhead = max(0, elapsed)
+	d.composable = false
+}
+
+// Replace swaps a host-owned document between paints. Compile first so a
+// rejected tree cannot disturb the previous layout. Shared theme documents
+// must stay immutable.
+func (d *Decoration) Replace(root *Node) error {
+	next, err := NewDecoration(root)
+	if err != nil {
+		return err
+	}
+	*d = *next
+	return nil
+}
+
+// Wire and Go sources share the same passive-node checks and layer analysis.
+func compileDecoration(tree *Tree) (*Decoration, error) {
 	if tree.HasHandlers() {
 		return nil, fmt.Errorf("decoration contains handlers")
 	}
@@ -52,14 +90,15 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			props.packFills()
 			d.drawings = append(d.drawings, n)
 		case *ParticlesProps:
-			d.dynamicContent = true
+			d.dynamicContent = d.dynamicContent || props.fieldSource == nil
 			unsupported = true
 		case *SpriteProps:
 			if n.Key != "" && len(props.Clips) != 0 {
 				d.sprites = append(d.sprites, n)
 			}
-			d.dynamicContent = true
-			unsupported = unsupported || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
+			// Unflipped in-memory atlases can sample the cell at paint time.
+			d.dynamicContent = d.dynamicContent || props.FlipX || props.Source.texture == nil
+			unsupported = unsupported || props.pose != nil || props.FlipX || props.Paused || props.selected == nil || len(props.selected.Frames) < 2
 			hasTimeline = hasTimeline || props.selected != nil
 		case *MorphPathProps:
 			// A private decoration needs only the first outline's command
@@ -74,6 +113,12 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 		}
 		switch n.Type {
 		case NodeView, NodeRow, NodeColumn, NodeStack, NodeGrid, NodeSpacer, NodeDrawing, NodePath, NodeMorphPath, NodePathDeform, NodeParticles:
+		case NodeText:
+			p := n.Props.(*TextProps)
+			if p.label == nil || p.label.pose == nil || p.Selectable || len(n.Children) != 0 {
+				return fmt.Errorf("decoration requires a passive label")
+			}
+			unsupported = true
 		case NodeImage, NodeSprite:
 			var src *ImageSource
 			if p, ok := n.Props.(*ImageProps); ok {
@@ -81,7 +126,7 @@ func ParseDecoration(data []byte) (*Decoration, error) {
 			} else {
 				src = n.Props.(*SpriteProps).Source
 			}
-			if src == nil || src.ImageType != "asset" {
+			if src == nil || (src.texture == nil && src.ImageType != "asset") {
 				return fmt.Errorf("decoration requires a packaged asset")
 			}
 		default:
@@ -147,7 +192,7 @@ func (d *Decoration) CanCompose() bool { return d != nil && d.composable }
 // StationaryParticles uses the same initial pose as the raster builder.
 func (d *Decoration) StationaryParticles() bool {
 	field, ok := d.tree.Root.Props.(*ParticlesProps)
-	return ok && (field.Paused || field.Velocity == (ParticleVelocity{}))
+	return ok && field.fieldSource == nil && (field.Paused || field.Velocity == (ParticleVelocity{}))
 }
 
 // DecorationPainter shares rasterized content across every layer in one theme.
@@ -173,6 +218,7 @@ type morphScratch struct {
 // A layout only owns geometry and clock inputs. Its images stay charged to
 // the painter's shared raster cache and must not outlive that cache's sweep.
 type decorationLayout struct {
+	tree    *Tree
 	size    ui.Size
 	scale   float32
 	theme   component.ControlTheme
@@ -400,7 +446,7 @@ func (pose *particlePose) sample(field *ParticlesProps, bounds ui.Rect, elapsed 
 // holds the exact pause pose, without overscan or a renewal timer.
 func (p *DecorationPainter) TrySpritePlane(d *Decoration, props BuildProps, list *ui.DisplayList, bounds ui.Rect, elapsed time.Duration, opacity float32, segment ui.SpriteTranslation) bool {
 	field, ok := d.tree.Root.Props.(*ParticlesProps)
-	if !ok || !reflect.ValueOf(field.Styled).IsZero() || !list.SupportsSpritePlane(bounds) {
+	if !ok || field.fieldSource != nil || !reflect.ValueOf(field.Styled).IsZero() || !list.SupportsSpritePlane(bounds) {
 		return false
 	}
 	stationary := segment.Duration == 0
@@ -456,6 +502,10 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 	// Retained layouts share the scratch owner, so clear oversized storage
 	// here even when a routed clock was the last one to rasterize.
 	defer func() { p.morph.largeRaster = nil }()
+	if d.held {
+		elapsed = d.playhead
+		interval = 0
+	}
 	sample := frameSample{assets: p.assets, elapsed: elapsed, interval: interval, animations: animations, morph: &p.morph}
 	if opacity < 1 {
 		list.BeginOpacity(bounds, opacity)
@@ -470,9 +520,10 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 	} else {
 		size := ui.Size{Width: bounds.Width, Height: bounds.Height}
 		layout := p.layouts[d]
-		rebuild := layout == nil || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme || !layout.matchesTargets(animations)
+		rebuild := layout == nil || layout.tree != d.tree || layout.size != size || layout.scale != props.DisplayScale || layout.theme != props.Theme || !layout.matchesTargets(animations)
 		if rebuild {
 			layout = newDecorationLayout(size, props, animations)
+			layout.tree = d.tree
 		}
 		// Refresh inputs in place so retained descendants see the current
 		// clock even when a host replaces its pose map between frames.
@@ -499,6 +550,9 @@ func (p *DecorationPainter) PaintWithAnimations(d *Decoration, props BuildProps,
 		}
 		sample.next = layout.sample.next
 		layout.sample = frameSample{}
+	}
+	if d.held {
+		return 0
 	}
 	if sample.next > 0 || len(animations) > 0 {
 		list.TrackAnimationDamage()

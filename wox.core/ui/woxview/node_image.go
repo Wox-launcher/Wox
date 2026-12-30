@@ -65,9 +65,15 @@ func (mode IconColorMode) validate() error {
 	return nil
 }
 
-// ImageSource mirrors the plugin WoxImage shape. Only local types are accepted so building
-// never waits on the network.
+// MemoryImage exposes an immutable, host-owned texture to Go decoration
+// image and sprite nodes. It never enters the producer image cache.
+func MemoryImage(image *woxui.Image) *ImageSource {
+	return &ImageSource{texture: image}
+}
+
+// ImageSource mirrors WoxImage on the wire. Only Go hosts can supply a texture.
 type ImageSource struct {
+	texture   *woxui.Image
 	ImageType string `json:"imageType"`
 	ImageData string `json:"imageData"`
 }
@@ -100,7 +106,11 @@ func (p *ImageProps) prepare() error {
 	if p.Icon != "" && icons.Get(p.Icon).IsEmpty() {
 		return fmt.Errorf("unknown icon %q", p.Icon)
 	}
-	if p.Source != nil {
+	if p.Source != nil && p.Source.texture != nil {
+		if !p.assetAllowed || p.Source.ImageType != "" || p.Source.ImageData != "" {
+			return errors.New("memory images require a Go decoration without a wire source")
+		}
+	} else if p.Source != nil {
 		switch p.Source.ImageType {
 		case "asset":
 			if !p.assetAllowed || !common.ValidThemeAssetPath(p.Source.ImageData) {
@@ -181,6 +191,9 @@ func (b *builder) originalIcon(name string, size float32) *woxui.Image {
 // resolveImage never turns a package reference into a filesystem path.
 func (b *builder) resolveImage(props *ImageProps, width, height float32) *woxui.Image {
 	if b.sampling != nil {
+		if props.Source.texture != nil {
+			return props.Source.texture
+		}
 		return b.sampling.assets[props.Source.ImageData]
 	}
 	return b.view.images.get(props, !b.theme().Dark, width, height)

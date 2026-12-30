@@ -768,7 +768,7 @@ func (a *App) start() error {
 			if a.shellPreview.focusPending && host.RequestFocus(shellPreviewFocusKey) {
 				a.shellPreview.focusPending = false
 			}
-			a.decoration.edge.Draw(list)
+			a.decoration.paintForeground(list, frame)
 		},
 		OnFramePresented:     onPresented,
 		OnBoundsChanged:      a.scheduleDecorationPlacement,

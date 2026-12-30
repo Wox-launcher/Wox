@@ -1,4 +1,4 @@
-package decoration
+package christmas
 
 import (
 	"image"
@@ -6,6 +6,7 @@ import (
 	"math"
 	"math/rand/v2"
 
+	"wox/ui/launcher/decoration/internal/art"
 	ui "wox/ui/runtime"
 )
 
@@ -25,17 +26,17 @@ type icicleCluster struct {
 }
 
 // Keep the layout for the entire process, even when the effect or its textures are rebuilt.
-var icicleClusters = newIcicleClusters()
+var icicleClusters = newIcicleClusters(rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64())))
 
 // Give each cluster a dominant crystal, reserving exactly one full-length tip for the fall.
-func newIcicleClusters() []icicleCluster {
-	clusters := make([]icicleCluster, 3+rand.IntN(5))
-	falling := rand.IntN(len(clusters))
+func newIcicleClusters(rng *rand.Rand) []icicleCluster {
+	clusters := make([]icicleCluster, 3+rng.IntN(5))
+	falling := rng.IntN(len(clusters))
 	for i := range clusters {
-		tips := make([]icicle, 1+rand.IntN(4))
-		peak := rand.IntN(len(tips))
+		tips := make([]icicle, 1+rng.IntN(4))
+		peak := rng.IntN(len(tips))
 		for j := range tips {
-			length := 14 + 6*rand.Float64()
+			length := 14 + 6*rng.Float64()
 			switch {
 			case j == peak && i == falling:
 				length = maxIcicleLength
@@ -44,12 +45,12 @@ func newIcicleClusters() []icicleCluster {
 			}
 			tips[j] = icicle{
 				length:    length,
-				halfWidth: 1.3 + 0.09*length + 0.3*rand.Float64(),
-				lean:      rand.Float64() - 0.5,
-				seed:      2 * math.Pi * rand.Float64(),
+				halfWidth: 1.3 + 0.09*length + 0.3*rng.Float64(),
+				lean:      rng.Float64() - 0.5,
+				seed:      2 * math.Pi * rng.Float64(),
 			}
 		}
-		clusters[i] = icicleCluster{shift: rand.Float64() - 0.5, spacing: 9.5 + 2*rand.Float64(), tips: tips}
+		clusters[i] = icicleCluster{shift: rng.Float64() - 0.5, spacing: 9.5 + 2*rng.Float64(), tips: tips}
 	}
 	return clusters
 }
@@ -60,7 +61,7 @@ func snowOverhangProfile(x, width, radius, density float32) float32 {
 	if edge <= 0 || width <= 0 {
 		return 0
 	}
-	taper := smoothstep(0, 16*float64(density), edge)
+	taper := art.Smoothstep(0, 16*float64(density), edge)
 	u := float64(x / density)
 	front := float64(snowBankFrontProfile(x, width, radius, density))
 	lip := 0.22 + 0.52*front +
@@ -81,7 +82,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 	pixels := image.NewNRGBA(image.Rect(0, 0, width, height))
 	cornerMargin := max(0, int(math.Ceil(float64(key.radius*key.scale))))
 	if 2*cornerMargin >= width {
-		return freezeImage(pixels), nil
+		return art.FreezeImage(pixels), nil
 	}
 
 	lipDepths := make([]float64, width)
@@ -96,13 +97,13 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 		if lipDepth <= 0.1 {
 			continue
 		}
-		shadowSpan := 5.2 * scale * smoothstep(0, 1.2*scale, lipDepth)
+		shadowSpan := 5.2 * scale * art.Smoothstep(0, 1.2*scale, lipDepth)
 		yStart := max(0, int(math.Floor(lipDepth-0.5*scale)))
 		yEnd := min(height, int(math.Ceil(lipDepth+shadowSpan)))
 		for y := yStart; y < yEnd; y++ {
 			sT := (float64(y) + 0.5 - (lipDepth - 0.5*scale)) / max(1, shadowSpan)
 			sAlpha := math.Pow(1-min(1, max(0, sT)), 1.65) * 0.46
-			pixels.SetNRGBA(px, y, color.NRGBA{R: 6, G: 14, B: 26, A: clampByte(255 * sAlpha)})
+			pixels.SetNRGBA(px, y, color.NRGBA{R: 6, G: 14, B: 26, A: art.ClampByte(255 * sAlpha)})
 		}
 	}
 
@@ -141,7 +142,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 			}
 			for y := yStart; y < yEnd; y++ {
 				v := min(1, max(0, (float64(y)+0.5-rootY)/span))
-				flare := 1 + 0.30*smoothstep(0.22, 0, v)
+				flare := 1 + 0.30*art.Smoothstep(0.22, 0, v)
 				wave := 1 + 0.065*math.Sin(v*11+tip.seed)
 				baseTaper := math.Pow(1-0.84*v, 0.78)
 				roundTip := 1.0
@@ -184,7 +185,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 					fresnel := math.Pow(math.Abs(face), 2.0)
 					spec := math.Exp(-math.Pow((face+0.40)/0.21, 2))
 					rimR := math.Exp(-math.Pow((face-0.72)/0.16, 2)) * 0.45
-					collar := smoothstep(0.22, 0, v)
+					collar := art.Smoothstep(0.22, 0, v)
 					tipGlint := math.Exp(-math.Pow((v-0.89)/0.06, 2)) * math.Exp(-math.Pow(face/0.48, 2))
 
 					cr := 158 + 60*fresnel + 92*spec + 45*rimR + 72*collar + 75*tipGlint
@@ -196,7 +197,7 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 				}
 			}
 			if piece != nil {
-				loose = &iceTip{image: freezeImage(piece)}
+				loose = &iceTip{image: art.FreezeImage(piece)}
 				sx, sy := key.width/float32(width), maxIcicleLength*key.density/float32(height)
 				loose.rect = ui.Rect{X: float32(piece.Rect.Min.X) * sx, Y: float32(piece.Rect.Min.Y) * sy,
 					Width: float32(piece.Rect.Dx()) * sx, Height: float32(piece.Rect.Dy()) * sy}
@@ -221,5 +222,5 @@ func winterIcicles(key winterBankKey) (*ui.Image, *iceTip) {
 		}
 	}
 
-	return freezeImage(pixels), loose
+	return art.FreezeImage(pixels), loose
 }

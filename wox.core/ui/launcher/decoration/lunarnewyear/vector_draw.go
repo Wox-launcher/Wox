@@ -1,8 +1,10 @@
-package decoration
+package lunarnewyear
 
 import (
 	"image"
 	"math"
+
+	"wox/ui/launcher/decoration/internal/art"
 )
 
 type vec2 struct {
@@ -145,13 +147,13 @@ func (c *vecCanvas) fillPolygonShader(pts []vec2, shade func(x, y, edgeDist floa
 			if signedDist > aa {
 				continue
 			}
-			cov := smoothstep(aa, -aa, signedDist)
+			cov := art.Smoothstep(aa, -aa, signedDist)
 			if cov <= 0.004 {
 				continue
 			}
 			col := shade(lx, ly, max(0, -signedDist))
 			if col.a > 0.004 {
-				setBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
+				art.SetBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
 			}
 		}
 	}
@@ -183,13 +185,13 @@ func (c *vecCanvas) fillRotatedEllipseShader(cx, cy, rx, ry, angle float64, shad
 			if d > 1+aa {
 				continue
 			}
-			cov := smoothstep(1+aa, 1-aa, d)
+			cov := art.Smoothstep(1+aa, 1-aa, d)
 			if cov <= 0.004 {
 				continue
 			}
 			col := shade(nx, ny)
 			if col.a > 0.004 {
-				setBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
+				art.SetBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
 			}
 		}
 	}
@@ -295,13 +297,13 @@ func (c *vecCanvas) strokeVariableCurve(
 			if bestDist > bestR+aa || bestNorm >= 1.0+aa/bestR {
 				continue
 			}
-			cov := smoothstep(bestR+aa, bestR-aa, bestDist)
+			cov := art.Smoothstep(bestR+aa, bestR-aa, bestDist)
 			if cov <= 0.004 {
 				continue
 			}
 			col := shade(bestT, min(1, max(-1, bestSide)), min(1, bestNorm))
 			if col.a > 0.004 {
-				setBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
+				art.SetBlendPixel(c.img, c.ox+px, c.oy+py, col.r, col.g, col.b, col.a*cov)
 			}
 		}
 	}

@@ -1,4 +1,4 @@
-package decoration
+package newyear
 
 import (
 	"image"
@@ -8,7 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"wox/ui/launcher/decoration"
+	"wox/ui/launcher/decoration/internal/art"
+	"wox/ui/launcher/decoration/internal/fireworks"
 	ui "wox/ui/runtime"
+	"wox/ui/woxview"
 )
 
 const (
@@ -98,37 +102,6 @@ func trainTrackBounds(width, density, radius float32) (left, right float32, ok b
 	return left, right, right-left >= 60*density
 }
 
-func blendOver(dst color.NRGBA, r, g, b, a float64) color.NRGBA {
-	if a <= 0.001 {
-		return dst
-	}
-	sa := min(1, max(0, a))
-	da := float64(dst.A) / 255.0
-	outA := sa + da*(1-sa)
-	if outA <= 0.001 {
-		return color.NRGBA{}
-	}
-	outR := (r*sa + float64(dst.R)*da*(1-sa)) / outA
-	outG := (g*sa + float64(dst.G)*da*(1-sa)) / outA
-	outB := (b*sa + float64(dst.B)*da*(1-sa)) / outA
-	return color.NRGBA{
-		R: clampByte(outR),
-		G: clampByte(outG),
-		B: clampByte(outB),
-		A: clampByte(outA * 255.0),
-	}
-}
-
-func setBlendPixel(img *image.NRGBA, x, y int, r, g, b, a float64) {
-	if a <= 0.001 || uint(x) >= uint(img.Rect.Dx()) || uint(y) >= uint(img.Rect.Dy()) {
-		return
-	}
-	off := y*img.Stride + x*4
-	dst := color.NRGBA{R: img.Pix[off], G: img.Pix[off+1], B: img.Pix[off+2], A: img.Pix[off+3]}
-	res := blendOver(dst, r, g, b, a)
-	img.Pix[off], img.Pix[off+1], img.Pix[off+2], img.Pix[off+3] = res.R, res.G, res.B, res.A
-}
-
 var (
 	farMountainKnots = [][2]float64{
 		{0.00, 12}, {0.07, 25}, {0.13, 35}, {0.19, 23}, {0.25, 31}, {0.32, 20},
@@ -145,38 +118,6 @@ var (
 		{0.50, 8}, {0.65, 9}, {0.74, 15}, {0.83, 18}, {0.92, 13}, {1.00, 7},
 	}
 )
-
-func sampleRidgeHeight(u float64, knots [][2]float64, jagAmp float64, seed uint64) float64 {
-	if len(knots) == 0 {
-		return 0
-	}
-	base := knots[len(knots)-1][1]
-	if u <= knots[0][0] {
-		base = knots[0][1]
-	} else {
-		for i := 1; i < len(knots); i++ {
-			if u <= knots[i][0] {
-				span := max(1e-6, knots[i][0]-knots[i-1][0])
-				t := (u - knots[i-1][0]) / span
-				base = knots[i-1][1] + (knots[i][1]-knots[i-1][1])*t
-				break
-			}
-		}
-	}
-
-	// Two-octave piecewise-linear rock noise for natural alpine crags without smooth sine domes.
-	n1Pos := u * 26.0
-	n1Idx := int64(math.Floor(n1Pos))
-	n1Frac := n1Pos - float64(n1Idx)
-	n1 := (newYearHash(n1Idx, seed)-0.5)*(1-n1Frac) + (newYearHash(n1Idx+1, seed)-0.5)*n1Frac
-
-	n2Pos := u * 64.0
-	n2Idx := int64(math.Floor(n2Pos))
-	n2Frac := n2Pos - float64(n2Idx)
-	n2 := (newYearHash(n2Idx, seed^0x55a1)-0.5)*(1-n2Frac) + (newYearHash(n2Idx+1, seed^0x55a1)-0.5)*n2Frac
-
-	return max(0, base+jagAmp*(0.72*n1+0.28*n2))
-}
 
 func bridgeArchParams(tLeft, tSpan, railY, lh, d float64) (bridgeL, bridgeR float64, archCount int, bayW, archRx, archRy, archSpringY float64) {
 	bridgeL = tLeft + 0.28*tSpan
@@ -205,12 +146,12 @@ func bridgeArchMask(lx, ly, bridgeL, bayW, archRx, archRy, archSpringY, d float6
 	if ly <= archSpringY {
 		eDist := math.Hypot(dx/archRx, (archSpringY-ly)/archRy)
 		aa := 0.7 / min(archRx, archRy)
-		solidAlpha = smoothstep(1-aa, 1+aa, eDist)
-		rimAlpha = smoothstep(1.3*d/archRy, 0, math.Abs(eDist-1)) * solidAlpha
+		solidAlpha = art.Smoothstep(1-aa, 1+aa, eDist)
+		rimAlpha = art.Smoothstep(1.3*d/archRy, 0, math.Abs(eDist-1)) * solidAlpha
 		return solidAlpha, rimAlpha
 	}
-	solidAlpha = smoothstep(archRx-0.5, archRx+0.5, math.Abs(dx))
-	rimAlpha = smoothstep(1.3*d, 0, math.Abs(math.Abs(dx)-archRx)) * solidAlpha
+	solidAlpha = art.Smoothstep(archRx-0.5, archRx+0.5, math.Abs(dx))
+	rimAlpha = art.Smoothstep(1.3*d, 0, math.Abs(math.Abs(dx)-archRx)) * solidAlpha
 	return solidAlpha, rimAlpha
 }
 
@@ -259,23 +200,23 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	}
 
 	mtnImg := image.NewNRGBA(image.Rect(0, 0, w, h))
-	prevFarH := sampleRidgeHeight(0, farKnots, 3.2, 0x101) * d
-	prevMidH := sampleRidgeHeight(0, midKnots, 2.5, 0x202) * d
+	prevFarH := art.SampleRidgeHeight(0, farKnots, 3.2, 0x101) * d
+	prevMidH := art.SampleRidgeHeight(0, midKnots, 2.5, 0x202) * d
 
 	for px := 0; px < w; px++ {
 		lx := (float64(px) + 0.5) / s
 		if lx < tLeft || lx > tRight {
 			continue
 		}
-		edgeFade := smoothstep(tLeft, tLeft+14*d, lx) * smoothstep(tRight, tRight-14*d, lx)
+		edgeFade := art.Smoothstep(tLeft, tLeft+14*d, lx) * art.Smoothstep(tRight, tRight-14*d, lx)
 		if edgeFade <= 0.002 {
 			continue
 		}
 		u := (lx - tLeft) / tSpan
 
-		farH := sampleRidgeHeight(u, farKnots, 3.2, 0x101) * d
-		midH := sampleRidgeHeight(u, midKnots, 2.5, 0x202) * d
-		nearH := sampleRidgeHeight(u, nearKnots, 1.8, 0x303) * d
+		farH := art.SampleRidgeHeight(u, farKnots, 3.2, 0x101) * d
+		midH := art.SampleRidgeHeight(u, midKnots, 2.5, 0x202) * d
+		nearH := art.SampleRidgeHeight(u, nearKnots, 1.8, 0x303) * d
 
 		farSlope := farH - prevFarH
 		midSlope := midH - prevMidH
@@ -300,34 +241,34 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			var dst color.NRGBA
 
 			if ly >= farTop-0.7 {
-				cov := smoothstep(farTop-0.6, farTop+0.6, ly)
-				dst = blendOver(dst, 42, 54, 78, cov*farAlpha*edgeFade)
+				cov := art.Smoothstep(farTop-0.6, farTop+0.6, ly)
+				dst = art.BlendOver(dst, 42, 54, 78, cov*farAlpha*edgeFade)
 				if farSnowDepth > 0 && ly <= farTop+farSnowDepth {
-					snowFade := smoothstep(farTop+farSnowDepth, farTop+farSnowDepth*0.25, ly)
+					snowFade := art.Smoothstep(farTop+farSnowDepth, farTop+farSnowDepth*0.25, ly)
 					sr, sg, sb := 210.0, 224.0, 244.0
 					if farSlope < 0 {
 						sr, sg, sb = 136.0, 156.0, 186.0
 					}
-					dst = blendOver(dst, sr, sg, sb, cov*snowFade*0.90*edgeFade)
+					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.90*edgeFade)
 				}
 			}
 
 			if ly >= midTop-0.7 {
-				cov := smoothstep(midTop-0.6, midTop+0.6, ly)
-				dst = blendOver(dst, 28, 39, 62, cov*midAlpha*edgeFade)
+				cov := art.Smoothstep(midTop-0.6, midTop+0.6, ly)
+				dst = art.BlendOver(dst, 28, 39, 62, cov*midAlpha*edgeFade)
 				if midSnowDepth > 0 && ly <= midTop+midSnowDepth {
-					snowFade := smoothstep(midTop+midSnowDepth, midTop+midSnowDepth*0.25, ly)
+					snowFade := art.Smoothstep(midTop+midSnowDepth, midTop+midSnowDepth*0.25, ly)
 					sr, sg, sb := 200.0, 216.0, 238.0
 					if midSlope < 0 {
 						sr, sg, sb = 126.0, 146.0, 176.0
 					}
-					dst = blendOver(dst, sr, sg, sb, cov*snowFade*0.85*edgeFade)
+					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.85*edgeFade)
 				}
 			}
 
 			if ly >= nearTop-0.7 {
-				cov := smoothstep(nearTop-0.6, nearTop+0.6, ly)
-				dst = blendOver(dst, 20, 29, 48, cov*nearAlpha*edgeFade)
+				cov := art.Smoothstep(nearTop-0.6, nearTop+0.6, ly)
+				dst = art.BlendOver(dst, 20, 29, 48, cov*nearAlpha*edgeFade)
 			}
 
 			// Carve open bridge arches out of the mountain layer so the desktop background
@@ -337,7 +278,7 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 				if solidAlpha <= 0.005 {
 					dst = color.NRGBA{}
 				} else if solidAlpha < 1 {
-					dst.A = clampByte(float64(dst.A) * solidAlpha)
+					dst.A = art.ClampByte(float64(dst.A) * solidAlpha)
 				}
 			}
 
@@ -376,15 +317,15 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	addCluster := func(startX, spanW float64, count int, seed uint64, lightIdx int) {
 		for i := 0; i < count; i++ {
 			f := (float64(i) + 0.5) / float64(count)
-			px := startX + f*spanW + (newYearHash(int64(i), seed)-0.5)*7*d
-			ph := (11.0 + 13.5*newYearHash(int64(i), seed^0x11)) * d
-			pw := 0.34 + 0.16*newYearHash(int64(i), seed^0x22)
+			px := startX + f*spanW + (art.Noise(int64(i), seed)-0.5)*7*d
+			ph := (11.0 + 13.5*art.Noise(int64(i), seed^0x11)) * d
+			pw := 0.34 + 0.16*art.Noise(int64(i), seed^0x22)
 			pines = append(pines, pineSpec{
 				x:      px,
 				h:      ph,
 				w:      pw,
 				shade:  i % 3,
-				snow:   newYearHash(int64(i), seed^0x33) > 0.52,
+				snow:   art.Noise(int64(i), seed^0x33) > 0.52,
 				lights: i == lightIdx,
 			})
 		}
@@ -417,26 +358,26 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 		if lx < tLeft || lx > tRight || (lx >= bridgeL && lx <= bridgeR) {
 			continue
 		}
-		edgeFade := smoothstep(tLeft, tLeft+14*d, lx) * smoothstep(tRight, tRight-14*d, lx)
+		edgeFade := art.Smoothstep(tLeft, tLeft+14*d, lx) * art.Smoothstep(tRight, tRight-14*d, lx)
 		if edgeFade <= 0.002 {
 			continue
 		}
 		topY := railY + 1.8*d
 		if lx < tLeft+18*d {
-			topY += (1 - smoothstep(tLeft, tLeft+18*d, lx)) * 6.5 * d
+			topY += (1 - art.Smoothstep(tLeft, tLeft+18*d, lx)) * 6.5 * d
 		} else if lx > tRight-18*d {
-			topY += (1 - smoothstep(tRight, tRight-18*d, lx)) * 6.5 * d
+			topY += (1 - art.Smoothstep(tRight, tRight-18*d, lx)) * 6.5 * d
 		}
 		for py := int(math.Floor((topY - 0.6*d) * s)); py < h; py++ {
 			ly := (float64(py) + 0.5) / s
-			cov := smoothstep(topY-0.5, topY+0.5, ly)
+			cov := art.Smoothstep(topY-0.5, topY+0.5, ly)
 			if cov <= 0.005 {
 				continue
 			}
-			setBlendPixel(fgImg, px, py, 24, 32, 48, cov*0.94*edgeFade)
+			art.SetBlendPixel(fgImg, px, py, 24, 32, 48, cov*0.94*edgeFade)
 			if ly <= topY+1.8*d {
-				snowCov := smoothstep(topY+1.8*d, topY+0.3*d, ly) * cov
-				setBlendPixel(fgImg, px, py, 194, 212, 234, snowCov*0.52*edgeFade)
+				snowCov := art.Smoothstep(topY+1.8*d, topY+0.3*d, ly) * cov
+				art.SetBlendPixel(fgImg, px, py, 194, 212, 234, snowCov*0.52*edgeFade)
 			}
 		}
 	}
@@ -462,22 +403,22 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			// Glassy translucent lake water inside the lower portion of open arches.
 			if cutoutAlpha < 0.995 && ly >= waterTop-0.5*d {
 				openFrac := 1 - cutoutAlpha
-				waterCov := smoothstep(waterTop-0.4*d, waterTop+0.4*d, ly)
+				waterCov := art.Smoothstep(waterTop-0.4*d, waterTop+0.4*d, ly)
 				waterDepth := min(1, max(0, (ly-waterTop)/(bridgeWaterHeight*d)))
-				edgeBankFade := smoothstep(bridgeL, bridgeL+4*d, lx) * smoothstep(bridgeR, bridgeR-4*d, lx)
+				edgeBankFade := art.Smoothstep(bridgeL, bridgeL+4*d, lx) * art.Smoothstep(bridgeR, bridgeR-4*d, lx)
 				wr := 68.0 - 36.0*waterDepth
 				wg := 136.0 - 58.0*waterDepth
 				wb := 196.0 - 64.0*waterDepth
 				wa := (0.56 + 0.18*waterDepth) * waterCov * openFrac * edgeBankFade
-				setBlendPixel(fgImg, px, py, wr, wg, wb, wa)
+				art.SetBlendPixel(fgImg, px, py, wr, wg, wb, wa)
 
 				// Broken icy-blue waterline shimmer + faint secondary ripple.
 				shimmerMod := 0.55 + 0.45*math.Sin(lx*0.45/d)
-				line1 := smoothstep(0.42*d, 0, math.Abs(ly-(waterTop+0.35*d))) * shimmerMod
-				line2 := smoothstep(0.35*d, 0, math.Abs(ly-(waterTop+1.6*d))) * (0.45 + 0.45*math.Cos(lx*0.32/d))
+				line1 := art.Smoothstep(0.42*d, 0, math.Abs(ly-(waterTop+0.35*d))) * shimmerMod
+				line2 := art.Smoothstep(0.35*d, 0, math.Abs(ly-(waterTop+1.6*d))) * (0.45 + 0.45*math.Cos(lx*0.32/d))
 				shimmerA := max(line1*0.48, line2*0.24) * openFrac * edgeBankFade
 				if shimmerA > 0.01 {
-					setBlendPixel(fgImg, px, py, 176, 222, 250, shimmerA)
+					art.SetBlendPixel(fgImg, px, py, 176, 222, 250, shimmerA)
 				}
 			}
 
@@ -486,20 +427,20 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			}
 
 			if ly >= bridgeTop && ly <= deckBottom {
-				cov := smoothstep(bridgeTop-0.5, bridgeTop+0.4, ly)
-				setBlendPixel(fgImg, px, py, 38, 45, 64, cov*0.95)
+				cov := art.Smoothstep(bridgeTop-0.5, bridgeTop+0.4, ly)
+				art.SetBlendPixel(fgImg, px, py, 38, 45, 64, cov*0.95)
 				if ly <= railY+0.3*d {
-					setBlendPixel(fgImg, px, py, 132, 146, 174, cov*0.42)
+					art.SetBlendPixel(fgImg, px, py, 132, 146, 174, cov*0.42)
 				}
 			} else if ly > deckBottom {
-				setBlendPixel(fgImg, px, py, 30, 36, 52, 0.96*cutoutAlpha)
+				art.SetBlendPixel(fgImg, px, py, 30, 36, 52, 0.96*cutoutAlpha)
 				if rimAlpha > 0.01 {
-					setBlendPixel(fgImg, px, py, 102, 116, 144, 0.60*rimAlpha)
+					art.SetBlendPixel(fgImg, px, py, 102, 116, 144, 0.60*rimAlpha)
 				}
 				// Soft waterline collar where each stone pier meets the lake surface.
 				if cutoutAlpha > 0.25 && math.Abs(ly-waterTop) <= 0.45*d {
-					collar := smoothstep(0.45*d, 0, math.Abs(ly-waterTop)) * cutoutAlpha
-					setBlendPixel(fgImg, px, py, 140, 186, 224, 0.34*collar)
+					collar := art.Smoothstep(0.45*d, 0, math.Abs(ly-waterTop)) * cutoutAlpha
+					art.SetBlendPixel(fgImg, px, py, 140, 186, 224, 0.34*collar)
 				}
 			}
 		}
@@ -517,20 +458,20 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			if lx < tLeft || lx > tRight {
 				continue
 			}
-			fade := smoothstep(tLeft, tLeft+10*d, lx) * smoothstep(tRight, tRight-10*d, lx)
+			fade := art.Smoothstep(tLeft, tLeft+10*d, lx) * art.Smoothstep(tRight, tRight-10*d, lx)
 			if fade <= 0.002 {
 				continue
 			}
 			if ly >= railY+0.5*d && ly <= railY+1.8*d {
-				setBlendPixel(fgImg, px, py, 24, 30, 44, 0.90*fade)
+				art.SetBlendPixel(fgImg, px, py, 24, 30, 44, 0.90*fade)
 				modX := math.Mod(lx-tLeft, 4.2*d)
 				if modX < 1.5*d && ly >= railY+0.9*d {
-					setBlendPixel(fgImg, px, py, 64, 74, 96, 0.45*fade)
+					art.SetBlendPixel(fgImg, px, py, 64, 74, 96, 0.45*fade)
 				}
 			}
-			railCov := smoothstep(0.65*d, 0.1*d, math.Abs(ly-railY))
+			railCov := art.Smoothstep(0.65*d, 0.1*d, math.Abs(ly-railY))
 			if railCov > 0.01 {
-				setBlendPixel(fgImg, px, py, 162, 176, 202, 0.55*railCov*fade)
+				art.SetBlendPixel(fgImg, px, py, 162, 176, 202, 0.55*railCov*fade)
 			}
 		}
 	}
@@ -540,8 +481,8 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 		drawTrackLantern(fgImg, postX, railY, s, d)
 	}
 
-	out.mountains = freezeImage(mtnImg)
-	out.foreground = freezeImage(fgImg)
+	out.mountains = art.FreezeImage(mtnImg)
+	out.foreground = art.FreezeImage(fgImg)
 	return out
 }
 
@@ -571,7 +512,7 @@ func drawPineTree(img *image.NRGBA, cx, baseY, height, widthRatio, scale, densit
 			lx := (float64(px) + 0.5) / scale
 			dx := math.Abs(lx - cx)
 			if ly >= baseY-trunkH && ly <= baseY && dx <= trunkW*0.5 {
-				setBlendPixel(img, px, py, 20, 24, 34, 0.94)
+				art.SetBlendPixel(img, px, py, 20, 24, 34, 0.94)
 			}
 			for t := 0; t < tiers; t++ {
 				frac := float64(t) / float64(tiers)
@@ -582,12 +523,12 @@ func drawPineTree(img *image.NRGBA, cx, baseY, height, widthRatio, scale, densit
 				}
 				u := min(1, max(0, (ly-tierTop)/(tierBot-tierTop)))
 				halfW := maxHalf * (0.42 + 0.58*frac) * (0.18 + 0.82*u)
-				cov := smoothstep(halfW+0.5, halfW-0.5, dx)
+				cov := art.Smoothstep(halfW+0.5, halfW-0.5, dx)
 				if cov > 0.01 {
-					setBlendPixel(img, px, py, col[0], col[1], col[2], cov*0.95)
+					art.SetBlendPixel(img, px, py, col[0], col[1], col[2], cov*0.95)
 					if snow && u < 0.30 && dx < halfW*0.86 {
 						snowCov := (1 - u/0.30) * cov
-						setBlendPixel(img, px, py, 206, 222, 242, snowCov*0.74)
+						art.SetBlendPixel(img, px, py, 206, 222, 242, snowCov*0.74)
 					}
 				}
 			}
@@ -609,10 +550,10 @@ func drawPineTree(img *image.NRGBA, cx, baseY, height, widthRatio, scale, densit
 					dist := math.Hypot(pxL-lx, pyL-ly)
 					if dist <= 2.6*density {
 						g := math.Exp(-3.0 * math.Pow(dist/(2.6*density), 2))
-						setBlendPixel(img, px, py, 255, 224, 138, g*0.52)
+						art.SetBlendPixel(img, px, py, 255, 224, 138, g*0.52)
 					}
 					if dist <= 0.85*density {
-						setBlendPixel(img, px, py, 255, 242, 196, smoothstep(0.85*density, 0.2*density, dist)*0.95)
+						art.SetBlendPixel(img, px, py, 255, 242, 196, art.Smoothstep(0.85*density, 0.2*density, dist)*0.95)
 					}
 				}
 			}
@@ -641,7 +582,7 @@ func drawMountainCabin(img *image.NRGBA, cx, baseY, cabW, wallH, roofH, scale, d
 
 			// Stone chimney
 			if lx >= chimX-1.0*density && lx <= chimX+1.0*density && ly >= chimTop && ly <= wallTop {
-				setBlendPixel(img, px, py, 56, 60, 74, 0.96)
+				art.SetBlendPixel(img, px, py, 56, 60, 74, 0.96)
 			}
 
 			// Timber walls
@@ -650,23 +591,23 @@ func drawMountainCabin(img *image.NRGBA, cx, baseY, cabW, wallH, roofH, scale, d
 				if math.Mod(ly, 1.8*density) < 0.45*density {
 					r, g, b = 46.0, 34.0, 32.0
 				}
-				setBlendPixel(img, px, py, r, g, b, 0.97)
+				art.SetBlendPixel(img, px, py, r, g, b, 0.97)
 			}
 
 			// Steep pitched gable roof + thick winter snow cap
 			if ly >= roofTop-1.2*density && ly <= wallTop+0.8*density {
 				u := min(1, max(0, (ly-roofTop)/(wallTop-roofTop)))
 				rHalf := (halfW + roofOverhang) * u
-				cov := smoothstep(rHalf+0.4, rHalf-0.4, dx)
+				cov := art.Smoothstep(rHalf+0.4, rHalf-0.4, dx)
 				if cov > 0.01 {
-					setBlendPixel(img, px, py, 48, 36, 38, cov*0.97)
+					art.SetBlendPixel(img, px, py, 48, 36, 38, cov*0.97)
 					// Thick snow blanket on roof
 					if ly <= roofTop+(wallTop-roofTop)*0.72 || dx > rHalf-2.2*density {
 						snowHalf := rHalf + 0.4*density
 						if dx <= snowHalf && ly <= roofTop+(wallTop-roofTop)*u*0.95+1.4*density {
 							slopeDist := math.Abs(dx - rHalf)
 							if slopeDist < 2.2*density || ly < roofTop+2.0*density {
-								setBlendPixel(img, px, py, 220, 232, 248, cov*0.94)
+								art.SetBlendPixel(img, px, py, 220, 232, 248, cov*0.94)
 							}
 						}
 					}
@@ -691,12 +632,12 @@ func drawMountainCabin(img *image.NRGBA, cx, baseY, cabW, wallH, roofH, scale, d
 				lx := (float64(px) + 0.5) / scale
 				dist := math.Hypot(lx-wx, ly-wy)
 				if dist <= 3.5*density {
-					setBlendPixel(img, px, py, 255, 210, 110, 0.36*math.Exp(-2.4*math.Pow(dist/(3.5*density), 2)))
+					art.SetBlendPixel(img, px, py, 255, 210, 110, 0.36*math.Exp(-2.4*math.Pow(dist/(3.5*density), 2)))
 				}
 				if lx >= wx0 && lx <= wx1 && ly >= winY0 && ly <= winY1 {
-					setBlendPixel(img, px, py, 255, 190, 70, 0.98)
+					art.SetBlendPixel(img, px, py, 255, 190, 70, 0.98)
 					if lx >= wx0+0.4*density && lx <= wx1-0.4*density && ly >= winY0+0.4*density && ly <= winY1-0.4*density {
-						setBlendPixel(img, px, py, 255, 242, 184, 0.98)
+						art.SetBlendPixel(img, px, py, 255, 242, 184, 0.98)
 					}
 				}
 			}
@@ -720,16 +661,16 @@ func drawTrackLantern(img *image.NRGBA, postX, railY, scale, density float64) {
 			lx := (float64(px) + 0.5) / scale
 			dx := lx - postX
 			if ly >= lampY && ly <= railY+1.2*density && math.Abs(dx) <= 0.45*density {
-				setBlendPixel(img, px, py, 24, 30, 44, 0.92)
+				art.SetBlendPixel(img, px, py, 24, 30, 44, 0.92)
 			}
 			dist := math.Hypot(dx, ly-lampY)
 			if dist <= glowR {
-				glow := math.Exp(-3.2*math.Pow(dist/glowR, 2)) * smoothstep(glowR, glowR*0.3, dist)
-				setBlendPixel(img, px, py, 255, 218, 128, glow*0.42)
+				glow := math.Exp(-3.2*math.Pow(dist/glowR, 2)) * art.Smoothstep(glowR, glowR*0.3, dist)
+				art.SetBlendPixel(img, px, py, 255, 218, 128, glow*0.42)
 			}
 			if dist <= 1.1*density {
-				core := smoothstep(1.1*density, 0.2*density, dist)
-				setBlendPixel(img, px, py, 255, 236, 176, core*0.95)
+				core := art.Smoothstep(1.1*density, 0.2*density, dist)
+				art.SetBlendPixel(img, px, py, 255, 236, 176, core*0.95)
 			}
 		}
 	}
@@ -819,15 +760,15 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 		iy1 := min(ph-1, int(math.Ceil(y1*sd))+1)
 		for py := iy0; py <= iy1; py++ {
 			ly := (float64(py) + 0.5) / sd
-			cy := smoothstep(y0-0.25, y0+0.25, ly) * smoothstep(y1+0.25, y1-0.25, ly)
+			cy := art.Smoothstep(y0-0.25, y0+0.25, ly) * art.Smoothstep(y1+0.25, y1-0.25, ly)
 			if cy <= 0.005 {
 				continue
 			}
 			for px := ix0; px <= ix1; px++ {
 				lx := (float64(px) + 0.5) / sd
-				cx := smoothstep(x0-0.25, x0+0.25, lx) * smoothstep(x1+0.25, x1-0.25, lx)
+				cx := art.Smoothstep(x0-0.25, x0+0.25, lx) * art.Smoothstep(x1+0.25, x1-0.25, lx)
 				if cx > 0.005 {
-					setBlendPixel(dst, px, py, r, g, b, a*cx*cy)
+					art.SetBlendPixel(dst, px, py, r, g, b, a*cx*cy)
 				}
 			}
 		}
@@ -843,9 +784,9 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 			for px := ix0; px <= ix1; px++ {
 				lx := (float64(px) + 0.5) / sd
 				dist := math.Hypot(lx-cx, ly-cy)
-				cov := smoothstep(rad+0.3, rad-0.3, dist)
+				cov := art.Smoothstep(rad+0.3, rad-0.3, dist)
 				if cov > 0.005 {
-					setBlendPixel(dst, px, py, r, g, b, a*cov)
+					art.SetBlendPixel(dst, px, py, r, g, b, a*cov)
 				}
 			}
 		}
@@ -869,8 +810,8 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 			halfH := 1.1 + 7.2*u
 			vDist := math.Abs(ly-centerY) / halfH
 			if vDist < 1 {
-				beam := (1 - u*0.85) * math.Exp(-2.0*vDist*vDist) * smoothstep(1, 0.35, vDist)
-				setBlendPixel(baseRight, px, py, 255, 232, 162, 0.52*beam)
+				beam := (1 - u*0.85) * math.Exp(-2.0*vDist*vDist) * art.Smoothstep(1, 0.35, vDist)
+				art.SetBlendPixel(baseRight, px, py, 255, 232, 162, 0.52*beam)
 			}
 		}
 	}
@@ -936,7 +877,7 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 					lx := (float64(px) + 0.5) / sd
 					dNorm := math.Hypot((lx-cx)/4.2, (ly-cy)/3.8)
 					if dNorm < 1 {
-						setBlendPixel(baseRight, px, py, 255, 216, 128, 0.30*wInt*math.Exp(-2.8*dNorm*dNorm))
+						art.SetBlendPixel(baseRight, px, py, 255, 216, 128, 0.30*wInt*math.Exp(-2.8*dNorm*dNorm))
 					}
 				}
 			}
@@ -998,12 +939,12 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 		halfW := 1.1 + 0.75*u*u
 		for px := max(0, int(math.Floor((chimneyLogicalX-2.3)*sd))); px <= min(pw-1, int(math.Ceil((chimneyLogicalX+2.3)*sd))); px++ {
 			lx := (float64(px) + 0.5) / sd
-			cov := smoothstep(halfW+0.3, halfW-0.3, math.Abs(lx-chimneyLogicalX))
+			cov := art.Smoothstep(halfW+0.3, halfW-0.3, math.Abs(lx-chimneyLogicalX))
 			if cov > 0.01 {
 				if ly < 5.2 {
-					setBlendPixel(baseRight, px, py, 236, 196, 116, cov*0.92)
+					art.SetBlendPixel(baseRight, px, py, 236, 196, 116, cov*0.92)
 				} else {
-					setBlendPixel(baseRight, px, py, 32, 38, 52, cov*0.98)
+					art.SetBlendPixel(baseRight, px, py, 32, 38, 52, cov*0.98)
 				}
 			}
 		}
@@ -1082,7 +1023,7 @@ func buildNewYearTrainSprites(scale, density float32, year int, greeting string,
 		fillCircle(lView, totalLogicalW-(128.5+bodyShift)-hubDX, 20.5+hubDY, 0.5, 160, 172, 194, 0.85)
 	}
 
-	atlasImg := freezeImage(atlas)
+	atlasImg := art.FreezeImage(atlas)
 	return newYearTrainSprites{
 		scale:            scale,
 		density:          density,
@@ -1156,10 +1097,10 @@ var trainFireworkSlots = [2]trainFireworkSlot{
 	{launchAt: 6.2, fracRight: 0.66, fracLeft: 0.34, heightOff: 86, primary: sparkCoral, secondary: sparkGold, seed: 0x7202},
 }
 
-func (e *newYearEffect) drawTrainFireworks(
-	list *ui.DisplayList,
-	detail *newYearEdgeDetail,
-	frame Frame,
+// Tie the two launches to the locomotive crossing the bridge.
+func (e *newYearEffect) trainFireworksAt(
+	emit *woxview.ParticleEmitter,
+	frame decoration.Frame,
 	t float64,
 	burstLights *burstLightList,
 ) {
@@ -1193,21 +1134,22 @@ func (e *newYearEffect) drawTrainFireworks(
 
 		if localT < ascentDur {
 			p := localT / ascentDur
-			drawFireworkRocket(e, list, targetX, height, targetY, p, frame.Density, sparkGold, e.quietMix)
-			fade := smoothstep(0, 0.14, p) * smoothstep(1, 0.76, p)
-			e.recordReflection(list, detail, frame, targetX, 36*frame.Density, 0.16, sparkGold, 0.26*fade*e.quietMix, true)
+			sparks.Rocket(emit, targetX, height, targetY, p, frame.Density, sparkGold, e.quietMix)
+			fade := art.Smoothstep(0, 0.14, p) * art.Smoothstep(1, 0.76, p)
+			e.recordReflection(emit, frame, targetX, 36*frame.Density, 0.16, sparkGold, 0.26*fade*e.quietMix, true)
 		} else {
 			burstAge := localT - ascentDur
 			p := burstAge / burstDur
-			drawFireworkBurst(e, list, targetX, targetY, p, frame.Density, 27*frame.Density, 20, sl.primary, sl.secondary, sl.seed^uint64(cycleIdx), e.quietMix)
-			strength := 0.90 * smoothstep(0, 0.08, p) * (1 - smoothstep(0.30, 0.96, p)) * e.quietMix
+			sparks.Burst(emit, targetX, targetY, p, frame.Density, 27*frame.Density, 20, sl.primary, sl.secondary, sl.seed^uint64(cycleIdx), e.quietMix, fireworks.Ring)
+			strength := 0.90 * art.Smoothstep(0, 0.08, p) * (1 - art.Smoothstep(0.30, 0.96, p)) * e.quietMix
 			burstLights.add(targetX, targetY, sl.primary, strength)
-			e.recordReflection(list, detail, frame, targetX, 92*frame.Density, p, sl.primary, strength, true)
+			e.recordReflection(emit, frame, targetX, 92*frame.Density, p, sl.primary, strength, true)
 		}
 	}
 }
 
-func (e *newYearEffect) drawEnvironmentFireworkGlow(list *ui.DisplayList, frame Frame, lights []activeBurstLight, points []ui.Point, radiusScale, strengthScale float64) {
+// Illuminate scenery anchors with the strongest nearby burst.
+func (e *newYearEffect) drawEnvironmentFireworkGlow(emit *woxview.ParticleEmitter, frame decoration.Frame, lights []activeBurstLight, points []ui.Point, radiusScale, strengthScale float64) {
 	if len(lights) == 0 || len(points) == 0 || e.scenery.height <= 0 {
 		return
 	}
@@ -1241,12 +1183,13 @@ func (e *newYearEffect) drawEnvironmentFireworkGlow(list *ui.DisplayList, frame 
 			}
 		}
 		if bestBoost > 0.04 {
-			e.drawSprite(list, bestKind, wx, wy, 24*frame.Density, min(0.70, bestBoost*strengthScale))
+			emit.Emit(int(bestKind), wx, wy, 24*frame.Density, min(0.70, bestBoost*strengthScale))
 		}
 	}
 }
 
-func (e *newYearEffect) drawCabinSmoke(list *ui.DisplayList, frame Frame, t float64) {
+// Offset the puff cycle for each cabin.
+func (e *newYearEffect) drawCabinSmoke(emit *woxview.ParticleEmitter, frame decoration.Frame, t float64) {
 	if e.scenery.height <= 0 || e.scenery.cabinCount == 0 {
 		return
 	}
@@ -1262,19 +1205,27 @@ func (e *newYearEffect) drawCabinSmoke(list *ui.DisplayList, frame Frame, t floa
 			px := baseX + float32(p*7.5+math.Sin(p*4.0+float64(i))*1.8)*frame.Density
 			py := baseY - float32(2.0+p*16.0)*frame.Density
 			pr := float32(1.3+p*2.2) * frame.Density
-			pa := smoothstep(0, 0.16, p) * (1 - smoothstep(0.35, 1.0, p)) * 0.30 * e.quietMix
-			e.drawSprite(list, sparkSteam, px, py, pr, pa)
+			pa := art.Smoothstep(0, 0.16, p) * (1 - art.Smoothstep(0.35, 1.0, p)) * 0.30 * e.quietMix
+			emit.Emit(int(sparkSteam), px, py, pr, pa)
 		}
 	}
 }
 
-func (e *newYearEffect) drawTrainAndSteam(list *ui.DisplayList, detail *newYearEdgeDetail, frame Frame, t float64, lights []activeBurstLight) {
+// Both signs use the same wheel phase and track clipping as the carriage.
+type trainPose struct {
+	car                 woxview.SpritePose
+	year, greeting      woxview.LabelPose
+	center, span, railY float32
+}
+
+// Train motion remains continuous while the wheels advance in discrete cells.
+func (e *newYearEffect) trainAt(frame decoration.Frame, t float64) (out trainPose) {
 	if e.train.atlas == nil || e.train.tileW <= 0 || e.train.tileH <= 0 {
 		return
 	}
 	width, height := frame.Size.Width, frame.Size.Height
 	chimneyOffsetX := float32(e.train.chimneyLogicalX) * frame.Density
-	active, goingRight, _, cyclePos, trainX, _, trackLeft, trackRight := trainState(t, width, frame.Density, frame.CornerRadius, e.train.width, chimneyOffsetX)
+	active, goingRight, _, _, trainX, _, trackLeft, trackRight := trainState(t, width, frame.Density, frame.CornerRadius, e.train.width, chimneyOffsetX)
 	if !active {
 		return
 	}
@@ -1292,69 +1243,13 @@ func (e *newYearEffect) drawTrainAndSteam(list *ui.DisplayList, detail *newYearE
 		railY := height - float32(trainRailOffset)*frame.Density
 		dstY := railY - (e.train.height - 2.0*frame.Density)
 
-		// Warm window glow softly illuminating the bridge deck & rail beneath the train.
-		visCenter := (visLeft + visRight) * 0.5
-		e.drawSprite(list, sparkBloomGold, visCenter, railY+1.5*frame.Density, min(42*frame.Density, (visRight-visLeft)*0.45), 0.30*e.quietMix)
-
-		srcY := float32(frameIdx * e.train.tileH)
-		srcH := float32(e.train.tileH)
-		if trainX >= trackLeft && trainX+e.train.width <= trackRight {
-			list.DrawImageRegion(e.train.atlas,
-				ui.Rect{X: float32(col * e.train.tileW), Y: srcY, Width: float32(e.train.tileW), Height: srcH},
-				ui.Rect{X: trainX, Y: dstY, Width: e.train.width, Height: e.train.height})
-		} else {
-			// Compute source sub-rect in float64 and clamp so float32 ULP rounding never
-			// pushes srcX + srcW past the column boundary and drops the draw.
-			tileW := float64(e.train.tileW)
-			colStart := float64(col * e.train.tileW)
-			colEnd := float32((col + 1) * e.train.tileW)
-			sx := colStart + min(tileW, max(0, float64(visLeft-trainX)/float64(e.train.width)*tileW))
-			sw := min(colStart+tileW-sx, max(0, float64(visRight-visLeft)/float64(e.train.width)*tileW))
-			srcX := float32(sx)
-			srcW := float32(sw)
-			for srcX+srcW > colEnd && srcW > 0 {
-				srcW = math.Nextafter32(srcW, 0)
-			}
-			if srcW > 0 {
-				list.DrawImageRegion(e.train.atlas,
-					ui.Rect{X: srcX, Y: srcY, Width: srcW, Height: srcH},
-					ui.Rect{X: visLeft, Y: dstY, Width: visRight - visLeft, Height: e.train.height})
-			}
+		out.center, out.span, out.railY = (visLeft+visRight)*0.5, visRight-visLeft, railY
+		out.car = woxview.SpritePose{Frame: frameIdx*2 + col, Bounds: ui.Rect{X: trainX, Y: dstY, Width: e.train.width, Height: e.train.height}}
+		if visLeft > trainX || visRight < trainX+e.train.width {
+			out.car.Clip = ui.Rect{X: visLeft, Y: dstY, Width: out.span, Height: e.train.height}
 		}
-
-		// Firework rim glow grazing the train roof when a burst blooms nearby.
-		if len(lights) > 0 {
-			illumRadius := 165 * frame.Density
-			illumRSq := float64(illumRadius * illumRadius)
-			roofY := railY - 12*frame.Density
-			for _, b := range lights {
-				dx := float64(visCenter - b.x)
-				dy := float64(roofY - b.y)
-				dSq := dx*dx + dy*dy
-				if dSq < illumRSq {
-					dist := math.Sqrt(dSq)
-					boost := math.Pow(1-dist/float64(illumRadius), 1.5) * b.strength
-					bloomKind := sparkBloomGold
-					if b.kind == sparkCoral {
-						bloomKind = sparkBloomCoral
-					} else if b.kind == sparkWarmWhite {
-						bloomKind = sparkBloomWarm
-					}
-					e.drawSprite(list, bloomKind, visCenter, dstY+5*frame.Density, 28*frame.Density, min(0.50, boost*0.45))
-				}
-			}
-		}
-
-		// Subtle warm champagne-gold top-edge reflection beneath the lit carriages & locomotive.
-		halfSpan := min(56*frame.Density, (visRight-visLeft)*0.55)
-		edgeFade := float64(min(1, (visRight-visLeft)/(36*frame.Density)))
-		e.recordReflection(list, detail, frame, visCenter, halfSpan, 0.25, sparkGold, 0.26*edgeFade*e.quietMix, false)
-
 		// Clipped year and localized New Year greeting on the two rear marquee cars (upright in both directions).
-		drawCarText := func(text string, style ui.TextStyle, textW, textH float32, carLeftLogical, carWLogical float64) {
-			if text == "" {
-				return
-			}
+		carText := func(textW, textH float32, carLeftLogical, carWLogical float64) woxview.LabelPose {
 			var signLeft, signRight float32
 			signW := float32(carWLogical) * frame.Density
 			if goingRight {
@@ -1369,20 +1264,102 @@ func (e *newYearEffect) drawTrainAndSteam(list *ui.DisplayList, detail *newYearE
 			if clipR > clipL {
 				signTopY := dstY + 6.4*frame.Density
 				signH := 11.0 * frame.Density
-				list.PushClipRect(ui.Rect{X: clipL, Y: signTopY, Width: clipR - clipL, Height: signH})
+				clip := ui.Rect{X: clipL, Y: signTopY, Width: clipR - clipL, Height: signH}
 				tx := (signLeft + signRight - textW) * 0.5
 				ty := signTopY + (signH-textH)*0.5
-				list.DrawText(text,
-					ui.Rect{X: tx, Y: ty, Width: textW + 4*frame.Density, Height: textH + 2*frame.Density},
-					style,
-					ui.Color{R: 255, G: 236, B: 168, A: clampByte(255 * (0.55 + 0.45*e.quietMix))})
-				list.PopClipRect()
+				return woxview.LabelPose{Clip: clip, Bounds: ui.Rect{X: tx, Y: ty, Width: textW + 4*frame.Density, Height: textH + 2*frame.Density},
+					Color: ui.Color{R: 255, G: 236, B: 168, A: art.ClampByte(255 * (0.55 + 0.45*e.quietMix))}}
 			}
+			return woxview.LabelPose{}
 		}
-		drawCarText(e.train.yearStr, e.train.yearTextStyle, e.train.yearTextW, e.train.yearTextH, 1.0, e.train.yearCarLogicalW)
-		drawCarText(e.train.greeting, e.train.greetTextStyle, e.train.greetTextW, e.train.greetTextH, e.train.greetCarLogicalX, e.train.greetCarLogicalW)
+		out.year = carText(e.train.yearTextW, e.train.yearTextH, 1.0, e.train.yearCarLogicalW)
+		out.greeting = carText(e.train.greetTextW, e.train.greetTextH, e.train.greetCarLogicalX, e.train.greetCarLogicalW)
 	}
 
+	return out
+}
+
+// The launcher only needs the train's visible span, independent of the sky clock.
+func (e *newYearEffect) trainReflection(frame decoration.Frame) {
+	p := e.trainAt(frame, frame.Elapsed.Seconds())
+	halfSpan := min(56*frame.Density, p.span*0.55)
+	edgeFade := float64(min(1, p.span/(36*frame.Density)))
+	e.recordReflection(nil, frame, p.center, halfSpan, 0.25, sparkGold, 0.26*edgeFade*e.quietMix, false)
+}
+
+// Sample linked parts once per clock tick, regardless of the node traversal order.
+func (e *newYearEffect) trainNode(frame decoration.Frame) *woxview.Node {
+	var last time.Duration
+	var valid bool
+	var currentMix float64
+	var current trainPose
+	pose := func(at time.Duration) *trainPose {
+		if frame.ReducedMotion {
+			at = 5500 * time.Millisecond
+		}
+		if !valid || last != at || currentMix != e.quietMix {
+			current = e.trainAt(frame, at.Seconds())
+			last, valid, currentMix = at, true, e.quietMix
+		}
+		return &current
+	}
+	return &woxview.Node{Type: woxview.NodeStack, Key: "train", Children: []*woxview.Node{
+		fireworks.Field(e.sprites, func(at time.Duration, field *woxview.ParticleEmitter) {
+			p := pose(at)
+			field.Emit(int(sparkBloomGold), p.center, p.railY+1.5*frame.Density, min(42*frame.Density, p.span*0.45), 0.30*e.quietMix)
+		}),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.train.atlas), Columns: 2, Rows: trainAnimFrames}, func(at time.Duration) woxview.SpritePose { return pose(at).car }),
+		fireworks.Field(e.sprites, func(at time.Duration, emit *woxview.ParticleEmitter) {
+			p := pose(at)
+			if p.span == 0 {
+				return
+			}
+			lights := e.lights.items[:e.lights.count]
+			railY, visCenter, dstY := p.railY, p.center, p.car.Bounds.Y
+			// Firework rim glow grazing the train roof when a burst blooms nearby.
+			if len(lights) > 0 {
+				illumRadius := 165 * frame.Density
+				illumRSq := float64(illumRadius * illumRadius)
+				roofY := railY - 12*frame.Density
+				for _, b := range lights {
+					dx := float64(visCenter - b.x)
+					dy := float64(roofY - b.y)
+					dSq := dx*dx + dy*dy
+					if dSq < illumRSq {
+						dist := math.Sqrt(dSq)
+						boost := math.Pow(1-dist/float64(illumRadius), 1.5) * b.strength
+						bloomKind := sparkBloomGold
+						if b.kind == sparkCoral {
+							bloomKind = sparkBloomCoral
+						} else if b.kind == sparkWarmWhite {
+							bloomKind = sparkBloomWarm
+						}
+						emit.Emit(int(bloomKind), visCenter, dstY+5*frame.Density, 28*frame.Density, min(0.50, boost*0.45))
+					}
+				}
+			}
+
+		}),
+		woxview.SampledLabel(e.train.yearStr, e.train.yearTextStyle, func(at time.Duration) woxview.LabelPose { return pose(at).year }),
+		woxview.SampledLabel(e.train.greeting, e.train.greetTextStyle, func(at time.Duration) woxview.LabelPose { return pose(at).greeting }),
+		fireworks.Field(e.sprites, func(at time.Duration, emit *woxview.ParticleEmitter) {
+			if frame.ReducedMotion {
+				at = 5500 * time.Millisecond
+			}
+			e.steam(emit, frame, at.Seconds())
+		}),
+	}}
+}
+
+// Emit steam at the chimney's position at the puff's birth.
+func (e *newYearEffect) steam(emit *woxview.ParticleEmitter, frame decoration.Frame, t float64) {
+	height := frame.Size.Height
+	chimneyOffsetX := float32(e.train.chimneyLogicalX) * frame.Density
+	active, goingRight, _, cyclePos, _, _, trackLeft, trackRight := trainState(t, frame.Size.Width, frame.Density, frame.CornerRadius, e.train.width, chimneyOffsetX)
+	if !active {
+		return
+	}
+	startX := trackLeft - e.train.width + 12*frame.Density
 	// Rising, expanding steam puffs emitted directly from the smokestack tip.
 	const puffPeriod = 2.1
 	const puffCount = 8
@@ -1420,14 +1397,14 @@ func (e *newYearEffect) drawTrainAndSteam(list *ui.DisplayList, detail *newYearE
 			continue
 		}
 		pr := float32(1.8+4.4*p) * frame.Density
-		pa := smoothstep(0, 0.08, p) * (1 - smoothstep(0.28, 1.0, p)) * 0.78 * e.quietMix
-		e.drawSprite(list, sparkSteam, px, py, pr, pa)
+		pa := art.Smoothstep(0, 0.08, p) * (1 - art.Smoothstep(0.28, 1.0, p)) * 0.78 * e.quietMix
+		emit.Emit(int(sparkSteam), px, py, pr, pa)
 	}
 }
 
 // drawBridgeLakeShimmer adds subtle water glints inside the open bridge arches that
 // respond gently to nearby fireworks and the passing lit train overhead.
-func (e *newYearEffect) drawBridgeLakeShimmer(list *ui.DisplayList, frame Frame, t float64, lights []activeBurstLight) {
+func (e *newYearEffect) drawBridgeLakeShimmer(emit *woxview.ParticleEmitter, frame decoration.Frame, t float64, lights []activeBurstLight) {
 	if !e.scenery.validBridge {
 		return
 	}
@@ -1443,7 +1420,7 @@ func (e *newYearEffect) drawBridgeLakeShimmer(list *ui.DisplayList, frame Frame,
 
 	for i := 0; i < 6; i++ {
 		bayIdx := i % archCount
-		offset := (newYearHash(int64(i), 0x621) - 0.5) * bayW * 0.55
+		offset := (art.Noise(int64(i), 0x621) - 0.5) * bayW * 0.55
 		x := float32(bridgeL + (float64(bayIdx)+0.5)*bayW + offset)
 		glint := 0.5 + 0.5*math.Sin(2*math.Pi*(t*0.55+float64(i)*0.27))
 		alpha := (0.18 + 0.20*glint) * e.quietMix
@@ -1475,7 +1452,7 @@ func (e *newYearEffect) drawBridgeLakeShimmer(list *ui.DisplayList, frame Frame,
 			}
 		}
 		r := float32(1.2+0.6*glint) * frame.Density
-		e.drawSprite(list, kind, x, y, r, alpha)
+		emit.Emit(int(kind), x, y, r, alpha)
 	}
 }
 
@@ -1514,13 +1491,13 @@ func buildNewYearFishSprites(scale, density float32) newYearFishSprites {
 					if halfH > 0.12 {
 						dist := math.Abs(ly) / halfH
 						if dist <= 1.25 {
-							cov := smoothstep(1.25, 0.72, dist)
+							cov := art.Smoothstep(1.25, 0.72, dist)
 							// Moonlit silver-blue back + bright silvery belly glint.
-							belly := smoothstep(-0.3, 0.7, ly/halfH)
+							belly := art.Smoothstep(-0.3, 0.7, ly/halfH)
 							r := 118.0 + 88.0*belly
 							g := 176.0 + 58.0*belly
 							b := 224.0 + 28.0*belly
-							col = blendOver(col, r, g, b, cov*0.96)
+							col = art.BlendOver(col, r, g, b, cov*0.96)
 						}
 					}
 				}
@@ -1532,15 +1509,15 @@ func buildNewYearFishSprites(scale, density float32) newYearFishSprites {
 					notch := 0.35 * tailU
 					ay := math.Abs(ly)
 					if ay <= tailHalf && ay >= notch {
-						cov := smoothstep(tailHalf+0.25, tailHalf-0.2, ay) * smoothstep(notch-0.15, notch+0.2, ay)
-						col = blendOver(col, 138, 192, 232, cov*0.85)
+						cov := art.Smoothstep(tailHalf+0.25, tailHalf-0.2, ay) * art.Smoothstep(notch-0.15, notch+0.2, ay)
+						col = art.BlendOver(col, 138, 192, 232, cov*0.85)
 					}
 				}
 
 				// Tiny dark eye dot near the nose.
 				eyeDist := math.Hypot(lx-1.85, ly+0.15)
 				if eyeDist <= 0.42 {
-					col = blendOver(col, 24, 34, 52, smoothstep(0.42, 0.15, eyeDist)*0.92)
+					col = art.BlendOver(col, 24, 34, 52, art.Smoothstep(0.42, 0.15, eyeDist)*0.92)
 				}
 
 				if col.A > 0 {
@@ -1551,7 +1528,7 @@ func buildNewYearFishSprites(scale, density float32) newYearFishSprites {
 		}
 	}
 
-	atlas := freezeImage(pixels)
+	atlas := art.FreezeImage(pixels)
 	return newYearFishSprites{
 		scale:   scale,
 		density: density,
@@ -1560,7 +1537,16 @@ func buildNewYearFishSprites(scale, density float32) newYearFishSprites {
 	}
 }
 
-func (e *newYearEffect) drawLeapingLakeFish(list *ui.DisplayList, frame Frame, t float64) {
+// Splash particles and the fish sample the same jump parabola.
+func (e *newYearEffect) fishNode(frame decoration.Frame) *woxview.Node {
+	return &woxview.Node{Type: woxview.NodeStack, Key: "fish", Children: []*woxview.Node{
+		fireworks.Field(e.sprites, func(at time.Duration, emit *woxview.ParticleEmitter) { e.fishAt(emit, frame, at.Seconds()) }),
+		woxview.SampledSprite(woxview.SpriteProps{Source: woxview.MemoryImage(e.fish.atlas), Columns: 3, Rows: 2}, func(at time.Duration) woxview.SpritePose { return e.fishAt(nil, frame, at.Seconds()) }),
+	}}
+}
+
+// Alternate the crossing direction and bridge arch on successive leaps.
+func (e *newYearEffect) fishAt(emit *woxview.ParticleEmitter, frame decoration.Frame, t float64) (fish woxview.SpritePose) {
 	if e.fish.atlas == nil || frame.Density <= 0 || !e.scenery.validBridge {
 		return
 	}
@@ -1596,7 +1582,7 @@ func (e *newYearEffect) drawLeapingLakeFish(list *ui.DisplayList, frame Frame, t
 	}
 
 	// Exit splash when the fish breaks through the lake surface.
-	if cyclePos < 0.42 {
+	if emit != nil && cyclePos < 0.42 {
 		sp := cyclePos / 0.42
 		for i, m := range [...]struct{ spread, rise float64 }{{-3.2, 2.6}, {0.4, 3.6}, {3.4, 2.4}} {
 			sx := float32(startX + m.spread*sp*d)
@@ -1605,7 +1591,7 @@ func (e *newYearEffect) drawLeapingLakeFish(list *ui.DisplayList, frame Frame, t
 			if i == 1 {
 				kind = sparkSteam
 			}
-			e.drawSprite(list, kind, sx, sy, float32(0.9+0.15*float64(i))*frame.Density, (1-sp)*0.62*e.quietMix)
+			emit.Emit(int(kind), sx, sy, float32(0.9+0.15*float64(i))*frame.Density, (1-sp)*0.62*e.quietMix)
 		}
 	}
 
@@ -1621,22 +1607,22 @@ func (e *newYearEffect) drawLeapingLakeFish(list *ui.DisplayList, frame Frame, t
 			} else if u >= 0.34 {
 				pose = 1
 			}
-			tile := float32(e.fish.tilePx)
 			drawSize := float32(fishSpriteSize) * frame.Density
-			list.DrawImageRegion(e.fish.atlas,
-				ui.Rect{X: float32(pose) * tile, Y: float32(row) * tile, Width: tile, Height: tile},
-				ui.Rect{X: fx - drawSize*0.5, Y: fy - drawSize*0.5, Width: drawSize, Height: drawSize})
+			fish = woxview.SpritePose{Frame: pose + 3*row, Bounds: ui.Rect{X: fx - drawSize*0.5, Y: fy - drawSize*0.5, Width: drawSize, Height: drawSize}}
 		}
 		return
 	}
-
+	if emit == nil {
+		return
+	}
 	// Re-entry water splash when the fish dives back into the lake.
 	sp := (cyclePos - fishJumpDur) / fishSplashDur
 	for i, m := range [...]struct{ spread, rise float64 }{{-5.5, 3.0}, {-2.2, 4.6}, {2.2, 4.8}, {5.5, 3.2}} {
 		sx := float32(endX + m.spread*sp*d)
 		sy := float32(waterY - 4*m.rise*sp*(1-sp)*d)
 		r := float32(1.0+0.1*float64(i%3)) * frame.Density
-		e.drawSprite(list, sparkWarmWhite, sx, sy, r, (1-sp)*0.72*e.quietMix)
+		emit.Emit(int(sparkWarmWhite), sx, sy, r, (1-sp)*0.72*e.quietMix)
 	}
-	e.drawSprite(list, sparkSteam, float32(endX), float32(waterY), float32(1.5+1.8*sp)*frame.Density, (1-sp)*0.42*e.quietMix)
+	emit.Emit(int(sparkSteam), float32(endX), float32(waterY), float32(1.5+1.8*sp)*frame.Density, (1-sp)*0.42*e.quietMix)
+	return
 }
