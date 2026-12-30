@@ -83,6 +83,10 @@ func TestPluginToolRejectsInvalidRegistrationAndDuplicateName(t *testing.T) {
 		t.Fatalf("remote ref = %#v", remoteRef)
 	}
 
+	if _, err := compilePluginToolSchema(map[string]any{"$ref": "#/$defs/missing"}, true); err == nil || err.Code != PluginToolErrorInvalidRegistration {
+		t.Fatalf("unresolved local reference at registration: %v", err)
+	}
+
 	first := manager.RegisterPluginTool(t.Context(), target, RegisterPluginToolOption{
 		Tool:    PluginToolDescriptor{Name: "ping", Description: "Ping", InputSchema: emptyObject, OutputSchema: emptyObject},
 		Handler: handler,
@@ -476,6 +480,40 @@ func TestPluginToolCancelledBeforeDispatch(t *testing.T) {
 	if called || result.Error == nil || result.Error.Code != PluginToolErrorCancelled {
 		t.Fatalf("cancelled handler ran=%v result=%+v", called, result)
 	}
+}
+
+func TestPluginToolSchemaConcurrentFirstUse(t *testing.T) {
+	definition := map[string]any{"type": "string"}
+	raw := map[string]any{
+		"$defs": map[string]any{"text": definition},
+		"properties": map[string]any{
+			"value":   map[string]any{"$ref": "#/$defs/text"},
+			"blocked": map[string]any{"enum": []any{}},
+		},
+	}
+	schema, err := compilePluginToolSchema(raw, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	definition["type"] = "number"
+	listed := schema.catalogCopy()
+	if listed["type"] != "object" || listed["additionalProperties"] != false {
+		t.Fatalf("missing input defaults: %v", listed)
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if err := schema.validate(map[string]any{"value": "ok"}, PluginToolErrorInvalidArguments); err != nil {
+				t.Errorf("valid input rejected: %v", err)
+			}
+			for _, input := range []map[string]any{{"value": 1}, {"blocked": "x"}, {"unknown": true}} {
+				if err := schema.validate(input, PluginToolErrorInvalidArguments); err == nil || err.Code != PluginToolErrorInvalidArguments {
+					t.Errorf("validation for %v returned %v", input, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func TestPluginToolCatalogOwnsSchemasAndUsesOwnerTranslation(t *testing.T) {

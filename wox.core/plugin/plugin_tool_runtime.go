@@ -18,8 +18,8 @@ import (
 type pluginToolRegistration struct {
 	descriptor   PluginToolDescriptor
 	handler      PluginToolHandler
-	inputSchema  *compiledPluginToolSchema
-	outputSchema *compiledPluginToolSchema
+	inputSchema  *pluginToolSchema
+	outputSchema *pluginToolSchema
 }
 
 type pluginToolCallFrame struct {
@@ -214,11 +214,9 @@ func registerPluginTool(ctx context.Context, owner *Instance, option RegisterPlu
 
 	registration := &pluginToolRegistration{
 		descriptor: PluginToolDescriptor{
-			Name:         option.Tool.Name,
-			Description:  option.Tool.Description,
-			InputSchema:  inputSchema.raw,
-			OutputSchema: outputSchema.raw,
-			Annotations:  option.Tool.Annotations,
+			Name:        option.Tool.Name,
+			Description: option.Tool.Description,
+			Annotations: option.Tool.Annotations,
 		},
 		handler:      option.Handler,
 		inputSchema:  inputSchema,
@@ -261,10 +259,9 @@ func (m *Manager) ListPluginTools(ctx context.Context, caller *Instance, option 
 			if !instance.isManifestTool(registration.descriptor.Name) && !instance.pluginToolsCallable() {
 				continue
 			}
-			// Catalog consumers own their maps; mutations must not change the registered contract.
 			descriptor := registration.descriptor
-			descriptor.InputSchema, _ = copyJSONObject(descriptor.InputSchema)
-			descriptor.OutputSchema, _ = copyJSONObject(descriptor.OutputSchema)
+			descriptor.InputSchema = registration.inputSchema.catalogCopy()
+			descriptor.OutputSchema = registration.outputSchema.catalogCopy()
 			descriptor.Description = instance.Metadata.translate(ctx, common.I18nString(descriptor.Description))
 			items = append(items, PluginToolListItem{
 				PluginId:   instance.Metadata.Id,
@@ -319,7 +316,7 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 		if declared == nil {
 			return pluginToolResultFromError(newPluginToolError(PluginToolErrorNotFound, "tool not found: "+name))
 		}
-		if schemaErr := validateAgainstSchema(declared.inputSchema.resolved, arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
+		if schemaErr := declared.inputSchema.validate(arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
 			return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(schemaErr))
 		}
 		done, err := m.lifecycle.useProcess(callCtx, target)
@@ -334,7 +331,7 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 	}
 	defer finish()
 
-	if schemaErr := validateAgainstSchema(registration.inputSchema.resolved, arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
+	if schemaErr := registration.inputSchema.validate(arguments, PluginToolErrorInvalidArguments); schemaErr != nil {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(schemaErr))
 	}
 
@@ -350,7 +347,7 @@ func (m *Manager) InvokePluginTool(ctx context.Context, caller *Instance, option
 	if outputErr != nil {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(newPluginToolError(PluginToolErrorInvalidOutput, outputErr.Error())))
 	}
-	if schemaErr := validateAgainstSchema(registration.outputSchema.resolved, output, PluginToolErrorInvalidOutput); schemaErr != nil {
+	if schemaErr := registration.outputSchema.validate(output, PluginToolErrorInvalidOutput); schemaErr != nil {
 		return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, pluginToolResultFromError(schemaErr))
 	}
 	return m.finishPluginToolInvoke(ctx, caller, pluginID, name, startedAt, InvokePluginToolResult{Output: output})

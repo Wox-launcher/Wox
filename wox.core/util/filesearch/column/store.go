@@ -111,49 +111,80 @@ func (s *Store) EstimatedCounts(ctx context.Context) (files, entries int64, err 
 	return
 }
 
-// countVisibleEntries resolves each parent directory once per revision. Looking
-// up every file and all its ancestors through the sorted ID column made whole-
-// volume status requests exceed their deadline before the cache could populate.
+// countVisibleEntries caches reachability by directory ordinal. A map of every
+// parent ID used several MiB during background reconciliation on large volumes.
 func countVisibleEntries(ctx context.Context, view View) (files, entries int64, err error) {
 	const visiting, reachable, unreachable = byte(1), byte(2), byte(3)
-	parents := map[uint64]byte{view.Base.IDs[0]: reachable}
-	var local [32]uint64
-	directoryReachable := func(id uint64) (bool, error) {
-		chain := local[:0]
+	base := view.Base
+	states := make([]byte, len(base.DirectoryRows), len(base.DirectoryRows)+len(view.Delta))
+	// New parents and files replaced by directories have no base ordinal.
+	// Give them temporary slots so every ancestor shares the same cycle check.
+	extra := make(map[uint64]int)
+	ordinal := func(row uint32, id uint64) int {
+		if row != NoRow && len(base.RowDirectory) != 0 && base.RowDirectory[row] != NoRow {
+			return int(base.RowDirectory[row])
+		}
+		if dir, ok := extra[id]; ok {
+			return dir
+		}
+		dir := len(states)
+		extra[id] = dir
+		states = append(states, 0)
+		return dir
+	}
+	var chain []int
+	directoryReachable := func(row uint32, id uint64) (bool, error) {
+		chain = chain[:0]
 		valid := false
 		for {
-			if state := parents[id]; state != 0 {
-				valid = state == reachable
+			if id == base.IDs[0] {
+				valid = true
+				break
+			}
+			// Only journal edges use IDs. Base edges already point at a row.
+			if row == NoRow {
+				row, _ = base.Row(id)
+			}
+			dir := ordinal(row, id)
+			if states[dir] != 0 {
+				valid = states[dir] == reachable
 				break
 			}
 			if err := ctx.Err(); err != nil {
 				return false, err
 			}
-			parents[id] = visiting
-			chain = append(chain, id)
-			record, exists := view.Lookup(id)
-			if !exists || record.Flags&Directory == 0 {
+			states[dir] = visiting
+			chain = append(chain, dir)
+			if change, ok := view.Delta[id]; ok {
+				if change.Deleted || change.Flags&Directory == 0 {
+					break
+				}
+				row, id = NoRow, change.ParentID
+				continue
+			}
+			if row == NoRow || base.Flags[row]&Directory == 0 || base.Parents[row] == NoRow {
 				break
 			}
-			id = record.ParentID
+			row = base.Parents[row]
+			id = base.IDs[row]
 		}
 		state := unreachable
 		if valid {
 			state = reachable
 		}
-		for _, id := range chain {
-			parents[id] = state
+		for _, dir := range chain {
+			states[dir] = state
 		}
 		return valid, nil
 	}
-	count := func(flags byte, parentID uint64, root bool) error {
+	count := func(flags byte, parent uint32, parentID uint64, root bool) error {
 		if flags&Structural != 0 {
 			return nil
 		}
 		valid := root
 		if !root {
 			var err error
-			valid, err = directoryReachable(parentID)
+			valid, err = directoryReachable(parent, parentID)
 			if err != nil {
 				return err
 			}
@@ -166,22 +197,22 @@ func countVisibleEntries(ctx context.Context, view View) (files, entries int64, 
 		}
 		return nil
 	}
-	for row, id := range view.Base.IDs {
+	for row, id := range base.IDs {
 		if row%4096 == 0 && ctx.Err() != nil {
 			return 0, 0, ctx.Err()
 		}
 		if _, changed := view.Delta[id]; changed {
 			continue
 		}
-		parent := view.Base.Parents[row]
+		parent := base.Parents[row]
 		if row != 0 && parent == NoRow {
 			continue
 		}
 		parentID := id
 		if row != 0 {
-			parentID = view.Base.IDs[parent]
+			parentID = base.IDs[parent]
 		}
-		if err := count(view.Base.Flags[row], parentID, row == 0); err != nil {
+		if err := count(base.Flags[row], parent, parentID, row == 0); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -190,7 +221,7 @@ func countVisibleEntries(ctx context.Context, view View) (files, entries int64, 
 			return 0, 0, err
 		}
 		if !change.Deleted {
-			if err := count(change.Flags, change.ParentID, change.ID == view.Base.IDs[0]); err != nil {
+			if err := count(change.Flags, NoRow, change.ParentID, change.ID == base.IDs[0]); err != nil {
 				return 0, 0, err
 			}
 		}

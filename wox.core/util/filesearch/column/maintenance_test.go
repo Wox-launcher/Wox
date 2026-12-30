@@ -7,6 +7,44 @@ import (
 	"time"
 )
 
+// BenchmarkCountVisibleEntries models a full status reconciliation after journal changes.
+func BenchmarkCountVisibleEntries(b *testing.B) {
+	const directories = 200000
+	const rows = 1 + directories*10
+	base := &Snapshot{
+		IDs:           make([]uint64, rows),
+		Parents:       make([]uint32, rows),
+		Flags:         make([]byte, rows),
+		IDRows:        make([]uint32, rows),
+		NameIDs:       make([]uint32, rows),
+		NameOffsets:   []uint32{0, 0},
+		DirectoryRows: make([]uint32, directories+1),
+		RowDirectory:  make([]uint32, rows),
+	}
+	for row := range rows {
+		base.IDs[row] = uint64(row + 1)
+		base.IDRows[row] = uint32(row)
+		base.RowDirectory[row] = NoRow
+		if row <= directories {
+			base.DirectoryRows[row] = uint32(row)
+			base.RowDirectory[row] = uint32(row)
+			base.Flags[row] = Directory
+		} else {
+			base.Parents[row] = uint32((row-1)%directories + 1)
+		}
+	}
+	base.Parents[0] = NoRow
+	base.Flags[0] |= Structural
+	view := View{Base: base, Delta: map[uint64]Change{2: {Record: Record{ID: 2}, Deleted: true}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		files, entries, err := countVisibleEntries(b.Context(), view)
+		if err != nil || files != (directories-1)*9 || entries != (directories-1)*10 {
+			b.Fatalf("counts = %d/%d: %v", files, entries, err)
+		}
+	}
+}
+
 // TestCountsSurviveReopenAndParentDeletion checks the revision-zero cache case
 // and descendant visibility before and after compaction.
 func TestCountsSurviveReopenAndParentDeletion(t *testing.T) {
@@ -85,6 +123,22 @@ func TestEstimatedCountsIncrementAndReconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(2, 4)
+
+	// Moving a base directory under a new, orphaned parent hides its children
+	// until the journal attaches that parent to the root.
+	if err := store.Apply([]Change{
+		{Record: Record{ID: 20, ParentID: 999, Name: "new", Flags: Directory}},
+		{Record: Record{ID: 11, ParentID: 20, Name: "two", Flags: Directory}},
+	}, "orphan subtree"); err != nil {
+		t.Fatal(err)
+	}
+	store.estimateAt = time.Now().Add(-countReconcileInterval)
+	check(1, 2)
+	if err := store.Apply([]Change{{Record: Record{ID: 20, ParentID: 5, Name: "new", Flags: Directory}}}, "reparent"); err != nil {
+		t.Fatal(err)
+	}
+	store.estimateAt = time.Now().Add(-countReconcileInterval)
+	check(2, 5)
 }
 
 // TestCountsIgnoreMetadataChanges keeps frequent file writes from triggering a full index recount.

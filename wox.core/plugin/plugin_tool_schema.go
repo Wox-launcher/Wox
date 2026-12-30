@@ -4,16 +4,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
-type compiledPluginToolSchema struct {
-	raw      map[string]any
-	resolved *jsonschema.Resolved
+// Most registered tools are only listed. Keep their checked JSON and retain
+// a validator only after a caller actually uses the tool.
+type pluginToolSchema struct {
+	document []byte
+	resolve  func() (*jsonschema.Resolved, error)
 }
 
-func compilePluginToolSchema(raw map[string]any, rejectAdditionalProperties bool) (*compiledPluginToolSchema, *PluginToolError) {
+// Resolve at registration so invalid contracts still fail before publication.
+func compilePluginToolSchema(raw map[string]any, rejectAdditionalProperties bool) (*pluginToolSchema, *PluginToolError) {
 	copied, err := copyJSONObject(raw)
 	if err != nil {
 		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, err.Error())
@@ -30,47 +34,54 @@ func compilePluginToolSchema(raw map[string]any, rejectAdditionalProperties bool
 		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, fmt.Sprintf("schema exceeds %d bytes", pluginToolMaxSchemaBytes))
 	}
 
-	var schema jsonschema.Schema
-	if err := json.Unmarshal(data, &schema); err != nil {
-		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, fmt.Sprintf("invalid JSON Schema: %s", err.Error()))
-	}
-	if schema.Type != "" && schema.Type != "object" {
-		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, "schema type must be object")
-	}
-	schema.Type = "object"
-	if rejectAdditionalProperties && schema.AdditionalProperties == nil {
-		schema.AdditionalProperties = jsonschemaFalse()
+	// Rebuild from the original JSON. The catalog representation can omit
+	// meaningful empty arrays such as an enum that admits no values.
+	parse := func() (*jsonschema.Schema, error) {
+		var schema jsonschema.Schema
+		if err := json.Unmarshal(data, &schema); err != nil {
+			return nil, fmt.Errorf("invalid JSON Schema: %w", err)
+		}
+		if schema.Type != "" && schema.Type != "object" {
+			return nil, fmt.Errorf("schema type must be object")
+		}
+		schema.Type = "object"
+		if rejectAdditionalProperties && schema.AdditionalProperties == nil {
+			schema.AdditionalProperties = jsonschemaFalse()
+		}
+		return &schema, nil
 	}
 
-	resolved, err := schema.Resolve(nil)
-	if err != nil {
-		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, fmt.Sprintf("schema is not supported: %s", err.Error()))
-	}
-
-	normalized, err := schemaToObject(&schema)
+	schema, err := parse()
 	if err != nil {
 		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, err.Error())
 	}
-	return &compiledPluginToolSchema{raw: normalized, resolved: resolved}, nil
+	if _, err := schema.Resolve(nil); err != nil {
+		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, fmt.Sprintf("schema is not supported: %s", err.Error()))
+	}
+
+	document, err := json.Marshal(schema)
+	if err != nil {
+		return nil, newPluginToolError(PluginToolErrorInvalidRegistration, fmt.Sprintf("schema cannot be copied: %s", err))
+	}
+	resolve := sync.OnceValues(func() (*jsonschema.Resolved, error) {
+		compiled, err := parse()
+		if err != nil {
+			return nil, err
+		}
+		return compiled.Resolve(nil)
+	})
+	return &pluginToolSchema{document: document, resolve: resolve}, nil
 }
 
 func jsonschemaFalse() *jsonschema.Schema {
 	return &jsonschema.Schema{Not: &jsonschema.Schema{}}
 }
 
-func schemaToObject(schema *jsonschema.Schema) (map[string]any, error) {
-	data, err := json.Marshal(schema)
-	if err != nil {
-		return nil, fmt.Errorf("schema cannot be copied: %w", err)
-	}
+// Each listing owns its copy, independent of other callers and the validator.
+func (s *pluginToolSchema) catalogCopy() map[string]any {
 	var copied map[string]any
-	if err := json.Unmarshal(data, &copied); err != nil {
-		return nil, fmt.Errorf("schema cannot be copied: %w", err)
-	}
-	if copied == nil {
-		copied = map[string]any{}
-	}
-	return copied, nil
+	_ = json.Unmarshal(s.document, &copied)
+	return copied
 }
 
 func validatePluginToolSchemaDocument(raw map[string]any) error {
@@ -139,9 +150,11 @@ func normalizeJSONObject(raw map[string]any) (map[string]any, error) {
 	return copied, nil
 }
 
-func validateAgainstSchema(resolved *jsonschema.Resolved, value map[string]any, invalidCode string) *PluginToolError {
-	if resolved == nil {
-		return newPluginToolError(invalidCode, "schema is not compiled")
+// Concurrent calls share the same immutable validator.
+func (s *pluginToolSchema) validate(value map[string]any, invalidCode string) *PluginToolError {
+	resolved, err := s.resolve()
+	if err != nil {
+		return newPluginToolError(invalidCode, err.Error())
 	}
 	if err := resolved.Validate(value); err != nil {
 		return newPluginToolError(invalidCode, err.Error())
