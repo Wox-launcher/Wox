@@ -649,6 +649,47 @@ func TestInstantExpressions(t *testing.T) {
 	}
 }
 
+// TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
+func TestTemporalQueriesUseLocalZoneAliases(t *testing.T) {
+	c, env := fixture()
+	var err error
+	env.Local, err = time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.Now = time.Date(2026, 9, 8, 4, 30, 0, 0, time.UTC)
+	for _, tc := range []struct{ input, raw string }{
+		{"time in local", "2026-09-07T21:30:00-07:00"},
+		{"date in here", "2026-09-07"},
+		{"2026-09-08 09:00 HERE to UTC", "2026-09-08T16:00:00Z"},
+		{"2026-09-08 09:00 UTC to local", "2026-09-08T02:00:00-07:00"},
+		{"time difference between here and UTC", "7 h"},
+		{"time in local 30 minutes from now", "2026-09-07T22:00:00-07:00"},
+		{"time in UTC", "2026-09-08T04:30:00Z"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+	t.Run("TimeInZone local time", func(t *testing.T) {
+		instant := env.Now.In(env.Local)
+		got, err := c.TimeInZone(instant, "local time")
+		if err != nil || !got.Equal(instant) || got.Location() != env.Local {
+			t.Fatalf("got %v, want %v in %v: %v", got, instant, env.Local, err)
+		}
+	})
+}
+
 func TestTimespanLaptimeAndSpeed(t *testing.T) {
 	c, env := fixture()
 	for _, tc := range []struct{ input, formatted string }{
