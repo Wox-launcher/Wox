@@ -9,6 +9,36 @@ import (
 	"wox/ui/runtime/internal/graphics"
 )
 
+// A raster sized for fractional DPI may land one pixel narrower as it
+// scrolls. Preserve exact stripes at 1:1 and interpolate the fractional edge.
+func TestWindowsDisplaySizedImageSampling(t *testing.T) {
+	_, draw := windowsTransformTarget(t, 80, 40)
+	src := image.NewRGBA(image.Rect(0, 0, 64, 32))
+	for i := 0; i < len(src.Pix); i += 4 {
+		src.Pix[i], src.Pix[i+3] = byte(i/4%2)*255, 255
+	}
+	img, err := NewImage(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scale := range []float32{1, 1.25, 2.5, 1.5, 1} {
+		for _, width := range []float32{64, 63} {
+			d := &DisplayList{RasterScale: scale}
+			d.DrawImage(img, Rect{X: 2.1 / scale, Width: width / scale, Height: 32 / scale})
+			frame := draw(d, scale)
+			for x := 0; x < int(width); x++ {
+				want := int((float32(x) + 0.5) * (64 - width) / width * 255)
+				if x%2 == 1 {
+					want = 255 - want
+				}
+				if got := int(frame.RGBAAt(2+x, 12).R); got < want-2 || got > want+2 {
+					t.Fatalf("scale %g, width %g, pixel %d: red = %d, want %d", scale, width, x, got, want)
+				}
+			}
+		}
+	}
+}
+
 // TestWindowsSceneImageCache keeps several large atlases and the former medium-size gap warm.
 func TestWindowsSceneImageCache(t *testing.T) {
 	r, err := newWindowsOffscreenRenderer(64, 64)

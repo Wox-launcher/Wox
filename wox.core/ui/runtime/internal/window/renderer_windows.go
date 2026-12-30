@@ -623,9 +623,10 @@ type windowsFrameQueue struct {
 	signal               windows.Handle
 	outstanding          int
 	overlay, singlePlane bool
+	lastPresent          time.Time
 }
 
-// Never throttle ordinary paints on the UI thread. Only a frame with no
+// Never wait on the UI thread. Only a frame with no
 // older signals outstanding can use the next signal to reveal a larger HWND.
 func (q *windowsFrameQueue) drain() {
 	for q.outstanding > 0 {
@@ -634,6 +635,17 @@ func (q *windowsFrameQueue) drain() {
 		}
 		q.outstanding--
 	}
+}
+
+// WARP can accept dozens of presents before blocking on a texture update.
+// Leave room for one frame behind the current one. An ambiguous or lost
+// completion signal must never prevent a repaint or device recovery.
+func (q *windowsFrameQueue) paintBacklogged() bool {
+	if q == nil || !q.singlePlane || q.outstanding < 2 {
+		return false
+	}
+	q.drain()
+	return q.outstanding >= 2 && time.Since(q.lastPresent) < 50*time.Millisecond
 }
 
 // The renderer can be destroyed while the worker waits. Give it a separate
@@ -660,6 +672,7 @@ func (r *nativeRenderer) endFrame(allowDefer bool) error {
 	r.lastPresentCost = time.Since(start)
 	if q := r.frameQueue; q != nil {
 		q.outstanding++
+		q.lastPresent = start.Add(r.lastPresentCost)
 		if result != 0 {
 			q.singlePlane = false
 		}

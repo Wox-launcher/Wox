@@ -1646,7 +1646,8 @@ extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image
   D2D1_RECT_F destination = {x, y, x + width, y + height};
   // Snap only axis-aligned edges, in physical target coordinates. Rounding local
   // geometry before an affine map makes equivalent snapshot/rebased draws differ.
-  if (rotation_radians == 0.0f && transform._12 == 0.0f && transform._21 == 0.0f) {
+  const bool axis_aligned = rotation_radians == 0.0f && transform._12 == 0.0f && transform._21 == 0.0f;
+  if (axis_aligned) {
     const auto snap = [](float value, float scale, float offset) {
       if (scale == 0.0f) return value;
       const float result = (std::round(value * scale + offset) - offset) / scale;
@@ -1691,6 +1692,16 @@ extern "C" int32_t wox_renderer_draw_image(WoxRenderer *renderer, uint64_t image
     interpolation = pixel_width * 2 <= source_width || pixel_height * 2 <= source_height
                         ? D2D1_INTERPOLATION_MODE_MULTI_SAMPLE_LINEAR
                         : D2D1_INTERPOLATION_MODE_LINEAR;
+  } else if (renderer->uses_warp && axis_aligned && source_width == image_width && source_height == image_height) {
+    // Display-sized rasters can differ by one physical pixel after snapping
+    // both edges at fractional DPI. Cubic filtering dozens of these per frame
+    // can saturate WARP. Keep it for actual resizes, small details and atlases.
+    const float pixel_width = std::round(std::abs((destination.right - destination.left) * transform._11));
+    const float pixel_height = std::round(std::abs((destination.bottom - destination.top) * transform._22));
+    if (std::abs(pixel_width - source_width) <= (image_width >= 32 ? 1 : 0) &&
+        std::abs(pixel_height - source_height) <= (image_height >= 32 ? 1 : 0)) {
+      interpolation = D2D1_INTERPOLATION_MODE_LINEAR;
+    }
   }
   renderer->d2d_context->DrawBitmap(bitmap, &destination, 1.0f, interpolation, &source);
   if (clip_geometry != nullptr) {

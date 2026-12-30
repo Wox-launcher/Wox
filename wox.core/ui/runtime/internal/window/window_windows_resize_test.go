@@ -6,11 +6,50 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 	"unsafe"
 
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
 )
+
+// Simulate an already running vsync waiter so the test never needs a desktop.
+func TestWindowsBackloggedPaint(t *testing.T) {
+	event, err := windows.CreateEvent(nil, 0, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(event)
+	q := &windowsFrameQueue{signal: event, outstanding: 2, singlePlane: true, lastPresent: time.Now()}
+	w := &platformWindow{
+		hwnd: 1, focus: focusRuntime{visible: true}, animationVsyncRunning: true,
+		renderer: &nativeRenderer{frameQueue: q}, damageHistory: bufferDamageHistory{valid: true},
+	}
+	if !w.deferBackloggedPaint() || !w.animationFramePending || w.damageHistory.valid {
+		t.Fatal("backlog must schedule a full repaint")
+	}
+	if err := windows.SetEvent(event); err != nil {
+		t.Fatal(err)
+	}
+	w.expansionWaiting = true
+	if w.deferBackloggedPaint() || q.outstanding != 2 {
+		t.Fatal("paint consumed the expansion worker's signal")
+	}
+	w.expansionWaiting = false
+	if w.deferBackloggedPaint() || q.outstanding != 1 {
+		t.Fatal("a completed frame should make room for the next paint")
+	}
+	q.outstanding = 2
+	q.lastPresent = time.Now().Add(-time.Second)
+	if w.deferBackloggedPaint() {
+		t.Fatal("stale signals must not starve the window")
+	}
+	q.lastPresent = time.Now()
+	q.singlePlane = false
+	if w.deferBackloggedPaint() {
+		t.Fatal("the main signal cannot pace multiple planes")
+	}
+}
 
 // Model the initial DXGI signal and two quick presents with an auto-reset
 // event. A delayed signal for the first frame cannot release the second.

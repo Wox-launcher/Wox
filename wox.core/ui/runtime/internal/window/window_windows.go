@@ -1750,7 +1750,7 @@ func windowProcedure(hwnd win.HWND, message uint32, wParam, lParam uintptr) uint
 		// Keep the prepared frame intact until DWM consumes it. Painting
 		// the old client can clear the lower rows or stall behind Present.
 		// Completion or cancellation invalidates the full client again.
-		if hasUpdate && window.pendingExpansion == nil {
+		if hasUpdate && window.pendingExpansion == nil && !window.deferBackloggedPaint() {
 			window.drawFrame(hwnd, updateRect)
 		}
 		win.EndPaint(hwnd, &paint)
@@ -3296,6 +3296,21 @@ func (w *platformWindow) resizeClientSurface(width, height int) bool {
 		win.PostMessage(w.hwnd, windowForceCloseMessage, 0, 0)
 		return false
 	}
+	return true
+}
+
+// Coalesce ordinary WM_PAINTs before building a frame. Show and resize
+// submissions bypass this path and the expansion worker owns its signal.
+func (w *platformWindow) deferBackloggedPaint() bool {
+	if w.renderer == nil || w.expansionWaiting || w.options.PassThroughTransparent || !w.renderer.frameQueue.paintBacklogged() {
+		return false
+	}
+	if w.requestAnimationFrame() != nil {
+		return false
+	}
+	// BeginPaint consumed this update. Even if a partial invalidation beats
+	// the scheduled full repaint, both buffers must recover the missed area.
+	w.damageHistory.reset()
 	return true
 }
 

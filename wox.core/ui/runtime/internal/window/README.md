@@ -106,6 +106,14 @@ expansion. A return to the original height
 can skip `WM_SIZE`, so the next paint also checks the swap chain dimensions.
 Upward growth, width changes and interactive sizing stay synchronous.
 
+On a waitable WARP chain, an ordinary `WM_PAINT` can arrive while two
+single-plane presents are still outstanding. Poll the signal without
+waiting. If both are pending, request the existing DWM animation wake and
+reset damage history so a partial update cannot lose the consumed paint.
+Allow a submission after 50 ms even if a signal went missing. A prepared
+show or resize bypasses this check. An expansion worker has exclusive use
+of its signal until it returns.
+
 On macOS, ordinary frames allocate only the background IOSurface pool. A WebView boundary followed only by clip commands does not allocate an overlay. When floating content disappears, the background submission records the last overlay sequence it supersedes. AppKit clears the old layer in the same transaction as the accepted background. Earlier queued overlays cannot restore stale content, and a later overlay survives an out-of-order clear.
 
 The render worker trims both pools after 250 ms of inactivity. Old pixel sizes are never reusable spares, even in a two-surface pool. A retired overlay has a target of zero. Queued and compositor-owned surfaces stay protected and follow the existing bounded retries. AppKit blur teardown shares the worker's renderer lock to prevent release during drawing.
@@ -195,6 +203,10 @@ their synchronous presentation path.
 Windows image edges snap only when axis aligned, in physical target coordinates.
 Rotated/skewed geometry stays unsnapped. This preserves equivalent image draws
 when geometry is rebased into a snapshot or moved into a drawing transform.
+For axis-aligned full images at native resolution, WARP uses linear sampling.
+An axis of at least 32 source pixels allows one physical pixel of rounding
+between the raster and the snapped destination. Other ordinary images retain
+high-quality cubic sampling. See the [dense list replay](../../../../performance/2026-12-30-windows-scroll.md).
 
 Windows applies each command's logical matrix before the display scale. Convex
 clip paths remain in target logical coordinates and have no small vertex limit.
