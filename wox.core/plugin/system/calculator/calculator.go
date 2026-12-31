@@ -65,16 +65,17 @@ func call(funcName string, args []value) (value, error) {
 	switch funcName {
 	case "abs":
 		return value{number: new(big.Rat).Abs(args[0].number), rounded: args[0].rounded}, nil
-	case "max":
-		if args[0].number.Cmp(args[1].number) < 0 {
-			return args[1], nil
+	case "min", "max":
+		left, right := args[0], args[1]
+		cmp := left.number.Cmp(right.number)
+		// Prefer an exact operand on ties so argument order cannot change a later power.
+		if cmp == 0 && left.rounded {
+			return right, nil
 		}
-		return args[0], nil
-	case "min":
-		if args[0].number.Cmp(args[1].number) > 0 {
-			return args[1], nil
+		if (funcName == "min" && cmp > 0) || (funcName == "max" && cmp < 0) {
+			return right, nil
 		}
-		return args[0], nil
+		return left, nil
 	}
 
 	rounded := true

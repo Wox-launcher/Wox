@@ -116,6 +116,11 @@ func TestCalculatePower(t *testing.T) {
 		// Only the selected argument decides whether the result is rounded.
 		{expression: "max(3,sqrt(2))^40", expected: "12157665459056928801"},
 		{expression: "min(sqrt(17),5)^2", expected: "17"},
+		// Equal operands must preserve the exact value in either order.
+		{expression: "max(3,sqrt(9))^40", expected: "12157665459056928801"},
+		{expression: "max(sqrt(9),3)^40", expected: "12157665459056928801"},
+		{expression: "min(3,sqrt(9))^40", expected: "12157665459056928801"},
+		{expression: "min(sqrt(9),3)^40", expected: "12157665459056928801"},
 		// Too many digits to expand exactly.
 		{expression: "1.0000001^1000000", expected: "1.1051709126081526"},
 		{expression: "(-1)^99999", expected: "-1"},
