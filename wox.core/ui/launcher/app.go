@@ -1334,6 +1334,11 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	if a.resultDrag.resultFileDragActive {
 		return
 	}
+	// A Wayland popup must go away before its parent unmaps, including
+	// transient launchers that hide here without going through hideWindow.
+	if a.window.PopupParentID() != "" {
+		a.dismissLauncherHoverTooltipsOnUI()
+	}
 	hideOnBlur := a.show.HideOnBlur
 	launcher := a.launcher
 	// A pop-out still uses this session's services after the launcher loses focus.

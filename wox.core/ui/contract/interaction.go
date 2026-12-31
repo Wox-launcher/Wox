@@ -7,7 +7,7 @@ import (
 	"wox/plugin"
 )
 
-// TooltipOptions describes one native tooltip anchored in screen coordinates.
+// TooltipOptions describes one native tooltip in logical screen coordinates or relative to PopupParentID.
 type TooltipOptions struct {
 	Name         string
 	Text         string
@@ -24,6 +24,8 @@ type TooltipOptions struct {
 	// IgnoreOwnerLeave keeps a synthetic hover visible when the OS cursor is
 	// idle on the owner window but never entered the trigger.
 	IgnoreOwnerLeave bool
+	// PopupParentID identifies the local parent for compositor-positioned hints.
+	PopupParentID string
 }
 
 // InteractionServices owns launcher actions that are not part of query execution.

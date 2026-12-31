@@ -63,6 +63,15 @@ const (
 // WindowOptions configures a launcher window using platform-neutral units and behavior.
 // Size is the preferred initial logical client size; FrameInfo reports the actual drawable size.
 type WindowOptions = window.WindowOptions
+type PopupPlacement = window.PopupPlacement
+type PopupSide = window.PopupSide
+
+const (
+	PopupTop    = window.PopupTop
+	PopupBottom = window.PopupBottom
+	PopupLeft   = window.PopupLeft
+	PopupRight  = window.PopupRight
+)
 
 // TitleBarControls describes native caption visibility in logical units.
 // Minimize also shows a disabled zoom button when Maximize is false, as in Settings.

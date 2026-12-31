@@ -3,6 +3,7 @@
 #include "native_linux.h"
 #include "native_font_weight.h"
 #include "native_linux_desktop.h"
+#include "popup_linux_wayland.h"
 
 #include <gtk/gtk.h>
 #include <gio/gio.h>
@@ -302,6 +303,7 @@ struct WoxLinuxWindow {
   bool hide_on_blur;
   bool native_dialog_active;
   bool nonactivating;
+  bool anchored_popup;
   bool per_pixel_alpha;
   bool transparent;
   bool pointer_passthrough;
@@ -2750,6 +2752,10 @@ static void size_top_accessory(WoxLinuxWindow *owner, int inset) {
 }
 
 static void place_window(WoxLinuxWindow *window) {
+  if (window->anchored_popup) {
+    // gtk_window_move would discard the parent-relative GDK positioner.
+    return;
+  }
   GdkDisplay *display = gtk_widget_get_display(window->window);
   GdkMonitor *monitor = NULL;
   if (display != NULL && window->has_preferred_position) {
@@ -4096,8 +4102,21 @@ static gboolean accessibility_id_equal(gconstpointer a, gconstpointer b) {
   return *(const uint64_t *)a == *(const uint64_t *)b;
 }
 
-WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context) {
+// A layer surface already positions independent overlays in desktop coordinates.
+int32_t wox_linux_can_parent_popup(WoxLinuxWindow *window) {
+#ifdef GDK_WINDOWING_WAYLAND
+  return window != NULL && !window->closed && !window->layer_shell_enabled && !window->anchored_popup &&
+         GDK_IS_WAYLAND_DISPLAY(gtk_widget_get_display(window->window));
+#else
+  return 0;
+#endif
+}
+
+WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, WoxLinuxPopup popup, uintptr_t context) {
   if (!is_main_thread() || width <= 0.0f || height <= 0.0f || context == 0) {
+    return NULL;
+  }
+  if (popup.parent != NULL && !gtk_widget_get_mapped(popup.parent->window)) {
     return NULL;
   }
   WoxLinuxWindow *window = calloc(1, sizeof(WoxLinuxWindow));
@@ -4143,7 +4162,8 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
     free(window);
     return NULL;
   }
-  window->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  window->anchored_popup = popup.parent != NULL;
+  window->window = gtk_window_new(window->anchored_popup ? GTK_WINDOW_POPUP : GTK_WINDOW_TOPLEVEL);
   window->single_overlay_surface = wox_linux_desktop_uses_single_overlay_surface(window->window);
   window->overlay = gtk_overlay_new();
   window->gl_area = gtk_gl_area_new();
@@ -4153,7 +4173,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   gtk_window_set_default_size(GTK_WINDOW(window->window), (int)ceilf(width), (int)ceilf(height));
 #ifdef GDK_WINDOWING_WAYLAND
   GdkDisplay *window_display = gtk_widget_get_display(window->window);
-  if (window_display != NULL && GDK_IS_WAYLAND_DISPLAY(window_display)) {
+  if (!window->anchored_popup && window_display != NULL && GDK_IS_WAYLAND_DISPLAY(window_display)) {
     // Force CSD negotiation before disabling it so SSD-preferring compositors do not add a title bar.
     GtkWidget *empty_titlebar = gtk_fixed_new();
     gtk_widget_set_size_request(empty_titlebar, 0, 0);
@@ -4168,7 +4188,10 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   window->aspect_ratio = aspect_ratio;
   apply_window_geometry_hints(window);
   // Application windows must stay visible to the desktop shell instead of using launcher-only utility hints.
-  if (application_window) {
+  if (window->anchored_popup) {
+    gtk_window_set_transient_for(GTK_WINDOW(window->window), GTK_WINDOW(popup.parent->window));
+    gtk_window_set_type_hint(GTK_WINDOW(window->window), GDK_WINDOW_TYPE_HINT_TOOLTIP);
+  } else if (application_window) {
     gtk_window_set_skip_taskbar_hint(GTK_WINDOW(window->window), FALSE);
     gtk_window_set_skip_pager_hint(GTK_WINDOW(window->window), FALSE);
     gtk_window_set_type_hint(GTK_WINDOW(window->window), GDK_WINDOW_TYPE_HINT_NORMAL);
@@ -4189,7 +4212,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   gtk_window_set_icon_name(GTK_WINDOW(window->window), linux_app_id());
   gtk_window_set_accept_focus(GTK_WINDOW(window->window), !window->nonactivating);
   gtk_window_set_focus_on_map(GTK_WINDOW(window->window), !window->nonactivating);
-  gtk_window_set_position(GTK_WINDOW(window->window), GTK_WIN_POS_CENTER);
+  gtk_window_set_position(GTK_WINDOW(window->window), window->anchored_popup ? GTK_WIN_POS_NONE : GTK_WIN_POS_CENTER);
   gtk_widget_set_app_paintable(window->window, TRUE);
   if (window->per_pixel_alpha) {
     enable_linux_per_pixel_alpha(window);
@@ -4197,7 +4220,7 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   GtkTargetEntry file_drop_target = {(gchar *)"text/uri-list", 0, 0};
   gtk_drag_dest_set(window->window, GTK_DEST_DEFAULT_ALL, &file_drop_target, 1, GDK_ACTION_COPY);
 
-  window->layer_shell_enabled = !application_window && enable_layer_shell(GTK_WINDOW(window->window), window->desktop_window);
+  window->layer_shell_enabled = !window->anchored_popup && !application_window && enable_layer_shell(GTK_WINDOW(window->window), window->desktop_window);
   if (window->layer_shell_enabled) {
     apply_layer_shell_stack(window);
     apply_layer_shell_exclusive_zone(window);
@@ -4284,6 +4307,9 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   g_signal_connect(window->im_context, "preedit-changed", G_CALLBACK(on_ime_preedit_changed), window);
 
   gtk_widget_realize(window->window);
+  if (window->anchored_popup) {
+    wox_linux_position_popup(window->window, popup, popup.parent->accessory_inset);
+  }
   gtk_widget_realize(window->gl_area);
   if (window->overlay_gl_area != NULL) {
     gtk_widget_realize(window->overlay_gl_area);

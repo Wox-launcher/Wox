@@ -37,7 +37,7 @@ func nativeHoverTooltipOSCursorOnAnchor(windowFn func() *woxui.Window, anchor wo
 		return false
 	}
 	window := windowFn()
-	if window == nil {
+	if window == nil || window.PopupParentID() != "" {
 		return false
 	}
 	windowBounds, err := window.Bounds()
@@ -184,7 +184,9 @@ func (a *tooltipController) setNativeHoverTooltipWithHotkeys(revision *atomic.Ui
 	}
 
 	revision.Add(1)
-	if !nativeHoverTooltipExplicitDismiss(false, text, anchor) {
+	// Non-grabbing popups leave pointer ownership with the trigger. Its leave
+	// is authoritative even when Wayland exposes no global cursor position.
+	if !nativeHoverTooltipExplicitDismiss(false, text, anchor) && (windowFn == nil || windowFn().PopupParentID() == "") {
 		return
 	}
 	a.hideNativeHoverTooltip(name, job)
@@ -207,6 +209,8 @@ var launcherHoverTooltipNames = []string{
 	"go-ui-refinement-default",
 	"go-ui-titlebar-action",
 	"go-ui-result-tail",
+	offlineIndicatorTooltip,
+	mediaIndicatorTooltip,
 	aboutMenuTooltipName,
 	featureTipTooltipName,
 }
@@ -222,6 +226,8 @@ func (a *App) dismissLauncherHoverTooltipsOnUI() {
 	a.resultList.refinementTooltipRevision.Add(1)
 	a.resultList.refinementDefaultTooltip.Add(1)
 	a.featureTip.tooltipRevision.Add(1)
+	a.offlineIndicator.tooltipRevision.Add(1)
+	a.mediaIndicator.tooltipRevision.Add(1)
 	a.actions.aboutMenuTooltipRevision.Add(1)
 	a.tooltips.dismissOnUI(launcherHoverTooltipNames)
 }
@@ -256,16 +262,23 @@ func (a *tooltipController) showNativeHoverTooltip(revision *atomic.Uint64, revi
 	if window == nil {
 		return
 	}
-	windowBounds, err := window.Bounds()
-	if err != nil {
-		util.GetLogger().Warn(context.Background(), "read bounds for tooltip ("+name+") failed: "+diagnostic.ErrorKind(err))
-		return
+	// Plain Wayland toplevels have no global origin. Keep the trigger local
+	// and let the parent surface determine which display to use.
+	parentID := window.PopupParentID()
+	var windowBounds woxui.Rect
+	if parentID == "" {
+		var err error
+		windowBounds, err = window.Bounds()
+		if err != nil {
+			util.GetLogger().Warn(context.Background(), "read bounds for tooltip ("+name+") failed: "+diagnostic.ErrorKind(err))
+			return
+		}
 	}
-	a.showNativeHoverTooltipAtBounds(revision, revisionID, name, text, hotkeyLabels, anchor, side, windowBounds, ignoreOwnerLeave)
+	a.showNativeHoverTooltipAtBounds(revision, revisionID, name, text, hotkeyLabels, anchor, side, windowBounds, parentID, ignoreOwnerLeave)
 }
 
 // showNativeHoverTooltipAtBounds presents one tooltip without holding the state lock across the synchronous UI boundary.
-func (a *tooltipController) showNativeHoverTooltipAtBounds(revision *atomic.Uint64, revisionID uint64, name, text string, hotkeyLabels []string, anchor woxui.Rect, side string, windowBounds woxui.Rect, ignoreOwnerLeave bool) {
+func (a *tooltipController) showNativeHoverTooltipAtBounds(revision *atomic.Uint64, revisionID uint64, name, text string, hotkeyLabels []string, anchor woxui.Rect, side string, windowBounds woxui.Rect, popupParentID woxui.WindowID, ignoreOwnerLeave bool) {
 	a.tooltipCallMu.Lock()
 	defer a.tooltipCallMu.Unlock()
 	// Admission, the native call and identity publication share the UI turn with
@@ -277,7 +290,8 @@ func (a *tooltipController) showNativeHoverTooltipAtBounds(revision *atomic.Uint
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := a.services.ShowTooltip(ctx, a.sessionID, contract.TooltipOptions{
-			Name: name, Text: text, Side: side, HotkeyLabels: hotkeyLabels,
+			PopupParentID: string(popupParentID),
+			Name:          name, Text: text, Side: side, HotkeyLabels: hotkeyLabels,
 			AnchorX: float64(windowBounds.X + anchor.X), AnchorY: float64(windowBounds.Y + anchor.Y),
 			AnchorWidth: float64(anchor.Width), AnchorHeight: float64(anchor.Height),
 			OwnerX: float64(windowBounds.X), OwnerY: float64(windowBounds.Y),

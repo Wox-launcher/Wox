@@ -27,6 +27,7 @@ const (
 
 // WindowOptions defines the window-level behavior shared by runtime overlays.
 type WindowOptions struct {
+	Popup         *woxui.PopupPlacement
 	ID            string
 	CloseOnEscape bool
 	TakeFocus     bool
@@ -396,6 +397,7 @@ func (instance *runtimeOverlay) dispose() {
 func overlayNativeWindowOptions(options WindowOptions, size woxui.Size) woxui.WindowOptions {
 	return woxui.WindowOptions{
 		Title:            "Wox Overlay",
+		Popup:            options.Popup,
 		Size:             size,
 		Role:             woxui.WindowRoleUtility,
 		Resizable:        options.Resizable,

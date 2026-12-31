@@ -267,6 +267,11 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	if options.Transparent {
 		transparent = 1
 	}
+	popup, err := linuxPopupPlacement(options)
+	if err != nil {
+		window.handle.Delete()
+		return nil, err
+	}
 	window.native = C.wox_linux_window_create(
 		title,
 		C.float(options.Size.Width),
@@ -277,6 +282,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 		resizable,
 		transparent,
 		C.float(options.AspectRatio),
+		popup,
 		C.uintptr_t(window.handle),
 	)
 	if window.native == nil {

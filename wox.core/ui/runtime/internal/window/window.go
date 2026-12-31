@@ -118,6 +118,8 @@ type WindowOptions struct {
 	// Nonactivating keeps tooltips and recording chrome visible without stealing
 	// focus. It is a focus policy only; native window materials still apply.
 	Nonactivating bool
+	// Popup requests a non-grabbing surface relative to a mapped parent.
+	Popup *PopupPlacement
 	// CanFocusWithoutActivation lets a macOS utility window take keyboard focus
 	// while Secure Input prevents app activation. Other platforms ignore it.
 	CanFocusWithoutActivation bool
@@ -184,6 +186,23 @@ func (o *WindowOptions) notifyDisplayChanged() {
 	}
 }
 
+// PopupPlacement uses logical coordinates in the parent's content area.
+type PopupPlacement struct {
+	Parent *Window
+	Anchor Rect
+	Side   PopupSide
+	Gap    float32
+}
+
+type PopupSide string
+
+const (
+	PopupTop    PopupSide = "top"
+	PopupBottom PopupSide = "bottom"
+	PopupLeft   PopupSide = "left"
+	PopupRight  PopupSide = "right"
+)
+
 // TitleBarControls describes native caption visibility in logical units.
 // Minimize also shows a disabled zoom button when Maximize is false, as in Settings.
 // The zero value keeps launcher and overlay windows free of caption controls.
@@ -196,10 +215,11 @@ type TitleBarControls struct {
 
 // Window wraps the native implementation selected for the current platform.
 type Window struct {
-	native     *platformWindow
-	metrics    *frameMetricsRecorder
-	fontFamily atomic.Value // string; last successfully applied SetFontFamily value
-	lifecycle  atomic.Uint32
+	popupParentID WindowID
+	native        *platformWindow
+	metrics       *frameMetricsRecorder
+	fontFamily    atomic.Value // string; last successfully applied SetFontFamily value
+	lifecycle     atomic.Uint32
 	// measureTextFn supplies metrics for isolated bitmaps and windowless tests.
 	measureTextFn func(text string, style TextStyle) (TextMetrics, error)
 	// closeFn overrides native close for tests so failure/rollback can be exercised without a platform window.
@@ -238,6 +258,15 @@ func Open(options WindowOptions) (*Window, error) {
 		}
 	}
 	return window, nil
+}
+
+// PopupParentID identifies a managed owner that uses compositor-positioned popups.
+// An empty ID keeps the backend's normal independent overlay positioning.
+func (w *Window) PopupParentID() WindowID {
+	if w == nil {
+		return ""
+	}
+	return w.popupParentID
 }
 
 // FrameMetrics returns a detached snapshot of timings collected since the last reset.
