@@ -1,11 +1,11 @@
-export const THEME_TYPE_ORDER = ["woxview", "standard", "image"];
+export const THEME_TYPE_ORDER = ["dynamic", "standard", "image"];
 
 export function normalizeThemeType(type) {
   return String(type || "").trim().toLowerCase();
 }
 
-export function isWoxViewTheme(theme) {
-  return Boolean(theme?.WoxViewTheme);
+export function isDynamicTheme(theme) {
+  return Boolean(theme?.DynamicTheme);
 }
 
 export function isImageTheme(theme) {
@@ -13,14 +13,14 @@ export function isImageTheme(theme) {
 }
 
 export function isStandardTheme(theme) {
-  return !isWoxViewTheme(theme) && !isImageTheme(theme);
+  return !isDynamicTheme(theme) && !isImageTheme(theme);
 }
 
-// Image and WoxView are independent capabilities, so mixed themes match either filter.
+// A dynamic theme can also use images and match both filters.
 export function matchesThemeType(theme, type) {
   const normalized = normalizeThemeType(type);
   if (!normalized || normalized === "all") return true;
-  if (normalized === "woxview") return isWoxViewTheme(theme);
+  if (normalized === "dynamic") return isDynamicTheme(theme);
   if (normalized === "image") return isImageTheme(theme);
   if (normalized === "standard") return isStandardTheme(theme);
   return true;
@@ -47,8 +47,8 @@ export function matchesThemeQuery(theme, query, _lang = "en") {
     resolveEnglishText(theme, theme?.Description),
   ];
 
-  if (isWoxViewTheme(theme)) {
-    candidates.push("woxview");
+  if (isDynamicTheme(theme)) {
+    candidates.push("dynamic theme", "动态主题");
   }
   if (isImageTheme(theme)) {
     candidates.push("image", "贴图");

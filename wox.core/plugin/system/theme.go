@@ -164,7 +164,7 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 		return plugin.QueryResult{
 			Title:       manifest.GetName(ctx),
 			SubTitle:    manifest.GetDescription(ctx),
-			Tails:       themeResultTails(manifest.ImageTheme, manifest.WoxViewTheme, false),
+			Tails:       themeResultTails(manifest.ImageTheme, manifest.DynamicTheme, false),
 			IdentityKey: manifest.Id,
 			Icon:        icon,
 			Group:       storeGroup,
@@ -194,7 +194,7 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 }
 
 // Match the Settings badge order and keep memory hints off the description line.
-func themeResultTails(imageTheme, woxViewTheme, system bool) []plugin.QueryResultTail {
+func themeResultTails(imageTheme, dynamicTheme, system bool) []plugin.QueryResultTail {
 	var tails []plugin.QueryResultTail
 	if imageTheme {
 		tails = append(tails, plugin.QueryResultTail{
@@ -203,11 +203,11 @@ func themeResultTails(imageTheme, woxViewTheme, system bool) []plugin.QueryResul
 			Tooltip: "i18n:ui_setting_theme_image_memory",
 		})
 	}
-	if woxViewTheme {
+	if dynamicTheme {
 		tails = append(tails, plugin.QueryResultTail{
 			Type:    plugin.QueryResultTailTypeImage,
-			Image:   icons.Get(icons.ThemeWoxView),
-			Tooltip: "i18n:plugin_theme_woxview_memory_hint",
+			Image:   icons.Get(icons.ThemeDynamic),
+			Tooltip: "i18n:plugin_theme_dynamic_memory_hint",
 		})
 	}
 	if system {
@@ -247,7 +247,7 @@ func installedThemeResult(ctx context.Context, uiManager common.UI, theme common
 	return plugin.QueryResult{
 		Title:       theme.GetName(ctx),
 		SubTitle:    theme.GetDescription(ctx),
-		Tails:       themeResultTails(theme.HasImageAssets(), theme.HasWoxView(), theme.IsSystem),
+		Tails:       themeResultTails(theme.HasImageAssets(), theme.IsDynamic(), theme.IsSystem),
 		Icon:        themeResultIcon(theme, installedThemes),
 		IdentityKey: theme.ThemeId,
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"themeId": theme.ThemeId}},

@@ -635,7 +635,7 @@ func TestThemeSwatchShowsEnabledSeparatorAndIndicator(t *testing.T) {
 }
 
 // A narrow row must keep artwork hints separate from the system and selection markers.
-func TestThemeListWoxViewBadge(t *testing.T) {
+func TestThemeListDynamicBadge(t *testing.T) {
 	const width = woxcomponent.SettingsCatalogListMinWidth
 	for _, mode := range []string{"installed", "store"} {
 		t.Run(mode, func(t *testing.T) {
@@ -643,10 +643,10 @@ func TestThemeListWoxViewBadge(t *testing.T) {
 			chosen := -1
 			props := ThemeSettingsProps{
 				Mode: mode, SystemIcon: &woxui.Image{}, InstalledIcon: &woxui.Image{}, ImageThemeIcon: &woxui.Image{},
-				WoxViewThemeIcon: &woxui.Image{}, WoxViewThemeLabel: "WoxView theme",
+				DynamicThemeIcon: &woxui.Image{}, DynamicThemeLabel: "Dynamic Theme",
 				Items: []ThemeCatalogItem{
 					{ID: "plain", Name: "Plain"},
-					{ID: "mixed", Name: "Evening in the valley with a long name", SourceIndex: 1, ImageTheme: true, WoxViewTheme: true, Selected: true, IsSystem: true, Active: true, IsInstalled: true},
+					{ID: "mixed", Name: "Evening in the valley with a long name", SourceIndex: 1, ImageTheme: true, DynamicTheme: true, Selected: true, IsSystem: true, Active: true, IsInstalled: true},
 				},
 				OnSelect:  func(index int) { chosen = index },
 				OnTooltip: func(_ bool, label string, _ woxui.Rect) { hint = label },
@@ -656,10 +656,10 @@ func TestThemeListWoxViewBadge(t *testing.T) {
 			host.AttachServices(translatedLabelHostServices{})
 			frame := woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 400}, Scale: 1.5, PixelSize: woxui.PixelSize{Width: int(width * 1.5), Height: 600}}
 			host.Frame(&woxui.DisplayList{}, frame)
-			if _, ok := host.BoundsForKey("theme-list-woxview-plain"); ok {
-				t.Fatal("plain theme received a WoxView badge")
+			if _, ok := host.BoundsForKey("theme-list-dynamic-plain"); ok {
+				t.Fatal("plain theme received a dynamic theme badge")
 			}
-			keys := []woxwidget.Key{"theme-list-image-mixed", "theme-list-woxview-mixed"}
+			keys := []woxwidget.Key{"theme-list-image-mixed", "theme-list-dynamic-mixed"}
 			if mode == "installed" {
 				keys = append(keys, "theme-list-system-mixed", "theme-list-active-mixed")
 			}
@@ -671,10 +671,10 @@ func TestThemeListWoxViewBadge(t *testing.T) {
 				}
 				right = b.X + b.Width
 			}
-			b, _ := host.BoundsForKey("theme-list-woxview-mixed")
+			b, _ := host.BoundsForKey("theme-list-dynamic-mixed")
 			host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}})
-			tapThemeEditor(t, host, frame, "theme-list-woxview-mixed")
-			if hint != props.WoxViewThemeLabel || chosen != 1 {
+			tapThemeEditor(t, host, frame, "theme-list-dynamic-mixed")
+			if hint != props.DynamicThemeLabel || chosen != 1 {
 				t.Fatalf("hover = %q, selected row = %d", hint, chosen)
 			}
 		})
@@ -836,8 +836,8 @@ func TestThemeImageIndicatorsAndMetadata(t *testing.T) {
 
 // A theme without a website still gets one warning, even when it uses both kinds of artwork.
 func TestThemeDetailMemoryHint(t *testing.T) {
-	image, view := &woxui.Image{}, &woxui.Image{}
-	props := ThemeSettingsProps{ImageThemeIcon: image, WoxViewThemeIcon: view, MemoryHint: "May use more memory"}
+	image, dynamic := &woxui.Image{}, &woxui.Image{}
+	props := ThemeSettingsProps{ImageThemeIcon: image, DynamicThemeIcon: dynamic, MemoryHint: "May use more memory"}
 	if themeDetailMeta(props, ThemeCatalogItem{}, 400) != nil {
 		t.Fatal("a plain theme should not reserve space for a warning")
 	}
@@ -846,8 +846,8 @@ func TestThemeDetailMemoryHint(t *testing.T) {
 		icons []*woxui.Image
 	}{
 		{ThemeCatalogItem{ImageTheme: true}, []*woxui.Image{image}},
-		{ThemeCatalogItem{WoxViewTheme: true}, []*woxui.Image{view}},
-		{ThemeCatalogItem{ImageTheme: true, WoxViewTheme: true}, []*woxui.Image{image, view}},
+		{ThemeCatalogItem{DynamicTheme: true}, []*woxui.Image{dynamic}},
+		{ThemeCatalogItem{ImageTheme: true, DynamicTheme: true}, []*woxui.Image{image, dynamic}},
 	} {
 		hint, ok := themeDetailMeta(props, tc.item, 400).(woxwidget.Flex)
 		if !ok || len(hint.Children) != len(tc.icons)+1 {
@@ -866,15 +866,15 @@ func TestThemeDetailMemoryHint(t *testing.T) {
 
 // Leave room for both badges and a memory tag when the website competes for space.
 func TestThemeDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
-	item := ThemeCatalogItem{ID: "mixed", Name: "Night Sky", Author: "Artist", Version: "1.0.1", ImageTheme: true, WoxViewTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
+	item := ThemeCatalogItem{ID: "mixed", Name: "Night Sky", Author: "Artist", Version: "1.0.1", ImageTheme: true, DynamicTheme: true, IsInstalled: true, IsUpgradable: true, URL: "https://example.com",
 		Screenshot: &woxui.Image{Width: 400, Height: 240}, OnScreenshot: func() {}}
 	for _, density := range []float32{0.9, 1, 1.1, 1.2} {
 		for _, width := range []float32{280, 600} {
 			props := ThemeSettingsProps{Width: width, Height: 700, Mode: "store", Theme: woxcomponent.ControlTheme{DensityScale: density, Warning: woxui.Color{R: 245, A: 255}},
-				Detail: &item, ImageThemeIcon: &woxui.Image{}, WoxViewThemeIcon: &woxui.Image{}, MemoryHint: "May use more memory",
+				Detail: &item, ImageThemeIcon: &woxui.Image{}, DynamicThemeIcon: &woxui.Image{}, MemoryHint: "May use more memory",
 				OnOpenWebsite: func() {}, WebsiteLabel: "Website", UninstallArmed: item.ID, ConfirmUninstallLabel: "Confirm Uninstall", UpdateLabel: "Update", ApplyLabel: "Apply"}
 			var hovered string
-			props.ImageMemoryLabel, props.WoxViewThemeLabel, props.MemoryTooltip = "Image", "WoxView", "Both use memory"
+			props.ImageMemoryLabel, props.DynamicThemeLabel, props.MemoryTooltip = "Image", "Dynamic Theme", "Both use memory"
 			props.OnTooltip = func(inside bool, text string, _ woxui.Rect) {
 				if inside {
 					hovered = text
@@ -885,7 +885,7 @@ func TestThemeDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
 			for _, scale := range []float32{1, 1.5, 2} {
 				host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: width, Height: 700}, Scale: scale, PixelSize: woxui.PixelSize{Width: int(width * scale), Height: int(700 * scale)}})
 				var right float32
-				for i, key := range []woxwidget.Key{"theme-detail-image", "theme-detail-woxview", "theme-detail-memory"} {
+				for i, key := range []woxwidget.Key{"theme-detail-image", "theme-detail-dynamic", "theme-detail-memory"} {
 					b, ok := host.BoundsForKey(key)
 					if !ok || b.X < right || b.Width <= 0 || b.X+b.Width > width-15.99 {
 						t.Fatalf("invalid %s bounds %+v at width %g", key, b, width)
@@ -893,7 +893,7 @@ func TestThemeDetailKeepsMetadataAndMemoryVisible(t *testing.T) {
 					right = b.X + b.Width
 					hovered = ""
 					host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: b.X + b.Width/2, Y: b.Y + b.Height/2}})
-					if want := []string{props.ImageMemoryLabel, props.WoxViewThemeLabel, props.MemoryTooltip}[i]; hovered != want {
+					if want := []string{props.ImageMemoryLabel, props.DynamicThemeLabel, props.MemoryTooltip}[i]; hovered != want {
 						t.Fatalf("%s hover = %q, want %q", key, hovered, want)
 					}
 				}

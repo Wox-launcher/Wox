@@ -40,7 +40,7 @@ type ThemeCatalogItem struct {
 	IsAuto            bool
 	HasSwatch         bool
 	ImageTheme        bool
-	WoxViewTheme      bool
+	DynamicTheme      bool
 	Active            bool
 	Selected          bool
 	PreviewTheme      woxcomponent.Theme
@@ -106,8 +106,8 @@ type ThemeSettingsProps struct {
 	SystemLabel           string
 	SystemIcon            *woxui.Image
 	ImageThemeIcon        *woxui.Image
-	WoxViewThemeIcon      *woxui.Image
-	WoxViewThemeLabel     string
+	DynamicThemeIcon      *woxui.Image
+	DynamicThemeLabel     string
 	ConfirmUninstallLabel string
 	ImageMemoryLabel      string
 	MemoryHint            string
@@ -366,8 +366,8 @@ func themeListRow(props ThemeSettingsProps, item ThemeCatalogItem, width float32
 	if item.ImageTheme && props.ImageThemeIcon != nil {
 		indicators = append(indicators, catalogStatusHint("theme-list-image-"+item.ID, props.ImageThemeIcon, themeCatalogTooltip(props, props.ImageMemoryLabel)))
 	}
-	if item.WoxViewTheme && props.WoxViewThemeIcon != nil {
-		indicators = append(indicators, catalogStatusHint("theme-list-woxview-"+item.ID, props.WoxViewThemeIcon, themeCatalogTooltip(props, props.WoxViewThemeLabel)))
+	if item.DynamicTheme && props.DynamicThemeIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-list-dynamic-"+item.ID, props.DynamicThemeIcon, themeCatalogTooltip(props, props.DynamicThemeLabel)))
 	}
 	if props.Mode == "installed" {
 		if item.IsSystem && props.SystemIcon != nil {
@@ -491,7 +491,7 @@ func themeDetailMeta(props ThemeSettingsProps, item ThemeCatalogItem, width floa
 	s := props.Theme.Scaled
 	gap := s(woxcomponent.SettingsContentGap)
 	var hint woxwidget.Widget = woxwidget.Container{}
-	showHint := (item.ImageTheme || item.WoxViewTheme) && props.MemoryHint != ""
+	showHint := (item.ImageTheme || item.DynamicTheme) && props.MemoryHint != ""
 	if showHint {
 		var parts []woxwidget.Widget
 		if item.ImageTheme && props.ImageThemeIcon != nil {
@@ -500,10 +500,10 @@ func themeDetailMeta(props ThemeSettingsProps, item ThemeCatalogItem, width floa
 				Child: woxwidget.Image{Source: props.ImageThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
 			})
 		}
-		if item.WoxViewTheme && props.WoxViewThemeIcon != nil {
+		if item.DynamicTheme && props.DynamicThemeIcon != nil {
 			parts = append(parts, woxwidget.Gesture{
-				ID: "theme-detail-woxview", OnHoverAt: themeCatalogTooltip(props, props.WoxViewThemeLabel),
-				Child: woxwidget.Image{Source: props.WoxViewThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
+				ID: "theme-detail-dynamic", OnHoverAt: themeCatalogTooltip(props, props.DynamicThemeLabel),
+				Child: woxwidget.Image{Source: props.DynamicThemeIcon, Width: 16, Height: 16, Fit: woxwidget.ImageFitContain},
 			})
 		}
 		tagTheme := props.Theme
@@ -1144,7 +1144,7 @@ func themeAutoPickerDialog(props ThemeSettingsProps, overlayWidth, overlayHeight
 		Title: title, SearchPlaceholder: props.PickerSearchHint, EmptyLabel: props.PickerEmptyLabel, CancelLabel: props.CancelAutoLabel,
 		UsePinYin: props.UsePinYin,
 		CurrentID: current, CurrentIcon: props.InstalledIcon, ImageThemeIcon: props.ImageThemeIcon, SystemIcon: props.SystemIcon,
-		WoxViewThemeIcon: props.WoxViewThemeIcon, OnWoxViewHover: themeCatalogTooltip(props, props.WoxViewThemeLabel),
+		DynamicThemeIcon: props.DynamicThemeIcon, OnDynamicHover: themeCatalogTooltip(props, props.DynamicThemeLabel),
 		OnSystemHover: themeCatalogTooltip(props, props.SystemLabel), OnImageHover: themeCatalogTooltip(props, props.ImageMemoryLabel),
 		OnCurrentHover: themeCatalogTooltip(props, props.PickerCurrentLabel),
 		Themes:         props.AutoPickerThemes, OnChoose: props.OnAutoPickTheme, OnCancel: props.OnCancelAutoPicker,

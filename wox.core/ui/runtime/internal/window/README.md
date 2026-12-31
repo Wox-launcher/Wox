@@ -88,7 +88,7 @@ one logical point per 60 Hz frame on any keyframe segment, or a one-shot
 change of geometry keeps the system default. This test uses keyframe translations,
 without estimating the speed of rotated or scaled edges. Moving sprites
 keep their own scheduling. The preference is set on installation, outside
-the launcher wake path. See the [WindowServer measurements](../../../../performance/2026-12-27-woxview-themes.md#windowserver-cpu).
+the launcher wake path. See the [WindowServer measurements](../../../../performance/2026-12-27-dynamic-themes.md#windowserver-cpu).
 
 ## Frame surfaces
 

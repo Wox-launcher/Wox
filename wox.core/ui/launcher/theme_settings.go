@@ -36,7 +36,7 @@ type themeSettingsTheme struct {
 	ScreenshotURLs []string `json:"ScreenshotUrls"`
 	HasSwatch      bool
 	ImageTheme     bool
-	WoxViewTheme   bool
+	DynamicTheme   bool
 	previewTheme   themeData
 }
 
@@ -138,8 +138,8 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 		FilterPanel:           c.themeFilterPanelProps(snapshot),
 		OnFilter:              c.openThemeFilterPanel,
 		ImageThemeIcon:        c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeImage)), physicalImageSize(16, imageScale), snapshot.palette.Background),
-		WoxViewThemeIcon:      c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeWoxView)), physicalImageSize(16, imageScale), snapshot.palette.Background),
-		WoxViewThemeLabel:     c.language.translate("i18n:ui_setting_theme_woxview_tooltip"),
+		DynamicThemeIcon:      c.imageForSurface(fromCoreImage(icons.Get(icons.ThemeDynamic)), physicalImageSize(16, imageScale), snapshot.palette.Background),
+		DynamicThemeLabel:     c.language.translate("i18n:ui_setting_theme_dynamic_tooltip"),
 		ConfirmUninstallLabel: c.language.translate("i18n:ui_setting_theme_confirm_uninstall"),
 		ImageMemoryLabel:      c.language.translate("i18n:ui_setting_theme_image_memory"),
 		MemoryHint:            c.language.translate("i18n:ui_setting_theme_memory_hint"),
@@ -169,12 +169,12 @@ func (c *themeSettingsController) themeCatalogProps(snapshot settingsSnapshot, w
 	}
 	if detail != nil {
 		switch {
-		case detail.ImageTheme && detail.WoxViewTheme:
+		case detail.ImageTheme && detail.DynamicTheme:
 			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_mixed")
 		case detail.ImageTheme:
 			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_image")
-		case detail.WoxViewTheme:
-			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_woxview")
+		case detail.DynamicTheme:
+			props.MemoryTooltip = c.language.translate("i18n:ui_setting_theme_memory_dynamic")
 		}
 	}
 	if themeSnap.ThemesMode == "installed" {
@@ -259,7 +259,7 @@ func themeCatalogItem(theme themeSettingsTheme, sourceIndex int, snapshot settin
 	return launcherview.ThemeCatalogItem{
 		SourceIndex: sourceIndex, ID: theme.ID, Name: theme.Name, NameEn: theme.NameEn, Author: theme.Author, URL: theme.URL, Version: theme.Version, Description: theme.Description, DescriptionEn: theme.DescriptionEn,
 		IsSystem: theme.IsSystem, IsInstalled: theme.IsInstalled, IsUpgradable: theme.IsUpgradable, IsAuto: theme.IsAuto,
-		HasSwatch: theme.HasSwatch, ImageTheme: theme.ImageTheme, WoxViewTheme: theme.WoxViewTheme,
+		HasSwatch: theme.HasSwatch, ImageTheme: theme.ImageTheme, DynamicTheme: theme.DynamicTheme,
 		Active: theme.ID == snapshot.general.Data.ThemeID, Selected: sourceIndex == snapshot.theme.ThemeSelected,
 		PreviewTheme: previewTheme, LightPreviewTheme: lightTheme, DarkPreviewTheme: darkTheme,
 	}

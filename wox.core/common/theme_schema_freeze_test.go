@@ -24,7 +24,7 @@ func TestThemeV2ReleaseBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, th := range []Theme{got, resolved} {
-		if th.SchemaVersion != 2 || th.V3 != nil || th.HasWoxView() || th.ResultItemTailBorderRadius != nil || th.ResultItemTailPaddingHorizontal != nil || th.ResultItemTailPaddingVertical != nil || th.ResultItemActiveIconColor != "" || !reflect.DeepEqual(th.ResolvedColors(), expected.ResolvedColors()) {
+		if th.SchemaVersion != 2 || th.V3 != nil || th.IsDynamic() || th.ResultItemTailBorderRadius != nil || th.ResultItemTailPaddingHorizontal != nil || th.ResultItemTailPaddingVertical != nil || th.ResultItemActiveIconColor != "" || !reflect.DeepEqual(th.ResolvedColors(), expected.ResolvedColors()) {
 			t.Fatal("v3 styles changed v2 rendering")
 		}
 	}

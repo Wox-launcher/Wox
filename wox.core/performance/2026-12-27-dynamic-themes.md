@@ -1,4 +1,4 @@
-# WoxView theme performance on macOS
+# Dynamic theme performance on macOS
 
 **2026-12-27 · Moonwake and Rain compared with Glass**
 

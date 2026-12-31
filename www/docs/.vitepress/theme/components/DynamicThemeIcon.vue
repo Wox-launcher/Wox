@@ -10,9 +10,9 @@ withDefaults(
 </script>
 
 <template>
-  <!-- Matches Wox's built-in icons.ThemeWoxView layered badge. -->
+  <!-- Matches Wox's built-in icons.ThemeDynamic layered badge. -->
   <svg
-    class="woxview-layers-svg"
+    class="dynamic-theme-icon"
     xmlns="http://www.w3.org/2000/svg"
     viewBox="0 0 24 24"
     fill="none"
@@ -26,7 +26,7 @@ withDefaults(
 </template>
 
 <style scoped>
-.woxview-layers-svg {
+.dynamic-theme-icon {
   display: block;
   flex-shrink: 0;
 }

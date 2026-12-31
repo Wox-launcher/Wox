@@ -19,7 +19,7 @@ func TestInstalledThemeArtworkBadges(t *testing.T) {
 	const tile = `{"type":"image","props":{"source":{"imageType":"asset","imageData":"tile.png"}}}`
 	ctx := context.Background()
 	imageBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.ThemeImage), Tooltip: "i18n:ui_setting_theme_image_memory"}
-	viewBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.ThemeWoxView), Tooltip: "i18n:plugin_theme_woxview_memory_hint"}
+	dynamicBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.ThemeDynamic), Tooltip: "i18n:plugin_theme_dynamic_memory_hint"}
 	systemBadge := plugin.QueryResultTail{Type: plugin.QueryResultTailTypeImage, Image: icons.Get(icons.PluginSystem), Tooltip: "i18n:ui_setting_theme_system_tooltip"}
 	for _, tc := range []struct {
 		name, surfaces, description string
@@ -29,8 +29,8 @@ func TestInstalledThemeArtworkBadges(t *testing.T) {
 		{"plain", `{}`, "Simple", false, nil},
 		{"system", `{}`, "Built in", true, []plugin.QueryResultTail{systemBadge}},
 		{"image", `{"App":{"Background":{"Source":"tile.png","Mode":"stretch"}}}`, "", false, []plugin.QueryResultTail{imageBadge}},
-		{"system view", view + path + `}}}}}`, "Vector", true, []plugin.QueryResultTail{viewBadge, systemBadge}},
-		{"mixed", view + tile + `}}}}}`, "Both", false, []plugin.QueryResultTail{imageBadge, viewBadge}},
+		{"system dynamic theme", view + path + `}}}}}`, "Vector", true, []plugin.QueryResultTail{dynamicBadge, systemBadge}},
+		{"mixed", view + tile + `}}}}}`, "Both", false, []plugin.QueryResultTail{imageBadge, dynamicBadge}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := document

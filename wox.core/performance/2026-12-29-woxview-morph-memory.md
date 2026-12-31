@@ -25,7 +25,7 @@ chosen at runtime and delayed clips still use session-local decoding.
 MBP-M3Max-01 on 2026-12-29, Mac15,11, M3 Max, 36 GiB, macOS 27.3
 (26C62), built-in 3456 × 2234 Retina display at 2× on AC. Go 1.26.5
 arm64, c5a3f7e21 before and with the local changes. As in the
-[theme switching replay](2026-12-29-woxview-switching.md), use optimized
+[theme switching replay](2026-12-29-dynamic-theme-switching.md), use optimized
 development binaries with tags `sqlite_fts5,wox_automation,wox_ghostty`,
 here with `GODEBUG=memprofilerate=131072`. Run directly without Delve
 or a supervisor. Use fresh isolated profiles with Koi and Inkstone 1.13.0

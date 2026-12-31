@@ -25,7 +25,7 @@ func moonwakePalette(t testing.TB) component.Theme {
 			t.Fatal(err)
 		}
 		if !resolved.CanSyncWithoutAssets() || !resolved.Surfaces.HasViews() {
-			t.Fatalf("expected a standalone WoxView theme on %s", platform)
+			t.Fatalf("expected a standalone dynamic theme on %s", platform)
 		}
 	}
 

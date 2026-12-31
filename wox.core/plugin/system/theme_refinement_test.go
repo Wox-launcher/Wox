@@ -13,10 +13,10 @@ func TestThemeQueryFilters(t *testing.T) {
 		Background: &common.ThemeSurfaceImage{Source: "tile.png"}, WoxView: &common.ThemeViewLayers{},
 	}}}
 	motion := common.Theme{V3: &common.ThemeV3{Motion: &common.ThemeMotion{Clips: map[string]common.MotionClip{"test": {}}}}}
-	if !newThemeQueryFilter(map[string]string{themeTypeKey: "woxview"}, true).matchesInstalled(motion, "") || (themeQueryFilter{kind: themeStandard}).matchesInstalled(motion, "") {
+	if !newThemeQueryFilter(map[string]string{themeTypeKey: "dynamic"}, true).matchesInstalled(motion, "") || (themeQueryFilter{kind: themeStandard}).matchesInstalled(motion, "") {
 		t.Fatal("motion-only theme misclassified")
 	}
-	store := common.StoreThemeManifest{ImageTheme: true, WoxViewTheme: true}
+	store := common.StoreThemeManifest{ImageTheme: true, DynamicTheme: true}
 	for _, tc := range []struct {
 		kind, source, status string
 		local, store         bool
@@ -24,8 +24,8 @@ func TestThemeQueryFilters(t *testing.T) {
 		{"all", "all", "all", true, true},
 		{"standard", "", "", false, false},
 		{"image", "third-party", "", true, true},
-		{"woxview", "", "installed", true, false},
-		{"woxview", "", "uninstalled", false, true},
+		{"dynamic", "", "installed", true, false},
+		{"dynamic", "", "uninstalled", false, true},
 		{"image", "system", "uninstalled", false, false},
 		{"", "", "upgradable", true, false},
 		{"auto", "", "", false, false},

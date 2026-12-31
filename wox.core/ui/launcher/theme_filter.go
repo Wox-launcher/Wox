@@ -22,7 +22,7 @@ type themeFilterValue string
 const (
 	themeFilterStandard      themeFilterValue = "standard"
 	themeFilterImage         themeFilterValue = "image"
-	themeFilterWoxView       themeFilterValue = "woxview"
+	themeFilterDynamic       themeFilterValue = "dynamic"
 	themeFilterAuto          themeFilterValue = "auto"
 	themeFilterSystem        themeFilterValue = "system"
 	themeFilterThirdParty    themeFilterValue = "third-party"
@@ -52,7 +52,7 @@ func themeMatchesQuery(theme *themeSettingsTheme, query string, usePinYin bool) 
 }
 
 // Search, keyboard navigation and preview selection must agree on the visible rows.
-// Image and WoxView are independent capabilities, so a mixed theme matches either.
+// A dynamic theme can also use images and match both filters.
 func (f themeFilterState) matches(theme *themeSettingsTheme, query string, usePinYin bool) bool {
 	if !themeMatchesQuery(theme, query, usePinYin) {
 		return false
@@ -68,11 +68,11 @@ func (f themeFilterState) matches(theme *themeSettingsTheme, query string, usePi
 	}
 	switch f.kind {
 	case themeFilterStandard:
-		return !theme.ImageTheme && !theme.WoxViewTheme && !theme.IsAuto
+		return !theme.ImageTheme && !theme.DynamicTheme && !theme.IsAuto
 	case themeFilterImage:
 		return theme.ImageTheme
-	case themeFilterWoxView:
-		return theme.WoxViewTheme
+	case themeFilterDynamic:
+		return theme.DynamicTheme
 	case themeFilterAuto:
 		return theme.IsAuto
 	default:
@@ -150,7 +150,7 @@ func (c *themeSettingsController) themeFilterItems(tab themeSettingsSnapshot) []
 	}
 	all := choice("", "i18n:ui_all")
 	kinds := []settingChoice{all, choice(themeFilterStandard, "i18n:ui_setting_theme_filter_standard"),
-		choice(themeFilterImage, "i18n:ui_setting_theme_image_tag"), choice(themeFilterWoxView, "i18n:ui_setting_theme_filter_woxview")}
+		choice(themeFilterImage, "i18n:ui_setting_theme_image_tag"), choice(themeFilterDynamic, "i18n:ui_setting_theme_filter_dynamic")}
 	if tab.ThemesMode == "installed" {
 		kinds = append(kinds, choice(themeFilterAuto, "i18n:ui_setting_theme_filter_auto"))
 	}

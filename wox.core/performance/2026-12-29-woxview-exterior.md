@@ -11,7 +11,7 @@ MBP-M3Max-01 on 2026-12-29, Mac15,11, M3 Max, 36 GiB, macOS 27.3
 (26C62), built-in 3456 × 2234 Retina display at 2× on AC. Build c8c5e760f
 plus the local v3 and exterior changes with Go 1.26.5 arm64 and tags
 `sqlite_fts5,wox_automation,wox_ghostty`. Follow the
-[isolated theme switch replay](2026-12-29-woxview-switching.md#replay)
+[isolated theme switch replay](2026-12-29-dynamic-theme-switching.md#replay)
 with the same heap sampling and query. Use a temporary Go overlay for counters
 inside the exterior frame callback and recording step. None of the diagnostic
 RPCs, counters or forced collections are included in production.
@@ -63,7 +63,7 @@ still share a recorded scene and only allocate windows for visible strips.
 The extra geometry branch keeps single-strip themes off the replay path.
 
 Use the machine and build flags above and the
-[switch replay](2026-12-29-woxview-switching.md#replay) with the compact
+[switch replay](2026-12-29-dynamic-theme-switching.md#replay) with the compact
 catalog enabled in both builds. Compare the original manifests with
 Moonwake 1.6.2, Victoria Harbour 1.2.4, Paper Town 1.3.2 and Dig Deep 1.2.2.
 Keep Inkleaf and the default as controls. Use a fresh profile per run,

@@ -5,7 +5,7 @@ import {
   filterStoreThemes,
   isImageTheme,
   isStandardTheme,
-  isWoxViewTheme,
+  isDynamicTheme,
   sortStoreThemes,
 } from "../docs/.vitepress/theme/components/themeSort.mjs";
 
@@ -50,25 +50,25 @@ test("sorts by recently updated and localized name", () => {
 
 test("filters themes by independent type capabilities including mixed themes", () => {
   const themes = [
-    { LocalizedName: "Plain", ImageTheme: false, WoxViewTheme: false },
-    { LocalizedName: "Raster", ImageTheme: true, WoxViewTheme: false },
-    { LocalizedName: "Vector", ImageTheme: false, WoxViewTheme: true },
-    { LocalizedName: "Mixed", ImageTheme: true, WoxViewTheme: true },
+    { LocalizedName: "Plain", ImageTheme: false, DynamicTheme: false },
+    { LocalizedName: "Raster", ImageTheme: true, DynamicTheme: false },
+    { LocalizedName: "Vector", ImageTheme: false, DynamicTheme: true },
+    { LocalizedName: "Mixed", ImageTheme: true, DynamicTheme: true },
   ];
 
   assert.equal(isStandardTheme(themes[0]), true);
   assert.equal(isImageTheme(themes[1]), true);
-  assert.equal(isWoxViewTheme(themes[2]), true);
+  assert.equal(isDynamicTheme(themes[2]), true);
   assert.equal(isStandardTheme(themes[3]), false);
   assert.equal(isImageTheme(themes[3]), true);
-  assert.equal(isWoxViewTheme(themes[3]), true);
+  assert.equal(isDynamicTheme(themes[3]), true);
 
   assert.deepEqual(
     filterStoreThemes(themes, { type: "all" }).map((item) => item.LocalizedName),
     ["Plain", "Raster", "Vector", "Mixed"],
   );
   assert.deepEqual(
-    filterStoreThemes(themes, { type: "woxview" }).map((item) => item.LocalizedName),
+    filterStoreThemes(themes, { type: "dynamic" }).map((item) => item.LocalizedName),
     ["Vector", "Mixed"],
   );
   assert.deepEqual(
@@ -88,7 +88,7 @@ test("matches localized queries, English fallback, and type keywords while ignor
     Author: "qianlifeng",
     LocalizedName: "锦鲤绕砚",
     LocalizedDescription: "宣纸铺底，荷叶承雨。",
-    WoxViewTheme: true,
+    DynamicTheme: true,
     ImageTheme: false,
     I18n: {
       en_US: { koi_name: "Koi & Inkstone", koi_description: "A cinnabar koi glides beneath." },
@@ -100,7 +100,9 @@ test("matches localized queries, English fallback, and type keywords while ignor
   assert.equal(match("锦鲤"), true);
   assert.equal(match("koi"), true);
   assert.equal(match("cinnabar"), true);
-  assert.equal(match("woxview"), true);
+  assert.equal(match("Dynamic Theme"), true);
+  assert.equal(match("动态主题"), true);
+  assert.equal(match("dynamic"), true);
   assert.equal(match("qianlifeng"), true);
   assert.equal(match("i18n"), false);
   assert.equal(match("koi_name"), false);
@@ -111,7 +113,7 @@ test("orders and filters actual store-theme.json catalog", () => {
   assert.equal(sorted.length, storeThemes.length);
   assert.equal(sorted[0].I18n?.en_US?.theme_name || sorted[0].I18n?.en_US?.koi_name || sorted[0].Name, "Koi & Inkstone");
 
-  const woxviewThemes = filterStoreThemes(storeThemes, { type: "woxview" });
-  assert.ok(woxviewThemes.length >= 1);
-  assert.equal(woxviewThemes[0].WoxViewTheme, true);
+  const dynamicThemes = filterStoreThemes(storeThemes, { type: "dynamic" });
+  assert.ok(dynamicThemes.length >= 1);
+  assert.equal(dynamicThemes[0].DynamicTheme, true);
 });

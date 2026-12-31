@@ -1,4 +1,4 @@
-# WoxView theme switching on macOS
+# Dynamic theme switching on macOS
 
 The catalog retained the full decoded JSON tree of every installed v3 theme
 alongside the resolved drawing bytes. The manager and UI also resolved an

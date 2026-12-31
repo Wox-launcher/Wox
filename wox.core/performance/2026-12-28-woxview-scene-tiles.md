@@ -31,7 +31,7 @@ differ in geometry, effects and drawing density. The 500-result launcher
 measured 800 × 693 logical units for the new scenes and 800 × 738 for
 Moonwake, excluding the top window.
 
-Repeat the [selection replay](2026-12-27-woxview-themes.md#retained-drawing-memory-and-fitted-selection)
+Repeat the [selection replay](2026-12-27-dynamic-themes.md#retained-drawing-memory-and-fitted-selection)
 in table order and reverse order. Repeat the same protocol with the
 revised storefront and orbit treatments described below. Substitute only
 the matching final runs in the tables. Warm the synthetic 500-result list for

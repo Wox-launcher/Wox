@@ -180,7 +180,7 @@ func TestThemeControllerReloadStoreManifest(t *testing.T) {
 			ScreenshotUrls: []string{"https://example.com/shot.png"},
 			IconColors:     common.StoreThemeIconColors{Background: "#2D343A", Query: "transparent", Selected: "#394144", Outline: "#C7C2B3", OutlineWidth: 2},
 			ImageTheme:     true,
-			WoxViewTheme:   true,
+			DynamicTheme:   true,
 		},
 	}}
 	service := &themeFakeService{themes: map[contract.ThemeCatalog][]contract.ThemeCatalogItem{contract.ThemeCatalogStore: items}}
@@ -188,7 +188,7 @@ func TestThemeControllerReloadStoreManifest(t *testing.T) {
 		t.Fatal(err)
 	}
 	theme := controller.Snapshot().Themes[0]
-	if theme.ID != "s1" || theme.Name != "Omarchy" || theme.URL != "https://example.com/omarchy" || !theme.IsInstalled || !theme.ImageTheme || !theme.WoxViewTheme {
+	if theme.ID != "s1" || theme.Name != "Omarchy" || theme.URL != "https://example.com/omarchy" || !theme.IsInstalled || !theme.ImageTheme || !theme.DynamicTheme {
 		t.Fatalf("store theme = %#v", theme)
 	}
 	if len(theme.ScreenshotURLs) != 1 {
@@ -227,7 +227,7 @@ func TestThemeControllerReloadInstalledImageTheme(t *testing.T) {
 
 // Even a static decoration earns the badge. A packaged image can also require
 // the memory hint while its preview is still unloaded.
-func TestThemeCatalogWoxViewArtwork(t *testing.T) {
+func TestThemeCatalogDynamicArtwork(t *testing.T) {
 	const leaf = `{"type":"path","props":{"path":[{"op":"M","values":[0,0]},{"op":"L","values":[1,0]},{"op":"L","values":[1,1]},{"op":"Z"}]}}`
 	const tile = `{"type":"image","props":{"source":{"imageType":"asset","imageData":"tile.png"}}}`
 	for _, tc := range []struct {
@@ -250,8 +250,8 @@ func TestThemeCatalogWoxViewArtwork(t *testing.T) {
 			t.Fatal(err)
 		}
 		item := themeCatalogItem(themes[0], 0, settingsSnapshot{})
-		if !item.WoxViewTheme || item.ImageTheme != tc.image {
-			t.Fatalf("%s: WoxView=%v image=%v", tc.name, item.WoxViewTheme, item.ImageTheme)
+		if !item.DynamicTheme || item.ImageTheme != tc.image {
+			t.Fatalf("%s: dynamic=%v image=%v", tc.name, item.DynamicTheme, item.ImageTheme)
 		}
 	}
 }
@@ -466,10 +466,10 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	snapshot := settingsSnapshot{palette: settingsPalette()}
 	snapshot.general.Data.ThemeID = "glass"
 	snapshot.theme.ThemesMode = "installed"
-	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true, WoxViewTheme: true}}
+	snapshot.theme.Themes = []themeSettingsTheme{{ID: "glass", IsSystem: true}, {ID: "night", ImageTheme: true, DynamicTheme: true}}
 	snapshot.theme.ThemeSelected = 1
 	props := c.themeCatalogProps(snapshot, 920, 720, 1.5)
-	if props.MemoryHint != "May use more memory" || props.MemoryTooltip != "Because this theme uses images and WoxView, it may use more memory than a standard theme." || !props.Detail.ImageTheme || !props.Detail.WoxViewTheme {
+	if props.MemoryHint != "May use more memory" || props.MemoryTooltip != "This dynamic theme uses images and may use more memory than a standard theme." || !props.Detail.ImageTheme || !props.Detail.DynamicTheme {
 		t.Fatal("the mixed theme preview must include both badges and a localized memory hint")
 	}
 	if !props.Items[0].Active || props.Items[0].Selected || props.Detail.Active || !props.Detail.Selected || props.SystemIcon == nil || props.InstalledIcon == nil {
@@ -488,8 +488,8 @@ func TestInstalledThemeCatalogPreview(t *testing.T) {
 	snapshot.theme.ThemeSearch.Text = "auto"
 	snapshot.theme.AutoEditor = &autoThemeEditorSnapshot{Active: true, PickerSlot: "dark"}
 	picker := c.themeCatalogProps(snapshot, 920, 720, 1.5)
-	if picker.AutoPickerThemes[0].WoxViewTheme || !picker.AutoPickerThemes[1].WoxViewTheme || picker.WoxViewThemeIcon == nil || picker.WoxViewThemeIcon.Width != 24 || picker.WoxViewThemeLabel != "WoxView theme · Supports vector graphics and animation" {
-		t.Fatal("picker lost the WoxView badge, physical icon size or localized tooltip")
+	if picker.AutoPickerThemes[0].DynamicTheme || !picker.AutoPickerThemes[1].DynamicTheme || picker.DynamicThemeIcon == nil || picker.DynamicThemeIcon.Width != 24 || picker.DynamicThemeLabel != "Dynamic Theme · Supports animations and visual effects" {
+		t.Fatal("picker lost the dynamic theme badge, physical icon size or localized tooltip")
 	}
 	if picker.PickerSearchHint != "Search 2 themes" || picker.PickerEmptyLabel == "" {
 		t.Fatalf("unexpected picker labels %q, %q", picker.PickerSearchHint, picker.PickerEmptyLabel)

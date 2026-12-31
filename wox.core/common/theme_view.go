@@ -377,7 +377,7 @@ func checkThemeViewDocument(data []byte) error {
 	}
 	visit(gjson.ParseBytes(data), false)
 	if count > ThemeViewMaxNodes {
-		return fmt.Errorf("WoxView theme exceeds 5000 nodes")
+		return fmt.Errorf("dynamic theme exceeds %d nodes", ThemeViewMaxNodes)
 	}
 	return nil
 }

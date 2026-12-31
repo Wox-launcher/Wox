@@ -93,8 +93,8 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 	return theme, nil
 }
 
-// HasWoxView includes motion-only themes, whose clips are WoxView trees.
-func (t Theme) HasWoxView() bool {
+// IsDynamic includes static WoxView layers and themes with motion clips alone.
+func (t Theme) IsDynamic() bool {
 	return t.Surfaces.HasViews() || t.V3 != nil && t.V3.Motion != nil && len(t.V3.Motion.Clips) > 0
 }
 

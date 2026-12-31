@@ -53,7 +53,7 @@ func TestThemeCatalogArtwork(t *testing.T) {
 	catalog := filepath.Join(dir, "store-theme.json")
 	data := `[
 		{"Version":"1.0.0","DownloadUrl":"` + server.URL + `/scene.json","DateUpdated":"original"},
-		{"Version":"1.0.0","DownloadUrl":"` + server.URL + `/plain.json","WoxViewTheme":true},
+		{"Version":"1.0.0","DownloadUrl":"` + server.URL + `/plain.json","DynamicTheme":true},
 		{"Version":"1.0.0","DownloadUrl":"` + server.URL + `/mixed.wox-theme?download=1","Website":"` + server.URL + `","ImageTheme":true}
 	]`
 	if err := os.WriteFile(catalog, []byte(data), 0644); err != nil {
@@ -70,14 +70,14 @@ func TestThemeCatalogArtwork(t *testing.T) {
 	}
 	var got []struct {
 		Version, DateUpdated     string
-		WoxViewTheme, ImageTheme bool
+		DynamicTheme, ImageTheme bool
 	}
 	if err := json.Unmarshal(raw, &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 3 || !got[0].WoxViewTheme || got[0].DateUpdated != "original" ||
-		got[1].WoxViewTheme || got[1].Version != "1.0.1" ||
-		!got[2].ImageTheme || !got[2].WoxViewTheme || downloads.Load() != 1 {
+	if len(got) != 3 || !got[0].DynamicTheme || got[0].DateUpdated != "original" ||
+		got[1].DynamicTheme || got[1].Version != "1.0.1" ||
+		!got[2].ImageTheme || !got[2].DynamicTheme || downloads.Load() != 1 {
 		t.Fatalf("unexpected catalog %s, package downloads %d", raw, downloads.Load())
 	}
 }

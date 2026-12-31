@@ -24,7 +24,7 @@ type storeThemeManifest struct {
 	Website      string
 	DownloadUrl  string
 	DateUpdated  string
-	WoxViewTheme *bool
+	DynamicTheme *bool
 	I18n         map[string]map[string]string
 }
 
@@ -49,7 +49,7 @@ func checkThemeNewVersion() error {
 	client := &http.Client{Timeout: time.Minute}
 	hasUpdate := false
 	for index, theme := range themes {
-		newVersion, hasViews, versionErr := themeRemoteMetadata(client, theme)
+		newVersion, isDynamic, versionErr := themeRemoteMetadata(client, theme)
 		if versionErr != nil {
 			fmt.Printf("[%s] Get theme metadata err: %s\n", themeLogName(theme), versionErr.Error())
 			continue
@@ -66,15 +66,15 @@ func checkThemeNewVersion() error {
 			continue
 		}
 		sameVersion := currentVersion.Equal(existVersion)
-		sameBadge := theme.WoxViewTheme != nil && *theme.WoxViewTheme == hasViews
+		sameBadge := theme.DynamicTheme != nil && *theme.DynamicTheme == isDynamic
 		if currentVersion.LessThan(existVersion) || (sameVersion && sameBadge) {
 			fmt.Printf("[%s] Exist version: %s, New version: %s\n", themeLogName(theme), existVersion, currentVersion)
 			continue
 		}
 
-		fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.WoxViewTheme", index), hasViews)
+		fileStr, err = sjson.SetBytes(fileStr, fmt.Sprintf("%d.DynamicTheme", index), isDynamic)
 		if err != nil {
-			return fmt.Errorf("set WoxViewTheme: %w", err)
+			return fmt.Errorf("set DynamicTheme: %w", err)
 		}
 		hasUpdate = true
 		// Backfilling a badge must preserve the theme's release date.
@@ -122,8 +122,8 @@ func themeRemoteMetadata(client *http.Client, theme storeThemeManifest) (string,
 			return "", false, err
 		}
 		version = strings.TrimPrefix(latest, "v")
-		if theme.WoxViewTheme != nil && theme.Version == version {
-			return version, *theme.WoxViewTheme, nil
+		if theme.DynamicTheme != nil && theme.Version == version {
+			return version, *theme.DynamicTheme, nil
 		}
 	case ".json":
 	default:
@@ -167,7 +167,7 @@ func themeRemoteMetadata(client *http.Client, theme storeThemeManifest) (string,
 	if ext == ".json" {
 		version = document.Version
 	}
-	return version, document.hasViews(), nil
+	return version, document.isDynamic(), nil
 }
 
 // Match the application limit for both the archive and its uncompressed document.
@@ -180,7 +180,7 @@ func readThemeData(r io.Reader) ([]byte, error) {
 	return data, err
 }
 
-// Only retain the fields needed to detect WoxView without decoding the node trees.
+// Detect dynamic themes without decoding the artwork in each WoxView layer.
 type themeArtwork struct {
 	Surfaces                              map[string]struct{ WoxView *struct{} }
 	Windows, MacOS, Linux, BackgroundBlur *themeArtwork
@@ -188,7 +188,7 @@ type themeArtwork struct {
 }
 
 // The store describes the whole document, including styles for other platforms.
-func (art *themeArtwork) hasViews() bool {
+func (art *themeArtwork) isDynamic() bool {
 	if art == nil {
 		return false
 	}
@@ -198,11 +198,11 @@ func (art *themeArtwork) hasViews() bool {
 		}
 	}
 	for _, variant := range art.Variants {
-		if variant.hasViews() {
+		if variant.isDynamic() {
 			return true
 		}
 	}
-	return art.Windows.hasViews() || art.MacOS.hasViews() || art.Linux.hasViews() || art.BackgroundBlur.hasViews()
+	return art.Windows.isDynamic() || art.MacOS.isDynamic() || art.Linux.isDynamic() || art.BackgroundBlur.isDynamic()
 }
 
 // themeLogName prints the English catalog name when Name is an i18n key.

@@ -18,7 +18,7 @@ type themeFilterValue string
 const (
 	themeStandard    themeFilterValue = "standard"
 	themeImage       themeFilterValue = "image"
-	themeWoxView     themeFilterValue = "woxview"
+	themeDynamic     themeFilterValue = "dynamic"
 	themeAuto        themeFilterValue = "auto"
 	themeSystem      themeFilterValue = "system"
 	themeThirdParty  themeFilterValue = "third-party"
@@ -40,15 +40,15 @@ func newThemeQueryFilter(values map[string]string, online bool) themeQueryFilter
 	return f
 }
 
-// Image and WoxView are independent capabilities. Auto themes have their own category.
-func (f themeQueryFilter) matchesType(image, view, auto bool) bool {
+// Dynamic themes can also use images. Auto themes have their own category.
+func (f themeQueryFilter) matchesType(image, dynamic, auto bool) bool {
 	switch f.kind {
 	case themeStandard:
-		return !image && !view && !auto
+		return !image && !dynamic && !auto
 	case themeImage:
 		return image
-	case themeWoxView:
-		return view
+	case themeDynamic:
+		return dynamic
 	case themeAuto:
 		return auto
 	default:
@@ -64,12 +64,12 @@ func (f themeQueryFilter) matchesInstalled(t common.Theme, availableVersion stri
 	if f.status == themeUpgradable && !plugin.IsVersionUpgradable(t.Version, availableVersion) {
 		return false
 	}
-	return f.matchesType(t.HasImageAssets(), t.HasWoxView(), t.IsAutoAppearance)
+	return f.matchesType(t.HasImageAssets(), t.IsDynamic(), t.IsAutoAppearance)
 }
 
 func (f themeQueryFilter) matchesStore(m common.StoreThemeManifest) bool {
 	return f.source != themeSystem && f.status != themeInstalled && f.status != themeUpgradable &&
-		f.matchesType(m.ImageTheme, m.WoxViewTheme, false)
+		f.matchesType(m.ImageTheme, m.DynamicTheme, false)
 }
 
 // Offline queries contain only installed themes and have no update metadata.
@@ -85,7 +85,7 @@ func themeQueryRefinements(online bool) []plugin.QueryRefinement {
 		selectOne(themeTypeKey, "i18n:ui_setting_theme_filter_type", "t",
 			plugin.QueryRefinementOption{Value: string(themeStandard), Title: "i18n:ui_setting_theme_filter_standard"},
 			plugin.QueryRefinementOption{Value: string(themeImage), Title: "i18n:ui_setting_theme_image_tag", Icon: icons.Get(icons.ThemeImage)},
-			plugin.QueryRefinementOption{Value: string(themeWoxView), Title: "i18n:ui_setting_theme_filter_woxview", Icon: icons.Get(icons.ThemeWoxView)},
+			plugin.QueryRefinementOption{Value: string(themeDynamic), Title: "i18n:ui_setting_theme_filter_dynamic", Icon: icons.Get(icons.ThemeDynamic)},
 			plugin.QueryRefinementOption{Value: string(themeAuto), Title: "i18n:ui_setting_theme_filter_auto"}),
 		selectOne(themeSourceKey, "i18n:ui_setting_theme_filter_source", "shift+s",
 			plugin.QueryRefinementOption{Value: string(themeSystem), Title: "i18n:ui_setting_theme_section_system", Icon: icons.Get(icons.PluginSystem)},

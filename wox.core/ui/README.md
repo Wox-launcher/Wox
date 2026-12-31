@@ -372,7 +372,7 @@ mapping the launcher. Hidden or replaced sessions ignore late activations.
 On macOS, keep the top accessory attached through the native launcher hide.
 The two windows [disappear together](../performance/2026-12-28-woxview-fireworks.md#synchronized-hide-on-macos)
 before each renderer releases its resources.
-See the [launcher wake measurements](../performance/2026-12-27-woxview-themes.md#launcher-wake).
+See the [launcher wake measurements](../performance/2026-12-27-dynamic-themes.md#launcher-wake).
 
 When the launcher stays hidden for ten seconds, its image trim also drops the
 holiday accessory's raster caches and the launcher-side edge image. The effect

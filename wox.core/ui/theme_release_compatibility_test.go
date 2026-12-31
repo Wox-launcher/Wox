@@ -118,7 +118,7 @@ func TestThemeInstallReleasedSchemas(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := manager.upsertUserThemeFromFile(context.Background(), filepath.Join(dir, "dense.json"))
-	if err != nil || loaded.V3 == nil || !loaded.HasWoxView() {
+	if err != nil || loaded.V3 == nil || !loaded.IsDynamic() {
 		t.Fatalf("compact drawing lost on reload: %v", err)
 	}
 }

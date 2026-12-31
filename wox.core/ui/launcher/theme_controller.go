@@ -567,7 +567,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 				ID: manifest.Id, Name: manifest.GetName(ctx), NameEn: manifest.GetNameEnUs(), Author: manifest.Author, URL: manifest.Website,
 				Version: manifest.Version, Description: manifest.GetDescription(ctx), DescriptionEn: manifest.GetDescriptionEnUs(),
 				IsInstalled: item.Theme.IsInstalled, IsUpgradable: item.IsUpgradable,
-				ImageTheme: manifest.ImageTheme, WoxViewTheme: manifest.WoxViewTheme,
+				ImageTheme: manifest.ImageTheme, DynamicTheme: manifest.DynamicTheme,
 				ScreenshotURLs: append([]string(nil), manifest.ScreenshotUrls...),
 			}
 			if manifest.IconColors.HasColors() {
@@ -579,7 +579,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		}
 		source := item.Theme
 		// Installed themes lack store flags. Detect both before dropping the swatch artwork.
-		hasViews := source.HasWoxView()
+		isDynamic := source.IsDynamic()
 		hasImages := source.HasImageAssets()
 		// Swatches use colors only. Skip even the image header reads until selection.
 		if hasImages {
@@ -589,7 +589,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 		themes = append(themes, themeSettingsTheme{
 			ID: source.ThemeId, Name: source.GetName(ctx), NameEn: source.GetNameEnUs(), Author: source.ThemeAuthor, URL: source.ThemeUrl, Version: source.Version, Description: source.GetDescription(ctx), DescriptionEn: source.GetDescriptionEnUs(),
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,
-			ImageTheme: hasImages, WoxViewTheme: hasViews,
+			ImageTheme: hasImages, DynamicTheme: isDynamic,
 			DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
 			previewTheme: fromCoreTheme(source),
 		})

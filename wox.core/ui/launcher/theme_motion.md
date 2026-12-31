@@ -1,6 +1,6 @@
-# WoxView theme layers
+# Dynamic theme layers
 
-WoxView theme layers require Theme Schema 3 support. Set the root
+Dynamic themes use WoxView layers or motion clips and require Theme Schema 3. Set the root
 `MinWoxVersion` to at least `"2.5.5"` even for static artwork or a layer
 defined only in a platform override. Keep any higher minimum.
 
@@ -181,7 +181,7 @@ artwork and use a compact animated subtree where possible.
 
 Built-in seasonal effects enable `Draggable` on their top strip, including
 in reduced motion. The first visible frame starts the
-animation. An active WoxView theme suspends seasonal decorations even if
+animation. An active dynamic theme suspends seasonal decorations even if
 all its layers are static. The saved preference is preserved.
 
 Built-in holidays construct Go node trees for `App.OuterDecoration` and

@@ -2,11 +2,11 @@
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useData, withBase } from "vitepress";
 import ThemeSwatch from "./ThemeSwatch.vue";
-import WoxViewLayersIcon from "./WoxViewLayersIcon.vue";
+import DynamicThemeIcon from "./DynamicThemeIcon.vue";
 import {
   THEME_TYPE_ORDER,
   filterStoreThemes,
-  isWoxViewTheme,
+  isDynamicTheme,
   matchesThemeQuery,
   matchesThemeType,
   normalizeThemeType,
@@ -39,13 +39,12 @@ const uiText = computed(() => {
       typeFilter: "按主题类型筛选",
       allTypes: "全部",
       typeLabels: {
-        woxview: "WoxView",
+        dynamic: "动态",
         standard: "普通",
         image: "贴图",
       } as Record<string, string>,
-      woxviewTag: "WoxView",
-      woxviewTooltipTitle: "WoxView 主题",
-      woxviewTooltipDesc: "支持矢量绘制与动态效果，可能比普通主题占用更多内存。",
+      dynamicTag: "动态主题",
+      dynamicTooltipDesc: "支持动画与特效，可能比普通主题占用更多内存。",
     };
   }
 
@@ -63,13 +62,12 @@ const uiText = computed(() => {
     typeFilter: "Filter by theme type",
     allTypes: "All",
     typeLabels: {
-      woxview: "WoxView",
+      dynamic: "Dynamic",
       standard: "Standard",
       image: "Image",
     } as Record<string, string>,
-    woxviewTag: "WoxView",
-    woxviewTooltipTitle: "WoxView Theme",
-    woxviewTooltipDesc: "Supports vector graphics and smooth animations. May use more memory than a standard theme.",
+    dynamicTag: "Dynamic Theme",
+    dynamicTooltipDesc: "Supports animations and visual effects. May use more memory than a standard theme.",
   };
 });
 
@@ -111,13 +109,13 @@ const typeOptions = computed(() => {
       value: "all",
       label: uiText.value.allTypes,
       count: queryMatchedThemes.value.length,
-      isWoxView: false,
+      isDynamic: false,
     },
     ...THEME_TYPE_ORDER.map((typeKey) => ({
       value: typeKey,
       label: uiText.value.typeLabels[typeKey] || typeKey,
       count: queryMatchedThemes.value.filter((theme) => matchesThemeType(theme, typeKey)).length,
-      isWoxView: typeKey === "woxview",
+      isDynamic: typeKey === "dynamic",
     })),
   ];
 });
@@ -211,12 +209,12 @@ function installHref(theme: LocalizedStoreThemeManifest) {
         :key="option.value"
         type="button"
         class="type-pill"
-        :class="{ active: selectedType === option.value, 'type-pill-woxview': option.isWoxView }"
+        :class="{ active: selectedType === option.value, 'type-pill-dynamic': option.isDynamic }"
         :aria-pressed="selectedType === option.value"
-        :title="option.isWoxView ? uiText.woxviewTooltipDesc : undefined"
+        :title="option.isDynamic ? uiText.dynamicTooltipDesc : undefined"
         @click="selectType(option.value)"
       >
-        <WoxViewLayersIcon v-if="option.isWoxView" :size="15" />
+        <DynamicThemeIcon v-if="option.isDynamic" :size="15" />
         <span>{{ option.label }}</span>
         <span class="type-pill-count">{{ option.count }}</span>
       </button>
@@ -235,7 +233,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
     </div>
 
     <div v-if="filteredThemes.length" class="grid">
-      <article v-for="theme in filteredThemes" :key="theme.Id" class="card" :class="{ 'card-woxview': isWoxViewTheme(theme) }">
+      <article v-for="theme in filteredThemes" :key="theme.Id" class="card" :class="{ 'card-dynamic': isDynamicTheme(theme) }">
         <a :href="themeDetailHref(theme.Id)" class="card-link" :aria-label="theme.LocalizedName"></a>
 
         <div class="card-header">
@@ -249,18 +247,18 @@ function installHref(theme: LocalizedStoreThemeManifest) {
             <div class="author-row">
               <span class="author">{{ uiText.by }} {{ theme.Author }}</span>
             </div>
-            <div v-if="isWoxViewTheme(theme)" class="tag-row">
+            <div v-if="isDynamicTheme(theme)" class="tag-row">
               <span
-                class="woxview-tag"
+                class="dynamic-tag"
                 tabindex="0"
-                :aria-label="`${uiText.woxviewTooltipTitle}: ${uiText.woxviewTooltipDesc}`"
+                :aria-label="`${uiText.dynamicTag}: ${uiText.dynamicTooltipDesc}`"
                 @click.stop
               >
-                <WoxViewLayersIcon :size="12" />
-                <span>{{ uiText.woxviewTag }}</span>
+                <DynamicThemeIcon :size="12" />
+                <span>{{ uiText.dynamicTag }}</span>
                 <span class="tag-tooltip" role="tooltip">
-                  <strong>{{ uiText.woxviewTooltipTitle }}</strong>
-                  <span>{{ uiText.woxviewTooltipDesc }}</span>
+                  <strong>{{ uiText.dynamicTag }}</strong>
+                  <span>{{ uiText.dynamicTooltipDesc }}</span>
                 </span>
               </span>
             </div>
@@ -348,28 +346,28 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   color: var(--vp-c-bg);
 }
 
-.type-pill-woxview {
-  border-color: var(--wox-woxview-accent-border);
+.type-pill-dynamic {
+  border-color: var(--wox-dynamic-theme-accent-border);
   background: color-mix(in srgb, #14b8a6 9%, var(--vp-c-bg-soft));
   color: var(--vp-c-text-1);
 }
 
-.type-pill-woxview :deep(.woxview-layers-svg) {
-  color: var(--wox-woxview-accent);
+.type-pill-dynamic :deep(.dynamic-theme-icon) {
+  color: var(--wox-dynamic-theme-accent);
 }
 
-.type-pill-woxview:hover {
+.type-pill-dynamic:hover {
   border-color: color-mix(in srgb, #14b8a6 65%, var(--vp-c-divider));
   background: color-mix(in srgb, #14b8a6 15%, var(--vp-c-bg-soft));
 }
 
-.type-pill-woxview.active {
+.type-pill-dynamic.active {
   border-color: #0d9488;
   background: #0d9488;
   color: #ffffff;
 }
 
-.type-pill-woxview.active :deep(.woxview-layers-svg) {
+.type-pill-dynamic.active :deep(.dynamic-theme-icon) {
   color: #ffffff;
 }
 
@@ -390,7 +388,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   background: color-mix(in srgb, var(--vp-c-bg) 20%, transparent);
 }
 
-.type-pill-woxview.active .type-pill-count {
+.type-pill-dynamic.active .type-pill-count {
   background: rgba(255, 255, 255, 0.22);
   color: #ffffff;
 }
@@ -642,7 +640,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
     box-shadow 0.2s;
 }
 
-.card-woxview {
+.card-dynamic {
   border-color: color-mix(in srgb, #14b8a6 28%, var(--vp-c-divider));
   background:
     radial-gradient(circle at top right, rgba(20, 184, 166, 0.15), transparent 38%),
@@ -661,7 +659,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   box-shadow: 0 18px 34px rgba(15, 23, 42, 0.1);
 }
 
-.card-woxview:hover {
+.card-dynamic:hover {
   border-color: color-mix(in srgb, #14b8a6 55%, var(--vp-c-divider));
 }
 
@@ -758,7 +756,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   margin-top: 6px;
 }
 
-.woxview-tag {
+.dynamic-tag {
   position: relative;
   z-index: 3;
   display: inline-flex;
@@ -767,15 +765,15 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   min-height: 20px;
   padding: 0 7px;
   border-radius: 999px;
-  background: var(--wox-woxview-accent-bg);
-  color: var(--wox-woxview-accent);
+  background: var(--wox-dynamic-theme-accent-bg);
+  color: var(--wox-dynamic-theme-accent);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
   cursor: help;
 }
 
-.woxview-tag:focus-visible {
+.dynamic-tag:focus-visible {
   outline: 2px solid var(--vp-c-brand-1);
   outline-offset: 2px;
 }
@@ -791,7 +789,7 @@ function installHref(theme: LocalizedStoreThemeManifest) {
   width: 248px;
   max-width: min(248px, calc(100vw - 48px));
   padding: 10px 12px;
-  border: 1px solid var(--wox-woxview-accent-border);
+  border: 1px solid var(--wox-dynamic-theme-accent-border);
   border-radius: 12px;
   background: var(--vp-c-bg-elv, var(--vp-c-bg));
   color: var(--vp-c-text-2);
@@ -812,14 +810,14 @@ function installHref(theme: LocalizedStoreThemeManifest) {
 }
 
 .tag-tooltip strong {
-  color: var(--wox-woxview-accent);
+  color: var(--wox-dynamic-theme-accent);
   font-size: 12px;
   font-weight: 700;
 }
 
-.woxview-tag:hover .tag-tooltip,
-.woxview-tag:focus .tag-tooltip,
-.woxview-tag:focus-visible .tag-tooltip {
+.dynamic-tag:hover .tag-tooltip,
+.dynamic-tag:focus .tag-tooltip,
+.dynamic-tag:focus-visible .tag-tooltip {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);

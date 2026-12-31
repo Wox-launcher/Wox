@@ -638,9 +638,9 @@ func TestPluginSystemIconRendersAtListSize(t *testing.T) {
 }
 
 // The two tiers remain distinct at normal, fractional and Retina scales.
-func TestThemeWoxViewIcon(t *testing.T) {
+func TestThemeDynamicIcon(t *testing.T) {
 	for _, size := range []int{16, 20, 24, 32} {
-		img, err := woxsvg.Render(Get(ThemeWoxView).ImageData, size, size)
+		img, err := woxsvg.Render(Get(ThemeDynamic).ImageData, size, size)
 		if err != nil {
 			t.Fatal(err)
 		}

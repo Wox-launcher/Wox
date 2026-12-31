@@ -15,9 +15,9 @@ func TestThemeFiltersAndSelection(t *testing.T) {
 	c.SetThemesMode("installed")
 	c.SetThemes([]themeSettingsTheme{
 		{ID: "plain", Name: "Plain", IsSystem: true},
-		{ID: "flow", Name: "Flow", IsSystem: true, WoxViewTheme: true},
+		{ID: "flow", Name: "Flow", IsSystem: true, DynamicTheme: true},
 		{ID: "auto", Name: "Auto", IsAuto: true},
-		{ID: "mixed", Name: "Flowing river", WoxViewTheme: true, ImageTheme: true, IsUpgradable: true},
+		{ID: "mixed", Name: "Flowing river", DynamicTheme: true, ImageTheme: true, IsUpgradable: true},
 		{ID: "paper", Name: "Paper", ImageTheme: true},
 	})
 	c.generalSettings().Update(func(d *settingsData) { d.ThemeID = "plain" })
@@ -40,10 +40,10 @@ func TestThemeFiltersAndSelection(t *testing.T) {
 		}
 		t.Fatalf("no %s option on %s", label, id)
 	}
-	choose("type", "WoxView")
+	choose("type", "Dynamic")
 	props := c.themeCatalogProps(snapshot(), 920, 700, 1.5)
 	if !props.FilterActive || props.FilterIcon.Width != 24 || props.SearchPlaceholder != "Search 2 themes" || props.Detail == nil || props.Detail.ID != "flow" || props.Items[1].SourceIndex != 3 {
-		t.Fatal("WoxView filter lost physical icon size, count or selection")
+		t.Fatal("dynamic theme filter lost physical icon size, count or selection")
 	}
 	if !c.onThemeSettingsKey(woxui.KeyEvent{Key: woxui.KeyArrowDown, Down: true}) || c.themeSelected != 1 {
 		t.Fatal("panel leaked an arrow key into the list")
@@ -52,7 +52,7 @@ func TestThemeFiltersAndSelection(t *testing.T) {
 	choose("upgrade", "Upgradable")
 	props = c.themeCatalogProps(snapshot(), 920, 700, 1)
 	panel := props.FilterPanel
-	if props.SearchPlaceholder != "Search 1 theme" || !panel.ResetEnabled || len(panel.Fields) != 3 || panel.Fields[0].Value != "WoxView" || c.themeSelected != 3 {
+	if props.SearchPlaceholder != "Search 1 theme" || !panel.ResetEnabled || len(panel.Fields) != 3 || panel.Fields[0].Value != "Dynamic" || c.themeSelected != 3 {
 		t.Fatal("combined filters should preserve the matching mixed theme")
 	}
 	choose("type", "Image")
@@ -70,7 +70,7 @@ func TestThemeFiltersAndSelection(t *testing.T) {
 	if c.themeSelected != 2 {
 		t.Fatal("Auto filter did not select the Auto theme")
 	}
-	choose("type", "WoxView")
+	choose("type", "Dynamic")
 	if !c.onThemeSettingsKey(woxui.KeyEvent{Key: woxui.KeyEscape, Down: true}) || c.themeFilterOpen {
 		t.Fatal("Escape did not dismiss the filter panel")
 	}

@@ -30,11 +30,11 @@ type ThemeAutoPickerProps struct {
 	CurrentID         string
 	SystemIcon        *woxui.Image
 	ImageThemeIcon    *woxui.Image
-	WoxViewThemeIcon  *woxui.Image
+	DynamicThemeIcon  *woxui.Image
 	CurrentIcon       *woxui.Image
 	OnSystemHover     func(bool, woxui.Rect)
 	OnImageHover      func(bool, woxui.Rect)
-	OnWoxViewHover    func(bool, woxui.Rect)
+	OnDynamicHover    func(bool, woxui.Rect)
 	OnCurrentHover    func(bool, woxui.Rect)
 	OnChoose          func(string)
 	OnCancel          func()
@@ -198,8 +198,8 @@ func themeAutoPickerRow(props ThemeAutoPickerProps, item ThemeCatalogItem, width
 	if item.ImageTheme && props.ImageThemeIcon != nil {
 		indicators = append(indicators, catalogStatusHint("theme-auto-pick-image-"+item.ID, props.ImageThemeIcon, props.OnImageHover))
 	}
-	if item.WoxViewTheme && props.WoxViewThemeIcon != nil {
-		indicators = append(indicators, catalogStatusHint("theme-auto-pick-woxview-"+item.ID, props.WoxViewThemeIcon, props.OnWoxViewHover))
+	if item.DynamicTheme && props.DynamicThemeIcon != nil {
+		indicators = append(indicators, catalogStatusHint("theme-auto-pick-dynamic-"+item.ID, props.DynamicThemeIcon, props.OnDynamicHover))
 	}
 	if item.IsSystem && props.SystemIcon != nil {
 		indicators = append(indicators, catalogStatusHint("theme-auto-pick-system-"+item.ID, props.SystemIcon, props.OnSystemHover))

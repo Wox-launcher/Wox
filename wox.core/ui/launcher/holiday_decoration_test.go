@@ -66,7 +66,7 @@ func TestHolidayDecorationDescription(t *testing.T) {
 	}
 	app.appearance.palette.Surfaces = rainMotion(t, true).source
 	if app.holidayDecorationsEnabled() || !app.generalSettings.Data().HolidayDecorations {
-		t.Fatal("a static WoxView theme must suppress holidays without changing preferences")
+		t.Fatal("a dynamic theme with static layers must suppress holidays without changing preferences")
 	}
 	app.appearance.palette.Surfaces = nil
 	if !app.holidayDecorationsEnabled() {
