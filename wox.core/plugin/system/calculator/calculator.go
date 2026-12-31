@@ -63,10 +63,7 @@ func calculate(n *node) (*big.Rat, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Use math.Pow for power calculation
-		leftFloat, _ := left.Float64()
-		rightFloat, _ := right.Float64()
-		return calc.RatFromFloat(math.Pow(leftFloat, rightFloat))
+		return calc.Power(left, right)
 	case numNode:
 		return calc.RatFromDecimal(n.val)
 	case funcNode:

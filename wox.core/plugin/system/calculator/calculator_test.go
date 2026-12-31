@@ -52,6 +52,56 @@ func TestCalculateExactRationalArithmetic(t *testing.T) {
 	}
 }
 
+// TestCalculatePower verifies that integer powers keep every digit and other powers stay approximate.
+func TestCalculatePower(t *testing.T) {
+	tests := []struct {
+		expression string
+		expected   string
+	}{
+		{expression: "2^10", expected: "1024"},
+		{expression: "2^64", expected: "18446744073709551616"},
+		{expression: "3^40", expected: "12157665459056928801"},
+		{expression: "(-3)^41", expected: "-36472996377170786403"},
+		{expression: "pow(3,40)", expected: "12157665459056928801"},
+		{expression: "2^100 - 2^100 + 1", expected: "1"},
+		{expression: "2^100 / 2^99", expected: "2"},
+		{expression: "1.1^2", expected: "1.21"},
+		{expression: "(2/3)^2 * 9", expected: "4"},
+		{expression: "2^-2", expected: "0.25"},
+		{expression: "(-2)^-3", expected: "-0.125"},
+		{expression: "0^0", expected: "1"},
+		{expression: "0^5", expected: "0"},
+		{expression: "2^0.5", expected: "1.4142135623730951"},
+		{expression: "4^-0.5", expected: "0.5"},
+		{expression: "1.05^10", expected: "1.6288946267774414"},
+		{expression: "2^1023 / 2^1022", expected: "2"},
+		// Rounded bases do not expose their rounding error.
+		{expression: "sqrt(17)^2", expected: "17"},
+		{expression: "pow(sqrt(17),2)", expected: "17"},
+		// Too many digits to expand exactly.
+		{expression: "1.0000001^1000000", expected: "1.1051709126081526"},
+		{expression: "(-1)^99999", expected: "-1"},
+		{expression: "1^1e30", expected: "1"},
+	}
+
+	for _, test := range tests {
+		result, err := Calculate(test.expression, ",", ".")
+		if err != nil {
+			t.Errorf("Calculate(%q) returned an error: %v", test.expression, err)
+			continue
+		}
+		if result.String() != test.expected {
+			t.Errorf("Calculate(%q) = %s, expected %s", test.expression, result, test.expected)
+		}
+	}
+
+	for _, expression := range []string{"0^-1", "pow(0,-1)", "2^1024", "9^9^9", "(-8)^(1/3)"} {
+		if result, err := Calculate(expression, ",", "."); err == nil {
+			t.Errorf("Calculate(%q) unexpectedly succeeded with %s", expression, result)
+		}
+	}
+}
+
 func TestCalculateDigitSeparator(t *testing.T) {
 	result, err := Calculate("1_000_000 * 2", ",", ".")
 	if err != nil {
