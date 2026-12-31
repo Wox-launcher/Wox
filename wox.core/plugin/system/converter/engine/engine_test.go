@@ -679,6 +679,44 @@ func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
 			}
 		})
 	}
+
+	// Month arithmetic must keep the wall-clock time independent of DST transitions.
+	// Europe/Berlin falls back on 2026-10-25 at 01:00 UTC (03:00 CEST -> 02:00 CET).
+	var berlinErr error
+	env.Local, berlinErr = time.LoadLocation("Europe/Berlin")
+	if berlinErr != nil {
+		t.Fatal(berlinErr)
+	}
+	for _, tc := range []struct {
+		nowUTC string
+		input  string
+		raw    string
+	}{
+		// Before fall-back (02:30 CEST = 00:30 UTC): +1 month lands in CET.
+		{"2026-10-25T00:30:00Z", "now + 1 month", "2026-11-25T02:30:00+01:00"},
+		// After fall-back (02:30 CET = 01:30 UTC): same local clock, same result.
+		{"2026-10-25T01:30:00Z", "now + 1 month", "2026-11-25T02:30:00+01:00"},
+		// -1 month from CEST side lands in CEST (September is still CEST).
+		{"2026-10-25T00:30:00Z", "now - 1 month", "2026-09-25T02:30:00+02:00"},
+		// -1 month from CET side: same local clock, same result.
+		{"2026-10-25T01:30:00Z", "now - 1 month", "2026-09-25T02:30:00+02:00"},
+	} {
+		nowUTC, _ := time.Parse(time.RFC3339, tc.nowUTC)
+		env.Now = nowUTC
+		t.Run(tc.nowUTC+"/"+tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
 }
 
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
