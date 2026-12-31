@@ -719,6 +719,76 @@ func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
 	}
 }
 
+// TestInstantYearOffsetsKeepClockTime checks that whole years on an instant are calendar years.
+func TestInstantYearOffsetsKeepClockTime(t *testing.T) {
+	c, env := fixture()
+	env.Local = time.FixedZone("test", 8*3600)
+	env.Now = time.Date(2028, 2, 29, 12, 0, 0, 0, env.Local)
+	for _, tc := range []struct{ input, raw string }{
+		{"now + 1 year", "2029-02-28T12:00:00+08:00"},
+		{"now - 1 year", "2027-02-28T12:00:00+08:00"},
+		{"now + 4 years", "2032-02-29T12:00:00+08:00"},
+		{"2026-06-10 16:00 + 2 years", "2028-06-10T16:00:00+08:00"},
+		{"now + 1 year 2 months", "2029-04-29T12:00:00+08:00"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+
+	// Year arithmetic must keep the wall-clock time independent of DST transitions, and
+	// adding zero years must return the original instant unchanged (even at an ambiguous time).
+	// Europe/Berlin falls back on 2026-10-25 at 01:00 UTC (03:00 CEST -> 02:00 CET).
+	var berlinErr error
+	env.Local, berlinErr = time.LoadLocation("Europe/Berlin")
+	if berlinErr != nil {
+		t.Fatal(berlinErr)
+	}
+	for _, tc := range []struct {
+		nowUTC string
+		input  string
+		raw    string
+	}{
+		// +0 years must return the original instant, even at the ambiguous fall-back hour.
+		{"2026-10-25T00:30:00Z", "now + 0 years", "2026-10-25T02:30:00+02:00"},
+		{"2026-10-25T01:30:00Z", "now + 0 years", "2026-10-25T02:30:00+01:00"},
+		// -0 years likewise.
+		{"2026-10-25T00:30:00Z", "now - 0 years", "2026-10-25T02:30:00+02:00"},
+		// +1 year from the CEST side keeps the clock time; result is in CET (Oct is CET).
+		{"2026-10-25T00:30:00Z", "now + 1 year", "2027-10-25T02:30:00+02:00"},
+		// +1 year from the CET side: same local clock, same result.
+		{"2026-10-25T01:30:00Z", "now + 1 year", "2027-10-25T02:30:00+02:00"},
+		// -1 year from CEST side.
+		{"2026-10-25T00:30:00Z", "now - 1 year", "2025-10-25T02:30:00+02:00"},
+	} {
+		nowUTC, _ := time.Parse(time.RFC3339, tc.nowUTC)
+		env.Now = nowUTC
+		t.Run(tc.nowUTC+"/"+tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+}
+
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
 func TestTemporalQueriesUseLocalZoneAliases(t *testing.T) {
 	c, env := fixture()

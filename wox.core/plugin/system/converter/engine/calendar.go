@@ -305,6 +305,29 @@ func (c *Catalog) temporalOperation(a, b Value, op string, env Env) (Value, erro
 		a.Time = t
 		return boundedCalendar(a)
 	}
+	if a.Kind == Instant && b.Kind == Quantity && len(b.Unit) == 1 && b.Unit["y"] == 1 && b.Number != nil && b.Number.IsInt() && b.Number.Num().IsInt64() {
+		// Whole years are calendar years, as they are for dates: now + 1 year keeps the clock time
+		// instead of adding 365.2425 days.
+		n := b.Number.Num().Int64()
+		if n < -1000000 || n > 1000000 {
+			return Value{}, invalid("date offset exceeds limit")
+		}
+		if n == 0 {
+			return a, nil
+		}
+		// Extract the local wall-clock fields first, then work in UTC so that
+		// timezone transitions do not alter the date before localInstant validates it.
+		ly, lm, ld := a.Time.Date()
+		lh, lmin, lsec := a.Time.Clock()
+		wall := time.Date(ly, lm, ld, lh, lmin, lsec, a.Time.Nanosecond(), time.UTC)
+		target := addCivilDate(wall, int(sign*n)*12, 0)
+		t, err := localInstant(target, target, a.Time.Location())
+		if err != nil {
+			return Value{}, err
+		}
+		a.Time = t
+		return boundedCalendar(a)
+	}
 	if a.Kind == Clock || a.Kind == Instant {
 		var seconds *big.Rat
 		if b.Kind == Number && a.Kind == Clock {
