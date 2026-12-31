@@ -186,6 +186,66 @@ func TestDefaultAppsPageNavigation(t *testing.T) {
 	}
 }
 
+// A settings reload must leave the active text buffer and navigation intact.
+func TestDefaultAppsReloadWhileEditing(t *testing.T) {
+	a := New(false, nil)
+	t.Cleanup(a.cancel)
+	a.uiCall = nil
+	// The read fixture is a fixed snapshot. Do not broadcast saves back to it.
+	a.windows = nil
+	a.settingsWindow.open = true
+	service := &settingsReloadServices{}
+	service.data.FileManager = shell.FileManager{Custom: true, Path: "/example", Name: "Example", Identity: "example"}
+	a.services = service
+	a.generalSettings.services = &managerSettingsRecorder{}
+	if err := a.reloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	a.openDefaultApps()
+	host := widget.NewHost(a.buildSettings)
+	defer host.Dispose()
+	a.settingsWindow.host = host
+	host.AttachServices(formTableHostServices{})
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 1100, Height: 1200}, PixelSize: woxui.PixelSize{Width: 1100, Height: 1200}, Scale: 1, WindowFocused: true}
+	draw := func() { host.Frame(&woxui.DisplayList{}, frame) }
+	draw()
+	const field = "form-table-row-field-1"
+	if !host.RequestFocus(field) {
+		t.Fatal("cannot focus app path")
+	}
+	draw()
+	input := a.formTables.settingsEditor.rowForm.editor
+	input.SetSelection(0, len(input.Text()))
+	path := filepath.Join(t.TempDir(), "Draft Manager")
+	if !host.TextInput(woxui.TextInputEvent{Kind: woxui.TextInputCommit, Text: path}) {
+		t.Fatal("path input rejected")
+	}
+	service.data.HideOnLostFocus = true
+	if err := a.reloadSettings(); err != nil {
+		t.Fatal(err)
+	}
+	draw()
+	if !a.generalSettings.Data().HideOnLostFocus || a.settingsSnapshot().tableEditor == nil || host.FocusedKey() != field {
+		t.Fatal("settings did not refresh with the default apps page focused")
+	}
+	if got := a.formTables.settingsEditor.rowForm.editor; got != input || got.Text() != path {
+		t.Fatal("refresh replaced the active path edit")
+	}
+	for _, key := range []widget.Key{"default-apps-back", "default-apps-manage"} {
+		if !host.RequestFocus(key) || !host.Key(woxui.KeyEvent{Key: woxui.KeyEnter, Down: true}) {
+			t.Fatalf("could not activate %s", key)
+		}
+		a.settingsWindow.pendingSaves.Wait()
+		draw()
+	}
+	if a.settingsSnapshot().tableEditor == nil {
+		t.Fatal("Manage did not reopen the editor")
+	}
+	if got := fileManagerDraft(a.formTables.settingsEditor).Path; got != path {
+		t.Fatalf("reopened path = %q, want %q", got, path)
+	}
+}
+
 // Hold the first write until the user switches back to system mode and leaves the page.
 func TestDefaultAppsRapidChanges(t *testing.T) {
 	a := New(false, nil)

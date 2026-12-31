@@ -795,6 +795,11 @@ func (a *App) rebuildSettingsFormsOnUI(data settingsData) {
 		a.hotkeySettings.loadShortcuts(data)
 	}
 	a.hotkeyRecording.retargetHotkeyRecording(previousHotkeyForm, &hotkeyForm)
+	// Default Apps owns its draft and uses General only as its page host.
+	// Keep the editor attached when a settings reload replaces that host.
+	if editor := a.formTables.settingsEditor; generalForm.active && editor != nil && editor.definition.defaultApps && editor.target == a.generalSettings.Form() {
+		editor.target = &generalForm
+	}
 	a.generalSettings.SetForm(&generalForm)
 }
 
