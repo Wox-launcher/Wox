@@ -651,6 +651,36 @@ func TestInstantExpressions(t *testing.T) {
 	}
 }
 
+// TestInstantMonthOffsetsClampToMonthEnd checks that month offsets on an instant keep the day inside
+// the target month, the same way they do on a date.
+func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
+	c, env := fixture()
+	env.Local = time.FixedZone("test", 8*3600)
+	env.Now = time.Date(2026, 1, 31, 16, 0, 0, 0, env.Local)
+	for _, tc := range []struct{ input, raw string }{
+		{"now + 1 month", "2026-02-28T16:00:00+08:00"},
+		{"now + 3 months", "2026-04-30T16:00:00+08:00"},
+		{"now - 2 months", "2025-11-30T16:00:00+08:00"},
+		{"now + 1 month 1 day", "2026-03-01T16:00:00+08:00"},
+		{"2026-03-31 09:00 - 1 month", "2026-02-28T09:00:00+08:00"},
+		{"2028-01-31 09:00 + 1 month", "2028-02-29T09:00:00+08:00"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+}
+
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
 func TestTemporalQueriesUseLocalZoneAliases(t *testing.T) {
 	c, env := fixture()

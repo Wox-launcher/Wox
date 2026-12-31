@@ -291,7 +291,8 @@ func (c *Catalog) temporalOperation(a, b Value, op string, env Env) (Value, erro
 		return boundedCalendar(a)
 	}
 	if a.Kind == Instant && b.Kind == CalendarSpan {
-		date := a.Time.AddDate(0, int(sign)*b.Months, int(sign)*b.Days)
+		// Clamp the day like dates do: Jan 31 + 1 month is Feb 28, not Mar 3.
+		date := addCivilDate(a.Time, int(sign)*b.Months, int(sign)*b.Days)
 		t, err := localInstant(date, a.Time, a.Time.Location())
 		if err != nil {
 			return Value{}, err
