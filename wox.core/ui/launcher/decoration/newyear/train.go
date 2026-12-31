@@ -48,7 +48,8 @@ type newYearSceneKey struct {
 type newYearScenery struct {
 	mountains     *ui.Image
 	foreground    *ui.Image
-	trackPine     *ui.Image
+	trackPine     *ui.Image // Narrow strips use pines when there is no room for tunnels.
+	tunnelShade   *ui.Image
 	height        float32
 	cabinChimneys [2]ui.Point // Logical coordinates relative to scenery strip top-left.
 	cabinCount    int
@@ -105,10 +106,12 @@ func trainTrackBounds(width, density, radius float32) (left, right float32, ok b
 	return left, right, right-left >= 60*density
 }
 
-// Clip the train at the pine trunks on the bank crests, keeping the full
-// travel distance for wheel motion, steam and the crossing schedule.
+// Keep both signs and the steam inside the tunnel mouths or the fallback pines.
 func trainVisibleBounds(left, right, density float32) (float32, float32) {
-	inset := min(22*density, (right-left)*0.1)
+	inset := tunnelInset(right-left, density)
+	if inset == 0 {
+		inset = (right - left) * 0.1
+	}
 	return left + inset, right - inset
 }
 
@@ -461,19 +464,31 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 		}
 	}
 
-	// Railway track bed, subtle sleepers, and slim rail top glint.
-	minTX := max(0, int(math.Floor(tLeft*s))-1)
-	maxTX := min(w-1, int(math.Ceil(tRight*s))+1)
+	inset := tunnelInset(trackRight-trackLeft, key.density)
+	fadeStart, fadeEnd := 0.0, 10*d
+	if inset > 0 {
+		drawTunnels(fgImg, tLeft, tRight, railY, float64(inset), s, d)
+		out.tunnelShade = buildTunnelShade(float64(inset), s, d)
+	} else {
+		// Keep the short track on the bank crest behind the pine trunks.
+		fadeStart, fadeEnd = bankRun*0.6, bankRun
+		pinePx := int(math.Ceil(trainPineSize * d * s))
+		pine := image.NewNRGBA(image.Rect(0, 0, pinePx, pinePx))
+		drawPineTree(pine, trainPineSize*d/2, trainPineSize*d, 24*d, 0.4, float64(pinePx)/(trainPineSize*d), d, 2, false, false)
+		out.trackPine = art.FreezeImage(pine)
+	}
+
+	// Lay the rails over the banks, fading into the same shadows as the train.
+	railLeft, railRight := tLeft+float64(inset), tRight-float64(inset)
+	minTX := max(0, int(math.Floor(railLeft*s))-1)
+	maxTX := min(w-1, int(math.Ceil(railRight*s))+1)
 	minTY := max(0, int(math.Floor((railY-0.8*d)*s)))
 	maxTY := min(h-1, int(math.Ceil((railY+2.4*d)*s)))
 	for py := minTY; py <= maxTY; py++ {
 		ly := (float64(py) + 0.5) / s
 		for px := minTX; px <= maxTX; px++ {
 			lx := (float64(px) + 0.5) / s
-			if lx < tLeft || lx > tRight {
-				continue
-			}
-			fade := art.Smoothstep(bankRun*0.6, bankRun, min(lx-tLeft, tRight-lx))
+			fade := art.Smoothstep(fadeStart, fadeEnd, min(lx-railLeft, railRight-lx))
 			if fade <= 0.002 {
 				continue
 			}
@@ -495,12 +510,6 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	for _, postX := range []float64{bridgeL - 5*d, bridgeR + 5*d} {
 		drawTrackLantern(fgImg, postX, railY, s, d)
 	}
-
-	// A single small sprite masks both cut ends of the moving train.
-	pinePx := int(math.Ceil(trainPineSize * d * s))
-	pine := image.NewNRGBA(image.Rect(0, 0, pinePx, pinePx))
-	drawPineTree(pine, trainPineSize*d/2, trainPineSize*d, 24*d, 0.4, float64(pinePx)/(trainPineSize*d), d, 2, false, false)
-	out.trackPine = art.FreezeImage(pine)
 
 	out.mountains = art.FreezeImage(mtnImg)
 	out.foreground = art.FreezeImage(fgImg)
@@ -1081,6 +1090,7 @@ func trainState(t float64, width, density, cornerRadius, trainW, chimneyOffsetX 
 	if !ok {
 		return false, false, 0, 0, 0, 0, 0, 0
 	}
+	trackLeft, trackRight = trainVisibleBounds(trackLeft, trackRight, density)
 	cycleIdx = int64(math.Floor((t + trainCycleOffset) / trainCyclePeriod))
 	cyclePos = math.Mod(t+trainCycleOffset, trainCyclePeriod)
 	if cyclePos < 0 {
@@ -1091,8 +1101,9 @@ func trainState(t float64, width, density, cornerRadius, trainW, chimneyOffsetX 
 		return false, goingRight, cycleIdx, cyclePos, 0, 0, trackLeft, trackRight
 	}
 	u := cyclePos / trainCrossDur
-	startX := trackLeft - trainW + 12*density
-	endX := trackRight - 12*density
+	// Clear the entire trailing car before the clock enters its quiet interval.
+	startX := trackLeft - trainW
+	endX := trackRight
 	if goingRight {
 		x = startX + float32(u)*(endX-startX)
 		chimneyX = x + chimneyOffsetX
@@ -1251,14 +1262,13 @@ func (e *newYearEffect) trainAt(frame decoration.Frame, t float64) (out trainPos
 		return
 	}
 
-	startX := trackLeft - e.train.width + 12*frame.Density
+	startX := trackLeft - e.train.width
 	frameIdx := int(math.Floor(math.Abs(float64(trainX-startX))/float64(4.5*frame.Density))) & (trainAnimFrames - 1)
 	col := 0
 	if !goingRight {
 		col = 1
 	}
 
-	trackLeft, trackRight = trainVisibleBounds(trackLeft, trackRight, frame.Density)
 	visLeft := max(trackLeft, trainX)
 	visRight := min(trackRight, trainX+e.train.width)
 	if visRight > visLeft {
@@ -1371,7 +1381,9 @@ func (e *newYearEffect) trainNode(frame decoration.Frame) *woxview.Node {
 			e.steam(emit, frame, at.Seconds())
 		}),
 	}}
-	if e.scenery.trackPine != nil {
+	if e.scenery.tunnelShade != nil {
+		addTunnelShade(node, e.scenery.tunnelShade, frame)
+	} else if e.scenery.trackPine != nil {
 		left, right, _ := trainTrackBounds(frame.Size.Width, frame.Density, frame.CornerRadius)
 		left, right = trainVisibleBounds(left, right, frame.Density)
 		size := trainPineSize * frame.Density
@@ -1391,16 +1403,14 @@ func (e *newYearEffect) trainNode(frame decoration.Frame) *woxview.Node {
 func (e *newYearEffect) steam(emit *woxview.ParticleEmitter, frame decoration.Frame, t float64) {
 	height := frame.Size.Height
 	chimneyOffsetX := float32(e.train.chimneyLogicalX) * frame.Density
-	active, goingRight, _, cyclePos, _, _, trackLeft, trackRight := trainState(t, frame.Size.Width, frame.Density, frame.CornerRadius, e.train.width, chimneyOffsetX)
+	active, goingRight, _, cyclePos, _, chimneyX, trackLeft, trackRight := trainState(t, frame.Size.Width, frame.Density, frame.CornerRadius, e.train.width, chimneyOffsetX)
 	if !active {
 		return
 	}
-	startX := trackLeft - e.train.width + 12*frame.Density
 	// Rising, expanding steam puffs emitted directly from the smokestack tip.
 	const puffPeriod = 2.1
 	const puffCount = 8
-	endX := trackRight - 12*frame.Density
-	trackLeft, trackRight = trainVisibleBounds(trackLeft, trackRight, frame.Density)
+	speed := (trackRight - trackLeft + e.train.width) / trainCrossDur
 	railTopY := height - float32(trainRailOffset)*frame.Density
 	chimneyBaseY := railTopY - (e.train.height - 2.0*frame.Density - float32(trainChimneyY)*frame.Density)
 	dir := float64(1)
@@ -1412,19 +1422,10 @@ func (e *newYearEffect) steam(emit *woxview.ParticleEmitter, frame decoration.Fr
 		phase := float64(i) / float64(puffCount)
 		p := math.Mod(cyclePos/puffPeriod+phase, 1.0)
 		puffAge := p * puffPeriod
-		spawnPos := cyclePos - puffAge
-		if spawnPos < 0 || spawnPos >= trainCrossDur {
+		if puffAge > cyclePos {
 			continue
 		}
-		su := spawnPos / trainCrossDur
-		var spawnTrainX, spawnChimneyX float32
-		if goingRight {
-			spawnTrainX = startX + float32(su)*(endX-startX)
-			spawnChimneyX = spawnTrainX + chimneyOffsetX
-		} else {
-			spawnTrainX = endX - float32(su)*(endX-startX)
-			spawnChimneyX = spawnTrainX + (e.train.width - chimneyOffsetX)
-		}
+		spawnChimneyX := chimneyX - float32(dir*puffAge)*speed
 		if spawnChimneyX < trackLeft || spawnChimneyX > trackRight {
 			continue
 		}

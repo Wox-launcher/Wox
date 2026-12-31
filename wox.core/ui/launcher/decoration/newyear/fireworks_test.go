@@ -278,11 +278,10 @@ func TestNewYearLocalizedGreeting(t *testing.T) {
 	}
 }
 
-// The bank should meet the rim below the rails, with both train directions
-// clipped at the uphill pines instead of projecting over the slope.
+// A narrow bank without room for tunnels still clips both passes at the pines.
 func TestNewYearTrainBankEnds(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 2} {
-		key := newYearSceneKey{width: 800, scale: scale, density: 1, radius: 28}
+		key := newYearSceneKey{width: 240, scale: scale, density: 1, radius: 28}
 		sc := buildNewYearScenery(key)
 		if sc.trackPine == nil {
 			t.Fatal("missing pine cover at the train entrances")
@@ -293,7 +292,8 @@ func TestNewYearTrainBankEnds(t *testing.T) {
 				px, py := int(x*scale), int((sc.height-aboveRim)*scale)
 				return img.NativePixels()[4*(py*img.Width+px)+3]
 			}
-			if alpha(sc.foreground, 1) < 180 || alpha(sc.foreground, 10) != 0 || alpha(sc.mountains, 10) != 0 {
+			// On a narrow bank the clustered pines reach above the slope.
+			if alpha(sc.foreground, 1) < 180 || alpha(sc.foreground, 17) != 0 || alpha(sc.mountains, 10) != 0 {
 				t.Fatalf("scale %g at x=%g: expected a low bank with clear space above it", scale, x)
 			}
 		}
@@ -699,6 +699,7 @@ func BenchmarkNewYearEffectColdStart(b *testing.B) {
 	}
 	pixels := effect.sprites.PixelBytes() + effect.reflections.PixelBytes() +
 		effect.scenery.mountains.PixelBytes() + effect.scenery.foreground.PixelBytes() +
+		effect.scenery.tunnelShade.PixelBytes() + effect.scenery.trackPine.PixelBytes() +
 		effect.train.atlas.PixelBytes() + effect.fish.atlas.PixelBytes()
 	b.ReportMetric(float64(pixels), "cached-B")
 }
@@ -769,7 +770,8 @@ func TestReleaseImages(t *testing.T) {
 	e.ReleaseImages()
 	e.ReleaseImages()
 
-	if e.sprites != nil || e.reflections != nil || e.train.atlas != nil || e.fish.atlas != nil || e.scenery.mountains != nil {
+	if e.sprites != nil || e.reflections != nil || e.train.atlas != nil || e.fish.atlas != nil ||
+		e.scenery.mountains != nil || e.scenery.foreground != nil || e.scenery.tunnelShade != nil || e.scenery.trackPine != nil {
 		t.Fatal("new year textures retained")
 	}
 }
