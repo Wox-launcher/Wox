@@ -92,6 +92,30 @@ func TestCalculatePower(t *testing.T) {
 		// The size limit applies to the actual result.
 		{expression: "(4/3)^700 * (3/4)^700", expected: "1"},
 		{expression: "(4/3)^-700 * (3/4)^-700", expected: "1"},
+		// Powers of 0, 1 and -1 are exact for any integer exponent.
+		{expression: "(-1)^9007199254740993", expected: "-1"},
+		{expression: "pow(-1,9007199254740993)", expected: "-1"},
+		{expression: "(-1)^9007199254740992", expected: "1"},
+		{expression: "(-1)^-9007199254740993", expected: "-1"},
+		{expression: "(3*1^2049)^40", expected: "12157665459056928801"},
+		{expression: "(3+0^2049)^40", expected: "12157665459056928801"},
+		// Functions that return one of their arguments keep its digits.
+		{expression: "1.1^20 - abs(1.1^20)", expected: "0"},
+		{expression: "3^40 - abs(3^40)", expected: "0"},
+		{expression: "3^40 + abs(-(3^40))", expected: "24315330918113857602"},
+		{expression: "3^40 - max(0,3^40)", expected: "0"},
+		{expression: "3^40 - max(3^40,0)", expected: "0"},
+		{expression: "3^40 - min(3^40,3^41)", expected: "0"},
+		{expression: "3^40 - min(3^41,3^40)", expected: "0"},
+		{expression: "3^40 - ceil(3^40)", expected: "0"},
+		{expression: "3^40 - floor(3^40)", expected: "0"},
+		{expression: "3^40 - round(3^40)", expected: "0"},
+		{expression: "3^40 - roundtoeven(3^40)", expected: "0"},
+		{expression: "3^40 - trunc(3^40)", expected: "0"},
+		{expression: "round(2.5)^40", expected: "12157665459056928801"},
+		// Only the selected argument decides whether the result is rounded.
+		{expression: "max(3,sqrt(2))^40", expected: "12157665459056928801"},
+		{expression: "min(sqrt(17),5)^2", expected: "17"},
 		// Too many digits to expand exactly.
 		{expression: "1.0000001^1000000", expected: "1.1051709126081526"},
 		{expression: "(-1)^99999", expected: "-1"},
@@ -109,7 +133,7 @@ func TestCalculatePower(t *testing.T) {
 		}
 	}
 
-	for _, expression := range []string{"0^-1", "pow(0,-1)", "2^1024", "9^9^9", "(-8)^(1/3)"} {
+	for _, expression := range []string{"0^-1", "0^-2049", "pow(0,-1)", "2^1024", "9^9^9", "(-8)^(1/3)"} {
 		if result, err := Calculate(expression, ",", "."); err == nil {
 			t.Errorf("Calculate(%q) unexpectedly succeeded with %s", expression, result)
 		}

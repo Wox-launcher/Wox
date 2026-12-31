@@ -12,18 +12,6 @@ import (
 
 var functions = calc.Functions
 
-// exactFunctions return one of their arguments or a nearby integer, so they add no rounding of their own.
-var exactFunctions = map[string]bool{
-	"abs":         true,
-	"ceil":        true,
-	"floor":       true,
-	"max":         true,
-	"min":         true,
-	"round":       true,
-	"roundtoeven": true,
-	"trunc":       true,
-}
-
 // value is an intermediate result. rounded marks values that went through an
 // approximate operation, so that an exact power does not expose their rounding error.
 type value struct {
@@ -73,11 +61,34 @@ func power(base, exponent value) (value, error) {
 }
 
 func call(funcName string, args []value) (value, error) {
-	rounded := !exactFunctions[funcName]
+	// calc.Call converts arguments to float64, so functions that return one of them skip it.
+	switch funcName {
+	case "abs":
+		return value{number: new(big.Rat).Abs(args[0].number), rounded: args[0].rounded}, nil
+	case "max":
+		if args[0].number.Cmp(args[1].number) < 0 {
+			return args[1], nil
+		}
+		return args[0], nil
+	case "min":
+		if args[0].number.Cmp(args[1].number) > 0 {
+			return args[1], nil
+		}
+		return args[0], nil
+	}
+
+	rounded := true
+	switch funcName {
+	case "ceil", "floor", "round", "roundtoeven", "trunc":
+		if args[0].number.IsInt() {
+			return args[0], nil
+		}
+		// The result is a nearby integer, so only the argument can be inexact.
+		rounded = args[0].rounded || !calc.SurvivesFloat(args[0].number)
+	}
 	numbers := make([]*big.Rat, len(args))
 	for i, arg := range args {
 		numbers[i] = arg.number
-		rounded = rounded || arg.rounded || !calc.SurvivesFloat(arg.number)
 	}
 	result, err := calc.Call(funcName, numbers)
 	return value{number: result, rounded: rounded}, err

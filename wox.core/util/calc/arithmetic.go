@@ -42,7 +42,17 @@ func Power(base, exponent *big.Rat, exactOperands bool) (*big.Rat, bool, error) 
 	if err != nil {
 		return nil, false, err
 	}
-	if !exactOperands || !exponent.IsInt() || math.Abs(y) > maxExactPowerBits {
+	if !exactOperands || !exponent.IsInt() {
+		return approximate, false, nil
+	}
+	if base.IsInt() && base.Num().BitLen() <= 1 {
+		// Powers of 0, 1 and -1 stay small for any exponent, and only its parity matters.
+		if exponent.Sign() == 0 || (base.Sign() != 0 && exponent.Num().Bit(0) == 0) {
+			return big.NewRat(1, 1), true, nil
+		}
+		return new(big.Rat).Set(base), true, nil
+	}
+	if math.Abs(y) > maxExactPowerBits {
 		return approximate, false, nil
 	}
 
