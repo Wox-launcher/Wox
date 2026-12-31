@@ -1283,6 +1283,14 @@ func testLinuxWindowUsesPerPixelAlpha(application, nonactivating, screenshot, bl
 	return C.wox_linux_test_window_uses_per_pixel_alpha(nativeApplication, nativeNonactivating, nativeScreenshot, nativeBlur) != 0
 }
 
+func testLinuxWindowUsesCornerShape(wayland bool) bool {
+	nativeWayland := C.int32_t(0)
+	if wayland {
+		nativeWayland = 1
+	}
+	return C.wox_linux_test_window_uses_corner_shape(nativeWayland) != 0
+}
+
 func testLinuxLayerShellStackLayer(topmost, screenshot, desktop bool) int32 {
 	nativeTopmost := C.int32_t(0)
 	if topmost {
