@@ -338,12 +338,34 @@ func (w *platformWindow) softwareRendering() bool {
 	return SoftwareRenderingEnabled()
 }
 
+// SetFullscreenBounds covers one logical output, including its panel. Desktops
+// with explicit surface placement already handle this through SetBounds.
+func (w *Window) SetFullscreenBounds(bounds Rect) error {
+	if w == nil || w.native == nil {
+		return errors.New("window is not initialized")
+	}
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return errors.New("window bounds must have a positive size")
+	}
+	// GTK verifies the actual display before applying the Wayland policy.
+	return w.native.setLinuxBounds(bounds, selectLinuxWindowPolicy(util.IsLinuxWaylandSession()).fullscreenOnMonitor)
+}
+
 func (w *platformWindow) setBounds(bounds Rect) error {
+	return w.setLinuxBounds(bounds, false)
+}
+
+// An ordinary bounds request also releases a previous fullscreen request.
+func (w *platformWindow) setLinuxBounds(bounds Rect, fullscreen bool) error {
 	native, err := w.openNative()
 	if err != nil {
 		return err
 	}
-	if C.wox_linux_window_set_bounds(native, C.float(bounds.X), C.float(bounds.Y), C.float(bounds.Width), C.float(bounds.Height)) != 0 {
+	var requestFullscreen C.int32_t
+	if fullscreen {
+		requestFullscreen = 1
+	}
+	if C.wox_linux_window_set_bounds(native, C.float(bounds.X), C.float(bounds.Y), C.float(bounds.Width), C.float(bounds.Height), requestFullscreen) != 0 {
 		return errors.New("woxui: failed to set Linux window bounds")
 	}
 	return nil

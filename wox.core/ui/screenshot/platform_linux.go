@@ -61,7 +61,7 @@ func linuxScreenshotEditorPlatform(options ScreenshotOptions, source image.Image
 		displayCandidates: screenshotSelectionDisplayBounds(options.capturedDisplays, bounds, false),
 		objectQuery:       objectQuery,
 		setWindowBounds: func(window *Window) error {
-			return window.SetBounds(bounds)
+			return window.SetFullscreenBounds(bounds)
 		},
 		logicalSelection: func(selection Rect, _ Size) Rect {
 			return Rect{

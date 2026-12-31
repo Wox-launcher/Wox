@@ -18,11 +18,12 @@ import (
 // linuxWindowPolicy describes desktop policy, not protocol availability. GTK still
 // verifies the actual display and layer-shell support before creating a surface.
 type linuxWindowPolicy struct {
-	name              string
-	layerShell        bool
-	desktopLayerShell bool
-	layerNamespace    string
-	preserveMoveFocus bool
+	name                string
+	layerShell          bool
+	desktopLayerShell   bool
+	layerNamespace      string
+	preserveMoveFocus   bool
+	fullscreenOnMonitor bool
 }
 
 // selectLinuxWindowPolicy keeps X11 independent of Wayland environment variables.

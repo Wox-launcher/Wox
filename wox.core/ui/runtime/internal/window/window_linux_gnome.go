@@ -7,5 +7,5 @@ package window
 func linuxGnomeWindowPolicy() linuxWindowPolicy {
 	// Mutter removes keyboard focus during an interactive move while the
 	// xdg_toplevel stays activated. The keyboard returns on release.
-	return linuxWindowPolicy{name: "gnome", preserveMoveFocus: true}
+	return linuxWindowPolicy{name: "gnome", preserveMoveFocus: true, fullscreenOnMonitor: true}
 }

@@ -40,9 +40,12 @@ func TestLinuxWindowPolicy(t *testing.T) {
 			if got := selectLinuxWindowPolicy(true).preserveMoveFocus; got != (tc.name == "gnome") {
 				t.Fatalf("unexpected move focus policy for %s: %v", tc.name, got)
 			}
+			if got := selectLinuxWindowPolicy(true).fullscreenOnMonitor; got != (tc.name == "gnome") {
+				t.Fatalf("unexpected monitor fullscreen policy for %s: %v", tc.name, got)
+			}
 			t.Setenv("XDG_SESSION_TYPE", "wayland")
 			t.Setenv("WAYLAND_DISPLAY", "wayland-0")
-			if got := selectLinuxWindowPolicy(false); got.name != "x11" || got.layerShell || got.layerNamespace != "" || got.preserveMoveFocus {
+			if got := selectLinuxWindowPolicy(false); got.name != "x11" || got.layerShell || got.layerNamespace != "" || got.preserveMoveFocus || got.fullscreenOnMonitor {
 				t.Fatalf("actual X11 display must override session variables: %+v", got)
 			}
 		})

@@ -315,6 +315,7 @@ struct WoxLinuxWindow {
   float corner_radius;
   bool topmost;
   bool layer_shell_enabled;
+  bool fullscreen_requested;
   bool layer_surface_presented;
   void *background_effect;
   void *background_effect_surface;
@@ -4468,6 +4469,7 @@ typedef struct {
   float y;
   float width;
   float height;
+  bool fullscreen;
   int32_t result;
 } WoxBoundsCall;
 
@@ -4540,6 +4542,14 @@ static void set_bounds_main(void *data) {
   window->has_preferred_position = true;
   int width = (int)ceilf(call->width);
   int height = (int)ceilf(call->height);
+  if (call->fullscreen || window->fullscreen_requested) {
+    GdkRectangle bounds = {(int)call->x, (int)call->y, width, height};
+    bool requested = call->fullscreen && wox_linux_desktop_fullscreen(window->window, &bounds);
+    if (window->fullscreen_requested && !requested) {
+      gtk_window_unfullscreen(GTK_WINDOW(window->window));
+    }
+    window->fullscreen_requested = requested;
+  }
   apply_linux_window_size(window, width, height);
   if (!window->layer_move_active) {
     place_window(window);
@@ -4552,11 +4562,11 @@ static void set_bounds_main(void *data) {
   trace_linux_window_geometry(window, "set_bounds_after");
 }
 
-int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height) {
+int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height, int32_t fullscreen) {
   if (window == NULL || width <= 0.0f || height <= 0.0f) {
     return -1;
   }
-  WoxBoundsCall call = {.window = window, .x = x, .y = y, .width = width, .height = height};
+  WoxBoundsCall call = {.window = window, .x = x, .y = y, .width = width, .height = height, .fullscreen = fullscreen != 0};
   return run_on_main_sync(set_bounds_main, &call) ? call.result : -1;
 }
 

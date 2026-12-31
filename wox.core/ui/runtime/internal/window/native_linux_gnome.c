@@ -8,6 +8,61 @@
 
 extern int32_t woxGoLinuxPreserveMoveFocus(int32_t wayland);
 
+#ifdef GDK_WINDOWING_WAYLAND
+// Mutter can restore the old monitor-sized allocation after SetBounds has
+// already requested a smaller window. Reapply the latest logical size once
+// GTK acknowledges the fullscreen exit.
+static gboolean restore_window_size(GtkWidget *widget, GdkFrameClock *clock, gpointer data) {
+  (void)clock;
+  (void)data;
+  int width, height;
+  gtk_window_get_default_size(GTK_WINDOW(widget), &width, &height);
+  GdkWindow *surface = gtk_widget_get_window(widget);
+  if (surface != NULL && !(gdk_window_get_state(surface) & GDK_WINDOW_STATE_FULLSCREEN) && width > 0 && height > 0) {
+    gtk_window_resize(GTK_WINDOW(widget), width, height);
+    gdk_window_resize(surface, width, height);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+// Wait until GTK has processed the configure paired with this state change.
+static gboolean on_fullscreen_changed(GtkWidget *widget, GdkEventWindowState *event, gpointer data) {
+  (void)data;
+  if ((event->changed_mask & GDK_WINDOW_STATE_FULLSCREEN) && !(event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN)) {
+    gtk_widget_add_tick_callback(widget, restore_window_size, NULL, NULL);
+  }
+  return FALSE;
+}
+#endif
+
+// Mutter places ordinary toplevels below the Shell panel even at monitor size.
+// Match Portal and GTK in logical coordinates before the first map, regardless
+// of the pointer output or the pixel scale of the captured image.
+bool wox_linux_desktop_fullscreen(GtkWidget *widget, const GdkRectangle *bounds) {
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkDisplay *display = gtk_widget_get_display(widget);
+  if (!GDK_IS_WAYLAND_DISPLAY(display)) {
+    return false;
+  }
+  for (int i = 0; i < gdk_display_get_n_monitors(display); i++) {
+    GdkRectangle geometry;
+    gdk_monitor_get_geometry(gdk_display_get_monitor(display, i), &geometry);
+    if (!gdk_rectangle_equal(&geometry, bounds)) {
+      continue;
+    }
+    if (!g_signal_handler_find(widget, G_SIGNAL_MATCH_FUNC, 0, 0, NULL, G_CALLBACK(on_fullscreen_changed), NULL)) {
+      g_signal_connect_after(widget, "window-state-event", G_CALLBACK(on_fullscreen_changed), NULL);
+    }
+    gtk_window_fullscreen_on_monitor(GTK_WINDOW(widget), gtk_widget_get_screen(widget), i);
+    return true;
+  }
+#else
+  (void)widget;
+  (void)bounds;
+#endif
+  return false;
+}
+
 static const char move_key[] = "wox-move-focus";
 
 // Mutter takes keyboard focus without deactivating the moving xdg_toplevel.
