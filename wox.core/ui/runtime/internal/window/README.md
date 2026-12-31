@@ -391,7 +391,8 @@ alongside the UI contracts.
 Run `go test ./ui/runtime/internal/window` from `wox.core` for desktop policy tests.
 Run `python3 testdata/test_linux_desktop.py` from this directory with GTK 3/X11
 development files, `xvfb-run` and `xauth` installed for native adapter regression
-tests. They exercise real EWMH messages, focus restoration after foreign windows
+tests. They replay GNOME move and activation events, then exercise real X11
+EWMH messages, focus restoration after foreign windows
 disappear, per-window state, remapping, native resize and object release at GTK
 scales 1 and 2. They do not emulate a full Wayland compositor or window manager.
 

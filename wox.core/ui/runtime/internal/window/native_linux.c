@@ -3787,8 +3787,20 @@ static gboolean on_focus_in(GtkWidget *widget, GdkEventFocus *event, gpointer da
   return FALSE;
 }
 
+// Both keyboard focus loss and deferred toplevel deactivation use the same blur policy.
+static void finish_focus_loss(gpointer data) {
+  WoxLinuxWindow *window = data;
+  if (window->closed || window->native_dialog_active) {
+    return;
+  }
+  wox_linux_desktop_clear_focus(window->window);
+  emit_focus(window, false);
+  if (!window->closed && window->hide_on_blur && window->visible) {
+    hide_native(window, false);
+  }
+}
+
 static gboolean on_focus_out(GtkWidget *widget, GdkEventFocus *event, gpointer data) {
-  (void)widget;
   (void)event;
   WoxLinuxWindow *window = data;
   if (window->closed) {
@@ -3804,13 +3816,9 @@ static gboolean on_focus_out(GtkWidget *widget, GdkEventFocus *event, gpointer d
   window->input_composing = false;
   window->ime_escape_down = false;
   window->has_last_im_cursor_rect = false;
-  if (window->native_dialog_active) {
-    return FALSE;
-  }
-  wox_linux_desktop_clear_focus(window->window);
-  emit_focus(window, false);
-  if (!window->closed && window->hide_on_blur && window->visible) {
-    hide_native(window, false);
+  // IME and key state follow actual keyboard focus even during a compositor grab.
+  if (!wox_linux_desktop_defer_move_blur(widget)) {
+    finish_focus_loss(window);
   }
   return FALSE;
 }
@@ -4798,6 +4806,9 @@ static void start_dragging_main(void *data) {
   if (window->layer_shell_enabled) {
     start_layer_shell_move(window);
     return;
+  }
+  if (window->active) {
+    wox_linux_desktop_begin_move(window->window, finish_focus_loss, window);
   }
   gtk_window_begin_move_drag(GTK_WINDOW(window->window), GDK_BUTTON_PRIMARY, (int)round(window->pointer_root_x), (int)round(window->pointer_root_y), window->pointer_time);
 }
