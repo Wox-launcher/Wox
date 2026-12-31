@@ -242,3 +242,45 @@ class WindowHostTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(update["DocumentID"], "doc")
         self.assertEqual(errors, [])
         api.release_windows()
+
+    async def test_page_subscription_ack_and_disposal(self):
+        from wox_plugin import Button, OpenSettingPageResult, RegisterSettingPageOption, create_wox_view
+
+        api = PluginAPI(AsyncMock(), "catalog", "Catalog")
+        ctx = Context.new()
+        plugin_instances["catalog"] = PluginInstance(
+            plugin=object(), api=api, plugin_dir="", module_name="catalog", toolbar_msg_actions={}, sys_paths=[]
+        )
+        self.addCleanup(lambda: plugin_instances.pop("catalog", None))
+        calls, released = [], []
+        updated = asyncio.Event()
+
+        async def invoke(_ctx, method, args):
+            calls.append((method, args["option"]))
+            if method == "UpdateSettingPage":
+                updated.set()
+            return {"Success": True}
+
+        async def send(method, **event):
+            payload = json.dumps({"Key": "library", "DocumentID": "first", "Sequence": 1, **event})
+            return await jsonrpc.handle_request_from_wox(
+                ctx, {"PluginId": "catalog", "Method": method, "Params": {"Page": payload}}, AsyncMock()
+            )
+
+        def factory(_ctx, visit):
+            view = create_wox_view(lambda s: Button(label="Apply", on_press=s.invalidate), self.fail)
+            return OpenSettingPageResult(view.as_setting_page(on_mount=lambda _: lambda: released.append(visit.document_id)))
+
+        api.invoke_method = invoke
+        result = await api.register_setting_page(ctx, RegisterSettingPageOption("library", factory))
+        self.assertTrue(result.success)
+        opened = json.loads(await send("openSettingPage"))
+        handler = json.loads(opened["Data"])["root"]["props"]["onPress"]["$handler"]
+        await send("settingPageReady")
+        await send("settingPageEvent", Handler=handler, Args=[])
+        await asyncio.wait_for(updated.wait(), 1)
+        await send("releaseSettingPage")
+        await send("settingPageEvent", Handler=handler, Args=[])
+        self.assertEqual(released, ["first"])
+        self.assertEqual([method for method, _ in calls], ["RegisterSettingPage", "UpdateSettingPage"])
+        self.assertEqual(calls[-1][1]["Sequence"], 2)

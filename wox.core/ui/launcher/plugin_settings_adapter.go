@@ -402,7 +402,12 @@ func (c *pluginSettingsController) pluginDetailProps(snapshot settingsSnapshot, 
 			if snapshot.highlight == "plugin-setting:"+plugin.ID+"\x00"+definition.Value.Key {
 				keepVisibleKey = pluginSettingRowKey(formIndex)
 			}
-			field := c.buildFormField(form.formFieldsSnapshot, rowCallbacks, snapshot.palette, formIndex, definition, innerWidth, 0)
+			var field woxwidget.Widget
+			if definition.Type == "woxview" {
+				field = c.settingPageEntry(definition.Value, formIndex, innerWidth, rowCallbacks.labelWidth, snapshot.palette, definition.readOnly || plugin.IsDisable || pluginSuspendedOffline(plugin))
+			} else {
+				field = c.buildFormField(form.formFieldsSnapshot, rowCallbacks, snapshot.palette, formIndex, definition, innerWidth, 0)
+			}
 			if definition.Type == "table" || definition.Type == "app" || definition.Type == "ocrModel" {
 				field = pluginSettingFieldWithError(field, form.fieldErrors[definition.Value.Key], formIndex, snapshot.palette)
 			}

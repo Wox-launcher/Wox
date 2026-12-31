@@ -1008,6 +1008,7 @@
   "ui_plugin_no_settings_subtitle": "Este complemento funciona sin configuración adicional. Todavía puede revisar las palabras clave de activación, comandos y detalles de privacidad en las otras pestañas",
   "ui_plugin_native_settings_title": "Ventana de configuración",
   "ui_plugin_native_settings_description": "Este complemento abre sus ajustes en su propia ventana",
+  "ui_plugin_setting_dialog_failed": "No se pudo abrir el diálogo de configuración.",
   "ui_plugin_native_settings_open": "Abrir la configuración",
   "ui_plugin_process_sleeping": "En reposo",
   "ui_plugin_process_starting": "Iniciando",

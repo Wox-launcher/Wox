@@ -391,6 +391,8 @@ from .models.setting import (
     PluginSettingValueCheckBox,
     PluginSettingValueFilePath,
     PluginSettingValueLabel,
+    PluginSettingValueWoxView,
+    PluginSettingValueWoxView,
     PluginSettingValueStyle,
     PluginSettingValueTable,
     PluginSettingValueTableColumn,
@@ -408,6 +410,15 @@ from .models.toolbar_msg import (
 from .plugin import Plugin, PluginInitParams, QueryReturn
 
 from .models.woxview import WoxViewEventData, WoxViewHandler, WoxViewNode, WoxViewTree
+from .woxview import (
+    RegisterSettingPageOption,
+    RegisterSettingPageResult,
+    UnregisterSettingPageOption,
+    UnregisterSettingPageResult,
+    OpenSettingPageOption,
+    OpenSettingPageResult,
+    SettingPage,
+)
 from .woxview import Button, Column, Loading, Text, WoxView, WoxViewSession, create_wox_view, wox_view_node
 from .models.window import (
     WindowContentType,
@@ -709,6 +720,7 @@ __all__: List[str] = [
     "PluginSettingValueCheckBox",
     "PluginSettingValueFilePath",
     "PluginSettingValueLabel",
+    "PluginSettingValueWoxView",
     "PluginSettingValueTable",
     "PluginSettingValueTableColumn",
     "PluginSettingValueTableGroup",
@@ -758,6 +770,14 @@ __all__: List[str] = [
     "Text",
     "WoxView",
     "WoxViewSession",
+    "RegisterSettingPageOption",
+    "RegisterSettingPageResult",
+    "UnregisterSettingPageOption",
+    "UnregisterSettingPageResult",
+    "OpenSettingPageOption",
+    "OpenSettingPageResult",
+    "SettingPage",
+    "PluginSettingValueWoxView",
     "create_wox_view",
     "wox_view_node",
     # Widgets

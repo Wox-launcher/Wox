@@ -38,6 +38,7 @@ from .models.hotkey import OnHotkeyOption, OnHotkeyResult
 from .models.ai import AIModel, ChatOptions, ChatStreamCallback, Conversation
 from .models.attention import MarkAttentionReadOption, MarkAttentionReadResult, PushAttentionRequest
 from .models.context import Context
+from .woxview import RegisterSettingPageOption, RegisterSettingPageResult, UnregisterSettingPageOption, UnregisterSettingPageResult
 from .models.window import CreateWindowOption, CreateWindowResult
 from .models.woxview import WoxViewScatterChartPropsPointsItem
 from .models.log import LogLevel
@@ -685,6 +686,10 @@ class PublicAPI(Protocol):
             await api.on_setting_changed(ctx, self._on_setting_changed)
         """
         ...
+
+    async def register_setting_page(self, ctx: Context, option: RegisterSettingPageOption) -> RegisterSettingPageResult: ...
+
+    async def unregister_setting_page(self, ctx: Context, option: UnregisterSettingPageOption) -> UnregisterSettingPageResult: ...
 
     async def on_get_dynamic_setting(
         self,

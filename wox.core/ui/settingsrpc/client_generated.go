@@ -183,6 +183,10 @@ func (c *Client) DismissQueryShortcut(ctx context.Context, a1 setting.QueryEntra
 	err = c.call(ctx, "DismissQueryShortcut", []any{a1}, []any{})
 	return
 }
+func (c *Client) DispatchPluginSettingPageEvent(ctx context.Context, a1 string, a2 string, a3 plugin.SettingPageEvent) (err error) {
+	err = c.call(ctx, "DispatchPluginSettingPageEvent", []any{a1, a2, a3}, []any{})
+	return
+}
 func (c *Client) ExecuteGlanceAction(ctx context.Context, a1 string, a2 string, a3 string, a4 string) (err error) {
 	err = c.call(ctx, "ExecuteGlanceAction", []any{a1, a2, a3, a4}, []any{})
 	return

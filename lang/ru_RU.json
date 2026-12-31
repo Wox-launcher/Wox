@@ -1013,6 +1013,7 @@
   "ui_plugin_no_settings_subtitle": "Этот плагин работает без дополнительной настройки. Триггеры, команды и сведения о приватности доступны на других вкладках",
   "ui_plugin_native_settings_title": "Окно настроек",
   "ui_plugin_native_settings_description": "Этот плагин открывает настройки в отдельном окне",
+  "ui_plugin_setting_dialog_failed": "Не удалось открыть диалог настроек.",
   "ui_plugin_native_settings_open": "Открыть настройки",
   "ui_plugin_process_sleeping": "Спит",
   "ui_plugin_process_starting": "Запускается",

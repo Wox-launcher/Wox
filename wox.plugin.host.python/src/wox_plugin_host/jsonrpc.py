@@ -215,6 +215,11 @@ async def handle_request_from_wox(ctx: Context, request: Dict[str, Any], ws: Hos
         return await unload_plugin(ctx, request)
     elif method == "onPluginSettingChange":
         return await on_plugin_setting_change(ctx, request)
+    elif method in ("openSettingPage", "settingPageReady", "settingPageEvent", "releaseSettingPage"):
+        owner = plugin_instances.get(request["PluginId"])
+        if not owner or not isinstance(owner.api, PluginAPI):
+            raise ValueError("Missing plugin for setting page")
+        return await owner.api.setting_page_message(ctx, method, json.loads(request["Params"]["Page"]))
     elif method == "onGetDynamicSetting":
         return await on_get_dynamic_setting(ctx, request)
     elif method == "onUnload":
@@ -680,6 +685,7 @@ async def unload_plugin(ctx: Context, request: Dict[str, Any]) -> None:
             plugin_instance.api.toast_callbacks.clear()
             plugin_instance.api.release_hotkeys()
             plugin_instance.api.release_windows()
+            plugin_instance.api.release_setting_pages()
             await plugin_instance.api.stop_plugin_tools()
         del plugin_instances[plugin_id]
 
@@ -970,6 +976,7 @@ async def on_unload(ctx: Context, request: Dict[str, Any]) -> None:
     api.speech_callbacks.clear()
     api.release_hotkeys()
     api.release_windows()
+    api.release_setting_pages()
     await api.stop_plugin_tools()
     try:
         result = callback(ctx)

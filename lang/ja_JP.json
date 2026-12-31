@@ -1008,6 +1008,7 @@
   "ui_plugin_no_settings_subtitle": "このプラグインは追加設定なしで動作します。他のタブでトリガーキーワード、コマンド、プライバシーの詳細を確認できます",
   "ui_plugin_native_settings_title": "設定ウィンドウ",
   "ui_plugin_native_settings_description": "このプラグインは専用のウィンドウで設定を開きます",
+  "ui_plugin_setting_dialog_failed": "設定ダイアログを開けませんでした。",
   "ui_plugin_native_settings_open": "設定を開く",
   "ui_plugin_process_sleeping": "スリープ中",
   "ui_plugin_process_starting": "起動中",

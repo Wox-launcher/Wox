@@ -17,6 +17,17 @@ from wox_plugin.models import woxview
 
 
 class WoxViewTypesTest(unittest.TestCase):
+    def test_settings_dialog_size(self):
+        from wox_plugin import PluginSettingDefinitionItem, PluginSettingValueWoxView
+
+        value = {"Key": "catalog", "Label": "Catalog"}
+        item = PluginSettingDefinitionItem.from_dict({"Type": "woxview", "Value": value})
+        self.assertIsInstance(item.value, PluginSettingValueWoxView)
+        self.assertEqual(item.value.to_dict()["Size"], "medium")
+        value["Size"] = "large"
+        item = PluginSettingDefinitionItem.from_dict({"Type": "woxview", "Value": value})
+        self.assertEqual(item.value.to_dict()["Size"], "large")
+
     def test_shared_fixture_and_event_shape(self):
         fixture = Path(__file__).resolve().parents[2] / "wox.core/ui/woxview/testdata/sdk-counter.json"
         tree = json.loads(fixture.read_text(encoding="utf-8"))

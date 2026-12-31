@@ -80,6 +80,7 @@ func (cache *pluginCatalogCache) stopPreload() {
 // picker, search index, AI model catalog and table editor with other pages; those
 // collaborators and the App-owned flows it starts are injected by bindPluginSettings.
 type pluginSettingsController struct {
+	page             *pluginSettingPage
 	resolvingDynamic string
 	dynamicRevision  uint64
 	deps             CommonDeps
@@ -280,6 +281,9 @@ func (c *pluginSettingsController) Selected() int {
 }
 
 func (c *pluginSettingsController) SetSelected(index int) {
+	if c.page != nil && (index < 0 || index >= len(c.plugins) || c.plugins[index].ID != c.page.pluginID || c.plugins[index].IsDisable) {
+		c.closeSettingPage()
+	}
 	if index < 0 || index >= len(c.plugins) || c.plugins[index].ID != c.installGuideID {
 		c.installGuideID = ""
 	}
@@ -361,6 +365,9 @@ func (c *pluginSettingsController) PluginsStore() bool {
 }
 
 func (c *pluginSettingsController) SetPluginsStore(store bool) {
+	if store {
+		c.closeSettingPage()
+	}
 	c.pluginsStore = store
 }
 
@@ -400,6 +407,7 @@ func (c *pluginSettingsController) SetModelManager(state *modelManagerState) {
 
 // ReleaseWindowMemory drops catalogs and interaction state owned only by Settings.
 func (c *pluginSettingsController) ReleaseWindowMemory() {
+	c.closeSettingPage()
 	c.memoryRevision++
 	c.dynamicRevision++
 	c.resolvingDynamic = ""

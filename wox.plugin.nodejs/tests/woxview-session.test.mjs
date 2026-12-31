@@ -329,3 +329,22 @@ test("events wait for pending updates and use the accepted callback", async () =
   assert.deepEqual(calls, ["new"])
   binding.release()
 })
+
+test("settings visits own their handler registry and subscriptions", async () => {
+  let count = 0, cleanup = 0
+  const view = createWoxView({
+    render: session => Button({ label: String(count), onPress: () => { count++; session.invalidate() } }),
+    onError: assert.fail
+  })
+  const first = view.asSettingPage({ onMount: () => () => cleanup++ })
+  const frames = []
+  first.mount(async data => { frames.push(data); return true })
+  const click = { Handler: JSON.parse(first.data).root.props.onPress.$handler, Args: [] }
+  await first.dispatch(click)
+  assert.equal(JSON.parse(frames[0]).root.props.label, "1")
+  first.dispose()
+  first.dispose()
+  await first.dispatch(click)
+  assert.equal(cleanup, 1)
+  assert.equal(JSON.parse(view.asSettingPage().data).root.props.label, "1")
+})

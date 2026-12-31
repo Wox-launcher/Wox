@@ -345,6 +345,7 @@ func activeSettingNavID(tab string, pluginsStore bool, themesMode string) string
 
 // openSettings creates or focuses the independent settings window at one platform-neutral route.
 func (a *App) openSettings(windowContext settingWindowContext) error {
+	a.pluginSettings.closeSettingPage()
 	if a.helper != nil && a.helper.task == OnboardingHelperTask {
 		return a.helper.peer.Notify(a.lifecycleCtx, "settings", windowContext)
 	}
@@ -959,6 +960,13 @@ func (a *App) closeSettings() error {
 }
 
 func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
+	// Child controls handle their own popups first. Never forward modal input to the underlying form.
+	if a.pluginSettings.page != nil {
+		if event.Key == woxui.KeyEscape && event.Modifiers == 0 && !event.Repeat {
+			a.pluginSettings.dismissSettingDialog()
+		}
+		return true
+	}
 	if a.generalSettings.developerTokenRotationPending {
 		if event.Key == woxui.KeyEscape {
 			a.generalSettings.finishDeveloperTokenRotation(false)
@@ -1098,6 +1106,7 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 }
 
 func (a *App) selectSettingTab(tab string) {
+	a.pluginSettings.closeSettingPage()
 	if editor := a.formTables.settingsEditor; editor != nil && editor.definition.defaultApps {
 		a.formTables.closeFormTableEditor()
 	}

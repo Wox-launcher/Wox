@@ -160,7 +160,7 @@ func convertPluginDto(ctx context.Context, pluginDto dto.PluginDto, pluginInstan
 	nonDynamicSettings := make(map[string]string)
 	resolveIcon := localAppIconResolver(ctx)
 	for _, item := range pluginDto.SettingDefinitions {
-		if item.Value != nil {
+		if item.Type != definition.PluginSettingDefinitionTypeWoxView && item.Value != nil {
 			key := item.Value.GetKey()
 			nonDynamicSettings[key] = setting.ResolveAppPickerIcons(pluginInstance.Metadata.Id, key, pluginInstance.API.GetSetting(ctx, key), resolveIcon)
 		}

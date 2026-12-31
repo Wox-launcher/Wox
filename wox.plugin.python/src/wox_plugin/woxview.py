@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
 
@@ -236,6 +236,10 @@ class WoxView:
         self._render = render
         self._on_error = on_error
 
+    def as_setting_page(self, *, on_mount: Callable[[WoxViewSession], Callable[[], None] | None] | None = None) -> SettingPage:
+        """Create a fresh settings document. on_mount may return subscription cleanup."""
+        return SettingPage(WoxViewSession(self._render, self._on_error), on_mount)
+
     def as_preview(
         self,
         *,
@@ -396,3 +400,50 @@ def Loading(*, key: str | None = None, **props: Any) -> Node:
 
 def Button(*, label: str = "", on_press: Callback | None = None, key: str | None = None, **props: Any) -> Node:
     return wox_view_node("button", {"label": label, **props, **({"onPress": on_press} if on_press is not None else {})}, key=key)
+
+
+@dataclass
+class SettingPage:
+    session: WoxViewSession
+    on_mount: Callable[[WoxViewSession], Callable[[], None] | None] | None = None
+    cleanup: Callable[[], None] | None = None
+
+    def dispose(self) -> None:
+        self.session.dispose()
+        if self.cleanup:
+            cleanup, self.cleanup = self.cleanup, None
+            cleanup()
+
+
+@dataclass
+class OpenSettingPageOption:
+    key: str
+    document_id: str
+
+
+@dataclass
+class OpenSettingPageResult:
+    page: SettingPage
+
+
+@dataclass
+class RegisterSettingPageOption:
+    key: str
+    on_open: Callable[[Context, OpenSettingPageOption], OpenSettingPageResult | Awaitable[OpenSettingPageResult]]
+
+
+@dataclass
+class RegisterSettingPageResult:
+    success: bool
+    err_msg: str = ""
+
+
+@dataclass
+class UnregisterSettingPageOption:
+    key: str
+
+
+@dataclass
+class UnregisterSettingPageResult:
+    success: bool
+    err_msg: str = ""

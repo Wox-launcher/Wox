@@ -7,6 +7,80 @@ without replacing the document; `Content.Set` replaces the document and its stat
 The window must be focusable and activated for keyboard input. Window content is
 WoxView-only; use `text` and `markdown` nodes to display those formats.
 
+### Settings dialogs
+
+Wox 2.5.5 and later can open a WoxView as a modal in Settings. Declare a static entry in
+`plugin.json`. Existing `dynamic` placeholders still resolve to individual fields.
+
+```json
+{
+  "MinWoxVersion": "2.5.5",
+  "SettingDefinitions": [
+    {
+      "Type": "woxview",
+      "Value": {
+        "Key": "catalog",
+        "Label": "i18n:catalog",
+        "ActionLabel": "i18n:manage",
+        "Size": "medium",
+        "Tooltip": "i18n:catalog_hint"
+      }
+    }
+  ]
+}
+```
+
+`Key` identifies the registered page. `Label` supplies the row and dialog title.
+Both are required. `Tooltip` and `ActionLabel` are optional. The latter defaults
+to the localized Open action. The entry contributes no value to the settings
+form. Use separate keys for explicit plugin writes.
+
+Omit `Size` for `medium`. The preferred panel widths in logical units are
+`small` (440), `medium` (640) and `large` (880). Wox keeps the panel inside
+the window with 20 units of clearance on each side. Height follows the content
+up to 85% of the window height. Only the body scrolls. Esc or the title bar's
+close button dismisses the dialog and preserves the underlying settings form,
+including its scroll position.
+
+Register during initialization and check the result. Each visit has its own
+document and callbacks. For example, a Node.js plugin can subscribe to a
+plugin-owned catalog whose `subscribe` returns an unsubscribe function.
+
+```ts
+const result = await api.RegisterSettingPage(ctx, {
+  Key: "catalog",
+  OnOpen: () => ({
+    Page: createWoxView({
+      render: () => Column({ children: [
+        Text({ text: catalog.status }),
+        Button({ label: "Refresh", onPress: () => catalog.refresh() })
+      ] }),
+      onError: reportError
+    }).asSettingPage({
+      onMount: session => catalog.subscribe(() => session.invalidate())
+    })
+  })
+})
+if (!result.Success) throw new Error(result.ErrMsg)
+```
+
+Node.js also accepts `Page: { render, onError, onMount }` for a host-created
+session. In Python use `register_setting_page`, `OpenSettingPageResult` and
+`create_wox_view(...).as_setting_page(on_mount=...)`. Unregister a factory to
+retire its visits before plugin unload.
+
+Go and Rust factories return a serialized version-1 tree. Wait for the
+`ready` event before publishing changes. Send a complete tree for the visit's
+`DocumentID` with an increasing `Sequence` starting at 2. Only commit new
+handlers when the update succeeds. Wox rejects stale or closed documents.
+Leaving disposes the view and its subscriptions. Keep long-running operations
+in plugin state and read their current status on the next open.
+
+WASM calls are serialized. Use the existing Core `start_download`,
+`get_download_status` and `cancel_download` APIs and return from the handler
+promptly. The normal download limits still apply. A keep-alive lease delays
+idle shutdown and does not run guest code in the background.
+
 ### Built-in Go artwork
 
 A host can pass a fresh Go node tree to `NewDecoration`. It shares validation
@@ -688,7 +762,7 @@ font features the runtime cannot consistently measure and render.
 | `morph-path` | `keyframes`, `progress`, `duration`, `curve`; filled vector outlines interpolated by Core |
 | `spacer` | `size` |
 | `button` | `label`, optional catalog `icon` and `iconColorMode`, `variant` (`secondary`, `primary`, `outline`, `text`, `surface`), `disabled`, `onPress` |
-| `icon-button` | `icon`, optional `iconColorMode`, accessible `label`, `disabled`, `onPress` or `menuOnPress` with `contextMenu` |
+| `icon-button` | `icon`, optional `iconColorMode`, accessible `label`, `disabled`, `onPress` with optional `confirmLabel` or `menuOnPress` with `contextMenu` |
 | `text-field` | `name`, accessible `label`, `value`, `placeholder`, `maxLines`, `disabled`, `autofocus`, `password`, `onChange`, `onSubmit`, `changeDebounce` (0–60000 ms, default 0) |
 | `number-field` | `name`, accessible `label`, numeric `value`, optional `min`/`max`, `step` (default 1), `placeholder`, `disabled`, `autofocus`, `onChange`, `onSubmit` |
 | `hotkey` | `name`, accessible `label`, `placeholder`, shortcut-string `value` (default empty), `disabled`, `onChange`; records normal local key combinations without global registration |
@@ -1414,6 +1488,18 @@ concatenated text, including whitespace and Unicode. Select-all includes clipped
 text without scrolling the text away from its link regions.
 
 ## Confirmation dialogs
+
+For compact row actions such as removing a bookmark or restoring a backup, Wox
+2.5.5+ supports in-place confirmation on an `icon-button`. Set `label`,
+`confirmLabel` and `onPress`. The first press shows a red check in the same
+slot. Only the second press dispatches `onPress`. Pointer leave, blur, Escape
+and disabling the action cancel confirmation. Use a stable key per target and
+change it when the target changes. The two labels supply tooltips unless an
+explicit `tooltip` overrides them. Omit `confirmLabel` for single-press actions.
+
+```json
+{"type":"icon-button","key":"restore-17","props":{"icon":"control.undo","label":"Restore","confirmLabel":"Confirm restore","onPress":{"$handler":"restore"}}}
+```
 
 Place a `confirm-dialog` as the last child of a full-window `stack`. Keep the
 workspace mounted as the first child and include the dialog only while awaiting

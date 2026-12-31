@@ -1008,6 +1008,7 @@
   "ui_plugin_no_settings_subtitle": "이 플러그인은 추가 구성 없이 동작합니다. 다른 탭에서 트리거 키워드, 명령 및 개인정보 세부 정보를 계속 확인할 수 있습니다",
   "ui_plugin_native_settings_title": "설정 창",
   "ui_plugin_native_settings_description": "이 플러그인은 별도의 창에서 설정을 엽니다",
+  "ui_plugin_setting_dialog_failed": "설정 대화 상자를 열 수 없습니다.",
   "ui_plugin_native_settings_open": "설정 열기",
   "ui_plugin_process_sleeping": "절전 중",
   "ui_plugin_process_starting": "시작 중",

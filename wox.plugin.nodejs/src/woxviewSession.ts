@@ -2,6 +2,8 @@ import type {
   Context,
   CreateWindowOption,
   PluginWindow,
+  SettingPage,
+  SettingPageOption,
   PublicAPI,
   WoxPreview,
   WoxViewButtonProps,
@@ -151,6 +153,26 @@ export class WoxView {
     private render: Render,
     private onError: OnError
   ) {}
+
+  /** Bind one independently disposable document to the Settings renderer. */
+  asSettingPage(option: SettingPageOption = {}): SettingPage {
+    const session = new WoxViewSession(this.render, this.onError)
+    let cleanup: void | (() => void)
+    return {
+      data: session.data,
+      mount: publish => {
+        session.connect(snapshot => publish(snapshot.data))
+        cleanup = option.onMount?.(session)
+      },
+      dispatch: event => session.dispatch(event),
+      dispose: () => {
+        session.dispose()
+        const release = cleanup
+        cleanup = undefined
+        release?.()
+      }
+    }
+  }
 
   /** Create a result-scoped preview; the host binds and releases its session. */
   asPreview(option: WoxViewPreviewOption = {}): WoxPreview {

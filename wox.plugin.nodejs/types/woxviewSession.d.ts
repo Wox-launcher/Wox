@@ -25,7 +25,18 @@ export interface WoxViewPreviewOption {
 export declare class WoxViewSession {
   invalidate(): void
 }
+export interface SettingPageOption {
+  /** Subscribe after mounting. The returned cleanup runs on page disposal. */
+  onMount?: (session: WoxViewSession) => void | (() => void)
+}
+export interface SettingPage {
+  readonly data: string
+  mount(publish: (data: string) => Promise<boolean>): void
+  dispatch(event: import("./woxview.js").WoxViewEventData): Promise<void>
+  dispose(): void
+}
 export declare class WoxView {
+  asSettingPage(option?: SettingPageOption): SettingPage
   asWindow(): Pick<CreateWindowOption, "Content" | "OnEvent">
   asPreview(option?: WoxViewPreviewOption): WoxPreview
 }

@@ -150,6 +150,11 @@ export async function handleRequestFromWox(ctx: Context, request: PluginJsonRpcR
       } else if (window) await window.event(ctx, JSON.parse(request.Params.Event))
       return
     }
+    case "openSettingPage":
+    case "settingPageReady":
+    case "settingPageEvent":
+    case "releaseSettingPage":
+      return pluginInstances.get(request.PluginId)?.API.settingPageMessage(ctx, request.Method, JSON.parse(request.Params.Page))
     case "woxviewPreviewEvent": {
       const instance = pluginInstances.get(request.PluginId)
       const event = JSON.parse(request.Params.Event)
@@ -304,6 +309,7 @@ async function unloadPlugin(ctx: Context, request: PluginJsonRpcRequest) {
   pluginInstance.API?.toastCallbacks?.clear()
   pluginInstance.API?.releaseHotkeys?.()
   pluginInstance.API?.releaseWindows?.()
+  pluginInstance.API?.releaseSettingPages?.()
   pluginInstance.API?.releaseResultActions?.()
   pluginInstance.API?.pluginToolCallbacks?.clear()
   pluginInstance.API?.pluginToolCallbackIds?.clear()

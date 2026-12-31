@@ -1,5 +1,14 @@
 import { Button, Column, Loading, createWoxView, woxViewNode } from "../types/index.js"
 
+import type { PluginSettingValueWoxView } from "../types/index.js"
+
+const entry: PluginSettingValueWoxView = { Key: "catalog", Label: "Catalog" }
+entry.Size = "small"
+entry.Size = "medium"
+entry.Size = "large"
+// @ts-expect-error Dialog widths use named presets.
+entry.Size = 640
+
 Loading()
 Loading({ key: "pending", style: { width: 24, color: "$accent" } })
 // @ts-expect-error Width must be a size, not a boolean.

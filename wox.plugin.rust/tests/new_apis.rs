@@ -96,3 +96,14 @@ fn http_async_clipboard_and_speech_serialization() {
     assert_eq!(sev.event_type, SpeechEventType::Canceled);
     assert!(sev.event_type.is_terminal());
 }
+
+#[test]
+fn setting_dialog_size_defaults_to_medium() {
+    use wox_plugin::{PluginSettingValueWoxView, WoxViewSettingSize};
+
+    let mut entry: PluginSettingValueWoxView =
+        serde_json::from_value(json!({"Key":"catalog","Label":"Catalog"})).unwrap();
+    assert_eq!(entry.size, WoxViewSettingSize::Medium);
+    entry.size = WoxViewSettingSize::Large;
+    assert_eq!(serde_json::to_value(entry).unwrap()["Size"], "large");
+}

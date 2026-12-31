@@ -10,6 +10,7 @@ import { Platform } from "./index.js"
  * - `label`: Informational label
  * - `newline`: Line break
  * - `table`: Data table display
+ * - `woxview`: Modal settings dialog, requires Wox 2.5.5 or later
  * - `dynamic`: Dynamically loaded setting
  *
  * @example
@@ -17,7 +18,7 @@ import { Platform } from "./index.js"
  * const settingType: PluginSettingDefinitionType = "textbox"
  * ```
  */
-export type PluginSettingDefinitionType = "hotkey" | "head" | "textbox" | "password" | "dirPath" | "filePath" | "checkbox" | "select" | "label" | "newline" | "table" | "dynamic"
+export type PluginSettingDefinitionType = "hotkey" | "head" | "textbox" | "password" | "dirPath" | "filePath" | "checkbox" | "select" | "label" | "newline" | "table" | "dynamic" | "woxview"
 
 /**
  * Visual styling properties for a setting element.
@@ -749,4 +750,14 @@ export interface PluginSettingValueHotkey extends PluginSettingDefinitionValue {
   Tooltip?: string
   Scope?: "local" | "global"
   AllowedHotkeyKinds?: import("./hotkey.js").HotkeyKind[]
+}
+
+/** Settings dialog entry (Wox >= 2.5.5). Key is a route, never a stored value. */
+export interface PluginSettingValueWoxView extends PluginSettingDefinitionValue {
+  Key: string
+  Label: string
+  Tooltip?: string
+  ActionLabel?: string
+  /** Preferred width in logical units: 440, 640 (default), or 880. */
+  Size?: "small" | "medium" | "large"
 }

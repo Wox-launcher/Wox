@@ -31,7 +31,7 @@ func main() {
 	api := reflect.TypeFor[contract.SettingsProcessServices]()
 	for i := 0; i < api.NumMethod(); i++ {
 		m := api.Method(i)
-		if m.Name == "WatchDataBackup" || m.Name == "LanguageBundle" {
+		if m.Name == "WatchPluginSettingPage" || m.Name == "WatchDataBackup" || m.Name == "LanguageBundle" {
 			continue
 		}
 		t := m.Type

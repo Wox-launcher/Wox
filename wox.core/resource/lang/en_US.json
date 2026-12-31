@@ -1005,6 +1005,7 @@
   "ui_plugin_no_settings_subtitle": "This plugin works without additional configuration. You can still review trigger keywords, commands, and privacy details in the other tabs",
   "ui_plugin_native_settings_title": "Settings window",
   "ui_plugin_native_settings_description": "This plugin opens its settings in its own window",
+  "ui_plugin_setting_dialog_failed": "Could not open the settings dialog.",
   "ui_plugin_native_settings_open": "Open settings",
   "ui_plugin_process_sleeping": "Sleeping",
   "ui_plugin_process_starting": "Starting",

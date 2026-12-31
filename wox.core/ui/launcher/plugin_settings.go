@@ -1445,6 +1445,10 @@ func (c *pluginSettingsController) onPluginSettingsKey(event woxui.KeyEvent) boo
 	case woxui.KeySpace, woxui.KeyEnter:
 		if event.Key == woxui.KeyEnter && multiline {
 			c.editPluginFormKey(event)
+		} else if fieldType == "woxview" {
+			if !event.Repeat {
+				c.openSettingPage(focused)
+			}
 		} else if fieldType == "fileIndexService" {
 			c.runFocusedPluginServiceAction(focused)
 		} else if fieldType == "table" {
@@ -1733,7 +1737,7 @@ func (c *pluginSettingsController) focusPluginFormField(index int) {
 	textInput := state.editor != nil
 	c.updateSettingsText(textInput)
 	c.settings.invalidateSettingsWindow()
-	if previousFocused != index && pluginFormDirty(state.definitions, state.values, state.initial) {
+	if previousFocused != index && state.definitions[index].Type != "woxview" && pluginFormDirty(state.definitions, state.values, state.initial) {
 		c.submitPluginSettings()
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"wox/network"
 	"wox/plugin"
 	"wox/setting"
+	"wox/setting/definition"
 	"wox/ui/contract"
 	"wox/ui/desktopwidget"
 	"wox/ui/idle"
@@ -320,16 +321,18 @@ type formDefinition struct {
 }
 
 type formDefinitionValue struct {
-	Extensions          []string `json:"Extensions"`
-	HotkeyScope         string   `json:"Scope"`
-	AllowedHotkeyKinds  []string `json:"AllowedHotkeyKinds"`
-	HotkeyIdentityField string   `json:"HotkeyIdentityField"`
-	Key                 string   `json:"Key"`
-	Label               string   `json:"Label"`
-	Title               string   `json:"Title"`
-	Suffix              string   `json:"Suffix"`
-	DefaultValue        string   `json:"DefaultValue"`
-	Tooltip             string   `json:"Tooltip"`
+	Size                definition.WoxViewSettingSize `json:"Size"`
+	ActionLabel         string                        `json:"ActionLabel"`
+	Extensions          []string                      `json:"Extensions"`
+	HotkeyScope         string                        `json:"Scope"`
+	AllowedHotkeyKinds  []string                      `json:"AllowedHotkeyKinds"`
+	HotkeyIdentityField string                        `json:"HotkeyIdentityField"`
+	Key                 string                        `json:"Key"`
+	Label               string                        `json:"Label"`
+	Title               string                        `json:"Title"`
+	Suffix              string                        `json:"Suffix"`
+	DefaultValue        string                        `json:"DefaultValue"`
+	Tooltip             string                        `json:"Tooltip"`
 	// Filterable shows a search field in a select dropdown.
 	Filterable bool `json:"Filterable,omitempty"`
 	// ColumnType keeps the original table column type after the row editor maps it to a textbox.

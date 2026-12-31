@@ -1,3 +1,5 @@
+import { createWoxView } from "@wox-launcher/wox-plugin"
+import type { RegisterSettingPageOption, RegisterSettingPageResult, UnregisterSettingPageOption, UnregisterSettingPageResult, SettingPage, WoxViewEventData } from "@wox-launcher/wox-plugin"
 import type { HotkeyEvent, OnHotkeyOption, OnHotkeyResult, UpdatePluginPreviewDataOption, UpdatePluginPreviewDataResult } from "@wox-launcher/wox-plugin"
 import { WindowProxy } from "./pluginWindow"
 import type { CreateWindowOption, CreateWindowResult } from "@wox-launcher/wox-plugin"
@@ -456,6 +458,74 @@ export class PluginAPI implements PublicAPI {
     const callbackId = crypto.randomUUID()
     this.settingChangeCallbacks.set(callbackId, callback)
     await this.invokeMethod(ctx, "OnPluginSettingChanged", { callbackId })
+  }
+
+  private pageFactories = new Map<string, RegisterSettingPageOption["OnOpen"]>()
+  private pages = new Map<string, { page?: SettingPage; sequence: number }>()
+
+  /** Keep registration and document lifetimes separate across repeated visits. */
+  async RegisterSettingPage(ctx: Context, option: RegisterSettingPageOption): Promise<RegisterSettingPageResult> {
+    if (this.pageFactories.has(option.Key)) return { Success: false, ErrMsg: "Duplicate setting page" }
+    this.pageFactories.set(option.Key, option.OnOpen)
+    try {
+      const result = await this.invokeMethod(ctx, "RegisterSettingPage", { option: JSON.stringify({ Key: option.Key }) }) as RegisterSettingPageResult
+      if (!result.Success) this.pageFactories.delete(option.Key)
+      return result
+    } catch (error) {
+      this.pageFactories.delete(option.Key)
+      throw error
+    }
+  }
+
+  async UnregisterSettingPage(ctx: Context, option: UnregisterSettingPageOption): Promise<UnregisterSettingPageResult> {
+    const result = await this.invokeMethod(ctx, "UnregisterSettingPage", { option: JSON.stringify(option) }) as UnregisterSettingPageResult
+    if (result.Success) this.pageFactories.delete(option.Key)
+    return result
+  }
+
+  /** Dispose late opens if the user navigates away during an async factory. */
+  async settingPageMessage(ctx: Context, method: string, event: WoxViewEventData & { DocumentID: string; Sequence: number }) {
+    const id = event.DocumentID
+    if (method === "openSettingPage") {
+      const factory = this.pageFactories.get(event.Key)
+      if (!factory) throw new Error("Unknown setting page")
+      const entry: { page?: SettingPage; sequence: number } = { sequence: 1 }
+      this.pages.set(id, entry)
+      try {
+        const { Page: definition } = await factory(ctx, event)
+        const page = "render" in definition ? createWoxView(definition).asSettingPage(definition) : definition
+        if (this.pages.get(id) !== entry) {
+          page.dispose()
+          return
+        }
+        entry.page = page
+        return { Data: page.data }
+      } catch (error) {
+        this.pages.delete(id)
+        throw error
+      }
+    }
+    const entry = this.pages.get(id)
+    if (method === "releaseSettingPage") {
+      this.pages.delete(id)
+      entry?.page?.dispose()
+    } else if (method === "settingPageReady") {
+      entry?.page?.mount(async data => {
+        const option = { DocumentID: id, Sequence: entry.sequence + 1, Data: data }
+        const result = await this.invokeMethod(ctx, "UpdateSettingPage", { option: JSON.stringify(option) }) as { Success: boolean }
+        if (result.Success) entry.sequence = option.Sequence
+        return result.Success
+      })
+    } else if (entry?.page && event.Sequence >= entry.sequence) {
+      await entry.page.dispatch(event)
+    }
+    return undefined
+  }
+
+  releaseSettingPages() {
+    this.pages.forEach(entry => entry.page?.dispose())
+    this.pages.clear()
+    this.pageFactories.clear()
   }
 
   async OnGetDynamicSetting(ctx: Context, callback: (ctx: Context, key: string) => PluginSettingDefinitionItem): Promise<void> {

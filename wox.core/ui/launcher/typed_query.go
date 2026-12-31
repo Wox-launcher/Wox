@@ -488,6 +488,8 @@ func fromCoreFormDefinition(item definition.PluginSettingDefinitionItem) (formDe
 		converted.Value = formDefinitionValue{Key: value.Key, Label: value.Label, Suffix: value.Suffix, DefaultValue: value.DefaultValue, Tooltip: value.Tooltip, IsMulti: value.IsMulti, Filterable: value.Filterable, Options: fromCoreSelectOptions(value.Options), Validators: fromCoreValidators(value.Validators)}
 	case *definition.PluginSettingValueSelectAIModel:
 		converted.Value = formDefinitionValue{Key: value.Key, Label: value.Label, Suffix: value.Suffix, DefaultValue: value.DefaultValue, Tooltip: value.Tooltip, Validators: fromCoreValidators(value.Validators)}
+	case *definition.PluginSettingValueWoxView:
+		converted.Value = formDefinitionValue{Key: value.Key, Label: value.Label, Tooltip: value.Tooltip, ActionLabel: value.ActionLabel, Size: value.Size}
 	case *definition.PluginSettingValueLabel:
 		converted.Value = formDefinitionValue{Content: value.Content, Tooltip: value.Tooltip}
 	case *definition.PluginSettingValueTable:

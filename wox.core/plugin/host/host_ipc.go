@@ -293,7 +293,7 @@ func (w *IPCHost) UnloadPlugin(ctx context.Context, metadata plugin.Metadata) {
 func (w *IPCHost) invokeMethod(ctx context.Context, metadata plugin.Metadata, method string, params map[string]string) (result any, err error) {
 	// Releasing host-owned callbacks is local housekeeping and never invokes plugin
 	// code. It must still run while offline mode blocks ordinary plugin calls.
-	if method != "ping" && !(method == "windowEvent" && params["Release"] == "true") && !(method == "woxviewPreviewEvent" && params["Lifecycle"] == "true") && method != "releaseQueryResults" && method != "releasePluginPreview" && method != "retireToolbarSnapshot" && !(method == "toastMsgAction" && params["Invoke"] == "false") {
+	if method != "ping" && method != "releaseSettingPage" && !(method == "windowEvent" && params["Release"] == "true") && !(method == "woxviewPreviewEvent" && params["Lifecycle"] == "true") && method != "releaseQueryResults" && method != "releasePluginPreview" && method != "retireToolbarSnapshot" && !(method == "toastMsgAction" && params["Invoke"] == "false") {
 		var release func()
 		ctx, release, err = network.Default.Begin(ctx)
 		if err != nil {
@@ -323,7 +323,7 @@ func (w *IPCHost) invokeMethod(ctx context.Context, metadata plugin.Metadata, me
 	if owner := w.owner.Load(); owner != nil {
 		detached := method == "action" || method == "formAction" || method == "hotkeyEvent" || method == "toolbarMsgAction" || method == "onDeepLink"
 		// Widget actions can start a task that outlives the card's refresh. Snapshot reads stay passive.
-		interactive := detached || method == "query" || method == "runWidgetAction" || method == "onInvokePluginTool" || method == "onExecuteResultAction" || method == "onSubmitResultActionForm" ||
+		interactive := detached || method == "settingPageEvent" || method == "query" || method == "runWidgetAction" || method == "onInvokePluginTool" || method == "onExecuteResultAction" || method == "onSubmitResultActionForm" ||
 			(method == "windowEvent" && params["Release"] != "true") || (method == "toastMsgAction" && params["Invoke"] == "true") || (method == "woxviewPreviewEvent" && params["Lifecycle"] != "true")
 		if interactive {
 			releaseTask = owner.TrackUserTask()

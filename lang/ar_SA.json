@@ -1051,6 +1051,7 @@
   "ui_plugin_no_settings_subtitle": "تعمل هذه الإضافة دون إعداد إضافي. يمكنك مع ذلك مراجعة كلمات التشغيل والأوامر وتفاصيل الخصوصية في علامات التبويب الأخرى",
   "ui_plugin_native_settings_title": "نافذة الإعدادات",
   "ui_plugin_native_settings_description": "تفتح هذه الإضافة إعداداتها في نافذة خاصة بها",
+  "ui_plugin_setting_dialog_failed": "تعذّر فتح مربع حوار الإعدادات.",
   "ui_plugin_native_settings_open": "فتح الإعدادات",
   "ui_plugin_process_sleeping": "في وضع السكون",
   "ui_plugin_process_starting": "جارٍ البدء",

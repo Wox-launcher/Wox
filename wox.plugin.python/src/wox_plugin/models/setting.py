@@ -11,7 +11,7 @@ text boxes, checkboxes, dropdowns, labels, and more.
 import json
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 
 class PluginSettingDefinitionType(str, Enum):
@@ -93,6 +93,7 @@ class PluginSettingDefinitionType(str, Enum):
     and delete. Each column can have different data types.
     """
 
+    WOXVIEW = "woxview"
     DYNAMIC = "dynamic"
     """
     Dynamically loaded setting.
@@ -472,6 +473,19 @@ class PluginSettingValueCheckBox(PluginSettingDefinitionValue):
 
 
 @dataclass
+class PluginSettingValueWoxView(PluginSettingDefinitionValue):
+    """A valueless settings dialog entry (Wox >= 2.5.5)."""
+
+    label: str = ""
+    tooltip: str = ""
+    action_label: str = ""
+    size: Literal["small", "medium", "large"] = "medium"
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"Key": self.key, "Label": self.label, "Tooltip": self.tooltip, "ActionLabel": self.action_label, "Size": self.size}
+
+
+@dataclass
 class PluginSettingValueLabel(PluginSettingDefinitionValue):
     """
     Static label for displaying informational text.
@@ -831,6 +845,14 @@ class PluginSettingDefinitionItem:
                 label=value_data.get("Label", ""),
                 default_value=value_data.get("DefaultValue", ""),
                 tooltip=value_data.get("Tooltip", ""),
+            )
+        elif setting_type == PluginSettingDefinitionType.WOXVIEW:
+            value = PluginSettingValueWoxView(
+                key=value_data["Key"],
+                label=value_data["Label"],
+                tooltip=value_data.get("Tooltip", ""),
+                action_label=value_data.get("ActionLabel", ""),
+                size=value_data.get("Size", "medium"),
             )
         elif setting_type == PluginSettingDefinitionType.LABEL:
             value = PluginSettingValueLabel(

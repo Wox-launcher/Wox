@@ -18,6 +18,9 @@ const SingleFilePluginMinWoxVersion = "2.4.2"
 // WasmPluginMinWoxVersion is the first Wox release that can load sandboxed WASM plugins.
 const WasmPluginMinWoxVersion = "2.5.2"
 
+// SettingPageMinWoxVersion is the first release that recognizes woxview settings.
+const SettingPageMinWoxVersion = "2.5.5"
+
 // UnifiedRefreshMinWoxVersion protects older hosts that require a named schedule handler.
 const UnifiedRefreshMinWoxVersion = "2.5.5"
 

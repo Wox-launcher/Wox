@@ -383,6 +383,12 @@ pub fn handle_host_call<P: WoxPlugin>(plugin: &mut P, req_ptr: u32, req_len: u32
                 error: String::new(),
             })
         }
+        "openSettingPage" | "settingPageReady" | "settingPageEvent" | "releaseSettingPage" => {
+            match crate::setting_page::dispatch(&ctx, &api, &env.method, env.params) {
+                Ok(value) => write_response(GuestResponse { result: Some(value), error: String::new() }),
+                Err(error) => write_response(GuestResponse::<()> { result: None, error }),
+            }
+        }
         "onGetDynamicSetting" => {
             let cb_id = env
                 .params

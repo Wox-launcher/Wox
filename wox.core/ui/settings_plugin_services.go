@@ -499,3 +499,12 @@ func (*CoreServices) InstalledPluginTools(ctx context.Context, pluginID string) 
 func (*CoreServices) PluginDisplayName(ctx context.Context, id string) string {
 	return plugin.ResolvePluginDisplayName(ctx, id)
 }
+
+// WatchPluginSettingPage shares the same page lifetime for local and remote Settings.
+func (s *CoreServices) WatchPluginSettingPage(ctx context.Context, session, pluginID, key string, publish func(plugin.SettingPageFrame) bool) func() {
+	return plugin.GetPluginManager().WatchSettingPage(uiServiceContext(ctx, session), session, pluginID, key, publish)
+}
+
+func (s *CoreServices) DispatchPluginSettingPageEvent(_ context.Context, session, pluginID string, event plugin.SettingPageEvent) error {
+	return plugin.GetPluginManager().DispatchSettingPageEvent(session, pluginID, event)
+}

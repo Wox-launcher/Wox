@@ -44,6 +44,8 @@ func TestWoxVersionCompatibilityInDevelopmentAndProduction(t *testing.T) {
 		minimum string
 		wantErr bool
 	}{
+		{name: "older host rejects settings pages", current: "2.5.4", minimum: SettingPageMinWoxVersion, wantErr: true},
+		{name: "first supported host accepts settings pages", current: "2.5.5", minimum: SettingPageMinWoxVersion},
 		{name: "beta satisfies same base release min version", current: "2.5.2-beta.1", minimum: "2.5.2"},
 		{name: "beta satisfies older release min version", current: "2.5.2-beta.1", minimum: "2.5.1"},
 		{name: "beta rejects newer release min version", current: "2.5.2-beta.1", minimum: "2.5.3", wantErr: true},

@@ -7,9 +7,10 @@ import (
 
 // DialogProps describes one modal Wox surface.
 type DialogProps struct {
-	ID            string
-	Label         string
-	Width         float32
+	ID    string
+	Label string
+	Width float32
+	// Zero height centers the panel using its measured content height.
 	Height        float32
 	OverlayWidth  float32
 	OverlayHeight float32
@@ -122,11 +123,16 @@ func buildWoxDialog(props DialogProps) woxwidget.Widget {
 	if backdrop.A == 0 {
 		backdrop.A = 210
 	}
-	left := max(float32(0), (props.OverlayWidth-props.Width)/2)
-	top := max(float32(0), (props.OverlayHeight-props.Height)/2)
+	panel := woxwidget.StackChild{Child: dialog}
+	if props.Height <= 0 {
+		panel.Child = woxwidget.Align{Width: props.OverlayWidth, Height: props.OverlayHeight, Horizontal: 0.5, Vertical: 0.5, Child: dialog}
+	} else {
+		panel.Left = max(float32(0), (props.OverlayWidth-props.Width)/2)
+		panel.Top = max(float32(0), (props.OverlayHeight-props.Height)/2)
+	}
 	overlay := woxwidget.Stack{Width: props.OverlayWidth, Height: props.OverlayHeight, Children: []woxwidget.StackChild{
 		{Child: woxwidget.Gesture{ID: backdropID, OnTap: props.OnBackdrop, OnScroll: func(woxui.Point) {}, Child: woxwidget.Container{Width: props.OverlayWidth, Height: props.OverlayHeight, Color: backdrop}}},
-		{Left: left, Top: top, Child: dialog},
+		panel,
 	}}
 	// An unkeyed stack inherits the Stateful key, making bounds lookups by
 	// dialog ID ambiguous between the panel and the full-window overlay.
