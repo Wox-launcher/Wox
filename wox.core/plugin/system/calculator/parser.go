@@ -28,7 +28,8 @@ type node struct {
 	funcName string
 	args     []*node
 
-	val decimal.Decimal
+	val     decimal.Decimal
+	rounded bool // val is a rounded constant such as pi
 }
 
 type parser struct {
@@ -70,7 +71,7 @@ func (p *parser) constantNode(str string) (*node, error) {
 		return nil, fmt.Errorf("unknown constant: %s", str)
 	}
 	p.i++
-	return &node{kind: numNode, val: decimal.NewFromFloat(val)}, nil
+	return &node{kind: numNode, val: decimal.NewFromFloat(val), rounded: true}, nil
 }
 
 func argumentNumber(funcName string) (int, error) {

@@ -12,75 +12,86 @@ import (
 
 var functions = calc.Functions
 
-func calculate(n *node) (*big.Rat, error) {
+// value is an intermediate result. rounded marks values that went through an
+// approximate operation, so that an exact power does not expose their rounding error.
+type value struct {
+	number  *big.Rat
+	rounded bool
+}
+
+func calculate(n *node) (value, error) {
 	switch n.kind {
-	case addNode:
+	case addNode, subNode, mulNode, divNode, powNode:
 		left, err := calculate(n.left)
 		if err != nil {
-			return nil, err
+			return value{}, err
 		}
 		right, err := calculate(n.right)
 		if err != nil {
-			return nil, err
+			return value{}, err
 		}
-		return calc.Arithmetic("+", left, right)
-	case subNode:
-		left, err := calculate(n.left)
-		if err != nil {
-			return nil, err
+		if n.kind == powNode {
+			return power(left, right)
 		}
-		right, err := calculate(n.right)
-		if err != nil {
-			return nil, err
-		}
-		return calc.Arithmetic("-", left, right)
-	case mulNode:
-		left, err := calculate(n.left)
-		if err != nil {
-			return nil, err
-		}
-		right, err := calculate(n.right)
-		if err != nil {
-			return nil, err
-		}
-		return calc.Arithmetic("*", left, right)
-	case divNode:
-		left, err := calculate(n.left)
-		if err != nil {
-			return nil, err
-		}
-		right, err := calculate(n.right)
-		if err != nil {
-			return nil, err
-		}
-		return calc.Arithmetic("/", left, right)
-	case powNode:
-		left, err := calculate(n.left)
-		if err != nil {
-			return nil, err
-		}
-		right, err := calculate(n.right)
-		if err != nil {
-			return nil, err
-		}
-		// Use math.Pow for power calculation
-		leftFloat, _ := left.Float64()
-		rightFloat, _ := right.Float64()
-		return calc.RatFromFloat(math.Pow(leftFloat, rightFloat))
+		result, err := calc.Arithmetic(string(n.kind), left.number, right.number)
+		return value{number: result, rounded: left.rounded || right.rounded}, err
 	case numNode:
-		return calc.RatFromDecimal(n.val)
+		result, err := calc.RatFromDecimal(n.val)
+		return value{number: result, rounded: n.rounded}, err
 	case funcNode:
-		var args []*big.Rat
+		var args []value
 		for _, arg := range n.args {
 			val, err := calculate(arg)
 			if err != nil {
-				return nil, err
+				return value{}, err
 			}
 			args = append(args, val)
 		}
-		return calc.Call(n.funcName, args)
+		if n.funcName == "pow" {
+			return power(args[0], args[1])
+		}
+		return call(n.funcName, args)
 	}
-	return nil, fmt.Errorf("unknown node type: %s", n.kind)
+	return value{}, fmt.Errorf("unknown node type: %s", n.kind)
+}
+
+func power(base, exponent value) (value, error) {
+	result, exact, err := calc.Power(base.number, exponent.number, !base.rounded && !exponent.rounded)
+	return value{number: result, rounded: !exact}, err
+}
+
+func call(funcName string, args []value) (value, error) {
+	// calc.Call converts arguments to float64, so functions that return one of them skip it.
+	switch funcName {
+	case "abs":
+		return value{number: new(big.Rat).Abs(args[0].number), rounded: args[0].rounded}, nil
+	case "max":
+		if args[0].number.Cmp(args[1].number) < 0 {
+			return args[1], nil
+		}
+		return args[0], nil
+	case "min":
+		if args[0].number.Cmp(args[1].number) > 0 {
+			return args[1], nil
+		}
+		return args[0], nil
+	}
+
+	rounded := true
+	switch funcName {
+	case "ceil", "floor", "round", "roundtoeven", "trunc":
+		if args[0].number.IsInt() {
+			return args[0], nil
+		}
+		// The result is a nearby integer, so only the argument can be inexact.
+		rounded = args[0].rounded || !calc.SurvivesFloat(args[0].number)
+	}
+	numbers := make([]*big.Rat, len(args))
+	for i, arg := range args {
+		numbers[i] = arg.number
+	}
+	result, err := calc.Call(funcName, numbers)
+	return value{number: result, rounded: rounded}, err
 }
 
 func Calculate(expr string, thousandsSep, decimalSep string) (decimal.Decimal, error) {
@@ -123,5 +134,5 @@ func Calculate(expr string, thousandsSep, decimalSep string) (decimal.Decimal, e
 	if err != nil {
 		return decimal.Zero, err
 	}
-	return calc.DecimalFromRat(result)
+	return calc.DecimalFromRat(result.number)
 }
