@@ -386,6 +386,19 @@ func (w *platformWindow) setMinSize(size Size) error {
 	return nil
 }
 
+// ContentTopInset returns the logical distance from the native frame to the
+// content reported by Bounds. A separate accessory surface adds no inset.
+func (w *Window) ContentTopInset() int {
+	if w == nil || w.native == nil {
+		return 0
+	}
+	native, err := w.native.openNative()
+	if err != nil {
+		return 0
+	}
+	return int(C.wox_linux_window_content_top_inset(native))
+}
+
 func (w *platformWindow) bounds() (Rect, error) {
 	native, err := w.openNative()
 	if err != nil {

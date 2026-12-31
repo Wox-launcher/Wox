@@ -4344,6 +4344,16 @@ typedef struct {
   int32_t result;
 } WoxWindowCall;
 
+static void content_top_inset_main(void *data) {
+  WoxWindowCall *call = data;
+  call->result = call->window->accessory_inset;
+}
+
+int32_t wox_linux_window_content_top_inset(WoxLinuxWindow *window) {
+  WoxWindowCall call = {.window = window};
+  return run_on_main_sync(content_top_inset_main, &call) ? call.result : 0;
+}
+
 static void show_main(void *data) {
   WoxWindowCall *call = data;
   WoxLinuxWindow *window = call->window;

@@ -2,5 +2,5 @@
 
 package launcher
 
-func (*App) prepareLauncherPlacement()        {}
-func launcherDesktopOrigin() (int, int, bool) { return 0, 0, false }
+func (*App) prepareLauncherPlacement()               {}
+func (*App) launcherDesktopOrigin() (int, int, bool) { return 0, 0, false }

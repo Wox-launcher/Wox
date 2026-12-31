@@ -1275,7 +1275,7 @@ func (a *App) captureLauncherOriginLocked() (setting.SavedWindowPosition, bool) 
 	if err != nil {
 		return setting.SavedWindowPosition{}, false
 	}
-	if x, y, ok := launcherDesktopOrigin(); ok {
+	if x, y, ok := a.launcherDesktopOrigin(); ok {
 		bounds.X, bounds.Y = float32(x), float32(y)
 	}
 	position := setting.SavedWindowPosition{X: roundLogicalCoordinate(bounds.X), Y: roundLogicalCoordinate(bounds.Y), Width: roundLogicalCoordinate(bounds.Width), Height: roundLogicalCoordinate(bounds.Height), Valid: true}

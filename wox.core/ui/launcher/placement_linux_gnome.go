@@ -18,15 +18,22 @@ func (a *App) prepareLauncherPlacement() {
 	if bounds.Width <= 0 {
 		return
 	}
-	if err := gnomeshell.Place(int32(roundLogicalCoordinate(bounds.X)), int32(roundLogicalCoordinate(bounds.Y))); err != nil {
+	// Shell moves the entire frame, including any embedded strip above the
+	// launcher. Both coordinates are already in logical desktop units.
+	frameY := roundLogicalCoordinate(bounds.Y) - a.window.ContentTopInset()
+	if err := gnomeshell.Place(int32(roundLogicalCoordinate(bounds.X)), int32(frameY)); err != nil {
 		util.GetLogger().Warn(a.lifecycleCtx, "GNOME launcher placement failed: "+diagnostic.ErrorKind(err))
 	}
 }
 
-func launcherDesktopOrigin() (int, int, bool) {
+// Save the content origin so changing decorations cannot shift the next show.
+func (a *App) launcherDesktopOrigin() (int, int, bool) {
 	if !util.IsLinuxWaylandSession() || !gnomeshell.Present() {
 		return 0, 0, false
 	}
 	x, y, err := gnomeshell.Origin()
-	return int(x), int(y), err == nil
+	if err != nil {
+		return 0, 0, false
+	}
+	return int(x), int(y) + a.window.ContentTopInset(), true
 }
