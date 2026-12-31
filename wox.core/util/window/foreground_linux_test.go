@@ -22,42 +22,42 @@ import (
 )
 
 func TestLinuxForegroundBackend(t *testing.T) {
-	if got := linuxForegroundBackend(true, true, false); got != "hyprland" {
+	if got := linuxForegroundBackend(true, true, false, false); got != "hyprland" {
 		t.Fatalf("Hyprland backend = %q", got)
 	}
-	if got := linuxForegroundBackend(true, true, true); got != "hyprland" {
+	if got := linuxForegroundBackend(true, true, true, false); got != "hyprland" {
 		t.Fatalf("Hyprland backend with KDE flag = %q", got)
 	}
-	if got := linuxForegroundBackend(true, false, true); got != "kde" {
+	if got := linuxForegroundBackend(true, false, true, false); got != "kde" {
 		t.Fatalf("Plasma Wayland backend = %q", got)
 	}
-	if got := linuxForegroundBackend(true, false, false); got != "" {
+	if got := linuxForegroundBackend(true, false, false, false); got != "" {
 		t.Fatalf("other Wayland backend = %q", got)
 	}
-	if got := linuxForegroundBackend(false, false, true); got != "x11" {
+	if got := linuxForegroundBackend(false, false, true, false); got != "x11" {
 		t.Fatalf("Plasma X11 backend = %q", got)
 	}
-	if got := linuxForegroundBackend(false, false, false); got != "x11" {
+	if got := linuxForegroundBackend(false, false, false, false); got != "x11" {
 		t.Fatalf("X11 backend = %q", got)
 	}
-	if got := linuxForegroundBackend(false, true, false); got != "x11" {
+	if got := linuxForegroundBackend(false, true, false, false); got != "x11" {
 		t.Fatalf("X11 backend with stray Hyprland flag = %q", got)
 	}
 
 	setForegroundSession(t, "KDE", true)
-	if got := linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession()); got != "kde" {
+	if got := currentForegroundBackend(); got != "kde" {
 		t.Fatalf("KDE Wayland session backend = %q", got)
 	}
 	setForegroundSession(t, "plasma", false)
-	if got := linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession()); got != "x11" {
+	if got := currentForegroundBackend(); got != "x11" {
 		t.Fatalf("Plasma X11 session backend = %q", got)
 	}
 	setForegroundSession(t, "GNOME", true)
-	if got := linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession()); got != "" {
+	if got := currentForegroundBackend(); got != "gnome" {
 		t.Fatalf("GNOME Wayland session backend = %q", got)
 	}
 	setForegroundSession(t, "Hyprland", true)
-	if got := linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession()); got != "hyprland" {
+	if got := currentForegroundBackend(); got != "hyprland" {
 		t.Fatalf("Hyprland session backend = %q", got)
 	}
 }

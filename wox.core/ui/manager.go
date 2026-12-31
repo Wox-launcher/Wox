@@ -2356,7 +2356,7 @@ func (m *Manager) shouldIgnoreHotkeyTrigger(ctx context.Context) bool {
 		util.GetLogger().Info(ctx, "ignore hotkey trigger for fullscreen foreground window")
 		return true
 	}
-	if util.IsLinuxWaylandSession() {
+	if util.IsLinuxWaylandSession() && !window.SupportsWaylandHotkeyExclusions() {
 		logger.Info(ctx, "skip ignored hotkey app check: active window identity is unavailable on Wayland")
 		return false
 	}

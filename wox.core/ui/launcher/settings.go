@@ -73,6 +73,7 @@ type settingsData struct {
 	QueryAliases                          []queryAliasSetting
 	TrayQueries                           json.RawMessage
 	IsLinuxWaylandSession                 bool
+	WaylandHotkeyExclusions               bool
 	SelectionQuerySupported               bool
 	TrayQuerySupported                    bool
 	UsePinYin                             bool
@@ -865,6 +866,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		QueryAliases:                          queryAliases,
 		TrayQueries:                           trayQueries,
 		IsLinuxWaylandSession:                 loaded.IsLinuxWaylandSession,
+		WaylandHotkeyExclusions:               loaded.WaylandHotkeyExclusions,
 		SelectionQuerySupported:               loaded.SelectionQuerySupported,
 		TrayQuerySupported:                    loaded.TrayQuerySupported,
 		UsePinYin:                             loaded.UsePinYin,

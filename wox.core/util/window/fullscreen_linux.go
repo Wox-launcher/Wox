@@ -16,11 +16,17 @@ func fullscreenDetector() (string, func(context.Context) bool) {
 	if util.IsHyprlandSession() {
 		return "hyprctl", isHyprlandActiveWindowFullscreen
 	}
+	if hasGnomeWindowInfo() {
+		return "", isGnomeActiveWindowFullscreen
+	}
 	return "", nil
 }
 
 func SupportsActiveWindowFullscreen() bool {
 	command, detector := fullscreenDetector()
+	if command == "" {
+		return detector != nil
+	}
 	_, err := exec.LookPath(command)
 	return detector != nil && err == nil
 }

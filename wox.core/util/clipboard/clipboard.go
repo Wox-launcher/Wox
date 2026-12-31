@@ -49,7 +49,7 @@ var pendingOwnChange atomic.Bool
 var detectClipboardChange = isClipboardChanged
 var readClipboardSeq = readClipboardSequenceNumber
 var checkClipboardSensitive = isClipboardSensitive
-var readWatchClipboardData = func() (Data, error) { return readClipboardData(true) }
+var readWatchClipboardData = readPlatformHistory
 var ignoreSensitiveContent atomic.Bool
 
 func init() {

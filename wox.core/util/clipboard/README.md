@@ -19,8 +19,8 @@ GdkDisplay; macOS uses the system pasteboard. Prepared formats and provider
 lifecycle state belong to this package. `Close` is idempotent and serialized
 against publication so interrupted window teardown cannot free in-flight data.
 Borrowed input pixels and PNG bytes remain immutable until publication returns.
-On GNOME Wayland, screenshot PNGs prefer the approved clipboard portal from the
-worker, because confirmation happens in a separate process and the launcher
+On GNOME Wayland, screenshot PNGs prefer the Shell extension or approved
+clipboard portal from the worker, because confirmation happens in a separate process and the launcher
 can be unfocused. The portal write uses the same history notification as `Write`.
 
 `Flush` accepts a generic UI-dispatch callback to materialize promised formats
@@ -61,8 +61,19 @@ dialog appears on every launch. No `wl-copy` executable is required. Image write
 retain the focused GTK adapter. Cached PNGs go directly to that adapter by
 path. Other Linux backends receive the original PNG bytes. Windows publishes
 the PNG with the cached DIB or builds only the missing DIB from the PNG.
-GNOME continues to use its portal backend. Once a
-user authorizes the GNOME portal session after startup, Wox watches for session
+
+On GNOME Wayland, Wox first checks for the optional Wox Launcher Shell
+extension. Its per-display Unix socket carries a private D-Bus connection.
+The history watcher checks MIME metadata before requesting the selected
+revision. A change of owner invalidates an in-flight transfer. Wox supports
+UTF-8 text, local URI lists and PNG images up to 32 MiB over this connection.
+The extension does not require a RemoteDesktop session. If it becomes
+available after startup, Wox retires the clipboard portal. After this switch
+Wox waits through Shell restarts or lock cycles without requesting a new
+portal session. Restart Wox with the extension disabled to use the portal again.
+
+Without the extension, once a user authorizes the GNOME portal session
+after startup, Wox watches for session
 teardown (`Session.Closed`, portal owner changes, dead-session errors, and wake
 checks) and automatically re-opens the portal authorization dialog after screen
 unlock. Declining either the initial prompt or a re-authorization prompt disables

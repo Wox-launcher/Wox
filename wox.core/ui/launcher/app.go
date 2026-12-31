@@ -1050,6 +1050,9 @@ func (a *App) showWindow(params showAppParams) error {
 			}
 		}
 		a.prepareEmbeddedHolidayDecorationBeforeShow()
+		if !wasVisible {
+			a.prepareLauncherPlacement()
+		}
 		epoch, err := launcher.Show()
 		if err != nil {
 			showErr = err
@@ -1271,6 +1274,9 @@ func (a *App) captureLauncherOriginLocked() (setting.SavedWindowPosition, bool) 
 	bounds, err := a.window.Bounds()
 	if err != nil {
 		return setting.SavedWindowPosition{}, false
+	}
+	if x, y, ok := launcherDesktopOrigin(); ok {
+		bounds.X, bounds.Y = float32(x), float32(y)
 	}
 	position := setting.SavedWindowPosition{X: roundLogicalCoordinate(bounds.X), Y: roundLogicalCoordinate(bounds.Y), Width: roundLogicalCoordinate(bounds.Width), Height: roundLogicalCoordinate(bounds.Height), Valid: true}
 	if displays, err := screen.ListDisplays(); err == nil {

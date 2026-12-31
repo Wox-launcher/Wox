@@ -318,6 +318,9 @@ func openLinuxPortalClipboard() {
 	}
 
 	generation := activateLinuxPortalSession(session)
+	if generation == 0 {
+		return
+	}
 	util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend active session=%s", diagnostic.PathKind(string(session.sessionPath))))
 	startLinuxPortalSessionMonitor(generation, session)
 }
@@ -376,6 +379,14 @@ func activateLinuxPortalSession(session linuxPortalClipboard) uint64 {
 	session.openErr = nil
 
 	linuxPortalMu.Lock()
+	// The user may have enabled the extension while the portal prompt was open.
+	if shellClipboardActive.Load() {
+		linuxPortalMu.Unlock()
+		if session.conn != nil {
+			_ = session.conn.Close()
+		}
+		return 0
+	}
 	linuxClipboardPortal = session
 	linuxPortalMu.Unlock()
 	return generation
@@ -469,6 +480,9 @@ func reconnectLinuxPortalClipboard() {
 
 	transientAttempts := 0
 	for {
+		if shellClipboardActive.Load() {
+			return
+		}
 		if isLinuxScreenLockedFn() {
 			util.GetLogger().Info(util.NewTraceContext(), "clipboard: Linux portal waiting for screen unlock before re-authorization")
 			if !waitLinuxScreenUnlockFn() {
@@ -477,9 +491,16 @@ func reconnectLinuxPortalClipboard() {
 			}
 		}
 
+		// The extension may have taken over while the desktop was locked.
+		if shellClipboardActive.Load() {
+			return
+		}
 		session, err := connectLinuxPortalSessionFn()
 		if err == nil {
 			generation := activateLinuxPortalSession(session)
+			if generation == 0 {
+				return
+			}
 			util.GetLogger().Info(util.NewTraceContext(), fmt.Sprintf("clipboard: Linux portal backend re-authorized session=%s", diagnostic.PathKind(string(session.sessionPath))))
 			startLinuxPortalSessionMonitor(generation, session)
 			return

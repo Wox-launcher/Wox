@@ -190,6 +190,7 @@ type GeneralSettings struct {
 	ShowPosition                          setting.PositionType
 	ShowDisplay                           setting.ShowDisplayTarget
 	IsLinuxWaylandSession                 bool
+	WaylandHotkeyExclusions               bool
 	SelectionQuerySupported               bool
 	TrayQuerySupported                    bool
 	IsEvdevReadAvailable                  bool

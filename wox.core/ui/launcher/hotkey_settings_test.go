@@ -244,3 +244,19 @@ func TestTrayQuerySettingsWaylandCapability(t *testing.T) {
 		}
 	}
 }
+
+// Exclusions and selection queries need independent capabilities on Wayland.
+func TestWaylandHotkeyExclusions(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		form := newHotkeySettingsForm(settingsData{IsLinuxWaylandSession: true, WaylandHotkeyExclusions: enabled, SelectionQuerySupported: !enabled})
+		found := false
+		for _, definition := range form.definitions {
+			if definition.Value.Key == "IgnoredHotkeyApps" {
+				found = true
+			}
+		}
+		if found != enabled {
+			t.Fatalf("capability=%t exclusion table=%t", enabled, found)
+		}
+	}
+}

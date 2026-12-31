@@ -419,7 +419,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			if definition.Value.Key == "ActionPanelHotkey" {
 				children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_in_app_hotkeys"), contentWidth, snapshot.palette))
 			}
-			// On Wayland the app-exclusion table is absent; keep the switch before
+			// Wayland may omit the app-exclusion table. Keep the switch before
 			// query hotkeys, immediately after the available hotkey recorders.
 			if definition.Type == "table" && fullscreenHotkeyRow != nil {
 				children = append(children, fullscreenHotkeyRow)

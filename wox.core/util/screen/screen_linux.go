@@ -237,9 +237,11 @@ func getMouseScreenX11WithPointer() (Size, int, int, error) {
 	}, int(pointerX), int(pointerY), nil
 }
 
-func GetMouseScreen() Size {
+func GetMouseScreen() Size { return getLinuxScreen(false) }
+
+func getLinuxScreen(active bool) Size {
 	if isWaylandSession() {
-		size, debug, compositorErr := getWaylandMouseScreen()
+		size, debug, compositorErr := getWaylandScreen(active)
 		if compositorErr == nil {
 			setLastMouseScreenDebug(debug)
 			return size
@@ -292,11 +294,7 @@ func isWaylandSession() bool {
 	return strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland") || os.Getenv("WAYLAND_DISPLAY") != ""
 }
 
-func GetActiveScreen() Size {
-	// For Linux, we'll use the mouse screen info
-	// Note: Getting the truly active screen in Linux is complex and requires window manager integration
-	return GetMouseScreen()
-}
+func GetActiveScreen() Size { return getLinuxScreen(true) }
 
 func listDisplays() ([]Display, error) {
 	err := gtk.InitCheck(nil)

@@ -23,3 +23,10 @@ native UI headers, callbacks, or window/session types crossing the boundary.
 The thread-input fixture uses fake Win32 queues to cover both argument directions, partial failure,
 same-thread targets, duplicate queues, and repeated cleanup without changing
 live desktop focus. Live activation tests are separate.
+
+On GNOME Wayland the optional Wox Launcher Shell extension supplies a focused
+window snapshot with the PID, stable window sequence, app ID, class, title and
+fullscreen state. Desktop-entry resolution remains in this package. Without a
+matching session, application exclusions and fullscreen restrictions fail open.
+The launcher owns placement policy. It sends its final logical origin before
+mapping, and reads the actual frame origin when saving a dragged position.

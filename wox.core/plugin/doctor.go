@@ -28,6 +28,7 @@ const (
 	DoctorCheckDatabase               DoctorCheckType = "database"
 	DoctorCheckTriggerKeywordConflict DoctorCheckType = "triggerKeywordConflict"
 	DoctorCheckGnomeTrayIndicator     DoctorCheckType = "gnomeTrayIndicator"
+	DoctorCheckGnomeExtension         DoctorCheckType = "gnomeExtension"
 	DoctorCheckWaylandLayerShell      DoctorCheckType = "waylandLayerShell"
 	DoctorCheckWaylandDesktopLaunch   DoctorCheckType = "waylandDesktopLaunch"
 	DoctorCheckLinuxInputGroup        DoctorCheckType = "linuxInputGroup"
@@ -77,6 +78,9 @@ func RunDoctorChecks(ctx context.Context) []DoctorCheckResult {
 		results = append(results, checkAccessibilityPermission(
 			hasAccessibility, hotkey.HasRegisteredCapsLockCombos(), permission.MacOSUsesDeviceControlAndDataAccess(),
 		))
+	}
+	if result, ok := checkGnomeExtension(ctx); ok {
+		results = append(results, result)
 	}
 	if result, ok := checkGnomeTrayIndicator(ctx); ok {
 		results = append(results, result)

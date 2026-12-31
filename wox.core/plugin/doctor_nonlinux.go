@@ -19,3 +19,7 @@ func checkLinuxInputGroup(ctx context.Context) (DoctorCheckResult, bool) {
 func checkLinuxUinputGroup(ctx context.Context) (DoctorCheckResult, bool) {
 	return DoctorCheckResult{}, false
 }
+
+func checkGnomeExtension(ctx context.Context) (DoctorCheckResult, bool) {
+	return DoctorCheckResult{}, false
+}
