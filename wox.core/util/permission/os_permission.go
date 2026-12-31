@@ -1,5 +1,7 @@
 package permission
 
+import "wox/common"
+
 type OSPermission string
 
 const OSPermissionMicrophone OSPermission = "microphone"
@@ -27,10 +29,12 @@ func GetOSPermissionStatus(p OSPermission) OSPermissionStatus {
 	}
 }
 
-// OSPermissionPrompt contains the text shown before the system authorization dialog.
+// OSPermissionPrompt identifies the requester before the system authorization dialog.
 type OSPermissionPrompt struct {
+	PluginIcon    common.WoxImage
 	Title         string
 	Reason        string
+	NextStep      string
 	ContinueLabel string
 	CancelLabel   string
 }

@@ -1182,6 +1182,7 @@
   "ui_clone_row": "Clone row",
   "ui_cancel": "Cancel",
   "ui_os_permission_microphone_title": "%s requests microphone access",
+  "ui_os_permission_macos_next_step": "When you continue, Wox will ask macOS for permission.",
   "ui_os_permission_continue": "Continue",
   "ui_close": "Close",
   "ui_select": "Select",

@@ -30,7 +30,9 @@ package permission
 //     return [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
 // }
 //
-// bool woxConfirmOSPermissionReason(const char *title, const char *reason, const char *continueLabel, const char *cancelLabel);
+// bool woxConfirmOSPermissionReason(const char *title, const char *reason, const char *nextStep,
+//                                   const char *continueLabel, const char *cancelLabel,
+//                                   const void *pluginIconPNG, size_t pluginIconSize);
 //
 // static bool requestMicrophoneAccess() {
 //     dispatch_semaphore_t semaphore = dispatch_semaphore_create(0);
@@ -45,16 +47,22 @@ package permission
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 	"unsafe"
+	"wox/common"
 	"wox/internal/selfexec"
+	"wox/util/appearance"
 	"wox/util/mainthread"
+
+	"github.com/disintegration/imaging"
 )
 
 const macOSPermissionProbeCacheDuration = 500 * time.Millisecond
@@ -196,18 +204,44 @@ func requestMicrophonePermission(prompt *OSPermissionPrompt) OSPermissionStatus 
 	return OSPermissionDenied
 }
 
+// Only resolve local artwork when a prompt is needed. Never wait for a download before asking for consent.
+func permissionPluginIconPNG(icon common.WoxImage, dark bool) []byte {
+	if icon.IsEmpty() {
+		return nil
+	}
+	const pixels = 64 // Enough for a 32-point image on a Retina display.
+	img, err := icon.ToImageWithOptions(context.Background(), common.WoxImageRenderOptions{
+		LocalOnly: true, Dark: dark, PixelWidth: pixels, PixelHeight: pixels,
+	})
+	if err != nil {
+		return nil
+	}
+	if img.Bounds().Dx() > pixels || img.Bounds().Dy() > pixels {
+		img = imaging.Fit(img, pixels, pixels, imaging.Lanczos)
+	}
+	var buf bytes.Buffer
+	if png.Encode(&buf, img) != nil {
+		return nil
+	}
+	return buf.Bytes()
+}
+
 // Present the reason on the AppKit thread before asking AVFoundation for access.
 func confirmOSPermissionReason(prompt *OSPermissionPrompt) bool {
 	title, reason := C.CString(prompt.Title), C.CString(prompt.Reason)
+	nextStep := C.CString(prompt.NextStep)
 	continueLabel, cancelLabel := C.CString(prompt.ContinueLabel), C.CString(prompt.CancelLabel)
 	defer C.free(unsafe.Pointer(title))
 	defer C.free(unsafe.Pointer(reason))
+	defer C.free(unsafe.Pointer(nextStep))
 	defer C.free(unsafe.Pointer(continueLabel))
 	defer C.free(unsafe.Pointer(cancelLabel))
 
+	pluginIcon := permissionPluginIconPNG(prompt.PluginIcon, appearance.IsDark())
 	var confirmed bool
 	mainthread.Call(func() {
-		confirmed = bool(C.woxConfirmOSPermissionReason(title, reason, continueLabel, cancelLabel))
+		confirmed = bool(C.woxConfirmOSPermissionReason(title, reason, nextStep, continueLabel, cancelLabel,
+			unsafe.Pointer(unsafe.SliceData(pluginIcon)), C.size_t(len(pluginIcon))))
 	})
 	return confirmed
 }

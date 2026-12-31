@@ -1185,6 +1185,7 @@
   "ui_clone_row": "行を複製",
   "ui_cancel": "キャンセル",
   "ui_os_permission_microphone_title": "%s がマイクへのアクセスを求めています",
+  "ui_os_permission_macos_next_step": "「続ける」をクリックすると、Wox が macOS に許可を求めます。",
   "ui_os_permission_continue": "続ける",
   "ui_close": "閉じる",
   "ui_select": "選択",

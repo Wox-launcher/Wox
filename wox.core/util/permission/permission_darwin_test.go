@@ -1,13 +1,36 @@
 package permission
 
 import (
+	"bytes"
 	"context"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
+	"wox/common"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestPermissionPluginIconPNG(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "icon.svg")
+	icon := common.NewWoxImageAbsolutePath(path)
+	require.Empty(t, permissionPluginIconPNG(common.WoxImage{}, false))
+	require.Empty(t, permissionPluginIconPNG(icon, false))
+	require.NoError(t, os.WriteFile(path, []byte("invalid"), 0600))
+	require.Empty(t, permissionPluginIconPNG(icon, false))
+
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" fill="var(--wox-theme-icon-color)"/></svg>`
+	require.NoError(t, os.WriteFile(path, []byte(svg), 0600))
+	for _, dark := range []bool{false, true} {
+		img, err := png.Decode(bytes.NewReader(permissionPluginIconPNG(icon, dark)))
+		require.NoError(t, err)
+		require.Equal(t, 64, img.Bounds().Dx())
+		r, _, _, a := img.At(32, 32).RGBA()
+		require.Equal(t, uint32(0xffff), a)
+		require.Equal(t, dark, r == 0xffff)
+	}
+}
 
 func TestFullDiskAccessProbePaths(t *testing.T) {
 	home := "/Users/alice"

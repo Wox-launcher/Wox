@@ -1190,6 +1190,7 @@
   "ui_clone_row": "Клонировать строку",
   "ui_cancel": "Отмена",
   "ui_os_permission_microphone_title": "%s запрашивает доступ к микрофону",
+  "ui_os_permission_macos_next_step": "Если вы продолжите, Wox запросит разрешение у macOS.",
   "ui_os_permission_continue": "Продолжить",
   "ui_close": "Закрыть",
   "ui_select": "Выбрать",

@@ -39,8 +39,10 @@ func (a *APIImpl) RequestOSPermission(ctx context.Context, option OSPermissionOp
 		translations := i18n.GetI18nManager()
 		title := translations.TranslateWox(ctx, "ui_os_permission_"+string(option.Permission)+"_title")
 		prompt = &permission.OSPermissionPrompt{
+			PluginIcon:    pluginIdentityIcon(a.pluginInstance),
 			Title:         fmt.Sprintf(title, a.pluginInstance.GetName(ctx)),
 			Reason:        a.pluginInstance.TranslateMetadataText(ctx, common.I18nString(reason)),
+			NextStep:      translations.TranslateWox(ctx, "ui_os_permission_macos_next_step"),
 			ContinueLabel: translations.TranslateWox(ctx, "ui_os_permission_continue"),
 			CancelLabel:   translations.TranslateWox(ctx, "ui_cancel"),
 		}

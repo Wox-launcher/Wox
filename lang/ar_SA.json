@@ -1182,6 +1182,7 @@
   "ui_clone_row": "نسخ الصف",
   "ui_cancel": "إلغاء",
   "ui_os_permission_microphone_title": "يطلب %s الوصول إلى الميكروفون",
+  "ui_os_permission_macos_next_step": "عند المتابعة، سيطلب Wox الإذن من macOS.",
   "ui_os_permission_continue": "متابعة",
   "ui_close": "إغلاق",
   "ui_select": "تحديد",

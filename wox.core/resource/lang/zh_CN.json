@@ -1182,6 +1182,7 @@
   "ui_clone_row": "克隆此行",
   "ui_cancel": "取消",
   "ui_os_permission_microphone_title": "%s 请求访问麦克风",
+  "ui_os_permission_macos_next_step": "点击“继续”后，Wox 将向 macOS 申请权限。",
   "ui_os_permission_continue": "继续",
   "ui_close": "关闭",
   "ui_select": "选择",
