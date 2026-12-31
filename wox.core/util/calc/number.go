@@ -68,9 +68,6 @@ func Call(funcName string, args []*big.Rat) (*big.Rat, error) {
 	if !ok {
 		return nil, fmt.Errorf("unknown function %s", funcName)
 	}
-	if funcName == "pow" && len(args) == 2 {
-		return Power(args[0], args[1])
-	}
 	floatArgs := make([]float64, len(args))
 	for i, arg := range args {
 		floatArgs[i], _ = arg.Float64()

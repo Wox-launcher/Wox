@@ -78,6 +78,20 @@ func TestCalculatePower(t *testing.T) {
 		// Rounded bases do not expose their rounding error.
 		{expression: "sqrt(17)^2", expected: "17"},
 		{expression: "pow(sqrt(17),2)", expected: "17"},
+		{expression: "sqrt(1000000000001)^2", expected: "1000000000001"},
+		{expression: "pow(sqrt(1000000000001),2)", expected: "1000000000001"},
+		{expression: "(sqrt(1000000000001) + 0)^2", expected: "1000000000001"},
+		{expression: "abs(sqrt(1000000000001))^2", expected: "1000000000001"},
+		{expression: "pi^2", expected: "9.869604401089358"},
+		// Exact intermediate values stay exact whatever their size.
+		{expression: "((2/3)^32)^2 * 3^64", expected: "18446744073709551616"},
+		{expression: "pow(pow(2/3,32),2) * 3^64", expected: "18446744073709551616"},
+		{expression: "(2/3)^64 * 3^64", expected: "18446744073709551616"},
+		{expression: "abs(-3)^40", expected: "12157665459056928801"},
+		{expression: "max(2,3)^40", expected: "12157665459056928801"},
+		// The size limit applies to the actual result.
+		{expression: "(4/3)^700 * (3/4)^700", expected: "1"},
+		{expression: "(4/3)^-700 * (3/4)^-700", expected: "1"},
 		// Too many digits to expand exactly.
 		{expression: "1.0000001^1000000", expected: "1.1051709126081526"},
 		{expression: "(-1)^99999", expected: "-1"},
