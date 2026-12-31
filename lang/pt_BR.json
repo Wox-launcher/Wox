@@ -3544,6 +3544,7 @@
   "ui_action_webview_close_page": "Fechar página",
   "ui_action_webview_clear_state": "Limpar estado do WebView",
   "ui_no_matches": "Nenhuma correspondência",
+  "ui_query_loading": "Carregando…",
   "ui_query_searching": "Pesquisando…",
   "selection_copy": "Copiar",
   "selection_copy_to_clipboard": "Copiar para a área de transferência",

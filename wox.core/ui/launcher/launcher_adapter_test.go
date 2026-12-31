@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"wox/common"
 	"wox/common/icons"
 	woxcomponent "wox/ui/launcher/component"
 	launcherview "wox/ui/launcher/view"
@@ -244,10 +245,48 @@ func TestEmptyResultsMessage(t *testing.T) {
 	}
 }
 
+// A tray popup without a query box must have visible content even before the first batch.
+func TestTrayQueryFeedback(t *testing.T) {
+	app := newSendQueryTestApp(&sendQueryRecorderServices{}, newInputQuery("fixture"), showAppParams{
+		ShowSource: string(common.ShowSourceTrayQuery), HideQueryBox: true, HideToolbar: true,
+	})
+	id := app.querySession.query.QueryID
+	density := launcherDensityMetricsFor("normal")
+	rowHeight := int(density.resultRowHeight(defaultPalette()))
+	check := func(title, subtitle string, height int) {
+		t.Helper()
+		state := app.emptyResultsState()
+		if state.Title != title || state.SubTitle != subtitle || state.Loading != (title == "i18n:ui_query_loading") {
+			t.Fatalf("feedback = %+v, want %q / %q", state, title, subtitle)
+		}
+		if got := app.emptyResultsHeight(density, rowHeight); got != height {
+			t.Fatalf("feedback height = %d, want %d", got, height)
+		}
+	}
+	check("i18n:ui_query_loading", "", rowHeight)
+	app.applyResults("stale", nil, nil, nil, nil, 0, true)
+	check("i18n:ui_query_loading", "", rowHeight)
+	app.applyResults(id, nil, nil, nil, nil, 0, false)
+	check("i18n:ui_query_loading", "", rowHeight)
+	app.applyResults(id, nil, nil, nil, nil, 0, true)
+	check("i18n:ui_no_matches", "", rowHeight)
+	ctx := &queryContext{PluginID: "fixture", emptyState: launcherview.LauncherEmptyState{Title: "No items", SubTitle: "Add an item to begin"}}
+	app.applyResults(id, nil, nil, nil, ctx, 0, true)
+	check("No items", "Add an item to begin", 72)
+	app.show.HideResults = true
+	check("", "", 0)
+	app.show.HideResults = false
+	app.show.ShowSource = string(common.ShowSourceQueryHotkey)
+	check("", "", 0)
+	app.show.ShowSource = string(common.ShowSourceTrayQuery)
+	app.applyResults(id, []queryResult{{ID: "first"}}, nil, nil, nil, 0, false)
+	check("", "", 0)
+}
+
 // TestQueryFeedback distinguishes delayed loading from a settled empty query without adding a result.
 func TestQueryFeedback(t *testing.T) {
 	app := bindTestApp(&App{})
-	app.language.translations = map[string]string{"ui_no_matches": "No matches", "ui_query_searching": "Searching…"}
+	app.language.translations = map[string]string{"ui_no_matches": "No matches", "ui_query_searching": "Searching…", "ui_query_loading": "Loading…"}
 	snapshot := viewSnapshot{selected: -1, palette: defaultPalette(), densityMetrics: launcherDensityMetricsFor("large")}
 	height := float32(120)
 	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return app.buildContent(snapshot, 440, height, 1.5, 0) })
@@ -294,6 +333,15 @@ func TestQueryFeedback(t *testing.T) {
 	if snapshot.emptyState.Height() != 44 {
 		t.Fatal("a title alone should return to compact feedback")
 	}
+
+	// The delayed header spinner must not replace the tray's first-frame message.
+	app.show = showAppParams{ShowSource: string(common.ShowSourceTrayQuery), HideQueryBox: true}
+	snapshot.show = app.show
+	snapshot.emptyState = app.emptyResultsState()
+	snapshot.queryComplete = false
+	assertMessage("Loading…")
+	snapshot.queryLoading = true
+	assertMessage("Loading…")
 }
 
 // TestPluginInstallFeedback only changes the pending plugin's label and prevents duplicate actions.

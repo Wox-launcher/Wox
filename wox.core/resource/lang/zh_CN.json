@@ -3697,6 +3697,7 @@
   "ui_action_webview_close_page": "关闭网页",
   "ui_action_webview_clear_state": "清除网页状态",
   "ui_no_matches": "无匹配结果",
+  "ui_query_loading": "加载中…",
   "ui_query_searching": "正在搜索…",
   "selection_copy": "复制",
   "selection_copy_to_clipboard": "复制到剪贴板",

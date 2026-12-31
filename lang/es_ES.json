@@ -3702,6 +3702,7 @@
   "ui_action_webview_close_page": "Cerrar página web",
   "ui_action_webview_clear_state": "Limpiar el estado WebView",
   "ui_no_matches": "No hay coincidencias",
+  "ui_query_loading": "Cargando…",
   "ui_query_searching": "Buscando…",
   "selection_copy": "Copiar",
   "selection_copy_to_clipboard": "Copiar al portapapeles",

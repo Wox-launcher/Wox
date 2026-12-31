@@ -3697,6 +3697,7 @@
   "ui_action_webview_close_page": "إغلاق صفحة الويب",
   "ui_action_webview_clear_state": "مسح حالة WebView",
   "ui_no_matches": "لا توجد تطابقات",
+  "ui_query_loading": "جارٍ التحميل…",
   "ui_query_searching": "جارٍ البحث…",
   "selection_copy": "نسخ",
   "selection_copy_to_clipboard": "نسخ إلى الحافظة",

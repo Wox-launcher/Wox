@@ -1733,24 +1733,43 @@ func (a *App) resultAreaHeightLocked(results []queryResult, layout queryLayout) 
 	return launcherResultAreaHeight(results, layout, contentWidth, maxResults, int(density.resultRowHeight(a.appearance.palette)), paddingTop, paddingBottom, density)
 }
 
-// Paint the previous empty state during same-scope edits without reporting
-// the new query as complete to accessibility or automation.
+// A tray popup without a query box has no other loading indicator. Give it
+// feedback on the first frame, before the delayed query spinner would start.
 func (a *App) emptyResultsState() launcherview.LauncherEmptyState {
 	q := &a.querySession
-	if len(a.resultList.results) != 0 || a.show.HideResults || a.show.HideQueryBox ||
+	trayPopup := a.show.HideQueryBox && common.ShowSource(a.show.ShowSource) == common.ShowSourceTrayQuery
+	if len(a.resultList.results) != 0 || a.show.HideResults || (a.show.HideQueryBox && !trayPopup) ||
 		a.previews.pluginPreview.preview != nil || a.resultList.layout.ChatMode {
 		return launcherview.LauncherEmptyState{}
 	}
 	if !q.queryComplete {
+		if trayPopup {
+			return launcherview.LauncherEmptyState{Title: "i18n:ui_query_loading", Loading: true}
+		}
+		// Preserve feedback across same-scope edits without reporting completion.
 		return q.transitionEmptyState
 	}
-	if a.resultList.resultsQueryID != q.query.QueryID || !q.queryContextKnown || q.queryContext.IsGlobalQuery || q.queryContext.PluginID == "" {
+	if a.resultList.resultsQueryID != q.query.QueryID {
 		return launcherview.LauncherEmptyState{}
 	}
-	if state := q.queryContext.emptyState; state.Title != "" {
-		return state
+	if q.queryContextKnown && !q.queryContext.IsGlobalQuery && q.queryContext.PluginID != "" {
+		if state := q.queryContext.emptyState; state.Title != "" {
+			return state
+		}
+	} else if !trayPopup {
+		return launcherview.LauncherEmptyState{}
 	}
 	return launcherview.LauncherEmptyState{Title: "i18n:ui_no_matches"}
+}
+
+// Keep a hidden-query popup at least one row tall even when the theme's
+// bottom padding alone would make the window height positive.
+func (a *App) emptyResultsHeight(density launcherDensityMetrics, resultRowHeight int) int {
+	height := int(density.scaled(a.emptyResultsState().Height()))
+	if a.show.HideQueryBox && height > 0 {
+		return max(height, resultRowHeight)
+	}
+	return height
 }
 
 func (a *App) applyWindowBounds() error {
@@ -1870,10 +1889,12 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 			minimumPickerWindowHeight = height + int(pickerHeight+densityMetrics.scaled(8))
 		}
 	}
+	emptyHeight := 0
 	if visibleResults > 0 {
 		height += a.resultAreaHeightLocked(results, layout)
 	} else {
-		height += int(densityMetrics.scaled(a.emptyResultsState().Height()))
+		emptyHeight = a.emptyResultsHeight(densityMetrics, resultRowHeight)
+		height += emptyHeight
 	}
 	if toolbarHeightIncluded {
 		height += int(densityMetrics.toolbarHeight)
@@ -1938,6 +1959,8 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	minimumHeight := 0
 	if !params.HideQueryBox {
 		minimumHeight += queryAreaHeight
+	} else if emptyHeight > 0 {
+		minimumHeight += resultBottomInset + emptyHeight
 	}
 	if refinementVisible {
 		minimumHeight += int(densityMetrics.refinementBarHeight)

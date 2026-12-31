@@ -3710,6 +3710,7 @@
   "ui_action_webview_close_page": "ウェブページを閉じる",
   "ui_action_webview_clear_state": "WebView 状態をクリア",
   "ui_no_matches": "一致しません",
+  "ui_query_loading": "読み込み中…",
   "ui_query_searching": "検索中…",
   "selection_copy": "コピー",
   "selection_copy_to_clipboard": "クリップボードにコピー",

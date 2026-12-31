@@ -3709,6 +3709,7 @@
   "ui_action_webview_close_page": "웹페이지 닫기",
   "ui_action_webview_clear_state": "웹뷰 상태 지우기",
   "ui_no_matches": "일치하는 항목이 없습니다",
+  "ui_query_loading": "로드 중…",
   "ui_query_searching": "검색 중…",
   "selection_copy": "복사",
   "selection_copy_to_clipboard": "클립보드에 복사",

@@ -429,9 +429,10 @@ func LauncherResultsView(props LauncherResultsProps) woxwidget.Widget {
 // LauncherEmptyState carries the two text roles shared by list and grid queries.
 type LauncherEmptyState struct {
 	Title, SubTitle string
+	Loading         bool
 }
 
-// Height returns the logical height at normal density. Loading never requests a resize.
+// Height returns the message height in logical units at normal density.
 func (state LauncherEmptyState) Height() float32 {
 	if state.Title == "" {
 		return 0
@@ -454,7 +455,15 @@ func LauncherResultsMessage(state LauncherEmptyState, complete bool, width, heig
 		Style: woxui.TextStyle{Size: s(woxcomponent.ResultSubtitleFontSize)}, LineHeight: s(18), Color: theme.ResultSubtitle,
 	}
 	var content woxwidget.Widget = text
-	if state.SubTitle != "" && height >= s(42) {
+	if state.Loading {
+		content = woxwidget.Flex{
+			Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisCenter, CrossAxisAlignment: woxwidget.CrossAxisCenter,
+			Gap: s(8), Children: []woxwidget.Widget{
+				woxcomponent.WoxLoadingIndicator(s(16), text.Color),
+				woxwidget.Text{Value: text.Value, Style: text.Style, Color: text.Color},
+			},
+		}
+	} else if state.SubTitle != "" && height >= s(42) {
 		subtitle := text
 		subtitle.Value = state.SubTitle
 		if height < s(60) {

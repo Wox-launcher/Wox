@@ -3697,6 +3697,7 @@
   "ui_action_webview_close_page": "Close Webpage",
   "ui_action_webview_clear_state": "Clear WebView State",
   "ui_no_matches": "No matches",
+  "ui_query_loading": "Loading…",
   "ui_query_searching": "Searching…",
   "selection_copy": "Copy",
   "selection_copy_to_clipboard": "Copy to clipboard",
