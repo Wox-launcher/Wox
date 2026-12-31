@@ -558,9 +558,10 @@ func (p *FolderPlugin) buildBrowseAction(path string, isDir bool) plugin.QueryRe
 // buildCopyPathAction copies the result path for files, folders, and favorites.
 func (p *FolderPlugin) buildCopyPathAction(path string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
-		Id:   folderCopyPathActionID,
-		Name: "i18n:plugin_folder_copy_path",
-		Icon: icons.Get(icons.ActionCopyPath),
+		Id:     folderCopyPathActionID,
+		Name:   "i18n:plugin_folder_copy_path",
+		Icon:   icons.Get(icons.ActionCopyPath),
+		Hotkey: util.PrimaryHotkey("shift+c"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if p.api != nil {
 				p.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: path})
@@ -573,9 +574,10 @@ func (p *FolderPlugin) buildCopyPathAction(path string) plugin.QueryResultAction
 func (p *FolderPlugin) buildCopyNameAction(name string, path string) plugin.QueryResultAction {
 	copiedName := folderCopyName(name, path)
 	return plugin.QueryResultAction{
-		Id:   folderCopyNameActionID,
-		Name: "i18n:plugin_folder_copy_name",
-		Icon: icons.Get(icons.ActionCopyName),
+		Id:     folderCopyNameActionID,
+		Name:   "i18n:plugin_folder_copy_name",
+		Icon:   icons.Get(icons.ActionCopyName),
+		Hotkey: util.PrimaryHotkey("shift+n"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			if p.api != nil {
 				p.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: copiedName})

@@ -552,6 +552,12 @@ func assertFolderActionIDs(t *testing.T, actions []plugin.QueryResultAction, exp
 		t.Fatalf("action count = %d, want %d", len(actions), len(expected))
 	}
 	for index, action := range actions {
+		if action.Id == folderCopyPathActionID && action.Hotkey != util.PrimaryHotkey("shift+c") {
+			t.Errorf("copy path hotkey = %q", action.Hotkey)
+		}
+		if action.Id == folderCopyNameActionID && action.Hotkey != util.PrimaryHotkey("shift+n") {
+			t.Errorf("copy name hotkey = %q", action.Hotkey)
+		}
 		if action.Id != expected[index] {
 			t.Fatalf("action %d ID = %q, want %q", index, action.Id, expected[index])
 		}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"wox/plugin"
 	"wox/plugin/plugintest"
+	"wox/util"
 	"wox/util/filesearch"
 )
 
@@ -133,17 +134,20 @@ func TestFileSearchCopyActionsWorkForFilesAndFolders(t *testing.T) {
 	fileItem := filesearch.SearchResult{Path: `/Users/demo/main.go`, Name: "main.go", IsDir: false}
 	folderItem := filesearch.SearchResult{Path: `C:\Users\qianl\Droppy`, Name: "Droppy", IsDir: true}
 
-	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), fileItem, false), "i18n:plugin_file_copy_path", fileItem.Path)
-	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), fileItem, false), "i18n:plugin_file_copy_name", "main.go")
-	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), folderItem, false), "i18n:plugin_file_copy_path", folderItem.Path)
-	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), folderItem, false), "i18n:plugin_file_copy_name", "Droppy")
+	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), fileItem, false), "i18n:plugin_file_copy_path", util.PrimaryHotkey("shift+c"), fileItem.Path)
+	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), fileItem, false), "i18n:plugin_file_copy_name", util.PrimaryHotkey("shift+n"), "main.go")
+	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), folderItem, false), "i18n:plugin_file_copy_path", util.PrimaryHotkey("shift+c"), folderItem.Path)
+	assertFileSearchCopyAction(t, api, fileSearchPlugin.buildFileSearchResultActions(context.Background(), folderItem, false), "i18n:plugin_file_copy_name", util.PrimaryHotkey("shift+n"), "Droppy")
 }
 
-func assertFileSearchCopyAction(t *testing.T, api *fileSearchStatusCopyAPI, actions []plugin.QueryResultAction, name, want string) {
+func assertFileSearchCopyAction(t *testing.T, api *fileSearchStatusCopyAPI, actions []plugin.QueryResultAction, name, hotkey, want string) {
 	t.Helper()
 	for _, action := range actions {
 		if action.Name != name {
 			continue
+		}
+		if action.Hotkey != hotkey {
+			t.Errorf("%s hotkey = %q, want %q", name, action.Hotkey, hotkey)
 		}
 		api.copiedText = ""
 		action.Action(context.Background(), plugin.ActionContext{})

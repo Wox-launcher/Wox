@@ -1641,8 +1641,9 @@ func (c *FileSearchPlugin) RestoreQueryResult(ctx context.Context, request plugi
 // buildCopyPathAction copies the result path for both files and folders.
 func (c *FileSearchPlugin) buildCopyPathAction(path string) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
-		Name: "i18n:plugin_file_copy_path",
-		Icon: icons.Get(icons.ActionCopyPath),
+		Name:   "i18n:plugin_file_copy_path",
+		Icon:   icons.Get(icons.ActionCopyPath),
+		Hotkey: util.PrimaryHotkey("shift+c"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: path})
 		},
@@ -1653,8 +1654,9 @@ func (c *FileSearchPlugin) buildCopyPathAction(path string) plugin.QueryResultAc
 func (c *FileSearchPlugin) buildCopyNameAction(item filesearch.SearchResult) plugin.QueryResultAction {
 	name := fileSearchCopyName(item)
 	return plugin.QueryResultAction{
-		Name: "i18n:plugin_file_copy_name",
-		Icon: icons.Get(icons.ActionCopyName),
+		Name:   "i18n:plugin_file_copy_name",
+		Icon:   icons.Get(icons.ActionCopyName),
+		Hotkey: util.PrimaryHotkey("shift+n"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 			c.api.Copy(ctx, plugin.CopyParams{Type: plugin.CopyTypePlainText, Text: name})
 		},
