@@ -206,12 +206,7 @@ func durationLabel(symbol string, n *big.Rat, longMinSec bool) string {
 }
 
 func formatCivilSpan(months, days int) string {
-	if months < 0 {
-		months = -months
-	}
-	if days < 0 {
-		days = -days
-	}
+	// Calendar months and days can have opposite signs after subtraction.
 	years := months / 12
 	months = months % 12
 	weeks := days / 7
@@ -219,28 +214,28 @@ func formatCivilSpan(months, days int) string {
 	var parts []string
 	if years != 0 {
 		unit := "years"
-		if years == 1 {
+		if years == 1 || years == -1 {
 			unit = "year"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", years, unit))
 	}
 	if months != 0 {
 		unit := "months"
-		if months == 1 {
+		if months == 1 || months == -1 {
 			unit = "month"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", months, unit))
 	}
 	if weeks != 0 {
 		unit := "weeks"
-		if weeks == 1 {
+		if weeks == 1 || weeks == -1 {
 			unit = "week"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", weeks, unit))
 	}
 	if days != 0 || len(parts) == 0 {
 		unit := "days"
-		if days == 1 {
+		if days == 1 || days == -1 {
 			unit = "day"
 		}
 		parts = append(parts, fmt.Sprintf("%d %s", days, unit))
