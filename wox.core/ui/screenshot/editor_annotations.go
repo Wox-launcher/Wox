@@ -70,6 +70,51 @@ type screenshotEditorAnnotation struct {
 	eraserPreview *screenshotEditorEraserPreview
 }
 
+func (annotation screenshotEditorAnnotation) hasLabelMetrics(fontSize float32) bool {
+	return annotation.textSize.Width > 0 && annotation.textSize.Height > 0 && math.Abs(float64(annotation.measuredSize-fontSize)) < 0.01
+}
+
+// measureLabel shares native line metrics between the live editor and offscreen
+// export. A newly committed label may be exported before its first preview frame.
+func (annotation *screenshotEditorAnnotation) measureLabel(window *Window, uiScale float32) {
+	if window == nil || (annotation.tool != screenshotEditorToolText && annotation.tool != screenshotEditorToolNumber) {
+		return
+	}
+	fontSize := screenshotEditorAnnotationRenderedFontSize(*annotation, uiScale)
+	var label string
+	if annotation.tool == screenshotEditorToolNumber {
+		label, fontSize = screenshotEditorNumberLabel(*annotation, uiScale)
+	}
+	if annotation.hasLabelMetrics(fontSize) {
+		return
+	}
+	style := TextStyle{Size: fontSize, Weight: FontWeightSemibold}
+	if annotation.tool == screenshotEditorToolNumber {
+		if metrics, err := window.MeasureText(label, style); err == nil {
+			annotation.textSize = metrics.Size
+			annotation.measuredSize = fontSize
+		}
+		return
+	}
+	if annotation.text == "" {
+		return
+	}
+	lines := strings.Split(annotation.text, "\n")
+	lineHeight := screenshotEditorTextLineHeight(fontSize)
+	width, height := float32(24), lineHeight
+	for _, line := range lines {
+		metrics, err := window.MeasureText(line, style)
+		if err != nil {
+			return
+		}
+		width = max(width, metrics.Size.Width)
+		// Include any fallback glyphs extending below the anchored baseline.
+		height = max(height, fontSize+metrics.Size.Height-metrics.Baseline)
+	}
+	annotation.textSize = Size{Width: width, Height: height + float32(len(lines)-1)*lineHeight}
+	annotation.measuredSize = fontSize
+}
+
 func drawScreenshotEditorAnnotations(displayList *DisplayList, window woxwidget.HostServices, annotations []screenshotEditorAnnotation, source *Image, frame Size, uiScale float32) {
 	strokeWidth := screenshotEditorAnnotationPreviewStroke(uiScale)
 	for _, annotation := range screenshotEditorPaintOrder(annotations) {
@@ -95,7 +140,7 @@ func drawScreenshotEditorAnnotations(displayList *DisplayList, window woxwidget.
 				if window != nil {
 					if metrics, err := window.MeasureText(line, style); err == nil && metrics.Baseline > 0 {
 						// Fallback fonts change the native ascent as scripts change. Anchor every line
-						// at fontSize, matching pixel export, instead of moving the existing glyphs.
+						// at fontSize instead of moving existing glyphs during editing.
 						rect.Y = rect.Y + fontSize - metrics.Baseline
 					}
 				}
@@ -153,14 +198,14 @@ func drawScreenshotEditorNumber(displayList *DisplayList, annotation screenshotE
 	bounds := screenshotEditorNumberBounds(annotation, uiScale)
 	label, fontSize, textRect := screenshotEditorNumberTextLayout(annotation, uiScale)
 	displayList.FillRoundedRect(bounds, bounds.Width/2, screenshotEditorAnnotationDrawColor(annotation))
-	displayList.DrawText(label, textRect, TextStyle{Size: fontSize, Weight: FontWeightSemibold}, Color{R: 255, G: 255, B: 255, A: 255})
+	displayList.DrawText(label, textRect, TextStyle{Size: fontSize, Weight: FontWeightSemibold, CenterInk: true}, Color{R: 255, G: 255, B: 255, A: 255})
 }
 
 // screenshotEditorNumberTextLayout centers the measured platform line box on the marker center.
 func screenshotEditorNumberTextLayout(annotation screenshotEditorAnnotation, uiScale float32) (string, float32, Rect) {
 	label, fontSize := screenshotEditorNumberLabel(annotation, uiScale)
 	textSize := annotation.textSize
-	if textSize.Width <= 0 || textSize.Height <= 0 || math.Abs(float64(annotation.measuredSize-fontSize)) >= 0.01 {
+	if !annotation.hasLabelMetrics(fontSize) {
 		textSize = Size{Width: screenshotEditorEstimatedTextWidth(label, fontSize), Height: fontSize}
 	}
 	return label, fontSize, Rect{
@@ -352,7 +397,7 @@ func unionScreenshotEditorRects(left, right Rect) Rect {
 }
 
 func screenshotEditorAnnotationTextSize(annotation screenshotEditorAnnotation, renderedFontSize float32) Size {
-	if annotation.textSize.Width > 0 && annotation.textSize.Height > 0 && math.Abs(float64(annotation.measuredSize-renderedFontSize)) < 0.01 {
+	if annotation.hasLabelMetrics(renderedFontSize) {
 		return annotation.textSize
 	}
 	lines := strings.Split(annotation.text, "\n")
@@ -487,12 +532,16 @@ func compositeScreenshotEditorAnnotations(source image.Image, annotations []scre
 			highlighted = true
 			continue
 		}
+		if highlighted && clean == nil {
+			clean = image.NewRGBA(clip)
+			copyScreenshotCapture(clean, source, clip.Min)
+		}
+		if annotation.tool == screenshotEditorToolText || annotation.tool == screenshotEditorToolNumber {
+			paintScreenshotEditorLabel(output, clean, annotation, bounds.Min, previewScale, scaleX, scaleY)
+			continue
+		}
 		paintScreenshotEditorPixelAnnotation(output, source, annotation, previewScale, scaleX, scaleY)
-		if highlighted {
-			if clean == nil {
-				clean = image.NewRGBA(clip)
-				copyScreenshotCapture(clean, source, clip.Min)
-			}
+		if clean != nil {
 			paintScreenshotEditorPixelAnnotation(clean, source, annotation, previewScale, scaleX, scaleY)
 		}
 	}
@@ -518,10 +567,6 @@ func paintScreenshotEditorPixelAnnotation(output *image.RGBA, source image.Image
 		drawScreenshotEditorPixelEllipse(output, clip, screenshotEditorScaleRect(annotation.rect, scaleX, scaleY), strokeWidth, pixelColor)
 	case screenshotEditorToolArrow:
 		drawScreenshotEditorPixelArrow(output, clip, annotation, screenshotEditorAnnotationPreviewStroke(previewScale), scaleX, scaleY, pixelColor)
-	case screenshotEditorToolText:
-		drawScreenshotEditorPixelText(output, clip, annotation.text, screenshotEditorScalePoint(annotation.start, scaleX, scaleY), screenshotEditorAnnotationRenderedFontSize(annotation, previewScale)*scaleY, pixelColor)
-	case screenshotEditorToolNumber:
-		drawScreenshotEditorPixelNumber(output, clip, annotation, previewScale, scaleX, scaleY, pixelColor)
 	case screenshotEditorToolBrush:
 		paintScreenshotEditorStroke(output, clip, annotation.points, screenshotEditorStrokeRadius(annotation, previewScale), scaleX, scaleY, func(int, int) color.RGBA { return pixelColor })
 	case screenshotEditorToolEraser:
@@ -531,7 +576,7 @@ func paintScreenshotEditorPixelAnnotation(output *image.RGBA, source image.Image
 	}
 }
 
-// drawScreenshotEditorPixelNumber preserves the marker's logical size and centered label in the exported image.
+// drawScreenshotEditorPixelNumber is the fallback badge for headless exports.
 func drawScreenshotEditorPixelNumber(target *image.RGBA, clip image.Rectangle, annotation screenshotEditorAnnotation, previewScale, scaleX, scaleY float32, fill color.RGBA) {
 	center := screenshotEditorScalePoint(annotation.start, scaleX, scaleY)
 	diameter := screenshotEditorNumberBounds(annotation, previewScale).Width * min(scaleX, scaleY)

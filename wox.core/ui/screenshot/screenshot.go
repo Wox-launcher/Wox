@@ -66,6 +66,9 @@ type RecordingDefaults struct {
 
 // RecordingTooltips carries localized labels for recording controls and privacy guidance.
 type RecordingTooltips struct {
+	Preparing      string
+	Processing     string
+	Failed         string
 	Enter          string
 	Start          string
 	Pause          string

@@ -654,7 +654,10 @@ func (a *App) CaptureScreenshot(_ context.Context, request common.CaptureScreens
 			Unsupported: a.language.translate("i18n:ui_screenshot_record_runtime_unsupported"),
 		},
 		RecordingTooltips: woxscreenshot.RecordingTooltips{
-			Enter: a.language.translate("i18n:ui_screenshot_record_enter"), Start: a.language.translate("i18n:ui_screenshot_record_start"),
+			Preparing:  a.language.translate("i18n:ui_screenshot_record_preparing"),
+			Processing: a.language.translate("i18n:ui_screenshot_record_processing"),
+			Failed:     a.language.translate("i18n:ui_screenshot_record_failed"),
+			Enter:      a.language.translate("i18n:ui_screenshot_record_enter"), Start: a.language.translate("i18n:ui_screenshot_record_start"),
 			Pause: a.language.translate("i18n:ui_screenshot_record_pause"), Resume: a.language.translate("i18n:ui_screenshot_record_resume"),
 			Restart: a.language.translate("i18n:ui_screenshot_record_restart"), ShowPointer: a.language.translate("i18n:ui_screenshot_record_pointer"),
 			ShowKeypress: a.language.translate("i18n:ui_screenshot_record_keypress"), Finish: a.language.translate("i18n:ui_screenshot_record_finish"),

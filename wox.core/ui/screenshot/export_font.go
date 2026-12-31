@@ -26,10 +26,8 @@ type screenshotEditorExportFace struct {
 	face font.Face
 }
 
-// screenshotEditorExportFonts returns faces used when baking labels into the saved image.
-// Live preview uses the native system renderer, but image export rasterizes with
-// golang.org/x/image. Go Regular has no CJK glyphs, so a missing system face turns
-// Chinese into .notdef boxes after save.
+// screenshotEditorExportFonts supplies the non-native fallback when a display
+// is unavailable. Go Regular lacks the CJK glyphs needed for Chinese labels.
 func screenshotEditorExportFonts() []*opentype.Font {
 	screenshotEditorFontOnce.Do(func() {
 		screenshotEditorFonts = loadScreenshotEditorExportFonts()

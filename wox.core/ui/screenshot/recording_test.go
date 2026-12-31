@@ -437,7 +437,7 @@ func TestRecordingToolbarKeepsCompactControlsOutsideNearFullscreenCrop(t *testin
 	frame := Rect{X: -5120, Y: -300, Width: 3778, Height: 2724}
 	selection := Rect{X: frame.X + 98, Y: frame.Y + 86, Width: 3520, Height: 2562}
 	_, compact, collapsed := recordingToolbarLayout(frame, selection, recordingToolbarWidth*scale, recordingToolbarHeight*scale)
-	if !collapsed || compact.Width != recordingToolbarButton*scale || compact.Height != 2*recordingToolbarButton*scale {
+	if !collapsed || compact.Width != recordingToolbarHeight*scale || compact.Height != recordingCompactWidth*scale {
 		t.Fatalf("near-fullscreen recording compact bounds = %+v, collapsed=%t", compact, collapsed)
 	}
 	if compact.X <= selection.X+selection.Width || compact.X+compact.Width > frame.X+frame.Width {
@@ -446,6 +446,19 @@ func TestRecordingToolbarKeepsCompactControlsOutsideNearFullscreenCrop(t *testin
 	pause, stop := recordingCompactToolbarButtons(Size{Width: compact.Width, Height: compact.Height})
 	if stop.Y != pause.Height || screenshotEditorRectsOverlap(pause, stop) {
 		t.Fatalf("compact pause and stop targets must occupy separate rows: pause=%+v stop=%+v", pause, stop)
+	}
+}
+
+// Padding is optional when a near-fullscreen selection leaves just enough room for two targets.
+func TestRecordingToolbarNarrowGutter(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2.5} {
+		frame := Rect{X: -1920 * scale, Width: 1920 * scale, Height: 1080 * scale}
+		selection := frame
+		selection.Width -= 48 * scale
+		_, compact, collapse := recordingToolbarLayout(frame, selection, recordingToolbarWidth*scale, recordingToolbarHeight*scale)
+		if !collapse || compact.Width != 40*scale || compact.Height != 80*scale || screenshotEditorRectsOverlap(compact, selection) {
+			t.Fatalf("toolbar should fit outside the selection at %v: %+v", scale, compact)
+		}
 	}
 }
 
@@ -463,7 +476,7 @@ func TestRecordingToolbarInsideSelectionStaysOnTheActiveDisplay(t *testing.T) {
 	const scale = 2.5
 	frame := Rect{X: -5120, Y: -300, Width: 3778, Height: 2724}
 	selection := Rect{X: frame.X + 80, Y: frame.Y + 50, Width: frame.Width + 200, Height: frame.Height + 100}
-	want := Rect{X: frame.X + frame.Width - 220, Y: frame.Y + frame.Height - 120, Width: 200, Height: 100}
+	want := Rect{X: frame.X + frame.Width - 240, Y: frame.Y + frame.Height - 140, Width: 220, Height: 120}
 	if got := recordingToolbarInsideSelection(frame, selection, scale); got != want {
 		t.Fatalf("in-selection toolbar = %+v, want %+v", got, want)
 	}
@@ -526,31 +539,72 @@ func TestRecordingToolbarLayoutScalesOutsideTheSelection(t *testing.T) {
 	}
 }
 
+// Verify group spacing and stable targets across monitor scales and capture states.
 func TestRecordingToolbarControlLayout(t *testing.T) {
-	panel, timeRect, primary, restart, pointer, keypress, finish, cancel := recordingToolbarControlLayout(1)
-	if panel.Y != 0 || panel.Height != recordingToolbarHeight {
-		t.Fatalf("toolbar panel = %+v, want y=0 height=%v", panel, recordingToolbarHeight)
-	}
-	if timeRect.X != recordingToolbarPad {
-		t.Fatalf("time control left = %v, want %v", timeRect.X, recordingToolbarPad)
-	}
-	if gap := primary.X - (timeRect.X + timeRect.Width); gap != recordingToolbarGap+4 {
-		t.Fatalf("time to primary button gap = %v, want %v", gap, recordingToolbarGap+4)
-	}
-	buttons := []Rect{primary, restart, pointer, keypress, finish, cancel}
-	for index := 1; index < len(buttons); index++ {
-		if gap := buttons[index].X - buttons[index-1].X; gap != recordingToolbarSlot {
-			t.Fatalf("button %d slot gap = %v, want %v", index, gap, recordingToolbarSlot)
+	for _, scale := range []float32{1, 1.25, 1.5, 2, 2.5} {
+		panel, clock, primary, restart, pointer, keyboard, finish, cancel := recordingToolbarControlLayout(scale)
+		if panel.Width != 380*scale || panel.Height != 48*scale || clock.Width != 76*scale || clock.X != 28*scale {
+			t.Fatalf("unexpected geometry at %v: %+v %+v", scale, panel, clock)
+		}
+		for i, r := range []Rect{primary, restart, pointer, keyboard, finish, cancel} {
+			if r != (Rect{X: []float32{110, 150, 202, 242, 294, 334}[i] * scale, Y: 4 * scale, Width: 40 * scale, Height: 40 * scale}) {
+				t.Fatalf("control %d at %v: %+v", i, scale, r)
+			}
+		}
+		for status := recordingStateReady; status <= recordingStateError; status++ {
+			state := &recordingToolbarState{session: &recordingSession{state: status, config: recordingSessionConfig{Now: time.Now, Countdown: recordingCountdownDuration}}}
+			state.drawToolbar(&DisplayList{}, FrameInfo{Size: Size{Width: panel.Width, Height: panel.Height}})
+			if state.primaryRect != primary || state.restartRect != restart || state.finishRect != finish || state.cancelRect != cancel {
+				t.Fatalf("controls moved in %v at %v", status, scale)
+			}
+			if status == recordingStateSave && (state.formatRect.X != pointer.X || state.formatRect.Width != 80*scale || state.pointerRect.Width != 0 || state.keypressRect.Width != 0) {
+				t.Fatalf("format picker must replace both options: %+v", state.formatRect)
+			}
 		}
 	}
-	if got := cancel.X + cancel.Width + recordingToolbarPad; got != recordingToolbarWidth {
-		t.Fatalf("toolbar width = %v, want %v", got, recordingToolbarWidth)
-	}
+}
 
-	state := &recordingToolbarState{editor: &screenshotEditorOverlayState{}, fps: 30}
-	state.drawToolbar(&DisplayList{}, FrameInfo{Size: Size{Width: recordingToolbarWidth, Height: recordingToolbarHeight}})
-	if state.restartRect.X-state.primaryRect.X != recordingToolbarSlot || state.cancelRect.X-state.finishRect.X != recordingToolbarSlot {
-		t.Fatalf("drawn button slots primary=%+v restart=%+v finish=%+v cancel=%+v", state.primaryRect, state.restartRect, state.finishRect, state.cancelRect)
+// Hover follows the painted actions, including both orientations of the compact bar.
+func TestRecordingToolbarHoverAndLocking(t *testing.T) {
+	frame := FrameInfo{Size: Size{Width: recordingToolbarWidth, Height: recordingToolbarHeight}}
+	state := &recordingToolbarState{showPointer: true}
+	state.drawToolbar(&DisplayList{}, frame)
+	hover := func(rect Rect, want bool) {
+		t.Helper()
+		state.toolbarPointer(PointerEvent{Kind: PointerMove, Position: Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}})
+		if got := state.hoverTooltipRect == rect; got != want {
+			t.Fatalf("hover for %+v = %v, want %v", rect, got, want)
+		}
+	}
+	hover(state.primaryRect, true)
+	hover(state.restartRect, false)
+	hover(state.finishRect, false)
+	hover(state.keypressRect, true)
+	state.session = &recordingSession{state: recordingStateRecording, config: recordingSessionConfig{Now: time.Now}}
+	state.drawToolbar(&DisplayList{}, frame)
+	hover(state.pointerRect, true)
+	hover(state.keypressRect, true)
+	hover(state.restartRect, true)
+	for _, r := range []Rect{state.pointerRect, state.keypressRect} {
+		state.toolbarPointer(PointerEvent{Kind: PointerDown, Button: PointerButtonPrimary, Position: Point{X: r.X + 20, Y: r.Y + 20}})
+	}
+	if !state.showPointer || state.showKeypress {
+		t.Fatal("capture options changed during recording")
+	}
+	state.collapsed = true
+	for _, size := range []Size{{Width: 88, Height: 48}, {Width: 48, Height: 88}} {
+		frame.Size = size
+		state.toolbarPointer(PointerEvent{Kind: PointerLeave})
+		normal := &DisplayList{}
+		state.drawToolbar(normal, frame)
+		for _, slot := range []Rect{state.primaryRect, state.finishRect} {
+			hover(slot, true)
+			active := &DisplayList{}
+			state.drawToolbar(active, frame)
+			if normal.Compare(active) == nil {
+				t.Fatalf("compact hover has no feedback: %+v", slot)
+			}
+		}
 	}
 }
 
@@ -1138,7 +1192,7 @@ func TestRenderRecordingKeycapsCompositesOnlyInsideSelection(t *testing.T) {
 		target.Pix[index], target.Pix[index+1], target.Pix[index+2], target.Pix[index+3] = 80, 80, 80, 255
 	}
 	selection := Rect{X: 30, Y: 20, Width: 140, Height: 90}
-	if err := renderRecordingKeycaps(target, selection, Size{Width: 200, Height: 120}, []recordingKeycap{{label: "Ctrl+K", expiresAt: time.Now().Add(time.Second)}}, time.Now(), 1); err != nil {
+	if err := new(recordingKeycapCache).render(target, selection, Size{Width: 200, Height: 120}, []recordingKeycap{{label: "Ctrl+K", expiresAt: time.Now().Add(time.Second)}}, time.Now(), 1); err != nil {
 		t.Fatalf("render keycaps: %v", err)
 	}
 	if outside := target.RGBAAt(5, 5); outside != (color.RGBA{R: 80, G: 80, B: 80, A: 255}) {
@@ -1148,7 +1202,7 @@ func TestRenderRecordingKeycapsCompositesOnlyInsideSelection(t *testing.T) {
 	for y := 58; y < 110; y++ {
 		for x := 30; x < 170; x++ {
 			pixel := target.RGBAAt(x, y)
-			dark = dark || pixel.R < 40
+			dark = dark || (pixel.R >= 40 && pixel.R < 55)
 			bright = bright || pixel.R > 200
 		}
 	}
@@ -1164,7 +1218,7 @@ func TestRenderRecordingKeycapsCentersAfterExpiredHints(t *testing.T) {
 			target.Pix[index], target.Pix[index+1], target.Pix[index+2], target.Pix[index+3] = 80, 80, 80, 255
 		}
 		now := time.Now()
-		if err := renderRecordingKeycaps(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, keycaps, now, 1); err != nil {
+		if err := new(recordingKeycapCache).render(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, keycaps, now, 1); err != nil {
 			t.Fatal(err)
 		}
 		minX, minY, maxX, maxY := target.Bounds().Max.X, target.Bounds().Max.Y, target.Bounds().Min.X, target.Bounds().Min.Y
@@ -1195,7 +1249,7 @@ func TestRenderRecordingKeycapsScalesWithActiveDisplayDPI(t *testing.T) {
 		for index := 0; index < len(target.Pix); index += 4 {
 			target.Pix[index], target.Pix[index+1], target.Pix[index+2], target.Pix[index+3] = 80, 80, 80, 255
 		}
-		if err := renderRecordingKeycaps(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, []recordingKeycap{{label: "Ctrl+K", expiresAt: time.Now().Add(time.Second)}}, time.Now(), scale); err != nil {
+		if err := new(recordingKeycapCache).render(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, []recordingKeycap{{label: "Ctrl+K", expiresAt: time.Now().Add(time.Second)}}, time.Now(), scale); err != nil {
 			t.Fatal(err)
 		}
 		minY, maxY := target.Bounds().Max.Y, target.Bounds().Min.Y
@@ -1219,14 +1273,14 @@ func TestRenderRecordingKeycapsCentersSingleLetterInk(t *testing.T) {
 		for index := 0; index < len(target.Pix); index += 4 {
 			target.Pix[index], target.Pix[index+1], target.Pix[index+2], target.Pix[index+3] = 80, 80, 80, 255
 		}
-		if err := renderRecordingKeycaps(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, []recordingKeycap{{label: label, expiresAt: time.Now().Add(time.Second)}}, time.Now(), 1); err != nil {
+		if err := new(recordingKeycapCache).render(target, Rect{Width: 400, Height: 240}, Size{Width: 400, Height: 240}, []recordingKeycap{{label: label, expiresAt: time.Now().Add(time.Second)}}, time.Now(), 1); err != nil {
 			t.Fatal(err)
 		}
 		keyMinX, keyMaxX, inkMinX, inkMaxX := 400, 0, 400, 0
 		for y := 0; y < 240; y++ {
 			for x := 0; x < 400; x++ {
 				switch red := target.RGBAAt(x, y).R; {
-				case red < 40:
+				case red >= 40 && red < 55:
 					keyMinX, keyMaxX = min(keyMinX, x), max(keyMaxX, x+1)
 				case red > 200:
 					inkMinX, inkMaxX = min(inkMinX, x), max(inkMaxX, x+1)
@@ -1455,7 +1509,7 @@ func TestCropRecordingFrameReusesAlreadyCroppedRGBA(t *testing.T) {
 func TestApplyRecordingOverlaysDrawsCursorInCropSpace(t *testing.T) {
 	frame := image.NewRGBA(image.Rect(0, 0, 80, 80))
 	pointer := Point{X: 28, Y: 26}
-	if err := applyRecordingOverlays(frame, image.Rect(20, 20, 100, 100), &pointer, nil, true, false, time.Now(), 1); err != nil {
+	if err := applyRecordingOverlays(frame, image.Rect(20, 20, 100, 100), &pointer, nil, true, nil, time.Now(), 1, 1); err != nil {
 		t.Fatalf("apply recording overlays: %v", err)
 	}
 	found := false
@@ -1617,7 +1671,7 @@ func TestRecordingSessionKeycapPixelScale(t *testing.T) {
 					}
 				}
 			}
-			if got := maxY - minY; got < int(34*scale) || got > int(40*scale) {
+			if got := maxY - minY; got < int(32*scale) || got > int(34*scale)+1 {
 				t.Fatalf("keycap height=%d at pixel scale %v", got, scale)
 			}
 		})
@@ -1667,21 +1721,21 @@ func TestRecordingEncoderPreservesRedAndBlue(t *testing.T) {
 	}
 }
 
-// TestRecordingKeycapEdgesHavePixelCoverage catches binary circle fills before
+// TestRecordingKeycapEdgesHavePixelCoverage catches aliased rounded corners before
 // encoding, including fading caps and fractional capture/display scales.
 func TestRecordingKeycapEdgesHavePixelCoverage(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		for _, remaining := range []time.Duration{time.Second, 175 * time.Millisecond} {
+		for _, remaining := range []time.Duration{time.Second, 90 * time.Millisecond} {
 			t.Run(fmt.Sprintf("scale=%g/lifetime=%s", scale, remaining), func(t *testing.T) {
 				now := time.Unix(100, 0)
 				target := image.NewRGBA(image.Rect(0, 0, 400, 270))
 				selection := Rect{X: 17.25, Y: 13.5, Width: 240, Height: 140}
-				if err := renderRecordingKeycaps(target, selection, Size{Width: 320, Height: 180}, []recordingKeycap{{label: "A", expiresAt: now.Add(remaining)}}, now, scale); err != nil {
+				if err := new(recordingKeycapCache).render(target, selection, Size{Width: 320, Height: 180}, []recordingKeycap{{label: "A", expiresAt: now.Add(remaining)}}, now, scale); err != nil {
 					t.Fatal(err)
 				}
-				fullAlpha := uint8(230)
-				if remaining < 350*time.Millisecond {
-					fullAlpha = uint8(remaining.Milliseconds() * 230 / 350)
+				fullAlpha := 238
+				if remaining < recordingKeycapFadeOut {
+					fullAlpha = 119
 				}
 				partial, solid := 0, 0
 				var levels [256]bool
@@ -1690,11 +1744,11 @@ func TestRecordingKeycapEdgesHavePixelCoverage(t *testing.T) {
 					if r > alpha || g > alpha || b > alpha {
 						t.Fatal("keycap color is not premultiplied by coverage")
 					}
-					if alpha > 0 && alpha < fullAlpha {
+					if alpha > 0 && int(alpha) < fullAlpha-3 {
 						partial++
 						levels[alpha] = true
 					}
-					if alpha == fullAlpha {
+					if int(alpha) >= fullAlpha-2 && int(alpha) <= fullAlpha+5 {
 						solid++
 					}
 				}

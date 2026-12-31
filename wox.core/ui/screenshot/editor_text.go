@@ -57,7 +57,7 @@ func (state *screenshotEditorOverlayState) editingTextAnnotationLocked() screens
 		tool: screenshotEditorToolText, start: state.textPosition, text: preview,
 		color: state.annotationColor, fontSize: state.textFontSize,
 	}
-	state.measureTextAnnotation(&annotation, state.annotationScale())
+	annotation.measureLabel(state.window, state.annotationScale())
 	return annotation
 }
 

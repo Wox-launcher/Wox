@@ -49,6 +49,16 @@ For review-only requests, report concrete issues, their impact, the owning layer
 - Keep mutable interaction state below `launcher.App` and preserve `widget.Boundary.Build` purity.
 - Preserve values, callbacks, focus order, IME ownership, keyboard activation, scrolling, and window lifecycle unless the request changes them.
 
+## Verify visible changes offscreen
+
+For every user-visible Wox UI change, generate and inspect previews before delivery, even when the user did not request screenshots. This applies to visible changes from shared controls, themes, icons, text, and state logic as well as view code.
+
+1. Exercise the changed production widget tree or paint function in its surrounding layout. Use synthetic data and deterministic state. Reuse an existing preview harness when possible. For a one-off preview, inject a temporary same-package Go test with `go test -overlay`. Keep temporary tests and PNGs outside the checkout. Keep reusable regression tests with the owning feature.
+2. Use [RenderOffscreen](../../../wox.core/ui/runtime/drawing.go) with physical bitmap dimensions of `ceil(logicalSize × scale)` on each axis. Pass the scale separately and keep layout bounds in logical units. Render at 1× and 2×, adding fractional scales when rounding or DPI matters. Use the callback's window for font measurement and its display list for painting. [RenderThemePreview](../../../wox.core/ui/launcher/theme_preview.go) illustrates the pattern.
+3. Cover the default state and each changed state, including affected secondary menus. Exercise relevant themes, backgrounds, long translations, and constrained sizes. For transitions, capture a timed sequence. For preview/export parity, also check output from the actual export path.
+4. Encode the pixels as PNG and open the images at native resolution. Check alignment, legibility, clipping, contrast, and movement between states against the request or approved design. Fix defects and repeat with the final code. A passing test or a separately drawn mockup cannot establish visual correctness.
+5. Embed a representative final preview in the reply and link the full-resolution renders. A labeled comparison sheet works well for multiple states. Identify the platform, scales, and states inspected. If offscreen rendering is unavailable or misses a native surface, explain the concrete gap, verify what is possible, and label any substitute evidence.
+
 ## Validate proportionally
 
 1. Check affected states and transitions with long or translated text, constrained space, relevant densities, and supported appearances. Compare affected previews with the live design.
@@ -56,6 +66,6 @@ For review-only requests, report concrete issues, their impact, the owning layer
 3. For shared controls, widget changes, or broad Launcher changes, run `GOCACHE=/tmp/wox-go-cache make test-go-ui-unit` from the repository root.
 4. Run the applicable module checks. Review the diff for duplicated styling and unintended changes to other surfaces.
 
-Start with source inspection. Use serial screenshots when font metrics, DPI, animation, clipping, compositing, native focus, or platform rendering remain uncertain. Ask before launching Wox unless already authorized.
+Offscreen previews supplement focused tests. Real window placement, focus, pointer routing, OS compositing, and mixed-display transitions require live verification to claim coverage. Use targeted runtime checks for those behaviors when authorized. Ask before launching Wox unless already authorized. Routine offscreen checks do not require launching Wox.
 
 Report the affected surface and size tier, ownership, states covered, deviations found or fixed, checks run, and whether validation included a runtime comparison.

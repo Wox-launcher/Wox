@@ -889,8 +889,8 @@ func TestScreenshotEditorToolbarUsesCompactCreationTools(t *testing.T) {
 	}
 	state.draw(&DisplayList{}, FrameInfo{Size: Size{Width: 1200, Height: 700}})
 
-	if state.toolbarRect.Width != 732 || state.toolbarRect.Height != 48 {
-		t.Fatalf("toolbar bounds = %+v, want 732x48", state.toolbarRect)
+	if state.toolbarRect.Width != 756 || state.toolbarRect.Height != 48 {
+		t.Fatalf("toolbar bounds = %+v, want 756x48", state.toolbarRect)
 	}
 	if state.toolbarRect.X != state.selection.X+state.selection.Width-state.toolbarRect.Width {
 		t.Fatalf("toolbar left = %v, want right-aligned to selection", state.toolbarRect.X)
@@ -911,8 +911,12 @@ func TestScreenshotEditorToolbarUsesCompactCreationTools(t *testing.T) {
 	buttons = append(buttons, state.undoRect, state.scrollRect, state.cursorRect, state.backgroundRect,
 		state.pinRect, state.cancelRect, state.saveRect, state.confirmRect)
 	for index := 1; index < len(buttons); index++ {
-		if step := buttons[index].X - buttons[index-1].X; step != 40 {
-			t.Fatalf("toolbar button %d step = %v, want 40", index, step)
+		want := float32(40)
+		if buttons[index] == state.scrollRect || buttons[index] == state.cancelRect {
+			want += 12
+		}
+		if step := buttons[index].X - buttons[index-1].X; step != want {
+			t.Fatalf("toolbar button %d step = %v, want %v", index, step, want)
 		}
 	}
 	rectTool := state.toolRects[screenshotEditorToolRect]
@@ -995,18 +999,18 @@ func TestScreenshotEditorToolbarShowsExtraActionsBetweenRecordAndCancel(t *testi
 	state.selection = Rect{X: 100, Y: 100, Width: 900, Height: 400}
 	state.hasSelection = true
 	state.draw(&DisplayList{}, FrameInfo{Size: Size{Width: 1200, Height: 700}})
-	if state.toolbarRect.Width != 812 || len(state.extraActionRects) != 1 || state.extraActionRects[0].Width != 40 {
+	if state.toolbarRect.Width != 836 || len(state.extraActionRects) != 1 || state.extraActionRects[0].Width != 40 {
 		t.Fatalf("toolbar=%+v extra=%+v", state.toolbarRect, state.extraActionRects)
 	}
-	if state.extraActionRects[0].X-state.recordRect.X != 40 || state.cancelRect.X-state.extraActionRects[0].X != 40 {
-		t.Fatalf("extra=%+v should be evenly spaced between record=%+v and cancel=%+v", state.extraActionRects[0], state.recordRect, state.cancelRect)
+	if state.extraActionRects[0].X-state.recordRect.X != 40 || state.cancelRect.X-state.extraActionRects[0].X != 52 {
+		t.Fatalf("extra=%+v should follow record=%+v with a group gap before cancel=%+v", state.extraActionRects[0], state.recordRect, state.cancelRect)
 	}
 
 	imageOnly := newScreenshotEditorOverlayState(ScreenshotOptions{ExtraActions: []common.ScreenshotExtraAction{action}}, testScreenshotImage(t, 10, 10), screenshotEditorPlatform{})
 	imageOnly.selection = state.selection
 	imageOnly.hasSelection = true
 	imageOnly.draw(&DisplayList{}, FrameInfo{Size: Size{Width: 1200, Height: 700}})
-	if imageOnly.toolbarRect.Width != 772 || imageOnly.recordRect != (Rect{}) {
+	if imageOnly.toolbarRect.Width != 796 || imageOnly.recordRect != (Rect{}) {
 		t.Fatalf("image-only extra toolbar=%+v record=%+v", imageOnly.toolbarRect, imageOnly.recordRect)
 	}
 	if imageOnly.extraActionRects[0].X <= imageOnly.pinRect.X || imageOnly.extraActionRects[0].X >= imageOnly.cancelRect.X {
@@ -1029,7 +1033,7 @@ func TestScreenshotEditorToolbarShowsRecordingOnlyWhenAllowed(t *testing.T) {
 	state.selection = Rect{X: 100, Y: 100, Width: 900, Height: 400}
 	state.hasSelection = true
 	state.draw(&DisplayList{}, FrameInfo{Size: Size{Width: 1200, Height: 700}})
-	if state.toolbarRect.Width != 772 || state.recordRect.Width != 40 {
+	if state.toolbarRect.Width != 796 || state.recordRect.Width != 40 {
 		t.Fatalf("recording toolbar=%+v button=%+v", state.toolbarRect, state.recordRect)
 	}
 
@@ -1037,7 +1041,7 @@ func TestScreenshotEditorToolbarShowsRecordingOnlyWhenAllowed(t *testing.T) {
 	imageOnly.selection = state.selection
 	imageOnly.hasSelection = true
 	imageOnly.draw(&DisplayList{}, FrameInfo{Size: Size{Width: 1200, Height: 700}})
-	if imageOnly.toolbarRect.Width != 732 || imageOnly.recordRect != (Rect{}) {
+	if imageOnly.toolbarRect.Width != 756 || imageOnly.recordRect != (Rect{}) {
 		t.Fatalf("image-only toolbar=%+v button=%+v", imageOnly.toolbarRect, imageOnly.recordRect)
 	}
 }
@@ -1169,7 +1173,7 @@ func TestScreenshotEditorToolbarKeepsSameGapAboveAndBelowSelection(t *testing.T)
 	if state.toolbarRect != initialToolbar {
 		t.Fatalf("toolbar jumped after property bar appeared: before %+v, after %+v", initialToolbar, state.toolbarRect)
 	}
-	wantEditBarY := screenshotEditorEditBarTop(state.toolbarRect, state.selection, 56, 8, 24)
+	wantEditBarY := screenshotEditorEditBarTop(state.toolbarRect, state.selection, 48, 8, 24)
 	if state.editBarRect.Y != wantEditBarY || state.editBarRect.Y+state.editBarRect.Height+8 != state.toolbarRect.Y {
 		t.Fatalf("property bar = %+v, toolbar = %+v, want above toolbar at Y=%v", state.editBarRect, state.toolbarRect, wantEditBarY)
 	}
@@ -1180,6 +1184,8 @@ func TestScreenshotEditorToolbarIconsRenderFromSharedSVGs(t *testing.T) {
 		"control.undo",
 		"screenshot.scrolling-capture",
 		"screenshot.cursor",
+		icons.ScreenshotCursorToggle,
+		icons.ScreenshotSwatchCheck,
 		"screenshot.pin",
 		"control.close",
 		"control.download",
@@ -1289,7 +1295,7 @@ func TestScreenshotEditorTooltipUsesFontMetrics(t *testing.T) {
 		for _, label := range []string{"Record video (V)", "录制视频 (V)", "Записать видео (V)"} {
 			for _, left := range []float32{0, 700, frame.Width - 40*scale} {
 				anchor := Rect{X: left, Y: 500, Width: 40 * scale, Height: 40 * scale}
-				style := TextStyle{Size: 12 * scale, Weight: FontWeightSemibold}
+				style := TextStyle{Size: 12 * scale}
 				metrics, _ := surface.MeasureText(label, style)
 				rect := screenshotEditorToolTooltipRect(surface, frame, anchor, Rect{}, label, scale)
 				if rect.Width < metrics.Size.Width+20*scale || rect.Height < metrics.Size.Height+8*scale {
@@ -1301,7 +1307,7 @@ func TestScreenshotEditorTooltipUsesFontMetrics(t *testing.T) {
 				actual := &DisplayList{}
 				drawScreenshotEditorToolTooltip(actual, surface, frame, anchor, Rect{}, label, scale)
 				expected := &DisplayList{}
-				expected.FillRoundedRect(rect, 8*scale, Color{R: 20, G: 18, B: 17, A: 240})
+				expected.FillRoundedRect(rect, 8*scale, screenshotToolbarSurface)
 				expected.DrawText(label, Rect{
 					X: rect.X + (rect.Width-metrics.Size.Width)/2, Y: rect.Y + (rect.Height-metrics.Size.Height)/2,
 					Width: metrics.Size.Width, Height: metrics.Size.Height,
@@ -1332,8 +1338,8 @@ func TestScreenshotEditorChromeUsesSelectionMonitorScale(t *testing.T) {
 	if state.uiScale != 1.5 {
 		t.Fatalf("chrome scale = %.2f, want 1.5", state.uiScale)
 	}
-	if state.toolbarRect.Width != 1098 || state.toolbarRect.Height != 72 {
-		t.Fatalf("scaled toolbar = %+v, want 1098x72", state.toolbarRect)
+	if state.toolbarRect.Width != 1134 || state.toolbarRect.Height != 72 {
+		t.Fatalf("scaled toolbar = %+v, want 1134x72", state.toolbarRect)
 	}
 	if state.confirmRect.Width != 60 || state.confirmRect.Height != 60 {
 		t.Fatalf("scaled confirm action = %+v, want 60x60", state.confirmRect)
@@ -2245,7 +2251,7 @@ func TestScreenshotEditorEditBarUpdatesCreationAndSelectedAnnotation(t *testing.
 		textFontSize:    screenshotEditorTextFontSize,
 	}
 	state.draw(&DisplayList{}, FrameInfo{Size: state.frameSize})
-	if state.editBarRect.Height != 56 || state.editBarRect.Y != state.toolbarRect.Y+state.toolbarRect.Height+8 {
+	if state.editBarRect.Height != 48 || state.editBarRect.Y != state.toolbarRect.Y+state.toolbarRect.Height+8 {
 		t.Fatalf("secondary toolbar = %+v, main toolbar = %+v", state.editBarRect, state.toolbarRect)
 	}
 	greenRect := state.editColorRects[2]

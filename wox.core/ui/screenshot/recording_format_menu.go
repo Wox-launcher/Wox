@@ -2,6 +2,7 @@ package screenshot
 
 import (
 	"strings"
+	"wox/common/icons"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -18,32 +19,45 @@ type recordingFormatMenu struct {
 	selected recordingExportFormat
 }
 
-// drawRecordingFormatTrigger keeps the badge inside the same hit target as neighboring icons.
-func drawRecordingFormatTrigger(list *DisplayList, window woxwidget.HostServices, bounds Rect, format recordingExportFormat, disabled, active bool, scale float32) {
-	foreground := Color{R: 255, G: 255, B: 255, A: 255}
+// The format trigger fills the two capture option slots without moving Save or Close.
+func drawRecordingFormatTrigger(list *DisplayList, window woxwidget.HostServices, bounds Rect, format recordingExportFormat, disabled, open, hovered bool, scale float32) {
+	ink, background := recordingInk, Color{R: 44, G: 44, B: 47, A: 255}
 	if disabled {
-		foreground.A = 100
+		ink = recordingDisabled
+	} else if open || hovered {
+		background = screenshotToolbarHover
 	}
-	if active && !disabled {
-		list.FillRoundedRect(bounds, 8*scale, Color{R: 255, G: 255, B: 255, A: 24})
+	inset := 4 * scale
+	list.FillRoundedRect(Rect{X: bounds.X + inset, Y: bounds.Y + inset, Width: bounds.Width - 2*inset, Height: bounds.Height - 2*inset}, 7*scale, background)
+	chevron := icons.ControlChevronDown
+	if open {
+		chevron = icons.ControlChevronUp
 	}
-	woxwidget.PaintStateless(window, woxwidget.Align{Horizontal: 0.5, Vertical: 0.5, Child: woxwidget.Container{
-		Width: 34 * scale, Height: 24 * scale, Radius: 4 * scale, BorderWidth: 1 * scale, BorderColor: foreground,
-		Child: woxwidget.TextBlock{Value: strings.ToUpper(format.extension()), Height: 24 * scale, LineHeight: 24 * scale, MaxLines: 1, Centered: true, AlignmentY: 0.5, Style: TextStyle{Size: 10 * scale, Weight: FontWeightSemibold}, Color: foreground},
-	}}, list, bounds)
+	caption := strings.ToUpper(format.extension())
+	if format == recordingExportWebP {
+		caption = "WebP"
+	}
+	label := bounds
+	label.Width -= 16 * scale
+	drawRecordingLabel(list, window, label, caption, 13*scale, ink)
+	arrow := bounds
+	arrow.X += 44 * scale
+	arrow.Width = 28 * scale
+	drawScreenshotEditorToolbarIconSized(list, chevron, arrow, ink, scale, 16)
 }
 
-// recordingFormatMenuBounds uses capture-local coordinates; the platform adapter converts at the window boundary.
-func recordingFormatMenuBounds(frame Size, toolbar, anchor Rect, scale float32) Rect {
+// Center the menu on its trigger and flip it above the bar near a display edge.
+func recordingFormatMenuBounds(frame Rect, toolbar, anchor Rect, scale, width float32) Rect {
 	margin := 8 * scale
-	width := min(280*scale, max(float32(1), frame.Width-2*margin))
-	height := min(112*scale, max(float32(1), frame.Height-2*margin))
-	x := min(max(margin, toolbar.X+anchor.X), max(margin, frame.Width-width-margin))
+	width = min(width, max(float32(1), frame.Width-2*margin))
+	height := min(108*scale, max(float32(1), frame.Height-2*margin))
+	x := toolbar.X + anchor.X + (anchor.Width-width)/2
+	x = min(max(frame.X+margin, x), max(frame.X+margin, frame.X+frame.Width-width-margin))
 	y := toolbar.Y + toolbar.Height + margin
-	if y+height > frame.Height-margin {
+	if y+height > frame.Y+frame.Height-margin {
 		y = toolbar.Y - height - margin
 	}
-	y = min(max(margin, y), max(margin, frame.Height-height-margin))
+	y = min(max(frame.Y+margin, y), max(frame.Y+margin, frame.Y+frame.Height-height-margin))
 	return Rect{X: x, Y: y, Width: width, Height: height}
 }
 
@@ -54,12 +68,23 @@ func (state *recordingToolbarState) openFormatMenu() {
 		state.mu.Unlock()
 		return
 	}
-	scale := state.toolbarChromeScale()
-	bounds := recordingFormatMenuBounds(state.frameSize, state.expandedBounds, state.formatRect, scale)
+	// A full-screen capture can place the toolbar on a different monitor.
+	scale := max(float32(1), state.expandedBounds.Height/recordingToolbarHeight)
+	displays := state.platform.recordingWorkAreas
+	if len(displays) == 0 {
+		displays = state.platform.displayCandidates
+	}
+	frame := screenshotEditorToolbarFrame(state.expandedBounds, Rect{Width: state.frameSize.Width, Height: state.frameSize.Height}, displays)
+	width := 184 * scale
+	labels := state.options.RecordingTooltips
+	for _, label := range []string{labels.FormatMP4, labels.FormatGIF, labels.FormatWebP} {
+		width = max(width, screenshotEditorMeasuredTextWidth(state.window, label, TextStyle{Size: 13 * scale})+56*scale)
+	}
+	bounds := recordingFormatMenuBounds(frame, state.expandedBounds, state.formatRect, scale, width)
 	menu := &recordingFormatMenu{owner: state, scale: scale, size: Size{Width: bounds.Width, Height: bounds.Height}, selected: state.exportFormat}
 	state.formatMenu = menu
-	state.hoverTooltip = ""
 	state.mu.Unlock()
+	state.hideToolbarHint()
 	if state.window != nil {
 		_ = state.window.Invalidate()
 	}
@@ -152,29 +177,35 @@ func (menu *recordingFormatMenu) build(_ FrameInfo) woxwidget.Widget {
 	labels := menu.owner.options.RecordingTooltips
 	theme := menu.owner.options.Theme
 	theme.DensityScale = menu.scale
-	theme.Surface = Color{R: 30, G: 26, B: 24, A: 255}
-	theme.Text = Color{R: 255, G: 255, B: 255, A: 255}
-	theme.SelectionBackground = Color{R: 47, G: 128, B: 237, A: 255}
-	theme.SelectionText = theme.Text
+	theme.Surface = screenshotToolbarSurface
+	theme.Text = recordingInk
+	theme.SelectionBackground = recordingSelected
+	theme.SelectionText = Color{R: 149, G: 202, B: 255, A: 255}
+	theme.Focus = recordingBlue
+	scale := menu.scale
 	children := make([]woxwidget.Widget, 0, 3)
 	for index, label := range []string{labels.FormatMP4, labels.FormatGIF, labels.FormatWebP} {
 		format := recordingExportFormat(index)
-		variant := woxcomponent.ButtonText
-		if format == menu.selected {
-			variant = woxcomponent.ButtonSelected
+		selected := format == menu.selected
+		variant, hover := woxcomponent.ButtonText, screenshotToolbarHover
+		if selected {
+			variant, hover = woxcomponent.ButtonSelected, recordingSelected
 		}
 		children = append(children, woxcomponent.WoxButton(woxcomponent.ButtonProps{
-			ID: "recording.format." + format.extension(), Label: label,
-			Width: menu.size.Width - 16*menu.scale, Height: 32 * menu.scale,
-			Padding: woxwidget.Insets{Left: 12 * menu.scale, Right: 12 * menu.scale}, Radius: 4 * menu.scale,
-			AlignLeading: true, Variant: variant, Theme: theme, OnTap: func() { menu.choose(format) },
+			ID: "recording.format." + format.extension(), Label: label, FontSize: 13, Selected: selected,
+			Width: menu.size.Width - 12*scale, Height: 32 * scale,
+			Padding: woxwidget.Insets{Left: 11 * scale, Right: 30 * scale}, Radius: 7 * scale,
+			AlignLeading: true, Variant: variant, HoverBackground: &hover, Theme: theme, OnTap: func() { menu.choose(format) },
 		}))
 	}
-	return woxwidget.Container{
-		Width: menu.size.Width, Height: menu.size.Height, Color: theme.Surface, Radius: 8 * menu.scale,
-		Padding: woxwidget.Insets{Left: 8 * menu.scale, Right: 8 * menu.scale, Top: 8 * menu.scale, Bottom: 8 * menu.scale},
-		Child:   woxwidget.Flex{Axis: woxwidget.Vertical, Children: children},
-	}
+	// Keep the checkmark decorative so each full row is one accessible hit target.
+	return woxwidget.Stack{Width: menu.size.Width, Height: menu.size.Height, Children: []woxwidget.StackChild{
+		{Child: woxwidget.Container{
+			Width: menu.size.Width, Height: menu.size.Height, Color: theme.Surface, Radius: 12 * scale,
+			BorderWidth: scale, BorderColor: Color{R: 255, G: 255, B: 255, A: 25}, Padding: woxwidget.UniformInsets(6 * scale),
+			Child: woxwidget.Flex{Axis: woxwidget.Vertical, Children: children}}},
+		{Left: menu.size.Width - 32*scale, Top: (13 + 32*float32(menu.selected)) * scale, Child: woxwidget.Image{Width: 18 * scale, Height: 18 * scale, Source: woxcomponent.IconImage(icons.ControlCheck, 18*scale, recordingBlue)}},
+	}}
 }
 
 // key supports arrow selection, Enter to commit, and Escape to dismiss without cancelling the recording.
@@ -215,7 +246,4 @@ func (menu *recordingFormatMenu) choose(format recordingExportFormat) {
 	}
 	state.mu.Unlock()
 	state.closeFormatMenu()
-	if state.window != nil {
-		_ = state.window.Invalidate()
-	}
 }

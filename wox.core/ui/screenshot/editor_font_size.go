@@ -73,39 +73,12 @@ func screenshotEditorFontSizeSliderProps(bounds Rect, scale, value float32) woxc
 	}
 }
 
-// screenshotEditorEditBarSize wraps size properties below the palette when the display cannot fit a usable rail.
-func screenshotEditorEditBarSize(frameWidth float32, tool screenshotEditorTool, selected bool, scale float32) (width, height float32, wrap bool) {
-	if scale <= 0 {
-		scale = 1
-	}
-	width, height = 192, 56
-	hasFontSize := tool == screenshotEditorToolText || tool == screenshotEditorToolNumber
-	if tool == screenshotEditorToolMosaic || tool == screenshotEditorToolEraser {
-		width = 120
-	} else if tool.hasStrokeWidths() {
-		width = 288
-	} else if hasFontSize {
-		width = 376
-	}
-	deleteWidth := float32(0)
-	if selected {
-		deleteWidth = 54
-		width += deleteWidth
-	}
-	available := max(float32(192), frameWidth/scale-48)
-	width = min(width, available)
-	if (hasFontSize && width < 328+deleteWidth) || (tool.hasStrokeWidths() && width < 288+deleteWidth) {
-		height, wrap = 104, true
-	}
-	return width * scale, height * scale, wrap
-}
-
 // drawScreenshotEditorFontSizeValue measures and centers the complete label inside its reserved slot.
 func drawScreenshotEditorFontSizeValue(list *DisplayList, window woxwidget.HostServices, bounds Rect, value, scale float32) {
 	woxwidget.PaintStateless(window, woxwidget.TextBlock{
 		Value: fmt.Sprintf("%.0f", value), Width: bounds.Width, Height: bounds.Height, LineHeight: bounds.Height,
 		MaxLines: 1, Centered: true, AlignmentY: 0.5,
-		Style: TextStyle{Size: woxcomponent.SettingsControlFontSize * scale, Weight: FontWeightSemibold},
+		Style: TextStyle{Size: woxcomponent.SettingsControlFontSize * scale, Weight: woxui.FontWeightMedium},
 		Color: Color{R: 255, G: 255, B: 255, A: 255},
 	}, list, bounds)
 }

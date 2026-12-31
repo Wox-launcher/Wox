@@ -19,6 +19,8 @@ const (
 	trainSceneHeight   = 52.0 // Taller scenery band so stone viaduct arches & snowy mountains have real depth.
 	trainRailOffset    = 14.0 // Rail sits 14 logical px above window top edge for genuine tall stone arches.
 	bridgeWaterHeight  = 3.2  // Translucent faint-blue lake water along the bottom of the viaduct arches.
+	trainPineSize      = 26
+	trainTrackMargin   = 6
 	trainLogicalW      = 158.0
 	trainLogicalH      = 24.0
 	trainChimneyX      = 127.8 // Smokestack tip X in right-facing train logical coords (at base signCarLogicalW=21).
@@ -46,6 +48,7 @@ type newYearSceneKey struct {
 type newYearScenery struct {
 	mountains     *ui.Image
 	foreground    *ui.Image
+	trackPine     *ui.Image
 	height        float32
 	cabinChimneys [2]ui.Point // Logical coordinates relative to scenery strip top-left.
 	cabinCount    int
@@ -97,9 +100,16 @@ func celebrationYear(now time.Time) int {
 
 func trainTrackBounds(width, density, radius float32) (left, right float32, ok bool) {
 	corner := max(float32(0), radius)
-	left = corner + 6*density
-	right = width - corner - 6*density
+	left = corner + trainTrackMargin*density
+	right = width - corner - trainTrackMargin*density
 	return left, right, right-left >= 60*density
+}
+
+// Clip the train at the pine trunks on the bank crests, keeping the full
+// travel distance for wheel motion, steam and the crossing schedule.
+func trainVisibleBounds(left, right, density float32) (float32, float32) {
+	inset := min(22*density, (right-left)*0.1)
+	return left + inset, right - inset
 }
 
 var (
@@ -189,6 +199,17 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 		validBridge: bayW >= 24*d && archCount > 0,
 	}
 
+	// Let the banks run down to the flat part of the launcher rim. Fading
+	// stacked mountain and track layers independently leaves a dark vertical edge.
+	crest, _ := trainVisibleBounds(trackLeft, trackRight, key.density)
+	bankRun := float64(crest - trackLeft)
+	margin := trainTrackMargin * d
+	bankRise := lh - (railY + 1.8*d)
+	bankTop := func(x float64) float64 {
+		inset := min(x-tLeft, tRight-x)
+		return lh - bankRise*art.Smoothstep(-margin, bankRun, inset)
+	}
+
 	// Layer 1: 3-layer jagged alpine snow mountains spanning continuously across the window.
 	farKnots := farMountainKnots
 	midKnots := midMountainKnots
@@ -200,23 +221,19 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	}
 
 	mtnImg := image.NewNRGBA(image.Rect(0, 0, w, h))
-	prevFarH := art.SampleRidgeHeight(0, farKnots, 3.2, 0x101) * d
-	prevMidH := art.SampleRidgeHeight(0, midKnots, 2.5, 0x202) * d
+	var prevFarH, prevMidH float64
 
 	for px := 0; px < w; px++ {
 		lx := (float64(px) + 0.5) / s
 		if lx < tLeft || lx > tRight {
 			continue
 		}
-		edgeFade := art.Smoothstep(tLeft, tLeft+14*d, lx) * art.Smoothstep(tRight, tRight-14*d, lx)
-		if edgeFade <= 0.002 {
-			continue
-		}
+		taper := art.Smoothstep(0, bankRun+margin, min(lx-tLeft, tRight-lx))
 		u := (lx - tLeft) / tSpan
 
-		farH := art.SampleRidgeHeight(u, farKnots, 3.2, 0x101) * d
-		midH := art.SampleRidgeHeight(u, midKnots, 2.5, 0x202) * d
-		nearH := art.SampleRidgeHeight(u, nearKnots, 1.8, 0x303) * d
+		farH := art.SampleRidgeHeight(u, farKnots, 3.2, 0x101) * d * taper
+		midH := art.SampleRidgeHeight(u, midKnots, 2.5, 0x202) * d * taper
+		nearH := art.SampleRidgeHeight(u, nearKnots, 1.8, 0x303) * d * taper
 
 		farSlope := farH - prevFarH
 		midSlope := midH - prevMidH
@@ -242,33 +259,33 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 
 			if ly >= farTop-0.7 {
 				cov := art.Smoothstep(farTop-0.6, farTop+0.6, ly)
-				dst = art.BlendOver(dst, 42, 54, 78, cov*farAlpha*edgeFade)
+				dst = art.BlendOver(dst, 42, 54, 78, cov*farAlpha)
 				if farSnowDepth > 0 && ly <= farTop+farSnowDepth {
 					snowFade := art.Smoothstep(farTop+farSnowDepth, farTop+farSnowDepth*0.25, ly)
 					sr, sg, sb := 210.0, 224.0, 244.0
 					if farSlope < 0 {
 						sr, sg, sb = 136.0, 156.0, 186.0
 					}
-					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.90*edgeFade)
+					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.90)
 				}
 			}
 
 			if ly >= midTop-0.7 {
 				cov := art.Smoothstep(midTop-0.6, midTop+0.6, ly)
-				dst = art.BlendOver(dst, 28, 39, 62, cov*midAlpha*edgeFade)
+				dst = art.BlendOver(dst, 28, 39, 62, cov*midAlpha)
 				if midSnowDepth > 0 && ly <= midTop+midSnowDepth {
 					snowFade := art.Smoothstep(midTop+midSnowDepth, midTop+midSnowDepth*0.25, ly)
 					sr, sg, sb := 200.0, 216.0, 238.0
 					if midSlope < 0 {
 						sr, sg, sb = 126.0, 146.0, 176.0
 					}
-					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.85*edgeFade)
+					dst = art.BlendOver(dst, sr, sg, sb, cov*snowFade*0.85)
 				}
 			}
 
 			if ly >= nearTop-0.7 {
 				cov := art.Smoothstep(nearTop-0.6, nearTop+0.6, ly)
-				dst = art.BlendOver(dst, 20, 29, 48, cov*nearAlpha*edgeFade)
+				dst = art.BlendOver(dst, 20, 29, 48, cov*nearAlpha)
 			}
 
 			// Carve open bridge arches out of the mountain layer so the desktop background
@@ -330,13 +347,16 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			})
 		}
 	}
-	addCluster(tLeft+10*d, leftOuterW, 6, 0x4101, 2)
+	addCluster(tLeft, leftOuterW+10*d, 6, 0x4101, 2)
 	addCluster(bridgeL-leftFlankW-4*d, leftFlankW, 4, 0x4202, -1)
 	addCluster(bridgeR+4*d, rightFlankW, 5, 0x4303, 2)
-	addCluster(tRight-10*d-rightOuterW, rightOuterW, 6, 0x4404, 3)
+	addCluster(tRight-10*d-rightOuterW, rightOuterW+10*d, 6, 0x4404, 3)
 
 	for _, p := range pines {
-		drawPineTree(fgImg, p.x, railY+1.8*d, p.h, p.w, s, d, p.shade, p.snow, p.lights)
+		inset := min(p.x-tLeft, tRight-p.x)
+		taper := art.Smoothstep(0, bankRun+margin, inset)
+		height := p.h * (0.32 + 0.68*taper)
+		drawPineTree(fgImg, p.x, bankTop(p.x)+(1-taper)*2*d, height, p.w, s, d, p.shade, p.snow, p.lights)
 	}
 	for _, cu := range []float64{0.08, 0.22, 0.78, 0.92} {
 		out.pineCrowns = append(out.pineCrowns, ui.Point{
@@ -355,19 +375,14 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	// Sloped snowy embankments outside [bridgeL, bridgeR].
 	for px := 0; px < w; px++ {
 		lx := (float64(px) + 0.5) / s
-		if lx < tLeft || lx > tRight || (lx >= bridgeL && lx <= bridgeR) {
+		if lx >= bridgeL && lx <= bridgeR {
 			continue
 		}
-		edgeFade := art.Smoothstep(tLeft, tLeft+14*d, lx) * art.Smoothstep(tRight, tRight-14*d, lx)
-		if edgeFade <= 0.002 {
+		topY := bankTop(lx)
+		if topY >= lh {
 			continue
 		}
-		topY := railY + 1.8*d
-		if lx < tLeft+18*d {
-			topY += (1 - art.Smoothstep(tLeft, tLeft+18*d, lx)) * 6.5 * d
-		} else if lx > tRight-18*d {
-			topY += (1 - art.Smoothstep(tRight, tRight-18*d, lx)) * 6.5 * d
-		}
+		edgeFade := art.Smoothstep(0, 2*d, lh-topY)
 		for py := int(math.Floor((topY - 0.6*d) * s)); py < h; py++ {
 			ly := (float64(py) + 0.5) / s
 			cov := art.Smoothstep(topY-0.5, topY+0.5, ly)
@@ -458,7 +473,7 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 			if lx < tLeft || lx > tRight {
 				continue
 			}
-			fade := art.Smoothstep(tLeft, tLeft+10*d, lx) * art.Smoothstep(tRight, tRight-10*d, lx)
+			fade := art.Smoothstep(bankRun*0.6, bankRun, min(lx-tLeft, tRight-lx))
 			if fade <= 0.002 {
 				continue
 			}
@@ -480,6 +495,12 @@ func buildNewYearScenery(key newYearSceneKey) newYearScenery {
 	for _, postX := range []float64{bridgeL - 5*d, bridgeR + 5*d} {
 		drawTrackLantern(fgImg, postX, railY, s, d)
 	}
+
+	// A single small sprite masks both cut ends of the moving train.
+	pinePx := int(math.Ceil(trainPineSize * d * s))
+	pine := image.NewNRGBA(image.Rect(0, 0, pinePx, pinePx))
+	drawPineTree(pine, trainPineSize*d/2, trainPineSize*d, 24*d, 0.4, float64(pinePx)/(trainPineSize*d), d, 2, false, false)
+	out.trackPine = art.FreezeImage(pine)
 
 	out.mountains = art.FreezeImage(mtnImg)
 	out.foreground = art.FreezeImage(fgImg)
@@ -1237,6 +1258,7 @@ func (e *newYearEffect) trainAt(frame decoration.Frame, t float64) (out trainPos
 		col = 1
 	}
 
+	trackLeft, trackRight = trainVisibleBounds(trackLeft, trackRight, frame.Density)
 	visLeft := max(trackLeft, trainX)
 	visRight := min(trackRight, trainX+e.train.width)
 	if visRight > visLeft {
@@ -1303,7 +1325,7 @@ func (e *newYearEffect) trainNode(frame decoration.Frame) *woxview.Node {
 		}
 		return &current
 	}
-	return &woxview.Node{Type: woxview.NodeStack, Key: "train", Children: []*woxview.Node{
+	node := &woxview.Node{Type: woxview.NodeStack, Key: "train", Children: []*woxview.Node{
 		fireworks.Field(e.sprites, func(at time.Duration, field *woxview.ParticleEmitter) {
 			p := pose(at)
 			field.Emit(int(sparkBloomGold), p.center, p.railY+1.5*frame.Density, min(42*frame.Density, p.span*0.45), 0.30*e.quietMix)
@@ -1349,6 +1371,20 @@ func (e *newYearEffect) trainNode(frame decoration.Frame) *woxview.Node {
 			e.steam(emit, frame, at.Seconds())
 		}),
 	}}
+	if e.scenery.trackPine != nil {
+		left, right, _ := trainTrackBounds(frame.Size.Width, frame.Density, frame.CornerRadius)
+		left, right = trainVisibleBounds(left, right, frame.Density)
+		size := trainPineSize * frame.Density
+		base := frame.Size.Height - (trainRailOffset-3)*frame.Density
+		props := woxview.SpriteProps{Source: woxview.MemoryImage(e.scenery.trackPine), Columns: 1, Rows: 1, Paused: true}
+		for _, x := range []float32{left, right} {
+			bounds := ui.Rect{X: x - size/2, Y: base - size, Width: size, Height: size}
+			node.Children = append(node.Children, woxview.SampledSprite(props, func(time.Duration) woxview.SpritePose {
+				return woxview.SpritePose{Bounds: bounds}
+			}))
+		}
+	}
+	return node
 }
 
 // Emit steam at the chimney's position at the puff's birth.
@@ -1364,6 +1400,7 @@ func (e *newYearEffect) steam(emit *woxview.ParticleEmitter, frame decoration.Fr
 	const puffPeriod = 2.1
 	const puffCount = 8
 	endX := trackRight - 12*frame.Density
+	trackLeft, trackRight = trainVisibleBounds(trackLeft, trackRight, frame.Density)
 	railTopY := height - float32(trainRailOffset)*frame.Density
 	chimneyBaseY := railTopY - (e.train.height - 2.0*frame.Density - float32(trainChimneyY)*frame.Density)
 	dir := float64(1)

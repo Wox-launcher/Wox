@@ -102,7 +102,7 @@ var defaultUIIcons = map[string]common.WoxImage{
 	ControlRecord:            newMonochromeUIIcon(`<circle cx="12" cy="12" r="8.25"/><circle cx="12" cy="12" r="4.75" fill="currentColor" stroke="none"/>`),
 	ControlStop:              newMonochromeUIIcon(`<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/>`),
 	ControlSend:              newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M12 19V5M6 11l6-6 6 6"/>`),
-	ScreenshotVideoCamera:    newMonochromeUIIcon(`<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/>`),
+	ScreenshotVideoCamera:    newScreenshotIcon(`<rect x="3" y="6" width="12.5" height="12" rx="2.5"/><path d="M15.5 10 21 7v10l-5.5-3"/>`),
 	ControlPause:             newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M9 7v10M15 7v10"/>`),
 	ControlExternal:          newMonochromeUIIcon(`<path d="M14 5h5v5M19 5l-9 9"/><path d="M13 7H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-7"/>`),
 	ControlLink:              newMonochromeUIIcon(`<path d="M10 13a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15"/><path d="M14 11a5 5 0 0 0-7.07 0l-2 2A5 5 0 0 0 12 20.07l1.15-1.15"/>`),
@@ -192,20 +192,29 @@ var defaultUIIcons = map[string]common.WoxImage{
 
 	// Screenshot annotation toolbar.
 	ScreenshotSelect:           newMonochromeUIIcon(`<rect x="5" y="5" width="14" height="14" rx="1" stroke-dasharray="2 2"/>`),
-	ScreenshotRectangle:        newMonochromeUIIcon(`<rect x="4" y="5" width="16" height="14" rx="1"/>`),
-	ScreenshotEllipse:          newMonochromeUIIcon(`<ellipse cx="12" cy="12" rx="8" ry="7"/>`),
-	ScreenshotText:             newMonochromeUIIcon(`<path d="M5 5h14M12 5v14" stroke-width="2.4"/>`),
-	ScreenshotArrow:            newMonochromeUIIcon(`<path d="M5 19 19 5M11 5h8v8"/>`),
-	ScreenshotNumber:           newMonochromeUIIcon(`<circle cx="12" cy="12" r="8.5"/><path d="m10 9 2-2v10M9.5 17h5"/>`),
-	ScreenshotBrush:            newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M3 21l2-6L16 4a2.83 2.83 0 0 1 4 4L9 19zM5 15l4 4M14 6l4 4"/>`),
-	ScreenshotHighlighter:      newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="m10 14-3-3 9-9 6 6-9 9zM7 11l-3 4 5 5 4-3m-8-1-3 3 3 3 3-3M13 22h8"/>`),
-	ScreenshotEraser:           newMonochromeUIIcon(`<g transform="rotate(-40 12 12)"><rect x="2" y="7" width="20" height="10" rx="2" stroke="var(--wox-theme-icon-color)"/><path d="M9 7v10H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" fill="var(--wox-theme-icon-color)" stroke="none"/></g>`),
-	ScreenshotMosaic:           newMonochromeUIIcon(`<rect x="3.5" y="3.5" width="17" height="17" rx=".75"/><path d="M4 4h4v4H4zM12 4h4v4h-4zM8 8h4v4H8zM16 8h4v4h-4zM4 12h4v4H4zM12 12h4v4h-4zM8 16h4v4H8zM16 16h4v4h-4z" fill="#fff" stroke="none"/>`),
-	ScreenshotScrollingCapture: newMonochromeUIIcon(`<path d="m8 7 4-4 4 4M12 3v18M8 17l4 4 4-4"/>`),
-	ScreenshotBackground:       newMonochromeUIIcon(`<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="7" y="7" width="10" height="10" rx="1"/>`),
+	ScreenshotRectangle:        newScreenshotIcon(`<rect x="4" y="5" width="16" height="14" rx="2"/>`),
+	ScreenshotEllipse:          newScreenshotIcon(`<ellipse cx="12" cy="12" rx="8.5" ry="7.25"/>`),
+	ScreenshotText:             newScreenshotIcon(`<path d="M5 7.5V5h14v2.5M12 5v14M9 19h6"/>`),
+	ScreenshotArrow:            newScreenshotIcon(`<path d="M5 19 19 5M9.5 5H19v9.5"/>`),
+	ScreenshotNumber:           newScreenshotIcon(`<circle cx="12" cy="12" r="8.5"/><path d="M10 10l2.5-2v8"/>`),
+	ScreenshotBrush:            newScreenshotIcon(`<path d="M3.5 20.5 5 15 15.7 4.3a2.83 2.83 0 0 1 4 4L9 19Z M13.8 6.2l4 4"/>`),
+	ScreenshotHighlighter:      newScreenshotIcon(`<path d="m6 12 9-9 6 6-9 9zM6 12l-2 4 4 4 4-2M5 17l-3 3h6M14 20.5h7"/>`),
+	ScreenshotEraser:           newScreenshotIcon(`<path d="m4 13.5 9-9a2 2 0 0 1 2.83 0l4 4a2 2 0 0 1 0 2.83L11.16 20H7.67L4 16.33a2 2 0 0 1 0-2.83ZM8 9.5l6.83 6.83M10 20h10"/>`),
+	ScreenshotMosaic:           newScreenshotIcon(`<g stroke="none" fill="var(--wox-theme-icon-color)"><path d="M4 4h4v4H4zM16 4h4v4h-4zM10 10h4v4h-4zM4 16h4v4H4zM16 16h4v4h-4z"/><path opacity=".38" d="M10 4h4v4h-4zM4 10h4v4H4zM16 10h4v4h-4zM10 16h4v4h-4z"/></g>`),
+	ScreenshotScrollingCapture: newScreenshotIcon(`<path d="M8 7l4-4 4 4M12 3v18M8 17l4 4 4-4"/>`),
+	ScreenshotBackground:       newScreenshotIcon(`<rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="8" y="8" width="8" height="8" rx="1"/>`),
+	ScreenshotRecord:           newScreenshotIcon(`<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="5" stroke="none" fill="var(--wox-theme-icon-color)"/>`),
+	ScreenshotPause:            newScreenshotIcon(`<path d="M7.5 5v14M16.5 5v14" stroke-width="3"/>`),
+	ScreenshotPlay:             newScreenshotIcon(`<path d="M6.5 5.3Q6.5 3.5 8.1 4.4L19.1 11Q20.8 12 19.1 13L8.1 19.6Q6.5 20.5 6.5 18.7Z"/>`),
+	ScreenshotRestart:          newScreenshotIcon(`<path d="M19.5 4.5v6h-6M19.3 10a7.6 7.6 0 1 0 -1.05 6.3"/>`),
+	ScreenshotKeyboard:         newScreenshotIcon(`<rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="M6.75 9h.01M10.25 9h.01M13.75 9h.01M17.25 9h.01M6.75 12h.01M10.25 12h.01M13.75 12h.01M17.25 12h.01M8.5 15.25h7"/>`),
+	ScreenshotStop:             newScreenshotIcon(`<rect x="5" y="5" width="14" height="14" rx="2.5" stroke="none" fill="var(--wox-theme-icon-color)"/>`),
+	ScreenshotError:            newScreenshotIcon(`<circle cx="12" cy="12" r="8"/><path d="M12 8v4.75M12 16h.01"/>`),
+	ScreenshotCursorToggle:     newScreenshotIcon(`<path d="M4.5 3.5 20 10l-7.5 2.5-2.5 7Z M12.5 12.5l6.5 6.5"/>`),
+	ScreenshotSwatchCheck:      newScreenshotIcon(`<path d="M6 12.5 10 16.5 18 8" stroke-width="3.6"/>`),
 	ScreenshotCursor:           common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M4.5 2.5v16.2l4.1-4 3.4 7.1 3.8-1.8-3.3-6.8h6.1L4.5 2.5Z" fill="#fff" stroke="#171717" stroke-width="1.6" stroke-linejoin="round"/></svg>`),
-	ScreenshotPin:              newMonochromeUIIcon(`<path d="m9 4 6 0-1 6 4 4H6l4-4zM12 14v6"/>`),
-	ScreenshotAIChat:           newMonochromeUIIcon(`<path stroke="var(--wox-theme-icon-color)" d="M3 18l4.5-12L12 18M4.5 14h6M15 6h6M18 6v12M15 18h6"/>`),
+	ScreenshotPin:              newScreenshotIcon(`<path d="M8 4h8M9 4v6l-3.5 4.5h13L15 10V4M12 14.5v6"/>`),
+	ScreenshotAIChat:           newScreenshotIcon(`<path d="M10 4.5C11.1 10.5 12.5 11.9 18.5 13 12.5 14.1 11.1 15.5 10 21.5 8.9 15.5 7.5 14.1 1.5 13 7.5 11.9 8.9 10.5 10 4.5ZM19 2.5v5M16.5 5h5"/>`),
 
 	// Usage dashboard.
 	UsageVisibility: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path fill="#fff" d="M15.188 14.688Q16.5 13.375 16.5 11.5t-1.312-3.187T12 7T8.813 8.313T7.5 11.5t1.313 3.188T12 16t3.188-1.312m-5.1-1.276Q9.3 12.625 9.3 11.5t.788-1.912T12 8.8t1.913.788t.787 1.912t-.787 1.913T12 14.2t-1.912-.787m-4.2 3.787q-2.763-1.8-4.363-4.75q-.125-.225-.187-.462t-.063-.488t.063-.488t.187-.462q1.6-2.95 4.363-4.75T12 4t6.113 1.8t4.362 4.75q.125.225.188.463t.062.487t-.062.488t-.188.462q-1.6 2.95-4.362 4.75T12 19t-6.113-1.8m11.3-1.687Q19.55 14.025 20.8 11.5q-1.25-2.525-3.613-4.012T12 6T6.813 7.488T3.2 11.5q1.25 2.525 3.613 4.013T12 17t5.188-1.487"/></svg>`),
@@ -228,6 +237,11 @@ var defaultUIIcons = map[string]common.WoxImage{
   <path d="M3.5 7.3 12 12l8.5-4.7M12 12v9.2" fill="none" stroke="#ded6ff" stroke-width="1.3" stroke-linejoin="round"/>
 </svg>`),
 	PluginGithub: common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 98 96"><path fill="#24292f" fill-rule="evenodd" clip-rule="evenodd" d="M48.9 0C21.9 0 0 22 0 49.1c0 21.7 14 40.1 33.4 46.6 2.4.5 3.3-1.1 3.3-2.4 0-1.2 0-4.2-.1-8.3-13.6 3-16.4-6.6-16.4-6.6-2.2-5.7-5.4-7.2-5.4-7.2-4.4-3 .3-3 .3-3 4.9.3 7.5 5.1 7.5 5.1 4.3 7.5 11.4 5.3 14.1 4.1.4-3.2 1.7-5.3 3.1-6.5-10.8-1.2-22.2-5.4-22.2-24.2 0-5.4 1.9-9.7 5-13.2-.5-1.2-2.2-6.2.5-13 0 0 4.1-1.3 13.4 5 3.9-1.1 8-1.6 12.2-1.6s8.3.6 12.2 1.6c9.3-6.3 13.4-5 13.4-5 2.7 6.8 1 11.8.5 13 3.1 3.5 5 7.8 5 13.2 0 18.8-11.4 22.9-22.3 24.1 1.8 1.5 3.3 4.5 3.3 9.1 0 6.5-.1 11.8-.1 13.4 0 1.3.9 2.9 3.4 2.4C84 89.2 98 70.8 98 49.1 97.8 22 75.9 0 48.9 0z"/></svg>`),
+}
+
+// The annotation tools share a stroke grid independent of the captured cursor artwork.
+func newScreenshotIcon(paths string) common.WoxImage {
+	return common.NewWoxImageSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="var(--wox-theme-icon-color)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">` + paths + `</svg>`)
 }
 
 func newMonochromeUIIcon(paths string) common.WoxImage {

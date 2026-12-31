@@ -199,16 +199,32 @@ func TestRecordingFormatMenuFitsCapture(t *testing.T) {
 				{X: 10 * scale, Y: 10 * scale, Width: recordingToolbarWidth * scale, Height: recordingToolbarHeight * scale},
 				{X: 810 * scale, Y: 730 * scale, Width: recordingToolbarWidth * scale, Height: recordingToolbarHeight * scale},
 			} {
-				bounds := recordingFormatMenuBounds(frame, toolbar, Rect{X: 180 * scale}, scale)
+				bounds := recordingFormatMenuBounds(Rect{Width: frame.Width, Height: frame.Height}, toolbar, Rect{X: 182 * scale, Width: 80 * scale}, scale, 184*scale)
 				desktop := Rect{X: bounds.X + origin.X, Y: bounds.Y + origin.Y, Width: bounds.Width, Height: bounds.Height}
 				if desktop.X < origin.X || desktop.Y < origin.Y || desktop.X+desktop.Width > origin.X+frame.Width || desktop.Y+desktop.Height > origin.Y+frame.Height {
 					t.Fatalf("popup outside capture display: %+v at scale %v", desktop, scale)
 				}
-				if bounds.Width != 280*scale || bounds.Height != 112*scale {
+				if bounds.Width != 184*scale || bounds.Height != 108*scale {
 					t.Fatalf("popup chrome did not scale: %+v", bounds)
 				}
 			}
 		}
+	}
+}
+
+// A toolbar on an adjacent monitor must keep even a wide translated menu on that monitor.
+func TestRecordingFormatMenuUsesToolbarDisplay(t *testing.T) {
+	monitor := Rect{X: -1920, Y: -400, Width: 1920, Height: 1080}
+	toolbar := Rect{X: -560, Y: 590, Width: 540, Height: 72}
+	trigger := Rect{X: 273, Y: 6, Width: 120, Height: 60}
+	bounds := recordingFormatMenuBounds(monitor, toolbar, trigger, 1.5, 300*1.5)
+	if bounds.X+bounds.Width != -12 || bounds.Y+bounds.Height != toolbar.Y-12 {
+		t.Fatalf("menu not clamped above the toolbar: %+v", bounds)
+	}
+	toolbar.X = -1300
+	bounds = recordingFormatMenuBounds(monitor, toolbar, trigger, 1.5, 184*1.5)
+	if bounds.X+bounds.Width/2 != toolbar.X+trigger.X+trigger.Width/2 {
+		t.Fatalf("menu is not centered on the trigger: %+v", bounds)
 	}
 }
 
@@ -306,7 +322,7 @@ func TestRecordingFormatMenuKeyboardAndLayout(t *testing.T) {
 			session: &recordingSession{state: recordingStateSave},
 			options: ScreenshotOptions{RecordingTooltips: RecordingTooltips{FormatMP4: "MP4 · 视频（默认）", FormatGIF: "GIF · 动图", FormatWebP: "WebP · 动图"}},
 		}
-		menu := &recordingFormatMenu{owner: state, scale: scale, size: Size{Width: 280 * scale, Height: 112 * scale}}
+		menu := &recordingFormatMenu{owner: state, scale: scale, size: Size{Width: 184 * scale, Height: 108 * scale}}
 		menu.host = woxwidget.NewHost(menu.build)
 		menu.host.AttachServices(&screenshotTestSurface{})
 		state.formatMenu = menu
@@ -317,6 +333,9 @@ func TestRecordingFormatMenuKeyboardAndLayout(t *testing.T) {
 				continue
 			}
 			rows++
+			if node.Selected != (node.AutomationID == "recording.format.mp4") {
+				t.Fatalf("wrong initial selection: %s", node.AutomationID)
+			}
 			if node.Bounds.Height != 32*scale || node.Bounds.Y+node.Bounds.Height > menu.size.Height || node.Bounds.X+node.Bounds.Width > menu.size.Width {
 				t.Fatalf("menu row clipped at scale %v: %+v", scale, node.Bounds)
 			}
@@ -325,6 +344,12 @@ func TestRecordingFormatMenuKeyboardAndLayout(t *testing.T) {
 			t.Fatalf("menu has %d accessible choices, want 3", rows)
 		}
 		menu.key(KeyEvent{Down: true, Key: KeyArrowDown})
+		menu.host.Frame(&DisplayList{}, FrameInfo{Size: menu.size, Scale: 2})
+		for _, node := range menu.host.Snapshot().Tree.Nodes {
+			if strings.HasPrefix(node.AutomationID, "recording.format.") && node.Selected != (node.AutomationID == "recording.format.gif") {
+				t.Fatalf("wrong selection after Down: %s", node.AutomationID)
+			}
+		}
 		menu.key(KeyEvent{Down: true, Key: KeyEnter})
 		if state.exportFormat != recordingExportGIF || state.formatMenu != nil {
 			t.Fatal("Down + Enter did not choose GIF and dismiss the menu")

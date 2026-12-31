@@ -278,6 +278,42 @@ func TestNewYearLocalizedGreeting(t *testing.T) {
 	}
 }
 
+// The bank should meet the rim below the rails, with both train directions
+// clipped at the uphill pines instead of projecting over the slope.
+func TestNewYearTrainBankEnds(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 2} {
+		key := newYearSceneKey{width: 800, scale: scale, density: 1, radius: 28}
+		sc := buildNewYearScenery(key)
+		if sc.trackPine == nil {
+			t.Fatal("missing pine cover at the train entrances")
+		}
+		left, right, _ := trainTrackBounds(key.width, key.density, key.radius)
+		for _, x := range []float32{left + 2, right - 2} {
+			alpha := func(img *ui.Image, aboveRim float32) byte {
+				px, py := int(x*scale), int((sc.height-aboveRim)*scale)
+				return img.NativePixels()[4*(py*img.Width+px)+3]
+			}
+			if alpha(sc.foreground, 1) < 180 || alpha(sc.foreground, 10) != 0 || alpha(sc.mountains, 10) != 0 {
+				t.Fatalf("scale %g at x=%g: expected a low bank with clear space above it", scale, x)
+			}
+		}
+
+		frame := decoration.Frame{
+			FrameInfo: ui.FrameInfo{Size: ui.Size{Width: key.width, Height: newYearSkyHeight}, Scale: scale},
+			Density:   key.density, CornerRadius: key.radius,
+		}
+		e := newNewYearEffect()
+		e.train = buildNewYearTrainSprites(scale, key.density, 2027, "Happy New Year", nil)
+		lo, hi := trainVisibleBounds(left, right, key.density)
+		for _, at := range []float64{0, 10, 18, 28} {
+			clip := e.trainAt(frame, at).car.Clip
+			if clip.Width <= 0 || clip.X < lo || clip.X+clip.Width > hi+0.001 {
+				t.Fatalf("scale %g at %gs: train clip %+v outside bank crests [%g,%g]", scale, at, clip, lo, hi)
+			}
+		}
+	}
+}
+
 // TestNewYearTrainTraversalSteamAndFireworks verifies alternating left/right train passes,
 // smokestack steam emission, train-triggered fireworks, and quiet-interval edge behavior.
 func TestNewYearTrainTraversalSteamAndFireworks(t *testing.T) {

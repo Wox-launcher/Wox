@@ -14,7 +14,7 @@ import (
 // TestRecordingFormatToggleAfterBlur reproduces the native blur-before-pointer ordering at mixed scales and origins.
 func TestRecordingFormatToggleAfterBlur(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		state := &recordingToolbarState{expandedBounds: Rect{X: -400 * scale, Y: 180 * scale}, formatRect: Rect{X: 200 * scale, Y: 10 * scale, Width: 40 * scale, Height: 40 * scale}}
+		state := &recordingToolbarState{expandedBounds: Rect{X: -400 * scale, Y: 180 * scale}, formatRect: Rect{X: 182 * scale, Y: 4 * scale, Width: 80 * scale, Height: 40 * scale}}
 		pointer := Point{X: state.expandedBounds.X + state.formatRect.X + 20*scale, Y: state.expandedBounds.Y + state.formatRect.Y + 20*scale}
 		state.platform.cursorPosition = func() *Point { return &pointer }
 		menu := &recordingFormatMenu{owner: state}
@@ -36,18 +36,18 @@ func TestRecordingFormatToggleAfterBlur(t *testing.T) {
 	}
 }
 
-// TestRecordingPlaybackToolbarGeometry keeps format, save, and cancel in equal non-overlapping slots.
+// TestRecordingPlaybackToolbarGeometry keeps format, save, and cancel in their reserved slots.
 func TestRecordingPlaybackToolbarGeometry(t *testing.T) {
 	for _, scale := range []float32{1, 1.25, 1.5, 2.5} {
 		state := &recordingToolbarState{session: &recordingSession{state: recordingStateSave, config: recordingSessionConfig{Now: time.Now}}}
-		frame := FrameInfo{Size: Size{Width: (recordingToolbarWidth - 48) * scale, Height: recordingToolbarHeight * scale}}
+		frame := FrameInfo{Size: Size{Width: recordingToolbarWidth * scale, Height: recordingToolbarHeight * scale}}
 		state.drawToolbar(&DisplayList{}, frame)
-		for _, rect := range []Rect{state.formatRect, state.finishRect, state.cancelRect} {
-			if rect.Width != 40*scale || rect.X+rect.Width > frame.Size.Width {
+		for i, rect := range []Rect{state.formatRect, state.finishRect, state.cancelRect} {
+			if rect.Width != []float32{80, 40, 40}[i]*scale || rect.X+rect.Width > frame.Size.Width {
 				t.Fatalf("invalid toolbar slot: %+v", rect)
 			}
 		}
-		if state.formatRect.X+state.formatRect.Width >= state.finishRect.X || state.finishRect.X+state.finishRect.Width >= state.cancelRect.X {
+		if state.formatRect.X+state.formatRect.Width >= state.finishRect.X || state.finishRect.X+state.finishRect.Width > state.cancelRect.X {
 			t.Fatal("toolbar buttons overlap")
 		}
 	}

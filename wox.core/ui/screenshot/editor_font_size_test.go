@@ -12,10 +12,10 @@ func TestScreenshotFontSizeValueUsesMeasuredWidth(t *testing.T) {
 	surface := &screenshotTooltipTestSurface{}
 	for _, scale := range []float32{1, 1.25, 1.5, 2} {
 		for _, size := range []float32{12, 20, 48} {
-			bounds := Rect{X: 30, Y: 40, Width: 44 * scale, Height: 56 * scale}
+			bounds := Rect{X: 30, Y: 40, Width: 44 * scale, Height: 40 * scale}
 			actual, expected := &DisplayList{}, &DisplayList{}
 			drawScreenshotEditorFontSizeValue(actual, surface, bounds, size, scale)
-			label, style := fmt.Sprintf("%.0f", size), TextStyle{Size: 13 * scale, Weight: FontWeightSemibold}
+			label, style := fmt.Sprintf("%.0f", size), TextStyle{Size: 13 * scale, Weight: woxui.FontWeightMedium}
 			metrics, _ := surface.MeasureText(label, style)
 			expected.DrawText(label, Rect{X: bounds.X + (bounds.Width-metrics.Size.Width)/2, Y: bounds.Y + (bounds.Height-metrics.Size.Height)/2,
 				Width: metrics.Size.Width, Height: metrics.Size.Height}, style, Color{R: 255, G: 255, B: 255, A: 255})
@@ -101,14 +101,14 @@ func TestScreenshotFontSizeLayoutFitsDisplay(t *testing.T) {
 					if bar.X < 0 || bar.X+bar.Width > frameWidth || slider.Width < 48*scale || slider.Y+slider.Height > bar.Y+bar.Height {
 						t.Fatalf("scale=%v width=%v selected=%t: bar=%+v slider=%+v", scale, frameWidth, selected, bar, slider)
 					}
-					valueRight := slider.X + slider.Width + 52*scale
-					if valueRight > bar.X+bar.Width-12*scale {
+					valueRight := slider.X + slider.Width + 44*scale
+					if valueRight > bar.X+bar.Width-8*scale {
 						t.Fatalf("font-size value escapes its property bar: right=%v bar=%+v", valueRight, bar)
 					}
 					if selected && state.editDeleteRect.X+state.editDeleteRect.Width > bar.X+bar.Width {
 						t.Fatalf("delete control escapes its property bar: %+v", state.editDeleteRect)
 					}
-					if bar.Height == 104*scale && slider.Y < bar.Y+48*scale {
+					if bar.Height == 88*scale && slider.Y < bar.Y+44*scale {
 						t.Fatal("wrapped slider overlaps the color palette")
 					}
 				}

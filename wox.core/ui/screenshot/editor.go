@@ -24,6 +24,7 @@ import (
 	woxwidget "wox/ui/widget"
 	"wox/util"
 	"wox/util/imageencode"
+	"wox/util/overlay"
 	"wox/util/overlay/imageoverlay"
 	"wox/util/screen"
 	woxsvg "wox/util/svg"
@@ -938,8 +939,7 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 	annotationScale := state.annotationScale()
 	scaled := func(value float32) float32 { return value * uiScale }
 	for index := range state.annotations {
-		state.measureTextAnnotation(&state.annotations[index], annotationScale)
-		state.measureNumberAnnotation(&state.annotations[index], annotationScale)
+		state.annotations[index].measureLabel(state.window, annotationScale)
 	}
 	dragging := state.dragging
 	ratio := state.selectionAspectRatio
@@ -997,7 +997,7 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 		annotations[editingTextIndex].text = textPreview
 		annotations[editingTextIndex].color = annotationColor
 		annotations[editingTextIndex].fontSize = textFontSize
-		state.measureTextAnnotation(&annotations[editingTextIndex], annotationScale)
+		annotations[editingTextIndex].measureLabel(state.window, annotationScale)
 	}
 	drawAnnotations := annotations
 	selectedAnnotation := state.selectedAnnotation
@@ -1033,7 +1033,7 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 		if hasEditingText {
 			preview.paintOrder = annotations[editingTextIndex].paintOrder
 		}
-		state.measureTextAnnotation(&preview, annotationScale)
+		preview.measureLabel(state.window, annotationScale)
 		drawAnnotations = append(drawAnnotations, preview)
 	}
 	state.confirmRect = Rect{}
@@ -1228,11 +1228,26 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 	state.confirmRect = confirmRect
 	state.mu.Unlock()
 
-	displayList.FillRoundedRect(toolbarRect, scaled(12), Color{R: 30, G: 26, B: 24, A: 255})
+	drawScreenshotToolbarSurface(displayList, toolbarRect, uiScale)
+	for i, button := range toolbarButtons {
+		if i > 0 && button.Y == toolbarButtons[i-1].Y && button.X-toolbarButtons[i-1].X > button.Width+scaled(1) {
+			drawScreenshotToolbarDivider(displayList, toolbarRect.X+button.X-scaled(screenshotToolbarGroupGap/2), toolbarRect.Y+button.Y+button.Height/2, uiScale)
+		}
+	}
 	canUndo := len(annotations) > 0
-	if gripRect.Width > 0 {
-		// Smaller and dimmer than the action icons so the handle reads as chrome, not a tool.
-		drawScreenshotEditorToolbarIconSized(displayList, icons.ControlGripDots, gripRect, Color{R: 255, G: 255, B: 255, A: 153}, uiScale, 16)
+	drawScreenshotToolbarGrip(displayList, gripRect, uiScale)
+	ink := Color{R: 245, G: 245, B: 247, A: 255}
+	drawButton := func(name string, slot Rect, selected, enabled bool, foreground Color) {
+		hovered := enabled && pointerInside && screenshotEditorRectContains(slot, pointerPosition)
+		drawScreenshotToolbarButton(displayList, slot, uiScale, selected, hovered)
+		if selected {
+			foreground = green
+		} else if !enabled {
+			foreground.A = 97
+		} else if hovered && foreground == ink {
+			foreground = screenshotToolbarHoverInk
+		}
+		drawScreenshotEditorToolbarIcon(displayList, name, slot, foreground, uiScale)
 	}
 	if !hideTools {
 		highlightedTool := activeTool
@@ -1240,48 +1255,19 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 			highlightedTool = annotations[selectedAnnotation].tool
 		}
 		for index := 1; index < len(toolRects); index++ {
-			rect := toolRects[index]
-			selected := screenshotEditorTool(index) == highlightedTool
-			foreground := Color{R: 255, G: 255, B: 255, A: 255}
-			if selected {
-				displayList.FillRoundedRect(rect, scaled(10), Color{R: 41, G: 255, B: 114, A: 51})
-				foreground = green
-			}
-			drawScreenshotEditorToolbarIcon(displayList, screenshotEditorToolIconNames[index], rect, foreground, uiScale)
+			drawButton(screenshotEditorToolIconNames[index], toolRects[index], screenshotEditorTool(index) == highlightedTool, true, ink)
 		}
-		undoColor := Color{R: 255, G: 255, B: 255, A: 97}
-		if canUndo {
-			undoColor.A = 255
-		}
-		drawScreenshotEditorToolbarIcon(displayList, "control.undo", undoRect, undoColor, uiScale)
-		scrollColor := Color{R: 255, G: 255, B: 255, A: 255}
-		if scrollingStarting {
-			scrollColor = green
-		}
+		drawButton(icons.ControlUndo, undoRect, false, canUndo, ink)
 		if state.document == nil {
-			drawScreenshotEditorToolbarIcon(displayList, "screenshot.scrolling-capture", scrollRect, scrollColor, uiScale)
+			drawButton(icons.ScreenshotScrollingCapture, scrollRect, scrollingStarting, !scrollingStarting, ink)
 		}
-		cursorColor := Color{R: 255, G: 255, B: 255, A: 255}
-		if cursorPixel == nil {
-			cursorColor.A = 97
-		} else if showCursor {
-			displayList.FillRoundedRect(cursorRect, scaled(10), Color{R: 41, G: 255, B: 114, A: 51})
-			cursorColor = green
-		}
-		drawScreenshotEditorToolbarIconSized(displayList, "screenshot.cursor", cursorRect, cursorColor, uiScale, 20)
+		drawButton(icons.ScreenshotCursorToggle, cursorRect, cursorPixel != nil && showCursor, cursorPixel != nil, ink)
 		if backgroundRect.Width > 0 {
-			backgroundColor := Color{R: 255, G: 255, B: 255, A: 255}
-			if backgroundLoading {
-				backgroundColor.A = 97
-			} else if backgroundEnabled {
-				displayList.FillRoundedRect(backgroundRect, scaled(10), Color{R: 41, G: 255, B: 114, A: 51})
-				backgroundColor = green
-			}
-			drawScreenshotEditorToolbarIcon(displayList, icons.ScreenshotBackground, backgroundRect, backgroundColor, uiScale)
+			drawButton(icons.ScreenshotBackground, backgroundRect, backgroundEnabled && !backgroundLoading, !backgroundLoading, ink)
 		}
-		drawScreenshotEditorToolbarIcon(displayList, "screenshot.pin", pinRect, Color{R: 255, G: 255, B: 255, A: 255}, uiScale)
+		drawButton(icons.ScreenshotPin, pinRect, false, true, ink)
 		if recordRect.Width > 0 {
-			drawScreenshotEditorToolbarIcon(displayList, "screenshot.video-camera", recordRect, Color{R: 255, G: 255, B: 255, A: 255}, uiScale)
+			drawButton(icons.ScreenshotVideoCamera, recordRect, false, true, ink)
 		}
 	}
 	for index, rect := range extraActionRects {
@@ -1289,11 +1275,12 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 		if iconName == "" {
 			iconName = icons.ControlSparkles
 		}
-		drawScreenshotEditorToolbarIcon(displayList, iconName, rect, Color{R: 255, G: 255, B: 255, A: 255}, uiScale)
+		drawButton(iconName, rect, false, true, ink)
 	}
-	drawScreenshotEditorToolbarIcon(displayList, "control.close", cancelRect, Color{R: 255, G: 107, B: 107, A: 255}, uiScale)
-	drawScreenshotEditorToolbarIcon(displayList, "control.download", saveRect, Color{R: 255, G: 255, B: 255, A: 255}, uiScale)
-	drawScreenshotEditorToolbarIcon(displayList, "control.check", confirmRect, Color{R: 48, G: 227, B: 122, A: 255}, uiScale)
+	drawButton(icons.ControlClose, cancelRect, false, true, Color{R: 255, G: 107, B: 107, A: 255})
+	drawButton(icons.ControlDownload, saveRect, false, true, ink)
+	drawButton(icons.ControlCheck, confirmRect, false, true, Color{R: 48, G: 227, B: 122, A: 255})
+	var editBar Rect
 	if !hideTools {
 		var selectedMark *screenshotEditorAnnotation
 		if hasSelectedMark {
@@ -1304,12 +1291,11 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 			}
 			selectedMark = &selectedCopy
 		}
-		state.drawEditBar(displayList, toolbarFrame, toolbarRect, selection, activeTool, selectedMark, creationColor, mosaicRadius, fontSize, uiScale)
+		editBar = state.drawEditBar(displayList, toolbarFrame, toolbarRect, selection, activeTool, selectedMark, creationColor, mosaicRadius, fontSize, uiScale)
 	}
 	state.publishSizeLabel(chip, label)
 	var hoverRect Rect
 	var tooltip string
-	hoverEnabled := true
 	switch {
 	case hasHoveredTool:
 		hoverRect = toolRects[hoveredTool]
@@ -1321,15 +1307,7 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 			tooltip = state.extraActions[hoveredExtraIndex].ID
 		}
 	case hasHoveredAction:
-		switch hoveredAction {
-		case screenshotEditorActionUndo:
-			hoverEnabled = canUndo
-		case screenshotEditorActionScrollingCapture:
-			hoverEnabled = !scrollingStarting
-		case screenshotEditorActionCursor:
-			hoverEnabled = cursorPixel != nil
-		case screenshotEditorActionBackground:
-			hoverEnabled = !backgroundLoading
+		if hoveredAction == screenshotEditorActionBackground {
 			if backgroundLoading {
 				actionTooltips.Background = actionTooltips.BackgroundLoading
 			} else if backgroundFailed {
@@ -1338,11 +1316,11 @@ func (state *screenshotEditorOverlayState) draw(displayList *DisplayList, frame 
 		}
 		hoverRect, tooltip = screenshotEditorActionTooltip(hoveredAction, actionTooltips, undoRect, scrollRect, cursorRect, pinRect, recordRect, cancelRect, saveRect, confirmRect, backgroundRect)
 	}
-	if hoverRect.Width > 0 {
-		if hoverEnabled && screenshotEditorRectContains(hoverRect, pointerPosition) {
-			displayList.StrokeRoundedRect(hoverRect, scaled(10), scaled(1), green)
-		}
-		drawScreenshotEditorToolTooltip(displayList, state.window, frame.Size, hoverRect, selection, tooltip, uiScale)
+	if hoverRect.Width > 0 && pointerInside && screenshotEditorRectContains(hoverRect, pointerPosition) {
+		hint := screenshotEditorToolTooltipRect(state.window, frame.Size, hoverRect, selection, tooltip, uiScale)
+		display := screenshotEditorToolbarFrame(hoverRect, toolbarFrame, state.displayCandidates)
+		hint = placeScreenshotToolbarHint(hint, toolbarRect, editBar, display, selection, uiScale)
+		drawScreenshotEditorToolTooltipAt(displayList, state.window, hint, tooltip, uiScale)
 	}
 	if pointerInside && !colorInspectorDismissed && !ratioMenuOpen {
 		drawScreenshotEditorColorInspector(displayList, previewImage, frame.Size, pointerPosition, desktopPixelOrigin, inspectorScale)
@@ -1491,47 +1469,6 @@ func screenshotEditorDesktopPixelOrigin(bounds Rect, source image.Image) Point {
 	}
 }
 
-// measureTextAnnotation uses the same native font metrics as DrawText so selection frames track rendered glyph advances.
-func (state *screenshotEditorOverlayState) measureTextAnnotation(annotation *screenshotEditorAnnotation, uiScale float32) {
-	if annotation == nil || annotation.tool != screenshotEditorToolText || annotation.text == "" || state.window == nil {
-		return
-	}
-	renderedFontSize := screenshotEditorAnnotationRenderedFontSize(*annotation, uiScale)
-	if annotation.textSize.Width > 0 && annotation.textSize.Height > 0 && math.Abs(float64(annotation.measuredSize-renderedFontSize)) < 0.01 {
-		return
-	}
-	lines := strings.Split(annotation.text, "\n")
-	width, height := float32(24), screenshotEditorTextLineHeight(renderedFontSize)
-	for _, line := range lines {
-		metrics, err := state.window.MeasureText(line, TextStyle{Size: renderedFontSize, Weight: FontWeightSemibold})
-		if err != nil {
-			return
-		}
-		width = max(width, metrics.Size.Width)
-		// The line uses a fixed baseline; include any fallback glyphs extending below it.
-		height = max(height, renderedFontSize+metrics.Size.Height-metrics.Baseline)
-	}
-	annotation.textSize = Size{Width: width, Height: height + float32(len(lines)-1)*screenshotEditorTextLineHeight(renderedFontSize)}
-	annotation.measuredSize = renderedFontSize
-}
-
-// measureNumberAnnotation uses the platform font width and line height to center marker labels precisely.
-func (state *screenshotEditorOverlayState) measureNumberAnnotation(annotation *screenshotEditorAnnotation, uiScale float32) {
-	if annotation == nil || annotation.tool != screenshotEditorToolNumber || annotation.number < 1 || state.window == nil {
-		return
-	}
-	label, fontSize := screenshotEditorNumberLabel(*annotation, uiScale)
-	if annotation.textSize.Width > 0 && annotation.textSize.Height > 0 && math.Abs(float64(annotation.measuredSize-fontSize)) < 0.01 {
-		return
-	}
-	metrics, err := state.window.MeasureText(label, TextStyle{Size: fontSize, Weight: FontWeightSemibold})
-	if err != nil {
-		return
-	}
-	annotation.textSize = metrics.Size
-	annotation.measuredSize = fontSize
-}
-
 func screenshotEditorToolTooltip(tool int, configured [screenshotEditorToolCount]string) string {
 	if tool <= int(screenshotEditorToolSelect) || tool >= len(configured) {
 		return ""
@@ -1593,8 +1530,8 @@ func screenshotEditorToolTooltipRect(window woxwidget.HostServices, frame Size, 
 	}
 	scaled := func(value float32) float32 { return value * uiScale }
 	textSize := Size{Width: screenshotEditorEstimatedTextWidth(text, scaled(12)), Height: scaled(18)}
-	// The semibold glyph advances vary by platform and font; estimates clipped tooltip suffixes.
-	if metrics, err := window.MeasureText(text, TextStyle{Size: scaled(12), Weight: FontWeightSemibold}); err == nil {
+	// Glyph advances vary by platform and font; estimates clipped tooltip suffixes.
+	if metrics, err := window.MeasureText(text, TextStyle{Size: scaled(12)}); err == nil {
 		textSize = metrics.Size
 	}
 	width := min(max(scaled(72), float32(math.Ceil(float64(textSize.Width)))+scaled(20)), max(float32(0), frame.Width-scaled(16)))
@@ -1619,11 +1556,11 @@ func drawScreenshotEditorToolTooltipAt(displayList *DisplayList, window woxwidge
 	}
 	scaled := func(value float32) float32 { return value * uiScale }
 	woxwidget.PaintStateless(window, woxwidget.Container{
-		Width: rect.Width, Height: rect.Height, Radius: scaled(8), Color: Color{R: 20, G: 18, B: 17, A: 240},
+		Width: rect.Width, Height: rect.Height, Radius: scaled(8), Color: screenshotToolbarSurface,
 		Padding: woxwidget.Insets{Left: scaled(10), Right: scaled(10)},
 		Child: woxwidget.TextBlock{
 			Value: text, Height: rect.Height, LineHeight: rect.Height, MaxLines: 1, Centered: true, AlignmentY: 0.5,
-			Style: TextStyle{Size: scaled(12), Weight: FontWeightSemibold}, Color: Color{R: 255, G: 255, B: 255, A: 255},
+			Style: TextStyle{Size: scaled(12)}, Color: Color{R: 255, G: 255, B: 255, A: 255},
 		},
 	}, displayList, rect)
 }
@@ -1689,7 +1626,7 @@ func screenshotEditorTextCaretIndex(window woxwidget.HostServices, text string, 
 	return lineStart + len(runes)
 }
 
-// drawEditBar places tool-specific creation and edit actions in a secondary row below the main toolbar.
+// drawEditBar returns the property bounds so toolbar hints can avoid the controls.
 func (state *screenshotEditorOverlayState) drawEditBar(
 	displayList *DisplayList,
 	frame Rect,
@@ -1701,28 +1638,27 @@ func (state *screenshotEditorOverlayState) drawEditBar(
 	creationMosaicRadius float32,
 	creationFontSize float32,
 	uiScale float32,
-) {
+) Rect {
 	if selected == nil && activeTool == screenshotEditorToolSelect {
-		return
+		return Rect{}
 	}
 
-	isMosaic := activeTool == screenshotEditorToolMosaic || activeTool == screenshotEditorToolEraser
-	hasFontSize := activeTool == screenshotEditorToolText || activeTool == screenshotEditorToolNumber
 	editTool := activeTool
 	color := creationColor
 	mosaicRadius := creationMosaicRadius
 	fontSize := creationFontSize
 	if selected != nil {
 		editTool = selected.tool
-		isMosaic = selected.tool == screenshotEditorToolMosaic || selected.tool == screenshotEditorToolEraser
-		hasFontSize = selected.tool == screenshotEditorToolText || selected.tool == screenshotEditorToolNumber
 		color = screenshotEditorAnnotationDrawColor(*selected)
 		mosaicRadius = screenshotEditorAnnotationMosaicRadius(*selected)
 		fontSize = screenshotEditorAnnotationFontSize(*selected)
 	}
-
+	sizeOnly := editTool == screenshotEditorToolMosaic || editTool == screenshotEditorToolEraser
+	hasFontSize := editTool == screenshotEditorToolText || editTool == screenshotEditorToolNumber
 	state.mu.Lock()
 	strokeRadius := state.strokeRadiusLocked(editTool)
+	pointer, inside := state.pointerPosition, state.pointerInside
+	dragging, focused := state.fontSizeDragging, state.fontSizeFocused
 	state.mu.Unlock()
 	if selected != nil {
 		strokeRadius = screenshotEditorStrokeRadius(*selected, 1)
@@ -1737,93 +1673,89 @@ func (state *screenshotEditorOverlayState) drawEditBar(
 	if top+barHeight > frame.Y+frame.Height-scaled(24) && toolbar.Y-scaled(8)-barHeight >= frame.Y+scaled(24) {
 		top = toolbar.Y - scaled(8) - barHeight
 	}
-	controlTop := top
 	bar := Rect{X: left, Y: top, Width: width, Height: barHeight}
-	displayList.FillRoundedRect(bar, scaled(18), Color{R: 27, G: 23, B: 21, A: 255})
+	drawScreenshotToolbarSurface(displayList, bar, uiScale)
 
 	var colorRects [6]Rect
 	var sizeRects [3]Rect
 	fontSizeRect, deleteRect := Rect{}, Rect{}
-	cursorX := left + scaled(12)
-	green := Color{R: 41, G: 255, B: 114, A: 255}
-	if isMosaic {
-		for index, radius := range screenshotEditorMosaicRadii {
-			rect := Rect{X: cursorX, Y: top + scaled(12), Width: scaled(32), Height: scaled(32)}
-			sizeRects[index] = rect
-			visualRadius := scaled(4 + radius/screenshotEditorMosaicRadii[len(screenshotEditorMosaicRadii)-1]*6)
-			strokeColor := Color{R: 255, G: 255, B: 255, A: 179}
-			if math.Abs(float64(radius-mosaicRadius)) < 0.1 {
-				strokeColor = green
-			}
-			circle := Rect{X: rect.X + rect.Width/2 - visualRadius, Y: rect.Y + rect.Height/2 - visualRadius, Width: visualRadius * 2, Height: visualRadius * 2}
-			displayList.FillRoundedRect(circle, visualRadius, Color{R: strokeColor.R, G: strokeColor.G, B: strokeColor.B, A: 42})
-			displayList.StrokeRoundedRect(circle, visualRadius, scaled(2), strokeColor)
-			cursorX += scaled(32)
-		}
-	} else {
+	cursorX := left + scaled(screenshotEditPadding)
+	centerY := top + scaled(screenshotToolbarHeight/2)
+	nextSlot := func(width float32) Rect {
+		slot := Rect{X: cursorX, Y: centerY - scaled(screenshotEditRowStep/2), Width: width, Height: scaled(screenshotEditRowStep)}
+		cursorX += slot.Width
+		return slot
+	}
+	divider := func() {
+		drawScreenshotToolbarDivider(displayList, cursorX+scaled(screenshotToolbarGroupGap/2), centerY, uiScale)
+		cursorX += scaled(screenshotToolbarGroupGap)
+	}
+	hovered := func(rect Rect) bool { return inside && !dragging && screenshotEditorRectContains(rect, pointer) }
+
+	if !sizeOnly {
 		for index, swatch := range screenshotEditorToolPalette(editTool) {
-			rect := Rect{X: cursorX, Y: top + scaled(18), Width: scaled(20), Height: scaled(20)}
-			colorRects[index] = rect
-			displayList.FillRoundedRect(rect, scaled(10), swatch)
-			outline := Color{R: 255, G: 255, B: 255, A: 61}
-			if swatch == color {
-				outline = green
+			slot := nextSlot(scaled(screenshotColorSlot))
+			colorRects[index] = slot
+			if hovered(slot) {
+				displayList.FillRoundedRect(screenshotEditorToolbarIconRect(slot, 26, uiScale), scaled(13), Color{R: 255, G: 255, B: 255, A: 65})
 			}
-			displayList.StrokeRoundedRect(rect, scaled(10), scaled(2), outline)
-			cursorX += scaled(28)
+			displayList.FillRoundedRect(screenshotEditorToolbarIconRect(slot, 20, uiScale), scaled(10), swatch)
+			if swatch == color {
+				drawScreenshotEditorToolbarIconSized(displayList, icons.ScreenshotSwatchCheck, slot, overlay.MonochromeForeground(swatch), uiScale, 16)
+			}
+		}
+		if wrapSize {
+			cursorX = left + scaled(screenshotEditPadding)
+			centerY += scaled(screenshotEditRowStep)
+		} else if editTool.hasStrokeWidths() || hasFontSize {
+			divider()
 		}
 	}
 
-	if editTool.hasStrokeWidths() {
-		if wrapSize {
-			cursorX, controlTop = left+scaled(12), top+scaled(48)
+	if sizeOnly || editTool.hasStrokeWidths() {
+		radii, current := screenshotEditorMosaicRadii, mosaicRadius
+		if !sizeOnly {
+			radii, current = screenshotEditorToolStrokeRadii(editTool), strokeRadius
 		}
-		radii := screenshotEditorToolStrokeRadii(editTool)
 		for index, radius := range radii {
-			rect := Rect{X: cursorX, Y: controlTop + scaled(12), Width: scaled(32), Height: scaled(32)}
-			sizeRects[index] = rect
-			color := Color{R: 255, G: 255, B: 255, A: 179}
-			if radius == strokeRadius {
-				color = green
+			slot := nextSlot(scaled(screenshotSizeSlot))
+			sizeRects[index] = slot
+			active := math.Abs(float64(radius-current)) < 0.1
+			over := hovered(slot)
+			drawScreenshotToolbarButton(displayList, slot, uiScale, active, over)
+			ink := Color{R: 255, G: 255, B: 255, A: 205}
+			if active {
+				ink = screenshotEditorPalette[2]
+			} else if over {
+				ink = screenshotToolbarHoverInk
 			}
-			center := Point{X: rect.X + rect.Width/2, Y: rect.Y + rect.Height/2}
-			visualRadius := radius
-			if editTool == screenshotEditorToolHighlighter {
-				visualRadius = 2 + 6*radius/radii[len(radii)-1]
+			diameter := float32(8 + index*5)
+			dot := screenshotEditorToolbarIconRect(slot, diameter, uiScale)
+			if sizeOnly {
+				displayList.StrokeRoundedRect(dot, scaled(diameter/2), scaled(2), ink)
+			} else {
+				displayList.FillRoundedRect(dot, scaled(diameter/2), ink)
 			}
-			drawScreenshotEditorLine(displayList, center, center, scaled(visualRadius*2), color)
-			cursorX += scaled(32)
 		}
 	}
 	if hasFontSize {
-		if wrapSize {
-			cursorX, controlTop = left+scaled(12), top+scaled(48)
-		} else {
-			cursorX += scaled(8)
-			displayList.FillRect(Rect{X: cursorX, Y: top + scaled(14), Width: scaled(1), Height: scaled(28)}, Color{R: 255, G: 255, B: 255, A: 34})
-			cursorX += scaled(9)
-		}
-		reserved := scaled(64)
+		right := left + width - scaled(screenshotEditPadding+screenshotFontValueSlot)
 		if selected != nil {
-			reserved += scaled(54)
+			right -= scaled(screenshotToolbarGroupGap + screenshotDeleteSlot)
 		}
-		fontSizeRect = Rect{X: cursorX, Y: controlTop + scaled(7), Width: max(scaled(24), width-(cursorX-left)-reserved), Height: scaled(42)}
+		fontSizeRect = nextSlot(right - cursorX)
 		props := screenshotEditorFontSizeSliderProps(fontSizeRect, uiScale, fontSize)
-		state.mu.Lock()
-		props.Active, props.Focused = state.fontSizeDragging, state.fontSizeFocused
-		props.Hovered = state.pointerInside && screenshotEditorRectContains(fontSizeRect, state.pointerPosition)
-		state.mu.Unlock()
+		props.Active, props.Focused, props.Hovered = dragging, focused, hovered(fontSizeRect)
 		woxwidget.PaintStateless(state.window, woxcomponent.WoxSliderTrack(props), displayList, fontSizeRect)
-		cursorX += fontSizeRect.Width + scaled(8)
-		drawScreenshotEditorFontSizeValue(displayList, state.window, Rect{X: cursorX, Y: controlTop, Width: scaled(44), Height: scaled(56)}, fontSize, uiScale)
-		cursorX += scaled(44)
+		drawScreenshotEditorFontSizeValue(displayList, state.window, nextSlot(scaled(screenshotFontValueSlot)), fontSize, uiScale)
 	}
 	if selected != nil {
-		cursorX += scaled(8)
-		displayList.FillRect(Rect{X: cursorX, Y: controlTop + scaled(14), Width: scaled(1), Height: scaled(28)}, Color{R: 255, G: 255, B: 255, A: 34})
-		cursorX += scaled(3)
-		deleteRect = Rect{X: cursorX, Y: controlTop + scaled(7), Width: scaled(42), Height: scaled(42)}
-		drawScreenshotEditorToolbarIconSized(displayList, "control.delete", deleteRect, Color{R: 255, G: 107, B: 107, A: 255}, uiScale, 20)
+		if !wrapSize || hasFontSize || editTool.hasStrokeWidths() {
+			divider()
+		}
+		deleteRect = nextSlot(scaled(screenshotDeleteSlot))
+		drawScreenshotToolbarButton(displayList, deleteRect, uiScale, false, hovered(deleteRect))
+		drawScreenshotEditorToolbarIconSized(displayList, icons.ControlDelete, deleteRect, Color{R: 255, G: 107, B: 107, A: 255}, uiScale, 20)
 	}
 
 	state.mu.Lock()
@@ -1836,6 +1768,7 @@ func (state *screenshotEditorOverlayState) drawEditBar(
 	}
 	state.editDeleteRect = deleteRect
 	state.mu.Unlock()
+	return bar
 }
 
 // screenshotEditorSizeLabelRect keeps the dimension chip on the free side of the selection edge.
@@ -3422,9 +3355,15 @@ func (state *screenshotEditorOverlayState) updateHoverLocked(point Point) bool {
 	state.hasHoveredAction = false
 	state.hoveredExtraIndex = -1
 	state.pointerCursor = PointerCursorDefault
-	if screenshotEditorRectContains(state.editFontSizeRect, point) {
-		state.pointerCursor = PointerCursorHand
-		return previousHasHoveredMark || previousHasHoveredTool || previousHasHoveredAction || previousHoveredExtra >= 0 || previousCursor != PointerCursorHand
+	if screenshotEditorRectContains(state.editBarRect, point) {
+		for _, group := range [][]Rect{state.editColorRects[:], state.editSizeRects[:], {state.editFontSizeRect, state.editDeleteRect}} {
+			for _, target := range group {
+				if screenshotEditorRectContains(target, point) {
+					state.pointerCursor = PointerCursorHand
+				}
+			}
+		}
+		return previousHasHoveredMark || previousHasHoveredTool || previousHasHoveredAction || previousHoveredExtra >= 0 || previousCursor != state.pointerCursor
 	}
 	if screenshotEditorRectContains(state.sizeLabelRect, point) {
 		state.pointerCursor = PointerCursorHand

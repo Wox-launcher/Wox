@@ -187,6 +187,16 @@ func relativeLuminance(c woxui.Color) float64 {
 	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
 }
 
+// MonochromeForeground picks black or white for the higher contrast against an opaque fill.
+func MonochromeForeground(background woxui.Color) woxui.Color {
+	black := woxui.Color{A: 255}
+	white := woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	if contrastRatio(white, background) > contrastRatio(black, background) {
+		return white
+	}
+	return black
+}
+
 func contrastRatio(a, b woxui.Color) float64 {
 	l1 := relativeLuminance(a)
 	l2 := relativeLuminance(b)

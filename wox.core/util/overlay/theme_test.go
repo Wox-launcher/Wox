@@ -11,6 +11,23 @@ import (
 	woxui "wox/ui/runtime"
 )
 
+// Saturated green and blue have very different luminance despite equal peak channels.
+func TestMonochromeForeground(t *testing.T) {
+	black := woxui.Color{A: 255}
+	white := woxui.Color{R: 255, G: 255, B: 255, A: 255}
+	for _, test := range []struct{ fill, want woxui.Color }{
+		{black, white}, {white, black},
+		{woxui.Color{G: 255, A: 255}, black},
+		{woxui.Color{B: 255, A: 255}, white},
+		{woxui.Color{R: 117, G: 117, B: 117, A: 255}, white},
+		{woxui.Color{R: 118, G: 118, B: 118, A: 255}, black},
+	} {
+		if got := MonochromeForeground(test.fill); got != test.want {
+			t.Errorf("foreground on %+v = %+v, want %+v", test.fill, got, test.want)
+		}
+	}
+}
+
 func TestThemeBackgroundUsesAppBackgroundColor(t *testing.T) {
 	fallback := woxui.Color{R: 24, G: 29, B: 38, A: 242}
 	if got := ThemeBackground(fallback); got != fallback {

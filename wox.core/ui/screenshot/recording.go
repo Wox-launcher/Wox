@@ -204,21 +204,16 @@ func cropRecordingFrame(source image.Image, pixelBounds image.Rectangle) (*image
 }
 
 // applyRecordingOverlays draws live chrome in crop-local coordinates so compose never copies the full desktop.
-func applyRecordingOverlays(frame *image.RGBA, pixelBounds image.Rectangle, pointer *Point, keycaps []recordingKeycap, showPointer, showKeypress bool, now time.Time, scale float32) error {
+func applyRecordingOverlays(frame *image.RGBA, pixelBounds image.Rectangle, pointer *Point, keycaps []recordingKeycap, showPointer bool, keycapCache *recordingKeycapCache, now time.Time, uiScale, captureScale float32) error {
 	if frame == nil {
 		return errors.New("captured recording frame is empty")
 	}
-	scale = max(float32(1), scale)
-	crop := Rect{Width: float32(pixelBounds.Dx()), Height: float32(pixelBounds.Dy())}
-	cropSize := Size{Width: crop.Width, Height: crop.Height}
-	if showKeypress {
-		if err := renderRecordingKeycaps(frame, crop, cropSize, keycaps, now, scale); err != nil {
-			return err
-		}
+	if keycapCache != nil {
+		keycapCache.renderPixels(frame, frame.Bounds(), keycaps, now, uiScale, captureScale)
 	}
 	if showPointer && pointer != nil {
 		cursorPixel := Point{X: pointer.X - float32(pixelBounds.Min.X), Y: pointer.Y - float32(pixelBounds.Min.Y)}
-		return overlayRecordingCursor(frame, cursorPixel, scale)
+		return overlayRecordingCursor(frame, cursorPixel, max(float32(1), uiScale*captureScale))
 	}
 	return nil
 }

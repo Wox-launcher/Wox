@@ -119,7 +119,7 @@ func TestWindowsFullscreenRecordingControlsAndBorderAvoidTaskbar(t *testing.T) {
 		if !collapsed || compact.Width > 0 {
 			t.Fatalf("expected controls inside selection, compact=%+v collapsed=%t", compact, collapsed)
 		}
-		want := Rect{X: 4900, Y: 2640, Width: 200, Height: 100}
+		want := Rect{X: 4880, Y: 2620, Width: 220, Height: 120}
 		if got := recordingToolbarInsideSelection(workArea, selection, 2.5); got != want {
 			t.Fatalf("toolbar = %+v, want %+v", got, want)
 		}

@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
-	"image/draw"
-	"math"
 	"strings"
 	"sync"
 	"time"
@@ -18,24 +15,14 @@ import (
 	"wox/util/keyboard"
 	"wox/util/overlay"
 	"wox/util/overlay/textoverlay"
-
-	"golang.org/x/image/vector"
 )
 
 const (
 	recordingOverlayWindowID WindowID = "wox.screenshot.recording.overlay"
 	recordingBorderWindowID  WindowID = "wox.screenshot.recording.border"
 
-	recordingToolbarPad          = float32(16)
-	recordingToolbarGap          = float32(8)
-	recordingToolbarButton       = float32(40)
-	recordingToolbarSlot         = float32(48)
-	recordingToolbarTimeWidth    = float32(56)
-	recordingToolbarWidth        = float32(380)
-	recordingToolbarHeight       = float32(60)
 	recordingToolbarSelectionGap = float32(16) // Same selection-to-toolbar gap as the screenshot toolbar.
 	recordingBorderMargin        = float32(40)
-	recordingKeycapLifetime      = 1500 * time.Millisecond
 	// Fallback settle delay after hiding the countdown overlay when the platform has no explicit compositor flush.
 	recordingOverlayHideSettle = 50 * time.Millisecond
 	// Windows often key-ups V then immediately synthesizes Ctrl+V after Ctrl+Shift+V.
@@ -43,11 +30,6 @@ const (
 )
 
 var activeScreenshotRecordings = util.NewHashMap[*WindowManager, *recordingToolbarState]()
-
-type recordingKeycap struct {
-	label     string
-	expiresAt time.Time
-}
 
 type recordingToolbarState struct {
 	mu                  sync.Mutex
@@ -67,6 +49,7 @@ type recordingToolbarState struct {
 	showKeypress        bool
 	keyboardUnavailable string
 	keycaps             []recordingKeycap
+	departingKeycaps    []recordingKeycap
 	// heldModifiers and peakModifiers delay modifier-only keycaps until a chord
 	// completes or every modifier is released, so Ctrl+C appears as one label.
 	heldModifiers        keyboard.Modifier
@@ -77,10 +60,12 @@ type recordingToolbarState struct {
 	exporting            bool
 	cancelled            bool
 	lastError            string
+	hintWindow           *ManagedWindow
 	hoverTooltip         string
 	hoverTooltipRect     Rect
 	result               chan recordingUIResult
-	timeRect             Rect
+	gripRect             Rect
+	toolbarDrag          recordingToolbarDrag
 	primaryRect          Rect
 	restartRect          Rect
 	pointerRect          Rect
@@ -102,6 +87,7 @@ type recordingToolbarState struct {
 	previewPoster        *Image
 	previewFrame         *Image
 	previewPlaying       bool
+	previewStarted       time.Time
 	previewStop          context.CancelFunc
 	previewWidth         int
 	previewHeight        int
@@ -172,6 +158,7 @@ func runScreenshotRecording(options ScreenshotOptions, editor *screenshotEditorO
 	if manager == nil {
 		manager = NewWindowManager()
 	}
+	state.options.WindowManager = manager
 	var overlayManaged, borderManaged *ManagedWindow
 	var openErr error
 	if err := Call(func() {
@@ -227,7 +214,7 @@ func runScreenshotRecording(options ScreenshotOptions, editor *screenshotEditorO
 			editor.mu.Lock()
 			editor.recordingUI = state
 			editor.mu.Unlock()
-			openErr = state.positionToolbar()
+			openErr = state.positionToolbar(false)
 		}
 	}); err != nil {
 		openErr = err
@@ -245,7 +232,15 @@ func runScreenshotRecording(options ScreenshotOptions, editor *screenshotEditorO
 	defer borderManaged.Close()
 	activeScreenshotRecordings.Store(manager, state)
 	defer activeScreenshotRecordings.Delete(manager)
-	defer func() { _ = Call(func() { state.closeFormatMenu(); state.closeRuntimeDialog() }) }()
+	defer func() {
+		_ = Call(func() {
+			state.closeFormatMenu()
+			state.closeRuntimeDialog()
+			if state.hintWindow != nil {
+				_ = state.hintWindow.Close()
+			}
+		})
+	}()
 	state.startBorderMonitor()
 	defer state.stopBorderMonitor()
 	state.startDurationTicker()
@@ -291,21 +286,36 @@ func (state *recordingToolbarState) startDurationTicker() {
 		for {
 			select {
 			case <-ticker.C:
-				status := state.recordingStatus()
 				state.mu.Lock()
 				overlay := state.overlay
 				collapsed := state.collapsed
 				window := state.window
 				session := state.session
+				started, playing := state.previewStarted, state.previewPlaying
+				processing := state.finishing && !state.exporting
 				state.mu.Unlock()
-				if session != nil && session.showingCountdown() && overlay != nil {
+				if session == nil || window == nil {
+					continue
+				}
+				status := session.currentState()
+				if status == recordingStateCountdown && overlay != nil && session.showingCountdown() {
 					_ = overlay.Invalidate()
+				}
+				if collapsed {
 					continue
 				}
-				if status != recordingStateRecording || collapsed || window == nil || session == nil {
+				if status == recordingStateCountdown || status == recordingStatePreparing || status == recordingStateFinalizing || processing {
+					_ = window.Invalidate()
 					continue
 				}
-				second := int64(session.EffectiveDuration() / time.Second)
+				var second int64
+				if status == recordingStateSave && playing && !started.IsZero() {
+					second = int64(time.Since(started) / time.Second)
+				} else if status == recordingStateRecording {
+					second = int64(session.EffectiveDuration() / time.Second)
+				} else {
+					continue
+				}
 				if second == lastToolbarSecond {
 					continue
 				}
@@ -333,6 +343,8 @@ func (state *recordingToolbarState) updateBorderPassthrough() {
 	selection := state.selection
 	session := state.session
 	interactive := state.borderInteractive
+	toolbarBounds := state.expandedBounds
+	draggingBar := state.toolbarDrag.active
 	state.mu.Unlock()
 	if border == nil {
 		return
@@ -360,7 +372,11 @@ func (state *recordingToolbarState) updateBorderPassthrough() {
 	if state.platform.cursorPosition != nil {
 		pointer = state.platform.cursorPosition()
 	}
-	shouldIntercept := editing || (pointer != nil && recordingSelectionEdgeContains(selection, *pointer, recordingSelectionInteractiveTolerance(state.toolbarChromeScale())))
+	// The fullscreen border must not take pointer capture away from the moving toolbar.
+	shouldIntercept := editing
+	if !editing && !draggingBar && pointer != nil && !screenshotEditorRectContains(toolbarBounds, *pointer) {
+		shouldIntercept = recordingSelectionEdgeContains(selection, *pointer, recordingSelectionInteractiveTolerance(state.toolbarChromeScale()))
+	}
 	if interactive != shouldIntercept {
 		// Changing native hit testing can reset the cursor, so claim the border before applying its cursor.
 		if err := border.SetPointerPassthrough(!shouldIntercept); err != nil {
@@ -462,9 +478,28 @@ func normalizeRecordingLogicalSelection(source image.Rectangle, selection Rect, 
 }
 
 // positionToolbar prefers the selection's display and keeps the controls out of monitor gaps.
-func (state *recordingToolbarState) positionToolbar() error {
+func (state *recordingToolbarState) positionToolbar(forCapture bool) error {
 	if state.window == nil {
 		return errors.New("recording toolbar window is unavailable")
+	}
+	state.mu.Lock()
+	preferred := state.toolbarDrag.preferred
+	state.mu.Unlock()
+	expanded, collapsed, collapseWhileActive := state.recordingToolbarBounds(preferred, forCapture)
+	state.mu.Lock()
+	state.toolbarDrag.active = false
+	state.expandedBounds = expanded
+	state.collapsedBounds = collapsed
+	state.collapseWhileActive = collapseWhileActive
+	state.collapsed = false
+	state.mu.Unlock()
+	return state.setToolbarBounds(expanded)
+}
+
+// A dragged position takes priority unless it would appear in the next captured frame.
+func (state *recordingToolbarState) recordingToolbarBounds(preferred Rect, forCapture bool) (expanded, collapsed Rect, collapseWhileActive bool) {
+	if preferred.Width > 0 && (!forCapture || !screenshotEditorRectsOverlap(preferred, state.selection)) {
+		return preferred, Rect{}, false
 	}
 	scale := state.toolbarChromeScale()
 	fallback := Rect{Width: state.frameSize.Width, Height: state.frameSize.Height}
@@ -475,21 +510,17 @@ func (state *recordingToolbarState) positionToolbar() error {
 		fallback = workAreas[0]
 	}
 	frame := screenshotEditorToolbarFrame(state.selection, fallback, displays)
-	width := recordingToolbarWidth
-	if state.recordingStatus() == recordingStateSave {
-		width -= 48
-	}
-	expanded, collapsed, collapseWhileActive := recordingToolbarLayout(frame, state.selection, width*scale, recordingToolbarHeight*scale)
+	expanded, collapsed, collapseWhileActive = recordingToolbarLayout(frame, state.selection, recordingToolbarWidth*scale, recordingToolbarHeight*scale)
 	if collapseWhileActive && collapsed.Width == 0 {
 		for _, display := range displays {
 			if display == frame {
 				continue
 			}
 			displayScale := scale
-			if state.editor.chromeScale != nil {
+			if state.editor != nil && state.editor.chromeScale != nil {
 				displayScale = max(float32(1), state.editor.chromeScale(display))
 			}
-			bar, compact, collapse := recordingToolbarLayout(display, state.selection, width*displayScale, recordingToolbarHeight*displayScale)
+			bar, compact, collapse := recordingToolbarLayout(display, state.selection, recordingToolbarWidth*displayScale, recordingToolbarHeight*displayScale)
 			if !collapse || compact.Width > 0 {
 				expanded, collapsed, collapseWhileActive = bar, compact, collapse
 				break
@@ -499,13 +530,7 @@ func (state *recordingToolbarState) positionToolbar() error {
 	if collapseWhileActive && collapsed.Width == 0 {
 		collapsed = recordingToolbarInsideSelection(frame, state.selection, scale)
 	}
-	state.mu.Lock()
-	state.expandedBounds = expanded
-	state.collapsedBounds = collapsed
-	state.collapseWhileActive = collapseWhileActive
-	state.collapsed = false
-	state.mu.Unlock()
-	return state.setToolbarBounds(expanded)
+	return expanded, collapsed, collapseWhileActive
 }
 
 // usesToolbarSurface is true when this window has already been resized to recording chrome.
@@ -596,19 +621,21 @@ func recordingToolbarLayout(globalFrame, globalSelection Rect, width, height flo
 			return candidate, Rect{}, false
 		}
 	}
-	// A narrow gutter can hold two buttons along the edge even when it cannot hold the toolbar.
-	button := recordingToolbarButton * scale
-	inset := 4 * scale
-	left := min(max(globalSelection.X+globalSelection.Width-2*button, globalFrame.X+inset), frameRight-2*button-inset)
-	top := min(max(globalSelection.Y+globalSelection.Height/2-button, globalFrame.Y+inset), frameBottom-2*button-inset)
-	for _, candidate := range []Rect{
-		{X: globalSelection.X + globalSelection.Width + inset, Y: top, Width: button, Height: 2 * button},
-		{X: globalSelection.X - button - inset, Y: top, Width: button, Height: 2 * button},
-		{X: left, Y: globalSelection.Y + globalSelection.Height + inset, Width: 2 * button, Height: button},
-		{X: left, Y: globalSelection.Y - button - inset, Width: 2 * button, Height: button},
-	} {
-		if fits(candidate, inset) {
-			return placement, candidate, true
+	// Drop the compact bar's padding before falling back to controls inside the capture.
+	for _, short := range []float32{recordingToolbarHeight * scale, recordingToolbarButton * scale} {
+		long := short + recordingToolbarButton*scale
+		inset := 4 * scale
+		left := min(max(globalSelection.X+globalSelection.Width-long, globalFrame.X+inset), frameRight-long-inset)
+		top := min(max(globalSelection.Y+(globalSelection.Height-long)/2, globalFrame.Y+inset), frameBottom-long-inset)
+		for _, candidate := range []Rect{
+			{X: globalSelection.X + globalSelection.Width + inset, Y: top, Width: short, Height: long},
+			{X: globalSelection.X - short - inset, Y: top, Width: short, Height: long},
+			{X: left, Y: globalSelection.Y + globalSelection.Height + inset, Width: long, Height: short},
+			{X: left, Y: globalSelection.Y - short - inset, Width: long, Height: short},
+		} {
+			if fits(candidate, inset) {
+				return placement, candidate, true
+			}
 		}
 	}
 	return placement, Rect{}, true
@@ -620,9 +647,9 @@ func recordingToolbarInsideSelection(frame, selection Rect, scale float32) Rect 
 	bottom := min(frame.Y+frame.Height, selection.Y+selection.Height)
 	width := right - max(frame.X, selection.X)
 	height := bottom - max(frame.Y, selection.Y)
-	button := min(recordingToolbarButton*scale, width/2, height)
-	inset := min(8*scale, (width-2*button)/2, (height-button)/2)
-	return Rect{X: right - 2*button - inset, Y: bottom - button - inset, Width: 2 * button, Height: button}
+	w, h := min(recordingCompactWidth*scale, width), min(recordingToolbarHeight*scale, height)
+	inset := min(8*scale, (width-w)/2, (height-h)/2)
+	return Rect{X: right - w - inset, Y: bottom - h - inset, Width: w, Height: h}
 }
 
 // recordingStatus is ready until a session exists, then follows that session.
@@ -652,7 +679,7 @@ func (state *recordingToolbarState) syncRecordingSurfaces() {
 	}
 	ready := status == recordingStateReady
 	if ready || status == recordingStateError {
-		_ = state.positionToolbar()
+		_ = state.positionToolbar(false)
 	}
 	coverSelection := (session != nil && session.showingCountdown()) || status == recordingStateSave
 	if ready {
@@ -682,7 +709,7 @@ func (state *recordingToolbarState) syncRecordingSurfaces() {
 	overlayLifecycle := state.overlayManaged.Lifecycle()
 	_ = state.setManagedVisible(state.overlayManaged, true)
 	if status == recordingStateSave {
-		if err := state.positionToolbar(); err != nil {
+		if err := state.positionToolbar(false); err != nil {
 			return
 		}
 		// A newly shown full-screen preview can cover the restored save controls.
@@ -939,37 +966,12 @@ func (state *recordingToolbarState) hasActiveKeycap(label string) bool {
 func (state *recordingToolbarState) replaceKeycapLabel(previous, next string) {
 	for index := len(state.keycaps) - 1; index >= 0; index-- {
 		if state.keycaps[index].label == previous {
-			state.keycaps[index] = recordingKeycap{label: next, expiresAt: time.Now().Add(recordingKeycapLifetime)}
+			state.keycaps[index].label = next
+			state.keycaps[index].expiresAt = time.Now().Add(recordingKeycapLifetime)
 			return
 		}
 	}
 	state.pushRecordingKeycap(next)
-}
-
-func (state *recordingToolbarState) pushRecordingKeycap(label string) {
-	if label == "" {
-		return
-	}
-	state.pruneRecordingKeycaps(time.Now())
-	state.keycaps = append(state.keycaps, recordingKeycap{label: label, expiresAt: time.Now().Add(recordingKeycapLifetime)})
-	if len(state.keycaps) > 6 {
-		state.keycaps = append([]recordingKeycap(nil), state.keycaps[len(state.keycaps)-6:]...)
-	}
-}
-
-func (state *recordingToolbarState) pruneRecordingKeycaps(now time.Time) {
-	state.keycaps = visibleRecordingKeycaps(state.keycaps, now)
-}
-
-// visibleRecordingKeycaps drops expired hints so layout recenters on what is still drawn.
-func visibleRecordingKeycaps(keycaps []recordingKeycap, now time.Time) []recordingKeycap {
-	visible := make([]recordingKeycap, 0, len(keycaps))
-	for _, keycap := range keycaps {
-		if now.Before(keycap.expiresAt) {
-			visible = append(visible, keycap)
-		}
-	}
-	return visible
 }
 
 // recordingChordExtends reports whether next is a richer chord of the same key, e.g. Ctrl+V → Ctrl+Shift+V.
@@ -1035,14 +1037,14 @@ func recordingKeyLabel(event keyboard.RawKeyEvent) string {
 	if event.Key.IsModifier() {
 		return recordingModifierLabel(recordingModifierFlag(event.Key))
 	}
-	character := event.Character
+	// Some backends supply whitespace or a control character for Space, Tab or Return.
+	character := recordingFunctionalKeyName(event.Key)
+	if character == "" {
+		character = strings.TrimSpace(event.Character)
+	}
 	if character == "" {
 		character = event.Key.Character()
 	}
-	if character == "" {
-		character = recordingFunctionalKeyName(event.Key)
-	}
-	character = strings.TrimSpace(character)
 	if character == "" {
 		return ""
 	}
@@ -1093,8 +1095,7 @@ func (state *recordingToolbarState) drawOverlay(displayList *DisplayList, frame 
 	}
 	state.mu.Lock()
 	now := time.Now()
-	state.pruneRecordingKeycaps(now)
-	visibleKeycaps := append([]recordingKeycap(nil), state.keycaps...)
+	visibleKeycaps := state.recordingKeycapsAt(now)
 	session := state.session
 	lastError := state.lastError
 	exportFailed := state.exportFailed
@@ -1176,9 +1177,6 @@ func (state *recordingToolbarState) drawBorder(displayList *DisplayList, frame F
 	selection := state.selection
 	origin := state.borderOrigin
 	toolbarBounds := state.expandedBounds
-	hoverTooltip := state.hoverTooltip
-	hoverTooltipRect := state.hoverTooltipRect
-	collapsed := state.collapsed
 	frameSize := state.frameSize
 	state.mu.Unlock()
 	displayList.Clear(Color{})
@@ -1207,11 +1205,6 @@ func (state *recordingToolbarState) drawBorder(displayList *DisplayList, frame F
 	// The size chip can fall inside the selection near a display edge or toolbar.
 	if !state.platform.retainRecordingBorder || (status != recordingStateRecording && status != recordingStatePaused) {
 		drawScreenshotEditorSizeLabel(displayList, labelWindow, label, localSelection, localToolbar, frame.Size, uiScale, ratioLocked)
-	}
-	// After recording starts the toolbar draws this hint. Drawing it again here
-	// stacked a second tooltip when Linux kept the border window visible.
-	if !collapsed && status == recordingStateReady {
-		drawScreenshotEditorToolTooltipAt(displayList, state.border, recordingToolbarTooltipLocalRect(state.border, frameSize, toolbarBounds, hoverTooltipRect, selection, origin, hoverTooltip, uiScale), hoverTooltip, uiScale)
 	}
 }
 
@@ -1260,286 +1253,13 @@ func sessionPixelHeight(session *recordingSession, source *Image, selection Rect
 	return int(selection.Height * float32(source.Height) / frame.Height)
 }
 
-// drawKeycaps centers at most six fading key labels along the selection bottom edge.
-func (state *recordingToolbarState) drawKeycaps(displayList *DisplayList, selection Rect, keycaps []recordingKeycap, now time.Time, scale float32) {
-	widths := make([]float32, len(keycaps))
-	total := float32(0)
-	for index, keycap := range keycaps {
-		widths[index] = max(40*scale, screenshotEditorEstimatedTextWidth(keycap.label, 14*scale)+20*scale)
-		total += widths[index]
-	}
-	total += float32(len(keycaps)-1) * 6 * scale
-	left := selection.X + (selection.Width-total)/2
-	top := selection.Y + selection.Height - 52*scale
-	for index, keycap := range keycaps {
-		alpha := uint8(230)
-		remaining := keycap.expiresAt.Sub(now)
-		if remaining < 350*time.Millisecond {
-			alpha = uint8(max(int64(0), remaining.Milliseconds()) * 230 / 350)
-		}
-		rect := Rect{X: left, Y: top, Width: widths[index], Height: 36 * scale}
-		displayList.FillRoundedRect(rect, 8*scale, Color{R: 24, G: 24, B: 24, A: alpha})
-		textWidth := min(rect.Width-8*scale, screenshotEditorEstimatedTextWidth(keycap.label, 14*scale))
-		displayList.DrawText(keycap.label, Rect{X: rect.X + (rect.Width-textWidth)/2, Y: rect.Y + 8*scale, Width: textWidth, Height: 20 * scale}, TextStyle{Size: 14 * scale, Weight: FontWeightSemibold}, Color{R: 255, G: 255, B: 255, A: alpha})
-		left += rect.Width + 6*scale
-	}
-}
-
-// renderRecordingKeycaps composites ephemeral key hints in capture pixels. scale is the active
-// display's physical-to-logical ratio; scaleX and scaleY only map the capture into the target image.
-func renderRecordingKeycaps(target *image.RGBA, selection Rect, frame Size, keycaps []recordingKeycap, now time.Time, scale float32) error {
-	keycaps = visibleRecordingKeycaps(keycaps, now)
-	if target == nil || len(keycaps) == 0 {
-		return nil
-	}
-	clip, err := screenshotEditorPixelSelection(target.Bounds(), selection, frame)
-	if err != nil {
-		return err
-	}
-	widths := make([]float32, len(keycaps))
-	total := float32(0)
-	for index, keycap := range keycaps {
-		widths[index] = max(40*scale, screenshotEditorEstimatedTextWidth(keycap.label, 14*scale)+20*scale)
-		total += widths[index]
-	}
-	total += float32(len(keycaps)-1) * 6 * scale
-	left := selection.X + (selection.Width-total)/2
-	top := selection.Y + selection.Height - 52*scale
-	scaleX := float32(target.Bounds().Dx()) / frame.Width
-	scaleY := float32(target.Bounds().Dy()) / frame.Height
-	overlay := image.NewRGBA(target.Bounds())
-	for index, keycap := range keycaps {
-		alpha := uint8(230)
-		remaining := keycap.expiresAt.Sub(now)
-		if remaining < 350*time.Millisecond {
-			alpha = uint8(max(int64(0), remaining.Milliseconds()) * 230 / 350)
-		}
-		capRect := Rect{X: left, Y: top, Width: widths[index], Height: 36 * scale}
-		rect := screenshotEditorScaleRect(capRect, scaleX, scaleY)
-		centerY := (rect.Min.Y + rect.Max.Y) / 2
-		background := uint8(uint16(24) * uint16(alpha) / 255)
-		drawRecordingKeycapBackground(overlay, clip, capRect, scaleX, scaleY, color.RGBA{R: background, G: background, B: background, A: alpha})
-		// Single letters such as T/E/S sit in a circular cap; left-padded text reads as off-center.
-		drawScreenshotEditorPixelCenteredTextWithFont(overlay, clip, keycap.label, image.Pt((rect.Min.X+rect.Max.X)/2, centerY), 14*scale*scaleY, color.RGBA{R: alpha, G: alpha, B: alpha, A: alpha}, recordingKeycapExportFont())
-		left += widths[index] + 6*scale
-	}
-	draw.Draw(target, clip, overlay, clip.Min, draw.Over)
-	return nil
-}
-
-// drawRecordingKeycapBackground rasterizes one capsule with fractional pixel
-// coverage. Stamping integer-radius discs produces hard stair-step edges in video.
-func drawRecordingKeycapBackground(target *image.RGBA, clip image.Rectangle, rect Rect, scaleX, scaleY float32, ink color.RGBA) {
-	bounds := image.Rect(
-		int(math.Floor(float64(rect.X*scaleX))), int(math.Floor(float64(rect.Y*scaleY))),
-		int(math.Ceil(float64((rect.X+rect.Width)*scaleX))), int(math.Ceil(float64((rect.Y+rect.Height)*scaleY))),
-	).Intersect(clip).Intersect(target.Bounds())
-	if bounds.Empty() {
-		return
-	}
-	raster := vector.NewRasterizer(bounds.Dx(), bounds.Dy())
-	screenshotEditorRectRasterPath(raster, rect, min(rect.Width, rect.Height)/2, scaleX, scaleY, bounds.Min, false)
-	raster.Draw(target, bounds, image.NewUniform(ink), image.Point{})
-}
-
-// recordingToolbarControlLayout places the timer before the recording button slots.
-func recordingToolbarControlLayout(scale float32) (panel, timeRect, primary, restart, pointer, keypress, finish, cancel Rect) {
-	if scale <= 0 {
-		scale = 1
-	}
-	panel = Rect{Y: 0, Width: recordingToolbarWidth * scale, Height: recordingToolbarHeight * scale}
-	controlTop := 10 * scale
-	slotLeft := recordingToolbarPad * scale
-	timeRect = Rect{X: slotLeft, Y: controlTop, Width: recordingToolbarTimeWidth * scale, Height: recordingToolbarButton * scale}
-	slotLeft += (recordingToolbarTimeWidth + recordingToolbarGap) * scale
-	button := func() Rect {
-		rect := Rect{X: slotLeft + 4*scale, Y: controlTop, Width: recordingToolbarButton * scale, Height: recordingToolbarButton * scale}
-		slotLeft += recordingToolbarSlot * scale
-		return rect
-	}
-	primary = button()
-	restart = button()
-	pointer = button()
-	keypress = button()
-	finish = button()
-	cancel = button()
-	return panel, timeRect, primary, restart, pointer, keypress, finish, cancel
-}
-
-// drawToolbar renders controls from a locked snapshot so callbacks never retain mutable state.
-func (state *recordingToolbarState) drawToolbar(displayList *DisplayList, frame FrameInfo) {
-	state.mu.Lock()
-	collapsed := state.collapsed
-	session := state.session
-	showPointer := state.showPointer
-	showKeypress := state.showKeypress
-	keyboardAvailable := state.keyboardUnavailable == ""
-	finishing := state.finishing
-	previewPlaying := state.previewPlaying
-	exportFormat := state.exportFormat
-	formatOpen := state.formatMenu != nil
-	hoverTooltip := state.hoverTooltip
-	hoverTooltipRect := state.hoverTooltipRect
-	state.mu.Unlock()
-	recordingStatus := recordingStateReady
-	duration := time.Duration(0)
-	if session != nil {
-		recordingStatus = session.currentState()
-		duration = session.EffectiveDuration()
-	}
-	scale := float32(1)
-	if frame.Size.Height > 0 {
-		scale = frame.Size.Height / recordingToolbarHeight
-	}
-
-	displayList.Clear(Color{})
-	if collapsed {
-		panel := Rect{Width: frame.Size.Width, Height: frame.Size.Height}
-		pause, stop := recordingCompactToolbarButtons(frame.Size)
-		scale := pause.Width / recordingToolbarButton
-		displayList.FillRoundedRect(panel, 12*scale, Color{R: 30, G: 26, B: 24, A: 248})
-		pauseColor := Color{R: 255, G: 255, B: 255, A: 255}
-		stopColor := Color{R: 255, G: 107, B: 107, A: 255}
-		if finishing || recordingStatus != recordingStateRecording {
-			pauseColor.A = 100
-		}
-		if finishing {
-			stopColor.A = 100
-		}
-		drawRecordingToolbarIcon(displayList, "control.pause", pause, pauseColor, scale)
-		drawRecordingToolbarIcon(displayList, "control.stop", stop, stopColor, scale)
-		return
-	}
-	panel, timeRect, primaryRect, restartRect, pointerRect, keypressRect, finishRect, cancelRect := recordingToolbarControlLayout(scale)
-	if recordingStatus == recordingStateSave {
-		finishRect, cancelRect = keypressRect, finishRect
-	}
-	panel.Width = frame.Size.Width
-	state.timeRect = timeRect
-	state.primaryRect = primaryRect
-	state.restartRect = restartRect
-	state.pointerRect = pointerRect
-	state.keypressRect = keypressRect
-	state.finishRect = finishRect
-	state.cancelRect = cancelRect
-	white := Color{R: 255, G: 255, B: 255, A: 255}
-	displayList.FillRoundedRect(panel, 18*scale, Color{R: 30, G: 26, B: 24, A: 248})
-	displayList.DrawText(formatRecordingDuration(duration), Rect{X: timeRect.X, Y: timeRect.Y + 10*scale, Width: timeRect.Width, Height: 20 * scale}, TextStyle{Size: 14 * scale, Weight: FontWeightSemibold}, white)
-	primaryIcon := "control.record"
-	primaryColor := Color{R: 255, G: 75, B: 75, A: 255}
-	if recordingStatus == recordingStateRecording {
-		primaryIcon = "control.pause"
-		primaryColor = white
-	} else if recordingStatus == recordingStatePaused {
-		primaryIcon = "control.play-circle"
-		primaryColor = white
-	} else if recordingStatus == recordingStateSave {
-		primaryIcon = "control.play-circle"
-		primaryColor = white
-		if previewPlaying {
-			primaryIcon = "control.pause"
-		}
-	}
-	drawRecordingToolbarIcon(displayList, primaryIcon, primaryRect, primaryColor, scale)
-	drawRecordingToolbarIcon(displayList, "control.refresh", restartRect, white, scale)
-	state.formatRect = Rect{}
-	if recordingStatus == recordingStateSave {
-		state.formatRect = pointerRect
-		drawRecordingFormatTrigger(displayList, state.window, state.formatRect, exportFormat, finishing, formatOpen || hoverTooltipRect == state.formatRect, scale)
-	} else {
-		state.drawToggle(displayList, pointerRect, "screenshot.cursor", showPointer, true, scale)
-		state.drawToggle(displayList, keypressRect, "control.keyboard", showKeypress, keyboardAvailable, scale)
-	}
-	finishIcon := "control.stop"
-	if recordingStatus == recordingStateSave {
-		finishIcon = "control.download"
-	}
-	finishColor := Color{R: 255, G: 107, B: 107, A: 255}
-	if finishing {
-		finishColor.A = 100
-	}
-	drawRecordingToolbarIcon(displayList, finishIcon, finishRect, finishColor, scale)
-	drawRecordingToolbarIcon(displayList, "control.close", cancelRect, Color{R: 255, G: 107, B: 107, A: 255}, scale)
-	if recordingStatus != recordingStateReady {
-		drawScreenshotEditorToolTooltip(displayList, state.window, frame.Size, hoverTooltipRect, Rect{}, hoverTooltip, scale)
-	}
-}
-
-// recordingCompactToolbarButtons splits the edge-aligned surface into pause and stop targets.
-func recordingCompactToolbarButtons(size Size) (pause, stop Rect) {
-	if size.Width > size.Height {
-		width := size.Width / 2
-		return Rect{Width: width, Height: size.Height}, Rect{X: width, Width: width, Height: size.Height}
-	}
-	height := size.Height / 2
-	return Rect{Width: size.Width, Height: height}, Rect{Y: height, Width: size.Width, Height: height}
-}
-
-func (state *recordingToolbarState) drawToggle(displayList *DisplayList, rect Rect, icon string, enabled, available bool, scale float32) {
-	if scale <= 0 {
-		scale = 1
-	}
-	color := Color{R: 255, G: 255, B: 255, A: 255}
-	if !available {
-		color.A = 80
-	} else if enabled {
-		displayList.FillRoundedRect(rect, 10*scale, Color{R: 255, G: 255, B: 255, A: 40})
-	}
-	drawRecordingToolbarIcon(displayList, icon, rect, color, scale)
-}
-
-// drawRecordingToolbarIcon balances visible glyphs despite different padding in the shared SVGs.
-func drawRecordingToolbarIcon(displayList *DisplayList, icon string, rect Rect, color Color, scale float32) {
-	// Target roughly 18 logical units of artwork; the solid stop stays slightly smaller for equal visual weight.
-	size := float32(24)
-	switch icon {
-	case "control.pause":
-		icon = "action.pause"
-		size = 26
-	case "control.stop":
-		size = 32
-	case "control.close":
-		size = 28
-	case "control.refresh", "control.play-circle", "control.keyboard":
-		size = 22
-	case "screenshot.cursor":
-		size = 20
-	}
-	drawScreenshotEditorToolbarIconSized(displayList, icon, rect, color, scale, size)
-}
-
-func formatRecordingDuration(duration time.Duration) string {
-	seconds := int(duration / time.Second)
-	return fmt.Sprintf("%02d:%02d", seconds/60, seconds%60)
-}
-
 // toolbarPointer applies state-aware controls and locks capture options after preparation begins.
 func (state *recordingToolbarState) toolbarPointer(event PointerEvent) {
-	if event.Kind == PointerMove || event.Kind == PointerLeave {
-		state.mu.Lock()
-		if state.collapsed {
-			state.mu.Unlock()
-			return
-		}
-		current := recordingStateReady
-		if state.session != nil {
-			current = state.session.currentState()
-		}
-		if event.Kind == PointerLeave {
-			state.hoverTooltip = ""
-			state.hoverTooltipRect = Rect{}
-		} else {
-			state.hoverTooltipRect, state.hoverTooltip = state.tooltipAt(event.Position, current)
-		}
-		window := state.window
-		border := state.border
-		state.mu.Unlock()
-		if window != nil {
-			_ = window.Invalidate()
-		}
-		if border != nil {
-			_ = border.Invalidate()
-		}
+	if state.handleToolbarGrip(event) {
+		return
+	}
+	if event.Kind == PointerMove || event.Kind == PointerEnter || event.Kind == PointerLeave {
+		state.updateToolbarHint(event)
 		return
 	}
 	if event.Kind != PointerDown || event.Button != PointerButtonPrimary {
@@ -1553,103 +1273,7 @@ func (state *recordingToolbarState) toolbarPointer(event PointerEvent) {
 	if menuOpen && formatHit {
 		return
 	}
-	state.mu.Lock()
-	if state.finishing || state.cancelled || state.runtimeDialog != nil {
-		state.mu.Unlock()
-		return
-	}
-	session := state.session
-	if state.collapsed {
-		bounds := state.collapsedBounds
-		state.mu.Unlock()
-		pause, stop := recordingCompactToolbarButtons(Size{Width: bounds.Width, Height: bounds.Height})
-		if screenshotEditorRectContains(stop, event.Position) {
-			state.finish()
-		} else if screenshotEditorRectContains(pause, event.Position) && session != nil && session.Pause() == nil {
-			state.setToolbarCollapsed(false)
-		}
-		return
-	}
-	current := recordingStateReady
-	if session != nil {
-		current = session.currentState()
-	}
-	locked := current != recordingStateReady
-	switch {
-	case formatHit && current == recordingStateSave:
-		state.mu.Unlock()
-		state.openFormatMenu()
-		return
-	case screenshotEditorRectContains(state.pointerRect, event.Position) && !locked:
-		state.showPointer = !state.showPointer
-	case screenshotEditorRectContains(state.keypressRect, event.Position) && !locked:
-		if state.keyboardUnavailable == "" {
-			state.showKeypress = !state.showKeypress
-			if !state.showKeypress {
-				state.resetRecordingKeyChord()
-			}
-		}
-	case screenshotEditorRectContains(state.primaryRect, event.Position):
-		state.mu.Unlock()
-		state.primaryAction(current)
-		return
-	case screenshotEditorRectContains(state.restartRect, event.Position) && session != nil:
-		state.mu.Unlock()
-		state.restart()
-		return
-	case screenshotEditorRectContains(state.finishRect, event.Position) && session != nil:
-		state.mu.Unlock()
-		state.finish()
-		return
-	case screenshotEditorRectContains(state.cancelRect, event.Position):
-		state.mu.Unlock()
-		state.cancel()
-		return
-	}
-	window := state.window
-	state.mu.Unlock()
-	if window != nil {
-		_ = window.Invalidate()
-	}
-}
-
-// tooltipAt resolves the localized hint for the visible control under the pointer.
-func (state *recordingToolbarState) tooltipAt(point Point, current recordingState) (Rect, string) {
-	switch {
-	case current == recordingStateSave && screenshotEditorRectContains(state.formatRect, point):
-		return state.formatRect, state.options.RecordingTooltips.Format
-	case screenshotEditorRectContains(state.primaryRect, point):
-		switch current {
-		case recordingStateRecording:
-			return state.primaryRect, state.options.RecordingTooltips.Pause
-		case recordingStatePaused:
-			return state.primaryRect, state.options.RecordingTooltips.Resume
-		case recordingStateSave:
-			if state.previewPlaying {
-				return state.primaryRect, state.options.RecordingTooltips.Pause
-			}
-			return state.primaryRect, state.options.RecordingTooltips.Play
-		default:
-			return state.primaryRect, state.options.RecordingTooltips.Start
-		}
-	case screenshotEditorRectContains(state.restartRect, point):
-		return state.restartRect, state.options.RecordingTooltips.Restart
-	case screenshotEditorRectContains(state.pointerRect, point):
-		return state.pointerRect, state.options.RecordingTooltips.ShowPointer
-	case screenshotEditorRectContains(state.keypressRect, point):
-		if state.keyboardUnavailable != "" {
-			return state.keypressRect, state.keyboardUnavailable
-		}
-		return state.keypressRect, state.options.RecordingTooltips.ShowKeypress
-	case screenshotEditorRectContains(state.finishRect, point):
-		if current == recordingStateSave {
-			return state.finishRect, state.options.RecordingTooltips.Save
-		}
-		return state.finishRect, state.options.RecordingTooltips.Finish
-	case screenshotEditorRectContains(state.cancelRect, point):
-		return state.cancelRect, state.options.RecordingTooltips.Cancel
-	}
-	return Rect{}, ""
+	state.activateToolbarButton("", event.Position)
 }
 
 // primaryAction dispatches start, pause, and resume through the recording state machine.
@@ -1660,16 +1284,31 @@ func (state *recordingToolbarState) primaryAction(current recordingState) {
 	case recordingStateRecording:
 		state.mu.Lock()
 		session := state.session
+		restore := state.toolbarDrag.preferred.Width > 0
 		state.mu.Unlock()
-		_ = session.Pause()
+		if session.Pause() == nil {
+			if restore {
+				_ = state.positionToolbar(false)
+			} else {
+				state.setToolbarCollapsed(false)
+			}
+		}
 	case recordingStatePaused:
+		moved, err := state.prepareDraggedToolbar()
+		if err != nil {
+			state.setFinishError(err)
+			return
+		}
 		state.mu.Lock()
 		session := state.session
 		collapse := state.collapseWhileActive
-		fps := state.fps
+		fps := max(1, state.fps)
 		state.mu.Unlock()
 		if collapse {
 			state.setToolbarCollapsed(true)
+		}
+		if collapse || moved {
+			// Let the compositor present the relocated toolbar before sampling the desktop.
 			go func() {
 				time.Sleep(time.Second / time.Duration(fps))
 				_ = session.Resume()
@@ -1717,6 +1356,10 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 		captureInto = captureFn
 		releaseCapture = releaseFn
 	}
+	var keycapCache *recordingKeycapCache
+	if showKeypress {
+		keycapCache = &recordingKeycapCache{}
+	}
 	return newRecordingSession(recordingSessionConfig{
 		FPS: fps, ShowPointer: showPointer, ShowKeypress: showKeypress, PixelBounds: image.Rect(0, 0, pixelSelection.Dx(), pixelSelection.Dy()),
 		Capture: captureFrame, CaptureInto: captureInto,
@@ -1738,10 +1381,9 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 			// macOS window coordinates are points, while exported frames contain Retina pixels.
 			pixelScaleX := float32(state.editor.image.Width) / state.frameSize.Width
 			pixelScaleY := float32(state.editor.image.Height) / state.frameSize.Height
-			uiScale *= pixelScaleY
 			state.mu.Lock()
-			state.pruneRecordingKeycaps(time.Now())
-			keycaps := append([]recordingKeycap(nil), state.keycaps...)
+			now := time.Now()
+			keycaps := state.recordingKeycapsAt(now)
 			state.mu.Unlock()
 			var pointer *Point
 			if showPointer && state.platform.cursorPosition != nil {
@@ -1750,7 +1392,7 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 					pointer = &Point{X: pointer.X * pixelScaleX, Y: pointer.Y * pixelScaleY}
 				}
 			}
-			if overlayErr := applyRecordingOverlays(frame, pixelSelection, pointer, keycaps, showPointer, showKeypress, time.Now(), uiScale); overlayErr != nil {
+			if overlayErr := applyRecordingOverlays(frame, pixelSelection, pointer, keycaps, showPointer, keycapCache, now, uiScale, pixelScaleY); overlayErr != nil {
 				return nil, overlayErr
 			}
 			return frame, nil
@@ -1772,6 +1414,7 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 		},
 		OnChanged: func() {
 			_ = Call(func() {
+				state.hideToolbarHint()
 				state.syncRecordingSurfaces()
 				if state.window != nil {
 					_ = state.window.Invalidate()
@@ -1791,6 +1434,10 @@ func (state *recordingToolbarState) newSession() (*recordingSession, error) {
 func (state *recordingToolbarState) start() {
 	if _, err := recordingFFmpegPath(); err != nil {
 		state.openRuntimeDialog()
+		return
+	}
+	if _, err := state.prepareDraggedToolbar(); err != nil {
+		state.setFinishError(err)
 		return
 	}
 	session, err := state.newSession()
@@ -1826,8 +1473,7 @@ func (state *recordingToolbarState) setToolbarCollapsed(collapsed bool) {
 		return
 	}
 	state.collapsed = collapsed
-	state.hoverTooltip = ""
-	state.hoverTooltipRect = Rect{}
+	state.toolbarDrag.active = false
 	bounds := state.expandedBounds
 	if collapsed {
 		bounds = state.collapsedBounds
@@ -1839,6 +1485,7 @@ func (state *recordingToolbarState) setToolbarCollapsed(collapsed bool) {
 }
 
 func (state *recordingToolbarState) setToolbarBounds(bounds Rect) error {
+	state.hideToolbarHint()
 	if err := setScreenshotScrollingWindowBounds(state.window, state.platform, bounds, state.frameSize); err != nil {
 		return err
 	}
@@ -1872,14 +1519,14 @@ func (state *recordingToolbarState) resetRecording(restart bool) {
 				return
 			}
 			state.session = nil
-			state.keycaps = nil
+			state.keycaps, state.departingKeycaps = nil, nil
 			state.resetRecordingKeyChord()
 			state.lastError = ""
 			state.previewPoster = nil
 			state.previewFrame = nil
 			state.finishing = false
 			state.mu.Unlock()
-			_ = state.positionToolbar()
+			_ = state.positionToolbar(false)
 			if restart {
 				state.start()
 			} else {
@@ -1896,6 +1543,7 @@ func (state *recordingToolbarState) resetRecording(restart bool) {
 
 // finish stops an in-progress take, or opens Save As only after the user asks to download.
 func (state *recordingToolbarState) finish() {
+	state.hideToolbarHint()
 	state.mu.Lock()
 	if state.finishing || state.cancelled {
 		state.mu.Unlock()
@@ -2136,6 +1784,7 @@ func (state *recordingToolbarState) stopPreview() {
 	cancel := state.previewStop
 	state.previewStop = nil
 	state.previewPlaying = false
+	state.previewStarted = time.Time{}
 	state.previewFrame = state.previewPoster
 	overlay := state.overlay
 	window := state.window
@@ -2172,7 +1821,12 @@ func (state *recordingToolbarState) startPreview() {
 	state.mu.Lock()
 	state.previewStop = cancel
 	state.previewPlaying = true
+	state.previewStarted = time.Time{}
+	window := state.window
 	state.mu.Unlock()
+	if window != nil {
+		_ = window.Invalidate()
+	}
 	go func() {
 		err := pumpRecordingPreview(ctx, path, width, height, func(frame *image.RGBA) error {
 			preview, imageErr := NewImage(frame)
@@ -2180,9 +1834,12 @@ func (state *recordingToolbarState) startPreview() {
 				return imageErr
 			}
 			state.mu.Lock()
-			if !state.previewPlaying {
+			if !state.previewPlaying || ctx.Err() != nil {
 				state.mu.Unlock()
 				return context.Canceled
+			}
+			if state.previewStarted.IsZero() {
+				state.previewStarted = time.Now()
 			}
 			state.previewFrame = preview
 			overlay := state.overlay
@@ -2193,7 +1850,13 @@ func (state *recordingToolbarState) startPreview() {
 			return nil
 		})
 		state.mu.Lock()
+		// A cancelled decoder may finish after a new preview has started.
+		if ctx.Err() != nil {
+			state.mu.Unlock()
+			return
+		}
 		state.previewPlaying = false
+		state.previewStarted = time.Time{}
 		state.previewStop = nil
 		state.previewFrame = state.previewPoster
 		if err != nil && !errors.Is(err, context.Canceled) {
@@ -2374,5 +2037,5 @@ func (state *recordingToolbarState) showToolbarAfterSelectionEdit() {
 	if state.window == nil {
 		return
 	}
-	_ = state.positionToolbar()
+	_ = state.positionToolbar(false)
 }
