@@ -7,7 +7,8 @@ import (
 )
 
 type SearchQuery struct {
-	Raw string
+	expression *searchExpression
+	Raw        string
 	// DisablePinyin lets callers mirror the global Wox pinyin setting while
 	// preserving the historical default for internal tests and callers that do
 	// not provide setting context.

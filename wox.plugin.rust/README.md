@@ -182,3 +182,12 @@ The compiled `.wasm` binary will be at `target/wasm32-wasip1/release/<crate_name
 ## Links
 
 - [Wox Repository](https://github.com/Wox-launcher/Wox)
+
+## Query keyword highlighting
+
+Set `DefaultQueryHint` in `plugin.json` to share a hint across explicit triggers,
+including user-defined aliases. Use `TriggerQueryHints` for individual overrides.
+A trigger or command can use `QueryHint.Highlights` without argument slots.
+For example, `{"Highlights":[{"Pattern":"(?:^| )((?:in|ext):)","Group":1,"Kind":"keyword"}]}`
+colors the operator and colon in the search suffix. Wox selects the blue for
+the current theme. See [matching rules and limits](../wox.core/ui/launcher/QUERY_HINT.md#keyword-highlighting).

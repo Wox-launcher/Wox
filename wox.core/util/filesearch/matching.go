@@ -27,6 +27,9 @@ func normalizeQuery(raw string) string {
 }
 
 func normalizeSearchQuery(query SearchQuery) SearchQuery {
+	if query.expression != nil {
+		return query
+	}
 	query.Raw = normalizeQuery(query.Raw)
 	query.wildcard = buildWildcardQuery(parseQuotedSearchQuery(query.Raw).unquoted)
 	query.plan = buildQueryPlan(query)

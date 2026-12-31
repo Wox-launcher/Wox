@@ -196,6 +196,12 @@ method through their runtime hosts; it is not part of the Go plugin API.
 Lifecycle, watchdog and presentation tests use fake hosts and UI capabilities;
 no real plugin process or native window is needed for these regressions.
 
+## Query hints
+
+Use `DefaultQueryHint` in plugin metadata for guidance shared across explicit
+triggers, including names configured by the user. Use `TriggerQueryHints` for
+per-trigger exceptions. See [trigger defaults and highlighting](../ui/launcher/QUERY_HINT.md#trigger-defaults).
+
 ## Query scheduling
 
 `query_scheduler.go` owns session/plugin debounce timers, per-query executions,

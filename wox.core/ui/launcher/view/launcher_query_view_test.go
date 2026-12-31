@@ -993,3 +993,41 @@ func TestLauncherQuerySummary(t *testing.T) {
 		}
 	}
 }
+
+// Horizontal scrolling and selection must preserve the original glyph positions.
+func TestLauncherQueryHighlightSelection(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		p := LauncherQueryProps{}
+		p.Theme.Controls.Dark = dark
+		p.Theme.QueryText = woxui.Color{G: 100, A: 255}
+		p.Theme.SelectionText = woxui.Color{R: 200, A: 255}
+		p.Theme.SelectionBackground = woxui.Color{B: 220, A: 255}
+		plain := p
+		p.Highlights = []LauncherQueryHighlight{{Left: 20, Right: 50, Kind: common.QueryHighlightKeyword}}
+		if plain.Equal(p) {
+			t.Fatal("highlight change must invalidate query")
+		}
+		blue := woxui.Color{G: 93, B: 196, A: 255}
+		if dark {
+			blue = woxui.Color{R: 106, G: 178, B: 255, A: 255}
+		}
+		line := LauncherQueryLine{Text: "f ext:txt", PrefixWidth: 30, SelectedWidth: 10}
+		bounds := woxui.Rect{X: -10, Width: 100, Height: 24}
+		var want, got woxui.DisplayList
+		want.FillRoundedRect(woxui.Rect{X: 20, Width: 10, Height: 24}, 3, p.Theme.SelectionBackground)
+		for _, part := range []struct {
+			x, width float32
+			color    woxui.Color
+		}{
+			{0, 10, p.Theme.QueryText}, {10, 10, blue}, {20, 10, p.Theme.SelectionText}, {30, 10, blue}, {40, 50, p.Theme.QueryText},
+		} {
+			want.PushClipRect(woxui.Rect{X: part.x, Width: part.width, Height: 24})
+			want.DrawText(line.Text, bounds, p.Style, part.color)
+			want.PopClipRect()
+		}
+		paintHighlightedQueryLine(&got, p, 0, line, woxui.Rect{Width: 90, Height: 24}, bounds, true)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("incorrect selection or highlight geometry, dark=%v", dark)
+		}
+	}
+}

@@ -55,6 +55,7 @@ func (l *pluginLifecycle) registerTriggerKeyword(ctx context.Context, instance *
 		}
 	}
 	option = cloneRegisterTriggerKeywordOption(option)
+	option.QueryHint = option.QueryHint.PrepareHighlights()
 	instance.runtimeTriggerKeywordsMu.Lock()
 	changed := !slices.Contains(instance.runtimeTriggerKeywords, keyword)
 	if changed {

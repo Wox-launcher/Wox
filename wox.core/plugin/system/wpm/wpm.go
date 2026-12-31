@@ -85,7 +85,7 @@ func (w *WPMPlugin) GetMetadata() plugin.Metadata {
 			"pm",
 			"*",
 		},
-		TriggerQueryHints: map[string]*common.QueryHint{"wpm": commandHint, "store": commandHint, "pm": commandHint},
+		DefaultQueryHint: commandHint,
 		Features: []plugin.MetadataFeature{
 			{
 				Name: plugin.MetadataFeatureIgnoreAutoScore,

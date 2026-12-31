@@ -198,6 +198,14 @@ func (c *FileSearchPlugin) GetMetadata() plugin.Metadata {
 			"*",
 			"f",
 		},
+		DefaultQueryHint: &common.QueryHint{
+			Highlights: []common.QueryHighlight{{
+				// Consume quoted text (including unfinished input) without capturing it.
+				Pattern: `(?i)"[^"]*"?|(?:^|[[:space:]])((?:in|parent|ext|size|dm|file|folder|!?(?:regex|re)):)`,
+				Group:   1,
+				Kind:    common.QueryHighlightKeyword,
+			}},
+		},
 		SupportedOS: []string{
 			"Windows",
 			"Macos",
@@ -1060,18 +1068,42 @@ func (c *FileSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin
 		return c.queryRecentFiles(ctx, query, queryStartedAt)
 	}
 
+	if query.TriggerKeyword != "" && (query.Search == "?" || strings.HasPrefix(query.Search, "? ")) {
+		return c.syntaxHelp(query)
+	}
 	if c.engine == nil {
 		return plugin.QueryResponse{}
 	}
 
 	searchStartedAt := util.GetSystemTimestamp()
 	selectedType := selectedFileSearchType(query)
-	results, err := c.searchFileQuery(ctx, query, selectedType)
+	request := filesearch.SearchQuery{Raw: query.Search}
+	if selectedType != fileSearchTypeRefinementContent {
+		request.DisablePinyin = !setting.GetSettingManager().GetWoxSetting(ctx).UsePinYin.Get()
+	}
+	if query.TriggerKeyword != "" {
+		kind := filesearch.AnyEntry
+		switch selectedType {
+		case fileSearchTypeRefinementFile:
+			kind = filesearch.FilesOnly
+		case fileSearchTypeRefinementFolder:
+			kind = filesearch.FoldersOnly
+		}
+		parsed, err := filesearch.ParseSearchQuery(query.Search, request.DisablePinyin, kind)
+		if err != nil {
+			return c.searchNotice(ctx, query, "i18n:plugin_file_syntax_invalid")
+		}
+		request = parsed
+	}
+	results, err := c.searchFileQuery(ctx, query, request, selectedType)
 	// A superseded search can finish after the next keystroke has started a query.
 	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 		return plugin.QueryResponse{}
 	}
 	diagnostics.searchElapsedMs = util.GetSystemTimestamp() - searchStartedAt
+	if errors.Is(err, filesearch.ErrScopeNotIndexed) {
+		return c.searchNotice(ctx, query, "i18n:plugin_file_scope_missing")
+	}
 	if err != nil {
 		c.logQueryDiagnostics(ctx, query.Id, diagnostics, 0, util.GetSystemTimestamp()-queryStartedAt)
 		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("file search failed: %T", err))
@@ -1086,6 +1118,12 @@ func (c *FileSearchPlugin) Query(ctx context.Context, query plugin.Query) plugin
 	queryResults := c.materializeFileSearchResults(ctx, query, results, false, &diagnostics)
 	c.logQueryDiagnostics(ctx, query.Id, diagnostics, len(queryResults), util.GetSystemTimestamp()-queryStartedAt)
 
+	if query.TriggerKeyword != "" {
+		actions := c.searchQueryActions(query, request)
+		for i := range queryResults {
+			queryResults[i].Actions = append(queryResults[i].Actions, actions...)
+		}
+	}
 	response := plugin.NewQueryResponse(queryResults)
 	response.Refinements = c.buildFileSearchRefinements(ctx)
 	return response
@@ -1325,25 +1363,27 @@ func fileSearchResultGroup(query plugin.Query) (string, int64) {
 }
 
 // searchFileQuery recalls name and content candidates for the selected type filter.
-func (c *FileSearchPlugin) searchFileQuery(ctx context.Context, query plugin.Query, selectedType string) ([]filesearch.SearchResult, error) {
-	queryText := query.Search
+func (c *FileSearchPlugin) searchFileQuery(ctx context.Context, query plugin.Query, request filesearch.SearchQuery, selectedType string) ([]filesearch.SearchResult, error) {
 	candidateLimit := c.fileSearchCandidateLimit(ctx, query, selectedType)
 	if selectedType == fileSearchTypeRefinementContent {
 		// Query the content index directly so name-matching files that also hit
 		// content stay visible, instead of only the extras appended after names.
-		return c.queryContentSearchResults(ctx, queryText, candidateLimit), nil
+		return c.queryContentSearchResults(ctx, request, candidateLimit), nil
 	}
 
-	results, err := c.search(ctx, queryText, candidateLimit)
+	if request.HasFilters() {
+		candidateLimit = fileSearchResultLimit
+	}
+	results, err := c.engine.Search(ctx, request, candidateLimit)
 	if err != nil {
 		return nil, err
 	}
-	if selectedType != fileSearchTypeRefinementFolder {
+	if !request.HasFilters() && selectedType != fileSearchTypeRefinementFolder {
 		contentLimit := c.fileSearchResultLimitFor(ctx, query, selectedType)
 		if query.IsGlobalQuery() {
 			contentLimit++
 		}
-		results = c.appendContentSearchResults(ctx, queryText, results, contentLimit)
+		results = c.appendContentSearchResults(ctx, request.Raw, results, contentLimit)
 	}
 	return results, nil
 }
@@ -1392,12 +1432,12 @@ func (c *FileSearchPlugin) getConfiguredGlobalResultLimit(ctx context.Context) i
 }
 
 // queryContentSearchResults converts current content-index hits into result rows.
-func (c *FileSearchPlugin) queryContentSearchResults(ctx context.Context, queryText string, limit int) []filesearch.SearchResult {
+func (c *FileSearchPlugin) queryContentSearchResults(ctx context.Context, request filesearch.SearchQuery, limit int) []filesearch.SearchResult {
 	if !c.isContentSearchEnabled(ctx) || c.engine == nil {
 		return nil
 	}
 
-	contentHits, err := c.engine.SearchContent(ctx, queryText, limit)
+	contentHits, err := c.engine.SearchContentQuery(ctx, request, limit)
 	if err != nil {
 		c.api.Log(ctx, plugin.LogLevelWarning, fmt.Sprintf("content search failed: %T", err))
 		return nil
@@ -1416,7 +1456,7 @@ func (c *FileSearchPlugin) queryContentSearchResults(ctx context.Context, queryT
 
 // appendContentSearchResults adds existing content hits to the common result envelope before refinements run.
 func (c *FileSearchPlugin) appendContentSearchResults(ctx context.Context, queryText string, nameResults []filesearch.SearchResult, limit int) []filesearch.SearchResult {
-	contentResults := c.queryContentSearchResults(ctx, queryText, limit)
+	contentResults := c.queryContentSearchResults(ctx, filesearch.SearchQuery{Raw: queryText}, limit)
 	if len(contentResults) == 0 {
 		return nameResults
 	}

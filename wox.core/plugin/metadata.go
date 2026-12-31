@@ -95,7 +95,9 @@ type Metadata struct {
 	TriggerKeywords     []string                     //User can add/update/delete trigger keywords
 	TriggerIcons        map[string]string            `json:",omitempty"`
 	TriggerDescriptions map[string]common.I18nString `json:",omitempty"`
-	TriggerQueryHints   map[string]*common.QueryHint `json:",omitempty"`
+	// DefaultQueryHint applies to explicit triggers, including user-defined aliases.
+	DefaultQueryHint  *common.QueryHint            `json:",omitempty"`
+	TriggerQueryHints map[string]*common.QueryHint `json:",omitempty"`
 	// TriggerDebounceMs overrides plugin-wide debounce for exact input trigger keywords.
 	// Missing entries inherit the plugin default; zero executes immediately.
 	TriggerDebounceMs  map[string]int `json:",omitempty"`

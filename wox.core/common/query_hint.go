@@ -15,7 +15,8 @@ const (
 // It describes supplied query text; it never supplies or overrides that text.
 // Command templates contain only suffix elements; instances include the command text.
 type QueryHint struct {
-	Elements []QueryElement
+	Elements   []QueryElement
+	Highlights []QueryHighlight `json:",omitempty"`
 	// CommandSuggestions identifies core-owned command guidance; it is not part of plugin JSON.
 	CommandSuggestions bool `json:"-"`
 }
@@ -44,7 +45,7 @@ func (s *QueryHint) Clone() *QueryHint {
 	if s == nil {
 		return nil
 	}
-	clone := &QueryHint{Elements: append([]QueryElement(nil), s.Elements...), CommandSuggestions: s.CommandSuggestions}
+	clone := &QueryHint{Highlights: append([]QueryHighlight(nil), s.Highlights...), Elements: append([]QueryElement(nil), s.Elements...), CommandSuggestions: s.CommandSuggestions}
 	for i := range clone.Elements {
 		clone.Elements[i].Suggestions = append([]string(nil), s.Elements[i].Suggestions...)
 	}
@@ -80,8 +81,8 @@ func (s *QueryHint) Validate() error {
 	if s == nil {
 		return nil
 	}
-	if len(s.Elements) == 0 {
-		return fmt.Errorf("query hint must contain elements")
+	if len(s.Elements) == 0 && len(s.Highlights) == 0 {
+		return fmt.Errorf("query hint must contain elements or highlights")
 	}
 	seen := make(map[string]bool, len(s.Elements))
 	for _, e := range s.Elements {
@@ -113,7 +114,7 @@ func (s *QueryHint) Validate() error {
 
 // NormalizeForQuery discards invalid or stale decoration without blocking the query.
 func (s *QueryHint) NormalizeForQuery(queryType, text string) *QueryHint {
-	if s == nil || queryType != "input" || s.Validate() != nil || s.PlainText() != text {
+	if s == nil || queryType != "input" || s.Validate() != nil || len(s.Elements) > 0 && s.PlainText() != text {
 		return nil
 	}
 	return s

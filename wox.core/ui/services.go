@@ -355,6 +355,11 @@ func uiServiceContext(ctx context.Context, sessionID string) context.Context {
 	return util.WithSessionContext(ctx, sessionID)
 }
 
+// ResolveQueryHighlights reads only local, precompiled plugin declarations.
+func (*CoreServices) ResolveQueryHighlights(text string) []common.QueryHighlightSpan {
+	return plugin.GetPluginManager().ResolveQueryHighlights(text)
+}
+
 // ResolveQueryHint matches a declaration without invoking a plugin query.
 func (s *CoreServices) ResolveQueryHint(ctx context.Context, text string) *common.QueryHint {
 	return plugin.GetPluginManager().ResolveQueryHint(ctx, text)

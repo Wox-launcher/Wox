@@ -147,6 +147,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn keyword_highlights_work_without_argument_slots() {
+        let hint: QueryHint =
+            serde_json::from_str(r#"{"Highlights":[{"Pattern":"in:","Kind":"keyword"}]}"#).unwrap();
+        assert!(hint.elements.is_empty());
+        assert_eq!(hint.highlights[0].group, 0);
+        let encoded = serde_json::to_value(hint).unwrap();
+        assert_eq!(encoded["Highlights"][0]["Kind"], "keyword");
+        let plain = serde_json::to_value(QueryHint::default()).unwrap();
+        assert!(plain.get("Highlights").is_none());
+    }
+
+    #[test]
     fn failed_toast_transport_drops_the_registered_callback() {
         // The native test import returns a null host response before it can deliver a release.
         let owner = std::sync::Arc::new(());

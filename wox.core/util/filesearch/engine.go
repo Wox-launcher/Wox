@@ -960,6 +960,11 @@ func (e *Engine) IndexTopRootsSummary() string {
 // filesearch scanner — the content tables are independent and SQLite handles
 // concurrent reads via WAL.
 func (e *Engine) SearchContent(ctx context.Context, query string, limit int) ([]ContentSearchResult, error) {
+	return e.SearchContentQuery(ctx, SearchQuery{Raw: query}, limit)
+}
+
+// SearchContentQuery keeps structured filters out of the FTS match expression.
+func (e *Engine) SearchContentQuery(ctx context.Context, query SearchQuery, limit int) ([]ContentSearchResult, error) {
 	if e == nil {
 		return nil, nil
 	}
@@ -977,7 +982,7 @@ func (e *Engine) SearchContent(ctx context.Context, query string, limit int) ([]
 		return nil, nil
 	}
 
-	return contentDB.SearchContent(ctx, query, limit)
+	return contentDB.searchContentQuery(ctx, query, limit)
 }
 
 // ContentStats returns statistics about the content index.

@@ -1478,7 +1478,13 @@ func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
 	a.querySession.queryContextKnown = false
 	a.querySession.editor.SetText(query.QueryText, false)
 	if query.QueryHint != nil {
-		a.querySession.installQueryHint(query.QueryHint)
+		if len(query.QueryHint.Elements) == 0 {
+			// Paint-only declarations must not create editor slots or replace typed text.
+			a.querySession.queryHintEditorState.paintHint = query.QueryHint.PrepareHighlights()
+			a.querySession.query.QueryHint = nil
+		} else {
+			a.querySession.installQueryHint(query.QueryHint.PrepareHighlights())
+		}
 	} else if !hasExplicitHint && query.QueryType == "input" {
 		// Indicator and other ChangeQuery replacements resolve the same guidance as typing.
 		a.querySession.query.QueryText = a.querySession.updateQueryHintText(query.QueryText)

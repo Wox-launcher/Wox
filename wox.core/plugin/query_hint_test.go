@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"wox/common"
+	"wox/database"
+	"wox/setting"
 )
 
 // TestTriggerQueryHints covers static templates, runtime updates, conflicts and isolated in-flight hints.
@@ -116,4 +118,86 @@ func TestQueryHintDoesNotCarryRoutingIdentity(t *testing.T) {
 	if owner != tracker || query.Command != "issues" || !query.Scope.IsEmpty() {
 		t.Fatal("explicit trigger did not retain ordinary routing")
 	}
+}
+
+// Paint rules should follow triggers and command aliases without activating the slot editor.
+func TestQueryHighlightRouting(t *testing.T) {
+	rule := func(pattern string) *common.QueryHint {
+		return &common.QueryHint{Highlights: []common.QueryHighlight{{Pattern: pattern, Kind: common.QueryHighlightKeyword}}}
+	}
+	instance := &Instance{Metadata: Metadata{TriggerKeywords: []string{"find"}, TriggerQueryHints: map[string]*common.QueryHint{"find": rule("find|ext:")}}}
+	manager := &Manager{}
+	manager.lifecycle.appendPluginInstance(instance)
+	if hint, _ := MatchQueryHint("find ", []*Instance{instance}); hint != nil {
+		t.Fatal("installed a paint-only hint as an editable template")
+	}
+	check := func(input, want string) {
+		t.Helper()
+		spans := manager.ResolveQueryHighlights(input)
+		if want == "" && len(spans) == 0 {
+			return
+		}
+		if len(spans) != 1 || input[spans[0].Start:spans[0].End] != want {
+			t.Fatalf("%q: %+v want %q", input, spans, want)
+		}
+	}
+	check("find ext:pdf", "ext:")
+	check("ext:pdf", "")
+	instance.setRuntimeQueryCommands([]MetadataCommand{{Command: "filter", Aliases: []string{"by"}, QueryHint: rule("by|size:")}})
+	check("find by ext: size:", "size:")
+	if !manager.registerTriggerKeyword(instance, RegisterTriggerKeywordOption{Keyword: "find", QueryHint: rule("dm:")}) {
+		t.Fatal("runtime trigger rejected")
+	}
+	check("find ext: dm:", "dm:")
+	manager.lifecycle.appendPluginInstance(&Instance{Metadata: Metadata{TriggerKeywords: []string{"find"}}})
+	check("find dm:", "")
+}
+
+// Renaming a trigger should preserve both parameter guidance and paint rules.
+func TestDefaultQueryHint(t *testing.T) {
+	var meta Metadata
+	if err := json.Unmarshal([]byte(`{
+    "TriggerKeywords":["*", "f"],
+    "DefaultQueryHint":{"Elements":[{"Id":"term","Kind":"argument"}],"Highlights":[{"Pattern":"in:","Kind":"keyword"}]},
+    "TriggerQueryHints":{"other":{"Elements":[{"Id":"custom","Kind":"argument"}],"Highlights":[{"Pattern":"by:","Kind":"keyword"}]}}
+ }`), &meta); err != nil {
+		t.Fatal(err)
+	}
+	db := openProcessPolicyTestDB(t, "hints.db", &database.PluginSetting{})
+	instance := &Instance{Metadata: meta, Setting: setting.NewPluginSetting(setting.NewPluginSettingStore(db, "hint-test"), nil)}
+	manager := &Manager{}
+	manager.lifecycle.appendPluginInstance(instance)
+	check := func(keyword, id, token string) {
+		t.Helper()
+		prefix := keyword + " "
+		hint, owner := MatchQueryHint(prefix, []*Instance{instance})
+		text := prefix + "in: by:"
+		spans := manager.ResolveQueryHighlights(text)
+		if id == "" {
+			if hint != nil || len(spans) != 0 {
+				t.Fatalf("%q unexpectedly received guidance", keyword)
+			}
+			return
+		}
+		if owner != instance || hint == nil || len(hint.Elements) != 2 || hint.Elements[0].Text != prefix || hint.Elements[1].Id != id {
+			t.Fatalf("%q hint: %+v", keyword, hint)
+		}
+		if len(spans) != 1 || text[spans[0].Start:spans[0].End] != token {
+			t.Fatalf("%q highlights: %+v", keyword, spans)
+		}
+	}
+	check("f", "term", "in:")
+	if err := instance.Setting.TriggerKeywords.SetLocal([]string{"*", "fs", "查找", "other"}); err != nil {
+		t.Fatal(err)
+	}
+	check("f", "", "")
+	check("fs", "term", "in:")
+	check("查找", "term", "in:")
+	check("other", "custom", "by:")
+	check("unrelated", "", "")
+	check("*", "", "")
+	if ok, _ := manager.lifecycle.registerTriggerKeyword(t.Context(), instance, RegisterTriggerKeywordOption{Keyword: "extra"}, false); !ok {
+		t.Fatal("registration failed")
+	}
+	check("extra", "term", "in:")
 }

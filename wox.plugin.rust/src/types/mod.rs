@@ -363,16 +363,38 @@ impl QueryHintElement {
     }
 }
 
+/// Wox chooses one theme-aware color for each semantic kind.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QueryHighlightKind {
+    Keyword,
+}
+
+/// Paint a capture group of a Go regexp, or the entire match for group zero.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct QueryHighlight {
+    pub pattern: String,
+    #[serde(default)]
+    pub group: usize,
+    pub kind: QueryHighlightKind,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
 pub struct QueryHint {
     #[serde(deserialize_with = "deserialize_null_default")]
     pub elements: Vec<QueryHintElement>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub highlights: Vec<QueryHighlight>,
 }
 
 impl QueryHint {
     pub fn new(elements: Vec<QueryHintElement>) -> Self {
-        Self { elements }
+        Self {
+            elements,
+            ..Default::default()
+        }
     }
 }
 

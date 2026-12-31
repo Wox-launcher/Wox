@@ -15,6 +15,33 @@ f .pdf
 
 The first run may show indexing status while Wox scans configured roots. Results become faster and more complete after the initial index is ready. An empty `f` query lists recent files from the OS.
 
+## Search within a folder
+
+To open a folder search with a shortcut, go to **Settings → Hotkeys → Query Hotkey** and save `f in:"~/Documents"` or `f in:"D:\Projects"`. Use the quotes even for paths without spaces so you can type immediately after the closing quote. You can also assign a shortcut to the query text from a result's action panel.
+
+- `f in:"~/Documents" invoice` searches names in the folder and its subfolders. Omit the name to list indexed entries. Add `file:` for files only.
+- `f parent:"~/Documents" invoice` searches direct children only. The result action panel can toggle subfolders.
+- A single folder applies to the entire query, including all OR branches. Use an absolute path or `~/`. Only indexed entries are available. A folder outside the index never falls back to a global search.
+- Results show up to 100 name matches. Keep typing to narrow all eligible entries, including those outside the first 100.
+
+## Search syntax
+
+Type `f ?` for examples, or `f ? ext` to narrow the list. Press Enter to insert one. These operators apply to explicit File searches. Quote a literal such as `"ext:pdf"` to search for the text.
+
+| Example | Meaning |
+| --- | --- |
+| `f report ext:pdf,docx !draft` | PDF or Word documents with “report” in the name, excluding “draft” |
+| `f file: ext:go !vendor/` | Go files outside folders named vendor |
+| `f folder: source` | Folders only |
+| `f size:1mb..10mb dm:today` | Files from 1 to 10 MiB modified today |
+| `f dm:>=2025-01-01 size:>500kb` | Files modified on or after the given local date and larger than 500 KiB |
+| `f report?.pdf` | A single character after report. Use `*` for any number |
+| `f ^report .pdf$` | Names starting with report and ending with .pdf |
+| `f regex:^IMG_[0-9]+` | Case-insensitive Go regular expression on the name. Quote patterns containing spaces |
+| `f report ext:pdf \| notes ext:txt` | Either branch may match. Surround the vertical bar with spaces |
+
+Sizes use binary units (B, KB, MB, GB, TB). Dates accept `today`, `yesterday` and `YYYY-MM-DD`. Unknown size or modification time does not satisfy a filter on that field. For filtered content search, select **Content** and include text to find, for example `f in:"~/Documents" ext:txt invoice`. Name searches with filters do not append content hits.
+
 ## What Gets Indexed
 
 Open **Settings -> Plugins -> File** to manage roots. The regular filename index uses those roots and skips common system/generated directories that are not useful for launcher search. On Windows, an active Fast Index service searches indexed NTFS volumes instead of limiting filename search to these roots.

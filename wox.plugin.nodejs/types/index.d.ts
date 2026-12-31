@@ -514,7 +514,16 @@ export interface QueryEnv {
  * User edits take priority over retaining hints. Command templates contain suffix elements only.
  */
 export interface QueryHint {
-  Elements: QueryElement[]
+  Elements?: QueryElement[]
+  /** Paint-only rules on the search suffix, in priority order. */
+  Highlights?: QueryHighlight[]
+}
+
+/** Go regular expression. Group defaults to 0 (whole match). Wox owns the color. */
+export interface QueryHighlight {
+  Pattern: string
+  Group?: number
+  Kind: "keyword"
 }
 
 /** Text uses Text; arguments and atomic blocks use Value. IDs are unique per query.
@@ -526,7 +535,7 @@ export type QueryElement =
   | { Id: string; Kind: "block"; Value: string }
 
 export interface Query {
-  QueryHint?: QueryHint
+  QueryHint?: QueryHint & { Elements: QueryElement[] }
 
   /**
    * Unique query identifier.

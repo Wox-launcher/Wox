@@ -772,3 +772,17 @@ func TestWPMOfflineModeGatesStoreCommandsAndGlobalSearch(t *testing.T) {
 	require.Empty(t, uninstallResp.Results)
 	require.Equal(t, &plugin.QueryEmptyState{Title: "i18n:plugin_wpm_no_uninstallable_plugins"}, uninstallResp.EmptyState)
 }
+
+// All WPM aliases should retain the curated operation list after a rename.
+func TestWPMDefaultQueryHint(t *testing.T) {
+	meta := (&WPMPlugin{}).GetMetadata()
+	meta.TriggerKeywords = append(meta.TriggerKeywords, "packages")
+	instance := &plugin.Instance{Metadata: meta}
+	for _, key := range []string{"wpm", "pm", "store", "packages"} {
+		hint, _ := plugin.MatchQueryHint(key+" ", []*plugin.Instance{instance})
+		require.NotNil(t, hint)
+		require.Len(t, hint.Elements, 2)
+		require.Equal(t, key+" ", hint.Elements[0].Text)
+		require.Equal(t, []string{"create", "install", "uninstall", "update"}, hint.Elements[1].Suggestions)
+	}
+}

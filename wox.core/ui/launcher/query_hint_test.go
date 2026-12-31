@@ -518,3 +518,27 @@ func TestInstallBlockHintLeavesCaretAfterBlock(t *testing.T) {
 		t.Fatal("typing must append after the block instead of replacing it")
 	}
 }
+
+type highlightTestServices struct{ contract.Services }
+
+func (highlightTestServices) ResolveQueryHighlights(text string) []common.QueryHighlightSpan {
+	return []common.QueryHighlightSpan{{Start: 2, End: 5, Kind: common.QueryHighlightKeyword}}
+}
+
+// A syntax color never claims the Tab key or feeds ghost text into matching.
+func TestQueryHighlightAlongsideCompletion(t *testing.T) {
+	a := bindTestApp(&App{querySession: queryController{query: newInputQuery("f in:x")}, services: highlightTestServices{}})
+	snapshot := viewSnapshot{queryFocused: true, editing: woxui.TextEditingState{Text: "f in:x", Selection: woxui.TextSelection{Anchor: 6, Focus: 6}}, completionHint: &queryCompletionHint{InputPrefix: "f in:x", CompletionText: "f in:x ext:go", Suffix: " ext:go"}}
+	props := a.queryViewProps(snapshot, 400, 40, 34)
+	if len(props.Highlights) != 1 || !props.TabHint.Visible || props.CompletionSuffix != " ext:go" {
+		t.Fatalf("highlights=%v suffix=%q", props.Highlights, props.CompletionSuffix)
+	}
+	snapshot.editing.Composition = "中"
+	if p := a.queryViewProps(snapshot, 400, 40, 34); len(p.Highlights) != 0 {
+		t.Fatal("stale composition ranges")
+	}
+	marks := measureQueryHighlights([]launcherview.LauncherQueryLine{{Text: "中文"}, {Text: "字 in:"}}, []common.QueryHighlightSpan{{Start: len("中文\n字 "), End: len("中文\n字 in:")}}, func(s string) float32 { return float32(len([]rune(s))) * 12.5 })
+	if len(marks) != 1 || marks[0].Line != 1 || marks[0].Left != 25 || marks[0].Right != 62.5 {
+		t.Fatal(marks)
+	}
+}

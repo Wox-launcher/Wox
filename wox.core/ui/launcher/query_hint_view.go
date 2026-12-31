@@ -257,3 +257,55 @@ func queryTextOffsetPoint(props launcherview.LauncherQueryProps, offset int, mea
 	}
 	return x, line
 }
+
+type queryHighlightResolver interface {
+	ResolveQueryHighlights(string) []common.QueryHighlightSpan
+}
+
+// Match only on document changes. Selection, caret blinking and result updates
+// reuse the spans; their pixel positions are measured with the current font.
+func (a *queryController) queryHighlights(text string, hint *common.QueryHint) []common.QueryHighlightSpan {
+	s := &a.queryHintEditorState
+	if text == s.highlightText {
+		return s.highlights
+	}
+	s.highlightText = text
+	s.highlights = nil
+	if s.paintHint != nil {
+		s.highlights = s.paintHint.HighlightSpans(text, 0)
+	} else if hint != nil && len(hint.Highlights) > 0 {
+		offset := 0
+		if len(hint.Elements) > 0 && hint.Elements[0].Kind == common.QueryElementText {
+			offset = len(hint.Elements[0].Text)
+		}
+		s.highlights = hint.HighlightSpans(text, offset)
+	} else if resolver, ok := a.services.(queryHighlightResolver); ok && strings.Contains(text, " ") {
+		s.highlights = resolver.ResolveQueryHighlights(text)
+	}
+	return s.highlights
+}
+
+// Convert UTF-8 offsets to logical advances in the original, unscrolled line.
+// A multiline match can contribute one paint interval per visible line.
+func measureQueryHighlights(lines []launcherview.LauncherQueryLine, spans []common.QueryHighlightSpan, measure func(string) float32) []launcherview.LauncherQueryHighlight {
+	if len(spans) == 0 {
+		return nil
+	}
+	var result []launcherview.LauncherQueryHighlight
+	start := 0
+	for index, line := range lines {
+		end := start + len(line.Text)
+		for _, span := range spans {
+			if span.Start >= end {
+				break
+			}
+			left, right := max(start, span.Start), min(end, span.End)
+			if left >= right {
+				continue
+			}
+			result = append(result, launcherview.LauncherQueryHighlight{Line: index, Left: measure(line.Text[:left-start]), Right: measure(line.Text[:right-start]), Kind: span.Kind})
+		}
+		start = end + 1
+	}
+	return result
+}

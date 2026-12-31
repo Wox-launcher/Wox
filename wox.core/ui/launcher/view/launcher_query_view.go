@@ -2,8 +2,10 @@ package view
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"time"
+	"wox/common"
 
 	woxcomponent "wox/ui/launcher/component"
 	woxui "wox/ui/runtime"
@@ -21,7 +23,13 @@ const launcherQueryScrollbarWidth = float32(14)
 const launcherQueryCaretWidth = float32(2)
 const launcherQueryCaretShake = float32(3)
 
-// LauncherQueryProps contains the prepared text and callbacks for the launcher query editor.
+// LauncherQueryHighlight is a paint range in logical line coordinates.
+type LauncherQueryHighlight struct {
+	Line        int
+	Left, Right float32
+	Kind        common.QueryHighlightKind
+}
+
 // LauncherQueryMark is a measured semantic range under ordinary query text.
 type LauncherQueryMark struct {
 	Line     int
@@ -70,6 +78,7 @@ type LauncherQueryProps struct {
 	CaretShake          float32
 	CaretShaking        bool
 	Marks               []LauncherQueryMark
+	Highlights          []LauncherQueryHighlight
 	Label               string
 	Width               float32
 	Height              float32
@@ -117,6 +126,9 @@ type LauncherQueryProps struct {
 
 // Equal compares every prepared rendering dependency for the launcher query editor.
 func (p LauncherQueryProps) Equal(other LauncherQueryProps) bool {
+	if !slices.Equal(p.Highlights, other.Highlights) {
+		return false
+	}
 	if p.TabFeedback != other.TabFeedback || p.CaretShake != other.CaretShake || p.CaretShaking != other.CaretShaking {
 		return false
 	}
@@ -645,6 +657,10 @@ func launcherQueryPainter(props LauncherQueryProps) woxwidget.Widget {
 		for index, line := range lines {
 			lineY := textTop + float32(index)*lineHeight
 			lineBounds := woxui.Rect{X: bounds.X - offset, Y: lineY, Width: bounds.Width + offset, Height: lineHeight}
+			if len(props.Highlights) > 0 && props.State.Composition == "" {
+				paintHighlightedQueryLine(displayList, props, index, line, bounds, lineBounds, focused)
+				continue
+			}
 			if focused && props.State.Composition == "" && line.SelectedWidth > 0 {
 				selection := lineBounds
 				selection.X += line.PrefixWidth
@@ -758,4 +774,57 @@ func launcherQueryScrollSurface(props LauncherQueryProps, editor woxwidget.Widge
 			}},
 		},
 	}
+}
+
+// Keep one shaped run per editor fragment. Clipping the original run avoids
+// changing glyph advances, hit testing or caret positions at color boundaries.
+func paintHighlightedQueryLine(list *woxui.DisplayList, p LauncherQueryProps, index int, line LauncherQueryLine, viewport, bounds woxui.Rect, focused bool) {
+	keyword := woxui.Color{R: 0, G: 93, B: 196, A: 255}
+	if p.Theme.Controls.Dark {
+		keyword = woxui.Color{R: 106, G: 178, B: 255, A: 255}
+	}
+	draw := func(text string, box woxui.Rect, origin float32) {
+		left, right := max(viewport.X, box.X), min(viewport.X+viewport.Width, box.X+box.Width)
+		paint := func(stop float32, color woxui.Color) {
+			stop = min(stop, right)
+			if stop <= left {
+				return
+			}
+			list.PushClipRect(woxui.Rect{X: left, Y: box.Y, Width: stop - left, Height: box.Height})
+			list.DrawText(text, box, p.Style, color)
+			list.PopClipRect()
+			left = stop
+		}
+		selectionStart, selectionEnd := right, right
+		if focused && line.SelectedWidth > 0 {
+			selectionStart = origin + line.PrefixWidth
+			selectionEnd = selectionStart + line.SelectedWidth
+			list.FillRoundedRect(woxui.Rect{X: selectionStart, Y: box.Y, Width: line.SelectedWidth, Height: box.Height}, 3, p.Theme.SelectionBackground)
+		}
+		// Selection foreground takes precedence over every syntax color.
+		segment := func(stop float32, color woxui.Color) {
+			paint(min(stop, selectionStart), color)
+			paint(min(stop, selectionEnd), p.Theme.SelectionText)
+			paint(stop, color)
+		}
+		for _, mark := range p.Highlights {
+			if mark.Line != index || mark.Kind != common.QueryHighlightKeyword {
+				continue
+			}
+			segment(origin+mark.Left, p.Theme.QueryText)
+			segment(origin+mark.Right, keyword)
+		}
+		segment(right, p.Theme.QueryText)
+	}
+	if insertion := p.CompletionInsertion; insertion.Visible && insertion.Line == index {
+		prefix := bounds
+		prefix.Width = insertion.X
+		draw(insertion.Prefix, prefix, bounds.X)
+		rest := bounds
+		rest.X += insertion.X + insertion.Width
+		rest.Width = max(0, rest.Width-insertion.X-insertion.Width)
+		draw(insertion.Remainder, rest, bounds.X+insertion.Width)
+		return
+	}
+	draw(line.Text, bounds, bounds.X)
 }

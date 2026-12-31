@@ -310,7 +310,7 @@ from .models.query import (
     Selection,
     SelectionType,
 )
-from .models.query_hint import QueryElement, QueryHint
+from .models.query_hint import QueryElement, QueryHighlight, QueryHint
 from .models.drag_out import (
     DragOutEvent,
     DragOutListenOption,
@@ -577,6 +577,7 @@ __all__: List[str] = [
     "Context",
     "Query",
     "QueryElement",
+    "QueryHighlight",
     "QueryHint",
     "RegisterTriggerKeywordOption",
     "GetTriggerKeywordsOption",

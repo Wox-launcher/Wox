@@ -3,7 +3,7 @@
 import json
 import unittest
 
-from wox_plugin import ChangeQueryParam, Query, QueryElement, QueryHint, QueryType, WoxImage
+from wox_plugin import ChangeQueryParam, Query, QueryElement, QueryHighlight, QueryHint, QueryType, WoxImage
 from wox_plugin.models.query import MetadataCommand
 from wox_plugin import (
     GetTriggerKeywordsOption,
@@ -16,6 +16,13 @@ from wox_plugin import (
 
 
 class QueryHintTest(unittest.TestCase):
+    def test_paint_only_hint(self):
+        hint = QueryHint(highlights=[QueryHighlight(r"(^|\s)(in:)", group=2)])
+        payload = hint.to_dict()
+        self.assertEqual(payload["Highlights"][0]["Kind"], "keyword")
+        del payload["Elements"]
+        self.assertEqual(QueryHint.from_value(payload), hint)
+
     def test_suggestions_round_trip_and_isolation(self):
         hint = QueryHint([QueryElement("filter", "argument", value="cr", suggestions=["created", "assigned"])])
         payload = hint.to_dict()

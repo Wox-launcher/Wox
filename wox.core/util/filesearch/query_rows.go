@@ -29,7 +29,7 @@ func (h *columnRowHeap) Pop() any {
 }
 
 // selectColumnRows preserves path tie ordering before allocating result paths.
-func selectColumnRows(ctx context.Context, view column.View, hit columnNameHit, limit int) ([]uint32, error) {
+func selectColumnRows(ctx context.Context, view column.View, hit columnNameHit, limit int, expr *searchExpression) ([]uint32, error) {
 	h := columnRowHeap{view: view}
 	base := view.Base
 	// File edits and directory metadata updates do not disturb base path order.
@@ -45,6 +45,9 @@ func selectColumnRows(ctx context.Context, view column.View, hit columnNameHit, 
 			continue
 		}
 		if base.Flags[row]&column.Structural != 0 || (base.Flags[row]&column.Directory != 0) != hit.directory {
+			continue
+		}
+		if expr != nil && !expr.branches[0].accept(base.Record(row), "") {
 			continue
 		}
 		stable := ordered

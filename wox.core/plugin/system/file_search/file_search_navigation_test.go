@@ -63,3 +63,29 @@ func TestFileSearchShiftEnterBrowsesFilesAndFolders(t *testing.T) {
 		})
 	}
 }
+
+// TestFileSearchSyntaxNavigation exercises completion and scope switching
+// without assuming the default trigger or losing the active refinement.
+func TestFileSearchSyntaxNavigation(t *testing.T) {
+	api := &fileSearchNavigationAPI{}
+	search := &FileSearchPlugin{api: api}
+	q := plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "find", Search: "? par", Refinements: map[string]string{fileSearchTypeRefinementKey: fileSearchTypeRefinementFile}}
+	response := search.Query(t.Context(), q)
+	if len(response.Results) != 1 {
+		t.Fatalf("help results: %v", response.Results)
+	}
+	response.Results[0].Actions[0].Action(t.Context(), plugin.ActionContext{})
+	if api.query.QueryText != `find parent:"~/Downloads" ` {
+		t.Fatal(api.query)
+	}
+	q.Search = `parent:"~/Downloads"report`
+	request, err := filesearch.ParseSearchQuery(q.Search, false, filesearch.FilesOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actions := search.searchQueryActions(q, request)
+	actions[0].Action(t.Context(), plugin.ActionContext{})
+	if api.query.QueryText != `find in:"~/Downloads" report ` || api.query.QueryRefinements[fileSearchTypeRefinementKey] != fileSearchTypeRefinementFile {
+		t.Fatal(api.query)
+	}
+}

@@ -99,22 +99,8 @@ func searchColumnPaths(ctx context.Context, view column.View, query SearchQuery,
 		}
 		frame := &stack[len(stack)-1]
 		path = path[:frame.pathLen]
-		row := column.NoRow
-		var record column.Record
-		if len(frame.children) > 0 {
-			row = frame.children[0]
-			frame.children = frame.children[1:]
-			if _, changed := view.Delta[base.IDs[row]]; changed {
-				continue
-			}
-			record = base.Record(row)
-		} else if len(frame.changes) > 0 {
-			record = view.DeltaRecord(frame.changes[0])
-			frame.changes = frame.changes[1:]
-			if found, ok := base.Row(record.ID); ok {
-				row = found
-			}
-		} else {
+		record, row, ok := frame.next(view)
+		if !ok {
 			stack = stack[:len(stack)-1]
 			continue
 		}
@@ -149,11 +135,33 @@ func searchColumnPaths(ctx context.Context, view column.View, query SearchQuery,
 				addColumnPathResult(results, record, score, directoryPath)
 			}
 		}
-		var children []uint32
-		if row != column.NoRow {
-			children = base.Children(row)
-		}
-		stack = append(stack, columnPathFrame{children: children, changes: view.Query.Children[record.ID], pathLen: len(path)})
+		next := childFrame(view, record, row)
+		next.pathLen = len(path)
+		stack = append(stack, next)
 	}
 	return sortAndLimitResults(results.items, limit), ctx.Err()
+}
+
+// next merges live child edges with the snapshot. A changed row is visited
+// only through its current parent, even after a directory move.
+func (frame *columnPathFrame) next(view column.View) (column.Record, uint32, bool) {
+	base := view.Base
+	for len(frame.children) > 0 {
+		row := frame.children[0]
+		frame.children = frame.children[1:]
+		if _, changed := view.Delta[base.IDs[row]]; changed {
+			continue
+		}
+		return base.Record(row), row, true
+	}
+	if len(frame.changes) == 0 {
+		return column.Record{}, column.NoRow, false
+	}
+	record := view.DeltaRecord(frame.changes[0])
+	frame.changes = frame.changes[1:]
+	row, found := base.Row(record.ID)
+	if !found {
+		row = column.NoRow
+	}
+	return record, row, true
 }

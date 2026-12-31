@@ -85,7 +85,7 @@ func (d *directoryIndex) attachWithDeferredLog(root RootRecord, deferLogBytes in
 // search merges bounded per-shard results while suppressing overlapping-root paths.
 func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit int) ([]SearchResult, error) {
 	query = normalizeSearchQuery(query)
-	if query.plan == nil {
+	if query.plan == nil && query.expression == nil {
 		return nil, nil
 	}
 	var sharedMinimum atomic.Int64
@@ -151,7 +151,15 @@ func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit in
 	wait.Wait()
 	results := &columnResultHeap{limit: limit}
 	seen := make(map[string]bool)
+	scoped := query.expression != nil && query.expression.scope != ""
+	covered := false
 	for i, batch := range matches {
+		if errors.Is(errs[i], ErrScopeNotIndexed) {
+			continue
+		}
+		if errs[i] == nil {
+			covered = true
+		}
 		if errs[i] != nil && !errors.Is(errs[i], column.ErrNotReady) {
 			return nil, errs[i]
 		}
@@ -164,6 +172,9 @@ func (d *directoryIndex) search(ctx context.Context, query SearchQuery, limit in
 		}
 	}
 
+	if scoped && !covered {
+		return nil, ErrScopeNotIndexed
+	}
 	return sortAndLimitResults(results.items, limit), nil
 }
 

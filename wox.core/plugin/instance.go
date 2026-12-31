@@ -451,14 +451,23 @@ func (i *Instance) GetTriggerKeywordDisplay(ctx context.Context, keyword string)
 	return display
 }
 
-// triggerQueryHint returns an isolated runtime override or the static keyword template.
+// Runtime registrations replace exact metadata entries, including when the
+// registration clears a previous hint. Only explicit triggers inherit the default.
 func (i *Instance) triggerQueryHint(keyword string) *common.QueryHint {
-	i.runtimeTriggerKeywordsMu.RLock()
-	defer i.runtimeTriggerKeywordsMu.RUnlock()
-	if option, exists := i.runtimeTriggerOptions[keyword]; exists {
-		return option.QueryHint.Clone()
+	if keyword == "" || keyword == "*" {
+		return nil
 	}
-	return i.Metadata.TriggerQueryHints[keyword].Clone()
+	i.runtimeTriggerKeywordsMu.RLock()
+	option, registered := i.runtimeTriggerOptions[keyword]
+	i.runtimeTriggerKeywordsMu.RUnlock()
+	hint := i.Metadata.TriggerQueryHints[keyword]
+	if registered {
+		hint = option.QueryHint
+	}
+	if hint == nil {
+		hint = i.Metadata.DefaultQueryHint
+	}
+	return hint.Clone()
 }
 
 // queryDebounceOverride applies the most specific input policy: command, runtime trigger, metadata trigger.
@@ -491,7 +500,7 @@ func (i *Instance) setRuntimeQueryCommands(commands []MetadataCommand) {
 	snapshot := slices.Clone(commands)
 	for index := range snapshot {
 		snapshot[index].Aliases = slices.Clone(snapshot[index].Aliases)
-		snapshot[index].QueryHint = snapshot[index].QueryHint.Clone()
+		snapshot[index].QueryHint = snapshot[index].QueryHint.Clone().PrepareHighlights()
 		if snapshot[index].DebounceMs != nil {
 			interval := *snapshot[index].DebounceMs
 			snapshot[index].DebounceMs = &interval

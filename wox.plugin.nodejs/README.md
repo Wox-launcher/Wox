@@ -645,3 +645,12 @@ if (lease.Success) {
 ```
 
 Declare scheduled work, tools and result actions in the package manifest or single-file header. Core indexes their names while the plugin sleeps. [Manifest examples and handler signatures](../wox.core/plugin/README.md#external-plugin-declarations)
+
+## Query keyword highlighting
+
+Set `DefaultQueryHint` in `plugin.json` to share a hint across explicit triggers,
+including user-defined aliases. Use `TriggerQueryHints` for individual overrides.
+A trigger or command can use `QueryHint.Highlights` without argument slots.
+For example, `{"Highlights":[{"Pattern":"(?:^| )((?:in|ext):)","Group":1,"Kind":"keyword"}]}`
+colors the operator and colon in the search suffix. Wox selects the blue for
+the current theme. See [matching rules and limits](../wox.core/ui/launcher/QUERY_HINT.md#keyword-highlighting).

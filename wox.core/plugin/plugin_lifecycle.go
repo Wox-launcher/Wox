@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -143,6 +144,18 @@ func (l *pluginLifecycle) appendPluginInstance(instance *Instance) bool {
 					return false
 				}
 			}
+		}
+
+		// Do not mutate the manifest shared with plugin discovery or reloads.
+		meta := &instance.Metadata
+		meta.DefaultQueryHint = meta.DefaultQueryHint.PrepareHighlights()
+		meta.TriggerQueryHints = maps.Clone(meta.TriggerQueryHints)
+		for keyword, hint := range meta.TriggerQueryHints {
+			meta.TriggerQueryHints[keyword] = hint.PrepareHighlights()
+		}
+		meta.Commands = slices.Clone(meta.Commands)
+		for i := range meta.Commands {
+			meta.Commands[i].QueryHint = meta.Commands[i].QueryHint.PrepareHighlights()
 		}
 	}
 	l.instances = append(l.instances, instance)

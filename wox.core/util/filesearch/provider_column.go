@@ -31,6 +31,19 @@ func searchColumnView(ctx context.Context, view column.View, input SearchQuery, 
 
 func searchColumnViewWithFloor(ctx context.Context, view column.View, input SearchQuery, limit int, sharedMinimum *atomic.Int64) ([]SearchResult, error) {
 	query := input
+	if expr := input.expression; expr != nil && view.Base != nil {
+		if expr.scope != "" && !pathWithinScope(expr.scope, view.Base.Root) || expr.direct {
+			return searchExpressionView(ctx, view.PrepareQueryView(), expr, limit)
+		}
+		posted, ok := expr.postingQuery()
+		if !ok {
+			return searchExpressionView(ctx, view.PrepareQueryView(), expr, limit)
+		}
+		query = posted
+		// Different shards may use different strategies and wildcard scores
+		// may be negative. A floor belongs to a single posting query.
+		sharedMinimum = nil
+	}
 	if query.plan == nil {
 		query = normalizeSearchQuery(input)
 	}
@@ -93,7 +106,8 @@ func searchColumnViewWithFloor(ctx context.Context, view column.View, input Sear
 		addColumnPathResult(results, record, score, path)
 	}
 	root := base.Record(0)
-	if root.Flags&column.Structural == 0 && columnExtensionEligible(query, root) {
+	includeRoot := query.expression == nil || !sameScopeName(query.expression.scope, base.Root)
+	if includeRoot && root.Flags&column.Structural == 0 && columnExtensionEligible(query, root) {
 		if matched, score := scoreDocAgainstQuery(query, docRecord{Path: base.Root, IsDir: true}); matched {
 			root.Name = filepath.Base(base.Root)
 			add(root, score, base.Root, column.NoRow)
@@ -109,7 +123,7 @@ func searchColumnViewWithFloor(ctx context.Context, view column.View, input Sear
 	// All workers must partition the same list, even if another shard raises
 	// the shared score floor while these workers are starting.
 	var cached []column.ScoredName
-	if limit > 0 && len(view.FrequentMatches) > 0 && query.plan.patternASCII && query.wildcard == nil && len(query.plan.andTerms) == 0 && len(query.plan.exactPhrases) == 0 && query.plan.extension == "" && sharedMinimum.Load() >= columnPrefixScore(len(query.plan.raw)) {
+	if query.expression == nil && limit > 0 && len(view.FrequentMatches) > 0 && query.plan.patternASCII && query.wildcard == nil && len(query.plan.andTerms) == 0 && len(query.plan.exactPhrases) == 0 && query.plan.extension == "" && sharedMinimum.Load() >= columnPrefixScore(len(query.plan.raw)) {
 		cached = view.FrequentMatches[query.plan.rawLower]
 	}
 	workers := min(runtime.GOMAXPROCS(0), max(1, base.Names()/16384), 8)
@@ -139,7 +153,7 @@ func searchColumnViewWithFloor(ctx context.Context, view column.View, input Sear
 	// therefore contain the global best K base rows, without a recall cutoff.
 	sort.Slice(groups.items, func(i, j int) bool { return compareColumnNames(groups.items[i], groups.items[j]) < 0 })
 	for _, hit := range groups.items {
-		rows, err := selectColumnRows(ctx, view, hit, limit)
+		rows, err := selectColumnRows(ctx, view, hit, limit, query.expression)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +244,7 @@ func addColumnPathResult(results *columnResultHeap, record column.Record, score 
 // columnExtensionEligible makes an extension-only clause a filter, including in
 // AND queries; fuzzy matches in a basename must not admit a different extension.
 func columnExtensionEligible(query SearchQuery, record column.Record) bool {
-	if record.Flags&column.Structural != 0 {
+	if record.Flags&column.Structural != 0 || query.expression != nil && !query.expression.branches[0].accept(record, "") {
 		return false
 	}
 	for _, term := range query.plan.andTerms {
@@ -407,6 +421,10 @@ func scanColumnNames(ctx context.Context, view column.View, query SearchQuery, l
 				continue
 			}
 			if !columnExtensionEligible(query, record) {
+				// Metadata can differ across postings with exactly the same name.
+				if query.expression != nil {
+					continue
+				}
 				if directory {
 					dirCandidate = false
 				} else {

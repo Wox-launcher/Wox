@@ -32,6 +32,18 @@ class QueryElement:
 
 
 @dataclass
+class QueryHighlight:
+    """A paint-only Go regexp. Group zero selects the full match."""
+
+    pattern: str
+    group: int = 0
+    kind: Literal["keyword"] = "keyword"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"Pattern": self.pattern, "Group": self.group, "Kind": self.kind}
+
+
+@dataclass
 class QueryHint:
     """Semantic values and background guidance; user edits take priority over hints.
 
@@ -39,9 +51,13 @@ class QueryHint:
     """
 
     elements: list[QueryElement] = field(default_factory=list)
+    highlights: list[QueryHighlight] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"Elements": [element.to_dict() for element in self.elements]}
+        payload: dict[str, Any] = {"Elements": [element.to_dict() for element in self.elements]}
+        if self.highlights:
+            payload["Highlights"] = [rule.to_dict() for rule in self.highlights]
+        return payload
 
     @classmethod
     def from_value(cls, value: Any) -> Optional["QueryHint"]:
@@ -61,6 +77,10 @@ class QueryHint:
                     required=item.get("Required", False),
                     suggestions=list(item.get("Suggestions") or []),
                 )
-                for item in value["Elements"]
-            ]
+                for item in value.get("Elements") or []
+            ],
+            highlights=[
+                QueryHighlight(pattern=rule["Pattern"], group=rule.get("Group", 0), kind=rule["Kind"])
+                for rule in value.get("Highlights") or []
+            ],
         )

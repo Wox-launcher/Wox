@@ -868,10 +868,13 @@ func (a *App) queryViewProps(snapshot viewSnapshot, width, height, lineHeight fl
 		OnPaste: a.queryViewClipboardPaste,
 	}
 	if snapshot.hint != nil {
-		return a.withQueryHints(snapshot, props, measure)
-	}
-	if completionSuffix != "" {
+		props = a.withQueryHints(snapshot, props, measure)
+	} else if completionSuffix != "" {
 		a.applyCompletionTabHint(&props, snapshot.densityMetrics, measure)
+	}
+	if state.Composition == "" && a.querySession.query.QueryType == "input" {
+		spans := a.querySession.queryHighlights(state.Text, snapshot.hint)
+		props.Highlights = measureQueryHighlights(props.Lines, spans, measure)
 	}
 	return props
 }

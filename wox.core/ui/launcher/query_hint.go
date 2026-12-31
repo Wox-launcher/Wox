@@ -17,18 +17,22 @@ type queryHintResolver interface {
 
 // queryHintEditor tracks semantic ranges and query-box undo for one continuous text editor.
 type queryHintEditor struct {
-	active      int
-	prefix      string
-	candidate   *common.QueryHint
-	template    *common.QueryHint
-	suppressed  string
-	allSelected bool
-	undo        []queryHintSnapshot
-	redo        []queryHintSnapshot
+	paintHint     *common.QueryHint
+	highlightText string
+	highlights    []common.QueryHighlightSpan
+	active        int
+	prefix        string
+	candidate     *common.QueryHint
+	template      *common.QueryHint
+	suppressed    string
+	allSelected   bool
+	undo          []queryHintSnapshot
+	redo          []queryHintSnapshot
 }
 
 // queryHintSnapshot is one query-box undo entry: document, hint, caret, routing, and result selection.
 type queryHintSnapshot struct {
+	paintHint       *common.QueryHint
 	template        *common.QueryHint
 	hint            *common.QueryHint
 	text            string
@@ -77,6 +81,7 @@ func (a *queryController) captureQuerySnapshot() queryHintSnapshot {
 		resultSelection = &queryResultSelection{title: result.Title, subTitle: result.SubTitle, index: a.resultList.selected}
 	}
 	return queryHintSnapshot{
+		paintHint:       s.paintHint,
 		template:        s.template.Clone(),
 		hint:            a.query.QueryHint.Clone(),
 		text:            a.query.QueryText,
@@ -94,7 +99,7 @@ func (a *queryController) captureQuerySnapshot() queryHintSnapshot {
 
 // querySnapshotSameContent includes routing data because identical text can target different plugin state.
 func querySnapshotSameContent(left, right queryHintSnapshot) bool {
-	return left.text == right.text && left.active == right.active && left.prefix == right.prefix &&
+	return left.paintHint == right.paintHint && left.text == right.text && left.active == right.active && left.prefix == right.prefix &&
 		left.queryType == right.queryType && reflect.DeepEqual(left.hint, right.hint) &&
 		reflect.DeepEqual(left.scope, right.scope) && reflect.DeepEqual(left.selection, right.selection) &&
 		maps.Equal(left.refinements, right.refinements) && maps.Equal(left.contextData, right.contextData)
@@ -137,6 +142,8 @@ func (a *queryController) appendQueryUndo(snapshot queryHintSnapshot) {
 // applyQuerySnapshot restores one query-box undo or redo entry, including plugin scope.
 func (a *queryController) applyQuerySnapshot(snapshot queryHintSnapshot) {
 	s := &a.queryHintEditorState
+	s.paintHint = snapshot.paintHint
+	s.highlightText, s.highlights = "", nil
 	s.template = snapshot.template.Clone()
 	a.query.QueryHint = snapshot.hint.Clone()
 	a.query.QueryText = snapshot.text
@@ -159,6 +166,8 @@ func (a *queryController) applyQuerySnapshot(snapshot queryHintSnapshot) {
 
 // installQueryHint installs semantic content without splitting the native text editor.
 func (a *queryController) installQueryHint(hint *common.QueryHint) {
+	a.queryHintEditorState.paintHint = nil
+	a.queryHintEditorState.highlightText, a.queryHintEditorState.highlights = "", nil
 	a.queryHintEditorState.template = nil
 	a.query.QueryHint = hint.Clone()
 	a.query.QueryText = hint.PlainText()
@@ -202,6 +211,13 @@ func (a *queryController) installQueryHintTemplate(template *common.QueryHint) {
 // updateQueryHintText maps continuous edits back to semantic values, or offers a command template.
 func (a *queryController) updateQueryHintText(text string) string {
 	s := &a.queryHintEditorState
+	if s.paintHint != nil {
+		// An explicit ChangeQuery decoration belongs to its original query context.
+		prefix, _, hasPrefix := strings.Cut(a.query.QueryText, " ")
+		if text == "" || hasPrefix && !strings.HasPrefix(text, prefix+" ") {
+			s.paintHint = nil
+		}
+	}
 	if hint := a.query.QueryHint; hint != nil {
 		a.rememberQueryHint()
 		// A trigger's editable command suggestion must not swallow a more specific

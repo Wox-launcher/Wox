@@ -127,7 +127,8 @@ func exactColumnNameThreshold(ctx context.Context, view column.View, query Searc
 		// zero is not a valid pruning floor before any results are retained.
 		return -1 << 60
 	}
-	if limit <= 0 || len(plan.andTerms) != 0 || len(plan.exactPhrases) != 0 || plan.extension != "" {
+	// Global prefix counts include entries rejected by structured filters.
+	if query.expression != nil || limit <= 0 || len(plan.andTerms) != 0 || len(plan.exactPhrases) != 0 || plan.extension != "" {
 		return 0
 	}
 	if !plan.patternASCII || len(plan.raw) == 0 {
