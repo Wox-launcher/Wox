@@ -347,7 +347,6 @@ type screenshotEditorPlatform struct {
 	captureWindow              func(Rect) (*image.RGBA, error)
 	initialWindowSource        *image.RGBA
 	initialBackgroundSource    *image.RGBA
-	preloadedWallpaper         *screenshotWallpaperLoad
 	cursorPixel                *Point
 	capturedCursor             *screenshotEditorCapturedCursor
 	showWindow                 func(*ManagedWindow) error
@@ -385,8 +384,8 @@ func newScreenshotEditorOverlayState(options ScreenshotOptions, uiImage *Image, 
 		writeClipboardText:  options.PublishClipboardText,
 		capturedDisplays:    options.capturedDisplays,
 		document:            platform.document,
-		backgroundWallpaper: platform.preloadedWallpaper,
-		preloadBackground:   platform.preloadedWallpaper != nil,
+		backgroundWallpaper: options.preloadedWallpaper,
+		preloadBackground:   options.preloadedWallpaper != nil,
 		viewportScale:       1,
 		image:               uiImage,
 		captureWindow:       platform.captureWindow,

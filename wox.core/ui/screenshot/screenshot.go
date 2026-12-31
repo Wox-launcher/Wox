@@ -2,6 +2,7 @@ package screenshot
 
 import (
 	"errors"
+	"runtime"
 	runtimedebug "runtime/debug"
 	"sync/atomic"
 	"wox/common"
@@ -22,6 +23,7 @@ type ScreenshotOptions struct {
 	PublishClipboardText  func(string) error `json:"-"`
 	publishPNG            func([]byte) error
 	inHelper              bool
+	preloadedWallpaper    *screenshotWallpaperLoad
 	capturedDisplays      []screenshotDisplay
 	recordingDisplays     []screen.Display
 	SaveEditableScene     bool
@@ -183,6 +185,18 @@ func captureInProcess(options ScreenshotOptions) (ScreenshotResult, error) {
 					return ScreenshotResult{Cancelled: true}, nil
 				}
 			}
+		}
+		// Overlap decoding with desktop capture and selection. The selector can
+		// exit before an editor takes ownership of the wallpaper.
+		if wallpaper := preloadCaptureWallpaper(options, loadScreenshotWallpaper); wallpaper != nil {
+			options.preloadedWallpaper = wallpaper
+			defer func() {
+				wallpaper.close()
+				if runtime.GOOS == "darwin" {
+					// Let a cancelled HEIC converter clean up while AppKit is still running.
+					<-wallpaper.done
+				}
+			}()
 		}
 		// Freeze monitor geometry for both selection fallback and editable scenes before the capture overlays appear.
 		displays, listErr := screen.ListDisplays()

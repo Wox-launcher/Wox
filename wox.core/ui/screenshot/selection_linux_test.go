@@ -3,6 +3,7 @@
 package screenshot
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"testing"
@@ -27,9 +28,20 @@ func newLinuxSelectionTestSession(t *testing.T) *linuxScreenshotSelectionSession
 	t.Setenv("XDG_SESSION_TYPE", "wayland")
 	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
 	t.Setenv("HYPRLAND_INSTANCE_SIGNATURE", "")
-	session, err := newLinuxScreenshotSelectionSession(ScreenshotOptions{}, linuxSelectionTestOutputs(), nil)
+	outputs := linuxSelectionTestOutputs()
+	options := ScreenshotOptions{inHelper: true}
+	options.preloadedWallpaper = preloadCaptureWallpaper(options, func(context.Context) (image.Image, error) {
+		return outputs[0].source, nil
+	})
+	t.Cleanup(options.preloadedWallpaper.close)
+	session, err := newLinuxScreenshotSelectionSession(options, outputs, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, surface := range session.surfaces {
+		if surface.state.preloadBackground || surface.state.backgroundWallpaper != nil {
+			t.Fatal("an output selector took ownership of the editor's wallpaper")
+		}
 	}
 	return session
 }

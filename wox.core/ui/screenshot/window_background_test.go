@@ -392,18 +392,40 @@ func TestScreenshotWindowBackgroundPreload(t *testing.T) {
 	}
 }
 
+// Only interactive helpers should pay the cost of decoding a wallpaper before Space.
+func TestCaptureWallpaperPreloadPolicy(t *testing.T) {
+	for _, options := range []ScreenshotOptions{
+		{},
+		{inHelper: true, AutoConfirm: true},
+		{inHelper: true, HideAnnotationToolbar: true},
+	} {
+		load := preloadCaptureWallpaper(options, func(context.Context) (image.Image, error) {
+			return nil, errors.New("unexpected wallpaper read")
+		})
+		if load != nil {
+			load.close()
+			t.Fatal("unexpected speculative wallpaper load")
+		}
+	}
+}
+
 // TestPreparedWallpaperToggle exercises the editor frame that starts work before Space and after a resize.
 func TestPreparedWallpaperToggle(t *testing.T) {
 	frame := Size{Width: 250, Height: 180}
 	selection := Rect{X: 50, Y: 40, Width: 70, Height: 55}
 	source := image.NewRGBA(image.Rect(0, 0, 500, 360))
-	wallpaper := preloadScreenshotWallpaper(func(context.Context) (image.Image, error) { return source, nil })
+	options := ScreenshotOptions{inHelper: true}
+	wallpaper := preloadCaptureWallpaper(options, func(context.Context) (image.Image, error) { return source, nil })
+	if wallpaper == nil {
+		t.Fatal("interactive capture did not start loading the wallpaper")
+	}
+	options.preloadedWallpaper = wallpaper
 	preview, err := newScreenshotEditorImage(source)
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := newScreenshotEditorOverlayState(ScreenshotOptions{}, preview, screenshotEditorPlatform{
-		frameSize: frame, initialSelection: &selection, preloadedWallpaper: wallpaper,
+	state := newScreenshotEditorOverlayState(options, preview, screenshotEditorPlatform{
+		frameSize: frame, initialSelection: &selection,
 	})
 	state.originalSource = source
 	t.Cleanup(state.releaseWindowBackground)
@@ -461,11 +483,12 @@ func TestFailedWallpaperPreloadRetriesOnSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := newScreenshotEditorOverlayState(ScreenshotOptions{}, preview, screenshotEditorPlatform{
-		frameSize: frame, initialSelection: &selection,
+	state := newScreenshotEditorOverlayState(ScreenshotOptions{
 		preloadedWallpaper: preloadScreenshotWallpaper(func(context.Context) (image.Image, error) {
 			return nil, errors.New("wallpaper unavailable")
 		}),
+	}, preview, screenshotEditorPlatform{
+		frameSize: frame, initialSelection: &selection,
 	})
 	state.originalSource = source
 	t.Cleanup(state.releaseWindowBackground)

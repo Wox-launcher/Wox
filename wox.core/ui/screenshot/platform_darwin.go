@@ -32,16 +32,6 @@ import (
 )
 
 func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, error) {
-	var wallpaper *screenshotWallpaperLoad
-	if options.inHelper && !options.AutoConfirm && !options.HideAnnotationToolbar {
-		// Decode while the user selects a window or region. The selector can also exit before opening the editor.
-		wallpaper = preloadScreenshotWallpaper(loadScreenshotWallpaper)
-		defer func() {
-			wallpaper.close()
-			// AppKit is still running here. Let a cancelled HEIC converter clean up before the helper exits.
-			<-wallpaper.done
-		}()
-	}
 	// Give WindowServer one frame to remove the launcher before the native selector caches display pixels.
 	time.Sleep(80 * time.Millisecond)
 	var cursorX, cursorY C.float
@@ -142,7 +132,6 @@ func captureScreenshotPlatform(options ScreenshotOptions) (ScreenshotResult, err
 		frameSize:           Size{Width: bounds.Width, Height: bounds.Height},
 		initialSelection:    &selection,
 		initialWindowSource: windowSource,
-		preloadedWallpaper:  wallpaper,
 		showWindow: func(managed *ManagedWindow) error {
 			// Paint and order the editor on screen before removing the native selector panels,
 			// then claim keyboard focus only after the selector closes so macOS does not bounce
