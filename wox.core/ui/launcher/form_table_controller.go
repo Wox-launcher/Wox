@@ -231,8 +231,9 @@ func (c *formTableController) updateFormTableTextInput(enabled bool) {
 	c.updateLauncherText(enabled)
 }
 
-// discardSettingsEditor drops a Settings-hosted editor when the Settings window closes.
+// Flush inline settings even when the window closes before the field loses focus.
 func (c *formTableController) discardSettingsEditor() {
+	c.settingsEditor.commitIfAutomatic()
 	c.settingsEditor = nil
 }
 

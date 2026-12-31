@@ -99,6 +99,10 @@ func (c *generalSettingsController) openOrActivateSetting() {
 		c.openShowDisplayPicker()
 		return
 	}
+	if item.key == defaultAppsKey {
+		c.openDefaultApps()
+		return
+	}
 	if item.key == "HomepageWidgets" {
 		if host := c.settings.host; host != nil {
 			host.RequestFocus("widget-enable")

@@ -21,6 +21,8 @@ type FormAppCandidate struct {
 
 // FormAppPickerProps contains the immutable application catalog and dialog actions.
 type FormAppPickerProps struct {
+	BrowseLabel       string
+	OnBrowse          func()
 	OverlayWidth      float32
 	OverlayHeight     float32
 	Window            *woxui.Window
@@ -153,10 +155,20 @@ func buildFormAppPickerDialog(context woxwidget.StateContext, props FormAppPicke
 	}}})
 
 	confirm := func() { state.confirm(props) }
-	content = append(content, settingsDialogActions(innerWidth, props.Theme,
+	actionsWidth := innerWidth
+	var browse woxwidget.Widget
+	if props.OnBrowse != nil {
+		browse = woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: "form-table-app-browse", Label: props.BrowseLabel, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnBrowse, Theme: props.Theme})
+		actionsWidth -= woxwidget.MeasureStateless(props.Window, browse, innerWidth).Width
+	}
+	actions := settingsDialogActions(actionsWidth, props.Theme,
 		settingsDialogAction{ID: "form-table-app-cancel", Label: props.CancelLabel, OnTap: props.OnCancel},
 		settingsDialogAction{ID: "form-table-app-confirm", Label: props.ConfirmLabel, OnTap: confirm},
-	))
+	)
+	if browse != nil {
+		actions = woxwidget.Flex{Axis: woxwidget.Horizontal, Children: []woxwidget.Widget{woxwidget.Container{Height: SettingsDialogActionsHeight, Padding: woxwidget.Insets{Top: SettingsDialogActionsHeight - settingsDialogActionHeight}, Child: browse}, actions}}
+	}
+	content = append(content, actions)
 	border := formAppPickerAlpha(props.Theme.Border, 230)
 	return woxcomponent.WoxDialog(woxcomponent.DialogProps{
 		ID: "form-table-app-dialog", Label: props.Title, Width: panelWidth, Height: panelHeight,

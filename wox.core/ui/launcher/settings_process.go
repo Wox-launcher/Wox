@@ -5,9 +5,12 @@ import (
 	"fmt"
 
 	"wox/cloudsync"
+	"wox/common"
 	"wox/internal/rpc"
 	"wox/internal/selfexec"
 	"wox/util"
+	"wox/util/notifier"
+	"wox/util/shell"
 )
 
 const SettingsHelperTask selfexec.Task = "settings"
@@ -30,6 +33,12 @@ func (a *App) bindSettingsParent(p *rpc.Peer) {
 
 // bindSettingsChild handles routes specific to Settings.
 func (a *App) bindSettingsChild(p *rpc.Peer) {
+	// Some Settings actions reveal paths locally instead of going through Core.
+	shell.SetFileManagerProvider(func() shell.FileManager { return a.generalSettings.Data().FileManager }, func(error) {
+		_ = a.runOnUI("file manager fallback", func() {
+			notifier.ShowToast(notifier.Toast{Status: common.ToastStatusWarning, Message: a.language.translate("i18n:ui_file_manager_fallback")})
+		})
+	})
 	rpc.Bind(p, "shortcut", func(_ context.Context, id string) (any, error) {
 		a.requestSettingsFromShortcut(id)
 		return nil, nil

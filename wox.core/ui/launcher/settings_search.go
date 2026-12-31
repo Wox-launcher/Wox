@@ -65,6 +65,7 @@ var builtInSettingSearchAliases = map[string][]string{
 	"AISkills":                  {"skill", "repo", "path"},
 	"DeveloperAPIEnabled":       {"developer", "dev", "http", "api", "token"},
 	"DeveloperAPIPort":          {"api", "port"},
+	defaultAppsKey:              {"file manager", "default apps", "文件管理器"},
 	"HttpProxyEnabled":          {"proxy"},
 	"HttpProxyUrl":              {"proxy url"},
 	"EnableAnonymousUsageStats": {"telemetry", "analytics"},

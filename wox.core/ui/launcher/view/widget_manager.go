@@ -197,10 +197,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 	t := p.Theme
 	w := SettingsPageContentWidth(p.Width)
 	gap := t.Scaled(component.SettingsContentGap)
-	headerChildren := []widget.Widget{
-		widgetManagerIconButton(t, "widget-settings-back", p.Back, icons.ControlArrowLeft, false, p.OnBack),
-		widget.Expanded{Child: widget.TextBlock{Value: p.Title, MaxLines: 1, HardEllipsis: true, Color: t.Text, Style: ui.TextStyle{Size: t.Scaled(component.SettingsPageTitleFontSize), Weight: ui.FontWeightSemibold}}},
-	}
+	var tabs widget.Widget
 	if p.OnSelectMode != nil {
 		tabPad := t.Scaled(3)
 		homeLabel := p.HomepageTabLabel
@@ -213,7 +210,7 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 		}
 		homeW := widgetLibraryFilterWidth(homeLabel, t)
 		deskW := widgetLibraryFilterWidth(deskLabel, t)
-		headerChildren = append(headerChildren, widget.Container{
+		tabs = widget.Container{
 			Radius: t.Scaled(8), Color: t.InputBackground, BorderColor: t.Border, BorderWidth: 1,
 			Padding: widget.UniformInsets(tabPad),
 			Child: widget.Flex{Axis: widget.Horizontal, Children: []widget.Widget{
@@ -228,20 +225,20 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 					OnTap: func() { p.OnSelectMode(true) },
 				}),
 			}},
-		})
+		}
 	}
-	header := widget.Flex{Axis: widget.Horizontal, Gap: gap, CrossAxisAlignment: widget.CrossAxisCenter, Children: headerChildren}
+	header := SettingsSubpageHeader(t, "widget-settings-back", p.Back, p.Title, p.OnBack, tabs)
 	section := func(title, description string, metadata, trailing widget.Widget) widget.Widget {
 		return component.WoxSectionHeader(component.SectionHeaderProps{Label: title, Description: description, Metadata: metadata, Width: w, Action: trailing, Theme: t})
 	}
 	count := len(p.Pinned)
 	var tools []widget.Widget
 	if count > 1 {
-		tools = append(tools, widgetManagerIconButton(t, "widget-settings-left", p.Left, icons.ControlArrowLeft, p.Selected <= 0, func() { p.OnMove(-1) }),
-			widgetManagerIconButton(t, "widget-settings-right", p.Right, icons.ControlArrowRight, p.Selected >= count-1, func() { p.OnMove(1) }))
+		tools = append(tools, settingsIconButton(t, "widget-settings-left", p.Left, icons.ControlArrowLeft, p.Selected <= 0, func() { p.OnMove(-1) }),
+			settingsIconButton(t, "widget-settings-right", p.Right, icons.ControlArrowRight, p.Selected >= count-1, func() { p.OnMove(1) }))
 	}
 	if count > 0 {
-		tools = append(tools, widgetManagerIconButton(t, "widget-settings-remove", p.Remove, icons.ActionDelete, false, p.OnRemove))
+		tools = append(tools, settingsIconButton(t, "widget-settings-remove", p.Remove, icons.ActionDelete, false, p.OnRemove))
 	}
 	onDrag := func(drag widget.DragFeedback) {
 		s.drag = drag
@@ -290,8 +287,8 @@ func (s *widgetLayoutEditor) Build(ctx widget.StateContext, value any) widget.Wi
 					info = append(info, widget.TextBlock{Value: item.Provider, MaxLines: 1, HardEllipsis: true, Color: t.TextSecondary, Style: ui.TextStyle{Size: t.Scaled(component.SettingsSecondaryFontSize)}})
 				}
 				actions := []widget.Widget{
-					widgetManagerIconButton(t, "desktop-widget-dup-"+item.ID, item.DuplicateTip, icons.ActionCopy, p.DesktopMaxReached, item.OnDuplicate),
-					widgetManagerIconButton(t, "desktop-widget-rem-"+item.ID, item.RemoveTip, icons.ActionDelete, false, item.OnRemove),
+					settingsIconButton(t, "desktop-widget-dup-"+item.ID, item.DuplicateTip, icons.ActionCopy, p.DesktopMaxReached, item.OnDuplicate),
+					settingsIconButton(t, "desktop-widget-rem-"+item.ID, item.RemoveTip, icons.ActionDelete, false, item.OnRemove),
 				}
 				rowContent := widget.Flex{Axis: widget.Horizontal, Gap: t.Scaled(10), CrossAxisAlignment: widget.CrossAxisCenter, Children: []widget.Widget{
 					mark,
@@ -582,15 +579,4 @@ func widgetLibraryIdentity(t component.ControlTheme, item WidgetManagerEntry, ad
 		mark,
 		widget.Expanded{Child: widget.Flex{Axis: widget.Vertical, Gap: t.Scaled(2), Children: lines}},
 	}}
-}
-
-func widgetManagerIconButton(t component.ControlTheme, id, label, glyph string, disabled bool, activate func()) widget.Widget {
-	color := t.TextSecondary
-	if disabled {
-		color = settingsColorAlpha(color, 80)
-	}
-	size := t.Scaled(component.SettingsControlHeight)
-	button := component.WoxIconButton(component.IconButtonProps{ID: id, Label: label, Icon: component.IconGlyph(glyph, t.Scaled(16), color),
-		Width: size, Height: size, Radius: t.Scaled(6), HoverBackground: t.Hover, FocusRingColor: t.Focus, Disabled: disabled, OnTap: activate})
-	return component.WoxTooltip(component.TooltipProps{Key: widget.Key(id + "-hint"), Message: label, Theme: t, Child: button})
 }

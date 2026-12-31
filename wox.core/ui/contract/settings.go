@@ -13,6 +13,7 @@ import (
 	"wox/setting"
 	"wox/setting/definition"
 	"wox/util/autostart"
+	"wox/util/shell"
 )
 
 // PluginSettingUpdateError identifies the setting whose update failed.
@@ -204,6 +205,7 @@ type GeneralSettings struct {
 	EnableOfflineMode                     bool
 	CustomPythonPath                      string
 	CustomNodejsPath                      string
+	FileManager                           shell.FileManager
 	CloudSyncServerURL                    string
 	CloudSyncDisabledPlugins              []string
 	CloudSyncCrossPlatformLaunchHotkeys   bool

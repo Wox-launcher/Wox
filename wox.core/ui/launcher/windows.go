@@ -338,13 +338,17 @@ func (a *App) onSettingsWindowKey(event woxui.KeyEvent) bool {
 	if a.hotkeyRecordingUsesSettingsWindow() && a.hotkeyRecording.onHotkeyRecordingKey(event) {
 		return true
 	}
-	if a.formTables.formTableUsesSettingsWindow() {
+	// Inline settings share keyboard focus with the sidebar. Only their popups are modal.
+	if editor := a.formTables.settingsEditor; editor != nil && !editor.inlineSettingsPage() {
 		return a.formTables.onFormTableKey(event)
 	}
 	return a.onSettingsKey(event)
 }
 
 func (a *App) onSettingsWindowTextInput(event woxui.TextInputEvent) {
+	if editor := a.formTables.settingsEditor; editor != nil && editor.inlineSettingsPage() && a.settingsSearch.onSettingsSearchTextInput(event) {
+		return
+	}
 	if a.formTables.formTableUsesSettingsWindow() && a.formTables.onFormTableTextInput(event) {
 		return
 	}

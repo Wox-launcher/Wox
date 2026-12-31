@@ -147,6 +147,7 @@ func (c *formTableController) chooseFormTableChoice(index int) {
 	}
 	state.choicePicker = nil
 	clearFormTableRowValidationLocked(state)
+	state.commitIfAutomatic()
 	c.updateFormTableTextInput(false)
 	c.invalidateFormTableWindow()
 }

@@ -9,6 +9,7 @@ import (
 	"wox/util/autostart"
 	"wox/util/clipboard"
 	"wox/util/screen"
+	"wox/util/shell"
 )
 
 // generalSettingsSnapshot is the immutable General tab state consumed by the view layer.
@@ -71,6 +72,8 @@ type generalSettingsController struct {
 	imageForTint          func(woxImage, *woxui.Color, int) *woxui.Image
 	imageForSurface       func(woxImage, int, woxui.Color) *woxui.Image
 	reloadUsageStats      func(period string)
+	openDefaultApps       func()
+	pendingManager        *shell.FileManager
 	openShowDisplayPicker func()
 	// saveSetting persists one built-in value and applies its cross-feature effects.
 	saveSetting func(item settingItem, choice settingChoice)
@@ -183,6 +186,7 @@ func (a *App) bindGeneralSettings() {
 	c.imageForTint = a.imageForTint
 	c.imageForSurface = a.imageForSurface
 	c.reloadUsageStats = a.reloadUsageStats
+	c.openDefaultApps = a.openDefaultApps
 	c.openShowDisplayPicker = a.openShowDisplayPicker
 	c.saveSetting = a.saveSetting
 	a.bindLanguagePicker()

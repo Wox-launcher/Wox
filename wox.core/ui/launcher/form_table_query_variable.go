@@ -190,5 +190,5 @@ func queryVariableChipOptions() []queryHotkeyVariable {
 	options = append(options, aiCommandPromptVariables...)
 	options = append(options, dictationPromptVariables...)
 	options = append(options, webSearchQueryVariables...)
-	return options
+	return append(options, fileManagerVariables...)
 }

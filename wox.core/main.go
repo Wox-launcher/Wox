@@ -42,6 +42,7 @@ import (
 	"wox/util/overlay/imageoverlay"
 	"wox/util/power"
 	"wox/util/selection"
+	"wox/util/shell"
 	"wox/util/windowhook"
 
 	golauncher "wox/ui/launcher"
@@ -346,6 +347,12 @@ func run() {
 		return
 	}
 	woxSetting := setting.GetSettingManager().GetWoxSetting(ctx)
+	shell.SetFileManagerProvider(woxSetting.FileManager.Get, func(err error) {
+		util.GetLogger().Warn(ctx, "custom file manager failed: "+diagnostic.ErrorKind(err))
+		if view := ui.GetUIManager().GetUI(ctx); view != nil {
+			view.ShowToast(ctx, common.ToastMsg{Status: common.ToastStatusWarning, Text: i18n.GetI18nManager().TranslateWox(ctx, "ui_file_manager_fallback")})
+		}
+	})
 	// Both a manual restore and an integrity recovery can bring back a
 	// partially used guide. Neither constitutes a new local installation.
 	restored := recoveredDatabase.Timestamp != 0 || cloudsync.HasPendingRestoreSnapshot()

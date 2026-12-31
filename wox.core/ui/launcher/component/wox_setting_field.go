@@ -19,7 +19,9 @@ type SettingFieldProps struct {
 	// LabelAccessory sits beside the title, such as a help icon. It does not replace the label.
 	LabelAccessory woxwidget.Widget
 	Child          woxwidget.Widget
-	Theme          ControlTheme
+	// ControlHelp appears directly below the control and expands the row to fit.
+	ControlHelp woxwidget.Widget
+	Theme       ControlTheme
 }
 
 // SettingsFieldPadding aligns custom rows with standard setting controls.
@@ -60,6 +62,10 @@ func WoxSettingField(props SettingFieldProps) woxwidget.Widget {
 			Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(SettingsDescriptionGap), Children: lines,
 		}}}
 		height = 0
+	}
+	if props.ControlHelp != nil {
+		height = 0
+		props.Child = woxwidget.Flex{Axis: woxwidget.Vertical, Gap: props.Theme.Scaled(SettingsDescriptionGap), Children: []woxwidget.Widget{props.Child, props.ControlHelp}}
 	}
 	labelSlot := label
 	if props.LabelWidth <= 0 {

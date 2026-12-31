@@ -13,6 +13,7 @@ import (
 	"wox/i18n"
 	"wox/util"
 	"wox/util/locale"
+	"wox/util/shell"
 )
 
 const (
@@ -92,6 +93,7 @@ type WoxSetting struct {
 	ReleaseChannel         *WoxSettingValue[ReleaseChannel]
 	CustomPythonPath       *PlatformValue[string]
 	CustomNodejsPath       *PlatformValue[string]
+	FileManager            *PlatformValue[shell.FileManager]
 
 	// CloudSyncServerUrl is a local-only development override. It must not be
 	// synced because each device may target a different test server.
@@ -630,6 +632,7 @@ func NewWoxSetting(store *WoxSettingStore) *WoxSetting {
 		HttpProxyUrl:                          NewLocalPlatformValue(store, "HttpProxyUrl", "", "", ""),
 		CustomPythonPath:                      NewLocalPlatformValue(store, "CustomPythonPath", "", "", ""),
 		CustomNodejsPath:                      NewLocalPlatformValue(store, "CustomNodejsPath", "", "", ""),
+		FileManager:                           NewLocalPlatformValue(store, "FileManager", shell.FileManager{}, shell.FileManager{}, shell.FileManager{}),
 		CloudSyncServerUrl:                    NewLocalWoxSettingValue(store, "CloudSyncServerUrl", ""),
 		DeveloperAPIEnabled:                   NewLocalWoxSettingValue(store, "DeveloperAPIEnabled", false),
 		DeveloperAPIPort:                      NewLocalWoxSettingValue(store, "DeveloperAPIPort", 34989),

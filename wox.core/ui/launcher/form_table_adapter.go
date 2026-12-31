@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"wox/common/icons"
 	"wox/network"
 
 	woxcomponent "wox/ui/launcher/component"
@@ -1001,6 +1003,7 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 				return
 			}
 			syncFormFieldsEditorLocked(state.rowForm)
+			state.commitIfAutomatic()
 			c.closeHotkeySuggestions()
 			state.rowForm.active = false
 			c.updateFormTableTextInput(false)
@@ -1058,14 +1061,16 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 	if state := c.activeFormTableEditor(); state != nil && state.suggestions != nil && state.suggestions.index == index {
 		props.Placeholder = c.language.translate("i18n:ui_query_hotkeys_suggest_hint")
 	}
-	if value.QueryTest {
-		actionTint := palette.TextSecondary
-		props.ActionIcon = c.imageForTint(settingControlIconSource("bolt"), &actionTint, physicalImageSize(18, callbacks.imageScale))
-		props.ActionLabel = c.language.translate("i18n:ui_query_hotkeys_test_query")
+	if value.QueryTest || (callbacks.settingsLayout && value.QueryVariableKind == defaultAppsKey) {
+		props.ActionIcon = woxcomponent.IconImage(icons.ControlBolt, 18, palette.TextSecondary)
+		label := c.language.translate("i18n:ui_query_hotkeys_test_query")
 		props.OnActionTap = func() { c.runFormTableQueryTest(index) }
-		props.OnActionHover = func(inside bool, anchor woxui.Rect) {
-			c.setSettingChoiceTooltip(inside, c.language.translate("i18n:ui_query_hotkeys_test_query"), anchor)
+		if value.QueryVariableKind == defaultAppsKey {
+			label = c.managerTestTooltip(value.Key)
+			props.OnActionTap = func() { c.testFileManager(value.Key) }
 		}
+		props.ActionLabel = label
+		props.OnActionHover = func(inside bool, anchor woxui.Rect) { c.setSettingChoiceTooltip(inside, label, anchor) }
 	}
 	switch definition.Type {
 	case "checkbox":
@@ -1126,6 +1131,11 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 			}
 		}
 	case "dirPath", "filePath":
+		if callbacks.settingsLayout && value.Key == "App" {
+			props.BrowseLabel = props.SelectLabel
+			props.BrowseWidth = c.formTableButtonWidth(props.BrowseLabel, 98)
+			props.Placeholder = c.language.translate("i18n:ui_manager_app_path")
+		}
 		props.OnBrowse = func() { callbacks.pickPath(index) }
 	case "app":
 		var app ignoredHotkeyApp
@@ -1177,6 +1187,9 @@ func (c *formTableController) buildFormTableRowField(fields formFieldsSnapshot, 
 		props.Value = c.language.translate(value.Content)
 	default:
 		props.OnTap = func() { callbacks.focus(index) }
+	}
+	if callbacks.settingsLayout {
+		return launcherview.SettingsFormField(props)
 	}
 	return launcherview.FormTableRowField(props)
 }

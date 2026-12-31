@@ -7,7 +7,7 @@ import (
 	"wox/util"
 )
 
-func Open(path string) error {
+func openSystem(path string) error {
 	if strings.HasSuffix(path, ".app") {
 		return RunDetached("open", "-a", path)
 	}
@@ -46,7 +46,7 @@ func RunOutput(name string, arg ...string) ([]byte, error) {
 	}
 }
 
-func OpenFileInFolder(path string) error {
+func revealSystem(path string) error {
 	cmd := exec.Command("open", "-R", path)
 	if err := cmd.Start(); err != nil {
 		return err

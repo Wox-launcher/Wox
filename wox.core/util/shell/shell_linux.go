@@ -8,7 +8,7 @@ import (
 	"wox/util"
 )
 
-func Open(path string) error {
+func openSystem(path string) error {
 	cmd := exec.Command("xdg-open", path)
 	cmd.Dir = getWorkingDirectory(path)
 	if err := cmd.Start(); err != nil {
@@ -59,7 +59,7 @@ func RunElevated(file string, parameters string, directory string) (WaitFunc, er
 	return nil, fmt.Errorf("elevated execution is only supported on Windows")
 }
 
-func OpenFileInFolder(path string) error {
+func revealSystem(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err

@@ -29,6 +29,7 @@ import (
 	"wox/util/keyboard"
 	"wox/util/permission"
 	"wox/util/selection"
+	"wox/util/shell"
 	"wox/util/tray"
 	"wox/util/window"
 )
@@ -114,6 +115,7 @@ func (s *CoreServices) GeneralSettings(ctx context.Context, sessionID string) (c
 		EnableOfflineMode:                     woxSetting.EnableOfflineMode.Get(),
 		CustomPythonPath:                      woxSetting.CustomPythonPath.Get(),
 		CustomNodejsPath:                      woxSetting.CustomNodejsPath.Get(),
+		FileManager:                           woxSetting.FileManager.Get(),
 		CloudSyncServerURL:                    woxSetting.CloudSyncServerUrl.Get(),
 		CloudSyncDisabledPlugins:              append([]string(nil), woxSetting.CloudSyncDisabledPlugins.Get()...),
 		CloudSyncCrossPlatformLaunchHotkeys:   woxSetting.CloudSyncCrossPlatformLaunchHotkeys.Get(),
@@ -454,6 +456,17 @@ func (s *CoreServices) UpdateGeneralSetting(ctx context.Context, sessionID strin
 		woxSetting.EnableAutoBackup.Set(boolValue)
 	case "EnableAutoUpdate":
 		woxSetting.EnableAutoUpdate.Set(boolValue)
+	case "FileManager":
+		var manager shell.FileManager
+		if err := json.Unmarshal([]byte(value), &manager); err != nil {
+			return err
+		}
+		if manager.Custom && manager.Validate() != nil {
+			return errors.New(i18n.GetI18nManager().TranslateWox(ctx, "ui_file_manager_invalid"))
+		}
+		if err := woxSetting.FileManager.Set(manager); err != nil {
+			return err
+		}
 	case "CustomPythonPath":
 		if strings.TrimSpace(value) != "" {
 			if _, err := pluginhost.ValidatePythonExecutable(ctx, value); err != nil {

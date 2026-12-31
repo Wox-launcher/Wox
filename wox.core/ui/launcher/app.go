@@ -307,6 +307,7 @@ type resultAction struct {
 }
 
 type formDefinition struct {
+	defaultApps bool
 	// Dynamic row fields keep their indices while an asynchronous catalog changes visibility.
 	hidden        bool
 	nested        bool

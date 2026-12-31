@@ -20,6 +20,7 @@ import (
 	"wox/util"
 	"wox/util/autostart"
 	"wox/util/diagnostic"
+	"wox/util/shell"
 )
 
 const (
@@ -99,6 +100,7 @@ type settingsData struct {
 	EnableOfflineMode                     bool
 	CustomPythonPath                      string
 	CustomNodejsPath                      string
+	FileManager                           shell.FileManager
 	CloudSyncServerURL                    string `json:"CloudSyncServerUrl"`
 	AppWidth                              int
 	MaxResultCount                        int
@@ -884,6 +886,7 @@ func settingsDataFromContract(loaded contract.GeneralSettings) (settingsData, er
 		EnableOfflineMode:                     loaded.EnableOfflineMode,
 		CustomPythonPath:                      loaded.CustomPythonPath,
 		CustomNodejsPath:                      loaded.CustomNodejsPath,
+		FileManager:                           loaded.FileManager,
 		CloudSyncServerURL:                    loaded.CloudSyncServerURL,
 		AppWidth:                              loaded.AppWidth,
 		MaxResultCount:                        loaded.MaxResultCount,
@@ -988,6 +991,9 @@ func (a *App) onSettingsKey(event woxui.KeyEvent) bool {
 	if a.settingsSearch.Focused() {
 		return false
 	}
+	if editor := a.formTables.settingsEditor; editor != nil && editor.inlineSettingsPage() {
+		return a.formTables.onFormTableKey(event)
+	}
 	if a.widgets.managerVisible(a.settingsWindow.tab) {
 		// The focused widget control already handled its keys. Text edits save on change;
 		// an unclaimed Return must not activate the selected row of the hidden General page.
@@ -1087,6 +1093,9 @@ func (a *App) settingsSnapshot() settingsSnapshot {
 }
 
 func (a *App) selectSettingTab(tab string) {
+	if editor := a.formTables.settingsEditor; editor != nil && editor.definition.defaultApps {
+		a.formTables.closeFormTableEditor()
+	}
 	// Searching within General reselects the tab. Keep the failed bind's port row available for correction.
 	keepPortError := tab == "general" && a.settingsWindow.tab == "general" && a.generalSettings.developerFeedback == "ui_dev_error"
 	a.generalSettings.resetDeveloperTokenState()
@@ -2030,6 +2039,7 @@ func settingDefinitions(snapshot settingsSnapshot) []settingItem {
 			settingItem{key: "ShowHomepageResults", visibleWhen: homepage, title: "Show frequent results", description: "Show frequently used and manually added results on the homepage", value: boolValue(data.ShowHomepageResults), choices: boolChoices},
 			settingItem{key: "HomepageMaxResultCount", visibleWhen: settingEquals("ShowHomepageResults", "true"), value: strconv.Itoa(data.HomepageMaxResultCount), choices: resultCountChoices(setting.MinHomepageResultCount, setting.MaxHomepageResultCount)},
 			settingItem{key: "HideOnLostFocus", title: "Hide on focus loss", description: "Dismiss the launcher when focus moves away", value: boolValue(data.HideOnLostFocus), choices: boolChoices},
+			settingItem{key: defaultAppsKey},
 			settingItem{key: "UsePinYin", title: "Pinyin search", description: "Match Chinese text with Pinyin", value: boolValue(data.UsePinYin), choices: boolChoices},
 			settingItem{key: "SwitchInputMethodABC", title: "Switch input method", description: "Use the Latin input source when Wox opens", value: boolValue(data.SwitchInputMethodABC), choices: boolChoices},
 			settingItem{key: "HttpProxyEnabled", title: "HTTP proxy", value: boolValue(data.HttpProxyEnabled), choices: boolChoices},

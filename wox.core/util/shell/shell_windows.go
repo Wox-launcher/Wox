@@ -61,7 +61,7 @@ type shellExecuteRequest struct {
 	NoCloseProcess bool
 }
 
-func Open(path string) error {
+func openSystem(path string) error {
 	return executeShellVerb(path, "open")
 }
 
@@ -238,7 +238,7 @@ func RunOutput(name string, arg ...string) ([]byte, error) {
 	return cmd.Output()
 }
 
-func OpenFileInFolder(path string) error {
+func revealSystem(path string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}

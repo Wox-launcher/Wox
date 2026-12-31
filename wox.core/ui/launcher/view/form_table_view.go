@@ -1256,6 +1256,7 @@ type FormTableRowFieldProps struct {
 	OnClear             func()
 	OnClearHover        func(bool, woxui.Rect)
 	BrowseLabel         string
+	BrowseWidth         float32
 	SelectLabel         string
 	SelectWidth         float32
 	EmojiIcon           *woxui.Image
@@ -1424,6 +1425,26 @@ const (
 	FormTableLabelIconGap  = 6
 )
 
+// SettingsFormField uses the regular settings columns while retaining the editor's interactive controls.
+func SettingsFormField(props FormTableRowFieldProps) woxwidget.Widget {
+	columns := woxcomponent.SettingsFieldColumnsWidth(props.Width)
+	width := woxcomponent.SettingsChoiceControlWidth
+	if props.Kind != "select" {
+		width = min(float32(440), columns*0.6)
+	}
+	control := formTableRowControl(props, width, woxcomponent.SettingsControlHeight)
+	field := woxcomponent.SettingFieldProps{
+		Label: props.Label, Description: props.Description, Width: props.Width, LabelWidth: columns - width, Theme: props.Theme, Child: control,
+	}
+	if props.Kind == "textbox" && props.Description != "" {
+		field.Description = ""
+		field.ControlHelp = woxwidget.Keyed{Key: woxwidget.Key(props.ID + "-help"), Child: woxwidget.TextBlock{
+			Value: props.Description, Width: width, Style: woxui.TextStyle{Size: props.Theme.Scaled(woxcomponent.SettingsHelpFontSize)}, MinLineHeight: props.Theme.Scaled(16), Color: props.Theme.TextSecondary,
+		}}
+	}
+	return woxcomponent.WoxSettingField(field)
+}
+
 // FormTableRowField renders labels, controls, and help text with the same split layout as Flutter.
 func FormTableRowField(props FormTableRowFieldProps) woxwidget.Widget {
 	labelWidth := min(max(float32(60), props.LabelWidth), max(float32(60), props.Width-120))
@@ -1563,8 +1584,12 @@ func formTableRowTextControl(props FormTableRowFieldProps, width, height float32
 	sideActions := make([]woxwidget.Widget, 0, 2)
 	hoverBackground := formTableRowIconHoverBackground(props.Theme)
 	if props.OnBrowse != nil {
-		inputWidth = max(float32(100), inputWidth-90)
-		sideActions = append(sideActions, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: props.ID + "-browse", Label: props.BrowseLabel, Radius: 4, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnBrowse, Theme: props.Theme}))
+		reserved := float32(90)
+		if props.BrowseWidth > 0 {
+			reserved = props.BrowseWidth + 8
+		}
+		inputWidth = max(float32(100), inputWidth-reserved)
+		sideActions = append(sideActions, woxcomponent.WoxButton(woxcomponent.ButtonProps{ID: props.ID + "-browse", Label: props.BrowseLabel, Width: props.BrowseWidth, Radius: 4, Variant: woxcomponent.ButtonSecondary, OnTap: props.OnBrowse, Theme: props.Theme}))
 	}
 	if props.ActionIcon != nil && props.OnActionTap != nil {
 		actionSize := woxcomponent.SettingsControlHeight

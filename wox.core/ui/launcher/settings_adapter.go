@@ -36,7 +36,9 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	pageHeight := max(float32(0), height-launcherview.SettingsPageTop(runtime.GOOS))
 	railWidth := woxcomponent.SettingsRailWidth(width)
 	var page woxwidget.Widget
-	if network.IsOffline() && (snapshot.tab == "cloud" || (snapshot.tab == "plugins" && snapshot.plugins.PluginsStore) || (snapshot.tab == "theme" && snapshot.theme.ThemesMode == "store")) {
+	if editor := snapshot.tableEditor; editor != nil && editor.definition.defaultApps {
+		page = a.defaultAppsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
+	} else if network.IsOffline() && (snapshot.tab == "cloud" || (snapshot.tab == "plugins" && snapshot.plugins.PluginsStore) || (snapshot.tab == "theme" && snapshot.theme.ThemesMode == "store")) {
 		page = launcherview.OfflineSettingsView(launcherview.OfflineSettingsProps{Width: width - railWidth, Height: pageHeight, Theme: snapshot.palette, Icon: a.imageForTint(fromCoreImage(icons.Get(icons.StatusOffline)), &snapshot.palette.TextSecondary, physicalImageSize(48, frame.Scale*snapshot.palette.Scaled(1))), Window: a.settingsWindow.settingsNativeWindow(), Title: a.language.translate("i18n:ui_offline_title"), Description: a.language.translate("i18n:ui_offline_unavailable"), SettingsLabel: a.language.translate("i18n:ui_offline_open_settings"), OnSettings: func() { a.selectSettingTab("privacy") }})
 	} else if snapshot.tab == "plugins" {
 		page = a.pluginSettings.buildPluginSettingsPage(snapshot, width-railWidth, pageHeight, frame.Scale)
@@ -64,7 +66,16 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 	var overlay woxwidget.Widget
 	var overlayLeft float32
 	var overlayTop float32
-	if snapshot.tableEditor != nil {
+	if editor := snapshot.tableEditor; editor != nil && editor.definition.defaultApps {
+		switch {
+		case editor.appPicker != nil:
+			overlay = a.formTables.buildFormTableAppPicker(editor.appPicker, snapshot.palette, width, height, frame.Scale)
+		case editor.choicePicker != nil:
+			overlay = a.formTables.buildFormTableChoicePicker(editor.choicePicker, snapshot.palette, width, height, frame.Scale)
+		case editor.queryVariable != nil:
+			overlay = a.formTables.buildFormTableQueryVariablePicker(editor.queryVariable, snapshot.palette, width, height, frame.Scale)
+		}
+	} else if snapshot.tableEditor != nil {
 		overlay = a.formTables.buildFormTableOverlay(snapshot.tableEditor, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.plugins.ModelManager != nil {
 		overlay = a.pluginSettings.buildModelManagerOverlay(snapshot.plugins.ModelManager, snapshot.palette, width, height, frame.Scale)
@@ -546,6 +557,7 @@ func (c *generalSettingsController) localizedSettingItem(item settingItem) setti
 		"ShowPosition": {"ui_show_position", "ui_show_position_tips"}, "ShowTray": {"ui_show_tray", "ui_show_tray_tips"},
 		"AppWidth": {"ui_app_width", "ui_app_width_tips"}, "UiDensity": {"ui_interface_size", "ui_interface_size_tips"},
 		"AppFontFamily": {"ui_app_font_family", "ui_app_font_family_tips"}, "EnableQueryCompletionHint": {"ui_query_completion_hint", "ui_query_completion_hint_tips"},
+		"DefaultApps":            {"ui_default_apps", "ui_default_apps_tips"},
 		"HomepageWidgets":        {"ui_widget_enable", "ui_widget_enable_tips"},
 		"ShowHomepageResults":    {"ui_homepage_results", "ui_homepage_results_tips"},
 		"HomepageMaxResultCount": {"ui_homepage_max_result_count", "ui_homepage_max_result_count_tips"},
@@ -718,6 +730,15 @@ func (c *generalSettingsController) buildSettingRow(snapshot settingsSnapshot, i
 			RotateLabel: c.language.translate("i18n:ui_dev_rotate"), RotateHint: c.language.translate("i18n:ui_dev_rotate_tips"),
 			OnReveal: c.showDeveloperToken, OnCopy: c.copyDeveloperToken, OnRotate: c.requestDeveloperTokenRotation,
 		})
+	}
+	if item.key == defaultAppsKey {
+		t := snapshot.palette
+		manage := woxcomponent.WoxButton(woxcomponent.ButtonProps{
+			ID: "default-apps-manage", Label: c.language.translate("i18n:ui_cloud_storage_manage"), Theme: t, Disabled: snapshot.saving,
+			FontSize: woxcomponent.ButtonFontSize, Height: t.Scaled(woxcomponent.SettingsControlHeight),
+			OnTap: func() { c.selectSettingRow(index); c.openOrActivateSetting() },
+		})
+		return woxcomponent.WoxSettingField(woxcomponent.SettingFieldProps{Label: item.title, Description: item.description, Width: width, Child: manage, Theme: t})
 	}
 	if item.key == "ShowDisplay" {
 		kind = "button"

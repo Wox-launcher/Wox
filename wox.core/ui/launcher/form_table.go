@@ -24,6 +24,7 @@ import (
 const formTableRowIDKey = "wox_table_row_id"
 
 type formTableEditorState struct {
+	autoSave     func(*formTableEditorState)
 	pluginHotkey *contract.PluginQueryHotkeyEdit
 	target       *formFieldsState
 	fieldIndex   int
@@ -42,6 +43,7 @@ type formTableEditorState struct {
 	saving            bool
 	deletePending     int
 	deleteDirect      bool
+	managerApp        ignoredHotkeyApp
 	appPicker         *formTableAppPickerState
 	choicePicker      *formTableChoicePickerState
 	suggestions       *queryHotkeySuggestions
@@ -404,12 +406,22 @@ func (c *formTableController) openFormTableLocked(target *formFieldsState, index
 	}
 }
 
+func (state *formTableEditorState) inlineSettingsPage() bool {
+	return state.definition.defaultApps && state.appPicker == nil && state.choicePicker == nil && state.queryVariable == nil
+}
+
+func (state *formTableEditorState) commitIfAutomatic() {
+	if state != nil && state.autoSave != nil {
+		state.autoSave(state)
+	}
+}
+
 // closeFormTableEditor returns input ownership to the form that opened the portable table overlay.
 func (c *formTableController) closeFormTableEditor() {
 	c.stopHotkeyRecording()
 	state := c.activeFormTableEditor()
 	if state == c.settingsEditor {
-		c.settingsEditor = nil
+		c.discardSettingsEditor()
 	} else if state == c.launcherEditor {
 		c.launcherEditor = nil
 	}
@@ -1147,6 +1159,10 @@ func (c *formTableController) saveFormTableRowEdit() {
 	}
 	syncFormFieldsEditorLocked(state.rowForm)
 	clearFormTableRowValidationLocked(state)
+	if state.autoSave != nil {
+		state.autoSave(state)
+		return
+	}
 	if validationMessage := c.validatePluginTriggerKeywordTableRow(state); validationMessage != "" {
 		state.fieldErrors = map[string]string{"keyword": validationMessage}
 		expandFormTableGroupsForErrors(state)
@@ -1420,6 +1436,9 @@ func (c *formTableController) focusFormTableRowField(index int) {
 		return
 	}
 	syncFormFieldsEditorLocked(state.rowForm)
+	if state.rowForm.focused != index {
+		state.commitIfAutomatic()
+	}
 	state.rowForm.active = true
 	if state.rowForm.focused != index || state.rowForm.editor == nil {
 		setFormFieldsFocusLocked(state.rowForm, index)
@@ -1439,6 +1458,7 @@ func (c *formTableController) moveFormTableRowFocus(delta int) {
 		return
 	}
 	syncFormFieldsEditorLocked(state.rowForm)
+	state.commitIfAutomatic()
 	index := state.rowForm.focused
 	for step := 0; step < len(state.rowForm.definitions); step++ {
 		index = (index + delta + len(state.rowForm.definitions)) % len(state.rowForm.definitions)
@@ -1476,6 +1496,7 @@ func (c *formTableController) changeFormTableRowChoice(index, delta int) {
 			}
 		}
 		clearFormTableRowValidationLocked(state)
+		state.commitIfAutomatic()
 	}
 	c.updateFormTableTextInput(false)
 	c.invalidateFormTableWindow()
@@ -1923,6 +1944,8 @@ func formTableQueryVariables(kind string) []queryHotkeyVariable {
 		return aiCommandPromptVariables
 	case formTableQueryVariableKindDictation:
 		return dictationPromptVariables
+	case defaultAppsKey:
+		return fileManagerVariables
 	case formTableQueryVariableKindWebSearch:
 		return webSearchQueryVariables
 	default:
