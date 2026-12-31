@@ -363,7 +363,6 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	if h.repaintDebugMode.needsLayout() {
 		debugFrame = &repaintDebugFrame{mode: h.repaintDebugMode, now: time.Now()}
 	}
-	caretVisible := h.caretVisibleForFrame()
 	damageTracker := &frameDamageTracker{}
 	work := &frameWorkCounters{}
 	incrementalOff := incrementalDisabled()
@@ -453,7 +452,7 @@ func (h *Host) Frame(displayList *woxui.DisplayList, frame woxui.FrameInfo) {
 	if incrementalOff {
 		damage = woxui.Rect{}
 	}
-	logicalDamage := h.paint(displayList, frame, damage, work, debugFrame, caretVisible)
+	logicalDamage := h.paint(displayList, frame, damage, work, debugFrame)
 
 	accessibilityStart := time.Now()
 	h.generation++
@@ -495,7 +494,7 @@ func (h *Host) TryRepaint(displayList *woxui.DisplayList, frame woxui.FrameInfo,
 		advance()
 	}
 	var work frameWorkCounters
-	damage := h.paint(displayList, frame, frame.Damage, &work, nil, h.caretVisibleForFrame())
+	damage := h.paint(displayList, frame, frame.Damage, &work, nil)
 	tree := h.snapshot.Load().(AutomationSnapshot).Tree
 	h.recordFrameCounts(frameID, len(h.nodes), displayList.CommandCount(), len(tree.Nodes), damage)
 	h.recordFrameWork(frameID, work.metrics(displayList.TextDrawCount(), displayList.ImageDrawCount()))
@@ -504,7 +503,7 @@ func (h *Host) TryRepaint(displayList *woxui.DisplayList, frame woxui.FrameInfo,
 
 // paint applies the same material sampling, outsets and caret handling to
 // retained and newly laid out trees. Damage stays in logical coordinates.
-func (h *Host) paint(displayList *woxui.DisplayList, frame woxui.FrameInfo, damage woxui.Rect, work *frameWorkCounters, debugFrame *repaintDebugFrame, caretVisible bool) woxui.Rect {
+func (h *Host) paint(displayList *woxui.DisplayList, frame woxui.FrameInfo, damage woxui.Rect, work *frameWorkCounters, debugFrame *repaintDebugFrame) woxui.Rect {
 	drawStart := time.Now()
 	partial := damage.Width > 0 && damage.Height > 0
 	if partial {
@@ -544,7 +543,7 @@ func (h *Host) paint(displayList *woxui.DisplayList, frame woxui.FrameInfo, dama
 	if !h.focusVisible {
 		focusRingTarget = 0
 	}
-	h.root.drawCulled(displayList, h.focused, focusRingTarget, caretVisible, false, false, work)
+	h.root.drawCulled(displayList, h.focused, focusRingTarget, h.caretVisibleForFrame(), false, false, work)
 	if retainCaretScene {
 		h.caretScene = displayList.PrepareCaretPatch(h.caretScene, partial)
 		if patch := displayList.CaretPatch(); patch.Width > 0 && patch.Height > 0 {
@@ -1983,13 +1982,18 @@ func nodeHasActiveCaret(current *node, focused woxui.AccessibilityNodeID, focusW
 	return false
 }
 
+// A theme repaint can consume a blink without running layout. Arm the next
+// phase when sampling the caret so both paint paths keep the cycle going.
 func (h *Host) caretVisibleForFrame() bool {
 	h.caretBlinkMu.Lock()
 	defer h.caretBlinkMu.Unlock()
+	if h.caretBlinkActive && h.caretBlinkTimer == nil {
+		h.scheduleCaretBlinkLocked()
+	}
 	return h.windowFocused && h.caretVisible
 }
 
-// updateCaretBlink starts or stops the one-shot blink cycle based on the current widget tree.
+// updateCaretBlink tracks whether the focused widget tree needs a blinking caret.
 func (h *Host) updateCaretBlink(active bool) {
 	h.caretBlinkMu.Lock()
 	defer h.caretBlinkMu.Unlock()
@@ -2002,9 +2006,6 @@ func (h *Host) updateCaretBlink(active bool) {
 		}
 		h.caretBlinkActive = active
 		h.caretVisible = true
-	}
-	if active && h.caretBlinkTimer == nil {
-		h.scheduleCaretBlinkLocked()
 	}
 }
 

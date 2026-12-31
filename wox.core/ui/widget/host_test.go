@@ -2076,6 +2076,38 @@ func TestHostRepaintRetainsLayout(t *testing.T) {
 	}
 }
 
+// A theme can service successive blink requests without another layout or input event.
+func TestHostRepaintContinuesCaretBlink(t *testing.T) {
+	var visible bool
+	host := NewHost(func(woxui.FrameInfo) Widget {
+		return CaretPainter{Width: 20, Height: 20, Active: true, Paint: func(_ *woxui.DisplayList, _ woxui.Rect, _, show bool) {
+			visible = show
+		}}
+	})
+	host.AttachServices(&fakeHostServices{})
+	defer host.Dispose()
+	host.SetCaretBlinkInterval(time.Hour)
+	frame := woxui.FrameInfo{Size: woxui.Size{Width: 100, Height: 100}, Scale: 1}
+	host.Frame(&woxui.DisplayList{}, frame)
+	if !visible {
+		t.Fatal("initial caret is hidden")
+	}
+	for i, want := range []bool{false, true, false, true} {
+		// Fire the scheduled timer synchronously and let the theme own the damage.
+		if host.caretBlinkTimer == nil || !host.caretBlinkTimer.Stop() {
+			t.Fatalf("blink %d was not scheduled", i+1)
+		}
+		frame.Damage = woxui.Rect{}
+		host.blinkCaret(host.caretBlinkGeneration, func(_ time.Time, damage woxui.Rect) bool {
+			frame.Damage = damage
+			return true
+		})
+		if !host.TryRepaint(&woxui.DisplayList{}, frame, nil) || visible != want {
+			t.Fatalf("blink %d did not repaint with visible=%v", i+1, want)
+		}
+	}
+}
+
 // A coalesced widget update must survive the rejected paint attempt, even
 // when its rectangle is entirely inside the animation's damage.
 func TestHostRepaintYieldsToLayout(t *testing.T) {
