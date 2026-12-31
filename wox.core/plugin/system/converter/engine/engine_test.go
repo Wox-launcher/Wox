@@ -717,6 +717,47 @@ func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
 			}
 		})
 	}
+
+	// Atlantic/Azores has a DST gap at midnight on March 31; + 2 months from Jan 31 must still land there.
+	azoresLoc, azoresErr := time.LoadLocation("Atlantic/Azores")
+	if azoresErr != nil {
+		t.Fatal(azoresErr)
+	}
+	env.Local = azoresLoc
+	t.Run("Azores/2024-01-31+2months", func(t *testing.T) {
+		q, err := c.Parse("2024-01-31 12:00 + 2 months", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-03-31T12:00:00Z" {
+			t.Fatalf("got %q, want %q", got, "2024-03-31T12:00:00Z")
+		}
+	})
+
+	// America/Santiago: the intermediate step (Sep 8 at 00:30) falls in the spring-forward gap,
+	// but the final result (Sep 9 at 00:30) is valid.
+	santiagoLoc, santiagoErr := time.LoadLocation("America/Santiago")
+	if santiagoErr != nil {
+		t.Fatal(santiagoErr)
+	}
+	env.Local = santiagoLoc
+	t.Run("Santiago/2024-08-08+1month1day", func(t *testing.T) {
+		q, err := c.Parse("2024-08-08 00:30 + 1 month 1 day", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-09-09T00:30:00-03:00" {
+			t.Fatalf("got %q, want %q", got, "2024-09-09T00:30:00-03:00")
+		}
+	})
 }
 
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
