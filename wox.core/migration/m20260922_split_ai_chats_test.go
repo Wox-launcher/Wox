@@ -8,13 +8,11 @@ import (
 	"wox/common"
 	"wox/database"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestSplitAIChatsMigrationSplitsArrayAndTombstonesLegacyKey(t *testing.T) {
-	db := openSplitAIChatsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.PluginSetting{}, &database.Oplog{})
 	legacy := `[{"Id":"a","Title":"First","UpdatedAt":10,"Conversations":[{"Id":"c1","Role":"user","Text":"hi"}]},{"Id":"b","Title":"Second","UpdatedAt":20},{"Title":"no id"}]`
 	if err := db.Create(&database.PluginSetting{PluginID: common.AIChatPluginID, Key: legacyAIChatsSettingKey, Value: legacy}).Error; err != nil {
 		t.Fatal(err)
@@ -69,7 +67,7 @@ func TestSplitAIChatsMigrationSplitsArrayAndTombstonesLegacyKey(t *testing.T) {
 }
 
 func TestSplitAIChatsMigrationKeepsLocalOnlyChatsLocal(t *testing.T) {
-	db := openSplitAIChatsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.PluginSetting{}, &database.Oplog{})
 	if err := db.Create(&database.PluginSetting{PluginID: common.AIChatPluginID, Key: legacyAIChatsSettingKey, Value: `[{"Id":"a","UpdatedAt":1}]`, IsLocal: true}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -90,18 +88,4 @@ func TestSplitAIChatsMigrationKeepsLocalOnlyChatsLocal(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("local-only history must not produce oplogs, got %d", count)
 	}
-}
-
-func openSplitAIChatsMigrationDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.PluginSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
 }

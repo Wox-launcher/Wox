@@ -7,13 +7,11 @@ import (
 	"wox/cloudsync"
 	"wox/database"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestClearPinedResultsMigrationDropsLegacyPins(t *testing.T) {
-	db := openClearPinedResultsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	legacy := `{"abc":true,"def":true}`
 	if err := db.Create(&database.WoxSetting{Key: pinedResultsSettingKey, Value: legacy}).Error; err != nil {
 		t.Fatal(err)
@@ -83,7 +81,7 @@ func TestClearPinedResultsMigrationDropsLegacyPins(t *testing.T) {
 }
 
 func TestClearPinedResultsMigrationKeepsQueryScopedPins(t *testing.T) {
-	db := openClearPinedResultsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	current := `{"abc":{"Queries":["b r"]}}`
 	if err := db.Create(&database.WoxSetting{Key: pinedResultsSettingKey, Value: current}).Error; err != nil {
 		t.Fatal(err)
@@ -103,7 +101,7 @@ func TestClearPinedResultsMigrationKeepsQueryScopedPins(t *testing.T) {
 }
 
 func TestClearPinedResultsMigrationIgnoresMissingRow(t *testing.T) {
-	db := openClearPinedResultsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	if err := (&clearPinedResultsMigration{}).Up(context.Background(), db); err != nil {
 		t.Fatal(err)
 	}
@@ -111,18 +109,4 @@ func TestClearPinedResultsMigrationIgnoresMissingRow(t *testing.T) {
 	if err := db.Where("key = ?", pinedResultsSettingKey).First(&row).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("missing pins were created: %#v err=%v", row, err)
 	}
-}
-
-func openClearPinedResultsMigrationDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
 }

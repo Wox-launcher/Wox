@@ -5,14 +5,10 @@ import (
 	"wox/database"
 
 	"github.com/stretchr/testify/require"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestM20261218CloudSyncRetryRecordKey(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&database.CloudSyncRetry{}))
+	db := openMigrationTestDB(t, &database.CloudSyncRetry{})
 
 	require.NoError(t, db.Create(&database.CloudSyncRetry{
 		PluginID: "aaaaaaaa-0000-4000-8aaa-000000000003",
