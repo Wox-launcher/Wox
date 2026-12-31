@@ -70,19 +70,14 @@ func civilInterval(a, b time.Time, inclusive bool) (Value, error) {
 	if inclusive {
 		b = b.AddDate(0, 0, 1)
 	}
-	years := b.Year() - a.Year()
-	months := int(b.Month()) - int(a.Month())
-	days := b.Day() - a.Day()
-	if days < 0 {
+	months := (b.Year()-a.Year())*12 + int(b.Month()) - int(a.Month())
+	if b.Day() < a.Day() {
 		months--
-		prev := time.Date(b.Year(), b.Month(), 0, 0, 0, 0, 0, time.UTC)
-		days += prev.Day()
 	}
-	if months < 0 {
-		years--
-		months += 12
-	}
-	return boundedCalendar(Value{Kind: CalendarSpan, Months: years*12 + months, Days: days})
+	// Count the days from where adding the months lands, so a clamped month end
+	// (January 31 to February 29) does not leave a negative remainder.
+	days := int(b.Sub(addCivilDate(a, months, 0)).Hours() / 24)
+	return boundedCalendar(Value{Kind: CalendarSpan, Months: months, Days: days})
 }
 
 func isWeekend(t time.Time) bool {

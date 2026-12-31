@@ -158,6 +158,8 @@ func TestSoulverSyntaxCorpus(t *testing.T) {
 		{"2 months - 45 days", "2 months -6 weeks -3 days"},
 		{"8 days - 13 months", "-1 year -1 month 1 week 1 day"},
 		{"3 March to 30 May", "2 months 3 weeks 6 days"},
+		{"2024-01-31 to 2024-03-01", "1 month 1 day"},
+		{"2026-01-31 to 2026-03-01", "1 month 1 day"},
 		{"days between 3 March and 30 May", "88 days"},
 		{"days till December 25", "108 days"},
 		{"days since July 15", "55 days"},
