@@ -787,6 +787,46 @@ func TestInstantYearOffsetsKeepClockTime(t *testing.T) {
 			}
 		})
 	}
+
+	// Guatemala covers a DST transition on the target date: 2006-04-30 falls in CDT (UTC-5).
+	// 12:00 is not in a gap, so evaluation must succeed.
+	var guatemalaErr error
+	env.Local, guatemalaErr = time.LoadLocation("America/Guatemala")
+	if guatemalaErr != nil {
+		t.Fatal(guatemalaErr)
+	}
+	t.Run("Guatemala/2005-04-30 12:00 + 1 year", func(t *testing.T) {
+		q, err := c.Parse("2005-04-30 12:00 + 1 year", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2006-04-30T12:00:00-05:00" {
+			t.Fatalf("got %q, want %q", got, "2006-04-30T12:00:00-05:00")
+		}
+	})
+
+	// Santiago covers a DST transition that creates a gap on the target date: clocks in
+	// America/Santiago spring forward past midnight on 2026-09-06 (first Saturday of September).
+	// 00:30 on that date does not exist, so localInstant must return an error.
+	var santiagoErr error
+	env.Local, santiagoErr = time.LoadLocation("America/Santiago")
+	if santiagoErr != nil {
+		t.Fatal(santiagoErr)
+	}
+	t.Run("Santiago/2025-09-06 00:30 + 1 year", func(t *testing.T) {
+		q, err := c.Parse("2025-09-06 00:30 + 1 year", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Evaluate(context.Background(), q, env)
+		if err == nil {
+			t.Fatal("want error for nonexistent local time 2026-09-06 00:30 in America/Santiago, got nil")
+		}
+	})
 }
 
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
