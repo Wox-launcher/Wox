@@ -19,6 +19,47 @@ const resultDebounceIntervalMs = 32
 // Slow plugins must not hold an empty global query past this fallback deadline.
 const fallbackMaxWait = 200 * time.Millisecond
 
+// sessionQuery shares the visible result IDs between plugin pushes and normal
+// responses for one generation, including pushes after the final response.
+type sessionQuery struct {
+	id       string
+	cancel   context.CancelCauseFunc
+	accepted *util.HashMap[string, struct{}]
+	// Serialize snapshot construction through delivery so a slower, older
+	// snapshot cannot overwrite a newer push on the UI thread.
+	publishMu sync.Mutex
+}
+
+func newSessionQuery(id string, cancel context.CancelCauseFunc) *sessionQuery {
+	return &sessionQuery{id: id, cancel: cancel, accepted: util.NewHashMap[string, struct{}]()}
+}
+
+// accept records only rows that have crossed the query runner or push boundary.
+func (q *sessionQuery) accept(rows []plugin.QueryResultUI) {
+	for _, row := range rows {
+		if row.Id != "" && !row.IsGroup {
+			q.accepted.Store(row.Id, struct{}{})
+		}
+	}
+}
+
+// push merges the proposed batch with delivered IDs. A rejected batch must not
+// reappear in a later debounced snapshot or suppress fallback.
+func (q *sessionQuery) push(ctx context.Context, sessionID string, view contract.View, batch plugin.PushResultsPayload) (bool, error) {
+	q.publishMu.Lock()
+	defer q.publishMu.Unlock()
+	ids := q.accepted.Keys()
+	for _, row := range batch.Results {
+		ids = append(ids, row.Id)
+	}
+	snapshot := plugin.GetPluginManager().BuildQueryResultsSnapshotForResultIds(sessionID, q.id, ids)
+	ok, err := view.PushResults(ctx, plugin.PushResultsPayload{QueryId: q.id, Results: snapshot})
+	if ok && err == nil {
+		q.accept(batch.Results)
+	}
+	return ok, err
+}
+
 // queryRun owns the per-query execution state. Keeping this state together makes it clear that result
 // batching, fallback, and final response delivery are scoped by query id, not by
 // the session's latest visible query.
@@ -46,14 +87,7 @@ type queryRun struct {
 	firstVisibleFlushElapsedMs float64
 	// resultFlushBatch tracks the visible snapshot batch number shown in dev performance tails.
 	resultFlushBatch int
-	// totalResultCount counts all accepted results for fallback decisions and completion logging.
-	totalResultCount int
-	// acceptedResultIds keeps the UI snapshot aligned with responses queryRun has actually received.
-	acceptedResultIds []string
-	// acceptedResultIdSet prevents duplicate ids from expanding filtered snapshots.
-	acceptedResultIdSet map[string]struct{}
-	// acceptedResultMux protects accepted result ids because debounced flushes run concurrently with addResponse.
-	acceptedResultMux sync.Mutex
+	active           *sessionQuery
 	// latestResponse keeps the newest context, layout, and refinement metadata for the next flush.
 	latestResponse plugin.QueryResponseUI
 	// fallbackHandled prevents duplicate fallback generation across the deadline and completion signals.
@@ -62,21 +96,21 @@ type queryRun struct {
 	resultDebouncer *util.Debouncer[plugin.QueryResultUI]
 }
 
-func newQueryRun(ctx context.Context, request contract.QueryRequest, view contract.QueryView, query plugin.Query, ownerPlugin *plugin.Instance) *queryRun {
+func newQueryRun(ctx context.Context, request contract.QueryRequest, view contract.QueryView, query plugin.Query, ownerPlugin *plugin.Instance, active *sessionQuery) *queryRun {
 	latest := plugin.QueryResponseUI{
 		Context:    plugin.BuildQueryContext(query, ownerPlugin),
 		ScopeIcons: plugin.GetPluginManager().BuildScopeIcons(ctx, query),
 	}
 	return &queryRun{
-		ctx:                 ctx,
-		request:             request,
-		view:                view,
-		sessionId:           request.SessionID,
-		queryId:             query.Id,
-		query:               query,
-		ownerPlugin:         ownerPlugin,
-		acceptedResultIdSet: map[string]struct{}{},
-		latestResponse:      latest,
+		ctx:            ctx,
+		request:        request,
+		view:           view,
+		sessionId:      request.SessionID,
+		queryId:        query.Id,
+		query:          query,
+		ownerPlugin:    ownerPlugin,
+		active:         active,
+		latestResponse: latest,
 	}
 }
 
@@ -154,7 +188,7 @@ func (r *queryRun) waitForResults(execution plugin.QueryExecution) {
 			fallbackDeadline = nil
 			// A ready response may race the timer; accept it before deciding to show fallback.
 			r.drainPendingResults(execution.Results)
-			if r.totalResultCount == 0 && !r.fallbackHandled {
+			if r.active.accepted.Len() == 0 && !r.fallbackHandled {
 				r.showFallbackResults()
 				r.resultDebouncer.FlushNow(r.ctx, "fallback_deadline")
 			}
@@ -163,7 +197,7 @@ func (r *queryRun) waitForResults(execution plugin.QueryExecution) {
 			if tracker := timetracking.New("fallback_ready"); tracker.Enabled() {
 				tracker.SetRawString("queryId", r.queryId)
 				tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-r.startTimestamp)
-				tracker.SetInt("totalResults", r.totalResultCount)
+				tracker.SetInt("totalResults", r.active.accepted.Len())
 				tracker.Log(r.ctx)
 			}
 			// Consume any already-produced results before checking whether fallback is needed.
@@ -190,12 +224,12 @@ func (r *queryRun) finish(resultChan <-chan plugin.QueryResponseUI) {
 	if tracker := timetracking.New("done_signal"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-r.startTimestamp)
-		tracker.SetInt("totalResults", r.totalResultCount)
+		tracker.SetInt("totalResults", r.active.accepted.Len())
 		tracker.Log(r.ctx)
 	}
 	r.drainPendingResults(resultChan)
 	r.showFallbackResults()
-	logger.Info(r.ctx, fmt.Sprintf("query done, total results: %d, cost %d ms", r.totalResultCount, util.GetSystemTimestamp()-r.startTimestamp))
+	logger.Info(r.ctx, fmt.Sprintf("query done, total results: %d, cost %d ms", r.active.accepted.Len(), util.GetSystemTimestamp()-r.startTimestamp))
 	r.resultDebouncer.Done(r.ctx)
 }
 
@@ -229,7 +263,7 @@ func (r *queryRun) addResponse(response plugin.QueryResponseUI) {
 	for index := range response.Results {
 		response.Results[index].QueryId = r.queryId
 	}
-	r.recordAcceptedResultIds(response.Results)
+	r.active.accept(response.Results)
 	addStartedAt := time.Now()
 	addStart := addStartedAt.UnixMilli()
 	batchQueueElapsed := r.elapsedMs(addStartedAt)
@@ -242,46 +276,18 @@ func (r *queryRun) addResponse(response plugin.QueryResponseUI) {
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-recordStart)
 		tracker.Log(r.ctx)
 	}
-	r.totalResultCount += len(response.Results)
 	r.resultDebouncer.Add(r.ctx, response.Results)
 	if tracker := timetracking.New("debouncer_add"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetInt("resultCount", len(response.Results))
-		tracker.SetInt("totalResults", r.totalResultCount)
+		tracker.SetInt("totalResults", r.active.accepted.Len())
 		tracker.SetInt64("costMs", util.GetSystemTimestamp()-addStart)
 		tracker.Log(r.ctx)
 	}
 }
 
-// recordAcceptedResultIds marks results that have crossed the queryRun receive boundary.
-func (r *queryRun) recordAcceptedResultIds(results []plugin.QueryResultUI) {
-	r.acceptedResultMux.Lock()
-	defer r.acceptedResultMux.Unlock()
-
-	for _, result := range results {
-		if result.Id == "" {
-			continue
-		}
-		if _, exists := r.acceptedResultIdSet[result.Id]; exists {
-			continue
-		}
-		r.acceptedResultIdSet[result.Id] = struct{}{}
-		r.acceptedResultIds = append(r.acceptedResultIds, result.Id)
-	}
-}
-
 func (r *queryRun) elapsedMs(at time.Time) float64 {
 	return float64(at.Sub(r.startTime)) / float64(time.Millisecond)
-}
-
-// acceptedResultSnapshotIds returns a stable copy for concurrent debounced flushes.
-func (r *queryRun) acceptedResultSnapshotIds() []string {
-	r.acceptedResultMux.Lock()
-	defer r.acceptedResultMux.Unlock()
-
-	ids := make([]string, len(r.acceptedResultIds))
-	copy(ids, r.acceptedResultIds)
-	return ids
 }
 
 func (r *queryRun) drainPendingResults(resultChan <-chan plugin.QueryResponseUI) {
@@ -306,14 +312,14 @@ func (r *queryRun) showFallbackResults() {
 	if tracker := timetracking.New("fallback_check"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetBool("handled", r.fallbackHandled)
-		tracker.SetInt("totalResults", r.totalResultCount)
+		tracker.SetInt("totalResults", r.active.accepted.Len())
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-r.startTimestamp)
 		tracker.Log(r.ctx)
 	}
 
 	// The deadline can show fallback while any plugin is still running. Keep the
 	// query open so later results are merged with these early best-effort options.
-	if r.fallbackHandled || r.totalResultCount > 0 {
+	if r.fallbackHandled || r.active.accepted.Len() > 0 {
 		return
 	}
 	r.fallbackHandled = true
@@ -339,6 +345,8 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 	if r.ctx.Err() != nil {
 		return
 	}
+	r.active.publishMu.Lock()
+	defer r.active.publishMu.Unlock()
 	flushStartedAt := time.Now()
 	flushStart := flushStartedAt.UnixMilli()
 	isFinal := reason == "done"
@@ -346,13 +354,13 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 		return
 	}
 
-	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.queryId, reason, isFinal, len(results), r.totalResultCount))
+	logger.Info(r.ctx, fmt.Sprintf("query type=%s id=%s, result flushed (reason: %s, isFinal: %v), current: %d, total results: %d", r.query.Type, r.queryId, reason, isFinal, len(results), r.active.accepted.Len()))
 	if tracker := timetracking.New("flush_start"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetRawString("reason", reason)
 		tracker.SetBool("isFinal", isFinal)
 		tracker.SetInt("pendingCount", len(results))
-		tracker.SetInt("totalResults", r.totalResultCount)
+		tracker.SetInt("totalResults", r.active.accepted.Len())
 		tracker.SetInt64("elapsedMs", flushStart-r.startTimestamp)
 		tracker.SetInt("batchBefore", r.resultFlushBatch)
 		tracker.Log(r.ctx)
@@ -385,7 +393,7 @@ func (r *queryRun) flush(results []plugin.QueryResultUI, reason string) {
 	// through resultChan, so a full cache snapshot can expose results before
 	// their response elapsed time and flush batch have been recorded.
 	snapshotStart := util.GetSystemTimestamp()
-	snapshot := plugin.GetPluginManager().BuildQueryResultsSnapshotForResultIds(r.sessionId, r.queryId, r.acceptedResultSnapshotIds())
+	snapshot := plugin.GetPluginManager().BuildQueryResultsSnapshotForResultIds(r.sessionId, r.queryId, r.active.accepted.Keys())
 	if tracker := timetracking.New("build_snapshot"); tracker.Enabled() {
 		tracker.SetRawString("queryId", r.queryId)
 		tracker.SetInt("snapshotCount", len(snapshot))

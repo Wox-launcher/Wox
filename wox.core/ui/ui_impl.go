@@ -312,7 +312,12 @@ func (u *uiImpl) PushResults(ctx context.Context, payload interface{}) bool {
 		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
 	}
-	success, err := view.PushResults(ctx, typedPayload)
+	sessionID := util.GetContextSessionId(ctx)
+	active, ok := GetUIManager().activeQueries.Load(sessionID)
+	if !ok || active.id != typedPayload.QueryId {
+		return false
+	}
+	success, err := active.push(ctx, sessionID, view, typedPayload)
 	if err != nil {
 		logger.Error(ctx, "PushResults error: "+diagnostic.ErrorKind(err))
 		return false
@@ -481,12 +486,12 @@ var errQuerySuperseded = fmt.Errorf("query superseded: %w", context.Canceled)
 // replaceSessionQuery registers the new generation before its worker can start.
 func (m *Manager) replaceSessionQuery(ctx context.Context, sessionID, queryID string) context.Context {
 	ctx, cancel := context.WithCancelCause(ctx)
-	m.activeQueries.Compute(sessionID, func(previous context.CancelCauseFunc, exists bool) (context.CancelCauseFunc, bool) {
+	m.activeQueries.Compute(sessionID, func(previous *sessionQuery, exists bool) (*sessionQuery, bool) {
 		if exists {
-			previous(errQuerySuperseded)
+			previous.cancel(errQuerySuperseded)
 		}
 		plugin.GetPluginManager().BeginSessionQuery(sessionID, queryID)
-		return cancel, true
+		return newSessionQuery(queryID, cancel), true
 	})
 	return ctx
 }
@@ -495,9 +500,9 @@ func (m *Manager) cancelSessionQuery(sessionID string) {
 	if m.activeQueries == nil {
 		return
 	}
-	m.activeQueries.Compute(sessionID, func(cancel context.CancelCauseFunc, exists bool) (context.CancelCauseFunc, bool) {
+	m.activeQueries.Compute(sessionID, func(active *sessionQuery, exists bool) (*sessionQuery, bool) {
 		if exists {
-			cancel(errQuerySuperseded)
+			active.cancel(errQuerySuperseded)
 		}
 		return nil, false
 	})
@@ -614,7 +619,11 @@ func runUIQuery(ctx context.Context, request contract.QueryRequest, view contrac
 		tracker.SetInt64("elapsedMs", util.GetSystemTimestamp()-handlerStart)
 		tracker.Log(ctx)
 	}
-	run := newQueryRun(ctx, request, view, query, ownerPlugin)
+	active, ok := GetUIManager().activeQueries.Load(sessionId)
+	if !ok || active.id != queryId || ctx.Err() != nil {
+		return
+	}
+	run := newQueryRun(ctx, request, view, query, ownerPlugin, active)
 	run.refinementDefaults = refinementDefaults
 	run.start()
 }

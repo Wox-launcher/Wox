@@ -41,7 +41,7 @@ func TestQueryRunFallbackDeadline(t *testing.T) {
 				if tc.pluginScoped {
 					query.TriggerKeyword = "apps"
 				}
-				run := newQueryRun(ctx, contract.QueryRequest{}, nil, query, nil)
+				run := newQueryRun(ctx, contract.QueryRequest{}, nil, query, nil, newSessionQuery(query.Id, nil))
 				run.startTime = time.Now().Add(-tc.elapsed)
 				run.startTimestamp = run.startTime.UnixMilli()
 				var finals, deadlines atomic.Int32
@@ -102,8 +102,8 @@ func TestQueryRunFallbackDeadline(t *testing.T) {
 					wantCount++
 				}
 				if !returned.Load() || finals.Load() != 1 || len(delivered) != wantCount ||
-					run.totalResultCount != wantCount || run.fallbackHandled != wantFallback {
-					t.Fatalf("completion: returned=%t finals=%d delivered=%d total=%d fallback=%t", returned.Load(), finals.Load(), len(delivered), run.totalResultCount, run.fallbackHandled)
+					run.active.accepted.Len() != wantCount || run.fallbackHandled != wantFallback {
+					t.Fatalf("completion: returned=%t finals=%d delivered=%d total=%d fallback=%t", returned.Load(), finals.Load(), len(delivered), run.active.accepted.Len(), run.fallbackHandled)
 				}
 			})
 		})

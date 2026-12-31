@@ -1595,18 +1595,13 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 		}
 	}
 
-	// Bug fix: core no longer owns "current query" state because backend query
-	// pipelines are concurrent. Push by query id and let UI accept or reject
-	// the payload against the visible query, matching normal Query responses.
-	layout := GetPluginManager().getCachedLayoutForPluginQuery(ctx, a.pluginInstance, query)
+	// Only this batch has been offered to the UI. The cache can already contain
+	// other plugins' results that have not reached the query runner yet.
+	layout := manager.getCachedLayoutForPluginQuery(ctx, a.pluginInstance, query)
+	payload := PushResultsPayload{QueryId: query.Id, Results: make([]QueryResultUI, len(results))}
 	for i := range results {
-		results[i] = GetPluginManager().PolishResult(ctx, a.pluginInstance, query, layout, results[i])
-	}
-
-	polishedResults := GetPluginManager().BuildQueryResultsSnapshot(query.SessionId, query.Id)
-	payload := PushResultsPayload{
-		QueryId: query.Id,
-		Results: polishedResults,
+		polished := manager.PolishResult(ctx, a.pluginInstance, query, layout, results[i])
+		payload.Results[i] = polished.ToUI()
 	}
 	accepted := manager.GetUI().PushResults(ctx, payload)
 	if accepted && len(results) > 0 {

@@ -71,7 +71,7 @@ type resolvedThemeCacheEntry struct {
 }
 
 type Manager struct {
-	activeQueries *util.HashMap[string, context.CancelCauseFunc]
+	activeQueries *util.HashMap[string, *sessionQuery]
 	hotkeyService *corehotkey.Service
 	ui            common.UI
 	viewMu        sync.RWMutex
@@ -120,7 +120,7 @@ type Manager struct {
 
 func GetUIManager() *Manager {
 	managerOnce.Do(func() {
-		managerInstance = &Manager{activeQueries: util.NewHashMap[string, context.CancelCauseFunc]()}
+		managerInstance = &Manager{activeQueries: util.NewHashMap[string, *sessionQuery]()}
 		managerInstance.hotkeyService = corehotkey.NewService(corehotkey.Callbacks{
 			OnMain: func(combineKey string) {
 				managerInstance.handleMainHotkeyTrigger(combineKey)

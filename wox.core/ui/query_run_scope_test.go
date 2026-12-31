@@ -18,7 +18,7 @@ func TestQueryRunKeepsCanonicalContextForMultiPluginScope(t *testing.T) {
 			{PluginID: "two"},
 		}},
 	}
-	run := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, nil)
+	run := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, nil, newSessionQuery(query.Id, nil))
 	run.addResponse(plugin.QueryResponseUI{
 		Context:    plugin.QueryContext{PluginId: "one"},
 		EmptyState: &plugin.QueryEmptyState{Title: "not shared"},
@@ -34,12 +34,12 @@ func TestQueryRunKeepsCanonicalContextForMultiPluginScope(t *testing.T) {
 func TestQueryRunRetainsPluginPreviewOnlyForSingleOwner(t *testing.T) {
 	preview := &plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeText, PreviewData: "player"}
 	query := plugin.Query{Id: "query", Type: plugin.QueryTypeInput}
-	global := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, nil)
+	global := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, nil, newSessionQuery(query.Id, nil))
 	global.addResponse(plugin.QueryResponseUI{PluginPreview: preview})
 	if global.latestResponse.PluginPreview != nil {
 		t.Fatal("global query accepted plugin preview")
 	}
-	scoped := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, &plugin.Instance{})
+	scoped := newQueryRun(context.Background(), contract.QueryRequest{}, nil, query, &plugin.Instance{}, newSessionQuery(query.Id, nil))
 	scoped.addResponse(plugin.QueryResponseUI{PluginPreview: preview})
 	scoped.addResponse(plugin.QueryResponseUI{})
 	if scoped.latestResponse.PluginPreview != preview {
@@ -52,13 +52,13 @@ func TestQueryRunEmptyStateRequiresSingleOwner(t *testing.T) {
 	ctx := context.Background()
 	response := plugin.QueryResponseUI{EmptyState: &plugin.QueryEmptyState{Title: "Empty", SubTitle: "Details"}}
 	query := plugin.Query{Id: "query", Type: plugin.QueryTypeInput}
-	global := newQueryRun(ctx, contract.QueryRequest{}, nil, query, nil)
+	global := newQueryRun(ctx, contract.QueryRequest{}, nil, query, nil, newSessionQuery(query.Id, nil))
 	global.addResponse(response)
 	if global.latestResponse.EmptyState != nil {
 		t.Fatal("global query retained empty state")
 	}
 	query.TriggerKeyword = "books"
-	scoped := newQueryRun(ctx, contract.QueryRequest{}, nil, query, &plugin.Instance{})
+	scoped := newQueryRun(ctx, contract.QueryRequest{}, nil, query, &plugin.Instance{}, newSessionQuery(query.Id, nil))
 	scoped.addResponse(response)
 	if scoped.latestResponse.EmptyState != response.EmptyState {
 		t.Fatal("lost empty state on a zero-result response")

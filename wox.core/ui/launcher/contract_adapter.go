@@ -555,21 +555,22 @@ func (a *App) RemoveResult(ctx context.Context, option plugin.RemoveResultOption
 	return removed, err
 }
 
-// PushResults appends a typed result batch only when its query is still visible.
-func (a *App) PushResults(_ context.Context, payload plugin.PushResultsPayload) (bool, error) {
+// PushResults receives a complete, sorted snapshot, including existing rows and group headers.
+func (a *App) PushResults(ctx context.Context, payload plugin.PushResultsPayload) (bool, error) {
 	results := make([]queryResult, len(payload.Results))
 	var formCache formDefinitionCache
 	for index := range payload.Results {
 		results[index] = fromCoreQueryResultWithCache(payload.Results[index], &formCache)
 	}
-	appended := false
-	var appendErr error
-	if err := a.runOnUI("append pushed results", func() {
-		appended, appendErr = a.appendTypedResults(payload.QueryId, results)
-	}); err != nil {
-		return false, err
-	}
-	return appended, appendErr
+	accepted := false
+	err := a.runOnUI("apply pushed results", func() {
+		if ctx.Err() != nil || a.isDestroyed() || payload.QueryId == "" || payload.QueryId != a.querySession.query.QueryID {
+			return
+		}
+		a.applyResults(payload.QueryId, results, nil, nil, nil, 0, a.querySession.queryComplete)
+		accepted = true
+	})
+	return accepted, err
 }
 
 // ToggleRecordingMode reports the missing native window-level implementation.
@@ -994,46 +995,6 @@ func (a *App) applyTypedCloudSyncProgress(progress cloudsync.CloudSyncProgress) 
 // resultPreviewBecameVisible identifies the one layout-affecting transition in a streaming preview.
 func resultPreviewBecameVisible(previous queryPreview, update *plugin.WoxPreview) bool {
 	return update != nil && previous.PreviewData == "" && update.PreviewData != ""
-}
-
-func (a *App) appendTypedResults(queryID string, results []queryResult) (bool, error) {
-	if queryID != a.querySession.query.QueryID {
-		return false, nil
-	}
-	for index := range results {
-		if results[index].QueryID == "" {
-			results[index].QueryID = queryID
-		}
-	}
-	a.querySession.resetQueryLoadingLocked()
-	a.querySession.resetQueryTransitionLocked()
-	a.querySession.releaseRefreshResultHoldLocked()
-	if a.resultList.resultsQueryID != queryID {
-		a.resultList.clearRows()
-	}
-	a.resultList.resultsQueryID = queryID
-	for index := range results {
-		a.resultList.resultRevision++
-		results[index].Revision = a.resultList.resultRevision
-	}
-	a.resultList.results = append(a.resultList.results, results...)
-	a.resultList.resultsSectionRevision++
-	if a.resultList.pendingSelection != nil && a.resultList.pendingSelection.queryID == queryID {
-		selected, _, keep := restoreRefreshSelection(a.resultList.results, a.resultList.pendingSelection, queryID, a.querySession.queryComplete)
-		a.resultList.selected = selected
-		if !keep {
-			a.resultList.pendingSelection = nil
-		}
-	} else if a.resultList.selected < 0 {
-		a.resultList.selected = selectableIndex(a.resultList.results)
-	}
-	a.notifySelectedResult()
-	a.previews.reconcileSelectedPreview()
-	if err := a.applyWindowBounds(); err != nil {
-		return false, err
-	}
-	_ = a.window.Invalidate()
-	return true, nil
 }
 
 func fromCorePreview(preview plugin.WoxPreview) queryPreview {

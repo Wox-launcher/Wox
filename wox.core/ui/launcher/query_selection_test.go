@@ -194,9 +194,9 @@ func TestQueryUndoSelectionSynchronousResponse(t *testing.T) {
 
 // TestQueryUndoSelectionStreaming covers both snapshot replacement and pushed batches, including stale responses.
 func TestQueryUndoSelectionStreaming(t *testing.T) {
-	for _, appendResults := range []bool{false, true} {
+	for _, pushResults := range []bool{false, true} {
 		name := "snapshots"
-		if appendResults {
+		if pushResults {
 			name = "pushed batches"
 		}
 		t.Run(name, func(t *testing.T) {
@@ -208,17 +208,18 @@ func TestQueryUndoSelectionStreaming(t *testing.T) {
 				t.Fatal("partial overflow must select the first result and retain the target")
 			}
 			a.applyResults("old", nil, nil, nil, nil, 0, true)
-			if appended, err := a.appendTypedResults("old", []queryResult{{Title: "target"}}); err != nil || appended || a.resultList.pendingSelection == nil {
+			if accepted, err := a.PushResults(context.Background(), plugin.PushResultsPayload{QueryId: "old"}); err != nil || accepted || a.resultList.pendingSelection == nil {
 				t.Fatal("stale results must not consume the target")
 			}
-			results := []queryResult{{Title: "target", SubTitle: "detail", Preview: queryPreview{PreviewType: "text", PreviewData: "target preview"}}}
-			if appendResults {
-				// The state update runs before resizing the uninitialized unit-test window.
-				if _, err := a.appendTypedResults(queryID, results); err != nil && err.Error() != "window is not initialized" {
-					t.Fatalf("append results: %v", err)
+			if pushResults {
+				payload := plugin.PushResultsPayload{QueryId: queryID, Results: []plugin.QueryResultUI{
+					{Title: "other"}, {Title: "target", SubTitle: "detail", Preview: plugin.WoxPreview{PreviewType: plugin.WoxPreviewTypeText, PreviewData: "target preview"}},
+				}}
+				if accepted, err := a.PushResults(context.Background(), payload); err != nil || !accepted {
+					t.Fatalf("push results: accepted=%v err=%v", accepted, err)
 				}
 			} else {
-				a.applyResults(queryID, append([]queryResult{{Title: "other"}}, results...), nil, nil, nil, 0, false)
+				a.applyResults(queryID, []queryResult{{Title: "other"}, {Title: "target", SubTitle: "detail", Preview: queryPreview{PreviewType: "text", PreviewData: "target preview"}}}, nil, nil, nil, 0, false)
 			}
 			if a.resultList.selected != 1 || a.resultList.pendingSelection == nil || a.resultList.results[a.resultList.selected].Preview.PreviewData != "target preview" {
 				t.Fatal("late results must restore the selected result and its preview")
@@ -262,5 +263,33 @@ func TestQueryUndoSelectionCancellation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Consecutive pushes carry complete, sorted snapshots, including any group headers.
+func TestPushResultsReplacesSnapshot(t *testing.T) {
+	a := newQuerySelectionTestApp(t)
+	a.setQuery(newInputQuery("stream"))
+	id := a.querySession.query.QueryID
+	group := plugin.QueryResultUI{Id: "group", Title: "Matches", IsGroup: true}
+	first := plugin.QueryResultUI{Id: "a", Title: "First"}
+	second := plugin.QueryResultUI{Id: "b", Title: "Second"}
+	push := func(rows ...plugin.QueryResultUI) {
+		t.Helper()
+		accepted, err := a.PushResults(context.Background(), plugin.PushResultsPayload{QueryId: id, Results: rows})
+		if err != nil || !accepted {
+			t.Fatalf("push results: accepted=%v err=%v", accepted, err)
+		}
+	}
+	push(group, first)
+	push(group, first, second)
+	if len(a.resultList.results) != 3 {
+		t.Fatalf("second push displayed %d rows, want one header and two results", len(a.resultList.results))
+	}
+	a.moveSelection(1)
+	second.Title = "Updated"
+	push(group, second, first)
+	if len(a.resultList.results) != 3 || a.resultList.selected != 1 || a.resultList.results[1].Title != "Updated" {
+		t.Fatalf("reordered snapshot has %d rows, selected index %d", len(a.resultList.results), a.resultList.selected)
 	}
 }

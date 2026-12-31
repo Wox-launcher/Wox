@@ -55,7 +55,7 @@ func TestOnboardingRemainsVisibleWhenLauncherHides(t *testing.T) {
 func TestHiddenSessionKeepsQueryUntilReplacementOrClose(t *testing.T) {
 	sessionID := t.Name()
 	ctx := util.WithSessionContext(context.Background(), sessionID)
-	manager := &Manager{activeQueries: util.NewHashMap[string, context.CancelCauseFunc]()}
+	manager := &Manager{activeQueries: util.NewHashMap[string, *sessionQuery]()}
 	first := manager.replaceSessionQuery(ctx, sessionID, "first")
 	manager.PostOnHide(ctx)
 	t.Cleanup(manager.cancelHiddenTrim)
