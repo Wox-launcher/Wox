@@ -115,6 +115,7 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 		})
 
 		for _, history := range existingUrlHistory {
+			normalizedURL := util.NormalizeUrl(history.Url)
 			contextData := common.ContextData{
 				"url":   history.Url,
 				"title": history.Title,
@@ -124,7 +125,8 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 			results = append(results, plugin.QueryResult{
 				Title:       history.Url,
 				SubTitle:    history.Title,
-				IdentityKey: util.NormalizeUrl(history.Url),
+				IdentityKey: normalizedURL,
+				Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: normalizedURL, Title: history.Title}},
 				Score:       100,
 				Icon:        r.getRecentUrlIcon(ctx, history),
 				Restore:     &plugin.QueryResultRestore{Data: contextData},
@@ -165,6 +167,7 @@ func (r *UrlPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 			Title:       query.Search,
 			SubTitle:    "i18n:plugin_url_open_in_browser",
 			IdentityKey: normalizedURL,
+			Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: normalizedURL}},
 			Score:       100,
 			Icon:        urlIcon,
 			Restore:     &plugin.QueryResultRestore{Data: contextData},
@@ -280,7 +283,8 @@ func (r *UrlPlugin) RestoreQueryResult(ctx context.Context, request plugin.Resto
 		for _, history := range r.recentUrls {
 			if history.Url == url {
 				found = true
-				result.SubTitle = history.Title
+				title = history.Title
+				result.SubTitle = title
 				if history.Icon.IsEmpty() {
 					history.Icon = request.Icon
 				}
@@ -333,5 +337,6 @@ func (r *UrlPlugin) RestoreQueryResult(ctx context.Context, request plugin.Resto
 		}
 	}
 
+	result.Payloads = []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: url, Title: title}}
 	return result, nil
 }

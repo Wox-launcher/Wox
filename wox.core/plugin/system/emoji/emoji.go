@@ -542,6 +542,7 @@ func (e *EmojiPlugin) createEmojiResult(ctx context.Context, query plugin.Query,
 		SubTitle:    subTitle,
 		Icon:        common.NewWoxImageEmoji(emoji),
 		IdentityKey: emoji,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: emoji}},
 		Actions:     e.buildEmojiActions(ctx, query, emoji, isFrequentlyUsed),
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"emoji": emoji}},
 	}

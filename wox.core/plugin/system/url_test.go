@@ -46,6 +46,10 @@ func TestUrlPlugin_Query(t *testing.T) {
 		}
 		require.Len(t, results, 1, input)
 		assert.Equal(t, target, results[0].IdentityKey, input)
+		require.Equal(t, []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: target}}, results[0].Payloads)
+		restored, err := p.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: results[0].Restore.Data})
+		require.NoError(t, err)
+		require.Equal(t, results[0].Payloads, restored.Payloads)
 		require.NotEmpty(t, results[0].Actions, input)
 		assert.Equal(t, "i18n:plugin_url_open", results[0].Actions[0].Name, input)
 	}
@@ -105,6 +109,7 @@ func TestUrlPlugin_HistoryUsesOnlyLocalCachePaths(t *testing.T) {
 	restored, err := p.RestoreQueryResult(ctx, request)
 	require.NoError(t, err)
 	require.Equal(t, urlIcon, restored.Icon)
+	require.Equal(t, []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: history[0].Url, Title: "One"}}, restored.Payloads)
 	for _, ext := range []string{".png", ".svg"} {
 		require.NoError(t, os.WriteFile(cache+ext, []byte("local"), 0600))
 		resp := p.Query(ctx, plugin.Query{Search: "127"})

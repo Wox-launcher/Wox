@@ -94,6 +94,9 @@ func TestCalculatorDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
 	if len(response.Results) != 1 {
 		t.Fatalf("calculator query returned %d results", len(response.Results))
 	}
+	if p := response.Results[0].Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != "2" {
+		t.Fatalf("text payload: %+v", p)
+	}
 	if !response.AutoRecordQueryHistory {
 		t.Fatal("successful calculator query did not opt into automatic history")
 	}
@@ -185,6 +188,9 @@ func TestCalculatorMRURestoreRecalculatesExpression(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("restore calculator: %v", err)
+	}
+	if p := restored.Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != "2" {
+		t.Fatalf("text payload: %+v", p)
 	}
 	if restored.IdentityKey != calculatorExpressionIdentityKey("1+1") || restored.Restore == nil || restored.Restore.Data["query"] != "1+1" {
 		t.Fatalf("restored calculator = %#v", restored)

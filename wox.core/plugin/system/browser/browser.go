@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -278,6 +279,15 @@ func (c *BrowserPlugin) HandleSettingUpdate(ctx context.Context, key, value stri
 	return true, errors.Join(err, unregErr)
 }
 
+// Browser-internal pages, local files and data URLs should not become web actions.
+func tabPayloads(raw, title string) []plugin.QueryResultPayload {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return nil
+	}
+	return []plugin.QueryResultPayload{{Type: plugin.ResultPayloadURL, URL: raw, Title: title}}
+}
+
 func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	var results []plugin.QueryResult
 	// only show results when the active window is a browser in global query
@@ -314,6 +324,7 @@ func (c *BrowserPlugin) Query(ctx context.Context, query plugin.Query) plugin.Qu
 			SubTitle:    tab.Url,
 			Score:       util.MaxInt64(titleScore, urlScore),
 			IdentityKey: tab.Url,
+			Payloads:    tabPayloads(tab.Url, tab.Title),
 			Icon:        icon,
 			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": tab.Url, "title": tab.Title}},
 			Actions: []plugin.QueryResultAction{
@@ -615,6 +626,7 @@ func (c *BrowserPlugin) RestoreQueryResult(ctx context.Context, request plugin.R
 			Title:       current.Title,
 			SubTitle:    current.Url,
 			IdentityKey: current.Url,
+			Payloads:    tabPayloads(current.Url, current.Title),
 			Icon:        icon,
 			Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": current.Url, "title": current.Title}},
 			Actions: []plugin.QueryResultAction{
@@ -641,6 +653,7 @@ func (c *BrowserPlugin) RestoreQueryResult(ctx context.Context, request plugin.R
 		Title:       title,
 		SubTitle:    url,
 		IdentityKey: url,
+		Payloads:    tabPayloads(url, title),
 		Icon:        browserIcon,
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"url": url, "title": title}},
 		Actions: []plugin.QueryResultAction{

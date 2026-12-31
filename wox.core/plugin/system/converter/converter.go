@@ -278,6 +278,7 @@ func (c *Converter) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 	}
 	return plugin.QueryResponse{AutoRecordQueryHistory: true, Results: []plugin.QueryResult{{
 		Title:       presentation.Formatted,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: presentation.Formatted}},
 		SubTitle:    presentation.SubTitle,
 		IdentityKey: query.Search,
 		Icon:        icons.Get(icons.PluginConverter),

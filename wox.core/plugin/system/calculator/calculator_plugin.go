@@ -158,6 +158,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 
 		results = append(results, plugin.QueryResult{
 			Title:       formattedResult,
+			Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: formattedResult}},
 			Icon:        calculatorIcon,
 			Score:       calculatorExpressionScore,
 			IdentityKey: calculatorExpressionIdentityKey(query.Search),
@@ -207,6 +208,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 
 			results = append(results, plugin.QueryResult{
 				Title:       formattedResult,
+				Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: formattedResult}},
 				Icon:        calculatorIcon,
 				Score:       calculatorExpressionScore,
 				IdentityKey: calculatorExpressionIdentityKey(query.Search),
@@ -252,6 +254,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 				results = append(results, plugin.QueryResult{
 					Title:       h.Expression,
 					SubTitle:    formattedHistoryResult,
+					Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: formattedHistoryResult}},
 					IdentityKey: calculatorExpressionIdentityKey(h.Expression),
 					Icon:        calculatorIcon,
 					Restore:     calculatorRestore(h.Expression),
@@ -327,6 +330,7 @@ func (c *CalculatorPlugin) RestoreQueryResult(ctx context.Context, request plugi
 	formattedResult := c.formatWithSeparators(val, thousandsSep, decimalSep)
 	return &plugin.QueryResult{
 		Title:       formattedResult,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: formattedResult}},
 		SubTitle:    query,
 		Icon:        calculatorIcon,
 		IdentityKey: calculatorExpressionIdentityKey(query),

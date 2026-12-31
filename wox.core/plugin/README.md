@@ -22,6 +22,19 @@ An exact match takes precedence over a projection. A local image can supply a fi
 
 Only invoking or submitting a matching action delivers its selected payload and source to the consumer. Re-registering the same ID replaces the descriptor and callback together. Unregistering or unloading invalidates previously displayed callbacks. The Action Panel lists injected actions below native actions, and their ranking history stays on the device.
 
+### Built-in result payloads
+
+| Producer | Payload available to an injected action |
+| --- | --- |
+| App | A desktop entry publishes its indexed path as `file` or, for a macOS application bundle, `directory`. Virtual Windows applications and system settings entries publish no payload. |
+| File Search, Folder, QuickJump | `file` or `directory` for path results |
+| Browser, Browser Bookmarks, URL | `url` for web links. Browser tabs exclude non-HTTP(S) pages and URLs containing user information. |
+| Calculator, Converter, Color, Emoji | `text` containing the formatted answer, HEX color or emoji character |
+| Screenshot | `image` for saved captures |
+| Clipboard | The available subjects depend on the record, including text, links, paths, file lists and images. |
+
+Use `"Matcher": {"Types": ["file"], "FileExtensions": ["lnk"]}` to receive a Windows shortcut in `Payload.Path`. Resolve its target in the handler if needed. Add `SourcePluginIds` to restrict the action to specific producers.
+
 ## Pasting into the last recorded window
 
 `Paste` accepts the same text and image content as `Copy`. It uses the latest

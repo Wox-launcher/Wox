@@ -46,6 +46,9 @@ func TestBrowseQueryPreservesRankingInScores(t *testing.T) {
 		t.Fatalf("result count = %d, want 2", len(response.Results))
 	}
 	first, second := response.Results[0], response.Results[1]
+	if p := first.Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != "😀" {
+		t.Fatalf("text payload: %+v", p)
+	}
 	if first.Icon.ImageData != "😀" || second.Icon.ImageData != "😃" || first.Score <= second.Score {
 		t.Fatalf("browse scores must preserve catalog order over title order: %s=%d, %s=%d", first.Title, first.Score, second.Title, second.Score)
 	}

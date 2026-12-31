@@ -187,6 +187,9 @@ func TestTimeDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
 	if len(response.Results) != 1 {
 		t.Fatalf("time query returned %d results", len(response.Results))
 	}
+	if p := response.Results[0].Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != response.Results[0].Title {
+		t.Fatalf("text payload: %+v", p)
+	}
 	if !response.AutoRecordQueryHistory {
 		t.Fatal("successful time query did not opt into automatic history")
 	}

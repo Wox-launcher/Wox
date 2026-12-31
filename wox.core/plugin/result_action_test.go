@@ -39,6 +39,7 @@ func TestResultActionPayloadMatching(t *testing.T) {
 	remote := QueryResultPayload{Type: ResultPayloadImage, URL: url.URL}
 	text := QueryResultPayload{Type: ResultPayloadText, Text: "caption"}
 	custom := QueryResultPayload{Type: ResultPayloadCustom, CustomType: "issue", Data: map[string]any{"id": "42"}}
+	shortcut := PathResultPayload("Example.LNK", "Example", false)
 	match := func(types ...ResultPayloadType) ResultActionMatcher { return ResultActionMatcher{Types: types} }
 	files := QueryResultPayload{Type: ResultPayloadFiles, Paths: []string{file.Path}}
 	for _, tc := range []struct {
@@ -47,6 +48,7 @@ func TestResultActionPayloadMatching(t *testing.T) {
 		matcher  ResultActionMatcher
 		want     QueryResultPayload
 	}{
+		{"shortcut by extension", []QueryResultPayload{shortcut}, ResultActionMatcher{Types: []ResultPayloadType{ResultPayloadFile}, FileExtensions: []string{"lnk"}, SourcePluginIds: []string{"source"}}, shortcut},
 		{"text", []QueryResultPayload{text}, match(ResultPayloadText), text},
 		{"exact file wins", []QueryResultPayload{image, file}, match(ResultPayloadFile), file},
 		{"directory", []QueryResultPayload{dir}, match(ResultPayloadDirectory), dir},

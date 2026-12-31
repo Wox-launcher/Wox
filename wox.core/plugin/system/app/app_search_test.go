@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"path/filepath"
 	"slices"
 	"testing"
 	"wox/plugin"
@@ -73,5 +74,42 @@ func TestTrackedResultsSkipsStaleQueriesOnRefresh(t *testing.T) {
 	}
 	if _, ok := p.trackedResults.Load("result-stale"); ok {
 		t.Fatal("refreshRunningApps did not prune stale query entry")
+	}
+}
+
+// App actions must receive the indexed shortcut even when the icon came from another file.
+func TestAppResultPayloads(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Example.LNK", "Example.exe", "Example.desktop", "Example.app"} {
+		info := appInfo{Name: "Example", Path: filepath.Join(root, name), IconSourcePath: filepath.Join(root, "other.exe")}
+		if name != "Example.app" {
+			info.Type = AppTypeDesktop
+		}
+		app := &ApplicationPlugin{apps: []appInfo{info}}
+		result, err := app.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{Data: map[string]string{"name": info.Name, "path": info.Path}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		payloads := result.Payloads
+		if len(payloads) != 1 {
+			t.Fatalf("%s payloads: %+v", name, payloads)
+		}
+		want := plugin.ResultPayloadFile
+		if util.IsMacOS() && name == "Example.app" {
+			want = plugin.ResultPayloadDirectory
+		}
+		if p := payloads[0]; p.Type != want || p.Path != info.Path || p.Title != info.Name {
+			t.Fatalf("path payload: %+v", p)
+		}
+	}
+	for _, kind := range []AppType{AppTypeUWP, AppTypeAppsFolder, AppTypeWindowsSetting} {
+		if p := appResultPayloads(appInfo{Type: kind, Path: filepath.Join(root, "Example.exe")}, "Example"); len(p) != 0 {
+			t.Fatalf("unexpected %s payload: %+v", kind, p)
+		}
+	}
+	for _, path := range []string{"x-apple.systempreferences:example", `shell:AppsFolder\Example!App`, "", "relative.lnk"} {
+		if p := appResultPayloads(appInfo{Path: path}, "Example"); len(p) != 0 {
+			t.Fatalf("unexpected payload for %q: %+v", path, p)
+		}
 	}
 }

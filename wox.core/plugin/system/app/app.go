@@ -807,6 +807,7 @@ func (a *ApplicationPlugin) Query(ctx context.Context, query plugin.Query) plugi
 			Title:       match.displayName,
 			SubTitle:    match.displayPath,
 			IdentityKey: appResultIdentityKey(entry.info),
+			Payloads:    appResultPayloads(entry.info, match.displayName),
 			Icon:        icon,
 			Score:       match.score,
 			Actions:     actions,
@@ -2958,6 +2959,16 @@ func (a *ApplicationPlugin) removeDuplicateApps(ctx context.Context, apps []appI
 	return result
 }
 
+// Publish the indexed entry itself. Resolving shortcuts or probing disk per match
+// would slow down queries and hide the .lnk from extension-based actions.
+func appResultPayloads(info appInfo, title string) []plugin.QueryResultPayload {
+	if (info.Type != "" && info.Type != AppTypeDesktop) || !filepath.IsAbs(info.Path) || isMacSystemSettingsPath(info.Path) {
+		return nil
+	}
+	bundle := util.IsMacOS() && strings.EqualFold(filepath.Ext(info.Path), ".app")
+	return []plugin.QueryResultPayload{plugin.PathResultPayload(info.Path, title, bundle)}
+}
+
 // RestoreQueryResult rebuilds an installed application result from its saved identity data.
 func (a *ApplicationPlugin) RestoreQueryResult(ctx context.Context, request plugin.RestoreQueryResultRequest) (*plugin.QueryResult, error) {
 	contextData := appContextData{
@@ -2995,6 +3006,7 @@ func (a *ApplicationPlugin) RestoreQueryResult(ctx context.Context, request plug
 		Title:       displayName,
 		SubTitle:    displayPath,
 		IdentityKey: appResultIdentityKey(*appInfo),
+		Payloads:    appResultPayloads(*appInfo, displayName),
 		Icon:        appInfo.Icon, // Use current icon instead of cached snapshot icon to handle cache invalidation
 		Actions:     a.buildAppActions(*appInfo, displayName, nil),
 		Restore:     &plugin.QueryResultRestore{Data: request.Data},

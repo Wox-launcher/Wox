@@ -111,3 +111,21 @@ func TestBrowserPluginNativeLifecycle(t *testing.T) {
 		t.Fatalf("expected disconnect cleanup, connected=%v tabs=%v", bp.IsExtensionConnected(), bp.GetOpenedTabs())
 	}
 }
+
+// A saved tab may have closed since its result was recorded.
+func TestBrowserTabPayloads(t *testing.T) {
+	for _, raw := range []string{"about:blank", "chrome://settings", "file:///example", "data:text/plain,example", "https://user@example.com", "https://"} {
+		if p := tabPayloads(raw, "Example"); len(p) != 0 {
+			t.Fatalf("unexpected tab payload: %+v", p)
+		}
+	}
+	const raw = "https://example.com/docs?q=one#two"
+	c := &BrowserPlugin{}
+	restored, err := c.RestoreQueryResult(context.Background(), plugin.RestoreQueryResultRequest{IdentityKey: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := restored.Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadURL || p[0].URL != raw || p[0].Title != raw {
+		t.Fatalf("restored tab: %+v", p)
+	}
+}

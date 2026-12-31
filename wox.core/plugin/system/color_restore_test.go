@@ -30,6 +30,9 @@ func TestColorRestoreQueryResultRebuildsHex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore color: %v", err)
 	}
+	if p := restored.Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != "#4F7CFF" {
+		t.Fatalf("text payload: %+v", p)
+	}
 	if restored.IdentityKey != "#4F7CFF" || restored.Restore == nil || restored.Restore.Data["hex"] != "#4F7CFF" {
 		t.Fatalf("restored color = %#v", restored)
 	}

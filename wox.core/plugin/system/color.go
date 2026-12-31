@@ -200,6 +200,7 @@ func (c *ColorPlugin) buildColorResult(ctx context.Context, color parsedColor, i
 		Group:       group,
 		GroupScore:  groupScore,
 		IdentityKey: color.Hex,
+		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: color.Hex}},
 		Tails:       c.buildColorTails(ctx, complement, analogousLeft, analogousRight),
 		Actions:     c.buildColorActions(ctx, color, item, complement, analogousLeft, analogousRight, rgb, hsl),
 		Restore:     &plugin.QueryResultRestore{Data: common.ContextData{"hex": color.Hex}},
