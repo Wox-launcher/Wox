@@ -71,6 +71,7 @@ func connection(ctx context.Context) (*dbus.Conn, error) {
 		return nil, err
 	}
 	socket.SetDeadline(time.Time{})
+	listenForWidgetMoves(conn)
 	peer.conn = conn
 	return conn, nil
 }

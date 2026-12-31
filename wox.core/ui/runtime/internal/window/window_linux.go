@@ -251,6 +251,11 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	window.handle = cgo.NewHandle(window)
 	title := C.CString(options.Title)
 	defer C.free(unsafe.Pointer(title))
+	var appID *C.char
+	if options.WaylandAppID != "" {
+		appID = C.CString(options.WaylandAppID)
+		defer C.free(unsafe.Pointer(appID))
+	}
 	hideOnBlur := C.int32_t(0)
 	if options.HideOnBlur {
 		hideOnBlur = 1
@@ -274,6 +279,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	}
 	window.native = C.wox_linux_window_create(
 		title,
+		appID,
 		C.float(options.Size.Width),
 		C.float(options.Size.Height),
 		hideOnBlur,

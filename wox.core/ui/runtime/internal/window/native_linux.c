@@ -465,7 +465,8 @@ static void apply_wayland_app_id(WoxLinuxWindow *window) {
   if (gdk_window == NULL || !GDK_IS_WAYLAND_WINDOW(gdk_window)) {
     return;
   }
-  gdk_wayland_window_set_application_id(gdk_window, linux_app_id());
+  const char *app_id = g_object_get_data(G_OBJECT(window->window), "wox-wayland-app-id");
+  gdk_wayland_window_set_application_id(gdk_window, app_id != NULL ? app_id : linux_app_id());
 #else
   (void)window;
 #endif
@@ -4121,7 +4122,7 @@ int32_t wox_linux_can_parent_popup(WoxLinuxWindow *window) {
 #endif
 }
 
-WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, WoxLinuxPopup popup, uintptr_t context) {
+WoxLinuxWindow *wox_linux_window_create(const char *title, const char *app_id, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, WoxLinuxPopup popup, uintptr_t context) {
   if (!is_main_thread() || width <= 0.0f || height <= 0.0f || context == 0) {
     return NULL;
   }
@@ -4173,6 +4174,9 @@ WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float he
   }
   window->anchored_popup = popup.parent != NULL;
   window->window = gtk_window_new(window->anchored_popup ? GTK_WINDOW_POPUP : GTK_WINDOW_TOPLEVEL);
+  if (app_id != NULL) {
+    g_object_set_data_full(G_OBJECT(window->window), "wox-wayland-app-id", g_strdup(app_id), g_free);
+  }
   window->single_overlay_surface = wox_linux_desktop_uses_single_overlay_surface(window->window);
   window->overlay = gtk_overlay_new();
   window->gl_area = gtk_gl_area_new();

@@ -182,7 +182,7 @@ func (c *Controller) Reconcile() {
 		displays, _ = screen.ListDisplays()
 		for _, w := range c.windows {
 			if w.window != nil && !w.closed {
-				if b, err := w.window.Bounds(); err == nil {
+				if b, err := w.currentBounds(); err == nil {
 					existingRects = append(existingRects, b)
 				}
 			}
@@ -616,7 +616,11 @@ func (c *Controller) endDrag(w *desktopWindow) {
 		}
 		bounds = sess.lastBounds
 	}
+	c.finishNativeDrag(w, bounds, sess)
+}
 
+// Native moves can finish through a bounds callback or a compositor grab release.
+func (c *Controller) finishNativeDrag(w *desktopWindow, bounds ui.Rect, sess *dragSession) {
 	displays, err := c.listDisplays()
 	if err != nil || len(displays) == 0 {
 		displays = sess.displays
@@ -707,13 +711,16 @@ func (c *Controller) ResetPosition(instanceID string) error {
 }
 
 func (c *Controller) savePosition(instanceID string, pos widgetmodel.DesktopPosition) {
-	_ = c.deps.Widgets.EditDesktop(func(l *widgetmodel.DesktopLayout) error {
+	err := c.deps.Widgets.EditDesktop(func(l *widgetmodel.DesktopLayout) error {
 		if idx := l.Index(instanceID); idx >= 0 {
 			p := pos
 			l.Instances[idx].Position = &p
 		}
 		return nil
 	})
+	if err != nil {
+		util.GetLogger().Warn(util.NewTraceContext(), "failed to save desktop widget position: "+diagnostic.ErrorKind(err))
+	}
 }
 
 func (c *Controller) runAction(instanceID, actionID string) {

@@ -103,6 +103,8 @@ type WindowOptions struct {
 	Title string
 	Size  Size
 	Role  WindowRole
+	// WaylandAppID overrides the process app ID for an independently identified toplevel.
+	WaylandAppID string
 	// Icon replaces the process icon on the taskbar and dock for this window.
 	Icon *Image
 	// Resizable enables native edge resizing for frameless windows.
