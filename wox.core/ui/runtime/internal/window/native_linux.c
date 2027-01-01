@@ -3092,6 +3092,14 @@ static void linux_background_effect_info(const char *message) {
   }
 }
 
+// linux_window_uses_corner_shape enables X11 widget shaping only off Wayland.
+// Wayland has no XShape mask, so gtk_widget_shape_combine_region only clips
+// GTK's Cairo clear and gdk_cairo_draw_from_gl to a logical-pixel staircase,
+// leaving corner pixels outside the mask uncleared across EGL buffer swaps.
+static bool linux_window_uses_corner_shape(bool wayland) {
+  return !wayland;
+}
+
 // apply_linux_window_corner_shape matches the native silhouette to authored chrome.
 // Wayland composites through per-pixel alpha; X11 also uses the widget shape.
 // Opaque-region stays unset so the antialiased GL fringe can blend.
@@ -3101,6 +3109,14 @@ static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
   }
   GdkWindow *gdk_window = gtk_widget_get_window(window->window);
   if (gdk_window == NULL) {
+    return;
+  }
+  bool wayland = false;
+#ifdef GDK_WINDOWING_WAYLAND
+  wayland = GDK_IS_WAYLAND_WINDOW(gdk_window);
+#endif
+  if (!linux_window_uses_corner_shape(wayland)) {
+    gdk_window_set_opaque_region(gdk_window, NULL);
     return;
   }
   float radius = window->custom_window_chrome ? window->corner_radius : 0.0f;
@@ -7926,6 +7942,10 @@ float wox_linux_test_custom_chrome_corner_radius(int32_t custom, float requested
 
 int32_t wox_linux_test_window_uses_per_pixel_alpha(int32_t application, int32_t nonactivating, int32_t screenshot, int32_t blur_available) {
   return linux_window_uses_per_pixel_alpha(application != 0, nonactivating != 0, screenshot != 0, blur_available != 0) ? 1 : 0;
+}
+
+int32_t wox_linux_test_window_uses_corner_shape(int32_t wayland) {
+  return linux_window_uses_corner_shape(wayland != 0) ? 1 : 0;
 }
 
 // Read the production GL mask offscreen; a missing display is reported as a skip.

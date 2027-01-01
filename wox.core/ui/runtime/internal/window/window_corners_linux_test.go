@@ -36,3 +36,12 @@ func TestLinuxUtilityWindowsKeepPerPixelAlphaForCustomChrome(t *testing.T) {
 		t.Fatal("screenshot windows request RGBA so the desktop shows through")
 	}
 }
+
+func TestLinuxCornerShapeSkipsWaylandWidgetMask(t *testing.T) {
+	if testLinuxWindowUsesCornerShape(true) {
+		t.Fatal("wayland windows rely on per-pixel alpha; widget shape masks clip Cairo/GL clears and leave stale corner buffers")
+	}
+	if !testLinuxWindowUsesCornerShape(false) {
+		t.Fatal("X11 windows keep gtk_widget_shape_combine_region for native rounded silhouettes")
+	}
+}
