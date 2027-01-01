@@ -1,0 +1,102 @@
+package fuzzymatch
+
+import (
+	"slices"
+	"testing"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+)
+
+func TestDecomposedAccents(t *testing.T) {
+	for _, tc := range []struct {
+		composed, decomposed, plain string
+	}{
+		{"Česká pošta", "C\u030Ceska\u0301 pos\u030Cta", "ceska posta"},
+		{"Příliš žluťoučký kůň", "Pr\u030Ci\u0301lis\u030C z\u030Clut\u030Couc\u030Cky\u0301 ku\u030An\u030C", "prilis zlutoucky kun"},
+		{"Café", "Cafe\u0301", "cafe"},
+		{"Zürich", "Zu\u0308rich", "zurich"},
+		{"Año", "An\u0303o", "ano"},
+	} {
+		want := FuzzyMatch(tc.composed, tc.composed, false)
+		for _, query := range []string{tc.decomposed, tc.composed, tc.plain} {
+			pattern := PreparePattern(query)
+			if PatternRequiresNonASCII(query) || !pattern.MatchesNormalizedASCII(tc.plain) {
+				t.Errorf("ASCII candidate rejected for %q", query)
+			}
+			for _, name := range []string{tc.composed, tc.decomposed, tc.plain} {
+				got := FuzzyMatch(name, query, false)
+				prepared := FuzzyMatchPrepared(PrepareText(name), pattern, false)
+				atLeast := FuzzyMatchPatternAtLeast(name, pattern, isASCII(name), false, want.Score)
+				if got != want || prepared != want || atLeast != want {
+					t.Errorf("name=%q query=%q: got %v, prepared %v, threshold %v, want %v", name, query, got, prepared, atLeast, want)
+				}
+			}
+		}
+	}
+}
+
+func TestLatinAccentCoverage(t *testing.T) {
+	for letter := range diacriticsMap {
+		if !unicode.Is(unicode.Latin, letter) {
+			continue
+		}
+		name := string(letter)
+		decomposed := norm.NFD.String(name)
+		got, want := PrepareText(decomposed), PrepareText(name)
+		if !slices.Equal(got.originalRunes, want.originalRunes) || !slices.Equal(got.normalizedRunes, want.normalizedRunes) ||
+			!slices.Equal(PreparePattern(decomposed).normalizedRunes, want.normalizedRunes) {
+			t.Errorf("inconsistent normalization for %q and %q", name, decomposed)
+		}
+	}
+	for _, s := range []string{"\u0301", "x\u0301", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
+		if !slices.Equal(PrepareText(s).originalRunes, []rune(s)) || !PatternRequiresNonASCII(s) {
+			t.Errorf("lost literal in %q", s)
+		}
+	}
+}
+
+func TestDecomposedDirectoryFilter(t *testing.T) {
+	p := PreparePattern("c\u030Ceska\u0301/cafe\u0301")
+	if !p.MatchesNormalizedASCII("ceska/cafe") || !p.MatchesSubsequence("/root/Česká/Café") ||
+		!p.MatchesSubsequence("/root/C\u030Ceska\u0301/Cafe\u0301") || p.MatchesSubsequence("/root/Cafe") {
+		t.Fatal("directory filter lost a match or accepted an incomplete path")
+	}
+}
+
+func TestDecomposedPinyin(t *testing.T) {
+	// The pinyin matcher can use the raw C as an initial before a Han
+	// reading. Its ordered-pair filter must preserve that possibility.
+	text := "C\u030Ceska\u0301银行"
+	pattern := PreparePattern("cyh")
+	want := FuzzyMatch(text, "cyh", true)
+	if !want.IsMatch || FuzzyMatchPrepared(PrepareText(text), pattern, true) != want || FuzzyMatchPattern(text, pattern, false, true) != want {
+		t.Fatalf("lost mixed pinyin match for %q", text)
+	}
+	pairs := PossibleASCIIOrderedPairs(text)
+	if pairs[orderedPairClass('y')]&(1<<orderedPairClass('c')) == 0 {
+		t.Fatal("filter rejected a literal followed by a pinyin initial")
+	}
+}
+
+func BenchmarkAccentSearch(b *testing.B) {
+	for _, tc := range []struct {
+		label, text, query string
+	}{
+		{"ASCII", "Ceska posta", "ceska posta"},
+		{"Precomposed", "Česká pošta", "ceska posta"},
+		{"Decomposed", "C\u030Ceska\u0301 pos\u030Cta", "ceska posta"},
+		{"CopiedQuery", "Česká pošta", "C\u030Ceska\u0301 pos\u030Cta"},
+		{"Miss", "Výroční zpráva o hospodaření.pdf", "xyz"},
+		{"Pinyin", "银行", "yinhang"},
+	} {
+		b.Run(tc.label, func(b *testing.B) {
+			pattern := PreparePattern(tc.query)
+			ascii := isASCII(tc.text)
+			b.ReportAllocs()
+			for b.Loop() {
+				FuzzyMatchPattern(tc.text, pattern, ascii, true)
+			}
+		})
+	}
+}

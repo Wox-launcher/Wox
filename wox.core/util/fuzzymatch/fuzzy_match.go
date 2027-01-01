@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // FuzzyMatchResult represents the result of a fuzzy match operation
@@ -300,6 +302,11 @@ func maxLongStepScore(prev, curr byte) int64 {
 		return 37
 	}
 	return 29
+}
+
+// MatchesSubsequence compares progress against the composed query length.
+func (p *PreparedPattern) MatchesSubsequence(text string) bool {
+	return p.AdvanceSubsequence(text, 0) == len(p.normalizedRunes)
 }
 
 // AdvanceSubsequence carries a necessary path-match condition across text
@@ -1766,9 +1773,39 @@ func calculateMinScoreThreshold(patternLen int, textLen int) int64 {
 
 // Helper functions
 
+// Only compose Latin accents already handled by diacriticsMap. Removing
+// arbitrary combining marks would change other scripts and emoji. Each pair
+// folds to the same letter as its base, so the normalized rune stays valid.
+var latinAccents = func() map[[2]rune]rune {
+	pairs := make(map[[2]rune]rune)
+	for letter := range diacriticsMap {
+		if !unicode.Is(unicode.Latin, letter) {
+			continue
+		}
+		parts := []rune(norm.NFD.String(string(letter)))
+		if len(parts) < 2 {
+			continue
+		}
+		last := len(parts) - 1
+		base := []rune(norm.NFC.String(string(parts[:last])))
+		if len(base) == 1 {
+			pairs[[2]rune{base[0], parts[last]}] = letter
+		}
+	}
+	return pairs
+}()
+
 // normalizeToRunes converts string to lowercase and removes diacritics, appending to buf
 func normalizeToRunes(s string, buf []rune) []rune {
+	var previous rune
 	for _, r := range s {
+		if r >= 0x300 && r <= 0x36F {
+			if composed, ok := latinAccents[[2]rune{previous, r}]; ok {
+				previous = composed
+				continue
+			}
+		}
+		previous = r
 		// ASCII fast path
 		if r < 128 {
 			if 'A' <= r && r <= 'Z' {
@@ -1799,6 +1836,12 @@ func processText(text string, origBufPtr *[]rune, normBufPtr *[]rune) (hasChines
 
 	hasChinese = false
 	for _, r := range text {
+		if r >= 0x300 && r <= 0x36F && len(orig) > 0 {
+			if composed, ok := latinAccents[[2]rune{orig[len(orig)-1], r}]; ok {
+				orig[len(orig)-1] = composed
+				continue
+			}
+		}
 		orig = append(orig, r)
 
 		// ASCII fast path (most common case)

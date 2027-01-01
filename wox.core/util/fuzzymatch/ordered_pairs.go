@@ -21,7 +21,8 @@ func PossibleASCIIOrderedPairs(text string) [28]uint32 {
 		return pairs
 	}
 	seen = 0
-	for _, r := range original {
+	// Pinyin uses literal segments of the raw input, before accent composition.
+	for _, r := range text {
 		readings, _ := LookupCharPinyin(r)
 		if !unicode.Is(unicode.Han, r) || len(readings) == 0 {
 			if class := orderedPairClass(r); class >= 0 {

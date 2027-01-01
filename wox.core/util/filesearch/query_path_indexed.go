@@ -39,7 +39,6 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 	view = view.PrepareQueryView()
 	base := view.Base
 	pattern := fuzzymatch.PreparePattern(text)
-	length := utf8.RuneCountInString(text)
 	queryLength := utf8.RuneCountInString(query.plan.pathQuery)
 	fuzzyUpper := fuzzymatch.ASCIIScoreUpperBoundHint(query.plan.pathPattern, queryLength, ^uint64(0), ^uint64(0)) + 2000
 	mask := column.PathCharacterMask(text)
@@ -68,7 +67,7 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 				if runes == len(key) {
 					matched = pattern.MatchesNormalizedASCII(key)
 				} else {
-					matched = pattern.AdvanceSubsequence(key, 0) == length
+					matched = pattern.MatchesSubsequence(key)
 				}
 				if key == "" || !matched {
 					return
