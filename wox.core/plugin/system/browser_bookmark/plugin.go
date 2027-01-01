@@ -360,27 +360,44 @@ func (c *BrowserBookmarkPlugin) getBookmarkIndexBrowserOptions(installedBrowsers
 }
 
 func (c *BrowserBookmarkPlugin) getBookmarkIndexableInstalledBrowsers() []browser.BrowserOption {
-	var browsers []browser.BrowserOption
-
-	for _, localBrowser := range browser.SupportedBrowsers {
-		if !c.isBookmarkIndexableBrowser(localBrowser.ID) {
-			continue
-		}
-		available := browser.IsInstalled(localBrowser.ID)
-		if !available && util.IsLinux() {
-			// Flatpak browsers need not expose an executable on the host PATH.
-			for _, root := range getLinuxBookmarkRootDirs(localBrowser.ID) {
+	installed := browser.GetInstalledBrowsers()
+	if util.IsLinux() {
+		// Flatpak browsers need not expose an executable on the host PATH.
+		for _, option := range browser.SupportedBrowsers {
+			for _, root := range getLinuxBookmarkRootDirs(option.ID) {
 				resolvedRoot, err := util.ExpandHomeDir(root)
 				if err == nil && util.IsDirExists(resolvedRoot) {
-					available = true
+					installed = append(installed, option)
 					break
 				}
 			}
 		}
-		if !available {
-			continue
+	}
+	return c.bookmarkBrowserOptions(installed)
+}
+
+// Preserve the canonical order and expose only browsers with a bookmark reader.
+func (c *BrowserBookmarkPlugin) bookmarkBrowserOptions(installed []browser.BrowserOption) []browser.BrowserOption {
+	available := make(map[string]browser.BrowserOption)
+	for _, option := range installed {
+		if isFirefoxNightlyBrowser(option) {
+			// Multiple installations share one profile registry. Keep the setting
+			// independent of the installation-specific Windows registry key.
+			option.ID = firefoxNightlyBookmarkID
 		}
-		browsers = append(browsers, localBrowser)
+		available[option.ID] = option
+	}
+
+	var browsers []browser.BrowserOption
+	for _, localBrowser := range browser.SupportedBrowsers {
+		if _, ok := available[localBrowser.ID]; ok && c.isBookmarkIndexableBrowser(localBrowser.ID) {
+			browsers = append(browsers, localBrowser)
+		}
+		if localBrowser.ID == browser.BrowserIDFirefox {
+			if nightly, ok := available[firefoxNightlyBookmarkID]; ok {
+				browsers = append(browsers, nightly)
+			}
+		}
 	}
 
 	return browsers

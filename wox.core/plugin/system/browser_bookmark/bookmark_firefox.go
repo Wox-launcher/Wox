@@ -19,14 +19,32 @@ import (
 	"github.com/mattn/go-sqlite3"
 )
 
+const firefoxNightlyBookmarkID = "firefox-nightly"
+
+type firefoxChannel string
+
+const (
+	firefoxRelease firefoxChannel = "Firefox"
+	firefoxNightly firefoxChannel = "Firefox Nightly"
+)
+
 func init() {
 	registerBrowserBookmarkLoader(browser.BrowserIDFirefox, func(c *bookmarkScan, ctx context.Context) []Bookmark {
-		return c.loadFirefoxBookmarks(ctx)
+		return c.loadFirefoxBookmarksFromRootDirs(ctx, getFirefoxBookmarkRootDirs(), firefoxRelease)
+	})
+	registerBrowserBookmarkLoader(firefoxNightlyBookmarkID, func(c *bookmarkScan, ctx context.Context) []Bookmark {
+		return c.loadFirefoxBookmarksFromRootDirs(ctx, getFirefoxBookmarkRootDirs(), firefoxNightly)
 	})
 }
 
-func (c *bookmarkScan) loadFirefoxBookmarks(ctx context.Context) []Bookmark {
-	return c.loadFirefoxBookmarksFromRootDirs(ctx, getFirefoxBookmarkRootDirs(), "Firefox")
+// Windows uses a per-install ID, while macOS and Linux can identify Nightly by app ID.
+func isFirefoxNightlyBrowser(option browser.BrowserOption) bool {
+	switch option.ID {
+	case "mac:org.mozilla.nightly", "linux:firefox-nightly.desktop", "linux:org.mozilla.firefoxnightly.desktop":
+		return true
+	}
+	label := strings.TrimSpace(option.Label)
+	return strings.EqualFold(label, "Firefox Nightly") || strings.EqualFold(label, "Mozilla Firefox Nightly")
 }
 
 // getFirefoxBookmarkRootDirs keeps profile discovery and local verification in sync.
@@ -48,11 +66,11 @@ func getFirefoxBookmarkRootDirs() []string {
 	return roots
 }
 
-func (c *bookmarkScan) loadFirefoxBookmarksFromRootDirs(ctx context.Context, rootDirs []string, browserName string) []Bookmark {
-	profileDirs := c.resolveFirefoxProfileDirs(ctx, rootDirs, browserName)
+func (c *bookmarkScan) loadFirefoxBookmarksFromRootDirs(ctx context.Context, rootDirs []string, channel firefoxChannel) []Bookmark {
+	profileDirs := c.resolveFirefoxProfileDirs(ctx, rootDirs, channel)
 	if len(profileDirs) == 0 {
 		c.stats.Places.Record(0, indexstats.NotFound)
-		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("%s profiles not found in candidate roots", browserName))
+		c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("%s profiles not found in candidate roots", channel))
 		return []Bookmark{}
 	}
 
@@ -65,7 +83,7 @@ func (c *bookmarkScan) loadFirefoxBookmarksFromRootDirs(ctx context.Context, roo
 	return bookmarks
 }
 
-func (c *bookmarkScan) resolveFirefoxProfileDirs(ctx context.Context, rootDirs []string, browserName string) []string {
+func (c *bookmarkScan) resolveFirefoxProfileDirs(ctx context.Context, rootDirs []string, channel firefoxChannel) []string {
 	seen := map[string]struct{}{}
 	var profileDirs []string
 
@@ -77,14 +95,16 @@ func (c *bookmarkScan) resolveFirefoxProfileDirs(ctx context.Context, rootDirs [
 			return
 		}
 		seen[dir] = struct{}{}
-		profileDirs = append(profileDirs, dir)
+		if firefoxProfileChannel(dir) == channel {
+			profileDirs = append(profileDirs, dir)
+		}
 	}
 
 	for _, rootDir := range rootDirs {
 		resolvedRoot, err := util.ExpandHomeDir(rootDir)
 		if err != nil {
 			c.stats.Places.Record(0, indexstats.FileFailure(err, indexstats.ReadError))
-			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error expanding %s root path: %s", browserName, diagnostic.ErrorKind(err)))
+			c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error expanding %s root path: %s", channel, diagnostic.ErrorKind(err)))
 			continue
 		}
 
@@ -94,6 +114,36 @@ func (c *bookmarkScan) resolveFirefoxProfileDirs(ctx context.Context, rootDirs [
 	}
 
 	return profileDirs
+}
+
+// Both channels share profiles.ini. The last build that opened a profile
+// identifies Nightly even for custom names and external profile directories.
+func firefoxProfileChannel(dir string) firefoxChannel {
+	data, _ := os.ReadFile(filepath.Join(dir, "compatibility.ini"))
+	for line := range strings.Lines(string(data)) {
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "LastVersion" {
+			continue
+		}
+		version, _, _ := strings.Cut(strings.TrimSpace(value), "_")
+		if strings.HasSuffix(version, "a1") {
+			return firefoxNightly
+		}
+		if version != "" {
+			return firefoxRelease
+		}
+	}
+
+	// A new or restored profile may not have compatibility metadata yet.
+	name := strings.ToLower(filepath.Base(dir))
+	_, suffix, found := strings.Cut(name, ".")
+	if found {
+		name = suffix
+	}
+	if name == "default-nightly" || strings.HasPrefix(name, "default-nightly-") {
+		return firefoxNightly
+	}
+	return firefoxRelease
 }
 
 func (c *bookmarkScan) resolveFirefoxProfileDirsByRoot(ctx context.Context, rootDir string) []string {

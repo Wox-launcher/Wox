@@ -22,7 +22,7 @@ The plugin uses stricter matching than broad text search so bookmark results do 
 | --- | --- |
 | Chrome | Reads common profiles such as `Default`, `Profile 1`, `Profile 2`, and `Profile 3`. |
 | Edge | Reads common profiles on Windows, macOS, and Linux. |
-| Firefox | Reads Firefox profile directories and `places.sqlite`. |
+| Firefox and Firefox Nightly | Select either browser or both. Wox reads each profile's `places.sqlite` database. |
 | Safari | On macOS, indexes Favorites and bookmarks in folders. |
 
 On Linux, Firefox supports both `~/.mozilla/firefox` and `$XDG_CONFIG_HOME/mozilla/firefox` (`~/.config/mozilla/firefox` by default), plus Snap and Flatpak data directories. Chrome supports `$XDG_CONFIG_HOME/google-chrome` and Flatpak's `~/.var/app/com.google.Chrome/config/google-chrome`. Browsers with data in these locations can be indexed even when their executable is absent from the host PATH.

@@ -62,7 +62,7 @@ func TestLinuxBookmarksWithoutBrowserCommands(t *testing.T) {
 	// Read only fixtures in the regular suite; live profile loading is opt-in.
 	scan := &bookmarkScan{api: p.api}
 	bookmarks := scan.loadChromiumBookmarkFiles(context.Background(), chromeProfile, "/")
-	bookmarks = append(bookmarks, scan.loadFirefoxBookmarksFromRootDirs(context.Background(), []string{firefoxRoot}, "Firefox")...)
+	bookmarks = append(bookmarks, scan.loadFirefoxBookmarksFromRootDirs(context.Background(), []string{firefoxRoot}, firefoxRelease)...)
 	names := bookmarkNames(bookmarks)
 	assert.Contains(t, names, "Chrome Fixture")
 	assert.Contains(t, names, "Fixture Bookmark")

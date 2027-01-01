@@ -145,7 +145,8 @@ func TestBuildMacDiscoveredBrowsers(t *testing.T) {
 		"/tmp/DerivedData/MyBrowser.app":                true,
 		"/Applications/iTerm.app":                       true,
 	}
-	dirExists := func(p string) bool { return dirs[p] }
+	// filepath.Clean uses the test host's separators even for macOS fixtures.
+	dirExists := func(p string) bool { return dirs[filepath.ToSlash(p)] }
 	entries := []macDiscoveredApp{
 		{Path: "/Users/alice/Applications/Firefox Nightly.app", BundleID: "org.mozilla.nightly", Name: "Firefox Nightly"},
 		{Path: "/Applications/Firefox Nightly.app", BundleID: "org.mozilla.nightly", Name: "Firefox Nightly"},
@@ -169,7 +170,7 @@ func TestBuildMacDiscoveredBrowsers(t *testing.T) {
 	if got[0].ID != BrowserIDFirefox || got[1].ID != BrowserIDSafari {
 		t.Fatalf("unexpected canonical order: %+v", got)
 	}
-	if got[2].ID != "mac:org.mozilla.nightly" || got[2].Executable != "/Applications/Firefox Nightly.app" || got[2].PrivateFamily != BrowserIDFirefox {
+	if got[2].ID != "mac:org.mozilla.nightly" || filepath.ToSlash(got[2].Executable) != "/Applications/Firefox Nightly.app" || got[2].PrivateFamily != BrowserIDFirefox {
 		t.Fatalf("expected /Applications precedence for Firefox Nightly, got %+v", got[2])
 	}
 	if got[3].ID != "mac:app.zen-browser.zen" || got[3].PrivateFamily != BrowserIDFirefox {
