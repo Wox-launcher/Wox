@@ -3092,17 +3092,7 @@ static void linux_background_effect_info(const char *message) {
   }
 }
 
-// linux_window_uses_corner_shape enables X11 widget shaping only off Wayland.
-// Wayland has no XShape mask, so gtk_widget_shape_combine_region only clips
-// GTK's Cairo clear and gdk_cairo_draw_from_gl to a logical-pixel staircase,
-// leaving corner pixels outside the mask uncleared across EGL buffer swaps.
-static bool linux_window_uses_corner_shape(bool wayland) {
-  return !wayland;
-}
-
-// apply_linux_window_corner_shape matches the native silhouette to authored chrome.
-// Wayland composites through per-pixel alpha; X11 also uses the widget shape.
-// Opaque-region stays unset so the antialiased GL fringe can blend.
+// Keep the antialiased GL fringe outside the compositor's opaque region.
 static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
   if (window == NULL || window->closed || window->window == NULL || !gtk_widget_get_realized(window->window)) {
     return;
@@ -3111,12 +3101,8 @@ static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
   if (gdk_window == NULL) {
     return;
   }
-  bool wayland = false;
-#ifdef GDK_WINDOWING_WAYLAND
-  wayland = GDK_IS_WAYLAND_WINDOW(gdk_window);
-#endif
-  if (!linux_window_uses_corner_shape(wayland)) {
-    gdk_window_set_opaque_region(gdk_window, NULL);
+  gdk_window_set_opaque_region(gdk_window, NULL);
+  if (!wox_linux_desktop_supports_corner_shape(window->window)) {
     return;
   }
   float radius = window->custom_window_chrome ? window->corner_radius : 0.0f;
@@ -3128,14 +3114,12 @@ static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
     cairo_region_union_rectangle(shape, &strip);
     gtk_widget_shape_combine_region(window->window, shape);
     cairo_region_destroy(shape);
-    gdk_window_set_opaque_region(gdk_window, NULL);
     return;
   }
   if (radius <= 0.0f) {
     if (!window->pointer_passthrough) {
       gtk_widget_shape_combine_region(window->window, NULL);
     }
-    gdk_window_set_opaque_region(gdk_window, NULL);
     return;
   }
   // GDK shape dimensions and the authored radius are both surface-local logical units.
@@ -3143,7 +3127,6 @@ static void apply_linux_window_corner_shape(WoxLinuxWindow *window) {
   if (!window->pointer_passthrough) {
     gtk_widget_shape_combine_region(window->window, region);
   }
-  gdk_window_set_opaque_region(gdk_window, NULL);
   cairo_region_destroy(region);
 }
 
@@ -7944,8 +7927,35 @@ int32_t wox_linux_test_window_uses_per_pixel_alpha(int32_t application, int32_t 
   return linux_window_uses_per_pixel_alpha(application != 0, nonactivating != 0, screenshot != 0, blur_available != 0) ? 1 : 0;
 }
 
-int32_t wox_linux_test_window_uses_corner_shape(int32_t wayland) {
-  return linux_window_uses_corner_shape(wayland != 0) ? 1 : 0;
+// Inspect GDK's actual clip state on an unmapped toplevel, including removal
+// of an existing X11 mask when a theme switches back to square corners.
+int32_t wox_linux_test_corner_shape(int32_t *x11, int32_t *rounded, int32_t *accessory, int32_t *square) {
+  if (!gtk_init_check(NULL, NULL)) return 1;
+  WoxLinuxWindow window = {0};
+  window.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+  gtk_window_set_decorated(GTK_WINDOW(window.window), FALSE);
+  gtk_window_set_default_size(GTK_WINDOW(window.window), 160, 96);
+  gtk_widget_realize(window.window);
+  GdkWindow *surface = gtk_widget_get_window(window.window);
+  if (surface == NULL) {
+    gtk_widget_destroy(window.window);
+    return -1;
+  }
+  *x11 = wox_linux_desktop_window_id(window.window) != 0;
+  window.custom_window_chrome = true;
+  window.per_pixel_alpha = true;
+  window.corner_radius = 8;
+  apply_linux_window_corner_shape(&window);
+  *rounded = gdk_window_is_shaped(surface);
+  window.accessory_inset = 12;
+  apply_linux_window_corner_shape(&window);
+  *accessory = gdk_window_is_shaped(surface);
+  window.accessory_inset = 0;
+  window.custom_window_chrome = false;
+  apply_linux_window_corner_shape(&window);
+  *square = gdk_window_is_shaped(surface);
+  gtk_widget_destroy(window.window);
+  return 0;
 }
 
 // Read the production GL mask offscreen; a missing display is reported as a skip.

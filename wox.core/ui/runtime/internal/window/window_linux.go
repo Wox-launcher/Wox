@@ -1283,12 +1283,11 @@ func testLinuxWindowUsesPerPixelAlpha(application, nonactivating, screenshot, bl
 	return C.wox_linux_test_window_uses_per_pixel_alpha(nativeApplication, nativeNonactivating, nativeScreenshot, nativeBlur) != 0
 }
 
-func testLinuxWindowUsesCornerShape(wayland bool) bool {
-	nativeWayland := C.int32_t(0)
-	if wayland {
-		nativeWayland = 1
-	}
-	return C.wox_linux_test_window_uses_corner_shape(nativeWayland) != 0
+// Observe the production shape transitions on the active GTK backend.
+func testLinuxCornerShape() (x11, rounded, accessory, square bool, status int) {
+	var backend, body, strip, reset C.int32_t
+	result := C.wox_linux_test_corner_shape(&backend, &body, &strip, &reset)
+	return backend != 0, body != 0, strip != 0, reset != 0, int(result)
 }
 
 func testLinuxLayerShellStackLayer(topmost, screenshot, desktop bool) int32 {

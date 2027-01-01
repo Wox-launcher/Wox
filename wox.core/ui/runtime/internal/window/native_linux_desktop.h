@@ -7,6 +7,7 @@
 // Desktop adapters borrow GTK widgets on the owning thread. Any retained focus
 // state belongs to the adapter and is released with the widget, not WoxLinuxWindow.
 bool wox_linux_desktop_init_threads(void);
+bool wox_linux_desktop_supports_corner_shape(GtkWidget *widget);
 void wox_linux_desktop_remember_focus(GtkWidget *widget);
 bool wox_linux_desktop_can_restore_focus(GtkWidget *widget);
 void wox_linux_desktop_restore_focus(GtkWidget *widget);

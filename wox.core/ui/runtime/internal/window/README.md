@@ -338,8 +338,10 @@ Other desktops keep the app-id namespace for their compositor window rules.
 `native_linux.c` owns shared GTK lifecycle, rendering and layer-shell protocol
 operations. It calls the narrow `native_linux_desktop.h` capability interface for
 desktop window operations. `native_linux_x11.c` owns X11 activation, taskbar hints,
-resize synchronization and compositor queries. Its focus history belongs to the
-GTK object and is cleared on blur, hide and destruction. The adapter borrows a GTK
+resize synchronization, native corner shapes and compositor queries.
+X11 and XWayland use GTK shape regions. Native Wayland relies on the GL alpha
+mask so GTK can clear the full surface on each buffer swap. X11 focus history
+belongs to the GTK object and is cleared on blur, hide and destruction. The adapter borrows a GTK
 widget, never the renderer's `WoxLinuxWindow` state. X11 root-image capture remains
 a generic capture primitive in the shared backend, separate from window policy.
 

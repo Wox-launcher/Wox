@@ -253,6 +253,17 @@ bool wox_linux_desktop_accessory_needs_resize(GtkWidget *widget, int inset, int 
   return inset != CLAMP(*content_y - area.y, 0, height);
 }
 
+// Only X11 applies a native shape. On Wayland a GTK shape clips clears
+// without clipping the surface, leaving stale pixels across buffer swaps.
+bool wox_linux_desktop_supports_corner_shape(GtkWidget *widget) {
+#ifdef GDK_WINDOWING_X11
+  return x11_gdk_display(widget) != NULL;
+#else
+  (void)widget;
+  return false;
+#endif
+}
+
 // Report whether the X screen owns the standard compositor selection.
 int wox_linux_desktop_compositor_present(GtkWidget *widget) {
 #ifdef GDK_WINDOWING_X11

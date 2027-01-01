@@ -2,7 +2,10 @@
 
 package window
 
-import "testing"
+import (
+	"runtime"
+	"testing"
+)
 
 func TestLinuxCustomChromeCornerRadiusClipsAuthoredShape(t *testing.T) {
 	if got := testLinuxCustomChromeCornerRadius(false, 28); got != 0 {
@@ -37,11 +40,17 @@ func TestLinuxUtilityWindowsKeepPerPixelAlphaForCustomChrome(t *testing.T) {
 	}
 }
 
-func TestLinuxCornerShapeSkipsWaylandWidgetMask(t *testing.T) {
-	if testLinuxWindowUsesCornerShape(true) {
-		t.Fatal("wayland windows rely on per-pixel alpha; widget shape masks clip Cairo/GL clears and leave stale corner buffers")
+func TestLinuxCornerShapeTracksGTKBackend(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	x11, rounded, accessory, square, status := testLinuxCornerShape()
+	if status == 1 {
+		t.Skip("GTK display unavailable")
 	}
-	if !testLinuxWindowUsesCornerShape(false) {
-		t.Fatal("X11 windows keep gtk_widget_shape_combine_region for native rounded silhouettes")
+	if status != 0 {
+		t.Fatal("could not realize GTK test window")
+	}
+	if rounded != x11 || accessory != x11 || square {
+		t.Fatalf("GTK shape on X11=%t: rounded=%t accessory=%t square=%t, want %t/%t/false", x11, rounded, accessory, square, x11, x11)
 	}
 }
