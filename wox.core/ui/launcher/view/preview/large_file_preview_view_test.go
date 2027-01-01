@@ -123,7 +123,8 @@ func TestLargeFilePreviewActionWidth(t *testing.T) {
 func TestUnavailableFilePreviewFitsNarrowPane(t *testing.T) {
 	props := LargeFilePreviewProps{
 		Width: 212, Height: 440, Action: "Open File", Message: "Preview unavailable",
-		Title: strings.Repeat("报告", 25) + ".docx", Summary: "DOCX · 5.7 MB",
+		Modified: PreviewTag{Label: "3 days ago", Tooltip: "Modified · 2026-12-29 14:35:12"},
+		Title:    strings.Repeat("报告", 25) + ".docx", Summary: "DOCX · 5.7 MB",
 		Properties: []LargeFilePreviewProperty{{ID: "location", Label: "Location", Value: strings.Repeat("/long", 12), Tooltip: "/Users/me/Documents"}},
 	}
 	var tooltip string
@@ -133,6 +134,14 @@ func TestUnavailableFilePreviewFitsNarrowPane(t *testing.T) {
 		}
 	}
 	host := renderFileDetails(t, props, 2)
+	age, found := host.BoundsForKey("file-preview-age")
+	if !found || age.Width <= 0 || age.X+age.Width > props.Width {
+		t.Fatalf("age bounds: %+v", age)
+	}
+	host.Pointer(woxui.PointerEvent{Kind: woxui.PointerMove, Position: woxui.Point{X: age.X + age.Width/2, Y: age.Y + age.Height/2}})
+	if tooltip != props.Modified.Tooltip {
+		t.Fatalf("age tooltip = %q", tooltip)
+	}
 	message, ok := host.BoundsForKey("file-preview-message")
 	button, buttonOK := host.BoundsForKey("file-preview-load")
 	location, locationOK := host.BoundsForKey("file-preview-location")

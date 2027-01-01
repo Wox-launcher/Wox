@@ -546,6 +546,8 @@ func (a *previewController) buildLargeFilePreview(file filePreviewContent, palet
 		if a.language.activeCode() == string(i18n.LangCodeEnUs) {
 			date = file.Modified.Format("Jan 2, 2006, 15:04")
 		}
+		age := a.fileModifiedTag(file.Modified, time.Now())
+		props.Modified = previewview.PreviewTag{Label: age.Label, Tooltip: age.Tooltip}
 		props.Properties = append(props.Properties, previewview.LargeFilePreviewProperty{ID: "modified", Label: tr("i18n:ui_file_preview_property_modified"), Value: date})
 	}
 	if location := filepath.Dir(file.Path); location != "." {
@@ -676,11 +678,18 @@ func (a *previewController) previewBodyTags(preview queryPreview) []previewTag {
 			return nil
 		case filePreviewFolder:
 			tags = a.folderPreviewTags(file.Folder)
-		case filePreviewArchive:
-			tags = append([]previewTag(nil), file.Tags...)
-			tags = append(tags, a.archivePreviewTags(file.Archive)...)
 		default:
-			tags = append([]previewTag(nil), file.Tags...)
+			// Cached tags start with type and size. Keep the age ahead of encoding and archive details.
+			if len(file.Tags) >= 2 && !file.Modified.IsZero() {
+				tags = append(tags, file.Tags[:2]...)
+				tags = append(tags, a.fileModifiedTag(file.Modified, time.Now()))
+				tags = append(tags, file.Tags[2:]...)
+			} else {
+				tags = append(tags, file.Tags...)
+			}
+			if file.Kind == filePreviewArchive {
+				tags = append(tags, a.archivePreviewTags(file.Archive)...)
+			}
 		}
 		if pathTag, ok := filePreviewPathTag(preview.PreviewData, file); ok {
 			tags = append(tags, pathTag)

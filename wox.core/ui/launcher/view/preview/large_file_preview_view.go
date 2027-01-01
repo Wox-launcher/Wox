@@ -24,6 +24,7 @@ type LargeFilePreviewProps struct {
 	Path          string
 	Title         string
 	Summary       string
+	Modified      PreviewTag
 	Message       string
 	Properties    []LargeFilePreviewProperty
 	Action        string
@@ -50,9 +51,20 @@ func (props LargeFilePreviewProps) content(measurer woxwidget.TextMeasurer) woxw
 	titleStyle := woxui.TextStyle{Size: scale(woxcomponent.FilePreviewTitleFontSize), Weight: woxui.FontWeightSemibold}
 	smallStyle := woxui.TextStyle{Size: scale(woxcomponent.ResultSubtitleFontSize)}
 	titleHeight, line, textGap := scale(22), scale(18), scale(4)
+	var summary woxwidget.Widget = woxwidget.TextBlock{Value: props.Summary, Width: width, Centered: true, MaxLines: 1, LineHeight: line, Style: smallStyle, Color: props.Theme.PreviewPropertyTitle}
+	if props.Modified.Label != "" {
+		prefix := props.Summary + " · "
+		left, _ := measurer.MeasureText(prefix, smallStyle)
+		right, _ := measurer.MeasureText(props.Modified.Label, smallStyle)
+		ageWidth := min(right.Size.Width, width/2)
+		summary = woxwidget.Flex{Axis: woxwidget.Horizontal, MainAxisAlignment: woxwidget.MainAxisCenter, Children: []woxwidget.Widget{
+			props.detailText("file-preview-summary", prefix, "", smallStyle, props.Theme.PreviewPropertyTitle, min(left.Size.Width, width-ageWidth), line, false),
+			props.detailText("file-preview-age", props.Modified.Label, props.Modified.Tooltip, smallStyle, props.Theme.PreviewPropertyTitle, ageWidth, line, false),
+		}}
+	}
 	identity := woxwidget.Flex{Axis: woxwidget.Vertical, Gap: textGap, Children: []woxwidget.Widget{
 		props.detailText("file-preview-name", props.Title, props.Path, titleStyle, props.Theme.PreviewText, width, titleHeight, true),
-		woxwidget.TextBlock{Value: props.Summary, Width: width, Centered: true, MaxLines: 1, LineHeight: line, Style: smallStyle, Color: props.Theme.PreviewPropertyTitle},
+		summary,
 	}}
 	padding := scale(8)
 	required := 2*padding + titleHeight + textGap + line

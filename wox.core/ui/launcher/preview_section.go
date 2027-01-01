@@ -32,6 +32,7 @@ type previewSectionKey struct {
 	FileRevision, MediaRevision           uint64
 	FileSize                              int64
 	FileModified                          time.Time
+	FileAge                               filePreviewAge
 	WebViewData, WebViewError             string
 	WebViewFullscreen, TerminalFullscreen bool
 }
@@ -120,6 +121,9 @@ func (a *App) preparePreviewState(props *previewSectionProps) {
 		key.FileKind, key.FileRevision = file.Kind, file.revision
 		// Images are inspected synchronously without a cache publication.
 		key.FileSize, key.FileModified = file.Size, file.Modified
+		if !file.Modified.IsZero() && file.Kind != filePreviewFolder {
+			key.FileAge = previewAge(time.Since(file.Modified))
+		}
 		switch file.Kind {
 		case filePreviewMedia:
 			// Playback frames and PDF pages change without republishing the file.

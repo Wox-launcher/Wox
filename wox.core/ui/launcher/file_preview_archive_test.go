@@ -209,11 +209,11 @@ func TestArchivePreviewTruncationAndTags(t *testing.T) {
 		}},
 	})
 	zipTags := app.previews.previewBodyTags(queryPreview{PreviewType: plugin.WoxPreviewTypeFile, PreviewData: zipPath})
-	if len(zipTags) != 5 || zipTags[0].Label != "ZIP" || zipTags[2].Label != "0 folders" || zipTags[3].Label != "525 files" || zipTags[4].Tooltip != zipPath {
+	if len(zipTags) != 6 || zipTags[0].Label != "ZIP" || zipTags[3].Label != "0 folders" || zipTags[4].Label != "525 files" || zipTags[5].Tooltip != zipPath {
 		t.Fatalf("zip tags = %+v", zipTags)
 	}
 	tarTags := app.previews.previewBodyTags(queryPreview{PreviewType: plugin.WoxPreviewTypeFile, PreviewData: tarGzPath})
-	if len(tarTags) != 4 || tarTags[0].Label != "TAR.GZ" || tarTags[2].Label != "500+ items" || tarTags[3].Tooltip != tarGzPath {
+	if len(tarTags) != 5 || tarTags[0].Label != "TAR.GZ" || tarTags[3].Label != "500+ items" || tarTags[4].Tooltip != tarGzPath {
 		t.Fatalf("tar.gz tags = %+v", tarTags)
 	}
 }
