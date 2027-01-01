@@ -38,16 +38,17 @@ in brackets. All cases reported zero allocations per operation.
 
 **Tradeoffs.** Repeated and Sparse exercise the 64-rune text and 8-rune
 query limits. Neither represents typical launcher traffic. Short and Accents
-use Czech names. Han matches literal characters. Miss, Contiguous and ASCII
-are controls. Their medians changed by about 3% or less in either direction. These measurements do not establish end-to-end search latency.
+use Czech names. Han matches literal characters. Miss exercises the new
+rejection check. It won six pairs, too few to claim a speedup. Contiguous
+and ASCII bypass the changed code. Their medians rose by 0.4% and 3.0%.
+These measurements do not establish end-to-end search latency.
 
 An earlier two-row version reduced the repeated-letter cost but spent
 extra work on sparse matches. Bounding the rows helped sparse matches.
 A busy-host run varied widely even on the controls. The prefix version
-used less state and took less time on all five isolated alignment cases
-in a local comparison. With the old index buffer, Miss still took 512
-vs 480 ns/op and 552 vs 510 ns/op in two separate comparisons. The
-first of those runs gave the 13.12 µs baseline for Repeated in #4949. The final
+uses less state. With the old index buffer, Miss still took 512 vs 480
+ns/op and 552 vs 510 ns/op in two separate comparisons. The first of
+those runs gave the 13.12 µs baseline for Repeated in #4949. The final
 version checks for a subsequence directly before scoring short inputs.
 
 **Correctness.** The [exhaustive recurrence](../util/fuzzymatch/query_bound_test.go)
