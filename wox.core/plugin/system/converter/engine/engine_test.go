@@ -651,6 +651,115 @@ func TestInstantExpressions(t *testing.T) {
 	}
 }
 
+// TestInstantMonthOffsetsClampToMonthEnd checks that month offsets on an instant keep the day inside
+// the target month, the same way they do on a date.
+func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
+	c, env := fixture()
+	env.Local = time.FixedZone("test", 8*3600)
+	env.Now = time.Date(2026, 1, 31, 16, 0, 0, 0, env.Local)
+	for _, tc := range []struct{ input, raw string }{
+		{"now + 1 month", "2026-02-28T16:00:00+08:00"},
+		{"now + 3 months", "2026-04-30T16:00:00+08:00"},
+		{"now - 2 months", "2025-11-30T16:00:00+08:00"},
+		{"now + 1 month 1 day", "2026-03-01T16:00:00+08:00"},
+		{"2026-03-31 09:00 - 1 month", "2026-02-28T09:00:00+08:00"},
+		{"2028-01-31 09:00 + 1 month", "2028-02-29T09:00:00+08:00"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+
+	// Month arithmetic must keep the wall-clock time independent of DST transitions.
+	// Europe/Berlin falls back on 2026-10-25 at 01:00 UTC (03:00 CEST -> 02:00 CET).
+	var berlinErr error
+	env.Local, berlinErr = time.LoadLocation("Europe/Berlin")
+	if berlinErr != nil {
+		t.Fatal(berlinErr)
+	}
+	for _, tc := range []struct {
+		nowUTC string
+		input  string
+		raw    string
+	}{
+		// Before fall-back (02:30 CEST = 00:30 UTC): +1 month lands in CET.
+		{"2026-10-25T00:30:00Z", "now + 1 month", "2026-11-25T02:30:00+01:00"},
+		// After fall-back (02:30 CET = 01:30 UTC): same local clock, same result.
+		{"2026-10-25T01:30:00Z", "now + 1 month", "2026-11-25T02:30:00+01:00"},
+		// -1 month from CEST side lands in CEST (September is still CEST).
+		{"2026-10-25T00:30:00Z", "now - 1 month", "2026-09-25T02:30:00+02:00"},
+		// -1 month from CET side: same local clock, same result.
+		{"2026-10-25T01:30:00Z", "now - 1 month", "2026-09-25T02:30:00+02:00"},
+	} {
+		nowUTC, _ := time.Parse(time.RFC3339, tc.nowUTC)
+		env.Now = nowUTC
+		t.Run(tc.nowUTC+"/"+tc.input, func(t *testing.T) {
+			q, err := c.Parse(tc.input, ParseOptions{DecimalSeparator: "."})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := c.Evaluate(context.Background(), q, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Format(r, FormatOptions{}).Raw; got != tc.raw {
+				t.Fatalf("got %q, want %q", got, tc.raw)
+			}
+		})
+	}
+
+	// Atlantic/Azores has a DST gap at midnight on March 31; + 2 months from Jan 31 must still land there.
+	azoresLoc, azoresErr := time.LoadLocation("Atlantic/Azores")
+	if azoresErr != nil {
+		t.Fatal(azoresErr)
+	}
+	env.Local = azoresLoc
+	t.Run("Azores/2024-01-31+2months", func(t *testing.T) {
+		q, err := c.Parse("2024-01-31 12:00 + 2 months", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-03-31T12:00:00Z" {
+			t.Fatalf("got %q, want %q", got, "2024-03-31T12:00:00Z")
+		}
+	})
+
+	// America/Santiago: the intermediate step (Sep 8 at 00:30) falls in the spring-forward gap,
+	// but the final result (Sep 9 at 00:30) is valid.
+	santiagoLoc, santiagoErr := time.LoadLocation("America/Santiago")
+	if santiagoErr != nil {
+		t.Fatal(santiagoErr)
+	}
+	env.Local = santiagoLoc
+	t.Run("Santiago/2024-08-08+1month1day", func(t *testing.T) {
+		q, err := c.Parse("2024-08-08 00:30 + 1 month 1 day", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-09-09T00:30:00-03:00" {
+			t.Fatalf("got %q, want %q", got, "2024-09-09T00:30:00-03:00")
+		}
+	})
+}
+
 // TestTemporalQueriesUseLocalZoneAliases uses a reference instant whose local date differs from UTC.
 func TestTemporalQueriesUseLocalZoneAliases(t *testing.T) {
 	c, env := fixture()

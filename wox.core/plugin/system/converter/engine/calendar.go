@@ -291,8 +291,14 @@ func (c *Catalog) temporalOperation(a, b Value, op string, env Env) (Value, erro
 		return boundedCalendar(a)
 	}
 	if a.Kind == Instant && b.Kind == CalendarSpan {
-		date := a.Time.AddDate(0, int(sign)*b.Months, int(sign)*b.Days)
-		t, err := localInstant(date, a.Time, a.Time.Location())
+		// Clamp the day like dates do: Jan 31 + 1 month is Feb 28, not Mar 3.
+		// Extract the local wall-clock fields first, then work in UTC so that
+		// timezone transitions do not alter the date before localInstant validates it.
+		ly, lm, ld := a.Time.Date()
+		lh, lmin, lsec := a.Time.Clock()
+		wall := time.Date(ly, lm, ld, lh, lmin, lsec, a.Time.Nanosecond(), time.UTC)
+		target := addCivilDate(wall, int(sign)*b.Months, int(sign)*b.Days)
+		t, err := localInstant(target, target, a.Time.Location())
 		if err != nil {
 			return Value{}, err
 		}
