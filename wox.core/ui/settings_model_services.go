@@ -45,12 +45,19 @@ func (s *CoreServices) ManagedModelEngineStatus(ctx context.Context, sessionID s
 	}
 }
 
+var (
+	downloadOCRModel  = ocr.DownloadPaddleModel
+	downloadOCREngine = ocr.DownloadPaddleEngine
+)
+
 // OperateManagedModel starts one asynchronous download or operates on a managed model.
 func (s *CoreServices) OperateManagedModel(ctx context.Context, sessionID string, kind contract.ManagedModelKind, operation contract.ManagedModelOperation, modelID string) error {
 	if network.IsOffline() && (operation == contract.ManagedModelOperationDownload || operation == contract.ManagedModelOperationDownloadEngine) {
 		return network.ErrOffline
 	}
-	ctx = uiServiceContext(ctx, sessionID)
+	// Downloads outlive the RPC request that triggers them; detaching cancellation keeps
+	// trace/session metadata while preventing caller cancel() from aborting the transfer.
+	downloadCtx := uiServiceContext(context.WithoutCancel(ctx), sessionID)
 	switch kind {
 	case contract.ManagedModelOCR:
 		switch operation {
@@ -58,16 +65,16 @@ func (s *CoreServices) OperateManagedModel(ctx context.Context, sessionID string
 			if modelID != ocr.ModelPaddlePPOCRv6Small {
 				return errors.New("unsupported OCR model")
 			}
-			util.Go(ctx, "download OCR model", func() {
-				if err := ocr.DownloadPaddleModel(ctx); err != nil {
-					util.GetLogger().Error(ctx, "failed to download OCR model: "+diagnostic.ErrorKind(err))
+			util.Go(downloadCtx, "download OCR model", func() {
+				if err := downloadOCRModel(downloadCtx); err != nil {
+					util.GetLogger().Error(downloadCtx, "failed to download OCR model: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return nil
 		case contract.ManagedModelOperationDownloadEngine:
-			util.Go(ctx, "download OCR engine", func() {
-				if err := ocr.DownloadPaddleEngine(ctx); err != nil {
-					util.GetLogger().Error(ctx, "failed to download OCR engine: "+diagnostic.ErrorKind(err))
+			util.Go(downloadCtx, "download OCR engine", func() {
+				if err := downloadOCREngine(downloadCtx); err != nil {
+					util.GetLogger().Error(downloadCtx, "failed to download OCR engine: "+diagnostic.ErrorKind(err))
 				}
 			})
 			return nil
