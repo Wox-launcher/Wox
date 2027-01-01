@@ -4976,7 +4976,7 @@ static void darwin_expand_line_metrics(NSFont *font, const char *font_family, fl
 }
 
 // wox_darwin_window_measure_text returns logical CoreText metrics for the configured UI font.
-int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
+int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count) {
   if (window == NULL || text == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight >= WOX_FONT_WEIGHT_COUNT || italic > 1) {
     return -1;
   }
@@ -5005,6 +5005,12 @@ int32_t wox_darwin_window_measure_text(WoxDarwinWindow *window, const char *text
     *width = (float)measured_width;
     *height = (float)(ascent + descent + leading);
     *baseline = (float)ascent;
+    // Core Text indexes UTF-16 while callers address Unicode scalars.
+    NSUInteger index = 0;
+    for (int32_t i = 0; i < caret_count && index < string.length; i++) {
+      carets[i] = (float)CTLineGetOffsetForStringIndex(line, index, NULL);
+      index += CFStringIsSurrogateHighCharacter([string characterAtIndex:index]) ? 2 : 1;
+    }
     CFRelease(line);
     [attributed release];
     [string release];

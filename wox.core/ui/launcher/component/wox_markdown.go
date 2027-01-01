@@ -1529,21 +1529,27 @@ func (s *MarkdownSelection) SelectedText() string {
 
 // List markers and quotation bars follow the first strong character across inline styles.
 func markdownLeadingRTL(blocks []markdownBlock) bool {
+	return markdownLeadingDirection(blocks).IsRtl()
+}
+
+// A neutral subtree leaves the direction open for its following siblings.
+func markdownLeadingDirection(blocks []markdownBlock) fribidi.CharType {
 	for _, block := range blocks {
 		for _, run := range block.runs {
 			for _, r := range run.text {
-				t := fribidi.GetBidiType(r)
-				if t.IsLetter() {
-					return t.IsRtl()
+				if direction := fribidi.GetBidiType(r); direction.IsLetter() {
+					return direction
 				}
 			}
 		}
-		if len(block.children) > 0 {
-			return markdownLeadingRTL(block.children)
+		if direction := markdownLeadingDirection(block.children); direction != fribidi.ON {
+			return direction
 		}
-		if len(block.items) > 0 {
-			return markdownLeadingRTL(block.items[0].blocks)
+		for _, item := range block.items {
+			if direction := markdownLeadingDirection(item.blocks); direction != fribidi.ON {
+				return direction
+			}
 		}
 	}
-	return false
+	return fribidi.ON
 }

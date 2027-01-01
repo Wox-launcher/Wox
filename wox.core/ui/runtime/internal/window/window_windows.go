@@ -965,7 +965,7 @@ func windowsPointerCursor(hwnd win.HWND, cursor PointerCursor) win.HCURSOR {
 }
 
 // measureText stays on the UI thread because the renderer is destroyed with its HWND.
-func (w *platformWindow) measureText(text string, style TextStyle) (TextMetrics, error) {
+func (w *platformWindow) measureText(text string, style TextStyle, carets []float32) (TextMetrics, error) {
 	if win.GetCurrentThreadId() != w.uiThreadID {
 		// ponytail: Route this through the command queue only when background layout exists.
 		return TextMetrics{}, errors.New("text measurement must run on the Windows UI thread")
@@ -973,7 +973,7 @@ func (w *platformWindow) measureText(text string, style TextStyle) (TextMetrics,
 	if w.renderer == nil {
 		return TextMetrics{}, errors.New("window is closed")
 	}
-	return w.renderer.measureText(text, style)
+	return w.renderer.measureText(text, style, carets)
 }
 
 func (w *platformWindow) close() error {

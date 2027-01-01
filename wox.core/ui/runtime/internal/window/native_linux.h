@@ -83,7 +83,7 @@ int32_t wox_linux_accessibility_add_node(WoxLinuxWindow *window, uint64_t id, ui
 // publication stopped early: widgets already written stay, and the next successful
 // update drops anything that generation did not visit.
 int32_t wox_linux_accessibility_end(WoxLinuxWindow *window, int32_t commit);
-int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline);
+int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count);
 int32_t wox_linux_window_close(WoxLinuxWindow *window);
 
 int32_t wox_linux_window_per_pixel_alpha(WoxLinuxWindow *window);

@@ -6370,6 +6370,8 @@ typedef struct {
   float *width;
   float *height;
   float *baseline;
+  float *carets;
+  int32_t caret_count;
   int32_t result;
 } WoxTextMeasureCall;
 
@@ -6414,7 +6416,7 @@ static void configure_text_layout(PangoLayout *layout, const char *font_family, 
 }
 
 // measure_pango_line returns one string's own Pango line box, before the stable-script expansion.
-static void measure_pango_line(const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
+static void measure_pango_line(const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count) {
   // Pango's default font map is thread-local. Retain one layout per thread
   // so measuring a new query can reuse the context's font fallback cache.
   static GPrivate layouts = G_PRIVATE_INIT(g_object_unref);
@@ -6432,6 +6434,12 @@ static void measure_pango_line(const char *text, const char *font_family, float 
   *width = (float)logical.width / PANGO_SCALE;
   *height = (float)logical.height / PANGO_SCALE;
   *baseline = (float)pango_layout_get_baseline(layout) / PANGO_SCALE;
+  const char *cursor = text;
+  for (int32_t i = 0; i < caret_count && *cursor; i++, cursor = g_utf8_next_char(cursor)) {
+    PangoRectangle pos;
+    pango_layout_index_to_pos(layout, (int)(cursor - text), &pos);
+    carets[i] = (float)pos.x / PANGO_SCALE;
+  }
   pango_layout_set_text(layout, "", 0);
 }
 
@@ -6475,7 +6483,7 @@ static void stable_script_line_box(const char *font_family, float font_size, uin
     }
   }
   float width = 0.0f;
-  measure_pango_line(kStableScriptSample, family, font_size, font_weight, italic, &width, height, baseline);
+  measure_pango_line(kStableScriptSample, family, font_size, font_weight, italic, &width, height, baseline, NULL, 0);
   WoxStableLineBox *slot = &stable_line_boxes[stable_line_box_cursor % kStableLineBoxes];
   stable_line_box_cursor++;
   snprintf(slot->family, sizeof(slot->family), "%s", family);
@@ -6504,8 +6512,8 @@ static void expand_line_box(float *height, float *baseline, float ref_height, fl
 // measure_text_layout returns logical Pango metrics without a surface. It is the
 // measurement measure_text_main reports and the one the drawn-fit test checks
 // against. Han, Kana, and Hangul share one baseline with Latin.
-static void measure_text_layout(const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
-  measure_pango_line(text, font_family, font_size, font_weight, italic, width, height, baseline);
+static void measure_text_layout(const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count) {
+  measure_pango_line(text, font_family, font_size, font_weight, italic, width, height, baseline, carets, caret_count);
   float ref_height = 0.0f;
   float ref_baseline = 0.0f;
   stable_script_line_box(font_family, font_size, font_weight, italic, &ref_height, &ref_baseline);
@@ -6525,7 +6533,7 @@ static void measure_text_main(void *data) {
   if (call->text[0] == '\0') {
     return;
   }
-  measure_text_layout(call->text, call->font_family, call->font_size, call->font_weight, call->italic, call->width, call->height, call->baseline);
+  measure_text_layout(call->text, call->font_family, call->font_size, call->font_weight, call->italic, call->width, call->height, call->baseline, call->carets, call->caret_count);
 }
 
 // WoxLinuxTextRaster holds one line of text drawn into a device-pixel surface.
@@ -6591,7 +6599,7 @@ static void destroy_text_raster(WoxLinuxTextRaster *raster) {
   cairo_surface_destroy(raster->surface);
 }
 
-int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline) {
+int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, const char *font_family, float font_size, uint8_t font_weight, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count) {
   if (window == NULL || text == NULL || font_family == NULL || width == NULL || height == NULL || baseline == NULL || font_size <= 0.0f || font_weight >= WOX_FONT_WEIGHT_COUNT || italic > 1 || !g_utf8_validate(text, -1, NULL) || !g_utf8_validate(font_family, -1, NULL)) {
     return -1;
   }
@@ -6605,6 +6613,8 @@ int32_t wox_linux_window_measure_text(WoxLinuxWindow *window, const char *text, 
       .width = width,
       .height = height,
       .baseline = baseline,
+      .carets = carets,
+      .caret_count = caret_count,
   };
   return run_on_main_sync(measure_text_main, &call) ? call.result : -1;
 }
@@ -7840,7 +7850,7 @@ int32_t wox_linux_test_drawn_text_fit(const char *text, const char *font_family,
   float logical_width = 0.0f;
   float logical_height = 0.0f;
   float baseline = 0.0f;
-  measure_text_layout(text, family, font_size, 0, 0, &logical_width, &logical_height, &baseline);
+  measure_text_layout(text, family, font_size, 0, 0, &logical_width, &logical_height, &baseline, NULL, 0);
   int pixel_width = (int)ceilf(logical_width * scale);
   int pixel_height = (int)ceilf(logical_height * scale);
   if (pixel_width <= 0 || pixel_height <= 0) {
