@@ -95,7 +95,7 @@ func selectablePreviewText(id, value string, width, fontSize, lineHeight float32
 	return woxcomponent.WoxTextField(woxcomponent.TextFieldProps{
 		ID: id, Label: value, Width: width, Height: height, Padding: woxwidget.Insets{Bottom: 1},
 		Transparent: true, DisableHover: true, Style: style, LineHeight: lineHeight,
-		TextColor: color, Value: value, ReadOnly: true, MaxLines: max(8, lines+4),
+		TextColor: color, Value: value, ReadOnly: true, AutoDirection: true, MaxLines: max(8, lines+4),
 		Window: window, Theme: theme.Controls,
 	})
 }

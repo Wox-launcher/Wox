@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/benoitkugler/textprocessing/fribidi"
 	"github.com/yuin/goldmark/ast"
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
@@ -205,6 +206,7 @@ type MarkdownProps struct {
 	InlineTrailing woxwidget.Widget
 	// strikeText paints every inline run as completed checklist text.
 	strikeText bool
+	codeBlock  bool
 }
 
 // MarkdownParseOptions configures optional custom link schemes and custom block slots when parsing read-only Markdown.
@@ -733,7 +735,7 @@ func renderMarkdownBlock(block markdownBlock, props MarkdownProps, width float32
 		return markdownCodeWidget(block, props, width, textIndex)
 	case markdownQuote:
 		innerWidth := max(float32(0), width-documentQuoteWidth(fontSize))
-		return documentQuote(width, fontSize, DocumentListMarkerColor, woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: renderMarkdownBlocks(block.children, props, innerWidth, linkIndex, textIndex)})
+		return documentQuote(width, fontSize, DocumentListMarkerColor, markdownLeadingRTL(block.children), woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 8, Children: renderMarkdownBlocks(block.children, props, innerWidth, linkIndex, textIndex)})
 	case markdownList:
 		return markdownListWidget(block, props, width, linkIndex, textIndex)
 	case markdownRule:
@@ -1008,7 +1010,7 @@ func markdownSelectableTextWithHeight(ordinal int, id, value string, rich []Text
 	fieldProps := TextFieldProps{
 		ID: id, Label: value, Width: width, Height: height, Padding: woxwidget.Insets{Bottom: 1},
 		Transparent: true, DisableHover: true, Style: style, RichRuns: rich, LineHeight: lineHeight, TextAlignmentY: 0.5,
-		TextColor: props.Theme.BodyText, Value: value, ReadOnly: true, MaxLines: max(8, len(lines)+4),
+		TextColor: props.Theme.BodyText, Value: value, ReadOnly: true, AutoDirection: !props.codeBlock, MaxLines: max(8, len(lines)+4),
 		Window: props.Window, Theme: props.Theme, OnTapOffset: onTapOffset, CursorAtOffset: cursorAt,
 		wrapped: textFieldWrap{width: width, lines: lines},
 	}
@@ -1089,6 +1091,7 @@ func isMarkdownWideRune(value rune) bool {
 
 // markdownCodeWidget reuses the cross-platform text layout inside a code surface.
 func markdownCodeWidget(block markdownBlock, props MarkdownProps, width float32, textIndex *int) woxwidget.Widget {
+	props.codeBlock = true
 	innerWidth := max(float32(0), width-20)
 	code := strings.TrimSuffix(block.runs[0].text, "\n")
 	fontSize := markdownFontSize(props)
@@ -1164,20 +1167,29 @@ func markdownListWidget(block markdownBlock, props MarkdownProps, width float32,
 		bodyWidth := max(float32(0), width-markerWidth)
 		bodyChildren := renderMarkdownBlocks(item.blocks, itemProps, bodyWidth, linkIndex, textIndex)
 		lineHeight := markdownListFirstLineHeight(bodyChildren, item.blocks, fontSize)
+		rtl := markdownLeadingRTL(item.blocks)
 		var marker woxwidget.Widget
 		if item.task {
 			marker = woxwidget.Semantics{Role: woxui.AccessibilityRoleCheckBox, Label: item.label, Checked: item.checked, Disabled: true, Child: documentCheckbox(fontSize, lineHeight, DocumentListMarkerColor, item.checked)}
 		} else {
+			horizontal := float32(0)
+			if rtl {
+				horizontal = 1
+			}
 			marker = woxwidget.Align{
-				Width: markerWidth, Height: lineHeight, Horizontal: 0, Vertical: 0.5,
+				Width: markerWidth, Height: lineHeight, Horizontal: horizontal, Vertical: 0.5,
 				Child: woxwidget.Text{Value: item.marker, Style: woxui.TextStyle{Size: fontSize, Weight: woxui.FontWeightSemibold}, Color: DocumentListMarkerColor},
 			}
 		}
 		// Both marker and text center inside the first line's lineHeight without manual top padding.
-		rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: []woxwidget.Widget{
+		children := []woxwidget.Widget{
 			woxwidget.Container{Width: markerWidth, Child: marker},
 			woxwidget.Container{Width: bodyWidth, Child: woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7, Children: bodyChildren}},
-		}})
+		}
+		if rtl {
+			children[0], children[1] = children[1], children[0]
+		}
+		rows = append(rows, woxwidget.Flex{Axis: woxwidget.Horizontal, CrossAxisAlignment: woxwidget.CrossAxisStart, Children: children})
 	}
 	return woxwidget.Flex{Axis: woxwidget.Vertical, Gap: 7, Children: rows}
 }
@@ -1513,4 +1525,25 @@ func (s *MarkdownSelection) SelectedText() string {
 		parts = append(parts, s.fields[index].controller.SelectedText())
 	}
 	return strings.Join(parts, "\n")
+}
+
+// List markers and quotation bars follow the first strong character across inline styles.
+func markdownLeadingRTL(blocks []markdownBlock) bool {
+	for _, block := range blocks {
+		for _, run := range block.runs {
+			for _, r := range run.text {
+				t := fribidi.GetBidiType(r)
+				if t.IsLetter() {
+					return t.IsRtl()
+				}
+			}
+		}
+		if len(block.children) > 0 {
+			return markdownLeadingRTL(block.children)
+		}
+		if len(block.items) > 0 {
+			return markdownLeadingRTL(block.items[0].blocks)
+		}
+	}
+	return false
 }
