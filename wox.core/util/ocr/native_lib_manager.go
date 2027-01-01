@@ -22,7 +22,7 @@ import (
 )
 
 // NativeLibVersion identifies the Wox-owned, signed native dependency release.
-const NativeLibVersion = "v1.13.4-wox.1"
+const NativeLibVersion = "v1.13.4-wox.2"
 
 // ONNXRuntimeVersion identifies the ONNX Runtime ABI bundled with the signed
 // sherpa-onnx release.

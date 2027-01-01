@@ -16,7 +16,7 @@ The local layout is:
 
 ```text
 ~/.wox/runtime/onnxruntime/1.27.0/<goos>-<goarch>/
-~/.wox/runtime/sherpa-onnx/v1.13.4-wox.1/<goos>-<goarch>/
+~/.wox/runtime/sherpa-onnx/v1.13.4-wox.2/<goos>-<goarch>/
 ~/.wox/models/ocr/paddle_ppocrv6_small/
 ```
 
