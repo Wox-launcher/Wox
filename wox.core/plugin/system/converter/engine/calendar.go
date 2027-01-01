@@ -290,6 +290,19 @@ func (c *Catalog) temporalOperation(a, b Value, op string, env Env) (Value, erro
 		a.Time = addCivilDate(a.Time, int(sign)*months, int(sign)*days)
 		return boundedCalendar(a)
 	}
+	if a.Kind == Instant && b.Kind == Quantity && len(b.Unit) == 1 && b.Unit["y"] == 1 && b.Number != nil && b.Number.IsInt() && b.Number.Num().IsInt64() {
+		// Whole years are calendar years, as they are for dates: now + 1 year keeps the clock time
+		// instead of adding 365.2425 days.
+		n := b.Number.Num().Int64()
+		if n < -1000000 || n > 1000000 {
+			return Value{}, invalid("date offset exceeds limit")
+		}
+		// Rebuilding an unchanged instant could reject a repeated hour during DST fallback.
+		if n == 0 {
+			return a, nil
+		}
+		b = Value{Kind: CalendarSpan, Months: int(n) * 12}
+	}
 	if a.Kind == Instant && b.Kind == CalendarSpan {
 		// Clamp the day like dates do: Jan 31 + 1 month is Feb 28, not Mar 3.
 		// Extract the local wall-clock fields first, then work in UTC so that
