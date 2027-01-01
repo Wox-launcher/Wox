@@ -27,17 +27,20 @@ cost 616 B and three allocations per decomposed name.
 
 | Case | Base | Change | Faster pairs |
 | --- | ---: | ---: | ---: |
-| ASCII | 47.67 [25.43, 475.7] | 40.19 [25.98, 151.7] | 4/8 |
-| Precomposed | 437.9 [243.7, 1540] | 411.05 [258.4, 921] | 5/8 |
-| Decomposed | 1641.5 [855.4, 31326] | 396.85 [214.1, 1080] | 8/8 |
-| CopiedQuery | 550.75 [241.2, 10858] | 442.1 [261, 1186] | 6/8 |
-| Miss | 950 [474.8, 20150] | 931.7 [515.3, 1545] | 4/8 |
-| Pinyin | 982.75 [613, 12229] | 900.2 [587.2, 2049] | 5/8 |
+| ASCII | 21.57 [20.55, 24.18] | 24.985 [23.73, 29.57] | 0/8 |
+| Precomposed | 206.2 [198.8, 223.2] | 217.2 [201.7, 237.6] | 2/8 |
+| Decomposed | 750.2 [737.3, 852.4] | 188.7 [178.7, 213.3] | 8/8 |
+| CopiedQuery | 204.5 [197.6, 226.7] | 212.1 [204.2, 279.7] | 1/8 |
+| Miss | 405.6 [391.8, 436.2] | 441.7 [434.4, 482.8] | 0/8 |
+| Pinyin | 510 [485.5, 598.5] | 503.9 [468.7, 564.8] | 5/8 |
 
-**Limits.** Host load varied substantially. Treat these numbers as a check
-on allocation and the cost of entering scattered scoring for an exact match.
-They do not establish a typical speedup. CopiedQuery previously returned a
-miss. Building the accent table at package initialization is outside the timer.
+**Limits.** Decomposed names now take the exact-match path. The ASCII
+control and the longer miss were slower in all eight pairs. The ASCII path
+does not run the composition code. These results do not establish a general
+speedup. CopiedQuery previously returned a miss. Building the accent table
+at package initialization is outside the timer.
+This change applies to fuzzy matching. Quoted and wildcard searches, pinyin
+readings, and the higher score for literal path substrings keep their own rules.
 
 **Next check.** Replay a mixed directory index on an idle host before
 drawing conclusions about search latency.

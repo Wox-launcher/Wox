@@ -1783,13 +1783,18 @@ var latinAccents = func() map[[2]rune]rune {
 			continue
 		}
 		parts := []rune(norm.NFD.String(string(letter)))
-		if len(parts) < 2 {
-			continue
-		}
-		last := len(parts) - 1
-		base := []rune(norm.NFC.String(string(parts[:last])))
-		if len(base) == 1 {
-			pairs[[2]rune{base[0], parts[last]}] = letter
+		// In partially composed input the final mark may differ from NFD
+		// order (ê + dot below). Only accept canonical recompositions.
+		for i := 1; i < len(parts); i++ {
+			mark := parts[i]
+			base := []rune(norm.NFC.String(string(parts[:i]) + string(parts[i+1:])))
+			if len(base) != 1 || norm.NFC.String(string(base)+string(mark)) != string(letter) {
+				continue
+			}
+			// Some mappings are listed only in lowercase. Directory keys
+			// also lowercase before matching, turning I + dot into i + dot.
+			pairs[[2]rune{unicode.ToLower(base[0]), mark}] = unicode.ToLower(letter)
+			pairs[[2]rune{unicode.ToUpper(base[0]), mark}] = unicode.ToUpper(letter)
 		}
 	}
 	return pairs

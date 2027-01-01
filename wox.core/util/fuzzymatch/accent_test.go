@@ -37,19 +37,26 @@ func TestDecomposedAccents(t *testing.T) {
 }
 
 func TestLatinAccentCoverage(t *testing.T) {
-	for letter := range diacriticsMap {
-		if !unicode.Is(unicode.Latin, letter) {
-			continue
-		}
-		name := string(letter)
-		decomposed := norm.NFD.String(name)
+	check := func(name, decomposed string) {
+		t.Helper()
 		got, want := PrepareText(decomposed), PrepareText(name)
 		if !slices.Equal(got.originalRunes, want.originalRunes) || !slices.Equal(got.normalizedRunes, want.normalizedRunes) ||
 			!slices.Equal(PreparePattern(decomposed).normalizedRunes, want.normalizedRunes) {
 			t.Errorf("inconsistent normalization for %q and %q", name, decomposed)
 		}
 	}
-	for _, s := range []string{"\u0301", "x\u0301", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
+	for letter := range diacriticsMap {
+		if !unicode.Is(unicode.Latin, letter) {
+			continue
+		}
+		for _, name := range []string{string(letter), string(unicode.ToUpper(letter))} {
+			check(name, norm.NFD.String(name))
+		}
+	}
+	check("Việt", "Viê\u0323t")
+	check("VIỆT", "VIÊ\u0323T")
+	check("izmir", "i\u0307zmir")
+	for _, s := range []string{"\u0301", "x\u0301", "á\u0302", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
 		if !slices.Equal(PrepareText(s).originalRunes, []rune(s)) || !PatternRequiresNonASCII(s) {
 			t.Errorf("lost literal in %q", s)
 		}

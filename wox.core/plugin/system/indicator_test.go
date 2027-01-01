@@ -23,18 +23,29 @@ func TestReleasePreparedSearchTextClearsIndicatorIndex(t *testing.T) {
 	}
 }
 
+func TestIndicatorDescriptionMatchWithDecomposedAccents(t *testing.T) {
+	description := fuzzymatch.PrepareText("Otevřít Česká pošta")
+	for _, query := range []string{"Česká", "C\u030Ceska\u0301"} {
+		pattern := fuzzymatch.PreparePattern(query)
+		match := fuzzymatch.FuzzyMatchPrepared(description, pattern, false)
+		if !strongIndicatorDescriptionMatch(match, pattern).IsMatch {
+			t.Errorf("contiguous description match for %q rejected with score %d", query, match.Score)
+		}
+	}
+}
+
 func TestIndicatorDescriptionMatchRejectsScatteredCharacters(t *testing.T) {
 	pattern := fuzzymatch.PreparePattern("confetti")
 	scattered := fuzzymatch.FuzzyMatchPrepared(fuzzymatch.PrepareText("Actions and previews for selected text or files"), pattern, false)
 	if !scattered.IsMatch {
 		t.Fatal("test fixture no longer exercises a fuzzy match")
 	}
-	if strongIndicatorDescriptionMatch(scattered, "confetti").IsMatch {
+	if strongIndicatorDescriptionMatch(scattered, pattern).IsMatch {
 		t.Fatalf("scattered description match unexpectedly passed with score %d", scattered.Score)
 	}
 
 	strong := fuzzymatch.FuzzyMatchPrepared(fuzzymatch.PrepareText("Launch confetti effects"), pattern, false)
-	if !strongIndicatorDescriptionMatch(strong, "confetti").IsMatch {
+	if !strongIndicatorDescriptionMatch(strong, pattern).IsMatch {
 		t.Fatalf("contiguous description match unexpectedly failed with score %d", strong.Score)
 	}
 
@@ -44,11 +55,11 @@ func TestIndicatorDescriptionMatchRejectsScatteredCharacters(t *testing.T) {
 		preparedDescription:    fuzzymatch.PrepareText("Actions and previews for selected text or files"),
 		preparedResultSubtitle: fuzzymatch.PrepareText(exactSubtitle),
 	}
-	matched, score := matchIndicatorPluginText(entry, fuzzymatch.PreparePattern(exactSubtitle), exactSubtitle, false)
+	matched, score := matchIndicatorPluginText(entry, fuzzymatch.PreparePattern(exactSubtitle), false)
 	if !matched {
 		t.Fatalf("exact result subtitle unexpectedly failed with score %d", score)
 	}
-	matched, score = matchIndicatorPluginText(entry, pattern, "confetti", false)
+	matched, score = matchIndicatorPluginText(entry, pattern, false)
 	if matched {
 		t.Fatalf("scattered plugin text unexpectedly passed with score %d", score)
 	}
@@ -121,7 +132,7 @@ func TestIndicatorTriggerMetadataIndexKeyAndMatching(t *testing.T) {
 	}
 
 	// Distinct triggers with custom display each match independently.
-	distinct, plain := matchIndicatorTriggers(entries[0], fuzzymatch.PreparePattern("g"), "g", false)
+	distinct, plain := matchIndicatorTriggers(entries[0], fuzzymatch.PreparePattern("g"), false)
 	if plain != nil {
 		t.Fatalf("expected no plain trigger match, got %+v", plain)
 	}
@@ -130,17 +141,17 @@ func TestIndicatorTriggerMetadataIndexKeyAndMatching(t *testing.T) {
 	}
 
 	// Searching by description matches only the matching distinct trigger.
-	distinctDesc, _ := matchIndicatorTriggers(entries[0], fuzzymatch.PreparePattern("github"), "github", false)
+	distinctDesc, _ := matchIndicatorTriggers(entries[0], fuzzymatch.PreparePattern("github"), false)
 	if len(distinctDesc) != 1 || distinctDesc[0].candidate.text != "gh" {
 		t.Fatalf("distinct matches for 'github' = %+v, want [gh]", distinctDesc)
 	}
 
 	// Plain alias triggers without custom display collapse to the single best match.
-	distinctAlias, plainAlias := matchIndicatorTriggers(entries[1], fuzzymatch.PreparePattern("cb"), "cb", false)
+	distinctAlias, plainAlias := matchIndicatorTriggers(entries[1], fuzzymatch.PreparePattern("cb"), false)
 	if len(distinctAlias) != 0 || plainAlias == nil || plainAlias.candidate.text != "cb" {
 		t.Fatalf("alias matches for 'cb' = distinct:%v plain:%v", distinctAlias, plainAlias)
 	}
-	distinctClip, plainClip := matchIndicatorTriggers(entries[1], fuzzymatch.PreparePattern("c"), "c", false)
+	distinctClip, plainClip := matchIndicatorTriggers(entries[1], fuzzymatch.PreparePattern("c"), false)
 	if len(distinctClip) != 0 || plainClip == nil {
 		t.Fatalf("alias matches for 'c' = distinct:%v plain:%+v, want single plain match", distinctClip, plainClip)
 	}
@@ -155,7 +166,7 @@ func TestIndicatorTriggerMetadataIndexKeyAndMatching(t *testing.T) {
 		},
 	}
 	mixedEntries := indicator.getSearchIndex(ctx, []*plugin.Instance{mixed})
-	mixedDistinct, mixedPlain := matchIndicatorTriggers(mixedEntries[0], fuzzymatch.PreparePattern("g"), "g", false)
+	mixedDistinct, mixedPlain := matchIndicatorTriggers(mixedEntries[0], fuzzymatch.PreparePattern("g"), false)
 	cmdTrigger := selectIndicatorCommandTrigger(mixedDistinct, mixedPlain, mixedEntries[0].primaryTriggerCandidate, 10)
 	if cmdTrigger.candidate.text != "g" {
 		t.Fatalf("command trigger for exact 'g' = %q, want 'g' (plain was %+v, distinct was %+v)", cmdTrigger.candidate.text, mixedPlain, mixedDistinct)
