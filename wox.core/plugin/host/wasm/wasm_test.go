@@ -330,12 +330,24 @@ func TestRustSDKMethodCoverage(t *testing.T) {
 	}
 	sdk := filepath.Join("..", "..", "..", "..", "wox.plugin.rust", "src")
 	toCore := names(read(filepath.Join(sdk, "api.rs")), `\.(?:invoke|window_op)(?:::[^()]+)?\(\s*"([A-Z]\w+)"`)
-	toGuest := names(read(filepath.Join(sdk, "abi.rs")), `(?m)^\s*"([a-z]\w+)"\s*=>`)
+	// Page calls live alongside the document registry. Rust groups related callbacks in one match arm.
+	for method := range names(read(filepath.Join(sdk, "setting_page.rs")), `request\(\s*"([A-Z]\w+)"`) {
+		toCore[method] = true
+	}
+	abi := read(filepath.Join(sdk, "abi.rs"))
+	toGuest := make(map[string]bool)
+	arms := regexp.MustCompile(`(?m)^\s*"\w+"(?:\s*\|\s*"\w+")*\s*=>`)
+	for _, arm := range arms.FindAllString(abi, -1) {
+		for method := range names(arm, `"([a-z]\w+)"`) {
+			toGuest[method] = true
+		}
+	}
 	hostAPI := make(map[string]bool)
 	for method := range apiHandlers {
 		hostAPI[method] = true
 	}
 	var host strings.Builder
+	host.WriteString(read(filepath.Join("..", "..", "setting_page.go")))
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	for _, file := range files {

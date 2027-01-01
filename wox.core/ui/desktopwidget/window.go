@@ -30,9 +30,10 @@ type desktopWindow struct {
 	pluginSet  *plugin.QueryResultAction
 	failed     bool
 
-	managed *ui.ManagedWindow
-	window  *ui.Window
-	host    *widget.Host
+	managed   *ui.ManagedWindow
+	window    *ui.Window
+	host      *widget.Host
+	placement *compositorPlacement
 
 	charts        []*woxview.View
 	chartSnapshot *widgetmodel.Snapshot
@@ -70,8 +71,14 @@ func (w *desktopWindow) cursorPosition() (ui.Point, bool) {
 
 func (w *desktopWindow) open(initialRect ui.Rect, display screen.Display, snap ThemeSnapshot) error {
 	host := widget.NewHost(w.build)
+	w.placement = w.preparePlacement(initialRect)
+	var appID string
+	if w.placement != nil {
+		appID = w.placement.appID
+	}
 	managed, _, err := w.controller.deps.Windows.Open(ui.WindowID("desktop-widget."+w.id), ui.WindowOptions{
 		Title:         string(w.decl.Name),
+		WaylandAppID:  appID,
 		Size:          ui.Size{Width: initialRect.Width, Height: initialRect.Height},
 		Role:          ui.WindowRoleDesktop,
 		Nonactivating: true,
@@ -111,6 +118,7 @@ func (w *desktopWindow) open(initialRect ui.Rect, display screen.Display, snap T
 		},
 		OnClosed: func() {
 			w.closed = true
+			w.stopPlacement()
 			if w.dragging {
 				w.controller.cancelDrag(w)
 			}
@@ -119,6 +127,7 @@ func (w *desktopWindow) open(initialRect ui.Rect, display screen.Display, snap T
 		},
 	})
 	if err != nil {
+		w.stopPlacement()
 		host.Dispose()
 		return err
 	}
@@ -184,6 +193,12 @@ func (w *desktopWindow) setBoundsProgrammatically(r ui.Rect, display screen.Disp
 		_ = w.window.SetBoundsOnDisplay(r, display)
 	} else {
 		_ = w.window.SetBounds(r)
+	}
+	if p := w.placement; p != nil {
+		if p.move != nil && (p.bounds.X != r.X || p.bounds.Y != r.Y) {
+			p.move(r)
+		}
+		p.bounds = r
 	}
 }
 
@@ -267,7 +282,7 @@ func (w *desktopWindow) update(inst widgetmodel.DesktopInstance, decl widgetmode
 		if positionReset {
 			existing = w.controller.otherWindowRects(w.id)
 		} else if w.window != nil {
-			if current, err := w.window.Bounds(); err == nil {
+			if current, err := w.currentBounds(); err == nil {
 				pos = &widgetmodel.DesktopPosition{X: float64(current.X), Y: float64(current.Y)}
 				if d, err := w.window.BoundsDisplay(current, true, displays); err == nil {
 					pos.DisplayID = d.ID
@@ -294,6 +309,9 @@ func (w *desktopWindow) update(inst widgetmodel.DesktopInstance, decl widgetmode
 }
 
 func (w *desktopWindow) currentBounds() (ui.Rect, error) {
+	if w.placement != nil {
+		return w.placement.bounds, nil
+	}
 	if w.boundsFn != nil {
 		return w.boundsFn()
 	}
@@ -332,6 +350,11 @@ func (w *desktopWindow) needsDisplayResync(target ui.Rect, display screen.Displa
 }
 
 func (w *desktopWindow) onBoundsChanged() {
+	// On a compositor-managed desktop GTK reports synthetic (0,0) origins,
+	// including configure events delivered after restoring the saved position.
+	if w.placement != nil {
+		return
+	}
 	if w.applyingBounds || w.closed || (w.window == nil && w.boundsFn == nil) {
 		return
 	}
@@ -437,7 +460,7 @@ func (w *desktopWindow) openMenu(itemID string, localPos ui.Point) {
 		displayID = w.instance.Position.DisplayID
 	}
 	if w.window != nil && !w.closed {
-		if bounds, err := w.window.Bounds(); err == nil {
+		if bounds, err := w.currentBounds(); err == nil {
 			anchor.X += bounds.X
 			anchor.Y += bounds.Y
 			if displays, err := screen.ListDisplays(); err == nil {
@@ -515,6 +538,14 @@ func (w *desktopWindow) build(frame ui.FrameInfo) widget.Widget {
 				return
 			}
 			bypass := (w.lastModifiers & ui.KeyModifierAlt) != 0
+			if p := w.placement; p != nil {
+				p.bypassSnap = bypass
+				if p.beforeDrag != nil {
+					p.beforeDrag()
+				}
+				_ = w.window.StartDragging()
+				return
+			}
 			if runtime.GOOS == "darwin" {
 				if cursor, ok := w.cursorPosition(); ok {
 					w.dragging = true
@@ -603,6 +634,7 @@ func (w *desktopWindow) close() {
 		return
 	}
 	w.closed = true
+	w.stopPlacement()
 	if w.dragging {
 		w.controller.cancelDrag(w)
 	}

@@ -8,13 +8,11 @@ import (
 	"wox/setting"
 	"wox/util"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestActionPanelHotkeyMigrationSkipsFreshInstall(t *testing.T) {
-	db := openActionPanelHotkeyMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	if err := db.Save(&database.WoxSetting{Key: "ThemeId", Value: `"theme"`}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +28,7 @@ func TestActionPanelHotkeyMigrationSkipsFreshInstall(t *testing.T) {
 }
 
 func TestActionPanelHotkeyMigrationPreservesExistingUsers(t *testing.T) {
-	db := openActionPanelHotkeyMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	if err := db.Save(&database.WoxSetting{Key: setting.PlatformSettingKey("MainHotkey", util.GetCurrentPlatform()), Value: `"alt+space"`}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +85,7 @@ func TestActionPanelHotkeyMigrationPreservesExistingUsers(t *testing.T) {
 }
 
 func TestActionPanelHotkeyMigrationKeepsCustomValue(t *testing.T) {
-	db := openActionPanelHotkeyMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	key := setting.PlatformSettingKey("ActionPanelHotkey", util.GetCurrentPlatform())
 	if err := db.Save(&database.WoxSetting{Key: setting.PlatformSettingKey("MainHotkey", util.GetCurrentPlatform()), Value: `"alt+space"`}).Error; err != nil {
 		t.Fatal(err)
@@ -110,18 +108,4 @@ func TestActionPanelHotkeyMigrationKeepsCustomValue(t *testing.T) {
 	if row.Value != custom {
 		t.Fatalf("custom hotkey overwritten: %q", row.Value)
 	}
-}
-
-func openActionPanelHotkeyMigrationDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
 }

@@ -1934,7 +1934,22 @@ export interface ShowToastMsgResult {
 }
 
 /** Runtime services available to a plugin through its initialization parameters. */
+export interface RegisterSettingPageOption {
+  Key: string
+  OnOpen: (ctx: Context, option: OpenSettingPageOption) => OpenSettingPageResult | Promise<OpenSettingPageResult>
+}
+export interface OpenSettingPageOption { Key: string; DocumentID: string }
+export interface OpenSettingPageResult {
+  Page: import("./woxviewSession.js").SettingPage | (import("./woxviewSession.js").CreateWoxViewOption & import("./woxviewSession.js").SettingPageOption)
+}
+export interface RegisterSettingPageResult { Success: boolean; ErrMsg?: string }
+export interface UnregisterSettingPageOption { Key: string }
+export interface UnregisterSettingPageResult { Success: boolean; ErrMsg?: string }
+
 export interface PublicAPI {
+  /** Register once per manifest key. Wox invokes OnOpen for each visit (Wox >= 2.5.5). */
+  RegisterSettingPage(ctx: Context, option: RegisterSettingPageOption): Promise<RegisterSettingPageResult>
+  UnregisterSettingPage(ctx: Context, option: UnregisterSettingPageOption): Promise<UnregisterSettingPageResult>
   AcquireKeepAlive: (ctx: Context, option: AcquireKeepAliveOption) => Promise<AcquireKeepAliveResult>
   ReleaseKeepAlive: (ctx: Context, option: ReleaseKeepAliveOption) => Promise<ReleaseKeepAliveResult>
   /** Subscribe once during init; global settings own registration and cleanup. */

@@ -4,6 +4,8 @@ This document defines the schema for `plugin.json`, the manifest file required f
 
 ## File Structure
 
+A `woxview` setting requires `MinWoxVersion` >= `"2.5.5"`. Earlier hosts reject the unknown type. The entry opens a modal with a required `Key` and `Label` in `Value`. The optional `Value.Size` is `small`, `medium` (default), or `large`. See [Settings patterns](settings_patterns.md).
+
 The `plugin.json` file must be a valid JSON object located in the root of your plugin directory.
 
 > **Note**: Single-file SDK plugins do **not** use `plugin.json`. They embed a JSON metadata block inside the file header comments and require `MinWoxVersion` >= `"2.4.2"` (raise it if the plugin uses newer APIs).
@@ -124,7 +126,7 @@ Use this reference as the source of truth when authoring `SettingDefinitions` in
 
 | Property              | Type       | Description                                                                                                       |
 | --------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------- |
-| `Type`                | `string`   | Component type. Enum: `head`, `textbox`, `password`, `checkbox`, `select`, `label`, `newline`, `table`, `selectAIModel`, `dynamic` |
+| `Type`                | `string`   | Component type. Enum: `head`, `textbox`, `password`, `checkbox`, `select`, `label`, `newline`, `table`, `selectAIModel`, `dynamic`, `woxview` (2.5.5+) |
 | `Value`               | `object`   | Configuration object specific to the type.                                                                        |
 | `DisabledInPlatforms` | `string[]` | Optional. Platforms where this setting is disabled. Uses SDK platform names such as `windows`, `darwin`, `linux`. |
 | `IsPlatformSpecific`  | `boolean`  | Optional. If `true`, Wox stores different values per platform. Normal plugin settings are eligible for cloud sync, so use this for values that should not be shared across Windows, macOS, and Linux. |

@@ -691,6 +691,7 @@ class WoxViewIconButtonPropsRequired(TypedDict):
 
 class WoxViewIconButtonProps(WoxViewIconButtonPropsRequired, total=False):
     animation: WoxViewAnimation | None
+    confirmLabel: str
     contextMenu: list[WoxViewIconButtonPropsContextMenuItem]
     disabled: bool
     disabledStyle: WoxViewStateStyle | None

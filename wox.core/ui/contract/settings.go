@@ -190,6 +190,7 @@ type GeneralSettings struct {
 	ShowPosition                          setting.PositionType
 	ShowDisplay                           setting.ShowDisplayTarget
 	IsLinuxWaylandSession                 bool
+	WaylandHotkeyExclusions               bool
 	SelectionQuerySupported               bool
 	TrayQuerySupported                    bool
 	IsEvdevReadAvailable                  bool
@@ -611,6 +612,8 @@ const (
 
 // PluginOperationSettingsServices exposes plugin lifecycle and persisted setting changes.
 type PluginOperationSettingsServices interface {
+	WatchPluginSettingPage(ctx context.Context, session, pluginID, key string, publish func(plugin.SettingPageFrame) bool) func()
+	DispatchPluginSettingPageEvent(ctx context.Context, session, pluginID string, event plugin.SettingPageEvent) error
 	OperatePlugin(ctx context.Context, sessionID string, pluginID string, operation PluginOperation) error
 	OpenNativePluginSettings(ctx context.Context, sessionID string, pluginID string) error
 	ExecutePluginSettingAction(ctx context.Context, sessionID string, pluginID string, actionID string) error

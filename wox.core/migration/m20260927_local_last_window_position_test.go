@@ -7,19 +7,11 @@ import (
 	"wox/database"
 	"wox/setting"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestLocalLastWindowPositionMigration(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	for _, row := range []database.WoxSetting{{Key: "LastWindowX", Value: "-1920"}, {Key: "LastWindowY", Value: "40"}} {
 		if err := db.Create(&row).Error; err != nil {
 			t.Fatal(err)

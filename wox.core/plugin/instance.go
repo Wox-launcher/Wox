@@ -81,6 +81,7 @@ type pluginInitCycle struct {
 
 // RuntimeCallbacks contains the subscriptions published by a plugin initialization.
 type RuntimeCallbacks struct {
+	settingPages              *settingPageRegistry
 	DynamicSettingCallbacks   []func(ctx context.Context, key string) definition.PluginSettingDefinitionItem // dynamic setting callbacks
 	SettingChangeCallbacks    []func(ctx context.Context, key string, value string)
 	DeepLinkCallbacks         []func(ctx context.Context, arguments map[string]string)
@@ -100,8 +101,10 @@ func (i *Instance) Callbacks() RuntimeCallbacks {
 
 func (i *Instance) clearEventSubscriptions() {
 	i.callbacksMu.Lock()
+	pages := i.settingPages
 	i.RuntimeCallbacks = RuntimeCallbacks{}
 	i.callbacksMu.Unlock()
+	pages.close(nil)
 }
 
 // ResetRuntimeSubscriptions lets an embedded host replace its guest's listeners before replaying Init.

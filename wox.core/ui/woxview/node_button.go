@@ -58,7 +58,9 @@ func (p *ButtonProps) prepare() error {
 // IconButtonProps is a compact icon-only button; Label is its accessible name.
 type IconButtonProps struct {
 	Styled
-	MenuOnPress   bool          `json:"menuOnPress,omitempty"`
+	MenuOnPress bool `json:"menuOnPress,omitempty"`
+	// ConfirmLabel opts into the shared two-step action. Only the second press reaches the producer.
+	ConfirmLabel  string        `json:"confirmLabel,omitempty"`
 	Icon          string        `json:"icon"`
 	IconColorMode IconColorMode `json:"iconColorMode,omitempty"`
 	Label         string        `json:"label,omitempty"`
@@ -71,6 +73,9 @@ func (p *IconButtonProps) handlers() []namedHandler {
 }
 
 func (p *IconButtonProps) prepare() error {
+	if p.ConfirmLabel != "" && (p.OnPress == nil || p.MenuOnPress || p.Label == "") {
+		return errors.New("confirmLabel requires label and onPress and cannot open a menu")
+	}
 	if p.MenuOnPress && (len(p.ContextMenu) == 0 || p.OnPress != nil) {
 		return errors.New("menuOnPress requires contextMenu and owns the primary action")
 	}
@@ -180,6 +185,13 @@ func buildIconButton(b *builder, node *Node, id string) widget.Widget {
 		}
 	} else {
 		icon = component.IconGlyph(props.Icon, size, color)
+	}
+	if props.ConfirmLabel != "" && !props.Disabled {
+		return props.Style.wrapControl(theme, component.WoxConfirmIconButton(component.ConfirmIconButtonProps{
+			ID: id, Label: b.translate(props.Label), ConfirmLabel: b.translate(props.ConfirmLabel),
+			IdleIcon: icon, Width: width, Height: height, Radius: radius, Theme: theme,
+			Tooltip: props.Tooltip == "", OnDelete: b.tap(props.OnPress),
+		}))
 	}
 	makeButton := func(tap func()) widget.Widget {
 		return props.Style.wrapControl(b.theme(), component.WoxIconButton(component.IconButtonProps{

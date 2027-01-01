@@ -2,11 +2,14 @@
 
 package clipboard
 
-import "sync"
+import (
+	"sync"
+	"wox/util/gnomeshell"
+)
 
 var gnomeClipboardPortalOnce sync.Once
 
-// gnomeWaylandClipboard uses the desktop portal on GNOME Wayland. If the
+// gnomeWaylandClipboard prefers the Shell extension. If the
 // portal RemoteDesktop session is not ready, reads fall back to
 // ext-data-control-v1 and writes fall back to wl-copy.
 type gnomeWaylandClipboard struct{}
@@ -25,19 +28,23 @@ func gnomeClipboardPortalReady() bool {
 	return portalReady()
 }
 
-// tryPublishPNGOnWorker uses the approved Portal when the window that owns the
+// tryPublishPNGOnWorker uses the Shell or an approved portal when the window that owns the
 // GTK clipboard may be hidden, such as after a separate screenshot helper confirms a capture.
 func tryPublishPNGOnWorker(png []byte) (bool, error) {
-	if len(png) == 0 || !portalReady() {
+	if len(png) == 0 {
 		return false, nil
 	}
-	if _, ok := linuxClipboardBackend().(gnomeWaylandClipboard); !ok {
+	if _, ok := linuxClipboardBackend().(gnomeWaylandClipboard); !ok || (!useShellClipboard() && !portalReady()) {
 		return false, nil
 	}
 	return true, WriteImageBytes(png, nil)
 }
 
 func (gnomeWaylandClipboard) readContentType() Type {
+	if useShellClipboard() {
+		_, mimes, _ := gnomeshell.Offer()
+		return portalMimeTypesContentType(mimes)
+	}
 	if gnomeClipboardPortalReady() {
 		return portalReadContentType()
 	}
@@ -45,6 +52,9 @@ func (gnomeWaylandClipboard) readContentType() Type {
 }
 
 func (gnomeWaylandClipboard) readText() (string, error) {
+	if useShellClipboard() {
+		return shellClipboardText()
+	}
 	if gnomeClipboardPortalReady() {
 		return portalReadText()
 	}
@@ -52,6 +62,9 @@ func (gnomeWaylandClipboard) readText() (string, error) {
 }
 
 func (gnomeWaylandClipboard) readFilePaths() ([]string, error) {
+	if useShellClipboard() {
+		return shellClipboardFiles()
+	}
 	if gnomeClipboardPortalReady() {
 		return portalReadFilePaths()
 	}
@@ -59,6 +72,13 @@ func (gnomeWaylandClipboard) readFilePaths() ([]string, error) {
 }
 
 func (gnomeWaylandClipboard) readImageSnapshot() (*ImageSnapshot, error) {
+	if useShellClipboard() {
+		data, err := shellClipboardRead(portalMimePNG)
+		if err != nil {
+			return nil, err
+		}
+		return encodedImageSnapshot(data)
+	}
 	if gnomeClipboardPortalReady() {
 		return portalReadImageSnapshot()
 	}
@@ -66,6 +86,9 @@ func (gnomeWaylandClipboard) readImageSnapshot() (*ImageSnapshot, error) {
 }
 
 func (gnomeWaylandClipboard) writeText(text string) error {
+	if useShellClipboard() {
+		return gnomeshell.Write(portalMimeTextUTF8, []byte(text))
+	}
 	if gnomeClipboardPortalReady() {
 		return portalWriteText(text)
 	}
@@ -73,6 +96,13 @@ func (gnomeWaylandClipboard) writeText(text string) error {
 }
 
 func (gnomeWaylandClipboard) writeFilePaths(paths []string) error {
+	if useShellClipboard() {
+		data, err := buildPortalURIListPayload(paths)
+		if err != nil {
+			return err
+		}
+		return gnomeshell.Write(portalMimeURIList, data)
+	}
 	if gnomeClipboardPortalReady() {
 		return portalWriteFilePaths(paths)
 	}
@@ -80,6 +110,9 @@ func (gnomeWaylandClipboard) writeFilePaths(paths []string) error {
 }
 
 func (gnomeWaylandClipboard) writeImageBytes(pngData []byte) error {
+	if useShellClipboard() {
+		return gnomeshell.Write(portalMimePNG, pngData)
+	}
 	if gnomeClipboardPortalReady() {
 		return portalWriteImageBytes(pngData)
 	}
@@ -87,6 +120,14 @@ func (gnomeWaylandClipboard) writeImageBytes(pngData []byte) error {
 }
 
 func (gnomeWaylandClipboard) isChanged() bool {
+	if useShellClipboard() {
+		serial, mimes, err := gnomeshell.Offer()
+		if err != nil {
+			shellClipboardSerial.Store(0)
+			return false
+		}
+		return shellClipboardSerial.Swap(serial) != serial && portalMimeTypesContentType(mimes) != ""
+	}
 	if gnomeClipboardPortalReady() {
 		return portalIsChanged()
 	}
@@ -94,6 +135,10 @@ func (gnomeWaylandClipboard) isChanged() bool {
 }
 
 func (gnomeWaylandClipboard) isSensitive() bool {
+	if useShellClipboard() {
+		_, mimes, err := gnomeshell.Offer()
+		return err != nil || isLinuxSensitiveMimeTypes(mimes)
+	}
 	if gnomeClipboardPortalReady() {
 		return portalIsSensitive()
 	}
@@ -101,6 +146,9 @@ func (gnomeWaylandClipboard) isSensitive() bool {
 }
 
 func (gnomeWaylandClipboard) watchSnapshot() string {
+	if useShellClipboard() {
+		return "backend=gnome-shell"
+	}
 	if gnomeClipboardPortalReady() {
 		return portalWatchSnapshot()
 	}
@@ -108,5 +156,8 @@ func (gnomeWaylandClipboard) watchSnapshot() string {
 }
 
 func (gnomeWaylandClipboard) checkAfterWake() {
+	if useShellClipboard() {
+		return
+	}
 	portalCheckAfterWake()
 }

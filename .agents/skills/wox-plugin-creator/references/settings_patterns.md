@@ -5,6 +5,8 @@ Use it when `plugin.json` needs `SettingDefinitions`, validators, dynamic settin
 
 ## Choose The Right Pattern
 
+- Use a `woxview` entry to open an interactive settings dialog (requires `MinWoxVersion` >= `"2.5.5"`). Declare `Value.Key` and `Value.Label`, optionally `Tooltip`, `ActionLabel` and `Size`. Prefer the default `medium` (640 logical units). Use `small` (440) for compact forms or `large` (880) for wider layouts. Wox limits the width to the available window and scrolls the body when the panel reaches 85% of the window height. The key routes to a registered page and has no stored value. Rebuild from plugin state on each open and detach UI subscriptions on disposal.
+
 - SDK and single-file SDK plugins store user settings with the Public API (`GetSetting` / `SaveSetting` / `SetSetting` / `OnSettingChanged`, or Python `get_setting` / `save_setting` / `set_setting` / `on_setting_changed`). A normal setting write is cloud-synced. Do not invent a local file or custom store for ordinary plugin settings.
 - Cache stays out of the settings API. Downloads, thumbnails, fetched JSON, and other data the plugin can rebuild go under `GetCacheFolder` / `get_cache_folder`. A cache value saved with `SaveSetting` / `SetSetting` / `save_setting` / `set_setting` is replicated on every change and fills sync history, even when the key is hidden from `SettingDefinitions`. `IsLocal` / `is_local` is for a small machine-local preference, not a cache blob.
 - Use a `textbox` for free-form string input.

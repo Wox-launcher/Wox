@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"wox/util"
 
 	"github.com/tidwall/gjson"
@@ -12,6 +13,7 @@ import (
 type PluginSettingDefinitionType string
 
 const (
+	PluginSettingDefinitionTypeWoxView       PluginSettingDefinitionType = "woxview"
 	PluginSettingDefinitionTypeHead          PluginSettingDefinitionType = "head"
 	PluginSettingDefinitionTypeTextBox       PluginSettingDefinitionType = "textbox"
 	PluginSettingDefinitionTypePassword      PluginSettingDefinitionType = "password"
@@ -92,6 +94,22 @@ func (n *PluginSettingDefinitionItem) UnmarshalJSON(b []byte) error {
 	}
 
 	switch value.String() {
+	case string(PluginSettingDefinitionTypeWoxView):
+		var v PluginSettingValueWoxView
+		if err := json.Unmarshal([]byte(contentResult.String()), &v); err != nil {
+			return err
+		}
+		if strings.TrimSpace(v.Key) == "" || strings.TrimSpace(v.Label) == "" {
+			return errors.New("woxview requires Key and Label")
+		}
+		switch v.Size {
+		case "":
+			v.Size = WoxViewSettingMedium
+		case WoxViewSettingSmall, WoxViewSettingMedium, WoxViewSettingLarge:
+		default:
+			return errors.New("woxview Size must be small, medium or large")
+		}
+		n.Type, n.Value = PluginSettingDefinitionTypeWoxView, &v
 	case "head":
 		n.Type = PluginSettingDefinitionTypeHead
 		var v PluginSettingValueHead
@@ -229,7 +247,7 @@ type PluginSettingDefinitions []PluginSettingDefinitionItem
 func (c PluginSettingDefinitions) ToMap() map[string]string {
 	m := make(map[string]string)
 	for _, item := range c {
-		if item.Value != nil {
+		if item.Type != PluginSettingDefinitionTypeWoxView && item.Value != nil {
 			m[item.Value.GetKey()] = item.Value.GetDefaultValue()
 		}
 	}
@@ -238,7 +256,7 @@ func (c PluginSettingDefinitions) ToMap() map[string]string {
 
 func (c PluginSettingDefinitions) GetDefaultValue(key string) (string, bool) {
 	for _, item := range c {
-		if item.Value.GetKey() == key {
+		if item.Type != PluginSettingDefinitionTypeWoxView && item.Value != nil && item.Value.GetKey() == key {
 			return item.Value.GetDefaultValue(), true
 		}
 	}
@@ -249,7 +267,7 @@ func (c PluginSettingDefinitions) GetDefaultValue(key string) (string, bool) {
 func (c PluginSettingDefinitions) GetAllDefaults() (settings *util.HashMap[string, string]) {
 	settings = util.NewHashMap[string, string]()
 	for _, item := range c {
-		if item.Value != nil {
+		if item.Type != PluginSettingDefinitionTypeWoxView && item.Value != nil {
 			settings.Store(item.Value.GetKey(), item.Value.GetDefaultValue())
 		}
 	}

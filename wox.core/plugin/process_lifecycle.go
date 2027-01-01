@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/Masterminds/semver/v3"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"wox/cloudsync"
 	"wox/database"
 	"wox/setting"
+	"wox/setting/definition"
 	"wox/util"
 
 	"github.com/google/uuid"
@@ -319,6 +321,15 @@ func (l *pluginLifecycle) resumeProcessWakeups(p *processLifecycle) {
 }
 
 func (m *Metadata) ValidateLifecycle() error {
+	for _, item := range m.SettingDefinitions {
+		if item.Type == definition.PluginSettingDefinitionTypeWoxView {
+			required, err := semver.NewVersion(m.MinWoxVersion)
+			if err != nil || required.LessThan(semver.MustParse(SettingPageMinWoxVersion)) {
+				return fmt.Errorf("woxview settings require MinWoxVersion >= %s", SettingPageMinWoxVersion)
+			}
+			break
+		}
+	}
 	if m.IsSupportFeature(MetadataFeatureUnifiedRefresh) {
 		if err := validateRefreshVersion(m.MinWoxVersion); err != nil {
 			return err

@@ -7,13 +7,11 @@ import (
 	"wox/cloudsync"
 	"wox/database"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestRenameQueryShortcutsMigrationMovesSettingAndPendingOplog(t *testing.T) {
-	db := openRenameQueryShortcutsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	value := `[{"Shortcut":"g","Query":"google {0}"}]`
 	if err := db.Create(&database.WoxSetting{Key: legacyQueryShortcutsSettingKey, Value: value}).Error; err != nil {
 		t.Fatal(err)
@@ -79,7 +77,7 @@ func TestRenameQueryShortcutsMigrationMovesSettingAndPendingOplog(t *testing.T) 
 }
 
 func TestRenameQueryShortcutsMigrationKeepsExistingQueryAliases(t *testing.T) {
-	db := openRenameQueryShortcutsMigrationDB(t)
+	db := openMigrationTestDB(t, &database.WoxSetting{}, &database.Oplog{})
 	if err := db.Create(&database.WoxSetting{Key: legacyQueryShortcutsSettingKey, Value: `[{"Shortcut":"old","Query":"legacy"}]`}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -103,18 +101,4 @@ func TestRenameQueryShortcutsMigrationKeepsExistingQueryAliases(t *testing.T) {
 	if row.Value != current {
 		t.Fatalf("existing QueryAliases overwritten: %q", row.Value)
 	}
-}
-
-func openRenameQueryShortcutsMigrationDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.WoxSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
 }

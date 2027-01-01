@@ -717,6 +717,47 @@ func TestInstantMonthOffsetsClampToMonthEnd(t *testing.T) {
 			}
 		})
 	}
+
+	// Atlantic/Azores has a DST gap at midnight on March 31; + 2 months from Jan 31 must still land there.
+	azoresLoc, azoresErr := time.LoadLocation("Atlantic/Azores")
+	if azoresErr != nil {
+		t.Fatal(azoresErr)
+	}
+	env.Local = azoresLoc
+	t.Run("Azores/2024-01-31+2months", func(t *testing.T) {
+		q, err := c.Parse("2024-01-31 12:00 + 2 months", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-03-31T12:00:00Z" {
+			t.Fatalf("got %q, want %q", got, "2024-03-31T12:00:00Z")
+		}
+	})
+
+	// America/Santiago: the intermediate step (Sep 8 at 00:30) falls in the spring-forward gap,
+	// but the final result (Sep 9 at 00:30) is valid.
+	santiagoLoc, santiagoErr := time.LoadLocation("America/Santiago")
+	if santiagoErr != nil {
+		t.Fatal(santiagoErr)
+	}
+	env.Local = santiagoLoc
+	t.Run("Santiago/2024-08-08+1month1day", func(t *testing.T) {
+		q, err := c.Parse("2024-08-08 00:30 + 1 month 1 day", ParseOptions{DecimalSeparator: "."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := c.Evaluate(context.Background(), q, env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.Format(r, FormatOptions{}).Raw; got != "2024-09-09T00:30:00-03:00" {
+			t.Fatalf("got %q, want %q", got, "2024-09-09T00:30:00-03:00")
+		}
+	})
 }
 
 // TestInstantYearOffsetsKeepClockTime checks that whole years on an instant are calendar years.
@@ -764,7 +805,7 @@ func TestInstantYearOffsetsKeepClockTime(t *testing.T) {
 		{"2026-10-25T01:30:00Z", "now + 0 years", "2026-10-25T02:30:00+01:00"},
 		// -0 years likewise.
 		{"2026-10-25T00:30:00Z", "now - 0 years", "2026-10-25T02:30:00+02:00"},
-		// +1 year from the CEST side keeps the clock time; result is in CET (Oct is CET).
+		// +1 year from the CEST side keeps the clock time.
 		{"2026-10-25T00:30:00Z", "now + 1 year", "2027-10-25T02:30:00+02:00"},
 		// +1 year from the CET side: same local clock, same result.
 		{"2026-10-25T01:30:00Z", "now + 1 year", "2027-10-25T02:30:00+02:00"},
@@ -810,7 +851,7 @@ func TestInstantYearOffsetsKeepClockTime(t *testing.T) {
 	})
 
 	// Santiago covers a DST transition that creates a gap on the target date: clocks in
-	// America/Santiago spring forward past midnight on 2026-09-06 (first Saturday of September).
+	// America/Santiago spring forward past midnight on 2026-09-06.
 	// 00:30 on that date does not exist, so localInstant must return an error.
 	var santiagoErr error
 	env.Local, santiagoErr = time.LoadLocation("America/Santiago")

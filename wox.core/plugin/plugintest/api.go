@@ -12,6 +12,16 @@ type StubAPI struct{}
 
 var _ plugin.API = StubAPI{}
 
+func (StubAPI) RegisterSettingPage(context.Context, plugin.RegisterSettingPageOption) plugin.RegisterSettingPageResult {
+	return plugin.RegisterSettingPageResult{}
+}
+func (StubAPI) UnregisterSettingPage(context.Context, plugin.UnregisterSettingPageOption) plugin.UnregisterSettingPageResult {
+	return plugin.UnregisterSettingPageResult{}
+}
+func (StubAPI) UpdateSettingPage(context.Context, plugin.UpdateSettingPageOption) plugin.UpdateSettingPageResult {
+	return plugin.UpdateSettingPageResult{}
+}
+
 // QueryAPI
 
 func (StubAPI) ShowApp(ctx context.Context) {}

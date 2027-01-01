@@ -63,7 +63,7 @@ func newFormFieldsState(definitions []formDefinition, initialValues map[string]s
 	values := make(map[string]string)
 	focused := -1
 	for index, definition := range definitions {
-		if definition.Value.Key != "" {
+		if definition.Value.Key != "" && definition.Type != "woxview" {
 			value, ok := initialValues[definition.Value.Key]
 			if !ok {
 				value = definition.Value.DefaultValue
@@ -231,7 +231,7 @@ func formDefinitionFocusable(definition formDefinition) bool {
 	if definition.readOnly {
 		return false
 	}
-	return formDefinitionTextEditable(definition) || definition.Type == "checkbox" || definition.Type == "select" || definition.Type == "selectAIModel" || definition.Type == "hotkey" || definition.Type == "app" || definition.Type == "table" || definition.Type == "ocrModel" || definition.Type == "fileIndexService"
+	return formDefinitionTextEditable(definition) || definition.Type == "checkbox" || definition.Type == "select" || definition.Type == "selectAIModel" || definition.Type == "hotkey" || definition.Type == "app" || definition.Type == "table" || definition.Type == "ocrModel" || definition.Type == "fileIndexService" || definition.Type == "woxview"
 }
 
 func formDefinitionTextEditable(definition formDefinition) bool {

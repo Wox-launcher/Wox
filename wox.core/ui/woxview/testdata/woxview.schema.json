@@ -5551,6 +5551,16 @@
     },
     "icon-buttonProps": {
       "additionalProperties": false,
+      "if": {
+        "properties": {
+          "confirmLabel": {
+            "minLength": 1
+          }
+        },
+        "required": [
+          "confirmLabel"
+        ]
+      },
       "properties": {
         "animation": {
           "anyOf": [
@@ -5561,6 +5571,9 @@
               "type": "null"
             }
           ]
+        },
+        "confirmLabel": {
+          "type": "string"
         },
         "contextMenu": {
           "items": {
@@ -5800,6 +5813,23 @@
       "required": [
         "icon"
       ],
+      "then": {
+        "properties": {
+          "label": {
+            "minLength": 1
+          },
+          "menuOnPress": {
+            "const": false
+          },
+          "onPress": {
+            "$ref": "#/$defs/Handler"
+          }
+        },
+        "required": [
+          "label",
+          "onPress"
+        ]
+      },
       "type": "object"
     },
     "imageProps": {

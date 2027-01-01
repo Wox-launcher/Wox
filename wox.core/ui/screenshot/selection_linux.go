@@ -72,6 +72,8 @@ func newLinuxScreenshotSelectionSession(options ScreenshotOptions, outputs []lin
 	}
 	options.AutoConfirm = true
 	options.HideAnnotationToolbar = true
+	// Only the selected output's editor owns the shared preload.
+	options.preloadedWallpaper = nil
 	options.AllowVideoRecording = false
 	options.ExtraActions = nil
 	for _, output := range outputs {

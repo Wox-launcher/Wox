@@ -266,6 +266,10 @@ type SettingAPI interface {
 	// OnSettingChanged registers a callback for plugin setting changes.
 	OnSettingChanged(ctx context.Context, callback func(ctx context.Context, key string, value string))
 
+	RegisterSettingPage(ctx context.Context, option RegisterSettingPageOption) RegisterSettingPageResult
+	UnregisterSettingPage(ctx context.Context, option UnregisterSettingPageOption) UnregisterSettingPageResult
+	UpdateSettingPage(ctx context.Context, option UpdateSettingPageOption) UpdateSettingPageResult
+
 	// OnGetDynamicSetting registers a callback that supplies a dynamic setting definition for a key.
 	OnGetDynamicSetting(ctx context.Context, callback func(ctx context.Context, key string) definition.PluginSettingDefinitionItem)
 }

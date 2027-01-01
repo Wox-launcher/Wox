@@ -146,7 +146,12 @@ var apiHandlers = map[string]apiHandler{
 	"AcquireKeepAlive": handleAcquireKeepAlive,
 	"ReleaseKeepAlive": handleReleaseKeepAlive,
 
-	"OnSettingChanged":    handleOnSettingChanged,
+	"OnSettingChanged": handleOnSettingChanged,
+
+	"RegisterSettingPage":   handleRegisterSettingPage,
+	"UnregisterSettingPage": handleUnregisterSettingPage,
+	"UpdateSettingPage":     handleUpdateSettingPage,
+
 	"OnGetDynamicSetting": handleOnGetDynamicSetting,
 	"OnDeepLink":          handleOnDeepLink,
 	"OnUnload":            handleOnUnload,

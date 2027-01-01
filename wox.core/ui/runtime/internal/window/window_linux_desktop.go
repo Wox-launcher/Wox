@@ -18,10 +18,12 @@ import (
 // linuxWindowPolicy describes desktop policy, not protocol availability. GTK still
 // verifies the actual display and layer-shell support before creating a surface.
 type linuxWindowPolicy struct {
-	name              string
-	layerShell        bool
-	desktopLayerShell bool
-	layerNamespace    string
+	name                string
+	layerShell          bool
+	desktopLayerShell   bool
+	layerNamespace      string
+	preserveMoveFocus   bool
+	fullscreenOnMonitor bool
 }
 
 // selectLinuxWindowPolicy keeps X11 independent of Wayland environment variables.
@@ -45,6 +47,16 @@ func selectLinuxWindowPolicy(wayland bool) linuxWindowPolicy {
 	default:
 		return linuxWindowPolicy{name: "wayland"}
 	}
+}
+
+// woxGoLinuxPreserveMoveFocus enables activation tracking for compositor moves.
+//
+//export woxGoLinuxPreserveMoveFocus
+func woxGoLinuxPreserveMoveFocus(wayland C.int32_t) C.int32_t {
+	if selectLinuxWindowPolicy(wayland != 0).preserveMoveFocus {
+		return 1
+	}
+	return 0
 }
 
 // woxGoLinuxWindowUsesLayerShell supplies the layer-shell policy used by GTK.

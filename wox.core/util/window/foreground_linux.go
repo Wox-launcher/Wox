@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/gnomeshell"
 )
 
 const linuxForegroundTimeout = 200 * time.Millisecond
@@ -15,6 +16,7 @@ const linuxForegroundCacheTTL = 200 * time.Millisecond
 type linuxForegroundProtocol string
 
 const (
+	linuxForegroundGnome       linuxForegroundProtocol = "gnome"
 	linuxForegroundUnsupported linuxForegroundProtocol = ""
 	linuxForegroundX11         linuxForegroundProtocol = "x11"
 	linuxForegroundHyprland    linuxForegroundProtocol = "hyprland"
@@ -62,8 +64,8 @@ var (
 
 // linuxForegroundBackend chooses who can answer "which application is focused".
 // Hyprland exposes it through hyprctl, Plasma through a one-shot KWin script,
-// and X11 through EWMH. GNOME Wayland does not give a normal client that window.
-func linuxForegroundBackend(wayland bool, hyprland bool, kde bool) linuxForegroundProtocol {
+// GNOME through the optional Shell extension, and X11 through EWMH.
+func linuxForegroundBackend(wayland, hyprland, kde, gnome bool) linuxForegroundProtocol {
 	if !wayland {
 		return linuxForegroundX11
 	}
@@ -72,6 +74,9 @@ func linuxForegroundBackend(wayland bool, hyprland bool, kde bool) linuxForegrou
 	}
 	if kde {
 		return linuxForegroundKDE
+	}
+	if gnome {
+		return linuxForegroundGnome
 	}
 	return linuxForegroundUnsupported
 }
@@ -112,6 +117,11 @@ func linuxWindowNameByPid(pid int) string {
 }
 
 func linuxActiveWindowPid() int {
+	// Hotkey exclusions must follow a focus change even inside the clipboard cache TTL.
+	if SupportsWaylandHotkeyExclusions() {
+		pid, _, _ := GetActiveWindowIdentity(context.Background())
+		return pid
+	}
 	app, err := currentLinuxForeground()
 	if err != nil || app.Pid <= 0 {
 		return -1
@@ -144,8 +154,14 @@ func currentLinuxForeground() (linuxForegroundApp, error) {
 	return app, err
 }
 
+func currentForegroundBackend() linuxForegroundProtocol {
+	return linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession(), util.IsGnomeDesktopSession() || gnomeshell.Present())
+}
+
 func queryLinuxForeground(ctx context.Context) (linuxForegroundApp, error) {
-	switch linuxForegroundBackend(util.IsLinuxWaylandSession(), util.IsHyprlandSession(), util.IsKDEDesktopSession()) {
+	switch currentForegroundBackend() {
+	case linuxForegroundGnome:
+		return queryGnomeForeground(ctx)
 	case linuxForegroundHyprland:
 		return queryHyprlandForeground(ctx)
 	case linuxForegroundKDE:

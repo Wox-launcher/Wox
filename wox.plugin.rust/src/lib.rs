@@ -1,9 +1,11 @@
 pub mod abi;
 pub mod api;
 pub mod callback;
+pub mod setting_page;
 pub mod types;
 
 pub use api::{Context, WoxApi};
+pub use setting_page::*;
 pub use types::*;
 
 pub type PluginResult<T> = Result<T, String>;

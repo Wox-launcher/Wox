@@ -1,5 +1,14 @@
 # Native window backend
 
+## Anchored popups
+
+A managed Wayland toplevel exposes its `PopupParentID` for non-grabbing overlays.
+Pass the trigger rectangle in logical content coordinates. GTK 3 needs a transient
+parent and `gdk_window_move_to_rect` before mapping to create an `xdg_popup`.
+Moving the window in desktop coordinates would discard the positioner. Dismiss
+the popup before hiding its parent and recreate it when the anchor changes.
+Layer-shell and X11 windows retain independent overlay placement.
+
 ## Composited backdrops
 
 The [layer recorder](layer_scene.go) preserves paint order for fills, inset
@@ -382,7 +391,8 @@ alongside the UI contracts.
 Run `go test ./ui/runtime/internal/window` from `wox.core` for desktop policy tests.
 Run `python3 testdata/test_linux_desktop.py` from this directory with GTK 3/X11
 development files, `xvfb-run` and `xauth` installed for native adapter regression
-tests. They exercise real EWMH messages, focus restoration after foreign windows
+tests. They replay GNOME move and activation events, then exercise real X11
+EWMH messages, focus restoration after foreign windows
 disappear, per-window state, remapping, native resize and object release at GTK
 scales 1 and 2. They do not emulate a full Wayland compositor or window manager.
 

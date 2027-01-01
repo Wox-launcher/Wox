@@ -41,8 +41,12 @@ after the helper exits. Text publication uses the same acknowledgment. The
 launcher owns pinned windows, clipboard history and the committed scene index.
 The helper prepares history thumbnails for built-in captures and edits.
 
-On macOS, interactive capture prepares the wallpaper preview during selection.
-Space toggles it, and the editable scene stores it when enabled.
+On macOS, Windows and Linux, the interactive capture helper starts decoding the
+wallpaper before desktop capture. The editor prepares a hidden preview once the
+selection settles and reuses the decoded wallpaper across selection changes.
+Space toggles the preview, including while it is still loading. An unused
+preview stays out of editable history. History edits, automatic confirmation
+and captures with hidden annotation tools skip this preload.
 
 ## Coordinate contract
 

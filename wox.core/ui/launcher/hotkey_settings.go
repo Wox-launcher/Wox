@@ -82,7 +82,7 @@ func newHotkeySettingsForm(data settingsData) formFieldsState {
 			formDefinition{Type: "hotkey", Value: formDefinitionValue{Key: "SelectionHotkey", Label: "i18n:ui_selection_hotkey", Tooltip: tip}},
 		)
 	}
-	if !data.IsLinuxWaylandSession {
+	if !data.IsLinuxWaylandSession || data.WaylandHotkeyExclusions {
 		definitions = append(definitions, formDefinition{Type: "table", Value: formDefinitionValue{
 			Key: "IgnoredHotkeyApps", Title: "i18n:ui_hotkey_ignore_apps", Tooltip: "i18n:ui_hotkey_ignore_apps_tips", MaxHeight: 220, InlineTable: true,
 			Columns: []formTableColumn{{Key: "App", Label: "i18n:ui_hotkey_ignore_apps_app", Tooltip: "i18n:ui_hotkey_ignore_apps_tips", Width: 420, Type: "app", Validators: []formValidator{{Type: "not_empty"}}}},

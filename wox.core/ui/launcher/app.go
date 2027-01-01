@@ -17,6 +17,7 @@ import (
 	"wox/network"
 	"wox/plugin"
 	"wox/setting"
+	"wox/setting/definition"
 	"wox/ui/contract"
 	"wox/ui/desktopwidget"
 	"wox/ui/idle"
@@ -320,16 +321,18 @@ type formDefinition struct {
 }
 
 type formDefinitionValue struct {
-	Extensions          []string `json:"Extensions"`
-	HotkeyScope         string   `json:"Scope"`
-	AllowedHotkeyKinds  []string `json:"AllowedHotkeyKinds"`
-	HotkeyIdentityField string   `json:"HotkeyIdentityField"`
-	Key                 string   `json:"Key"`
-	Label               string   `json:"Label"`
-	Title               string   `json:"Title"`
-	Suffix              string   `json:"Suffix"`
-	DefaultValue        string   `json:"DefaultValue"`
-	Tooltip             string   `json:"Tooltip"`
+	Size                definition.WoxViewSettingSize `json:"Size"`
+	ActionLabel         string                        `json:"ActionLabel"`
+	Extensions          []string                      `json:"Extensions"`
+	HotkeyScope         string                        `json:"Scope"`
+	AllowedHotkeyKinds  []string                      `json:"AllowedHotkeyKinds"`
+	HotkeyIdentityField string                        `json:"HotkeyIdentityField"`
+	Key                 string                        `json:"Key"`
+	Label               string                        `json:"Label"`
+	Title               string                        `json:"Title"`
+	Suffix              string                        `json:"Suffix"`
+	DefaultValue        string                        `json:"DefaultValue"`
+	Tooltip             string                        `json:"Tooltip"`
 	// Filterable shows a search field in a select dropdown.
 	Filterable bool `json:"Filterable,omitempty"`
 	// ColumnType keeps the original table column type after the row editor maps it to a textbox.
@@ -1047,6 +1050,9 @@ func (a *App) showWindow(params showAppParams) error {
 			}
 		}
 		a.prepareEmbeddedHolidayDecorationBeforeShow()
+		if !wasVisible {
+			a.prepareLauncherPlacement()
+		}
 		epoch, err := launcher.Show()
 		if err != nil {
 			showErr = err
@@ -1269,6 +1275,9 @@ func (a *App) captureLauncherOriginLocked() (setting.SavedWindowPosition, bool) 
 	if err != nil {
 		return setting.SavedWindowPosition{}, false
 	}
+	if x, y, ok := a.launcherDesktopOrigin(); ok {
+		bounds.X, bounds.Y = float32(x), float32(y)
+	}
 	position := setting.SavedWindowPosition{X: roundLogicalCoordinate(bounds.X), Y: roundLogicalCoordinate(bounds.Y), Width: roundLogicalCoordinate(bounds.Width), Height: roundLogicalCoordinate(bounds.Height), Valid: true}
 	if displays, err := screen.ListDisplays(); err == nil {
 		if display, err := a.window.BoundsDisplay(bounds, true, displays); err == nil && display.ID != "" {
@@ -1330,6 +1339,11 @@ func (a *App) onFocus(event woxui.FocusEvent) {
 	// Result file drag visibility is owned by PreventHideAfterDrag, not hide-on-blur.
 	if a.resultDrag.resultFileDragActive {
 		return
+	}
+	// A Wayland popup must go away before its parent unmaps, including
+	// transient launchers that hide here without going through hideWindow.
+	if a.window.PopupParentID() != "" {
+		a.dismissLauncherHoverTooltipsOnUI()
 	}
 	hideOnBlur := a.show.HideOnBlur
 	launcher := a.launcher

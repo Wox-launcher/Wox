@@ -5,37 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
 	"wox/util"
 )
 
-// The process logger keeps its files open. Bind it outside the test temp directory
-// before Init, or t.TempDir cannot remove the Wox data directory on Windows.
-var screenshotMigrationLoggerOnce sync.Once
-
-func ensureScreenshotMigrationLogger() {
-	screenshotMigrationLoggerOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "wox-screenshot-migration-log")
-		if err != nil {
-			panic(err)
-		}
-		os.Setenv(util.TestWoxDataDirEnv, dir)
-		os.Setenv(util.TestUserDataDirEnv, filepath.Join(dir, "user"))
-		if err := util.GetLocation().Init(); err != nil {
-			panic(err)
-		}
-		util.GetLogger()
-		os.Unsetenv(util.TestWoxDataDirEnv)
-		os.Unsetenv(util.TestUserDataDirEnv)
-	})
-}
-
 func initScreenshotMigrationLocation(t *testing.T) (legacy string, dest string) {
 	t.Helper()
-	ensureScreenshotMigrationLogger()
 	root := t.TempDir()
 	t.Setenv(util.TestWoxDataDirEnv, filepath.Join(root, "wox"))
 	t.Setenv(util.TestUserDataDirEnv, filepath.Join(root, "user"))

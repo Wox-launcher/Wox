@@ -33,6 +33,14 @@ type screenshotWallpaperLoad struct {
 	err    error
 }
 
+// Only an interactive capture helper can reuse decoded wallpaper across selections.
+func preloadCaptureWallpaper(options ScreenshotOptions, load func(context.Context) (image.Image, error)) *screenshotWallpaperLoad {
+	if !options.inHelper || options.AutoConfirm || options.HideAnnotationToolbar {
+		return nil
+	}
+	return preloadScreenshotWallpaper(load)
+}
+
 // preloadScreenshotWallpaper starts disk decoding without delaying the screenshot overlay.
 func preloadScreenshotWallpaper(load func(context.Context) (image.Image, error)) *screenshotWallpaperLoad {
 	ctx, cancel := context.WithCancel(context.Background())

@@ -237,3 +237,40 @@ test("WoxView works through host window RPC", async () => {
   api.releaseWindows()
   rpc.pluginInstances.delete("view-owner")
 })
+
+test("settings host releases a late open and routes updates only to a mounted page", async () => {
+  const api = new PluginAPI({}, "catalog-owner", "Catalog")
+  rpc.pluginInstances.set("catalog-owner", { API: api })
+  const calls = []
+  api.invokeMethod = async (_, method, args) => {
+    calls.push([method, JSON.parse(args.option)])
+    return { Success: true }
+  }
+  const message = (Method, page) => rpc.handleRequestFromWox(context(), {
+    PluginId: "catalog-owner", Method, Params: { Page: JSON.stringify({ Key: "catalog", DocumentID: "v1", ...page }) }
+  }, {})
+  let cleanup = 0, resolve
+  const pending = new Promise(done => { resolve = done })
+  const Page = {
+    onMount: () => () => cleanup++,
+    render: session => ({ type: "button", props: { label: "Apply", onPress: () => session.invalidate() } }),
+    onError: assert.fail
+  }
+  await api.RegisterSettingPage(context(), { Key: "catalog", OnOpen: (_, { DocumentID }) => DocumentID === "v1" ? pending : { Page } })
+  const late = message("openSettingPage")
+  await message("releaseSettingPage")
+  resolve({ Page })
+  await late
+  const visit = { DocumentID: "v2", Sequence: 1 }
+  const result = await message("openSettingPage", visit)
+  await message("settingPageReady", visit)
+  const click = { ...visit, Handler: JSON.parse(result.Data).root.props.onPress.$handler, Args: [] }
+  await message("settingPageEvent", click)
+  await message("releaseSettingPage", visit)
+  await message("settingPageEvent", click)
+  assert.equal(cleanup, 1)
+  assert.deepEqual(calls.map(([method, option]) => [method, option.DocumentID, option.Sequence]), [
+    ["RegisterSettingPage", undefined, undefined], ["UpdateSettingPage", "v2", 2]
+  ])
+  rpc.pluginInstances.delete("catalog-owner")
+})

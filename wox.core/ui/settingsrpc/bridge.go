@@ -11,6 +11,7 @@ import (
 	"wox/common"
 	"wox/i18n"
 	"wox/internal/rpc"
+	"wox/plugin"
 	"wox/ui/contract"
 	"wox/util"
 )
@@ -62,7 +63,9 @@ func NewClient(p *rpc.Peer) *Client {
 		}
 		args, err := decodeArgs(fn.Type(), event.Args)
 		if err == nil {
-			fn.Call(args)
+			if results := fn.Call(args); len(results) == 1 {
+				return results[0].Bool(), nil
+			}
 		}
 		return nil, err
 	})
@@ -81,6 +84,21 @@ func (c *Client) WatchDataBackup(ctx context.Context, session string, onChange f
 	if err := c.peer.Call(ctx, "WatchDataBackup", []any{session, id}, nil); err != nil {
 		c.callbacks.Delete(id)
 		c.report("WatchDataBackup", err)
+	}
+	return func() { c.callbacks.Delete(id); _ = c.peer.Notify(context.Background(), "unwatch", id) }
+}
+
+// WatchPluginSettingPage keeps the callback alive and acknowledges each installed document.
+func (c *Client) WatchPluginSettingPage(ctx context.Context, session, pluginID, key string, publish func(plugin.SettingPageFrame) bool) func() {
+	id := c.next.Add(1)
+	c.callbacks.Store(id, reflect.ValueOf(publish))
+	// Wait for registration before sending unwatch, even when navigation has already cancelled the visit.
+	registration, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	if err := c.peer.Call(registration, "WatchPluginSettingPage", []any{session, pluginID, key, id}, nil); err != nil {
+		c.callbacks.Delete(id)
+		c.report("WatchPluginSettingPage", err)
+		publish(plugin.SettingPageFrame{Failed: true})
 	}
 	return func() { c.callbacks.Delete(id); _ = c.peer.Notify(context.Background(), "unwatch", id) }
 }
@@ -223,6 +241,10 @@ func reverseCallback(p *rpc.Peer, t reflect.Type, id uint64) reflect.Value {
 		return reflect.Zero(t)
 	}
 	return reflect.MakeFunc(t, func(args []reflect.Value) []reflect.Value {
+		var result []reflect.Value
+		if t.NumOut() == 1 {
+			result = []reflect.Value{reflect.ValueOf(false)}
+		}
 		event := callback{ID: id}
 		for _, v := range args {
 			arg := v.Interface()
@@ -231,12 +253,19 @@ func reverseCallback(p *rpc.Peer, t reflect.Type, id uint64) reflect.Value {
 			}
 			data, err := json.Marshal(arg)
 			if err != nil {
-				return nil
+				return result
 			}
 			event.Args = append(event.Args, data)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		if len(result) == 1 {
+			var accepted bool
+			if p.Call(ctx, "progress", event, &accepted) == nil {
+				result[0] = reflect.ValueOf(accepted)
+			}
+			return result
+		}
 		_ = p.Call(ctx, "progress", event, nil)
 		return nil
 	})

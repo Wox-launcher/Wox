@@ -9,9 +9,7 @@ import (
 	"wox/setting"
 	"wox/util"
 
-	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 )
 
 func TestQuickJumpSplitPathsMovesCurrentPlatformAndKeepsOtherOS(t *testing.T) {
@@ -137,16 +135,7 @@ func TestQuickJumpSplitPathsNoopsWhenMissing(t *testing.T) {
 
 func openQuickJumpMigrationDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{
-		Logger: logger.Default.LogMode(logger.Silent),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.AutoMigrate(&database.PluginSetting{}, &database.Oplog{}); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return openMigrationTestDB(t, &database.PluginSetting{}, &database.Oplog{})
 }
 
 func mustLoadQuickJumpSetting(t *testing.T, db *gorm.DB, key string) *database.PluginSetting {

@@ -74,6 +74,8 @@ Scaffold a plugin:
 - Add `Preview` only for large bodies: prefer `markdown` (or `text`/`image`), and use `webview` HTML only as a last resort. HTML previews must call `GetThemeColors` / `get_theme_colors` (Wox >= 2.4.5) and include theme colors in `cacheKey`. For live DOM updates, prefer script-mode updates ([html_preview_updates.md](references/html_preview_updates.md)).
 
 ### Settings vs cache
+
+- **WoxView settings dialogs require Wox >= 2.5.5.** Set `MinWoxVersion` to at least `"2.5.5"` when declaring `Type: "woxview"`. Register the matching page in init with `RegisterSettingPage` or its SDK equivalent. Wox opens it in a modal dialog. Optional `Value.Size` accepts `small`, `medium` (default) or `large`. Keep persisted data in separate keys. See [settings patterns](references/settings_patterns.md).
 - User preferences, API keys, and favorites go through `GetSetting` / `SaveSetting` / `SetSetting` / `OnSettingChanged` (cloud-synced by default; set `IsPlatformSpecific: true` for local paths, executables, hotkeys, or OS-specific values; use `DisabledInPlatforms` only to disable UI on specific OSes).
 - Rebuildable data (fetched JSON, indexes, downloads, thumbnails) goes under `GetCacheFolder(ctx)` (`~/.wox/cache/plugins/<plugin-id>/`), never in the settings API (`IsLocal: true` is only for small machine-local preferences). For WASM, `db_*`, `read_cache`/`write_cache`, and `start_download` files live in this local cache directory.
 - Declare required settings in metadata `QueryRequirements` instead of returning ad hoc setup rows from `query()`.

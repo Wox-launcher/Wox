@@ -184,19 +184,19 @@ func (p *parser) add() (*node, error) {
 }
 
 func (p *parser) mul() (*node, error) {
-	n, err := p.pow()
+	n, err := p.unary()
 	if err != nil {
 		return nil, err
 	}
 
 	for {
 		if p.consume("*") {
-			n, err = p.insert(n, p.pow, mulNode)
+			n, err = p.insert(n, p.unary, mulNode)
 			if err != nil {
 				return nil, err
 			}
 		} else if p.consume("/") {
-			n, err = p.insert(n, p.pow, divNode)
+			n, err = p.insert(n, p.unary, divNode)
 			if err != nil {
 				return nil, err
 			}
@@ -207,14 +207,14 @@ func (p *parser) mul() (*node, error) {
 }
 
 func (p *parser) pow() (*node, error) {
-	n, err := p.unary()
+	n, err := p.primary()
 	if err != nil {
 		return nil, err
 	}
 
 	// Right associative: 2^3^2 = 2^(3^2) = 2^9 = 512
 	if p.consume("^") {
-		right, err := p.pow()
+		right, err := p.unary()
 		if err != nil {
 			return nil, err
 		}
@@ -225,11 +225,11 @@ func (p *parser) pow() (*node, error) {
 
 func (p *parser) unary() (*node, error) {
 	if p.consume("+") {
-		return p.primary()
+		return p.pow()
 	} else if p.consume("-") {
-		return p.insert(&node{kind: numNode, val: decimal.Zero}, p.primary, subNode)
+		return p.insert(&node{kind: numNode, val: decimal.Zero}, p.pow, subNode)
 	}
-	return p.primary()
+	return p.pow()
 }
 
 func (p *parser) primary() (*node, error) {

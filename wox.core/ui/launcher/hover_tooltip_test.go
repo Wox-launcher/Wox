@@ -14,9 +14,11 @@ type reentrantTooltipServices struct {
 	contract.Services
 	app        *App
 	hideCalled chan struct{}
+	shown      contract.TooltipOptions
 }
 
 func (s *reentrantTooltipServices) ShowTooltip(_ context.Context, _ string, options contract.TooltipOptions) error {
+	s.shown = options
 	s.app.tooltips.nativeHoverTooltipNeedsReplace(options.Name, options.Text, woxui.Rect{Width: 1, Height: 1})
 	return nil
 }
@@ -185,12 +187,15 @@ func TestNativeHoverTooltipServiceCallsAllowReentrantStateAccess(t *testing.T) {
 	go func() {
 		app.tooltips.showNativeHoverTooltipAtBounds(
 			&revision, revisionID, "tooltip", "Help", nil, woxui.Rect{Width: 20, Height: 20}, "top",
-			woxui.Rect{X: 100, Y: 100, Width: 400, Height: 300}, false,
+			woxui.Rect{}, "test-owner", false,
 		)
 		close(showDone)
 	}()
 	select {
 	case <-showDone:
+		if services.shown.PopupParentID != "test-owner" {
+			t.Fatal("missing popup parent")
+		}
 	case <-time.After(time.Second):
 		t.Fatal("show tooltip deadlocked during reentrant state access")
 	}

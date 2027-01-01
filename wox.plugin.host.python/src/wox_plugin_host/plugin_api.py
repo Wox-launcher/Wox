@@ -1,3 +1,11 @@
+from wox_plugin.woxview import (
+    RegisterSettingPageOption,
+    RegisterSettingPageResult,
+    UnregisterSettingPageOption,
+    UnregisterSettingPageResult,
+    OpenSettingPageOption,
+    SettingPage,
+)
 from wox_plugin.models.hotkey import HotkeyEvent, OnHotkeyOption, OnHotkeyResult
 import inspect
 from .plugin_window import WindowProxy
@@ -141,6 +149,8 @@ class PluginAPI(PublicAPI):
         self.plugin_id = plugin_id
         self.plugin_name = plugin_name
         self.setting_change_callbacks: Dict[str, Callable[[Context, str, str], Awaitable[None] | None]] = {}
+        self.page_factories: dict[str, RegisterSettingPageOption] = {}
+        self.pages: dict[str, SettingPage | None] = {}
         self.get_dynamic_setting_callbacks: Dict[
             str, Callable[[Context, str], PluginSettingDefinitionItem | Awaitable[PluginSettingDefinitionItem]]
         ] = {}
@@ -559,6 +569,73 @@ class PluginAPI(PublicAPI):
         callback_id = str(uuid.uuid4())
         self.setting_change_callbacks[callback_id] = callback
         await self.invoke_method(ctx, "OnPluginSettingChanged", {"callbackId": callback_id})
+
+    async def register_setting_page(self, ctx: Context, option: RegisterSettingPageOption) -> RegisterSettingPageResult:
+        """Register the factory before Core can request the first document."""
+        if option.key in self.page_factories:
+            return RegisterSettingPageResult(False, "Duplicate setting page")
+        self.page_factories[option.key] = option
+        try:
+            result = await self.invoke_method(ctx, "RegisterSettingPage", {"option": {"Key": option.key}})
+            if not result["Success"]:
+                self.page_factories.pop(option.key, None)
+            return RegisterSettingPageResult(result["Success"], result.get("ErrMsg", ""))
+        except BaseException:
+            self.page_factories.pop(option.key, None)
+            raise
+
+    async def unregister_setting_page(self, ctx: Context, option: UnregisterSettingPageOption) -> UnregisterSettingPageResult:
+        result = await self.invoke_method(ctx, "UnregisterSettingPage", {"option": {"Key": option.key}})
+        if result["Success"]:
+            self.page_factories.pop(option.key, None)
+        return UnregisterSettingPageResult(result["Success"], result.get("ErrMsg", ""))
+
+    async def setting_page_message(self, ctx: Context, method: str, event: dict[str, Any]) -> str:
+        """Late opens release their own callbacks without reattaching to Settings."""
+        doc = event["DocumentID"]
+        if method == "openSettingPage":
+            factory = self.page_factories[event["Key"]]
+            self.pages[doc] = None
+            try:
+                pending = factory.on_open(ctx, OpenSettingPageOption(factory.key, doc))
+                opened = await pending if inspect.isawaitable(pending) else pending
+                if doc not in self.pages:
+                    opened.page.dispose()
+                    return ""
+                self.pages[doc] = opened.page
+                return json.dumps({"Data": opened.page.session.data})
+            except BaseException:
+                self.pages.pop(doc, None)
+                raise
+        page = self.pages.get(doc)
+        if method == "releaseSettingPage":
+            self.pages.pop(doc, None)
+            if page:
+                page.dispose()
+        elif page and method == "settingPageReady":
+            sequence = 1
+
+            async def publish(data: str) -> bool:
+                nonlocal sequence
+                sequence += 1
+                result = await self.invoke_method(
+                    ctx, "UpdateSettingPage", {"option": {"Data": data, "DocumentID": doc, "Sequence": sequence}}
+                )
+                return bool(result["Success"])
+
+            page.session.connect(publish)
+            if page.on_mount:
+                page.cleanup = page.on_mount(page.session)
+        elif page:
+            await page.session.dispatch(event)
+        return ""
+
+    def release_setting_pages(self) -> None:
+        for page in self.pages.values():
+            if page:
+                page.dispose()
+        self.pages.clear()
+        self.page_factories.clear()
 
     async def on_get_dynamic_setting(
         self,

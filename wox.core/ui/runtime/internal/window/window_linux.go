@@ -251,6 +251,11 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	window.handle = cgo.NewHandle(window)
 	title := C.CString(options.Title)
 	defer C.free(unsafe.Pointer(title))
+	var appID *C.char
+	if options.WaylandAppID != "" {
+		appID = C.CString(options.WaylandAppID)
+		defer C.free(unsafe.Pointer(appID))
+	}
 	hideOnBlur := C.int32_t(0)
 	if options.HideOnBlur {
 		hideOnBlur = 1
@@ -267,8 +272,14 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 	if options.Transparent {
 		transparent = 1
 	}
+	popup, err := linuxPopupPlacement(options)
+	if err != nil {
+		window.handle.Delete()
+		return nil, err
+	}
 	window.native = C.wox_linux_window_create(
 		title,
+		appID,
 		C.float(options.Size.Width),
 		C.float(options.Size.Height),
 		hideOnBlur,
@@ -277,6 +288,7 @@ func openPlatformWindow(options WindowOptions) (*platformWindow, error) {
 		resizable,
 		transparent,
 		C.float(options.AspectRatio),
+		popup,
 		C.uintptr_t(window.handle),
 	)
 	if window.native == nil {
@@ -332,12 +344,34 @@ func (w *platformWindow) softwareRendering() bool {
 	return SoftwareRenderingEnabled()
 }
 
+// SetFullscreenBounds covers one logical output, including its panel. Desktops
+// with explicit surface placement already handle this through SetBounds.
+func (w *Window) SetFullscreenBounds(bounds Rect) error {
+	if w == nil || w.native == nil {
+		return errors.New("window is not initialized")
+	}
+	if bounds.Width <= 0 || bounds.Height <= 0 {
+		return errors.New("window bounds must have a positive size")
+	}
+	// GTK verifies the actual display before applying the Wayland policy.
+	return w.native.setLinuxBounds(bounds, selectLinuxWindowPolicy(util.IsLinuxWaylandSession()).fullscreenOnMonitor)
+}
+
 func (w *platformWindow) setBounds(bounds Rect) error {
+	return w.setLinuxBounds(bounds, false)
+}
+
+// An ordinary bounds request also releases a previous fullscreen request.
+func (w *platformWindow) setLinuxBounds(bounds Rect, fullscreen bool) error {
 	native, err := w.openNative()
 	if err != nil {
 		return err
 	}
-	if C.wox_linux_window_set_bounds(native, C.float(bounds.X), C.float(bounds.Y), C.float(bounds.Width), C.float(bounds.Height)) != 0 {
+	var requestFullscreen C.int32_t
+	if fullscreen {
+		requestFullscreen = 1
+	}
+	if C.wox_linux_window_set_bounds(native, C.float(bounds.X), C.float(bounds.Y), C.float(bounds.Width), C.float(bounds.Height), requestFullscreen) != 0 {
 		return errors.New("woxui: failed to set Linux window bounds")
 	}
 	return nil
@@ -378,6 +412,19 @@ func (w *platformWindow) setMinSize(size Size) error {
 		return errors.New("woxui: failed to set Linux minimum window size")
 	}
 	return nil
+}
+
+// ContentTopInset returns the logical distance from the native frame to the
+// content reported by Bounds. A separate accessory surface adds no inset.
+func (w *Window) ContentTopInset() int {
+	if w == nil || w.native == nil {
+		return 0
+	}
+	native, err := w.native.openNative()
+	if err != nil {
+		return 0
+	}
+	return int(C.wox_linux_window_content_top_inset(native))
 }
 
 func (w *platformWindow) bounds() (Rect, error) {

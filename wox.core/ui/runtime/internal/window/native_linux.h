@@ -8,6 +8,15 @@
 #include "moving_sprites.h"
 
 typedef struct WoxLinuxWindow WoxLinuxWindow;
+
+typedef enum { WOX_POPUP_TOP, WOX_POPUP_BOTTOM, WOX_POPUP_LEFT, WOX_POPUP_RIGHT } WoxPopupSide;
+typedef struct {
+  WoxLinuxWindow *parent;
+  float x, y, width, height, gap;
+  WoxPopupSide side;
+} WoxLinuxPopup;
+int32_t wox_linux_can_parent_popup(WoxLinuxWindow *window);
+
 int32_t wox_linux_webview_evaluate(WoxLinuxWindow *target, const char *script, uint64_t callback);
 uintptr_t wox_linux_window_display(WoxLinuxWindow *window);
 uintptr_t wox_linux_window_handle(WoxLinuxWindow *window);
@@ -30,12 +39,13 @@ int32_t wox_linux_post(uintptr_t context);
 // wox_linux_set_app_identity records the desktop id, X11 class, and icon path before gtk_init.
 void wox_linux_set_app_identity(const char *app_id, const char *wm_class, const char *icon_path);
 void wox_linux_set_render_trace(int32_t enabled);
-WoxLinuxWindow *wox_linux_window_create(const char *title, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, uintptr_t context);
+WoxLinuxWindow *wox_linux_window_create(const char *title, const char *app_id, float width, float height, int32_t hide_on_blur, int32_t window_role, int32_t nonactivating, int32_t resizable, int32_t transparent, float aspect_ratio, WoxLinuxPopup popup, uintptr_t context);
 uint64_t wox_linux_window_show(WoxLinuxWindow *window);
 int32_t wox_linux_window_hide(WoxLinuxWindow *window);
-int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height);
+int32_t wox_linux_window_set_bounds(WoxLinuxWindow *window, float x, float y, float width, float height, int32_t fullscreen);
 int32_t wox_linux_window_set_top_accessory(WoxLinuxWindow *child, WoxLinuxWindow *owner, float height);
 int32_t wox_linux_window_get_bounds(WoxLinuxWindow *window, float *x, float *y, float *width, float *height);
+int32_t wox_linux_window_content_top_inset(WoxLinuxWindow *window);
 int32_t wox_linux_window_capture_png(WoxLinuxWindow *window, const char *path);
 int32_t wox_linux_capture_desktop_png(const char *path, float *x, float *y, float *width, float *height);
 int32_t wox_linux_window_center(WoxLinuxWindow *window, float width, float height);

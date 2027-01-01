@@ -346,6 +346,9 @@ func (a *App) onSettingsWindowKey(event woxui.KeyEvent) bool {
 }
 
 func (a *App) onSettingsWindowTextInput(event woxui.TextInputEvent) {
+	if a.pluginSettings.page != nil {
+		return
+	}
 	if editor := a.formTables.settingsEditor; editor != nil && editor.inlineSettingsPage() && a.settingsSearch.onSettingsSearchTextInput(event) {
 		return
 	}

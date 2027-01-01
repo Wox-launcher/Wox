@@ -184,6 +184,11 @@ func TestHUDSurfaceIsOpaqueOnLinuxWithTranslucentTheme(t *testing.T) {
 }
 
 func TestTooltipOverlayStaysNonactivating(t *testing.T) {
+	popup := &woxui.PopupPlacement{Parent: &woxui.Window{}, Side: woxui.PopupTop}
+	anchored := overlayNativeWindowOptions(WindowOptions{Popup: popup}, woxui.Size{Width: 200, Height: 38})
+	if anchored.Popup != popup || !anchored.Nonactivating {
+		t.Fatal("anchored hint must retain its nonactivating popup placement")
+	}
 	options := overlayNativeWindowOptions(WindowOptions{Topmost: true}, woxui.Size{Width: 280, Height: 48})
 	if options.Role != woxui.WindowRoleUtility {
 		t.Fatalf("tooltip role = %d, want utility", options.Role)

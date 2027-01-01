@@ -110,6 +110,11 @@ func (m *WindowManager) Open(id WindowID, options WindowOptions) (*ManagedWindow
 		m.mu.Unlock()
 		return nil, false, err
 	}
+	// Cache the native role while still on the UI thread. Hover workers must
+	// not query GTK objects while the owner is being torn down.
+	if backend, ok := any(window.native).(interface{ canParentPopup() bool }); ok && backend.canParentPopup() {
+		window.popupParentID = id
+	}
 	managed.window = window
 	m.windows[id] = managed
 	m.mu.Unlock()

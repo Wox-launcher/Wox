@@ -77,6 +77,8 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		}
 	} else if snapshot.tableEditor != nil {
 		overlay = a.formTables.buildFormTableOverlay(snapshot.tableEditor, snapshot.palette, width, height, frame.Scale)
+	} else if a.pluginSettings.page != nil {
+		overlay = a.pluginSettings.buildSettingDialog(snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.plugins.ModelManager != nil {
 		overlay = a.pluginSettings.buildModelManagerOverlay(snapshot.plugins.ModelManager, snapshot.palette, width, height, frame.Scale)
 	} else if snapshot.general.DeveloperTokenRotationPending {
@@ -110,7 +112,7 @@ func (a *App) buildSettings(frame woxui.FrameInfo) woxwidget.Widget {
 		}}
 		overlayLeft, overlayTop = 0, 0
 	}
-	if snapshot.tooltip != nil {
+	if snapshot.tooltip != nil && a.pluginSettings.page == nil {
 		tooltip, left, top := launcherview.SettingsInlineTooltipOverlay(launcherview.SettingsInlineTooltipProps{
 			Width: width, Height: height, Anchor: snapshot.tooltip.Anchor, Message: snapshot.tooltip.Text, Side: snapshot.tooltip.Side, Theme: snapshot.palette,
 			Window: a.settingsWindow.settingsNativeWindow(),
@@ -417,7 +419,7 @@ func (a *App) buildSettingsPage(snapshot settingsSnapshot, items []settingItem, 
 			if definition.Value.Key == "ActionPanelHotkey" {
 				children = append(children, a.buildSettingsSectionHeader(a.language.translate("i18n:ui_in_app_hotkeys"), contentWidth, snapshot.palette))
 			}
-			// On Wayland the app-exclusion table is absent; keep the switch before
+			// Wayland may omit the app-exclusion table. Keep the switch before
 			// query hotkeys, immediately after the available hotkey recorders.
 			if definition.Type == "table" && fullscreenHotkeyRow != nil {
 				children = append(children, fullscreenHotkeyRow)

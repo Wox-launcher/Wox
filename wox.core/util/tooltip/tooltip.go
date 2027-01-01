@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"wox/setting"
+	woxui "wox/ui/runtime"
 	woxwidget "wox/ui/widget"
 	"wox/util/mouse"
 	"wox/util/overlay"
@@ -47,6 +48,7 @@ const (
 
 // Options describes a lightweight native tooltip request.
 type Options struct {
+	PopupParentID string
 	Name          string
 	Text          string
 	Side          string
@@ -78,14 +80,29 @@ func Show(ctx context.Context, opts Options) {
 	if opts.Name == "" {
 		opts.Name = tooltipOverlayPrefix + "default"
 	}
-	width, estimatedHeight := estimateBounds(opts.Text, opts.HotkeyLabels)
-	placement := computePlacement(opts, width, estimatedHeight)
+	var width float64
+	var placement tooltipPlacement
+	var popup *woxui.PopupPlacement
+	if opts.PopupParentID != "" {
+		parent, ok := overlay.WindowManager().Get(woxui.WindowID(opts.PopupParentID))
+		if !ok || parent.Window().PopupParentID() == "" {
+			return
+		}
+		// GTK 3 fixes the positioner at map time. A new trigger needs a fresh surface.
+		Close(opts.Name)
+		popup = popupPlacement(parent.Window(), opts)
+	} else {
+		var estimatedHeight float64
+		width, estimatedHeight = estimateBounds(opts.Text, opts.HotkeyLabels)
+		placement = computePlacement(opts, width, estimatedHeight)
+	}
 
-	textoverlay.Show(textoverlay.Options{
+	shown := textoverlay.ShowWithResult(textoverlay.Options{
 		Window: overlay.WindowOptions{
 			ID:               opts.Name,
+			Popup:            popup,
 			Topmost:          true,
-			AbsolutePosition: true,
+			AbsolutePosition: popup == nil,
 			Anchor:           placement.overlayAnchor,
 			OffsetX:          placement.offsetX,
 			OffsetY:          placement.offsetY,
@@ -101,9 +118,27 @@ func Show(ctx context.Context, opts Options) {
 			Left: 11, Top: 8, Right: 11, Bottom: 8,
 		},
 	})
-	startVisibilityTracking(opts.withBounds(placement.trackingX, placement.trackingY, width, placement.trackingHeight))
+	if shown && popup == nil {
+		startVisibilityTracking(opts.withBounds(placement.trackingX, placement.trackingY, width, placement.trackingHeight))
+	}
 
 	_ = ctx
+}
+
+// popupPlacement keeps the original trigger in parent-local logical units.
+// The compositor handles edge constraints on the actual output.
+func popupPlacement(parent *woxui.Window, opts Options) *woxui.PopupPlacement {
+	side, ok := normalizeSide(opts.Side)
+	if !ok {
+		side = tooltipSideBottom
+	}
+	return &woxui.PopupPlacement{
+		Parent: parent, Side: woxui.PopupSide(side), Gap: tooltipGapDip,
+		Anchor: woxui.Rect{
+			X: float32(opts.AnchorX - opts.OwnerX), Y: float32(opts.AnchorY - opts.OwnerY),
+			Width: float32(opts.AnchorWidth), Height: float32(opts.AnchorHeight),
+		},
+	}
 }
 
 // Close hides a previously shown native tooltip window.

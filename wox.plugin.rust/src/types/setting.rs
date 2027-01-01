@@ -143,6 +143,8 @@ pub enum PluginSettingDefinitionType {
     Table,
     #[serde(rename = "hotkey")]
     Hotkey,
+    #[serde(rename = "woxview")]
+    WoxView,
     #[serde(rename = "dynamic")]
     Dynamic,
 }
@@ -162,6 +164,7 @@ impl PluginSettingDefinitionType {
             Self::NewLine => "newline",
             Self::Table => "table",
             Self::Hotkey => "hotkey",
+            Self::WoxView => "woxview",
             Self::Dynamic => "dynamic",
         }
     }
@@ -309,6 +312,29 @@ pub struct PluginSettingValueHotkey {
     pub tooltip: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub validators: Vec<Value>,
+}
+
+/// Preferred modal width, constrained by the available settings window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WoxViewSettingSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+/// Manifest-only settings dialog entry for Wox 2.5.5 and later.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+pub struct PluginSettingValueWoxView {
+    pub key: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tooltip: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub action_label: String,
+    pub size: WoxViewSettingSize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -619,6 +619,10 @@ func schemaFor(t reflect.Type) schemaObject {
 		if t == reflect.TypeFor[IconButtonProps]() {
 			result["required"] = []string{"icon"}
 			props["icon"].(schemaObject)["minLength"] = 1
+			result["if"] = schemaObject{"required": []string{"confirmLabel"}, "properties": schemaObject{"confirmLabel": schemaObject{"minLength": 1}}}
+			result["then"] = schemaObject{"required": []string{"label", "onPress"}, "properties": schemaObject{
+				"label": schemaObject{"minLength": 1}, "onPress": schemaType(reflect.TypeFor[Handler]()), "menuOnPress": schemaObject{"const": false},
+			}}
 		}
 		if t == reflect.TypeFor[ImageProps]() {
 			result["oneOf"] = []any{

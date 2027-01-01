@@ -17,3 +17,5 @@ func focusCapturedWindow(ctx context.Context, id string, pid int) error {
 	}
 	return waitForForeground(ctx, matches)
 }
+
+func SupportsWaylandHotkeyExclusions() bool { return false }

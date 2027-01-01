@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 	"wox/util"
+	"wox/util/gnomeshell"
 )
 
 const (
@@ -72,7 +73,7 @@ func selectLinuxClipboard() linuxClipboard {
 	return selectLinuxClipboardFor(
 		util.IsLinuxWaylandSession(),
 		util.IsKDEDesktopSession(),
-		util.IsGnomeDesktopSession(),
+		util.IsGnomeDesktopSession() || gnomeshell.Present(),
 		util.IsHyprlandSession(),
 	)
 }
@@ -508,4 +509,12 @@ func buildPortalURIListPayload(filePaths []string) ([]byte, error) {
 func hashLinuxClipboardBytes(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// Backends with revision-bound transfers can guard the complete history read.
+func readPlatformHistory() (Data, error) {
+	if reader, ok := linuxClipboardBackend().(interface{ readHistory() (Data, error) }); ok {
+		return reader.readHistory()
+	}
+	return readClipboardData(true)
 }

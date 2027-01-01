@@ -129,6 +129,10 @@ func confirmIconButtonWithState(props ConfirmIconButtonProps, confirm bool, onHo
 				onHover(false)
 			}
 		}, OnKey: func(event woxui.KeyEvent) bool {
+			// A held activation key must never count as a second decision.
+			if event.Repeat && (event.Key == woxui.KeyEnter || event.Key == woxui.KeySpace) {
+				return true
+			}
 			if event.Key == woxui.KeyEscape && confirm {
 				if event.Down && onHover != nil {
 					onHover(false)
