@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"wox/util/screen"
 )
@@ -223,7 +224,7 @@ type Window struct {
 	fontFamily    atomic.Value // string; last successfully applied SetFontFamily value
 	lifecycle     atomic.Uint32
 	// measureTextFn supplies metrics for isolated bitmaps and windowless tests.
-	measureTextFn func(text string, style TextStyle) (TextMetrics, error)
+	measureTextFn func(text string, style TextStyle, carets []float32) (TextMetrics, error)
 	// closeFn overrides native close for tests so failure/rollback can be exercised without a platform window.
 	closeFn func() error
 	// userOnClosed is the caller-supplied OnClosed, invoked after the window reaches closed.
@@ -720,7 +721,7 @@ func (w *Window) MeasureText(text string, style TextStyle) (TextMetrics, error) 
 	if metrics, ok := globalTextMetricsCache.get(key); ok {
 		return metrics, nil
 	}
-	metrics, err := w.measureText(text, style)
+	metrics, err := w.measureText(text, style, nil)
 	if err != nil {
 		return metrics, err
 	}
@@ -728,12 +729,31 @@ func (w *Window) MeasureText(text string, style TextStyle) (TextMetrics, error) 
 	return metrics, nil
 }
 
-// measureText calls the injectable test backend or the native platform measurer.
-func (w *Window) measureText(text string, style TextStyle) (TextMetrics, error) {
-	if w.measureTextFn != nil {
-		return w.measureTextFn(text, style)
+// MeasureTextCarets returns the leading X of each rune in the fully shaped line,
+// in logical units from its left edge. Ligatures can share a position. Keep these
+// per-layout arrays out of the global cache used for ordinary width queries.
+func (w *Window) MeasureTextCarets(text string, style TextStyle) (TextMetrics, []float32, error) {
+	if w == nil || (w.native == nil && w.measureTextFn == nil) || !w.isOpen() {
+		return TextMetrics{}, nil, errWindowClosed
 	}
-	return w.native.measureText(text, style)
+	if text == "" {
+		return TextMetrics{}, nil, nil
+	}
+	if style.Size <= 0 {
+		return TextMetrics{}, nil, errors.New("text size must be positive")
+	}
+	style.normalizeFont()
+	carets := make([]float32, utf8.RuneCountInString(text))
+	metrics, err := w.measureText(text, style, carets)
+	return metrics, carets, err
+}
+
+// measureText calls the injectable test backend or the native platform measurer.
+func (w *Window) measureText(text string, style TextStyle, carets []float32) (TextMetrics, error) {
+	if w.measureTextFn != nil {
+		return w.measureTextFn(text, style, carets)
+	}
+	return w.native.measureText(text, style, carets)
 }
 
 // FontFamily returns the last font family applied via SetFontFamily.

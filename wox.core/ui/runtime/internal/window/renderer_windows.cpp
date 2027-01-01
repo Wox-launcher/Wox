@@ -2271,7 +2271,7 @@ extern "C" int32_t wox_renderer_end_edge_fade(WoxRenderer *renderer) {
 }
 
 // wox_renderer_measure_text_utf8 measures one line from an explicit-length UTF-8 buffer.
-extern "C" int32_t wox_renderer_measure_text_utf8(WoxRenderer *renderer, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float *width, float *height, float *baseline) {
+extern "C" int32_t wox_renderer_measure_text_utf8(WoxRenderer *renderer, const char *text, int32_t text_len, float font_size, uint8_t font_weight, uint8_t font_family, uint8_t italic, float *width, float *height, float *baseline, float *carets, int32_t caret_count) {
   if (renderer == nullptr || text == nullptr || width == nullptr || height == nullptr || baseline == nullptr) {
     return E_INVALIDARG;
   }
@@ -2310,6 +2310,15 @@ extern "C" int32_t wox_renderer_measure_text_utf8(WoxRenderer *renderer, const c
       }
     }
   }
+  // DirectWrite positions are UTF-16 code units, not rune offsets.
+  UINT32 index = 0;
+  for (int32_t i = 0; SUCCEEDED(result) && i < caret_count && index < wide_text.size(); i++) {
+    DWRITE_HIT_TEST_METRICS hit = {};
+    float y = 0.0f;
+    result = layout->HitTestTextPosition(index, FALSE, &carets[i], &y, &hit);
+    const wchar_t unit = wide_text[index];
+    index += (unit >= 0xd800 && unit <= 0xdbff) ? 2 : 1;
+  }
   layout->Release();
   return result;
 }
@@ -2318,7 +2327,7 @@ extern "C" int32_t wox_renderer_measure_text(WoxRenderer *renderer, const char *
   if (text == nullptr) {
     return E_INVALIDARG;
   }
-  return wox_renderer_measure_text_utf8(renderer, text, static_cast<int32_t>(std::strlen(text)), font_size, font_weight, font_family, italic, width, height, baseline);
+  return wox_renderer_measure_text_utf8(renderer, text, static_cast<int32_t>(std::strlen(text)), font_size, font_weight, font_family, italic, width, height, baseline, nullptr, 0);
 }
 
 // wox_renderer_measure_default_text_for_test exercises the default UI font path without a window.

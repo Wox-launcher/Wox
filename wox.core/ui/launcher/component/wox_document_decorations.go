@@ -46,11 +46,16 @@ func paintDocumentCheckbox(displayList *woxui.DisplayList, bounds woxui.Rect, fo
 }
 
 // documentQuote gives read-only Markdown the same leading-bar geometry as editable notes.
-func documentQuote(width, fontSize float32, color woxui.Color, child woxwidget.Widget) woxwidget.Widget {
+func documentQuote(width, fontSize float32, color woxui.Color, rtl bool, child woxwidget.Widget) woxwidget.Widget {
 	scale := documentDecorationScale(fontSize)
 	advance := documentQuoteAdvance * scale
 	barWidth := documentQuoteBarWidth * scale
 	barLeft := (advance - barWidth) / 2
+	if rtl {
+		return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Right: barLeft}, Child: woxwidget.Container{
+			Width: max(float32(0), width-barLeft), Padding: woxwidget.Insets{Right: advance - barLeft}, RightBorderColor: color, RightBorderWidth: barWidth, Child: child,
+		}}
+	}
 	return woxwidget.Container{Width: width, Padding: woxwidget.Insets{Left: barLeft}, Child: woxwidget.Container{
 		Width: max(float32(0), width-barLeft), Padding: woxwidget.Insets{Left: advance - barLeft}, LeftBorderColor: color, LeftBorderWidth: barWidth, Child: child,
 	}}

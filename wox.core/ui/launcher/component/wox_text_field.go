@@ -20,6 +20,7 @@ const (
 )
 
 type textFieldLine struct {
+	visual *visualTextLine
 	start  int
 	end    int
 	text   string
@@ -148,6 +149,8 @@ type TextFieldProps struct {
 	// OnHoverAt reports pointer enter/leave even when DisableHover skips the hover fill.
 	OnHoverAt func(bool, woxui.Rect)
 	ReadOnly  bool
+	// AutoDirection resolves mixed-direction paragraphs in read-only document previews.
+	AutoDirection bool
 	// FixedViewport keeps read-only text aligned with external inline overlays.
 	FixedViewport bool
 	Protected     bool
@@ -342,6 +345,7 @@ type textFieldState struct {
 	dragScrollLocal     woxui.Point
 	dragScrollMaxOff    float32
 	dragScrollWindow    textFieldMeasurer
+	dragLines           []textFieldLine
 	dragProtected       bool
 	dragInvalidate      func()
 	dragNotifySelect    func()
@@ -450,6 +454,12 @@ func (s *textFieldState) Build(context woxwidget.StateContext, widget any) woxwi
 	if lines == nil || props.wrapped.width != innerWidth || props.Value != displayState.Text {
 		lines = textFieldRichLines(displayState.Text, props.textMeasurer(), style, innerWidth, softWrap, props.RichRuns)
 		props.wrapped = textFieldWrap{width: innerWidth, lines: lines}
+	}
+	s.dragLines = nil
+	if props.ReadOnly && props.AutoDirection {
+		lines = previewVisualLines(lines, displayState.Text, innerWidth, props.textMeasurer(), style, props.RichRuns)
+		props.wrapped = textFieldWrap{width: innerWidth, lines: lines, autoDirection: true}
+		s.dragLines = lines
 	}
 	layout := textFieldLayoutLines(lines, s.lineHeight)
 	caretLine := textFieldLineIndex(lines, displayState.Selection.Focus)
@@ -1137,6 +1147,7 @@ func (p readOnlyTextFieldBoundaryProps) Equal(other readOnlyTextFieldBoundaryPro
 		p.realState == other.realState &&
 		p.displayState == other.displayState &&
 		p.wrapped.width == other.wrapped.width &&
+		p.wrapped.autoDirection == other.wrapped.autoDirection &&
 		equalTextFieldLines(p.wrapped.lines, other.wrapped.lines) &&
 		p.measurer == other.measurer &&
 		p.window == other.window &&
@@ -1168,7 +1179,14 @@ func equalTextFieldLines(a, b []textFieldLine) bool {
 		return true
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		left, right := a[i], b[i]
+		if left.visual != right.visual {
+			if left.visual == nil || right.visual == nil || !left.visual.equal(right.visual) {
+				return false
+			}
+			left.visual, right.visual = nil, nil
+		}
+		if left != right {
 			return false
 		}
 	}
@@ -1552,7 +1570,12 @@ func (s *textFieldState) applyDragSelectionAt(local woxui.Point) {
 		display.Composition = woxui.MaskProtectedText(real.Composition)
 		display.Selection = woxui.MapSelectionToProtectedDisplay(real.Text, real.Selection)
 	}
-	offset := textFieldOffsetAt(display, s.dragScrollWindow, s.style, s.richRuns, s.maxLines, s.lineHeight, s.verticalOffset, s.innerWidth, s.maxLines > 1, true, local)
+	// Drag and autoscroll need the same direction and indentation as pointer-down.
+	lines := s.dragLines
+	if lines == nil {
+		lines = textFieldRichLines(display.Text, s.dragScrollWindow, s.style, s.innerWidth, s.maxLines > 1, s.richRuns)
+	}
+	offset := textFieldOffsetOnLines(display, s.dragScrollWindow, s.style, s.richRuns, s.maxLines, s.lineHeight, s.verticalOffset, s.innerWidth, lines, true, local)
 	if s.dragProtected {
 		offset = woxui.MapProtectedDisplayOffsetToRune(s.controller.Text(), offset)
 	}
@@ -1662,6 +1685,12 @@ func handleTextFieldControllerKey(controller *woxwidget.TextEditingController, m
 	switch event.Key {
 	case woxui.KeyEnter:
 		return true, controller.InsertText("\n")
+	case woxui.KeyArrowLeft, woxui.KeyArrowRight:
+		if line.visual == nil || event.Modifiers.HasWordModifier() {
+			return controller.HandleKey(event)
+		}
+		setFocus(visualArrowOffset(lines, lineIndex, state.Selection, event.Key == woxui.KeyArrowRight, extend))
+		return true, false
 	case woxui.KeyArrowUp:
 		return moveVertical(-1)
 	case woxui.KeyArrowDown:
@@ -1684,6 +1713,9 @@ func handleTextFieldControllerKey(controller *woxwidget.TextEditingController, m
 // textFieldCaretX measures the visual X of a caret within one visual line.
 func textFieldCaretX(line textFieldLine, focus int, window textFieldMeasurer, style woxui.TextStyle) float32 {
 	focus = max(line.start, min(line.end, focus))
+	if line.visual != nil {
+		return line.indent + line.visual.caretX(focus)
+	}
 	prefix := string([]rune(line.text)[:focus-line.start])
 	if window == nil {
 		return line.indent + float32(focus-line.start)
@@ -1698,6 +1730,9 @@ func textFieldOffsetForX(line textFieldLine, targetX float32, window textFieldMe
 		return line.start
 	}
 	targetX -= line.indent
+	if line.visual != nil {
+		return line.visual.offset(targetX, false)
+	}
 	if targetX <= 0 {
 		return line.start
 	}
@@ -2285,8 +2320,9 @@ func textFieldLines(value string, window textFieldMeasurer, style woxui.TextStyl
 // textFieldWrap shares the current build's measured lines between hit-testing,
 // accessibility, painting and IME cursor placement.
 type textFieldWrap struct {
-	width float32
-	lines []textFieldLine
+	autoDirection bool
+	width         float32
+	lines         []textFieldLine
 }
 
 // A constrained painter or an active IME replacement can wrap differently from the backing text.
@@ -2294,7 +2330,11 @@ func (w textFieldWrap) displayLines(runes []rune, composition string, window tex
 	if w.lines != nil && composition == "" && width == w.width {
 		return w.lines
 	}
-	return textFieldRichLines(string(runes), window, style, width, softWrap, runs)
+	lines := textFieldRichLines(string(runes), window, style, width, softWrap, runs)
+	if w.autoDirection {
+		return previewVisualLines(lines, string(runes), width, window, style, runs)
+	}
+	return lines
 }
 
 func textFieldRichLines(value string, window textFieldMeasurer, style woxui.TextStyle, width float32, softWrap bool, richRuns []TextFieldRichRun) []textFieldLine {
@@ -2799,6 +2839,13 @@ func textFieldGlyphHitAt(state woxui.TextEditingState, window textFieldMeasurer,
 		return 0, false
 	}
 	line := lines[index]
+	if line.visual != nil {
+		x := point.X - line.indent
+		if x < 0 || x >= line.visual.width {
+			return 0, false
+		}
+		return line.visual.offset(x, true), true
+	}
 	if point.X < line.indent {
 		return line.start, false
 	}
@@ -2819,6 +2866,9 @@ func textFieldOffsetOnLines(state woxui.TextEditingState, window textFieldMeasur
 		point.X += textFieldHorizontalOffset(focused, []rune(state.Text), state.Selection.Focus, style, width, window)
 	}
 	point.X -= line.indent
+	if line.visual != nil {
+		return line.visual.offset(point.X, false)
+	}
 	if point.X < 0 {
 		return line.start
 	}
@@ -2905,6 +2955,14 @@ func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxu
 		}
 		y := bounds.Y + top - verticalOffset
 		lineX := textFieldLineOriginX(bounds.X-horizontalOffset, line)
+		if line.visual != nil {
+			selectedEnd := end
+			if !focused && !paintSelection {
+				selectedEnd = start
+			}
+			line.visual.draw(displayList, window, displayRunes, woxui.Rect{X: lineX, Y: y, Width: line.visual.width, Height: lineBox}, style, richRuns, textColor, theme, textAlignmentY, start, selectedEnd)
+			continue
+		}
 		if len(find) > 0 && find[0] != nil {
 			for _, match := range findMatches {
 				left, right := max(match.Start(), line.start), min(match.End(), line.end)
@@ -3000,7 +3058,7 @@ func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxu
 	}
 	line := lines[caretLine]
 	lineX := textFieldLineOriginX(bounds.X-horizontalOffset, line)
-	cursorX := lineX + textFieldMeasureRange(window, displayRunes, line.start, focus, style, richRuns)
+	cursorX := lineX + textFieldCursorAdvance(window, displayRunes, line, focus, style, richRuns)
 	cursorY := bounds.Y + layout.top(caretLine) - verticalOffset
 	caretBox := layout.box(caretLine)
 	if compositionStart >= line.start && compositionEnd <= line.end {
@@ -3011,6 +3069,14 @@ func drawTextField(displayList *woxui.DisplayList, bounds woxui.Rect, state woxu
 	if start == end {
 		displayList.DrawCaret(woxui.Rect{X: cursorX, Y: cursorY, Width: textFieldCursorWidth, Height: caretBox}, theme.Focus, caretVisible)
 	}
+}
+
+// Painting and native cursor reporting must use the same shaped caret.
+func textFieldCursorAdvance(window textFieldMeasurer, text []rune, line textFieldLine, focus int, style woxui.TextStyle, rich []TextFieldRichRun) float32 {
+	if line.visual != nil {
+		return line.visual.caretX(focus)
+	}
+	return textFieldMeasureRange(window, text, line.start, focus, style, rich)
 }
 
 func textFieldCursorRect(state woxui.TextEditingState, style woxui.TextStyle, richRuns []TextFieldRichRun, maxLines int, lineHeight, verticalOffset float32, bounds woxui.Rect, softWrap bool, window textFieldMeasurer, wrapped textFieldWrap) woxui.Rect {
@@ -3025,8 +3091,9 @@ func textFieldCursorRect(state woxui.TextEditingState, style woxui.TextStyle, ri
 		horizontalOffset = textFieldHorizontalOffset(true, displayRunes, focus, style, bounds.Width, window)
 	}
 	line := lines[caretLine]
+	x := line.indent + textFieldCursorAdvance(window, displayRunes, line, focus, style, richRuns)
 	return woxui.Rect{
-		X:     textFieldLineOriginX(bounds.X-horizontalOffset, line) + textFieldMeasureRange(window, displayRunes, line.start, focus, style, richRuns),
+		X:     bounds.X - horizontalOffset + x,
 		Y:     bounds.Y + layout.top(caretLine) - verticalOffset,
 		Width: textFieldCursorWidth, Height: layout.box(caretLine),
 	}
@@ -3176,7 +3243,7 @@ func textFieldRichSegments(start, end int, base woxui.TextStyle, richRuns []Text
 	return segments
 }
 
-func drawTextFieldRichRange(displayList *woxui.DisplayList, window textFieldMeasurer, runes []rune, start, end int, x, right, y, lineHeight float32, base woxui.TextStyle, richRuns []TextFieldRichRun, color woxui.Color, useRunColor bool, alignment float32) {
+func drawTextFieldRichRange(displayList *woxui.DisplayList, window textFieldMeasurer, runes []rune, start, end int, x, right, y, lineHeight float32, base woxui.TextStyle, richRuns []TextFieldRichRun, color woxui.Color, useRunColor bool, alignment float32, visual ...visualTextRun) {
 	for _, segment := range textFieldRichSegments(start, end, base, richRuns) {
 		if segment.Advance > 0 && segment.Paint != nil {
 			segment.Paint(displayList, woxui.Rect{X: x, Y: y, Width: segment.Advance, Height: lineHeight})
@@ -3188,7 +3255,13 @@ func drawTextFieldRichRange(displayList *woxui.DisplayList, window textFieldMeas
 			continue
 		}
 		text := string(runes[segment.Start:segment.End])
-		metrics, _ := window.MeasureText(text, segment.Style)
+		var metrics woxui.TextMetrics
+		if len(visual) > 0 {
+			text = visual[0].displayText(text)
+			metrics = visual[0].metrics
+		} else {
+			metrics, _ = window.MeasureText(text, segment.Style)
+		}
 		if segment.Paint != nil && segment.HideText {
 			paintWidth := metrics.Size.Width
 			if segment.Advance <= 0 {
@@ -3218,7 +3291,13 @@ func drawTextFieldRichRange(displayList *woxui.DisplayList, window textFieldMeas
 					displayList.StrokeRoundedRect(bounds, radius, segment.BorderWidth, segment.BorderColor)
 				}
 			}
-			displayList.DrawText(text, textFieldAlignedTextBounds(bounds, text, segment.Style, alignment, window), segment.Style, segmentColor)
+			var inkBounds woxui.Rect
+			if len(visual) > 0 {
+				inkBounds = visual[0].inkBounds(bounds, alignment)
+			} else {
+				inkBounds = textFieldAlignedTextBounds(bounds, text, segment.Style, alignment, window)
+			}
+			displayList.DrawText(text, inkBounds, segment.Style, segmentColor)
 			if segment.Underline {
 				displayList.FillRect(woxui.Rect{X: x, Y: y + lineHeight - 2, Width: metrics.Size.Width, Height: 1}, segmentColor)
 			}

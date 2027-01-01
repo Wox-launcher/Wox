@@ -233,7 +233,7 @@ func (r *nativeRenderer) residentBytes() int64 {
 }
 
 // measureText uses DirectWrite without opening a draw transaction.
-func (r *nativeRenderer) measureText(text string, style TextStyle) (TextMetrics, error) {
+func (r *nativeRenderer) measureText(text string, style TextStyle, carets []float32) (TextMetrics, error) {
 	if text == "" {
 		return TextMetrics{}, nil
 	}
@@ -243,7 +243,7 @@ func (r *nativeRenderer) measureText(text string, style TextStyle) (TextMetrics,
 	var height C.float
 	var baseline C.float
 	traceNativeCall("renderer measure enter handle=%p textLen=%d size=%.2f weight=%d", r.handle, len(text), style.Size, style.Weight)
-	result := C.wox_renderer_measure_text_utf8(r.handle, nativeText, C.int32_t(len(text)), C.float(style.Size), C.uint8_t(style.Weight), C.uint8_t(style.Family), C.uint8_t(boolByte(style.Italic)), &width, &height, &baseline)
+	result := C.wox_renderer_measure_text_utf8(r.handle, nativeText, C.int32_t(len(text)), C.float(style.Size), C.uint8_t(style.Weight), C.uint8_t(style.Family), C.uint8_t(boolByte(style.Italic)), &width, &height, &baseline, (*C.float)(unsafe.Pointer(unsafe.SliceData(carets))), C.int32_t(len(carets)))
 	traceNativeCall("renderer measure exit handle=%p result=%d", r.handle, result)
 	if result < 0 {
 		return TextMetrics{}, hresultError("measure text", result)

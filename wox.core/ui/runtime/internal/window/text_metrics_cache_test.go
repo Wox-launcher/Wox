@@ -99,7 +99,7 @@ func TestTextWeightMeasurementAndDrawing(t *testing.T) {
 	t.Cleanup(func() { globalTextMetricsCache = previous })
 
 	calls := 0
-	window := &Window{measureTextFn: func(_ string, style TextStyle) (TextMetrics, error) {
+	window := &Window{measureTextFn: func(_ string, style TextStyle, _ []float32) (TextMetrics, error) {
 		calls++
 		return TextMetrics{Size: Size{Width: 10 + float32(style.Weight), Height: style.Size}}, nil
 	}}
@@ -133,7 +133,7 @@ func TestMeasureTextUsesCacheAndRespectsClosedWindow(t *testing.T) {
 
 	calls := 0
 	window := &Window{
-		measureTextFn: func(text string, style TextStyle) (TextMetrics, error) {
+		measureTextFn: func(text string, style TextStyle, _ []float32) (TextMetrics, error) {
 			calls++
 			return TextMetrics{Size: Size{Width: float32(len(text)) * style.Size, Height: style.Size}, Baseline: style.Size * 0.8}, nil
 		},
@@ -184,7 +184,7 @@ func TestMeasureTextDoesNotCacheErrorsOrOversizedText(t *testing.T) {
 	calls := 0
 	failOnce := true
 	window := &Window{
-		measureTextFn: func(text string, style TextStyle) (TextMetrics, error) {
+		measureTextFn: func(text string, style TextStyle, _ []float32) (TextMetrics, error) {
 			calls++
 			if failOnce {
 				failOnce = false
@@ -224,7 +224,7 @@ func TestMeasureTextCloseFailureRollsBackLifecycle(t *testing.T) {
 
 	calls := 0
 	window := &Window{
-		measureTextFn: func(text string, style TextStyle) (TextMetrics, error) {
+		measureTextFn: func(text string, style TextStyle, _ []float32) (TextMetrics, error) {
 			calls++
 			return TextMetrics{Size: Size{Width: float32(len(text)), Height: style.Size}}, nil
 		},
@@ -264,7 +264,7 @@ func TestMeasureTextRejectsCacheAfterNativeOnClosed(t *testing.T) {
 	userClosed := false
 	calls := 0
 	window := &Window{
-		measureTextFn: func(text string, style TextStyle) (TextMetrics, error) {
+		measureTextFn: func(text string, style TextStyle, _ []float32) (TextMetrics, error) {
 			calls++
 			return TextMetrics{Size: Size{Width: float32(len(text)), Height: style.Size}}, nil
 		},
@@ -303,7 +303,7 @@ func TestMeasureTextRejectsCacheWhileClosing(t *testing.T) {
 	enteredClosing := make(chan struct{})
 	releaseClose := make(chan struct{})
 	window := &Window{
-		measureTextFn: func(text string, style TextStyle) (TextMetrics, error) {
+		measureTextFn: func(text string, style TextStyle, _ []float32) (TextMetrics, error) {
 			calls++
 			return TextMetrics{Size: Size{Width: float32(len(text)), Height: style.Size}}, nil
 		},

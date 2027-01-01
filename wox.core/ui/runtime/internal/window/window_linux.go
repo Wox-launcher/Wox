@@ -788,7 +788,7 @@ func (w *platformWindow) setPointerCursor(cursor PointerCursor) error {
 }
 
 // measureText uses Pango on the GTK thread so it matches the native renderer.
-func (w *platformWindow) measureText(text string, style TextStyle) (TextMetrics, error) {
+func (w *platformWindow) measureText(text string, style TextStyle, carets []float32) (TextMetrics, error) {
 	native, err := w.openNative()
 	if err != nil {
 		return TextMetrics{}, err
@@ -806,7 +806,7 @@ func (w *platformWindow) measureText(text string, style TextStyle) (TextMetrics,
 	var width C.float
 	var height C.float
 	var baseline C.float
-	result := C.wox_linux_window_measure_text(native, nativeText, nativeFontFamily, C.float(style.Size), C.uint8_t(style.Weight), C.uint8_t(boolByte(style.Italic)), &width, &height, &baseline)
+	result := C.wox_linux_window_measure_text(native, nativeText, nativeFontFamily, C.float(style.Size), C.uint8_t(style.Weight), C.uint8_t(boolByte(style.Italic)), &width, &height, &baseline, (*C.float)(unsafe.Pointer(unsafe.SliceData(carets))), C.int32_t(len(carets)))
 	if result != 0 {
 		return TextMetrics{}, errors.New("woxui: failed to measure Linux text")
 	}

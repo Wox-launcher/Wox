@@ -16,7 +16,7 @@ func RenderOffscreen(width, height int, scale float32, paint func(*Window, *Disp
 	defer runtime.UnlockOSThread()
 	list := &DisplayList{RasterScale: scale}
 	list.Clear(Color{})
-	pixels, err := renderBitmap(width, height, scale, list, func(measure func(string, TextStyle) (TextMetrics, error)) {
+	pixels, err := renderBitmap(width, height, scale, list, func(measure func(string, TextStyle, []float32) (TextMetrics, error)) {
 		w := &Window{measureTextFn: measure}
 		defer w.lifecycle.Store(uint32(windowLifecycleClosed))
 		paint(w, list)
@@ -27,4 +27,4 @@ func RenderOffscreen(width, height int, scale float32, paint func(*Window, *Disp
 	return &image.RGBA{Pix: pixels, Stride: width * 4, Rect: image.Rect(0, 0, width, height)}, nil
 }
 
-type bitmapLayout func(func(string, TextStyle) (TextMetrics, error))
+type bitmapLayout func(func(string, TextStyle, []float32) (TextMetrics, error))
