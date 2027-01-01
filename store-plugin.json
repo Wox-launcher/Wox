@@ -4582,5 +4582,33 @@
       "ccc",
       "CCC"
     ]
+  },
+  {
+    "Id": "f04a61b9-83a7-8755-b17f-3fa7b0c44953",
+    "Name": "File to Scan",
+    "Author": "tangpan360",
+    "Version": "1.0.0",
+    "MinWoxVersion": "2.4.8",
+    "Runtime": "nodejs",
+    "Description": "Turn PDFs, images and text into scans offline. Preview paper effects, add watermarks and export a PDF or page images.",
+    "IconUrl": "https://raw.githubusercontent.com/tangpan360/file-to-scan-launchers/e3e2a8c2210cefcc6fb5ef49ca06f60a85f19b33/icon-256.png",
+    "Website": "https://github.com/tangpan360/file-to-scan-launchers",
+    "DownloadUrl": "https://github.com/tangpan360/file-to-scan-launchers/releases/download/v1.0.0/file-to-scan.wox",
+    "ScreenshotUrls": [
+      "https://raw.githubusercontent.com/tangpan360/file-to-scan-launchers/e3e2a8c2210cefcc6fb5ef49ca06f60a85f19b33/wox-result.png",
+      "https://raw.githubusercontent.com/tangpan360/file-to-scan-launchers/e3e2a8c2210cefcc6fb5ef49ca06f60a85f19b33/file-to-scan.png"
+    ],
+    "SupportedOS": [
+      "Windows"
+    ],
+    "DateCreated": "2027-01-01 23:59:08",
+    "DateUpdated": "2027-01-01 15:55:41",
+    "TriggerKeywords": [
+      "scan",
+      "扫描",
+      "扫描件",
+      "文件转扫描件",
+      "模拟扫描"
+    ]
   }
 ]
