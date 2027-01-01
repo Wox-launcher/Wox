@@ -10,8 +10,10 @@ import (
 
 // Quick Look owns the full viewport and scrollbars. Keyboard paging stays with the selected result.
 func TestOfficePreviewQuickLookControls(t *testing.T) {
-	path := writeSizedPreviewFile(t, "预览 #1.docx", 2048, 'x')
-	file := inspectPreviewFile(t.Context(), path, ".docx", false)
+	// Exercise an active native viewport directly. File inspection now routes
+	// Quick Look documents to a separate window (see TestFilePreviewHandlerPolicy).
+	const path = "预览 #1.docx"
+	file := filePreviewContent{Kind: filePreviewNative, Path: path, NativeFilePath: path, NativeFileAutoLoad: true}
 	app := bindTestApp(&App{
 		lifecycleCtx: t.Context(),
 		filePreview:  filePreviewController{filePreviews: map[string]filePreviewContent{path: file}},
