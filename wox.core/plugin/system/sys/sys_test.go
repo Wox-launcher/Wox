@@ -67,13 +67,20 @@ func TestDevCommandsIncludeToolbarProgressPreview(t *testing.T) {
 }
 
 func TestDevCommandsIncludeOpenOnboarding(t *testing.T) {
-	for _, command := range (&SysPlugin{}).buildDevCommands() {
-		if command.ID == "open_onboarding" {
-			if command.Action == nil || !command.PreventHideAfterAction {
-				t.Fatal("open onboarding must stay visible and executable")
-			}
-			return
+	sys := &SysPlugin{}
+	for _, command := range sys.buildDevCommands() {
+		if command.ID != "open_onboarding" {
+			continue
 		}
+		action := sys.buildCommandAction(command, nil)
+		if action.Action == nil {
+			t.Fatal("open onboarding must be executable")
+		}
+		// The guide has its own window and stays open when the launcher hides.
+		if action.PreventHideAfterAction {
+			t.Fatal("open onboarding must allow the launcher to hide")
+		}
+		return
 	}
 
 	t.Fatal("open onboarding command is missing")
