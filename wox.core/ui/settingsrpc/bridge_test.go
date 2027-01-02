@@ -2,8 +2,10 @@ package settingsrpc
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
+	"reflect"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 type testCore struct {
 	Services
+	themes  []contract.ThemeCatalogItem
 	saved   chan [3]string
 	stopped chan struct{}
 }
@@ -140,6 +143,40 @@ func TestBackupWatchLifetime(t *testing.T) {
 		case <-core.stopped:
 		case <-ctx.Done():
 			t.Fatal("subscription leaked")
+		}
+	}
+}
+
+func (s *testCore) Themes(context.Context, string, contract.ThemeCatalog) ([]contract.ThemeCatalogItem, error) {
+	return s.themes, nil
+}
+
+// A file-backed summary must survive the settings process boundary alongside full themes.
+func TestInstalledThemeCatalogRoundTrip(t *testing.T) {
+	core, client := testSession(t)
+	core.themes = []contract.ThemeCatalogItem{{Theme: common.Theme{ThemeId: "builtin", IsSystem: true}}}
+	for _, raw := range []string{
+		`{"SchemaVersion":2,"ThemeId":"art","ThemeName":"Art","BaseBackgroundColor":"#111111","BaseTextColor":"#ffffff","BaseAccentColor":"#ffffff","Surfaces":{"App":{"Background":{"Source":"frame.png","Mode":"stretch"}}}}`,
+		`{"SchemaVersion":3,"ThemeId":"drawing","ThemeName":"Drawing","Base":{"BackgroundColor":"#222222","TextColor":"#eeeeee","AccentColor":"#112233"},"Surfaces":{"App":{"WoxView":{"Background":{"View":{"version":1,"root":{"type":"view"}}}}}}}`,
+	} {
+		var theme common.Theme
+		if err := json.Unmarshal([]byte(raw), &theme); err != nil {
+			t.Fatal(err)
+		}
+		theme.IsInstalled = true
+		core.themes = append(core.themes, contract.ThemeCatalogItem{Theme: theme.CatalogSummary(), IsUpgradable: true})
+	}
+	rows, err := client.Themes(t.Context(), "primary", contract.ThemeCatalogInstalled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || !rows[0].Theme.IsSystem || rows[0].Theme.IsCatalogSummary() {
+		t.Fatal("lost mixed catalog")
+	}
+	for i, row := range rows[1:] {
+		want := core.themes[i+1]
+		if !reflect.DeepEqual(row, want) {
+			t.Errorf("catalog row for %s changed during RPC", want.Theme.ThemeId)
 		}
 	}
 }

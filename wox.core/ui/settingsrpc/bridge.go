@@ -297,7 +297,8 @@ func decodeArgs(t reflect.Type, raw []json.RawMessage) ([]reflect.Value, error) 
 
 // The public theme document intentionally omits package files and installation state.
 type themeDocument struct {
-	Document          common.Theme
+	Document          *common.Theme                `json:",omitempty"`
+	Summary           *common.ThemeCatalogSnapshot `json:",omitempty"`
 	Assets            map[string][]byte
 	Installed, System bool
 }
@@ -307,11 +308,23 @@ type catalogRow struct {
 	Upgradable bool
 }
 
+// Summaries omit the authored styles required by the public theme codec.
 func document(t common.Theme) themeDocument {
-	return themeDocument{t, t.AssetFiles, t.IsInstalled, t.IsSystem}
+	if summary := t.CatalogSnapshot(); summary != nil {
+		return themeDocument{Summary: summary}
+	}
+	return themeDocument{Document: &t, Assets: t.AssetFiles, Installed: t.IsInstalled, System: t.IsSystem}
 }
+
+// Restore the summary marker so selecting a row triggers a full preview load.
 func (t themeDocument) theme() common.Theme {
-	v := t.Document
+	if t.Summary != nil {
+		return t.Summary.Theme()
+	}
+	var v common.Theme
+	if t.Document != nil {
+		v = *t.Document
+	}
 	v.AssetFiles, v.IsInstalled, v.IsSystem = t.Assets, t.Installed, t.System
 	return v
 }

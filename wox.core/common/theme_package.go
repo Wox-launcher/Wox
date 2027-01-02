@@ -96,15 +96,39 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 // CatalogSummary keeps resolved swatch colors and labels without retaining
 // authored documents or decoded artwork. Only file-backed themes can reload them.
 func (t Theme) CatalogSummary() Theme {
-	t.source = themeCatalogMetadata{dynamic: t.IsDynamic(), images: t.HasImageAssets(), colors: t.ResolvedColors(), chrome: t.UsesCustomWindowChrome()}
+	t.source = themeCatalogMetadata{Dynamic: t.IsDynamic(), Images: t.HasImageAssets(), Colors: t.ResolvedColors(), Chrome: t.UsesCustomWindowChrome()}
 	t.AssetFiles, t.V3, t.Surfaces = nil, nil, nil
 	t.Windows, t.MacOS, t.Linux = nil, nil, nil
 	return t
 }
 
 type themeCatalogMetadata struct {
-	dynamic, images, chrome bool
-	colors                  map[string]string
+	Dynamic, Images, Chrome bool
+	Colors                  map[string]string
+}
+
+// ThemeCatalogSnapshot carries resolved fields and classification across processes.
+// The distinct field type bypasses Theme's authored document codec.
+type ThemeCatalogSnapshot struct {
+	Resolved resolvedTheme
+	Metadata themeCatalogMetadata
+}
+
+type resolvedTheme Theme
+
+// CatalogSnapshot is available only for summaries without an authored document.
+func (t Theme) CatalogSnapshot() *ThemeCatalogSnapshot {
+	meta, ok := t.source.(themeCatalogMetadata)
+	if !ok {
+		return nil
+	}
+	return &ThemeCatalogSnapshot{Resolved: resolvedTheme(t), Metadata: meta}
+}
+
+func (s ThemeCatalogSnapshot) Theme() Theme {
+	t := Theme(s.Resolved)
+	t.source = s.Metadata
+	return t
 }
 
 func (t Theme) IsCatalogSummary() bool {
@@ -115,7 +139,7 @@ func (t Theme) IsCatalogSummary() bool {
 // IsDynamic includes static WoxView layers and themes with motion clips alone.
 func (t Theme) IsDynamic() bool {
 	if flags, ok := t.source.(themeCatalogMetadata); ok {
-		return flags.dynamic
+		return flags.Dynamic
 	}
 	return t.Surfaces.HasViews() || t.V3 != nil && t.V3.Motion != nil && len(t.V3.Motion.Clips) > 0
 }
@@ -124,7 +148,7 @@ func (t Theme) IsDynamic() bool {
 // Cache the scan per authored document so typing in theme search never rescans large views.
 func (t Theme) HasImageAssets() bool {
 	if flags, ok := t.source.(themeCatalogMetadata); ok {
-		return flags.images
+		return flags.Images
 	}
 	if t.V3 != nil && t.V3.source != nil {
 		return len(t.V3.source.assetSources) > 0

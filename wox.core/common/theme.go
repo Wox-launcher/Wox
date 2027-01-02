@@ -101,7 +101,7 @@ func (t Theme) HasAuthoredStyles() bool { return t.source != nil }
 // keep system window material.
 func (t Theme) UsesCustomWindowChrome() bool {
 	if meta, ok := t.source.(themeCatalogMetadata); ok {
-		return meta.chrome
+		return meta.Chrome
 	}
 	if source, ok := t.source.(*themeV2Source); ok {
 		return source.appWindowChrome
@@ -150,7 +150,7 @@ func (t Theme) EnsureWoxVersionSupported(current string) error {
 // Callers must treat the returned map as read-only.
 func (t Theme) ResolvedColors() map[string]string {
 	if meta, ok := t.source.(themeCatalogMetadata); ok {
-		return meta.colors
+		return meta.Colors
 	}
 	if schema, ok := themeSchemas[t.SchemaVersion]; ok && schema.colors != nil {
 		return schema.colors(t)
