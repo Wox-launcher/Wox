@@ -2,6 +2,7 @@ package calc
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -12,6 +13,8 @@ func NumberPrefix(chars []rune, i *int, n int, thousandsSep, decimalSep string) 
 	current := *i
 	seenDecimal := false
 	var sb strings.Builder
+	decimalRunes := []rune(decimalSep)
+	thousandsRunes := []rune(thousandsSep)
 
 	for current < n {
 		char := chars[current]
@@ -24,14 +27,14 @@ func NumberPrefix(chars []rune, i *int, n int, thousandsSep, decimalSep string) 
 		}
 
 		// 2. Check for Decimal Separator
-		if !seenDecimal && decimalSep != "" && strings.HasPrefix(string(chars[current:]), decimalSep) {
+		if !seenDecimal && len(decimalRunes) > 0 && current+len(decimalRunes) <= n && slices.Equal(chars[current:current+len(decimalRunes)], decimalRunes) {
 			// If decimalSep is also an operator (like ','), only consume it if valid as decimal part
 			// Heuristic: require following digit if it's an ambiguous separator
 			shouldConsume := true
-			isAmbiguous := isOperator(rune(decimalSep[0]))
+			isAmbiguous := isOperator(decimalRunes[0])
+			sepLen := len(decimalRunes)
 
 			if isAmbiguous {
-				sepLen := len(decimalSep)
 				if current+sepLen < n {
 					nextChar := chars[current+sepLen]
 					// Check if next char is digit
@@ -44,7 +47,7 @@ func NumberPrefix(chars []rune, i *int, n int, thousandsSep, decimalSep string) 
 			}
 
 			if shouldConsume {
-				current += len(decimalSep)
+				current += sepLen
 				sb.WriteRune('.')
 				seenDecimal = true
 				continue
@@ -53,8 +56,8 @@ func NumberPrefix(chars []rune, i *int, n int, thousandsSep, decimalSep string) 
 
 		// 3. Check for Thousands Separator
 		// Only allowed before decimal point
-		if !seenDecimal && thousandsSep != "" && strings.HasPrefix(string(chars[current:]), thousandsSep) {
-			sepLen := len(thousandsSep)
+		if !seenDecimal && len(thousandsRunes) > 0 && current+len(thousandsRunes) <= n && slices.Equal(chars[current:current+len(thousandsRunes)], thousandsRunes) {
+			sepLen := len(thousandsRunes)
 			// Must be followed by exactly 3 digits. A fourth digit means the
 			// separator is not grouping this number, e.g. the comma in pow(2,1000).
 			if current+sepLen+3 <= n {
