@@ -63,8 +63,10 @@ type VersionManifest struct {
 	WindowsDownloadUrl string
 	WindowsChecksum    string
 
-	LinuxDownloadUrl string
-	LinuxChecksum    string
+	LinuxDownloadUrl      string
+	LinuxChecksum         string
+	LinuxArm64DownloadUrl string
+	LinuxArm64Checksum    string
 
 	ReleaseNotes string // newline separated with \n
 	// ReleaseNotesByLang holds optional "ReleaseNotes.{lang}" values such as ReleaseNotes.zh_CN.
@@ -96,9 +98,11 @@ type versionManifestJSON struct {
 	MacAmd64Checksum    string
 	WindowsDownloadUrl  string
 	WindowsChecksum     string
-	LinuxDownloadUrl    string
-	LinuxChecksum       string
-	ReleaseNotes        string
+	LinuxDownloadUrl      string
+	LinuxChecksum         string
+	LinuxArm64DownloadUrl string
+	LinuxArm64Checksum    string
+	ReleaseNotes          string
 }
 
 const releaseNotesLangPrefix = "ReleaseNotes."
@@ -117,8 +121,10 @@ func (m *VersionManifest) UnmarshalJSON(data []byte) error {
 		MacAmd64Checksum:    fields.MacAmd64Checksum,
 		WindowsDownloadUrl:  fields.WindowsDownloadUrl,
 		WindowsChecksum:     fields.WindowsChecksum,
-		LinuxDownloadUrl:    fields.LinuxDownloadUrl,
-		LinuxChecksum:       fields.LinuxChecksum,
+		LinuxDownloadUrl:      fields.LinuxDownloadUrl,
+		LinuxChecksum:         fields.LinuxChecksum,
+		LinuxArm64DownloadUrl: fields.LinuxArm64DownloadUrl,
+		LinuxArm64Checksum:    fields.LinuxArm64Checksum,
 		ReleaseNotes:        fields.ReleaseNotes,
 		ReleaseNotesByLang:  parseLocalizedReleaseNotes(data),
 	}
@@ -135,8 +141,10 @@ func (m VersionManifest) MarshalJSON() ([]byte, error) {
 		MacAmd64Checksum:    m.MacAmd64Checksum,
 		WindowsDownloadUrl:  m.WindowsDownloadUrl,
 		WindowsChecksum:     m.WindowsChecksum,
-		LinuxDownloadUrl:    m.LinuxDownloadUrl,
-		LinuxChecksum:       m.LinuxChecksum,
+		LinuxDownloadUrl:      m.LinuxDownloadUrl,
+		LinuxChecksum:         m.LinuxChecksum,
+		LinuxArm64DownloadUrl: m.LinuxArm64DownloadUrl,
+		LinuxArm64Checksum:    m.LinuxArm64Checksum,
 		ReleaseNotes:        m.ReleaseNotes,
 	})
 	if err != nil || len(m.ReleaseNotesByLang) == 0 {
@@ -550,8 +558,13 @@ func buildUpdateInfoFromManifest(ctx context.Context, currentVersion string, rel
 		checksum = latestVersion.WindowsChecksum
 	}
 	if util.IsLinux() {
-		downloadUrl = latestVersion.LinuxDownloadUrl
-		checksum = latestVersion.LinuxChecksum
+		if util.IsArm64() {
+			downloadUrl = latestVersion.LinuxArm64DownloadUrl
+			checksum = latestVersion.LinuxArm64Checksum
+		} else {
+			downloadUrl = latestVersion.LinuxDownloadUrl
+			checksum = latestVersion.LinuxChecksum
+		}
 	}
 	if downloadUrl == "" {
 		util.GetLogger().Error(ctx, "no download url found")

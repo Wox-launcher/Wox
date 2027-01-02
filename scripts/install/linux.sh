@@ -33,7 +33,12 @@
     [[ "${actual%% *}" == "$expected" ]] || die "SHA-256 mismatch for $asset."
   }
 
-  [[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die "Wox requires Linux x64."
+  [[ "$(uname -s)" == Linux ]] || die "Wox requires Linux x64 or arm64."
+  case "$(uname -m)" in
+    x86_64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) die "Wox requires Linux x64 or arm64." ;;
+  esac
   [[ "$EUID" != 0 ]] || die "Run this installer as your desktop user."
   for tool in curl sha256sum ldd; do
     command -v "$tool" >/dev/null || die "This installer requires $tool."
@@ -93,13 +98,13 @@
   "${curl_https[@]}" --output "$work/SHA256SUMS" "$release/SHA256SUMS" ||
     die "Could not download checksums for Wox $tag. See $repo/releases."
 
-  binary=wox-linux-amd64
+  binary="wox-linux-$arch"
   download_verified "$binary"
   chmod 700 -- "$work/$binary"
   # ldd may exit successfully even if a shared library is missing.
   if ! dependencies=$(LC_ALL=C ldd "$work/$binary" 2>&1) || [[ "$dependencies" == *"not found"* ]]; then
     printf 'Wox cannot load its required system libraries:\n%s\n' "$dependencies" >&2
-    die "Try the AppImage from $release/wox-linux-amd64.AppImage."
+    die "Try the AppImage from $release/$binary.AppImage."
   fi
   "${curl_https[@]}" --output "$work/$desktop_name" "$assets_url/linux/wox.desktop" || die "Could not download $desktop_name."
   "${curl_https[@]}" --output "$work/$icon_name" "$assets_url/app.png" || die "Could not download $icon_name."

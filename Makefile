@@ -75,7 +75,12 @@ else
     UNAME_S := $(shell uname -s)
     ifeq ($(UNAME_S),Linux)
         PLATFORM := linux
-        ARCH := amd64
+        UNAME_M := $(shell uname -m)
+        ifneq ($(filter aarch64 arm64,$(UNAME_M)),)
+            ARCH := arm64
+        else
+            ARCH := amd64
+        endif
     endif
     ifeq ($(UNAME_S),Darwin)
         PLATFORM := macos
@@ -102,6 +107,8 @@ APPIMAGE_DESKTOP_FILE := io.github.WoxLauncher.Wox.desktop
 APPIMAGE_ICON_FILE := io.github.WoxLauncher.Wox.png
 ifeq ($(ARCH),amd64)
 	APPIMAGE_ARCH := x86_64
+else ifeq ($(ARCH),arm64)
+	APPIMAGE_ARCH := aarch64
 else
 	APPIMAGE_ARCH := $(ARCH)
 endif

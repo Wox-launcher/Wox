@@ -10,7 +10,8 @@ export WOX_TEST_ASSETS="$root/assets"
 export PATH="$work/bin:/usr/bin:/bin"
 
 printf '#!/bin/sh\nprintf "launched" > "$XDG_DATA_HOME/launched"\n' > "$work/release/wox-linux-amd64"
-(cd "$work/release" && sha256sum --text wox-linux-amd64 > SHA256SUMS)
+printf '#!/bin/sh\nprintf "launched-arm64" > "$XDG_DATA_HOME/launched"\n' > "$work/release/wox-linux-arm64"
+(cd "$work/release" && sha256sum --text wox-linux-amd64 wox-linux-arm64 > SHA256SUMS)
 
 cat > "$work/bin/uname" <<'STUB'
 #!/usr/bin/env bash
@@ -42,7 +43,7 @@ case "$1" in
   https://github.com/Wox-launcher/Wox/releases/download/v9.8.7/*)
     asset=${1##*/}
     cp "$WOX_TEST_RELEASE/$asset" "$output"
-    if [[ "$asset" == wox-linux-amd64 ]]; then
+    if [[ "$asset" == wox-linux-amd64 || "$asset" == wox-linux-arm64 ]]; then
       [[ "$progress_bar" == 1 && "$silent" == 0 ]] || exit 22
       case "${WOX_TEST_DOWNLOAD:-}" in
         interrupted) exit 18 ;;
@@ -112,10 +113,16 @@ mkdir -p -- "${system_entry%/*}"
 cp "$WOX_TEST_ASSETS/linux/wox.desktop" "$system_entry"
 expect_failure "Wox is already installed ($system_entry)." bash "$installer"
 rm -- "$system_entry"
-expect_failure 'requires Linux x64' env WOX_TEST_ARCH=aarch64 bash "$installer"
+expect_failure 'requires Linux x64 or arm64' env WOX_TEST_ARCH=armv7l bash "$installer"
 expect_failure 'Could not download wox-linux-amd64' env WOX_TEST_DOWNLOAD=interrupted bash "$installer"
 expect_failure 'SHA-256 mismatch' env WOX_TEST_DOWNLOAD=corrupt bash "$installer"
 expect_failure 'Could not download io.github.WoxLauncher.Wox.png' env WOX_TEST_DOWNLOAD=icon-unavailable bash "$installer"
 expect_failure 'libgtk-3.so.0 => not found' env WOX_TEST_LIBS=missing bash "$installer"
 grep -F 'wox-linux-amd64.AppImage' "$work/output"
+expect_failure 'libgtk-3.so.0 => not found' env WOX_TEST_ARCH=aarch64 WOX_TEST_LIBS=missing bash "$installer"
+grep -F 'wox-linux-arm64.AppImage' "$work/output"
 test ! -e "$XDG_DATA_HOME"
+
+export XDG_DATA_HOME="$work/arm64"
+env WOX_TEST_ARCH=aarch64 bash "$installer"
+cmp "$XDG_DATA_HOME/wox/wox" "$work/release/wox-linux-arm64"
