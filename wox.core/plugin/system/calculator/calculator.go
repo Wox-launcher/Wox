@@ -104,8 +104,9 @@ func Calculate(expr string, thousandsSep, decimalSep string) (decimal.Decimal, e
 	// Check if any identifier token is not a valid function name or constant
 	for _, t := range tokens {
 		if t.kind == identToken {
+			name := strings.ToLower(t.str)
 			// Check if it's a function name
-			if _, ok := functions[t.str]; !ok {
+			if _, ok := functions[name]; !ok {
 				// If not a function, check if it's a constant
 				if _, ok := map[string]float64{
 					"e":       math.E,
@@ -119,7 +120,7 @@ func Calculate(expr string, thousandsSep, decimalSep string) (decimal.Decimal, e
 					"log2e":   math.Log2E,
 					"ln10":    math.Ln10,
 					"log10e":  math.Log10E,
-				}[strings.ToLower(t.str)]; !ok {
+				}[name]; !ok {
 					return decimal.Zero, fmt.Errorf("unknown identifier: %s", t.str)
 				}
 			}
