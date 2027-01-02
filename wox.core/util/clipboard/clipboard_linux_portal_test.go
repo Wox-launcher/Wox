@@ -600,3 +600,33 @@ func TestIsLinuxPortalSessionLostError(t *testing.T) {
 		})
 	}
 }
+
+func TestPortalReadsDrainSignalsWithoutLosingChangeNotification(t *testing.T) {
+	installOwnedPortalSelection(t, "", "", nil)
+	linuxPortalMu.Lock()
+	linuxClipboardPortal.ownsSelection = false
+	linuxClipboardPortal.latest = portalClipboardOffer{}
+	linuxPortalMu.Unlock()
+
+	// Helper processes (such as the standalone settings window) do not run a watcher
+	// calling portalIsChanged(), yet direct reads must observe queued owner updates.
+	linuxClipboardPortal.signals <- &dbus.Signal{
+		Name: portalSelectionOwnerChangedSignal,
+		Body: []any{linuxClipboardPortal.sessionPath, map[string]dbus.Variant{
+			"session_is_owner": dbus.MakeVariant(false),
+			"mime_types":       dbus.MakeVariant([]string{portalMimeTextUTF8, linuxSensitiveMimeType}),
+		}},
+	}
+	if got := portalReadContentType(); got != ClipboardTypeText {
+		t.Fatalf("portalReadContentType() = %q, want text", got)
+	}
+	if !portalIsSensitive() {
+		t.Fatal("portalIsSensitive() = false, want true after draining queued owner signal")
+	}
+	if !portalIsChanged() {
+		t.Fatal("portalIsChanged() = false, want true so watchers do not miss changes drained by direct reads")
+	}
+	if portalIsChanged() {
+		t.Fatal("portalIsChanged() = true on second call, want false after consuming pending change")
+	}
+}

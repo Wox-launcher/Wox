@@ -5510,6 +5510,28 @@ uintptr_t wox_linux_window_display(WoxLinuxWindow *window) {
   return (uintptr_t)gtk_widget_get_display(window->window);
 }
 
+// wox_linux_focused_wayland_display returns the GdkDisplay of a currently focused
+// Wayland Wox window so in-window paste/copy can use wl_data_device directly
+// without opening an extra RemoteDesktop portal session.
+uintptr_t wox_linux_focused_wayland_display(void) {
+#ifdef GDK_WINDOWING_WAYLAND
+  for (GList *node = linux_windows; node != NULL; node = node->next) {
+    WoxLinuxWindow *window = node->data;
+    if (window == NULL || window->closed || !window->visible || window->window == NULL) {
+      continue;
+    }
+    if (!window->active && !gtk_window_is_active(GTK_WINDOW(window->window))) {
+      continue;
+    }
+    GdkDisplay *display = gtk_widget_get_display(window->window);
+    if (display != NULL && GDK_IS_WAYLAND_DISPLAY(display)) {
+      return (uintptr_t)display;
+    }
+  }
+#endif
+  return 0;
+}
+
 // A native owner handle supports generic desktop operations on GTK's owning thread.
 uintptr_t wox_linux_window_handle(WoxLinuxWindow *window) {
   return window != NULL && !window->closed ? (uintptr_t)window->window : 0;

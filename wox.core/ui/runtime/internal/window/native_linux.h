@@ -19,6 +19,7 @@ int32_t wox_linux_can_parent_popup(WoxLinuxWindow *window);
 
 int32_t wox_linux_webview_evaluate(WoxLinuxWindow *target, const char *script, uint64_t callback);
 uintptr_t wox_linux_window_display(WoxLinuxWindow *window);
+uintptr_t wox_linux_focused_wayland_display(void);
 uintptr_t wox_linux_window_handle(WoxLinuxWindow *window);
 int32_t wox_linux_window_software_rendering(WoxLinuxWindow *window);
 int32_t wox_linux_window_move_sprites(WoxLinuxWindow *window, int32_t front, WoxSpriteSegment segment, const uint8_t *pixels, const WoxAtlasSprite *items);
