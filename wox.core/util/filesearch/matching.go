@@ -198,21 +198,26 @@ func fuzzyPathText(key string) string {
 	if !strings.Contains(key, "\u0307") {
 		return key
 	}
-	// A mark below the i can precede its dot, separately or as part
-	// of a precomposed letter such as į. Leave all other bases alone.
+	// A dot can reorder past a mark below (į), but never past a mark
+	// of the same combining class (í), even inside a precomposed letter.
+	dotClass := norm.NFD.PropertiesString("\u0307").CCC()
 	afterI := false
 	return strings.Map(func(r rune) rune {
-		if afterI && unicode.IsMark(r) {
-			if r == '\u0307' {
-				afterI = false
-				return -1
-			}
+		if r <= unicode.MaxASCII {
+			afterI = r == 'i'
 			return r
 		}
-		afterI = r == 'i'
-		if r > unicode.MaxASCII {
-			parts := norm.NFD.PropertiesString(string(r)).Decomposition()
+		if afterI && r == '\u0307' {
+			afterI = false
+			return -1
+		}
+		props := norm.NFD.PropertiesString(string(r))
+		if props.LeadCCC() == 0 {
+			parts := props.Decomposition()
 			afterI = len(parts) > 0 && parts[0] == 'i'
+		}
+		if props.TrailCCC() == dotClass {
+			afterI = false
 		}
 		return r
 	}, key)

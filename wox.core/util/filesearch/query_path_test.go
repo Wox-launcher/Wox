@@ -101,6 +101,44 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 	}
 }
 
+// TestColumnPathDottedI checks literal recall independently of fuzzy folding.
+// Compare scores as well as counts so a literal hit keeps its ranking bonus.
+func TestColumnPathDottedI(t *testing.T) {
+	builder := column.NewBuilder(filepath.Join(t.TempDir(), "root"), 1)
+	for _, record := range []column.Record{
+		{ID: 2, ParentID: 1, Name: "a", Flags: column.Directory},
+		{ID: 3, ParentID: 2, Name: "i", Flags: column.Directory},
+		{ID: 4, ParentID: 2, Name: "i\u0307", Flags: column.Directory},
+		{ID: 5, ParentID: 4, Name: "notes", Flags: column.Directory},
+		{ID: 6, ParentID: 5, Name: "file.txt"},
+	} {
+		if err := builder.Add(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := builder.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := column.View{Base: base}
+	for _, tc := range []struct {
+		raw   string
+		count int
+	}{
+		{"\u0307/notes", 2},
+		{"a/í\u0307", 0},
+		{"a/i\u0301\u0307", 0},
+		{"a/i\u0307\u0301", 4},
+	} {
+		query := normalizeSearchQuery(SearchQuery{Raw: tc.raw})
+		got, err := searchColumnView(context.Background(), view, query, 0)
+		want := exhaustiveColumnPaths(view, query, 0)
+		if err != nil || len(got) != tc.count || !reflect.DeepEqual(got, want) {
+			t.Errorf("query=%+q: got=%+v exhaustive=%+v want count=%d error=%v", tc.raw, got, want, tc.count, err)
+		}
+	}
+}
+
 // TestColumnParallelPathRetrieval crosses the worker-partition threshold and
 // checks both selective retrieval and the bounded broad-query fallback.
 func TestColumnParallelPathRetrieval(t *testing.T) {

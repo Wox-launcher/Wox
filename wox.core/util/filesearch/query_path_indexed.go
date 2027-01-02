@@ -68,7 +68,10 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 				if runes == len(key) {
 					matched = pattern.MatchesNormalizedASCII(key)
 				} else {
-					matched = pattern.MatchesSubsequence(fuzzyPathText(key))
+					// A literal query can start at a dot removed by fuzzy folding.
+					// Keep those candidates for the scorer's raw substring check.
+					folded := fuzzyPathText(key)
+					matched = pattern.MatchesSubsequence(folded) || (len(folded) != len(key) && strings.Contains(key, text))
 				}
 				if key == "" || !matched {
 					return
