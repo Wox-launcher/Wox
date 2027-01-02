@@ -749,6 +749,7 @@ func (m *Manager) buildFailedPluginQueryResponse(ctx context.Context, pluginInst
 	// behavior stay compatible with the existing result pipeline.
 	failedResult := m.GetResultForFailedQuery(ctx, pluginInstance.Metadata, query, err)
 	return QueryResponse{
+		QueryFailed: true,
 		Results: []QueryResult{
 			m.PolishResult(ctx, pluginInstance, query, metadataLayout, failedResult),
 		},
@@ -1838,11 +1839,18 @@ func (m *Manager) serializeContextData(contextData map[string]string) string {
 }
 
 func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
+	return m.runQuery(ctx, query, m.autoQueryHistory)
+}
+
+// runQuery shares execution with silent hotkeys, which have no visible input to learn.
+func (m *Manager) runQuery(ctx context.Context, query Query, history *autoQueryHistoryRecorder) QueryExecution {
 	queryStart := util.GetSystemTimestamp()
-	if !util.IsHeadlessSession(query.SessionId) {
+	if util.IsHeadlessSession(query.SessionId) {
+		history = nil
+	} else {
 		m.lastInteractiveQuery.Store(queryStart)
-		if m.autoQueryHistory != nil {
-			m.autoQueryHistory.beginQuery(query)
+		if history != nil {
+			history.beginQuery(query)
 		}
 	}
 	if tracker := timetracking.New("manager_query_enter"); tracker.Enabled() {
@@ -1887,8 +1895,8 @@ func (m *Manager) Query(ctx context.Context, query Query) QueryExecution {
 			m.notifyPluginCircuitOpen(context.WithoutCancel(ctx), instance, cooldown)
 		},
 		onPluginResponse: func(ctx context.Context, query Query, response QueryResponse) {
-			if m.autoQueryHistory != nil && !util.IsHeadlessSession(query.SessionId) {
-				m.autoQueryHistory.schedule(ctx, query, response)
+			if history != nil {
+				history.schedule(ctx, query, response)
 			}
 		},
 	})
@@ -2035,7 +2043,7 @@ func (m *Manager) QuerySilent(ctx context.Context, query Query) bool {
 	defer m.resultStore.clearSession(query.SessionId)
 	var startTimestamp = util.GetSystemTimestamp()
 	var results []QueryResultUI
-	execution := m.Query(ctx, query)
+	execution := m.runQuery(ctx, query, nil)
 	for {
 		select {
 		case r := <-execution.Results:
@@ -2392,6 +2400,8 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 
 	m.presentation.allowGlobalToolbarForAction(sessionId, queryId, meta.Id)
 	actionCtx := util.WithQueryIdContext(util.WithSessionContext(ctx, resultCache.Query.SessionId), resultCache.Query.Id)
+	var declined atomic.Bool
+	actionCtx = context.WithValue(actionCtx, actionConfirmationKey{}, &declined)
 	actionCache.Action(actionCtx, ActionContext{
 		HostCallbackId: actionCache.HostCallbackId,
 		ResultId:       resultId,
@@ -2402,6 +2412,12 @@ func (m *Manager) ExecuteAction(ctx context.Context, sessionId string, queryId s
 
 	if err != nil {
 		return err
+	}
+	if declined.Load() {
+		if util.IsHeadlessSession(sessionId) {
+			return util.ErrRequiresInteraction
+		}
+		return ErrActionCancelled
 	}
 	if util.IsHeadlessSession(sessionId) {
 		return nil
@@ -2463,7 +2479,8 @@ func (m *Manager) SubmitFormAction(ctx context.Context, sessionId string, queryI
 
 func (m *Manager) postExecuteAction(ctx context.Context, resultCache *QueryResultCache, actionId string, contextData map[string]string) {
 	meta := resultCache.PluginInstance.Metadata
-	if isResultBindingMaintenanceAction(actionId) {
+	// History actions must not save the history filter in either query or ranking history.
+	if isResultBindingMaintenanceAction(actionId) || meta.Id == common.QueryHistoryPluginID {
 		return
 	}
 
@@ -2482,9 +2499,12 @@ func (m *Manager) postExecuteAction(ctx context.Context, resultCache *QueryResul
 		}
 	}
 
-	// Add to query history only if query is not empty (skip empty homepage queries)
-	if resultCache.Query.RawQuery != "" {
-		setting.GetSettingManager().AddQueryHistory(ctx, plainQueryForHistory(resultCache.Query))
+	query := resultCache.Query
+	if query.RawQuery != "" {
+		if m.autoQueryHistory != nil {
+			m.autoQueryHistory.finish(query.SessionId, query.Id)
+		}
+		setting.GetSettingManager().AddQueryHistory(ctx, plainQueryForHistory(query))
 	}
 }
 

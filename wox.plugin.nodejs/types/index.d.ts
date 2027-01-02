@@ -1922,6 +1922,19 @@ export interface ToastMsgAction {
   Action: (ctx: Context, actionContext: ToastMsgActionContext) => Promise<void> | void
 }
 
+export interface ConfirmOption {
+  Title: string
+  Message?: string
+  ConfirmLabel?: string
+  CancelLabel?: string
+  Destructive?: boolean
+}
+
+export interface ConfirmResult {
+  Confirmed: boolean
+  ErrMsg?: string
+}
+
 export interface ShowToastMsgOption {
   Message: string
   Title?: string
@@ -1979,6 +1992,8 @@ export interface PublicAPI {
 
   /** @deprecated Use ShowToastMsg for an independent notification window. */
   Notify: (ctx: Context, message: string) => Promise<void>
+  /** Keep the launcher open with PreventHideAfterAction. Proceed only when Confirmed is true. */
+  Confirm: (ctx: Context, option: ConfirmOption) => Promise<ConfirmResult>
   /** Show an independent notification window. Requires Wox >= 2.5.0. */
   ShowToastMsg: (ctx: Context, option: ShowToastMsgOption) => Promise<ShowToastMsgResult>
 

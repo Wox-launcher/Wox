@@ -343,6 +343,7 @@ func (e *queryExecution) runResultAliasJob(job queryPluginJob) {
 		}
 		select {
 		case e.resultsChan <- response.ToUI():
+			e.callbacks.onPluginResponse(e.ctx, e.query, response)
 		case <-e.ctx.Done():
 		}
 	})

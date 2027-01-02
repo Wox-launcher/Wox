@@ -238,6 +238,22 @@ const opened = await this.api.InvokePluginTool(ctx, {
 
 ## Actions
 
+### Confirm a decision
+
+Set `PreventHideAfterAction: true` for an asynchronous action that calls `Confirm`. The host dispatches the callback independently of the launcher. Keep the window open and pass the callback context.
+
+```ts
+const decision = await api.Confirm(ctx, {
+  Title: "Delete this entry?",
+  Message: "This cannot be undone.",
+  ConfirmLabel: "Delete",
+  Destructive: true
+})
+if (!decision.Confirmed) return
+```
+
+Only an explicit approval returns true. Cancellation, a changed query and an unavailable launcher all return false. The title is required. The message and both button labels support `i18n:` keys. Cancel is focused initially.
+
 For a transient notification with one optional action, use `ShowToastMsg` on Wox 2.5.0 or newer:
 
 ```typescript

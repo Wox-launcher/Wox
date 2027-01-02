@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"wox/common"
 	"wox/setting"
@@ -20,16 +19,6 @@ func TestPreviewOnlyQueryLayoutHidesResultList(t *testing.T) {
 	}
 	assert.Nil(t, layout.GridLayout)
 	assert.False(t, layout.ChatMode)
-}
-
-func TestQueryResponseAutoRecordQueryHistoryStaysInsideCore(t *testing.T) {
-	data, err := json.Marshal(QueryResponse{AutoRecordQueryHistory: true})
-	assert.NoError(t, err)
-	assert.False(t, strings.Contains(string(data), "AutoRecordQueryHistory"))
-
-	var response QueryResponse
-	assert.NoError(t, json.Unmarshal([]byte(`{"AutoRecordQueryHistory":true}`), &response))
-	assert.False(t, response.AutoRecordQueryHistory)
 }
 
 func TestQueryResponseCarriesPluginPreviewToUI(t *testing.T) {

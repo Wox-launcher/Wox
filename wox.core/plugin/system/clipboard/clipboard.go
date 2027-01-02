@@ -1498,12 +1498,7 @@ func (c *ClipboardPlugin) convertFileRecord(ctx context.Context, record Clipboar
 		PreventHideAfterAction: true,
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
-				return
-			}
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
-			c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+			c.deleteFromResults(ctx, record)
 		},
 	})
 
@@ -1789,12 +1784,7 @@ func (c *ClipboardPlugin) convertTextRecord(ctx context.Context, record Clipboar
 		PreventHideAfterAction: true,
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
-				return
-			}
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
-			c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+			c.deleteFromResults(ctx, record)
 		},
 	})
 
@@ -2026,12 +2016,7 @@ func (c *ClipboardPlugin) convertImageRecord(ctx context.Context, record Clipboa
 		PreventHideAfterAction: true,
 		Hotkey:                 util.PrimaryHotkey("d"),
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-			if err := c.deleteRecord(ctx, record); err != nil {
-				c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
-				return
-			}
-			c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
-			c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
+			c.deleteFromResults(ctx, record)
 		},
 	})
 	if record.OCRText != nil {
@@ -2085,6 +2070,22 @@ func (c *ClipboardPlugin) restoreImageRecordToClipboard(ctx context.Context, rec
 		return nil
 	}
 	return fmt.Errorf("failed to decode image file for clipboard restore: id=%s", record.ID)
+}
+
+// Favorite assets may be the user's only saved copy. Ordinary history stays one-step.
+func (c *ClipboardPlugin) deleteFromResults(ctx context.Context, record ClipboardRecord) {
+	if record.IsFavorite && !c.api.Confirm(ctx, plugin.ConfirmOption{
+		Title: "i18n:plugin_clipboard_delete_favorite_title", Message: "i18n:plugin_clipboard_delete_favorite_warning",
+		ConfirmLabel: "i18n:plugin_clipboard_delete", Destructive: true,
+	}).Confirmed {
+		return
+	}
+	if err := c.deleteRecord(ctx, record); err != nil {
+		c.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("failed to delete record: %s", diagnostic.ErrorKind(err)))
+		return
+	}
+	c.api.Log(ctx, plugin.LogLevelInfo, fmt.Sprintf("deleted clipboard record: %s", record.ID))
+	c.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: true})
 }
 
 // deleteRecord removes a clipboard record from its storage (DB or favorites) and cleans up related assets

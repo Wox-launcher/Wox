@@ -510,6 +510,7 @@ type App struct {
 	featureTip       featureTipState
 	resultList       resultController
 	actions          actionPanelController
+	confirmation     *launcherConfirmation
 	shellPreview     shellPreviewState
 	webView          webViewPreviewController
 	nativeFile       nativeFilePreviewController
@@ -794,6 +795,10 @@ func (a *App) start() error {
 		OnFileDragEnded: a.resultDrag.handleResultDragEnded,
 		OnKey: func(event woxui.KeyEvent) bool {
 			a.idleMonitor.Activity()
+			if a.confirmation != nil {
+				a.handleConfirmationKey(event)
+				return true
+			}
 			if event.Down && event.Key == woxui.KeyBackspace && !event.Repeat {
 				util.GetLogger().Debug(a.lifecycleCtx, fmt.Sprintf("launcher backspace: session=%s queryId=%s windowFocused=%t focusedKey=%q composing=%t modifiers=%d",
 					a.sessionID, a.querySession.query.QueryID, host.WindowFocused(), host.FocusedKey(), event.Composing, event.Modifiers))
@@ -822,6 +827,9 @@ func (a *App) start() error {
 			return a.dispatchWindowKey(event, host, settingsPluginID, a.requestLauncherShortcutClose, a.onKey)
 		},
 		OnTextInput: func(event woxui.TextInputEvent) {
+			if a.confirmation != nil {
+				return
+			}
 			a.idleMonitor.Activity()
 			if !host.TextInput(event) {
 				a.onTextInput(event)
@@ -947,6 +955,7 @@ func (a *App) setLauncherVisible(visible bool) {
 	}
 	a.syncHomepageWidgetRow()
 	if !visible {
+		a.cancelConfirmation()
 		a.cancelResultResize()
 		a.clearFeatureTip()
 		a.featureTip.showID = ""
@@ -1437,6 +1446,7 @@ func (a *App) notifySettingViewChanged(inSettingView bool) error {
 // a QueryID without clearing them keeps reporting that older state for the new query.
 // Callers that replace the whole query, such as setQuery, own this bookkeeping already.
 func (a *App) beginQueryGenerationLocked() {
+	a.cancelConfirmation()
 	a.idleMonitor.Activity()
 	a.querySession.releaseRefreshResultHoldLocked()
 	a.querySession.startNewGeneration()
@@ -1468,6 +1478,7 @@ func (a *App) resetQuery(query plainQuery) {
 // replaceQuery installs a complete query. When rememberPrevious is set, Ctrl/Cmd+Z
 // restores the prior query box state, including plugin context from ChangeQuery.
 func (a *App) replaceQuery(query plainQuery, rememberPrevious bool) {
+	a.cancelConfirmation()
 	a.idleMonitor.Activity()
 	var previous queryHintSnapshot
 	var previousUndo []queryHintSnapshot
@@ -2000,6 +2011,10 @@ func (a *App) applyWindowBoundsOnUI(useShowPosition bool) error {
 	if requestedHeight > 0 {
 		// Width is the launcher window width; height uses the same logical-pixel window size.
 		height = max(requestedHeight, minimumHeight)
+	}
+	// A single result can leave less space than the dialog buttons alone need.
+	if a.confirmation != nil {
+		height = max(height, int(densityMetrics.scaled(244)))
 	}
 	current, err := a.window.Bounds()
 	if err != nil {

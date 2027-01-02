@@ -84,6 +84,7 @@ type View interface {
 	OpenOnboarding(ctx context.Context) error
 	OpenWrapped(ctx context.Context, year int) error
 	OpenMacOSPermissionFlow(ctx context.Context, permissionType string) error
+	Confirm(ctx context.Context, option common.ConfirmOption) bool
 	ShowToolbarMessage(ctx context.Context, message plugin.ToolbarMsgUI) error
 	ClearToolbarMessage(ctx context.Context, toolbarMessageID string) error
 	ShowSystemToolbarMessage(ctx context.Context, message common.SystemToolbarMsg) error

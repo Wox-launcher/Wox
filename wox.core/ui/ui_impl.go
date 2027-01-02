@@ -154,6 +154,12 @@ func (u *uiImpl) UpdateAttentionUnreadCount(ctx context.Context, unreadCount int
 	u.applyView(ctx, "update attention unread count", func(view contract.View) error { return view.UpdateAttentionUnreadCount(ctx, unreadCount) })
 }
 
+// Confirm never falls back to the primary launcher for a missing session.
+func (u *uiImpl) Confirm(ctx context.Context, option common.ConfirmOption) bool {
+	view, err := u.getView(ctx)
+	return err == nil && view.SessionID() == util.GetContextSessionId(ctx) && view.Confirm(ctx, option)
+}
+
 func (u *uiImpl) ShowToolbarMsg(ctx context.Context, msg common.ToolbarMsgUI) {
 	u.applyView(ctx, "show toolbar message", func(view contract.View) error { return view.ShowToolbarMessage(ctx, msg) })
 }

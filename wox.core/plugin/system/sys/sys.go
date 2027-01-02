@@ -165,6 +165,13 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Aliases:     []string{"empty recycle bin", "trash", "recycle bin", "清空回收站", "清空废纸篓"},
 			SupportedOS: []string{util.PlatformWindows, util.PlatformMacOS, util.PlatformLinux},
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				if !r.api.Confirm(ctx, plugin.ConfirmOption{
+					Title:       "i18n:plugin_sys_empty_trash",
+					Message:     "i18n:plugin_sys_empty_trash_warning",
+					Destructive: true,
+				}).Confirmed {
+					return
+				}
 				r.runSystemAction(ctx, "empty_trash", runEmptyTrashCommand)
 			},
 		},
@@ -361,6 +368,12 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS: []string{util.PlatformWindows, util.PlatformMacOS},
 			IsAvailable: isEjectAllDisksCommandAvailable,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				if !r.api.Confirm(ctx, plugin.ConfirmOption{
+					Title:   "i18n:plugin_sys_eject_all_disks",
+					Message: "i18n:plugin_sys_eject_all_disks_warning",
+				}).Confirmed {
+					return
+				}
 				r.runSystemAction(ctx, "eject-all-disks", runEjectAllDisksCommand)
 			},
 		},
@@ -409,6 +422,13 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			SupportedOS: []string{util.PlatformWindows, util.PlatformMacOS},
 			IsAvailable: isQuitAllApplicationsCommandAvailable,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				if !r.api.Confirm(ctx, plugin.ConfirmOption{
+					Title:       "i18n:plugin_sys_quit_all_applications",
+					Message:     "i18n:plugin_sys_quit_all_applications_warning",
+					Destructive: true,
+				}).Confirmed {
+					return
+				}
 				r.runSystemAction(ctx, "quit-all-applications", runQuitAllApplicationsCommand)
 			},
 		},
@@ -461,6 +481,13 @@ func (r *SysPlugin) buildCommands() []SysCommand {
 			Icon:     common.NewWoxImageEmoji("🗑️"),
 			Aliases:  []string{"clear cache", "cache", "清理缓存", "清除缓存"},
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+				if !r.api.Confirm(ctx, plugin.ConfirmOption{
+					Title:       "i18n:plugin_sys_clear_all_cache",
+					Message:     "i18n:plugin_sys_clear_all_cache_subtitle",
+					Destructive: true,
+				}).Confirmed {
+					return
+				}
 				location := util.GetLocation()
 				cacheDirectory := location.GetCacheDirectory()
 
@@ -1083,26 +1110,16 @@ func (r *SysPlugin) buildCommandAction(command SysCommand, contextData common.Co
 	}
 }
 
-// powerCommandAction arms only the live result's callback. ContextData is also
-// saved for homepage and shortcut restores, so it must never authorize execution.
+// Ask on every invocation, including commands restored from a shortcut or homepage.
 func (r *SysPlugin) powerCommandAction(commandID string, run func() (*exec.Cmd, error)) func(context.Context, plugin.ActionContext) {
-	return func(ctx context.Context, actionContext plugin.ActionContext) {
-		result := r.api.GetUpdatableResult(ctx, actionContext.ResultId)
-		if result == nil || result.Actions == nil {
-			return
-		}
-		for i := range *result.Actions {
-			action := &(*result.Actions)[i]
-			if action.Id != actionContext.ResultActionId {
-				continue
-			}
-			title, subtitle := r.getSystemPowerConfirmationText(commandID)
-			result.Title, result.SubTitle = &title, &subtitle
-			action.Action = func(ctx context.Context, _ plugin.ActionContext) {
-				r.executeConfirmedSystemCommand(ctx, commandID, run)
-			}
-			r.api.UpdateResult(ctx, *result)
-			return
+	return func(ctx context.Context, _ plugin.ActionContext) {
+		title, message := r.getSystemPowerConfirmationText(commandID)
+		if r.api.Confirm(ctx, plugin.ConfirmOption{
+			Title:       title,
+			Message:     message,
+			Destructive: commandID != "sleep" && commandID != "hibernate",
+		}).Confirmed {
+			r.executeConfirmedSystemCommand(ctx, commandID, run)
 		}
 	}
 }

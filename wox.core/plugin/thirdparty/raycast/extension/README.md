@@ -39,7 +39,7 @@ The host resolves the nine built-in colors and CSS values for the current appear
 | Open and reveal | Default application, explicit application or native file picker. An invalid explicit application fails without opening the default |
 | Selection | Prefer the query snapshot. Targeted reads require a matching window. Finder paths and macOS text lookup require Accessibility access |
 | macOS permissions | Recognized access errors provide a shortcut to Privacy & Security. A missing database can also reflect absent data, so retry remains available |
-| Alerts | The invoking row shows confirmation and cancellation actions. Leaving, changing the query, or unloading cancels the prompt. Remembered choices are unsupported |
+| Alerts | The launcher shows the shared confirmation dialog. Leaving, changing the query, or unloading cancels the prompt. Remembered choices are unsupported |
 
 macOS supports concealed and transient text. Windows uses the clipboard monitor exclusion marker. Unsupported privacy modes and history offsets fail explicitly. Desktop capabilities vary with permissions and active window support. A missing selection never falls back to the launcher's editor.
 

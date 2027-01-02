@@ -120,6 +120,7 @@ var pluginRequestHandlers = map[string]pluginRequestHandler{
 	"CopyIfUnchanged":             (*IPCHost).handleCopyIfUnchanged,
 	"Paste":                       (*IPCHost).handlePaste,
 	"ListQueryHotkeys":            (*IPCHost).handleListQueryHotkeys,
+	"Confirm":                     (*IPCHost).handleConfirm,
 	"PromptQueryHotkey":           (*IPCHost).handlePromptQueryHotkey,
 	"Screenshot":                  (*IPCHost).handleScreenshot,
 	"GetCacheFolder":              (*IPCHost).handleGetCacheFolder,

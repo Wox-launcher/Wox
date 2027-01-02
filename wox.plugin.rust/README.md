@@ -91,6 +91,23 @@ The listener also receives `Cancel` and `CancelInSource` outcomes.
 
 ## System and plugin APIs
 
+### Confirm a decision
+
+```rust
+let decision = api.confirm(ctx, ConfirmOption {
+    title: "Delete this entry?".into(),
+    message: "This cannot be undone.".into(),
+    confirm_label: "Delete".into(),
+    destructive: true,
+    ..Default::default()
+});
+if !decision.confirmed {
+    return;
+}
+```
+
+Only an explicit approval returns true. Cancellation, a changed query and an unavailable launcher all return false. The title is required. The message and both button labels support `i18n:` keys. Cancel is focused initially.
+
 Declare only the capabilities you use in `Permissions.Capabilities` in `plugin.json`.
 
 | Rust method | Capability | Behavior |

@@ -368,6 +368,10 @@ func (a *App) buildLauncher(frame woxui.FrameInfo) woxwidget.Widget {
 		overlay = launcherPreparedSection("launcher-table-overlay-section", "table-overlay", launcherPreparedSectionProps{Signature: a.launcherTableOverlaySectionSignature(snapshot, width, height, frame.Scale), Width: width, Height: height, Child: overlay})
 		nativePreviewOcclusion = woxui.Rect{Width: width, Height: height}
 	}
+	if pending := a.confirmation; pending != nil {
+		overlay = pending.dialog(a.formControlTheme(snapshot))
+		nativePreviewOcclusion = woxui.Rect{Width: width, Height: height}
+	}
 	if nativePreviewOcclusion.Width > 0 && nativePreviewOcclusion.Height > 0 {
 		// Native preview occlusion uses window coordinates, while floating panels use content coordinates.
 		nativePreviewOcclusion.X += contentBounds.X

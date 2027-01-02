@@ -172,7 +172,7 @@ func TestCalculateDigitSeparator(t *testing.T) {
 	}
 }
 
-func TestCalculatorDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
+func TestCalculatorDisplayResultHasTextPayload(t *testing.T) {
 	api := &calculatorTestAPI{settings: map[string]string{}}
 	calculator := &CalculatorPlugin{api: api, debounceInterval: time.Hour}
 
@@ -193,12 +193,9 @@ func TestCalculatorDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
 	if p := response.Results[0].Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != "2" {
 		t.Fatalf("text payload: %+v", p)
 	}
-	if !response.AutoRecordQueryHistory {
-		t.Fatal("successful calculator query did not opt into automatic history")
-	}
 }
 
-func TestCalculatorInvalidPromptDoesNotOptIntoAutomaticQueryHistory(t *testing.T) {
+func TestCalculatorEmptyAndInvalidPrompts(t *testing.T) {
 	api := &calculatorTestAPI{settings: map[string]string{}}
 	calculator := &CalculatorPlugin{api: api, debounceInterval: time.Hour}
 
@@ -210,14 +207,11 @@ func TestCalculatorInvalidPromptDoesNotOptIntoAutomaticQueryHistory(t *testing.T
 	})
 
 	empty := calculator.Query(t.Context(), plugin.Query{Type: plugin.QueryTypeInput, TriggerKeyword: "calculator"})
-	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_calculator_expression_example" || empty.AutoRecordQueryHistory {
+	if len(empty.Results) != 0 || empty.EmptyState == nil || empty.EmptyState.SubTitle != "i18n:plugin_calculator_expression_example" {
 		t.Fatalf("empty calculator response = %+v", empty)
 	}
 	if len(response.Results) != 0 || response.EmptyState != nil {
 		t.Fatalf("unmatched input = %+v", response)
-	}
-	if response.AutoRecordQueryHistory {
-		t.Fatal("invalid calculator prompt opted into automatic history")
 	}
 }
 
@@ -225,14 +219,11 @@ func TestCalculatorStillRecordsPrivateHistoryAfterDebounce(t *testing.T) {
 	api := &calculatorTestAPI{settings: map[string]string{}}
 	calculator := &CalculatorPlugin{api: api, debounceInterval: 10 * time.Millisecond}
 
-	response := calculator.Query(context.Background(), plugin.Query{
+	calculator.Query(context.Background(), plugin.Query{
 		Type:     plugin.QueryTypeInput,
 		RawQuery: "2+2",
 		Search:   "2+2",
 	})
-	if !response.AutoRecordQueryHistory {
-		t.Fatal("successful calculator query did not opt into global automatic history")
-	}
 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {

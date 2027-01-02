@@ -105,6 +105,10 @@ func (StubAPI) CreateWindow(ctx context.Context, option plugin.CreateWindowOptio
 	return plugin.CreateWindowResult{}
 }
 
+func (StubAPI) Confirm(context.Context, plugin.ConfirmOption) plugin.ConfirmResult {
+	return plugin.ConfirmResult{}
+}
+
 func (StubAPI) ShowToastMsg(ctx context.Context, option plugin.ShowToastMsgOption) plugin.ShowToastMsgResult {
 	return plugin.ShowToastMsgResult{Success: true}
 }

@@ -132,6 +132,7 @@ function createAPI(config, hostCall, navigation) {
   api.confirmAlert = async options => {
     const confirmed = await hostCall('confirmAlert', {
       title: options.title, message: options.message,
+      destructive: options.primaryAction?.style === api.Alert.ActionStyle.Destructive,
       primaryTitle: options.primaryAction?.title, dismissTitle: options.dismissAction?.title
     });
     if (confirmed) await options.primaryAction?.onAction?.();

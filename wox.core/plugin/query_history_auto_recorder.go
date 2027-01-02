@@ -3,9 +3,9 @@ package plugin
 import (
 	"context"
 	"strings"
-	"sync"
 	"time"
 	"wox/common"
+	"wox/util"
 )
 
 const autoRecordQueryHistoryDelay = 800 * time.Millisecond
@@ -15,11 +15,10 @@ type autoQueryHistorySession struct {
 	timer   *time.Timer
 }
 
-// autoQueryHistoryRecorder records stable display-only queries without learning intermediate input.
+// autoQueryHistoryRecorder records each stable input once, even when several plugins return results.
 type autoQueryHistoryRecorder struct {
-	mu       sync.Mutex
 	delay    time.Duration
-	sessions map[string]*autoQueryHistorySession
+	sessions *util.HashMap[string, *autoQueryHistorySession]
 	record   func(context.Context, common.PlainQuery)
 }
 
@@ -27,7 +26,7 @@ type autoQueryHistoryRecorder struct {
 func newAutoQueryHistoryRecorder(delay time.Duration, record func(context.Context, common.PlainQuery)) *autoQueryHistoryRecorder {
 	return &autoQueryHistoryRecorder{
 		delay:    delay,
-		sessions: map[string]*autoQueryHistorySession{},
+		sessions: util.NewHashMap[string, *autoQueryHistorySession](),
 		record:   record,
 	}
 }
@@ -38,48 +37,55 @@ func (r *autoQueryHistoryRecorder) beginQuery(query Query) {
 		return
 	}
 
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if current := r.sessions[query.SessionId]; current != nil && current.timer != nil {
-		current.timer.Stop()
-	}
-	r.sessions[query.SessionId] = &autoQueryHistorySession{queryID: query.Id}
+	r.sessions.Compute(query.SessionId, func(current *autoQueryHistorySession, _ bool) (*autoQueryHistorySession, bool) {
+		if current != nil && current.timer != nil {
+			current.timer.Stop()
+		}
+		if query.Type != QueryTypeInput || strings.TrimSpace(query.RawQuery) == "" {
+			return nil, false
+		}
+		return &autoQueryHistorySession{queryID: query.Id}, true
+	})
 }
 
-// schedule records the latest eligible query after the user leaves it unchanged for the debounce window.
+// schedule starts the debounce window on the first usable result, independent of slower plugins.
 func (r *autoQueryHistoryRecorder) schedule(ctx context.Context, query Query, response QueryResponse) {
-	if !response.AutoRecordQueryHistory || len(response.Results) == 0 || query.Type != QueryTypeInput || query.SessionId == "" || query.Id == "" || strings.TrimSpace(query.RawQuery) == "" {
+	if len(response.Results) == 0 || response.QueryFailed || response.QueryBackpressured || response.Context.PluginId == common.QueryHistoryPluginID {
+		return
+	}
+	if len(response.Results) == 1 && response.Results[0].Preview.PreviewType == WoxPreviewTypeQueryRequirementSettings {
 		return
 	}
 
-	r.mu.Lock()
-	current := r.sessions[query.SessionId]
-	if current == nil || current.queryID != query.Id {
-		r.mu.Unlock()
-		return
-	}
-	if current.timer != nil {
-		current.timer.Stop()
-	}
-
-	plainQuery := plainQueryForHistory(query)
-	var timer *time.Timer
-	timer = time.AfterFunc(r.delay, func() {
-		r.mu.Lock()
-		latest := r.sessions[query.SessionId]
-		if latest != current || latest.queryID != query.Id || latest.timer != timer {
-			r.mu.Unlock()
-			return
+	sessionID, queryID := query.SessionId, query.Id
+	r.sessions.Compute(sessionID, func(current *autoQueryHistorySession, exists bool) (*autoQueryHistorySession, bool) {
+		if !exists || current.queryID != queryID || current.timer != nil {
+			return current, exists
 		}
-		latest.timer = nil
-		r.mu.Unlock()
-
-		if r.record != nil {
-			r.record(context.WithoutCancel(ctx), plainQuery)
-		}
+		plainQuery := plainQueryForHistory(query)
+		current.timer = time.AfterFunc(r.delay, func() {
+			if r.finish(sessionID, queryID) && r.record != nil {
+				r.record(context.WithoutCancel(ctx), plainQuery)
+			}
+		})
+		return current, true
 	})
-	current.timer = timer
-	r.mu.Unlock()
+}
+
+// finish removes a pending query on timeout or action so late responses cannot schedule it again.
+func (r *autoQueryHistoryRecorder) finish(sessionID, queryID string) bool {
+	finished := false
+	r.sessions.Compute(sessionID, func(current *autoQueryHistorySession, exists bool) (*autoQueryHistorySession, bool) {
+		if !exists || current.queryID != queryID {
+			return current, exists
+		}
+		if current.timer != nil {
+			current.timer.Stop()
+		}
+		finished = true
+		return nil, false
+	})
+	return finished
 }
 
 // plainQueryForHistory preserves the routing identity needed to restore a query.

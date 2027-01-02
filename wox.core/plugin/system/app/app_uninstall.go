@@ -329,6 +329,14 @@ func (a *ApplicationPlugin) buildUninstallAction(info appInfo, displayName strin
 		Icon:        icons.Get(icons.ActionDelete),
 		ContextData: actionContextData,
 		Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+			if !a.api.Confirm(ctx, plugin.ConfirmOption{
+				Title:        "i18n:plugin_app_confirm_uninstall",
+				Message:      displayName,
+				ConfirmLabel: "i18n:plugin_app_uninstall",
+				Destructive:  true,
+			}).Confirmed {
+				return
+			}
 			a.executeUninstall(ctx, info, displayName)
 		},
 	}, true

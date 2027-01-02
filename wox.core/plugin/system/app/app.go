@@ -3161,6 +3161,7 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 				}
 				// Capture current Pid for the closure
 				currentAppPid := appInfo.Pid
+				processPath := window.GetProcessPath(currentAppPid)
 				actions = append(actions, plugin.QueryResultAction{
 					Name:          "i18n:plugin_app_terminate",
 					SearchAliases: []string{"kill"},
@@ -3172,7 +3173,18 @@ func (a *ApplicationPlugin) refreshRunningApps(ctx context.Context) {
 						"action": "terminate",
 					},
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-						// peacefully kill the process
+						if !a.api.Confirm(ctx, plugin.ConfirmOption{
+							Title:        "i18n:plugin_app_confirm_terminate",
+							Message:      appInfo.Name + "\n" + a.api.GetTranslation(ctx, "i18n:plugin_app_terminate_warning"),
+							ConfirmLabel: "i18n:plugin_app_terminate",
+							Destructive:  true,
+						}).Confirmed {
+							return
+						}
+						// The original PID may have been recycled while the dialog was open.
+						if processPath == "" || window.GetProcessPath(currentAppPid) != processPath {
+							return
+						}
 						p, getErr := os.FindProcess(currentAppPid)
 						if getErr != nil {
 							a.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("error finding process %d: %s", currentAppPid, diagnostic.ErrorKind(getErr)))

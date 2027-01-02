@@ -482,6 +482,9 @@ type SystemAPI interface {
 	// ListQueryHotkeys returns Query Hotkeys whose Query targets one of this plugin's non-global trigger keywords.
 	ListQueryHotkeys(ctx context.Context, option ListQueryHotkeysOption) ListQueryHotkeysResult
 
+	// Confirm waits for an explicit choice in the originating launcher. Only Confirmed authorizes the operation.
+	Confirm(ctx context.Context, option ConfirmOption) ConfirmResult
+
 	// PromptQueryHotkey opens Wox Settings with a pre-filled Query Hotkey editor for one of this plugin's non-global trigger keywords.
 	PromptQueryHotkey(ctx context.Context, option PromptQueryHotkeyOption) PromptQueryHotkeyResult
 }
@@ -1588,7 +1591,8 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 	if latest, ok := manager.presentation.latestSessionQueries.Load(query.SessionId); ok && latest != query.Id {
 		return false
 	}
-	if set, ok := manager.resultStore.getQuery(query.SessionId, query.Id); ok {
+	set, ok := manager.resultStore.getQuery(query.SessionId, query.Id)
+	if ok {
 		select {
 		case <-set.queryDone:
 			return false
@@ -1610,6 +1614,11 @@ func (a *APIImpl) PushResults(ctx context.Context, query Query, results []QueryR
 	accepted := manager.GetUI().PushResults(ctx, payload)
 	if accepted && len(results) > 0 {
 		manager.queryScheduler.notePluginQueryProgress(query, a.pluginInstance.Metadata.Id)
+		// Streaming plugins may return an empty final response. Keep the original
+		// launcher input and scope even if the host only echoed part of the query.
+		if set != nil && manager.autoQueryHistory != nil {
+			manager.autoQueryHistory.schedule(ctx, set.Query, QueryResponse{Results: results, Context: BuildQueryContext(set.Query, a.pluginInstance)})
+		}
 	}
 	return accepted
 }

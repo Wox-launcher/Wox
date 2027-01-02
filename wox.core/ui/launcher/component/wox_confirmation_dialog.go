@@ -8,9 +8,11 @@ import (
 // ConfirmationDialogProps supplies both choices and the copy explaining their consequences.
 type ConfirmationDialogProps struct {
 	ID, Title, Message, CancelLabel, ConfirmLabel string
-	Destructive                                   bool
-	OnCancel, OnConfirm                           func()
-	Theme                                         ControlTheme
+	// Optional hints for shortcuts handled by the dialog owner.
+	CancelHotkey, ConfirmHotkey string
+	Destructive                 bool
+	OnCancel, OnConfirm         func()
+	Theme                       ControlTheme
 }
 
 // WoxConfirmationDialog keeps the actions accessible while longer or translated copy scrolls.
@@ -32,15 +34,16 @@ func WoxConfirmationDialog(p ConfirmationDialogProps) widget.Widget {
 		}
 		cancel := button("cancel", p.CancelLabel, ButtonSecondary, p.OnCancel)
 		confirm := button("confirm", p.ConfirmLabel, ButtonPrimary, p.OnConfirm)
+		cancel.Hotkey, confirm.Hotkey = p.CancelHotkey, p.ConfirmHotkey
 		if p.Destructive {
 			// Use the status color for ink on a tinted surface so it follows light and dark themes.
 			confirm.Theme.Accent, confirm.Theme.AccentText = withAlpha(p.Theme.Error, 40), p.Theme.Error
 		}
 		actionsAxis := widget.Horizontal
-		buttonStyle := ui.TextStyle{Size: s(ButtonFontSize)}
-		cancelText, _ := measure.MeasureText(p.CancelLabel, buttonStyle)
-		confirmText, _ := measure.MeasureText(p.ConfirmLabel, buttonStyle)
-		if cancelText.Size.Width+confirmText.Size.Width+4*s(14)+s(8) > inner {
+		// Stack before a translated label or its platform shortcut crowds the other button.
+		cancelWidth := widget.MeasureStateless(measure, WoxButton(cancel), inner).Width
+		confirmWidth := widget.MeasureStateless(measure, WoxButton(confirm), inner).Width
+		if cancelWidth+confirmWidth+s(8) > inner {
 			actionsAxis = widget.Vertical
 			cancel.Width, confirm.Width = inner, inner
 			actionHeight = 2*actionHeight + s(8)

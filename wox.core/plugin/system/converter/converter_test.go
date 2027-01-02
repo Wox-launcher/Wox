@@ -43,7 +43,7 @@ func TestMiddleEasternCurrencies(t *testing.T) {
 					t.Fatalf("got %+v, want %v %s", result.Value, want, to)
 				}
 				response := c.Query(context.Background(), plugin.Query{Search: input})
-				if len(response.Results) != 1 || !response.AutoRecordQueryHistory || len(response.Results[0].Actions) != 3 {
+				if len(response.Results) != 1 || len(response.Results[0].Actions) != 3 {
 					t.Fatalf("missing currency result or copy actions: %+v", response)
 				}
 			})
@@ -177,7 +177,7 @@ func TestDateQuerySeparatesWeekday(t *testing.T) {
 	}
 }
 
-func TestTimeDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
+func TestTimeDisplayResultHasTextPayload(t *testing.T) {
 	ctx := context.Background()
 	api := converterTestAPI{}
 	converter := &Converter{api: api, catalog: newCatalog()}
@@ -190,20 +190,17 @@ func TestTimeDisplayResultOptsIntoAutomaticQueryHistory(t *testing.T) {
 	if p := response.Results[0].Payloads; len(p) != 1 || p[0].Type != plugin.ResultPayloadText || p[0].Text != response.Results[0].Title {
 		t.Fatalf("text payload: %+v", p)
 	}
-	if !response.AutoRecordQueryHistory {
-		t.Fatal("successful time query did not opt into automatic history")
-	}
 }
 
-func TestInvalidConverterQueryDoesNotOptIntoAutomaticQueryHistory(t *testing.T) {
+func TestInvalidConverterQueryHasNoResults(t *testing.T) {
 	ctx := context.Background()
 	api := converterTestAPI{}
 	converter := &Converter{api: api, catalog: newCatalog()}
 
 	response := converter.Query(ctx, plugin.Query{Type: plugin.QueryTypeInput, RawQuery: "time in nowhere-invalid", Search: "time in nowhere-invalid"})
 
-	if response.AutoRecordQueryHistory {
-		t.Fatal("invalid converter query opted into automatic history")
+	if len(response.Results) != 0 {
+		t.Fatalf("invalid converter query returned results: %+v", response.Results)
 	}
 }
 
@@ -214,9 +211,6 @@ func TestCryptoConsentPrecedesPrices(t *testing.T) {
 	r := c.Query(context.Background(), plugin.Query{Search: "(1BTC + 1 ETH) to USD"})
 	if len(r.Results) != 1 || r.Results[0].Id != cryptoConsentResultID {
 		t.Fatalf("expected consent: %+v", r)
-	}
-	if r.AutoRecordQueryHistory {
-		t.Fatal("consent is not a calculated result")
 	}
 	if r = c.Query(context.Background(), plugin.Query{Search: "1BTC +"}); len(r.Results) != 0 {
 		t.Fatal("incomplete input requested consent")

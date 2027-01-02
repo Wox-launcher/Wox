@@ -941,7 +941,15 @@ func (s *ShellPlugin) buildDeleteConfiguredCommandAction(data shellContextData) 
 			if !currentData.IsSavedCommand {
 				return
 			}
-			if err := s.deleteConfiguredCommand(ctx, currentData.SavedCommandIndex); err != nil {
+			if !s.api.Confirm(ctx, plugin.ConfirmOption{
+				Title:        "i18n:plugin_shell_delete_command",
+				Message:      currentData.Title,
+				ConfirmLabel: "i18n:plugin_shell_delete",
+				Destructive:  true,
+			}).Confirmed {
+				return
+			}
+			if err := s.deleteConfiguredCommand(ctx, currentData); err != nil {
 				s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell command: %s", diagnostic.ErrorKind(err)))
 				s.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: fmt.Sprintf(i18n.GetI18nManager().TranslateWox(ctx, "plugin_shell_command_delete_failed"), err.Error())})
 				return
@@ -1102,12 +1110,17 @@ func (s *ShellPlugin) updateConfiguredCommand(ctx context.Context, commandIndex 
 	return s.saveConfiguredCommands(ctx, commands)
 }
 
-func (s *ShellPlugin) deleteConfiguredCommand(ctx context.Context, commandIndex int) error {
+func (s *ShellPlugin) deleteConfiguredCommand(ctx context.Context, data shellContextData) error {
+	commandIndex := data.SavedCommandIndex
 	commands := s.loadCommands(ctx)
 	if commandIndex < 0 || commandIndex >= len(commands) {
 		return fmt.Errorf("command index out of range: %d", commandIndex)
 	}
 
+	// A settings edit may have moved a different command into the selected slot.
+	if cmd := commands[commandIndex]; cmd.Alias != data.Title || cmd.Command != data.Command {
+		return fmt.Errorf("saved command changed")
+	}
 	commands = append(commands[:commandIndex], commands[commandIndex+1:]...)
 	return s.saveConfiguredCommands(ctx, commands)
 }
@@ -1364,13 +1377,7 @@ func (s *ShellPlugin) queryHistory(ctx context.Context, query plugin.Query, sear
 				PreventHideAfterAction: true,
 				ContextData:            actionCtxData,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-					util.Go(ctx, "delete shell session from history", func() {
-						if err := s.deleteSessionResources(ctx, history.ID, liveSessionID, actionContext.ResultId); err != nil {
-							s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(history=%s): %s", history.ID, diagnostic.ErrorKind(err)))
-							return
-						}
-						s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
-					})
+					s.finishSessionDeletion(ctx, s.deleteSessionResources(ctx, history.ID, liveSessionID, actionContext.ResultId))
 				},
 			},
 		)
@@ -1605,13 +1612,7 @@ func (s *ShellPlugin) buildDirectExecuteResult(ctx context.Context, command stri
 			PreventHideAfterAction: true,
 			ContextData:            actionCtxData,
 			Action: func(ctx context.Context, actionContext plugin.ActionContext) {
-				util.Go(ctx, "delete shell session from current result", func() {
-					if err := s.deleteSessionByActionContext(ctx, actionContext); err != nil {
-						s.api.Log(ctx, plugin.LogLevelError, fmt.Sprintf("Failed to delete shell session(result=%s): %s", actionContext.ResultId, diagnostic.ErrorKind(err)))
-						return
-					}
-					s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{PreserveSelectedIndex: false})
-				})
+				s.finishSessionDeletion(ctx, s.deleteSessionByActionContext(ctx, actionContext))
 			},
 		},
 	)
@@ -2297,6 +2298,18 @@ func (s *ShellPlugin) buildActionContextDataForCommand(data shellContextData) ma
 	return contextData
 }
 
+// A cancelled deletion must leave the current result, selection and live preview intact.
+func (s *ShellPlugin) finishSessionDeletion(ctx context.Context, err error) {
+	if errors.Is(err, plugin.ErrActionCancelled) {
+		return
+	}
+	if err != nil {
+		s.api.Log(ctx, plugin.LogLevelError, "Failed to delete shell session: "+diagnostic.ErrorKind(err))
+		return
+	}
+	s.api.RefreshQuery(ctx, plugin.RefreshQueryParam{})
+}
+
 func (s *ShellPlugin) deleteSessionByActionContext(ctx context.Context, actionContext plugin.ActionContext) error {
 	s.initSessionStores()
 	historyID := actionContext.ContextData[shellActionHistoryIDKey]
@@ -2350,11 +2363,24 @@ func (s *ShellPlugin) deleteSessionResources(ctx context.Context, historyID stri
 	}
 
 	if history != nil && history.Background {
+		// Background jobs are detached, so deleting their history does not stop the process.
+		if history.Status == "running" && !s.api.Confirm(ctx, plugin.ConfirmOption{
+			Title: "i18n:plugin_shell_delete_running_title", Message: "i18n:plugin_shell_delete_background_warning",
+			ConfirmLabel: "i18n:plugin_shell_delete", Destructive: true,
+		}).Confirmed {
+			return plugin.ErrActionCancelled
+		}
 		sessionID = ""
 	}
 
 	if sessionID != "" {
 		if cs, ok := s.commandSessions.Load(sessionID); ok {
+			if cs.isStillRunning() && !s.api.Confirm(ctx, plugin.ConfirmOption{
+				Title: "i18n:plugin_shell_delete_running_title", Message: "i18n:plugin_shell_delete_running_warning",
+				ConfirmLabel: "i18n:plugin_shell_delete", Destructive: true,
+			}).Confirmed {
+				return plugin.ErrActionCancelled
+			}
 			cs.stopBindings()
 			s.commandSessions.Delete(sessionID)
 			if cs.savedKey != "" {

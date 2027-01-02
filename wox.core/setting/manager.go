@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,8 @@ type Manager struct {
 	preserveAutostart atomic.Bool
 	// autoBackupOnce keeps the daily backup loop from being scheduled twice.
 	autoBackupOnce sync.Once
+	// Serialize history edits with timer and action writes between Get and Set.
+	queryHistoryMu sync.Mutex
 	// backupMu guards the single in-flight backup and its watchers.
 	backupMu       sync.Mutex
 	backupRunning  bool
@@ -262,6 +265,9 @@ func (m *Manager) UnpinResult(ctx context.Context, resultHash ResultHash, query 
 }
 
 func (m *Manager) AddQueryHistory(ctx context.Context, query common.PlainQuery) {
+	m.queryHistoryMu.Lock()
+	defer m.queryHistoryMu.Unlock()
+
 	query.QueryHint = query.QueryHint.Clone()
 	histories := m.woxSetting.QueryHistories.Get()
 	newHistory := QueryHistory{
@@ -288,6 +294,28 @@ func (m *Manager) AddQueryHistory(ctx context.Context, query common.PlainQuery) 
 	if err := m.woxSetting.QueryHistories.Set(histories); err != nil {
 		util.GetLogger().Error(ctx, fmt.Sprintf("failed to persist query history: %s", err.Error()))
 	}
+}
+
+// DeleteQueryHistory ignores a stale row if the same query has since been recorded again.
+func (m *Manager) DeleteQueryHistory(target QueryHistory) error {
+	m.queryHistoryMu.Lock()
+	defer m.queryHistoryMu.Unlock()
+
+	histories := m.woxSetting.QueryHistories.Get()
+	for index, entry := range histories {
+		if entry.Timestamp == target.Timestamp && plainQueryHistoryEqual(entry.Query, target.Query) {
+			// Other readers may still be iterating the current settings snapshot.
+			return m.woxSetting.QueryHistories.Set(slices.Delete(slices.Clone(histories), index, index+1))
+		}
+	}
+	return nil
+}
+
+// ClearQueryHistory clears the full store, independent of any active search filter.
+func (m *Manager) ClearQueryHistory() error {
+	m.queryHistoryMu.Lock()
+	defer m.queryHistoryMu.Unlock()
+	return m.woxSetting.QueryHistories.Set([]QueryHistory{})
 }
 
 func plainQueryHistoryEqual(left, right common.PlainQuery) bool {

@@ -245,6 +245,14 @@ func (p *FeedbackPlugin) buildClearLogsResult() plugin.QueryResult {
 				IsDefault:              true,
 				PreventHideAfterAction: true,
 				Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+					if !p.api.Confirm(ctx, plugin.ConfirmOption{
+						Title:        "i18n:plugin_feedback_clear_logs_confirm_title",
+						Message:      "i18n:plugin_feedback_clear_logs_confirm_subtitle",
+						ConfirmLabel: "i18n:plugin_feedback_clear_logs_title",
+						Destructive:  true,
+					}).Confirmed {
+						return
+					}
 					p.clearLogs(ctx)
 				},
 			},

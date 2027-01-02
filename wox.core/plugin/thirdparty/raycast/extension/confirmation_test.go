@@ -17,25 +17,36 @@ import (
 	"wox/util/shell"
 )
 
-// awaitConfirmation ignores ordinary async updates and waits for the two local confirmation actions.
-func awaitConfirmation(t *testing.T, api *recordingAPI) plugin.UpdatableResult {
-	t.Helper()
-	timer := time.NewTimer(10 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case update := <-api.updates:
-			if update.Actions != nil && len(*update.Actions) == 2 && (*update.Actions)[0].Id == "raycast:confirm" {
-				actions := *update.Actions
-				if !actions[0].IsDefault || actions[0].Hotkey != "enter" || actions[1].Hotkey != "ctrl+enter" {
-					t.Fatalf("unexpected confirmation hotkeys: %+v", actions)
-				}
-				return update
-			}
-		case <-timer.C:
-			t.Fatal("confirmation was not shown")
-		}
+type testPrompt struct {
+	plugin.ConfirmOption
+	answer chan bool
+}
+
+// Confirm models a blocking launcher decision and cancellation by its caller.
+func (a *recordingAPI) Confirm(ctx context.Context, option plugin.ConfirmOption) plugin.ConfirmResult {
+	if a.prompts == nil {
+		return plugin.ConfirmResult{}
 	}
+	prompt := testPrompt{option, make(chan bool, 1)}
+	a.prompts <- prompt
+	select {
+	case ok := <-prompt.answer:
+		return plugin.ConfirmResult{Confirmed: ok}
+	case <-ctx.Done():
+		return plugin.ConfirmResult{}
+	}
+}
+
+// awaitConfirmation waits for the real runtime to reach the plugin API.
+func awaitConfirmation(t *testing.T, api *recordingAPI) testPrompt {
+	t.Helper()
+	select {
+	case prompt := <-api.prompts:
+		return prompt
+	case <-time.After(10 * time.Second):
+		t.Fatal("confirmation was not shown")
+	}
+	return testPrompt{}
 }
 
 // TestConfirmAlertResultActions verifies resolution, query cancellation and stale confirmation callbacks.
@@ -52,16 +63,14 @@ func TestConfirmAlertResultActions(t *testing.T) {
 			done := make(chan struct{})
 			go func() { response.Results[0].Actions[0].Action(ctx, plugin.ActionContext{}); close(done) }()
 			prompt := awaitConfirmation(t, api)
-			if prompt.Id != response.Results[0].Id || prompt.Title == nil || *prompt.Title != "Confirm operation?" ||
-				prompt.SubTitle == nil || *prompt.SubTitle != "Only a test" {
-				t.Fatalf("confirmation did not replace the invoking row: %+v", prompt)
+			if prompt.Title != "Confirm operation?" || prompt.Message != "Only a test" || prompt.ConfirmLabel != "Proceed" || prompt.CancelLabel != "Dismiss" {
+				t.Fatalf("unexpected confirmation: %+v", prompt)
 			}
-			actions := *prompt.Actions
 			switch outcome {
 			case "confirm":
-				actions[0].Action(ctx, plugin.ActionContext{})
+				prompt.answer <- true
 			case "cancel":
-				actions[1].Action(ctx, plugin.ActionContext{})
+				prompt.answer <- false
 			case "search":
 				next, cancel := context.WithTimeout(queryContext("confirm-window", "next"), 3*time.Second)
 				defer cancel()
@@ -74,8 +83,8 @@ func TestConfirmAlertResultActions(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("confirmation did not release the waiting action")
 			}
-			// A callback retained from the old row must never approve a finished or canceled request.
-			actions[0].Action(ctx, plugin.ActionContext{})
+			// A late reply must never approve a finished or canceled request.
+			prompt.answer <- true
 			if outcome != "leave" {
 				want := []string{"dismiss", "cancelled"}
 				if outcome == "confirm" {
@@ -205,9 +214,9 @@ func TestLocalKillProcessConfirmation(t *testing.T) {
 			}
 			switch outcome {
 			case "confirm":
-				(*prompt.Actions)[0].Action(ctx, plugin.ActionContext{})
+				prompt.answer <- true
 			case "cancel":
-				(*prompt.Actions)[1].Action(ctx, plugin.ActionContext{})
+				prompt.answer <- false
 			case "leave":
 				api.leave(ctx)
 			}
@@ -223,7 +232,7 @@ func TestLocalKillProcessConfirmation(t *testing.T) {
 					t.Fatal("confirmed test process was not terminated")
 				}
 			} else {
-				(*prompt.Actions)[0].Action(ctx, plugin.ActionContext{})
+				prompt.answer <- true
 				select {
 				case <-exited:
 					t.Fatal("canceled/exited confirmation terminated the test process")

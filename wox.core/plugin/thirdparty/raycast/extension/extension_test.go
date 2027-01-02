@@ -251,6 +251,7 @@ func TestCopyRejectsLinksAndCancellation(t *testing.T) {
 }
 
 type recordingAPI struct {
+	prompts chan testPrompt
 	plugin.API
 	mu       sync.Mutex
 	cache    string
@@ -313,7 +314,7 @@ func testPlugin(t *testing.T, source string) (*extensionPlugin, *recordingAPI) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &recordingAPI{cache: t.TempDir(), settings: map[string]string{}, updates: make(chan plugin.UpdatableResult, 100), refresh: make(chan struct{}, 100), changed: make(chan common.PlainQuery, 10), copied: make(chan string, 10)}
+	a := &recordingAPI{prompts: make(chan testPrompt, 1), cache: t.TempDir(), settings: map[string]string{}, updates: make(chan plugin.UpdatableResult, 100), refresh: make(chan struct{}, 100), changed: make(chan common.PlainQuery, 10), copied: make(chan string, 10)}
 	p := &extensionPlugin{descriptor: d, node: node, bundle: bundle, sessions: map[string]*commandSession{}}
 	p.Init(context.Background(), plugin.InitParams{API: a})
 	t.Cleanup(p.closeAll)

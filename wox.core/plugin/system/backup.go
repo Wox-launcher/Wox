@@ -118,6 +118,14 @@ func (c *BackupPlugin) restore(ctx context.Context, query plugin.Query) plugin.Q
 					Icon:                   icons.Get(icons.ActionUpdate),
 					PreventHideAfterAction: true,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						if !c.api.Confirm(ctx, plugin.ConfirmOption{
+							Title:        "i18n:plugin_backup_confirm_restore",
+							Message:      util.FormatTimestamp(backup.Timestamp) + "\n" + c.api.GetTranslation(ctx, "i18n:plugin_backup_restore_warning"),
+							ConfirmLabel: "i18n:plugin_backup_restore",
+							Destructive:  true,
+						}).Confirmed {
+							return
+						}
 						restoreErr := ui.RequestUserDataRestore(ctx, backup.Id)
 						if restoreErr != nil {
 							c.api.ShowToastMsg(ctx, plugin.ShowToastMsgOption{Message: restoreErr.Error()})

@@ -120,6 +120,25 @@ a single-plugin list or grid finishes with zero results and no plugin preview.
 Filters stay available. The message has no selection or actions. Global and
 multi-plugin searches ignore it. Older hosts can ignore this optional field.
 
+## Confirm a decision
+
+Use `prevent_hide_after_action=True` to keep the launcher open while the asynchronous callback waits for a choice.
+
+```python
+from wox_plugin import ConfirmOption
+
+decision = await self.api.confirm(ctx, ConfirmOption(
+    title="Delete this entry?",
+    message="This cannot be undone.",
+    confirm_label="Delete",
+    destructive=True,
+))
+if not decision.confirmed:
+    return
+```
+
+Only an explicit approval returns true. Cancellation, a changed query and an unavailable launcher all return false. The title is required. The message and both button labels support `i18n:` keys. Cancel is focused initially.
+
 ## Notifications
 
 For transient notifications on Wox 2.5.0 or newer, use `show_toast_msg()` with a required message and an optional title and action. The action receives its context data and runs at most once. The older `notify()` method remains available and preserves its original routing.

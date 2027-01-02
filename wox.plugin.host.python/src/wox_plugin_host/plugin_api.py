@@ -109,6 +109,8 @@ from wox_plugin import (
     StoredPluginSetting,
     SetSettingOption,
     SetSettingResult,
+    ConfirmOption,
+    ConfirmResult,
     ShowToastMsgOption,
     ShowToastMsgResult,
     ToastMsgActionContext,
@@ -324,6 +326,18 @@ class PluginAPI(PublicAPI):
             window.release()
             self.window_callbacks.pop(callback_id, None)
             raise
+
+    async def confirm(self, ctx: Context, option: ConfirmOption) -> ConfirmResult:
+        """Wait for an explicit decision in the calling launcher."""
+        payload = {
+            "Title": option.title,
+            "Message": option.message,
+            "ConfirmLabel": option.confirm_label,
+            "CancelLabel": option.cancel_label,
+            "Destructive": option.destructive,
+        }
+        result = await self.invoke_method(ctx, "Confirm", {"option": payload})
+        return ConfirmResult(confirmed=result.get("Confirmed") is True, err_msg=result.get("ErrMsg", ""))
 
     async def show_toast_msg(self, ctx: Context, option: ShowToastMsgOption) -> ShowToastMsgResult:
         """Register a one-shot action and show a transient notification."""

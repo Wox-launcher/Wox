@@ -119,6 +119,7 @@ type UI interface {
 	RestoreTheme(ctx context.Context)
 	ShowToast(ctx context.Context, msg ToastMsg)
 	UpdateAttentionUnreadCount(ctx context.Context, unreadCount int)
+	Confirm(ctx context.Context, option ConfirmOption) bool
 	ShowToolbarMsg(ctx context.Context, msg ToolbarMsgUI)
 	ClearToolbarMsg(ctx context.Context, toolbarMsgId string)
 	ShowSystemToolbarMsg(ctx context.Context, msg SystemToolbarMsg)

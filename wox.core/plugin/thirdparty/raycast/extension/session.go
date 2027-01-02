@@ -47,7 +47,7 @@ type commandSession struct {
 	sending                     bool
 	mu                          sync.Mutex
 	writeMu                     sync.Mutex
-	// Serialize async row publication with confirmation display/restoration.
+	// Serialize asynchronous row publications.
 	displayMu            sync.Mutex
 	command              Command
 	cmd                  *exec.Cmd
@@ -69,7 +69,7 @@ type commandSession struct {
 	owner                *extensionPlugin
 	actionResultID       string
 	dismissing, detached bool
-	confirmation         *resultConfirmation
+	confirmation         context.CancelFunc
 	confirmationChanged  chan struct{}
 }
 
@@ -327,8 +327,7 @@ func (s *commandSession) close() {
 	s.closed = true
 	s.cancelOAuthLocked()
 	if s.confirmation != nil {
-		s.confirmation.answer <- false
-		s.confirmation = nil
+		s.confirmation()
 	}
 	select {
 	case s.changed <- struct{}{}:

@@ -33,6 +33,7 @@ use crate::types::{
     NetworkPermissionRequestOption, NetworkPermissionRequestResult, OpenArchiveOption,
     OpenArchiveResult, OpenFolderOption, OpenFolderResult, OpenUrlOption, OpenUrlResult,
     PasteOption, PasteResult, PlainQuery, PlayAudioOption, PlayAudioResult, PluginToolDescriptor, PluginToolError,
+    ConfirmOption, ConfirmResult,
     PromptQueryHotkeyOption, PromptQueryHotkeyResult,
     MarkAttentionReadOption, MarkAttentionReadResult,
     PushAttentionRequest, QueryResult, QueryResultAction, ReadCacheOption, ReadCacheResult,
@@ -874,6 +875,15 @@ impl WoxApi {
                 success: false,
                 err_msg: e,
                 hotkeys: Vec::new(),
+            })
+    }
+
+    /// Proceed only if the calling launcher received an explicit confirmation.
+    pub fn confirm(&self, _ctx: &Context, option: ConfirmOption) -> ConfirmResult {
+        self.invoke("Confirm", &option)
+            .unwrap_or_else(|e| ConfirmResult {
+                confirmed: false,
+                err_msg: e,
             })
     }
 

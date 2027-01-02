@@ -219,3 +219,25 @@ func TestWoxButtonHotkeyHint(t *testing.T) {
 		t.Fatalf("lost button label: %q", narrow.Value)
 	}
 }
+
+// A narrow confirmation must reserve room for both shortcuts before choosing its button layout.
+func TestConfirmationButtonHotkeyLayout(t *testing.T) {
+	props := ConfirmationDialogProps{ID: "prompt", Title: "Restore?", CancelLabel: "Cancel", ConfirmLabel: "Restore"}
+	host := woxwidget.NewHost(func(woxui.FrameInfo) woxwidget.Widget { return WoxConfirmationDialog(props) })
+	defer host.Dispose()
+	host.AttachServices(&hotkeyRecorderHostServices{})
+	for _, tc := range []struct {
+		width          float32
+		hints, stacked bool
+	}{{240, false, false}, {240, true, true}, {480, true, false}} {
+		if tc.hints {
+			props.CancelHotkey, props.ConfirmHotkey = "esc", "ctrl+enter"
+		}
+		host.Frame(&woxui.DisplayList{}, woxui.FrameInfo{Size: woxui.Size{Width: tc.width, Height: 300}, Scale: 1})
+		cancel, hasCancel := host.BoundsForKey("prompt/cancel")
+		confirm, hasConfirm := host.BoundsForKey("prompt/confirm")
+		if !hasCancel || !hasConfirm || (confirm.Y > cancel.Y) != tc.stacked {
+			t.Fatalf("layout %+v: cancel=%+v confirm=%+v", tc, cancel, confirm)
+		}
+	}
+}

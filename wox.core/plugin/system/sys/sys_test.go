@@ -199,20 +199,18 @@ func TestHibernateCommandMirrorsSleepConfirmation(t *testing.T) {
 }
 
 type powerCommandTestAPI struct {
+	approve bool
+	prompt  plugin.ConfirmOption
 	plugin.API
 	row plugin.QueryResult
 }
 
-// Match Core's shallow copy of actions, including their shared context data.
-func (a *powerCommandTestAPI) GetUpdatableResult(_ context.Context, id string) *plugin.UpdatableResult {
-	actions := slices.Clone(a.row.Actions)
-	return &plugin.UpdatableResult{Id: id, Actions: &actions}
-}
-
-func (a *powerCommandTestAPI) UpdateResult(_ context.Context, result plugin.UpdatableResult) bool {
-	a.row.Title = *result.Title
-	a.row.Actions = *result.Actions
-	return true
+// Confirm consumes exactly one decision for the current invocation.
+func (a *powerCommandTestAPI) Confirm(_ context.Context, option plugin.ConfirmOption) plugin.ConfirmResult {
+	a.prompt = option
+	confirmed := a.approve
+	a.approve = false
+	return plugin.ConfirmResult{Confirmed: confirmed}
 }
 
 // TestPowerCommandConfirmationIsLocalToResult simulates a homepage restore after
@@ -236,13 +234,14 @@ func TestPowerCommandConfirmationIsLocalToResult(t *testing.T) {
 	}
 	api.row = p.buildCommandResult(ctx, plugin.Query{}, command, 0)
 	press()
-	if runs != 0 || api.row.Title != "i18n:plugin_sys_hibernate_confirm_title" {
-		t.Fatalf("first press: runs=%d, title=%q", runs, api.row.Title)
+	if runs != 0 || api.prompt.Title != "i18n:plugin_sys_hibernate_confirm_title" {
+		t.Fatalf("first press: runs=%d, title=%q", runs, api.prompt.Title)
 	}
 	snapshot := maps.Clone(api.row.Restore.Data)
 	if !maps.Equal(snapshot, common.ContextData{"commandId": "hibernate"}) {
 		t.Fatalf("confirmation leaked into restore data: %v", snapshot)
 	}
+	api.approve = true
 	press()
 	if runs != 1 {
 		t.Fatalf("second press ran the command %d times", runs)
@@ -253,9 +252,10 @@ func TestPowerCommandConfirmationIsLocalToResult(t *testing.T) {
 			t.Fatal(err)
 		}
 		api.row = *restored
+		api.prompt = plugin.ConfirmOption{}
 		press()
-		if runs != 1 || api.row.Title != "i18n:plugin_sys_hibernate_confirm_title" {
-			t.Fatalf("restored %v skipped confirmation: runs=%d, title=%q", data, runs, api.row.Title)
+		if runs != 1 || api.prompt.Title != "i18n:plugin_sys_hibernate_confirm_title" {
+			t.Fatalf("restored %v skipped confirmation: runs=%d, title=%q", data, runs, api.prompt.Title)
 		}
 	}
 }

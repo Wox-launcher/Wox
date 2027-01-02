@@ -597,6 +597,9 @@ func (w *WPMPlugin) uninstallCommand(ctx context.Context, query plugin.Query) []
 					PreventHideAfterAction: true,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
 						pluginName := pluginInstance.GetName(ctx)
+						if !w.confirmUninstall(ctx, pluginName) {
+							return
+						}
 						w.showUpgradeStatus(ctx, fmt.Sprintf(
 							w.api.GetTranslation(ctx, "i18n:plugin_installer_action_start"),
 							w.api.GetTranslation(ctx, "i18n:plugin_installer_uninstall"),
@@ -840,6 +843,14 @@ func (w *WPMPlugin) createUpgradeAction(pluginManifest plugin.StorePluginManifes
 	}
 }
 
+// Both the uninstall command and catalog action remove the plugin's settings.
+func (w *WPMPlugin) confirmUninstall(ctx context.Context, name string) bool {
+	return w.api.Confirm(ctx, plugin.ConfirmOption{
+		Title: "i18n:plugin_installer_uninstall", Message: name + "\n" + w.api.GetTranslation(ctx, "i18n:plugin_wpm_uninstall_warning"),
+		ConfirmLabel: "i18n:plugin_wpm_uninstall", Destructive: true,
+	}).Confirmed
+}
+
 // createUninstallAction refreshes the catalog after removing an installed plugin.
 func (w *WPMPlugin) createUninstallAction(pluginManifest plugin.StorePluginManifest) plugin.QueryResultAction {
 	return plugin.QueryResultAction{
@@ -850,6 +861,9 @@ func (w *WPMPlugin) createUninstallAction(pluginManifest plugin.StorePluginManif
 			pluginName := pluginManifest.GetName(ctx)
 			instances := plugin.GetPluginManager().GetPluginInstances()
 			if inst, ok := lo.Find(instances, func(it *plugin.Instance) bool { return it.Metadata.Id == pluginManifest.Id }); ok {
+				if !w.confirmUninstall(ctx, pluginName) {
+					return
+				}
 				util.Go(ctx, "uninstall plugin", func() {
 					w.showUpgradeStatus(ctx, fmt.Sprintf(
 						w.api.GetTranslation(ctx, "i18n:plugin_installer_action_start"),

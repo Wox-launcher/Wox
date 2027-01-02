@@ -79,6 +79,8 @@ import {
   OpenDataFileResult,
   SetSettingOption,
   SetSettingResult,
+  ConfirmOption,
+  ConfirmResult,
   ShowToastMsgOption,
   ShowToastMsgResult,
   UpdatableResult,
@@ -330,6 +332,10 @@ export class PluginAPI implements PublicAPI {
 
   async Notify(ctx: Context, message: string): Promise<void> {
     await this.invokeMethod(ctx, "Notify", { message })
+  }
+
+  async Confirm(ctx: Context, option: ConfirmOption): Promise<ConfirmResult> {
+    return (await this.invokeMethod(ctx, "Confirm", { option: JSON.stringify(option) })) as ConfirmResult
   }
 
   async ShowToastMsg(ctx: Context, option: ShowToastMsgOption): Promise<ShowToastMsgResult> {

@@ -136,7 +136,6 @@ func (c *CalculatorPlugin) Init(ctx context.Context, initParams plugin.InitParam
 
 func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.QueryResponse {
 	var results []plugin.QueryResult
-	autoRecordQueryHistory := false
 
 	if query.TriggerKeyword == "" {
 		if !c.hasOperator(query.Search) {
@@ -154,7 +153,6 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 		formattedResult := c.formatWithSeparators(val, thousandsSep, decimalSep)
 
 		c.addCalculatorHistoryDebounced(ctx, query.Search, result)
-		autoRecordQueryHistory = true
 
 		results = append(results, plugin.QueryResult{
 			Title:       formattedResult,
@@ -204,7 +202,6 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 			formattedResult := c.formatWithSeparators(val, thousandsSep, decimalSep)
 
 			c.addCalculatorHistoryDebounced(ctx, query.Search, result)
-			autoRecordQueryHistory = true
 
 			results = append(results, plugin.QueryResult{
 				Title:       formattedResult,
@@ -298,7 +295,7 @@ func (c *CalculatorPlugin) Query(ctx context.Context, query plugin.Query) plugin
 		}
 	}
 
-	return plugin.QueryResponse{Results: results, AutoRecordQueryHistory: autoRecordQueryHistory}
+	return plugin.NewQueryResponse(results)
 }
 
 func calculatorExpressionIdentityKey(expression string) string {

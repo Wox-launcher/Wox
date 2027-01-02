@@ -87,6 +87,15 @@ func (w *IPCHost) handleListQueryHotkeys(ctx context.Context, pluginInstance *pl
 	return pluginInstance.API.ListQueryHotkeys(ctx, option), nil
 }
 
+// handleConfirm waits for a choice in the caller's launcher session.
+func (w *IPCHost) handleConfirm(ctx context.Context, instance *plugin.Instance, request JsonRpcRequest) (any, error) {
+	var option plugin.ConfirmOption
+	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {
+		return nil, err
+	}
+	return instance.API.Confirm(ctx, option), nil
+}
+
 func (w *IPCHost) handlePromptQueryHotkey(ctx context.Context, pluginInstance *plugin.Instance, request JsonRpcRequest) (any, error) {
 	var option plugin.PromptQueryHotkeyOption
 	if err := json.Unmarshal([]byte(request.Params["option"]), &option); err != nil {

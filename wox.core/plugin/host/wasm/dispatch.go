@@ -76,6 +76,7 @@ var apiHandlers = map[string]apiHandler{
 	"CopyIfUnchanged":             handleCopyIfUnchanged,
 	"Paste":                       handlePaste,
 	"ListQueryHotkeys":            handleListQueryHotkeys,
+	"Confirm":                     handleConfirm,
 	"PromptQueryHotkey":           handlePromptQueryHotkey,
 	"Screenshot":                  handleScreenshot,
 	"GetOSPermissionStatus":       handleGetOSPermissionStatus,
@@ -570,6 +571,15 @@ func handleListQueryHotkeys(_ *WasmPlugin, ctx context.Context, api plugin.API, 
 		return nil, err
 	}
 	return api.ListQueryHotkeys(ctx, option), nil
+}
+
+// handleConfirm shares the interactive decision with native and IPC plugins.
+func handleConfirm(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {
+	var option plugin.ConfirmOption
+	if err := unmarshalParams(raw, &option); err != nil {
+		return nil, err
+	}
+	return api.Confirm(ctx, option), nil
 }
 
 func handlePromptQueryHotkey(_ *WasmPlugin, ctx context.Context, api plugin.API, raw json.RawMessage) (any, error) {

@@ -192,9 +192,6 @@ type QueryResponse struct {
 	Context            QueryContext
 	// PluginPreview is installed once for the active plugin context; later queries do not replace it.
 	PluginPreview *WoxPreview `json:",omitempty"`
-	// AutoRecordQueryHistory lets built-in Go plugins mark a successful display-only query as completed.
-	// It stays inside core so external plugin protocols do not gain a new compatibility contract.
-	AutoRecordQueryHistory bool `json:"-"`
 }
 
 func NewQueryResponse(results []QueryResult) QueryResponse {

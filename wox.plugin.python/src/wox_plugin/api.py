@@ -49,6 +49,7 @@ from .models.query import ChangeQueryParam, CopyParams, MetadataCommand, Query, 
 from .models.result import Result, UpdatableResult  # noqa: F401
 from .models.setting import PluginSettingDefinitionItem
 from .models.toolbar_msg import ToolbarMsg
+from .models.confirm import ConfirmOption, ConfirmResult
 from .models.toast_msg import ShowToastMsgOption, ShowToastMsgResult
 from .models.drag_out import (
     DragOutListenOption,
@@ -462,6 +463,10 @@ class PublicAPI(Protocol):
 
     async def create_window(self, ctx: Context, option: CreateWindowOption) -> CreateWindowResult:
         """Create a hidden WoxView window with an instance-bound content API."""
+        ...
+
+    async def confirm(self, ctx: Context, option: ConfirmOption) -> ConfirmResult:
+        """Set prevent_hide_after_action and proceed only when confirmed is True."""
         ...
 
     async def show_toast_msg(self, ctx: Context, option: ShowToastMsgOption) -> ShowToastMsgResult:

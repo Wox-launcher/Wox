@@ -126,6 +126,14 @@ func (c *ThemePlugin) Query(ctx context.Context, query plugin.Query) plugin.Quer
 					Icon:                   icons.Get(icons.ActionDelete),
 					PreventHideAfterAction: true,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						if !c.api.Confirm(ctx, plugin.ConfirmOption{
+							Title:        "i18n:plugin_theme_uninstall_theme",
+							Message:      theme.GetName(ctx),
+							ConfirmLabel: "i18n:plugin_theme_uninstall_theme",
+							Destructive:  true,
+						}).Confirmed {
+							return
+						}
 						if installed, ok := findInstalledTheme(uiManager.GetAllThemes(ctx), themeID); ok {
 							uiManager.UninstallTheme(ctx, installed)
 						}
@@ -297,6 +305,14 @@ func (c *ThemePlugin) queryRestore(ctx context.Context, query plugin.Query) []pl
 					Icon:                   icons.Get(icons.ActionUpdate),
 					PreventHideAfterAction: true,
 					Action: func(ctx context.Context, actionContext plugin.ActionContext) {
+						if !c.api.Confirm(ctx, plugin.ConfirmOption{
+							Title:        "i18n:plugin_theme_restore_title",
+							Message:      "i18n:plugin_theme_restore_warning",
+							ConfirmLabel: "i18n:plugin_theme_restore_action",
+							Destructive:  true,
+						}).Confirmed {
+							return
+						}
 						plugin.GetPluginManager().GetUI().RestoreTheme(ctx)
 					},
 				},

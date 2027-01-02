@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 	"wox/common"
@@ -16,9 +17,9 @@ func TestAutoQueryHistoryRecorderRecordsStableQueryForCompletion(t *testing.T) {
 	query := Query{Id: "query", SessionId: "session", Type: QueryTypeInput, RawQuery: "time in ny"}
 
 	recorder.beginQuery(query)
-	response := QueryResponse{
-		Results:                []QueryResult{{Title: "12:24"}},
-		AutoRecordQueryHistory: true,
+	var response QueryResponse
+	if err := json.Unmarshal([]byte(`{"Results":[{"Title":"12:24"}]}`), &response); err != nil {
+		t.Fatal(err)
 	}
 	recorder.schedule(context.Background(), query, response)
 	recorder.schedule(context.Background(), query, response)
@@ -32,6 +33,8 @@ func TestAutoQueryHistoryRecorderRecordsStableQueryForCompletion(t *testing.T) {
 	if history.QueryText != "time in ny" || history.QueryType != QueryTypeInput {
 		t.Fatalf("recorded query = %#v", history)
 	}
+	// A slow plugin can finish after the first response has already been recorded.
+	recorder.schedule(context.Background(), query, response)
 	select {
 	case duplicate := <-recorded:
 		t.Fatalf("recorded duplicate query: %#v", duplicate)
@@ -59,8 +62,7 @@ func TestAutoQueryHistoryRecorderPreservesScope(t *testing.T) {
 	}
 	recorder.beginQuery(query)
 	recorder.schedule(context.Background(), query, QueryResponse{
-		Results:                []QueryResult{{Title: "Desktop"}},
-		AutoRecordQueryHistory: true,
+		Results: []QueryResult{{Title: "Desktop"}},
 	})
 
 	var history common.PlainQuery
@@ -81,7 +83,7 @@ func TestAutoQueryHistoryRecorderCancelsOlderQuery(t *testing.T) {
 	})
 	oldQuery := Query{Id: "old", SessionId: "session", Type: QueryTypeInput, RawQuery: "time in ny"}
 	newQuery := Query{Id: "new", SessionId: "session", Type: QueryTypeInput, RawQuery: "time in lon"}
-	response := QueryResponse{Results: []QueryResult{{Title: "time"}}, AutoRecordQueryHistory: true}
+	response := QueryResponse{Results: []QueryResult{{Title: "time"}}}
 
 	recorder.beginQuery(oldQuery)
 	recorder.schedule(context.Background(), oldQuery, response)
@@ -89,6 +91,9 @@ func TestAutoQueryHistoryRecorderCancelsOlderQuery(t *testing.T) {
 	// A response from the old plugin pipeline must not revive the cancelled query.
 	recorder.schedule(context.Background(), oldQuery, response)
 	recorder.schedule(context.Background(), newQuery, response)
+	if recorder.finish(oldQuery.SessionId, oldQuery.Id) {
+		t.Fatal("an action on a previous query cancelled the current query")
+	}
 
 	select {
 	case query := <-recorded:
@@ -115,18 +120,28 @@ func TestAutoQueryHistoryRecorderRejectsIneligibleResponses(t *testing.T) {
 		query    Query
 		response QueryResponse
 	}{
-		{name: "not opted in", query: Query{Id: "one", SessionId: "one", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}}},
-		{name: "empty results", query: Query{Id: "two", SessionId: "two", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{AutoRecordQueryHistory: true}},
-		{name: "selection query", query: Query{Id: "three", SessionId: "three", Type: QueryTypeSelection, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}, AutoRecordQueryHistory: true}},
-		{name: "blank input", query: Query{Id: "four", SessionId: "four", Type: QueryTypeInput, RawQuery: "   "}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}, AutoRecordQueryHistory: true}},
-		{name: "no session", query: Query{Id: "five", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}, AutoRecordQueryHistory: true}},
-		{name: "no query id", query: Query{SessionId: "six", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}, AutoRecordQueryHistory: true}},
+		{name: "history search", query: Query{Id: "one", SessionId: "one", Type: QueryTypeInput, RawQuery: "history abc"}, response: QueryResponse{Context: QueryContext{PluginId: common.QueryHistoryPluginID}, Results: []QueryResult{{Title: "abc"}}}},
+		{name: "failed", query: Query{Id: "failed", SessionId: "failed", Type: QueryTypeInput, RawQuery: "sample"}, response: QueryResponse{QueryFailed: true, Results: []QueryResult{{Title: "error"}}}},
+		{name: "settings required", query: Query{Id: "setup", SessionId: "setup", Type: QueryTypeInput, RawQuery: "sample"}, response: QueryResponse{Results: []QueryResult{{Preview: WoxPreview{PreviewType: WoxPreviewTypeQueryRequirementSettings}}}}},
+		{name: "empty results", query: Query{Id: "two", SessionId: "two", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{}},
+		{name: "selection query", query: Query{Id: "three", SessionId: "three", Type: QueryTypeSelection, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}}},
+		{name: "blank input", query: Query{Id: "four", SessionId: "four", Type: QueryTypeInput, RawQuery: "   "}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}}},
+		{name: "no session", query: Query{Id: "five", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}}},
+		{name: "no query id", query: Query{SessionId: "six", Type: QueryTypeInput, RawQuery: "1+1"}, response: QueryResponse{Results: []QueryResult{{Title: "2"}}}},
 	}
 
 	for _, test := range tests {
 		recorder.beginQuery(test.query)
 		recorder.schedule(context.Background(), test.query, test.response)
 	}
+	actioned := Query{Id: "action", SessionId: "action", Type: QueryTypeInput, RawQuery: "sample"}
+	recorder.beginQuery(actioned)
+	result := NewQueryResponse([]QueryResult{{Title: "sample"}})
+	recorder.schedule(t.Context(), actioned, result)
+	if !recorder.finish(actioned.SessionId, actioned.Id) {
+		t.Fatal("action did not cancel pending history")
+	}
+	recorder.schedule(t.Context(), actioned, result)
 	select {
 	case query := <-recorded:
 		t.Fatalf("recorded ineligible query: %#v", query)

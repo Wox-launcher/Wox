@@ -292,6 +292,7 @@ from .models.ai import (
 )
 from .models.attention import AttentionAction, AttentionActionType, MarkAttentionReadOption, MarkAttentionReadResult, PushAttentionRequest
 from .models.context import Context
+from .models.confirm import ConfirmOption, ConfirmResult
 from .models.toast_msg import ShowToastMsgOption, ShowToastMsgResult, ToastMsgAction, ToastMsgActionContext
 from .models.image import WoxImage, WoxImageType
 from .models.log import LogLevel
@@ -676,6 +677,8 @@ __all__: List[str] = [
     "assistant_message",
     # Query
     "ChangeQueryParam",
+    "ConfirmOption",
+    "ConfirmResult",
     "ShowToastMsgOption",
     "ShowToastMsgResult",
     "ToastMsgAction",

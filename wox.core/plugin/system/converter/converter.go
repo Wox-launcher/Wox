@@ -276,7 +276,7 @@ func (c *Converter) Query(ctx context.Context, query plugin.Query) plugin.QueryR
 		text := item.text
 		actions = append(actions, plugin.QueryResultAction{Name: "i18n:" + item.key, Icon: icons.Get(item.icon), Action: func(context.Context, plugin.ActionContext) { clipboard.WriteText(text) }})
 	}
-	return plugin.QueryResponse{AutoRecordQueryHistory: true, Results: []plugin.QueryResult{{
+	return plugin.QueryResponse{Results: []plugin.QueryResult{{
 		Title:       presentation.Formatted,
 		Payloads:    []plugin.QueryResultPayload{{Type: plugin.ResultPayloadText, Text: presentation.Formatted}},
 		SubTitle:    presentation.SubTitle,

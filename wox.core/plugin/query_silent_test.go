@@ -44,7 +44,6 @@ func (p *silentLifetimePlugin) Query(ctx context.Context, _ Query) QueryResponse
 func TestSilentQueryReleasesTemporarySessions(t *testing.T) {
 	initPluginManagerLoadTest(t)
 	manager := newManager()
-	manager.autoQueryHistory = nil
 	plugin := &silentLifetimePlugin{t: t}
 	instance := &Instance{Plugin: plugin, Metadata: Metadata{Id: "silent", Name: "Silent", TriggerKeywords: []string{"silent"}}}
 	instance.API = NewAPI(instance)
@@ -57,6 +56,7 @@ func TestSilentQueryReleasesTemporarySessions(t *testing.T) {
 		require.EqualValues(t, i+1, plugin.released.Load())
 		_, retained := manager.resultStore.sessions.Load(query.SessionId)
 		require.False(t, retained, "temporary hotkey session leaked")
+		require.False(t, manager.autoQueryHistory.sessions.Exist(query.SessionId), "silent query scheduled automatic history")
 	}
 	require.EqualValues(t, 3, plugin.actions.Load())
 	_, retained := manager.resultStore.getQuery("visible", "keep")
