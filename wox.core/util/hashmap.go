@@ -18,11 +18,18 @@ func NewHashMap[K comparable, V any]() *HashMap[K, V] {
 }
 
 func (h *HashMap[K, V]) UnmarshalJSON(b []byte) error {
+	var decoded map[K]V
+	if err := json.Unmarshal(b, &decoded); err != nil {
+		return err
+	}
+	if decoded == nil {
+		decoded = make(map[K]V)
+	}
+
 	h.rw.Lock()
 	defer h.rw.Unlock()
 
-	h.inner = make(map[K]V)
-	json.Unmarshal(b, &h.inner)
+	h.inner = decoded
 	return nil
 }
 
