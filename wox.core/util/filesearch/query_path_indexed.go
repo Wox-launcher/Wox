@@ -68,7 +68,7 @@ func searchIndexedColumnPaths(ctx context.Context, view column.View, query Searc
 				if runes == len(key) {
 					matched = pattern.MatchesNormalizedASCII(key)
 				} else {
-					matched = pattern.MatchesSubsequence(key)
+					matched = pattern.MatchesSubsequence(fuzzyPathText(key))
 				}
 				if key == "" || !matched {
 					return

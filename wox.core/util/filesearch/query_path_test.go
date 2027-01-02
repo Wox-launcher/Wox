@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"wox/util/filesearch/column"
@@ -30,6 +31,7 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		{ID: 16, ParentID: 15, Name: "notes.txt"},
 		{ID: 17, ParentID: 2, Name: "İ\u0301stanbul", Flags: column.Directory},
 		{ID: 18, ParentID: 2, Name: "I\u0307\u0301zmit", Flags: column.Directory},
+		{ID: 19, ParentID: 2, Name: "I\u0307\u0331\u0341", Flags: column.Directory},
 		{ID: 20, ParentID: 3, Name: "ca", Flags: column.Directory},
 		{ID: 21, ParentID: 20, Name: "fe", Flags: column.Directory},
 		{ID: 22, ParentID: 21, Name: "cafe", Flags: column.Directory},
@@ -64,20 +66,21 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 				27: {Record: column.Record{ID: 27, ParentID: 23, Name: "child.txt"}},
 			}
 		}
-		for _, raw := range []string{
+		dottedPaths := []string{"a/I\u0307zmir", istanbul, "a/İ\u0301zmit", "a/I\u0307\u0331\u0341", "a/I\u0331\u0307\u0341"}
+		queries := []string{
 			"ab/cafe", "a/b/cafe", "a/b/café", "a/b/café .txt", "a/b/café report", "ab/cafe missing", "ab/qae",
-			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report", "a/I\u0307zmir",
-			istanbul, "a/İ\u0301zmit",
+			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report",
 			"目标/moved", "目标/moved/cafe report", "目标/old", "a/new", "a/new/ .txt", "a/new/*",
 			"white/", "white/ .txt", "*/report.txt", `"café/report"`, `"café/" .txt`, "/", `\`, "a/", "a/b/", "a/b/cafe/", "cafe/promoted", "moved/ca/", `moved/ "child"`,
 			base.Root, filepath.VolumeName(base.Root) + string(filepath.Separator),
 			filepath.Join(base.Root, "a", "b", "café"),
-		} {
+		}
+		for _, raw := range append(queries, dottedPaths...) {
 			query := normalizeSearchQuery(SearchQuery{Raw: raw})
 			for _, limit := range []int{1, 3, 100, 0} {
 				got, err := searchColumnView(context.Background(), view, query, limit)
 				want := exhaustiveColumnPaths(view, query, limit)
-				if (raw == "a/I\u0307zmir" || raw == istanbul || raw == "a/İ\u0301zmit") && len(got) == 0 {
+				if len(got) == 0 && slices.Contains(dottedPaths, raw) {
 					t.Fatalf("lowercasing the directory or query lost the match for %+q", raw)
 				}
 				if err != nil || !reflect.DeepEqual(got, want) {

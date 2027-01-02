@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"wox/util"
 )
@@ -192,7 +193,19 @@ func (q *wildcardQuery) match(name string, fullPath string) (bool, int64) {
 // before another accent. Give decomposed i + dot the same representation
 // for fuzzy matching only. Literal path bonuses still use the stored keys.
 func fuzzyPathText(key string) string {
-	return strings.ReplaceAll(key, "i\u0307", "i")
+	if !strings.Contains(key, "\u0307") {
+		return key
+	}
+	// A mark below the i can precede its dot in canonical order.
+	afterI := false
+	return strings.Map(func(r rune) rune {
+		if afterI && r == '\u0307' {
+			afterI = false
+			return -1
+		}
+		afterI = r == 'i' || (afterI && unicode.IsMark(r))
+		return r
+	}, key)
 }
 
 func scorePathMatch(path string, query string) (bool, int64) {
