@@ -393,7 +393,6 @@ from .models.setting import (
     PluginSettingValueFilePath,
     PluginSettingValueLabel,
     PluginSettingValueWoxView,
-    PluginSettingValueWoxView,
     PluginSettingValueStyle,
     PluginSettingValueTable,
     PluginSettingValueTableColumn,
@@ -780,7 +779,6 @@ __all__: List[str] = [
     "OpenSettingPageOption",
     "OpenSettingPageResult",
     "SettingPage",
-    "PluginSettingValueWoxView",
     "create_wox_view",
     "wox_view_node",
     # Widgets
