@@ -312,7 +312,7 @@ func (p *PreparedPattern) MatchesSubsequence(text string) bool {
 // AdvanceSubsequence carries a necessary path-match condition across text
 // components without joining or retaining them. It does not compute a score.
 func (p *PreparedPattern) AdvanceSubsequence(text string, matched int) int {
-	for i, r := range text {
+	for _, r := range normalizeDottedIStacks(text) {
 		if matched == len(p.normalizedRunes) {
 			break
 		}
@@ -320,15 +320,6 @@ func (p *PreparedPattern) AdvanceSubsequence(text string, matched int) int {
 			if r >= 'A' && r <= 'Z' {
 				r += 'a' - 'A'
 			}
-		} else if r == 'İ' && startsWithMark(text[i+len("İ"):]) {
-			// A stacked İ contributes two runes to the matcher.
-			if p.normalizedRunes[matched] == 'i' {
-				matched++
-			}
-			if matched < len(p.normalizedRunes) && p.normalizedRunes[matched] == '\u0307' {
-				matched++
-			}
-			continue
 		} else {
 			r = unicode.ToLower(r)
 			if normalized, ok := diacriticsMap[r]; ok {
@@ -1797,9 +1788,41 @@ var latinAccents = func() map[[2]rune]rune {
 	return pairs
 }()
 
-func startsWithMark(s string) bool {
-	r, _ := utf8.DecodeRuneInString(s)
-	return unicode.IsMark(r)
+// A second mark can sort before the dot (İ + macron below). Decompose
+// only these stacks so unrelated letters and scripts keep their spelling.
+func normalizeDottedIStacks(s string) string {
+	if !strings.Contains(s, "İ") && !strings.Contains(s, "\u0307") {
+		return s
+	}
+	var out strings.Builder
+	start := 0
+	for i, r := range s {
+		var after string
+		switch {
+		case r == 'İ':
+			after = s[i+len("İ"):]
+		case (r == 'I' || r == 'i') && strings.HasPrefix(s[i+1:], "\u0307"):
+			after = s[i+len("i\u0307"):]
+		default:
+			continue
+		}
+		next, _ := utf8.DecodeRuneInString(after)
+		if !unicode.IsMark(next) {
+			continue
+		}
+		end := i + norm.NFD.NextBoundaryInString(s[i:], true)
+		cluster := s[i:end]
+		if decomposed := norm.NFD.String(cluster); decomposed != cluster {
+			out.WriteString(s[start:i])
+			out.WriteString(decomposed)
+			start = end
+		}
+	}
+	if start == 0 {
+		return s
+	}
+	out.WriteString(s[start:])
+	return out.String()
 }
 
 // suffix starts at the combining mark. Only fold aliases when a supported
@@ -1813,8 +1836,11 @@ func composeLatinAccent(base, mark rune, suffix string) (rune, bool) {
 	case '\u0307':
 		// I + dot composes to İ, but i + dot folds back to i and could
 		// absorb a second mark. Keep both stacks literal for equal scores.
-		if (base == 'i' || base == 'I') && startsWithMark(suffix[len("\u0307"):]) {
-			return 0, false
+		if base == 'i' || base == 'I' {
+			next, _ := utf8.DecodeRuneInString(suffix[len("\u0307"):])
+			if unicode.IsMark(next) {
+				return 0, false
+			}
 		}
 	}
 	composed, ok := latinAccents[[2]rune{base, mark}]
@@ -1823,13 +1849,9 @@ func composeLatinAccent(base, mark rune, suffix string) (rune, bool) {
 
 // normalizeToRunes converts string to lowercase and removes diacritics, appending to buf
 func normalizeToRunes(s string, buf []rune) []rune {
+	s = normalizeDottedIStacks(s)
 	var previous rune
 	for i, r := range s {
-		if r == 'İ' && startsWithMark(s[i+len("İ"):]) {
-			buf = append(buf, 'i', '\u0307')
-			previous = '\u0307'
-			continue
-		}
 		if r >= 0x300 && r <= 0x36F {
 			if composed, ok := composeLatinAccent(previous, r, s[i:]); ok {
 				previous = composed
@@ -1866,12 +1888,8 @@ func processText(text string, origBufPtr *[]rune, normBufPtr *[]rune) (hasChines
 	norm := *normBufPtr
 
 	hasChinese = false
+	text = normalizeDottedIStacks(text)
 	for i, r := range text {
-		if r == 'İ' && startsWithMark(text[i+len("İ"):]) {
-			orig = append(orig, 'I', '\u0307')
-			norm = append(norm, 'i', '\u0307')
-			continue
-		}
 		if r >= 0x300 && r <= 0x36F && len(orig) > 0 {
 			if composed, ok := composeLatinAccent(orig[len(orig)-1], r, text[i:]); ok {
 				orig[len(orig)-1] = composed

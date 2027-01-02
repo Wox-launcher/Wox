@@ -49,13 +49,16 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 	}
 	view := column.View{Base: base}
 	for _, overlay := range []bool{false, true} {
+		istanbul := "a/I\u0307\u0301stanbul"
 		if overlay {
+			istanbul = "moved/I\u0307\u0301stanbul"
 			view.Delta = map[uint64]column.Change{
 				3:  {Record: column.Record{ID: 3, ParentID: 6, Name: "moved", Flags: column.Directory}},
 				7:  {Record: column.Record{ID: 7}, Deleted: true},
 				12: {Record: column.Record{ID: 12, ParentID: 2, Name: "new", Flags: column.Directory}},
 				13: {Record: column.Record{ID: 13, ParentID: 12, Name: "new.txt"}},
 				14: {Record: column.Record{ID: 14, ParentID: 999, Name: "orphan.txt"}},
+				17: {Record: column.Record{ID: 17, ParentID: 3, Name: "İ\u0301stanbul", Flags: column.Directory}},
 				20: {Record: column.Record{ID: 20, ParentID: 3, Name: "ca", Flags: column.Directory | column.ModifiedKnown, Modified: 123}},
 				23: {Record: column.Record{ID: 23, ParentID: 22, Name: "promoted", Flags: column.Directory}},
 				27: {Record: column.Record{ID: 27, ParentID: 23, Name: "child.txt"}},
@@ -64,7 +67,7 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		for _, raw := range []string{
 			"ab/cafe", "a/b/cafe", "a/b/café", "a/b/café .txt", "a/b/café report", "ab/cafe missing", "ab/qae",
 			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report", "a/I\u0307zmir",
-			"a/I\u0307\u0301stanbul", "a/İ\u0301zmit",
+			istanbul, "a/İ\u0301zmit",
 			"目标/moved", "目标/moved/cafe report", "目标/old", "a/new", "a/new/ .txt", "a/new/*",
 			"white/", "white/ .txt", "*/report.txt", `"café/report"`, `"café/" .txt`, "/", `\`, "a/", "a/b/", "a/b/cafe/", "cafe/promoted", "moved/ca/", `moved/ "child"`,
 			base.Root, filepath.VolumeName(base.Root) + string(filepath.Separator),
@@ -74,7 +77,7 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 			for _, limit := range []int{1, 3, 100, 0} {
 				got, err := searchColumnView(context.Background(), view, query, limit)
 				want := exhaustiveColumnPaths(view, query, limit)
-				if (raw == "a/I\u0307zmir" || raw == "a/I\u0307\u0301stanbul" || raw == "a/İ\u0301zmit") && len(got) == 0 {
+				if (raw == "a/I\u0307zmir" || raw == istanbul || raw == "a/İ\u0301zmit") && len(got) == 0 {
 					t.Fatalf("lowercasing the directory or query lost the match for %+q", raw)
 				}
 				if err != nil || !reflect.DeepEqual(got, want) {
