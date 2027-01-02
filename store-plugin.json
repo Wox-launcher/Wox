@@ -3828,13 +3828,13 @@
     "Id": "83303aa5-2241-4805-9fb2-beec03f5a76c",
     "Name": "i18n:plugin_name",
     "Author": "Tyarel8",
-    "Version": "1.10.0",
+    "Version": "1.10.1",
     "MinWoxVersion": "2.5.2",
     "Runtime": "nodejs",
     "Description": "i18n:plugin_description",
     "IconUrl": "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.LuaScripts/main/images/app.png",
     "Website": "https://github.com/Tyarel8/Wox.Plugin.LuaScripts",
-    "DownloadUrl": "https://github.com/Tyarel8/Wox.Plugin.LuaScripts/releases/download/v1.10.0/wox.plugin.luascripts.wox",
+    "DownloadUrl": "https://github.com/Tyarel8/Wox.Plugin.LuaScripts/releases/download/v1.10.1/wox.plugin.luascripts.wox",
     "ScreenshotUrls": [
       "https://raw.githubusercontent.com/Tyarel8/Wox.Plugin.LuaScripts/main/screenshot.png"
     ],
@@ -3844,7 +3844,7 @@
       "Linux"
     ],
     "DateCreated": "2026-12-13 17:56:25",
-    "DateUpdated": "2026-12-23 08:37:13",
+    "DateUpdated": "2027-01-02 11:46:25",
     "I18n": {
       "en_US": {
         "plugin_name": "Lua Scripts",
