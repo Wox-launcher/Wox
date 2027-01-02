@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -1783,12 +1784,34 @@ var latinAccents = func() map[[2]rune]rune {
 	return pairs
 }()
 
+// suffix starts at the combining mark. Only fold aliases when a supported
+// Latin pair exists, leaving standalone marks and other scripts untouched.
+func composeLatinAccent(base, mark rune, suffix string) (rune, bool) {
+	switch mark {
+	case '\u0340':
+		mark = '\u0300'
+	case '\u0341':
+		mark = '\u0301'
+	case '\u0307':
+		// I + dot composes to İ, but i + dot folds back to i and could
+		// absorb a second mark. Keep both stacks literal for equal scores.
+		if base == 'i' || base == 'I' {
+			next, _ := utf8.DecodeRuneInString(suffix[len("\u0307"):])
+			if unicode.IsMark(next) {
+				return 0, false
+			}
+		}
+	}
+	composed, ok := latinAccents[[2]rune{base, mark}]
+	return composed, ok
+}
+
 // normalizeToRunes converts string to lowercase and removes diacritics, appending to buf
 func normalizeToRunes(s string, buf []rune) []rune {
 	var previous rune
-	for _, r := range s {
+	for i, r := range s {
 		if r >= 0x300 && r <= 0x36F {
-			if composed, ok := latinAccents[[2]rune{previous, r}]; ok {
+			if composed, ok := composeLatinAccent(previous, r, s[i:]); ok {
 				previous = composed
 				continue
 			}
@@ -1823,9 +1846,9 @@ func processText(text string, origBufPtr *[]rune, normBufPtr *[]rune) (hasChines
 	norm := *normBufPtr
 
 	hasChinese = false
-	for _, r := range text {
+	for i, r := range text {
 		if r >= 0x300 && r <= 0x36F && len(orig) > 0 {
-			if composed, ok := latinAccents[[2]rune{orig[len(orig)-1], r}]; ok {
+			if composed, ok := composeLatinAccent(orig[len(orig)-1], r, text[i:]); ok {
 				orig[len(orig)-1] = composed
 				continue
 			}

@@ -8,6 +8,18 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
+func checkAccentScore(t *testing.T, name, query string, runes int) {
+	t.Helper()
+	want := FuzzyMatchResult{IsMatch: true, Score: ExactScore(runes)}
+	pattern := PreparePattern(query)
+	got := FuzzyMatch(name, query, false)
+	prepared := FuzzyMatchPrepared(PrepareText(name), pattern, false)
+	atLeast := FuzzyMatchPatternAtLeast(name, pattern, isASCII(name), false, want.Score)
+	if got != want || prepared != want || atLeast != want {
+		t.Errorf("name=%+q query=%+q: got %v, prepared %v, threshold %v, want %v", name, query, got, prepared, atLeast, want)
+	}
+}
+
 func TestDecomposedAccents(t *testing.T) {
 	for _, tc := range []struct {
 		composed, decomposed, plain string
@@ -18,21 +30,32 @@ func TestDecomposedAccents(t *testing.T) {
 		{"Zürich", "Zu\u0308rich", "zurich"},
 		{"Año", "An\u0303o", "ano"},
 	} {
-		want := FuzzyMatch(tc.composed, tc.composed, false)
 		for _, query := range []string{tc.decomposed, tc.composed, tc.plain} {
 			pattern := PreparePattern(query)
 			if PatternRequiresNonASCII(query) || !pattern.MatchesNormalizedASCII(tc.plain) {
 				t.Errorf("ASCII candidate rejected for %q", query)
 			}
 			for _, name := range []string{tc.composed, tc.decomposed, tc.plain} {
-				got := FuzzyMatch(name, query, false)
-				prepared := FuzzyMatchPrepared(PrepareText(name), pattern, false)
-				atLeast := FuzzyMatchPatternAtLeast(name, pattern, isASCII(name), false, want.Score)
-				if got != want || prepared != want || atLeast != want {
-					t.Errorf("name=%q query=%q: got %v, prepared %v, threshold %v, want %v", name, query, got, prepared, atLeast, want)
-				}
+				checkAccentScore(t, name, query, len(tc.plain))
 			}
 		}
+	}
+}
+
+func TestExactAccentScores(t *testing.T) {
+	for _, tc := range []struct {
+		left, right string
+		runes       int
+	}{
+		{"i\u0307\u0301", "I\u0307\u0301", 3},
+		{"I\u0307\u0300z", "i\u0307\u0300z", 4},
+		{"Café", "Cafe\u0341", 4},
+		{"Cafe\u0301", "Cafe\u0341", 4},
+		{"Cafè", "Cafe\u0340", 4},
+		{"Cafe\u0300", "Cafe\u0340", 4},
+	} {
+		checkAccentScore(t, tc.left, tc.right, tc.runes)
+		checkAccentScore(t, tc.right, tc.left, tc.runes)
 	}
 }
 
@@ -56,7 +79,8 @@ func TestLatinAccentCoverage(t *testing.T) {
 	check("Việt", "Viê\u0323t")
 	check("VIỆT", "VIÊ\u0323T")
 	check("izmir", "i\u0307zmir")
-	for _, s := range []string{"\u0301", "x\u0301", "á\u0302", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
+	check("Ǘ", "U\u0308\u0341")
+	for _, s := range []string{"\u0301", "\u0340", "x\u0341", "x\u0301", "á\u0302", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
 		if !slices.Equal(PrepareText(s).originalRunes, []rune(s)) || !PatternRequiresNonASCII(s) {
 			t.Errorf("lost literal in %q", s)
 		}
