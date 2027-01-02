@@ -50,8 +50,8 @@ func EllipsisMiddle(s string, maxLen int) string {
 	if len(runes) <= maxLen {
 		return s
 	}
-	if maxLen < 3 {
-		maxLen = 3
+	if maxLen <= 3 {
+		return "..."
 	}
 	half := maxLen / 2
 	return string(runes[0:half-1]) + "..." + string(runes[len(runes)-half+2:])

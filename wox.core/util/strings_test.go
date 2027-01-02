@@ -21,3 +21,29 @@ func TestEllipsisMiddlePreservesRuneBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestEllipsisMiddleSmallMaxLenDoesNotPanic(t *testing.T) {
+	tests := []struct {
+		name   string
+		input  string
+		maxLen int
+		want   string
+	}{
+		{name: "maxLen 3 truncates to ellipsis", input: "hello", maxLen: 3, want: "..."},
+		{name: "maxLen 2 truncates to ellipsis", input: "hello", maxLen: 2, want: "..."},
+		{name: "maxLen 1 truncates to ellipsis", input: "hello", maxLen: 1, want: "..."},
+		{name: "maxLen 0 truncates to ellipsis", input: "hello", maxLen: 0, want: "..."},
+		{name: "negative maxLen truncates to ellipsis", input: "hello", maxLen: -1, want: "..."},
+		{name: "maxLen 3 keeps short string", input: "abc", maxLen: 3, want: "abc"},
+		{name: "maxLen 3 truncates multibyte string", input: "你好世界", maxLen: 3, want: "..."},
+		{name: "maxLen 3 truncates invalid utf8 string", input: "\xffhello", maxLen: 3, want: "..."},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := EllipsisMiddle(tc.input, tc.maxLen); got != tc.want {
+				t.Fatalf("EllipsisMiddle(%q, %d) = %q, want %q", tc.input, tc.maxLen, got, tc.want)
+			}
+		})
+	}
+}
