@@ -48,11 +48,14 @@ func TestExactAccentScores(t *testing.T) {
 		runes       int
 	}{
 		{"i\u0307\u0301", "I\u0307\u0301", 3},
+		{"İ\u0301", "I\u0307\u0301", 3},
+		{"i\u0307\u0301", "İ\u0301", 3},
 		{"I\u0307\u0300z", "i\u0307\u0300z", 4},
 		{"Café", "Cafe\u0341", 4},
 		{"Cafe\u0301", "Cafe\u0341", 4},
 		{"Cafè", "Cafe\u0340", 4},
 		{"Cafe\u0300", "Cafe\u0340", 4},
+		{"ǘ", "u\u0344", 1},
 	} {
 		checkAccentScore(t, tc.left, tc.right, tc.runes)
 		checkAccentScore(t, tc.right, tc.left, tc.runes)
@@ -80,6 +83,7 @@ func TestLatinAccentCoverage(t *testing.T) {
 	check("VIỆT", "VIÊ\u0323T")
 	check("izmir", "i\u0307zmir")
 	check("Ǘ", "U\u0308\u0341")
+	check("Ǘ", "U\u0344")
 	for _, s := range []string{"\u0301", "\u0340", "x\u0341", "x\u0301", "á\u0302", "α\u0301", "ש\u05B8", "か\u3099", "☀\uFE0F", "1\uFE0F\u20E3"} {
 		if !slices.Equal(PrepareText(s).originalRunes, []rune(s)) || !PatternRequiresNonASCII(s) {
 			t.Errorf("lost literal in %q", s)
@@ -88,6 +92,9 @@ func TestLatinAccentCoverage(t *testing.T) {
 }
 
 func TestDecomposedDirectoryFilter(t *testing.T) {
+	if !PreparePattern("i\u0307\u0301").MatchesSubsequence("/root/İ\u0301") {
+		t.Fatal("directory filter lost a dotted I with an acute accent")
+	}
 	p := PreparePattern("c\u030Ceska\u0301/cafe\u0301")
 	if !p.MatchesNormalizedASCII("ceska/cafe") || !p.MatchesSubsequence("/root/Česká/Café") ||
 		!p.MatchesSubsequence("/root/C\u030Ceska\u0301/Cafe\u0301") || p.MatchesSubsequence("/root/Cafe") {

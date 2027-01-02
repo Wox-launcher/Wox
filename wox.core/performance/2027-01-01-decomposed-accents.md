@@ -41,6 +41,8 @@ speedup. CopiedQuery previously returned a miss. Building the accent table
 at package initialization is outside the timer.
 This change applies to fuzzy matching. Quoted and wildcard searches, pinyin
 readings, and the higher score for literal path substrings keep their own rules.
+The timings predate the follow-up for accent aliases and dotted I. When another
+mark follows a dotted I, the matcher keeps the dot so that both cases score alike.
 
 **Next check.** Replay a mixed directory index on an idle host before
 drawing conclusions about search latency.

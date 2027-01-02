@@ -61,7 +61,7 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		}
 		for _, raw := range []string{
 			"ab/cafe", "a/b/cafe", "a/b/café", "a/b/café .txt", "a/b/café report", "ab/cafe missing", "ab/qae",
-			"a/b/cafe\u0301", "moved/cafe\u0301", "a/b/cafe\u0301 report", "a/I\u0307zmir",
+			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report", "a/I\u0307zmir",
 			"目标/moved", "目标/moved/cafe report", "目标/old", "a/new", "a/new/ .txt", "a/new/*",
 			"white/", "white/ .txt", "*/report.txt", `"café/report"`, `"café/" .txt`, "/", `\`, "a/", "a/b/", "a/b/cafe/", "cafe/promoted", "moved/ca/", `moved/ "child"`,
 			base.Root, filepath.VolumeName(base.Root) + string(filepath.Separator),
