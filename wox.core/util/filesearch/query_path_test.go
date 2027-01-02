@@ -39,6 +39,8 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		{ID: 24, ParentID: 3, Name: "q", Flags: column.Directory},
 		{ID: 25, ParentID: 24, Name: "ae", Flags: column.Directory},
 		{ID: 26, ParentID: 25, Name: "report.txt"},
+		{ID: 28, ParentID: 2, Name: "I\u0323\u0307one", Flags: column.Directory},
+		{ID: 29, ParentID: 2, Name: "i\u0328\u0307\u0301two", Flags: column.Directory},
 	}
 	for _, record := range records {
 		if err := builder.Add(record); err != nil {
@@ -66,7 +68,10 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 				27: {Record: column.Record{ID: 27, ParentID: 23, Name: "child.txt"}},
 			}
 		}
-		dottedPaths := []string{"a/I\u0307zmir", istanbul, "a/İ\u0301zmit", "a/I\u0307\u0331\u0341", "a/I\u0331\u0307\u0341"}
+		dottedPaths := []string{
+			"a/I\u0307zmir", istanbul, "a/İ\u0301zmit", "a/I\u0307\u0331\u0341", "a/I\u0331\u0307\u0341",
+			"a/Ị\u0307one", "a/į\u0307\u0301two",
+		}
 		queries := []string{
 			"ab/cafe", "a/b/cafe", "a/b/café", "a/b/café .txt", "a/b/café report", "ab/cafe missing", "ab/qae",
 			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report",

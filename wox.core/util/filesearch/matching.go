@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 
+	"golang.org/x/text/unicode/norm"
+
 	"wox/util"
 )
 
@@ -196,14 +198,22 @@ func fuzzyPathText(key string) string {
 	if !strings.Contains(key, "\u0307") {
 		return key
 	}
-	// A mark below the i can precede its dot in canonical order.
+	// A mark below the i can precede its dot, separately or as part
+	// of a precomposed letter such as į. Leave all other bases alone.
 	afterI := false
 	return strings.Map(func(r rune) rune {
-		if afterI && r == '\u0307' {
-			afterI = false
-			return -1
+		if afterI && unicode.IsMark(r) {
+			if r == '\u0307' {
+				afterI = false
+				return -1
+			}
+			return r
 		}
-		afterI = r == 'i' || (afterI && unicode.IsMark(r))
+		afterI = r == 'i'
+		if r > unicode.MaxASCII {
+			parts := norm.NFD.PropertiesString(string(r)).Decomposition()
+			afterI = len(parts) > 0 && parts[0] == 'i'
+		}
 		return r
 	}, key)
 }
