@@ -100,7 +100,6 @@ const (
 const (
 	optimalAlignmentTextLimit    = 64
 	optimalAlignmentPatternLimit = 8
-	optimalAlignmentStateSize    = optimalAlignmentTextLimit * optimalAlignmentPatternLimit
 )
 
 // FuzzyMatch performs fuzzy matching between pattern and text
@@ -945,79 +944,60 @@ func calculateBestAlignmentScore(originalRunes []rune, textRunes []rune, pattern
 		return 0, false
 	}
 
-	var scores [optimalAlignmentStateSize]int64
-	var seen [optimalAlignmentStateSize]bool
-
-	for textIdx := 0; textIdx < textLen; textIdx++ {
-		if textRunes[textIdx] != patternRunes[0] {
-			continue
-		}
-
-		stateIdx := textIdx
-		scores[stateIdx] = scoreMatch + calculateMatchBonus(originalRunes, textIdx) + calculateLeadingGapPenalty(textIdx)
-		seen[stateIdx] = true
+	// For each matched prefix, keep the best base for a future gap and
+	// the last endpoint for a possible consecutive match.
+	type prefix struct {
+		lastIndex int
+		lastScore int64
+		gapBase   int64
 	}
-
-	for patternIdx := 1; patternIdx < patternLen; patternIdx++ {
-		rowFound := false
-		rowBase := patternIdx * textLen
-		prevRowBase := (patternIdx - 1) * textLen
-
-		for textIdx := patternIdx; textIdx < textLen; textIdx++ {
-			if textRunes[textIdx] != patternRunes[patternIdx] {
+	var prefixes [optimalAlignmentPatternLimit]prefix
+	const absent int64 = -1 << 60
+	best := absent
+	reached := 0 // number of prefixes with a score
+	for i, r := range textRunes {
+		// Walk backwards so this text rune cannot match twice.
+		var match int64
+		for p := min(reached, patternLen-1); p >= 0; p-- {
+			if r != patternRunes[p] {
 				continue
 			}
-
-			bestScore := int64(0)
-			foundScore := false
-			matchBonus := scoreMatch + calculateMatchBonus(originalRunes, textIdx)
-
-			for prevIdx := patternIdx - 1; prevIdx < textIdx; prevIdx++ {
-				stateIdx := prevRowBase + prevIdx
-				if !seen[stateIdx] {
-					continue
-				}
-
-				score := scores[stateIdx] + matchBonus + calculateGapPenalty(prevIdx, textIdx)
-				if textIdx == prevIdx+1 {
-					score += bonusConsecutive
-				}
-				if !foundScore || score > bestScore {
-					bestScore = score
-					foundScore = true
-				}
+			if match == 0 {
+				match = scoreMatch + calculateMatchBonus(originalRunes, i)
 			}
-
-			if foundScore {
-				scores[rowBase+textIdx] = bestScore
-				seen[rowBase+textIdx] = true
-				rowFound = true
+			score := match
+			if p == 0 {
+				score += calculateLeadingGapPenalty(i)
+			} else {
+				prev := &prefixes[p-1]
+				// For an endpoint j, maximize score[j] - j*extension
+				// once. At j == i-1, the consecutive bonus (+5) beats
+				// the extrapolated gap (start - extension, or -2).
+				from := prev.gapBase + scoreGapStart + int64(i-2)*scoreGapExtension
+				if prev.lastIndex == i-1 {
+					from = max(from, prev.lastScore+bonusConsecutive)
+				}
+				score += from
 			}
-		}
-
-		if !rowFound {
-			return 0, false
+			if p == patternLen-1 {
+				best = max(best, score+calculateTrailingGapPenalty(textLen, i))
+				continue
+			}
+			state := &prefixes[p]
+			state.lastIndex, state.lastScore = i, score
+			base := score - int64(i)*scoreGapExtension
+			if p == reached {
+				state.gapBase = base
+				reached++
+			} else {
+				state.gapBase = max(state.gapBase, base)
+			}
 		}
 	}
-
-	bestScore := int64(0)
-	found := false
-	lastRowBase := (patternLen - 1) * textLen
-	matchRatioBonus := calculateMatchRatioBonus(patternLen, textLen)
-	for textIdx := patternLen - 1; textIdx < textLen; textIdx++ {
-		stateIdx := lastRowBase + textIdx
-		if !seen[stateIdx] {
-			continue
-		}
-
-		score := scores[stateIdx] + calculateTrailingGapPenalty(textLen, textIdx) + matchRatioBonus
-		if !found || score > bestScore {
-			bestScore = score
-			found = true
-		}
+	if best == absent {
+		return 0, false
 	}
-
-	return bestScore, found
+	return best + calculateMatchRatioBonus(patternLen, textLen), true
 }
 
 // calculateScoreASCII calculates match score for ASCII fuzzy match.
@@ -1560,6 +1540,24 @@ func fuzzyMatchCore(originalRunes []rune, textRunes []rune, patternRunes []rune)
 		return FuzzyMatchResult{IsMatch: false, Score: 0}
 	}
 
+	if shouldUseOptimalAlignment(textLen, patternLen) {
+		// Reject misses before scoring. The optimal scorer doesn't need the
+		// greedy positions used by the long-text heuristic.
+		remaining := textRunes
+		for _, target := range patternRunes {
+			i := slices.Index(remaining, target)
+			if i < 0 {
+				return FuzzyMatchResult{}
+			}
+			remaining = remaining[i+1:]
+		}
+		score, ok := calculateBestAlignmentScore(originalRunes, textRunes, patternRunes)
+		if !ok || score < calculateMinScoreThreshold(patternLen, textLen) {
+			return FuzzyMatchResult{}
+		}
+		return FuzzyMatchResult{IsMatch: true, Score: score}
+	}
+
 	// Use pooled buffer for matchedIndexes
 	matchedIndexesPtr := getIntBuffer()
 
@@ -1587,21 +1585,6 @@ func fuzzyMatchCore(originalRunes []rune, textRunes []rune, patternRunes []rune)
 		// Optimization: Put buffer back immediately if no match
 		putIntBuffer(matchedIndexesPtr)
 		return FuzzyMatchResult{IsMatch: false, Score: 0}
-	}
-
-	if shouldUseOptimalAlignment(textLen, patternLen) {
-		score, ok := calculateBestAlignmentScore(originalRunes, textRunes, patternRunes)
-		putIntBuffer(matchedIndexesPtr)
-		if !ok {
-			return FuzzyMatchResult{IsMatch: false, Score: 0}
-		}
-
-		minScore := calculateMinScoreThreshold(patternLen, textLen)
-		if score < minScore {
-			return FuzzyMatchResult{IsMatch: false, Score: 0}
-		}
-
-		return FuzzyMatchResult{IsMatch: true, Score: score}
 	}
 
 	// Phase 2: heuristic optimization (improve match positions)

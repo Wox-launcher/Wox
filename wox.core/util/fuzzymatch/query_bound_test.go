@@ -149,25 +149,29 @@ func TestASCIIQueryBounds(t *testing.T) {
 	}
 }
 
-// referenceAlignmentASCII retains the original exhaustive transitions as an
-// independent oracle for the optimized prefix-maximum recurrence.
 func referenceAlignmentASCII(text string, pattern string) (int64, bool) {
-	textLen := len(text)
-	patternLen := len(pattern)
+	return referenceAlignment(len(text), len(pattern),
+		func(i, p int) bool { return toLowerByte(text[i]) == toLowerByte(pattern[p]) },
+		func(i int) int64 { return calculateMatchBonusASCII(text, i) })
+}
+
+// Keep the exhaustive transitions as an independent oracle for both scorers.
+func referenceAlignment(textLen, patternLen int, matches func(int, int) bool, bonus func(int) int64) (int64, bool) {
 	if patternLen == 0 || patternLen > textLen || patternLen > optimalAlignmentPatternLimit || textLen > optimalAlignmentTextLimit {
 		return 0, false
 	}
 
+	const optimalAlignmentStateSize = optimalAlignmentTextLimit * optimalAlignmentPatternLimit
 	var scores [optimalAlignmentStateSize]int64
 	var seen [optimalAlignmentStateSize]bool
 
 	for textIdx := 0; textIdx < textLen; textIdx++ {
-		if toLowerByte(text[textIdx]) != toLowerByte(pattern[0]) {
+		if !matches(textIdx, 0) {
 			continue
 		}
 
 		stateIdx := textIdx
-		scores[stateIdx] = scoreMatch + calculateMatchBonusASCII(text, textIdx) + calculateLeadingGapPenalty(textIdx)
+		scores[stateIdx] = scoreMatch + bonus(textIdx) + calculateLeadingGapPenalty(textIdx)
 		seen[stateIdx] = true
 	}
 
@@ -177,13 +181,13 @@ func referenceAlignmentASCII(text string, pattern string) (int64, bool) {
 		prevRowBase := (patternIdx - 1) * textLen
 
 		for textIdx := patternIdx; textIdx < textLen; textIdx++ {
-			if toLowerByte(text[textIdx]) != toLowerByte(pattern[patternIdx]) {
+			if !matches(textIdx, patternIdx) {
 				continue
 			}
 
 			bestScore := int64(0)
 			foundScore := false
-			matchBonus := scoreMatch + calculateMatchBonusASCII(text, textIdx)
+			matchBonus := scoreMatch + bonus(textIdx)
 
 			for prevIdx := patternIdx - 1; prevIdx < textIdx; prevIdx++ {
 				stateIdx := prevRowBase + prevIdx
