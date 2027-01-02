@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,9 +117,9 @@ func TestIgnoreThemeWatchExpires(t *testing.T) {
 
 func TestGetAllThemesCachesAndInvalidates(t *testing.T) {
 	manager := &Manager{
-		themes:           util.NewHashMap[string, common.Theme](),
-		resolvedThemes:   util.NewHashMap[string, resolvedThemeCacheEntry](),
-		themePackageDirs: util.NewHashMap[string, string](),
+		themes:         util.NewHashMap[string, common.Theme](),
+		resolvedThemes: util.NewHashMap[string, resolvedThemeCacheEntry](),
+		themePaths:     util.NewHashMap[string, string](),
 	}
 	parsed, err := manager.parseTheme(testThemeJSON)
 	if err != nil {
@@ -198,5 +200,53 @@ func TestThemeLayoutTracksAppearance(t *testing.T) {
 		if got.AppPaddingTop != expected || got.ThemeId != auto.ThemeId || !got.IsAutoAppearance {
 			t.Fatalf("dark=%v: automatic layout %q has padding %d, want %d", useDark, got.ThemeId, got.AppPaddingTop, expected)
 		}
+	}
+}
+
+// Listing and switching themes must not pin every authored drawing.
+func TestFileThemeCatalogLoadsOnlySelectedDocument(t *testing.T) {
+	ctx := context.Background()
+	manager := &Manager{}
+	path := filepath.Join(t.TempDir(), "custom-name.json")
+	const document = `{"SchemaVersion":3,"ThemeId":"drawing","ThemeName":"Drawing","Base":{"BackgroundColor":"#222222","TextColor":"#eeeeee","AccentColor":"#112233"},"Surfaces":{"App":{"WoxView":{"Background":{"View":{"version":1,"root":{"type":"view"}}}}}}}`
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(document)
+	full, err := manager.upsertUserThemeFromFile(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := manager.GetAllThemes(ctx)[0]
+	if !summary.IsCatalogSummary() || !summary.IsDynamic() || summary.V3 != nil || summary.Surfaces != nil || !reflect.DeepEqual(summary.ResolvedColors(), full.ResolvedColors()) {
+		t.Fatal("catalog must keep colors and classification only")
+	}
+	if manager.selectedFileTheme.Load() != nil {
+		t.Fatal("listing loaded a document")
+	}
+	first := manager.selectedTheme(ctx, "drawing", false)
+	if first.V3 == nil || !first.IsDynamic() || manager.selectedTheme(ctx, "drawing", true).V3 != first.V3 {
+		t.Fatal("selection did not reuse the drawing")
+	}
+	if _, ok := manager.resolvedThemes.Load("drawing"); ok {
+		t.Fatal("drawing entered unbounded cache")
+	}
+	write(strings.Replace(document, "Drawing", "Changed", 1))
+	if _, err = manager.upsertUserThemeFromFile(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if next := manager.selectedTheme(ctx, "drawing", true); next.ThemeName != "Changed" || next.V3 == first.V3 {
+		t.Fatal("selection used stale document")
+	}
+	write(testThemeJSON)
+	if manager.GetThemeById("drawing").ThemeId != "" {
+		t.Fatal("accepted a different document before file watcher ran")
+	}
+	manager.removeUserThemeByPath(path)
+	if manager.selectedFileTheme.Load() != nil || len(manager.GetAllThemes(ctx)) != 0 {
+		t.Fatal("removal kept the document")
 	}
 }

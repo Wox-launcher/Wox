@@ -100,6 +100,9 @@ func (t Theme) HasAuthoredStyles() bool { return t.source != nil }
 // AppBorderRadius. Resolved v2 color defaults do not count, so ordinary themes
 // keep system window material.
 func (t Theme) UsesCustomWindowChrome() bool {
+	if meta, ok := t.source.(themeCatalogMetadata); ok {
+		return meta.chrome
+	}
 	if source, ok := t.source.(*themeV2Source); ok {
 		return source.appWindowChrome
 	}
@@ -146,6 +149,9 @@ func (t Theme) EnsureWoxVersionSupported(current string) error {
 // ResolvedColors exposes additional schema colors without extending the frozen v1 wire format.
 // Callers must treat the returned map as read-only.
 func (t Theme) ResolvedColors() map[string]string {
+	if meta, ok := t.source.(themeCatalogMetadata); ok {
+		return meta.colors
+	}
 	if schema, ok := themeSchemas[t.SchemaVersion]; ok && schema.colors != nil {
 		return schema.colors(t)
 	}

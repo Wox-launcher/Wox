@@ -157,9 +157,10 @@ func TestSettingsThemeArtworkFollowsSelection(t *testing.T) {
 	dark := art
 	dark.ThemeId, dark.ThemeName = "dark", "B"
 	service.themes[contract.ThemeCatalogInstalled] = []contract.ThemeCatalogItem{
-		{Theme: art}, {Theme: dark},
+		{Theme: art}, {Theme: dark.CatalogSummary()},
 		{Theme: common.Theme{ThemeId: "plain", ThemeName: "C"}},
 		{Theme: common.Theme{ThemeId: "auto", ThemeName: "D", IsAutoAppearance: true, LightThemeId: "art", DarkThemeId: "dark"}},
+		{Theme: common.Theme{ThemeId: "document", ThemeName: "E"}.CatalogSummary()},
 	}
 	close(service.release)
 	c.preloadCatalogs()
@@ -191,10 +192,20 @@ func TestSettingsThemeArtworkFollowsSelection(t *testing.T) {
 	if len(previews.requests) != 2 || !c.themes[0].previewTheme.Surfaces.UsesImages() || !c.themes[1].previewTheme.Surfaces.UsesImages() {
 		t.Fatal("AUTO needs both endpoint previews")
 	}
+	if <-previews.requests != "art" || <-previews.requests != "dark" {
+		t.Fatal("wrong preview endpoints")
+	}
 	c.settings.tab = "general"
 	c.SetAutoEditor(nil)
 	if c.themes[0].previewTheme.Surfaces != nil || c.themes[1].previewTheme.Surfaces != nil {
 		t.Fatal("leaving the page retained decoded images")
+	}
+	// File-backed documents can contain component overrides without any images.
+	c.settings.tab = "theme"
+	c.selectTheme(4)
+	waitPreview()
+	if len(previews.requests) != 1 || <-previews.requests != "document" {
+		t.Fatal("missing document preview")
 	}
 	// Delay publication until after close, as a queued UI callback would be.
 	queued := make(chan func(), 1)

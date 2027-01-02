@@ -395,7 +395,7 @@ func (c *themeSettingsController) refreshThemePreview() {
 	var indexes []int
 	for i := range c.themes {
 		theme := &c.themes[i]
-		if theme.ImageTheme && (theme.ID == light || theme.ID == dark) {
+		if (theme.ImageTheme || theme.loadPreview) && (theme.ID == light || theme.ID == dark) {
 			indexes = append(indexes, i)
 		}
 	}
@@ -591,7 +591,7 @@ func loadThemeCatalog(ctx context.Context, service contract.ThemeCatalogSettings
 			IsSystem: source.IsSystem, IsInstalled: source.IsInstalled, IsUpgradable: item.IsUpgradable, IsAuto: source.IsAutoAppearance,
 			ImageTheme: hasImages, DynamicTheme: isDynamic,
 			DarkThemeID: source.DarkThemeId, LightThemeID: source.LightThemeId,
-			previewTheme: fromCoreTheme(source),
+			loadPreview: source.IsCatalogSummary(), previewTheme: fromCoreTheme(source),
 		})
 	}
 	sort.SliceStable(themes, func(i, j int) bool {

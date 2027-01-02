@@ -66,6 +66,7 @@ var logger *util.Log
 const mainHotkeyRegistrationToolbarMessageID = "wox-main-hotkey-registration-failed"
 
 type resolvedThemeCacheEntry struct {
+	revision  uint64
 	targetKey string
 	theme     common.Theme
 }
@@ -82,10 +83,9 @@ type Manager struct {
 	resolvedThemes *util.HashMap[string, resolvedThemeCacheEntry]
 	themeRevision  atomic.Uint64
 	themeFileIDs   *util.HashMap[string, string]
-	// themePackageDirs maps a user theme id to the directory holding its asset files. Stored
-	// themes keep AssetFiles nil and reload the bytes from here only when a theme is applied,
-	// previewed, or exported, so packaged wallpapers do not stay resident for inactive themes.
-	themePackageDirs  *util.HashMap[string, string]
+	// Only the most recently selected file-backed document stays warm.
+	selectedFileTheme atomic.Pointer[resolvedThemeCacheEntry]
+	themePaths        *util.HashMap[string, string]
 	themeReloadTimers *util.HashMap[string, *time.Timer]
 	themeWatchIgnored *util.HashMap[string, int64]
 	// themeWatchMu serializes package replacement with watch changes. The callback releases
@@ -140,7 +140,7 @@ func GetUIManager() *Manager {
 		managerInstance.themes = util.NewHashMap[string, common.Theme]()
 		managerInstance.resolvedThemes = util.NewHashMap[string, resolvedThemeCacheEntry]()
 		managerInstance.themeFileIDs = util.NewHashMap[string, string]()
-		managerInstance.themePackageDirs = util.NewHashMap[string, string]()
+		managerInstance.themePaths = util.NewHashMap[string, string]()
 		managerInstance.themeReloadTimers = util.NewHashMap[string, *time.Timer]()
 		managerInstance.themeWatchIgnored = util.NewHashMap[string, int64]()
 		logger = util.GetLogger()
@@ -341,8 +341,7 @@ func (m *Manager) Start(ctx context.Context) error {
 			util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets: %s", diagnostic.ErrorKind(err)))
 		}
 		m.rememberUserThemeFile(themePath, theme.ThemeId)
-		m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
-		m.invalidateResolvedTheme(theme.ThemeId)
+		m.StoreTheme(theme)
 	}
 
 	// Omarchy Auto is registered only on Omarchy, before theme file watches start,
@@ -1100,7 +1099,13 @@ func (m *Manager) selectedTheme(ctx context.Context, id string, includeAssets bo
 			theme = target
 		}
 	}
+	if !theme.IsCatalogSummary() && m.selectedFileTheme.Load() != nil {
+		m.selectedFileTheme.Store(nil)
+	}
 	theme = m.resolvedCatalogTheme(ctx, theme, revision, util.GetCurrentPlatform(), osvariant.GetCurrentPlatformVariant(), woxui.ThemeCapabilities())
+	if theme.ThemeId == "" {
+		return common.Theme{}
+	}
 	if includeAssets {
 		theme = m.ThemeWithAssets(ctx, theme)
 	}
@@ -1113,18 +1118,19 @@ func (m *Manager) selectedTheme(ctx context.Context, id string, includeAssets bo
 	return theme
 }
 
-// ThemeWithAssets reloads packaged asset bytes for a stored theme that needs them. Stored
-// themes drop AssetFiles after validation so only the theme being applied or previewed pays
-// for its wallpapers; themes without asset sources are returned unchanged.
+// Only the returned copy owns the package's image bytes.
 func (m *Manager) ThemeWithAssets(ctx context.Context, theme common.Theme) common.Theme {
-	if len(theme.AssetFiles) > 0 || m.themePackageDirs == nil {
+	if theme.IsCatalogSummary() {
+		theme = m.GetThemeById(theme.ThemeId)
+	}
+	if len(theme.AssetFiles) > 0 || m.themePaths == nil {
 		return theme
 	}
-	directory, ok := m.themePackageDirs.Load(theme.ThemeId)
+	file, ok := m.themePaths.Load(theme.ThemeId)
 	if !ok {
 		return theme
 	}
-	if err := theme.LoadThemeAssets(directory); err != nil {
+	if err := theme.LoadThemeAssets(filepath.Dir(file)); err != nil {
 		util.GetLogger().Warn(ctx, fmt.Sprintf("load theme assets for %s failed: %s", theme.ThemeId, diagnostic.ErrorKind(err)))
 	}
 	return theme
@@ -1141,6 +1147,7 @@ func resolvedThemeTargetKey(platformName, variantName string, capabilities []str
 }
 
 func (m *Manager) invalidateResolvedTheme(themeID string) {
+	m.selectedFileTheme.Store(nil)
 	if m.resolvedThemes == nil {
 		m.themeRevision.Add(1)
 		return
@@ -1157,6 +1164,20 @@ func (m *Manager) invalidateResolvedTheme(themeID string) {
 // Only publish results from the same catalog revision that supplied the input.
 func (m *Manager) resolvedCatalogTheme(ctx context.Context, theme common.Theme, revision uint64, platformName, variantName string, capabilities []string) common.Theme {
 	key := resolvedThemeTargetKey(platformName, variantName, capabilities)
+	if theme.IsCatalogSummary() {
+		if cached := m.selectedFileTheme.Load(); cached != nil && cached.revision == revision && cached.targetKey == key && cached.theme.ThemeId == theme.ThemeId {
+			return cached.theme
+		}
+		full := m.GetThemeById(theme.ThemeId)
+		if full.ThemeId == "" {
+			return common.Theme{}
+		}
+		resolved := resolvePlatformThemeForTarget(ctx, full, platformName, variantName, capabilities...)
+		if m.themeRevision.Load() == revision {
+			m.selectedFileTheme.Store(&resolvedThemeCacheEntry{revision: revision, targetKey: key, theme: resolved})
+		}
+		return resolved
+	}
 	if m.resolvedThemes != nil {
 		if cached, ok := m.resolvedThemes.Load(theme.ThemeId); ok && cached.targetKey == key {
 			return cached.theme
@@ -1182,7 +1203,10 @@ func (m *Manager) GetAllThemes(ctx context.Context) []common.Theme {
 	var themes []common.Theme
 	m.themes.Range(func(key string, value common.Theme) bool {
 		if omarchyAutoThemeForDisplay(key) {
-			themes = append(themes, m.resolvedCatalogTheme(ctx, value, revision, platformName, variantName, capabilities))
+			if !value.IsCatalogSummary() {
+				value = m.resolvedCatalogTheme(ctx, value, revision, platformName, variantName, capabilities)
+			}
+			themes = append(themes, value)
 		}
 		return true
 	})
@@ -1194,12 +1218,11 @@ func (m *Manager) AddTheme(ctx context.Context, theme common.Theme) {
 	m.ChangeTheme(ctx, theme)
 }
 
-// StoreTheme registers a theme without applying it. Asset bytes are dropped when the theme's
-// package directory is known, because ThemeWithAssets can reload them on demand.
+// StoreTheme keeps the full document only when there is no file to reload.
 func (m *Manager) StoreTheme(theme common.Theme) {
-	if m.themePackageDirs != nil {
-		if _, known := m.themePackageDirs.Load(theme.ThemeId); known {
-			theme = stripThemeAssets(theme)
+	if m.themePaths != nil {
+		if _, known := m.themePaths.Load(theme.ThemeId); known {
+			theme = m.resolvePlatformTheme(context.Background(), theme).CatalogSummary()
 		}
 	}
 	m.themes.Store(theme.ThemeId, theme)
@@ -1207,6 +1230,12 @@ func (m *Manager) StoreTheme(theme common.Theme) {
 }
 
 func (m *Manager) RemoveTheme(ctx context.Context, theme common.Theme) {
+	if m.themePaths != nil {
+		if file, ok := m.themePaths.Load(theme.ThemeId); ok {
+			m.themePaths.Delete(theme.ThemeId)
+			m.themeFileIDs.Delete(file)
+		}
+	}
 	m.themes.Delete(theme.ThemeId)
 	m.invalidateResolvedTheme(theme.ThemeId)
 }
@@ -1229,10 +1258,27 @@ func (m *Manager) RestoreTheme(ctx context.Context) {
 	m.ChangeToDefaultTheme(ctx)
 }
 
+// GetThemeById reloads the authored document for editing or rendering.
+// A file replacement may race the watcher, so verify the requested identity.
 func (m *Manager) GetThemeById(themeId string) common.Theme {
-	if v, ok := m.themes.Load(themeId); ok {
-		return v
+	theme, ok := m.themes.Load(themeId)
+	if !ok || !theme.IsCatalogSummary() {
+		return theme
 	}
+	file, ok := m.themePaths.Load(themeId)
+	if !ok {
+		return common.Theme{}
+	}
+	data, err := os.ReadFile(file)
+	if err == nil {
+		var full common.Theme
+		full, err = common.ParseThemeDocument(data, updater.CURRENT_VERSION)
+		if err == nil && full.ThemeId == themeId {
+			full.IsInstalled, full.IsSystem = theme.IsInstalled, theme.IsSystem
+			return full
+		}
+	}
+	util.GetLogger().Warn(context.Background(), "could not reload installed theme document")
 	return common.Theme{}
 }
 
@@ -1264,7 +1310,16 @@ func (m *Manager) ChangeTheme(ctx context.Context, theme common.Theme) {
 		m.isSystemDark = appearance.IsDark()
 		m.applyAutoAppearanceThemeIfNeed(ctx)
 	} else {
-		m.GetUI(ctx).ChangeTheme(ctx, m.resolvePlatformTheme(ctx, m.ThemeWithAssets(ctx, theme)))
+		// Share the selected document with subsequent layout and overlay requests.
+		if theme.IsCatalogSummary() {
+			theme = m.selectedTheme(ctx, theme.ThemeId, true)
+		} else {
+			m.selectedFileTheme.Store(nil)
+			theme = m.ThemeWithAssets(ctx, theme)
+		}
+		if theme.ThemeId != "" {
+			m.GetUI(ctx).ChangeTheme(ctx, m.resolvePlatformTheme(ctx, theme))
+		}
 	}
 }
 
@@ -1537,8 +1592,8 @@ func (m *Manager) IsSystemTheme(id string) bool {
 }
 
 func (m *Manager) IsThemeUpgradable(id string, version string) bool {
-	theme := m.GetThemeById(id)
-	if theme.ThemeId == "" {
+	theme, ok := m.themes.Load(id)
+	if !ok {
 		return false
 	}
 	return plugin.IsVersionUpgradable(theme.Version, version)
@@ -2647,8 +2702,8 @@ func (m *Manager) ChangeUserDataDirectory(ctx context.Context, newDirectory stri
 // applyAutoAppearanceThemeIfNeed applies the appropriate theme based on system appearance
 // when the current theme has IsAutoAppearance enabled
 func (m *Manager) applyAutoAppearanceThemeIfNeed(ctx context.Context) {
-	currentTheme := m.GetCurrentTheme(ctx)
-	if !currentTheme.IsAutoAppearance {
+	currentTheme, ok := m.themes.Load(m.currentThemeID(ctx))
+	if !ok || !currentTheme.IsAutoAppearance {
 		return
 	}
 
@@ -2664,13 +2719,13 @@ func (m *Manager) applyAutoAppearanceThemeIfNeed(ctx context.Context) {
 		return
 	}
 
-	if targetTheme, ok := m.themes.Load(targetThemeId); ok {
+	if targetTheme := m.selectedTheme(ctx, targetThemeId, true); targetTheme.ThemeId != "" {
 		logger.Info(ctx, fmt.Sprintf("auto apply theme: isDark=%v", m.isSystemDark))
 		// Apply the current-platform effective theme without saving to settings, so
 		// auto appearance keeps storing the auto theme ID while the UI receives the
 		// same flattened payload as normal theme changes.
 		if impl, ok := m.ui.(*uiImpl); ok {
-			impl.ChangeThemeWithoutSave(ctx, m.resolvePlatformTheme(ctx, m.ThemeWithAssets(ctx, targetTheme)))
+			impl.ChangeThemeWithoutSave(ctx, targetTheme)
 		}
 	} else {
 		logger.Warn(ctx, fmt.Sprintf("target theme not found: %s", targetThemeId))

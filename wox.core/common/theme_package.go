@@ -93,14 +93,39 @@ func ReadThemePackage(filePath, currentVersion string) (Theme, error) {
 	return theme, nil
 }
 
+// CatalogSummary keeps resolved swatch colors and labels without retaining
+// authored documents or decoded artwork. Only file-backed themes can reload them.
+func (t Theme) CatalogSummary() Theme {
+	t.source = themeCatalogMetadata{dynamic: t.IsDynamic(), images: t.HasImageAssets(), colors: t.ResolvedColors(), chrome: t.UsesCustomWindowChrome()}
+	t.AssetFiles, t.V3, t.Surfaces = nil, nil, nil
+	t.Windows, t.MacOS, t.Linux = nil, nil, nil
+	return t
+}
+
+type themeCatalogMetadata struct {
+	dynamic, images, chrome bool
+	colors                  map[string]string
+}
+
+func (t Theme) IsCatalogSummary() bool {
+	_, ok := t.source.(themeCatalogMetadata)
+	return ok
+}
+
 // IsDynamic includes static WoxView layers and themes with motion clips alone.
 func (t Theme) IsDynamic() bool {
+	if flags, ok := t.source.(themeCatalogMetadata); ok {
+		return flags.dynamic
+	}
 	return t.Surfaces.HasViews() || t.V3 != nil && t.V3.Motion != nil && len(t.V3.Motion.Clips) > 0
 }
 
 // HasImageAssets classifies catalog entries even when their image bytes are unloaded.
 // Cache the scan per authored document so typing in theme search never rescans large views.
 func (t Theme) HasImageAssets() bool {
+	if flags, ok := t.source.(themeCatalogMetadata); ok {
+		return flags.images
+	}
 	if t.V3 != nil && t.V3.source != nil {
 		return len(t.V3.source.assetSources) > 0
 	}

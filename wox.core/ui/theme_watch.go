@@ -11,6 +11,7 @@ import (
 	"wox/util/diagnostic"
 
 	"wox/common"
+	"wox/setting"
 	"wox/util"
 
 	"github.com/fsnotify/fsnotify"
@@ -246,11 +247,10 @@ func (m *Manager) upsertUserThemeFromFile(ctx context.Context, themePath string)
 	if oldID, ok := m.themeFileIDs.Load(key); ok && oldID != theme.ThemeId {
 		m.themes.Delete(oldID)
 		m.invalidateResolvedTheme(oldID)
-		m.themePackageDirs.Delete(oldID)
+		m.themePaths.Delete(oldID)
 	}
 	m.rememberUserThemeFile(themePath, theme.ThemeId)
-	m.themes.Store(theme.ThemeId, stripThemeAssets(theme))
-	m.invalidateResolvedTheme(theme.ThemeId)
+	m.StoreTheme(theme)
 	util.GetLogger().Info(ctx, "loaded user theme")
 	return theme, nil
 }
@@ -266,7 +266,7 @@ func (m *Manager) removeUserThemeByPath(themePath string) (string, bool) {
 	if themeID == "" || m.IsSystemTheme(themeID) {
 		return "", false
 	}
-	m.themePackageDirs.Delete(themeID)
+	m.themePaths.Delete(themeID)
 	if _, exists := m.themes.Load(themeID); !exists {
 		return "", false
 	}
@@ -279,7 +279,7 @@ func (m *Manager) removeUserThemeByPath(themePath string) (string, bool) {
 func (m *Manager) rememberUserThemeFile(themePath, themeID string) {
 	m.ensureThemeWatchMaps()
 	m.themeFileIDs.Store(themeWatchKey(themePath), themeID)
-	m.themePackageDirs.Store(themeID, filepath.Dir(themeWatchKey(themePath)))
+	m.themePaths.Store(themeID, themeWatchKey(themePath))
 }
 
 // IgnoreThemeWatch temporarily gives a managed install or uninstall sole ownership of reload.
@@ -303,7 +303,7 @@ func (m *Manager) isThemeWatchIgnored(themePath string) bool {
 }
 
 func (m *Manager) currentThemeID(ctx context.Context) string {
-	return m.GetCurrentTheme(ctx).ThemeId
+	return setting.GetSettingManager().GetWoxSetting(ctx).ThemeId.Get()
 }
 
 func (m *Manager) ensureThemeWatchMaps() {
@@ -316,8 +316,8 @@ func (m *Manager) ensureThemeWatchMaps() {
 	if m.themeFileIDs == nil {
 		m.themeFileIDs = util.NewHashMap[string, string]()
 	}
-	if m.themePackageDirs == nil {
-		m.themePackageDirs = util.NewHashMap[string, string]()
+	if m.themePaths == nil {
+		m.themePaths = util.NewHashMap[string, string]()
 	}
 	if m.themeReloadTimers == nil {
 		m.themeReloadTimers = util.NewHashMap[string, *time.Timer]()

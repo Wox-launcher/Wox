@@ -13,6 +13,8 @@ explain a decision but cannot serve as a numerical baseline for a new run.
 
 | Date | Symptom | Finding and decision |
 | --- | --- | --- |
+| 2027-01-02 | [Widget snapshot writes](2027-01-02-widget-refresh.md) | Binding reusable JSON bytes as SQLite TEXT reduced homepage repeat allocations from 290 to 16 kB per write in bursts and by 31% after forced collections. Settled footprint ranges overlapped. |
+| 2027-01-02 | [Inactive theme documents on macOS](2027-01-02-theme-catalog.md) | A seven-document probe retained 5.13 MiB less Go heap after switching back to a built-in. First selection took a median 69.89 ms. Background widget observations did not establish a memory delta. |
 | 2027-01-01 | [Copied accents can lose matches](2027-01-01-decomposed-accents.md) | Composing supported Latin pairs corrected all 23 mismatched cases on WIN-R53600-01 without the three allocations per decomposed name seen with whole-string NFC. Timing varied under load. |
 | 2027-01-01 | [Scoring scattered matches in short Unicode names](2027-01-01-unicode-alignment.md) | On WIN-R53600-01, reusing prefix scores cut median time per candidate from 15.39 to 3.27 µs for repeated letters and from 448 to 363 ns for a short Czech name. Check the effect on mixed indexes separately. |
 | 2026-12-31 | [Screenshot background delay on Space](2026-12-31-screenshot-wallpaper.md) | On LINUX-7840-01, starting wallpaper decode during capture and preparing the preview after selection cut median key-to-display-list time from 601–687 ms to about 0.1 ms when Space followed selection by 350 ms. Immediate presses still took 254–297 ms. |

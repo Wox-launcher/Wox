@@ -1,12 +1,14 @@
 package setting
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"wox/cloudsync"
@@ -52,7 +54,34 @@ func (s *WoxSettingStore) Get(key string, target interface{}) error {
 	return deserializeValue(setting.Value, target)
 }
 
+var widgetLayoutBuffers = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+// A refresh writes the entire layout even when only one timestamp changed.
+// Bind bytes directly to avoid copying the JSON to a string and back in SQLite.
+func (s *WoxSettingStore) saveWidgetLayout(key string, value any) error {
+	buf := widgetLayoutBuffers.Get().(*bytes.Buffer)
+	buf.Reset()
+	if err := json.NewEncoder(buf).Encode(value); err != nil {
+		return fmt.Errorf("failed to serialize value: %w", err)
+	}
+	// Match json.Marshal's compact output and the existing TEXT storage class.
+	data := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	// A named parameter keeps GORM from expanding the byte slice inside CAST.
+	const upsert = `INSERT INTO wox_settings (key, value) VALUES (@key, CAST(@layout AS TEXT))
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+	err := s.db.Exec(upsert, map[string]any{"key": key, "layout": data}).Error
+	// Avoid pooling unusually large layouts with embedded images.
+	if buf.Cap() <= 128<<10 {
+		widgetLayoutBuffers.Put(buf)
+	}
+	return err
+}
+
 func (s *WoxSettingStore) Set(key string, value interface{}) error {
+	switch value.(type) {
+	case widget.Layout, widget.DesktopLayout:
+		return s.saveWidgetLayout(key, value)
+	}
 	strValue, err := SerializeValue(value)
 	if err != nil {
 		return fmt.Errorf("failed to serialize value: %w", err)

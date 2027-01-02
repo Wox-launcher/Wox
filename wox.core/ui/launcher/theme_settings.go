@@ -37,6 +37,7 @@ type themeSettingsTheme struct {
 	HasSwatch      bool
 	ImageTheme     bool
 	DynamicTheme   bool
+	loadPreview    bool
 	previewTheme   themeData
 }
 

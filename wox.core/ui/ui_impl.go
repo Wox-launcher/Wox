@@ -75,7 +75,7 @@ func (u *uiImpl) ChangeTheme(ctx context.Context, theme common.Theme) {
 	logger.Info(ctx, "change theme")
 
 	// If it's an auto appearance theme, delegate to manager for proper handling
-	if theme.IsAutoAppearance {
+	if theme.IsAutoAppearance || theme.IsCatalogSummary() {
 		GetUIManager().ChangeTheme(ctx, theme)
 		return
 	}
