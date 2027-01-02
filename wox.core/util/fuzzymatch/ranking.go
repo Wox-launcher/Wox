@@ -15,6 +15,11 @@ func BaseScore(runes int) int64 {
 	return min(int64(runes)*scoreMatch, maxBaseScore)
 }
 
+// BaseScore returns the threshold for a contiguous match after normalization.
+func (p *PreparedPattern) BaseScore() int64 {
+	return BaseScore(len(p.normalizedRunes))
+}
+
 func ExactScore(runes int) int64 {
 	return min(MaxScore, BaseScore(runes)+bonusExactMatch)
 }

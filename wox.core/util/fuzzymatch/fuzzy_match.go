@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // FuzzyMatchResult represents the result of a fuzzy match operation
@@ -301,10 +304,15 @@ func maxLongStepScore(prev, curr byte) int64 {
 	return 29
 }
 
+// MatchesSubsequence compares progress against the composed query length.
+func (p *PreparedPattern) MatchesSubsequence(text string) bool {
+	return p.AdvanceSubsequence(text, 0) == len(p.normalizedRunes)
+}
+
 // AdvanceSubsequence carries a necessary path-match condition across text
 // components without joining or retaining them. It does not compute a score.
 func (p *PreparedPattern) AdvanceSubsequence(text string, matched int) int {
-	for _, r := range text {
+	for _, r := range normalizeDottedIStacks(text) {
 		if matched == len(p.normalizedRunes) {
 			break
 		}
@@ -1749,9 +1757,108 @@ func calculateMinScoreThreshold(patternLen int, textLen int) int64 {
 
 // Helper functions
 
+// Only compose Latin accents already handled by diacriticsMap. Removing
+// arbitrary combining marks would change other scripts and emoji. Each pair
+// folds to the same letter as its base, so the normalized rune stays valid.
+var latinAccents = func() map[[2]rune]rune {
+	// U+0344 decomposes into two marks (diaeresis and acute).
+	pairs := map[[2]rune]rune{
+		{'u', '\u0344'}: 'ǘ',
+		{'U', '\u0344'}: 'Ǘ',
+	}
+	for letter := range diacriticsMap {
+		if !unicode.Is(unicode.Latin, letter) {
+			continue
+		}
+		parts := []rune(norm.NFD.String(string(letter)))
+		// In partially composed input the final mark may differ from NFD
+		// order (ê + dot below). Only accept canonical recompositions.
+		for i := 1; i < len(parts); i++ {
+			mark := parts[i]
+			base := []rune(norm.NFC.String(string(parts[:i]) + string(parts[i+1:])))
+			if len(base) != 1 || norm.NFC.String(string(base)+string(mark)) != string(letter) {
+				continue
+			}
+			// Some mappings are listed only in lowercase. Directory keys
+			// also lowercase before matching, turning I + dot into i + dot.
+			pairs[[2]rune{unicode.ToLower(base[0]), mark}] = unicode.ToLower(letter)
+			pairs[[2]rune{unicode.ToUpper(base[0]), mark}] = unicode.ToUpper(letter)
+		}
+	}
+	return pairs
+}()
+
+// A second mark can sort before the dot (İ + macron below). Decompose
+// only these stacks so unrelated letters and scripts keep their spelling.
+func normalizeDottedIStacks(s string) string {
+	if !strings.Contains(s, "İ") && !strings.Contains(s, "\u0307") {
+		return s
+	}
+	var out strings.Builder
+	start := 0
+	for i, r := range s {
+		var after string
+		switch {
+		case r == 'İ':
+			after = s[i+len("İ"):]
+		case (r == 'I' || r == 'i') && strings.HasPrefix(s[i+1:], "\u0307"):
+			after = s[i+len("i\u0307"):]
+		default:
+			continue
+		}
+		next, _ := utf8.DecodeRuneInString(after)
+		if !unicode.IsMark(next) {
+			continue
+		}
+		end := i + norm.NFD.NextBoundaryInString(s[i:], true)
+		cluster := s[i:end]
+		if decomposed := norm.NFD.String(cluster); decomposed != cluster {
+			out.WriteString(s[start:i])
+			out.WriteString(decomposed)
+			start = end
+		}
+	}
+	if start == 0 {
+		return s
+	}
+	out.WriteString(s[start:])
+	return out.String()
+}
+
+// suffix starts at the combining mark. Only fold aliases when a supported
+// Latin pair exists, leaving standalone marks and other scripts untouched.
+func composeLatinAccent(base, mark rune, suffix string) (rune, bool) {
+	switch mark {
+	case '\u0340':
+		mark = '\u0300'
+	case '\u0341':
+		mark = '\u0301'
+	case '\u0307':
+		// I + dot composes to İ, but i + dot folds back to i and could
+		// absorb a second mark. Keep both stacks literal for equal scores.
+		if base == 'i' || base == 'I' {
+			next, _ := utf8.DecodeRuneInString(suffix[len("\u0307"):])
+			if unicode.IsMark(next) {
+				return 0, false
+			}
+		}
+	}
+	composed, ok := latinAccents[[2]rune{base, mark}]
+	return composed, ok
+}
+
 // normalizeToRunes converts string to lowercase and removes diacritics, appending to buf
 func normalizeToRunes(s string, buf []rune) []rune {
-	for _, r := range s {
+	s = normalizeDottedIStacks(s)
+	var previous rune
+	for i, r := range s {
+		if r >= 0x300 && r <= 0x36F {
+			if composed, ok := composeLatinAccent(previous, r, s[i:]); ok {
+				previous = composed
+				continue
+			}
+		}
+		previous = r
 		// ASCII fast path
 		if r < 128 {
 			if 'A' <= r && r <= 'Z' {
@@ -1781,7 +1888,14 @@ func processText(text string, origBufPtr *[]rune, normBufPtr *[]rune) (hasChines
 	norm := *normBufPtr
 
 	hasChinese = false
-	for _, r := range text {
+	text = normalizeDottedIStacks(text)
+	for i, r := range text {
+		if r >= 0x300 && r <= 0x36F && len(orig) > 0 {
+			if composed, ok := composeLatinAccent(orig[len(orig)-1], r, text[i:]); ok {
+				orig[len(orig)-1] = composed
+				continue
+			}
+		}
 		orig = append(orig, r)
 
 		// ASCII fast path (most common case)

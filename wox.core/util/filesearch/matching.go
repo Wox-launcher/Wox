@@ -6,6 +6,9 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 
 	"wox/util"
 )
@@ -188,6 +191,33 @@ func (q *wildcardQuery) match(name string, fullPath string) (bool, int64) {
 	return true, int64(q.literalCount*1000 - len(target))
 }
 
+// Stored directory keys use strings.ToLower, which turns İ into i even
+// before another accent. Give decomposed i + dot the same representation
+// for fuzzy matching only. Literal path bonuses still use the stored keys.
+func fuzzyPathText(key string) string {
+	if !strings.Contains(key, "\u0307") {
+		return key
+	}
+	// A mark below the i can precede its dot, separately or as part
+	// of a precomposed letter such as į. Leave all other bases alone.
+	afterI := false
+	return strings.Map(func(r rune) rune {
+		if afterI && unicode.IsMark(r) {
+			if r == '\u0307' {
+				afterI = false
+				return -1
+			}
+			return r
+		}
+		afterI = r == 'i'
+		if r > unicode.MaxASCII {
+			parts := norm.NFD.PropertiesString(string(r)).Decomposition()
+			afterI = len(parts) > 0 && parts[0] == 'i'
+		}
+		return r
+	}, key)
+}
+
 func scorePathMatch(path string, query string) (bool, int64) {
 	normalizedPath := normalizePathQuery(path)
 	normalizedQuery := normalizePathQuery(query)
@@ -199,7 +229,7 @@ func scorePathMatch(path string, query string) (bool, int64) {
 		return true, int64(8000 + utf8Len(normalizedQuery)*100 - utf8Len(normalizedPath))
 	}
 
-	matched, score := util.IsStringMatchScore(normalizedPath, normalizedQuery, false)
+	matched, score := util.IsStringMatchScore(fuzzyPathText(normalizedPath), fuzzyPathText(normalizedQuery), false)
 	if !matched {
 		return false, 0
 	}

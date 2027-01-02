@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"wox/common"
 	"wox/common/icons"
@@ -116,15 +115,15 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 			continue
 		}
 
-		matchedDistinctTriggers, bestPlainTrigger := matchIndicatorTriggers(entry, preparedPattern, search, usePinyin)
+		matchedDistinctTriggers, bestPlainTrigger := matchIndicatorTriggers(entry, preparedPattern, usePinyin)
 
-		pluginTextMatch, pluginTextScore := matchIndicatorPluginText(entry, preparedPattern, search, usePinyin)
+		pluginTextMatch, pluginTextScore := matchIndicatorPluginText(entry, preparedPattern, usePinyin)
 
 		var matchedCommands []indicatorMatchedCommand
 		var matchedCommandsBestScore int64
 		for _, commandEntry := range entry.commands {
 			commandMatch := fuzzymatch.FuzzyMatchPrepared(commandEntry.preparedCommand, preparedPattern, false)
-			descriptionMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(commandEntry.preparedDescription, preparedPattern, usePinyin), search)
+			descriptionMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(commandEntry.preparedDescription, preparedPattern, usePinyin), preparedPattern)
 			if !commandMatch.IsMatch && !descriptionMatch.IsMatch {
 				continue
 			}
@@ -305,15 +304,15 @@ func (i *IndicatorPlugin) Query(ctx context.Context, query plugin.Query) plugin.
 }
 
 // strongIndicatorDescriptionMatch prevents long prose from matching through widely scattered characters.
-func strongIndicatorDescriptionMatch(match fuzzymatch.FuzzyMatchResult, search string) fuzzymatch.FuzzyMatchResult {
-	if match.IsMatch && match.Score >= fuzzymatch.BaseScore(utf8.RuneCountInString(search)) {
+func strongIndicatorDescriptionMatch(match fuzzymatch.FuzzyMatchResult, pattern *fuzzymatch.PreparedPattern) fuzzymatch.FuzzyMatchResult {
+	if match.IsMatch && match.Score >= pattern.BaseScore() {
 		return match
 	}
 	return fuzzymatch.FuzzyMatchResult{}
 }
 
 // matchIndicatorTriggers returns every matching distinct trigger (custom icon/description) and at most one best plain alias trigger.
-func matchIndicatorTriggers(entry indicatorSearchEntry, preparedPattern *fuzzymatch.PreparedPattern, search string, usePinyin bool) ([]indicatorMatchedTrigger, *indicatorMatchedTrigger) {
+func matchIndicatorTriggers(entry indicatorSearchEntry, preparedPattern *fuzzymatch.PreparedPattern, usePinyin bool) ([]indicatorMatchedTrigger, *indicatorMatchedTrigger) {
 	var matchedDistinctTriggers []indicatorMatchedTrigger
 	var bestPlainTrigger *indicatorMatchedTrigger
 	for _, triggerKeyword := range entry.triggerKeywords {
@@ -321,7 +320,7 @@ func matchIndicatorTriggers(entry indicatorSearchEntry, preparedPattern *fuzzyma
 		if triggerKeyword.hasCustomDisplay {
 			var descriptionMatch fuzzymatch.FuzzyMatchResult
 			if triggerKeyword.preparedDescription != nil {
-				descriptionMatch = strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(triggerKeyword.preparedDescription, preparedPattern, usePinyin), search)
+				descriptionMatch = strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(triggerKeyword.preparedDescription, preparedPattern, usePinyin), preparedPattern)
 			}
 			if keywordMatch.IsMatch || descriptionMatch.IsMatch {
 				matchedDistinctTriggers = append(matchedDistinctTriggers, indicatorMatchedTrigger{
@@ -362,10 +361,10 @@ func selectIndicatorCommandTrigger(matchedDistinct []indicatorMatchedTrigger, be
 }
 
 // matchIndicatorPluginText searches every string displayed by the plugin activation result.
-func matchIndicatorPluginText(entry indicatorSearchEntry, pattern *fuzzymatch.PreparedPattern, search string, usePinyin bool) (bool, int64) {
+func matchIndicatorPluginText(entry indicatorSearchEntry, pattern *fuzzymatch.PreparedPattern, usePinyin bool) (bool, int64) {
 	nameMatch := fuzzymatch.FuzzyMatchPrepared(entry.preparedPluginName, pattern, usePinyin)
-	descriptionMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(entry.preparedDescription, pattern, usePinyin), search)
-	subtitleMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(entry.preparedResultSubtitle, pattern, usePinyin), search)
+	descriptionMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(entry.preparedDescription, pattern, usePinyin), pattern)
+	subtitleMatch := strongIndicatorDescriptionMatch(fuzzymatch.FuzzyMatchPrepared(entry.preparedResultSubtitle, pattern, usePinyin), pattern)
 	return nameMatch.IsMatch || descriptionMatch.IsMatch || subtitleMatch.IsMatch, max(nameMatch.Score, descriptionMatch.Score, subtitleMatch.Score)
 }
 
