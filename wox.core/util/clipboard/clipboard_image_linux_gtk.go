@@ -29,6 +29,20 @@ func publishNativeImage(display uintptr, payload *clipboardImage, _ *preparedIma
 	return nil
 }
 
+// ReadNativeText reads UTF-8 text from the caller-provided GTK display on its UI thread.
+func ReadNativeText(display uintptr) (string, bool, error) {
+	var nativeText *C.char
+	result := C.wox_clipboard_gtk_read_text(C.uintptr_t(display), &nativeText)
+	if result < 0 {
+		return "", false, errors.New("clipboard: failed to read GTK text")
+	}
+	if result == 0 || nativeText == nil {
+		return "", false, nil
+	}
+	defer C.wox_clipboard_gtk_free(unsafe.Pointer(nativeText))
+	return C.GoString(nativeText), true, nil
+}
+
 // publishNativeText keeps GTK selection ownership on the caller-provided display and thread.
 func publishNativeText(display uintptr, text string) error {
 	nativeText := C.CString(text)

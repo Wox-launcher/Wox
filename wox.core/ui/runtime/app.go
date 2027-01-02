@@ -30,3 +30,9 @@ func SetProtocolURLHandler(handler func(string)) { window.SetProtocolURLHandler(
 
 // PrefersReducedMotion reports whether the OS requests reduced UI animations.
 func PrefersReducedMotion() bool { return window.PrefersReducedMotion() }
+
+// ReadFocusedClipboardText reads text directly from a focused Wayland UI window when available.
+func ReadFocusedClipboardText() (string, bool, error) { return window.ReadFocusedClipboardText() }
+
+// WriteFocusedClipboardText writes text directly through a focused Wayland UI window when available.
+func WriteFocusedClipboardText(text string) (bool, error) { return window.WriteFocusedClipboardText(text) }

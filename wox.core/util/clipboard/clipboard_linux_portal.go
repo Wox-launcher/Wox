@@ -66,6 +66,7 @@ type linuxPortalClipboard struct {
 	writePayloads    map[string][]byte
 	// ownsSelection gates local reads; payloads remain available for pending transfers after ownership changes.
 	ownsSelection  bool
+	pendingChange  bool
 	initialized    bool
 	authorizedOnce bool
 	authState      linuxPortalAuthState
@@ -108,8 +109,16 @@ func portalReady() bool {
 }
 
 func portalReadContentType() Type {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
+	if !linuxClipboardPortal.initialized {
+		return ""
+	}
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
 	if !linuxClipboardPortal.initialized {
 		return ""
 	}
@@ -123,6 +132,10 @@ func portalReadText() (string, error) {
 	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
+	if !linuxClipboardPortal.initialized {
+		return "", errLinuxPortalClipboardInactive
+	}
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
 	if !linuxClipboardPortal.initialized {
 		return "", errLinuxPortalClipboardInactive
 	}
@@ -152,6 +165,10 @@ func portalReadFilePaths() ([]string, error) {
 	if !linuxClipboardPortal.initialized {
 		return nil, errLinuxPortalClipboardInactive
 	}
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
+	if !linuxClipboardPortal.initialized {
+		return nil, errLinuxPortalClipboardInactive
+	}
 	if !portalMimeTypesContain(linuxClipboardPortal.latest.mimeTypes, portalMimeURIList) {
 		return nil, noDataErr
 	}
@@ -174,6 +191,10 @@ func portalReadImageSnapshot() (*ImageSnapshot, error) {
 	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
+	if !linuxClipboardPortal.initialized {
+		return nil, errLinuxPortalClipboardInactive
+	}
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
 	if !linuxClipboardPortal.initialized {
 		return nil, errLinuxPortalClipboardInactive
 	}
@@ -269,14 +290,23 @@ func portalIsChanged() bool {
 	if !linuxClipboardPortal.initialized {
 		return false
 	}
-	var changed bool
-	changed, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
+	changed := linuxClipboardPortal.pendingChange
+	linuxClipboardPortal.pendingChange = false
 	return changed
 }
 
 func portalIsSensitive() bool {
+	var disconnectAction linuxPortalDisconnectAction
+	defer func() {
+		completeLinuxPortalDisconnect(disconnectAction)
+	}()
 	linuxPortalMu.Lock()
 	defer linuxPortalMu.Unlock()
+	if !linuxClipboardPortal.initialized {
+		return false
+	}
+	_, disconnectAction = drainLinuxPortalClipboardSignalsLocked()
 	if !linuxClipboardPortal.initialized || linuxClipboardPortal.ownsSelection {
 		return false
 	}
@@ -448,6 +478,7 @@ func detachLinuxPortalSessionLocked(generation uint64, reason string) linuxPorta
 	linuxClipboardPortal.latest = portalClipboardOffer{}
 	linuxClipboardPortal.writePayloads = nil
 	linuxClipboardPortal.ownsSelection = false
+	linuxClipboardPortal.pendingChange = false
 	linuxClipboardPortal.initialized = false
 	linuxClipboardPortal.openErr = errLinuxPortalClipboardInactive
 	if shouldReconnect {
@@ -834,6 +865,7 @@ func drainLinuxPortalClipboardSignalsLocked() (bool, linuxPortalDisconnectAction
 			case portalSelectionOwnerChangedSignal:
 				if handleLinuxPortalSelectionOwnerChangedLocked(signal) {
 					changed = true
+					linuxClipboardPortal.pendingChange = true
 				}
 			case portalSelectionTransferSignal:
 				if action := handleLinuxPortalSelectionTransferLocked(signal); !linuxClipboardPortal.initialized {

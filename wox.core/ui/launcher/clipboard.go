@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"wox/ui/launcher/component"
+	woxui "wox/ui/runtime"
 	"wox/util"
 	"wox/util/clipboard"
 	"wox/util/diagnostic"
@@ -28,10 +29,16 @@ func SetClipboardProvider(provider ClipboardProvider) {
 type utilClipboardProvider struct{}
 
 func (utilClipboardProvider) ReadText() (string, error) {
+	if text, handled, err := woxui.ReadFocusedClipboardText(); handled {
+		return text, err
+	}
 	return clipboard.ReadText()
 }
 
 func (utilClipboardProvider) WriteText(text string) error {
+	if handled, err := woxui.WriteFocusedClipboardText(text); handled {
+		return err
+	}
 	return clipboard.WriteText(text)
 }
 
@@ -51,7 +58,7 @@ func (a *App) pasteQueryClipboard(allowImage bool) {
 		return
 	}
 	a.querySession.selectTouchedQueryBlocks()
-	text, err := clipboard.ReadText()
+	text, err := utilClipboardProvider{}.ReadText()
 	if err != nil {
 		return
 	}

@@ -642,6 +642,47 @@ func (w *platformWindow) writeClipboardText(text string) error {
 	return publishErr
 }
 
+// ReadFocusedClipboardText reads UTF-8 text from the active Wayland GTK display when a
+// Wox window holds focus, avoiding a separate portal session for in-window paste.
+func ReadFocusedClipboardText() (string, bool, error) {
+	var (
+		text    string
+		handled bool
+		readErr error
+	)
+	if err := platformCall(func() {
+		display := uintptr(C.wox_linux_focused_wayland_display())
+		if display == 0 {
+			return
+		}
+		handled = true
+		text, _, readErr = clipboard.ReadNativeText(display)
+	}); err != nil {
+		return "", false, nil
+	}
+	return text, handled, readErr
+}
+
+// WriteFocusedClipboardText publishes UTF-8 text through the active Wayland GTK display
+// when a Wox window holds focus, avoiding a separate portal session for in-window copy.
+func WriteFocusedClipboardText(text string) (bool, error) {
+	var (
+		handled  bool
+		writeErr error
+	)
+	if err := platformCall(func() {
+		display := uintptr(C.wox_linux_focused_wayland_display())
+		if display == 0 {
+			return
+		}
+		handled = true
+		writeErr = clipboard.PublishText(display, text)
+	}); err != nil {
+		return false, nil
+	}
+	return handled, writeErr
+}
+
 // applyWindowIcon replaces the desktop-shell icon so minimized notes are not the Wox app glyph.
 func (w *platformWindow) applyWindowIcon() {
 	if w == nil || w.native == nil || w.options.Icon == nil || len(w.options.Icon.NativePixels()) == 0 {

@@ -9,6 +9,27 @@ static GtkClipboard *display_clipboard(uintptr_t display) {
   return display ? gtk_clipboard_get_default((GdkDisplay *)display) : NULL;
 }
 
+int32_t wox_clipboard_gtk_read_text(uintptr_t display, char **text_out) {
+  if (text_out == NULL) {
+    return -1;
+  }
+  *text_out = NULL;
+  GtkClipboard *clipboard = display_clipboard(display);
+  if (clipboard == NULL) {
+    return -1;
+  }
+  gchar *text = gtk_clipboard_wait_for_text(clipboard);
+  if (text == NULL) {
+    return 0;
+  }
+  *text_out = text;
+  return 1;
+}
+
+void wox_clipboard_gtk_free(void *ptr) {
+  g_free(ptr);
+}
+
 int32_t wox_clipboard_gtk_write_text(uintptr_t display, const char *text) {
   GtkClipboard *clipboard = display_clipboard(display);
   if (clipboard == NULL || text == NULL) {
