@@ -28,6 +28,8 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		{ID: 11, ParentID: 10, Name: " report .txt"},
 		{ID: 15, ParentID: 2, Name: "İzmir", Flags: column.Directory},
 		{ID: 16, ParentID: 15, Name: "notes.txt"},
+		{ID: 17, ParentID: 2, Name: "İ\u0301stanbul", Flags: column.Directory},
+		{ID: 18, ParentID: 2, Name: "I\u0307\u0301zmit", Flags: column.Directory},
 		{ID: 20, ParentID: 3, Name: "ca", Flags: column.Directory},
 		{ID: 21, ParentID: 20, Name: "fe", Flags: column.Directory},
 		{ID: 22, ParentID: 21, Name: "cafe", Flags: column.Directory},
@@ -62,6 +64,7 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 		for _, raw := range []string{
 			"ab/cafe", "a/b/cafe", "a/b/café", "a/b/café .txt", "a/b/café report", "ab/cafe missing", "ab/qae",
 			"a/b/cafe\u0301", "a/b/cafe\u0341", "moved/cafe\u0301", "a/b/cafe\u0301 report", "a/I\u0307zmir",
+			"a/I\u0307\u0301stanbul", "a/İ\u0301zmit",
 			"目标/moved", "目标/moved/cafe report", "目标/old", "a/new", "a/new/ .txt", "a/new/*",
 			"white/", "white/ .txt", "*/report.txt", `"café/report"`, `"café/" .txt`, "/", `\`, "a/", "a/b/", "a/b/cafe/", "cafe/promoted", "moved/ca/", `moved/ "child"`,
 			base.Root, filepath.VolumeName(base.Root) + string(filepath.Separator),
@@ -71,8 +74,8 @@ func TestColumnPathQueryLiveTree(t *testing.T) {
 			for _, limit := range []int{1, 3, 100, 0} {
 				got, err := searchColumnView(context.Background(), view, query, limit)
 				want := exhaustiveColumnPaths(view, query, limit)
-				if raw == "a/I\u0307zmir" && len(got) == 0 {
-					t.Fatal("lowercasing the directory query lost the match for İzmir")
+				if (raw == "a/I\u0307zmir" || raw == "a/I\u0307\u0301stanbul" || raw == "a/İ\u0301zmit") && len(got) == 0 {
+					t.Fatalf("lowercasing the directory or query lost the match for %+q", raw)
 				}
 				if err != nil || !reflect.DeepEqual(got, want) {
 					t.Fatalf("overlay=%v raw=%q limit=%d: got=%+v want=%+v error=%v", overlay, raw, limit, got, want, err)

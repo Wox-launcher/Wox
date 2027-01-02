@@ -188,6 +188,13 @@ func (q *wildcardQuery) match(name string, fullPath string) (bool, int64) {
 	return true, int64(q.literalCount*1000 - len(target))
 }
 
+// Stored directory keys use strings.ToLower, which turns İ into i even
+// before another accent. Give decomposed i + dot the same representation
+// for fuzzy matching only. Literal path bonuses still use the stored keys.
+func fuzzyPathText(key string) string {
+	return strings.ReplaceAll(key, "i\u0307", "i")
+}
+
 func scorePathMatch(path string, query string) (bool, int64) {
 	normalizedPath := normalizePathQuery(path)
 	normalizedQuery := normalizePathQuery(query)
@@ -199,7 +206,7 @@ func scorePathMatch(path string, query string) (bool, int64) {
 		return true, int64(8000 + utf8Len(normalizedQuery)*100 - utf8Len(normalizedPath))
 	}
 
-	matched, score := util.IsStringMatchScore(normalizedPath, normalizedQuery, false)
+	matched, score := util.IsStringMatchScore(fuzzyPathText(normalizedPath), fuzzyPathText(normalizedQuery), false)
 	if !matched {
 		return false, 0
 	}

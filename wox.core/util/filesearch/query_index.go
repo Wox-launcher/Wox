@@ -96,7 +96,7 @@ func buildQueryPlan(query SearchQuery) *queryPlan {
 	plan := &queryPlan{
 		raw:                raw,
 		pattern:            fuzzymatch.PreparePattern(strings.TrimSpace(raw)),
-		pathPattern:        fuzzymatch.PreparePattern(pathQuery),
+		pathPattern:        fuzzymatch.PreparePattern(fuzzyPathText(pathQuery)),
 		rawLower:           rawLower,
 		rawLettersDigits:   lettersDigits,
 		pathLike:           pathLike,
